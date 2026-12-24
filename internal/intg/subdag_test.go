@@ -1375,12 +1375,22 @@ func TestSubDAG_FieldsReadChildValues(t *testing.T) {
 	}))
 	t.Cleanup(bucket.Close)
 
+	notMet := func(child *ir.DAGRunStatus) any {
+		var errs []string
+		for _, result := range child.Preconditions {
+			if result.Error != "" {
+				errs = append(errs, result.Condition.Condition+": "+result.Error)
+			}
+		}
+		return strings.Join(errs, "\n")
+	}
+
 	tests := []struct {
 		name string
-		// child is the rest of the child's YAML.
-		child string
-		want  any
-		got   func(child *ir.DAGRunStatus) any
+		// params are more params of the child, and child is the rest of its YAML.
+		params, child string
+		want          any
+		got           func(child *ir.DAGRunStatus) any
 	}{
 		{
 			name: "Preconditions",
@@ -1394,6 +1404,11 @@ preconditions:
   - {condition: "${params.SHARED_PARAM}", expected: child}
   - {condition: "${consts.child_const}", expected: child}
   - {condition: "${consts.shared_const}", expected: child}
+  - {condition: "${NESTED}", expected: env-x}
+  - {condition: "${NESTED_SECRET}", expected: child-only-x}
+  - {condition: "${INHERITED}", expected: parent}
+  - {condition: "${params}", expected: 're:"CHILD_PARAM":"param"'}
+  - {condition: "${DAG_PARAMS_JSON}", expected: 're:"CHILD_PARAM":"param"'}
   - {condition: "${RUN_ENV}", expected: step}
   - {condition: "${PARENT_ENV}", expected: parent}
   - {condition: "${PARENT_OUTPUT}", expected: parent}
@@ -1407,15 +1422,28 @@ steps:
   - run: echo ok
 `,
 			want: "",
-			got: func(child *ir.DAGRunStatus) any {
-				var notMet []string
-				for _, result := range child.Preconditions {
-					if result.Error != "" {
-						notMet = append(notMet, result.Condition.Condition+": "+result.Error)
-					}
-				}
-				return strings.Join(notMet, "\n")
-			},
+			got:  notMet,
+		},
+		{
+			// A declared value that the child cannot resolve hides no value of
+			// the caller.
+			name:   "UnresolvedValues",
+			params: `  - SELF_PARAM: "${SELF_PARAM}"`,
+			child: `
+preconditions:
+  - {condition: "${SELF}", expected: step}
+  - {condition: "${SELF_SUFFIX}", expected: step}
+  - {condition: "${SELF_DEFAULT}", expected: step}
+  - {condition: "${CALLERS}", expected: step}
+  - {condition: "${CALLERS_NESTED}", expected: step}
+  - {condition: "${SELF_PARAM}", expected: parent}
+  - {condition: "${params.SELF_PARAM}", expected: parent}
+  - {condition: "${consts.callers_const}", expected: parent}
+steps:
+  - run: echo ok
+`,
+			want: "",
+			got:  notMet,
 		},
 		{
 			name: "SSH",
@@ -1508,9 +1536,11 @@ steps:
 params:
   - PARENT_PARAM: parent
   - SHARED_PARAM: parent
+  - SELF_PARAM: parent
 consts:
   - parent_const: parent
   - shared_const: parent
+  - callers_const: parent
 env:
   - PARENT_ENV: parent
   - RUN_ENV: parent
@@ -1527,6 +1557,14 @@ steps:
       - SHARED_ENV: step
       - RUN_ENV: step
       - SSH_PORT: "`+sshCaller.Port+`"
+      - SELF: step
+      - SELF_SUFFIX: step
+      - SELF_DEFAULT: step
+      - CALLERS: step
+      - CALLERS_NESTED: step
+      - NESTED: step
+      - NESTED_SECRET: step
+      - INHERITED: step
     action: dag.run
     with:
       dag: child
@@ -1538,14 +1576,24 @@ params:
   - CHILD_PARAM: param
   - SHARED_PARAM: child
   - PASSED: ""
+`+tt.params+`
 consts:
   - child_const: child
   - shared_const: child
+  - callers_const: "${STEP_ENV}"
 env:
   - CHILD_ENV: env
   - SHARED_ENV: child
   - SSH_PORT: "`+sshChild.Port+`"
   - SMTP_PORT: "`+mailPort+`"
+  - SELF: "${SELF}"
+  - SELF_SUFFIX: "${SELF_SUFFIX}-x"
+  - SELF_DEFAULT: "${SELF_DEFAULT:-default}"
+  - CALLERS: "${STEP_ENV}"
+  - CALLERS_NESTED: "${CALLERS}-x"
+  - NESTED: "${CHILD_ENV}-x"
+  - NESTED_SECRET: "${CHILD_SECRET}-x"
+  - INHERITED: "${PARENT_ENV}"
 secrets:
   - {name: CHILD_SECRET, provider: env, key: CHILD_KEY}
   - {name: SHARED_SECRET, provider: env, key: CHILD_SHARED_KEY}

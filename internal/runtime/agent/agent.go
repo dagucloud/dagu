@@ -38,6 +38,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -3201,9 +3202,12 @@ func (a *Agent) buildSecretBaseDirs(ctx context.Context, envScope *cmnvalue.EnvS
 // withDeclaredValues returns ctx with the environment that the DAG-level fields
 // of the run resolve against. A child run in this process starts with the
 // environment of the step that calls it. The env, params, consts and secrets
-// that the child declares go on top; every other name keeps the value it has
-// for that step. secretEnvs are the resolved secrets of the child. A secret
-// without a value there stays unresolved rather than take the caller's value.
+// that the child declares go on top, with the values that its own steps see;
+// every other name keeps the value it has for the calling step. So does a name
+// whose declared value the child cannot resolve, such as REGION: ${REGION}.
+//
+// secretEnvs are the resolved secrets of the child. A secret without a value
+// there stays unresolved rather than take the caller's value.
 func withDeclaredValues(ctx context.Context, secretEnvs []string) context.Context {
 	rCtx := runtime.GetDAGContext(ctx)
 	env, ok := runtime.LookupEnv(ctx)
@@ -3211,26 +3215,54 @@ func withDeclaredValues(ctx context.Context, secretEnvs []string) context.Contex
 		return ctx
 	}
 	caller, child := env.DAG, rCtx.DAG
+	callerValues := runtime.ValueResolver(ctx)
+	childValues := runtime.ValueResolver(runtime.WithEnv(ctx, runtime.Env{Context: rCtx, Scope: rCtx.EnvScope}))
+
+	// resolve returns the value of a name that the child declares as text. It
+	// reports false when a reference is left in it and the caller has a value.
+	resolve := func(name, text string) (string, bool) {
+		ref := "${" + name + "}"
+		field := cmnvalue.WorkflowObjectField(name)
+		if value, err := childValues.String(ctx, ref, field); err == nil && !cmnvalue.HasAnyReference(value) {
+			return value, true
+		}
+		value, err := callerValues.String(ctx, ref, field)
+		return text, err != nil || value == ref
+	}
+
+	names := stringutil.KeyValuesToMap(slices.Concat(child.Params, child.Env))
+	merged := *caller
+	merged.Params = slices.Clone(caller.Params)
+	for name, text := range child.ParamsMap() {
+		if value, ok := resolve("params."+name, text); ok {
+			merged.Params = append(merged.Params, name+"="+value)
+		}
+	}
+	if len(child.Params) > 0 {
+		names[runenv.EnvKeyDAGParamsJSON], names[runenv.EnvKeyDAGParamsJSONCompat] = "", ""
+		if value, ok := resolve("params", child.ParamsJSON); ok {
+			merged.ParamsJSON = value
+		}
+	}
+	merged.Consts = make(map[string]any, len(caller.Consts)+len(child.Consts))
+	maps.Copy(merged.Consts, caller.Consts)
+	for name, value := range child.Consts {
+		if _, ok := resolve("consts."+name, ""); ok {
+			merged.Consts[name] = value
+		}
+	}
 
 	var declared []cmnvalue.EnvEntry
-	for name := range stringutil.KeyValuesToMap(slices.Concat(child.Params, child.Env, secretEnvs)) {
-		if entry, ok := rCtx.EnvScope.GetEntry(name); ok {
+	for name := range names {
+		entry, _ := rCtx.EnvScope.GetEntry(name)
+		if entry.Value, ok = resolve(name, entry.Value); ok {
 			declared = append(declared, entry)
 		}
 	}
-	env.Scope = env.Scope.Without(func(entry cmnvalue.EnvEntry) bool {
-		return slices.ContainsFunc(child.Secrets, func(ref secretref.Ref) bool { return ref.Name == entry.Key })
-	}).WithEnvEntries(declared)
-
-	merged := *caller
-	merged.Consts = make(map[string]any, len(caller.Consts)+len(child.Consts))
-	maps.Copy(merged.Consts, caller.Consts)
-	maps.Copy(merged.Consts, child.Consts)
-	merged.Params = slices.Concat(caller.Params, child.Params)
-	if len(child.Params) > 0 {
-		merged.ParamsJSON = child.ParamsJSON
-	}
 	env.DAG = &merged
+	env.Scope = env.Scope.WithEnvEntries(declared).Without(func(entry cmnvalue.EnvEntry) bool {
+		return slices.ContainsFunc(child.Secrets, func(ref secretref.Ref) bool { return ref.Name == entry.Key })
+	}).WithEntries(stringutil.KeyValuesToMap(secretEnvs), cmnvalue.EnvSourceSecret)
 	return runtime.WithEnv(ctx, env)
 }
 
