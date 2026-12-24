@@ -525,8 +525,14 @@ func (o *owner) settle() {
 		o.saved = err == nil
 	}
 	if o.idle == nil {
-		o.idle = time.AfterFunc(idleTimeout, func() {
+		var idle *time.Timer
+		idle = time.AfterFunc(idleTimeout, func() {
 			o.do(func() {
+				// A lease may have stopped this timer after it fired, and a
+				// later idle time started another.
+				if o.idle != idle {
+					return
+				}
 				o.idle = nil
 				if len(o.leases) == 0 && len(o.queue) == 0 {
 					o.stop()
@@ -534,6 +540,7 @@ func (o *owner) settle() {
 				}
 			})
 		})
+		o.idle = idle
 	}
 }
 
