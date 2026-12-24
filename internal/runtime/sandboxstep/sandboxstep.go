@@ -37,9 +37,6 @@ const (
 	// hostDir is the folder of the sandboxes of a host in its data
 	// directory.
 	hostDir = "sandboxes"
-	// maxRefusals bounds the refused destinations that the log of a step
-	// names (Spec 117, "Network").
-	maxRefusals = 100
 	// endRunTimeout bounds the wait of the end of a run for the owners of
 	// its sandboxes to delete them.
 	endRunTimeout = time.Minute
@@ -62,6 +59,8 @@ type Sandbox struct {
 	// exclude holds the excluded folders of dir.
 	exclude []string
 	log     io.Writer
+	// record keeps what the details of the step show of the sandbox.
+	record *runtime.SandboxRecord
 
 	// mu guards refused, the destinations that log named.
 	mu      sync.Mutex
@@ -81,6 +80,8 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
+	record := runtime.SandboxRecordFrom(ctx)
+	record.Asked(sb.Name, sb.Image)
 	if sb.Memory > cfg.Sandbox.MaxMemory {
 		return nil, fmt.Errorf("the sandbox asks for %s of memory, over the %s of sandbox.max_memory of this host",
 			sandbox.FormatSize(sb.Memory), sandbox.FormatSize(cfg.Sandbox.MaxMemory))
@@ -101,6 +102,8 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
+	img, digest := box.Image()
+	record.Opened(img, digest.String())
 	return &Sandbox{
 		box:     box,
 		env:     commandEnv(box.Env(), stepVariables(env.Scope)),
@@ -108,6 +111,7 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 		shares:  sharesOf(env),
 		exclude: sb.Exclude,
 		log:     log,
+		record:  record,
 		refused: map[string]bool{},
 	}, nil
 }
@@ -127,7 +131,10 @@ func (s *Sandbox) Command(ctx context.Context, extra []string, args []string) (*
 	cmd.Dir = s.dir
 	cmd.Exclude = s.exclude
 	cmd.Refused = s.logRefusal
-	cmd.Limited = func(text string) { _, _ = fmt.Fprintln(s.log, text) }
+	cmd.Limited = func(l guest.Limit) {
+		_, _ = fmt.Fprintln(s.log, l.Text)
+		s.record.Limited(l.Kind.String())
+	}
 	return cmd, nil
 }
 
@@ -138,16 +145,18 @@ func (s *Sandbox) Close() error {
 }
 
 // logRefusal writes a line to the step's log for a refused destination,
-// once for each, for up to maxRefusals destinations.
+// once for each, for up to runtime.MaxSandboxRefusals destinations, and
+// records it.
 func (s *Sandbox) logRefusal(r guest.Refusal) {
 	dest := net.JoinHostPort(r.Host, strconv.Itoa(r.Port))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.refused[dest] || len(s.refused) == maxRefusals {
+	if s.refused[dest] || len(s.refused) == runtime.MaxSandboxRefusals {
 		return
 	}
 	s.refused[dest] = true
 	_, _ = fmt.Fprintf(s.log, "The sandbox refused a connection to %s: %s\n", dest, r.Reason)
+	s.record.Refused(dest)
 }
 
 // Resolve returns sb with the references of its image and name resolved

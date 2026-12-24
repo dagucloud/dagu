@@ -133,8 +133,8 @@ func TestLogin(t *testing.T) {
 	})
 }
 
-// The log names each refused destination once, and at most maxRefusals of
-// them.
+// The log names each refused destination once, and at most
+// runtime.MaxSandboxRefusals of them.
 func TestLogRefusal(t *testing.T) {
 	var log bytes.Buffer
 	s := &Sandbox{log: &log, refused: map[string]bool{}}
@@ -145,8 +145,8 @@ func TestLogRefusal(t *testing.T) {
 	assert.Equal(t, "The sandbox refused a connection to 169.254.169.254:80: "+sandbox.ErrHostAddress.Error()+"\n"+
 		"The sandbox refused a connection to [2001:db8::1]:443: "+sandbox.ErrNotListed.Error()+"\n", log.String())
 
-	for port := range maxRefusals {
+	for port := range runtime.MaxSandboxRefusals {
 		s.logRefusal(guest.Refusal{Host: "10.0.0.1", Port: port + 1, Reason: sandbox.ErrPrivateAddress})
 	}
-	assert.Equal(t, maxRefusals, strings.Count(log.String(), "\n"))
+	assert.Equal(t, runtime.MaxSandboxRefusals, strings.Count(log.String(), "\n"))
 }

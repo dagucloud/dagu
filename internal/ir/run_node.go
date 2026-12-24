@@ -210,6 +210,8 @@ type Node struct {
 	// MCPRefused counts the calls of the latest attempt that the MCP
 	// gateway did not send to a server.
 	MCPRefused int `json:"mcpRefused,omitempty"`
+	// Sandbox is the sandbox of the step's latest attempt (Spec 117).
+	Sandbox *NodeSandbox `json:"sandbox,omitempty"`
 	// StdoutStart and StderrStart are the sizes of Stdout and Stderr when the
 	// latest execution started, in the status of the process that ran it. A
 	// stored status does not hold them.
@@ -240,6 +242,34 @@ func (c *NodeConnection) Clone() *NodeConnection {
 		return nil
 	}
 	clone := *c
+	return &clone
+}
+
+// NodeSandbox is what the details of a step show of the sandbox of its
+// attempt (Spec 117, "UI and REST API").
+type NodeSandbox struct {
+	// Name is the name of the sandbox, or empty for a sandbox of the run.
+	Name string `json:"name,omitempty"`
+	// Image is the image that the sandbox was made from, or, before the
+	// sandbox opened, the image that the step asked for.
+	Image string `json:"image,omitempty"`
+	// Digest is the digest of the image, once the sandbox opened.
+	Digest string `json:"digest,omitempty"`
+	// Refused holds the destinations that the sandbox refused, as host:port,
+	// as many as the step's log names.
+	Refused []string `json:"refused,omitempty"`
+	// Limits names each limit that the sandbox reached: memory or disk.
+	Limits []string `json:"limits,omitempty"`
+}
+
+// Clone returns a copy of s.
+func (s *NodeSandbox) Clone() *NodeSandbox {
+	if s == nil {
+		return nil
+	}
+	clone := *s
+	clone.Refused = slices.Clone(s.Refused)
+	clone.Limits = slices.Clone(s.Limits)
 	return &clone
 }
 
