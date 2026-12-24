@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // A sandbox of a run without an image is the sandbox of a run with the
@@ -73,7 +74,8 @@ func TestStepVariables(t *testing.T) {
 }
 
 // The shared paths come from Dagu. A step, or a .env file that a sandbox
-// writes, can set the variables that name them, but not what is shared.
+// writes, can set the variables that name them, but not what is shared. The
+// files of the attempt's identities are read-only.
 func TestSharesOf(t *testing.T) {
 	identity, err := runtime.NewIdentityDir()
 	require.NoError(t, err)
@@ -92,8 +94,9 @@ func TestSharesOf(t *testing.T) {
 		Identity:   &runtime.StepIdentity{Dir: identity, AttemptDir: attempt, ConfigDir: filepath.Join(identity.ConfigPath(), "step-1")},
 	}
 
-	assert.ElementsMatch(t, []string{
-		"/data/artifacts/run-1", "/data/work/run-1", "/repo", outputDir, attempt, identity.ConfigPath(),
+	assert.ElementsMatch(t, []owner.Share{
+		{Path: "/data/artifacts/run-1"}, {Path: "/data/work/run-1"}, {Path: "/repo"}, {Path: outputDir},
+		{Path: attempt, ReadOnly: true}, {Path: identity.ConfigPath()},
 	}, sharesOf(env))
 }
 
