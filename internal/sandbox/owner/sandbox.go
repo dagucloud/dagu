@@ -45,6 +45,12 @@ type Host struct {
 	// MaxDisk is sandbox.max_disk, in bytes. An image that takes more is
 	// refused.
 	MaxDisk int64
+	// MaxMemory is sandbox.max_memory, in bytes. A sandbox with more memory
+	// is refused, for a step and for a shell.
+	MaxMemory int64
+	// Namespaces tells that namespaces are on. A command that an error
+	// names then names the namespace of the sandbox.
+	Namespaces bool
 }
 
 // Request asks for the sandbox of a step.
@@ -117,7 +123,16 @@ func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, er
 		return nil, fmt.Errorf("identify the build of dagu: %w", err)
 	}
 	cfg.Build = build
-	ask := request{Lease: &leaseRequest{Build: build, Settings: set, Login: req.Login, MaxDisk: host.MaxDisk, Use: req.Use, Shell: shell}}
+	ask := request{Lease: &leaseRequest{
+		Build:      build,
+		Settings:   set,
+		Login:      req.Login,
+		MaxDisk:    host.MaxDisk,
+		MaxMemory:  host.MaxMemory,
+		Namespaces: host.Namespaces,
+		Use:        req.Use,
+		Shell:      shell,
+	}}
 	// A wait for an owner of another build is no attempt: that owner ends
 	// once the sandbox is idle.
 	for attempts := 0; attempts < maxAttempts; {
@@ -312,8 +327,8 @@ func settingsOf(sb ir.Sandbox, host Host) (settings, error) {
 	switch {
 	case sb.CPUs < 1 || sb.Memory < 1 || sb.Disk < 1:
 		return settings{}, fmt.Errorf("the sandbox needs CPUs, memory, and disk, got %d, %d, and %d", sb.CPUs, sb.Memory, sb.Disk)
-	case host.Dir == "" || host.MaxDisk < 1:
-		return settings{}, errors.New("the host has no folder or no disk space for sandboxes")
+	case host.Dir == "" || host.MaxDisk < 1 || host.MaxMemory < 1:
+		return settings{}, errors.New("the host has no folder, no disk space, or no memory for sandboxes")
 	}
 	if _, err := networkOf(sb.Network, host.DenyNetwork); err != nil {
 		return settings{}, err

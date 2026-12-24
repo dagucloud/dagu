@@ -238,8 +238,9 @@ otherwise its input, output, and error output are those of dagu.
 
 If there is no sandbox of the name, it makes one with the defaults of the field
 sandbox, from the image of --image if it is given, and says so. It takes a
-sandbox that runs or is stopped with the settings that it has. Dagu never
-deletes a sandbox by itself once a person opened a shell in it.`,
+sandbox that runs or is stopped with the settings that it has, but
+sandbox.deny_network of this host. Dagu never deletes a sandbox by itself once a
+person opened a shell in it.`,
 	}, []commandLineFlag{sandboxImageFlag}, sandboxShellArgs, runSandboxShell)
 }
 
@@ -316,7 +317,8 @@ func runShell(ctx context.Context, sb *owner.Sandbox, args []string, stdin, stdo
 	if tty {
 		notify = append(notify, resizeSignals...)
 	}
-	signals := make(chan os.Signal, 1)
+	// One place for each signal, so that none waits behind another.
+	signals := make(chan os.Signal, len(notify))
 	signal.Notify(signals, notify...)
 	defer signal.Stop(signals)
 	if tty {

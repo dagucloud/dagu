@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -25,8 +26,8 @@ import (
 
 // TestImage checks that a named sandbox keeps the image that it was made
 // from: a step with another image fails and names both images and the
-// command that deletes the sandbox, with the namespace when it is not the
-// default, and a step without an image uses the sandbox as it is. After a
+// command that deletes the sandbox, with its namespace while namespaces are
+// on, and a step without an image uses the sandbox as it is. After a
 // deletion, the next step makes the sandbox from its own image.
 func TestImage(t *testing.T) {
 	requireHost(t)
@@ -40,12 +41,16 @@ func TestImage(t *testing.T) {
 	_, err := owner.Open(ctx, host, other)
 	require.ErrorContains(t, err, "the sandbox image was made from the image "+alpine+", not "+busybox)
 	require.ErrorContains(t, err, `"dagu sandbox rm image" deletes it`)
+	namespaces := host
+	namespaces.Namespaces = true
+	_, err = owner.Open(ctx, namespaces, other)
+	require.ErrorContains(t, err, `"dagu sandbox rm --namespace default image" deletes it`)
 
 	team := named("image")
 	team.Namespace = "team"
 	require.NoError(t, open(t, team).Close())
 	team.Sandbox.Image = busybox
-	_, err = owner.Open(ctx, host, team)
+	_, err = owner.Open(ctx, namespaces, team)
 	require.ErrorContains(t, err, `"dagu sandbox rm --namespace team image" deletes it`)
 	require.NoError(t, owner.Delete(ctx, host, "team", "image"))
 
@@ -154,13 +159,14 @@ func TestStopAndDelete(t *testing.T) {
 	mustSh(t, sb, "echo kept > /root/file")
 	err := owner.Stop(ctx, host, "default", "manage")
 	require.ErrorIs(t, err, owner.ErrInUse)
-	assert.EqualError(t, err, "the sandbox is in use by 1 step")
+	assert.EqualError(t, err, "the sandbox is in use: 1 step runs in it")
 	require.ErrorIs(t, owner.Delete(ctx, host, "default", "manage"), owner.ErrInUse)
 	assert.Equal(t, "kept", mustSh(t, sb, "cat /root/file"), "the sandbox runs on")
 	require.NoError(t, sb.Close())
 
 	require.NoError(t, owner.Stop(ctx, host, "default", "manage"))
-	assert.Empty(t, owners(dir))
+	// The owner ends after its answer.
+	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
 	assert.Equal(t, owner.StateStopped, listed(t, "manage").State)
 	require.NoError(t, owner.Stop(ctx, host, "default", "manage"), "a stopped sandbox stops")
 
@@ -222,6 +228,123 @@ func TestDeleteRace(t *testing.T) {
 	}
 	close(stop)
 	wg.Wait()
+}
+
+// TestInUse checks that a stop and a deletion leave a sandbox as it is
+// while a shell is open in it, or a step waits for it, and say what uses
+// it.
+func TestInUse(t *testing.T) {
+	requireHost(t)
+	ctx := context.Background()
+	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: "default", Name: "in-use", Log: io.Discard})
+	require.NoError(t, err)
+	err = owner.Stop(ctx, host, "default", "in-use")
+	require.ErrorIs(t, err, owner.ErrInUse)
+	assert.EqualError(t, err, "the sandbox is in use: 1 shell is open in it")
+
+	// A step with other settings than the shell's waits until it ended.
+	// The disk of a sandbox on a Mac does not shrink, so the step keeps the
+	// disk of the shell.
+	var log syncBuffer
+	step := named("in-use")
+	step.Sandbox.CPUs, step.Sandbox.Disk = 1, ir.DefaultSandbox().Disk
+	step.Log = &log
+	waiting := openAsync(step)
+	eventually(t, time.Minute, func() bool { return strings.Contains(log.String(), "The step waits until it is idle.") },
+		"the step heard that it waits")
+	err = owner.Delete(ctx, host, "default", "in-use")
+	require.ErrorIs(t, err, owner.ErrInUse)
+	assert.EqualError(t, err, "the sandbox is in use: 1 shell is open in it, 1 step waits for it")
+
+	require.NoError(t, shell.Close())
+	sb := (<-waiting).get(t)
+	defer func() { _ = sb.Close() }()
+	assert.Equal(t, "1", mustSh(t, sb, "nproc"), "the step got the sandbox")
+}
+
+// TestShellDeny checks that a shell takes sandbox.deny_network of the
+// host, not the list that the sandbox has: one that runs with another list
+// restarts with the host's, with its files, once the step that uses it
+// ended, and a stopped one starts with it.
+func TestShellDeny(t *testing.T) {
+	requireHost(t)
+	ctx := context.Background()
+	denying := host
+	denying.DenyNetwork = []string{"mirror.gcr.io"}
+	reached := `for h in mirror.gcr.io gcr.io; do nc -z -w 5 $h 443 && echo $h; done`
+	sb := open(t, named("shell-deny"))
+	mustSh(t, sb, "echo kept > /root/file")
+
+	var log syncBuffer
+	shells := make(chan opened, 1)
+	go func() {
+		shell, err := owner.OpenShell(ctx, denying, owner.ShellRequest{Namespace: "default", Name: "shell-deny", Log: &log})
+		shells <- opened{shell, err}
+	}()
+	eventually(t, time.Minute, func() bool { return strings.Contains(log.String(), "The shell waits until it is idle.") },
+		"the shell heard that it waits")
+	require.NoError(t, sb.Close())
+	shell := (<-shells).get(t)
+	assert.Contains(t, log.String(), "Dagu restarts the sandbox with the sandbox.deny_network that this host has now, and keeps its files.")
+	assert.Equal(t, "gcr.io\nkept", mustSh(t, shell, reached+"; cat /root/file"))
+	require.NoError(t, shell.Close())
+
+	require.NoError(t, owner.Stop(ctx, host, "default", "shell-deny"))
+	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: "default", Name: "shell-deny", Log: io.Discard})
+	require.NoError(t, err)
+	defer func() { _ = shell.Close() }()
+	assert.Equal(t, "mirror.gcr.io\ngcr.io", mustSh(t, shell, reached))
+}
+
+// TestMaxMemory checks that sandbox.max_memory bounds the memory of every
+// sandbox, and that the error names both sizes: for a step that asks for
+// more, for a shell that would make a sandbox with the defaults, and for a
+// shell of a sandbox that has more memory than the host allows now.
+func TestMaxMemory(t *testing.T) {
+	requireHost(t)
+	ctx := context.Background()
+	small := host
+	small.MaxMemory = 512 << 20
+	_, err := owner.Open(ctx, small, named("max-memory"))
+	require.EqualError(t, err, "the sandbox asks for 1GiB of memory, over the 512MiB of sandbox.max_memory of this host")
+	_, err = owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: "default", Name: "max-memory-new", Log: io.Discard})
+	require.EqualError(t, err, "the sandbox asks for 4GiB of memory, over the 512MiB of sandbox.max_memory of this host")
+	assert.NoFileExists(t, filepath.Join(namedDir("max-memory-new"), "settings.json"), "no sandbox was made")
+
+	require.NoError(t, open(t, named("max-memory")).Close())
+	_, err = owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: "default", Name: "max-memory", Log: io.Discard})
+	require.EqualError(t, err, "the sandbox asks for 1GiB of memory, over the 512MiB of sandbox.max_memory of this host")
+}
+
+// TestDeleteStopped checks a step that asks for a stopped sandbox, whose
+// owner ended, while a person deletes it: the step gets the sandbox with
+// its files, which the deletion then finds in use, or a new sandbox after
+// the deletion, and never a part of the deleted one.
+func TestDeleteStopped(t *testing.T) {
+	requireHost(t)
+	ctx := context.Background()
+	dir := namedDir("delete-stopped")
+	for range 4 {
+		sb := open(t, named("delete-stopped"))
+		mustSh(t, sb, "echo kept > /root/file")
+		require.NoError(t, sb.Close())
+		require.NoError(t, owner.Stop(ctx, host, "default", "delete-stopped"))
+		eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
+
+		steps := openAsync(named("delete-stopped"))
+		err := owner.Delete(ctx, host, "default", "delete-stopped")
+		sb = (<-steps).get(t)
+		files := mustSh(t, sb, "cat /root/file 2>/dev/null || echo new")
+		switch {
+		case err == nil:
+			assert.Equal(t, "new", files, "the step came after the deletion")
+		case errors.Is(err, owner.ErrInUse):
+			assert.Equal(t, "kept", files, "the step came before the deletion")
+		default:
+			require.NoError(t, err)
+		}
+		require.NoError(t, sb.Close())
+	}
 }
 
 // listed returns the sandbox name of the namespace default as List shows

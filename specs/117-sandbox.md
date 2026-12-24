@@ -201,8 +201,8 @@ A named sandbox keeps the image that it was made from until it is deleted:
 - A step without `image` uses the sandbox with the image that it has.
 - A step with another `image` than the sandbox was made from fails before its
   command. The error names both images, and the command
-  `dagu sandbox rm NAME`, with `--namespace` for a namespace other than
-  `default`, after which the next step makes the sandbox from its own image.
+  `dagu sandbox rm NAME`, with `--namespace` while namespaces are on, after
+  which the next step makes the sandbox from its own image.
   Dagu never deletes a sandbox because a step asks for another image.
 
 A named sandbox has the other settings of the step that last started it. A step
@@ -475,7 +475,8 @@ is idle the longest. If none is idle, the step waits. Its log says why, and its
 timeout counts.
 
 A step whose `memory` is over `max_memory` fails before its command runs, and names
-both values.
+both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
+`max_memory`, or that would make one.
 
 ### Disk Space
 
@@ -515,7 +516,7 @@ working directory, logs, and artifacts.
 | `dagu sandbox check` | Says whether this host can run a sandbox. If not, it lists what is missing, prints the commands that add it, and exits with 1 |
 | `dagu sandbox ls` | Lists the named sandboxes: name, state, image, size, and last use. `--json` prints them as JSON |
 | `dagu sandbox shell NAME [-- COMMAND]` | Runs a shell, or the command, in the sandbox with a terminal, and exits with its exit code. If there is no sandbox of the name, it makes one and says so |
-| `dagu sandbox stop NAME` | Stops a sandbox and keeps its files. It fails when the sandbox is in use or a step waits for it |
+| `dagu sandbox stop NAME` | Stops a sandbox and keeps its files. It fails when the sandbox is in use or a step waits for it. If Dagu cannot save the files, the sandbox stops, and the command fails and says why |
 | `dagu sandbox rm NAME` | Deletes a sandbox and its files, sign-ins included. It fails when the sandbox is in use or a step waits for it |
 
 The commands act on the host that they run on, and need the rights of the user that
@@ -524,7 +525,9 @@ runs Dagu there. All but `check` take `--namespace`, like other commands.
 `shell` makes a sandbox with the defaults of [the field](#the-field-sandbox), and
 from the image of `--image` if it is given. A step that uses the sandbox later
 gives it its own settings. With `--image`, `shell` fails for a sandbox that was
-made from another image.
+made from another image. `shell` takes a sandbox with the settings that it has,
+but `sandbox.deny_network` of the configuration: like a step, it waits until a
+sandbox that runs with another one is idle, and Dagu then restarts the sandbox.
 
 `shell` starts in `/root`. It sees no working directory unless a step that runs or
 ran since the start of the sandbox shares one.

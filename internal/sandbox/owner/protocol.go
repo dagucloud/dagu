@@ -43,10 +43,17 @@ type leaseRequest struct {
 	// MaxDisk is sandbox.max_disk of the dagu that asks, which bounds a
 	// pull of the image.
 	MaxDisk int64 `json:"maxDisk"`
+	// MaxMemory is sandbox.max_memory of the dagu that asks, which bounds
+	// the memory of the sandbox.
+	MaxMemory int64 `json:"maxMemory"`
+	// Namespaces tells that namespaces are on, so that a command that an
+	// error names names the namespace of the sandbox.
+	Namespaces bool `json:"namespaces,omitempty"`
 	// Use is the step that asks, and is zero for a shell.
 	Use Use `json:"use"`
-	// Shell asks for the sandbox with the settings that it has, and marks
-	// it kept. Settings are those of a sandbox that the owner makes.
+	// Shell asks for the sandbox with the settings that it has, but Deny of
+	// Settings, and marks it kept. Settings are those of a sandbox that the
+	// owner makes.
 	Shell bool `json:"shell,omitempty"`
 }
 

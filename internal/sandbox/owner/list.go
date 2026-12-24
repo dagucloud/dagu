@@ -112,7 +112,7 @@ func readDirs(dir string) ([]string, error) {
 // readInfo reads the sandbox in dir. It fails with fs.ErrNotExist when the
 // folder holds no sandbox.
 func readInfo(dir string) (Info, error) {
-	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
+	data, err := os.ReadFile(filepath.Join(dir, settingsFile)) //nolint:gosec // in the folder of a sandbox
 	if err != nil {
 		return Info{}, err
 	}
@@ -139,7 +139,7 @@ func readInfo(dir string) (Info, error) {
 	if err != nil || !lives {
 		return info, err
 	}
-	data, err = os.ReadFile(filepath.Join(dir, stateFile))
+	data, err = os.ReadFile(filepath.Join(dir, stateFile)) //nolint:gosec // in the folder of a sandbox
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		// The owner has not written it yet.

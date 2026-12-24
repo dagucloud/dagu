@@ -58,9 +58,9 @@
 // it, which List trusts only while the owner holds its lock. Stop and
 // Delete ask the owner, which refuses while a step or a shell uses the
 // sandbox or waits for it, and otherwise ends; Delete removes the folder
-// of a sandbox without an owner itself. OpenShell is Open for a shell of a
-// person: it takes the sandbox with the settings that it has, and marks it
-// kept.
+// of a sandbox without an owner itself, through trash/. OpenShell is Open
+// for a shell of a person: it takes the sandbox with the settings that it
+// has, but the deny list of the host, and marks it kept.
 //
 //	sb, err := owner.OpenShell(ctx, host, req)
 //	cmd, err := sb.Shell(ctx, vars, args...)

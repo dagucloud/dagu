@@ -57,7 +57,7 @@ func Stop(ctx context.Context, host Host, namespace, name string) error {
 		case err != nil:
 			return err
 		case done.InUse != "":
-			return fmt.Errorf("%w by %s", ErrInUse, done.InUse)
+			return fmt.Errorf("%w: %s", ErrInUse, done.InUse)
 		case done.Missing:
 			return ErrNotFound
 		default:
@@ -93,7 +93,7 @@ func Delete(ctx context.Context, host Host, namespace, name string) error {
 			case err != nil:
 				return err
 			case done.InUse != "":
-				return fmt.Errorf("%w by %s", ErrInUse, done.InUse)
+				return fmt.Errorf("%w: %s", ErrInUse, done.InUse)
 			default:
 				deleted = !done.Missing
 			}

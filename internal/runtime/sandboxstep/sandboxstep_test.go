@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"io"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -26,21 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 )
-
-// A sandbox that asks for more memory than the host allows fails the step,
-// and the error names both sizes.
-func TestOpenRefusesMemory(t *testing.T) {
-	ctx := config.WithConfig(context.Background(), &config.Config{
-		SandboxEnabled: true,
-		Sandbox:        config.SandboxConfig{MaxMemory: 2 << 30},
-	})
-	step := ir.Step{Name: "build", Sandbox: &ir.Sandbox{Image: "alpine", CPUs: 1, Memory: 4 << 30, Disk: 1 << 30}}
-	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "memory"}, "run-1", "")
-	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
-
-	_, err := Open(ctx, io.Discard)
-	require.EqualError(t, err, "the sandbox asks for 4GiB of memory, over the 2GiB of sandbox.max_memory of this host")
-}
 
 // A sandbox of a run without an image is the sandbox of a run with the
 // default image, and a named one keeps none, so that it is used as it is. An

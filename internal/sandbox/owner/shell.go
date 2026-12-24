@@ -48,9 +48,11 @@ type ShellRequest struct {
 // OpenShell returns the named sandbox of req for a shell, which
 // Sandbox.Shell then runs. It makes a sandbox with the defaults of Spec 117
 // if there is none, and takes one that runs or is stopped with the
-// settings that it has: it never restarts a sandbox for a shell. It marks
-// the sandbox kept before it returns, which Dagu then never deletes by
-// itself.
+// settings that it has, but sandbox.deny_network of the host: a sandbox
+// that runs with another deny list restarts once it is idle, as for a
+// step. Like a step, the shell is refused when the memory of the sandbox
+// is over sandbox.max_memory. It marks the sandbox kept before it returns,
+// which Dagu then never deletes by itself.
 func OpenShell(ctx context.Context, host Host, req ShellRequest) (*Sandbox, error) {
 	sb := ir.DefaultSandbox()
 	sb.Name, sb.Image = req.Name, req.Image

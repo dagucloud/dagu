@@ -85,10 +85,6 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sb.Memory > cfg.Sandbox.MaxMemory {
-		return nil, fmt.Errorf("the sandbox asks for %s of memory, over the %s of sandbox.max_memory of this host",
-			sandbox.FormatSize(sb.Memory), sandbox.FormatSize(cfg.Sandbox.MaxMemory))
-	}
 	login, err := loginFor(ctx, sb.Image)
 	if err != nil {
 		return nil, err
@@ -230,6 +226,8 @@ func HostOf(cfg *config.Config) owner.Host {
 		Dir:         filepath.Join(cfg.Paths.HostDataDir(), hostDir),
 		DenyNetwork: cfg.Sandbox.DenyNetwork,
 		MaxDisk:     cfg.Sandbox.MaxDisk,
+		MaxMemory:   cfg.Sandbox.MaxMemory,
+		Namespaces:  cfg.NamespacesEnabled,
 	}
 }
 

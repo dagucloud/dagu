@@ -29,7 +29,6 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
@@ -340,10 +339,7 @@ func (o *owner) serveLease(conn net.Conn, req *leaseRequest) {
 	o.do(func() { o.enqueue(l) })
 	_, _ = io.Copy(io.Discard, conn)
 	cancel()
-	o.do(func() {
-		o.release(l)
-		_ = conn.Close()
-	})
+	o.do(func() { o.release(l) })
 }
 
 func (o *owner) enqueue(l *lease) {
@@ -380,10 +376,7 @@ func (o *owner) advance() {
 		}
 		if o.record == nil || !o.record.Settings.equal(want) {
 			if len(o.leases) > 0 {
-				if !l.told {
-					l.told = true
-					o.note(l, "The sandbox is in use with other settings. The step waits until it is idle.")
-				}
+				o.tellWaiting(l)
 				return
 			}
 			if err := o.change(l, want); err != nil {
@@ -412,44 +405,81 @@ func (o *owner) advance() {
 // wanted returns the settings that the lease l asks of the sandbox. A
 // sandbox keeps the image that it was made from: a lease without an image
 // takes it, and one with another image is refused. A shell takes the
-// settings that the sandbox has.
+// settings that the sandbox has, but sandbox.deny_network of the host,
+// which binds every sandbox. Settings with more memory than
+// sandbox.max_memory are refused.
 func (o *owner) wanted(l *lease) (settings, error) {
 	want := l.req.Settings
-	if o.record == nil {
-		want.Image = cmp.Or(want.Image, defaultImage)
-		return want, nil
-	}
-	have := o.record.Settings
 	switch {
-	case want.Image != "" && want.Image != have.Image:
-		return settings{}, o.otherImage(want.Image)
+	case o.record == nil:
+		want.Image = cmp.Or(want.Image, defaultImage)
+	case want.Image != "" && want.Image != o.record.Settings.Image:
+		return settings{}, o.otherImage(l, want.Image)
 	case l.req.Shell:
-		return have, nil
+		deny := want.Deny
+		want = o.record.Settings
+		want.Deny = deny
+	default:
+		want.Image = o.record.Settings.Image
 	}
-	want.Image = have.Image
+	if want.Memory > l.req.MaxMemory {
+		return settings{}, fmt.Errorf("the sandbox asks for %s of memory, over the %s of sandbox.max_memory of this host",
+			sandbox.FormatSize(want.Memory), sandbox.FormatSize(l.req.MaxMemory))
+	}
 	return want, nil
 }
 
-// otherImage is the error of a lease of the image want, which the sandbox
-// was not made from. It names the command that deletes the sandbox.
-func (o *owner) otherImage(want string) error {
+// otherImage is the error of the lease l of the image want, which the
+// sandbox was not made from. It names the command that deletes the sandbox,
+// with its namespace while namespaces are on.
+func (o *owner) otherImage(l *lease, want string) error {
 	rm := "dagu sandbox rm " + o.cfg.Name
-	if o.cfg.Namespace != namespace.DefaultName {
+	if l.req.Namespaces {
 		rm = "dagu sandbox rm --namespace " + o.cfg.Namespace + " " + o.cfg.Name
 	}
 	return fmt.Errorf("the sandbox %s was made from the image %s, not %s. Dagu does not replace a sandbox for another image; %q deletes it, and the next step makes it from its own image",
 		o.cfg.Name, o.record.Settings.Image, want, rm)
 }
 
+// tellWaiting tells the lease l, and those behind it in the queue, why they
+// wait, once each: l waits until the sandbox is idle, to restart it with
+// other settings.
+func (o *owner) tellWaiting(l *lease) {
+	for _, q := range o.queue {
+		switch {
+		case q.told:
+		case q == l:
+			o.note(q, fmt.Sprintf("The sandbox is in use with other settings. The %s waits until it is idle.", user(q)))
+		default:
+			o.note(q, fmt.Sprintf("A %s before this one waits until the sandbox is idle, to restart it with other settings. The %s waits for its turn.", user(l), user(q)))
+		}
+		q.told = true
+	}
+}
+
+// user names what the lease l is for: a step or a shell.
+func user(l *lease) string {
+	if l.req.Shell {
+		return "shell"
+	}
+	return "step"
+}
+
 // change gives the idle sandbox the settings want of l: it makes a
 // sandbox that the folder does not hold, and restarts one with its files.
 func (o *owner) change(l *lease, want settings) error {
 	if o.record != nil {
-		o.stop()
+		// run tells l of a save that failed, which stop recorded.
+		_ = o.stop()
 		if err := o.writeRecord(record{Settings: want, Digest: o.record.Digest}); err != nil {
 			return err
 		}
-		o.note(l, "Dagu restarts the sandbox with the settings of this step, and keeps its files.")
+		with := "the settings of this step"
+		if l.req.Shell {
+			// A shell changes nothing but what the host denies.
+			with = "the sandbox.deny_network that this host has now"
+		}
+		o.note(l, fmt.Sprintf("Dagu restarts the sandbox with %s, and keeps its files.", with))
 		return nil
 	}
 	images, err := image.Open(o.cfg.Images, l.req.MaxDisk)
@@ -610,17 +640,20 @@ func (o *owner) forget() {
 	o.machine, o.streams, o.atLimit = nil, nil, nil
 }
 
-// stop saves and stops the sandbox if it runs.
-func (o *owner) stop() {
+// stop saves and stops the sandbox if it runs. A save that fails stops the
+// sandbox too, and is recorded for the step that starts it next, and
+// returned.
+func (o *owner) stop() error {
 	o.awaitSave()
 	if o.machine == nil {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 	defer cancel()
 	err := o.machine.Stop(ctx)
 	o.forget()
 	o.saved(err)
+	return err
 }
 
 // kill ends the sandbox without a save if it runs, for what deletes its
@@ -724,8 +757,11 @@ func (o *owner) reply(l *lease, rep reply) {
 	_ = writeFrame(l.conn, rep)
 }
 
-// release ends a lease whose client closed its connection.
+// release ends a lease whose client closed its connection, and closes the
+// connection before it starts the sandbox for a lease that waits, so that
+// the client does not wait for that.
 func (o *owner) release(l *lease) {
+	_ = l.conn.Close()
 	if i := slices.Index(o.queue, l); i >= 0 {
 		o.queue = slices.Delete(o.queue, i, i+1)
 		if i == 0 {
@@ -771,7 +807,9 @@ func (o *owner) settle() {
 	case o.saving != nil || o.ending():
 		// What is due follows the end of the save, or of the sandbox.
 	case o.retired || o.idle.over:
-		o.stop()
+		// The step that starts the sandbox next hears of a save that
+		// failed, which stop recorded.
+		_ = o.stop()
 		o.end(nil)
 	case o.idle.saveDue:
 		o.idle.saveDue = false
@@ -802,7 +840,7 @@ func (o *owner) startIdle() *idleTime {
 // reaches runsc too, as at a shutdown of the host, can end the sandbox
 // before the save; the next step then hears what its files may lack.
 func (o *owner) terminate() {
-	o.stop()
+	_ = o.stop()
 	o.end(nil)
 }
 
@@ -828,10 +866,10 @@ func (o *owner) stopFor(conn net.Conn, req *stopRequest) {
 			answer(reply{Error: err.Error()})
 			return
 		}
-	} else {
-		// A save that fails is recorded for the step that starts the
-		// sandbox next.
-		o.stop()
+	} else if err := o.stop(); err != nil {
+		o.end(nil)
+		answer(reply{Error: fmt.Sprintf("the sandbox stopped, but Dagu could not save its files, which may lack the changes of steps since the last save: %v", err)})
+		return
 	}
 	// The owner takes no connection once the client hears the answer, so
 	// that the client knows any owner that it reaches then to be new.
@@ -839,10 +877,10 @@ func (o *owner) stopFor(conn net.Conn, req *stopRequest) {
 	answer(reply{Stopped: done})
 }
 
-// users tells what uses the sandbox or waits for it, or is empty when
-// nothing does.
+// users tells what uses the sandbox and what waits for it, or is empty
+// when nothing does.
 func (o *owner) users() string {
-	var steps, shells, waiting int
+	var steps, shells, waitingSteps, waitingShells int
 	for _, l := range o.leases {
 		if l.req.Shell {
 			shells++
@@ -851,8 +889,12 @@ func (o *owner) users() string {
 		}
 	}
 	for _, l := range o.queue {
-		if l.ctx.Err() == nil {
-			waiting++
+		switch {
+		case l.ctx.Err() != nil:
+		case l.req.Shell:
+			waitingShells++
+		default:
+			waitingSteps++
 		}
 	}
 	var parts []string
@@ -860,9 +902,10 @@ func (o *owner) users() string {
 		n             int
 		one, multiple string
 	}{
-		{steps, "1 step", "%d steps"},
-		{shells, "1 shell", "%d shells"},
-		{waiting, "1 more that waits for it", "%d more that wait for it"},
+		{steps, "1 step runs in it", "%d steps run in it"},
+		{shells, "1 shell is open in it", "%d shells are open in it"},
+		{waitingSteps, "1 step waits for it", "%d steps wait for it"},
+		{waitingShells, "1 shell waits for it", "%d shells wait for it"},
 	} {
 		switch {
 		case c.n == 1:
@@ -871,7 +914,7 @@ func (o *owner) users() string {
 			parts = append(parts, fmt.Sprintf(c.multiple, c.n))
 		}
 	}
-	return strings.Join(parts, " and ")
+	return strings.Join(parts, ", ")
 }
 
 // status is what state.json holds while the owner lives.
