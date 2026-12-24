@@ -42,10 +42,11 @@ Not implemented yet:
   sign-in, for the CLIs but Claude Code, Codex, and Gemini: their own error
   stands.
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
-  neither visible nor changed, for a process that holds a folder of the working
-  directory and moves to a mount namespace of its own: it finds the host's
-  folder there once its command ended and no process is left in the mount
-  namespace of the command (#5668).
+  neither visible nor changed, for a process outside the mount namespace of a
+  command that holds a folder of its working directory, such as a process that
+  moved to a mount namespace of its own, or one of another step that opened the
+  folder through a process of the command: it finds the host's folder there
+  once no process is left in the mount namespace of the command (#5668).
 
 ## Scope
 
@@ -306,12 +307,14 @@ the sandbox: not what Dagu shares for another step, which runs now or ran before
 and not the host's folder below an excluded one. The shares last while the command
 runs, for it and the processes that it starts. A folder that the sandbox lacked on
 the way to a shared path is there while a command uses the path. A program of
-another step that runs at the same time reaches the shares through the processes
-of the command, which it sees.
+another step reaches the shares of a command through the processes of the
+command, which it sees: while the command runs, and after it through a process
+that the command left running and that holds a folder or a file of a share.
 
 A step that starts or ends does not disturb the open files of another. A process
-that a command leaves running keeps the files of the host that it holds open. On
-macOS, they fail once no command uses their folder.
+that a command leaves running keeps the folders and files of the host that it
+holds, such as its working directory, with what the host adds to such a folder
+later. On macOS, they fail once no command uses their folder.
 
 A sandbox does not check what a command writes in the working directory. A later
 step on the host that runs a program from there, or that uses a file there as
