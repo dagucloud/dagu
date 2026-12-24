@@ -33,7 +33,8 @@ Implemented so far, with the switch on:
   reaches, which leaves out the handlers of failure, abort, and wait. It does
   not look for the shell and the commands of a sandboxed `run` step on the
   host.
-- The details of a step of [UI and REST API](#ui-and-rest-api).
+- The details of a step of [UI and REST API](#ui-and-rest-api), except those
+  of a body step of `foreach`, which show no sandbox.
 
 Not implemented yet:
 
