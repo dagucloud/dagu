@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -718,6 +719,78 @@ steps:
 			logs := readLogs(t, th.Config.Paths.LogDir)
 			require.Contains(t, logs, "copy ******* again *******")
 			require.NotContains(t, logs, "paexpanded")
+		})
+	}
+}
+
+// The status of a run holds a secret that a step passes to a child only masked.
+// A retry gives the child the real value, and finds the child again by its ID.
+func TestSecretMaskedInChildParams(t *testing.T) {
+	const value = "s3cret-value"
+	for name, tc := range map[string]struct {
+		step     string
+		children int
+		newRuns  bool // A repeated call starts a new child run each time.
+	}{
+		"Call":     {children: 1},
+		"Parallel": {step: "parallel: {items: ['${DB_PW}', plain], max_concurrent: 1}", children: 2},
+		"Repeat":   {step: "repeat_policy: {repeat: while, exit_code: [1], limit: 2, interval_sec: 0}", children: 2, newRuns: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			th := test.SetupCommand(t)
+			t.Setenv("DB_PW", value)
+			seen := filepath.Join(t.TempDir(), "seen")
+			child := test.ForOS(
+				fmt.Sprintf("echo \"$PW\" >> %s\nexit 1", test.PosixQuote(test.ShellPath(seen))),
+				fmt.Sprintf("Add-Content -Path %s -Value $env:PW\nexit 1", test.PowerShellQuote(seen)),
+			)
+			th.CreateDAGFile(t, "pass_secret.yaml", fmt.Sprintf(`secrets: [{name: DB_PW, provider: env, key: DB_PW}]
+steps:
+  - name: call
+    action: dag.run
+    with: {dag: child, params: {PW: "${DB_PW}"}}
+    %s
+---
+name: child
+params: [{name: PW, default: ""}]
+steps:
+  - name: show
+    run: |
+%s
+    with:
+      shell: %s
+`, tc.step, indentTestScript(child, 6), test.ForOS("sh", "powershell")))
+
+			dagRunID := uuid.Must(uuid.NewV7()).String()
+			childIDs := func() []string {
+				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef("pass_secret", dagRunID))
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(th.Context)
+				require.NoError(t, err)
+				stored, err := json.Marshal(status)
+				require.NoError(t, err)
+				require.NotContains(t, string(stored), value)
+
+				runs := slices.Concat(status.Nodes[0].SubRunsRepeated, status.Nodes[0].SubRuns)
+				ids := make([]string, len(runs))
+				for i, run := range runs {
+					require.Contains(t, run.Params, "*******")
+					ids[i] = run.DAGRunID
+				}
+				return ids
+			}
+
+			require.Error(t, th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", dagRunID, "pass_secret"}}))
+			started := childIDs()
+			require.Len(t, started, tc.children)
+			require.Error(t, th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id", dagRunID, "pass_secret"}}))
+			if retried := childIDs(); !tc.newRuns {
+				require.Equal(t, started, retried)
+			}
+
+			data, err := os.ReadFile(seen)
+			require.NoError(t, err)
+			require.Equal(t, slices.Repeat([]string{value}, 2*tc.children), strings.Fields(string(data)))
 		})
 	}
 }
