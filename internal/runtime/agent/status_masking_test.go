@@ -57,6 +57,29 @@ func TestMaskNodeSecretsMasksStatusDetailLabels(t *testing.T) {
 	assert.Equal(t, ir.NodeFailed, node.StatusDetails[0].Status)
 }
 
+// The masked records are copies: the run keeps the ones it passed in.
+func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
+	t.Parallel()
+
+	masker := newStatusSecretMasker([]string{`TOKEN=very"secret`})
+	require.NotNil(t, masker)
+	children := []ir.SubDAGRun{
+		{DAGRunID: "child-1", DAGName: "child", Params: `TOKEN="very\"secret" REGION="eu"`, ParallelItem: `very"secret`},
+		{DAGRunID: "child-2", DAGName: "child", Params: `REGION="us"`, ParallelItem: "us"},
+	}
+	node := &ir.Node{SubRuns: children, SubRunsRepeated: children}
+
+	maskNodeSecrets(masker, node)
+
+	want := []ir.SubDAGRun{
+		{DAGRunID: "child-1", DAGName: "child", Params: `TOKEN="*******" REGION="eu"`, ParallelItem: "*******"},
+		{DAGRunID: "child-2", DAGName: "child", Params: `REGION="us"`, ParallelItem: "us"},
+	}
+	assert.Equal(t, want, node.SubRuns)
+	assert.Equal(t, want, node.SubRunsRepeated)
+	assert.Contains(t, children[0].Params, "secret")
+}
+
 func TestMaskNodeSecretsMasksAgentSession(t *testing.T) {
 	t.Parallel()
 
