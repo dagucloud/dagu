@@ -28,9 +28,11 @@ import (
 // started.
 var ErrStoppedBeforeStart = errors.New("step stopped before its command started")
 
-// Process is a started process of a step.
+// Process is a process of a step. A process in a sandbox can still be
+// starting.
 type Process interface {
-	// Wait waits for the process to end.
+	// Wait waits for the process to end, and reports a process that did not
+	// start.
 	Wait() error
 	// Stop sends the process the signal of req, or kills it.
 	Stop(req cmdutil.StopRequest) error
@@ -84,27 +86,90 @@ func (p *Host) Stop(req cmdutil.StopRequest) error {
 	return err
 }
 
-// sandboxed is a process in the sandbox of a step.
+// sandboxed is a process in the sandbox of a step. Its command starts in
+// the background, since the sandbox can answer the start late or never,
+// and no caller may wait for that.
 type sandboxed struct {
+	// ctx is the context of the step, for the log.
+	ctx context.Context
 	cmd *guest.Cmd
+	// endStart ends the start with its cause.
+	endStart context.CancelCauseFunc
+
+	// mu orders a stop with the end of the start.
+	mu sync.Mutex
+	// started is closed once the start ended, and startErr tells how.
+	started  chan struct{}
+	startErr error
+	// stop is the latest termination that came while the command started.
+	stop *cmdutil.StopRequest
 }
 
-// StartSandboxed starts cmd, a command of the sandbox of a step.
-func StartSandboxed(cmd *guest.Cmd) (Process, error) {
-	if err := cmd.Start(); err != nil {
-		return nil, err
+// StartSandboxed starts cmd, a command of the sandbox of a step, and returns
+// at once. A termination while the command starts ends the start, and Wait
+// returns ErrStoppedBeforeStart, unless the command started at that moment:
+// then the command gets the signal of the termination. Another signal is
+// lost, as for a process that does not exist yet. ctx is the context of the
+// step.
+func StartSandboxed(ctx context.Context, cmd *guest.Cmd) Process {
+	start, endStart := context.WithCancelCause(context.Background())
+	p := &sandboxed{ctx: ctx, cmd: cmd, endStart: endStart, started: make(chan struct{})}
+	go p.start(start)
+	return p
+}
+
+// start starts the command, and stops a command that started as a
+// termination came.
+func (p *sandboxed) start(ctx context.Context) {
+	err := p.cmd.StartContext(ctx)
+	p.endStart(nil)
+	p.mu.Lock()
+	p.startErr = err
+	close(p.started)
+	stop := p.stop
+	p.mu.Unlock()
+	if err != nil || stop == nil {
+		return
 	}
-	return sandboxed{cmd: cmd}, nil
+	if err := p.signal(*stop); err != nil {
+		logger.Warn(p.ctx, "Failed to stop the command of the step, which started as the stop came", tag.Error(err))
+	}
 }
 
-func (p sandboxed) Wait() error {
+func (p *sandboxed) Wait() error {
+	<-p.started
+	if p.startErr != nil {
+		return p.startErr
+	}
 	return p.cmd.Wait()
 }
 
-// Stop signals the process group of the command as a stop on a Unix host
+// Stop ends the start of the command on a termination, and signals the
+// command once it runs.
+func (p *sandboxed) Stop(req cmdutil.StopRequest) error {
+	p.mu.Lock()
+	select {
+	case <-p.started:
+		p.mu.Unlock()
+		// A command that did not start has nothing to stop.
+		if p.startErr != nil {
+			return nil
+		}
+		return p.signal(req)
+	default:
+	}
+	if req.Intent.IsTermination() {
+		p.stop = &req
+		p.endStart(ErrStoppedBeforeStart)
+	}
+	p.mu.Unlock()
+	return nil
+}
+
+// signal signals the process group of the command as a stop on a Unix host
 // does: with the signal of a graceful request, SIGTERM if it has none, and
 // with SIGKILL otherwise.
-func (p sandboxed) Stop(req cmdutil.StopRequest) error {
+func (p *sandboxed) signal(req cmdutil.StopRequest) error {
 	var sig os.Signal = syscall.SIGKILL
 	if !req.Intent.IsForce() {
 		sig = syscall.SIGTERM

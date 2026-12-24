@@ -707,7 +707,7 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	var start func() (stepprocess.Process, error)
 	if boxed != nil {
 		boxed.Stdout = stdout
-		start = func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(boxed) }
+		start = func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, boxed), nil }
 	} else if start, err = e.hostStart(ctx, cfg, args, stdin, stdout, tw, at, usage, gateway, turn); err != nil {
 		e.exitCode = 1
 		_ = cleanupStdoutSpool(stdout)

@@ -160,6 +160,11 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		e.exitCode = 124 // Standard timeout exit code
 		return ctx.Err()
 	case err := <-waitDone:
+		if errors.Is(err, stepprocess.ErrStoppedBeforeStart) {
+			// The stop came while the command started in a sandbox: no
+			// command ran, as for a stop before the start.
+			return err
+		}
 		if err != nil {
 			e.exitCode = exitCodeFromError(err)
 			if tail := e.stderrTail.Tail(); tail != "" {
@@ -203,7 +208,7 @@ func (e *commandExecutor) prepareInSandbox(ctx context.Context) (func() (steppro
 	cmd.Stdin = e.config.Stdin
 	cmd.Stdout = e.config.Stdout
 	cmd.Stderr = e.config.Stderr
-	return func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(cmd) }, nil
+	return func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil }, nil
 }
 
 func (e *commandExecutor) SetStdout(out io.Writer) {
