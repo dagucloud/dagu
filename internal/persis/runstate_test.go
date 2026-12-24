@@ -196,7 +196,7 @@ func TestAttemptDelegatesStateOperations(t *testing.T) {
 	require.NoError(t, stateAttempt.WriteStepMessages(ctx, "step-1", messages))
 	gotMessages, err := stateAttempt.ReadStepMessages(ctx, "step-1")
 	require.NoError(t, err)
-	cancelled, err := stateAttempt.CancelRequested(ctx)
+	cancelled, _, err := stateAttempt.Commands(ctx)
 	require.NoError(t, err)
 	require.False(t, cancelled)
 	require.NoError(t, stateAttempt.Close(ctx))

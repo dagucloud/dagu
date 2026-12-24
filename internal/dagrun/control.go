@@ -5,7 +5,9 @@ package dagrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
@@ -14,40 +16,106 @@ import (
 )
 
 // A stop sets what the run should be. That is a level: sending it again changes
-// nothing.
+// nothing. A rerun names the failure that it is about, so that sending it again
+// changes nothing either.
 const (
-	commandSet  = "set"
-	desiredStop = "stop"
+	commandSet   = "set"
+	desiredStop  = "stop"
+	commandRerun = "rerun"
 )
 
 // Reasons of a refused command.
 const (
-	refusedEnded       = "ended"
-	refusedUnsupported = "unsupported"
+	// RefusedEnded tells that the steps of the run have ended.
+	RefusedEnded = "ended"
+	// RefusedStale tells that the failure is not the latest result of its step.
+	RefusedStale = "stale"
+	// RefusedQueued tells that the step already waits to run again.
+	RefusedQueued = "queued"
+	// RefusedConsumed tells that a later step used the result of the step.
+	RefusedConsumed = "consumed"
+	// RefusedStopping tells that the run is being stopped, or was.
+	RefusedStopping = "stopping"
+	// RefusedWaiting tells that the run waits for a person.
+	RefusedWaiting = "waiting"
+	// RefusedUnsupported tells that the owner cannot apply the command.
+	RefusedUnsupported = "unsupported"
+)
+
+// MaxAnswers is how many of its latest answers a run keeps, and how many reruns
+// can wait for their answer, so that none is dropped before its sender reads it.
+const MaxAnswers = 32
+
+var (
+	// ErrCommandPending reports that the owner has not answered in time. It
+	// still can.
+	ErrCommandPending = errors.New("the DAG-run has not answered the command yet")
+	// ErrCommandUnsupported reports an owner that does not read commands, as one
+	// that an older version started.
+	ErrCommandUnsupported = errors.New("the DAG-run does not take commands")
+	// ErrStepsEnded reports a run that starts no step anymore but has not parked.
+	ErrStepsEnded = errors.New("the steps of the DAG-run have ended")
 )
 
 // Command asks the owner of a DAG-run to change it. A running run is owned by
 // its process, and a parked one, which waits or has finished, by whoever
 // changes it next.
 type Command struct {
-	ID      string    `json:"id"`
-	Op      string    `json:"op"`
-	Desired string    `json:"desired,omitempty"`
-	At      time.Time `json:"at"`
+	ID      string `json:"id"`
+	Op      string `json:"op"`
+	Desired string `json:"desired,omitempty"`
+	Target  Target `json:"target,omitzero"`
+	RerunOptions
+	Actor string    `json:"actor,omitempty"`
+	At    time.Time `json:"at"`
+}
+
+// Target names the failure of a step that a command is about.
+type Target struct {
+	// Run is the finished child run that holds the step, or empty for a step of
+	// the run that gets the command.
+	Run  string `json:"run,omitempty"`
+	Step string `json:"step"`
+	// Failure is the ir.FailureID of the failure.
+	Failure string `json:"failure"`
+}
+
+// RerunOptions holds the choices of a person who runs a failed step again.
+type RerunOptions struct {
+	// IncludeDownstream also resets the later steps. In a running run, those
+	// that the failure blocked follow in any case.
+	IncludeDownstream bool `json:"includeDownstream,omitempty"`
+	// BypassPreconditions skips the preconditions of the steps that are reset.
+	BypassPreconditions bool `json:"bypassPreconditions,omitempty"`
 }
 
 // NewStopCommand returns a command that stops a DAG-run.
 func NewStopCommand(at time.Time) (Command, error) {
+	return newCommand(Command{Op: commandSet, Desired: desiredStop, At: at})
+}
+
+// NewRerunCommand returns a command that runs a failed step again.
+func NewRerunCommand(target Target, opts RerunOptions, actor string, at time.Time) (Command, error) {
+	return newCommand(Command{Op: commandRerun, Target: target, RerunOptions: opts, Actor: actor, At: at})
+}
+
+func newCommand(cmd Command) (Command, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
 		return Command{}, fmt.Errorf("generate command ID: %w", err)
 	}
-	return Command{ID: id.String(), Op: commandSet, Desired: desiredStop, At: at}, nil
+	cmd.ID = id.String()
+	return cmd, nil
 }
 
 // Stops reports whether the command asks the run to stop.
 func (c Command) Stops() bool {
 	return c.Op == commandSet && c.Desired == desiredStop
+}
+
+// Reruns reports whether the command asks to run a failed step again.
+func (c Command) Reruns() bool {
+	return c.Op == commandRerun
 }
 
 // ControlLog holds the commands sent to the run of an attempt until their
@@ -73,17 +141,45 @@ func AnswerCommands(status *ir.DAGRunStatus, commands []Command, now time.Time) 
 	for _, cmd := range commands {
 		answer := ir.CommandAnswer{ID: cmd.ID, Verdict: ir.CommandApplied}
 		switch {
+		case Answered(status.Answers, cmd):
+			continue
+		case cmd.Reruns():
+			answer = RefuseParked(cmd, status.Status)
 		case !cmd.Stops():
-			answer.Verdict, answer.Reason = ir.CommandRefused, refusedUnsupported
+			answer.Verdict, answer.Reason = ir.CommandRefused, RefusedUnsupported
 		case status.Status.IsSuccess():
-			answer.Verdict, answer.Reason = ir.CommandRefused, refusedEnded
+			answer.Verdict, answer.Reason = ir.CommandRefused, RefusedEnded
 		case status.Status == ir.Waiting:
 			AbortWaiting(status, stringutil.FormatTime(now))
 		case StopEndsParked(status):
 			status.Status = ir.Aborted
 		}
-		status.Answers = append(status.Answers, answer)
+		status.Answers = AddAnswer(status.Answers, answer)
 	}
+}
+
+// RefuseParked returns the answer to a rerun of a step of a run that parked with
+// status.
+func RefuseParked(cmd Command, status ir.Status) ir.CommandAnswer {
+	reason := RefusedEnded
+	if status == ir.Aborted {
+		reason = RefusedStopping
+	} else if status == ir.Waiting {
+		reason = RefusedWaiting
+	}
+	return ir.CommandAnswer{ID: cmd.ID, Verdict: ir.CommandRefused, Reason: reason}
+}
+
+// AddAnswer returns answers with answer, without the oldest when they are too
+// many.
+func AddAnswer(answers []ir.CommandAnswer, answer ir.CommandAnswer) []ir.CommandAnswer {
+	answers = append(slices.Clone(answers), answer)
+	return answers[max(0, len(answers)-MaxAnswers):]
+}
+
+// Answered reports whether answers holds the answer to cmd.
+func Answered(answers []ir.CommandAnswer, cmd Command) bool {
+	return slices.ContainsFunc(answers, func(answer ir.CommandAnswer) bool { return answer.ID == cmd.ID })
 }
 
 // StopEndsParked reports whether a stop changes the parked run: it waits for a
