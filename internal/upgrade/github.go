@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,9 @@ const (
 	githubAPIURL = "https://api.github.com/repos/dagucloud/dagu/releases"
 
 	defaultTimeout = 30 * time.Second
+
+	releasesPerPage = 10
+	maxReleasePages = 10
 )
 
 // Release represents a GitHub release.
@@ -74,22 +78,33 @@ func (c *GitHubClient) GetLatestRelease(ctx context.Context, includePreRelease b
 		return &release, nil
 	}
 
-	var releases []Release
-	err := backoff.Retry(ctx, func(ctx context.Context) error {
-		resp, err := c.client.R().SetContext(ctx).SetResult(&releases).
-			SetQueryParam("per_page", "10").Get(githubAPIURL)
+	for page := 1; page <= maxReleasePages; page++ {
+		var releases []Release
+		err := backoff.Retry(ctx, func(ctx context.Context) error {
+			resp, err := c.client.R().SetContext(ctx).SetResult(&releases).
+				SetQueryParam("per_page", strconv.Itoa(releasesPerPage)).
+				SetQueryParam("page", strconv.Itoa(page)).
+				Get(githubAPIURL)
+			if err != nil {
+				return err
+			}
+			return classifyResponse(resp)
+		}, policy, isRetriableError)
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("failed to fetch releases: %w", err)
 		}
-		return classifyResponse(resp)
-	}, policy, isRetriableError)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch releases: %w", err)
-	}
 
-	for i := range releases {
-		if !releases[i].Draft {
-			return &releases[i], nil
+		for i := range releases {
+			if releases[i].Draft {
+				continue
+			}
+			if _, err := ParseVersion(releases[i].TagName); err == nil {
+				return &releases[i], nil
+			}
+		}
+
+		if len(releases) < releasesPerPage {
+			break
 		}
 	}
 

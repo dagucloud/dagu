@@ -18,11 +18,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-resty/resty/v2"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1423,6 +1425,83 @@ func TestGetLatestRelease(t *testing.T) {
 			t.Errorf("GetLatestRelease().TagName = %q, want %q", result.TagName, "v1.30.3")
 		}
 	})
+}
+
+func TestGetLatestReleaseSkipsOtherTags(t *testing.T) {
+	others := func(n int) []Release {
+		tags := []string{"desktop-stable", "desktop-preview", "helm-dagu-2.0.12", "sandbox-vm"}
+		releases := make([]Release, n)
+		for i := range releases {
+			releases[i] = Release{TagName: tags[i%len(tags)]}
+		}
+		return releases
+	}
+
+	tests := []struct {
+		name         string
+		releases     []Release
+		want         string
+		wantRequests int
+	}{
+		{
+			name:         "same page",
+			releases:     append(others(4), Release{TagName: "v2.32.0", Draft: true}, Release{TagName: "v2.32.0-beta.1"}, Release{TagName: "v2.31.1"}),
+			want:         "v2.32.0-beta.1",
+			wantRequests: 1,
+		},
+		{
+			name:         "later page",
+			releases:     append(others(23), Release{TagName: "v2.31.1"}),
+			want:         "v2.31.1",
+			wantRequests: 3,
+		},
+		{
+			name:         "no version on any page",
+			releases:     others(12),
+			wantRequests: 2,
+		},
+		{
+			name:         "page limit",
+			releases:     append(others(100), Release{TagName: "v2.31.1"}),
+			wantRequests: 10,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var requests int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests++
+				perPage, err := strconv.Atoi(r.URL.Query().Get("per_page"))
+				if err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				page := 1
+				if p := r.URL.Query().Get("page"); p != "" {
+					page, err = strconv.Atoi(p)
+					if err != nil {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+				}
+				start := min((page-1)*perPage, len(tt.releases))
+				end := min(start+perPage, len(tt.releases))
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(tt.releases[start:end])
+			}))
+			defer server.Close()
+
+			release, err := newTestGitHubClient(server.URL).GetLatestRelease(context.Background(), true)
+			if tt.want == "" {
+				require.ErrorContains(t, err, "no releases found")
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, release.TagName)
+			}
+			assert.Equal(t, tt.wantRequests, requests)
+		})
+	}
 }
 
 func TestGetChecksums(t *testing.T) {
