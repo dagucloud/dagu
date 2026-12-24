@@ -67,9 +67,6 @@ type Node struct {
 	// resumesRetry reports that the node runs a retry its policy scheduled in an
 	// earlier attempt of this run. Step-retry plans set it.
 	resumesRetry bool
-	// earlierChildRuns reports that the recorded child runs are those of an
-	// earlier attempt of this run.
-	earlierChildRuns bool
 	// preconditionCancel interrupts the running precondition check.
 	preconditionCancel context.CancelFunc
 	// cmdReturned reports that the command of the latest attempt returned.
@@ -1574,20 +1571,25 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 }
 
 // keepChildRuns records the child runs of previous, the state of the node in an
-// earlier attempt, until the node starts.
+// earlier attempt, until the node starts or ends without starting.
 func (n *Node) keepChildRuns(previous NodeState) {
 	n.SetSubRuns(previous.SubRuns)
 	n.AddSubRunsRepeated(previous.SubRunsRepeated...)
-	n.earlierChildRuns = true
 }
 
 // start marks the node as running, without the child runs of an earlier attempt.
 func (n *Node) start() {
-	if n.earlierChildRuns {
-		n.clearSubRuns()
-		n.earlierChildRuns = false
-	}
+	n.dropEarlierChildRuns()
 	n.SetStatus(ir.NodeRunning)
+}
+
+// dropEarlierChildRuns drops the child runs of an earlier attempt. A node
+// records child runs only after it gets a start time, so child runs on a node
+// without one are from an earlier attempt, also after a reload from the store.
+func (n *Node) dropEarlierChildRuns() {
+	if state := n.State(); state.StartedAt.IsZero() && len(state.SubRuns) > 0 {
+		n.clearSubRuns()
+	}
 }
 
 // ResetForRerun returns the node to its declared definition so it can execute

@@ -2036,6 +2036,11 @@ func settleBlockedNodes(ctx context.Context, plan *Plan, nodes []*Node) {
 // skipped after a skipped dependency. A dependency that is not routed leaves
 // the decision to routing (Spec 040), which needs every dependency finished.
 func isReady(ctx context.Context, plan *Plan, node *Node) bool {
+	defer func() {
+		if node.State().Status != ir.NodeNotStarted {
+			node.dropEarlierChildRuns()
+		}
+	}()
 	routing := false
 	for _, depID := range plan.Dependencies(node.id) {
 		dep := plan.GetNode(depID)
