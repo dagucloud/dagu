@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -37,8 +38,37 @@ func sandboxProgram(args []string) (int, bool) {
 	case takeMode:
 		takeInit()
 		return 0, true
+	case shmMode:
+		return shmMain(), true
 	}
 	return 0, false
+}
+
+// shmMain writes as many MiB of shared memory of System V as its argument
+// names, in segments of 1 MiB, which keep the memory once the program
+// ends. The kernel of the VM refuses a segment larger than its memory.
+func shmMain() int {
+	mib, err := strconv.Atoi(os.Args[2])
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	for range mib {
+		id, err := unix.SysvShmGet(unix.IPC_PRIVATE, 1<<20, unix.IPC_CREAT|0o600)
+		if err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		mem, err := unix.SysvShmAttach(id, 0, 0)
+		if err != nil {
+			fmt.Println(err)
+			return 1
+		}
+		for i := 0; i < len(mem); i += os.Getpagesize() {
+			mem[i] = 1
+		}
+	}
+	return 0
 }
 
 // dialMain connects to the Unix socket that its argument names, and copies

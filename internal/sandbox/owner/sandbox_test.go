@@ -606,8 +606,9 @@ func TestRunSandbox(t *testing.T) {
 
 // TestMemoryLimit checks that a process that takes the sandbox over its
 // memory is killed, that the error of its command names the limit, and
-// that the sandbox ends when the memory stays over it, with its files
-// saved but those in memory. The next command waits for the end.
+// that the sandbox ends when files in memory, which no kill frees, keep it
+// over the limit, with its files saved but those in memory. The next
+// command waits for the end.
 func TestMemoryLimit(t *testing.T) {
 	requireHost(t)
 	req := named("memory")
@@ -627,33 +628,42 @@ func TestMemoryLimit(t *testing.T) {
 	}
 	assert.Equal(t, "alive", mustSh(t, sb, "echo alive"))
 
-	// Files in memory are no process to kill, so the sandbox ends. It saves
-	// first what no save holds yet: /root/file, and a large file, which
-	// makes the save at the limit of gVisor last.
+	// The sandbox saves first what no save holds yet: /root/file, and a
+	// large file, which makes the save at the limit of gVisor last.
 	mustSh(t, sb, "head -c 1048576000 /dev/urandom > /root/big && echo kept > /root/file")
-	err = fillMemory(t, sb, 1, 300)
-	require.Error(t, err)
+	out, err = fillMemory(t, sb, 1, 300)
+	require.Error(t, err, out)
 	for _, text := range memoryEnd {
 		assert.Contains(t, err.Error(), text)
 	}
 	awaitLimitEnd(t, dir)
 	// The next command waits for the end, and starts the sandbox again
-	// without the files in memory.
-	assert.Equal(t, "kept 1048576000 empty",
-		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) $(test -e /mnt/fill/1 || echo empty)"))
+	// without the shared memory.
+	assert.Equal(t, "kept 1048576000 "+noSharedMemory,
+		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) "+sharedMemory))
 	assert.NotContains(t, log.String(), "may lack changes")
 }
 
-// fillMemory runs a command in sb whose writers each write mib MiB to a
-// file in /mnt/fill, a file system in memory, at once, and then sleeps. It
-// returns the error of the command. The command mounts the file system in
-// a user namespace of its own, as it has no right to mount in the sandbox.
-func fillMemory(t *testing.T, sb *owner.Sandbox, writers, mib int) error {
+const (
+	// shmMode runs the build of the tests for Linux as a program in a
+	// sandbox that writes as many MiB of shared memory of System V as its
+	// argument names. The memory outlasts the program, and no kill frees
+	// it: only a program that removes it, or the end of the sandbox.
+	shmMode = "sandbox-test-shm"
+	// sharedMemory tells, in a script, how many segments of shared memory
+	// of System V the sandbox has: noSharedMemory for none.
+	sharedMemory   = "$(ipcs -m -u | grep 'segments allocated')"
+	noSharedMemory = "segments allocated 0"
+)
+
+// fillMemory runs a command in sb whose writers each write mib MiB of
+// shared memory of System V at once, and then sleeps. It returns the output
+// and the error of the command.
+func fillMemory(t *testing.T, sb *owner.Sandbox, writers, mib int) (string, error) {
 	t.Helper()
-	_, err := sh(t, sb, fmt.Sprintf("mkdir -p /mnt/fill && unshare -Urm sh -c 'mount -t tmpfs -o size=1g tmpfs /mnt/fill && "+
-		"for i in $(seq %d); do dd if=/dev/zero of=/mnt/fill/$i bs=1M count=%d 2>/dev/null & done; wait; sleep 60'",
-		writers, mib))
-	return err
+	program := guestTests(t)
+	return sh(t, sb, fmt.Sprintf("for i in $(seq %d); do %s %s %d & done; wait; sleep 60", writers, program, shmMode, mib),
+		t.TempDir(), program)
 }
 
 // TestDiskLimit checks that a write past the disk of the sandbox fails as

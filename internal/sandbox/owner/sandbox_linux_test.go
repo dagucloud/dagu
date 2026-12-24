@@ -47,6 +47,15 @@ func awaitLimitEnd(t *testing.T, dir string) {
 		"the processes of the sandbox ended")
 }
 
+// guestTests returns the build of these tests that runs as a program in a
+// sandbox: this one.
+func guestTests(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	return exe
+}
+
 // hostShares returns how many folders and files the host shares with the
 // sandbox in dir: the mounts in its folder of shares, in the mount
 // namespace of its owner.
