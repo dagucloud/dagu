@@ -246,8 +246,9 @@ func (c *Cmd) Run() error {
 }
 
 // Signal sends sig to the process group of the command in the sandbox. It
-// returns os.ErrProcessDone after the command ended. Like Wait, it can wait
-// for init, until ten seconds after ctx is done.
+// returns os.ErrProcessDone after the command ended or its stream closed;
+// Wait tells how the command ended. If init does not read, Signal blocks
+// until ten seconds after ctx is done.
 func (c *Cmd) Signal(sig os.Signal) error {
 	number, err := linuxSignal(sig)
 	if err != nil {
@@ -277,13 +278,9 @@ func (c *Cmd) send(m wire.Message) error {
 	if err == nil || errors.Is(err, wire.ErrInvalid) {
 		return err
 	}
-	// The stream closed: init reported the end of the command before it
-	// closed the stream, or the sandbox ended. receive tells which.
-	<-c.done
-	if _, exited := errors.AsType[*ExitError](c.result); exited || c.result == nil {
-		return os.ErrProcessDone
-	}
-	return c.result
+	// The stream closed, and init ends what the command started when it
+	// loses the stream. Wait tells how the command ended.
+	return os.ErrProcessDone
 }
 
 // receive reads what init sends until the command exits or the stream

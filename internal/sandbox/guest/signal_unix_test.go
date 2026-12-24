@@ -48,8 +48,9 @@ func TestSignal(t *testing.T) {
 	assert.ErrorIs(t, cmd.Signal(syscall.SIGTERM), os.ErrProcessDone)
 }
 
-// TestSignalAfterExit sends a signal after init reported the end of the
-// command and closed the stream, before the host read the report.
+// TestSignalAfterExit sends a signal from the writer of the output, after
+// init reported the end of the command and closed the stream, before the
+// host read the report.
 func TestSignalAfterExit(t *testing.T) {
 	t.Parallel()
 
@@ -57,14 +58,14 @@ func TestSignalAfterExit(t *testing.T) {
 	host, initEnd := socketPair(t)
 	cmd := guest.Command(context.Background(), host, "true")
 	cmd.Dir = "/work"
-	// The host reads the report only once the output was written.
-	written := make(chan struct{})
+	closed := make(chan struct{})
+	signalled := make(chan error, 1)
 	cmd.Stdout = writerFunc(func(p []byte) (int, error) {
-		<-written
+		<-closed
+		signalled <- cmd.Signal(syscall.SIGTERM)
 		return len(p), nil
 	})
 	init := wire.NewWriter(initEnd)
-	closed := make(chan struct{})
 	go func() {
 		defer close(closed)
 		_, _ = wire.NewInitReader(initEnd).Read()
@@ -74,10 +75,12 @@ func TestSignalAfterExit(t *testing.T) {
 		assert.NoError(t, initEnd.Close())
 	}()
 	require.NoError(t, cmd.Start())
-	<-closed
-	// Signal finds the stream closed while the host still writes the output.
-	time.AfterFunc(100*time.Millisecond, func() { close(written) })
-	assert.ErrorIs(t, cmd.Signal(syscall.SIGTERM), os.ErrProcessDone)
+	select {
+	case err := <-signalled:
+		assert.ErrorIs(t, err, os.ErrProcessDone)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "Signal waits for the writer that called it")
+	}
 	assert.NoError(t, cmd.Wait())
 }
 
