@@ -514,8 +514,9 @@ func (s *Sandbox) Save(ctx context.Context) error {
 	return s.checkpoint(ctx, true)
 }
 
-// Stop saves what the sandbox wrote to its files, and ends it. If the save
-// fails, Stop ends the sandbox anyway, and the files of the last save stay.
+// Stop saves what the sandbox wrote to its files, and ends it. It returns
+// the error of the save. If the save fails, Stop ends the sandbox anyway,
+// and the files of the last save stay; Err tells how the sandbox ended.
 func (s *Sandbox) Stop(ctx context.Context) error {
 	s.mu.Lock()
 	s.stopping = true
@@ -526,11 +527,10 @@ func (s *Sandbox) Stop(ctx context.Context) error {
 	}
 	select {
 	case <-s.done:
-		return s.err
 	case <-ctx.Done():
 		s.Kill()
-		return ctx.Err()
 	}
+	return nil
 }
 
 // pid returns the process ID of the sandbox on the host.

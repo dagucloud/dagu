@@ -196,7 +196,10 @@ same owners and modes, and does not find what they deleted.
 
 If a sandbox ends without a stop, because Dagu was killed or the host lost power,
 it can come back without some or all of the changes that steps made to its files
-since it last stopped. Files of the working directory are not affected.
+since it last stopped. Files of the working directory are not affected. If Dagu
+could not save the files when the sandbox was last idle or stopped, it comes back
+with those of an earlier save, and the log of the step that starts it next says
+so.
 
 When a step ends, Dagu ends the processes that it started, as on the host. If the
 process of a run ends without ending its steps, the commands of those steps end

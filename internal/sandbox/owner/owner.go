@@ -307,9 +307,7 @@ func (o *owner) advance() {
 func (o *owner) change(l *lease) error {
 	want := l.req.Settings
 	if o.record != nil && o.record.Settings.Image == want.Image {
-		if err := o.stop(); err != nil {
-			return err
-		}
+		o.stop()
 		if err := o.writeRecord(record{Settings: want, Digest: o.record.Digest}); err != nil {
 			return err
 		}
@@ -402,6 +400,9 @@ func (o *owner) run(l *lease, note func(string)) error {
 	if err := m.Discarded(); err != nil {
 		note(fmt.Sprintf("The kept files of the sandbox could not be read, so Dagu made it anew from its image: %v", err))
 	}
+	if why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile)); err == nil {
+		note(fmt.Sprintf("Dagu could not save the files of the sandbox when it was last idle, so it has those of an earlier save: %s", why))
+	}
 	o.machine, o.saved = m, false
 	o.streams = make(chan net.Conn, 4)
 	go o.acceptStreams(m, o.streams, egress.New(network))
@@ -424,15 +425,35 @@ func (o *owner) machineEnded(m machine) {
 }
 
 // stop saves and stops the sandbox if it runs.
-func (o *owner) stop() error {
+func (o *owner) stop() {
 	if o.machine == nil {
-		return nil
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 	defer cancel()
 	err := o.machine.Stop(ctx)
 	o.machineEnded(o.machine)
-	return err
+	o.saveDone(err)
+}
+
+// saveDone records how a save of the sandbox ended. A save that failed is
+// recorded in the folder of the sandbox, for the start that follows, also
+// in another owner, to tell the step that the sandbox has the files of an
+// earlier save; a save that succeeds removes the record.
+func (o *owner) saveDone(err error) {
+	path := filepath.Join(o.cfg.Dir, unsavedFile)
+	if err == nil {
+		err = os.Remove(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
+	} else {
+		o.log.Print(err)
+		err = fileutil.WriteFileAtomic(path, []byte(err.Error()), fileMode)
+	}
+	if err != nil {
+		o.log.Printf("record how the save of the sandbox ended: %v", err)
+	}
 }
 
 func (o *owner) refuse(l *lease, err error) {
@@ -481,24 +502,26 @@ func (o *owner) settle() {
 		return
 	}
 	if o.retired {
-		o.end(o.stop())
+		o.stop()
+		o.end(nil)
 		return
 	}
 	if o.machine != nil && !o.saved {
+		// A save that fails is tried again after the next event, and at the
+		// latest by the stop.
 		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
 		err := o.machine.Save(ctx)
 		cancel()
-		if err != nil {
-			o.log.Print(err)
-		}
-		o.saved = true
+		o.saveDone(err)
+		o.saved = err == nil
 	}
 	if o.idle == nil {
 		o.idle = time.AfterFunc(idleTimeout, func() {
 			o.do(func() {
 				o.idle = nil
 				if len(o.leases) == 0 && len(o.queue) == 0 {
-					o.end(o.stop())
+					o.stop()
+					o.end(nil)
 				}
 			})
 		})

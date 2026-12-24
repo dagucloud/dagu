@@ -41,6 +41,7 @@ import (
 //	owner.sock     where the owner takes connections
 //	owner.log      what the owner and runsc print
 //	settings.json  the settings and the image digest of its files
+//	unsaved        why the last save failed, until a save succeeds
 //	sandbox/       the files of the sandbox, which its kind keeps
 const (
 	imagesDir     = "images"
@@ -53,6 +54,7 @@ const (
 	socketFile    = "owner.sock"
 	logFile       = "owner.log"
 	settingsFile  = "settings.json"
+	unsavedFile   = "unsaved"
 	sandboxDir    = "sandbox"
 
 	dirMode  = 0o700

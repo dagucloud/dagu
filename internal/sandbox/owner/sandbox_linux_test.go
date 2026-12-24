@@ -450,6 +450,37 @@ func TestDamagedSave(t *testing.T) {
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
 
+// TestFailedSave checks that a sandbox whose files Dagu could not save
+// comes back as it was saved before, and that the next step hears of it,
+// also from another owner.
+func TestFailedSave(t *testing.T) {
+	requireHost(t)
+	dir := namedDir("failed-save")
+	sb := open(t, named("failed-save"))
+	mustSh(t, sb, "echo saved > /root/file")
+	closeAndSave(t, sb, dir)
+
+	sb = open(t, named("failed-save"))
+	mustSh(t, sb, "echo lost > /root/file")
+	// A file in place of the folder of saves fails each save.
+	saves := filepath.Join(dir, "sandbox", "saves")
+	require.NoError(t, os.Rename(saves, saves+".away"))
+	require.NoError(t, os.WriteFile(saves, nil, 0o600))
+	require.NoError(t, sb.Close())
+	eventually(t, testIdle+time.Minute, func() bool { return len(owners(dir)) == 0 },
+		"the owner of an idle sandbox ended")
+	require.NoError(t, os.Remove(saves))
+	require.NoError(t, os.Rename(saves+".away", saves))
+
+	var log syncBuffer
+	req := named("failed-save")
+	req.Log = &log
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Contains(t, log.String(), "could not save the files of the sandbox")
+	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
+}
+
 // opened is the outcome of an Open.
 type opened struct {
 	sb  *owner.Sandbox

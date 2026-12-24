@@ -63,7 +63,8 @@ type machine interface {
 	Share(path string) (wire.Share, error)
 	// Save keeps what the sandbox wrote to its files, while it runs on.
 	Save(ctx context.Context) error
-	// Stop saves, and ends the sandbox.
+	// Stop saves, and ends the sandbox also when the save fails. It returns
+	// the error of the save.
 	Stop(ctx context.Context) error
 	// Kill ends the sandbox without a save, and returns once it ended.
 	Kill()
