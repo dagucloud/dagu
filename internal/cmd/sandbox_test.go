@@ -6,6 +6,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -48,6 +49,9 @@ func TestSandboxCommandOff(t *testing.T) {
 // host, by the exact name of the namespace and until its last sandbox is
 // deleted. A shell makes no sandbox in a namespace that does not exist.
 func TestSandboxDeletedNamespace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
+	}
 	t.Parallel()
 	h := newSandboxesHome(t, true)
 	box := makeSandbox(t, h, "gone", "old")
