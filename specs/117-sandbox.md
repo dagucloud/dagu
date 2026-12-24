@@ -25,9 +25,9 @@ Implemented so far, with the switch on:
   [Hosts](#hosts) without `dagu sandbox check`, the keys `max_memory`,
   `max_disk`, and `deny_network` of [Configuration](#configuration), and the
   errors of these. `max_disk` refuses only an image that does not fit in it.
-  A step with another `image` still replaces a named sandbox. A shared path
-  that passes through any symbolic link is still refused, not only one that
-  passes through a link in a folder that was shared with a sandbox.
+  A step with another `image` still replaces a named sandbox. On the paths of
+  [Files](#files), every symbolic link still counts as one in a folder that was
+  shared with a sandbox, also one that the user made.
 - `dagu dry` reports each `harness.run` step with a sandbox that the dry run
   reaches, which leaves out the handlers of failure, abort, and wait. It does
   not look for the shell and the commands of a sandboxed `run` step on the
@@ -44,7 +44,8 @@ Not implemented yet:
 - [Commands](#commands), and [UI and REST API](#ui-and-rest-api).
 - The sockets and named pipes of shared folders of [Files](#files).
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
-  not visible: a command still sees it below `/.dagu/shares` (#5611).
+  neither visible nor changed: a command still sees and changes it below
+  `/.dagu/shares` (#5611).
 
 ## Scope
 
@@ -263,9 +264,11 @@ that lies in a folder that Dagu shared with a sandbox before, in any run, fails
 the step, since a program in that sandbox can have made it to reach another folder
 of the host. The error names the link. The same holds for each other path that a
 step shares, and for each file or folder that Dagu opens or creates on the host
-for a sandboxed step, such as its `stdin` file and the files of its `stdout` and
-`stderr`. Nor can a shared path be the root folder, or `/proc`, `/sys`, `/dev`,
-or `/.dagu`, or lie in one of them. Such a path fails the step.
+for a sandboxed step, such as its `stdin` file, the files of its `stdout` and
+`stderr`, and the file of an output with `from: file`. For a DAG with a sandboxed
+step, Dagu does not load a dotenv file whose path passes through such a link, and
+logs a warning. Nor can a shared path be the root folder, or `/proc`, `/sys`,
+`/dev`, or `/.dagu`, or lie in one of them. Such a path fails the step.
 
 A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
