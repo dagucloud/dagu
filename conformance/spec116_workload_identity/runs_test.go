@@ -206,8 +206,9 @@ steps:
 	code, body := s.do(t, http.MethodPost, "/dags/etl/enqueue", `{"dagRunId":"queued"}`)
 	require.Equal(t, http.StatusOK, code, body)
 	require.Eventually(t, func() bool {
-		_, body = s.do(t, http.MethodGet, "/dag-runs/nightly/queued", "")
-		return strings.Contains(body, `"statusLabel":"succeeded"`)
+		_, body := s.do(t, http.MethodGet, "/dag-runs/nightly/queued", "")
+		var answer struct{ DAGRunDetails struct{ StatusLabel string } }
+		return json.Unmarshal([]byte(body), &answer) == nil && answer.DAGRunDetails.StatusLabel == "succeeded"
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not succeed")
 	check("queued")
 }
