@@ -3510,12 +3510,9 @@ Review the script and run it, then give the role the permissions that the DAG ne
 | `this server does not have the keys that Dagu Cloud has for it` | Restore the data directory that has the keys, or have an owner of the Dagu Cloud workspace allow the new key on the page that the message names |
 | `the clock of this server is wrong` | Set the clock. The server then sends its keys by itself |
 | `unknown field "identity"` | This Dagu is too old. Upgrade the server and every worker before a DAG names an identity |
-| `identity token denied: this worker sent no credential that the coordinator accepts` | Give the worker a credential, then start the run again. Best: run `dagu worker invite` on the coordinator's host, and set `worker.invite` on the worker. With own certificates, set `peer.client_ca_file` on the coordinator, and `peer.cert_file` and `peer.key_file` on the worker. Or set `peer.token` on the worker to the coordinator's peer token |
 | `the DAG uses an identity, so the matching workers must support it: upgrade older ones` | Upgrade the workers: a run with `identity` goes only to a worker that knows the key. A run from a queue does not fail. It stays `queued` until such a worker is up |
 
 A Dagu server and its workers are one trust domain. Whoever can write a DAG on the server — through the UI, the API, git sync, an inline spec, or shell access to the server or a worker — can get a token for any of the server's DAGs. Moving every run to workers does not change this: a worker's labels are not bound to its certificate, and a step can read the worker's credential. To separate teams, use separate Dagu servers.
-
-Identities with workers need `coordinator.require_token: true`, or own certificates with `peer.client_ca_file`. Otherwise anyone who reaches the coordinator's port can dispatch a DAG, and a worker with a credential runs it and gets tokens for it. Set `coordinator.require_token` once every worker has joined with an invite or sends the peer token: any other worker, also one with an own certificate, can then make no call.
 
 ---
 

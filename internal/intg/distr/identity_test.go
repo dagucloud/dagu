@@ -66,14 +66,9 @@ func newIdentityVault(t *testing.T, secret string) *identityVault {
 }
 
 // withIdentity connects the servers to Dagu Cloud, without which they sign no
-// identity token, and gives the workers a credential, without which they get
-// none.
+// identity token.
 func withIdentity(t *testing.T) fixtureOption {
-	connected := withConfigMutator(func(c *config.Config) { test.ConnectToCloud(t, c) })
-	return func(c *fixtureConfig) {
-		connected(c)
-		c.workerCredential = true
-	}
+	return withConfigMutator(func(c *config.Config) { test.ConnectToCloud(t, c) })
 }
 
 // A run on a worker reads its secret with an identity whose token the

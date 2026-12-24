@@ -56,19 +56,6 @@ func (cli *clientImpl) MintIdentityToken(ctx context.Context, owner serviceregis
 	return resp, nil
 }
 
-// noCredential refuses a worker without a credential, and says how to give it
-// one. A coordinator without a peer CA serves its own certificates and no
-// invites.
-func (h *Handler) noCredential() error {
-	remedy := "Run 'dagu worker invite' on the coordinator's host, and set worker.invite on the worker"
-	if h.peerCA == nil {
-		remedy = "Set peer.client_ca_file on the coordinator, and peer.cert_file and peer.key_file on the worker"
-	}
-	return status.Errorf(codes.PermissionDenied,
-		"%s: this worker sent no credential that the coordinator accepts. %s. Or set peer.token on the worker to the coordinator's peer.token, by default the content of coordinator/peer-token in its data directory",
-		identityTokenDenied, remedy)
-}
-
 // identityRun is a run on a worker as the coordinator's records hold it.
 type identityRun struct {
 	identity.Run
@@ -115,11 +102,6 @@ func (h *Handler) identitySigner(ctx context.Context) (*identity.Signer, error) 
 func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.MintIdentityTokenRequest) (*coordinatorv1.MintIdentityTokenResponse, error) {
 	if req.GetConnection() == "" && req.GetProvider() == "" {
 		return nil, status.Error(codes.InvalidArgument, "connection or provider is required")
-	}
-	// A claim token is no credential: with coordinator.require_token off,
-	// whoever reaches the port can claim a run.
-	if !callerAuthenticated(ctx) {
-		return nil, h.noCredential()
 	}
 	ctx, run, err := h.identityRun(ctx, req)
 	if err != nil {

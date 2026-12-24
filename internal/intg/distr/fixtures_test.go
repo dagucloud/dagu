@@ -60,9 +60,6 @@ type fixtureConfig struct {
 	zombieDetectionInterval time.Duration
 	workerWaitTimeout       time.Duration
 	schedulerLog            bool
-	// workerCredential makes the workers send the peer token. Without it, they
-	// connect without a credential, as those of a default Helm install do.
-	workerCredential bool
 }
 
 type procConfig struct {
@@ -289,9 +286,6 @@ func newTestFixture(t *testing.T, yaml string, opts ...fixtureOption) *testFixtu
 		workerMaxActiveRuns: cfg.workerMaxActiveRuns,
 	}
 
-	if cfg.workerCredential {
-		f.coordinatorClient = coord.GetAuthenticatedClient(t)
-	}
 	if cfg.schedulerLog {
 		f.schedulerLog = &logBuffer{}
 	}

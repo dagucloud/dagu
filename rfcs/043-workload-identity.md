@@ -443,11 +443,7 @@ new RPC, `MintIdentityToken`.
 
 - **Authorization** is that of `ResolveConnectionToken`: the attempt was
   dispatched to this worker, proven by its claim token or worker
-  certificate. On top of that, the caller must prove a credential, whatever
-  `coordinator.require_token` says: a worker certificate, the peer token, or
-  a client certificate that `peer.client_ca_file` verified. A claim token
-  proves none when the peer token is not required, since whoever reaches the
-  port can claim a run.
+  certificate.
 - **Per step,** as Spec 103 fetches a step's secrets: the DAG snapshot's
   step names or inherits the identity, and neither the attempt nor the
   step has a final status. A secret's request names no step and needs only
@@ -762,13 +758,8 @@ connections.
   its coordinator can mint.** All workers and the server share that
   credential, so a compromised worker can start any DAG, be given the run,
   and get its tokens. The same holds for an inline spec in any namespace,
-  or with any workspace label. A coordinator that accepts calls without a
-  credential trusts everyone who reaches its port: such a caller gets no
-  token itself, but can dispatch a DAG to a worker that does. Identities
-  with workers need `coordinator.require_token: true`, or own certificates
-  with `peer.client_ca_file`. Then every holder of a certificate from that
-  CA is trusted like a worker on the peer token, so the CA should sign for
-  Dagu only.
+  or with any workspace label. A coordinator that accepts calls without
+  the token trusts everyone who reaches its port.
 - **With a worker certificate (Spec 108), a worker gets tokens only for
   the runs that it holds** and for the child runs that those call by a name
   spelled out in the DAG. It cannot start a run to get an identity. It can
