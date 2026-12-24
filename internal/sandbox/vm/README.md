@@ -22,13 +22,18 @@ One process owns a sandbox. To start its VM, the owner:
 
 1. Takes the image from `internal/sandbox/image`. Its `RootFS` is the root
    disk.
-2. Makes the sandbox's disk once: an empty file of the sandbox's `disk` size,
-   such as `truncate -s 20g disk.img`. It stays sparse. At the first start,
-   init formats it as ext4. A larger `disk` later makes the file larger, and
-   init grows ext4 to it at the start. A smaller one fails the start while
-   the disk holds files, since ext4 shrinks only when it is not mounted.
-   Another image makes a new disk, as the owner deletes the folder of the
-   sandbox.
+2. Takes the sandbox's disk, `disk.img`, once no VM has it: the VM of an
+   owner that was killed may still run for a moment, and a VM holds a lock
+   of its disk. A larger `disk` makes the file larger, and init grows ext4
+   to it at the start. A smaller one fails the start, since ext4 shrinks
+   only when it is not mounted. A disk whose ext4 superblock is missing or
+   fails its checksum is deleted, and the step's log says so. Damage that
+   only the VM finds fails the start, and the disk stays for a later one.
+   Without a disk, the owner makes a new one, `disk.new`: an empty file of
+   the sandbox's `disk` size, such as `truncate -s 20g disk.new`. It stays
+   sparse, and init formats it as ext4 with checksums. It becomes
+   `disk.img` once the VM started with it. Another image makes a new disk,
+   as the owner deletes the folder of the sandbox.
 3. Listens on two Unix sockets, for the streams of init and for its console.
    The helper runs in the folder of the sandbox, and names them by their
    names there: a path of a Unix socket on macOS has at most 103 bytes.
@@ -65,9 +70,9 @@ before it builds the root of the sandbox, after each jump of the clock of the
 Mac, and every minute. The owner finds a jump as a change of the clock of the
 Mac against its monotonic clock, which stops while the Mac sleeps, as the
 clock of the VM may. So after a wake, the VM gets the time within a second.
-Init steps its clock when it is off by 100 ms or more. Init logs `formatted the blank disk /dev/vdb` when it formats the
-disk: at the first start, or when the start of the disk was lost. Init opens
-the console once, as the VM starts. The helper ends a VM whose
+Init steps its clock when it is off by 100 ms or more. Init logs `formatted
+the new disk /dev/vdb` when it formats the disk. Init opens the console once,
+as the VM starts. The helper ends a VM whose
 guest opens it again, since the guest restarted, as after a panic of its
 kernel. It also ends a VM whose guest has not opened it 30 seconds after the
 start, since its kernel or init failed before.
@@ -89,14 +94,25 @@ The path is absolute and holds no symbolic link, or the helper refuses it.
 A program in a sandbox can make links in a shared folder, and a link would
 lead a later share to any folder of the Mac. The owner resolves the links of
 its own paths, such as `/tmp`, which leads to `/private/tmp`, but never one
-below a folder that a sandbox can write to. The share keeps the folder that
-the path named at the request, wherever it moves later. A folder on a volume
-without lasting inode numbers, such as FAT or exFAT, cannot be shared.
+below a folder that a sandbox can write to. It opens the folder, and asks
+for it by the path that names it wherever it moves, `/.vol/<device>/<inode>`,
+so that the helper shares the folder that the owner checked. A folder on a
+volume without lasting inode numbers, such as FAT or exFAT, cannot be shared.
 
 The helper shares only folders. The owner shares a file, such as the one
-that `DAGU_OUTPUT_FILE` names, as a folder of the sandbox that holds a hard
-link of it, under the name `1/file`, and init mounts that file. So the file is
-on the volume of the folder of the sandbox, the data directory of Dagu.
+that `DAGU_OUTPUT_FILE` names, as a folder of the sandbox, `files/1`, that
+holds a hard link of it, under the name `1/file`, and init mounts that file.
+So the file is on the volume of the folder of the sandbox, the data directory
+of Dagu. The folder is immutable (`UF_IMMUTABLE`) while the VM runs, which
+the guest cannot change: a command writes the file, but cannot add to the
+folder, remove it, or put another file in place of the shared one.
+`sandbox.RemoveAll` clears the flag when it removes the folder of a sandbox.
+
+The VM opens a file of several links only while macOS names it by a link in
+a share, and macOS names it by the link of its last lookup. A lookup of the
+file at its own path on the Mac, as by a program that reads it while a
+command runs, so makes it unreadable to the guest until the owner shares it
+again, which looks up its link.
 
 In a shared folder, what the guest writes belongs to the user that runs the
 helper, and the guest sees every file as root's. A change of owner in the
@@ -119,7 +135,7 @@ disk counts as full, and the host names the limit in the log of the step.
 
 | The owner | The VM |
 | --- | --- |
-| Closes the console | Init ends every process, makes its disk read-only, which writes it, and powers off. The helper exits with 0 |
+| Closes the console | Init ends every process, makes its disk read-only, which writes it, and powers off. The helper exits with 0. A VM that has not powered off after 30 seconds is killed |
 | Closes standard input, or goes away, even by `kill -9` | Ends at once, and the helper exits with 0 or is gone |
 
 A VM that ended at once has its disk as after a power loss. ext4 recovers at

@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	// startTimeout bounds the wait for the console of init, and then for
-	// its first stream.
+	// startTimeout bounds a start: the wait for a VM that still has the
+	// disk, as one of an owner that was killed, and then for init.
 	startTimeout = time.Minute
 	// stopTimeout bounds the wait for the VM to power off once the console
 	// closed. Init waits five seconds for the processes to end, and then
@@ -38,7 +38,10 @@ const (
 
 // The files of a sandbox in its folder.
 const (
-	diskFile      = "disk.img"
+	diskFile = "disk.img"
+	// newDiskFile is a new disk until the VM started with it, which
+	// formatted it.
+	newDiskFile   = "disk.new"
 	hostSocket    = "host.sock"
 	consoleSocket = "console.sock"
 	// filesDir holds a folder for each file that the sandbox shares, with
@@ -68,9 +71,8 @@ type Config struct {
 // Sandbox is a running sandbox VM. Its methods can be called at the same
 // time.
 type Sandbox struct {
-	cfg Config
-	// restored tells whether the disk held the files of an earlier start.
-	restored bool
+	cfg  Config
+	disk disk
 
 	host    *net.UnixListener
 	console net.Conn
@@ -87,26 +89,29 @@ type Sandbox struct {
 	mu       sync.Mutex
 	stopping bool
 	// requests and replies are the standard input and output of the
-	// helper, which carry the requests to share a folder.
-	requests io.WriteCloser
-	replies  *bufio.Reader
-	shared   map[fileID]string
-	shares   int
+	// helper, which carry the requests to share a folder, until it ended.
+	requests, replyPipe *os.File
+	replies             *bufio.Reader
+	shared              map[fileID]string
+	shares              int
 }
 
 // Start starts the sandbox VM with its disk of the last start, and returns
 // once init runs in it; Restored tells whether the disk held the files of an
-// earlier start. A disk that is larger than Disk stays for a later start,
-// and Start fails.
+// earlier start, and Discarded why they were deleted. A disk that is larger
+// than Disk, or that the VM cannot start with, stays for a later start, and
+// Start fails.
 func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
+	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, err
 	}
 	// The links of the files that a sandbox that ended at once shared.
-	if err := os.RemoveAll(filepath.Join(cfg.Dir, filesDir)); err != nil {
+	if err := sandbox.RemoveAll(filepath.Join(cfg.Dir, filesDir)); err != nil {
 		return nil, err
 	}
-	restored, err := prepareDisk(filepath.Join(cfg.Dir, diskFile), cfg.Disk)
+	d, err := prepareDisk(ctx, cfg.Dir, cfg.Disk)
 	if err != nil {
 		return nil, err
 	}
@@ -121,19 +126,26 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	}
 	defer func() { _ = console.Close() }()
 	s := &Sandbox{
-		cfg:      cfg,
-		restored: restored,
-		host:     host,
-		output:   sandbox.NewTail(outputTail),
-		done:     make(chan struct{}),
-		shared:   map[fileID]string{},
+		cfg:    cfg,
+		disk:   d,
+		host:   host,
+		output: sandbox.NewTail(outputTail),
+		done:   make(chan struct{}),
+		shared: map[fileID]string{},
 	}
 	if err := s.launch(); err != nil {
 		_ = host.Close()
 		return nil, fmt.Errorf("start the helper of the VM: %w", err)
 	}
-	if err := s.awaitInit(ctx, console); err != nil {
+	err = s.awaitInit(ctx, console)
+	if err == nil && !d.kept {
+		err = os.Rename(d.path, filepath.Join(cfg.Dir, diskFile))
+	}
+	if err != nil {
 		s.Kill()
+		if d.kept {
+			err = fmt.Errorf("with the kept files of the sandbox, which stay for a later start: %w", err)
+		}
 		return nil, err
 	}
 	return s, nil
@@ -149,7 +161,7 @@ func (s *Sandbox) launch() error {
 		"--kernel", p.Kernel(),
 		"--initrd", p.Initrd(),
 		"--root", s.cfg.RootFS,
-		"--disk", filepath.Join(s.cfg.Dir, diskFile),
+		"--disk", s.disk.path,
 		"--cpus", strconv.Itoa(min(s.cfg.CPUs, runtime.NumCPU())),
 		"--memory", strconv.FormatInt(s.cfg.Memory>>20, 10),
 		"--host", hostSocket,
@@ -158,18 +170,28 @@ func (s *Sandbox) launch() error {
 	cmd.Dir = s.cfg.Dir
 	cmd.Env = []string{}
 	cmd.Stderr = io.MultiWriter(s.cfg.Log, s.output)
-	requests, err := cmd.StdinPipe()
+	// The pipes of requests are not those of cmd, which closes them in
+	// Wait, while a request may still use them.
+	stdin, requests, err := os.Pipe()
 	if err != nil {
 		return err
 	}
-	replies, err := cmd.StdoutPipe()
+	replies, stdout, err := os.Pipe()
 	if err != nil {
+		_ = stdin.Close()
+		_ = requests.Close()
 		return err
 	}
-	if err := cmd.Start(); err != nil {
+	cmd.Stdin, cmd.Stdout = stdin, stdout
+	err = cmd.Start()
+	_ = stdin.Close()
+	_ = stdout.Close()
+	if err != nil {
+		_ = requests.Close()
+		_ = replies.Close()
 		return err
 	}
-	s.helper, s.requests, s.replies = cmd, requests, bufio.NewReader(replies)
+	s.helper, s.requests, s.replyPipe, s.replies = cmd, requests, replies, bufio.NewReader(replies)
 	go func() { s.end(cmd.Wait()) }()
 	return nil
 }
@@ -178,8 +200,6 @@ func (s *Sandbox) launch() error {
 // stream. It sets the clock of the VM once the console is open, and keeps
 // it right while the VM runs.
 func (s *Sandbox) awaitInit(ctx context.Context, console *net.UnixListener) error {
-	ctx, cancel := context.WithTimeout(ctx, startTimeout)
-	defer cancel()
 	conn, err := s.acceptWithin(ctx, console)
 	if err != nil {
 		return fmt.Errorf("init did not open the console: %w", err)
@@ -211,6 +231,15 @@ func (s *Sandbox) acceptWithin(ctx context.Context, l *net.UnixListener) (net.Co
 	}()
 	select {
 	case r := <-accepted:
+		if r.err != nil {
+			// The end of the sandbox closed the listener, and why it ended
+			// tells more.
+			select {
+			case <-s.done:
+				return nil, s.err
+			default:
+			}
+		}
 		return r.conn, r.err
 	case <-s.done:
 		return nil, s.err
@@ -225,15 +254,13 @@ func (s *Sandbox) acceptWithin(ctx context.Context, l *net.UnixListener) (net.Co
 	}
 }
 
-// end records how the helper ended, and frees what the sandbox held.
+// end records how the helper ended, and frees what the sandbox held. Done
+// closes before the listener of the streams, so that a wait for one that
+// fails then finds why the sandbox ended.
 func (s *Sandbox) end(err error) {
 	s.mu.Lock()
 	stopping := s.stopping
-	if s.console != nil {
-		_ = s.console.Close()
-	}
 	s.mu.Unlock()
-	_ = s.host.Close()
 	switch {
 	case err == nil && stopping:
 	case err == nil:
@@ -243,21 +270,29 @@ func (s *Sandbox) end(err error) {
 	default:
 		err = fmt.Errorf("the sandbox ended: %w: %s", err, bytes.TrimSpace([]byte(s.output.String())))
 	}
-	if rmErr := os.RemoveAll(filepath.Join(s.cfg.Dir, filesDir)); rmErr != nil {
+	if rmErr := sandbox.RemoveAll(filepath.Join(s.cfg.Dir, filesDir)); rmErr != nil {
 		_, _ = fmt.Fprintf(s.cfg.Log, "remove the links of the shared files: %v\n", rmErr)
 	}
 	s.err = err
 	close(s.done)
+	_ = s.host.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.console != nil {
+		_ = s.console.Close()
+	}
+	_ = s.requests.Close()
+	_ = s.replyPipe.Close()
 }
 
 // Restored reports whether the disk of the sandbox held the files of an
 // earlier start.
-func (s *Sandbox) Restored() bool { return s.restored }
+func (s *Sandbox) Restored() bool { return s.disk.kept }
 
-// Discarded returns nil: the disk of a sandbox VM is never deleted for its
-// state. A disk that its file system cannot be read from fails the start,
-// and stays for a later one.
-func (s *Sandbox) Discarded() error { return nil }
+// Discarded tells why the disk of an earlier start was deleted, for which
+// the sandbox started with a new one, or is nil. Damage that the VM finds
+// only once it starts fails the start, and the disk stays for a later one.
+func (s *Sandbox) Discarded() error { return s.disk.discarded }
 
 // FullDisk returns false: init reports a full disk with the command that
 // filled it.
@@ -281,9 +316,10 @@ func (s *Sandbox) Accept() (net.Conn, error) {
 func (s *Sandbox) Save(context.Context) error { return nil }
 
 // Stop asks init to end every process and power the VM off, which leaves
-// the disk clean, and returns once the VM ended. A VM that does not power
-// off within stopTimeout is killed, and Stop returns why, as it does when
-// the VM ended otherwise.
+// the disk clean, and returns once the VM ended. It returns nil: the disk
+// keeps what the sandbox wrote, with no save that can fail. A VM that does
+// not power off within stopTimeout is killed, and the log says so; Err
+// tells how the VM ended.
 func (s *Sandbox) Stop(ctx context.Context) error {
 	s.mu.Lock()
 	s.stopping = true
@@ -293,11 +329,11 @@ func (s *Sandbox) Stop(ctx context.Context) error {
 	defer cancel()
 	select {
 	case <-s.done:
-		return s.err
 	case <-ctx.Done():
+		_, _ = fmt.Fprintf(s.cfg.Log, "the sandbox did not power off within %s, and Dagu killed it\n", stopTimeout)
 		s.Kill()
-		return fmt.Errorf("the sandbox did not power off within %s, and Dagu killed it: %w", stopTimeout, ctx.Err())
 	}
+	return nil
 }
 
 // Kill ends the VM at once, and returns once it ended. Its disk is then as

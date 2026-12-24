@@ -29,7 +29,7 @@ import (
 // it in this order:
 //
 //	/dev/vda   the image, an EROFS file system, read-only
-//	/dev/vdb   the sandbox's own disk, ext4, or zeros before the first start
+//	/dev/vdb   the sandbox's own disk, ext4, or zeros when it is new
 //	shares     the tag of the file system that holds the shared folders
 //	vsock      the host, at wire.HostPort and wire.ConsolePort
 //
@@ -270,8 +270,8 @@ func growDisk(device, dir string) error {
 }
 
 // formatBlank formats a device as ext4 when its first block holds only
-// zeros, as the disk of a sandbox does before its first start. A disk of
-// ext4 has its superblock there.
+// zeros, as a new disk of a sandbox does. A disk of ext4 has its superblock
+// there.
 func formatBlank(device string) error {
 	blank, err := isBlank(device)
 	if err != nil || !blank {
@@ -280,13 +280,14 @@ func formatBlank(device string) error {
 	// The disk is a sparse file of zeros on the Mac: mke2fs need not write
 	// zeros or discard, which would make the file take its whole size. No
 	// block is kept for root, as every program of a sandbox runs as root.
-	out, err := exec.Command(mke2fs, "-q", "-t", "ext4", "-m", "0", //nolint:gosec // the mke2fs of the RAM disk.
+	// The host checks the superblock of the disk by its checksum before a
+	// start.
+	out, err := exec.Command(mke2fs, "-q", "-t", "ext4", "-m", "0", "-O", "metadata_csum", //nolint:gosec // the mke2fs of the RAM disk.
 		"-E", "assume_storage_prezeroed=1,nodiscard", device).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("format %s: %w: %s", device, err, bytes.TrimSpace(out))
 	}
-	// The log tells of a disk that lost its start, and the files on it.
-	log.Printf("formatted the blank disk %s", device)
+	log.Printf("formatted the new disk %s", device)
 	return nil
 }
 

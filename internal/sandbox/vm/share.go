@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 
@@ -44,7 +46,10 @@ type fileID struct {
 // make links in a shared folder, and one of them must not lead a later share
 // out to another folder of the Mac. A file is shared as a folder of the
 // sandbox that holds a hard link of it, so it must be on the volume of the
-// folder of the sandbox.
+// folder of the sandbox. The folder is immutable while the sandbox runs: a
+// program of the sandbox can write the file, but cannot add to the folder,
+// which would take space outside of the disk of the sandbox, nor put
+// another file in place of the shared one for a later command.
 func (s *Sandbox) Share(path string) (wire.Share, error) {
 	if err := wire.CheckSharePath(path); err != nil {
 		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
@@ -71,14 +76,23 @@ func (s *Sandbox) Share(path string) (wire.Share, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if name, ok := s.shared[id]; ok {
+		if kind == unix.S_IFREG {
+			if err := s.lookUpLink(name, id); err != nil {
+				return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
+			}
+		}
 		return wire.Share{Name: name, Path: path}, nil
 	}
 	s.shares++
-	folder, name := mac, strconv.Itoa(s.shares)
+	name := strconv.Itoa(s.shares)
+	var folder string
 	if kind == unix.S_IFREG {
-		if folder, err = s.linkFile(mac, name, id); err != nil {
-			return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
-		}
+		folder, err = s.linkFile(mac, name, id)
+	} else {
+		folder, err = pin(id, path)
+	}
+	if err != nil {
+		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
 	}
 	if err := s.request(name, folder); err != nil {
 		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
@@ -119,7 +133,8 @@ func linkError(path string) error {
 }
 
 // linkFile makes a folder of the sandbox for the file at path, the file id,
-// with a hard link of it, and returns the folder.
+// with a hard link of it, makes the folder immutable, and returns its
+// pinned path.
 func (s *Sandbox) linkFile(path, name string, id fileID) (string, error) {
 	folder := filepath.Join(s.cfg.Dir, filesDir, name)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
@@ -135,15 +150,52 @@ func (s *Sandbox) linkFile(path, name string, id fileID) (string, error) {
 	}
 	// The link follows the folders of the path as they are now, which a
 	// program in a sandbox may have changed since the file was opened.
-	var st unix.Stat_t
-	if err := unix.Lstat(link, &st); err != nil {
+	if err := s.lookUpLink(name+"/"+sharedFile, id); err != nil {
+		_ = os.Remove(link)
 		return "", err
 	}
-	if (fileID{dev: st.Dev, ino: st.Ino}) != id {
-		_ = os.Remove(link)
-		return "", errors.New("the path led to another file while Dagu shared it")
+	fd, err := unix.Open(folder, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return "", err
 	}
-	return folder, nil
+	defer func() { _ = unix.Close(fd) }()
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return "", err
+	}
+	if err := unix.Fchflags(fd, unix.UF_IMMUTABLE); err != nil {
+		return "", fmt.Errorf("make the folder of the shared file immutable: %w", err)
+	}
+	return pin(fileID{dev: st.Dev, ino: st.Ino}, folder)
+}
+
+// lookUpLink checks that the link of a shared file, at name in the folder
+// of the shared files, is the file id. The lookup also names the file by
+// its link: the VM opens a file of several links only while macOS names it
+// by a link in a share, and macOS names it by the link of its last lookup,
+// as by the path that Share opened.
+func (s *Sandbox) lookUpLink(name string, id fileID) error {
+	var st unix.Stat_t
+	if err := unix.Lstat(filepath.Join(s.cfg.Dir, filesDir, name), &st); err != nil {
+		return err
+	}
+	if (fileID{dev: st.Dev, ino: st.Ino}) != id {
+		return errors.New("the path led to another file while Dagu shared it")
+	}
+	return nil
+}
+
+// pin returns the path that names the folder id wherever it moves,
+// /.vol/<device>/<inode>, at which the helper shares the folder that Dagu
+// checked, and not one that a program of a sandbox put at path since. Only
+// a volume with lasting inode numbers, such as APFS, has its folders there.
+func pin(id fileID, path string) (string, error) {
+	pinned := fmt.Sprintf("/.vol/%d/%d", id.dev, id.ino)
+	var st unix.Stat_t
+	if err := unix.Stat(pinned, &st); err != nil || (fileID{dev: st.Dev, ino: st.Ino}) != id {
+		return "", fmt.Errorf("the volume of %s cannot share a folder", path)
+	}
+	return pinned, nil
 }
 
 // request asks the helper to share the folder at path under name. s.mu is
@@ -157,11 +209,11 @@ func (s *Sandbox) request(name, path string) error {
 		return err
 	}
 	if _, err := s.requests.Write(append(line, '\n')); err != nil {
-		return errEnded
+		return requestError(err)
 	}
 	answer, err := s.replies.ReadBytes('\n')
 	if err != nil {
-		return errEnded
+		return requestError(err)
 	}
 	var reply struct {
 		Error string `json:"error"`
@@ -173,4 +225,14 @@ func (s *Sandbox) request(name, path string) error {
 		return errors.New(reply.Error)
 	}
 	return nil
+}
+
+// requestError returns errEnded for err, the error of a request to the
+// helper, once the helper ended, which closes its end of each pipe, and
+// the sandbox then its own.
+func requestError(err error) error {
+	if errors.Is(err, io.EOF) || errors.Is(err, syscall.EPIPE) || errors.Is(err, os.ErrClosed) {
+		return errEnded
+	}
+	return fmt.Errorf("ask the helper of the VM: %w", err)
 }
