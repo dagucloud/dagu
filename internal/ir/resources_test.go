@@ -116,3 +116,27 @@ func TestParseMemoryLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestResourceLimitsRejectOutOfRange(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		parse func(string) (int64, error)
+		in    string
+	}{
+		{name: "MemoryAt2Pow63", parse: ParseMemoryLimit, in: "8Ei"},
+		{name: "MemoryAt2Pow63Pi", parse: ParseMemoryLimit, in: "8192Pi"},
+		{name: "CPUPastMaxInt64", parse: ParseCPULimit, in: "9223372036854775.808"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := tt.parse(tt.in)
+			require.Error(t, err, "got %d", got)
+			assert.Contains(t, err.Error(), "too large")
+		})
+	}
+}
