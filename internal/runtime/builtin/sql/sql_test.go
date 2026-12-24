@@ -3107,6 +3107,44 @@ func TestIsSelectQuery(t *testing.T) {
 		{"/* a /* b */ c */ SELECT 1", sqlite, false},
 		{"/* a /* b */ SELECT 1", sqlite, true},
 		{"/* a /* b */ SELECT 1", postgres, false},
+		// A WITH statement is decided by the statement after its CTE list.
+		{"WITH x AS (SELECT 1) DELETE FROM t", sqlite, false},
+		{"with x as (select 1) update t set id = 1", sqlite, false},
+		{"WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x", sqlite, false},
+		{"WITH x AS (SELECT 1) REPLACE INTO t SELECT * FROM x", sqlite, false},
+		{"WITH x AS (SELECT 1) MERGE INTO t USING x ON true WHEN MATCHED THEN DELETE", postgres, false},
+		{"WITH x AS (SELECT 1) DELETE FROM t RETURNING id", sqlite, true},
+		{"WITH x AS (SELECT 1)\nDELETE FROM t\nRETURNING\nid", postgres, true},
+		{"WITH x AS (SELECT 1) VALUES (1)", sqlite, true},
+		{"WITH x AS (SELECT 1) TABLE x", postgres, true},
+		{"WITH x AS (SELECT 1) (SELECT * FROM x)", postgres, true},
+		{"WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n < 3) DELETE FROM t", sqlite, false},
+		{"WITH a AS (SELECT 1), b(id) AS NOT MATERIALIZED (SELECT (2)) SELECT * FROM b", sqlite, true},
+		{"WITH a AS (SELECT 1), b AS (SELECT 2) DELETE FROM t", sqlite, false},
+		{"WITH delete AS (SELECT 1), update AS (SELECT 2) SELECT * FROM delete", sqlite, true},
+		// returning$col is one identifier, not the RETURNING keyword.
+		{"WITH x AS (SELECT 1) UPDATE t SET returning$col = 1", postgres, false},
+		{"WITH x AS (SELECT 1) UPDATE t SET returning$col = 1", sqlite, false},
+		// The columns SEARCH and CYCLE set are names, not the main statement.
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET replace SELECT n FROM x", postgres, true},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) CYCLE n SET update USING delete SELECT n FROM x", postgres, true},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET seq DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET \"seq\" DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) CYCLE n SET c USING \"path\" DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1) SEARCH DEPTH FIRST BY n SET \"seq\" (SELECT * FROM x) ORDER BY replace", postgres, true},
+		{"WITH \"x\"(n) AS (SELECT 1) DELETE FROM t", postgres, false},
+		// A parenthesized main query is a query, whatever follows it.
+		{"WITH x AS (SELECT 1 AS replace) (SELECT * FROM x) ORDER BY replace", postgres, true},
+		{"WITH RECURSIVE x(n) AS (SELECT 1) SEARCH DEPTH FIRST BY n SET seq (SELECT * FROM x) ORDER BY seq", postgres, true},
+		{"WITH x AS (SELECT 'DELETE') SELECT * FROM x", sqlite, true},
+		{"WITH x AS (SELECT ')' AS c) DELETE FROM t", sqlite, false},
+		{"WITH x AS (SELECT 1 /* ) SELECT */) DELETE FROM t", sqlite, false},
+		{"WITH x AS (SELECT 1 -- ) SELECT\n) -- SELECT\nDELETE FROM t", sqlite, false},
+		{"WITH x AS (SELECT $$)$$) DELETE FROM t", postgres, false},
+		{"WITH x AS (SELECT 1 AS [)]) DELETE FROM t", sqlite, false},
+		{"WITH d AS (DELETE FROM t RETURNING *) INSERT INTO a SELECT * FROM d", postgres, false},
+		{"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", postgres, true},
+		{"WITH x AS (SELECT 1) UPDATE t SET note = ' RETURNING '", sqlite, false},
 	}
 
 	for _, tt := range tests {
@@ -3116,6 +3154,46 @@ func TestIsSelectQuery(t *testing.T) {
 			assert.Equal(t, tt.expected, result, "query: %s", tt.query)
 		})
 	}
+}
+
+// A WITH ... DELETE reports the rows it removed and leaves the output file of
+// an earlier SELECT in place.
+func TestSQLiteExecutor_WithDelete(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	outputFile := filepath.Join(t.TempDir(), "rows.jsonl")
+	step := ir.Step{
+		Name: "with-delete-sqlite",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type: "sqlite",
+			Config: map[string]any{
+				"dsn":         ":memory:",
+				"streaming":   true,
+				"output_file": outputFile,
+			},
+		},
+		Script: `CREATE TABLE t (id INTEGER);
+INSERT INTO t VALUES (1), (2);
+SELECT id FROM t ORDER BY id;
+WITH x AS (SELECT 1) DELETE FROM t;`,
+	}
+
+	exec, err := newSQLiteExecutor(t, ctx, step)
+	require.NoError(t, err)
+
+	var stderr bytes.Buffer
+	exec.SetStdout(io.Discard)
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(ctx))
+
+	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+	require.Len(t, lines, 4)
+	assert.Contains(t, lines[3], `"rows_affected":2`)
+
+	output, err := fileutil.ReadFile(outputFile)
+	require.NoError(t, err)
+	assert.Equal(t, "{\"id\":1}\n{\"id\":2}\n", string(output))
 }
 
 // A query or script statement that holds only comments or empty statements
