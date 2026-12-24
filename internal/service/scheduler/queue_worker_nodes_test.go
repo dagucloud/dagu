@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
@@ -158,26 +159,31 @@ func TestQueueProcessor_FailsWorkerBoundRunOfUnfitWorker(t *testing.T) {
 	}
 }
 
-// A worker that fell silent may come back in a version that supports what its
-// last heartbeat lacks, so its bound run stays queued. The run of a worker
-// that is up fails.
+// The run of a worker that is up and lacks support for identities fails. It
+// stays queued when the worker fell silent, by its clock or the scheduler's,
+// and when the worker came back with that support after the refusal.
 func TestQueueProcessor_KeepsWorkerBoundRunWhileWorkerRestarts(t *testing.T) {
 	refused := status.Error(codes.FailedPrecondition,
 		`worker node "gw-1": no workers match the required selector: the DAG uses an identity, which no matching worker supports; upgrade the matching workers`)
 	for name, tc := range map[string]struct {
-		lastHeartbeat time.Duration
-		want          ir.Status
+		heartbeatAge time.Duration
+		consumers    []string
+		want         ir.Status
 	}{
-		"Silent": {10 * time.Second, ir.Queued},
-		"Up":     {0, ir.Failed},
+		"Up":       {0, nil, ir.Failed},
+		"Silent":   {10 * time.Second, nil, ir.Queued},
+		"Ahead":    {-10 * time.Second, nil, ir.Queued},
+		"Upgraded": {0, []string{connection.ConsumerIdentity}, ir.Queued},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newQueueFixture(t).withDAG("deploy-one", 1).
 				withProcessor(config.Queues{}).
 				simulateQueue(1, false)
+			f.dag.Identities = []ir.Identity{{Connection: "aws"}}
 			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
 			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
-				WorkerID: "gw-1", LastHeartbeatAt: time.Now().Add(-tc.lastHeartbeat).UnixMilli(),
+				WorkerID: "gw-1", ConnectionConsumers: tc.consumers,
+				LastHeartbeatAt: time.Now().Add(-tc.heartbeatAge).UnixMilli(),
 			}))
 			WithWorkerHeartbeatStore(heartbeats)(f.processor)
 			dispatcher := &mockDispatcher{errFunc: func(int32) error { return refused }}

@@ -1795,7 +1795,16 @@ func (d *queueDispatcher) boundWorkerLacks(ctx context.Context, dag *ir.DAG, sta
 		return false
 	}
 	record, err := d.workerHeartbeatStore.Get(ctx, worker)
-	return err == nil && dispatch.WorkerHeartbeatFresh(*record, time.Now(), boundWorkerSilentAfter)
+	if err != nil {
+		return false
+	}
+	// The refusal may be about an older heartbeat, from before an upgrade. The
+	// coordinator's clock sets the time of a heartbeat, so one that is far in
+	// the future does not tell that the worker is up.
+	now := time.Now()
+	need := queuedomain.NewWorkerNeed(dag, worker, d.dispatchScope != (dispatch.NamespaceScope{}))
+	return record.LastHeartbeatTime().Before(now.Add(boundWorkerSilentAfter)) &&
+		need.Shortfall([]dispatch.WorkerHeartbeatRecord{*record}, now, boundWorkerSilentAfter) > queuedomain.NoMatchingWorker
 }
 
 // namesWorkerNode reports whether err is the coordinator's refusal of a run
