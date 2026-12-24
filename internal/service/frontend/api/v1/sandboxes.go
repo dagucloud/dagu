@@ -232,6 +232,9 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 	if err := a.requireOperatorInScope(ctx); err != nil {
 		return nil, err
 	}
+	if sandbox.CheckName(request.Name) != nil {
+		return nil, sandboxError(request.Name, owner.ErrNotFound)
+	}
 	if err := a.sandboxes.Stop(ctx, a.sandboxNamespace(ctx), request.Name); err != nil {
 		return nil, sandboxError(request.Name, err)
 	}
@@ -243,6 +246,9 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxRequestObject) (api.DeleteSandboxResponseObject, error) {
 	if err := a.requireRoleInScope(ctx, auth.Role.IsAdmin, a.requireAdmin); err != nil {
 		return nil, err
+	}
+	if sandbox.CheckName(request.Name) != nil {
+		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
 	if err := a.sandboxes.Delete(ctx, a.sandboxNamespace(ctx), request.Name); err != nil {
 		return nil, sandboxError(request.Name, err)

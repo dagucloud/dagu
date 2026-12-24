@@ -168,6 +168,7 @@ func TestSandboxes_Actions(t *testing.T) {
 	server.Client().Post("/api/v1/sandboxes/busy/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusConflict).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/dev").WithBearerToken(operator).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/gone").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/Bad_Name").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/dev").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
 	server.Config.Server.Permissions[config.PermissionRunDAGs] = false
 	server.Client().Post("/api/v1/sandboxes/dev/stop", nil).WithBearerToken(admin).ExpectStatus(http.StatusForbidden).Send(t)
