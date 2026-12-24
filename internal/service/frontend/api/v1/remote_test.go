@@ -919,15 +919,17 @@ func TestRemoteLogDownloadStreams(t *testing.T) {
 	}
 }
 
-// A skill ZIP streams through a remote node with its headers, also past the
-// write deadline of the server, so the proxy never holds the whole ZIP.
-func TestRemoteSkillDownloadStreams(t *testing.T) {
+// Skill ZIPs and artifacts stream through a remote node with their headers, also
+// past the write deadline of the server, so the proxy never holds a whole file.
+func TestRemoteFileDownloadStreams(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct{ method, path string }{
 		{method: http.MethodGet, path: "/skills/demo/download"},
 		{method: http.MethodPost, path: "/skills-download"},
+		{method: http.MethodGet, path: "/dag-runs/example/run/artifacts/download"},
+		{method: http.MethodGet, path: "/dag-runs/example/run/sub-dag-runs/child/artifacts/download"},
 	} {
-		t.Run(test.method, func(t *testing.T) {
+		t.Run(test.method+test.path, func(t *testing.T) {
 			first := bytes.Repeat([]byte("zip bytes"), 4096)
 			release := make(chan struct{})
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
