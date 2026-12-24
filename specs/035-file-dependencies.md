@@ -65,8 +65,9 @@ A run that goes on after an approval, a push-back, a human task, or a reply to a
 On the Dagu host:
 
 - The run keeps its work directory as it is, with what its steps wrote, and takes no snapshot.
-- When the directory that such a run waited in is gone, or is not its run work directory, the run fails to go on before any step starts. It then still waits, with the action of the person recorded, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty. A run that waited without declared files goes on in a new directory.
-- Inline child DAGs that such a run starts, or that wait themselves, get the declared files as they are in the parent's work directory.
+- When the directory that a run of a DAG with declared files waited in is gone, or is not its run work directory, the run fails to go on before any step starts. It then still waits, with the action of the person recorded, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty. A run that waited without declared files goes on in a new directory when its own is gone.
+- An inline child DAG that waited keeps its own work directory in the same way. One that such a run starts gets the declared files as they are in the parent's work directory, and so does one that goes on with its parent when the directory that it waited in is gone.
+- The run of an inline child DAG does not record that it had files of its parent. When the child declares none, its run work directory is gone, and it goes on without its parent, as when its call step repeats, it therefore goes on in a new directory without those files. Only a child that waited under an earlier version, in a temporary directory, fails to go on.
 
 On a worker:
 
@@ -76,7 +77,9 @@ On a worker:
 
 ### Child DAGs
 
-- Inline multi-document child DAGs reuse the root DAG's snapshot.
+- Inline multi-document child DAGs reuse the root DAG's snapshot. Each child run has it in its own run work directory. When the child runs on the host of the root, that directory follows [Retries](#retries) and [Waiting runs](#waiting-runs), as the root's does.
+- A child run on the host of the root, inline or named, keeps its files until the history of the root run is removed: one copy for each item of `parallel` or `foreach`, for each repeat of a call step with `repeat_policy`, and for each call of the child as a tool of an agent step. The history of an active run is not removed, so a step that repeats without a limit adds copies for as long as it runs.
+- An action ships its whole folder without a declaration. Its inline child DAGs read it from a temporary copy for each attempt, which is removed after the attempt.
 - A separately fetched named child DAG creates an independent snapshot from its authoritative source workspace and does not inherit its parent's snapshot.
 - When the dispatching host cannot access that source workspace, the coordinator verifies that the fetched definition still matches the authoritative stored DAG before creating the snapshot. If the definition changed, dispatch fails so the caller can reload and retry.
 
@@ -88,7 +91,7 @@ On a worker:
 | Invalid or unsafe path | workspace preparation fails with the dependency path and reason |
 | Declaration with no match | workspace preparation fails naming the unmatched declaration |
 | Unsupported filesystem entry | workspace preparation fails naming the entry type and path |
-| Directory gone, or not the run work directory, in which a run with declared files, its own or as an inline child those of its parent, waited | a local run fails before step execution, naming the directory |
+| Directory gone, or not the run work directory, in which a run of a DAG with declared files waited | a local run fails before step execution, naming the directory |
 | Bundle limit exceeded | workspace preparation fails naming the exceeded limit |
 | Named child changed after remote resolution | dispatch fails and instructs the caller to reload and retry |
 | Authoritative named-child source unavailable | dispatch fails before worker execution |

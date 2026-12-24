@@ -32,28 +32,33 @@ func (a *Agent) keepsFiles() bool {
 		})
 }
 
-// checkKeptFiles returns an error when the run waited with files that are not
-// in its work directory. waited is the directory that the run waited in, or nil
-// when that is gone. The source is no replacement for the files, since it may
-// have changed after a person reviewed the run.
-func (a *Agent) checkKeptFiles(waited os.FileInfo) error {
+// checkKeptFiles reports whether the run goes on with its work directory as it
+// is. waited is the directory that the run waited in, or nil when that is gone.
+// When the files that the run waited with are not in its work directory, only a
+// parent that goes on too can replace them: the source may have changed after a
+// person reviewed the run. Without such a parent, it returns an error.
+func (a *Agent) checkKeptFiles(waited os.FileInfo) (bool, error) {
 	own, err := os.Stat(a.workDir)
 	if err != nil {
-		return fmt.Errorf("read DAG-run work directory: %w", err)
+		return false, fmt.Errorf("read DAG-run work directory: %w", err)
 	}
 	if waited != nil && os.SameFile(waited, own) {
-		return nil
+		return true, nil
+	}
+	if a.workspaceSeed != nil {
+		return false, nil
 	}
 	dir := a.retryTarget.WorkingDir
 	// A DAG without a declaration loses files only when it waited with those of
-	// its parent, in a temporary directory that is gone.
+	// its parent, in a temporary directory that is gone. An inline child that
+	// waited in its own directory does not record that it had such files.
 	if !runtimeexec.HasDAGFileDependencies(a.dag) &&
 		(waited != nil || !strings.HasPrefix(filepath.Base(filepath.Dir(dir)), "dagu-workspace-")) {
-		return nil
+		return true, nil
 	}
 	// An empty directory left here would pass the next time.
 	_ = os.Remove(a.workDir)
-	return fmt.Errorf("the files that the run waited with in %s are gone: start a new run", dir)
+	return false, fmt.Errorf("the files that the run waited with in %s are gone: start a new run", dir)
 }
 
 // overlayWorkspace writes the files of seed into dir and keeps the other files

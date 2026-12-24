@@ -629,6 +629,57 @@ steps:
 		}
 	})
 
+	// Each inline child keeps what its steps wrote, next to the current files
+	// of its parent. It reads its secret files from the current ones as well.
+	t.Run("KeepsFilesOfInlineChildren", func(t *testing.T) {
+		t.Parallel()
+
+		th := test.SetupCommand(t)
+		out := t.TempDir()
+		dagFile := th.DAG(t, fmt.Sprintf(`steps:
+  - id: call
+    parallel: [a, b]
+    action: dag.run
+    with: {dag: child, params: "NAME=${ITEM}"}
+---
+name: child
+type: chain
+params: {NAME: ""}
+secrets:
+  - {name: TOKEN, provider: file, key: data/token.txt}
+steps:
+  - id: write
+    action: file.write
+    with: {path: data/name.txt, content: '${params.NAME}'}
+    dependencies: data
+  - id: flag
+    action: file.read
+    with: {path: data/flag.txt}
+  - id: copy
+    action: file.copy
+    with: {source: data/name.txt, destination: '%[1]s/${params.NAME}.txt'}
+  - id: token
+    action: file.write
+    with: {path: '%[1]s/${params.NAME}.token', content: '${env.TOKEN}'}
+`, filepath.ToSlash(out)))
+		data := filepath.Join(dagFile.WorkingDir, "data")
+		require.NoError(t, os.Mkdir(data, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(data, "token.txt"), []byte("old"), 0o600))
+		require.Error(t, th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
+			Args: []string{"start", "--run-id", "run-1", dagFile.Location},
+		}))
+
+		require.NoError(t, os.WriteFile(filepath.Join(data, "flag.txt"), nil, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(data, "token.txt"), []byte("new"), 0o600))
+		th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id", "run-1", dagFile.Name}})
+
+		for file, want := range map[string]string{"a.txt": "a", "b.txt": "b", "a.token": "new", "b.token": "new"} {
+			got, err := os.ReadFile(filepath.Join(out, file))
+			require.NoError(t, err)
+			require.Equal(t, want, string(got))
+		}
+	})
+
 	// A run that goes on after a human task has the files that it waited with.
 	t.Run("ResumeKeepsFiles", func(t *testing.T) {
 		t.Parallel()
