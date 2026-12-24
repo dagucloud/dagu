@@ -115,7 +115,7 @@ func TestStepDuringSave(t *testing.T) {
 	next := open(t, req)
 	defer func() { _ = next.Close() }()
 	assert.Contains(t, log.String(), "The sandbox has the files that it kept")
-	assert.NotContains(t, log.String(), "deleted the kept files")
+	assert.NotContains(t, log.String(), "discarded the kept files")
 	assert.Equal(t, "idle 1048576000", mustSh(t, next, "echo $(cat /root/file) $(stat -c %s /root/big)"))
 }
 

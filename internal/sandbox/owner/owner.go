@@ -722,7 +722,7 @@ func (o *owner) run(note func(string)) error {
 		return withCheck(o.kind, fmt.Errorf("start the sandbox: %w", err))
 	}
 	if err := m.Discarded(); err != nil {
-		note(fmt.Sprintf("Dagu deleted the kept files of the sandbox and made it anew from its image: %v", err))
+		note(fmt.Sprintf("Dagu discarded the kept files of the sandbox and made it anew from its image: %v", err))
 	}
 	why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile))
 	switch {
