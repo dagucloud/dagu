@@ -999,7 +999,11 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 		return nil
 	}
 
-	candidate, err := loadDispatchWorkspaceDAG(ctx, task, []byte(task.Definition), "")
+	loadOpts, err := taskDefinitionLoadOptionsWithParams(task)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, "invalid dispatch task for workspace preparation: "+err.Error())
+	}
+	candidate, err := loadTaskDefinition(ctx, task, loadOpts...)
 	if err != nil {
 		return status.Error(codes.InvalidArgument, "invalid dispatch DAG definition for workspace preparation: "+err.Error())
 	}
@@ -1029,7 +1033,7 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 		return status.Errorf(codes.FailedPrecondition, "authoritative DAG %q does not have a source file for dependency resolution", task.Target)
 	}
 
-	dag, err := loadDispatchWorkspaceDAG(ctx, task, authoritative.YamlData, authoritativeSource)
+	dag, err := spec.LoadYAMLAt(ctx, authoritative.YamlData, authoritativeSource, loadOpts...)
 	if err != nil {
 		return status.Error(codes.FailedPrecondition, "failed to rebuild authoritative DAG for workspace preparation: "+err.Error())
 	}
@@ -1063,15 +1067,20 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 	return nil
 }
 
-func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, definition []byte, sourceFile string) (*ir.DAG, error) {
-	loadOpts, err := taskDefinitionLoadOptionsWithParams(task)
-	if err != nil {
+// loadTaskDefinition loads the definition of task with opts. A params schema
+// that this host cannot read, such as a file next to the DAG's, does not fail
+// the load: the process that dispatched the task checked the params against it,
+// and the worker does so again. The params then lack the defaults of the schema.
+func loadTaskDefinition(ctx context.Context, task *coordinatorv1.Task, opts ...spec.LoadOption) (*ir.DAG, error) {
+	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), opts...)
+	if err == nil || !spec.IsSourceUnavailable(err) {
+		return dag, err
+	}
+	dag, withoutSchemaErr := spec.LoadYAML(ctx, []byte(task.Definition), append(opts, spec.SkipSchemaValidation())...)
+	if withoutSchemaErr != nil {
 		return nil, err
 	}
-	if sourceFile != "" {
-		return spec.LoadYAMLAt(ctx, definition, sourceFile, loadOpts...)
-	}
-	return spec.LoadYAML(ctx, definition, loadOpts...)
+	return dag, nil
 }
 
 // taskDefinitionLoadOptions returns the options to parse the definition of a
@@ -1203,7 +1212,7 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 	if err != nil {
 		return nil, err
 	}
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
+	dag, err := loadTaskDefinition(ctx, task, loadOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}
@@ -1423,7 +1432,7 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 	if err != nil {
 		return nil, err
 	}
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), loadOpts...)
+	dag, err := loadTaskDefinition(ctx, task, loadOpts...)
 	// The child of a command step with nodes runs that step alone.
 	if err == nil && task.NodeStep != "" {
 		dag, err = dag.NodeStepChild(task.NodeStep)
@@ -1692,7 +1701,7 @@ func (h *Handler) admittedRepeat(ctx context.Context, task *coordinatorv1.Task, 
 	held := h.runLocks.lock(h.runKey(ctx, task.DagRunId))
 	defer h.runLocks.unlock(h.runKey(ctx, task.DagRunId), held)
 
-	dag, err := spec.LoadYAML(ctx, []byte(task.Definition), append(taskDefinitionLoadOptions(task), spec.WithoutEval(), spec.WithQueue(task.QueueName))...)
+	dag, err := loadTaskDefinition(ctx, task, append(taskDefinitionLoadOptions(task), spec.WithoutEval(), spec.WithQueue(task.QueueName))...)
 	if err != nil {
 		return false, fmt.Errorf("failed to parse DAG definition: %w", err)
 	}

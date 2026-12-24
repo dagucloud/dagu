@@ -1962,6 +1962,72 @@ func TestPrepareDispatchTaskWorkspaceUsesRuntimeParams(t *testing.T) {
 	}
 }
 
+// The coordinator's host may not have the params schema that a DAG names, such
+// as a file next to the DAG's. The dispatch then takes the values that the task
+// and the definition hold, and fails only when it needs a default of the schema.
+func TestHandlerDispatchWithoutParamsSchema(t *testing.T) {
+	t.Parallel()
+
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	readable := filepath.ToSlash(filepath.Join(t.TempDir(), "params.json"))
+	require.NoError(t, os.WriteFile(readable, []byte(`{"type":"object","properties":{"lane":{"type":"string","default":"slow"}}}`), 0o600))
+
+	for name, tc := range map[string]struct {
+		schema, queue, params string
+		sub                   bool
+		wantQueue             string
+		wantErr               string
+	}{
+		"NoQueue":         {schema: "./missing.json"},
+		"Value":           {schema: "./missing.json", queue: "q-${params.env}", wantQueue: "q-staging"},
+		"GivenParam":      {schema: "./missing.json", queue: "q-${params.env}", params: "env=prod", wantQueue: "q-prod"},
+		"SubRun":          {schema: "./missing.json", queue: "q-${params.env}", params: "env=prod", sub: true, wantQueue: "q-prod"},
+		"MissingDefault":  {schema: "./missing.json", queue: "q-${params.lane}", wantErr: "schema file not found"},
+		"ReadableDefault": {schema: readable, queue: "q-${params.lane}", wantQueue: "q-slow"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			heartbeats := newTestWorkerHeartbeatStore(dir)
+			require.NoError(t, heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli()}))
+			runs := newMockDAGRunStore()
+			h := NewHandler(HandlerConfig{
+				DAGRunRepository:     runs.repository,
+				DispatchTaskStore:    newTestDispatchTaskStore(dir),
+				WorkerHeartbeatStore: heartbeats,
+			})
+			definition := fmt.Sprintf("params:\n  schema: %s\n  values:\n    env: staging\nsteps:\n  - run: echo hello\n", tc.schema)
+			if tc.queue != "" {
+				definition = "queue: " + tc.queue + "\n" + definition
+			}
+			task := &coordinatorv1.Task{DagRunId: "run-1", Target: "deploy", Definition: definition, Params: tc.params}
+			if tc.sub {
+				task.RootDagRunName, task.RootDagRunId = "parent", "run-0"
+				task.ParentDagRunName, task.ParentDagRunId = "parent", "run-0"
+			}
+
+			_, err := h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			var attempt dagrun.Attempt
+			if tc.sub {
+				attempt, err = runs.repository.FindSubAttempt(t.Context(), ir.DAGRunRef{Name: "parent", ID: "run-0"}, "run-1")
+			} else {
+				attempt, err = runs.repository.FindAttempt(t.Context(), ir.DAGRunRef{Name: "deploy", ID: "run-1"})
+			}
+			require.NoError(t, err)
+			dag, err := attempt.ReadDAG(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantQueue, dag.Queue)
+		})
+	}
+}
+
 type failingDispatchTaskStore struct {
 	enqueueErr     error
 	outstandingErr error

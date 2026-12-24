@@ -143,3 +143,32 @@ steps:
 	require.NoError(t, err)
 	assert.Equal(t, "eval\n", string(ran))
 }
+
+// A params schema next to the DAG file has no path that the coordinator can
+// follow. The dispatch goes on, and the worker reads the schema.
+func TestStartReadsTheParamsSchemaNextToTheDAG(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "deploy-params.json"), []byte(`{
+  "type": "object",
+  "properties": {"env": {"type": "string"}, "count": {"type": "integer", "default": 3}}
+}`), 0o600))
+	f := newTestFixture(t, `
+worker_selector:
+  test: "true"
+params:
+  schema: ./deploy-params.json
+  values:
+    env: staging
+steps:
+  - run: echo "${params.env} ${params.count}"
+    output: SHOWN
+`, withDAGsDir(dir), withCoordinatorEnabled())
+	defer f.cleanup()
+
+	test.RunBuiltCLI(t, f.coord.Helper, nil, "start", f.dagWrapper.Location, "--", "env=prod")
+	status := f.requireRanOn(ir.Succeeded, "worker-1")
+	assert.ElementsMatch(t, []string{"count=3", "env=prod"}, status.ParamsList)
+	assert.Equal(t, "prod 3", test.StatusOutputValue(t, &status, "SHOWN"))
+}
