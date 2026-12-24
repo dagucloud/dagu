@@ -28,7 +28,7 @@ edit() {
     # A write can reset what it leaves out, so all other settings must be as before.
     $before | del(.[$changed]) | with_entries(select(.value != $now[.key]))')
   if [ "$lost" != '{}' ]; then
-    printf 'Vault did not keep all settings of %s. Write these back, since a second run does not show them: %s\n' "$target" "$lost" >&2
+    printf 'Vault did not keep all settings of %s. Write all of them again, with these values, which a second run does not show: %s\n' "$target" "$lost" >&2
     exit 1
   fi
 }
