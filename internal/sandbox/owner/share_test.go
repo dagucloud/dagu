@@ -99,11 +99,15 @@ func assertUnreached(t *testing.T, out string, tries []string) {
 // TestShareEnds checks that a share ends with the last command that uses
 // it, in the sandbox and on the host, also when a process that a command
 // left holds a file of it, and that the end of a share disturbs no file
-// that another command holds open.
+// that another command holds open. Such a process, which holds the working
+// directory of its command, finds the folder of the sandbox at an excluded
+// path there, and not the host's.
 func TestShareEnds(t *testing.T) {
 	requireHost(t)
 	dir, other := t.TempDir(), t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "in"), []byte("held"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "node_modules"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "node_modules", "host-file"), nil, 0o600))
 	output := filepath.Join(t.TempDir(), "output")
 	require.NoError(t, os.WriteFile(output, nil, 0o600))
 	var log syncBuffer
@@ -118,12 +122,16 @@ func TestShareEnds(t *testing.T) {
 
 	// The first command holds a file of dir open while others use dir and
 	// other, and end; it runs until the test makes the file end in dir.
-	// The second leaves a process that holds a file of dir.
+	// The second, which excludes node_modules, leaves a process in dir that
+	// holds a file of it.
 	first := startSh(t, sb, "exec 3<in; echo started; until [ -e end ]; do sleep 0.1; done; cat <&3 > seen", dir, output)
 	start := time.Now()
-	pid := mustSh(t, sb, "setsid sh -c 'exec 3<in; exec sleep 60' </dev/null >/dev/null 2>&1 & "+
-		"while [ ! -e /proc/$!/fd/3 ]; do sleep 0.1; done; echo $!", dir)
+	pid := strings.TrimSpace(runSh(t, sb, "setsid sh -c 'exec 3<in; exec sleep 60' </dev/null >/dev/null 2>&1 & "+
+		"while [ ! -e /proc/$!/fd/3 ]; do sleep 0.1; done; echo $!", []string{dir}, []string{"node_modules"}))
 	assert.Less(t, time.Since(start), 5*time.Second, "the process that holds a file delayed the end of its command")
+	mustSh(t, sb, "test -e /proc/"+pid+"/cwd/in")
+	_, err := sh(t, sb, "test ! -e /proc/"+pid+"/cwd/node_modules/host-file")
+	assert.NoError(t, err, "a process that a command left finds the host's folder at an excluded path")
 	mustSh(t, sb, "true", other)
 	assert.Positive(t, hostShares(t, namedDir("share-ends")), "the host shares nothing while a command uses dir")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "end"), nil, 0o600))

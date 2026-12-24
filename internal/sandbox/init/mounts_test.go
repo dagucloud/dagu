@@ -150,7 +150,7 @@ func TestMountPointChanged(t *testing.T) {
 func openShares(t *testing.T, root string) *shares {
 	t.Helper()
 	require.NoError(t, os.Mkdir(root, 0o755))
-	s := newShares(root)
+	s := newShares(root, filepath.Join(filepath.Dir(root), "keep"))
 	fd, err := openDir(root, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { closeFD(fd) })
@@ -211,7 +211,7 @@ func hiddenShares(t *testing.T, root string) (*shares, func(name string) string)
 	t.Helper()
 	require.NoError(t, os.Mkdir(root, 0o755))
 	require.NoError(t, unix.Mount("tmpfs", root, "tmpfs", 0, ""))
-	s := newShares(root)
+	s := newShares(root, filepath.Join(filepath.Dir(root), "keep"))
 	require.NoError(t, s.hide())
 	t.Cleanup(func() { closeFD(s.fd) })
 	return s, func(name string) string { return filepath.Join(fdPath(s.fd), name) }
@@ -356,6 +356,53 @@ func TestSharesEnd(t *testing.T) {
 	s.leave(v3)
 	assert.NoDirExists(t, work)
 	assert.FileExists(t, filepath.Join(sandbox, "left"))
+}
+
+// TestExcludedAfterEnd checks that a process that a command left, which
+// holds the working directory, finds the folder of the sandbox at an
+// excluded path also once the command ended, and not the host's: both where
+// init made the mount point, which it removes then, and where the sandbox
+// had it, which stays.
+func TestExcludedAfterEnd(t *testing.T) {
+	if !inPrivateMounts(t) {
+		return
+	}
+	root := fileSystem(t)
+	s, host := hiddenShares(t, filepath.Join(root, "shares"))
+	require.NoError(t, os.MkdirAll(host("1/node_modules"), 0o755))
+	require.NoError(t, os.WriteFile(host("1/node_modules/host"), nil, 0o600))
+	sh, err := exec.LookPath("sh")
+	require.NoError(t, err)
+	for name, had := range map[string]bool{"made": false, "had": true} {
+		work := filepath.Join(root, name, "work")
+		if had {
+			require.NoError(t, os.MkdirAll(work, 0o755))
+		}
+		var p *proc
+		v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, work, []string{"node_modules"}, func() (err error) {
+			p, err = testServer.procs.start(func() (int, error) {
+				return syscall.ForkExec(sh, []string{"sh", "-c", "exec sleep 1000"},
+					&syscall.ProcAttr{Dir: work, Sys: &syscall.SysProcAttr{Setpgid: true}})
+			})
+			return err
+		})
+		require.NoError(t, err, name)
+		t.Cleanup(func() {
+			testServer.procs.signal(p, syscall.SIGKILL)
+			<-p.exited
+		})
+		excluded := fmt.Sprintf("/proc/%d/cwd/node_modules", p.pid)
+		require.NoError(t, os.WriteFile(filepath.Join(excluded, "sandbox"), nil, 0o600), name)
+
+		s.leave(v)
+		if had {
+			assert.DirExists(t, work)
+		} else {
+			assert.NoDirExists(t, work)
+		}
+		assert.FileExists(t, filepath.Join(excluded, "sandbox"), "%s: the process lost the folder of the sandbox", name)
+		assert.NoFileExists(t, filepath.Join(excluded, "host"), "%s: the process finds the host's folder", name)
+	}
 }
 
 // TestSharesRemoved checks that a share of a folder or a file that the

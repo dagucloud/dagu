@@ -49,7 +49,7 @@ func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
 	return &server{
 		dial:      dial,
 		procs:     newProcs(),
-		shares:    newShares(wire.ShareRoot),
+		shares:    newShares(wire.ShareRoot, excludeRoot),
 		listeners: &listeners{set: map[*listener]struct{}{}},
 	}
 }

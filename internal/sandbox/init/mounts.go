@@ -31,9 +31,9 @@ const excludeRoot = "/.dagu/exclude"
 // shares mounts the folders and files that the host shares with a command,
 // each at its path, in the view of the command: a mount namespace of its
 // own, in which it sees the shares of its session and no other. Once the
-// command ended, init unmounts them, and removes the folders and files that
-// it made as their mount points once no other view needs them. Open files
-// of a share stay usable.
+// command ended, they are no longer at their paths, and init removes the
+// folders and files that it made as their mount points once no other view
+// needs them. Open files of a share stay usable.
 //
 // Only init reaches the folder in which the host shares each under its
 // name. In the mount namespace of init, where a command without shares and
@@ -42,6 +42,9 @@ const excludeRoot = "/.dagu/exclude"
 type shares struct {
 	// root is the folder in which the host shares each under its name.
 	root string
+	// keep is the folder in which the sandbox keeps the excluded folders of
+	// each working directory.
+	keep string
 	// fd is root, which hide opened before it covered it.
 	fd int
 	// mu guards made.
@@ -64,8 +67,8 @@ func newView() *view {
 	return &view{end: make(chan struct{}), done: make(chan struct{}), held: map[string]bool{}}
 }
 
-func newShares(root string) *shares {
-	return &shares{root: root, fd: -1, made: map[string]int{}}
+func newShares(root, keep string) *shares {
+	return &shares{root: root, keep: keep, fd: -1, made: map[string]int{}}
 }
 
 // hide covers the folder of shares, in the mount namespace of init, with an
@@ -75,7 +78,7 @@ func (s *shares) hide() error {
 	if err != nil {
 		return err
 	}
-	if err := unix.Mount("tmpfs", fdPath(fd), "tmpfs", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=0555"); err != nil {
+	if err := coverEmpty(fd); err != nil {
 		closeFD(fd)
 		return fmt.Errorf("cover %s: %w", s.root, err)
 	}
@@ -118,8 +121,8 @@ func (s *shares) enter(list []wire.Share, dir string, exclude []string, run func
 		// A process that the command detached stays in the view: it keeps
 		// what it holds open of a share, and no longer finds the share.
 		for _, fd := range slices.Backward(mounts) {
-			if err := unix.Unmount(fdPath(fd), unix.MNT_DETACH); err != nil {
-				log.Printf("unmount a share: %v", err)
+			if err := endShare(fd); err != nil {
+				log.Printf("end a share: %v", err)
 			}
 			closeFD(fd)
 		}
@@ -132,8 +135,8 @@ func (s *shares) enter(list []wire.Share, dir string, exclude []string, run func
 	return v, nil
 }
 
-// leave unmounts the shares of v, and removes each folder and file that
-// init made for v and no other view uses now.
+// leave takes the shares of v from their paths, and removes each folder
+// and file that init made for v and no other view uses now.
 func (s *shares) leave(v *view) {
 	close(v.end)
 	<-v.done
@@ -236,8 +239,8 @@ func (s *shares) release(v *view) {
 
 // open makes a view on the calling thread, mounts the shares of list and
 // the excluded folders of dir in it, and calls run there. It returns the
-// roots of the mounts of shares, by which they are unmounted wherever a
-// program moved them.
+// roots of the mounts of shares, by which they end wherever a program moved
+// them.
 func (s *shares) open(list []wire.Share, dir string, exclude []string, run func() error) ([]int, error) {
 	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
 		return nil, fmt.Errorf("make a mount namespace: %w", err)
@@ -247,7 +250,7 @@ func (s *shares) open(list []wire.Share, dir string, exclude []string, run func(
 	}
 	mounts, err := s.mount(list)
 	if err == nil {
-		err = bindExcluded(excludeRoot, dir, exclude)
+		err = bindExcluded(s.keep, dir, exclude)
 	}
 	if err == nil {
 		err = run()
@@ -544,6 +547,28 @@ func kindError(kind uint32) error {
 	default:
 		return fmt.Errorf("not a folder: %w", unix.ENOTDIR)
 	}
+}
+
+// endShare takes the share whose mount root fd shows, as O_PATH, from its
+// path. A folder gets an empty one over it: an unmount would also detach
+// the mounts in it, as the folder of the sandbox at an excluded path, from
+// a process that holds the folder, which would then find the host's folder
+// there. A file holds no mount, and is unmounted.
+func endShare(fd int) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if fileType(st) == unix.S_IFDIR {
+		return coverEmpty(fd)
+	}
+	return unix.Unmount(fdPath(fd), unix.MNT_DETACH)
+}
+
+// coverEmpty mounts, over the folder that fd shows as O_PATH, an empty
+// folder that no program can write to.
+func coverEmpty(fd int) error {
+	return unix.Mount("tmpfs", fdPath(fd), "tmpfs", unix.MS_RDONLY|unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=0555")
 }
 
 // bind mounts what source shows at target, both open as O_PATH.
