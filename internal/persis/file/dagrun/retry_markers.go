@@ -72,11 +72,10 @@ func (markers retryMarkers) mark(statusFile string) error {
 	if !ok {
 		return nil
 	}
-	rel, err := filepath.Rel(markers.base, runDir)
-	if err != nil || !filepath.IsLocal(rel) {
-		return fmt.Errorf("run directory %s is not in %s", runDir, markers.base)
+	run, err := markers.run(runDir)
+	if err != nil {
+		return err
 	}
-	run := filepath.ToSlash(rel)
 	data, err := json.Marshal(retryMarker{Run: run})
 	if err != nil {
 		return fmt.Errorf("marshal retry marker: %w", err)
@@ -85,6 +84,31 @@ func (markers retryMarkers) mark(statusFile string) error {
 		return fmt.Errorf("create retry marker directory: %w", err)
 	}
 	return fileutil.WriteFileAtomic(filepath.Join(markers.dir, retryMarkerName(run)), data, 0600)
+}
+
+// unmark removes the marker of the run in runDir, if it has one.
+func (markers retryMarkers) unmark(runDir string) error {
+	if markers.dir == "" {
+		return nil
+	}
+	run, err := markers.run(runDir)
+	if err != nil {
+		return err
+	}
+	err = fileutil.Remove(filepath.Join(markers.dir, retryMarkerName(run)))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// run returns how a marker names the run in runDir.
+func (markers retryMarkers) run(runDir string) (string, error) {
+	rel, err := filepath.Rel(markers.base, runDir)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("run directory %s is not in %s", runDir, markers.base)
+	}
+	return filepath.ToSlash(rel), nil
 }
 
 // retryMarkerName is the file name of the marker of run.

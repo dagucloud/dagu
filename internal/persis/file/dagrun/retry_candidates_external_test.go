@@ -495,7 +495,11 @@ func TestStoreRetryMarkerRemoval(t *testing.T) {
 	require.NoError(t, old.Close(ctx))
 	gone, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now.Add(time.Second), "gone-run", ir.Failed)
 	require.NoError(t, gone.Close(ctx))
-	require.NoError(t, repository.RemoveDAGRun(ctx, ir.NewDAGRunRef(dag.Name, "gone-run"), persis.DAGRunRemoveOptions{}))
+	// A removal by a version without markers leaves the marker.
+	goneDir, err := filepath.Glob(filepath.Join(root, "dag-runs", dag.Name, "dag-runs", "*", "*", "*", "dag-run_*_gone-run"))
+	require.NoError(t, err)
+	require.Len(t, goneDir, 1)
+	require.NoError(t, os.RemoveAll(goneDir[0]))
 	require.ElementsMatch(t, []string{"settled-run", "old-run", "gone-run"}, markedRunIDs(t, markerDir))
 
 	write := func(name string, at time.Time) {
@@ -512,6 +516,48 @@ func TestStoreRetryMarkerRemoval(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(markerDir, "corrupt.json"))
 	assert.NoFileExists(t, filepath.Join(markerDir, "abandoned.json.tmp.1"))
 	assert.FileExists(t, filepath.Join(markerDir, "writing.json.tmp.2"))
+}
+
+// Every removal of a run removes its marker, so the markers stay bounded by
+// the stored runs where no scan of the markers runs.
+func TestStoreRunRemovalRemovesRetryMarker(t *testing.T) {
+	t.Parallel()
+
+	future := time.Now().Add(time.Hour)
+	keepNewest := 1
+	removals := map[string]func(context.Context, *persis.DAGRunRepository, string) error{
+		"delete": func(ctx context.Context, repository *persis.DAGRunRepository, dagName string) error {
+			return repository.RemoveDAGRun(ctx, ir.NewDAGRunRef(dagName, "failed-run"), persis.DAGRunRemoveOptions{})
+		},
+		"retention by age": func(ctx context.Context, repository *persis.DAGRunRepository, dagName string) error {
+			_, err := repository.RemoveOldDAGRuns(ctx, dagName, 0, persis.DAGRunRetentionOptions{OlderThan: &future})
+			return err
+		},
+		"retention by count": func(ctx context.Context, repository *persis.DAGRunRepository, dagName string) error {
+			_, err := repository.RemoveOldDAGRuns(ctx, dagName, 0, persis.DAGRunRetentionOptions{RetentionRuns: &keepNewest})
+			return err
+		},
+	}
+	for name, remove := range removals {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			repository, markerDir := newMarkedRepository(t.TempDir())
+			now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+			dag := retryCandidateDAG()
+			failed, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now, "failed-run", ir.Failed)
+			require.NoError(t, failed.Close(ctx))
+			newer, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now.Add(time.Second), "newer-run", ir.Succeeded)
+			require.NoError(t, newer.Close(ctx))
+			require.Equal(t, []string{"failed-run"}, markedRunIDs(t, markerDir))
+
+			require.NoError(t, remove(ctx, repository, dag.Name))
+			_, err := repository.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, "failed-run"))
+			require.Error(t, err)
+			assert.Empty(t, markedRunIDs(t, markerDir))
+		})
+	}
 }
 
 // A dequeue aborts and hides the queued attempt, so the failed attempt

@@ -288,7 +288,7 @@ func (e *expiry) removeDay(ctx context.Context, dayPath string) error {
 		if _, ok := e.kept[name]; ok {
 			continue
 		}
-		run, err := newDAGRun(filepath.Join(dayPath, name), e.root.artifactDir, e.root.paths)
+		run, err := e.root.dagRun(filepath.Join(dayPath, name))
 		if err != nil || !run.timestamp.Before(e.cutoff) {
 			continue
 		}

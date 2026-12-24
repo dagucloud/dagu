@@ -350,14 +350,32 @@ func (dr DAGRun) attemptOptions() []AttemptOption {
 	return []AttemptOption{WithArtifactRoot(dr.artifactDir), withRunPaths(dr.paths), withRetryMarkers(dr.retryMarkers)}
 }
 
-// Remove deletes the entire dag-run directory and all its contents.
+// Remove deletes the entire dag-run directory, all its contents and its
+// retry marker.
 func (dr DAGRun) Remove(ctx context.Context) error {
 	if err := dr.removeLogFiles(ctx); err != nil {
 		logger.Error(ctx, "Failed to remove log files",
 			tag.Error(err),
 			tag.RunID(dr.dagRunID))
 	}
-	return fileutil.RemoveAll(dr.baseDir)
+	// The marker goes before the run, so that a crash leaves no marker
+	// without its run, and again after it, for a write that marked the run
+	// during the removal.
+	dr.unmarkRetry(ctx)
+	if err := fileutil.RemoveAll(dr.baseDir); err != nil {
+		return err
+	}
+	dr.unmarkRetry(ctx)
+	return nil
+}
+
+// unmarkRetry removes the run's retry marker. A failure is only logged: the
+// run goes either way, and a scan of the markers removes a marker whose run
+// is gone.
+func (dr DAGRun) unmarkRetry(ctx context.Context) {
+	if err := dr.retryMarkers.unmark(dr.baseDir); err != nil {
+		logger.Warn(ctx, "Failed to remove retry marker", tag.Error(err), tag.RunID(dr.dagRunID))
+	}
 }
 
 // removeLogFiles removes all log files associated with the dag-run and its sub dag-runs.
