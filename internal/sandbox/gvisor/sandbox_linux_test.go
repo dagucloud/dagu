@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 // TestStream checks that Accept gives init the other end of the stream
@@ -138,7 +140,7 @@ func testSandbox(t *testing.T) (*Sandbox, fakeInit) {
 		cfg:    Config{Log: io.Discard},
 		paths:  newPaths(t.TempDir()),
 		host:   host,
-		output: &tail{max: 4 << 10},
+		output: sandbox.NewTail(outputTail),
 		done:   make(chan struct{}),
 		runsc:  exec.Command("sh", "-c", "read -r line; echo "+initEnded+"; exit 1"),
 	}
