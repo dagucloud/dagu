@@ -16,18 +16,22 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// countedPrograms are programs whose Verify counts its calls and fails
-// with err.
+// countedPrograms are programs whose Verify counts its calls, calls
+// during if it is set, and fails with err.
 type countedPrograms struct {
-	paths []string
-	err   error
-	calls int
+	paths  []string
+	err    error
+	during func()
+	calls  int
 }
 
 func (p *countedPrograms) Paths() ([]string, error) { return p.paths, nil }
 
 func (p *countedPrograms) Verify() error {
 	p.calls++
+	if p.during != nil {
+		p.during()
+	}
 	return p.err
 }
 
@@ -160,4 +164,28 @@ func TestVerifyProgramsFailed(t *testing.T) {
 	p.err = missing
 	_, err = v.verify(p, "")
 	require.ErrorIs(t, err, missing)
+}
+
+// TestVerifyProgramsChangedDuring checks that a check during which a
+// program changed fails and keeps no stamp: a link that led to other
+// programs before the check, and leads there again after it, is read again.
+func TestVerifyProgramsChangedDuring(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	p := newCountedPrograms(t, dir)
+	link := filepath.Join(dir, "initrd")
+	retarget := func(target string) {
+		require.NoError(t, os.Remove(link))
+		require.NoError(t, os.Symlink(target, link))
+	}
+	p.during = func() { retarget("initrd-2") }
+	var v verifier
+	_, err := v.verify(p, "")
+	require.ErrorIs(t, err, errProgramsChanged)
+
+	p.during = nil
+	retarget("initrd-1")
+	_, err = v.verify(p, "")
+	require.NoError(t, err)
+	assert.Equal(t, 2, p.calls, "the programs of before the failed check are read again")
 }

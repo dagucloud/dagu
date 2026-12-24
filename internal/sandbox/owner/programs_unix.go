@@ -6,6 +6,7 @@
 package owner
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -31,6 +32,10 @@ type verifier struct {
 // verified is the verifier of this process.
 var verified verifier
 
+// errProgramsChanged is the error of a check during which a program
+// changed, so that the stamp may not be that of the programs that passed.
+var errProgramsChanged = errors.New("the programs that run sandboxes changed while Dagu verified them; try again")
+
 // verify verifies p, unless its programs still have the stamp known or the
 // one that v verified last, and returns their stamp. So a process that
 // opens many sandboxes reads the programs once, and an owner does not read
@@ -55,6 +60,9 @@ func (v *verifier) verify(p programs, known string) (string, error) {
 	}
 	if err := p.Verify(); err != nil {
 		return "", err
+	}
+	if after, err := stampOf(paths); err != nil || after != stamp {
+		return "", errProgramsChanged
 	}
 	v.stamp = stamp
 	return stamp, nil
