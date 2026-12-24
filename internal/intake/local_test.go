@@ -83,6 +83,87 @@ func TestPrepareLocalExecutionRecordsFailedStatusWhenProcAcquireFails(t *testing
 	assert.True(t, procRepository.unlocked)
 }
 
+// A run that has a status keeps what it recorded, also when the execution uses
+// the attempt that was queued.
+func TestPrepareLocalExecutionKeepsRunWhenProcAcquireFails(t *testing.T) {
+	t.Parallel()
+
+	root := ir.NewDAGRunRef("test-dag", "run-1")
+	for _, tt := range []struct {
+		name, runID string
+		before      ir.Status
+		wantTrigger ir.TriggerType
+	}{
+		{name: "Retry", runID: root.ID, before: ir.Failed, wantTrigger: ir.TriggerTypeRetry},
+		{name: "RetrySubDAG", runID: "sub-1", before: ir.Failed, wantTrigger: ir.TriggerTypeRetry},
+		{name: "Queued", runID: root.ID, before: ir.Queued, wantTrigger: ir.TriggerTypeScheduler},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			dag := newLocalDAG()
+			dag.Steps = []ir.Step{{Name: "build"}, {Name: "deploy"}}
+			repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+			var opts persis.DAGRunCreateAttemptOptions
+			if tt.runID != root.ID {
+				_, err := repository.CreateAttempt(ctx, dag, time.Now(), root.ID, opts)
+				require.NoError(t, err)
+				opts.RootDAGRun = root
+			}
+			earlier, err := repository.CreateAttempt(ctx, dag, time.Now(), tt.runID, opts)
+			require.NoError(t, err)
+			require.NoError(t, earlier.Open(ctx))
+			require.NoError(t, earlier.Write(ctx, ir.DAGRunStatus{
+				Name: dag.Name, DAGRunID: tt.runID, AttemptID: earlier.ID(), Status: tt.before,
+				TriggerType: ir.TriggerTypeScheduler, ScheduleTime: "2026-12-24T09:00:00Z", AutoRetryCount: 1,
+				Log: "run.log", ArchiveDir: "artifacts",
+				Nodes: []*ir.Node{
+					{Step: dag.Steps[0], Status: ir.NodeSucceeded},
+					{Step: dag.Steps[1], Status: ir.NodeFailed},
+				},
+			}))
+			require.NoError(t, earlier.Close(ctx))
+
+			_, _, err = PrepareLocalExecution(ctx, LocalRequest{
+				ProcRepository:   &localProcRepository{acquireErr: errors.New("disk full")},
+				DAGRunRepository: repository,
+				DAG:              dag,
+				DAGRunID:         tt.runID,
+				Root:             root,
+				BuildAttempt: func(context.Context) (dagrun.Attempt, error) {
+					if tt.before == ir.Queued {
+						return earlier, nil
+					}
+					opts.Retry = true
+					return repository.CreateAttempt(ctx, dag, time.Now(), tt.runID, opts)
+				},
+			}, func(status *ir.DAGRunStatus) { status.Nodes[0].Status = ir.NodeNotStarted })
+			require.ErrorIs(t, err, ErrProcAcquisitionFailed)
+
+			attempt, err := repository.FindAttempt(ctx, root)
+			if tt.runID != root.ID {
+				attempt, err = repository.FindSubAttempt(ctx, root, tt.runID)
+			}
+			require.NoError(t, err)
+			status, err := attempt.ReadStatus(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, tt.before == ir.Queued, status.AttemptID == earlier.ID())
+			assert.Equal(t, ir.Failed, status.Status)
+			assert.Equal(t, "disk full", status.Error)
+			assert.NotEmpty(t, status.FinishedAt)
+			assert.Equal(t, tt.wantTrigger, status.TriggerType)
+			assert.Equal(t, "2026-12-24T09:00:00Z", status.ScheduleTime)
+			assert.Equal(t, 1, status.AutoRetryCount)
+			assert.Equal(t, "run.log", status.Log)
+			assert.Equal(t, "artifacts", status.ArchiveDir)
+			require.Len(t, status.Nodes, 2)
+			assert.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status, "the caller resets it")
+			assert.Equal(t, ir.NodeFailed, status.Nodes[1].Status)
+		})
+	}
+}
+
 func TestPrepareLocalExecutionReturnsFailureRecordingErrorWhenRecordFails(t *testing.T) {
 	t.Parallel()
 

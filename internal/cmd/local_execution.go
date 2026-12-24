@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
+	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 )
 
 type runOptions struct {
@@ -80,6 +81,29 @@ type runOptions struct {
 	keepWaits []string
 }
 
+// resetRetriedSteps resets, in the status of a run of dag, the steps that a
+// step retry runs again, as its agent resets them. It changes nothing for other
+// executions, or for a retry that its agent refuses.
+func (o runOptions) resetRetriedSteps(dag *ir.DAG) ir.StatusOption {
+	return func(status *ir.DAGRunStatus) {
+		if o.step == "" {
+			return
+		}
+		nodes, err := transform.RetryNodes(dag, status.Nodes)
+		if err != nil {
+			return
+		}
+		plan, err := runtime.CreateStepRetryPlanWithOptions(dag, nodes, o.step, runtime.StepRetryPlanOptions{
+			// In a retry of a child run's step, the steps after it are the child's.
+			IncludeDownstream: o.includeDownstream && len(o.retryPath.Hops) == 0,
+		})
+		if err != nil {
+			return
+		}
+		transform.WithNodes(plan.NodeData())(status)
+	}
+}
+
 // prepareTools prepares the tools of dag for one attempt of the run. A
 // workflow-test case installs them only when it has a real step.
 func (o runOptions) prepareTools(ctx *Context, dag *ir.DAG) ([]string, error) {
@@ -137,7 +161,7 @@ func withPreparedLocalExecution(
 		LogBaseDir:       ctx.namespacePaths().LogDir,
 		ArtifactBaseDir:  ctx.namespacePaths().ArtifactDir,
 		BuildAttempt:     buildAttempt,
-	})
+	}, opts.resetRetriedSteps(dag))
 	if err != nil {
 		logger.Debug(ctx, "Failed to prepare local execution", tag.Error(err))
 		return err
