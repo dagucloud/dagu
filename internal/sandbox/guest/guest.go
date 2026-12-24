@@ -82,6 +82,13 @@ type Refusal struct {
 	Reason error
 }
 
+// Limit is a limit that the sandbox reached while a command ran.
+type Limit struct {
+	Kind wire.LimitKind
+	// Text says which limit, and what Dagu did.
+	Text string
+}
+
 // ExitError is the error of a command that exited with a code other than
 // zero, or that a signal killed. Its message has the form of the message of
 // exec.ExitError, followed by Limit.
@@ -139,10 +146,9 @@ type Cmd struct {
 	// refused to a program in the sandbox while the command ran, for up to
 	// 100 destinations. Its calls come in order with the output.
 	Refused func(Refusal)
-	// Limited, if set, is called with what Dagu did each time the sandbox
-	// reached a limit while the command ran. Its calls come in order with
-	// the output.
-	Limited func(text string)
+	// Limited, if set, is called each time the sandbox reached a limit
+	// while the command ran. Its calls come in order with the output.
+	Limited func(Limit)
 
 	ctx      context.Context
 	conn     io.ReadWriteCloser
@@ -343,7 +349,7 @@ func (c *Cmd) receive() {
 				c.limit = m.Text
 			}
 			if c.Limited != nil {
-				c.Limited(m.Text)
+				c.Limited(Limit{Kind: m.Kind, Text: m.Text})
 			}
 		case wire.Exit:
 			c.result = exitError(m, c.limit)

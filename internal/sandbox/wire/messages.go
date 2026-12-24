@@ -75,7 +75,7 @@ var fromInit = map[msgType]decoder{
 // init, which the owner of the sandbox relays, and Limit, into which it
 // turns OutOfMemory and DiskFull.
 var fromOwner = func() map[msgType]decoder {
-	types := map[msgType]decoder{typeLimit: {"Limit", 1 + maxText, decodeLimit}}
+	types := map[msgType]decoder{typeLimit: {"Limit", 2 + maxText, decodeLimit}}
 	maps.Copy(types, fromInit)
 	delete(types, typeOutOfMemory)
 	delete(types, typeDiskFull)
@@ -203,11 +203,38 @@ type Exit struct {
 // while the command ran. The owner of the sandbox sends it, never init. Text
 // travels as the reason of StartFailed does.
 type Limit struct {
+	// Kind is the limit that the sandbox reached.
+	Kind LimitKind
 	// Text says which limit, and what Dagu did.
 	Text string
 	// Killed is true when Dagu killed a process of the command, or ended
 	// the sandbox, for the limit.
 	Killed bool
+}
+
+// LimitKind is a limit of a sandbox (Spec 117, "Limits").
+type LimitKind byte
+
+const (
+	// LimitMemory is the memory of the sandbox.
+	LimitMemory LimitKind = iota + 1
+	// LimitDisk is the space for what the sandbox writes to its own files.
+	LimitDisk
+)
+
+// String returns the name of the limit in the key sandbox: memory or disk.
+func (k LimitKind) String() string {
+	switch k {
+	case LimitMemory:
+		return "memory"
+	case LimitDisk:
+		return "disk"
+	}
+	return "LimitKind(" + strconv.Itoa(int(k)) + ")"
+}
+
+func (k LimitKind) valid() bool {
+	return k == LimitMemory || k == LimitDisk
 }
 
 // OutOfMemory tells the host, from the VM on a Mac, that the sandbox ran out
@@ -491,22 +518,27 @@ func appendText(p []byte, text string) []byte {
 	return p
 }
 
+// The payload of Limit is a byte of 1 when Killed, a byte of its kind, and
+// its text.
 func (m Limit) encode() (msgType, []byte, error) {
+	if !m.Kind.valid() {
+		return 0, nil, fmt.Errorf("the protocol has no limit %v", m.Kind)
+	}
 	var killed byte
 	if m.Killed {
 		killed = 1
 	}
-	return typeLimit, appendText([]byte{killed}, m.Text), nil
+	return typeLimit, appendText([]byte{killed, byte(m.Kind)}, m.Text), nil
 }
 
 func decodeLimit(p []byte) (Message, error) {
-	if len(p) < 1 || p[0] > 1 {
+	if len(p) < 2 || p[0] > 1 || !LimitKind(p[1]).valid() {
 		return nil, errors.New("not a limit")
 	}
-	if !printable(p[1:]) {
+	if !printable(p[2:]) {
 		return nil, errors.New("the text is not printable UTF-8")
 	}
-	return Limit{Killed: p[0] == 1, Text: string(p[1:])}, nil
+	return Limit{Kind: LimitKind(p[1]), Killed: p[0] == 1, Text: string(p[2:])}, nil
 }
 
 func decodeStartFailed(p []byte) (Message, error) {
