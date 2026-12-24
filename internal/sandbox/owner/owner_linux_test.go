@@ -67,7 +67,7 @@ func TestStepDuringSave(t *testing.T) {
 	sb := open(t, req)
 	began := watchSaves(t, dir)
 	// A large file makes the save last long enough for a step to ask.
-	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=1000 2>/dev/null && echo idle > /root/file")
+	mustSh(t, sb, "head -c 1048576000 /dev/urandom > /root/big && echo idle > /root/file")
 	require.NoError(t, sb.Close())
 	eventually(t, time.Minute, began, "a save of the idle sandbox began")
 	sb = open(t, req)
@@ -101,7 +101,7 @@ func TestLimitDuringSave(t *testing.T) {
 	dir := namedDir("limit-during-save")
 	sb := open(t, req)
 	// A large file makes the save last long enough for two steps.
-	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=2000 2>/dev/null")
+	mustSh(t, sb, "head -c 2097152000 /dev/urandom > /root/big")
 	require.NoError(t, sb.Close())
 	awaitCapture(t, dir)
 	sb = open(t, req)
@@ -206,7 +206,7 @@ func TestSaveAfterFailedSave(t *testing.T) {
 	// long enough for a step to begin during it.
 	sb = open(t, req)
 	began := watchSaves(t, dir)
-	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=200 2>/dev/null")
+	mustSh(t, sb, "head -c 209715200 /dev/urandom > /root/big")
 	require.NoError(t, sb.Close())
 	eventually(t, time.Minute, began, "a save of the idle sandbox began")
 	sb = open(t, req)

@@ -27,3 +27,13 @@ type Sandbox struct {
 func (s Step) Sandboxed() bool {
 	return s.Sandbox != nil || s.InheritsSandbox
 }
+
+// HasSandboxedStep reports whether a step of d, a handler, or a step in the
+// body of a foreach step runs in a sandbox.
+func (d *DAG) HasSandboxedStep() bool {
+	found := false
+	d.walkSteps(func(step *Step) {
+		found = found || step.Sandboxed()
+	})
+	return found
+}

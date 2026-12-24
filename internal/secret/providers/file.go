@@ -6,9 +6,11 @@ package providers
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
 
@@ -18,6 +20,21 @@ func init() {
 			baseDirs: baseDirs,
 		}
 	})
+}
+
+type sandboxedDAGKey struct{}
+
+// WithSandboxedDAG returns ctx for resolving the secrets of a DAG with a
+// sandboxed step. A file secret is then read only from a regular file, through
+// a path without a symbolic link (Spec 117, "Files").
+func WithSandboxedDAG(ctx context.Context) context.Context {
+	return context.WithValue(ctx, sandboxedDAGKey{}, true)
+}
+
+// sandboxedDAG reports whether ctx came from WithSandboxedDAG.
+func sandboxedDAG(ctx context.Context) bool {
+	sandboxed, _ := ctx.Value(sandboxedDAGKey{}).(bool)
+	return sandboxed
 }
 
 // fileResolver reads secrets from files on the filesystem.
@@ -52,12 +69,10 @@ func (r *fileResolver) CheckCapability(secretref.Ref) CheckCapability {
 }
 
 // Resolve reads the secret value from a file.
-func (r *fileResolver) Resolve(_ context.Context, ref secretref.Ref) (string, error) {
+func (r *fileResolver) Resolve(ctx context.Context, ref secretref.Ref) (string, error) {
 	filePath := r.resolvePath(ref.Key)
 
-	// Read file content
-	//nolint:gosec // File path is from user configuration, this is expected
-	content, err := os.ReadFile(filePath)
+	content, err := readSecretFile(ctx, filePath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "", fmt.Errorf("secret file not found: %s", filePath)
@@ -72,8 +87,15 @@ func (r *fileResolver) Resolve(_ context.Context, ref secretref.Ref) (string, er
 }
 
 // CheckAccessibility verifies the file exists and is readable without fetching its content.
-func (r *fileResolver) CheckAccessibility(_ context.Context, ref secretref.Ref) error {
+func (r *fileResolver) CheckAccessibility(ctx context.Context, ref secretref.Ref) error {
 	filePath := r.resolvePath(ref.Key)
+	if sandboxedDAG(ctx) {
+		file, err := openSandboxedSecretFile(filePath)
+		if err != nil {
+			return fmt.Errorf("secret file is not readable: %s: %w", filePath, err)
+		}
+		return file.Close()
+	}
 
 	// Check if file exists and get info
 	info, err := os.Stat(filePath)
@@ -103,6 +125,34 @@ func (r *fileResolver) CheckAccessibility(_ context.Context, ref secretref.Ref) 
 	}()
 
 	return nil
+}
+
+// readSecretFile reads the secret file at path, under the rule of
+// WithSandboxedDAG when ctx carries it.
+func readSecretFile(ctx context.Context, path string) ([]byte, error) {
+	if !sandboxedDAG(ctx) {
+		//nolint:gosec // File path is from user configuration, this is expected
+		return os.ReadFile(path)
+	}
+	file, err := openSandboxedSecretFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(file)
+}
+
+// openSandboxedSecretFile opens the secret file at path for a DAG with a
+// sandboxed step. A program in the sandbox can put a symbolic link in a folder
+// shared with it, such as the working directory that a relative key resolves
+// against, so the path passes through no link. A relative path, one that no
+// base folder holds, names the same file as for any other DAG.
+func openSandboxedSecretFile(path string) (*os.File, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	return sandbox.OpenRegularFile(abs)
 }
 
 // resolvePath converts relative paths to absolute paths.

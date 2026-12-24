@@ -18,21 +18,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 var outputFileDelimiterPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func readDeclaredStepOutputs(ctx context.Context, path string, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
-	data, err := readStepOutputFile(path, maxOutputSize(ctx))
+func readDeclaredStepOutputs(ctx context.Context, path string, sandboxed bool, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
+	data, err := readStepOutputFile(path, sandboxed, maxOutputSize(ctx))
 	if err != nil {
 		return nil, err
 	}
 	return parseDeclaredStepOutputs(data, declarations)
 }
 
-func readStepOutputFile(path string, limit int64) ([]byte, error) {
-	// #nosec G304 -- DAGU_OUTPUT_FILE is created by the runtime for the current step attempt.
-	file, err := os.Open(path)
+func readStepOutputFile(path string, sandboxed bool, limit int64) ([]byte, error) {
+	file, err := openStepFile(path, sandboxed)
 	if err != nil {
 		return nil, err
 	}
@@ -46,6 +46,18 @@ func readStepOutputFile(path string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("step outputs exceeded maximum size limit of %d bytes", limit)
 	}
 	return data, nil
+}
+
+// openStepFile opens the output file of a step, or the file of an output with
+// `from: file`, to read. A program of a sandbox can put a symbolic link at
+// such a path, so for a sandboxed step no path through one is followed, and
+// the file must be a regular file (Spec 117, "Files").
+func openStepFile(path string, sandboxed bool) (*os.File, error) {
+	if sandboxed {
+		return sandbox.OpenRegularFile(path)
+	}
+	// #nosec G304 -- the runtime creates DAGU_OUTPUT_FILE, and the workflow spec names the file of an output.
+	return os.Open(path)
 }
 
 func parseDeclaredStepOutputs(data []byte, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
@@ -280,7 +292,7 @@ func (n *Node) captureDeclaredStepOutputs(ctx context.Context) error {
 		return fmt.Errorf("%s was not set", runenv.EnvKeyDAGUOutputFile)
 	}
 
-	values, err := readDeclaredStepOutputs(ctx, path, declarations)
+	values, err := readDeclaredStepOutputs(ctx, path, n.Step().Sandboxed(), declarations)
 	if err != nil {
 		return fmt.Errorf("failed to parse %s: %w", runenv.EnvKeyDAGUOutputFile, err)
 	}

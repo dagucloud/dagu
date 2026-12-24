@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/vaultauth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/identityenv"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 const (
@@ -54,6 +55,8 @@ const (
 type StepIdentity struct {
 	// Dir holds the files that Env names.
 	Dir *IdentityDir
+	// AttemptDir is the directory in Dir with the files of this attempt.
+	AttemptDir string
 	// InDAGContainer reports that the container of the DAG has Dir mounted.
 	InDAGContainer bool
 	// ConfigDir is where a tool of the step keeps its login, below
@@ -226,6 +229,7 @@ func (a *identityAttempt) makeDir(ctx context.Context) error {
 	if a.files, err = os.MkdirTemp(a.setup.Dir.Path(), "step-"); err != nil {
 		return fmt.Errorf("create the directory of an identity: %w", err)
 	}
+	a.setup.AttemptDir = a.files
 	return nil
 }
 
@@ -476,6 +480,10 @@ func (a *identityAttempt) removeFiles() error {
 		return nil
 	case a.setup.InDAGContainer:
 		return errors.Join(fileutil.RemoveAll(a.files), fileutil.RemoveAll(filepath.Join(a.setup.Dir.ConfigPath(), filepath.Base(a.files))))
+	case a.node.Step().Sandboxed():
+		// The sandbox shares directories of Dir, and a program of it can put
+		// symbolic links there.
+		return sandbox.RemoveAll(a.setup.Dir.Path())
 	default:
 		return a.setup.Dir.Remove()
 	}

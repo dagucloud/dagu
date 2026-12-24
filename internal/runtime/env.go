@@ -82,6 +82,10 @@ type Env struct {
 	// It is nil for a step without one.
 	Identity *StepIdentity
 
+	// OutputFile is the output file of the step (DAGU_OUTPUT_FILE). Unlike
+	// the variable, the step cannot change it.
+	OutputFile string
+
 	// logMasker masks the logs of the step, or is nil when they hold nothing
 	// to mask.
 	logMasker *masking.Masker
@@ -560,7 +564,36 @@ func (e Env) Shell(ctx context.Context) []string {
 
 // ResolveShell returns the shell command to use for this execution context.
 func (e Env) ResolveShell(ctx context.Context) ([]string, error) {
-	// Shell precedence: Step shell -> DAG shell -> Global default
+	var dagShell string
+	if e.DAG != nil {
+		dagShell = e.DAG.Shell
+	}
+	return e.resolveShell(ctx, dagShell, defaultShell)
+}
+
+// SandboxDefaultShell is the shell of a sandboxed step that chooses none
+// (Spec 117, "Environment and User").
+const SandboxDefaultShell = "/bin/sh"
+
+// SandboxShell returns the shell command of a sandboxed step. The default
+// shell of the host does not apply in a sandbox.
+func (e Env) SandboxShell(ctx context.Context) ([]string, error) {
+	var dagShell string
+	switch {
+	case e.DAG == nil:
+	case e.DAG.ShellDefaulted:
+		dagShell = SandboxDefaultShell
+	default:
+		dagShell = e.DAG.Shell
+	}
+	return e.resolveShell(ctx, dagShell, func(context.Context) []string { return []string{SandboxDefaultShell} })
+}
+
+// resolveShell returns the shell command of the step, with dagShell as the
+// shell of the DAG, or the one of fallback when neither the step nor the DAG
+// has one.
+func (e Env) resolveShell(ctx context.Context, dagShell string, fallback func(context.Context) []string) ([]string, error) {
+	// Shell precedence: Step shell -> DAG shell -> fallback
 	if e.Step.Shell != "" {
 		shell, err := evalShellWithScope(ctx, e.DAG, e.Scope, e.Step.Shell, e.Step.ShellArgs, cmnvalue.StepShellField)
 		if err != nil {
@@ -570,30 +603,30 @@ func (e Env) ResolveShell(ctx context.Context) ([]string, error) {
 	}
 
 	if e.Step.ShellArgs != nil {
-		if e.DAG != nil && e.DAG.Shell != "" {
-			shell, err := evalShellInvocationWithScope(ctx, e.DAG, e.Scope, e.DAG.Shell, e.Step.ShellArgs, cmnvalue.DAGShellField, cmnvalue.StepShellField)
+		if dagShell != "" {
+			shell, err := evalShellInvocationWithScope(ctx, e.DAG, e.Scope, dagShell, e.Step.ShellArgs, cmnvalue.DAGShellField, cmnvalue.StepShellField)
 			if err != nil {
 				return nil, fmt.Errorf("failed to evaluate inherited DAG shell with step shell args: %w", err)
 			}
 			return shell, nil
 		}
 
-		shell, err := evalShellArgsWithScope(ctx, e.DAG, e.Scope, defaultShell(ctx), e.Step.ShellArgs, cmnvalue.StepShellField)
+		shell, err := evalShellArgsWithScope(ctx, e.DAG, e.Scope, fallback(ctx), e.Step.ShellArgs, cmnvalue.StepShellField)
 		if err != nil {
 			return nil, fmt.Errorf("failed to evaluate step shell arguments: %w", err)
 		}
 		return shell, nil
 	}
 
-	if e.DAG != nil && e.DAG.Shell != "" {
-		shell, err := evalShellWithScope(ctx, e.DAG, e.Scope, e.DAG.Shell, e.DAG.ShellArgs, cmnvalue.DAGShellField)
+	if dagShell != "" {
+		shell, err := evalShellWithScope(ctx, e.DAG, e.Scope, dagShell, e.DAG.ShellArgs, cmnvalue.DAGShellField)
 		if err != nil {
-			return nil, fmt.Errorf("failed to evaluate DAG shell %q: %w", e.DAG.Shell, err)
+			return nil, fmt.Errorf("failed to evaluate DAG shell %q: %w", dagShell, err)
 		}
 		return shell, nil
 	}
 
-	return defaultShell(ctx), nil
+	return fallback(ctx), nil
 }
 
 // DAGShell returns the evaluated shell command for DAG-level operations.
