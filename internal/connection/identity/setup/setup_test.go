@@ -227,11 +227,15 @@ func TestCLICalls(t *testing.T) {
 	t.Run("Azure", func(t *testing.T) {
 		t.Parallel()
 		script := caseNamed(t, "azure").CLI
-		for change, env := range map[string]string{"create": "", "update": "STUB_CREDENTIAL=dagu-namespace-plant-334a2ecd"} {
-			calls := runScript(t, script, env)
+		// Azure does not change the name of a credential.
+		for change, tt := range map[string]struct{ env, name string }{
+			"create": {"", `"name": "dagu-namespace-plant-334a2ecd", `},
+			"update": {"STUB_CREDENTIAL=dagu-namespace-plant-334a2ecd", ""},
+		} {
+			calls := runScript(t, script, tt.env)
 			require.Len(t, calls, 1)
 			assert.Equal(t, []string{"az", "ad", "app", "federated-credential", change, "--id=" + clientID}, calls[0].args[:6])
-			assert.JSONEq(t, `{"name": "dagu-namespace-plant-334a2ecd", "issuer": "`+cloudIssuer+`", "subject": "`+namespaceSubject+`",
+			assert.JSONEq(t, `{`+tt.name+`"issuer": "`+cloudIssuer+`", "subject": "`+namespaceSubject+`",
 				"audiences": ["`+azureAudience+`"]}`, calls[0].flag(t, "--parameters"))
 		}
 		calls := runScript(t, script, "STUB_MANAGED_IDENTITY=/subscriptions/"+tenantID+

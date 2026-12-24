@@ -31,12 +31,12 @@ type azureData struct {
 	ir.AzureIdentity
 	TerraformName  string
 	CredentialName string
-	// Credential is the body that az ad app federated-credential takes.
+	// Credential is what az ad app federated-credential update takes. Only
+	// create takes CredentialName too, since the name cannot change.
 	Credential azureCredential
 }
 
 type azureCredential struct {
-	Name      string   `json:"name"`
 	Issuer    string   `json:"issuer"`
 	Subject   string   `json:"subject"`
 	Audiences []string `json:"audiences"`
@@ -61,14 +61,12 @@ func azure(t trust, target ir.AzureIdentity) (*Setup, error) {
 	}
 	// Azure prints a client ID in lower case.
 	target.ClientID = strings.ToLower(target.ClientID)
-	name := credentialName(t)
 	return renderSetup("azure", &azureData{
 		trust:          t,
 		AzureIdentity:  target,
 		TerraformName:  terraformName(t.scope(), target.ClientID, t.Issuer, t.Subject),
-		CredentialName: name,
+		CredentialName: credentialName(t),
 		Credential: azureCredential{
-			Name:      name,
 			Issuer:    t.Issuer,
 			Subject:   t.Subject,
 			Audiences: []string{t.Audience},

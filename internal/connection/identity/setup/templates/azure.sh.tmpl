@@ -31,7 +31,9 @@ if [ -n "$found" ]; then
   az ad app federated-credential update --id="$client_id" \
     --federated-credential-id="$name" --parameters="$credential"
 else
-  az ad app federated-credential create --id="$client_id" --parameters="$credential"
+  # Only a new credential takes a name.
+  az ad app federated-credential create --id="$client_id" \
+    --parameters="{\"name\": \"$name\",${credential#?}"
 fi
 echo 'Per {{.Per}}: the application trusts its sub.' >&2
 )

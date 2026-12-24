@@ -34,7 +34,6 @@ if [ -n "$managed_identity" ]; then
   exit
 fi
 credential='{
-  "name": "dagu-namespace-plant-334a2ecd",
   "issuer": "https://console.dagu.sh/oidc/servers/0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34",
   "subject": "server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34:namespace:plant",
   "audiences": [
@@ -47,7 +46,9 @@ if [ -n "$found" ]; then
   az ad app federated-credential update --id="$client_id" \
     --federated-credential-id="$name" --parameters="$credential"
 else
-  az ad app federated-credential create --id="$client_id" --parameters="$credential"
+  # Only a new credential takes a name.
+  az ad app federated-credential create --id="$client_id" \
+    --parameters="{\"name\": \"$name\",${credential#?}"
 fi
 echo 'Per namespace: the application trusts its sub.' >&2
 )
