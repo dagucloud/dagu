@@ -36,8 +36,6 @@ Not implemented yet:
 
 - The usage of the models of a `harness.run` step in a sandbox: Dagu reads
   none, as for a step in a container.
-- The builds of CLIs of [Agents](#agents) in `max_disk`, `keep_unused`, and
-  [Disk Space](#disk-space).
 - The shells of `dagu sandbox shell` and of the terminal of the UI download no
   build of a CLI of [Agents](#agents). They have a build only once a step on the
   host made Dagu download it.
@@ -517,10 +515,11 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
   Only a person deletes it.
 - Before Dagu makes a sandbox or adds an image or a build of a CLI, it brings the
   space in use below `max_disk`. It deletes images and builds of CLIs that no
-  sandbox uses, and then stopped named sandboxes, each in the order of their last
-  use. If that is not enough, the step fails, and names the limit and the
-  sandboxes that only a person can delete.
-- Dagu never deletes a sandbox that is in use, and never changes files of a working
+  sandbox uses, in the order of their last use, and then stopped named sandboxes,
+  in the order of theirs. If that is not enough, the step or the shell fails, and
+  names the limit and the sandboxes that only a person can delete.
+- Dagu never deletes a sandbox that is in use, nor a build of a CLI from when a
+  step or a shell takes it until it ends, and never changes files of a working
   directory to free space.
 
 A DAG run leaves nothing on the host that this section does not count, except its

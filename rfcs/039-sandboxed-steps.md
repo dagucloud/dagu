@@ -459,19 +459,20 @@ no program of the image outside a sandbox.
 
 ### Disk space
 
-A host keeps images, and what each named sandbox wrote. A failed run leaves
-nothing behind but its files on the host, so the number of runs does not
-matter.
+A host keeps images, the builds of CLIs that Dagu adds, and what each named
+sandbox wrote. A failed run leaves nothing behind but its files on the host,
+so the number of runs does not matter.
 
 - A sandbox that no step used for `keep_unused` is deleted, and so is an image
-  that no sandbox uses for that long.
+  or a build of a CLI that no sandbox uses for that long.
 - A sandbox in which a person opened a shell stays until a person deletes it. Their
   number grows with what people do, not with runs.
-- `max_disk` limits all of it together. Before Dagu adds an image or a sandbox
-  that would pass it, it deletes unused images and then stopped sandboxes,
-  those unused the longest first. If that is not enough, the step fails and
-  names the limit.
-- A sandbox that a step uses is never deleted.
+- `max_disk` limits all of it together. Before Dagu adds an image, a build of a
+  CLI, or a sandbox that would pass it, it deletes unused images and builds
+  and then stopped sandboxes, those unused the longest first. If that is not
+  enough, the step fails and names the limit.
+- A sandbox that a step uses is never deleted, nor a build of a CLI that a
+  step or a shell uses.
 - Dagu cleans up when a sandbox process starts or ends. There is no scan while
   sandboxes are not used.
 

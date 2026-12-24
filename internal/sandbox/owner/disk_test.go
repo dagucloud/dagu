@@ -19,15 +19,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 )
 
 const mib = 1 << 20
 
-// Dagu deletes a named sandbox that no step used for keep_unused, and then
-// an image that no sandbox needs and none used for that long. It keeps a
-// sandbox in which a person opened a shell, one that is in use, and every
-// image that a sandbox needs, also one of a run.
+// Dagu deletes a named sandbox that no step used for keep_unused, then an
+// image that no sandbox needs and none used for that long, and a build of
+// an agent CLI that none used for that long. It keeps a sandbox in which a
+// person opened a shell, one that is in use, every image that a sandbox
+// needs, also one of a run, and a build that a step or a shell holds.
 func TestCleanupExpires(t *testing.T) {
 	host := tempDir(t)
 	old := time.Now().Add(-2 * time.Hour)
@@ -43,6 +46,9 @@ func TestCleanupExpires(t *testing.T) {
 	recent := addBox(t, host, "recent", imgNew, mib, time.Now())
 	run := filepath.Join(host, runsDir, "run", "box")
 	writeBox(t, run, imgRun, mib, old)
+	addBuild(t, host, "old", old)
+	buildHeld, buildNew := addBuild(t, host, "held", old), addBuild(t, host, "new", time.Now())
+	holdBuild(t, host, buildHeld, old)
 
 	s := testSpace(t, host, testLimits)
 	require.NoError(t, withDiskLock(context.Background(), host, func() error { return s.cleanup(context.Background()) }))
@@ -52,6 +58,7 @@ func TestCleanupExpires(t *testing.T) {
 		assert.DirExists(t, dir)
 	}
 	assert.ElementsMatch(t, []digest.Digest{imgKept, imgRun, imgNew}, digests(t, s.images))
+	assert.ElementsMatch(t, []string{buildHeld, buildNew}, builds(t, host))
 }
 
 // Before Dagu makes a sandbox, it deletes images that no sandbox needs,
@@ -83,6 +90,40 @@ func TestFit(t *testing.T) {
 	assert.Equal(t, s.limits.MaxDisk-1, u.total)
 }
 
+// Images that no sandbox needs and builds of agent CLIs go together, in the
+// order of their last use, and a build that a step or a shell holds stays.
+func TestFitBuilds(t *testing.T) {
+	host := tempDir(t)
+	now := time.Now()
+	held := addBuild(t, host, "held", now.Add(-5*time.Minute))
+	holdBuild(t, host, held, now.Add(-5*time.Minute))
+	buildA := addBuild(t, host, "a", now.Add(-4*time.Minute))
+	imgA := addImage(t, host, "a")
+	ageImage(t, host, imgA, now.Add(-3*time.Minute))
+	buildB := addBuild(t, host, "b", now.Add(-2*time.Minute))
+	imgB := addImage(t, host, "b")
+	ageImage(t, host, imgB, now.Add(-time.Minute))
+	s := testSpace(t, host, testLimits)
+	u, err := s.usage("")
+	require.NoError(t, err)
+	sizes := map[string]int64{}
+	for _, b := range u.builds {
+		sizes[b.SHA256] = b.Size
+	}
+	images := imageSizes(t, s.images)
+	total := sizes[held] + sizes[buildA] + images[imgA] + sizes[buildB] + images[imgB]
+	require.Equal(t, total, u.total)
+
+	// Without the build and the image used the longest ago but for the held
+	// build, the space in use is below.
+	s.limits.MaxDisk = total - sizes[buildA] - images[imgA] + 1
+	require.NoError(t, s.fit(context.Background(), u, ""))
+
+	assert.Equal(t, []digest.Digest{imgB}, digests(t, s.images))
+	assert.ElementsMatch(t, []string{held, buildB}, builds(t, host))
+	assert.Equal(t, s.limits.MaxDisk-1, u.total)
+}
+
 // When the space in use stays over max_disk, the error names the limit and
 // the sandboxes that only a person can delete.
 func TestFitFull(t *testing.T) {
@@ -97,7 +138,7 @@ func TestFitFull(t *testing.T) {
 	require.NoError(t, err)
 
 	err = s.fit(context.Background(), u, "")
-	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted every stopped named sandbox, and every image that neither a sandbox nor this step needs")
+	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that no sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell")
 	require.ErrorContains(t, err, "Only a person can delete the named sandboxes in which a person opened a shell: default/shell (100.0 MiB)")
 	assert.DirExists(t, kept)
 	assert.Equal(t, []digest.Digest{img}, digests(t, s.images))
@@ -139,6 +180,20 @@ func TestMakeFull(t *testing.T) {
 	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB")
 	require.ErrorContains(t, err, "default/shell (100.0 MiB)")
 	assert.NoFileExists(t, filepath.Join(o.cfg.Dir, settingsFile), "no sandbox was made")
+}
+
+// Before Dagu adds a build of an agent CLI, it brings the space in use below
+// max_disk, builds counted.
+func TestMakeRoom(t *testing.T) {
+	host := tempDir(t)
+	addBuild(t, host, "old", time.Now().Add(-time.Minute))
+	img := addImage(t, host, "a")
+	h := Host{Dir: host, MaxRunning: 1, MaxMemory: 1 << 30, KeepUnused: time.Hour}
+	h.MaxDisk = imageSizes(t, testSpace(t, host, testLimits).images)[img] + 1
+
+	require.NoError(t, makeRoom(context.Background(), h))
+	assert.Empty(t, builds(t, host))
+	assert.Equal(t, []digest.Digest{img}, digests(t, testSpace(t, host, testLimits).images))
 }
 
 // An owner that starts deletes the named sandboxes unused for keep_unused,
@@ -239,6 +294,41 @@ func writeBox(t *testing.T, dir string, d digest.Digest, size int64, used time.T
 	require.NoError(t, os.WriteFile(filepath.Join(dir, sizeFile), []byte(strconv.FormatInt(size, 10)), fileMode))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, usedFile), nil, fileMode))
 	require.NoError(t, os.Chtimes(filepath.Join(dir, usedFile), used, used))
+}
+
+// addBuild adds a build of an agent CLI to host, as a download leaves it,
+// which a step used last at used, and returns its digest.
+func addBuild(t *testing.T, host, name string, used time.Time) string {
+	t.Helper()
+	sum := digest.FromString(name).Encoded()
+	dir := filepath.Join(host, clisDir, sum)
+	require.NoError(t, os.MkdirAll(dir, dirMode))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agent"), make([]byte, mib), fileMode))
+	require.NoError(t, os.Chtimes(dir, used, used))
+	return sum
+}
+
+// holdBuild holds the build sum of host until the test ends, as a step that
+// took it at used and still runs does.
+func holdBuild(t *testing.T, host, sum string, used time.Time) {
+	t.Helper()
+	held, err := clicache.Find(filepath.Join(host, clisDir), "agent", agentcli.Build{SHA256: sum})
+	require.NoError(t, err)
+	require.NotNil(t, held)
+	t.Cleanup(func() { _ = held.Release() })
+	require.NoError(t, os.Chtimes(filepath.Join(host, clisDir, sum), used, used))
+}
+
+// builds returns the digests of the builds of agent CLIs of host.
+func builds(t *testing.T, host string) []string {
+	t.Helper()
+	stored, err := clicache.List(filepath.Join(host, clisDir))
+	require.NoError(t, err)
+	var sums []string
+	for _, b := range stored {
+		sums = append(sums, b.SHA256)
+	}
+	return sums
 }
 
 // holdLock holds the lock of the file at path until the test ends, as the

@@ -50,11 +50,12 @@ type Host struct {
 	// MaxMemory is sandbox.max_memory, in bytes. A sandbox with more memory
 	// is refused, for a step and for a shell.
 	MaxMemory int64
-	// MaxDisk is sandbox.max_disk, in bytes: the space of the images and
-	// sandboxes of the host together.
+	// MaxDisk is sandbox.max_disk, in bytes: the space of the images,
+	// builds of agent CLIs, and sandboxes of the host together.
 	MaxDisk int64
 	// KeepUnused is sandbox.keep_unused: how long a named sandbox that no
-	// step used, or an image that no sandbox used, is kept.
+	// step used, or an image or a build of an agent CLI that no sandbox
+	// used, is kept.
 	KeepUnused time.Duration
 	// Namespaces tells that namespaces are on. A command that an error
 	// names then names the namespace of the sandbox.

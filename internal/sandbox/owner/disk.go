@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -18,8 +19,10 @@ import (
 
 	"github.com/opencontainers/go-digest"
 
+	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 )
 
@@ -30,7 +33,9 @@ import (
 // waits for a walk of its files. Deletions for age and for space, and
 // those of a person, run under disk.lock, which an owner also holds from
 // the check that the image of a new sandbox is stored until its record
-// names that image: an image that a record names is never deleted.
+// names that image: an image that a record names is never deleted. The
+// builds of agent CLIs in clis/ take space too, and none is deleted while
+// a step or a shell holds it.
 
 // space is the disk space of the sandboxes and the images of a host.
 type space struct {
@@ -42,6 +47,7 @@ type space struct {
 // usage is what takes space on a host.
 type usage struct {
 	images []image.Image
+	builds []clicache.Stored
 	// named holds the named sandboxes that Dagu may delete.
 	named []box
 	// kept holds the named sandboxes that only a person deletes.
@@ -69,7 +75,7 @@ type diskFullError struct {
 }
 
 func (e *diskFullError) Error() string {
-	msg := fmt.Sprintf("the images and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted every stopped named sandbox, and every image that neither a sandbox nor this step needs",
+	msg := fmt.Sprintf("the images, builds of agent CLIs, and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted each image that no sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell",
 		formatBytes(e.used), formatBytes(e.max))
 	if len(e.kept) == 0 {
 		return msg
@@ -113,9 +119,16 @@ func (s space) usage(skip string) (*usage, error) {
 	if err != nil {
 		return nil, err
 	}
-	u := &usage{images: images, needs: map[digest.Digest]int{}}
+	builds, err := clicache.List(filepath.Join(s.host, clisDir))
+	if err != nil {
+		return nil, err
+	}
+	u := &usage{images: images, builds: builds, needs: map[digest.Digest]int{}}
 	for _, img := range images {
 		u.total += img.Size
+	}
+	for _, b := range builds {
+		u.total += b.Size
 	}
 	named, err := boxesIn(filepath.Join(s.host, namedDir))
 	if err != nil {
@@ -150,6 +163,7 @@ func (s space) usage(skip string) (*usage, error) {
 	}
 	slices.SortFunc(u.named, func(a, b box) int { return a.used.Compare(b.used) })
 	slices.SortFunc(u.images, func(a, b image.Image) int { return a.LastUsed.Compare(b.LastUsed) })
+	slices.SortFunc(u.builds, func(a, b clicache.Stored) int { return a.LastUsed.Compare(b.LastUsed) })
 	return u, nil
 }
 
@@ -212,8 +226,9 @@ func readBox(dir string) (box, bool, error) {
 }
 
 // expire deletes the stopped named sandboxes that no step used since
-// before, and then the images that no sandbox needs and none used since
-// before.
+// before, then the images that no sandbox needs and none used since
+// before, and the builds of agent CLIs that no step or shell holds and none
+// used since before.
 func (s space) expire(ctx context.Context, u *usage, before time.Time) error {
 	for _, b := range slices.Clone(u.named) {
 		if !b.used.Before(before) {
@@ -233,18 +248,31 @@ func (s space) expire(ctx context.Context, u *usage, before time.Time) error {
 			}
 		}
 	}
+	for _, b := range slices.Clone(u.builds) {
+		if !b.LastUsed.Before(before) {
+			break
+		}
+		if err := s.deleteBuild(u, b); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
-// fit deletes images that no sandbox needs, and then stopped named
-// sandboxes, each in the order of their last use, until the space in use is
-// below max_disk. It never deletes the image keep.
+// fit deletes images that no sandbox needs and builds of agent CLIs that no
+// step or shell holds, and then stopped named sandboxes, each in the order
+// of their last use, until the space in use is below max_disk. It never
+// deletes the image keep.
 func (s space) fit(ctx context.Context, u *usage, keep digest.Digest) error {
 	for u.total >= s.limits.MaxDisk {
 		i := slices.IndexFunc(u.images, func(img image.Image) bool {
 			return u.needs[img.Digest] == 0 && img.Digest != keep
 		})
 		switch {
+		case len(u.builds) > 0 && (i < 0 || u.builds[0].LastUsed.Before(u.images[i].LastUsed)):
+			if err := s.deleteBuild(u, u.builds[0]); err != nil {
+				return err
+			}
 		case i >= 0:
 			if err := s.deleteImage(ctx, u, u.images[i]); err != nil {
 				return err
@@ -269,6 +297,20 @@ func (s space) deleteImage(ctx context.Context, u *usage, img image.Image) error
 	return nil
 }
 
+// deleteBuild deletes the build b of an agent CLI unless a step or a shell
+// holds it, and leaves it out of u.
+func (s space) deleteBuild(u *usage, b clicache.Stored) error {
+	u.builds = slices.DeleteFunc(u.builds, func(n clicache.Stored) bool { return n.SHA256 == b.SHA256 })
+	gone, err := clicache.Remove(filepath.Join(s.host, clisDir), b.SHA256)
+	if err != nil {
+		return err
+	}
+	if gone {
+		u.total -= b.Size
+	}
+	return nil
+}
+
 // deleteBox deletes the named sandbox b unless an owner runs, starts, or
 // ends in it, or a person opened a shell in it meanwhile, and leaves it out
 // of u.
@@ -288,6 +330,39 @@ func (s space) deleteBox(u *usage, b box) error {
 		u.needs[b.digest]--
 	}
 	return nil
+}
+
+// FetchCLI returns b, a build of the agent CLI name at version, for a step
+// or a shell that is about to use it, as clicache.Fetch does in the folder
+// of the builds of host. Before it downloads b, it brings the space in use
+// on host below sandbox.max_disk.
+func FetchCLI(ctx context.Context, host Host, name, version string, b agentcli.Build, log io.Writer) (*clicache.Held, error) {
+	return clicache.Fetch(ctx, filepath.Join(host.Dir, clisDir), name, version, b, func(ctx context.Context) error {
+		return makeRoom(ctx, host)
+	}, log)
+}
+
+// FindCLI returns b, a build of the agent CLI name, as clicache.Find does in
+// the folder of the builds of host.
+func FindCLI(host Host, name string, b agentcli.Build) (*clicache.Held, error) {
+	return clicache.Find(filepath.Join(host.Dir, clisDir), name, b)
+}
+
+// makeRoom brings the space in use on host below sandbox.max_disk, before
+// Dagu adds a build of an agent CLI.
+func makeRoom(ctx context.Context, host Host) error {
+	images, err := image.Open(filepath.Join(host.Dir, imagesDir), host.MaxDisk)
+	if err != nil {
+		return err
+	}
+	disk := space{host: host.Dir, images: images, limits: host.limits()}
+	return withDiskLock(ctx, host.Dir, func() error {
+		u, err := disk.usage("")
+		if err != nil {
+			return err
+		}
+		return disk.fit(ctx, u, "")
+	})
 }
 
 // measure records the bytes that the sandbox takes on the disk of the
