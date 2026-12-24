@@ -399,7 +399,7 @@ func conditionCommandBaseOptions(command CommandContext) []option {
 
 func commandPolicyOptions(command CommandContext) []option {
 	switch command.Target {
-	case CommandTargetLocal:
+	case CommandTargetLocal, CommandTargetSandbox:
 		return localCommandPolicyOptions(command)
 	case CommandTargetDocker:
 		if command.ShellConfigured {
@@ -417,7 +417,7 @@ func commandPolicyOptions(command CommandContext) []option {
 }
 
 func commandDefersShellVars(command CommandContext) bool {
-	if command.Target != CommandTargetLocal || !command.ShellConfigured {
+	if (command.Target != CommandTargetLocal && command.Target != CommandTargetSandbox) || !command.ShellConfigured {
 		return false
 	}
 	if len(command.Shell) == 0 {
@@ -433,6 +433,10 @@ func localCommandPolicyOptions(command CommandContext) []option {
 	}
 	shell := command.Shell
 	if len(shell) == 0 || shell[0] == "direct" {
+		if command.Target == CommandTargetSandbox {
+			// The variables of the host do not reach a sandbox.
+			return nil
+		}
 		return []option{withOSExpansion()}
 	}
 	opts := []option{withoutDollarEscape()}

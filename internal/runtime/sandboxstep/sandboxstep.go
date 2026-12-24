@@ -1,0 +1,331 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package sandboxstep runs the commands of a sandboxed step in its sandbox
+// (Spec 117).
+package sandboxstep
+
+import (
+	"cmp"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+)
+
+const (
+	// hostDir is the folder of the sandboxes of a host in its data
+	// directory.
+	hostDir = "sandboxes"
+	// maxRefusals bounds the refused destinations that the log of a step
+	// names (Spec 117, "Network").
+	maxRefusals = 100
+	// endRunTimeout bounds the wait of the end of a run for the owners of
+	// its sandboxes to delete them.
+	endRunTimeout = time.Minute
+	// excludedDirMode is the mode of an excluded folder that Dagu creates.
+	excludedDirMode = 0o750
+	// sandboxEnvName is the variable that tells a program that it runs in a
+	// sandbox (Spec 117, "Agents").
+	sandboxEnvName = "IS_SANDBOX"
+)
+
+var errOff = errors.New("sandboxed steps need experimental_sandbox in the configuration of this host")
+
+// Sandbox is the sandbox of one attempt of a step.
+type Sandbox struct {
+	box *owner.Sandbox
+	// env is the whole environment of a command.
+	env    []string
+	dir    string
+	shares []string
+	// exclude holds the excluded folders of dir.
+	exclude []string
+	log     io.Writer
+
+	// mu guards refused, the destinations that log named.
+	mu      sync.Mutex
+	refused map[string]bool
+}
+
+// Open opens the sandbox of the step of ctx, its own or the DAG's, for one
+// attempt of the step. The working directory of the step must exist. log
+// gets the lines of the step's log about the sandbox.
+func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
+	cfg := config.GetConfig(ctx)
+	if !cfg.SandboxEnabled {
+		return nil, errOff
+	}
+	env := runtime.GetEnv(ctx)
+	sb, err := stepSandbox(ctx, env.Step)
+	if err != nil {
+		return nil, err
+	}
+	if sb.Memory > cfg.Sandbox.MaxMemory {
+		return nil, fmt.Errorf("the sandbox asks for %s of memory, over the %s of sandbox.max_memory of this host",
+			sandbox.FormatSize(sb.Memory), sandbox.FormatSize(cfg.Sandbox.MaxMemory))
+	}
+	login, err := loginFor(ctx, sb.Image)
+	if err != nil {
+		return nil, err
+	}
+	rCtx := runtime.GetDAGContext(ctx)
+	box, err := owner.Open(ctx, hostOf(cfg), owner.Request{
+		Namespace: namespaceOf(rCtx),
+		Run:       ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID),
+		Attempt:   rCtx.AttemptID,
+		Sandbox:   sb,
+		Login:     login,
+		Log:       log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &Sandbox{
+		box:     box,
+		env:     commandEnv(box.Env(), env.Scope.AllExcept(cmnvalue.EnvSourceOS, cmnvalue.EnvSourceTools)),
+		dir:     env.WorkingDir,
+		shares:  sharesOf(env),
+		exclude: sb.Exclude,
+		log:     log,
+		refused: map[string]bool{},
+	}, nil
+}
+
+// Command returns a command of the sandbox that runs args in the working
+// directory of the step, with its variables. Besides the paths that every
+// command of the step sees, it shares extra, absolute paths of the host.
+func (s *Sandbox) Command(ctx context.Context, extra []string, args []string) (*guest.Cmd, error) {
+	if err := makeExcluded(s.dir, s.exclude); err != nil {
+		return nil, err
+	}
+	cmd, err := s.box.Command(ctx, slices.Concat(s.shares, extra), args[0], args[1:]...)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = s.env
+	cmd.Dir = s.dir
+	cmd.Exclude = s.exclude
+	cmd.Refused = s.logRefusal
+	cmd.Limited = func(text string) { _, _ = fmt.Fprintln(s.log, text) }
+	return cmd, nil
+}
+
+// Close ends the use of the sandbox by the step. Its commands that still run
+// are killed.
+func (s *Sandbox) Close() error {
+	return s.box.Close()
+}
+
+// logRefusal writes a line to the step's log for a refused destination,
+// once for each, for up to maxRefusals destinations.
+func (s *Sandbox) logRefusal(r guest.Refusal) {
+	dest := net.JoinHostPort(r.Host, strconv.Itoa(r.Port))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refused[dest] || len(s.refused) == maxRefusals {
+		return
+	}
+	s.refused[dest] = true
+	_, _ = fmt.Fprintf(s.log, "The sandbox refused a connection to %s: %s\n", dest, r.Reason)
+}
+
+// Resolve returns sb with the references of its image and name resolved
+// (Spec 117, "The Field sandbox").
+func Resolve(ctx context.Context, sb ir.Sandbox) (ir.Sandbox, error) {
+	img, err := runtime.ResolveString(ctx, sb.Image, cmnvalue.WorkflowField("sandbox.image"))
+	if err != nil {
+		return sb, fmt.Errorf("failed to evaluate sandbox.image: %w", err)
+	}
+	name, err := runtime.ResolveString(ctx, sb.Name, cmnvalue.WorkflowField("sandbox.name"))
+	if err != nil {
+		return sb, fmt.Errorf("failed to evaluate sandbox.name: %w", err)
+	}
+	if name != "" {
+		if err := sandbox.CheckName(name); err != nil {
+			return sb, fmt.Errorf("sandbox.name %q: %w", name, err)
+		}
+	}
+	sb.Image, sb.Name = img, name
+	return sb, nil
+}
+
+type dagSandboxKey struct{}
+
+// dagSandbox is the sandbox of a DAG, with its references resolved, or the
+// error of their resolution.
+type dagSandbox struct {
+	sandbox ir.Sandbox
+	err     error
+}
+
+// WithDAG returns ctx with the sandbox of the DAG for the steps that run in
+// it: sb, or err, which fails each of them.
+func WithDAG(ctx context.Context, sb ir.Sandbox, err error) context.Context {
+	return context.WithValue(ctx, dagSandboxKey{}, dagSandbox{sandbox: sb, err: err})
+}
+
+// EndRun deletes the sandboxes without a name of the DAG run of ctx, and
+// waits until they are gone.
+func EndRun(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, endRunTimeout)
+	defer cancel()
+	rCtx := runtime.GetDAGContext(ctx)
+	return owner.EndRun(ctx, hostOf(config.GetConfig(ctx)), namespaceOf(rCtx),
+		ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), rCtx.AttemptID)
+}
+
+// stepSandbox returns the sandbox of step, with its references resolved.
+func stepSandbox(ctx context.Context, step ir.Step) (ir.Sandbox, error) {
+	if step.Sandbox != nil {
+		return Resolve(ctx, *step.Sandbox)
+	}
+	dag, ok := ctx.Value(dagSandboxKey{}).(dagSandbox)
+	if !ok {
+		return ir.Sandbox{}, errors.New("the sandbox of the DAG was not resolved before the step")
+	}
+	return dag.sandbox, dag.err
+}
+
+// hostOf returns how this host runs sandboxes. Every data directory of the
+// host shares its sandboxes.
+func hostOf(cfg *config.Config) owner.Host {
+	return owner.Host{
+		Dir:         filepath.Join(cfg.Paths.HostDataDir(), hostDir),
+		DenyNetwork: cfg.Sandbox.DenyNetwork,
+		MaxDisk:     cfg.Sandbox.MaxDisk,
+	}
+}
+
+// namespaceOf returns the namespace of the named sandboxes of a run. With
+// namespaces off, every run is in the default one.
+func namespaceOf(rCtx runtime.Context) string {
+	return cmp.Or(rCtx.Namespace, namespace.DefaultName)
+}
+
+// loginFor returns the login for the registry of ref, which docker steps use
+// too: the DAG's registry_auths, or else DOCKER_AUTH_CONFIG.
+func loginFor(ctx context.Context, ref string) (image.Login, error) {
+	auth, err := docker.NewRegistryAuthManager(docker.RegistryAuthFromContext(ctx)).ResolveAuth(ref)
+	switch {
+	case err != nil:
+		return image.Login{}, err
+	case auth == nil:
+		return image.Login{}, nil
+	case auth.Username != "" || auth.Password != "":
+		return image.Login{Username: auth.Username, Password: auth.Password}, nil
+	case auth.Auth != "":
+		decoded, err := base64.StdEncoding.DecodeString(auth.Auth)
+		if err != nil {
+			return image.Login{}, fmt.Errorf("the login for the registry of %s: auth is not in base64: %w", ref, err)
+		}
+		user, password, ok := strings.Cut(string(decoded), ":")
+		if !ok {
+			return image.Login{}, fmt.Errorf("the login for the registry of %s: auth is not a user and a password", ref)
+		}
+		return image.Login{Username: user, Password: password}, nil
+	case auth.IdentityToken != "" || auth.RegistryToken != "":
+		return image.Login{}, fmt.Errorf("the login for the registry of %s has only a token, which a sandbox cannot pull with", ref)
+	}
+	return image.Login{}, nil
+}
+
+// commandEnv returns the environment of a command: the variables of the
+// image, then those that the DAG gives the step, built-in ones included, and
+// then IS_SANDBOX. A variable replaces the one of the same name before it.
+func commandEnv(imageEnv []string, stepEnv map[string]string) []string {
+	// A program that reads a variable takes its first entry, so each name
+	// has one.
+	var env []string
+	index := map[string]int{}
+	set := func(name, value string) {
+		if i, ok := index[name]; ok {
+			env[i] = name + "=" + value
+			return
+		}
+		index[name] = len(env)
+		env = append(env, name+"="+value)
+	}
+	for _, v := range imageEnv {
+		name, value, _ := strings.Cut(v, "=")
+		set(name, value)
+	}
+	for _, name := range slices.Sorted(maps.Keys(stepEnv)) {
+		set(name, stepEnv[name])
+	}
+	set(sandboxEnvName, "1")
+	return env
+}
+
+// sharesOf returns the paths of the host that every command of the step sees
+// (Spec 117, "Files"): its working directory, the folders of the run's
+// artifacts and work, the folder of its output file, and the folder of the
+// files of its identities.
+func sharesOf(env runtime.Env) []string {
+	shares := []string{env.WorkingDir}
+	for _, name := range []string{runenv.EnvKeyDAGRunArtifactsDir, runenv.EnvKeyDAGRunWorkDir} {
+		if dir, ok := env.Scope.Get(name); ok && dir != "" {
+			shares = append(shares, dir)
+		}
+	}
+	if file, ok := env.Scope.Get(runenv.EnvKeyDAGUOutputFile); ok && file != "" {
+		shares = append(shares, filepath.Dir(file))
+	}
+	if env.Identity != nil && env.Identity.Dir != nil {
+		shares = append(shares, env.Identity.Dir.Path())
+	}
+	slices.Sort(shares)
+	return slices.Compact(shares)
+}
+
+// makeExcluded makes each excluded folder of dir that does not exist, and
+// fails at one that is a file or a symbolic link (Spec 117, "Excluded
+// Folders").
+func makeExcluded(dir string, exclude []string) error {
+	if len(exclude) == 0 {
+		return nil
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	for _, entry := range exclude {
+		info, err := root.Lstat(entry)
+		switch {
+		case err == nil && info.IsDir():
+		case err == nil:
+			return fmt.Errorf("the excluded path %s is a file or a symbolic link", filepath.Join(dir, entry))
+		case errors.Is(err, fs.ErrNotExist):
+			if err := root.MkdirAll(entry, excludedDirMode); err != nil {
+				return fmt.Errorf("make the excluded folder %s: %w", filepath.Join(dir, entry), err)
+			}
+		default:
+			return fmt.Errorf("the excluded path %s: %w", filepath.Join(dir, entry), err)
+		}
+	}
+	return nil
+}

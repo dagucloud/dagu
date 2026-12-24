@@ -19,7 +19,47 @@ func setupScript(workDir, script, command string, shell []string) (string, error
 	return setupScriptForExecution(workDir, script, command, shell, false)
 }
 
+// scriptDirPattern names the folder of the script of a sandboxed step.
+const scriptDirPattern = "dagu_script-*"
+
+// setupScript writes the script of cfg to a new file. A sandbox shares
+// folders, so the file of a sandboxed step is alone in a folder of its own,
+// which the sandbox can see without the rest of the temporary directory.
+func (cfg *commandConfig) setupScript() (string, error) {
+	if !cfg.Sandboxed {
+		return setupScriptForExecution(cfg.Dir, cfg.Script, cfg.Command, cfg.Shell, cfg.UserSpecifiedShell)
+	}
+	dir, err := os.MkdirTemp("", scriptDirPattern)
+	if err != nil {
+		return "", fmt.Errorf("failed to create script folder: %w", err)
+	}
+	file, err := writeScript(cfg.Script, cfg.Command, cfg.Shell, cfg.UserSpecifiedShell, func(pattern string) (*os.File, error) {
+		return os.CreateTemp(dir, pattern)
+	})
+	if err != nil {
+		_ = fileutil.RemoveAll(dir)
+		return "", err
+	}
+	return file, nil
+}
+
+// removeScript removes the script file that setupScript wrote.
+func (cfg *commandConfig) removeScript(file string) error {
+	if cfg.Sandboxed {
+		return fileutil.RemoveAll(filepath.Dir(file))
+	}
+	return fileutil.Remove(file)
+}
+
 func setupScriptForExecution(workDir, script, command string, shell []string, userSpecifiedShell bool) (string, error) {
+	return writeScript(script, command, shell, userSpecifiedShell, func(pattern string) (*os.File, error) {
+		return createScriptTemp(workDir, pattern)
+	})
+}
+
+// writeScript writes script to the file that create makes with a name of
+// the pattern it gets, and returns the path of the file.
+func writeScript(script, command string, shell []string, userSpecifiedShell bool, create func(pattern string) (*os.File, error)) (string, error) {
 	// Determine file extension based on the actual execution path. Scripts that
 	// are passed to an explicit command or directly to a shebang interpreter should
 	// preserve their original first line so the intended interpreter can handle them.
@@ -30,7 +70,7 @@ func setupScriptForExecution(workDir, script, command string, shell []string, us
 	ext := cmdutil.GetScriptExtension(shellCmd)
 	pattern := "dagu_script-*" + ext
 
-	file, err := createScriptTemp(workDir, pattern)
+	file, err := create(pattern)
 	if err != nil {
 		return "", fmt.Errorf("failed to create script file: %w", err)
 	}

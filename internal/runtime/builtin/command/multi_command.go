@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 )
 
 var _ executor.Executor = (*multiCommandExecutor)(nil)
@@ -30,11 +31,19 @@ type multiCommandExecutor struct {
 	stderr   io.Writer
 	// stopped records a termination, so no later command starts.
 	stopped bool
+	// sandboxed reports that the commands run in the sandbox of the step,
+	// which Run opens once for all of them.
+	sandboxed bool
+	opener    sandboxOpener
 }
 
 // newMultiCommandExecutor creates an executor that runs multiple commands sequentially.
 func newMultiCommandExecutor(ctx context.Context, step ir.Step) (*multiCommandExecutor, error) {
 	env := runtime.GetEnv(ctx)
+	shell, err := stepShell(ctx, env, step)
+	if err != nil {
+		return nil, err
+	}
 
 	configs := make([]*commandConfig, 0, len(step.Commands))
 	for _, cmd := range step.Commands {
@@ -43,11 +52,12 @@ func newMultiCommandExecutor(ctx context.Context, step ir.Step) (*multiCommandEx
 			Dir:                env.WorkingDir,
 			Command:            cmd.Command,
 			Args:               cmd.Args,
-			Shell:              env.Shell(ctx),
+			Shell:              shell,
 			ShellCommandArgs:   cmd.CmdWithArgs,
 			ShellPackages:      step.ShellPackages,
 			StdinPath:          step.Stdin,
 			UserSpecifiedShell: step.Shell != "",
+			Sandboxed:          step.Sandboxed(),
 			Stdout:             os.Stdout,
 			Stderr:             os.Stderr,
 		}
@@ -55,9 +65,10 @@ func newMultiCommandExecutor(ctx context.Context, step ir.Step) (*multiCommandEx
 	}
 
 	return &multiCommandExecutor{
-		configs: configs,
-		stdout:  os.Stdout,
-		stderr:  os.Stderr,
+		configs:   configs,
+		stdout:    os.Stdout,
+		stderr:    os.Stderr,
+		sandboxed: step.Sandboxed(),
 	}, nil
 }
 
@@ -83,6 +94,7 @@ func (e *multiCommandExecutor) Kill(sig os.Signal) error {
 	e.mu.Lock()
 	if cmdutil.TerminationFromSignal(sig).IsTermination() {
 		e.stopped = true
+		e.opener.stop()
 	}
 	current := e.current
 	e.mu.Unlock()
@@ -94,9 +106,20 @@ func (e *multiCommandExecutor) Kill(sig os.Signal) error {
 }
 
 func (e *multiCommandExecutor) Run(ctx context.Context) error {
+	var box *sandboxstep.Sandbox
+	if e.sandboxed {
+		e.mu.Lock()
+		log := e.stderr
+		e.mu.Unlock()
+		var err error
+		if box, err = e.opener.open(ctx, log); err != nil {
+			return err
+		}
+		defer closeSandbox(ctx, box)
+	}
 	for i, cfg := range e.configs {
 		// Create a new single command executor for this command
-		exec := &commandExecutor{config: cfg}
+		exec := &commandExecutor{config: cfg, sandbox: box}
 
 		e.mu.Lock()
 		if e.stopped {

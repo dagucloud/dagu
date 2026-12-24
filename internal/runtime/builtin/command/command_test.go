@@ -399,7 +399,7 @@ func TestCommandExecutor_Kill(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Test that Kill returns nil for command without process
-	executor = &commandExecutor{process: cmdutil.NewManagedProcess(&exec.Cmd{})}
+	executor = &commandExecutor{process: &hostProcess{proc: cmdutil.NewManagedProcess(&exec.Cmd{})}}
 	err = executor.Kill(os.Interrupt)
 	assert.NoError(t, err)
 }
