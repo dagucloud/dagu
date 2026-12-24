@@ -161,21 +161,79 @@ func TestCLICalls(t *testing.T) {
 			}]
 		}`, calls[1].flag(t, "--assume-role-policy-document"))
 
-		// The policy that the AWS CLI merged replaces the one of a role that
-		// exists, once.
+		requireJQ(t)
 		again := []string{"STUB_EXISTS=get-open-id-connect-provider get-role", "STUB_ROLE_ARN=" + roleARN}
-		calls = runScript(t, script, append(again, "STUB_TRUSTING=0")...)
-		require.Len(t, calls, 2)
+		calls = runScript(t, script, append(again, "STUB_POLICY="+calls[1].flag(t, "--assume-role-policy-document"))...)
+		require.Len(t, calls, 1, "a role that trusts the sub")
 		assert.Equal(t, "add-client-id-to-open-id-connect-provider", calls[0].args[2])
 		assert.JSONEq(t, `{"OpenIDConnectProviderArn": "`+providerARN+`", "ClientID": "`+awsAudience+`"}`, calls[0].args[4])
-		assert.Equal(t, "update-assume-role-policy", calls[1].args[2])
-		assert.Equal(t, "merged", calls[1].flag(t, "--policy-document"))
-		require.Len(t, runScript(t, script, append(again, "STUB_TRUSTING=1")...), 1, "a role that trusts the sub")
 
 		assert.Len(t, failingScript(t, script, append(again, "STUB_ROLE_ARN=arn:aws:iam::111122223333:role/ci/dagu-backup")...), 1,
 			"a role of the name on another path")
 		assert.Empty(t, failingScript(t, script, "STUB_ACCOUNT=444455556666"), "a trust in the wrong account is a hole")
 		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=AccessDenied"), "a provider that cannot be read")
+	})
+
+	// The sub joins the statement that trusts the server. Everything else in the
+	// policy of a role stays, whoever wrote it.
+	t.Run("AWSRole", func(t *testing.T) {
+		t.Parallel()
+		requireJQ(t)
+		const (
+			issuer   = "console.dagu.sh/oidc/servers/" + serverID
+			provider = "arn:aws:iam::111122223333:oidc-provider/" + issuer
+			ec2      = `{"Sid": "Ec2", "Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"}, "Action": "sts:AssumeRole"}`
+			deny     = `{"Effect": "Deny", "Principal": "*", "Action": "sts:TagSession"}`
+		)
+		statement := func(principal, action, subjects, more string) string {
+			return `{"Effect": "Allow", "Principal": {"Federated": "` + principal + `"}, "Action": ` + action + `,
+				"Condition": {"StringEquals": {"` + issuer + `:aud": "` + awsAudience + `", "` + issuer + `:sub": ` + subjects + `}` + more + `}}`
+		}
+		const (
+			assume  = `"sts:AssumeRoleWithWebIdentity"`
+			own     = `"` + dagSubject + `"`
+			other   = `"` + dagSubject + `-2"`
+			address = `, "IpAddress": {"aws:SourceIp": "10.0.0.0/8"}`
+		)
+		policy := func(statement string) string {
+			return `{"Version": "2012-10-17", "Id": "admin", "Statement": ` + statement + `}`
+		}
+		script := caseNamed(t, "aws").CLI
+		run := func(policy string, env ...string) ([]cliCall, error) {
+			return execScript(t, script, append([]string{"STUB_EXISTS=get-open-id-connect-provider get-role", "STUB_ROLE_ARN=" + roleARN, "STUB_POLICY=" + policy}, env...)...)
+		}
+		added := statement(provider, assume, own, "")
+		for name, tc := range map[string]struct{ held, want string }{
+			"a single statement": {ec2, "[" + ec2 + "," + added + "]"},
+			"a string":           {statement(provider, assume, other, ""), "[" + statement(provider, assume, "["+other+","+own+"]", "") + "]"},
+			"conditions and other statements": {
+				"[" + ec2 + "," + statement(provider, "["+assume+"]", "["+other+"]", address) + "," + deny + "]",
+				"[" + ec2 + "," + statement(provider, "["+assume+"]", "["+other+","+own+"]", address) + "," + deny + "]",
+			},
+			"a statement per DAG": {
+				"[" + statement(provider, assume, `"a"`, "") + "," + statement(provider, assume, `"b"`, "") + "]",
+				"[" + statement(provider, assume, `["a",`+own+`]`, "") + "," + statement(provider, assume, `"b"`, "") + "]",
+			},
+			// Neither lets the DAG assume the role, though it names its sub.
+			"another principal": {"[" + statement(provider+"-old", assume, own, "") + "]", "[" + statement(provider+"-old", assume, own, "") + "," + added + "]"},
+			"another action":    {"[" + statement(provider, `"sts:TagSession"`, own, "") + "]", "[" + statement(provider, `"sts:TagSession"`, own, "") + "," + added + "]"},
+		} {
+			calls, err := run(policy(tc.held))
+			require.NoError(t, err, name)
+			require.Len(t, calls, 2, name)
+			assert.Equal(t, "update-assume-role-policy", calls[1].args[2], name)
+			assert.JSONEq(t, policy(tc.want), calls[1].flag(t, "--policy-document"), name)
+		}
+
+		calls, err := run(policy("[" + statement(provider, assume, `"a"`, "") + "," + statement(provider, assume, "["+own+"]", address) + "]"))
+		require.NoError(t, err)
+		assert.Len(t, calls, 1, "a role that trusts the sub in its second statement")
+		calls, err = run(policy(ec2), "STUB_FAILING_READ=Role.AssumeRolePolicyDocument")
+		require.ErrorContains(t, err, "ServiceFailure")
+		assert.Len(t, calls, 1, "a policy that cannot be read")
+		calls, err = run(policy(ec2), "PATH="+withoutJQ(t))
+		require.ErrorContains(t, err, "Install jq")
+		assert.Len(t, calls, 1, "no jq")
 	})
 
 	t.Run("GCP", func(t *testing.T) {
@@ -262,6 +320,7 @@ func TestCLICalls(t *testing.T) {
 			"bound_claims": {"iss": "`+ownIssuer+`", "sub": ["`+dagSubject+`"]}
 		}`, calls[2].stdin)
 
+		requireJQ(t)
 		// A mount that is set up already gets the same keys, and keeps none
 		// that it had, since one can have leaked. It keeps all else.
 		again := runScript(t, script, "STUB_EXISTS=/config")
@@ -271,15 +330,20 @@ func TestCLICalls(t *testing.T) {
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"bound_issuer": "`+ownIssuer+`", "default_role": "by-the-admin", "jwks_pairs": [],
 			"jwt_supported_algs": ["RS256"], "namespace_in_state": true, "jwt_validation_pubkeys": `+string(keys)+`}`, again[0].stdin)
+		// A second DAG has nothing to change there.
+		assert.Len(t, runScript(t, script, "STUB_EXISTS=/config", "STUB_CONFIG="+again[0].stdin), 1, "a mount with these keys")
 		assert.Empty(t, failingScript(t, script, "STUB_EXISTS=/config",
-			`STUB_CONFIG={"jwt_validation_pubkeys": [], "oidc_discovery_ca_pem": "-----BEGIN CERTIFICATE-----"}`), "a mount that fetches its keys")
+			`STUB_CONFIG={"bound_issuer": "`+ownIssuer+`", "jwt_validation_pubkeys": [], "oidc_discovery_ca_pem": "-----BEGIN CERTIFICATE-----"}`), "a mount that fetches its keys")
+		_, err = execScript(t, script, "STUB_EXISTS=/config", "STUB_KEPT="+strings.Replace(vaultMountConfig, "by-the-admin", "", 1))
+		require.ErrorContains(t, err, `auth/dagu/osaka/config. Write these back: {"default_role":"by-the-admin"}`)
 
 		// The CLI would send the admin's token to a Vault that the DAG names.
 		assert.Empty(t, failingScript(t, script, "VAULT_ADDR=https://vault.example.org"))
 		assert.Len(t, runScript(t, script, "STUB_FAILS=path is already in use at jwt/"), 3, "a mount without a configuration")
 		assert.Len(t, failingScript(t, script, "STUB_FAILS=permission denied"), 1)
 		assert.Empty(t, failingScript(t, script, "STUB_READ_ERROR=permission denied"), "a mount that cannot be read")
-		assert.Empty(t, failingScript(t, script, "STUB_EXISTS=/config", "STUB_ISSUER=https://gitlab.example.com"), "a mount of another issuer")
+		assert.Empty(t, failingScript(t, script, "STUB_EXISTS=/config", foreignMount), "a mount of another issuer")
+		assert.Empty(t, failingScript(t, script, "STUB_EXISTS=/config", "PATH="+withoutJQ(t)), "no jq")
 	})
 
 	// A leaked key stays trusted until the script of the keys ran, so nothing of
@@ -298,48 +362,63 @@ func TestCLICalls(t *testing.T) {
 		assert.Empty(t, failingScript(t, gcp.Keys, provider, "STUB_ISSUER=https://token.actions.example.com"))
 		assert.Empty(t, failingScript(t, gcp.Keys), "no provider")
 
+		requireJQ(t)
 		vault := caseNamed(t, "vault")
-		foreign := []string{"STUB_EXISTS=/config /role/", "STUB_AUDIENCES=[]", "STUB_CLAIMS="}
+		foreign := []string{"STUB_EXISTS=/config /role/", `STUB_ROLE={"role_type": "jwt"}`}
 		whole := failingScript(t, vault.CLI, foreign...)
 		require.Len(t, whole, 1, "the whole setup refuses the role")
 		assert.Equal(t, whole, runScript(t, vault.Keys, foreign...))
 		assert.Empty(t, failingScript(t, vault.Keys), "no mount")
-		assert.Empty(t, failingScript(t, vault.Keys, "STUB_EXISTS=/config", "STUB_ISSUER=https://gitlab.example.com"))
+		assert.Empty(t, failingScript(t, vault.Keys, "STUB_EXISTS=/config", foreignMount))
 	})
 
 	// A write to a role replaces each field that it names, so the script writes
 	// back what the role trusted, with the claims that an admin narrowed it by.
 	t.Run("VaultRole", func(t *testing.T) {
 		t.Parallel()
+		requireJQ(t)
 		script := caseNamed(t, "vault").CLI
-		role := func(audiences, claims string) []string {
-			return []string{"STUB_EXISTS=/config /role/", "STUB_AUDIENCES=" + audiences, "STUB_CLAIMS=" + claims}
+		const mount = 1 // The call that replaces the keys.
+		run := func(settings string, env ...string) ([]cliCall, error) {
+			return execScript(t, script, append([]string{"STUB_EXISTS=/config /role/", "STUB_ROLE={" + settings + `, "token_policies": ["etl"]}`}, env...)...)
 		}
-		claims := func(subjects string) string {
-			return "{\n  \"iss\": \"" + ownIssuer + "\",\n  \"root_dag\": \"dag:etl\",\n  \"sub\": " + subjects + "\n}"
+		const (
+			jwt       = `"role_type": "jwt", "bound_claims_type": "glob"`
+			audiences = `, "bound_audiences": ["other", "vault"]`
+			own       = `"` + dagSubject + `"`
+		)
+		claims := func(issuer, subjects string) string {
+			return `, "bound_claims": {"iss": ` + issuer + `, "root_dag": "dag:etl", "sub": ` + subjects + `}`
 		}
-		const audiences = "[\n  \"other\",\n  \"vault\"\n]"
+		const issuer = `"` + ownIssuer + `"`
 
-		calls := runScript(t, script, role(audiences, claims("[\n    \""+dagSubject+"-2\"\n  ]"))...)
-		require.Len(t, calls, 2)
-		assert.JSONEq(t, `{"role_type": "jwt", "bound_claims_type": "string", "bound_claims": {
-			"iss": "`+ownIssuer+`", "root_dag": "dag:etl", "sub": ["`+dagSubject+`", "`+dagSubject+`-2"]
-		}}`, calls[1].stdin)
-		calls = runScript(t, script, append(role(audiences, claims("[\n    \"x-*\"\n  ]")), "STUB_CLAIMS_TYPE=glob")...)
-		require.Len(t, calls, 2)
-		assert.Contains(t, calls[1].stdin, `"bound_claims_type": "glob"`)
-		require.Len(t, runScript(t, script, role(audiences, claims("[\n    \""+dagSubject+"\"\n  ]"))...), 1, "a role that trusts the sub")
+		for held, want := range map[string]string{`["x-*"]`: `["x-*", ` + own + `]`, `"x-*"`: `["x-*", ` + own + `]`} {
+			calls, err := run(jwt + audiences + claims(issuer, held))
+			require.NoError(t, err)
+			require.Len(t, calls, mount+1)
+			assert.JSONEq(t, "{"+jwt+claims(issuer, want)+"}", calls[mount].stdin)
+		}
+		calls, err := run(jwt + audiences + claims(issuer, "["+own+"]"))
+		require.NoError(t, err)
+		assert.Len(t, calls, mount, "a role that trusts the sub")
 
-		for name, env := range map[string][]string{
-			"another audience":  role("[\n  \"other\"\n]", claims("[\n    \"x\"\n  ]")),
-			"one bound subject": role(audiences, "{\n  \"iss\": \""+ownIssuer+"\"\n}"),
-			"another issuer":    role(audiences, "{\n  \"iss\": \""+ownIssuer+"/old\",\n  \"sub\": [\n    \"x\"\n  ]\n}"),
-			"no claims":         role(audiences, ""),
+		for name, settings := range map[string]string{
+			"another audience":  jwt + `, "bound_audiences": ["other"]` + claims(issuer, `["x"]`),
+			"one bound subject": jwt + audiences + claims(issuer, `["x"]`) + `, "bound_subject": "x"`,
+			"no bound sub":      jwt + audiences + `, "bound_claims": {"iss": ` + issuer + `}`,
+			"another issuer":    jwt + audiences + claims(`"`+ownIssuer+`/old"`, `["x"]`),
+			"two issuers":       jwt + audiences + claims(`[`+issuer+`, "https://gitlab.example.com"]`, `["x"]`),
+			"no claims":         jwt + audiences + `, "bound_claims": null`,
+			"another type":      `"role_type": "oidc"` + audiences + claims(issuer, `["x"]`),
 		} {
-			calls, err := execScript(t, script, env...)
+			calls, err := run(settings)
 			require.ErrorContains(t, err, "this setup did not make it", name)
-			assert.Len(t, calls, 1, name)
+			assert.Len(t, calls, mount, name)
 		}
+		calls, err = run(jwt, "STUB_FAILING_READ=-format=json auth/dagu/osaka/role/")
+		require.ErrorContains(t, err, "ServiceFailure")
+		require.NotContains(t, err.Error(), "did not make it")
+		assert.Len(t, calls, mount, "a role that cannot be read")
 	})
 }
 
@@ -652,24 +731,47 @@ const vaultMountConfig = `{
   "namespace_in_state": true
 }`
 
+// foreignMount makes the mount that of another server.
+var foreignMount = "STUB_CONFIG=" + strings.Replace(vaultMountConfig, ownIssuer, "https://gitlab.example.com", 1)
+
+// requireJQ skips a test of a script that edits what exists.
+func requireJQ(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq is not installed")
+	}
+}
+
+// withoutJQ returns a PATH of the stand-ins and the tools of a script but jq.
+func withoutJQ(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, tool := range []string{"sh", "cat", "ls", "wc", "mkdir", "grep"} {
+		path, err := exec.LookPath(tool)
+		require.NoError(t, err)
+		require.NoError(t, os.Symlink(path, filepath.Join(dir, tool)))
+	}
+	return stubBin + string(os.PathListSeparator) + dir
+}
+
 const cliStub = `#!/bin/sh
+case "$*" in
+*"${STUB_FAILING_READ:-none}"*) echo ServiceFailure >&2; exit 2 ;;
+esac
 case "$*" in
 "sts get-caller-identity "*) echo "$STUB_ACCOUNT"; exit ;;
 "iam get-role "*--query=Role.Arn*) echo "$STUB_ROLE_ARN"; exit ;;
-"iam get-role "*"--query=length("*) echo "$STUB_TRUSTING"; exit ;;
-"iam get-role "*"--query="*"merge("*) echo merged; exit ;;
+"iam get-role "*--query=Role.AssumeRolePolicyDocument*) printf %s "$STUB_POLICY"; exit ;;
 "ad sp show "*) echo "$STUB_MANAGED_IDENTITY"; exit ;;
 "ad app federated-credential list "*) echo "$STUB_CREDENTIAL"; exit ;;
 *" describe "*oidc.issuerUri*) echo "$STUB_ISSUER"; exit ;;
 *" describe "*oidc.allowedAudiences*) echo "$STUB_AUDIENCES"; exit ;;
-"read "*-field=bound_issuer*) printf %s "$STUB_ISSUER"; exit ;;
-"read -format=json -field=data "*) printf %s "$STUB_CONFIG"; exit ;;
-"read "*-field=bound_claims_type*) printf %s "$STUB_CLAIMS_TYPE"; exit ;;
-"read "*-field=bound_audiences*) printf %s "$STUB_AUDIENCES"; exit ;;
-"read "*-field=bound_claims*)
-  # Vault leaves out a field that is null.
-  [ -n "$STUB_CLAIMS" ] || { echo 'Field "bound_claims" not present in secret' >&2; exit 1; }
-  printf %s "$STUB_CLAIMS"
+"read -format=json "*)
+  settings=$STUB_CONFIG
+  case $3 in */role/*) settings=$STUB_ROLE ;; esac
+  # What is read after a write to the path.
+  [ -z "$STUB_KEPT" ] || ! grep -qs "$3" "$STUB_CALLS"/*/args || settings=$STUB_KEPT
+  printf '{"request_id": "x", "data": %s, "warnings": null}' "$settings"
   exit
   ;;
 "iam get-"* | *" describe "* | "read "*)
@@ -715,7 +817,8 @@ func failingScript(t *testing.T, script string, env ...string) []cliCall {
 // there, and returns the calls that change the cloud, in order. env can change
 // the STUB variables, which are what the stand-ins say of the cloud's state:
 // STUB_EXISTS holds a pattern of each read that finds something, and
-// STUB_READ_ERROR is the answer to any other.
+// STUB_READ_ERROR is the answer to any other. STUB_FAILING_READ is a part of
+// the read that fails, and STUB_KEPT what Vault holds after a write.
 func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -726,7 +829,7 @@ func execScript(t *testing.T, script string, env ...string) ([]cliCall, error) {
 	cmd.Dir = workDir
 	cmd.Env = append(os.Environ(), "PATH="+stubBin+string(os.PathListSeparator)+os.Getenv("PATH"), "STUB_CALLS="+callsDir,
 		"STUB_ACCOUNT=111122223333", "STUB_ISSUER="+ownIssuer, "STUB_AUDIENCES="+gcpAudience,
-		"STUB_CONFIG="+vaultMountConfig, "STUB_CLAIMS_TYPE=string",
+		"STUB_CONFIG="+vaultMountConfig,
 		// The words by which the three CLIs say that there is no such thing.
 		"STUB_READ_ERROR=NoSuchEntity NOT_FOUND No value found at auth/jwt/config",
 		"VAULT_ADDR="+vaultAddress, "VAULT_NAMESPACE=of-the-admin", "VAULT_AGENT_ADDR=http://127.0.0.1:8100", "VAULT_FORMAT=json")

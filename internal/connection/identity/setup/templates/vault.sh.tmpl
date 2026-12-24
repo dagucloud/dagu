@@ -1,4 +1,4 @@
-{{notes "VAULT_ADDR must already name the Vault of the role. The CLI sends your token there, so set it only to a Vault that you know." "This setup makes the role trust one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately. A role that exists keeps its policies and the subs that it trusts already." "The auth mount serves this server alone. This document holds the keys that the server publishes now. After a key rotation, run a new one."}}
+{{notes "VAULT_ADDR must already name the Vault of the role. The CLI sends your token there, so set it only to a Vault that you know." "This setup makes the role trust one sub of one Dagu server. A new role gets no policy but the default one. Add token_policies separately. A role that exists keeps its policies and the subs that it trusts already. The script edits a mount or a role that exists with jq." "The auth mount serves this server alone. This document holds the keys that the server publishes now. After a key rotation, run a new one."}}
 (
 set -e
 {{template "vault-server.sh.tmpl" .}}
@@ -14,37 +14,65 @@ else
       ;;
     esac
   fi
-  vault write "auth/$mount/config" - <<'EOF'
-{{jsonIndent .Config}}
+  vault write "auth/$mount/config" - <<EOF
+{
+  "bound_issuer": "$issuer",
+  "jwt_supported_algs": ["{{.Algorithm}}"],
+  "jwt_validation_pubkeys": $keys
+}
 EOF
 fi
 echo 'Once per server: the auth mount accepts the tokens of this Dagu server.' >&2
 
+audience={{sh .Audience}}
+sub={{sh .Subject}}
 role="auth/$mount/role/"{{sh .Role}}
 if ! exists vault read "$role"; then
-  vault write "$role" - <<'EOF'
-{{jsonIndent .RoleConfig}}
+  vault write "$role" - <<EOF
+{
+  "role_type": "jwt",
+  "user_claim": "sub",
+  "bound_audiences": ["$audience"],
+  "bound_claims": {
+    "iss": "$issuer",
+    "sub": ["$sub"]
+  }
+}
 EOF
   echo 'Per {{.Per}}: the new role trusts its sub.' >&2
   exit
 fi
-audiences=$(vault read -format=json -field=bound_audiences "$role" 2>/dev/null || echo none)
-claims=$(vault read -format=json -field=bound_claims "$role" 2>/dev/null || echo none)
-case $audiences$claims in
-*{{sh (json .Audience)}}*{{sh (print "\"iss\": " (json .Issuer))}}*{{sh (json .Subject)}}*)
+need_jq "The role $role"
+config=$(settings "$role")
+edited=$(printf '%s\n' "$config" | jq -r --arg issuer "$issuer" --arg audience "$audience" --arg sub "$sub" '
+  # Vault takes one value in place of a list of one.
+  def list: if type == "array" then . else [. // empty] end;
+  def subs: .bound_claims.sub | list;
+
+  # The policies of a role that is not for this Dagu server would go to the sub.
+  if .role_type != "jwt"
+    or (.bound_subject // "") != ""
+    or (.bound_audiences | list | index($audience) == null)
+    or (.bound_claims.iss | list) != [$issuer]
+    or subs == []
+  then "foreign"
+  elif subs | index($sub) != null then "unchanged"
+  # A write that names no type of the claims resets it.
+  else {role_type, bound_claims_type, bound_claims: (.bound_claims | .sub |= list + [$sub])}
+  end')
+case $edited in
+foreign)
+  echo "$role exists, and this setup did not make it. Give the identity another role." >&2
+  printf '%s\n' "$config" | jq '{role_type, bound_subject, bound_audiences, bound_claims}' >&2
+  exit 1
+  ;;
+unchanged)
   echo 'Per {{.Per}}: the role trusts its sub already.' >&2
   ;;
-*{{sh (json .Audience)}}*{{sh (print "\"iss\": " (json .Issuer))}}*'"sub": ['*)
-  claims=$(printf '%s\n' "$claims" | sed {{sh (printf "s|\"sub\": \\[|&%s,|" (json .Subject))}})
-  {{- /* A write without the type of the claims makes it the default one. */}}
-  printf '{"role_type": "jwt", "bound_claims_type": "%s", "bound_claims": %s}\n' \
-    "$(vault read -field=bound_claims_type "$role")" "$claims" | vault write "$role" -
-  echo 'Per {{.Per}}: the role trusts its sub too.' >&2
-  ;;
 *)
-  echo "$role exists, and this setup did not make it. Give the identity another role." >&2
-  echo "Its bound_audiences are $audiences, and its bound_claims are $claims." >&2
-  exit 1
+  echo "Adding to the bound_claims of $role: $sub" >&2
+  edit "$role" "$config" "$edited" bound_claims
+  echo 'Per {{.Per}}: the role trusts its sub too.' >&2
   ;;
 esac
 )

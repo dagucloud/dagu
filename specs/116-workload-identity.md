@@ -1230,8 +1230,11 @@ again, and for another DAG. It stops at its first failure.
 - AWS: the script creates the OIDC provider, or adds the audience to it. A role
   that exists keeps its permissions and its trust policy. All DAGs of a server
   share one statement there, to which the script adds the `sub`, since IAM limits
-  the length of a policy. Other statements, and other conditions of this one,
-  stay. It changes nothing when the policy trusts the `sub` already.
+  the length of a policy. That statement allows `sts:AssumeRoleWithWebIdentity`
+  to the server's OIDC provider with the audience. One for another principal or
+  another action trusts no DAG, even when it names the `sub`. Other statements,
+  and other conditions of this one, stay. The script changes nothing when the
+  policy trusts the `sub` already.
 - Google Cloud: the script creates the pool and its provider. For a provider that
   exists, it replaces the keys and adds the audience to those it has. The
   attribute mapping and the attribute condition stay. The binding is added to the
@@ -1242,9 +1245,15 @@ again, and for another DAG. It stops at its first failure.
 - Vault: the script enables the mount, or replaces the keys of one that exists,
   which keeps its other settings. A role that this setup made for another DAG gets
   the `sub` besides those it has, and keeps its policies and the type of its
-  claims.
+  claims. After each such write the script reads the mount or the role back. When
+  another setting is not as it was, it fails and prints that setting.
 
-A script says what it did once it did it.
+Before a script changes something that exists, it prints what it adds or
+replaces. It does not ask. It says what it did once it did it.
+
+The scripts for AWS and Vault need `jq` to edit a role or a mount that exists.
+Where `jq` is not installed, they say so and leave the role or mount as it is. To
+create one, they need no `jq`.
 
 What exists can belong to another server or another login. A script changes
 nothing more when:
@@ -1253,7 +1262,8 @@ nothing more when:
   the server's own issuer changes, the admin changes it there first
 - the Vault mount holds no keys, since it fetches them itself
 - the Vault role exists and this setup did not make it, as when it pins another
-  issuer or audience. Its policies would go to the `sub`
+  issuer or audience, or has a `bound_subject`. Its policies would go to the
+  `sub`
 - it is not allowed to look, or the answer is another failure than that there is
   no such thing.
 

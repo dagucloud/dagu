@@ -42,8 +42,8 @@ resource "aws_iam_role" {{hcl .RoleBlock}} {
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = {
-          {{hcl .AudienceKey}} = {{hcl .Audience}}
-          {{hcl .SubjectKey}} = [
+          {{hcl (print .IssuerID ":aud")}} = {{hcl .Audience}}
+          {{hcl (print .IssuerID ":sub")}} = [
             {{hcl .Subject}},
           ]
         }

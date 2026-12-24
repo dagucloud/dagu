@@ -1,0 +1,9 @@
+{{- /* need_jq stops the script without jq, before it changes $1, which exists. */ -}}
+{{define "need-jq" -}}
+need_jq() {
+  if ! command -v jq >/dev/null; then
+    echo "$1 exists, and this script needs jq to edit it. Install jq from https://jqlang.org and run the script again." >&2
+    exit 1
+  fi
+}
+{{- end -}}
