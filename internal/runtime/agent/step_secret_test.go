@@ -4,6 +4,7 @@
 package agent_test
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -64,13 +65,15 @@ func (*recordingResolver) CheckReferenceAccessibility(context.Context, secretref
 type stepResolver struct {
 	recordingResolver
 	steps []string
+	// value is the value to fetch, or "" for stepSecretValue.
+	value string
 }
 
 func (r *stepResolver) ResolveStepReference(_ context.Context, step string, ref secretref.Ref) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.steps = append(r.steps, step+"/"+ref.Name)
-	return stepSecretValue, nil
+	return cmp.Or(r.value, stepSecretValue), nil
 }
 
 // Spec 103, "Resolution": with a resolver that fetches for a step, as on a
@@ -91,6 +94,25 @@ func TestAgentFetchesStepSecret(t *testing.T) {
 	response := dag.ReadOutputs(t)["response"]
 	assert.NotContains(t, response, stepSecretValue)
 	assert.Contains(t, response, "*******")
+}
+
+// A value that a path selects from a secret which a step fetches is masked as
+// the secret is, in the log and in the outputs of the run.
+func TestAgentMasksPathOfStepSecret(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the steps use a POSIX shell")
+	}
+	th := test.Setup(t)
+	resolver := &stepResolver{value: `{"password":"` + stepSecretValue + `"}`}
+	dag := th.DAG(t, strings.Replace(stepSecretDAG, "${REG}", "${REG.password}", 1))
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{SecretReferenceResolver: resolver}))
+	dagAgent.RunSuccess(t)
+
+	assert.Equal(t, "token *******", dag.ReadOutputs(t)["response"])
+	stdout, err := os.ReadFile(dagAgent.Status(th.Context).Nodes[1].Stdout)
+	require.NoError(t, err)
+	assert.Equal(t, "token *******\n", string(stdout))
 }
 
 // A process with no coordinator resolves a registry secret when the run

@@ -132,7 +132,7 @@ func (e Context) FetchStepSecrets(ctx context.Context, step ir.Step) (Context, e
 		}
 		values[name] = value
 	}
-	stepCtx.EnvScope = stepCtx.EnvScope.WithEntries(values, cmnvalue.EnvSourceSecret)
+	stepCtx.EnvScope = stepCtx.EnvScope.WithEntries(values, cmnvalue.EnvSourceSecret).WithMaskedSecrets(e.RunSecrets.masks())
 	stepCtx.fetchedStep = step.Name
 	return stepCtx, nil
 }
@@ -150,6 +150,7 @@ type StepSecretResolver interface {
 type RunSecrets struct {
 	deferred map[string]secretref.Ref
 	resolver StepSecretResolver
+	selected func(ctx context.Context, secret string) []string
 
 	mu       sync.Mutex
 	fetched  []string
@@ -159,14 +160,17 @@ type RunSecrets struct {
 
 // NewRunSecrets returns the holder of the deferred registry secrets, which
 // resolver fetches. It returns nil when deferred is empty; resolver must not
-// be nil otherwise.
-func NewRunSecrets(deferred []secretref.Ref, resolver StepSecretResolver) *RunSecrets {
+// be nil otherwise. selected returns the further values to mask with a fetched
+// one, which it gets as a NAME=value pair: those that the run selects from it.
+// It can be nil.
+func NewRunSecrets(deferred []secretref.Ref, resolver StepSecretResolver, selected func(ctx context.Context, secret string) []string) *RunSecrets {
 	if len(deferred) == 0 {
 		return nil
 	}
 	s := &RunSecrets{
 		deferred: make(map[string]secretref.Ref, len(deferred)),
 		resolver: resolver,
+		selected: selected,
 		seen:     make(map[string]struct{}),
 		watchers: make(map[*func(...string)]struct{}),
 	}
@@ -176,8 +180,8 @@ func NewRunSecrets(deferred []secretref.Ref, resolver StepSecretResolver) *RunSe
 	return s
 }
 
-// Pairs returns each fetched value as a NAME=value pair to mask, in the order
-// of the fetches. The list only grows.
+// Pairs returns each fetched value, and each value selected from it, as a
+// NAME=value pair to mask, in the order of the fetches. The list only grows.
 func (s *RunSecrets) Pairs() []string {
 	if s == nil {
 		return nil
@@ -239,9 +243,16 @@ func (s *RunSecrets) fetch(ctx context.Context, step string, ref secretref.Ref) 
 		return "", fmt.Errorf("step %q: secret %q: %w", step, ref.Name, err)
 	}
 	if value != "" {
-		pair := ref.Name + "=" + value
+		values := []string{value}
+		if s.selected != nil {
+			values = append(values, s.selected(ctx, ref.Name+"="+value)...)
+		}
 		s.mu.Lock()
-		if _, dup := s.seen[pair]; !dup {
+		for _, value := range values {
+			pair := ref.Name + "=" + value
+			if _, dup := s.seen[pair]; dup {
+				continue
+			}
 			s.seen[pair] = struct{}{}
 			s.fetched = append(s.fetched, pair)
 			for add := range s.watchers {

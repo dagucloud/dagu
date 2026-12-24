@@ -36,7 +36,7 @@ func TestStepSecretFetchFailsClosed(t *testing.T) {
 		Secrets:         []secretref.Ref{{Name: "REG", Ref: "prod/reg"}, {Name: "OTHER", Provider: "env", Key: "X"}},
 		Steps:           []ir.Step{{Name: "push", Secrets: []string{"REG"}}},
 	}
-	runSecrets := runctx.NewRunSecrets([]secretref.Ref{dag.Secrets[0]}, deniedStepSecrets{})
+	runSecrets := runctx.NewRunSecrets([]secretref.Ref{dag.Secrets[0]}, deniedStepSecrets{}, nil)
 	ctx := NewContext(context.Background(), dag, "run-1", "",
 		WithSecrets([]string{"OTHER=other-value"}), WithRunSecrets(runSecrets))
 
@@ -89,7 +89,7 @@ func TestStepSecretMaskedInEarlierStepLog(t *testing.T) {
 			{Name: "push", Secrets: []string{"REG"}},
 		},
 	}
-	runSecrets := runctx.NewRunSecrets(dag.Secrets, fixedStepSecrets{value: value})
+	runSecrets := runctx.NewRunSecrets(dag.Secrets, fixedStepSecrets{value: value}, nil)
 	ctx := NewContext(context.Background(), dag, "run-1", "", WithRunSecrets(runSecrets))
 
 	earlyCtx, err := withStepSecretContext(ctx, dag.Steps[0])

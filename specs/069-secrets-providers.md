@@ -80,6 +80,15 @@ secret that appears in escaped form inside JSON text, such as a value
 containing `"`, `\`, `<`, `>`, `&`, or a newline, is masked too. The mask
 replaces the literal value with `*******`.
 
+A value that the DAG selects from a JSON secret with a path is masked in the
+same places, from the start of the run. The path is in a reference of the DAG
+file or its base config to the secret, as in `${DATA.password}`, or to a
+variable or param that has the value of the secret or of a part of it. A
+selected value of fewer than four characters, and `true`, `false`, and `null`,
+are not masked, since they are part of too much other text. A value that a step
+takes out of the secret on its own, such as with `jq`, is not known to Dagu and
+is not masked.
+
 Masking does not change the values steps exchange within a run. A later step
 of the same run reads a published output with the secret intact.
 
