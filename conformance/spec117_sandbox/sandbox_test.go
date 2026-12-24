@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,8 +17,9 @@ import (
 
 const (
 	switchOn = "DAGU_EXPERIMENTAL_SANDBOX=true"
-	// refusal is how a host that cannot start a sandbox refuses a step.
-	refusal = "this version of Dagu cannot start a sandbox"
+	// notYet is how Dagu refuses a sandboxed step of an action that does
+	// not run in a sandbox yet.
+	notYet = "only steps with run can run in a sandbox in this version of Dagu"
 	// inheritHint ends the refusal of a step that would run in the sandbox
 	// of the DAG.
 	inheritHint = "set sandbox: false on the step to run it without the sandbox of the DAG"
@@ -31,9 +33,7 @@ func TestSandboxErrors(t *testing.T) {
 		file  string
 		parts []string
 	}{
-		{"invalid_true.yaml", []string{"sandbox", "must be an object with an image, or the name of a sandbox"}},
-		{"invalid_null.yaml", []string{"sandbox", "must be an object with an image, or the name of a sandbox"}},
-		{"invalid_no_image.yaml", []string{"sandbox", "image is required"}},
+		{"invalid_null.yaml", []string{"sandbox", "must be an object, true, false, or the name of a sandbox"}},
 		{"invalid_unknown_key.yaml", []string{"sandbox.img", "unknown key"}},
 		{"invalid_name.yaml", []string{"sandbox.name", `"Dev_1"`}},
 		{"invalid_undescribed.yaml", []string{"steps[0].sandbox", `no sandbox "dev" is described`}},
@@ -41,10 +41,12 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_exclude.yaml", []string{"sandbox.exclude", `"../other"`}},
 		{"invalid_exclude_absolute.yaml", []string{"sandbox.exclude", `"/etc"`, "relative path"}},
 		{"invalid_network.yaml", []string{"sandbox.network", `"https://example.com"`}},
-		{"invalid_network_list.yaml", []string{"sandbox.network", `"a.com,b.com"`, "expected a host name"}},
+		{"invalid_network_list.yaml", []string{"sandbox.network", `"a.com,b.com"`, `expected "*", a host name`}},
 		{"invalid_network_reference.yaml", []string{"sandbox.network", `"${params.host}"`, "network takes no reference"}},
 		{"invalid_network_port.yaml", []string{"sandbox.network", "from 1 to 65535"}},
+		{"invalid_network_host_internal.yaml", []string{"sandbox.network", `"host.internal"`, "host.internal needs a port"}},
 		{"invalid_memory.yaml", []string{"sandbox.memory", "MiB or GiB"}},
+		{"invalid_memory_small.yaml", []string{"sandbox.memory", "must be at least 64MiB, got 32MiB"}},
 		{"invalid_cpus.yaml", []string{"sandbox.cpus", "must be at least 1, got 0"}},
 		{"invalid_cpus_text.yaml", []string{"sandbox.cpus", `must be a whole number, got "2" of type string`}},
 		{"invalid_cpus_large.yaml", []string{"sandbox.cpus", "2147483648 is too large"}},
@@ -95,7 +97,7 @@ func TestSandboxErrors(t *testing.T) {
 func TestSandboxForms(t *testing.T) {
 	t.Parallel()
 
-	for _, file := range []string{"valid_forms.yaml", "valid_dag.yaml", "valid_node_required.yaml", "valid_ssh.yaml"} {
+	for _, file := range []string{"valid_forms.yaml", "valid_dag.yaml", "valid_dag_true.yaml", "valid_node_required.yaml", "valid_ssh.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 
@@ -143,11 +145,14 @@ func TestSandboxInBaseConfig(t *testing.T) {
 }
 
 // A host that cannot start a sandbox refuses each sandboxed step, a step of a
-// foreach body and a handler included, and runs none of their commands.
+// foreach body and a handler included, and runs none of their commands. On
+// Linux, a dagu without the programs of sandboxes beside it is such a host.
+// harness.run steps do not run in a sandbox yet, on any host.
 func TestSandboxFailsClosed(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
+	dagu = dagu.WithBinary(harness.CopyBinary(t, t.TempDir()))
 	trace := t.TempDir()
 	env := []string{switchOn, "TRACE=" + trace, "DAGU_ENV_PASSTHROUGH=TRACE",
 		"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
@@ -164,18 +169,31 @@ func TestSandboxFailsClosed(t *testing.T) {
 		require.Equal(t, "failed", step.Status, step.Name)
 		errs[step.Name] = step.Error
 	}
-	require.Len(t, errs, 3)
-	require.Contains(t, errs["write"], `step "write": `+refusal)
-	require.Contains(t, errs["each"], `step "body": `+refusal)
-	require.Contains(t, errs["onExit"], `step "onExit": `+refusal)
+	require.Len(t, errs, 4)
+	unfit := unfitHost()
+	require.Contains(t, errs["write"], unfit)
+	require.Contains(t, errs["each"], unfit)
+	require.Contains(t, errs["onExit"], unfit)
+	require.Contains(t, errs["agent"], `step "agent": `+notYet)
 
 	entries, err := os.ReadDir(trace)
 	require.NoError(t, err)
 	require.Empty(t, entries)
 }
 
-// dagu dry reports a sandboxed step as one that cannot run on this host. A
-// foreach step reports a sandboxed step of its body, which fails it.
+// unfitHost is part of the error of a step on a host that cannot start a
+// sandbox: on Linux it tells how to build dagu with the programs of
+// sandboxes, and elsewhere that sandboxes run only on Linux.
+func unfitHost() string {
+	if goruntime.GOOS == "linux" {
+		return "make sandbox"
+	}
+	return "sandboxes do not run on " + goruntime.GOOS + " yet"
+}
+
+// dagu dry reports a sandboxed step of an action that does not run in a
+// sandbox yet. It does not look up the commands of sandboxed run steps on
+// this host.
 func TestSandboxDryRun(t *testing.T) {
 	t.Parallel()
 
@@ -186,9 +204,7 @@ func TestSandboxDryRun(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &report))
 	require.Equal(t, []struct{ Step, Field, Message string }{
-		{"write", "sandbox", refusal},
-		{"each", "sandbox", `step "body": ` + refusal},
-		{"onExit", "sandbox", refusal},
+		{"agent", "sandbox", notYet},
 	}, report.Checks)
 }
 

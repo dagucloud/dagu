@@ -238,18 +238,20 @@ again with the new version.
 
 **Keeping the disk.** The VM on a Mac has a disk of its own. A VM that is
 killed comes back with its disk as after a power loss: ext4 recovers, and what
-was not written yet is lost. gVisor holds what was written to the image's files
-only while it runs, so Dagu saves it before the sandbox stops or ends at its
-memory limit, and a named sandbox also once no step has used it for half a
-minute. A save writes all that the sandbox ever wrote, and the half minute
-spares steps that follow each other from it. A step that comes during the save
-of an idle sandbox gets it at once, and its commands wait only while gVisor
-writes the save, which pauses the sandbox. A step that comes while the sandbox
-ends at its memory limit waits for the end, and starts it again. The end of a
-DAG run deletes its sandbox without a save. A sandbox that is killed comes back
-as it was last saved, and the log of the next step says that it may lack
-changes. Either loses installed tools at most, because the results are in the
-working directory.
+the VM had not written to the disk yet is lost. gVisor holds what was written
+to the image's files only while it runs. So Dagu saves a sandbox before it
+stops or ends at its memory limit, and a named sandbox also once no step has
+used it for half a minute: the VM writes to its disk what it still holds in
+memory, and gVisor writes all that the sandbox ever wrote. The half minute
+spares steps that follow each other from a save. A step that comes during the
+save of an idle sandbox gets it at once, and its commands wait only while
+gVisor writes the save, which pauses the sandbox. A step that comes while the
+sandbox ends at its memory limit waits for the end, and starts it again. The
+end of a DAG run deletes its sandbox without a save. A gVisor sandbox that is
+killed comes back as it was last saved, and a VM as after a power loss, which
+can also keep changes made after the last save. The log of the next step says
+that it may lack changes. Either loses installed tools at most, because the
+results are in the working directory.
 
 ### Files
 
@@ -394,11 +396,11 @@ profile. After any other install, `dagu sandbox check` prints it and the command
 that loads it.
 
 **macOS.** The VM has the image, a disk of its own, the shared folders, vsock,
-and a source of random numbers, without which its kernel cannot seed its own.
-It has no other device: no network card, no console, and no memory balloon,
-since the framework's balloon cannot return memory that the guest freed. Dagu
-builds the guest kernel from upstream Linux with only what the VM and the
-programs of a sandbox need.
+a clock, and a source of random numbers, without which its kernel cannot seed
+its own. It has no other device: no network card, no console, and no memory
+balloon, since the framework's balloon cannot return memory that the guest
+freed. Dagu builds the guest kernel from upstream Linux with only what the VM
+and the programs of a sandbox need.
 
 **Dagu in a container.** Docker's default profiles refuse the namespaces that
 gVisor needs. The container needs two options, and no privileged mode, device,
@@ -578,8 +580,8 @@ last save or cleanup measured. The commands and the API use the same package.
 | The image cannot be pulled | The step fails. An image that the host already has needs no registry |
 | A destination is refused | The program's connection closes, and the step's log names it |
 | The sandbox runs out of disk | The command fails as on a full disk, and the log names the limit |
-| The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again, as it was last saved, and its log says so |
-| What a sandbox saved is damaged | Dagu starts it fresh from its image, and the log says so |
+| The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again, as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved. Its log says so |
+| What a sandbox saved is damaged | When Dagu finds it before the start, it starts the sandbox fresh from its image, and the log says so. Damage that only the start finds fails the step, and the files stay for a later start |
 | A stop or a timeout of a step | The processes of that step end after the usual grace period. The sandbox and its other steps go on |
 | The host restarts | Sandboxes are stopped. One that is killed instead comes back as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved |
 

@@ -29,16 +29,16 @@
 // sandbox and ends. Such a sandbox is saved only when it stops while its
 // run goes on.
 //
-// What depends on the kind of sandbox, gVisor on Linux, lies behind the
-// interface kind: how the owner process starts, and how it starts a
-// sandbox, shares a folder with it, saves its files, stops it, and
-// measures it.
+// What depends on the kind of sandbox, gVisor on Linux and a VM of package
+// vm on macOS, lies behind the interface kind: how the owner process
+// starts, and how it starts a sandbox, shares a folder with it, saves its
+// files, stops it, and measures it.
 //
 // # Use by the runtime
 //
-// Nothing calls this package yet. The runtime will call it for each step
-// with a sandbox when config.SandboxEnabled is set, and never runs such a
-// step on the host instead:
+// Package sandboxstep of the runtime calls it, on Linux, for each step with
+// a sandbox when config.SandboxEnabled is set, and never runs such a step on
+// the host instead:
 //
 //	sb, err := owner.Open(ctx, host, req)              // the step starts
 //	cmd, err := sb.Command(ctx, shares, name, arg...)  // each command
@@ -54,13 +54,16 @@
 //
 // The tests start real sandboxes when DAGU_SANDBOX_TEST is set, and skip
 // otherwise. "make sandbox-test" builds them as .local/bin/sandbox-owner.test,
-// beside the programs of sandboxes. On Linux:
+// beside the programs of sandboxes, and on a Mac also for Linux on ARM64, as
+// sandbox-owner-linux-arm64.test, which cases run as a program in the VM.
+// Most cases run on both kinds; files named for Linux or macOS hold the
+// cases of one kind. On Linux, and on a Mac with its VMs:
 //
 //	make sandbox-test
 //	DAGU_SANDBOX_TEST=1 .local/bin/sandbox-owner.test -test.v
 //
-// On a Mac, in Docker, where --group-add gives the user the second group
-// that a test needs:
+// On a Mac, gVisor in Docker, where --group-add gives the user the second
+// group that a test needs:
 //
 //	GOOS=linux make sandbox-test
 //	docker run --rm --init --security-opt seccomp=unconfined --user "$(id -u)" \

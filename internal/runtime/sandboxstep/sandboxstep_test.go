@@ -1,0 +1,173 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package sandboxstep
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+)
+
+// A sandbox that asks for more memory than the host allows fails the step,
+// and the error names both sizes.
+func TestOpenRefusesMemory(t *testing.T) {
+	ctx := config.WithConfig(context.Background(), &config.Config{
+		SandboxEnabled: true,
+		Sandbox:        config.SandboxConfig{MaxMemory: 2 << 30},
+	})
+	step := ir.Step{Name: "build", Sandbox: &ir.Sandbox{Image: "alpine", CPUs: 1, Memory: 4 << 30, Disk: 1 << 30}}
+	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "memory"}, "run-1", "")
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+	_, err := Open(ctx, io.Discard)
+	require.EqualError(t, err, "the sandbox asks for 4GiB of memory, over the 2GiB of sandbox.max_memory of this host")
+}
+
+// A sandbox of a run without an image is the sandbox of a run with the
+// default image, and a named one keeps none, so that it is used as it is. An
+// image or a name that resolves to nothing fails.
+func TestResolve(t *testing.T) {
+	dag := &ir.DAG{Name: "resolve", Env: []string{"EMPTY="}}
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "build"}))
+
+	sb, err := Resolve(ctx, ir.Sandbox{})
+	require.NoError(t, err)
+	assert.Equal(t, sandbox.DefaultImage, sb.Image)
+	sb, err = Resolve(ctx, ir.Sandbox{Name: "dev"})
+	require.NoError(t, err)
+	assert.Empty(t, sb.Image)
+
+	_, err = Resolve(ctx, ir.Sandbox{Image: "${EMPTY}"})
+	require.EqualError(t, err, `sandbox.image "${EMPTY}" is empty once its references resolve`)
+	_, err = Resolve(ctx, ir.Sandbox{Name: "${EMPTY}"})
+	require.ErrorContains(t, err, `sandbox.name "${EMPTY}": the sandbox name "" must have 1 to 63`)
+}
+
+// The variables of the step replace those of the image, and IS_SANDBOX
+// replaces both, so that each name has one entry.
+func TestCommandEnv(t *testing.T) {
+	env := commandEnv(
+		[]string{"PATH=/usr/bin", "HOME=/root", "LANG=C", "PATH=/bin"},
+		map[string]string{"PATH": "/opt/bin", "B": "2", "A": "1", "IS_SANDBOX": "0"},
+	)
+	assert.Equal(t, []string{"PATH=/opt/bin", "HOME=/root", "LANG=C", "A=1", "B=2", "IS_SANDBOX=1"}, env)
+}
+
+// A command of a sandbox gets the variables of the DAG, but none of the tools
+// of the DAG or of the Dagu process, which belong to this host.
+func TestStepVariables(t *testing.T) {
+	t.Setenv("SANDBOX_TEST_HOST_VAR", "from-the-host")
+	dag := &ir.DAG{Name: "variables", Env: []string{"PATH=/dag/bin", "FROM_DAG=dag-value"}}
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "",
+		runtime.WithToolEnvs("PATH=/worker/bin", "TOOL_HOME=/worker"))
+
+	got := stepVariables(runtime.NewEnv(ctx, ir.Step{Name: "build"}).Scope)
+	assert.Equal(t, "/dag/bin", got["PATH"])
+	assert.Equal(t, "dag-value", got["FROM_DAG"])
+	assert.NotContains(t, got, "TOOL_HOME")
+	assert.NotContains(t, got, "SANDBOX_TEST_HOST_VAR")
+}
+
+// The shared paths come from Dagu. A step, or a .env file that a sandbox
+// writes, can set the variables that name them, but not what is shared.
+func TestSharesOf(t *testing.T) {
+	identity, err := runtime.NewIdentityDir()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = identity.Remove() })
+	attempt := filepath.Join(identity.Path(), "step-1")
+	outputDir := filepath.Join(t.TempDir(), "build.0.output")
+	env := runtime.Env{
+		Context: runtime.Context{RunWorkDir: "/data/work/run-1", RunArtifactDir: "/data/artifacts/run-1"},
+		Scope: cmnvalue.NewEnvScope(nil, false).WithEntries(map[string]string{
+			runenv.EnvKeyDAGRunArtifactsDir: "/home/user",
+			runenv.EnvKeyDAGRunWorkDir:      "/etc",
+			runenv.EnvKeyDAGUOutputFile:     "/root/.ssh/output",
+		}, cmnvalue.EnvSourceDotEnv),
+		WorkingDir: "/repo",
+		OutputFile: filepath.Join(outputDir, "output"),
+		Identity:   &runtime.StepIdentity{Dir: identity, AttemptDir: attempt, ConfigDir: filepath.Join(identity.ConfigPath(), "step-1")},
+	}
+
+	assert.ElementsMatch(t, []string{
+		"/data/artifacts/run-1", "/data/work/run-1", "/repo", outputDir, attempt, identity.ConfigPath(),
+	}, sharesOf(env))
+}
+
+func TestLogin(t *testing.T) {
+	const ref = "registry.example.com/team/tool:1"
+	login := func(t *testing.T, auth *ir.AuthConfig) (image.Login, error) {
+		t.Helper()
+		t.Setenv("DOCKER_AUTH_CONFIG", "")
+		ctx := context.Background()
+		if auth != nil {
+			ctx = docker.WithRegistryAuth(ctx, map[string]*ir.AuthConfig{"registry.example.com": auth})
+		}
+		return loginFor(ctx, ref)
+	}
+
+	t.Run("Anonymous", func(t *testing.T) {
+		got, err := login(t, nil)
+		require.NoError(t, err)
+		assert.Equal(t, image.Login{}, got)
+	})
+	t.Run("Password", func(t *testing.T) {
+		got, err := login(t, &ir.AuthConfig{Username: "ci", Password: "secret"})
+		require.NoError(t, err)
+		assert.Equal(t, image.Login{Username: "ci", Password: "secret"}, got)
+	})
+	t.Run("Auth", func(t *testing.T) {
+		auth := base64.StdEncoding.EncodeToString([]byte("ci:se:cret"))
+		got, err := login(t, &ir.AuthConfig{Auth: auth})
+		require.NoError(t, err)
+		assert.Equal(t, image.Login{Username: "ci", Password: "se:cret"}, got)
+	})
+	t.Run("DockerAuthConfig", func(t *testing.T) {
+		auth := base64.StdEncoding.EncodeToString([]byte("bot:token"))
+		t.Setenv("DOCKER_AUTH_CONFIG", fmt.Sprintf(`{"auths":{"registry.example.com":{"auth":%q}}}`, auth))
+		got, err := loginFor(context.Background(), ref)
+		require.NoError(t, err)
+		assert.Equal(t, image.Login{Username: "bot", Password: "token"}, got)
+	})
+	t.Run("AuthWithoutPassword", func(t *testing.T) {
+		_, err := login(t, &ir.AuthConfig{Auth: base64.StdEncoding.EncodeToString([]byte("ci"))})
+		require.ErrorContains(t, err, "auth is not a user and a password")
+	})
+}
+
+// The log names each refused destination once, and at most maxRefusals of
+// them.
+func TestLogRefusal(t *testing.T) {
+	var log bytes.Buffer
+	s := &Sandbox{log: &log, refused: map[string]bool{}}
+
+	s.logRefusal(guest.Refusal{Host: "169.254.169.254", Port: 80, Reason: sandbox.ErrHostAddress})
+	s.logRefusal(guest.Refusal{Host: "169.254.169.254", Port: 80, Reason: sandbox.ErrHostAddress})
+	s.logRefusal(guest.Refusal{Host: "2001:db8::1", Port: 443, Reason: sandbox.ErrNotListed})
+	assert.Equal(t, "The sandbox refused a connection to 169.254.169.254:80: "+sandbox.ErrHostAddress.Error()+"\n"+
+		"The sandbox refused a connection to [2001:db8::1]:443: "+sandbox.ErrNotListed.Error()+"\n", log.String())
+
+	for port := range maxRefusals {
+		s.logRefusal(guest.Refusal{Host: "10.0.0.1", Port: port + 1, Reason: sandbox.ErrPrivateAddress})
+	}
+	assert.Equal(t, maxRefusals, strings.Count(log.String(), "\n"))
+}

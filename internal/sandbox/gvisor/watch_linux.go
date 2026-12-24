@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 const (
@@ -86,7 +88,7 @@ func (s *Sandbox) FullDisk(since time.Time) (string, bool) {
 		used = s.fullUsed
 	}
 	return fmt.Sprintf("the sandbox used %s of its disk of %s; a write past it fails as on a full disk",
-		formatSize(used), formatSize(s.cfg.Disk)), true
+		sandbox.FormatSize(used), sandbox.FormatSize(s.cfg.Disk)), true
 }
 
 // nearlyFull tells whether used bytes of the disk come so close to its
@@ -211,7 +213,7 @@ func (s *Sandbox) limit(l Limit) {
 // that save instead.
 func (s *Sandbox) endAtLimit(used int64) {
 	text := fmt.Sprintf("the sandbox used %s of memory, over its limit of %s, and Dagu ended it",
-		formatSize(used), formatSize(s.cfg.Memory))
+		sandbox.FormatSize(used), sandbox.FormatSize(s.cfg.Memory))
 	s.limit(Limit{Ended: true, Text: text})
 	ctx, cancel := context.WithTimeout(context.Background(), limitSaveTimeout)
 	defer cancel()
@@ -254,7 +256,7 @@ func (s *Sandbox) killLargest(ctx context.Context, used int64) bool {
 	// of the process does.
 	s.limit(Limit{Group: largest.PGID, Text: fmt.Sprintf(
 		"the sandbox used %s of memory, over its limit of %s, and Dagu killed its largest process, %s (%d), which used %s",
-		formatSize(used), formatSize(s.cfg.Memory), largest.Cmd, largest.PID, formatSize(largest.rss))})
+		sandbox.FormatSize(used), sandbox.FormatSize(s.cfg.Memory), largest.Cmd, largest.PID, sandbox.FormatSize(largest.rss))})
 	if _, err := s.run(ctx, "kill", "--pid", strconv.Itoa(largest.PID), containerID, "KILL"); err != nil {
 		_, _ = fmt.Fprintf(s.cfg.Log, "kill process %d of the sandbox: %v\n", largest.PID, err)
 		return false
@@ -296,19 +298,4 @@ func (s *Sandbox) processes(ctx context.Context) ([]guestProcess, error) {
 	}
 	wg.Wait()
 	return procs, nil
-}
-
-// formatSize writes n bytes as the field sandbox does, in MiB or GiB.
-func formatSize(n int64) string {
-	const mib, gib = 1 << 20, 1 << 30
-	switch {
-	case n%gib == 0:
-		return strconv.FormatInt(n/gib, 10) + "GiB"
-	case n >= gib:
-		return strconv.FormatFloat(float64(n)/gib, 'f', 1, 64) + "GiB"
-	case n%mib == 0:
-		return strconv.FormatInt(n/mib, 10) + "MiB"
-	default:
-		return strconv.FormatFloat(float64(n)/mib, 'f', 1, 64) + "MiB"
-	}
 }

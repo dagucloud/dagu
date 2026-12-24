@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"os"
 	"path"
@@ -39,6 +40,9 @@ type server struct {
 	procs     *procs
 	shares    *shares
 	listeners *listeners
+	// limits watches the limits of the VM on a Mac, and is nil in gVisor,
+	// whose host watches them.
+	limits *limits
 }
 
 func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
@@ -91,6 +95,8 @@ type session struct {
 	// terminal.
 	outputs  []*os.File
 	terminal *os.File
+	// limits is the watch of the limits of the command, or nil.
+	limits *commandWatch
 }
 
 // run runs a command until it ends, and closes conn.
@@ -138,6 +144,11 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	sess.stdin.stop()
 	s.listeners.remove(listener)
 	notes.Wait()
+	if sess.limits != nil {
+		for _, m := range s.limits.finish(sess.limits) {
+			_ = w.Write(m)
+		}
+	}
 	_ = w.Write(exitOf(status))
 }
 
@@ -191,11 +202,23 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 		if err != nil {
 			return nil, err
 		}
-		p, err := s.procs.start(func() (int, error) { return syscall.ForkExec(program, req.Args, attr) }) //nolint:gosec // the command of a step.
+		p, err := s.procs.start(func() (int, error) { return forkExec(program, req.Args, attr) })
 		if err != nil {
 			return nil, fmt.Errorf("run %s in %s: %w", program, req.Dir, err)
 		}
 		return p, nil
+	}
+	if s.limits != nil {
+		c, err := s.limits.begin()
+		if err != nil {
+			sess.stdin.stop()
+			for _, f := range sess.outputs {
+				_ = f.Close()
+			}
+			return nil, err
+		}
+		sess.limits = c
+		attr.Sys.UseCgroupFD, attr.Sys.CgroupFD = true, c.fd
 	}
 	var err error
 	if len(req.Exclude) == 0 {
@@ -207,6 +230,12 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 			}
 			return launch()
 		})
+	}
+	if sess.limits != nil {
+		sess.limits.launched()
+		if err != nil {
+			s.limits.abandon(sess.limits)
+		}
 	}
 	if err != nil {
 		sess.stdin.stop()
@@ -329,6 +358,17 @@ func exitOf(status syscall.WaitStatus) wire.Exit {
 		return wire.Exit{Signal: int(status.Signal())}
 	}
 	return wire.Exit{Code: status.ExitStatus()}
+}
+
+// forkExec starts program with no descriptor of init open but those of
+// attr.Files. Init marks each of its descriptors close-on-exec first: a
+// library can make one without the flag, as the TCP/IP stack of gVisor makes
+// the eventfd that stops it, which a command could write to.
+func forkExec(program string, args []string, attr *syscall.ProcAttr) (int, error) {
+	if err := unix.CloseRange(3, math.MaxUint32, unix.CLOSE_RANGE_CLOEXEC); err != nil {
+		return 0, fmt.Errorf("keep the descriptors of init from the command: %w", err)
+	}
+	return syscall.ForkExec(program, args, attr) //nolint:gosec // the command of a step.
 }
 
 // pipe is a pipe of which the command gets one end.

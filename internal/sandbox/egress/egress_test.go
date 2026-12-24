@@ -110,19 +110,28 @@ func request(t *testing.T, s *Server, host string, port int) (net.Conn, wire.Ans
 	return guest, m.(wire.Answer), served
 }
 
+// TestServeRefusesBeforeLookup checks that a name that is refused, also one
+// that "*" in sandbox.deny_network would refuse at each address, is not
+// looked up, so that its lookup carries nothing out of the sandbox.
 func TestServeRefusesBeforeLookup(t *testing.T) {
 	t.Parallel()
 
-	network := sandbox.Network{Allow: destinations(t, "api.example.com")}
-	for host, want := range map[string]error{
-		"other.example.com": sandbox.ErrNotListed,
-		"my_host.example":   sandbox.ErrInvalidHost,
+	listed := sandbox.Network{Allow: destinations(t, "api.example.com")}
+	denyingPublic := sandbox.Network{Open: true, Deny: destinations(t, "*")}
+	for _, tc := range []struct {
+		network sandbox.Network
+		host    string
+		want    error
+	}{
+		{listed, "other.example.com", sandbox.ErrNotListed},
+		{listed, "my_host.example", sandbox.ErrInvalidHost},
+		{denyingPublic, "secret.attacker.example", sandbox.ErrDenied},
 	} {
-		s, f := newServer(t, network, nil)
-		_, answer, served := request(t, s, host, 443)
-		require.ErrorIs(t, answer.Err, want, host)
+		s, f := newServer(t, tc.network, nil)
+		_, answer, served := request(t, s, tc.host, 443)
+		require.ErrorIs(t, answer.Err, tc.want, tc.host)
 		require.NoError(t, <-served)
-		assert.Empty(t, f.looked, "a refused name is not looked up")
+		assert.Empty(t, f.looked, tc.host)
 	}
 }
 
@@ -294,4 +303,41 @@ func destinations(t *testing.T, texts ...string) []sandbox.Destination {
 		list = append(list, d)
 	}
 	return list
+}
+
+// TestServeHostInternal checks that host.internal leads to the loopback
+// interface of the host, 127.0.0.1 and then ::1, on a listed port only, that
+// denying either address on the port denies it, and that its name is never
+// looked up.
+func TestServeHostInternal(t *testing.T) {
+	t.Parallel()
+
+	network := sandbox.Network{Allow: destinations(t, "*", "host.internal:5432")}
+	s, f := newServer(t, network, nil)
+	f.refuse[netip.MustParseAddrPort("127.0.0.1:5432")] = true
+	guest, answer, served := request(t, s, "HOST.internal", 5432)
+	require.NoError(t, answer.Err)
+	require.NoError(t, guest.Close())
+	require.NoError(t, (<-f.remotes).Close())
+	require.NoError(t, <-served)
+	assert.Equal(t, []netip.AddrPort{
+		netip.MustParseAddrPort("127.0.0.1:5432"),
+		netip.MustParseAddrPort("[::1]:5432"),
+	}, f.dialed)
+
+	for _, port := range []int{443, 6379} {
+		_, answer, served = request(t, s, "host.internal", port)
+		require.ErrorIs(t, answer.Err, sandbox.ErrThisHost, port)
+		require.NoError(t, <-served)
+	}
+	assert.Empty(t, f.looked)
+
+	for _, deny := range []string{"127.0.0.1:5432", "[::1]:5432"} {
+		network.Deny = destinations(t, deny)
+		s, f := newServer(t, network, nil)
+		_, answer, served := request(t, s, "host.internal", 5432)
+		require.ErrorIs(t, answer.Err, sandbox.ErrDenied, deny)
+		require.NoError(t, <-served)
+		assert.Empty(t, f.dialed, deny)
+	}
 }

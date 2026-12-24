@@ -37,6 +37,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/goccy/go-yaml"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -821,7 +822,7 @@ func (n *Node) readStructuredOutputSource(ctx context.Context, key string, entry
 		}
 		path = filepath.Clean(path)
 
-		data, err := readStructuredOutputFile(path, maxOutputSize(ctx))
+		data, err := readStructuredOutputFile(path, n.Step().Sandboxed(), maxOutputSize(ctx))
 		if err != nil {
 			return "", fmt.Errorf("%s: failed to read file %q: %w", key, path, err)
 		}
@@ -877,9 +878,8 @@ func decodeStructuredOutputValue(ctx context.Context, key, raw, selectPath, deco
 	return selected, nil
 }
 
-func readStructuredOutputFile(path string, limit int64) (string, error) {
-	// #nosec G304 -- file source paths come from the loaded workflow spec and are intentionally user-configurable.
-	file, err := os.Open(path)
+func readStructuredOutputFile(path string, sandboxed bool, limit int64) (string, error) {
+	file, err := openStepFile(path, sandboxed)
 	if err != nil {
 		return "", err
 	}
@@ -1164,7 +1164,7 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 		fileutil.SafeName(n.Name()),
 		n.GetRetryCount(),
 	)
-	file, err := os.CreateTemp(logDir, pattern)
+	file, err := createStepOutputFile(logDir, pattern, n.Step().Sandboxed())
 	if err != nil {
 		return ctx, fmt.Errorf("failed to create step output file: %w", err)
 	}
@@ -1176,7 +1176,30 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 
 	env := GetEnv(ctx)
 	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
+	env.OutputFile = path
 	return WithEnv(ctx, env), nil
+}
+
+// sandboxOutputFile is the name of the output file of a sandboxed step in
+// its folder.
+const sandboxOutputFile = "output"
+
+// createStepOutputFile creates the output file of a step in dir, with a name
+// of pattern. A sandbox shares folders rather than files, so the file of a
+// sandboxed step is alone in a folder of that name.
+func createStepOutputFile(dir, pattern string, sandboxed bool) (*os.File, error) {
+	if !sandboxed {
+		return os.CreateTemp(dir, pattern)
+	}
+	folder, err := os.MkdirTemp(dir, pattern)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(filepath.Join(folder, sandboxOutputFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // in a folder that MkdirTemp made
+	if err != nil {
+		return nil, errors.Join(err, fileutil.RemoveAll(folder))
+	}
+	return file, nil
 }
 
 func (n *Node) cleanupStepOutputFile() error {
@@ -1185,6 +1208,11 @@ func (n *Node) cleanupStepOutputFile() error {
 		return nil
 	}
 	n.setStepOutputFile("")
+	if n.Step().Sandboxed() {
+		// A program of the sandbox can have added files and symbolic links
+		// to the folder.
+		return sandbox.RemoveAll(filepath.Dir(path))
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -1568,6 +1596,33 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 		return fmt.Errorf("failed to setup repeat policy: %w", err)
 	}
 	return nil
+}
+
+// keepChildRuns records the child runs of previous, the state of the node in an
+// earlier attempt, until the node starts or ends without starting. Repeated ones
+// alone are not kept, since dropEarlierChildRuns could not tell them from those
+// of an agent action that runs again.
+func (n *Node) keepChildRuns(previous NodeState) {
+	if len(previous.SubRuns) == 0 {
+		return
+	}
+	n.SetSubRuns(previous.SubRuns)
+	n.AddSubRunsRepeated(previous.SubRunsRepeated...)
+}
+
+// start marks the node as running, without the child runs of an earlier attempt.
+func (n *Node) start() {
+	n.dropEarlierChildRuns()
+	n.SetStatus(ir.NodeRunning)
+}
+
+// dropEarlierChildRuns drops the child runs of an earlier attempt. A node
+// records child runs only after it gets a start time, so child runs on a node
+// without one are from an earlier attempt, also after a reload from the store.
+func (n *Node) dropEarlierChildRuns() {
+	if state := n.State(); state.StartedAt.IsZero() && len(state.SubRuns) > 0 {
+		n.clearSubRuns()
+	}
 }
 
 // ResetForRerun returns the node to its declared definition so it can execute

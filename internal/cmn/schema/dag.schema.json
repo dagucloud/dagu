@@ -1595,18 +1595,18 @@
       "description": "Top-level inline JSON Schema for DAG params. This form is recognized only when `type` is `object` and `properties` is present."
     },
     "sandbox": {
-      "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox. A text is the literal name of one that an object in the same DAG describes.",
+      "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox, and true is an object without keys. A text is the literal name of one that an object in the same DAG describes.",
       "oneOf": [
+        { "const": true },
         { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["image"],
           "properties": {
             "image": {
               "type": "string",
               "minLength": 1,
-              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Value references resolve when the step starts."
+              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Without it, a named sandbox is used with the image that it has, and a new sandbox is made from node:26. Value references resolve when the step starts."
             },
             "name": {
               "type": "string",
@@ -1622,10 +1622,10 @@
             "network": {
               "type": "array",
               "items": { "type": "string", "minLength": 1 },
-              "description": "The only destinations that the sandbox reaches: a host name, a wildcard such as *.github.io, or an IP address, with an optional port, 443 by default. Without this key, every public address. An empty list means none."
+              "description": "The only destinations that the sandbox reaches: a host name, a wildcard such as *.github.io, or an IP address, with an optional port, 443 by default. \"*\" is every public address on every port, and host.internal:PORT is the port of the loopback interface of the host, which needs its port. Without this key, every public address. An empty list means none."
             },
             "cpus": { "type": "integer", "minimum": 1, "maximum": 2147483647, "default": 2, "description": "CPUs that the sandbox can use." },
-            "memory": { "$ref": "#/definitions/sandboxSize", "default": "4GiB", "description": "Memory that the sandbox can use." },
+            "memory": { "type": "string", "pattern": "^([1-9][0-9]*GiB|(6[4-9]|[7-9][0-9]|[1-9][0-9]{2,})MiB)$", "default": "4GiB", "description": "Memory that the sandbox can use, at least 64MiB." },
             "disk": { "$ref": "#/definitions/sandboxSize", "default": "20GiB", "description": "Space for what the sandbox writes to its own files." }
           }
         }

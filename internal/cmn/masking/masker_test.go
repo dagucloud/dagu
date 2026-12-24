@@ -155,6 +155,16 @@ func TestMasker_MaskString(t *testing.T) {
 			input:    `{"ascii_html":"h\u00e9llo\u003c\ud83d\udd11\u003e","html":"héllo\u003c🔑\u003e","ascii":"h\u00e9llo<\ud83d\udd11>"}`,
 			expected: `{"ascii_html":"*******","html":"*******","ascii":"*******"}`,
 		},
+		// Dagu quotes the value of a double-quoted reference this way, as in
+		// the params of a child run.
+		{
+			name: "secret as a quoted Go string",
+			sources: SourcedEnvVars{
+				Secrets: []string{"TOKEN=hé\u00a0llo\x1b\u3000\v"},
+			},
+			input:    `PW="hé\u00a0llo\x1b\u3000\v" NEXT="1"`,
+			expected: `PW="*******" NEXT="1"`,
+		},
 	}
 
 	for _, tt := range tests {

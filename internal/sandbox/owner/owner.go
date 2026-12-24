@@ -27,6 +27,7 @@ import (
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 )
@@ -61,6 +62,9 @@ type ownerConfig struct {
 	// sandbox holds shared while the run lasts. It is empty for a named
 	// sandbox.
 	RunLock string `json:"runLock,omitempty"`
+	// Build is the build of dagu of the process that starts the owner,
+	// which the owner must run.
+	Build string `json:"build"`
 }
 
 // record is what settings.json holds: how the files of the sandbox were
@@ -188,6 +192,10 @@ func newOwner(stdin io.Reader) (*owner, error) {
 	if err != nil {
 		return nil, err
 	}
+	if build != cfg.Build {
+		// Its steps would wait for it to retire, and start it again.
+		return nil, fmt.Errorf("the owner runs the build %s of dagu, and the process that started it runs %s: the executable of dagu changed since that process started", build, cfg.Build)
+	}
 	o := &owner{
 		cfg:      cfg,
 		kind:     k,
@@ -220,11 +228,13 @@ func (o *owner) open() error {
 		return err
 	}
 	if info, err := os.Stderr.Stat(); err == nil && info.Mode().IsRegular() {
-		if err := os.Stderr.Truncate(0); err != nil {
-			o.log.Printf("start the log anew: %v", err)
+		bounded, err := startLog(os.Stderr, maxLog)
+		if err != nil {
+			return fmt.Errorf("start the log anew: %w", err)
 		}
+		o.log.SetOutput(bounded)
 	}
-	listener, err := listen(o.cfg.Dir)
+	listener, err := sandbox.ListenUnix(o.cfg.Dir, socketFile)
 	if err != nil {
 		return fmt.Errorf("listen for steps: %w", err)
 	}
@@ -396,7 +406,7 @@ func (o *owner) change(l *lease) error {
 	// The record of what the kept files lack goes first, with the files
 	// that it is about, so that it never tells of files that are gone.
 	for _, name := range []string{unsavedFile, sandboxDir} {
-		if err := os.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
+		if err := sandbox.RemoveAll(filepath.Join(o.cfg.Dir, name)); err != nil {
 			return err
 		}
 	}
@@ -472,12 +482,10 @@ func (o *owner) run(l *lease, note func(string)) error {
 	}
 	why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile))
 	switch {
+	case err == nil && m.Restored():
+		note(fmt.Sprintf("The sandbox has the files that it kept, which may lack changes that steps made to them: %s", why))
 	case err == nil:
-		files := "the files of its image"
-		if m.Restored() {
-			files = "the files of an earlier save"
-		}
-		note(fmt.Sprintf("The sandbox has %s, and may lack changes that steps made to them since: %s", files, why))
+		note(fmt.Sprintf("The sandbox has the files of its image, and may lack changes that steps made to them since: %s", why))
 	case !errors.Is(err, fs.ErrNotExist):
 		o.log.Printf("read what the kept files of the sandbox lack: %v", err)
 	}
@@ -768,7 +776,7 @@ func (o *owner) awaitRunEnd() {
 	defer runtime.KeepAlive(lock)
 	o.do(func() {
 		o.kill()
-		err := os.RemoveAll(o.cfg.Dir)
+		err := sandbox.RemoveAll(o.cfg.Dir)
 		if err == nil {
 			// The other sandboxes of the run go too, unless their owners
 			// run, and the run goes with the last.

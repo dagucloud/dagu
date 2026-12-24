@@ -163,8 +163,6 @@ func TestSpec015BareShebangInterpreterUsesStepPATHEXT(t *testing.T) {
 }
 
 func TestSpec015ShellBuilderScriptCarrierValidation(t *testing.T) {
-	ctx := context.Background()
-
 	tests := []struct {
 		name    string
 		builder command.ShellCommandBuilderForTest
@@ -313,7 +311,7 @@ func TestSpec015ShellBuilderScriptCarrierValidation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := command.BuildShellCommandForTest(ctx, tt.builder)
+			got, err := command.BuildShellCommandForTest(tt.builder)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return

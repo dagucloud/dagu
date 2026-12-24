@@ -684,7 +684,8 @@ func (r *Local) newAgent(
 	opts.ScheduleWindow = req.ScheduleWindow
 	opts.CallPath = req.CallPath
 	opts.RetryPath = req.RetryPath
-	opts.ExtraEnvs = append(inProcessExtraEnvs(req), toolEnvs...)
+	opts.ExtraEnvs = inProcessExtraEnvs(req)
+	opts.ToolEnvs = toolEnvs
 	opts.InheritedEnvs = inheritedEnvForLocalRunner(rCtx.InheritedEnvs())
 	opts.WorkerID = r.workerID
 	if opts.StatusPusher == nil {

@@ -371,6 +371,15 @@ func (d *Data) AddSubRunsRepeated(subRun ...SubDAGRun) {
 	d.inner.State.SubRunsRepeated = append(d.inner.State.SubRunsRepeated, subRun...)
 }
 
+// clearSubRuns drops the sub DAG runs of the node, the repeated ones included.
+func (d *Data) clearSubRuns() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.SubRuns = nil
+	d.inner.State.SubRunsRepeated = nil
+}
+
 func (d *Data) Setup(ctx context.Context, logFile string, startedAt time.Time) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

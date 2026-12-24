@@ -50,6 +50,11 @@ CONFIG_TUN=y
 CONFIG_VSOCKETS=y
 CONFIG_VIRTIO_VSOCKETS=y
 
+# The memory controller of cgroup v2, by which init tells which command
+# lost a process when the VM ran out of memory.
+CONFIG_CGROUPS=y
+CONFIG_MEMCG=y
+
 # What programs of a sandbox use, as in gVisor.
 CONFIG_BINFMT_ELF=y
 CONFIG_BINFMT_SCRIPT=y
