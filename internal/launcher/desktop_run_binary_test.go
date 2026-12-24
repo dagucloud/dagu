@@ -109,7 +109,9 @@ func TestUseRunBinaryWaitsForStoreLock(t *testing.T) {
 
 // The copy carries the sandbox programs beside the executable, so that a
 // sandboxed step of a run finds them beside the binary it runs. A copy made
-// by a process without them gets them from the next process that has them.
+// by a process without them gets them from the next process that has them,
+// and one whose programs differ from those beside the executable, as after
+// a crash while they were copied, gets them anew.
 func TestUseRunBinaryCopiesPrograms(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "run-binaries")
 	bare := writeBuild(t, "build")
@@ -121,15 +123,31 @@ func TestUseRunBinaryCopiesPrograms(t *testing.T) {
 	programs := filepath.Join(filepath.Dir(executable), sandbox.ProgramsDir)
 	require.NoError(t, os.MkdirAll(filepath.Join(programs, "bin"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(programs, "bin", "runsc"), []byte("runsc"), 0o700)) //nolint:gosec // stands in for an executable
-	assert.Equal(t, binary, useRunBinary(t, executable, dir))
-	content, err := os.ReadFile(filepath.Join(copied, "bin", "runsc")) //nolint:gosec // test-owned file
-	require.NoError(t, err)
-	assert.Equal(t, "runsc", string(content))
-	if runtime.GOOS != "windows" {
-		info, err := os.Stat(filepath.Join(copied, "bin", "runsc"))
+	runsc := filepath.Join(copied, "bin", "runsc")
+	assertRunsc := func() {
+		t.Helper()
+		content, err := os.ReadFile(runsc) //nolint:gosec // test-owned file
 		require.NoError(t, err)
-		assert.NotZero(t, info.Mode().Perm()&0o100, "the programs stay executable")
+		assert.Equal(t, "runsc", string(content))
+		if runtime.GOOS != "windows" {
+			info, err := os.Stat(runsc)
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "the programs stay executable")
+		}
 	}
+	assert.Equal(t, binary, useRunBinary(t, executable, dir))
+	assertRunsc()
+
+	before, err := os.Stat(runsc)
+	require.NoError(t, err)
+	useRunBinary(t, executable, dir)
+	after, err := os.Stat(runsc)
+	require.NoError(t, err)
+	assert.True(t, os.SameFile(before, after), "programs that are whole are not copied again")
+
+	require.NoError(t, os.Truncate(runsc, 0))
+	useRunBinary(t, executable, dir)
+	assertRunsc()
 }
 
 // useRunBinary calls UseRunBinary and releases the lease it takes when the

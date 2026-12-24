@@ -816,7 +816,8 @@ executable's content.
   ([Install Ownership](#install-ownership)).
 - The folder also holds a copy of the sandbox programs beside the executable
   ([Spec 117](117-sandbox.md)), when there are any. A process that has them
-  adds them to a copy that lacks them. They appear whole or not at all.
+  copies them anew when it starts and the copy lacks them, or holds others.
+  They appear whole or not at all.
 - A process that cannot make or lease its copy exits with code 1 before
   it launches a run. When `paths.executable` names another executable,
   runs launch from it, as before this spec.
