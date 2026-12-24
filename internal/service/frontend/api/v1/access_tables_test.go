@@ -51,7 +51,7 @@ func apiOperations(spec *openapi3.T) []apiOperation {
 }
 
 // anyQuery holds the query parameters that operations require.
-const anyQuery = "?path=demo&session=demo&version=1"
+const anyQuery = "?name=demo&path=demo&session=demo&version=1"
 
 // requestBody returns a body for operation with those of its fields that
 // handlers check before they check the caller. The step in it is not one of
@@ -77,13 +77,15 @@ func requestBody(operation *openapi3.Operation) string {
 }
 
 // answeredFirst holds the operations other than a GET that answer a viewer's
-// request in the test with another error than a refusal. The test proves
-// nothing about their entries in the access tables, so those are to be checked
-// by hand.
+// request in the test with another error than a refusal, though both DAG
+// permissions are granted. The test proves nothing about the role that they
+// need, so that is to be checked by hand.
 var answeredFirst = []string{
 	// The server has no namespaces.
-	"CreateNamespace", "DeleteNamespace", "DeleteUnattachedStateDirs", "GetIdentitySetup",
-	"RestoreUnattachedNamespace", "RotateIdentityKeys", "UpdateNamespace",
+	"CreateNamespace", "DeleteNamespace", "DeleteUnattachedStateDirs", "RestoreUnattachedNamespace",
+	"UpdateNamespace",
+	// Workload identity is off.
+	"GetIdentitySetup", "RotateIdentityKeys",
 	// What they name does not exist.
 	"ApproveSubDAGRunStep", "CancelBackfill", "DeleteSecret", "DeleteView", "DisableSecret", "DismissBackfill",
 	"DownloadSkills", "EnableSecret", "EndSubDAGRunStepChat", "PushBackSubDAGRunStep", "RejectSubDAGRunStep",
@@ -92,7 +94,7 @@ var answeredFirst = []string{
 	"UpdateWorkspaceBaseConfig", "WriteSecretVersion",
 	// They need a body that requestBody does not make.
 	"CreateConnection", "DownloadDAGRunStepLogsForm", "DownloadSubDAGRunStepLogsForm", "ImportInventories",
-	"PreviewCalendar", "PutSkillFile", "UploadWikiPageAttachment",
+	"PreviewCalendar", "PutSkillFile",
 	// They check another credential than the API key.
 	"ChangePassword", "DesktopBind", "DesktopSetup", "Login", "TriggerNamespaceWebhook", "TriggerWebhook",
 }
