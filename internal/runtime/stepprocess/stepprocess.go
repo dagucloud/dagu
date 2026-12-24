@@ -1,0 +1,189 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package stepprocess starts the processes of a step: on the host, or in the
+// sandbox of a sandboxed step (Spec 117). An executor waits for and stops a
+// process of either kind in the same way.
+package stepprocess
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+)
+
+// ErrStoppedBeforeStart reports a step that stopped before its process
+// started.
+var ErrStoppedBeforeStart = errors.New("step stopped before its command started")
+
+// Process is a started process of a step.
+type Process interface {
+	// Wait waits for the process to end.
+	Wait() error
+	// Stop sends the process the signal of req, or kills it.
+	Stop(req cmdutil.StopRequest) error
+}
+
+// Host is a process of a step on the host.
+type Host struct {
+	ctx       context.Context
+	cmd       *exec.Cmd
+	proc      *cmdutil.ManagedProcess
+	startedAt time.Time
+}
+
+// StartHost starts cmd on the host, under the resource limits of the DAG
+// run.
+func StartHost(ctx context.Context, cmd *exec.Cmd) (*Host, error) {
+	proc, err := cmdutil.StartManagedProcess(cmd)
+	if err != nil {
+		return nil, err
+	}
+	logger.Debug(ctx, "Step process started", tag.PID(proc.PID()))
+	if guard := resourcelimit.FromContext(ctx); guard != nil {
+		if err := guard.AssignProcess(proc.PID()); err != nil {
+			logger.Warn(ctx, "Resource limits requested but process assignment failed", tag.Error(err))
+		}
+	}
+	return &Host{ctx: ctx, cmd: cmd, proc: proc, startedAt: time.Now()}, nil
+}
+
+// PID returns the ID of the process.
+func (p *Host) PID() int {
+	return p.proc.PID()
+}
+
+// Wait waits for the process to end, and releases it.
+func (p *Host) Wait() error {
+	err := p.proc.Wait()
+	// The process's own status: an output copy error fails the step, but the
+	// process can still have exited with 0.
+	logger.Debug(p.ctx, "Step process exited",
+		tag.PID(p.proc.PID()),
+		tag.ExitCode(p.cmd.ProcessState.ExitCode()),
+		tag.Duration(time.Since(p.startedAt)))
+	_ = p.proc.Release()
+	return err
+}
+
+// Stop stops the process and its group as req asks.
+func (p *Host) Stop(req cmdutil.StopRequest) error {
+	_, err := p.proc.Stop(req)
+	return err
+}
+
+// sandboxed is a process in the sandbox of a step.
+type sandboxed struct {
+	cmd *guest.Cmd
+}
+
+// StartSandboxed starts cmd, a command of the sandbox of a step.
+func StartSandboxed(cmd *guest.Cmd) (Process, error) {
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return sandboxed{cmd: cmd}, nil
+}
+
+func (p sandboxed) Wait() error {
+	return p.cmd.Wait()
+}
+
+// Stop signals the process group of the command as a stop on a Unix host
+// does: with the signal of a graceful request, SIGTERM if it has none, and
+// with SIGKILL otherwise.
+func (p sandboxed) Stop(req cmdutil.StopRequest) error {
+	var sig os.Signal = syscall.SIGKILL
+	if !req.Intent.IsForce() {
+		sig = syscall.SIGTERM
+		if req.Intent.Signal != nil {
+			sig = req.Intent.Signal
+		}
+	}
+	// A command that ended has stopped.
+	if err := p.cmd.Signal(sig); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
+	}
+	return nil
+}
+
+// Gate holds back the work that comes before the process of a step starts,
+// such as the opening of its sandbox: a stop ends the work that runs, and
+// keeps later work from starting. Its zero value is ready to use.
+type Gate struct {
+	mu      sync.Mutex
+	stopped bool
+	cancel  context.CancelFunc
+}
+
+// Do runs f with a context that a stop cancels. It returns
+// ErrStoppedBeforeStart once a stop came, also when f has succeeded.
+func (g *Gate) Do(ctx context.Context, f func(context.Context) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	g.mu.Lock()
+	if g.stopped {
+		g.mu.Unlock()
+		return ErrStoppedBeforeStart
+	}
+	g.cancel = cancel
+	g.mu.Unlock()
+
+	err := f(ctx)
+
+	g.mu.Lock()
+	g.cancel = nil
+	stopped := g.stopped
+	g.mu.Unlock()
+	if stopped {
+		return ErrStoppedBeforeStart
+	}
+	return err
+}
+
+// Open opens the sandbox of the step of ctx, or returns
+// ErrStoppedBeforeStart once a stop came. log gets the lines of the step's
+// log about the sandbox.
+func (g *Gate) Open(ctx context.Context, log io.Writer) (*sandboxstep.Sandbox, error) {
+	var box *sandboxstep.Sandbox
+	err := g.Do(ctx, func(ctx context.Context) (err error) {
+		box, err = sandboxstep.Open(ctx, log)
+		return err
+	})
+	if errors.Is(err, ErrStoppedBeforeStart) && box != nil {
+		Close(ctx, box)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return box, nil
+}
+
+// Stop ends the work that runs, and keeps later work from starting.
+func (g *Gate) Stop() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.stopped = true
+	if g.cancel != nil {
+		g.cancel()
+	}
+}
+
+// Close ends the use of the sandbox by the step.
+func Close(ctx context.Context, box *sandboxstep.Sandbox) {
+	if err := box.Close(); err != nil {
+		logger.Warn(ctx, "Failed to close the sandbox of the step", tag.Error(err))
+	}
+}

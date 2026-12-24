@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
 )
 
 var _ executor.Executor = (*multiCommandExecutor)(nil)
@@ -35,7 +36,7 @@ type multiCommandExecutor struct {
 	// sandboxed reports that the commands run in the sandbox of the step,
 	// which Run opens once for all of them.
 	sandboxed bool
-	opener    sandboxOpener
+	opener    stepprocess.Gate
 }
 
 // newMultiCommandExecutor creates an executor that runs multiple commands sequentially.
@@ -95,7 +96,7 @@ func (e *multiCommandExecutor) Kill(sig os.Signal) error {
 	e.mu.Lock()
 	if cmdutil.TerminationFromSignal(sig).IsTermination() {
 		e.stopped = true
-		e.opener.stop()
+		e.opener.Stop()
 	}
 	current := e.current
 	e.mu.Unlock()
@@ -113,7 +114,7 @@ func (e *multiCommandExecutor) Run(ctx context.Context) error {
 		log := e.stderr
 		e.mu.Unlock()
 		var err error
-		if box, err = e.opener.open(ctx, log); err != nil {
+		if box, err = e.opener.Open(ctx, log); err != nil {
 			// The step failed, although no command ran.
 			if !errors.Is(err, errStoppedBeforeStart) {
 				e.mu.Lock()
@@ -122,7 +123,7 @@ func (e *multiCommandExecutor) Run(ctx context.Context) error {
 			}
 			return err
 		}
-		defer closeSandbox(ctx, box)
+		defer stepprocess.Close(ctx, box)
 	}
 	for i, cfg := range e.configs {
 		// Create a new single command executor for this command

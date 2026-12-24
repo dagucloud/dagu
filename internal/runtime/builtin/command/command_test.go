@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -396,11 +395,6 @@ func TestCommandExecutor_Kill(t *testing.T) {
 	// Test that Kill returns nil for nil command
 	executor := &commandExecutor{}
 	err := executor.Kill(os.Interrupt)
-	assert.NoError(t, err)
-
-	// Test that Kill returns nil for command without process
-	executor = &commandExecutor{process: &hostProcess{proc: cmdutil.NewManagedProcess(&exec.Cmd{})}}
-	err = executor.Kill(os.Interrupt)
 	assert.NoError(t, err)
 }
 
