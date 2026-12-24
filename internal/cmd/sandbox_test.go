@@ -45,18 +45,19 @@ func TestSandboxCommandOff(t *testing.T) {
 
 // TestSandboxDeletedNamespace checks that ls, stop, and rm reach a sandbox
 // whose namespace no longer exists, which a namespace delete leaves on the
-// host, and that a shell makes no sandbox in such a namespace.
+// host, until its last sandbox is deleted. A name that no namespace can
+// have reaches no sandbox, and a shell makes no sandbox in a namespace that
+// does not exist.
 func TestSandboxDeletedNamespace(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
-	content, err := os.ReadFile(h.config)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(h.config, append(content, "experimental_sandbox: true\n"...), 0o600))
-	named := filepath.Join(h.home, "data", "sandboxes", "named")
-	box := filepath.Join(named, "gone", "old")
-	require.NoError(t, os.MkdirAll(box, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(`{"settings":{"image":"alpine"}}`), 0o600))
+	h := newSandboxesHome(t, true)
+	box := makeSandbox(t, h, "gone", "old")
 	commands := []*cobra.Command{Sandbox()}
+
+	// "." would lead to the folder of the namespace gone.
+	_, _, err := h.runDagu(t, commands, "sandbox", "rm", "--namespace", ".", "gone")
+	require.EqualError(t, err, `no namespace can have the name "."`)
+	require.DirExists(t, box)
 
 	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls", "--namespace", "gone")
 	require.NoError(t, err)
@@ -68,10 +69,12 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Deleted sandbox old of namespace gone.\n", stdout)
 	assert.NoDirExists(t, box)
+	_, _, err = h.runDagu(t, commands, "sandbox", "ls", "--namespace", "gone")
+	assert.ErrorContains(t, err, `namespace "gone" does not exist`)
 
 	_, _, err = h.runDagu(t, commands, "sandbox", "shell", "--namespace", "gone", "dev", "--dagu-home="+h.home, "--config="+h.config, "--", "true")
 	assert.ErrorContains(t, err, `namespace "gone" does not exist`)
-	assert.NoDirExists(t, filepath.Join(named, "gone", "dev"), "a shell makes no sandbox in a namespace that does not exist")
+	assert.NoDirExists(t, filepath.Join(filepath.Dir(box), "dev"), "a shell makes no sandbox in a namespace that does not exist")
 }
 
 // TestSandboxCommands checks what the commands print for a host without
@@ -79,10 +82,7 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 func TestSandboxCommands(t *testing.T) {
 	t.Parallel()
 	for _, namespaces := range []bool{false, true} {
-		h := newNamespacesHome(t, namespaces)
-		content, err := os.ReadFile(h.config)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(h.config, append(content, "experimental_sandbox: true\n"...), 0o600))
+		h := newSandboxesHome(t, namespaces)
 		commands := []*cobra.Command{Sandbox()}
 		of := ""
 		if namespaces {
@@ -108,4 +108,25 @@ func TestSandboxCommands(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev"),
 			"a command for a sandbox that does not exist makes no folder")
 	}
+}
+
+// newSandboxesHome returns a home with experimental_sandbox on, and with
+// namespaces on if namespaces is set.
+func newSandboxesHome(t *testing.T, namespaces bool) namespacesHome {
+	t.Helper()
+	h := newNamespacesHome(t, namespaces)
+	content, err := os.ReadFile(h.config)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(h.config, append(content, "experimental_sandbox: true\n"...), 0o600))
+	return h
+}
+
+// makeSandbox makes the folder of a stopped sandbox name of the namespace
+// ns in the home of h, and returns it.
+func makeSandbox(t *testing.T, h namespacesHome, ns, name string) string {
+	t.Helper()
+	box := filepath.Join(h.home, "data", "sandboxes", "named", ns, name)
+	require.NoError(t, os.MkdirAll(box, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(`{"settings":{"image":"alpine"}}`), 0o600))
+	return box
 }

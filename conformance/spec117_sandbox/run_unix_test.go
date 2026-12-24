@@ -317,7 +317,8 @@ func TestSandboxInUse(t *testing.T) {
 
 // While namespaces are on, dagu sandbox ls lists the named sandboxes of
 // every namespace, with a column NAMESPACE, and --namespace narrows the
-// list to one namespace.
+// list to one namespace. A namespace that no longer exists keeps its
+// sandboxes, which ls and rm reach.
 func TestSandboxNamespaces(t *testing.T) {
 	t.Parallel()
 
@@ -341,6 +342,20 @@ func TestSandboxNamespaces(t *testing.T) {
 	rows = tableRows(t, ls.Stdout())
 	require.Len(t, rows, 2, ls.Stdout())
 	require.Equal(t, []string{"team", "dev", "running", alpine}, rows[1][:4])
+
+	h.dagu.RunWithEnv(h.env, "namespace", "delete", "--yes", "team").ExpectExitCode(0)
+	ls = h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--namespace", "team")
+	ls.ExpectExitCode(0)
+	rows = tableRows(t, ls.Stdout())
+	require.Len(t, rows, 2, ls.Stdout())
+	require.Equal(t, []string{"team", "dev"}, rows[1][:2])
+	rm := h.dagu.RunWithEnv(h.env, "sandbox", "rm", "--namespace", "team", "dev")
+	rm.ExpectExitCode(0)
+	rm.ExpectStdout("Deleted sandbox dev of namespace team.\n")
+	// Once its last sandbox is deleted, the namespace is unknown.
+	ls = h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--namespace", "team")
+	ls.ExpectNonZeroExitCode()
+	ls.ExpectStderrContains(`namespace "team" does not exist`)
 }
 
 // The sandbox of a run without a name is its own.

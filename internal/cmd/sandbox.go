@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"slices"
-	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -84,8 +83,9 @@ func reachesDeletedNamespaces(commandName string) bool {
 }
 
 // sandboxNamespace returns the namespace that a command of
-// reachesDeletedNamespaces addresses, as other commands find it, but one
-// that --namespace or DAGU_NAMESPACE names may no longer exist.
+// reachesDeletedNamespaces addresses, as other commands find it. One that
+// --namespace or DAGU_NAMESPACE names may also no longer exist, while it
+// has sandboxes on this host.
 func sandboxNamespace(ctx *Context) (string, error) {
 	if !ctx.Config.NamespacesEnabled {
 		return namespace.DefaultName, nil
@@ -95,18 +95,18 @@ func sandboxNamespace(ctx *Context) (string, error) {
 		p, err := addressedNamespace(ctx, ctx.Command, ctx.Config, ctx.serverStores.DAGOwners())
 		return p.Name, err
 	}
-	if strings.EqualFold(name, namespace.DefaultName) {
-		return namespace.DefaultName, nil
+	p, err := registeredNamespace(ctx, namespaceregistry.New(ctx.Config.Paths.DataDir), name)
+	if !errors.Is(err, namespace.ErrNotFound) {
+		return p.Name, err
 	}
-	p, err := namespaceregistry.New(ctx.Config.Paths.DataDir).Get(ctx, name)
-	switch {
-	case err == nil:
-		return p.Name, nil
-	case errors.Is(err, namespace.ErrNotFound):
-		return name, nil
-	default:
+	infos, err := owner.List(ctx, sandboxstep.HostOf(ctx.Config), name)
+	if err != nil {
 		return "", err
 	}
+	if len(infos) == 0 {
+		return "", unknownNamespaceError(ctx.Command, name)
+	}
+	return name, nil
 }
 
 // unknownSandboxCommand prints and returns the error of a command that does

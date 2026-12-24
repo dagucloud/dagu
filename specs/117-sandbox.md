@@ -558,8 +558,8 @@ working directory, logs, and artifacts.
 
 The commands act on the host that they run on, and need the rights of the user that
 runs Dagu there. All but `check` take `--namespace`, like other commands. `ls`,
-`stop`, and `rm` also take a namespace that no longer exists, whose sandboxes stay
-on the host. `shell` takes only one that exists.
+`stop`, and `rm` also take a namespace that no longer exists while sandboxes of it
+stay on the host. `shell` takes only one that exists.
 
 `shell` makes a sandbox with the defaults of [the field](#the-field-sandbox), and
 from the image of `--image` if it is given. A step that uses the sandbox later
