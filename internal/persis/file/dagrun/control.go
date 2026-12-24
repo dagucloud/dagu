@@ -101,6 +101,9 @@ func (l controlLog) Commands() ([]dagrun.Command, error) {
 			continue
 		}
 		cmd, err := readCommand(filepath.Join(dir, entry.Name()))
+		if errors.Is(err, os.ErrNotExist) {
+			continue // answered meanwhile
+		}
 		if err != nil {
 			errs = append(errs, err)
 			continue
