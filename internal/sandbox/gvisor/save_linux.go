@@ -15,6 +15,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // manifestFile lists the files of a save with their checksums. Runsc does
@@ -70,7 +72,7 @@ func (s *Sandbox) checkpoint(ctx context.Context, leaveRunning bool) error {
 	if err := os.Rename(next, s.paths.saved); err != nil {
 		return err
 	}
-	if err := syncDir(s.paths.dir); err != nil {
+	if err := fileutil.SyncDir(s.paths.dir); err != nil {
 		return err
 	}
 	return removeSaves(s.paths, false)
@@ -108,11 +110,11 @@ func writeManifest(dir string) error {
 		return err
 	}
 	_, err = f.Write(data)
-	err = errors.Join(err, f.Sync(), f.Close())
+	err = errors.Join(err, fileutil.Sync(f), f.Close())
 	if err != nil {
 		return err
 	}
-	return syncDir(dir)
+	return fileutil.SyncDir(dir)
 }
 
 // checksum reads the file at path, and syncs it if sync is set.
@@ -128,7 +130,7 @@ func checksum(path string, sync bool) (savedFile, error) {
 		return savedFile{}, err
 	}
 	if sync {
-		if err := f.Sync(); err != nil {
+		if err := fileutil.Sync(f); err != nil {
 			return savedFile{}, err
 		}
 	}
@@ -206,12 +208,4 @@ func removeSaves(p paths, all bool) error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func syncDir(dir string) error {
-	d, err := os.Open(dir) //nolint:gosec // a folder of the sandbox
-	if err != nil {
-		return err
-	}
-	return errors.Join(d.Sync(), d.Close())
 }
