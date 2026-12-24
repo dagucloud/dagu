@@ -50,19 +50,14 @@ jobs:
 
       - name: Build and sign the helper
         run: |
-          build="swift build -c release --package-path internal/sandbox/vm/helper --scratch-path .local/sandbox-vm-helper"
-          $build
-          mkdir -p .release
-          cp "$($build --show-bin-path)/dagu-sandbox-vm" .release/dagu-sandbox-vm
-          codesign --force --sign "$APPLE_SIGNING_IDENTITY" --timestamp --options runtime \
-            --entitlements internal/sandbox/vm/helper/entitlements.plist .release/dagu-sandbox-vm
-          codesign --verify --strict --verbose=2 .release/dagu-sandbox-vm
+          make sandbox-vm-helper
+          codesign --verify --strict --verbose=2 .local/bin/dagu-sandbox/dagu-sandbox-vm
 
       - name: Upload the helper
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sandbox-vm-helper
-          path: .release/dagu-sandbox-vm
+          path: .local/bin/dagu-sandbox/dagu-sandbox-vm
           if-no-files-found: error
 
       - name: Remove the signing keychain and the notary key

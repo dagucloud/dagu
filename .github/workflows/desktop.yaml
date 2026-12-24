@@ -400,6 +400,14 @@ jobs:
           notary-key: ${{ secrets.MACOS_NOTARY_KEY }}
           team-id: ${{ env.TEAM_ID }}
 
+      # The app carries the helper of sandbox VMs signed as a release signs
+      # it, which the signature check requires. The guest kernel and RAM
+      # disk hold no code that macOS signs, so this build leaves them out.
+      - name: Build the helper of sandbox VMs
+        run: |
+          make sandbox-vm-helper
+          echo "DAGU_SANDBOX_PROGRAMS=$PWD/.local/bin/dagu-sandbox" >> "$GITHUB_ENV"
+
       # service-bundle.sh signs dagu and the service bundle; Tauri signs the
       # app, notarizes and staples it, and signs the DMG.
       - name: Bundle
