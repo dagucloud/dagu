@@ -1260,9 +1260,8 @@ func writeLegacyCommandProcFile(
 	return path
 }
 
-// A DAG with a restart_policy has one run at a time: no command starts a run
-// next to the active one. Once none is active, a manual start works again.
-// A run that fails before its first step is listed as failed, with the reason.
+// A run that fails before its first step is listed as failed, with the reason,
+// in which the secrets that are resolved by then are masked.
 func TestStartCommand_RecordsFailedSetup(t *testing.T) {
 	t.Parallel()
 
@@ -1279,6 +1278,8 @@ tools:
 		{name: "LogDir", want: "failed to initialize log file", field: "log_dir: ./file/logs\n"},
 		{name: "ArtifactDir", want: "failed to initialize artifact directory", field: "artifacts: {enabled: true, dir: ./file/artifacts}\n"},
 		{name: "Dependencies", want: "prepare DAG file dependencies", step: "    dependencies: missing.txt\n"},
+		{name: "Secret", want: "*******.txt", step: "    dependencies: s3cr3t.txt\n",
+			field: "secrets: [{name: TOKEN, provider: env, key: SETUP_TOKEN}]\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -1293,7 +1294,7 @@ tools:
 			for i, args := range [][]string{{"-q"}, nil} {
 				runID := fmt.Sprintf("run-%d", i)
 				args = append([]string{"start", "--run-id", runID}, args...)
-				_, err := test.RunBuiltCLICommand(t, th.Helper, nil, append(args, dag.Location, "--", "REGION=osaka")...)
+				_, err := test.RunBuiltCLICommand(t, th.Helper, []string{"SETUP_TOKEN=s3cr3t"}, append(args, dag.Location, "--", "REGION=osaka")...)
 				require.Error(t, err)
 
 				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dag.Name, runID))
@@ -1302,6 +1303,7 @@ tools:
 				require.NoError(t, err)
 				require.Equal(t, ir.Failed, status.Status)
 				require.Contains(t, status.Error, tt.want)
+				require.NotContains(t, status.Error, "s3cr3t")
 				require.Equal(t, []string{"REGION=osaka"}, status.ParamsList)
 				require.Equal(t, ir.TriggerTypeManual, status.TriggerType)
 				if dag.RetryPolicy != nil {
@@ -1312,6 +1314,8 @@ tools:
 	}
 }
 
+// A DAG with a restart_policy has one run at a time: no command starts a run
+// next to the active one. Once none is active, a manual start works again.
 func TestStartCommand_ServiceDAGRunsOneAtATime(t *testing.T) {
 	t.Parallel()
 
