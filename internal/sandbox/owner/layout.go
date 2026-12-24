@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -64,6 +65,11 @@ const (
 	// lockPoll is how often a process checks a lock that another holds.
 	lockPoll = 50 * time.Millisecond
 )
+
+// dial connects to the owner of the sandbox in dir.
+func dial(dir string) (net.Conn, error) {
+	return sandbox.DialUnix(dir, socketFile)
+}
 
 // namedPath returns the folder of the sandbox name in namespace ns.
 func namedPath(host Host, ns, name string) (string, error) {
@@ -216,7 +222,7 @@ func removeRun(dir string, take func(box string) (release func(), err error)) er
 			kept = true
 			continue
 		}
-		err = os.RemoveAll(box)
+		err = sandbox.RemoveAll(box)
 		release()
 		if err != nil {
 			return err
@@ -225,7 +231,7 @@ func removeRun(dir string, take func(box string) (release func(), err error)) er
 	if kept {
 		return nil
 	}
-	return os.RemoveAll(dir)
+	return sandbox.RemoveAll(dir)
 }
 
 // lockWait takes lock, and waits while another process holds it, until ctx

@@ -1,4 +1,0 @@
-steps:
-  - id: a
-    sandbox: true
-    run: ls

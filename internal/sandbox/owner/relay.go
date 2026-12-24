@@ -11,6 +11,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
@@ -46,6 +47,9 @@ type session struct {
 	// early are the kills at the memory limit while the command started,
 	// one of which may be of its own process group.
 	early []limit
+	// memory and disk are the limits of the sandbox, which the limits that
+	// init reports name.
+	memory, disk int64
 }
 
 // startSession shares what the command of req needs, and relays its
@@ -90,7 +94,7 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		return
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
-	s := &session{lease: l.id, conn: conn, client: wire.NewWriter(conn)}
+	s := &session{lease: l.id, conn: conn, client: wire.NewWriter(conn), memory: o.record.Settings.Memory, disk: o.record.Settings.Disk}
 	o.mu.Lock()
 	o.sessions[s] = struct{}{}
 	o.mu.Unlock()
@@ -172,6 +176,12 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 			}
 			return
 		}
+		if limit, ok := s.limitOf(msg); ok {
+			if s.client.Write(limit) != nil {
+				return
+			}
+			continue
+		}
 		if _, ok := msg.(wire.Exit); ok {
 			// A write that fails at the disk limit often ends the command
 			// at once, so the disk is measured as it ends. A command that
@@ -190,6 +200,23 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 			return
 		}
 	}
+}
+
+// limitOf returns what the client of s hears of a limit that init reports,
+// and whether msg is one.
+func (s *session) limitOf(msg wire.Message) (wire.Limit, bool) {
+	switch msg := msg.(type) {
+	case wire.OutOfMemory:
+		killed := "a process"
+		if msg.Killed > 1 {
+			killed = fmt.Sprintf("%d processes", msg.Killed)
+		}
+		return wire.Limit{Text: fmt.Sprintf("the sandbox ran out of memory at its limit of %s, and its kernel killed %s of the command",
+			sandbox.FormatSize(s.memory), killed), Killed: true}, true
+	case wire.DiskFull:
+		return wire.Limit{Text: fmt.Sprintf("the sandbox used nearly all of its disk of %s; a write past it fails as on a full disk", sandbox.FormatSize(s.disk))}, true
+	}
+	return wire.Limit{}, false
 }
 
 // started records the process group of the command of s, once the client
@@ -303,6 +330,10 @@ func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egres
 					// programs in the sandbox.
 					_ = conn.Close()
 				}
+			case wire.KindControl:
+				// The machine takes the control stream before it serves
+				// others, so this one comes from a program in the sandbox.
+				_ = conn.Close()
 			}
 		}()
 	}

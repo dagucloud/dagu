@@ -23,11 +23,13 @@
 //	Stdin, CloseStdin, Signal,    ->      (in any order, until Exit)
 //	Resize
 //	                              <-      Stdout, Stderr, StdinCredit, Refused
+//	                              <-      OutOfMemory, DiskFull (in the VM)
 //	                              <-      Exit, and the end
 //
 // On the host, the owner of the sandbox relays each session between init and
 // the client of the command, which may be another process, and adds Limit to
-// what the client receives.
+// what the client receives: for the limits that the owner watches, and in
+// place of OutOfMemory and DiskFull.
 //
 // The host sends no more Stdin than init has granted: StdinWindow at the
 // start, and the bytes of each StdinCredit after.
@@ -35,6 +37,19 @@
 // A network stream carries one TCP connection of a program in the sandbox:
 // init sends Dial, the host sends Answer, and if the host connected, both
 // sides then send the bytes of the connection.
+//
+// In the VM on a Mac, init opens one control stream, before any other stream
+// and before any program of the sandbox runs, so the host takes the first
+// stream for it. It carries what concerns the whole sandbox:
+//
+//	host                                  init
+//	Sync                          ->
+//	                              <-      Synced
+//	                              <-      MemoryHeld, after which the host
+//	                                      closes the console
+//	                              <-      Stopped, once the console closed
+//	closes the stream, and the VM
+//	powers off
 //
 // A message is a frame: its type in one byte, the length of its payload in
 // four bytes in big-endian order, and the payload. Each type has a limit on
@@ -49,6 +64,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 )
 
 // Version is the version of the protocol. A host and an init of different
@@ -74,10 +90,28 @@ const (
 	HostPort = 1024
 	// ConsolePort is the port of the console of init: a stream that init
 	// opens once, before any program of the sandbox runs, and to which it
-	// writes its log. When the host closes it, init ends every process,
-	// writes what the VM's disk holds, and powers the VM off.
+	// writes its log. The host writes the time to it, as WriteClock does,
+	// for init to set the clock of the VM. When the host closes it, init
+	// ends every process, writes the VM's disk, sends Stopped on the control
+	// stream, and powers the VM off.
 	ConsolePort = 1025
 )
+
+// WriteClock writes t to the console of init, as its Unix time in
+// nanoseconds, in eight bytes in big-endian order.
+func WriteClock(w io.Writer, t time.Time) error {
+	_, err := w.Write(binary.BigEndian.AppendUint64(nil, uint64(t.UnixNano()))) //nolint:gosec // a time after 1970.
+	return err
+}
+
+// ReadClock reads a time that WriteClock wrote.
+func ReadClock(r io.Reader) (time.Time, error) {
+	var p [8]byte
+	if _, err := io.ReadFull(r, p[:]); err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(0, int64(binary.BigEndian.Uint64(p[:]))), nil //nolint:gosec // a time that WriteClock wrote.
+}
 
 // Limits of a payload.
 const (
@@ -113,6 +147,8 @@ const (
 	KindSession Kind = 1
 	// KindNetwork carries one TCP connection of a program in the sandbox.
 	KindNetwork Kind = 2
+	// KindControl is the control stream of the VM on a Mac.
+	KindControl Kind = 3
 )
 
 var magic = [4]byte{'D', 'S', 'B', 'X'}
@@ -141,7 +177,7 @@ func ReadHello(r io.Reader) (Kind, error) {
 		return 0, fmt.Errorf("%w: init speaks version %d and the host %d", ErrVersion, version, Version)
 	}
 	kind := Kind(hello[6])
-	if kind != KindSession && kind != KindNetwork {
+	if kind != KindSession && kind != KindNetwork && kind != KindControl {
 		return 0, fmt.Errorf("%w: unknown stream kind %d", ErrProtocol, kind)
 	}
 	return kind, nil
@@ -204,6 +240,18 @@ func NewClientReader(r io.Reader) *Reader {
 // NewInitReader returns a reader of the messages that the host sends.
 func NewInitReader(r io.Reader) *Reader {
 	return &Reader{r: r, types: fromHost}
+}
+
+// NewHostControlReader returns a reader of the messages that init sends on
+// the control stream.
+func NewHostControlReader(r io.Reader) *Reader {
+	return &Reader{r: r, types: controlFromInit}
+}
+
+// NewInitControlReader returns a reader of the messages that the host sends
+// on the control stream.
+func NewInitControlReader(r io.Reader) *Reader {
+	return &Reader{r: r, types: controlFromHost}
 }
 
 // Read returns the next message. It returns io.EOF when the stream ends

@@ -15,8 +15,8 @@ Implemented so far, with the switch on:
 
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
-  `dagu validate` refuses. The parser still requires `image`, and refuses
-  `true`, `"*"`, and `host.internal`.
+  `dagu validate` refuses. On Linux, a step whose named sandbox has no `image`
+  still fails before its command.
 - On Linux, `run` steps run in their sandbox:
   [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
   [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
@@ -37,12 +37,11 @@ Not implemented yet:
 
 - [Agents](#agents). A `harness.run` step with a sandbox fails before its
   command, on every host.
-- Sandboxes on macOS. There, as on every host but Linux, a sandboxed step fails
-  before its command.
+- Sandboxes on macOS. They are built, but no step uses them yet: on every host
+  but Linux, a sandboxed step fails before its command.
 - `sandbox.max_running`, `sandbox.keep_unused`, and the deletions of
   [Disk Space](#disk-space).
 - [Commands](#commands), and [UI and REST API](#ui-and-rest-api).
-- The sockets and named pipes of shared folders of [Files](#files).
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   neither visible nor changed: a command still sees and changes it below
   `/.dagu/shares` (#5611).
@@ -140,9 +139,11 @@ steps:
   when the DAG loads, and a name with one when it resolves.
 - The string form and the other keys are literal.
 - `cpus` is a whole number from 1 to 2147483647.
-- A size is a whole number with `MiB` or `GiB`.
+- A size is a whole number with `MiB` or `GiB`. `memory` is at least `64MiB`,
+  the least on which a sandbox starts on every host.
 - A document can describe a name more than once only with the same settings,
-  compared as written, where a key that is left out has its default.
+  compared as written, where a key other than `image` that is left out has its
+  default.
 - A base config cannot have the field, and neither can its steps and its
   handlers. A template of `actions` or `step_types`, also one of a base
   config, can set it, as the step that it expands can.
@@ -182,8 +183,9 @@ step on the host. The exit code of the step is the exit code of its command.
 - With a name, a step uses the sandbox of that name in the run's namespace on the
   host. Steps of every DAG and run of the namespace that use the name share it.
 - Without a name, it uses a sandbox of its DAG run. Steps of the run whose objects
-  are equal once `image` resolves share it. Dagu deletes it when the run ends,
-  also when the run fails. A retry of the run starts with a new one.
+  are equal once `image` resolves share it, where an object without `image` has
+  `node:26`. Dagu deletes it when the run ends, also when the run fails. A retry
+  of the run starts with a new one.
 
 Steps that share a sandbox can run at the same time. They see each other's
 processes and files.
@@ -223,11 +225,16 @@ its `memory` limit keeps them too.
 
 Dagu saves the files of a sandbox when it stops or ends at its `memory` limit, and
 those of a named sandbox also once it was idle for half a minute. A sandbox that
-ends otherwise, as when Dagu is killed, or the host shuts down or loses power, can
-come back as Dagu last saved it. So does a sandbox whose files Dagu could not save:
-it has those of an earlier save, or those of its image when it has none. Files of
-the working directory are not affected. When the sandbox may lack changes that
-steps made to its files, the log of the step that starts it next says so.
+ends otherwise, as when Dagu is killed, or the host shuts down or loses power, or
+whose files Dagu could not save, comes back with these files:
+
+- On Linux, those of the last save that succeeded, or those of its image when it
+  has none.
+- On macOS, those of its disk as after a power loss, which can hold changes that
+  steps made after the last save, and lack others.
+
+Files of the working directory are not affected. When the sandbox may lack changes
+that steps made to its files, the log of the step that starts it next says so.
 
 When a step ends, Dagu ends the processes that it started, as on the host. If the
 process of a run ends without ending its steps, the commands of those steps end
@@ -254,6 +261,8 @@ These are shared too, each at its host path:
 
 These are the folders that Dagu made for the run and the step. A variable of the
 same name that a step or a `dotenv` file sets does not change what is shared.
+
+On macOS, a shared file must be on the volume of the data directory of Dagu.
 
 No other file of the host is visible. A symbolic link in a shared folder leads to
 a path in the sandbox, not on the host.
@@ -346,8 +355,10 @@ Two entries have a meaning of their own:
 | `"*"` | Every public address on every port, as without `network` |
 | `host.internal:PORT` | The port of the loopback interface of the host, such as a database that listens on `localhost` there. The port is required |
 
-In the sandbox, the name `host.internal` leads to the host. `localhost` is the
-sandbox itself. A sandbox that needs the Internet and a database of the host has
+In the sandbox, the name `host.internal` leads to the host, where Dagu connects to
+`127.0.0.1` and then to `::1`. `localhost` is the sandbox itself. Only an entry
+`host.internal:PORT` leads there: not `"*"`, and not a wildcard such as
+`*.internal`. A sandbox that needs the Internet and a database of the host has
 `network: ["*", "host.internal:5432"]`.
 
 An entry that names a host or an address exactly can lead to a private address. A
@@ -363,7 +374,10 @@ a name leads to them:
 
 A destination that `sandbox.deny_network` of the configuration names is refused
 too, whatever the DAG says. `host.internal` in that list keeps every sandbox from
-the services of the host.
+the services of the host. A loopback address in it, such as `127.0.0.1:5432`,
+refuses `host.internal` on its ports too. With `"*"` in it, a name that no entry of
+`network` names exactly is refused before it is looked up, since it could lead to
+public addresses only.
 
 Dagu checks the address that it connects to. A name that resolves to an allowed
 address at one time and to a refused one at another is refused then. A name is
@@ -376,7 +390,9 @@ looked up as a fully qualified name: the search domains of the host do not apply
 - For a refused connection, the program gets an error at once. The step's log gets
   one line with the host, the port, and the reason, once for each destination, for
   up to 100 destinations. When several steps use the sandbox, each of their logs
-  gets it.
+  gets it. For an address of the host, and for `host.internal` on a port that
+  `network` does not list with it, the reason says how to reach the host, unless
+  `sandbox.deny_network` refuses `host.internal` on that port.
 
 ### Agents
 
@@ -430,7 +446,7 @@ the host or in a container instead.
 | Host | Needs |
 | --- | --- |
 | Linux on x86-64 or ARM64 | Unprivileged user namespaces |
-| macOS on Apple silicon | Nothing |
+| macOS on Apple silicon | The ARM64 build of Dagu, not the x86-64 one under Rosetta, and hardware virtualization, which a Mac that is itself a VM can lack |
 | Other | Cannot run a sandbox |
 
 Hardware virtualization is not needed on Linux.
@@ -483,6 +499,11 @@ working directory, logs, and artifacts.
   ends.
 - A write that would take the sandbox over `disk` fails as on a full disk. The log
   of the step names the limit. The working directory does not count.
+- On macOS, `memory` is the memory of the sandbox's VM, and `disk` the size of
+  its disk. The kernel of the VM and Dagu's programs in it use a part of the
+  memory, and the file system a part of the disk. A larger `disk` keeps the
+  files, but a smaller one fails the step while the sandbox keeps files: the
+  disk does not shrink.
 
 ### Commands
 
@@ -549,12 +570,13 @@ of the same name:
 - a step with `sandbox` in a DAG with `container`, and a step with `container` in a
   DAG with `sandbox`, unless the step sets `sandbox: false`
 - an entry of `exclude` that is absolute or has `..`
-- an entry of `network` that is not a literal host name, wildcard, or address, or
-  has a port out of range, and `host.internal` without a port
+- an entry of `network` that is not `"*"` or a literal host name, wildcard, or
+  address, or has a port out of range, and `host.internal` without a port
 - `sandbox` on `agent.run`, and on a step that [Agents](#agents) excludes
 
 These fail the step before its command runs. The error gives the reason:
 
+- an `image` that is empty once its references resolve
 - a `name` that breaks the rule of a name once its references resolve
 - the host cannot run a sandbox
 - the image cannot be pulled, or has no build for this CPU architecture
@@ -565,14 +587,16 @@ These fail the step before its command runs. The error gives the reason:
   `stderr` file passes through a symbolic link in a folder that was shared with a
   sandbox, or is a path that [Files](#files) does not allow
 - the kept files of the sandbox cannot be read or restored, as when they do not
-  fit a smaller `disk`. Dagu keeps them for a later start
+  fit a smaller `disk`, or on macOS, for any smaller `disk`, or are damaged in a
+  way that only the start of the sandbox finds. Dagu keeps them for a later start
+- a shared file on macOS is on another volume than the data directory
 - the shell or the CLI is not in the sandbox
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
 
-If the kept files of a sandbox are not as Dagu saved them, Dagu makes the sandbox
-again from its image. The step's log says so.
+If Dagu finds before the start of a sandbox that its kept files are not as Dagu
+saved them, it makes the sandbox again from its image. The step's log says so.
 
 A stop or a timeout of a step sends its signal to the processes of that step, and
 kills them after the grace period that applies on the host. The sandbox and its

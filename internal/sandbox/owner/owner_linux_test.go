@@ -7,6 +7,7 @@ package owner_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -21,7 +22,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // TestOwnerDir checks that the owner, which outlives the process of the
@@ -56,6 +59,32 @@ func TestStepsInRow(t *testing.T) {
 	closeAndSave(t, sb, dir)
 }
 
+// TestRunNotSaved checks that neither the steps of a DAG run nor its end
+// save the sandbox of the run, which the end deletes.
+func TestRunNotSaved(t *testing.T) {
+	requireHost(t)
+	fresh := host
+	fresh.Dir = filepath.Join(host.Dir, "run-not-saved")
+	req := named("")
+	req.Run, req.Attempt = ir.DAGRunRef{Name: "dag", ID: "run-1"}, "attempt-1"
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	sb, err := owner.Open(ctx, fresh, req)
+	require.NoError(t, err)
+	boxes, err := filepath.Glob(filepath.Join(fresh.Dir, "runs", "*", "*", "sandbox"))
+	require.NoError(t, err)
+	require.Len(t, boxes, 1)
+	began := watchSaves(t, filepath.Dir(boxes[0]))
+	mustSh(t, sb, "echo one > /root/file")
+	require.NoError(t, sb.Close())
+	sb, err = owner.Open(ctx, fresh, req)
+	require.NoError(t, err)
+	mustSh(t, sb, "echo two > /root/file")
+	require.NoError(t, sb.Close())
+	require.NoError(t, owner.EndRun(ctx, fresh, req.Namespace, req.Run, req.Attempt))
+	assert.False(t, began(), "the sandbox of the run was saved")
+}
+
 // TestStepDuringSave checks that a step that asks for the sandbox while
 // Dagu saves it gets it before the save ends, and that the save holds the
 // files of the idle sandbox.
@@ -85,7 +114,7 @@ func TestStepDuringSave(t *testing.T) {
 	req.Log = &log
 	next := open(t, req)
 	defer func() { _ = next.Close() }()
-	assert.Contains(t, log.String(), "The sandbox has the files of an earlier save")
+	assert.Contains(t, log.String(), "The sandbox has the files that it kept")
 	assert.NotContains(t, log.String(), "deleted the kept files")
 	assert.Equal(t, "idle 1048576000", mustSh(t, next, "echo $(cat /root/file) $(stat -c %s /root/big)"))
 }
@@ -221,7 +250,7 @@ func TestSaveAfterFailedSave(t *testing.T) {
 	req.Log = &log
 	next := open(t, req)
 	defer func() { _ = next.Close() }()
-	assert.Contains(t, log.String(), "may lack changes that steps made to them since: the sandbox ended before Dagu saved them")
+	assert.Contains(t, log.String(), "may lack changes that steps made to them: the sandbox ended before Dagu saved them")
 }
 
 // otherGroup returns a group of this process other than its primary group,

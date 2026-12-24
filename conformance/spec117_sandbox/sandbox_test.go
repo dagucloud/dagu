@@ -33,9 +33,7 @@ func TestSandboxErrors(t *testing.T) {
 		file  string
 		parts []string
 	}{
-		{"invalid_true.yaml", []string{"sandbox", "must be an object with an image, or the name of a sandbox"}},
-		{"invalid_null.yaml", []string{"sandbox", "must be an object with an image, or the name of a sandbox"}},
-		{"invalid_no_image.yaml", []string{"sandbox", "image is required"}},
+		{"invalid_null.yaml", []string{"sandbox", "must be an object, true, false, or the name of a sandbox"}},
 		{"invalid_unknown_key.yaml", []string{"sandbox.img", "unknown key"}},
 		{"invalid_name.yaml", []string{"sandbox.name", `"Dev_1"`}},
 		{"invalid_undescribed.yaml", []string{"steps[0].sandbox", `no sandbox "dev" is described`}},
@@ -43,10 +41,12 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_exclude.yaml", []string{"sandbox.exclude", `"../other"`}},
 		{"invalid_exclude_absolute.yaml", []string{"sandbox.exclude", `"/etc"`, "relative path"}},
 		{"invalid_network.yaml", []string{"sandbox.network", `"https://example.com"`}},
-		{"invalid_network_list.yaml", []string{"sandbox.network", `"a.com,b.com"`, "expected a host name"}},
+		{"invalid_network_list.yaml", []string{"sandbox.network", `"a.com,b.com"`, `expected "*", a host name`}},
 		{"invalid_network_reference.yaml", []string{"sandbox.network", `"${params.host}"`, "network takes no reference"}},
 		{"invalid_network_port.yaml", []string{"sandbox.network", "from 1 to 65535"}},
+		{"invalid_network_host_internal.yaml", []string{"sandbox.network", `"host.internal"`, "host.internal needs a port"}},
 		{"invalid_memory.yaml", []string{"sandbox.memory", "MiB or GiB"}},
+		{"invalid_memory_small.yaml", []string{"sandbox.memory", "must be at least 64MiB, got 32MiB"}},
 		{"invalid_cpus.yaml", []string{"sandbox.cpus", "must be at least 1, got 0"}},
 		{"invalid_cpus_text.yaml", []string{"sandbox.cpus", `must be a whole number, got "2" of type string`}},
 		{"invalid_cpus_large.yaml", []string{"sandbox.cpus", "2147483648 is too large"}},
@@ -97,7 +97,7 @@ func TestSandboxErrors(t *testing.T) {
 func TestSandboxForms(t *testing.T) {
 	t.Parallel()
 
-	for _, file := range []string{"valid_forms.yaml", "valid_dag.yaml", "valid_node_required.yaml", "valid_ssh.yaml"} {
+	for _, file := range []string{"valid_forms.yaml", "valid_dag.yaml", "valid_dag_true.yaml", "valid_node_required.yaml", "valid_ssh.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 

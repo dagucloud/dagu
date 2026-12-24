@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +53,12 @@ const (
 
 var errOff = errors.New("sandboxed steps need experimental_sandbox in the configuration of this host")
 
+// errHost is the error of a sandboxed step on a system where the files that
+// Dagu opens for it would follow a symbolic link that a program of the
+// sandbox put in a shared folder: package sandbox refuses such links only on
+// Linux (Spec 117, "Files").
+var errHost = fmt.Errorf("sandboxes do not run on %s yet; they run on Linux", goruntime.GOOS)
+
 // Sandbox is the sandbox of one attempt of a step.
 type Sandbox struct {
 	box *owner.Sandbox
@@ -88,6 +95,9 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	login, err := loginFor(ctx, sb.Image)
 	if err != nil {
 		return nil, err
+	}
+	if goruntime.GOOS != "linux" {
+		return nil, errHost
 	}
 	rCtx := runtime.GetDAGContext(ctx)
 	box, err := owner.Open(ctx, hostOf(cfg), owner.Request{
@@ -151,20 +161,27 @@ func (s *Sandbox) logRefusal(r guest.Refusal) {
 }
 
 // Resolve returns sb with the references of its image and name resolved
-// (Spec 117, "The Field sandbox").
+// (Spec 117, "The Field sandbox"). A sandbox of a run without an image gets
+// sandbox.DefaultImage, so that it is the sandbox of a run with that image.
 func Resolve(ctx context.Context, sb ir.Sandbox) (ir.Sandbox, error) {
 	img, err := runtime.ResolveString(ctx, sb.Image, cmnvalue.WorkflowField("sandbox.image"))
 	if err != nil {
 		return sb, fmt.Errorf("failed to evaluate sandbox.image: %w", err)
 	}
+	if sb.Image != "" && img == "" {
+		return sb, fmt.Errorf("sandbox.image %q is empty once its references resolve", sb.Image)
+	}
 	name, err := runtime.ResolveString(ctx, sb.Name, cmnvalue.WorkflowField("sandbox.name"))
 	if err != nil {
 		return sb, fmt.Errorf("failed to evaluate sandbox.name: %w", err)
 	}
-	if name != "" {
+	if sb.Name != "" {
 		if err := sandbox.CheckName(name); err != nil {
-			return sb, fmt.Errorf("sandbox.name %q: %w", name, err)
+			return sb, fmt.Errorf("sandbox.name %q: %w", sb.Name, err)
 		}
+	}
+	if name == "" {
+		img = cmp.Or(img, sandbox.DefaultImage)
 	}
 	sb.Image, sb.Name = img, name
 	return sb, nil
