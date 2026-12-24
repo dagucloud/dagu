@@ -39,6 +39,8 @@ func TestMapParamValues(t *testing.T) {
 		{"TrailingBackslash", `A="${V}" B="keep"`, `dir\`, []string{`A=dir\`, "B=keep"}},
 		{"ReferenceInEscapedQuotes", `A="say \"${V}\""`, `a "b"`, []string{`A=say "a "b""`, "B=none"}},
 		{"PathBeforeReference", `A="C:\\dir\\${V}"`, `new`, []string{`A=C:\dir\new`, "B=none"}},
+		{"EscapedCodes", `A="\101\U0001F600\xe3\x81\x82"`, "", []string{"A=A😀あ", "B=none"}},
+		{"NoEscape", `A="C:\new\dir ${V}"`, "x", []string{`A=C:\new\dir x`, "B=none"}},
 		{"Escapes", `A="\\n\n\t\u3000" B="C:\\new"`, "", []string{"A=\\n\n\t\u3000", `B=C:\new`}},
 		// An agent's argument spells its dollar signs so.
 		{"EscapedDollar", `A="\x24V \x24{V}"`, "x", []string{"A=$V ${V}", "B=none"}},
@@ -51,11 +53,22 @@ func TestMapParamValues(t *testing.T) {
 		// A pattern reads the escapes itself.
 		{"EscapeInRemovedPattern", `A="${V##*\\}" B="${V%\\*}"`, `C:\new\tab`, []string{"A=tab", `B=C:\new`}},
 		{"EscapeInReplacedPattern", `A="${V/\"/\\}"`, `a"b`, []string{`A=a\b`, "B=none"}},
+		{"EscapeInEveryReplacedPattern", `A="${V//\\//}"`, `a\b\c`, []string{`A=a/b/c`, "B=none"}},
+		{"SlashInRemovedPattern", `A="${V##*/\\}"`, `a/\b/c`, []string{`A=b/c`, "B=none"}},
+		{"SlashInReplacement", `A="${V/a/\\b/c}"`, "a", []string{`A=\b/c`, "B=none"}},
+		{"OtherReferenceEndsPattern", `A="${V/${V}$V\\}"`, "x", []string{`A=${V/${V}x\}`, "B=none"}},
+		{"BraceEndsPattern", `A="${V%\\}*}"`, `dir\`, []string{`A=dir*}`, "B=none"}},
+		{"SlashEndsPattern", `A="${V/\\//x}"`, `a\b`, []string{`A=a/xb`, "B=none"}},
+		{"ReferenceInPattern", `A="${V%${OBJ.v}\\*}"`, `a7\b`, []string{`A=a`, "B=none"}},
+		{"UnfinishedPattern", `A="${V% used\nby $V"`, "x", []string{"A=${V% used\nby x", "B=none"}},
+		{"UnfinishedPatternWithReference", `A="${V%\n${OBJ.v}"`, "x", []string{"A=${V%\n7", "B=none"}},
+		{"UnfinishedReplacement", `A="${V/$V\n/ x"`, "x", []string{"A=${V/x\n/ x", "B=none"}},
 		{"PatternTextInValue", `A="${V} ${UNKNOWN%\\*}"`, `${UNKNOWN%\\*}`, []string{`A=${UNKNOWN%\\*} ${UNKNOWN%\*}`, "B=none"}},
 		{"PatternOfUnknownName", `A="${UNKNOWN%\\*}"`, "", []string{`A=${UNKNOWN%\*}`, "B=none"}},
 
 		{"ReferenceWithoutQuotes", `${V}`, `A="a b" B=c`, []string{"A=a b", "B=c"}},
 		{"SpaceInReferenceWithoutQuotes", `${EMPTY:-a b}`, "", []string{"A=a", "B=b"}},
+		{"QuotesInDefaultWithoutQuotes", `${EMPTY:- "a b" }`, "", []string{"A=a", "B=b"}},
 		{"QuotesInReferenceWithoutQuotes", `${V:- "a b" }`, "c", []string{"A=c", "B=none"}},
 		{"ApostropheInAnotherParam", `A="it's" B="<${V}> it's"`, "c", []string{"A=it's", "B=<c> it's"}},
 	}
@@ -64,7 +77,7 @@ func TestMapParamValues(t *testing.T) {
 			t.Parallel()
 
 			env := cmnvalue.NewEnvScope(nil, false).
-				WithEntries(map[string]string{"V": tt.v, "EMPTY": ""}, cmnvalue.EnvSourceStepEnv)
+				WithEntries(map[string]string{"V": tt.v, "EMPTY": "", "OBJ": `{"v":7}`}, cmnvalue.EnvSourceStepEnv)
 			resolver := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: env})
 			got, err := spec.MapParamValues(tt.params, func(text string) (string, error) {
 				return resolver.String(context.Background(), text, cmnvalue.SubDAGParamsField("params"))
