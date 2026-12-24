@@ -54,7 +54,7 @@ const (
 
 // defaultImage is the image of a sandbox that Dagu makes for a step or a
 // shell without an image (Spec 117, "Which Sandbox a Step Uses").
-var defaultImage = "node:26"
+var defaultImage = sandbox.DefaultImage
 
 // ownerConfig is what an owner reads on its standard input. What the
 // configuration of dagu sets comes with each lease instead, since it can

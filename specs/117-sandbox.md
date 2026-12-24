@@ -15,8 +15,7 @@ Implemented so far, with the switch on:
 
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
-  `dagu validate` refuses. On Linux, a step whose named sandbox has no `image`
-  still fails before its command.
+  `dagu validate` refuses.
 - On Linux, `run` steps run in their sandbox:
   [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
   [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
