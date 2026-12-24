@@ -116,7 +116,7 @@ func (e *multiCommandExecutor) Run(ctx context.Context) error {
 		var err error
 		if box, err = e.opener.Open(ctx, log); err != nil {
 			// The step failed, although no command ran.
-			if !errors.Is(err, errStoppedBeforeStart) {
+			if !errors.Is(err, stepprocess.ErrStoppedBeforeStart) {
 				e.mu.Lock()
 				e.exitCode = 1
 				e.mu.Unlock()
@@ -132,7 +132,7 @@ func (e *multiCommandExecutor) Run(ctx context.Context) error {
 		e.mu.Lock()
 		if e.stopped {
 			e.mu.Unlock()
-			return fmt.Errorf("command %d: %w", i+1, errStoppedBeforeStart)
+			return fmt.Errorf("command %d: %w", i+1, stepprocess.ErrStoppedBeforeStart)
 		}
 		e.current = exec
 		e.mu.Unlock()

@@ -2856,3 +2856,42 @@ func TestSettleDiscardedSessionWaitsForSubagent(t *testing.T) {
 		assert.NotContains(t, host.requestLog(), "POST /session/session-child/abort")
 	})
 }
+
+// A sandboxed step fails before it starts when a provider resolves at run
+// time to what runs on the host, which the load of the DAG cannot see when
+// a reference names the provider. Each CLI of another step gets the option
+// with which it works without asking.
+func TestSandboxedProviders(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent-acp"}}}
+	for _, tc := range []struct {
+		name string
+		with map[string]any
+		want string
+	}{
+		{"ACP agent", map[string]any{"provider": "agent"}, `the ACP agent "agent" cannot run in a sandbox`},
+		{"ACP agent as fallback", map[string]any{"provider": "claude", "fallback": []any{map[string]any{"provider": "agent"}}}, `the ACP agent "agent" cannot run in a sandbox`},
+		{"managed OpenCode", map[string]any{"provider": "opencode", "managed": true}, "managed OpenCode cannot run in a sandbox"},
+		{"skills", map[string]any{"provider": "claude", "skills": []any{"owner/repo"}}, "skills cannot reach a sandbox"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			step := ir.Step{InheritsSandbox: true, ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: tc.with}, Commands: []ir.CommandEntry{{Command: "Fix it."}}}
+			_, err := newHarness(newHarnessTestContext(t, dag, step), step)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+
+	step := ir.Step{
+		InheritsSandbox: true, Commands: []ir.CommandEntry{{Command: "Fix it."}},
+		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{
+			"provider": "codex", "fallback": []any{map[string]any{"provider": "claude", "permission-mode": "plan"}},
+		}},
+	}
+	exec, err := newHarness(newHarnessTestContext(t, dag, step), step)
+	require.NoError(t, err)
+	configs := exec.(*harnessExecutor).configs
+	added, _ := configs[0].flags["dangerously-bypass-approvals-and-sandbox"].(bool)
+	require.True(t, added)
+	require.NotContains(t, configs[1].flags, "dangerously-skip-permissions")
+}

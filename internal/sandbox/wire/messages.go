@@ -529,7 +529,7 @@ func (f *fields) string() string {
 	return string(f.take(f.length(1)))
 }
 
-// strings reads a list of strings. An empty list is nil.
+// shares reads a list of shares. An empty list is nil.
 func (f *fields) shares() []Share {
 	// A share takes at least the lengths of its name and its path.
 	n := f.length(8)
@@ -543,6 +543,7 @@ func (f *fields) shares() []Share {
 	return shares
 }
 
+// strings reads a list of strings. An empty list is nil.
 func (f *fields) strings() []string {
 	n := f.length(4)
 	if n == 0 {

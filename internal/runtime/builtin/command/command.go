@@ -34,9 +34,6 @@ var errNoCommandSpecified = fmt.Errorf("no command specified")
 // workingDirMode is the mode of a working directory that a step creates.
 const workingDirMode = 0o750
 
-// errStoppedBeforeStart reports a step stopped before its command started.
-var errStoppedBeforeStart = stepprocess.ErrStoppedBeforeStart
-
 var _ executor.Executor = (*commandExecutor)(nil)
 var _ executor.Stopper = (*commandExecutor)(nil)
 var _ executor.ExitCoder = (*commandExecutor)(nil)
@@ -111,7 +108,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 		box, err := e.opener.Open(ctx, log)
 		if err != nil {
 			// The step failed, although no command ran.
-			if !errors.Is(err, errStoppedBeforeStart) {
+			if !errors.Is(err, stepprocess.ErrStoppedBeforeStart) {
 				e.exitCode = 1
 			}
 			return err
@@ -130,7 +127,7 @@ func (e *commandExecutor) Run(ctx context.Context) error {
 	e.mu.Lock()
 	if e.stoppedBeforeStart {
 		e.mu.Unlock()
-		return errStoppedBeforeStart
+		return stepprocess.ErrStoppedBeforeStart
 	}
 	process, err := start()
 	if err != nil {

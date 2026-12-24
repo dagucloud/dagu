@@ -106,7 +106,7 @@ const (
 	claudeVersion = "2.1.353"
 	// claudeBuildURL is the address of the folder of the builds of
 	// claudeRelease, by platform.
-	claudeBuildURL = "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/" + claudeVersion + "/"
+	claudeBuildURL = "https://downloads.claude.ai/claude-code-releases/" + claudeVersion + "/"
 )
 
 // claudeHarness is how harness.run runs claude. The prompt goes on stdin,
