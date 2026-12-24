@@ -16,7 +16,9 @@ import (
 	"os/exec"
 	"os/signal"
 	"path"
+	"sync"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -38,6 +40,7 @@ import (
 //	/               overlay of the image below the folder upper of the disk
 //	/dev            devtmpfs, with pts, shm, and the links to /proc/self/fd
 //	/proc, /sys
+//	/sys/fs/cgroup  cgroup2, in which each command runs in a cgroup of its own
 //	/.dagu/shares   the file system of the tag shares, as wire.ShareRoot
 const (
 	// vmArg is the argument with which the kernel starts init in the VM.
@@ -56,16 +59,40 @@ const (
 	// stopWait bounds the wait for the processes to end when the VM stops.
 	// A process that waits in the kernel, as for a disk, may not end at once.
 	stopWait = 5 * time.Second
+
+	// clockStep is the least offset of the clock of the VM from the time of
+	// the host that init corrects. A smaller one matters to no program.
+	clockStep = 100 * time.Millisecond
+
+	// ext4ResizeFS is EXT4_IOC_RESIZE_FS, which grows a mounted ext4 file
+	// system to a number of blocks.
+	ext4ResizeFS = 0x40086610
 )
 
-// bootVM opens the console, builds the root of the sandbox, and makes it the
-// root of init. It runs before any other goroutine of init. It returns stop,
-// which stops the VM once the host closes the console.
-func bootVM() (stop func(), err error) {
+// vm is the VM on a Mac that init runs in.
+type vm struct {
+	console *os.File
+	// disk is the folder of the disk, below the root of the sandbox, open
+	// as O_PATH.
+	disk   int
+	limits *limits
+	// stopping makes the stop run once.
+	stopping sync.Once
+}
+
+// bootVM opens the console, sets the clock to the time that the host writes
+// to it first, builds the root of the sandbox, and makes it the root of
+// init. It runs before any other goroutine of init.
+func bootVM() (*vm, error) {
 	console, err := openConsole()
 	if err != nil {
 		return nil, err
 	}
+	now, err := wire.ReadClock(console)
+	if err != nil {
+		return nil, fmt.Errorf("read the time from the host: %w", err)
+	}
+	setClock(now)
 	if err := mountRoot(); err != nil {
 		return nil, err
 	}
@@ -77,7 +104,40 @@ func bootVM() (stop func(), err error) {
 	if err := switchRoot(); err != nil {
 		return nil, err
 	}
-	return func() { stopOnClose(console, disk) }, nil
+	v := &vm{console: console, disk: disk}
+	v.limits, err = newLimits(disk, v.stop)
+	if err != nil {
+		return nil, fmt.Errorf("watch the limits of the VM: %w", err)
+	}
+	return v, nil
+}
+
+// serveConsole sets the clock to each time that the host writes to the
+// console, and stops the VM once the host closes the console.
+func (v *vm) serveConsole() {
+	for {
+		t, err := wire.ReadClock(v.console)
+		if err != nil {
+			break
+		}
+		setClock(t)
+	}
+	v.stop()
+}
+
+// setClock steps the clock of the VM to t, unless it is off by less than
+// clockStep. The clock of the VM can fall behind while the Mac sleeps.
+func setClock(t time.Time) {
+	offset := time.Until(t)
+	if offset.Abs() < clockStep {
+		return
+	}
+	ts := unix.NsecToTimespec(t.UnixNano())
+	if err := unix.ClockSettime(unix.CLOCK_REALTIME, &ts); err != nil {
+		log.Printf("set the clock: %v", err)
+		return
+	}
+	log.Printf("set the clock by %v", offset.Round(time.Millisecond))
 }
 
 // dialVM opens a stream of a kind to the host over vsock.
@@ -108,23 +168,26 @@ func openConsole() (*os.File, error) {
 	return os.NewFile(uintptr(fd), "console"), nil
 }
 
-// stopOnClose stops the VM once the host closes the console. It ends every
-// process, and then remounts the sandbox's disk, the folder disk, read-only,
-// which writes it and leaves it clean, as an unmount does. Nothing can
-// report a failure here, since the console is closed.
-func stopOnClose(console *os.File, disk int) {
-	_, _ = io.Copy(io.Discard, console)
-	_ = unix.Kill(-1, unix.SIGKILL)
-	// Every process of the sandbox descends from init, which reaps them.
-	for deadline := time.Now().Add(stopWait); hasChildren() && time.Now().Before(deadline); {
-		time.Sleep(10 * time.Millisecond)
-	}
-	_ = unix.Mount("", fdPath(disk), "", unix.MS_REMOUNT|unix.MS_RDONLY, "")
-	unix.Sync()
-	// Power off returns only when it fails. The end of init then stops the
-	// VM too: the kernel panics and restarts the VM, which the helper ends.
-	_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
-	os.Exit(1)
+// stop stops the VM, once the host closed the console or init ends the
+// sandbox, as at its memory limit. It ends every process, and then remounts
+// the sandbox's disk read-only, which writes it and leaves it clean, as an
+// unmount does. Nothing can report a failure here, since the host closed
+// the console, or the VM ends at once.
+func (v *vm) stop() {
+	v.stopping.Do(func() {
+		_ = unix.Kill(-1, unix.SIGKILL)
+		// Every process of the sandbox descends from init, which reaps them.
+		for deadline := time.Now().Add(stopWait); hasChildren() && time.Now().Before(deadline); {
+			time.Sleep(10 * time.Millisecond)
+		}
+		_ = unix.Mount("", fdPath(v.disk), "", unix.MS_REMOUNT|unix.MS_RDONLY, "")
+		unix.Sync()
+		// Power off returns only when it fails. The end of init then stops
+		// the VM too: the kernel panics and restarts the VM, which the helper
+		// ends.
+		_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
+		os.Exit(1)
+	})
 }
 
 // hasChildren reports whether init has a child process, which runs or is
@@ -154,8 +217,12 @@ func mountRoot() error {
 	if err := formatBlank(diskDevice); err != nil {
 		return err
 	}
-	if err := mount(diskDevice, diskDir, "ext4", 0, ""); err != nil {
+	// The Mac frees the space of what the sandbox deletes.
+	if err := mount(diskDevice, diskDir, "ext4", 0, "discard"); err != nil {
 		return fmt.Errorf("the disk of the sandbox: %w", err)
+	}
+	if err := growDisk(diskDevice, diskDir); err != nil {
+		return fmt.Errorf("grow the file system of the disk to its size: %w", err)
 	}
 	upper, work := path.Join(diskDir, "upper"), path.Join(diskDir, "work")
 	// The upper folder is the root folder of the sandbox, which its every
@@ -171,6 +238,35 @@ func mountRoot() error {
 		return err
 	}
 	return mountSystem()
+}
+
+// growDisk grows the file system of device, mounted at dir, to the size of
+// device, which grows when the sandbox gets a larger disk. A file system of
+// that size already stays as it is.
+func growDisk(device, dir string) error {
+	f, err := os.Open(device) //nolint:gosec // a disk of the VM.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+	var size uint64
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), unix.BLKGETSIZE64, uintptr(unsafe.Pointer(&size))); errno != 0 {
+		return fmt.Errorf("measure %s: %w", device, errno)
+	}
+	d, err := os.Open(dir) //nolint:gosec // the folder of the disk.
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	var st unix.Statfs_t
+	if err := unix.Fstatfs(int(d.Fd()), &st); err != nil {
+		return err
+	}
+	blocks := size / uint64(st.Bsize) //nolint:gosec // a block size is positive.
+	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, d.Fd(), ext4ResizeFS, uintptr(unsafe.Pointer(&blocks))); errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 // formatBlank formats a device as ext4 when its first block holds only
@@ -189,7 +285,7 @@ func formatBlank(device string) error {
 	if err != nil {
 		return fmt.Errorf("format %s: %w: %s", device, err, bytes.TrimSpace(out))
 	}
-	// The host tells a new sandbox from one whose disk lost its start.
+	// The log tells of a disk that lost its start, and the files on it.
 	log.Printf("formatted the blank disk %s", device)
 	return nil
 }
@@ -233,6 +329,15 @@ func mountSystem() error {
 		return err
 	}
 	if err := mountAt(shareTag, shares, wire.ShareRoot, "virtiofs", 0, ""); err != nil {
+		return err
+	}
+	// The cgroups, below /sys, which init runs each command in.
+	cgroups, err := openDir(newRoot+"/sys/fs/cgroup", false)
+	if err != nil {
+		return err
+	}
+	defer closeFD(cgroups)
+	if err := mountAt("cgroup2", cgroups, "/sys/fs/cgroup", "cgroup2", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
 		return err
 	}
 	// The other mounts reach their folders through /proc, so it moves last.

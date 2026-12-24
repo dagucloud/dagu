@@ -39,6 +39,9 @@ type server struct {
 	procs     *procs
 	shares    *shares
 	listeners *listeners
+	// limits watches the limits of the VM on a Mac, and is nil in gVisor,
+	// whose host watches them.
+	limits *limits
 }
 
 func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
@@ -91,6 +94,8 @@ type session struct {
 	// terminal.
 	outputs  []*os.File
 	terminal *os.File
+	// limits is the watch of the limits of the command, or nil.
+	limits *commandWatch
 }
 
 // run runs a command until it ends, and closes conn.
@@ -138,6 +143,11 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	sess.stdin.stop()
 	s.listeners.remove(listener)
 	notes.Wait()
+	if sess.limits != nil {
+		for _, m := range s.limits.finish(sess.limits) {
+			_ = w.Write(m)
+		}
+	}
 	_ = w.Write(exitOf(status))
 }
 
@@ -197,6 +207,18 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 		}
 		return p, nil
 	}
+	if s.limits != nil {
+		c, err := s.limits.begin(w)
+		if err != nil {
+			sess.stdin.stop()
+			for _, f := range sess.outputs {
+				_ = f.Close()
+			}
+			return nil, err
+		}
+		sess.limits = c
+		attr.Sys.UseCgroupFD, attr.Sys.CgroupFD = true, c.fd
+	}
 	var err error
 	if len(req.Exclude) == 0 {
 		sess.proc, err = launch()
@@ -207,6 +229,12 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 			}
 			return launch()
 		})
+	}
+	if sess.limits != nil {
+		sess.limits.launched()
+		if err != nil {
+			s.limits.abandon(sess.limits)
+		}
 	}
 	if err != nil {
 		sess.stdin.stop()

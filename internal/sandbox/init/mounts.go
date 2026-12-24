@@ -63,8 +63,9 @@ func (s *shares) mount(list []wire.Share) error {
 }
 
 func checkShare(share wire.Share) error {
-	if share.Name == "" || share.Name == "." || share.Name == ".." || strings.Contains(share.Name, "/") {
-		return fmt.Errorf("the host shared %q under the name %q, which is not a name of a file", share.Path, share.Name)
+	names := strings.Split(share.Name, "/")
+	if len(names) > 2 || slices.ContainsFunc(names, func(name string) bool { return name == "" || name == "." || name == ".." }) {
+		return fmt.Errorf("the host shared %q under the name %q, which is not the name of a file, or of a folder and a file in it", share.Path, share.Name)
 	}
 	if err := wire.CheckSharePath(share.Path); err != nil {
 		return fmt.Errorf("the host shared %q: %w", share.Path, err)
@@ -80,7 +81,7 @@ func (s *shares) bind(share wire.Share) error {
 		return err
 	}
 	defer closeFD(root)
-	source, st, err := openAt(root, path.Join(s.root, share.Name), share.Name)
+	source, st, err := openShare(root, s.root, share.Name)
 	if err != nil {
 		return fmt.Errorf("the host did not share %s: %w", share.Name, err)
 	}
@@ -105,6 +106,25 @@ func (s *shares) bind(share wire.Share) error {
 			return err
 		}
 	}
+}
+
+// openShare opens what the host shared under name in the folder root, at
+// the path p, as O_PATH. It follows no symbolic link: the folder of a file
+// share is one that the sandbox can write to.
+func openShare(root int, p, name string) (int, unix.Stat_t, error) {
+	folder, file, ok := strings.Cut(name, "/")
+	if !ok {
+		return openAt(root, path.Join(p, name), name)
+	}
+	dir, st, err := openAt(root, path.Join(p, folder), folder)
+	if err != nil {
+		return -1, st, err
+	}
+	defer closeFD(dir)
+	if fileType(st) != unix.S_IFDIR {
+		return -1, st, fmt.Errorf("%s: %w", path.Join(p, folder), kindError(fileType(st)))
+	}
+	return openAt(dir, path.Join(p, name), file)
 }
 
 // bindAt mounts source, whose status is st, at p, which it makes if it is
