@@ -13,7 +13,7 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
-// DAGRunStatusToProto converts execution.DAGRunStatus to proto.
+// DAGRunStatusToProto converts ir.DAGRunStatus to proto.
 func DAGRunStatusToProto(s *ir.DAGRunStatus) (*coordinatorv1.DAGRunStatusProto, error) {
 	if s == nil {
 		return nil, nil
@@ -25,7 +25,7 @@ func DAGRunStatusToProto(s *ir.DAGRunStatus) (*coordinatorv1.DAGRunStatusProto, 
 	return &coordinatorv1.DAGRunStatusProto{JsonData: string(data)}, nil
 }
 
-// ProtoToDAGRunStatus converts proto to execution.DAGRunStatus. It fails when
+// ProtoToDAGRunStatus converts proto to ir.DAGRunStatus. It fails when
 // p holds no status, so the result is never nil without an error.
 func ProtoToDAGRunStatus(p *coordinatorv1.DAGRunStatusProto) (*ir.DAGRunStatus, error) {
 	if p.GetJsonData() == "" {
