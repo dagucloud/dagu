@@ -555,11 +555,11 @@ type runEventFeed struct {
 	stopped bool
 }
 
-func (f *runEventFeed) changed(changes []*eventstore.DAGRunStatusSnapshot) {
+func (f *runEventFeed) changed(changes []*eventstore.DAGRunStatusSnapshot, runEvents bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.stopped {
-		f.api.DAGRunsChanged(changes)
+		f.api.DAGRunsChanged(changes, runEvents)
 	}
 }
 

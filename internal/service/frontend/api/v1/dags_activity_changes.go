@@ -30,11 +30,12 @@ const (
 )
 
 // DAGRunsChanged is told, after each read of the DAG-run events, the
-// snapshots of the root runs whose state changed in them, possibly none. It
-// applies them to the activity kept for their DAGs, then lists their DAG files
-// in the change feed, so that a list that reads the activity after the feed
-// names a file reads the new activity.
-func (a *API) DAGRunsChanged(changes []*eventstore.DAGRunStatusSnapshot) {
+// snapshots of the root runs whose state changed in them, possibly none, and
+// whether the read held any run event. It applies the changes to the
+// activity kept for their DAGs, then lists their DAG files in the change
+// feed, so that a list that reads the activity after the feed names a file
+// reads the new activity.
+func (a *API) DAGRunsChanged(changes []*eventstore.DAGRunStatusSnapshot, runEvents bool) {
 	a.activities.changed(changes, time.Now())
 	a.runChanges.record(changes)
 	a.runNotices.record(changes)

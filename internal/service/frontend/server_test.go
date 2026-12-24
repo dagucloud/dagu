@@ -1475,9 +1475,9 @@ func TestAppStreamResetKeepsRunChanges(t *testing.T) {
 		require.NoError(t, err)
 		return len(data.(openapiv1.DAGRunChanges).Changes)
 	}
-	srv.apiV1.DAGRunsChanged(nil)
+	srv.apiV1.DAGRunsChanged(nil, false)
 	testutil.WaitForClockTick(t)
-	srv.apiV1.DAGRunsChanged([]*eventstore.DAGRunStatusSnapshot{{Name: "d", DAGFile: "d"}})
+	srv.apiV1.DAGRunsChanged([]*eventstore.DAGRunStatusSnapshot{{Name: "d", DAGFile: "d"}}, true)
 	require.Equal(t, 1, changes())
 
 	srv.wakeMultiplexedTopicsForAppEvent("", sse.AppEvent{Type: sse.AppEventTypeReset})

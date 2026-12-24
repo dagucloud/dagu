@@ -155,7 +155,7 @@ func TestDAGRunsChangedAppliesActivityFirst(t *testing.T) {
 	var a API
 	key := activityKey{dag: "d", window: 24 * time.Hour}
 	latest := ir.DAGRunStatus{DAGRunID: "r1", AttemptID: "a1", Status: ir.Succeeded}
-	a.DAGRunsChanged(nil)
+	a.DAGRunsChanged(nil, false)
 	testutil.WaitForClockTick(t)
 	readAt := time.Now()
 	a.activities.put(key, latest, readAt, &openapiv1.DAGListActivity{Runs: []openapiv1.DAGListActivityRun{}})
@@ -168,7 +168,7 @@ func TestDAGRunsChangedAppliesActivityFirst(t *testing.T) {
 	change := changeOf("d", "d.yaml")
 	change.DAGRunID, change.Status, change.StartedAt = "r2", ir.Running, stringutil.FormatTime(readAt)
 
-	a.DAGRunsChanged([]*eventstore.DAGRunStatusSnapshot{change})
+	a.DAGRunsChanged([]*eventstore.DAGRunStatusSnapshot{change}, true)
 
 	require.NotNil(t, keptAtRecord, "the activity was not kept when the feed recorded the change")
 	require.Len(t, keptAtRecord.Runs, 1, "the change was not applied when the feed recorded it")

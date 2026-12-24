@@ -648,7 +648,8 @@ func TestDAGRunInvalidatorWakesServiceDAGListOnlyForItsDAGs(t *testing.T) {
 // After each read of events, the root runs whose state changed are told, in
 // event order, also when no event came, which tells that the events are read.
 // A sub-DAG run is not told, and neither is an update that keeps the state of
-// a run, such as a step change. A snapshot keeps the DAG file of its event.
+// a run, such as a step change; such events tell only that the read held run
+// events. A snapshot keeps the DAG file of its event.
 func TestHandleDAGRunEventsTellsTheChangedRuns(t *testing.T) {
 	t.Parallel()
 
@@ -656,13 +657,15 @@ func TestHandleDAGRunEventsTellsTheChangedRuns(t *testing.T) {
 	t.Cleanup(mux.Shutdown)
 	var names [][]string
 	var files []string
-	changed := func(changes []*eventstore.DAGRunStatusSnapshot) {
+	var held []bool
+	changed := func(changes []*eventstore.DAGRunStatusSnapshot, runEvents bool) {
 		var told []string
 		for _, change := range changes {
 			told = append(told, change.Name)
 			files = append(files, change.DAGFile)
 		}
 		names = append(names, told)
+		held = append(held, runEvents)
 	}
 	withFile := eventstore.NewDAGRunEvent(eventstore.Source{Service: eventstore.SourceServiceServer},
 		eventstore.TypeDAGRunFailed, &ir.DAGRunStatus{Name: "d", DAGRunID: "r5", AttemptID: "attempt-1", Status: ir.Failed},
@@ -677,9 +680,14 @@ func TestHandleDAGRunEventsTellsTheChangedRuns(t *testing.T) {
 		withFile,
 	}, nil, changed)
 	handleDAGRunEvents(defaultRunWakes(mux), nil, nil, changed)
+	handleDAGRunEvents(defaultRunWakes(mux), []*eventstore.Event{
+		runEvent(eventstore.TypeDAGRunUpdated, ir.Running, "c", "r4", ""),
+		runEvent(eventstore.TypeDAGRunRunning, ir.Running, "child", "c1", "a"),
+	}, nil, changed)
 
-	require.Equal(t, [][]string{{"a", "b", "a", "d"}, nil}, names)
+	require.Equal(t, [][]string{{"a", "b", "a", "d"}, nil, nil}, names)
 	require.Equal(t, []string{"", "", "", "d.yaml"}, files)
+	require.Equal(t, []bool{true, false, true}, held)
 }
 
 // A batch with a lifecycle event of a root run wakes the change feed and the
