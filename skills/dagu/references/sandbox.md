@@ -1,6 +1,6 @@
 # Sandboxed Steps
 
-A sandbox is a Linux environment on the host that runs the DAG, with its own files, processes, and network. The command of a sandboxed step sees no file of the host but its working directory and the folders of its run, and changes nothing else there. A coding agent can run any command in it without asking. Dagu never runs a sandboxed step on the host instead: a host that cannot start a sandbox fails the step and says what it lacks.
+A sandbox is a Linux environment on the host that runs the DAG, with its own files, processes, and network. Of the host's files, it sees and changes only the working directory and the run folders of each step that used it since it last started. A coding agent can run any command in it without asking. Dagu never runs a sandboxed step on the host instead: a host that cannot start a sandbox fails the step and says what it lacks.
 
 ## Write One
 
@@ -39,8 +39,8 @@ steps:
 | `memory` | `4GiB` | Memory, at least `64MiB` |
 | `disk` | `20GiB` | Space for what it writes outside the working directory |
 
-- A name has 1 to 63 lowercase letters, digits, and `-`. `image` and `name` take `${...}` references; the other keys are literal.
-- Run `dagu validate` after adding `sandbox`: it names each step that cannot have one.
+- A name has 1 to 63 lowercase letters, digits, and `-`, and starts with a letter or a digit. `image` and `name` take `${...}` references; the other keys are literal.
+- Run `dagu validate` after adding `sandbox`: it names each step that cannot have one, but not the steps that the DAG's `sandbox` leaves out (below).
 
 ## Which Sandbox A Step Uses
 
@@ -51,10 +51,12 @@ steps:
 
 ## Which Steps Run In One
 
-- `run` steps and `harness.run` steps take `sandbox`. The DAG's `sandbox` is their default, lifecycle handlers and the steps of `foreach` included. Other actions run as without it.
-- `sandbox` and `container` do not go together on a step or on a DAG, and a DAG with `container` has no sandboxed step. In a DAG with `sandbox`, a step with `container` needs `sandbox: false`, so that nothing runs outside the sandbox unnoticed.
+- `run` steps and `harness.run` steps take `sandbox`. The DAG's `sandbox` is their default, lifecycle handlers and the steps of `foreach` included.
+- In a DAG with `sandbox`, `dagu validate` refuses a step with `container`, and a step of a coding agent that cannot have a sandbox, unless the step sets `sandbox: false`, so that none runs on the host unnoticed. Every other action runs as without it.
+- The DAG's `sandbox` leaves out, without an error, the steps that run on another host: steps with `nodes`; `run` steps of a DAG with `ssh` or `node: required`, and of a run bound to an SSH node; and `harness.run` steps whose providers are all remote agents. They run there, outside any sandbox. `sandbox` on such a step itself is an error.
+- `sandbox` and `container` do not go together on a step or on a DAG, and a DAG with `container` has no sandboxed step.
 - A `harness.run` step cannot have a sandbox with an ACP agent, `managed: true`, `skills`, `chat`, `ask_user`, `conversation`, `mcp_servers`, or a model connection.
-- Sandboxes run on the host that runs the DAG: not with `nodes`, `ssh`, or `node: required`, and a run that a worker would run fails before its first step.
+- A run that a worker would run fails before its first step when a step of it is sandboxed.
 - Preconditions, `repeat_policy` conditions, command substitution, and `params[].eval` run on the host. A child DAG does not take the sandbox of its parent.
 
 ## What The Command Gets
@@ -63,7 +65,7 @@ steps:
 - Variables: those of the image, then the step's `env`, `dotenv`, `secrets`, and params, the built-in variables, and `IS_SANDBOX=1`. No other variable of the Dagu process, and no program of `tools`. Install tools in the image or in a named sandbox.
 - It runs as root of the sandbox, in the shell that the step chooses or `/bin/sh`, which the image must have.
 - Network: without `network`, TCP to every public address; private addresses are refused. An entry is a host name, `*.example.com`, or an IP address, with port 443 unless one is written. `"*"` is every public address. `host.internal:5432` is port 5432 of the host's loopback, such as a local database: `network: ["*", "host.internal:5432"]`.
-- `harness.run` runs the CLI of its provider in the sandbox, never the host's. Dagu downloads Claude Code, Codex, and goose when the image lacks them. The CLI finds its API key in the step's variables, or a person signs it in once in a named sandbox with `dagu sandbox shell NAME`. Without `network`, the agent can send what it reads to any public address.
+- `harness.run` runs the CLI of its provider in the sandbox, never the host's. Dagu downloads Claude Code, Codex, and goose when the image lacks them. The CLI finds its API key in the step's variables. Or a person signs it in once in a named sandbox with `dagu sandbox shell NAME`, which finds the CLI of the image, or the build that a step on the host made Dagu download, so run a step of the provider first. Without `network`, the agent can send what it reads to any public address.
 
 ## Keep The Host Safe
 
