@@ -4,15 +4,18 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -277,10 +280,10 @@ type selectedStepsPlan struct {
 	plan      *intake.SelectedStepsPlan
 }
 
-// planSelectedSteps resolves the parameters of the run, reads the runs that
-// its skipped steps carry outputs from, and plans the run.
-func (a *API) planSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedStepsStart) (*selectedStepsPlan, error) {
-	dag, err := spec.ResolveRuntimeParams(ctx, dag, req.params, spec.ResolveRuntimeParamsOptions{
+// resolveSelectedStepsDAG returns dag as the run of req has it, with its
+// parameters resolved from params.
+func (a *API) resolveSelectedStepsDAG(ctx context.Context, dag *ir.DAG, req selectedStepsStart, params string) (*ir.DAG, error) {
+	dag, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig: a.config.Paths.BaseConfig,
 		DAGsDir:    a.config.Paths.DAGsDir,
 	})
@@ -307,95 +310,72 @@ func (a *API) planSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedSt
 	if req.labels != "" {
 		dag.Labels = append(dag.Labels, ir.NewLabels(strings.Split(req.labels, ","))...)
 	}
+	return dag, nil
+}
 
+// planSelectedSteps reads the runs that the skipped steps of the run carry
+// outputs from, resolves the parameters of the run, and plans it.
+func (a *API) planSelectedSteps(ctx context.Context, dag *ir.DAG, req selectedStepsStart) (*selectedStepsPlan, error) {
 	selection := req.selection
-	var (
-		source    *ir.DAGRunStatus
-		sourceDAG *ir.DAG
-	)
-	if selection.outputsFrom != "" {
-		if source, sourceDAG, err = a.reuseSource(ctx, dag.Name, selection.outputsFrom); err != nil {
-			return nil, err
-		}
-	}
 	loaded, err := a.selectedStepsFromRuns(ctx, dag.Name, selection.outputsFromRuns)
 	if err != nil {
 		return nil, err
 	}
-	if selection.reuseFrom != "" {
-		reuse, err := a.reuseUnchangedSteps(ctx, dag, req.profileName, selection)
-		if err != nil {
+	sel := intake.StepSelection{
+		Steps:        selection.steps,
+		FromRuns:     loaded.Sources,
+		Definitions:  loaded.Definitions,
+		Unavailable:  loaded.Unavailable,
+		Outputs:      selection.outputs,
+		Sources:      selection.outputsSources,
+		AllowChanged: selection.allowChanged,
+	}
+	if runID := cmp.Or(selection.reuseFrom, selection.outputsFrom); runID != "" {
+		if sel.Source, sel.SourceDefinition, err = a.reuseSource(ctx, dag.Name, runID); err != nil {
 			return nil, err
 		}
-		selection, source, sourceDAG = reuse.selection, reuse.source, reuse.sourceDAG
-		loaded = intake.LoadedRunSteps{Sources: reuse.fromRuns, Definitions: reuse.definitions}
 	}
-	if err := intake.CheckOutputSources(dag, selection.outputs, selection.outputsSources); err != nil {
-		return nil, badSelectedStepsRequest(err.Error())
+	params := req.params
+	if sel.Source != nil || len(sel.FromRuns) > 0 {
+		unevaluated, err := spec.ReloadRuntimeSnapshot(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
+			BaseConfig: a.config.Paths.BaseConfig,
+		}, spec.DeferAllParamEvals(), spec.SkipSkillRead())
+		if err != nil {
+			return nil, badSelectedStepsRequest(err.Error())
+		}
+		params = sel.ReusedParams(unevaluated)
 	}
-	plan, err := intake.PlanSelectedSteps(dag, req.profileName, intake.StepSelection{
-		Steps:            selection.steps,
-		Source:           source,
-		SourceDefinition: sourceDAG,
-		FromRuns:         loaded.Sources,
-		Definitions:      loaded.Definitions,
-		Unavailable:      loaded.Unavailable,
-		Outputs:          selection.outputs,
-		Sources:          selection.outputsSources,
-		AllowChanged:     selection.allowChanged,
-	})
+	resolved, err := a.resolveSelectedStepsDAG(ctx, dag, req, params)
 	if err != nil {
-		return nil, badSelectedStepsRequest(err.Error())
+		return nil, err
 	}
-	return &selectedStepsPlan{dag: dag, selection: selection, source: source, plan: plan}, nil
-}
-
-// reusePlan is what a run reusing an earlier one runs, and the run, with
-// the steps and its definition, it carries outputs from.
-type reusePlan struct {
-	selection   stepSelection
-	source      *ir.DAGRunStatus
-	sourceDAG   *ir.DAG
-	fromRuns    intake.RunStepSources
-	definitions intake.RunDefinitions
-}
-
-// reuseUnchangedSteps chooses the steps a run reusing selection.reuseFrom
-// runs: the steps StepsToRun names, with every other step carrying its
-// outputs from that run, whose work directory the run takes too. When no
-// step can be reused, or none changed, every step runs, from nothing.
-func (a *API) reuseUnchangedSteps(ctx context.Context, dag *ir.DAG, profile string, selection stepSelection) (reusePlan, error) {
-	all := make([]string, 0, len(dag.Steps))
-	for _, step := range dag.Steps {
-		all = append(all, step.Name)
-	}
-	source, sourceDAG, err := a.reuseSource(ctx, dag.Name, selection.reuseFrom)
-	if err != nil {
-		return reusePlan{}, err
-	}
-	if source.Status.IsActive() || source.Status == ir.NotStarted {
-		return reusePlan{}, badSelectedStepsRequest(fmt.Sprintf("dag-run %s is %s; steps are reused only from a finished run", source.DAGRunID, source.Status))
-	}
-	steps, err := intake.StepsToRun(dag, profile, sourceDAG, source)
-	if err != nil || len(steps) == 0 || len(steps) == len(all) {
-		selection.steps = all
-		return reusePlan{selection: selection}, nil
-	}
-	fromRuns := make(intake.RunStepSources, len(all)-len(steps))
-	for _, name := range all {
-		if !slices.Contains(steps, name) {
-			fromRuns[name] = source
+	if selection.reuseFrom != "" {
+		changed, err := sel.ReuseUnchangedSteps(resolved, req.profileName)
+		if err != nil {
+			return nil, badSelectedStepsRequest(err.Error())
+		}
+		selection.steps = sel.Steps
+		if sel.Source != nil {
+			selection.outputsFrom = selection.reuseFrom
+		} else {
+			if changed != "" {
+				logger.Info(ctx, "Reusing no step", slog.String("reuse-from", selection.reuseFrom), slog.String("reason", changed))
+			}
+			if params != req.params {
+				if resolved, err = a.resolveSelectedStepsDAG(ctx, dag, req, req.params); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
-	selection.steps = steps
-	selection.outputsFrom = source.DAGRunID
-	return reusePlan{
-		selection:   selection,
-		source:      source,
-		sourceDAG:   sourceDAG,
-		fromRuns:    fromRuns,
-		definitions: intake.RunDefinitions{source.DAGRunID: sourceDAG},
-	}, nil
+	if err := intake.CheckOutputSources(resolved, selection.outputs, selection.outputsSources); err != nil {
+		return nil, badSelectedStepsRequest(err.Error())
+	}
+	plan, err := intake.PlanSelectedSteps(resolved, req.profileName, sel)
+	if err != nil {
+		return nil, badSelectedStepsRequest(err.Error())
+	}
+	return &selectedStepsPlan{dag: resolved, selection: selection, source: sel.Source, plan: plan}, nil
 }
 
 // reuseSource reads the run whose outputs a run of selected steps carries,

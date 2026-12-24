@@ -302,7 +302,11 @@ func runStart(ctx *Context, args []string) error {
 		}
 
 		// Load parameters and DAG
-		dag, params, err = loadDAGWithParams(ctx, args, isSubDAGRun)
+		var loadOpts []spec.LoadOption
+		if len(selection.steps) > 0 || selection.reuseFrom != "" {
+			loadOpts = append(loadOpts, spec.DeferAllParamEvals())
+		}
+		dag, params, err = loadDAGWithParams(ctx, args, isSubDAGRun, loadOpts...)
 		if err != nil {
 			return err
 		}

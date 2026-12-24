@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -913,6 +914,69 @@ params:
 			assert.Contains(t, err.Error(), "TYPO")
 		})
 	}
+}
+
+// A run that reuses another takes the values that it computed, up to the first
+// param whose value or definition differs.
+func TestReusableValues(t *testing.T) {
+	t.Parallel()
+
+	const source = `params:
+  - name: region
+    default: us
+  - name: stamp
+    eval: "$(date +%s)-${params.region}"
+  - name: label
+    eval: "${params.stamp}!"
+  - name: note
+    default: none
+steps:
+  - run: echo step
+`
+	recorded := []string{"region=us", "stamp=1-us", "label=1-us!", "note=none"}
+	for _, tt := range []struct {
+		name     string
+		edit     *strings.Replacer
+		params   string
+		recorded []string
+		want     []string
+	}{
+		{name: "Unchanged", recorded: recorded, want: []string{"stamp=1-us", "label=1-us!"}},
+		{name: "StepChanged", edit: strings.NewReplacer("echo step", "echo other"), recorded: recorded, want: []string{"stamp=1-us", "label=1-us!"}},
+		{name: "LaterParamChanged", params: "note=new", recorded: recorded, want: []string{"stamp=1-us", "label=1-us!"}},
+		{name: "EarlierParamChanged", params: "region=eu", recorded: recorded},
+		{name: "OtherValueGiven", params: "stamp=2-us", recorded: recorded},
+		{name: "SameValueGiven", params: "stamp=1-us", recorded: recorded, want: []string{"label=1-us!"}},
+		{name: "DefinitionChanged", edit: strings.NewReplacer("}!", "}?"), recorded: recorded, want: []string{"stamp=1-us"}},
+		{name: "TypeChanged", edit: strings.NewReplacer("name: stamp", "name: stamp\n    type: string"), recorded: recorded},
+		{name: "NoValueRecorded", recorded: []string{"region=us"}},
+		{name: "ReadsTheRun", edit: strings.NewReplacer("}!", "}-${context.run.id}"), recorded: recorded, want: []string{"stamp=1-us"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			earlier, err := LoadYAML(context.Background(), []byte(source), DeferAllParamEvals())
+			require.NoError(t, err)
+			text := source
+			if tt.edit != nil {
+				text = tt.edit.Replace(source)
+			}
+			dag, err := LoadYAML(context.Background(), []byte(text), DeferAllParamEvals(), WithParams(tt.params))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, ReusableValues(dag, earlier, tt.recorded))
+		})
+	}
+
+	t.Run("BaseConfig", func(t *testing.T) {
+		t.Parallel()
+		load := func(eval string) *ir.DAG {
+			dag, err := LoadYAML(context.Background(), []byte("steps:\n  - run: echo step\n"), DeferAllParamEvals(),
+				WithBaseConfigContent([]byte("params:\n  - name: zone\n    eval: \""+eval+"\"\n")))
+			require.NoError(t, err)
+			return dag
+		}
+		assert.Equal(t, []string{"zone=z"}, ReusableValues(load("$(echo z)"), load("$(echo z)"), []string{"zone=z"}))
+		assert.Empty(t, ReusableValues(load("$(echo y)"), load("$(echo z)"), []string{"zone=z"}))
+	})
 }
 
 func TestToFloat64_RejectsUnsafeIntegerPrecision(t *testing.T) {

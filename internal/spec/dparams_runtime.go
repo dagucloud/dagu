@@ -113,21 +113,26 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 // the run's params: those params as given, and the values that the load
 // computed, so the run keeps the values that placed it.
 func StartParams(dag *ir.DAG) string {
-	return paramsWithValues(dag.GivenParams, dag.EvaluatedParams, dag.ParamsMap())
+	return ParamsWith(dag, slices.DeleteFunc(slices.Clone(dag.Params), func(param string) bool {
+		name, _, _ := strings.Cut(param, "=")
+		return !slices.Contains(dag.EvaluatedParams, name)
+	}))
 }
 
-// paramsWithValues returns the params given, as one text, with a value for each
-// of names that they do not set. A JSON payload stays one, as it was written.
-func paramsWithValues(given, names []string, values map[string]string) string {
-	text := strings.Join(given, " ")
-	pairs, err := parseOverridePairs("", given)
+// ParamsWith returns the params that dag was loaded with, as one text, and each
+// of values, written name=value, whose param they do not set. A JSON payload
+// stays one, as it was written.
+func ParamsWith(dag *ir.DAG, values []string) string {
+	text := strings.Join(dag.GivenParams, " ")
+	pairs, err := parseOverridePairs("", dag.GivenParams)
 	if err != nil {
 		return text // The load that reads the params reports the error.
 	}
 	added := make(map[string]any)
-	for _, name := range names {
+	for _, param := range values {
+		name, value, _ := strings.Cut(param, "=")
 		if !slices.ContainsFunc(pairs, func(pair paramPair) bool { return pair.Name == name }) {
-			added[name] = values[name]
+			added[name] = value
 		}
 	}
 	if len(added) == 0 {
@@ -154,6 +159,55 @@ func paramsWithValues(given, names []string, values map[string]string) string {
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, " ")
+}
+
+// ReusableValues returns, as name=value and in order, the values that an
+// earlier run computed and that a run of dag which reuses it takes over. source
+// is the definition of the earlier run and recorded are its params. dag is
+// loaded with DeferAllParamEvals, so it names every param that is to compute.
+//
+// A param takes its value over when its definition is as it was and so are the
+// values before it, which its eval may read. An eval that reads the run's dates
+// or context is for its own run.
+func ReusableValues(dag, source *ir.DAG, recorded []string) []string {
+	now, then := evalDefinitions(dag), evalDefinitions(source)
+	settled := dag.Params
+	var values []string
+	for _, param := range recorded {
+		if len(settled) > 0 && settled[0] == param {
+			settled = settled[1:]
+			continue
+		}
+		name, _, _ := strings.Cut(param, "=")
+		eval, _ := now[name]["eval"].(string)
+		if !slices.Contains(dag.DeferredParams, name) || !reflect.DeepEqual(now[name], then[name]) ||
+			cmnvalue.HasReferenceToNamespace(eval, "dates", "context") {
+			break
+		}
+		values = append(values, param)
+	}
+	return values
+}
+
+// evalDefinitions returns, by name, the params of dag and its base config that
+// have an eval, as written.
+func evalDefinitions(dag *ir.DAG) map[string]map[string]any {
+	if dag == nil {
+		return nil
+	}
+	defs := make(map[string]map[string]any)
+	base, _ := BaseConfigValues(dag.BaseConfigData)
+	documents, _ := Documents(dag.YamlData)
+	for _, document := range append([]map[string]any{base}, documents[:min(len(documents), 1)]...) {
+		params, _ := document["params"].([]any)
+		for _, param := range params {
+			def, _ := param.(map[string]any)
+			if name, ok := def["name"].(string); ok && def["eval"] != nil {
+				defs[name] = def
+			}
+		}
+	}
+	return defs
 }
 
 // ReloadRuntimeSnapshot reloads a DAG from its captured source with runtime

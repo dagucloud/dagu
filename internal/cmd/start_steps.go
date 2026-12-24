@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -12,7 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/intake"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // selectedSteps is the step selection of a `dagu start --only` run.
@@ -114,43 +115,6 @@ func withAllowChangedHint(refused *intake.RefusedStepsError) error {
 	return fmt.Errorf("%w; pass --allow-changed to reuse the changed steps anyway", refused)
 }
 
-// reuseUnchangedSteps turns a selection reusing selection.reuseFrom into the
-// steps to run, which intake.StepsToRun chooses, each other step carrying its
-// outputs from that run, whose work directory the run takes too. When no step
-// can be reused, or none changed, every step runs, from nothing.
-func reuseUnchangedSteps(ctx context.Context, repo *persis.DAGRunRepository, dag *ir.DAG, profile string, selection selectedSteps) (selectedSteps, error) {
-	attempt, err := repo.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, selection.reuseFrom))
-	if err != nil {
-		return selection, fmt.Errorf("failed to find dag-run %s for DAG %s: %w", selection.reuseFrom, dag.Name, err)
-	}
-	source, err := attempt.ReadStatus(ctx)
-	if err != nil {
-		return selection, fmt.Errorf("failed to read status for dag-run %s: %w", selection.reuseFrom, err)
-	}
-	if source.Status.IsActive() || source.Status == ir.NotStarted {
-		return selection, fmt.Errorf("dag-run %s is %s; steps are reused only from a finished run", source.DAGRunID, source.Status)
-	}
-	sourceDAG, err := attempt.ReadDAG(ctx)
-	if err != nil {
-		return selection, fmt.Errorf("failed to read the definition of dag-run %s: %w", selection.reuseFrom, err)
-	}
-	all := make([]string, 0, len(dag.Steps))
-	for _, step := range dag.Steps {
-		all = append(all, step.Name)
-	}
-	steps, err := intake.StepsToRun(dag, profile, sourceDAG, source)
-	if err != nil || len(steps) == 0 || len(steps) == len(all) {
-		return selectedSteps{steps: all}, nil
-	}
-	reused := make(map[string]string, len(all)-len(steps))
-	for _, name := range all {
-		if !slices.Contains(steps, name) {
-			reused[name] = selection.reuseFrom
-		}
-	}
-	return selectedSteps{steps: steps, outputsFrom: selection.reuseFrom, outputFrom: reused, reuseFrom: selection.reuseFrom}, nil
-}
-
 // parseOutputFrom parses --output-from entries of the form <step>=<run-id>.
 func parseOutputFrom(entries []string) (map[string]string, error) {
 	if len(entries) == 0 {
@@ -205,47 +169,76 @@ func parseStepOutputs(entries []string) (map[string]map[string]string, error) {
 	return outputs, nil
 }
 
+// resolveSelectedStepsDAG returns dag, whose evals were deferred, with its
+// parameters resolved from params and with what the flags of the command set on
+// it. A DAG without an eval is returned as it is.
+func resolveSelectedStepsDAG(ctx *Context, dag *ir.DAG, params string) (*ir.DAG, error) {
+	if len(dag.DeferredParams) == 0 {
+		return dag, nil
+	}
+	resolved, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{DAGsDir: ctx.namespaceDAGsDir()})
+	if err != nil {
+		return nil, err
+	}
+	resolved.Labels = dag.Labels
+	if !resolved.WorkingDirExplicit {
+		resolved.WorkingDir = dag.WorkingDir
+	}
+	return resolved, applyWorkerLabelsOverride(ctx, resolved)
+}
+
 // runSelectedSteps starts a new run of dag in which only the selected steps
-// execute. The run is seeded as a queued attempt and executed through the
-// retry path, which leaves the seeded skipped steps alone.
+// execute. dag is loaded with spec.DeferAllParamEvals, since the runs that the
+// selection names can give the values of its params. The run is seeded as a
+// queued attempt and executed through the retry path, which leaves the seeded
+// skipped steps alone.
 func runSelectedSteps(ctx *Context, dag *ir.DAG, dagRunID, params string, opts runOptions, selection selectedSteps) error {
 	repo := ctx.Persistence.DAGRunRepository
-	if selection.reuseFrom != "" {
-		var err error
-		if selection, err = reuseUnchangedSteps(ctx, repo, dag, opts.profileName, selection); err != nil {
-			return err
-		}
-	}
-	var (
-		source    *ir.DAGRunStatus
-		sourceDAG *ir.DAG
-	)
-	if selection.outputsFrom != "" {
-		attempt, err := repo.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, selection.outputsFrom))
-		if err != nil {
-			return fmt.Errorf("failed to find dag-run %s for DAG %s: %w", selection.outputsFrom, dag.Name, err)
-		}
-		source, err = attempt.ReadStatus(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to read status for dag-run %s: %w", selection.outputsFrom, err)
-		}
-		// A definition that cannot be read leaves the source steps unknown.
-		sourceDAG, _ = attempt.ReadDAG(ctx)
-	}
 	loaded, err := intake.LoadRunStepSources(ctx, repo, dag.Name, selection.outputFrom, nil)
 	if err != nil {
 		return err
 	}
-	plan, err := intake.PlanSelectedSteps(dag, opts.profileName, intake.StepSelection{
-		Steps:            selection.steps,
-		Source:           source,
-		SourceDefinition: sourceDAG,
-		FromRuns:         loaded.Sources,
-		Definitions:      loaded.Definitions,
-		Unavailable:      loaded.Unavailable,
-		Outputs:          selection.outputs,
-		AllowAllChanged:  selection.allowChanged,
-	})
+	sel := intake.StepSelection{
+		Steps:           selection.steps,
+		FromRuns:        loaded.Sources,
+		Definitions:     loaded.Definitions,
+		Unavailable:     loaded.Unavailable,
+		Outputs:         selection.outputs,
+		AllowAllChanged: selection.allowChanged,
+	}
+	if runID := cmp.Or(selection.reuseFrom, selection.outputsFrom); runID != "" {
+		attempt, err := repo.FindAttempt(ctx, ir.NewDAGRunRef(dag.Name, runID))
+		if err != nil {
+			return fmt.Errorf("failed to find dag-run %s for DAG %s: %w", runID, dag.Name, err)
+		}
+		if sel.Source, err = attempt.ReadStatus(ctx); err != nil {
+			return fmt.Errorf("failed to read status for dag-run %s: %w", runID, err)
+		}
+		// A definition that cannot be read leaves the source steps unknown.
+		sel.SourceDefinition, err = attempt.ReadDAG(ctx)
+		if err != nil && selection.reuseFrom != "" {
+			return fmt.Errorf("failed to read the definition of dag-run %s: %w", runID, err)
+		}
+	}
+	unevaluated := dag
+	if dag, err = resolveSelectedStepsDAG(ctx, unevaluated, sel.ReusedParams(unevaluated)); err != nil {
+		return err
+	}
+	if selection.reuseFrom != "" {
+		changed, err := sel.ReuseUnchangedSteps(dag, opts.profileName)
+		if err != nil {
+			return err
+		}
+		if sel.Source == nil {
+			if changed != "" {
+				_, _ = fmt.Fprintf(ctx.Command.ErrOrStderr(), "reusing no step from run %s: %s\n", selection.reuseFrom, changed)
+			}
+			if dag, err = resolveSelectedStepsDAG(ctx, unevaluated, spec.StartParams(unevaluated)); err != nil {
+				return err
+			}
+		}
+	}
+	plan, err := intake.PlanSelectedSteps(dag, opts.profileName, sel)
 	if err != nil {
 		return err
 	}
@@ -258,7 +251,7 @@ func runSelectedSteps(ctx *Context, dag *ir.DAG, dagRunID, params string, opts r
 		}
 	}
 	nodes, reused := plan.Nodes, plan.Reused
-	skipHandlers, err := intake.SelectionSkipsHandlers(dag, selection.steps)
+	skipHandlers, err := intake.SelectionSkipsHandlers(dag, sel.Steps)
 	if err != nil {
 		return err
 	}
@@ -269,7 +262,7 @@ func runSelectedSteps(ctx *Context, dag *ir.DAG, dagRunID, params string, opts r
 		Nodes:            nodes,
 		ReusedInputs:     reused,
 		SkipHandlers:     skipHandlers,
-		Source:           source,
+		Source:           sel.Source,
 		Params:           params,
 		TriggerType:      opts.triggerType,
 		TriggerActor:     opts.triggerActor,
