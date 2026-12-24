@@ -93,6 +93,8 @@ var errSandboxOnWorker = errors.New("a worker does not run a DAG run with a sand
 type Agent struct {
 	lock          sync.RWMutex
 	statusWriteMu sync.Mutex
+	// commandMu keeps a command from being answered twice at the same time.
+	commandMu sync.Mutex
 
 	// dry indicates if the agent is running in dry-run mode.
 	dry     bool
@@ -141,6 +143,9 @@ type Agent struct {
 
 	// plan is the execution plan for the DAG.
 	plan *runtime.Plan
+
+	// attempt is where the run is recorded, and gets its commands from.
+	attempt runstate.Attempt
 
 	// runnerDone includes startup and lifecycle handlers, before final status persistence.
 	runnerDone        chan struct{}
@@ -1020,6 +1025,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.lock.Lock()
 	a.runner = runner
 	a.plan = plan
+	a.attempt = attempt
 	stopRequested = a.stopRequest != nil || startupCtx.Err() != nil
 	a.lock.Unlock()
 	if stopRequested {
@@ -2099,10 +2105,6 @@ func (a *Agent) subRunResolver(ctx context.Context) output.SubRunResolver {
 
 // Status collects the current running status of the DAG and returns it.
 func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
-	return a.status(ctx, false)
-}
-
-func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 	// Lock to avoid race condition.
 	a.lock.RLock()
 	defer a.lock.RUnlock()
@@ -2171,20 +2173,14 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 		runnerStatus = ir.Running
 	}
 
-	var nodes []runtime.NodeData
-	var ids map[string]string
-	if withFailures && runnerStatus == ir.Running && a.runningAttemptLocked() != nil {
-		nodes, ids = a.runner.NodesWithFailures(a.plan)
-	} else {
-		nodes = a.plan.NodeData()
-	}
 	var opts []ir.StatusOption
 	if source != nil {
 		opts = append(opts, ir.WithRetriedRun(source))
 	}
 	opts = append(opts,
 		ir.WithFinishedAt(finishedAt),
-		transform.WithNodes(nodes),
+		transform.WithNodes(a.plan.NodeData()),
+		ir.WithAnswers(a.runner.Answers()),
 		ir.WithLogFilePath(a.logFile),
 		ir.WithWorkingDir(a.evaluatedWorkingDir),
 		ir.WithArchiveDir(a.artifactDir),
@@ -2229,13 +2225,6 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 			a.plan.StartAt(),
 			opts...,
 		)
-	if len(ids) != 0 && !status.RetryDisabled && !status.Ephemeral {
-		for _, node := range status.Nodes {
-			if node.Status == ir.NodeFailed {
-				node.FailureID = ids[node.Step.Name]
-			}
-		}
-	}
 	a.maskStatusSecrets(&status)
 	return status
 }
@@ -2667,9 +2656,11 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			}
 			return
 		case <-ticker.C:
-			if cancelled, _ := attempt.CancelRequested(ctx); cancelled {
+			stop, commands, _ := attempt.Commands(ctx)
+			if stop {
 				a.stopChildren(ctx, syscall.SIGTERM, true)
 			}
+			_ = a.answerCommands(ctx, attempt, commands)
 		}
 	}
 }
@@ -2726,59 +2717,46 @@ var (
 	stopRe   = regexp.MustCompile(`^/stop[/]?$`)
 )
 
-const (
-	maxRetryRequestBytes = 64 << 10
-	retryDecisionTimeout = 2 * time.Second
-)
+// commandTimeout is how long the run waits for the decision on a command. A
+// command without one stays in the control log for the next look.
+const commandTimeout = 2 * time.Second
 
-// runningAttemptLocked returns the runner of a local root attempt whose steps
-// can be retried while it runs, or nil. The caller holds a.lock.
-func (a *Agent) runningAttemptLocked() *runtime.Runner {
-	if a.stopRequest != nil || !a.parentDAGRun.Zero() || dispatch.IsRemoteWorkerID(a.workerID) ||
-		a.dagRunAttemptID == "" ||
-		(a.retryTarget != nil && (a.retryTarget.RetryDisabled || a.retryTarget.Ephemeral)) {
+// takeCommands reads the control log now and does what it asks.
+func (a *Agent) takeCommands(ctx context.Context) error {
+	a.lock.RLock()
+	attempt := a.attempt
+	a.lock.RUnlock()
+	stop, commands, err := attempt.Commands(ctx)
+	if stop {
+		a.requestStop(ctx, syscall.SIGTERM, true)
+	}
+	return errors.Join(err, a.answerCommands(ctx, attempt, commands))
+}
+
+// answerCommands answers the commands of the control log, and removes those
+// whose answer is saved.
+func (a *Agent) answerCommands(ctx context.Context, attempt runstate.Attempt, commands []dagrun.Command) error {
+	if len(commands) == 0 {
 		return nil
 	}
-	return a.runner
-}
-
-// handleStepRetry retries a step of the running attempt, or answers with a
-// conflict when the attempt cannot retry it.
-func (a *Agent) handleStepRetry(w http.ResponseWriter, r *http.Request) {
-	var req runtime.StepRetryRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRetryRequestBytes)).Decode(&req); err != nil {
-		http.Error(w, "Invalid retry request", http.StatusBadRequest)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), retryDecisionTimeout)
-	defer cancel()
-	if !a.retryStep(ctx, req) {
-		http.Error(w, "Step retry unavailable", http.StatusConflict)
-		return
-	}
-	w.WriteHeader(http.StatusAccepted)
-}
-
-// retryStep reports whether the running attempt accepted the retry.
-func (a *Agent) retryStep(ctx context.Context, req runtime.StepRetryRequest) bool {
+	a.commandMu.Lock()
+	defer a.commandMu.Unlock()
 	a.lock.RLock()
-	runner, plan := a.runningAttemptLocked(), a.plan
-	owned := req.Run == ir.NewDAGRunRef(a.dag.Name, a.dagRunID) && req.AttemptID == a.dagRunAttemptID
+	runner, plan := a.runner, a.plan
 	a.lock.RUnlock()
-	if runner == nil || plan == nil || !owned {
-		return false
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	var answered []dagrun.Command
+	var errs []error
+	for _, cmd := range commands {
+		if err := runner.AnswerCommand(ctx, plan, cmd); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		answered = append(answered, cmd)
 	}
-	if req.SubRunID == "" {
-		return runner.RetryFailedStep(ctx, plan, req.StepName, req.FailureID)
-	}
-	err := runner.RetryChildStep(ctx, plan, req, func(ctx context.Context) bool {
-		child, err := a.dagRunMgr.FindSubDAGRunStatus(ctx, req.Run, req.SubRunID)
-		return err == nil && req.MatchesChild(child)
-	})
-	if err != nil {
-		logger.Info(ctx, "Child step retry refused", tag.SubRunID(req.SubRunID), tag.Error(err))
-	}
-	return err == nil
+	errs = append(errs, attempt.RemoveCommands(ctx, answered))
+	return errors.Join(errs...)
 }
 
 // HandleHTTP handles HTTP requests via unix socket.
@@ -2788,7 +2766,7 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 		switch {
 		case r.Method == http.MethodGet && statusRe.MatchString(r.URL.Path):
 			// Return the current status of the dag-run.
-			dagStatus := a.status(ctx, true)
+			dagStatus := a.Status(ctx)
 			dagStatus.Status = ir.Running
 			statusJSON, err := json.Marshal(dagStatus)
 			if err != nil {
@@ -2800,8 +2778,16 @@ func (a *Agent) HandleHTTP(ctx context.Context) sock.HTTPHandlerFunc {
 			// read the socket, so no field of the response holds a secret of
 			// the run (Spec 103).
 			_, _ = w.Write([]byte(a.maskSecrets(string(statusJSON))))
-		case r.Method == http.MethodPost && r.URL.Path == "/retry":
-			a.handleStepRetry(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == runtime.CommandsPath:
+			err := a.takeCommands(ctx)
+			if errors.Is(err, dagrun.ErrStepsEnded) {
+				_, _ = w.Write([]byte(runtime.StepsEndedReply))
+				return
+			}
+			if err != nil {
+				logger.Info(ctx, "Commands wait for the next look at the control log", tag.Error(err))
+			}
+			_, _ = w.Write([]byte("OK"))
 		case r.Method == http.MethodPost && stopRe.MatchString(r.URL.Path):
 			// Handle Stop request for the dag-run. The stop is recorded
 			// before the reply, so a run still starting up when the caller
@@ -2939,9 +2925,17 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 		SkipWaits:            a.skipWaits,
 		KeepWaits:            a.keepWaits,
 	}
-	if attempt != nil && cfg.DAGRunIsRoot {
+	if attempt != nil {
+		cfg.AttemptID = a.dagRunAttemptID
+		cfg.SaveStatus = func(ctx context.Context) error {
+			_, err := a.recordCurrentStatus(ctx, attempt)
+			return err
+		}
+		cfg.ChildStatus = func(ctx context.Context, runID string) (*ir.DAGRunStatus, error) {
+			return a.dagRunMgr.FindSubDAGRunStatus(ctx, a.rootDAGRun, runID)
+		}
 		cfg.CheckAttemptStop = func(ctx context.Context) (bool, error) {
-			stopped, err := attempt.CancelRequested(ctx)
+			stopped, _, err := attempt.Commands(ctx)
 			if stopped {
 				// Do not wait for cleanup: the graph loop has to finish first.
 				a.requestStop(ctx, syscall.SIGTERM, true)

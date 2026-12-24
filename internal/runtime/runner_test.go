@@ -4755,13 +4755,13 @@ func TestRunner_RetryPolicyDefaults(t *testing.T) {
 	assert.Equal(t, 1, node.State().RetryCount)
 }
 
-func TestAttemptRetryChecks(t *testing.T) {
+func TestRerunChecks(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
 	for _, mode := range []string{"precondition", "route", "downstream", "joined-output", "new-output"} {
 		t.Run(mode, func(t *testing.T) {
-			r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			r := setupRunner(t, withTimeout(10*time.Second))
 			steps := []ir.Step{
 				successStep("A"),
 				newStep("B", withDepends("A"), withScript("echo B >> runs; if test -f fixed; then exit 0; fi; exit 1")),
@@ -4798,12 +4798,11 @@ func TestAttemptRetryChecks(t *testing.T) {
 			go func() { done <- r.runner.Run(ctx, plan, nil) }()
 			var id string
 			require.Eventually(t, func() bool {
-				_, ids := r.runner.NodesWithFailures(plan)
-				id = ids["B"]
+				id = failureOf(plan, "B")
 				return id != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
 			}, 5*time.Second, 10*time.Millisecond)
 			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
-			require.True(t, r.runner.RetryFailedStep(ctx, p.Plan, "B", id))
+			require.Empty(t, r.rerun(ctx, plan, "B", id).Reason)
 			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
 			runErr := <-done
 			b := plan.GetNodeByName("B")
@@ -4824,14 +4823,13 @@ func TestAttemptRetryChecks(t *testing.T) {
 	}
 }
 
-func TestAttemptRetryPushBack(t *testing.T) {
+func TestRerunPushBack(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
 	for _, mode := range []string{"reopen", "fail", "stop", "stop-running"} {
 		t.Run(mode, func(t *testing.T) {
 			r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
-				cfg.DAGRunIsRoot = true
 				cfg.MaxActiveSteps = 1
 			})
 			dir := t.TempDir()
@@ -4861,13 +4859,12 @@ while [ -f hold ]; do sleep 0.05; done`)),
 			go func() { done <- r.runner.Run(ctx, plan, nil) }()
 			var failure string
 			require.Eventually(t, func() bool {
-				_, ids := r.runner.NodesWithFailures(plan)
-				failure = ids["B"]
+				failure = failureOf(plan, "B")
 				return failure != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
 			}, 5*time.Second, 10*time.Millisecond)
 			require.Equal(t, ir.NodeAborted, plan.GetNodeByName("review").Status())
 			log := plan.GetNodeByName("B").GetStdout()
-			require.True(t, r.runner.RetryFailedStep(ctx, plan, "B", failure))
+			require.Empty(t, r.rerun(ctx, plan, "B", failure).Reason)
 			hold := filepath.Join(dir, "hold")
 			switch mode {
 			case "stop":
@@ -4931,13 +4928,13 @@ while [ -f hold ]; do sleep 0.05; done`)),
 	}
 }
 
-func TestAttemptRetryLastFailure(t *testing.T) {
+func TestRerunLastFailure(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
 	for _, mode := range []string{"untouched", "recover-B"} {
 		t.Run(mode, func(t *testing.T) {
-			r := setupRunner(t, withMaxActiveRuns(1), withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			r := setupRunner(t, withMaxActiveRuns(1), withTimeout(10*time.Second))
 			steps := []ir.Step{
 				newStep("A", withScript("exit 17")),
 				newStep("B", withScript("test -f fixed || exit 23")),
@@ -4955,12 +4952,11 @@ func TestAttemptRetryLastFailure(t *testing.T) {
 			go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
 			var id string
 			require.Eventually(t, func() bool {
-				_, ids := r.runner.NodesWithFailures(p.Plan)
-				id = ids["B"]
+				id = failureOf(p.Plan, "B")
 				return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
 			}, 5*time.Second, 10*time.Millisecond)
 			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
-			require.True(t, r.runner.RetryFailedStep(ctx, p.Plan, "B", id))
+			require.Empty(t, r.rerun(ctx, p.Plan, "B", id).Reason)
 			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
 			require.ErrorContains(t, <-done, "exit status 17")
 			require.Equal(t, ir.NodeSucceeded, p.GetNodeByName("B").Status())
@@ -4968,7 +4964,7 @@ func TestAttemptRetryLastFailure(t *testing.T) {
 	}
 }
 
-func TestAttemptRetryJoin(t *testing.T) {
+func TestRerunJoin(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
@@ -4980,7 +4976,7 @@ func TestAttemptRetryJoin(t *testing.T) {
 		{[]string{"B", "C"}, ir.NodeAborted},
 	} {
 		t.Run(strings.Join(tc.parents, ","), func(t *testing.T) {
-			r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			r := setupRunner(t, withTimeout(10*time.Second))
 			gate := &ir.Condition{Condition: "no", Expected: "yes"}
 			steps := []ir.Step{
 				successStep("A"),
@@ -5000,14 +4996,13 @@ func TestAttemptRetryJoin(t *testing.T) {
 			go func() { done <- r.runner.Run(ctx, plan, nil) }()
 			var id string
 			require.Eventually(t, func() bool {
-				_, ids := r.runner.NodesWithFailures(plan)
-				id = ids["B"]
+				id = failureOf(plan, "B")
 				return id != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
 			}, 5*time.Second, 10*time.Millisecond)
 			join := plan.GetNodeByName("D")
 			require.Equal(t, tc.before, join.Status())
 			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
-			require.True(t, r.runner.RetryFailedStep(ctx, plan, "B", id))
+			require.Empty(t, r.rerun(ctx, plan, "B", id).Reason)
 			require.Eventually(t, func() bool {
 				return plan.GetNodeByName("B").Status() == ir.NodeSucceeded
 			}, 5*time.Second, 10*time.Millisecond)
@@ -5023,11 +5018,11 @@ func TestAttemptRetryJoin(t *testing.T) {
 	}
 }
 
-func TestAttemptRetryBudget(t *testing.T) {
+func TestRerunBudget(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
-	r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+	r := setupRunner(t, withTimeout(10*time.Second))
 	steps := []ir.Step{
 		newStep("B", withScript("echo B >> runs; exit 1"), withRetryPolicy(1, time.Millisecond)),
 		newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
@@ -5039,13 +5034,12 @@ func TestAttemptRetryBudget(t *testing.T) {
 	var id string
 	for range 2 {
 		require.Eventually(t, func() bool {
-			_, ids := r.runner.NodesWithFailures(p.Plan)
-			return ids["B"] != "" && ids["B"] != id
+			failure := failureOf(p.Plan, "B")
+			return failure != "" && failure != id
 		}, 4*time.Second, 10*time.Millisecond)
 		if id == "" {
-			_, ids := r.runner.NodesWithFailures(p.Plan)
-			id = ids["B"]
-			require.True(t, r.runner.RetryFailedStep(ctx, p.Plan, "B", id))
+			id = failureOf(p.Plan, "B")
+			require.Empty(t, r.rerun(ctx, p.Plan, "B", id).Reason)
 		}
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
@@ -5056,25 +5050,32 @@ func TestAttemptRetryBudget(t *testing.T) {
 	require.Equal(t, 1, p.GetNodeByName("B").GetRetryCount())
 }
 
-func TestAttemptRetryDispatchFailure(t *testing.T) {
+// An accepted rerun that cannot start gives the step its failure back, as if
+// nobody had asked. One whose answer was not saved starts once it is.
+func TestRerunNotStarted(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
-	for _, mode := range []string{"read", "durable-stop", "queued-stop", "timeout", "recover"} {
+	for _, mode := range []string{"durable-stop", "queued-stop", "timeout", "save-fails"} {
 		t.Run(mode, func(t *testing.T) {
 			th := test.Setup(t)
 			attempt := createLiveRootAttempt(t, th, th.DAG(t, "steps:\n  - run: echo hold\n").DAG, "dispatch")
-			errRead := errors.New("stop marker unavailable")
 			var stop func()
 			// atDispatch tells whether the accepted retry of B waits to start.
 			var atDispatch func() bool
-			readFailed := false
+			saveFailed := false
 			r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
-				cfg.DAGRunIsRoot = true
 				cfg.MaxActiveSteps = 1
 				switch mode {
-				case "recover":
+				case "save-fails":
 					cfg.MaxActiveSteps = 2
+					cfg.SaveStatus = func(context.Context) error {
+						if saveFailed {
+							return nil
+						}
+						saveFailed = true
+						return errors.New("disk full")
+					}
 				case "timeout":
 					cfg.Timeout = time.Second
 				}
@@ -5082,17 +5083,10 @@ func TestAttemptRetryDispatchFailure(t *testing.T) {
 					if !atDispatch() {
 						return false, nil
 					}
-					switch mode {
-					case "durable-stop":
+					if mode == "durable-stop" {
 						stop()
-						return true, nil
-					case "read", "recover":
-						if !readFailed {
-							readFailed = true
-							return false, errRead
-						}
 					}
-					return false, nil
+					return mode == "durable-stop", nil
 				}
 			})
 			steps := []ir.Step{
@@ -5132,15 +5126,17 @@ func TestAttemptRetryDispatchFailure(t *testing.T) {
 			}()
 			var id string
 			require.Eventually(t, func() bool {
-				_, ids := r.runner.NodesWithFailures(p.Plan)
-				id = ids["B"]
+				id = failureOf(p.Plan, "B")
 				return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
 			}, 5*time.Second, 10*time.Millisecond)
 			original := p.GetNodeByName("B").State()
 			child := p.GetNodeByName("D")
 			child.SetBypassPreconditions(true)
 			blocked := child.State()
-			require.True(t, r.runner.RetryFailedStep(ctx, p.Plan, "B", id))
+			if mode == "save-fails" {
+				require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
+			}
+			require.Empty(t, r.rerun(ctx, p.Plan, "B", id).Reason)
 			if mode == "queued-stop" {
 				// C owns the only slot. Persist the same snapshot as a
 				// sibling progress update, then repair it without cleanup.
@@ -5159,19 +5155,9 @@ func TestAttemptRetryDispatchFailure(t *testing.T) {
 				require.Equal(t, original.Error.Error(), repaired.Nodes[0].Error)
 				require.Equal(t, stringutil.FormatTime(original.FinishedAt), repaired.Nodes[0].FinishedAt)
 				require.Equal(t, ir.NodeFailed, saved.Nodes[0].Status)
+				require.True(t, saved.Nodes[0].RetryQueued)
 				require.Equal(t, original.Stdout, repaired.Nodes[0].Stdout)
 				stop()
-			}
-			if mode == "recover" {
-				var fresh string
-				require.Eventually(t, func() bool {
-					_, ids := r.runner.NodesWithFailures(p.Plan)
-					fresh = ids["B"]
-					return fresh != "" && fresh != id
-				}, time.Second, 10*time.Millisecond)
-				require.False(t, r.runner.RetryFailedStep(ctx, p.Plan, "B", id))
-				require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
-				require.True(t, r.runner.RetryFailedStep(ctx, p.Plan, "B", fresh))
 			}
 			if mode != "timeout" {
 				require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
@@ -5180,13 +5166,13 @@ func TestAttemptRetryDispatchFailure(t *testing.T) {
 			<-reported
 			count, readErr := os.ReadFile(filepath.Join(p.workDir, "count"))
 			require.NoError(t, readErr)
-			if mode == "recover" {
+			if mode == "save-fails" {
+				require.True(t, saveFailed)
 				require.NoError(t, err)
 				require.Equal(t, "B\nB\nD\n", string(count))
 				require.Equal(t, ir.Succeeded, r.runner.Status(ctx, p.Plan))
 				require.Zero(t, r.runner.GetMetrics()["failedNodes"])
-				require.Len(t, failures, 2)
-				require.Equal(t, 1, restored)
+				require.Len(t, failures, 1)
 				return
 			}
 			require.Equal(t, "B\n", string(count))
@@ -5223,13 +5209,12 @@ func TestAttemptRetryDispatchFailure(t *testing.T) {
 // The dispatch of an accepted retry is refused because the store holds a stop
 // that the run has not seen yet. The failure stands, so it blocks a step whose
 // other dependency ends later.
-func TestAttemptRetryRefused(t *testing.T) {
+func TestRerunDropped(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
 	var retryQueued func() bool
 	r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
-		cfg.DAGRunIsRoot = true
 		cfg.MaxActiveSteps = 2
 		cfg.CheckAttemptStop = func(context.Context) (bool, error) { return retryQueued(), nil }
 	})
@@ -5247,11 +5232,10 @@ func TestAttemptRetryRefused(t *testing.T) {
 	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
 	var id string
 	require.Eventually(t, func() bool {
-		_, ids := r.runner.NodesWithFailures(p.Plan)
-		id = ids["A"]
+		id = failureOf(p.Plan, "A")
 		return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
 	}, 5*time.Second, 10*time.Millisecond)
-	require.True(t, r.runner.RetryFailedStep(ctx, p.Plan, "A", id))
+	require.Empty(t, r.rerun(ctx, p.Plan, "A", id).Reason)
 	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "end_c"), nil, 0600))
 	require.Eventually(t, func() bool { return failed.Status() == ir.NodeFailed }, 5*time.Second, 10*time.Millisecond)
 	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "end_b"), nil, 0600))
@@ -5260,13 +5244,13 @@ func TestAttemptRetryRefused(t *testing.T) {
 	require.ErrorIs(t, p.GetNodeByName("D").Error(), runtime.ErrUpstreamFailed)
 }
 
-func TestRetryFailedStep(t *testing.T) {
+func TestRerunStep(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
 	}
 	for _, tc := range []string{"recover", "independent failure", "consumed", "stop", "finish", "fail again", "blocked join", "race finish", "race stop"} {
 		t.Run(tc, func(t *testing.T) {
-			r := setupRunner(t, withTimeout(10*time.Second), withDAGAutoRetry(0, 0, true))
+			r := setupRunner(t, withTimeout(10*time.Second))
 			steps := []ir.Step{
 				newStep("A", withScript("echo A >> runs")),
 				newStep("B", withDepends("A"), withOutput("RESULT"), withScript("echo B >> runs; if test -f fixed; then echo new; else echo old; exit 1; fi")),
@@ -5295,17 +5279,15 @@ func TestRetryFailedStep(t *testing.T) {
 					(tc != "independent failure" || status("E") == ir.NodeFailed)
 			}, 5*time.Second, 10*time.Millisecond)
 			start := p.GetNodeByName("C").State().StartedAt
-			token := func() string {
-				_, ids := r.runner.NodesWithFailures(p.Plan)
-				return ids["B"]
-			}
-			if tc == "consumed" {
-				require.Empty(t, token())
-			} else {
-				require.Eventually(t, func() bool { return token() != "" }, time.Second, 10*time.Millisecond)
-			}
+			token := func() string { return failureOf(p.Plan, "B") }
 			id := token()
-			retry := func() bool { return r.runner.RetryFailedStep(ctx, p.Plan, "B", id) }
+			answer := func() ir.CommandAnswer { return r.rerun(ctx, p.Plan, "B", id) }
+			retry := func() bool { return answer().Verdict == ir.CommandApplied }
+			if tc == "consumed" {
+				refused := answer()
+				require.Equal(t, dagrun.RefusedConsumed, refused.Reason)
+				require.Equal(t, "D", refused.Blocker)
+			}
 			if tc == "stop" {
 				r.runner.Signal(ctx, p.Plan, syscall.SIGTERM, nil, false)
 			}
