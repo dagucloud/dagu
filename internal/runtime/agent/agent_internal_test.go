@@ -345,18 +345,15 @@ func TestWithDeclaredValuesUnresolvedSecret(t *testing.T) {
 		runtime.WithSecrets([]string{"PASSWORD=parent-password"}))
 	inherited := runtime.GetDAGContext(caller).InheritedEnvs()
 	caller = runtime.WithEnv(caller, runtime.NewEnv(caller, ir.Step{Name: "call"}))
-	child := &ir.DAG{Name: "child", Secrets: []secretref.Ref{{Name: "PASSWORD"}}}
+	child := &ir.DAG{Name: "child", Env: []string{"PASSWORD=${PASSWORD}"}, Secrets: []secretref.Ref{{Name: "PASSWORD"}}}
 	ctx := runtime.NewContext(caller, child, "child-run", "", runtime.WithInheritedEnvs(inherited))
-	newContext := func(dag *ir.DAG, _ []string) context.Context {
-		return runtime.NewContext(caller, dag, "child-run", "")
-	}
 
-	got, err := runtime.ResolveString(withDeclaredValues(ctx, nil, nil, newContext), "${PASSWORD}", cmnvalue.ExecutorConfigField("ssh"))
+	got, err := runtime.ResolveString(withDeclaredValues(ctx, nil, nil, nil), "${PASSWORD}", cmnvalue.ExecutorConfigField("ssh"))
 	require.NoError(t, err)
 	require.Equal(t, "${PASSWORD}", got)
 }
 
-// A value given to a child run outranks its env entry, so no entry reads the
+// A value given to a child run outranks its env entry, so no field reads the
 // caller's value of that name.
 func TestWithDeclaredValuesGiven(t *testing.T) {
 	t.Parallel()
@@ -366,17 +363,14 @@ func TestWithDeclaredValuesGiven(t *testing.T) {
 	caller = runtime.WithEnv(caller, runtime.NewEnv(caller, ir.Step{Name: "call"}))
 	child := &ir.DAG{Name: "child", Env: []string{"TOKEN=${TOKEN}", "AUTH=bearer-${TOKEN}"}}
 	given := []string{"TOKEN=given"}
-	newContext := func(dag *ir.DAG, _ []string) context.Context {
-		return runtime.NewContext(caller, dag, "child-run", "", runtime.WithEnvVars(given...))
-	}
+	ctx := runtime.NewContext(caller, child, "child-run", "", runtime.WithEnvVars(given...))
 
-	ctx := withDeclaredValues(newContext(child, nil), nil, given, newContext)
-	got, err := runtime.ResolveString(ctx, "${AUTH}", cmnvalue.ExecutorConfigField("ssh"))
+	got, err := runtime.ResolveString(withDeclaredValues(ctx, nil, given, nil), "${AUTH}", cmnvalue.ExecutorConfigField("ssh"))
 	require.NoError(t, err)
 	require.Equal(t, "bearer-given", got)
 }
 
-// An env entry of a child run that reads an output of its caller which was
+// An env entry of a child run that takes over an output of its caller which was
 // restored masked does not hide that from the field that reads the entry.
 func TestWithDeclaredValuesMaskedOutput(t *testing.T) {
 	t.Parallel()
@@ -385,13 +379,11 @@ func TestWithDeclaredValuesMaskedOutput(t *testing.T) {
 	env := runtime.NewEnv(caller, ir.Step{Name: "call"})
 	env.Scope = env.Scope.WithStepOutputs(map[string]string{"LOGIN": "*******"}, "login", "LOGIN")
 	caller = runtime.WithEnv(caller, env)
-	newContext := func(dag *ir.DAG, _ []string) context.Context {
-		return runtime.NewContext(caller, dag, "child-run", "")
-	}
-	child := &ir.DAG{Name: "child", Env: []string{"TOKEN=${LOGIN}"}}
+	child := &ir.DAG{Name: "child", Env: []string{"LOGIN=${LOGIN}"}}
+	ctx := runtime.NewContext(caller, child, "child-run", "")
 
-	ctx := cmnvalue.TrackMaskedReads(withDeclaredValues(newContext(child, nil), nil, nil, newContext))
-	_, err := runtime.ResolveString(ctx, "${TOKEN}", cmnvalue.ExecutorConfigField("ssh"))
+	ctx = cmnvalue.TrackMaskedReads(withDeclaredValues(ctx, nil, nil, nil))
+	_, err := runtime.ResolveString(ctx, "${LOGIN}", cmnvalue.ExecutorConfigField("ssh"))
 	require.NoError(t, err)
 	require.Error(t, cmnvalue.MaskedRead(ctx))
 }

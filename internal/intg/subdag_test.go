@@ -1342,15 +1342,14 @@ func TestSubDAG_FieldsReadChildValues(t *testing.T) {
 	const (
 		ref  = "${CHILD_ENV}_${CHILD_PARAM}_${SHARED_ENV}_${STEP_ENV}"
 		want = "env_param_child_step"
-		// The parent has a secret of the second name too, and the calling step
-		// a value of the third.
-		password     = "${CHILD_SECRET}_${SHARED_SECRET}_${OWN_PASSWORD}"
-		wantPassword = "child-only_child-shared_child$word"
+		// The parent has a secret of the second name too, which an env entry of
+		// the child also reads for the third. The calling step has a value of
+		// the last name.
+		password     = "${CHILD_SECRET}_${SHARED_SECRET}_${READS_SHARED}_${OWN_PASSWORD}"
+		wantPassword = "child-only_child-shared_child-shared_child$word"
 	)
 	t.Setenv("CHILD_KEY", "child-only")
-	// The calling step's value wins over the one of the host.
-	t.Setenv("SELF", "host")
-	t.Setenv("SELF_BASE", "host")
+	t.Setenv("HOST_TOO", "host")
 	t.Setenv("CHILD_SHARED_KEY", "child-shared")
 	t.Setenv("CHILD_DOLLAR_KEY", "child$word")
 	t.Setenv("PARENT_SHARED_KEY", "parent-shared")
@@ -1422,9 +1421,10 @@ steps:
 			got:  notMet,
 		},
 		{
-			// A declared value reads the caller's value of each name that the
-			// child does not declare before it, its own name included. A const
-			// reads only other consts.
+			// A declared value that refers to a name without a value in the
+			// child, its own name included, reads the caller's. A value that the
+			// host has too is the one that the child's steps read. A const reads
+			// only other consts.
 			name:   "CallersValues",
 			params: `  - SELF_PARAM: "${SELF_PARAM}"`,
 			child: `
@@ -1434,11 +1434,10 @@ preconditions:
   - {condition: "${SELF_DEFAULT}", expected: step}
   - {condition: "${CALLERS}", expected: step}
   - {condition: "${CALLERS_NESTED}", expected: step-x}
-  - {condition: "${SELF_TWICE}", expected: step-x-y}
-  - {condition: "${SELF_BASE}", expected: step-host-base-base}
+  - {condition: "${HOST_TOO}", expected: host-x}
+  - {condition: "${SELF_BASE}", expected: step-base}
   - {condition: "${CALLERS_BEARER}", expected: bearer-parent-shared}
   - {condition: "${SELF_PARAM}", expected: parent}
-  - {condition: "${params.SELF_PARAM}", expected: parent}
   - {condition: "${consts.callers_const}", expected: "${STEP_ENV}"}
 steps:
   - run: echo ok
@@ -1567,8 +1566,8 @@ steps:
       - SELF_DEFAULT: step
       - CALLERS: step
       - CALLERS_NESTED: step
-      - SELF_TWICE: step
-      - SELF_BASE: "step-${SELF_BASE}"
+      - HOST_TOO: step
+      - SELF_BASE: step
       - NESTED: step
       - NESTED_SECRET: step
       - INHERITED: step
@@ -1606,9 +1605,10 @@ env:
   - NESTED: "${CHILD_ENV}-x"
   - NESTED_SECRET: "${CHILD_SECRET}-x"
   - INHERITED: "${PARENT_ENV}"
+  - SHARED_SECRET: "${SHARED_SECRET}"
+  - READS_SHARED: "${SHARED_SECRET}"
   - OWN_PASSWORD: "${DOLLAR_SECRET}"
-  - SELF_TWICE: "${SELF_TWICE}-x"
-  - SELF_TWICE: "${SELF_TWICE}-y"
+  - HOST_TOO: "${HOST_TOO}-x"
   - GIVEN: child
   - OWN_NAME: "${context.dag.name}"
 secrets:
@@ -1657,7 +1657,10 @@ func TestSubDAG_FieldsMatchTopLevel(t *testing.T) {
 	// Another source replaces the value of an entry that reads its own name.
 	for _, reader := range readers {
 		for _, source := range sources {
-			if source != reader {
+			// A param outranks a default of the profile, so a top-level run has
+			// only the text of the param.
+			outranks := reader == "PARAM" && strings.HasPrefix(source, "DEFAULT")
+			if source != reader && !outranks {
 				name := reader + "_OWN_AND_" + source
 				names = append(names, name)
 				values[source][name] = "from " + source

@@ -1076,6 +1076,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if payload.paramsJSON != nil {
 		contextOpts = append(contextOpts, runtime.WithParamsJSON(*payload.paramsJSON))
 	}
+	if len(a.inheritedEnvs) > 0 {
+		contextOpts = append(contextOpts, runtime.WithInheritedEnvs(a.inheritedEnvs))
+	}
 	if a.identitySource != nil && a.statusPusher != nil {
 		a.identitySource = reportedIdentities{Source: a.identitySource, report: func(ctx context.Context, step string, retry int) error {
 			return a.reportStepOnce(ctx, attempt, step, retry)
@@ -1153,10 +1156,10 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if a.logWriterFactory != nil {
 		contextOpts = append(contextOpts, runtime.WithLogWriterFactory(a.logWriterFactory))
 	}
-	ctx = runtime.NewContext(ctx, a.dag, a.dagRunID, a.logFile, append(contextOpts, runtime.WithInheritedEnvs(a.inheritedEnvs))...)
-	ctx = withDeclaredValues(ctx, payload.params, slices.Concat(profileValues.all(), a.extraEnvs), func(dag *ir.DAG, params []string) context.Context {
-		return runtime.NewContext(ctx, dag, a.dagRunID, a.logFile, append(contextOpts, runtime.WithParams(params))...)
-	})
+	ctx = runtime.NewContext(ctx, a.dag, a.dagRunID, a.logFile, contextOpts...)
+	ctx = withDeclaredValues(ctx, payload.params, slices.Concat(
+		profileValues.defaultEnvs, profileValues.selectedEnvs, profileValues.allSecrets(), a.extraEnvs,
+	), secretEnvs)
 	// Set even when empty, so an in-process child never reads its parent's.
 	ctx = sshconn.WithSecretValues(ctx, credentials)
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
@@ -2955,10 +2958,6 @@ type resolvedProfileValues struct {
 	selectedSecrets []string
 }
 
-func (v resolvedProfileValues) all() []string {
-	return slices.Concat(v.defaultEnvs, v.defaultSecrets, v.selectedEnvs, v.selectedSecrets)
-}
-
 func (v resolvedProfileValues) allSecrets() []string {
 	out := make([]string, 0, len(v.defaultSecrets)+len(v.selectedSecrets))
 	out = append(out, v.defaultSecrets...)
@@ -3204,49 +3203,51 @@ func (a *Agent) buildSecretBaseDirs(ctx context.Context, envScope *cmnvalue.EnvS
 
 // withDeclaredValues returns ctx with the environment in which the DAG's own
 // fields resolve. A child run in this process starts with the environment of
-// the step that calls it. What the child declares goes on top, with the values
-// of a top-level run that has the caller's environment above the host's. The
-// order of a top-level run is:
+// the step that calls it. Here a name that the child or its run declares gets
+// the value that the child's steps read, so only the other names come from the
+// caller. A value such as https://${HOST} may still refer to one of those, and
+// the field that reads the value resolves it.
 //
-//  1. Loading resolves the env: entries of the base config, each on those
-//     before it, and own entries, each on the params and the own entries before
-//     it. A param default stays as written.
-//  2. The run starts with the defaults of the profile, then the params, then
-//     the env: entries of the base config, own entries, and dotenv values, each
-//     resolved on what is there so far.
-//  3. The selected profile, values given to the run, and secrets go on top.
-//
-// A reference without a value at its turn stays, and the field that reads it
-// resolves it on all of them. So the child's declarations never read the
-// caller's value of a name that one of them replaces, whatever their order. A
-// name keeps the caller's value only if each of its declarations builds on it,
-// as PATH: /opt/bin:${PATH} does.
-//
-// params are those of the run, and values the ones that its profile and its
-// caller give it. newContext does steps 2 and 3: it creates the context of the
-// run for a DAG with other params and env, and without the caller's environment.
-func withDeclaredValues(ctx context.Context, params, values []string, newContext func(dag *ir.DAG, params []string) context.Context) context.Context {
+// Besides the env of the DAG, the run declares its params, the values given by
+// its profile and caller, and the secrets that have a value.
+func withDeclaredValues(ctx context.Context, params, given, secrets []string) context.Context {
 	rCtx := runtime.GetDAGContext(ctx)
 	env, ok := runtime.LookupEnv(ctx)
 	if !ok || env.DAGRunID == rCtx.DAGRunID {
 		return ctx
 	}
 	child, dag := rCtx.DAG, *env.DAG
+	// declared holds the names, each with whether it has a value.
+	declared := make(map[string]bool)
+	for name := range stringutil.KeyValuesToMap(slices.Concat(params, child.Env, given)) {
+		declared[name] = true
+	}
 	if len(child.Params) > 0 {
 		dag.ParamsJSON = child.ParamsJSON
+		declared[runenv.EnvKeyDAGParamsJSON], declared[runenv.EnvKeyDAGParamsJSONCompat] = true, true
 	}
-	declared := declaredNames(child, params, values, env.Scope)
-	caller := settledValues(env.Scope, declared)
+	resolved := stringutil.KeyValuesToMap(secrets)
+	for _, secret := range child.Secrets {
+		_, declared[secret.Name] = resolved[secret.Name]
+	}
 
-	loaded, params := loadedOnCaller(child, params, caller, declared)
-	run := runtime.GetDAGContext(newContext(loaded, params)).EnvScope
+	caller := settledValues(env.Scope, slices.Collect(maps.Keys(declared)))
 	var entries []cmnvalue.EnvEntry
-	for name := range declared {
-		if entry, ok := run.GetEntry(name); ok {
-			entries = append(entries, entry)
+	for name, hasValue := range declared {
+		entry, ok := rCtx.EnvScope.GetEntry(name)
+		if !ok || !hasValue {
+			continue
 		}
+		// REGION: ${REGION} without a value on the host asks for the caller's.
+		if own, ok := caller.GetEntry(name); ok && refersTo(entry, name) {
+			entry = resolvedEntry(entry, cmnvalue.NewEnvScope(nil, false).WithEnvEntries([]cmnvalue.EnvEntry{own}))
+		}
+		entries = append(entries, entry)
 	}
-	env.Scope = withoutNames(caller, declared).WithEnvEntries(entries)
+	env.Scope = caller.Without(func(entry cmnvalue.EnvEntry) bool {
+		_, ok := declared[entry.Key]
+		return ok
+	}).WithEnvEntries(entries)
 	env.Dates = overlaid(env.Dates, rCtx.Dates)
 	dag.Consts = overlaid(dag.Consts, child.Consts)
 	dag.Params = slices.Concat(dag.Params, child.Params, params)
@@ -3254,148 +3255,34 @@ func withDeclaredValues(ctx context.Context, params, values []string, newContext
 	return runtime.WithEnv(ctx, env)
 }
 
-// declaredNames returns the names that child and its run declare, each with
-// whether all its declarations build on the caller's value.
-func declaredNames(child *ir.DAG, params, values []string, caller *cmnvalue.EnvScope) map[string]bool {
-	declared := make(map[string]bool)
-	declare := func(entry string, builds bool) {
-		name, _, _ := strings.Cut(entry, "=")
-		before, ok := declared[name]
-		declared[name] = builds && (before || !ok)
-	}
-	for _, param := range params {
-		declare(param, isParamDefault(child, param) && buildsOnOwnName(param, caller))
-	}
-	for _, entry := range slices.Concat(child.RootEnvText, child.Env[child.RootEnvSpan.End:]) {
-		declare(entry, buildsOnOwnName(entry, caller))
-	}
-	for _, entry := range values {
-		declare(entry, false)
-	}
-	for _, secret := range child.Secrets {
-		declare(secret.Name, false)
-	}
-	if len(child.Params) > 0 {
-		declare(runenv.EnvKeyDAGParamsJSON, false)
-		declare(runenv.EnvKeyDAGParamsJSONCompat, false)
-	}
-	return declared
-}
-
-// isParamDefault reports whether param is the default as child writes it, and
-// not a passed or computed value, which is data.
-func isParamDefault(child *ir.DAG, param string) bool {
-	name, value, _ := strings.Cut(param, "=")
-	return slices.ContainsFunc(child.ParamDefs, func(def ir.ParamDef) bool { return def.Name == name && def.Default == any(value) })
-}
-
-// buildsOnOwnName reports whether the value of entry changes with the value that
-// its name has in outer, as that of PATH=/opt/bin:${PATH} does.
-func buildsOnOwnName(entry string, outer *cmnvalue.EnvScope) bool {
-	name, _, _ := strings.Cut(entry, "=")
-	own, ok := outer.GetEntry(name)
-	if !ok {
-		return false
-	}
-	resolved := func(set ...cmnvalue.EnvEntry) string {
-		scope := cmnvalue.RuntimeScope{Env: cmnvalue.NewEnvScope(nil, false).WithEnvEntries(set)}
-		return resolvedEntry(scope, entry, cmnvalue.RuntimeDAGEnvField)
-	}
-	return resolved(own) != resolved()
-}
-
 // settledValues returns the scope of the caller with each value that refers to
-// a declared name resolved, so that it doesn't take the child's value.
-func settledValues(caller *cmnvalue.EnvScope, declared map[string]bool) *cmnvalue.EnvScope {
-	names := slices.Collect(maps.Keys(declared))
+// one of names resolved, so that it doesn't take the child's value.
+func settledValues(caller *cmnvalue.EnvScope, names []string) *cmnvalue.EnvScope {
 	var settled []cmnvalue.EnvEntry
 	for name := range caller.ToMap() {
-		entry, ok := caller.GetEntry(name)
-		// The value of a secret is data.
-		if ok && entry.Source != cmnvalue.EnvSourceSecret && cmnvalue.HasReferenceToName(entry.Value, names...) {
-			resolved := resolvedEntry(cmnvalue.RuntimeScope{Env: caller}, name+"="+entry.Value, cmnvalue.RuntimeDAGEnvField)
-			_, entry.Value, _ = strings.Cut(resolved, "=")
-			settled = append(settled, entry)
+		if entry, ok := caller.GetEntry(name); ok && refersTo(entry, names...) {
+			settled = append(settled, resolvedEntry(entry, caller))
 		}
 	}
 	return caller.WithEnvEntries(settled)
 }
 
-// loadedOnCaller returns child and its params as loading would give them with
-// the caller's environment above the host's, without the names that the child
-// replaces. The values that describe the caller's run stay out, as the child's
-// run has its own.
-func loadedOnCaller(child *ir.DAG, params []string, caller *cmnvalue.EnvScope, declared map[string]bool) (*ir.DAG, []string) {
-	var outer []cmnvalue.EnvEntry
-	// building holds the declared names whose values build on the caller's.
-	var building []string
-	for name := range caller.ToMap() {
-		builds, ok := declared[name]
-		if entry, found := caller.GetEntry(name); found && (builds || !ok) && !runenv.IsNonTransferableRunEnvKey(name) {
-			outer = append(outer, entry)
-		}
-		if builds {
-			building = append(building, name)
-		}
-	}
-	ambient := cmnvalue.NewEnvScope(nil, true).WithEnvEntries(outer)
-
-	params = slices.Clone(params)
-	for i, param := range params {
-		if isParamDefault(child, param) {
-			params[i] = resolvedEntry(cmnvalue.RuntimeScope{Env: ambient}, param, cmnvalue.RuntimeDAGEnvField)
-		}
-	}
-	paramValues := stringutil.KeyValuesToMap(params)
-
-	loaded, own := *child, child.RootEnvSpan
-	loaded.Env = slices.Clone(child.Env)
-	scope := cmnvalue.RuntimeScope{Consts: child.Consts, Params: child.ParamValues(), ParamsJSON: child.ParamsJSON}
-	scope.Env = ambient.WithEntries(paramValues, cmnvalue.EnvSourceParam)
-	// The run itself gives an entry the values of the names before it.
-	ambient = withoutNames(ambient, paramValues)
-	for i, entry := range loaded.Env {
-		name, _, _ := strings.Cut(entry, "=")
-		switch {
-		case own.Start <= i && i < own.End:
-			entry = resolvedEntry(scope, child.RootEnvText[i], cmnvalue.DAGEnvField)
-			_, value, _ := strings.Cut(entry, "=")
-			scope.Env = scope.Env.WithEntry(name, value, cmnvalue.EnvSourceDAGEnv)
-		case i < own.Start && cmnvalue.HasReferenceToName(child.RootEnvText[i], building...):
-			// Loading resolved this entry of the base config on the host's value.
-			building = append(building, name)
-			entry = resolvedEntry(cmnvalue.RuntimeScope{Consts: child.Consts, Env: ambient}, child.RootEnvText[i], cmnvalue.DAGEnvField)
-		default:
-			entry = resolvedEntry(cmnvalue.RuntimeScope{Env: ambient}, entry, cmnvalue.RuntimeDAGEnvField)
-		}
-		loaded.Env[i] = entry
-		if _, ok := ambient.GetEntry(name); ok {
-			ambient = withoutNames(ambient, map[string]bool{name: true})
-		}
-	}
-	return &loaded, params
+// refersTo reports whether the value of entry refers to one of names. The value
+// of a secret is data.
+func refersTo(entry cmnvalue.EnvEntry, names ...string) bool {
+	return entry.Source != cmnvalue.EnvSourceSecret && cmnvalue.HasReferenceToName(entry.Value, names...)
 }
 
-// resolvedEntry returns the NAME=value entry with its value resolved on scope,
-// or as it is if that fails. An output that was restored masked fails it, so the
-// field that uses the entry reads the output itself and reports it.
-func resolvedEntry(scope cmnvalue.RuntimeScope, entry string, field func(path string) cmnvalue.Field) string {
+// resolvedEntry returns entry with its value resolved on scope, or as it is if
+// that fails.
+func resolvedEntry(entry cmnvalue.EnvEntry, scope *cmnvalue.EnvScope) cmnvalue.EnvEntry {
 	ctx := cmnvalue.TrackMaskedReads(context.Background())
-	cmnvalue.RejectMaskedReads(ctx)
-	name, text, _ := strings.Cut(entry, "=")
-	value, err := cmnvalue.NewResolver(cmnvalue.StaticScope{}, scope).String(ctx, text, field(name))
-	if err != nil {
-		return entry
+	value, err := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: scope}).
+		String(ctx, entry.Value, cmnvalue.RuntimeDAGEnvField(entry.Key))
+	if err == nil {
+		entry.Value, entry.Masked = value, entry.Masked || cmnvalue.MaskedRead(ctx) != nil
 	}
-	return name + "=" + value
-}
-
-// withoutNames returns scope without the keys of names.
-func withoutNames[V any](scope *cmnvalue.EnvScope, names map[string]V) *cmnvalue.EnvScope {
-	return scope.Without(func(entry cmnvalue.EnvEntry) bool {
-		_, ok := names[entry.Key]
-		return ok
-	})
+	return entry
 }
 
 // overlaid returns the values of base with those of top over them.
