@@ -114,6 +114,49 @@ func TestStartFailed(t *testing.T) {
 	assert.ErrorIs(t, err, io.EOF, "the stream of a command that did not start closes")
 }
 
+// TestDoneContextStartsNothing checks that a context that is done already
+// starts nothing in the sandbox. The close of the stream and the write of
+// Start race, so the test starts many commands.
+func TestDoneContextStartsNothing(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 200 {
+		cmd, init := session(t, ctx, "true")
+		received := make(chan wire.Message, 1)
+		go func() {
+			m, _ := init.r.Read()
+			received <- m
+		}()
+		require.ErrorIs(t, cmd.Start(), context.Canceled)
+		require.Nil(t, <-received, "init received a command")
+	}
+}
+
+// TestInvalidMessages keeps a message that cannot be sent apart from the
+// end of the sandbox.
+func TestInvalidMessages(t *testing.T) {
+	t.Parallel()
+
+	cmd, _ := session(t, context.Background(), "true")
+	cmd.Env = []string{strings.Repeat("x", 5<<20)}
+	err := cmd.Start()
+	require.ErrorIs(t, err, wire.ErrInvalid)
+	assert.NotErrorIs(t, err, guest.ErrEnded)
+
+	cmd, init := session(t, context.Background(), "sh")
+	cmd.Terminal = &guest.TerminalSize{Rows: 24, Cols: 80}
+	go init.start()
+	require.NoError(t, cmd.Start())
+	assert.Equal(t, wire.CloseStdin{}, init.read())
+	err = cmd.Resize(guest.TerminalSize{})
+	require.ErrorIs(t, err, wire.ErrInvalid)
+	assert.NotErrorIs(t, err, guest.ErrEnded)
+	init.send(wire.Exit{})
+	require.NoError(t, cmd.Wait())
+}
+
 // TestStdinWindow checks that the host sends no more input than init has
 // granted.
 func TestStdinWindow(t *testing.T) {

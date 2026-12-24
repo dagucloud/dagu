@@ -1,19 +1,18 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package guest runs a command in a sandbox, as package os/exec runs one on
-// the host. A command takes a session stream of package wire, whose hello
-// was read, and talks over it to init, the first process of the sandbox.
-// Everything that comes over the stream is treated as hostile: a message
-// that breaks the protocol ends the command with an error that wraps
-// wire.ErrProtocol.
+// Package guest is the client on the host that runs a command in a sandbox,
+// the guest, as package os/exec runs one on the host. A command takes a
+// session stream of package wire, whose hello was read, and talks over it to
+// init, the first process of the sandbox. Everything that comes over the
+// stream is treated as hostile: a message that breaks the protocol ends the
+// command with an error that wraps wire.ErrProtocol.
 //
 // # The owner of a sandbox
 //
 // One process on the host owns a sandbox, and serves the streams that its
-// init opens. In gVisor, it listens on a Unix socket that the sandbox sees at
-// wire.HostSocket, and runs runsc with --host-uds=open. It reads the hello of
-// each stream, and closes a stream whose hello fails:
+// init opens at wire.HostSocket. It reads the hello of each stream, and
+// closes a stream whose hello fails:
 //
 //	kind, err := wire.ReadHello(conn)
 //	switch kind {
@@ -32,13 +31,7 @@
 //	err := cmd.Run()
 //
 // Before Start, the owner makes each share appear in wire.ShareRoot under
-// its name, and keeps it there until the sandbox stops. In gVisor, runsc runs
-// in a user and mount namespace of the owner. A folder of the host there is a
-// mount of shared propagation, which the configuration of the sandbox binds
-// at wire.ShareRoot. A folder or a file that the owner binds into it later
-// appears in the sandbox that runs. In the VM on a Mac, wire.ShareRoot is a
-// virtiofs share of VZMultipleDirectoryShare, whose directories the owner
-// replaces while the VM runs.
+// its name, and keeps it there until the sandbox stops.
 package guest
 
 import (
@@ -128,8 +121,8 @@ type Cmd struct {
 	Stdout io.Writer
 	Stderr io.Writer
 	// Refused, if set, is called once for each destination that the host
-	// refused to a program in the sandbox while the command ran, up to a
-	// limit that init sets. Its calls come in order with the output.
+	// refused to a program in the sandbox while the command ran, for up to
+	// 100 destinations. Its calls come in order with the output.
 	Refused func(Refusal)
 
 	ctx      context.Context
@@ -191,11 +184,15 @@ func (c *Cmd) Start() error {
 	return nil
 }
 
-// start sends the command and reads whether it started. A done ctx closes
-// the stream, after which init ends what it started.
+// start sends the command and reads whether it started. A ctx that is done
+// already starts nothing, as in os/exec. A ctx that ends later closes the
+// stream, after which init ends what it started.
 func (c *Cmd) start() error {
 	if len(c.Args) == 0 || !path.IsAbs(c.Dir) {
 		return errors.New("a command in a sandbox needs arguments and an absolute working directory")
+	}
+	if err := c.ctx.Err(); err != nil {
+		return err
 	}
 	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
 	err := c.messages.Write(wire.Start{
@@ -249,7 +246,8 @@ func (c *Cmd) Run() error {
 }
 
 // Signal sends sig to the process group of the command in the sandbox. It
-// returns os.ErrProcessDone after the command ended.
+// returns os.ErrProcessDone after the command ended. Like Wait, it can wait
+// for init, until ten seconds after ctx is done.
 func (c *Cmd) Signal(sig os.Signal) error {
 	number, err := linuxSignal(sig)
 	if err != nil {
@@ -275,10 +273,17 @@ func (c *Cmd) send(m wire.Message) error {
 		return os.ErrProcessDone
 	default:
 	}
-	if err := c.messages.Write(m); err != nil {
-		return c.streamError(err)
+	err := c.messages.Write(m)
+	if err == nil || errors.Is(err, wire.ErrInvalid) {
+		return err
 	}
-	return nil
+	// The stream closed: init reported the end of the command before it
+	// closed the stream, or the sandbox ended. receive tells which.
+	<-c.done
+	if _, exited := errors.AsType[*ExitError](c.result); exited || c.result == nil {
+		return os.ErrProcessDone
+	}
+	return c.result
 }
 
 // receive reads what init sends until the command exits or the stream
@@ -374,11 +379,11 @@ func (c *Cmd) sendStdin() {
 	}
 }
 
-// streamError explains an error of the stream: a break of the protocol, a
-// done context, or the end of the sandbox.
+// streamError explains an error of sending or receiving: a message that
+// breaks the protocol, a done context, or the end of the sandbox.
 func (c *Cmd) streamError(err error) error {
 	switch {
-	case errors.Is(err, wire.ErrProtocol):
+	case errors.Is(err, wire.ErrProtocol), errors.Is(err, wire.ErrInvalid):
 		return err
 	case c.ctx.Err() != nil:
 		return c.ctx.Err()

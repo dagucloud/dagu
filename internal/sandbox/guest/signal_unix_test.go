@@ -7,9 +7,11 @@ package guest_test
 
 import (
 	"context"
+	"net"
 	"os"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,3 +47,56 @@ func TestSignal(t *testing.T) {
 	assert.Equal(t, guest.ExitError{Code: -1, Signal: "SIGTERM"}, *exitErr)
 	assert.ErrorIs(t, cmd.Signal(syscall.SIGTERM), os.ErrProcessDone)
 }
+
+// TestSignalAfterExit sends a signal after init reported the end of the
+// command and closed the stream, before the host read the report.
+func TestSignalAfterExit(t *testing.T) {
+	t.Parallel()
+
+	// A socket keeps what init sent after init closed it.
+	host, initEnd := socketPair(t)
+	cmd := guest.Command(context.Background(), host, "true")
+	cmd.Dir = "/work"
+	// The host reads the report only once the output was written.
+	written := make(chan struct{})
+	cmd.Stdout = writerFunc(func(p []byte) (int, error) {
+		<-written
+		return len(p), nil
+	})
+	init := wire.NewWriter(initEnd)
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		_, _ = wire.NewInitReader(initEnd).Read()
+		assert.NoError(t, init.Write(wire.Started{}))
+		assert.NoError(t, init.Write(wire.Stdout("output")))
+		assert.NoError(t, init.Write(wire.Exit{}))
+		assert.NoError(t, initEnd.Close())
+	}()
+	require.NoError(t, cmd.Start())
+	<-closed
+	// Signal finds the stream closed while the host still writes the output.
+	time.AfterFunc(100*time.Millisecond, func() { close(written) })
+	assert.ErrorIs(t, cmd.Signal(syscall.SIGTERM), os.ErrProcessDone)
+	assert.NoError(t, cmd.Wait())
+}
+
+// socketPair returns the two ends of a Unix socket.
+func socketPair(t *testing.T) (net.Conn, net.Conn) {
+	t.Helper()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	require.NoError(t, err)
+	var ends [2]net.Conn
+	for i, fd := range fds {
+		f := os.NewFile(uintptr(fd), "socket")
+		ends[i], err = net.FileConn(f)
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+		t.Cleanup(func() { _ = ends[i].Close() })
+	}
+	return ends[0], ends[1]
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
