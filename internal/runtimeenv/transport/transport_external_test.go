@@ -56,6 +56,30 @@ steps:
 	require.Equal(t, "/work/quant-signal", envMap["PROJECT_DIR"])
 }
 
+// The env for a run's process is resolved after the run has its queue, so it
+// evaluates no param, also when the queue reads one.
+func TestResolveEnvLeavesParamEvalToTheRun(t *testing.T) {
+	t.Parallel()
+
+	dag, err := spec.LoadYAML(context.Background(), []byte(`
+queue: q-${params.zone}
+params:
+  - name: region
+    default: us
+  - name: zone
+    eval: "$(command_that_does_not_exist_12345)"
+env:
+  - REGION: ${params.region}
+steps:
+  - run: echo ${params.zone}
+`), spec.WithoutEval())
+	require.NoError(t, err)
+
+	result, err := transport.Resolve(context.Background(), dag, []string{"region=eu"}, transport.Options{})
+	require.NoError(t, err)
+	require.Equal(t, "eu", runtimeEnvSliceMap(result.Env)["REGION"])
+}
+
 func TestResolveEnvConstDotenvPath(t *testing.T) {
 	t.Parallel()
 
