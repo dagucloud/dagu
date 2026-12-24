@@ -277,7 +277,7 @@ describe('StepPanel', () => {
     });
     const button = screen.getByRole('button', { name: 'Retry step' });
     expect(button).toBeDisabled();
-    expect(screen.getByTitle(retryReason)).toBeVisible();
+    expect(screen.getByText(retryReason)).toBeVisible();
     fireEvent.click(button);
     expect(onStepCommand).not.toHaveBeenCalled();
   });
