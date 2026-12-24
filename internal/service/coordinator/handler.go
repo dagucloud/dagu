@@ -5,7 +5,6 @@ package coordinator
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1014,28 +1013,20 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 		return status.Error(codes.FailedPrecondition, "workspace bundle store is not configured")
 	}
 
-	reference, err := h.dagReference(ctx, task)
-	if err != nil {
-		return status.Error(codes.Unavailable, "failed to read the run that dispatches the task: "+err.Error())
-	}
-	authoritative, err := h.stores(ctx).DAGRepository.GetDetails(ctx, reference, persis.DAGLoadOptions{})
+	authoritative, err := h.stores(ctx).DAGRepository.GetDetails(ctx, task.Target, persis.DAGLoadOptions{})
 	if err != nil {
 		code := codes.Internal
 		if errors.Is(err, persis.ErrDAGNotFound) {
 			code = codes.FailedPrecondition
 		}
-		return status.Error(code, fmt.Sprintf("failed to load authoritative DAG %q: %v", reference, err))
+		return status.Error(code, fmt.Sprintf("failed to load authoritative DAG %q: %v", task.Target, err))
 	}
 	if !bytes.Equal(authoritative.YamlData, []byte(task.Definition)) {
-		return status.Errorf(codes.FailedPrecondition, "named DAG %q changed after remote resolution; reload the DAG and retry dispatch", reference)
+		return status.Errorf(codes.FailedPrecondition, "named DAG %q changed after remote resolution; reload the DAG and retry dispatch", task.Target)
 	}
 	authoritativeSource := strings.TrimSpace(authoritative.SourceFile)
 	if authoritativeSource == "" {
-		return status.Errorf(codes.FailedPrecondition, "authoritative DAG %q does not have a source file for dependency resolution", reference)
-	}
-	if task.ParentDagRunId != "" && task.DefinitionId == "" {
-		// The run records it for later tasks that have no call.
-		task.DefinitionId = authoritative.FileName()
+		return status.Errorf(codes.FailedPrecondition, "authoritative DAG %q does not have a source file for dependency resolution", task.Target)
 	}
 
 	dag, err := loadDispatchWorkspaceDAG(ctx, task, authoritative.YamlData, authoritativeSource)
@@ -1070,31 +1061,6 @@ func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordi
 	task.WorkspaceBundleOriginalRef = desc.OriginalRef
 	task.WorkspaceBundleResolvedRef = desc.ResolvedRef
 	return nil
-}
-
-// dagReference returns the reference that finds the DAG file of task. The
-// target of a child run is its name, which name: in the file can set, so the
-// reference is the one in its call. A task without a call, as when the run
-// resumes without its caller, has the one that the run recorded.
-func (h *Handler) dagReference(ctx context.Context, task *coordinatorv1.Task) (string, error) {
-	recorded := task.DefinitionId
-	switch last := len(task.Calls) - 1; {
-	case task.ParentDagRunId == "":
-		return task.Target, nil
-	case task.NodeStep != "":
-		// The run has the DAG of its caller, whose record names the file.
-		root := taskRoot(task)
-		_, caller, err := h.resolveLatestAttempt(ctx, root.Name, task.ParentDagRunId, root)
-		if err != nil && !isNoRecord(err) {
-			return "", err
-		}
-		if err == nil {
-			recorded = caller.DAGDefinitionID()
-		}
-	case last >= 0 && task.Calls[last].Name != "":
-		return task.Calls[last].Name, nil
-	}
-	return cmp.Or(recorded, task.Target), nil
 }
 
 func loadDispatchWorkspaceDAG(ctx context.Context, task *coordinatorv1.Task, definition []byte, sourceFile string) (*ir.DAG, error) {

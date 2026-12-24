@@ -382,6 +382,10 @@ func localDAGByName(dag *ir.DAG, name string) *ir.DAG {
 	return nil
 }
 
+// reachableDAG returns the DAG called name among dag and the DAGs that declared
+// edges reach from it, or nil. A child file goes by the name of its DAG and by
+// the text of its call, which is the name of its run on a worker without the
+// file.
 func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, visited map[string]struct{}) *ir.DAG {
 	if dag == nil {
 		return nil
@@ -405,6 +409,9 @@ func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, vi
 		child, err := h.stores(ctx).DAGRepository.GetDetails(ctx, childName, persis.DAGLoadOptions{})
 		if err != nil {
 			continue
+		}
+		if childName == name {
+			return child
 		}
 		if found := h.reachableDAG(ctx, child, name, visited); found != nil {
 			return found

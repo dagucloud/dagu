@@ -663,8 +663,8 @@ func TestSubDAG_DispatchedParentDefersSourceLessNamedChildDependencies(t *testin
 
 	for name, childHeader := range map[string]string{
 		"NameOfFile": "name: nested-dependency-child\n",
-		// The coordinator finds the file by the text of the call, not by the
-		// name of the run.
+		// The run keeps the text of the call as its name, by which the
+		// coordinator finds the file.
 		"OwnName": "name: own-name\nworker_selector:\n  layer: parent\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -724,6 +724,7 @@ steps:
 
 			childStatus := readDistributedSubAttemptStatus(t, f, rootRef, parentCall.SubRuns[0].DAGRunID)
 			require.Equal(t, ir.Succeeded, childStatus.Status)
+			require.Equal(t, "nested-dependency-child", childStatus.Name)
 			require.Equal(t, ir.NewDAGRunRef(parentStatus.Name, parentStatus.DAGRunID), childStatus.Parent)
 			require.Equal(t, childContent, nodeOutputValue(t, requireNodeByID(t, *childStatus, "read_dependency"), "CONTENT"))
 		})
@@ -1063,8 +1064,8 @@ steps:
 	}
 }
 
-// A child that runs in its parent's process on a worker without the DAG files
-// has the name that it has on the coordinator, however the parent spells it.
+// A child file runs in its parent's process on a worker without the DAG files,
+// however the parent spells it. The run goes by the text of the call.
 func TestSubDAG_ChildNameOnIsolatedWorker(t *testing.T) {
 	t.Parallel()
 
@@ -1075,9 +1076,11 @@ func TestSubDAG_ChildNameOnIsolatedWorker(t *testing.T) {
 		yaml string
 		want string
 	}{
-		"OwnName":   {dag: "child-file", file: "child-file", yaml: "name: own-name\n" + steps, want: "own-name"},
-		"Extension": {dag: "child-file.yaml", file: "child-file", yaml: steps, want: "child-file"},
-		"Directory": {dag: "team/child-file", file: "team/child-file", yaml: steps, want: "child-file"},
+		"OwnName":   {dag: "child-file", file: "child-file", yaml: "name: own-name\n" + steps, want: "child-file"},
+		"Extension": {dag: "child-file.yaml", file: "child-file", yaml: steps, want: "child-file.yaml"},
+		// A path is no DAG name, so the file names the run.
+		"Directory":        {dag: "team/child-file", file: "team/child-file", yaml: steps, want: "child-file"},
+		"DirectoryOwnName": {dag: "team/child-file", file: "team/child-file", yaml: "name: own-name\n" + steps, want: "own-name"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

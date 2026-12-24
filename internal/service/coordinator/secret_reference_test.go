@@ -164,6 +164,17 @@ steps:
   - name: noop
     run: "true"
 `)))
+	require.NoError(t, dagRepository.Create(ctx, "child-file", []byte(`
+name: own-name
+labels:
+  - workspace=payments
+secrets:
+  - name: MY_SECRET
+    ref: prod/my-secret
+steps:
+  - name: noop
+    run: "true"
+`)))
 	require.NoError(t, dagRepository.Create(ctx, "cycle-a", []byte(`
 name: cycle-a
 steps:
@@ -207,6 +218,12 @@ steps:
 						Name: "external",
 						SubDAG: &ir.SubDAG{
 							Name: "external-child",
+						},
+					},
+					{
+						Name: "renamed",
+						SubDAG: &ir.SubDAG{
+							Name: "child-file",
 						},
 					},
 					{
@@ -274,6 +291,22 @@ steps:
 	})
 	require.NoError(t, err)
 	assert.Empty(t, checkResp.GetValue())
+
+	// The run of a child file goes by the text of its call on a worker without
+	// the file, and by its DAG's name on one with it.
+	for _, dagName := range []string{"child-file", "own-name"} {
+		renamedResp, err := handler.ResolveSecretReference(ctx, &coordinatorv1.ResolveSecretReferenceRequest{
+			Name:       "MY_SECRET",
+			Ref:        "prod/my-secret",
+			Workspace:  "payments",
+			WorkerId:   "worker-1",
+			AttemptKey: attemptKey,
+			AttemptId:  attempt.ID(),
+			DagName:    dagName,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "secret-value", renamedResp.GetValue())
+	}
 
 	nestedResp, err := handler.ResolveSecretReference(ctx, &coordinatorv1.ResolveSecretReferenceRequest{
 		Name:       "MY_SECRET",
