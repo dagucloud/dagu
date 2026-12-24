@@ -66,9 +66,10 @@ func List(ctx context.Context, host Host) ([]Info, error) {
 	}
 	var infos []Info
 	for _, folder := range folders {
-		id, err := folderID(folder)
-		if err != nil {
-			return nil, err
+		id, ok := folderID(folder)
+		if !ok {
+			return nil, fmt.Errorf("the folder %s holds no sandboxes of a namespace: its name is neither %s nor the ID of a namespace",
+				filepath.Join(root, folder), namespace.DefaultName)
 		}
 		names, err := readDirs(filepath.Join(root, folder))
 		if err != nil {
@@ -84,7 +85,7 @@ func List(ctx context.Context, host Host) ([]Info, error) {
 				// The folder holds no sandbox: one that is made or deleted.
 				continue
 			case err != nil:
-				return nil, fmt.Errorf("read the sandbox %s in %s: %w", name, filepath.Join(namedDir, folder), err)
+				return nil, fmt.Errorf("read the sandbox in %s: %w", filepath.Join(root, folder, name), err)
 			}
 			info.Namespace.ID, info.Name = id, name
 			if id == "" {

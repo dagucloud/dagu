@@ -150,7 +150,7 @@ func TestNamespaceFolder(t *testing.T) {
 
 	require.NoError(t, os.MkdirAll(filepath.Join(host.Dir, namedDir, "payments", "dev"), dirMode))
 	_, err := List(ctx, host)
-	require.EqualError(t, err, "the folder "+filepath.Join(namedDir, "payments")+" holds no sandboxes of a namespace: its name is neither default nor the ID of a namespace")
+	require.EqualError(t, err, "the folder "+filepath.Join(host.Dir, namedDir, "payments")+" holds no sandboxes of a namespace: its name is neither default nor the ID of a namespace")
 }
 
 // writeNamed writes the record of a stopped sandbox name of ns to host, as

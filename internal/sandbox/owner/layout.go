@@ -141,16 +141,16 @@ func (ns Namespace) holds(host, dir string) bool {
 }
 
 // folderID returns the ID of the namespace whose named sandboxes the folder
-// of named/ called folder holds, as Namespace.ID has it.
-func folderID(folder string) (string, error) {
+// of named/ called folder holds, as Namespace.ID has it, and false when the
+// folder holds those of no namespace.
+func folderID(folder string) (string, bool) {
 	switch {
 	case folder == namespace.DefaultName:
-		return "", nil
+		return "", true
 	case isNamespaceID(folder):
-		return folder, nil
+		return folder, true
 	}
-	return "", fmt.Errorf("the folder %s holds no sandboxes of a namespace: its name is neither %s nor the ID of a namespace",
-		filepath.Join(namedDir, folder), namespace.DefaultName)
+	return "", false
 }
 
 // isNamespaceID reports whether id is a UUID as the registry of namespaces
