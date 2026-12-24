@@ -2310,6 +2310,6 @@ main() {
     open_browser_if_requested
 }
 
-# Sourced without arguments, as a test of its functions does, the script
-# defines them and installs nothing.
+# Sourced, as a test of its functions does, the script defines them and
+# installs nothing.
 (return 0 2>/dev/null) || main "$@"
