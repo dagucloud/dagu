@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,12 +18,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // dagu sandbox offers check on every host, and the commands that manage
-// sandboxes only where this dagu starts them, unlike on Windows.
+// sandboxes only on the platforms where sandboxes run (Spec 117, "Hosts"):
+// Linux on x86-64 or ARM64, and macOS with the ARM64 build.
 func TestSandboxHelp(t *testing.T) {
 	t.Parallel()
 	h := newNamespacesHome(t, false)
@@ -37,7 +37,7 @@ func TestSandboxHelp(t *testing.T) {
 		offered = append(offered, strings.Fields(line)[0])
 	}
 	want := []string{"check"}
-	if owner.Unsupported() == nil {
+	if slices.Contains([]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, runtime.GOOS+"/"+runtime.GOARCH) {
 		want = append(want, "ls", "rm", "shell", "stop")
 	}
 	assert.Equal(t, want, offered)

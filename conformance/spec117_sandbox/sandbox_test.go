@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -240,6 +242,28 @@ func TestSandboxDryRun(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &report))
 	require.Empty(t, report.Checks)
+}
+
+// dagu sandbox offers check on every host, and the commands that manage
+// sandboxes only on the platforms where sandboxes run: Linux on x86-64 or
+// ARM64, and macOS with the ARM64 build.
+func TestSandboxHelp(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).Run("sandbox", "--help")
+	result.ExpectExitCode(0)
+	_, list, found := strings.Cut(result.Stdout(), "Available Commands:\n")
+	require.True(t, found, result.Stdout())
+	list, _, _ = strings.Cut(list, "\n\n")
+	var offered []string
+	for line := range strings.Lines(list) {
+		offered = append(offered, strings.Fields(line)[0])
+	}
+	want := []string{"check"}
+	if slices.Contains([]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, goruntime.GOOS+"/"+goruntime.GOARCH) {
+		want = append(want, "ls", "rm", "shell", "stop")
+	}
+	require.Equal(t, want, offered)
 }
 
 // A host without named sandboxes lists none, and a stop or a deletion of
