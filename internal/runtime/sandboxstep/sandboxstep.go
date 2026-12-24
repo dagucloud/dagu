@@ -34,9 +34,6 @@ import (
 )
 
 const (
-	// hostDir is the folder of the sandboxes of a host in its data
-	// directory.
-	hostDir = "sandboxes"
 	// maxRefusals bounds the refused destinations that the log of a step
 	// names (Spec 117, "Network").
 	maxRefusals = 100
@@ -54,7 +51,8 @@ var errOff = errors.New("sandboxed steps need experimental_sandbox in the config
 
 // Sandbox is the sandbox of one attempt of a step.
 type Sandbox struct {
-	box *owner.Sandbox
+	box     *owner.Sandbox
+	folders sandbox.Folders
 	// env is the whole environment of a command.
 	env    []string
 	dir    string
@@ -103,6 +101,7 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	}
 	return &Sandbox{
 		box:     box,
+		folders: runtime.SandboxFolders(ctx),
 		env:     commandEnv(box.Env(), stepVariables(env.Scope)),
 		dir:     env.WorkingDir,
 		shares:  sharesOf(env),
@@ -116,7 +115,7 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 // directory of the step, with its variables. Besides the paths that every
 // command of the step sees, it shares extra, absolute paths of the host.
 func (s *Sandbox) Command(ctx context.Context, extra []string, args []string) (*guest.Cmd, error) {
-	if err := makeExcluded(s.dir, s.exclude); err != nil {
+	if err := makeExcluded(s.folders, s.dir, s.exclude); err != nil {
 		return nil, err
 	}
 	cmd, err := s.box.Command(ctx, slices.Concat(s.shares, extra), args[0], args[1:]...)
@@ -207,11 +206,10 @@ func stepSandbox(ctx context.Context, step ir.Step) (ir.Sandbox, error) {
 	return dag.sandbox, dag.err
 }
 
-// hostOf returns how this host runs sandboxes. Every data directory of the
-// host shares its sandboxes.
+// hostOf returns how this host runs sandboxes.
 func hostOf(cfg *config.Config) owner.Host {
 	return owner.Host{
-		Dir:         filepath.Join(cfg.Paths.HostDataDir(), hostDir),
+		Dir:         sandbox.HostDir(cfg.Paths.HostDataDir()),
 		DenyNetwork: cfg.Sandbox.DenyNetwork,
 		MaxDisk:     cfg.Sandbox.MaxDisk,
 	}
@@ -311,10 +309,11 @@ func sharesOf(env runtime.Env) []string {
 
 // makeExcluded makes each excluded folder of dir that does not exist, and
 // fails at one that is a file or a symbolic link (Spec 117, "Excluded
-// Folders"). No path through a symbolic link is followed.
-func makeExcluded(dir string, exclude []string) error {
+// Folders"). The path of dir follows the rule of folders, and no link below
+// it is followed.
+func makeExcluded(folders sandbox.Folders, dir string, exclude []string) error {
 	for _, entry := range exclude {
-		if err := sandbox.MkdirAll(filepath.Join(dir, entry), excludedDirMode); err != nil {
+		if err := folders.MkdirAllIn(dir, entry, excludedDirMode); err != nil {
 			return fmt.Errorf("make the excluded folder %s: %w", entry, err)
 		}
 	}

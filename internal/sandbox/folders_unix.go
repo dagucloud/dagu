@@ -1,0 +1,528 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux || darwin
+
+package sandbox
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+)
+
+// The list in the folder of the sandboxes of a host:
+//
+//	shared/<device>-<inode>   the entry of the folder of that identity,
+//	                          which holds its path with the links resolved
+//	shared.lock               held while an entry is added or the list is
+//	                          swept; it holds the count of the entries
+//
+// An entry appears whole, by a rename, before Dagu shares its folder. A
+// lookup takes no lock: it asks only whether the entry of a folder exists.
+// An entry whose folder is gone leaves the list at a sweep, which runs once
+// the list has twice the entries that the last sweep left, so that each
+// added entry costs a sweep one look on average.
+const (
+	sharedDir      = "shared"
+	sharedLockFile = "shared.lock"
+	listDirMode    = 0o700
+	listFileMode   = 0o600
+	// minSweep is the count of entries from which a sweep runs.
+	minSweep = 256
+	// maxLinks bounds the symbolic links that one path passes through, as
+	// Linux does.
+	maxLinks = 40
+)
+
+// listCount is what shared.lock holds.
+type listCount struct {
+	// Entries counts the entries.
+	Entries int `json:"entries"`
+	// SweepAt is the count of entries at which the next sweep runs.
+	SweepAt int `json:"sweepAt"`
+}
+
+// fileID names a file of the host while it exists.
+type fileID struct{ dev, ino uint64 }
+
+func idOf(st *unix.Stat_t) fileID {
+	return fileID{dev: devOf(st), ino: st.Ino}
+}
+
+// String returns the name of the entry of the folder id.
+func (id fileID) String() string {
+	return strconv.FormatUint(id.dev, 16) + "-" + strconv.FormatUint(id.ino, 16)
+}
+
+// parseFileID returns the identity that the name of an entry stands for.
+func parseFileID(name string) (fileID, bool) {
+	dev, ino, ok := strings.Cut(name, "-")
+	if !ok {
+		return fileID{}, false
+	}
+	d, err1 := strconv.ParseUint(dev, 16, 64)
+	i, err2 := strconv.ParseUint(ino, 16, 64)
+	if err1 != nil || err2 != nil {
+		return fileID{}, false
+	}
+	id := fileID{dev: d, ino: i}
+	return id, id.String() == name
+}
+
+// Share opens the folder or file at path, an absolute path, to share it
+// with a sandbox, under the rule of OpenFile, and adds a folder to the list
+// before it returns. On Linux the file is opened with O_PATH, for a bind
+// mount.
+func (f Folders) Share(path string) (*os.File, error) {
+	fd, resolved, err := f.open(path, openOptions{flag: shareFlags})
+	if err != nil {
+		return nil, err
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return nil, &os.PathError{Op: "stat", Path: path, Err: err}
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		if err := f.add(idOf(&st), resolved); err != nil {
+			_ = unix.Close(fd)
+			return nil, fmt.Errorf("add %s to the folders that Dagu shared with a sandbox: %w", path, err)
+		}
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+// OpenFile opens the file at path, an absolute path, as os.OpenFile does.
+// It follows a symbolic link on the path unless the link lies in a folder of
+// the list, also below it, where a program of a sandbox can have made it.
+func (f Folders) OpenFile(path string, flag int, perm os.FileMode) (*os.File, error) {
+	fd, _, err := f.open(path, openOptions{flag: flag, perm: uint32(perm.Perm())})
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), path), nil
+}
+
+// MkdirAll makes the folder at path, an absolute path, and each folder
+// above it that does not exist, as os.MkdirAll does, under the rule of
+// OpenFile.
+func (f Folders) MkdirAll(path string, perm os.FileMode) error {
+	fd, _, err := f.open(path, openOptions{folder: true, mkdir: true, perm: uint32(perm.Perm())})
+	if err != nil {
+		return err
+	}
+	return unix.Close(fd)
+}
+
+// MkdirAllIn makes the folder name of the folder dir, as MkdirAll does with
+// their joined path. Below dir, it follows no symbolic link, as if dir were
+// in the list.
+func (f Folders) MkdirAllIn(dir, name string, perm os.FileMode) error {
+	fd, _, err := f.open(dir, openOptions{folder: true})
+	if err != nil {
+		return err
+	}
+	var st unix.Stat_t
+	err = unix.Fstat(fd, &st)
+	_ = unix.Close(fd)
+	if err != nil {
+		return &os.PathError{Op: "stat", Path: dir, Err: err}
+	}
+	strict := idOf(&st)
+	fd, _, err = f.open(filepath.Join(dir, name), openOptions{folder: true, mkdir: true, perm: uint32(perm.Perm()), strict: &strict})
+	if err != nil {
+		return err
+	}
+	return unix.Close(fd)
+}
+
+// openOptions tell open how to open the last name of a path.
+type openOptions struct {
+	// folder opens it as a folder, and flag as openat does otherwise.
+	folder bool
+	flag   int
+	// mkdir makes each missing folder with perm, and the last name too when
+	// folder is set. Otherwise perm is the mode of a file that flag
+	// creates.
+	mkdir bool
+	perm  uint32
+	// strict is a folder at and below which no symbolic link is followed,
+	// or nil.
+	strict *fileID
+}
+
+// open opens path one name at a time from the root folder, by the
+// descriptor of the folder above each name, and returns the descriptor of
+// the last name and the path with its links resolved. A symbolic link that
+// it meets starts the walk again with the path that the link leads to, once
+// checkLink allowed it.
+func (f Folders) open(path string, o openOptions) (int, string, error) {
+	if !filepath.IsAbs(path) {
+		return -1, "", fmt.Errorf("%s is not an absolute path", path)
+	}
+	l := &list{dir: filepath.Join(f.dir, sharedDir), fd: -1}
+	defer l.close()
+	path = filepath.Clean(path)
+	for links := 0; ; links++ {
+		if links > maxLinks {
+			return -1, "", &os.PathError{Op: "open", Path: path, Err: unix.ELOOP}
+		}
+		w := &walker{list: l, strict: o.strict}
+		fd, next, err := w.walk(path, o)
+		w.close()
+		if err != nil || next == "" {
+			return fd, path, err
+		}
+		path = next
+	}
+}
+
+// walker walks a path once. Its folders are those from the root folder to
+// the one that it reached, each open.
+type walker struct {
+	list    *list
+	strict  *fileID
+	folders []folder
+}
+
+type folder struct {
+	fd int
+	// path is its path, with no symbolic link in it.
+	path string
+}
+
+func (w *walker) close() {
+	for _, d := range w.folders {
+		_ = unix.Close(d.fd)
+	}
+}
+
+// walk opens path, an absolute and clean path. It returns the descriptor of
+// its last name, or at the first symbolic link that it may follow, the
+// path that the link leads to, with the rest of path.
+func (w *walker) walk(path string, o openOptions) (int, string, error) {
+	root, err := unix.Open("/", dirFlags|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, "", &os.PathError{Op: "open", Path: "/", Err: err}
+	}
+	w.folders = append(w.folders, folder{fd: root, path: "/"})
+	names := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if path == "/" {
+		names = nil
+	}
+	for i, name := range names {
+		above := w.folders[len(w.folders)-1]
+		last := i == len(names)-1
+		var fd int
+		if last && !o.folder {
+			fd, err = openLeaf(above.fd, name, o.flag, o.perm)
+		} else {
+			fd, err = openFolder(above.fd, name, o.mkdir, o.perm)
+		}
+		if err != nil {
+			if !isLink(above.fd, name) {
+				return -1, "", &os.PathError{Op: "open", Path: filepath.Join(above.path, name), Err: err}
+			}
+			target, err := w.checkLink(name)
+			if err != nil {
+				return -1, "", err
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(above.path, target)
+			}
+			return -1, filepath.Join(append([]string{target}, names[i+1:]...)...), nil
+		}
+		if last {
+			return fd, "", nil
+		}
+		w.folders = append(w.folders, folder{fd: fd, path: filepath.Join(above.path, name)})
+	}
+	// The path is the root folder.
+	fd, err := unix.Dup(root)
+	if err != nil {
+		return -1, "", &os.PathError{Op: "open", Path: "/", Err: err}
+	}
+	return fd, "", nil
+}
+
+// checkLink reads the symbolic link name in the last folder of the walk, and
+// returns where it leads, unless it lies in a folder of the list, or in the
+// strict folder, also below them. The folders are looked up only now, once
+// the link was read: a program of a sandbox can make a link only in a
+// folder that Dagu shared, and Dagu adds a folder to the list before it
+// shares it, so a link that was there before is the host's own.
+func (w *walker) checkLink(name string) (string, error) {
+	above := w.folders[len(w.folders)-1]
+	link := filepath.Join(above.path, name)
+	target, err := readLink(above.fd, name)
+	if err != nil {
+		return "", &os.PathError{Op: "readlink", Path: link, Err: err}
+	}
+	for i := len(w.folders) - 1; i >= 0; i-- {
+		d := w.folders[i]
+		var st unix.Stat_t
+		if err := unix.Fstat(d.fd, &st); err != nil {
+			return "", &os.PathError{Op: "stat", Path: d.path, Err: err}
+		}
+		id := idOf(&st)
+		shared, err := w.list.has(id)
+		if err != nil {
+			return "", err
+		}
+		if shared || (w.strict != nil && *w.strict == id) {
+			return "", &LinkError{Link: link, Folder: d.path, Shared: shared}
+		}
+	}
+	return target, nil
+}
+
+// LinkError tells that a path passes through a symbolic link that Dagu does
+// not follow for a sandboxed step.
+type LinkError struct {
+	// Link is the path of the link.
+	Link string
+	// Folder is the folder that the link lies in, or below.
+	Folder string
+	// Shared is true when Dagu shared Folder with a sandbox, and false when
+	// no link may lie below it.
+	Shared bool
+}
+
+func (e *LinkError) Error() string {
+	if e.Shared {
+		return fmt.Sprintf("%s is a symbolic link in %s, which Dagu shared with a sandbox: a program of the sandbox can have made it, so a path of a sandboxed step cannot pass through it", e.Link, e.Folder)
+	}
+	return fmt.Sprintf("%s is a symbolic link, and a path below %s cannot pass through one", e.Link, e.Folder)
+}
+
+// openFolder opens the folder name in dir to walk below it, but not a
+// symbolic link to one. With mkdir, it makes the folder with perm if it is
+// missing.
+func openFolder(dir int, name string, mkdir bool, perm uint32) (int, error) {
+	flags := dirFlags | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := unix.Openat(dir, name, flags, 0)
+	if mkdir && errors.Is(err, unix.ENOENT) {
+		if err = unix.Mkdirat(dir, name, perm); err == nil || errors.Is(err, unix.EEXIST) {
+			fd, err = unix.Openat(dir, name, flags, 0)
+		}
+	}
+	return fd, err
+}
+
+// openLeaf opens name in dir with flag and perm, as openat does, but not a
+// symbolic link.
+func openLeaf(dir int, name string, flag int, perm uint32) (int, error) {
+	fd, err := unix.Openat(dir, name, flag|unix.O_NOFOLLOW|unix.O_CLOEXEC, perm)
+	if err != nil {
+		return -1, err
+	}
+	// With O_PATH, Linux opens a link itself.
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		_ = unix.Close(fd)
+		return -1, err
+	}
+	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+		_ = unix.Close(fd)
+		return -1, unix.ELOOP
+	}
+	return fd, nil
+}
+
+// isLink tells whether name in dir is a symbolic link, after an open of it
+// that does not follow links failed.
+func isLink(dir int, name string) bool {
+	var st unix.Stat_t
+	return unix.Fstatat(dir, name, &st, unix.AT_SYMLINK_NOFOLLOW) == nil && st.Mode&unix.S_IFMT == unix.S_IFLNK
+}
+
+// readLink returns the target of the symbolic link name in dir.
+func readLink(dir int, name string) (string, error) {
+	for size := 256; ; size *= 2 {
+		buf := make([]byte, size)
+		n, err := unix.Readlinkat(dir, name, buf)
+		if err != nil {
+			return "", err
+		}
+		if n < size {
+			return string(buf[:n]), nil
+		}
+	}
+}
+
+// list looks entries of the list up.
+type list struct {
+	dir string
+	// fd is the descriptor of dir, or -1 until dir exists.
+	fd int
+}
+
+// has tells whether the list has the folder id.
+func (l *list) has(id fileID) (bool, error) {
+	if l.fd < 0 {
+		fd, err := unix.Open(l.dir, dirFlags|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ENOENT) {
+			// No folder was shared yet.
+			return false, nil
+		}
+		if err != nil {
+			return false, &os.PathError{Op: "open", Path: l.dir, Err: err}
+		}
+		l.fd = fd
+	}
+	var st unix.Stat_t
+	err := unix.Fstatat(l.fd, id.String(), &st, unix.AT_SYMLINK_NOFOLLOW)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, unix.ENOENT):
+		return false, nil
+	default:
+		return false, &os.PathError{Op: "stat", Path: filepath.Join(l.dir, id.String()), Err: err}
+	}
+}
+
+func (l *list) close() {
+	if l.fd >= 0 {
+		_ = unix.Close(l.fd)
+	}
+}
+
+// add adds the folder id at path to the list, or records its path anew.
+func (f Folders) add(id fileID, path string) error {
+	dir := filepath.Join(f.dir, sharedDir)
+	entry := filepath.Join(dir, id.String())
+	if data, err := os.ReadFile(entry); err == nil && string(data) == path { //nolint:gosec // an entry of the list
+		return nil
+	}
+	if err := os.MkdirAll(dir, listDirMode); err != nil {
+		return err
+	}
+	return f.locked(func(count *listCount) error {
+		_, err := os.Lstat(entry)
+		known := err == nil
+		if err := fileutil.WriteFileAtomic(entry, []byte(path), listFileMode); err != nil {
+			return err
+		}
+		if !known {
+			count.Entries++
+		}
+		return nil
+	})
+}
+
+// Sweep removes the entries of the folders that are gone, once the list
+// has grown enough since the last sweep, and returns their count. A folder
+// is gone when no folder of its identity is at its path.
+func (f Folders) Sweep() (int, error) {
+	removed := 0
+	err := f.locked(func(count *listCount) error {
+		if count.Entries < count.SweepAt {
+			return nil
+		}
+		live, gone, err := f.sweep()
+		if err != nil {
+			return err
+		}
+		removed = gone
+		count.Entries, count.SweepAt = live, max(2*live, minSweep)
+		return nil
+	})
+	return removed, err
+}
+
+// sweep removes the entries of the folders that are gone, and what an add
+// that ended before its rename left. It returns the counts of the entries
+// that stay and of those that went.
+func (f Folders) sweep() (live, gone int, err error) {
+	dir := filepath.Join(f.dir, sharedDir)
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, e := range entries {
+		entry := filepath.Join(dir, e.Name())
+		id, ok := parseFileID(e.Name())
+		if ok && f.present(entry, id) {
+			live++
+			continue
+		}
+		if err := os.Remove(entry); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return 0, 0, err
+		}
+		if ok {
+			gone++
+		}
+	}
+	return live, gone, nil
+}
+
+// present tells whether the folder of the entry at path, the folder id, is
+// still at the path that the entry holds. An entry that cannot be checked
+// stays.
+func (f Folders) present(path string, id fileID) bool {
+	data, err := os.ReadFile(path) //nolint:gosec // an entry of the list
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(string(data), &st); err != nil {
+		return !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTDIR)
+	}
+	return idOf(&st) == id
+}
+
+// locked runs fn with the lock of the list, and the count that the lock
+// file holds, which fn may change. A count that cannot be read, as after a
+// crash in its write, is due for a sweep, which counts the entries anew.
+func (f Folders) locked(fn func(*listCount) error) error {
+	if err := os.MkdirAll(f.dir, listDirMode); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(f.dir, sharedLockFile), os.O_RDWR|os.O_CREATE, listFileMode)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Close() }()
+	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX); err != nil {
+		return &os.PathError{Op: "flock", Path: lock.Name(), Err: err}
+	}
+	data, err := io.ReadAll(lock)
+	if err != nil {
+		return err
+	}
+	count := listCount{SweepAt: minSweep}
+	if len(data) > 0 && json.Unmarshal(data, &count) != nil {
+		count = listCount{}
+	}
+	before := count
+	if err := fn(&count); err != nil {
+		return err
+	}
+	if count == before && len(data) > 0 {
+		return nil
+	}
+	data, err = json.Marshal(count)
+	if err != nil {
+		return err
+	}
+	if err := lock.Truncate(0); err != nil {
+		return err
+	}
+	_, err = lock.WriteAt(data, 0)
+	return err
+}

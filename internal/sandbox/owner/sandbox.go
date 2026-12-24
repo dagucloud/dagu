@@ -332,7 +332,7 @@ func networkOf(network, deny []string) (sandbox.Network, error) {
 // boxOf returns the folder of the sandbox of req, and the configuration of
 // its owner. For a sandbox of a run, it holds the lock of the run.
 func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, error) {
-	cfg := ownerConfig{Images: filepath.Join(host.Dir, imagesDir)}
+	cfg := ownerConfig{Host: host.Dir, Images: filepath.Join(host.Dir, imagesDir)}
 	if req.Sandbox.Name != "" {
 		dir, err := namedPath(host, req.Namespace, req.Sandbox.Name)
 		cfg.Dir = dir

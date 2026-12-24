@@ -56,6 +56,8 @@ const (
 type ownerConfig struct {
 	// Dir is the folder of the sandbox.
 	Dir string `json:"dir"`
+	// Host is the folder of the sandboxes of the host, Host.Dir.
+	Host string `json:"host"`
 	// Images is the folder of the image store.
 	Images string `json:"images"`
 	// RunLock is the lock that the process of the DAG run that owns the

@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"time"
 
@@ -63,9 +64,10 @@ type machine interface {
 	// once the sandbox ends. When it cannot give init the stream, the
 	// sandbox ends, and Err tells why.
 	Accept() (net.Conn, error)
-	// Share makes the folder or file of the host at path appear in
-	// wire.ShareRoot until the sandbox stops.
-	Share(path string) (wire.Share, error)
+	// Share makes the folder or file of the host that file holds, opened
+	// at path under the rule of sandbox.Folders, appear in wire.ShareRoot
+	// until the sandbox stops, for the sandbox to see at path.
+	Share(path string, file *os.File) (wire.Share, error)
 	// Save keeps what the sandbox wrote to its files, and leaves it running.
 	// The sandbox may pause until Save returns.
 	Save(ctx context.Context) error

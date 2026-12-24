@@ -18,24 +18,23 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 var outputFileDelimiterPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func readDeclaredStepOutputs(ctx context.Context, path string, sandboxed bool, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
-	data, err := readStepOutputFile(path, sandboxed, maxOutputSize(ctx))
+	data, err := readStepOutputFile(ctx, path, sandboxed, maxOutputSize(ctx))
 	if err != nil {
 		return nil, err
 	}
 	return parseDeclaredStepOutputs(data, declarations)
 }
 
-func readStepOutputFile(path string, sandboxed bool, limit int64) ([]byte, error) {
+func readStepOutputFile(ctx context.Context, path string, sandboxed bool, limit int64) ([]byte, error) {
 	var file *os.File
 	var err error
 	if sandboxed {
-		file, err = openSandboxedOutputFile(path)
+		file, err = openSandboxedOutputFile(ctx, path)
 	} else {
 		// #nosec G304 -- DAGU_OUTPUT_FILE is created by the runtime for the current step attempt.
 		file, err = os.Open(path)
@@ -57,9 +56,9 @@ func readStepOutputFile(path string, sandboxed bool, limit int64) ([]byte, error
 
 // openSandboxedOutputFile opens the output file of a sandboxed step, which
 // must be a regular file. A program of the sandbox can put a symbolic link in
-// place of the file, so no path through one is followed (Spec 117, "Files").
-func openSandboxedOutputFile(path string) (*os.File, error) {
-	file, err := sandbox.OpenFile(path, os.O_RDONLY, 0)
+// place of the file in its shared folder, which SandboxFolders refuses.
+func openSandboxedOutputFile(ctx context.Context, path string) (*os.File, error) {
+	file, err := SandboxFolders(ctx).OpenFile(path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}

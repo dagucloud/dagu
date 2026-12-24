@@ -82,7 +82,7 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 	}
 	shares := make([]wire.Share, 0, len(req.Shares))
 	for _, path := range req.Shares {
-		share, err := o.machine.Share(path)
+		share, err := o.share(path)
 		if err != nil {
 			fail(err)
 			return
@@ -103,6 +103,18 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		saving = o.saving.done
 	}
 	go o.relay(s, o.machine, o.streams, saving, o.atLimit)
+}
+
+// share shares the folder or file at path with the sandbox. It opens the
+// path under the rule of sandbox.Folders, which the list of the host gets
+// a folder into first, and the sandbox shares what was opened.
+func (o *owner) share(path string) (wire.Share, error) {
+	file, err := sandbox.NewFolders(o.cfg.Host).Share(path)
+	if err != nil {
+		return wire.Share{}, err
+	}
+	defer func() { _ = file.Close() }()
+	return o.machine.Share(path, file)
 }
 
 // relay carries the session s between the client and an idle session

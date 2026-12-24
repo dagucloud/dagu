@@ -12,9 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -25,10 +23,6 @@ import (
 // sharedFile is the name of the link of a shared file in its folder.
 const sharedFile = "file"
 
-// systemLinks are the symbolic links of macOS that lead to the same path
-// below /private. Only the system can change them.
-var systemLinks = []string{"/etc", "/tmp", "/var"}
-
 // errEnded is the error of a request to the helper of a sandbox that ended.
 var errEnded = errors.New("the sandbox ended")
 
@@ -38,33 +32,23 @@ type fileID struct {
 	ino uint64
 }
 
-// Share makes the folder or file of the Mac at path appear in
-// wire.ShareRoot, until the sandbox stops, and returns its name there. A
-// path that shows the same file again gets the same share. A path at which
-// init mounts no share is refused, as is one that passes through a symbolic
-// link other than those of macOS, such as /tmp: a program in a sandbox can
-// make links in a shared folder, and one of them must not lead a later share
-// out to another folder of the Mac. A file is shared as a folder of the
+// Share makes the folder or file of the Mac that file holds appear in
+// wire.ShareRoot, until the sandbox stops, and returns its name there, for
+// the sandbox to see at path. File is opened at path under the rule of
+// sandbox.Folders. A file that is shared again gets the same share. A path
+// at which init mounts no share is refused. A folder is shared by its
+// identity, whatever path names it now. A file is shared as a folder of the
 // sandbox that holds a hard link of it, so it must be on the volume of the
 // folder of the sandbox. The folder is immutable while the sandbox runs: a
 // program of the sandbox can write the file, but cannot add to the folder,
 // which would take space outside of the disk of the sandbox, nor put
 // another file in place of the shared one for a later command.
-func (s *Sandbox) Share(path string) (wire.Share, error) {
+func (s *Sandbox) Share(path string, file *os.File) (wire.Share, error) {
 	if err := wire.CheckSharePath(path); err != nil {
 		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
 	}
-	mac := macPath(path)
-	fd, err := unix.Open(mac, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW_ANY|unix.O_CLOEXEC, 0)
-	if errors.Is(err, unix.ELOOP) {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, linkError(path))
-	}
-	if err != nil {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
-	}
-	defer func() { _ = unix.Close(fd) }()
 	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
+	if err := unix.Fstat(int(file.Fd()), &st); err != nil {
 		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
 	}
 	kind := st.Mode & unix.S_IFMT
@@ -86,8 +70,9 @@ func (s *Sandbox) Share(path string) (wire.Share, error) {
 	s.shares++
 	name := strconv.Itoa(s.shares)
 	var folder string
+	var err error
 	if kind == unix.S_IFREG {
-		folder, err = s.linkFile(mac, name, id)
+		folder, err = s.linkFile(path, name, id)
 	} else {
 		folder, err = pin(id, path)
 	}
@@ -102,34 +87,6 @@ func (s *Sandbox) Share(path string) (wire.Share, error) {
 	}
 	s.shared[id] = name
 	return wire.Share{Name: name, Path: path}, nil
-}
-
-// macPath returns path with the symbolic links of macOS resolved, which
-// the helper does not follow.
-func macPath(path string) string {
-	for _, link := range systemLinks {
-		if path == link || strings.HasPrefix(path, link+"/") {
-			return "/private" + path
-		}
-	}
-	return path
-}
-
-// linkError names the symbolic link, other than those of macOS, through
-// which path passes.
-func linkError(path string) error {
-	walked := "/"
-	for name := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
-		walked = filepath.Join(walked, name)
-		if slices.Contains(systemLinks, walked) {
-			continue
-		}
-		if info, err := os.Lstat(walked); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is a symbolic link, and a shared path cannot pass through one", walked)
-		}
-	}
-	// The link went away since the path was opened.
-	return errors.New("the path passes through a symbolic link, and a shared path cannot pass through one")
 }
 
 // linkFile makes a folder of the sandbox for the file at path, the file id,
