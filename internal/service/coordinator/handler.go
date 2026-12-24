@@ -831,6 +831,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 			h.ensureTaskAttemptMetadata(req.Task)
 		}
 		if prepared != nil {
+			h.dropWaitingBundle(ctx, req.Task)
 			if err := withChatStepMessages(ctx, prepared.attempt, req.Task); err != nil {
 				h.markPreparedAttemptDispatchFailed(ctx, req.Task, prepared, err)
 				return nil, status.Error(codes.Internal, err.Error())
@@ -922,6 +923,9 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		)
 		return &coordinatorv1.DispatchResponse{}, nil
 	}
+	// A repeat, which returned above, must not remove what the run it repeats
+	// has kept since.
+	h.dropWaitingBundle(ctx, req.Task)
 	starter, err := h.startDispatch(ctx, req.Task, prepared)
 	if err != nil {
 		h.markPreparedAttemptDispatchFailed(ctx, req.Task, prepared, err)
