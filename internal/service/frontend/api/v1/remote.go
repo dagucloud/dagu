@@ -4,6 +4,7 @@
 package api
 
 import (
+	"bytes"
 	"compress/flate"
 	"compress/gzip"
 	"context"
@@ -174,8 +175,11 @@ func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter fu
 					return
 				}
 			}
-			if resp.StatusCode >= 200 && resp.StatusCode <= 299 && filter != nil {
-				respData, err = filter(r, respData)
+			if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
+				respData, err = currentGrants(r, respData)
+				if err == nil && filter != nil {
+					respData, err = filter(r, respData)
+				}
 				if err != nil {
 					logger.Warn(r.Context(), "Failed to filter a remote node response", tag.Error(err))
 					WriteErrorResponse(w, &Error{
@@ -323,6 +327,12 @@ func (h *remoteNodeProxy) proxy(r *http.Request) (*http.Response, error) {
 		r.Header.Del("Transfer-Encoding")
 		return h.doRequest(nil, r)
 	}
+	if grantRequestOperations[remoteNodeOperation(r)] {
+		var err error
+		if r, err = withLegacyGrants(r); err != nil {
+			return nil, err
+		}
+	}
 	legacyPath, hasLegacyPath := legacyProxyPath(r.URL.Path, h.apiBasePath)
 	if !hasLegacyPath {
 		return h.doRequest(r.Body, r)
@@ -385,6 +395,141 @@ func legacyProxyPath(requestPath, apiBasePath string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimRight(apiBasePath, "/") + legacySuffix, true
+}
+
+// A remote node of a release with projects names namespace grants
+// projectGrants, and the namespace of each grant project.
+const (
+	legacyGrantsField    = "projectGrants"
+	legacyGrantNamespace = "project"
+	grantsField          = "namespaceGrants"
+	grantNamespace       = "namespace"
+)
+
+// grantResponseOperations are the operations whose responses carry namespace
+// grants.
+var grantResponseOperations = map[string]bool{
+	"GetCurrentUser":          true,
+	"ListUsers":               true,
+	"CreateUser":              true,
+	"GetUser":                 true,
+	"UpdateUser":              true,
+	"ListAPIKeys":             true,
+	"CreateAPIKey":            true,
+	"GetAPIKey":               true,
+	"UpdateAPIKey":            true,
+	"ListServiceAccounts":     true,
+	"CreateServiceAccount":    true,
+	"GetServiceAccount":       true,
+	"UpdateServiceAccount":    true,
+	"CreateServiceAccountKey": true,
+	"UpdateServiceAccountKey": true,
+}
+
+// grantRequestOperations are the operations whose request bodies carry
+// namespace grants.
+var grantRequestOperations = map[string]bool{
+	"CreateUser":           true,
+	"UpdateUser":           true,
+	"CreateAPIKey":         true,
+	"UpdateAPIKey":         true,
+	"CreateServiceAccount": true,
+	"UpdateServiceAccount": true,
+}
+
+// remoteNodeOperation returns the OpenAPI operation ID of a remote node
+// request, or an empty string when it matches none.
+func remoteNodeOperation(r *http.Request) string {
+	operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string)
+	return operation
+}
+
+// withLegacyGrants returns r with the namespace grants of its body under their
+// legacy name too. A current node takes both names when they hold the same
+// grants. A body it cannot read as grants is forwarded as it is.
+func withLegacyGrants(r *http.Request) (*http.Request, error) {
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read request body: %w", err)
+	}
+	if converted, ok := addLegacyGrants(data); ok {
+		data = converted
+	}
+	r = r.Clone(r.Context())
+	r.Body = io.NopCloser(bytes.NewReader(data))
+	r.ContentLength = int64(len(data))
+	return r, nil
+}
+
+// addLegacyGrants returns body with a copy of its namespace grants under the
+// legacy names, and whether it has grants to copy.
+func addLegacyGrants(body []byte) ([]byte, bool) {
+	var request map[string]json.RawMessage
+	if json.Unmarshal(body, &request) != nil || request[legacyGrantsField] != nil {
+		return nil, false
+	}
+	// A null list leaves the grants of an update unchanged, unlike an empty one.
+	var grants []api.NamespaceGrant
+	if json.Unmarshal(request[grantsField], &grants) != nil || grants == nil {
+		return nil, false
+	}
+	legacy := make([]api.LegacyNamespaceGrant, len(grants))
+	for i, grant := range grants {
+		legacy[i] = api.LegacyNamespaceGrant{Project: grant.Namespace, Role: grant.Role}
+	}
+	var err error
+	if request[legacyGrantsField], err = json.Marshal(legacy); err != nil {
+		return nil, false
+	}
+	converted, err := json.Marshal(request)
+	return converted, err == nil
+}
+
+// currentGrants returns body, the response to r, with the namespace grants of
+// a remote node of a release with projects under their current names. Other
+// responses are returned unchanged.
+func currentGrants(r *http.Request, body []byte) ([]byte, error) {
+	if !grantResponseOperations[remoteNodeOperation(r)] || !bytes.Contains(body, []byte(`"`+legacyGrantsField+`"`)) {
+		return body, nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	var response any
+	if err := decoder.Decode(&response); err != nil {
+		return nil, err
+	}
+	renameLegacyGrants(response)
+	return json.Marshal(response)
+}
+
+// renameLegacyGrants renames the legacy grants of each object in value, where
+// the object has no grants under the current name.
+func renameLegacyGrants(value any) {
+	switch value := value.(type) {
+	case map[string]any:
+		if legacy, ok := value[legacyGrantsField]; ok {
+			delete(value, legacyGrantsField)
+			if _, ok := value[grantsField]; !ok {
+				grants, _ := legacy.([]any)
+				for _, grant := range grants {
+					if grant, ok := grant.(map[string]any); ok {
+						if namespace, ok := grant[legacyGrantNamespace]; ok {
+							grant[grantNamespace] = namespace
+							delete(grant, legacyGrantNamespace)
+						}
+					}
+				}
+				value[grantsField] = legacy
+			}
+		}
+		for _, child := range value {
+			renameLegacyGrants(child)
+		}
+	case []any:
+		for _, child := range value {
+			renameLegacyGrants(child)
+		}
+	}
 }
 
 // doRequest performs the actual proxying of the request to the remote node.

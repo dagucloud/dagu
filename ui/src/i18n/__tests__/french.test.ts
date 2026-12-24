@@ -11,6 +11,7 @@ import { workerAdminMessages } from '@/features/workers/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
+import { sandboxMessages } from '@/pages/sandboxes/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
 import { nodeTestMessages, workerNodeMessages } from '@/pages/nodes/messages';
@@ -45,6 +46,7 @@ const MODULES: Readonly<Record<string, MessageModule>> = {
   namespaces: namespaceMessages,
   library: libraryMessages,
   skills: skillMessages,
+  sandboxes: sandboxMessages,
   gitSync: gitSyncMessages,
 };
 

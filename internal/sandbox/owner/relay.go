@@ -204,7 +204,7 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 			// at once, so the disk is measured as it ends. A command that
 			// freed the space before it ended hears what the watch found.
 			if text, full := m.FullDisk(since); full {
-				_ = s.client.Write(wire.Limit{Text: text})
+				_ = s.client.Write(wire.Limit{Kind: wire.LimitDisk, Text: text})
 			}
 		}
 		if s.client.Write(msg) != nil {
@@ -228,10 +228,10 @@ func (s *session) limitOf(msg wire.Message) (wire.Limit, bool) {
 		if msg.Killed > 1 {
 			killed = fmt.Sprintf("%d processes", msg.Killed)
 		}
-		return wire.Limit{Text: fmt.Sprintf("the sandbox ran out of memory at its limit of %s, and its kernel killed %s of the command",
+		return wire.Limit{Kind: wire.LimitMemory, Text: fmt.Sprintf("the sandbox ran out of memory at its limit of %s, and its kernel killed %s of the command",
 			sandbox.FormatSize(s.memory), killed), Killed: true}, true
 	case wire.DiskFull:
-		return wire.Limit{Text: fmt.Sprintf("the sandbox used nearly all of its disk of %s; a write past it fails as on a full disk", sandbox.FormatSize(s.disk))}, true
+		return wire.Limit{Kind: wire.LimitDisk, Text: fmt.Sprintf("the sandbox used nearly all of its disk of %s; a write past it fails as on a full disk", sandbox.FormatSize(s.disk))}, true
 	}
 	return wire.Limit{}, false
 }
@@ -245,7 +245,7 @@ func (o *owner) started(s *session, group int) {
 	s.group = group
 	for _, l := range s.early {
 		if l.Group == group {
-			s.limits = append(s.limits, wire.Limit{Text: l.Text, Killed: true})
+			s.limits = append(s.limits, wire.Limit{Kind: wire.LimitMemory, Text: l.Text, Killed: true})
 		}
 	}
 	s.early = nil
@@ -283,7 +283,7 @@ func (o *owner) onLimit(l limit) {
 	killed := false
 	for s := range o.sessions {
 		if s.group != 0 && s.group == l.Group {
-			s.limits = append(s.limits, wire.Limit{Text: l.Text, Killed: true})
+			s.limits = append(s.limits, wire.Limit{Kind: wire.LimitMemory, Text: l.Text, Killed: true})
 			killed = true
 		}
 	}
@@ -292,7 +292,7 @@ func (o *owner) onLimit(l limit) {
 		case s.group == 0 && l.Group != 0:
 			s.early = append(s.early, l)
 		case s.group != 0 && !killed:
-			s.limits = append(s.limits, wire.Limit{Text: l.Text, Killed: l.Ended})
+			s.limits = append(s.limits, wire.Limit{Kind: wire.LimitMemory, Text: l.Text, Killed: l.Ended})
 		}
 	}
 }

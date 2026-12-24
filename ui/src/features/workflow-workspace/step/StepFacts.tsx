@@ -69,6 +69,7 @@ import { StepForeach, isForeachStep } from './StepForeach';
 import { stepLogPageURL } from './StepLogPane';
 import type { StepRunTarget } from './StepRunView';
 import { StepOutputRows } from './StepOutputRows';
+import { StepSandbox } from './StepSandbox';
 import { StepSubRuns } from './StepSubRuns';
 import {
   allSubRunsOf,
@@ -765,6 +766,7 @@ export function StepFacts({
 
       <ErrorCards node={node} />
       <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
+      {node.sandbox && <StepSandbox node={node} sandbox={node.sandbox} />}
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />

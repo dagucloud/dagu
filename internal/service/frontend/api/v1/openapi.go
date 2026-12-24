@@ -24,20 +24,23 @@ func (a *API) GetOpenapiJson(ctx context.Context, _ api.GetOpenapiJsonRequestObj
 		return nil, err
 	}
 	if !a.config.ConnectionsEnabled {
-		removeConnectionEndpoints(doc)
+		removeEndpoints(doc, isConnectionPath)
+	}
+	if !a.sandboxesOn() {
+		removeEndpoints(doc, isSandboxPath)
 	}
 
 	return api.GetOpenapiJson200JSONResponse(doc), nil
 }
 
-// removeConnectionEndpoints removes from doc the endpoints that
-// hideConnectionRoutes hides, with the tags and components that only those
-// endpoints use.
-func removeConnectionEndpoints(doc map[string]any) {
+// removeEndpoints removes from doc the endpoints whose paths hidden matches,
+// as a middleware that hides them does, with the tags and components that
+// only those endpoints use.
+func removeEndpoints(doc map[string]any, hidden func(path, mountedAPIPath string) bool) {
 	paths, _ := doc["paths"].(map[string]any)
 	removed := map[string]any{}
 	for path, item := range paths {
-		if isConnectionPath(path, "") {
+		if hidden(path, "") {
 			removed[path] = item
 			delete(paths, path)
 		}

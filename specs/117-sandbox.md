@@ -6,8 +6,9 @@ Partially implemented.
 
 The behavior lands in parts behind the undocumented switch
 `experimental_sandbox`, off by default. With the switch off, `sandbox` is an
-unknown field of a DAG and of a step, and `dagu sandbox` answers as a command
-that does not exist. Each part updates this status and adds conformance tests
+unknown field of a DAG and of a step, `dagu sandbox` answers as a command
+that does not exist, and the server has no page Sandboxes and no endpoint of
+sandboxes. Each part updates this status and adds conformance tests
 for what the binary shows. The switch goes away when every section below is
 implemented.
 
@@ -28,6 +29,8 @@ Implemented so far, with the switch on:
   reaches, which leaves out the handlers of failure, abort, and wait. It does
   not look for the shell and the commands of a sandboxed `run` step on the
   host.
+- [UI and REST API](#ui-and-rest-api), except that the details of a body step
+  of `foreach` show no sandbox.
 
 Not implemented yet:
 
@@ -35,7 +38,6 @@ Not implemented yet:
   command, on every host.
 - Sandboxes on macOS. They are built, but no step uses them yet: on every host
   but Linux, a sandboxed step fails before its command.
-- [UI and REST API](#ui-and-rest-api).
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   neither visible nor changed: a command still sees and changes it below
   `/.dagu/shares` (#5611).

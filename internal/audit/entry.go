@@ -31,6 +31,7 @@ const (
 	CategorySecret       Category = "secret"
 	CategoryConnection   Category = "connection"
 	CategoryMCP          Category = "mcp"
+	CategorySandbox      Category = "sandbox"
 )
 
 // Entry represents a single audit log entry.

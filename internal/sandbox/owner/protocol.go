@@ -11,6 +11,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/opencontainers/go-digest"
+
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
@@ -114,6 +116,9 @@ type ready struct {
 	Lease string `json:"lease"`
 	// Env holds the variables of the image.
 	Env []string `json:"env"`
+	// Image and Digest name the image that the sandbox was made from.
+	Image  string        `json:"image"`
+	Digest digest.Digest `json:"digest"`
 }
 
 // settings are what a sandbox is made or restarted with. A sandbox keeps

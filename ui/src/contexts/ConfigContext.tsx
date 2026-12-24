@@ -84,6 +84,8 @@ export type Config = {
   connectionsEnabled?: boolean;
   /** Whether the server's experimental_namespaces switch is on. */
   namespacesEnabled?: boolean;
+  /** Whether the server serves the sandboxes of its host (experimental_sandbox). */
+  sandboxEnabled?: boolean;
   updateAvailable: boolean;
   latestVersion: string;
   upgradeCommand: string;

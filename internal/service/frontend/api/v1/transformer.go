@@ -759,6 +759,19 @@ func toNode(node *ir.Node) api.Node {
 	}
 	result.McpCalls = ptrOf(node.MCPCalls)
 	result.McpRefused = ptrOf(node.MCPRefused)
+	if sb := node.Sandbox; sb != nil {
+		var limits []api.SandboxLimit
+		for _, limit := range sb.Limits {
+			limits = append(limits, api.SandboxLimit(limit))
+		}
+		result.Sandbox = &api.NodeSandbox{
+			Name:    ptrOf(sb.Name),
+			Image:   ptrOf(sb.Image),
+			Digest:  ptrOf(sb.Digest),
+			Refused: ptrOf(sb.Refused),
+			Limits:  ptrOf(limits),
+		}
+	}
 	if node.Build != nil {
 		result.Build = &api.BuildExecution{
 			Decision:           api.BuildExecutionDecision(node.Build.Decision),

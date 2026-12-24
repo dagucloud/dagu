@@ -6,6 +6,7 @@ package ssh
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -65,11 +66,16 @@ func resolveConfigPaths(cfg *sshconn.Config, workDir string) {
 	}
 }
 
-// resolveSSHPath resolves a relative key or known_hosts path against workDir,
-// leaving empty, home-relative (~), and absolute paths for sshconn to handle.
+// resolveSSHPath resolves a key or known_hosts path against workDir when it
+// is relative after environment expansion. Other paths, including one that
+// expands to empty, home-relative (~), or absolute, are returned unchanged.
+// The result keeps its variable references, which sshconn expands.
 func resolveSSHPath(workDir, path string) string {
 	trimmed := strings.TrimSpace(path)
-	if trimmed == "" || strings.HasPrefix(trimmed, "~") {
+	expanded := os.ExpandEnv(trimmed)
+	// workpath.Resolve returns absolute and rooted paths unchanged.
+	if expanded == "" || strings.HasPrefix(expanded, "~") ||
+		workpath.Resolve(workDir, expanded) == expanded {
 		return path
 	}
 	return workpath.Resolve(workDir, trimmed)

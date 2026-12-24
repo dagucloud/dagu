@@ -63,14 +63,18 @@ func serveRemoteNodeRequestTo(t *testing.T, remote http.Handler, server config.S
 // configuration.
 func serveRemoteNodeRequestWith(t *testing.T, remote http.Handler, cfg *config.Config, user *auth.User, method, path, body string, header http.Header) int {
 	t.Helper()
-	server := &cfg.Server
+	return serveRemoteNodeAPIRequest(t, remote, &API{config: cfg, authService: remoteSyncAuthService{user: user}}, method, path, body, header)
+}
+
+// serveRemoteNodeAPIRequest is serveRemoteNodeRequestWith through the routes
+// of a, whose authentication service gives the caller.
+func serveRemoteNodeAPIRequest(t *testing.T, remote http.Handler, a *API, method, path, body string, header http.Header) int {
+	t.Helper()
+	server := &a.config.Server
 
 	server.APIBasePath = "/api/v1"
 	server.Auth = config.Auth{Mode: config.AuthModeBuiltin}
-	router := remoteNodeRouter(t, &API{
-		config:      cfg,
-		authService: remoteSyncAuthService{user: user},
-	}, remote)
+	router := remoteNodeRouter(t, a, remote)
 
 	request := httptest.NewRequest(method, path+"?remoteNode=edge", strings.NewReader(body))
 	maps.Copy(request.Header, header)
@@ -251,6 +255,50 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 			status, called := serveRemoteNodeRequest(t, config.Server{Permissions: test.permissions}, test.user, test.method, test.path)
 
 			assert.Equal(t, test.wantCall, called)
+			if !test.wantCall {
+				assert.Equal(t, http.StatusForbidden, status)
+			}
+		})
+	}
+}
+
+// A remote node serves its own sandboxes, with the rights that the local
+// endpoints need: a reader lists them and checks the host, a stop needs the
+// right to run DAGs, and a deletion an admin.
+func TestRemoteNodeSandboxAuthorization(t *testing.T) {
+	t.Parallel()
+	all := auth.AllWorkspaceAccess()
+	viewer := &auth.User{Role: auth.RoleViewer, WorkspaceAccess: all}
+	operator := &auth.User{Role: auth.RoleOperator, WorkspaceAccess: all}
+	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: all}
+	run := map[config.Permission]bool{config.PermissionRunDAGs: true}
+
+	for _, test := range []struct {
+		name        string
+		method      string
+		path        string
+		user        *auth.User
+		permissions map[config.Permission]bool
+		wantCall    bool
+	}{
+		{name: "viewer lists sandboxes", method: http.MethodGet, path: "/api/v1/sandboxes", user: viewer, wantCall: true},
+		{name: "viewer checks the host", method: http.MethodGet, path: "/api/v1/sandboxes/check", user: viewer, wantCall: true},
+		{name: "viewer cannot stop a sandbox", method: http.MethodPost, path: "/api/v1/sandboxes/dev/stop", user: viewer, permissions: run},
+		{name: "operator stops a sandbox", method: http.MethodPost, path: "/api/v1/sandboxes/dev/stop", user: operator, permissions: run, wantCall: true},
+		{name: "a stop needs run permission", method: http.MethodPost, path: "/api/v1/sandboxes/dev/stop", user: admin},
+		{name: "operator cannot delete a sandbox", method: http.MethodDelete, path: "/api/v1/sandboxes/dev", user: operator, permissions: run},
+		{name: "admin deletes a sandbox", method: http.MethodDelete, path: "/api/v1/sandboxes/dev", user: admin, wantCall: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var called atomic.Bool
+			cfg := &config.Config{Server: config.Server{Permissions: test.permissions}, SandboxEnabled: true}
+			// The remote node serves the request, so the local host is
+			// never asked.
+			a := &API{config: cfg, authService: remoteSyncAuthService{user: test.user}, sandboxes: struct{ SandboxHost }{}}
+			status := serveRemoteNodeAPIRequest(t, recordingRemoteNode(&called), a, test.method, test.path, "", nil)
+
+			assert.Equal(t, test.wantCall, called.Load())
 			if !test.wantCall {
 				assert.Equal(t, http.StatusForbidden, status)
 			}
@@ -779,6 +827,69 @@ func TestRemoteNodeProxyCopyProfileOnLegacyServer(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, recorder.Code)
 	require.Len(t, paths, 1)
 	assert.Equal(t, copyPath, <-paths)
+}
+
+// A remote node of a release with projects reads and writes namespace grants
+// as projectGrants, each naming its namespace as project.
+func TestRemoteNodeLegacyGrants(t *testing.T) {
+	t.Parallel()
+	const (
+		grants       = `[{"namespace":"team","role":"developer"}]`
+		legacyGrants = `[{"project":"team","role":"developer"}]`
+	)
+	for _, test := range []struct {
+		name, method, path string
+		body, wantBody     string
+		remote, want       string
+	}{
+		{
+			name: "user update", method: http.MethodPatch, path: "/api/v1/users/u1",
+			body:     `{"namespaceGrants":` + grants + `}`,
+			wantBody: `{"namespaceGrants":` + grants + `,"projectGrants":` + legacyGrants + `}`,
+			remote:   `{"user":{"id":"u1","role":"viewer","projectGrants":` + legacyGrants + `}}`,
+			want:     `{"user":{"id":"u1","role":"viewer","namespaceGrants":` + grants + `}}`,
+		},
+		{
+			// A null list leaves the saved grants as they are.
+			name: "null grants", method: http.MethodPatch, path: "/api/v1/users/u1",
+			body:     `{"namespaceGrants":null}`,
+			wantBody: `{"namespaceGrants":null}`,
+			remote:   `{"user":{"id":"u1","role":"viewer"}}`,
+			want:     `{"user":{"id":"u1","role":"viewer"}}`,
+		},
+		{
+			name: "key list", method: http.MethodGet, path: "/api/v1/api-keys",
+			remote: `{"apiKeys":[{"id":"k1","projectGrants":` + legacyGrants + `,"effectiveAccess":{"projectGrants":` + legacyGrants + `}}]}`,
+			want:   `{"apiKeys":[{"id":"k1","namespaceGrants":` + grants + `,"effectiveAccess":{"namespaceGrants":` + grants + `}}]}`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			requests := make(chan string, 1)
+			remote := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				requests <- string(body)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, test.remote)
+			})
+			router := remoteNodeRouter(t, &API{
+				config:      &config.Config{Server: config.Server{APIBasePath: "/api/v1", Auth: config.Auth{Mode: config.AuthModeBuiltin}}},
+				authService: remoteSyncAuthService{user: &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: auth.AllWorkspaceAccess()}},
+			}, remote)
+			request := httptest.NewRequest(test.method, test.path+"?remoteNode=edge", strings.NewReader(test.body))
+			request.Header.Set("Authorization", "Bearer caller-token")
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			assert.JSONEq(t, test.want, recorder.Body.String())
+			if body := <-requests; test.wantBody != "" {
+				assert.JSONEq(t, test.wantBody, body)
+			}
+		})
+	}
 }
 
 func TestRemoteNodeProxyPreservesStructuredError(t *testing.T) {

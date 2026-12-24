@@ -659,6 +659,25 @@ func describeCalendarsState(dir string) string {
 	return strings.Join(states, ",")
 }
 
+// describeCalendarsStamps describes the calendar files in dir by size and
+// modification time, without reading them.
+func describeCalendarsStamps(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "error:" + err.Error()
+	}
+	states := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".yaml") {
+			states = append(states, entry.Name()+":"+describeBaseConfigState(filepath.Join(dir, entry.Name())))
+		}
+	}
+	return strings.Join(states, ",")
+}
+
 func describeBaseConfigStateSet(basePath, workspaceDir string) string {
 	parts := make([]string, 0, 2)
 	if basePath != "" {

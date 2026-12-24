@@ -309,7 +309,7 @@ func runShell(ctx context.Context, sb *owner.Sandbox, args []string, stdin, stdo
 	} else {
 		cmd.Stderr = stderr
 	}
-	cmd.Limited = func(text string) { _, _ = fmt.Fprint(stderr, text, newline) }
+	cmd.Limited = func(l guest.Limit) { _, _ = fmt.Fprint(stderr, l.Text, newline) }
 	cmd.Refused = func(r guest.Refusal) {
 		_, _ = fmt.Fprintf(stderr, "The sandbox refused a connection to %s:%d: %s%s", r.Host, r.Port, r.Reason, newline)
 	}
