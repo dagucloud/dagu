@@ -107,12 +107,28 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, err
 	}
-	// The links of the files that a sandbox that ended at once shared.
-	if err := sandbox.RemoveAll(filepath.Join(cfg.Dir, filesDir)); err != nil {
-		return nil, err
-	}
 	d, err := prepareDisk(ctx, cfg.Dir, cfg.Disk)
 	if err != nil {
+		return nil, err
+	}
+	s, err := start(ctx, cfg, d)
+	switch {
+	case err == nil:
+		return s, nil
+	case d.kept:
+		return nil, fmt.Errorf("with the kept files of the sandbox, which stay for a later start: %w", err)
+	case d.discarded != nil:
+		return nil, fmt.Errorf("from its image, since Dagu deleted the kept files of the sandbox (%v): %w", d.discarded, err)
+	default:
+		return nil, err
+	}
+}
+
+// start starts the VM with the disk d.
+func start(ctx context.Context, cfg Config, d disk) (*Sandbox, error) {
+	// The links of the files that a sandbox that ended at once shared,
+	// which no VM reaches once the disk is free.
+	if err := sandbox.RemoveAll(filepath.Join(cfg.Dir, filesDir)); err != nil {
 		return nil, err
 	}
 	host, err := sandbox.ListenUnix(cfg.Dir, hostSocket)
@@ -143,9 +159,6 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	}
 	if err != nil {
 		s.Kill()
-		if d.kept {
-			err = fmt.Errorf("with the kept files of the sandbox, which stay for a later start: %w", err)
-		}
 		return nil, err
 	}
 	return s, nil
