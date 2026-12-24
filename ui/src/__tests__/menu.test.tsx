@@ -641,6 +641,34 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
+  // A worker's screen shows the runs of every namespace, so while namespaces
+  // are on the server lets only admins watch it.
+  it.each([
+    { namespacesOn: false, admin: false, shown: true },
+    { namespacesOn: true, admin: false, shown: false },
+    { namespacesOn: true, admin: true, shown: true },
+  ])(
+    'links Screens with namespaces on $namespacesOn to admin $admin: $shown',
+    ({ namespacesOn, admin, shown }) => {
+      useIsAdminMock.mockReturnValue(admin);
+
+      renderMenu('/cockpit', {}, {}, true, false, {
+        enabled: namespacesOn,
+        namespace: 'default',
+        namespaces: [],
+        loaded: true,
+        error: null,
+        selectNamespace: vi.fn(),
+        refresh: vi.fn(),
+      });
+      toggleGroup('Monitor');
+
+      const link = screen.queryByRole('link', { name: 'Screens' });
+      if (shown) expect(link).toHaveAttribute('href', '/screens');
+      else expect(link).not.toBeInTheDocument();
+    }
+  );
+
   // A manager of a namespace manages the API keys limited to the namespaces
   // they manage, without the admin-only Administration page.
   it.each([

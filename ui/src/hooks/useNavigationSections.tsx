@@ -179,7 +179,8 @@ export function useNavigationSections(): {
           text: t('navigation.systemStatus'),
           icon: <Activity size={16} />,
         },
-        canAccessSystemStatus && {
+        // A worker's screen shows the runs of every namespace.
+        (namespacesOn ? isAdmin : canAccessSystemStatus) && {
           to: '/screens',
           text: t('navigation.screens'),
           icon: <MonitorPlay size={16} />,

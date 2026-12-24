@@ -435,10 +435,10 @@ function DeveloperElement({
 }
 
 /**
- * Guards the notification channels page. Channels serve every namespace, so
- * while namespaces are on only admins change them.
+ * Guards the pages that serve every namespace, such as notification channels
+ * and worker screens. While namespaces are on, only admins open them.
  */
-function NotificationChannelsElement({
+function AllNamespacesElement({
   children,
 }: {
   children: React.ReactElement;
@@ -1209,9 +1209,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/notification-channels"
                                             element={
-                                              <NotificationChannelsElement>
+                                              <AllNamespacesElement>
                                                 <NotificationChannelsPage />
-                                              </NotificationChannelsElement>
+                                              </AllNamespacesElement>
                                             }
                                           />
                                           <Route
@@ -1325,9 +1325,9 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                           <Route
                                             path="/screens"
                                             element={
-                                              <DeveloperElement>
+                                              <AllNamespacesElement>
                                                 <WorkerScreens />
-                                              </DeveloperElement>
+                                              </AllNamespacesElement>
                                             }
                                           />
                                           <Route
