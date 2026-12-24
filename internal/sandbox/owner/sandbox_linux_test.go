@@ -493,6 +493,7 @@ func TestDamagedSave(t *testing.T) {
 // also from another owner.
 func TestFailedSave(t *testing.T) {
 	requireHost(t)
+	saveFile(t, "failed-save")
 	failSave(t, "failed-save")
 
 	var log syncBuffer
@@ -500,14 +501,30 @@ func TestFailedSave(t *testing.T) {
 	req.Log = &log
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Contains(t, log.String(), "could not save the files of the sandbox")
+	assert.Contains(t, log.String(), "could not save the files of the sandbox when it was last idle, so it has those of an earlier save")
 	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
+}
+
+// TestFailedFirstSave checks that a sandbox whose first save failed comes
+// back with the files of its image, and that the next step hears so.
+func TestFailedFirstSave(t *testing.T) {
+	requireHost(t)
+	failSave(t, "failed-first-save")
+
+	var log syncBuffer
+	req := named("failed-first-save")
+	req.Log = &log
+	sb := open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Contains(t, log.String(), "could not save the files of the sandbox when it was last idle, so it has those of its image")
+	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
 
 // TestFailedSaveNewImage checks that a sandbox made anew from another image
 // after a failed save does not tell of the files of an earlier save.
 func TestFailedSaveNewImage(t *testing.T) {
 	requireHost(t)
+	saveFile(t, "failed-save-image")
 	failSave(t, "failed-save-image")
 
 	var log syncBuffer
@@ -521,16 +538,20 @@ func TestFailedSaveNewImage(t *testing.T) {
 	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
 }
 
+// saveFile leaves the sandbox name with a file that a save holds.
+func saveFile(t *testing.T, name string) {
+	t.Helper()
+	sb := open(t, named(name))
+	mustSh(t, sb, "echo saved > /root/file")
+	closeAndSave(t, sb, namedDir(name))
+}
+
 // failSave leaves the sandbox name with a file that a step wrote after the
-// last save, which its owner could not save before it ended.
+// last save, if any, which its owner could not save before it ended.
 func failSave(t *testing.T, name string) {
 	t.Helper()
 	dir := namedDir(name)
 	sb := open(t, named(name))
-	mustSh(t, sb, "echo saved > /root/file")
-	closeAndSave(t, sb, dir)
-
-	sb = open(t, named(name))
 	mustSh(t, sb, "echo lost > /root/file")
 	// A file in place of the folder of saves fails each save.
 	saves := filepath.Join(dir, "sandbox", "saves")

@@ -73,6 +73,9 @@ type machine interface {
 	// Done is closed when the sandbox ended, and Err then tells why.
 	Done() <-chan struct{}
 	Err() error
+	// Restored tells whether the sandbox started with the kept files of its
+	// last save, and not with those of its image.
+	Restored() bool
 	// Discarded tells how the kept files were not as they were saved, for
 	// which the sandbox deleted them and started from its image, or is nil.
 	Discarded() error

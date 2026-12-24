@@ -84,7 +84,9 @@ type Limit struct {
 type Sandbox struct {
 	cfg   Config
 	paths paths
-	// discarded is why the files of the last save were not restored.
+	// restored tells whether the sandbox started with the files of its last
+	// save, and discarded why a save that it had was not restored.
+	restored  bool
 	discarded error
 
 	// host is the end on the host of the socket on which init asks for
@@ -151,9 +153,10 @@ func newPaths(dir string) paths {
 }
 
 // Start starts a sandbox with the files of its last save, and returns once
-// init runs in it. A save that is not as it was saved is deleted, and the
-// sandbox starts with the files of its image; Discarded tells why. A save
-// that cannot be read or restored stays for a later start, and Start fails.
+// init runs in it; Restored tells whether it had one. A save that is not as
+// it was saved is deleted, and the sandbox starts with the files of its
+// image; Discarded tells why. A save that cannot be read or restored stays
+// for a later start, and Start fails.
 // Start must run in a process that OwnerAttr started.
 func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	p := newPaths(cfg.Dir)
@@ -173,7 +176,7 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 		}
 		return nil, err
 	}
-	s.discarded = discarded
+	s.restored, s.discarded = save != "", discarded
 	if err := removeSaves(p, discarded != nil); err != nil {
 		s.Kill()
 		return nil, err
@@ -398,6 +401,10 @@ func (s *Sandbox) awaitInit(ctx context.Context) error {
 		return fmt.Errorf("init did not reach the host: %w", ctx.Err())
 	}
 }
+
+// Restored reports whether the sandbox started with the files of its last
+// save, and not with those of its image.
+func (s *Sandbox) Restored() bool { return s.restored }
 
 // Discarded returns why the files of the last save were not restored, or
 // nil.

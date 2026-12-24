@@ -405,8 +405,16 @@ func (o *owner) run(l *lease, note func(string)) error {
 	if err := m.Discarded(); err != nil {
 		note(fmt.Sprintf("Dagu deleted the kept files of the sandbox and made it anew from its image: %v", err))
 	}
-	if why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile)); err == nil {
-		note(fmt.Sprintf("Dagu could not save the files of the sandbox when it was last idle, so it has those of an earlier save: %s", why))
+	why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile))
+	switch {
+	case err == nil:
+		files := "those of its image"
+		if m.Restored() {
+			files = "those of an earlier save"
+		}
+		note(fmt.Sprintf("Dagu could not save the files of the sandbox when it was last idle, so it has %s: %s", files, why))
+	case !errors.Is(err, fs.ErrNotExist):
+		o.log.Printf("read why the last save of the sandbox failed: %v", err)
 	}
 	o.machine, o.saved = m, false
 	o.streams = make(chan net.Conn, 4)
@@ -444,7 +452,7 @@ func (o *owner) stop() {
 // saveDone records how a save of the sandbox ended. A save that failed is
 // recorded in the folder of the sandbox, for the start that follows, also
 // in another owner, to tell the step that the sandbox has the files of an
-// earlier save; a save that succeeds removes the record.
+// earlier save or of its image; a save that succeeds removes the record.
 func (o *owner) saveDone(err error) {
 	path := filepath.Join(o.cfg.Dir, unsavedFile)
 	if err == nil {
