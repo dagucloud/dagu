@@ -100,6 +100,7 @@ type MintRequest struct {
 	// Namespace is the run's namespace, or, while namespaces are off, the
 	// DAG's workspace. Empty means the default namespace.
 	Namespace string
+	// DAG is zero only for a test of a scope whose subject names no DAG.
 	DAG       DAGRef
 	RunID     string
 	AttemptID string
@@ -160,8 +161,10 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 	}
 	// The dag and namespace claims are in the tokens of every scope, so they
 	// follow the rules of a subject even where the subject leaves them out.
-	if _, err := m.server.Subject(ir.IdentityScopeDAG, req.Namespace, req.DAG); err != nil {
-		return nil, err
+	if req.DAG != (DAGRef{}) {
+		if _, err := m.server.Subject(ir.IdentityScopeDAG, req.Namespace, req.DAG); err != nil {
+			return nil, err
+		}
 	}
 	subject, err := m.server.Subject(target.Scope, req.Namespace, req.DAG)
 	if err != nil {

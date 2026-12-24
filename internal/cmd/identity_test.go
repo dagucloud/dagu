@@ -33,10 +33,9 @@ func TestIdentityCommandOff(t *testing.T) {
 		{"identity"},
 		{"identity", "show"},
 		{"identity", "rotate", "later"},
-		{"identity", "setup", "--connection", "prod"},
-		{"identity", "setup", "aws", "--role-arn", testRoleARN, "--scope", "server"},
-		{"identity", "test"},
-		{"identity", "test", "oidc", "--audience", "https://api.example"},
+		{"identity", "setup"},
+		{"identity", "setup", "etl", "--format", "terraform"},
+		{"identity", "test", "etl"},
 	} {
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Version(), Identity()}, args...)
 		require.EqualError(t, err, unknownErr.Error(), args)
@@ -159,7 +158,7 @@ func TestPrintRotation(t *testing.T) {
 		out := stdout.String()
 		assert.Contains(t, out, "A provider trusts the old keys, also a leaked one")
 		// Every provider but Google Cloud and Vault depends on Dagu Cloud.
-		cloud, script := strings.Index(out, "Dagu Cloud does not have the keys: refused."), strings.Index(out, "--provider-exists >keys.sh\n")
+		cloud, script := strings.Index(out, "Dagu Cloud does not have the keys: refused."), strings.Index(out, "dagu identity setup <dag> --format keys\n")
 		assert.Positive(t, cloud, out)
 		assert.Greater(t, script, cloud, out)
 	})

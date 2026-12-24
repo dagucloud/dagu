@@ -92,6 +92,7 @@ func init() {
 	rootCmd.AddCommand(cmd.Browser())
 	rootCmd.AddCommand(cmd.Computer())
 	rootCmd.AddCommand(cmd.Xlsx())
+	rootCmd.AddCommand(cmd.SandboxOwner())
 	cmd.AddUsageHints(rootCmd)
 
 	config.Version = version

@@ -1,0 +1,36 @@
+address={{sh .Address}}
+if [ "${VAULT_ADDR%/}" != "$address" ]; then
+  echo "The identity is in the Vault at $address, and VAULT_ADDR is ${VAULT_ADDR:-not set}." >&2
+  exit 1
+fi
+export VAULT_ADDR
+unset VAULT_AGENT_ADDR VAULT_FORMAT
+{{- if .Namespace}}
+export VAULT_NAMESPACE={{sh .Namespace}}
+{{- else}}
+unset VAULT_NAMESPACE
+{{- end}}
+{{template "exists" "No value found at "}}
+mount={{sh .Mount}}
+{{- /* A write replaces the whole configuration of a mount, so replace_keys
+writes back what it read, with the keys that the server publishes now in place of
+all that the mount held. */}}
+replace_keys() {
+  found=$(vault read -field=bound_issuer "auth/$mount/config")
+  if [ "$found" != {{sh .Issuer}} ]; then
+    echo "The auth mount $mount serves another issuer: $found. Give the identity another mount." >&2
+    exit 1
+  fi
+  config=$(vault read -format=json -field=data "auth/$mount/config")
+  case $config in
+  *'"jwt_validation_pubkeys": ['[!]]*) ;;
+  *)
+    echo "The auth mount $mount holds no keys that this could replace: it fetches them." >&2
+    exit 1
+    ;;
+  esac
+  {
+    printf '{"jwt_validation_pubkeys": %s,\n' {{sh (json .Config.JWTValidationPubKeys)}}
+    printf '%s\n' "$config" | sed -e 1d -e '/^  "jwt_validation_pubkeys": \[$/,/^  \],$/d'
+  } | vault write "auth/$mount/config" -
+}

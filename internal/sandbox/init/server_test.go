@@ -179,7 +179,7 @@ func TestContextKillsGroup(t *testing.T) {
 }
 
 // TestLostStreamKills checks that a command ends when the host loses its
-// stream.
+// stream, and that Started names the process of the command.
 func TestLostStreamKills(t *testing.T) {
 	stream := <-streams
 	w, r := wire.NewWriter(stream), wire.NewHostReader(stream)
@@ -190,7 +190,8 @@ func TestLostStreamKills(t *testing.T) {
 	}))
 	m, err := r.Read()
 	require.NoError(t, err)
-	require.Equal(t, wire.Started{}, m)
+	started, ok := m.(wire.Started)
+	require.True(t, ok, "%T", m)
 	var output []byte
 	for !bytes.Contains(output, []byte("\n")) {
 		m, err := r.Read()
@@ -200,6 +201,7 @@ func TestLostStreamKills(t *testing.T) {
 		}
 	}
 	pid := pidOf(t, strings.TrimSpace(string(output)))
+	assert.Equal(t, pid, started.Pid)
 	require.NoError(t, stream.Close())
 	requireGone(t, pid)
 }

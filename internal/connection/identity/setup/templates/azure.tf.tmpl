@@ -1,28 +1,8 @@
-{{tfNotes .LocalSteps "The credential trusts one sub of one Dagu server. It grants no role of its own: the DAG gets every role that the application or managed identity has." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Apply it in the tenant " .TenantID ".")}}
-{{- if .ManagedIdentity}}
-#
-# This document needs version 4.65.0 or later of the azurerm provider.
+{{notes "The credential trusts one sub of one Dagu server. It grants no role of its own: the DAG gets every role that the application has." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Apply it in the tenant " .TenantID ".") "The client ID must be that of an application. For a managed identity, use the CLI form, or give an azurerm_federated_identity_credential the same name, issuer, subject, and audience."}}
 
-data "azurerm_user_assigned_identity" {{hcl .TerraformName}} {
-  name                = {{hcl .ManagedIdentity.Name}}
-  resource_group_name = {{hcl .ManagedIdentity.ResourceGroup}}
+# Once per server: nothing. Azure trusts each sub by itself.
 
-  lifecycle {
-    postcondition {
-      condition     = self.client_id == {{hcl .ClientID}}
-      error_message = "The managed identity has another client ID than the identity of the DAG."
-    }
-  }
-}
-
-resource "azurerm_federated_identity_credential" {{hcl .TerraformName}} {
-  name                      = {{hcl .CredentialName}}
-  user_assigned_identity_id = data.azurerm_user_assigned_identity.{{.TerraformName}}.id
-  issuer                    = {{hcl .Issuer}}
-  subject                   = {{hcl .Subject}}
-  audience                  = [{{hcl .Audience}}]
-}
-{{- else}}
+# Per {{.Per}}: the application trusts its sub.
 
 data "azuread_application" {{hcl .TerraformName}} {
   client_id = {{hcl .ClientID}}
@@ -35,4 +15,3 @@ resource "azuread_application_federated_identity_credential" {{hcl .TerraformNam
   subject        = {{hcl .Subject}}
   audiences      = [{{hcl .Audience}}]
 }
-{{- end}}

@@ -98,7 +98,7 @@ export function IdentityConnectionStep({
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                {ts(scopeHint(draft.provider, scope))}
+                {ts(scopeHint(scope))}
               </p>
             </div>
           );

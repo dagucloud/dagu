@@ -1,0 +1,261 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package owner
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/egress"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+const (
+	// helloTimeout bounds the wait for the hello of a stream of init.
+	helloTimeout = 10 * time.Second
+	// streamTimeout bounds the wait of a command for a session stream of
+	// init.
+	streamTimeout = time.Minute
+	// endTimeout bounds the wait for the end of a sandbox whose stream of
+	// a command broke.
+	endTimeout = 5 * time.Second
+)
+
+// session is a command that runs in the sandbox, for a client.
+type session struct {
+	// lease is the lease of the step whose command it is.
+	lease  string
+	conn   net.Conn
+	client *wire.Writer
+	// group is the process group of the command in the sandbox, once init
+	// reported it.
+	group int
+	// limits wait to reach the client before the next message of init.
+	limits []wire.Limit
+	// early are the kills at the memory limit while the command started,
+	// one of which may be of its own process group.
+	early []limit
+}
+
+// startSession shares what the command of req needs, and relays its
+// session. Its replies go out within requestTimeout, so that a client that
+// does not read holds the loop no longer.
+func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
+	_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
+	fail := func(err error) {
+		_ = writeFrame(conn, reply{Error: err.Error()})
+		_ = conn.Close()
+	}
+	l, ok := o.leases[req.Lease]
+	if !ok {
+		fail(errLeaseEnded)
+		return
+	}
+	// The sandbox may have ended since the lease began.
+	if err := o.run(l, func(text string) { _ = writeFrame(conn, reply{Note: text}) }); err != nil {
+		fail(err)
+		return
+	}
+	shares := make([]wire.Share, 0, len(req.Shares))
+	for _, path := range req.Shares {
+		share, err := o.machine.Share(path)
+		if err != nil {
+			fail(err)
+			return
+		}
+		shares = append(shares, share)
+	}
+	if err := writeFrame(conn, reply{Shares: &shares}); err != nil {
+		_ = conn.Close()
+		return
+	}
+	_ = conn.SetWriteDeadline(time.Time{})
+	s := &session{lease: l.id, conn: conn, client: wire.NewWriter(conn)}
+	o.mu.Lock()
+	o.sessions[s] = struct{}{}
+	o.mu.Unlock()
+	go o.relay(s, o.machine, o.streams)
+}
+
+// relay carries the session s between the client and an idle session
+// stream of init, which it takes once the client starts the command: init
+// opens the next one only then. What the client sends reaches init as it
+// is. What init sends is read as hostile before it reaches the client, with
+// the limits that the sandbox reached. The session ends with the command,
+// or when either side closes.
+func (o *owner) relay(s *session, m machine, streams <-chan net.Conn) {
+	defer o.endSession(s)
+	in := bufio.NewReader(s.conn)
+	if _, err := in.Peek(1); err != nil {
+		return
+	}
+	var stream net.Conn
+	select {
+	case stream = <-streams:
+	case <-m.Done():
+		return
+	case <-time.After(streamTimeout):
+		o.log.Print("init opened no session stream")
+		_ = s.client.Write(wire.StartFailed{Reason: fmt.Sprintf("the sandbox did not take the command within %s", streamTimeout)})
+		return
+	}
+	defer func() { _ = stream.Close() }()
+	// The command starts after this, once init reads its Start.
+	since := time.Now()
+	clientGone := make(chan struct{})
+	go func() {
+		// A client that is gone ends the command: init ends it once the
+		// stream closes.
+		_, _ = io.Copy(stream, in)
+		close(clientGone)
+		_ = stream.Close()
+	}()
+	r := wire.NewHostReader(stream)
+	for {
+		msg, err := r.Read()
+		o.flush(s)
+		if err != nil {
+			select {
+			case <-clientGone:
+				return
+			default:
+			}
+			if err != io.EOF {
+				o.log.Printf("a session of init: %v", err)
+			}
+			// A stream that broke before its command ended means that the
+			// sandbox ends. The client hears of it once the sandbox ended,
+			// so that its next command starts the sandbox again.
+			select {
+			case <-m.Done():
+			case <-time.After(endTimeout):
+			}
+			return
+		}
+		if _, ok := msg.(wire.Exit); ok {
+			// A write that fails at the disk limit often ends the command
+			// at once, so the disk is measured as it ends. A command that
+			// freed the space before it ended hears what the watch found.
+			if text, full := m.FullDisk(since); full {
+				_ = s.client.Write(wire.Limit{Text: text})
+			}
+		}
+		if s.client.Write(msg) != nil {
+			return
+		}
+		switch msg := msg.(type) {
+		case wire.Started:
+			o.started(s, msg.Pid)
+		case wire.StartFailed, wire.Exit:
+			return
+		}
+	}
+}
+
+// started records the process group of the command of s, once the client
+// heard that the command runs, and gives it the kill of its group that
+// came before.
+func (o *owner) started(s *session, group int) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	s.group = group
+	for _, l := range s.early {
+		if l.Group == group {
+			s.limits = append(s.limits, wire.Limit{Text: l.Text, Killed: true})
+		}
+	}
+	s.early = nil
+}
+
+// endSession forgets s, and closes its client.
+func (o *owner) endSession(s *session) {
+	o.mu.Lock()
+	delete(o.sessions, s)
+	o.mu.Unlock()
+	_ = s.conn.Close()
+}
+
+// flush sends the limits that wait for the client of s.
+func (o *owner) flush(s *session) {
+	o.mu.Lock()
+	limits := s.limits
+	s.limits = nil
+	o.mu.Unlock()
+	for _, l := range limits {
+		_ = s.client.Write(l)
+	}
+}
+
+// onLimit tells the commands what Dagu does at the memory limit of the
+// sandbox: the command whose process Dagu kills hears that it was killed,
+// and each command hears that the sandbox ends, or which other process was
+// killed. The commands hear it before what init sends next, which, after a
+// kill, is how the command ended. A command that starts hears only of the
+// kill of its own group.
+func (o *owner) onLimit(l limit) {
+	o.log.Print(l.Text)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	killed := false
+	for s := range o.sessions {
+		if s.group != 0 && s.group == l.Group {
+			s.limits = append(s.limits, wire.Limit{Text: l.Text, Killed: true})
+			killed = true
+		}
+	}
+	for s := range o.sessions {
+		switch {
+		case s.group == 0 && l.Group != 0:
+			s.early = append(s.early, l)
+		case s.group != 0 && !killed:
+			s.limits = append(s.limits, wire.Limit{Text: l.Text, Killed: l.Ended})
+		}
+	}
+}
+
+// acceptStreams takes the streams that init opens until the sandbox ends:
+// idle session streams for the commands to come, and network streams,
+// which egress serves.
+func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egress.Server) {
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-m.Done()
+		cancel()
+	}()
+	for {
+		conn, err := m.Accept()
+		if err != nil {
+			// The sandbox ends, and machineEnded logs why.
+			return
+		}
+		go func() {
+			_ = conn.SetReadDeadline(time.Now().Add(helloTimeout))
+			kind, err := wire.ReadHello(conn)
+			_ = conn.SetReadDeadline(time.Time{})
+			if err != nil {
+				o.log.Printf("a stream of init: %v", err)
+				_ = conn.Close()
+				return
+			}
+			switch kind {
+			case wire.KindNetwork:
+				if err := network.Serve(ctx, conn); err != nil {
+					o.log.Printf("a network stream of init: %v", err)
+				}
+			case wire.KindSession:
+				select {
+				case streams <- conn:
+				default:
+					// Init keeps one idle session stream; more come from
+					// programs in the sandbox.
+					_ = conn.Close()
+				}
+			}
+		}()
+	}
+}

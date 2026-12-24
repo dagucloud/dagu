@@ -4837,9 +4837,29 @@ export interface paths {
         put?: never;
         /**
          * Get the setup of a workload identity
-         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace. Not found while workload identity is off.
+         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The provider, its settings, the scope, and the audience are those of the DAG or the connection. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace. Not found while workload identity is off.
          */
         post: operations["getIdentitySetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a workload identity
+         * @description Mints the token that a run of the DAG gets, trades it once with the identity's provider, except for oidc, and returns what the provider answered. The token and the credentials are not returned, and a Vault token is revoked at once. Each test is audited. Needs developer or above in the workspace, and that the server lets DAGs be written and run. A library DAG needs an admin while namespaces are on, as a change of it does. Not found while workload identity is off.
+         */
+        post: operations["testIdentity"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6313,7 +6333,7 @@ export interface paths {
         put?: never;
         /**
          * Test a connection
-         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection mints a token as a run does, which needs no DAG, and trades it once with the provider, except for oidc; it returns 200 with one result with an empty service, and identity, and is refused with 409 while the server is not connected to Dagu Cloud, and with 403 when the caller could not write and run a DAG in the workspace, as while the server lets nobody do so. Each such test is audited. Needs developer or above in the workspace.
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection is refused with 400, since POST /identity/test tests it. Needs developer or above in the workspace.
          */
         post: operations["testConnection"];
         delete?: never;
@@ -11379,30 +11399,12 @@ export interface components {
          * @enum {string}
          */
         IdentityRotationStep: IdentityRotationStep;
-        /** @description The identity to set up: connection, or provider and identity */
-        IdentitySetupRequest: {
-            /** @description The name of an identity connection of the DAG's workspace, or without dag, of the workspace given */
-            connection?: string;
-            provider?: components["schemas"]["ConnectionProviderName"];
-            identity?: components["schemas"]["ConnectionIdentity"];
+        /** @description The identity that a setup or a test is for: that of a DAG, or an identity connection */
+        IdentityRequest: {
             /** @description The file name of the DAG whose tokens the provider must trust. Required when the identity's scope is dag */
             dag?: string;
-            /**
-             * @description Whether an earlier setup made the cloud trust the server's issuer, so that its IAM OIDC provider, pool provider, or Vault mount exists. Azure has none
-             * @default false
-             */
-            providerExists: boolean;
-            /**
-             * @description gcp only: whether the workload identity pool exists
-             * @default false
-             */
-            poolExists: boolean;
-            managedIdentity?: components["schemas"]["IdentityManagedIdentity"];
-        };
-        /** @description azure only: the user-assigned managed identity that the client ID belongs to. Absent, it belongs to an application */
-        IdentityManagedIdentity: {
-            resourceGroup: string;
-            name: string;
+            /** @description Which identity of the DAG, by the name in its identities. Required when the DAG has several. A name that the DAG lacks, and any name without dag, is that of an identity connection of the workspace */
+            identity?: string;
         };
         /** @description What the provider of an identity must trust, and the documents that make it do so. The documents are alternatives, and an admin applies one of them. An oidc identity has none: its relying party must pin the issuer, the subject, and the audience */
         IdentitySetup: {
@@ -11419,7 +11421,8 @@ export interface components {
             terraform?: string;
             /** @description A shell script that calls the provider's own CLI */
             cli?: string;
-            cloudFormation?: components["schemas"]["IdentityCloudFormation"];
+            /** @description The part of cli that is per server, as a shell script of its own. It replaces every key that the provider holds of the server, as after a rotation, and needs and changes nothing of a DAG. Only Google Cloud and Vault hold keys */
+            keys?: string;
             /** @description What a trust on a subject is worth while steps run on the server's host */
             trustBoundary: string;
             /** @description What to know of this subject before a provider trusts it */
@@ -11438,20 +11441,29 @@ export interface components {
             code: IdentitySetupNoteCode;
             message: string;
         };
-        /** @description aws only: the setup as a CloudFormation stack */
-        IdentityCloudFormation: {
-            template: string;
-            /** @description The file name that the script saves the template as, in the working directory */
-            templateFile: string;
-            /** @description A shell script that saves the template and creates the stack from it */
-            cli: string;
-            /** @description The ID of the AWS account of the role */
-            account: string;
-            /** @description Opens the AWS console with the stack filled in. The link creates it in the account that the browser is signed in to, which must be account, and an OIDC provider that exists must already list the audience. Absent when no template is published for the role's partition */
-            quickCreateLink?: string;
+        /** @description The token that a test minted, and what the provider answered. The token itself is not returned */
+        IdentityTest: {
+            /** @description Whether the trade succeeded. True for oidc, whose token is not traded */
+            ok: boolean;
+            /** @description Why the trade failed, in the provider's words when it answered */
+            error?: string;
+            /** @description The token's iss */
+            issuer: string;
+            /** @description The token's sub */
+            subject: string;
+            /** @description The token's aud */
+            audience: string;
+            /** @description Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc */
+            principal?: string;
+            /** @description What the provider must hold to accept the token */
+            trust: string;
+            /** @description What a person needs to know to read the result */
+            notes: string[];
         };
         /** @description An identity that a DAG names: a connection, or a provider with its settings */
         DAGIdentity: {
+            /** @description The name that no other identity of the DAG has, by which a setup or a test takes it: the connection, or the provider with all settings of the target */
+            name: string;
             /** @description The name of an identity connection */
             connection?: string;
             provider?: components["schemas"]["ConnectionProviderName"];
@@ -13043,22 +13055,6 @@ export interface components {
         };
         ConnectionTestResponse: {
             services: components["schemas"]["ConnectionProbe"][];
-            identity?: components["schemas"]["ConnectionIdentityTest"];
-        };
-        /** @description aws, gcp, azure, vault, and oidc only: the token that the test minted, and who the provider took it for. The token itself is not returned. */
-        ConnectionIdentityTest: {
-            /** @description The token's iss. */
-            issuer: string;
-            /** @description The token's sub. With scope dag, it names the test and not a DAG. */
-            subject: string;
-            /** @description The token's aud. */
-            audience: string;
-            /** @description What the provider must hold to accept the token. With scope dag, it says so of a DAG's token, with <path> in place of the DAG's path, and names the form of a library DAG, since a trust that holds the sub of the test refuses every DAG. */
-            trust: string;
-            /** @description Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc, whose token is not traded. */
-            principal?: string;
-            /** @description What a person needs to know to read the result. */
-            notes: string[];
         };
         ConnectionTool: {
             name: string;
@@ -30134,7 +30130,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["IdentitySetupRequest"];
+                "application/json": components["schemas"]["IdentityRequest"];
             };
         };
         responses: {
@@ -30147,7 +30143,7 @@ export interface operations {
                     "application/json": components["schemas"]["IdentitySetup"];
                 };
             };
-            /** @description The request names no identity or two, a setting is missing or malformed, dag is missing for the scope dag, or the DAG is of another workspace than the one given */
+            /** @description The request names no identity, or a DAG that has none, several, or an error; dag is missing for the scope dag; or the DAG is of another workspace than the one given */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -30167,6 +30163,84 @@ export interface operations {
             };
             /** @description No such connection or DAG. While workload identity is off, the body is that of a path that does not exist */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    testIdentity: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While namespaces are on, the connection belongs to the namespace the request addresses and takes no workspace: give global or omit it. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityRequest"];
+            };
+        };
+        responses: {
+            /** @description What the provider answered, also when it refused the token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityTest"];
+                };
+            };
+            /** @description The request names no identity, or a DAG that has none, several, or an error; dag is missing for the scope dag; or the DAG is of another workspace than the one given */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such connection or DAG. While workload identity is off, the body is that of a path that does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The server cannot sign tokens, as while it is not connected to Dagu Cloud */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

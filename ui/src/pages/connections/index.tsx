@@ -31,6 +31,7 @@ import { useClient, useQuery } from '@/hooks/api';
 import { useCliProviders } from '@/hooks/useCliProviders';
 import type { CliProvider } from '@/lib/cliProviders';
 import { whenEnabled } from '@/hooks/queryUtils';
+import { isIdentityProvider } from '@/features/identities/settings';
 import { useI18n } from '@/i18n/I18nProvider';
 import { Plus } from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
@@ -283,11 +284,15 @@ function ConnectionList(): React.ReactElement {
                     )}
                   </TableCell>
                   <TableCell>
-                    <ConnectionStatusBadge
-                      status={connection.status}
-                      provider={connection.provider}
-                      grant={connection.grant}
-                    />
+                    {isIdentityProvider(connection.provider) ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : (
+                      <ConnectionStatusBadge
+                        status={connection.status}
+                        provider={connection.provider}
+                        grant={connection.grant}
+                      />
+                    )}
                     {/* As on the badge, only a connected sign-in counts
                         down; another status already says what to do. */}
                     {connection.status === ConnectionStatus.connected &&

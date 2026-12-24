@@ -1,0 +1,316 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+// The VM on a Mac has these devices, which the helper that starts it gives
+// it in this order:
+//
+//	/dev/vda   the image, an EROFS file system, read-only
+//	/dev/vdb   the sandbox's own disk, ext4, or zeros before the first start
+//	shares     the tag of the file system that holds the shared folders
+//	vsock      the host, at wire.HostPort and wire.ConsolePort
+//
+// The kernel starts init from the initial RAM disk, which holds init and
+// mke2fs. Init builds the root of the sandbox in newRoot, and then makes it
+// the root:
+//
+//	/               overlay of the image below the folder upper of the disk
+//	/dev            devtmpfs, with pts, shm, and the links to /proc/self/fd
+//	/proc, /sys
+//	/.dagu/shares   the file system of the tag shares, as wire.ShareRoot
+const (
+	// vmArg is the argument with which the kernel starts init in the VM.
+	vmArg = "vm"
+
+	imageDevice = "/dev/vda"
+	diskDevice  = "/dev/vdb"
+	shareTag    = "shares"
+
+	// The paths of the initial RAM disk.
+	mke2fs   = "/mke2fs"
+	imageDir = "/image"
+	diskDir  = "/disk"
+	newRoot  = "/sandbox"
+
+	// hostName is the name of the VM, which every resolver of a sandbox
+	// finds: init's DNS answers it with loopback.
+	hostName = "localhost"
+
+	// stopWait bounds the wait for the processes to end when the VM stops.
+	// A process that waits in the kernel, as for a disk, may not end at once.
+	stopWait = 5 * time.Second
+)
+
+// bootVM opens the console, builds the root of the sandbox, and makes it the
+// root of init. It runs before any other goroutine of init. It returns stop,
+// which stops the VM once the host closes the console.
+func bootVM() (stop func(), err error) {
+	console, err := openConsole()
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Sethostname([]byte(hostName)); err != nil {
+		return nil, fmt.Errorf("set the host name: %w", err)
+	}
+	if err := mountRoot(); err != nil {
+		return nil, err
+	}
+	// The disk stays reachable for the stop, below the root of the sandbox.
+	disk, err := unix.Open(diskDir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", diskDir, err)
+	}
+	if err := switchRoot(); err != nil {
+		return nil, err
+	}
+	return func() { stopOnClose(console, disk) }, nil
+}
+
+// dialVM opens a stream of a kind to the host over vsock.
+func dialVM(kind wire.Kind) (net.Conn, error) {
+	conn, err := dialVsock(wire.HostPort)
+	if err != nil {
+		return nil, err
+	}
+	return startStream(conn, kind)
+}
+
+// openConsole makes the console at wire.ConsolePort the standard error of
+// init, and returns it.
+func openConsole() (*os.File, error) {
+	// The socket stays in blocking mode, which standard error is in: a
+	// write to it would fail instead of waiting when the host reads slowly.
+	fd, err := connectVsock(wire.ConsolePort)
+	if err != nil {
+		return nil, fmt.Errorf("open the console: %w", err)
+	}
+	if err := unix.Dup3(fd, unix.Stderr, 0); err != nil {
+		closeFD(fd)
+		return nil, fmt.Errorf("open the console: %w", err)
+	}
+	// A write to standard error after the host closed the console fails,
+	// instead of ending init before the VM stops.
+	signal.Notify(make(chan os.Signal, 1), unix.SIGPIPE)
+	return os.NewFile(uintptr(fd), "console"), nil
+}
+
+// stopOnClose stops the VM once the host closes the console. It ends every
+// process, and then remounts the sandbox's disk, the folder disk, read-only,
+// which writes it and leaves it clean, as an unmount does. Nothing can
+// report a failure here, since the console is closed.
+func stopOnClose(console *os.File, disk int) {
+	_, _ = io.Copy(io.Discard, console)
+	_ = unix.Kill(-1, unix.SIGKILL)
+	// Every process of the sandbox descends from init, which reaps them.
+	for deadline := time.Now().Add(stopWait); hasChildren() && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	_ = unix.Mount("", fdPath(disk), "", unix.MS_REMOUNT|unix.MS_RDONLY, "")
+	unix.Sync()
+	// Power off returns only when it fails. The end of init then stops the
+	// VM too: the kernel panics and restarts the VM, which the helper ends.
+	_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
+	os.Exit(1)
+}
+
+// hasChildren reports whether init has a child process, which runs or is
+// not reaped yet.
+func hasChildren() bool {
+	var info unix.Siginfo
+	return !errors.Is(unix.Waitid(unix.P_ALL, 0, &info, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT, nil), unix.ECHILD)
+}
+
+// mountRoot builds the root of the sandbox in newRoot.
+func mountRoot() error {
+	// The RAM disk is new at each start, and only init sees these folders.
+	for _, dir := range []string{"/proc", imageDir, diskDir, newRoot} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	if err := mount("devtmpfs", "/dev", "devtmpfs", unix.MS_NOSUID, "mode=0755"); err != nil {
+		return err
+	}
+	if err := mount("proc", "/proc", "proc", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		return err
+	}
+	if err := mount(imageDevice, imageDir, "erofs", unix.MS_RDONLY, ""); err != nil {
+		return fmt.Errorf("the image: %w", err)
+	}
+	if err := formatBlank(diskDevice); err != nil {
+		return err
+	}
+	if err := mount(diskDevice, diskDir, "ext4", 0, ""); err != nil {
+		return fmt.Errorf("the disk of the sandbox: %w", err)
+	}
+	upper, work := path.Join(diskDir, "upper"), path.Join(diskDir, "work")
+	// The upper folder is the root folder of the sandbox, which its every
+	// user reads.
+	if err := os.MkdirAll(upper, 0o755); err != nil { //nolint:gosec // the root folder keeps the usual mode.
+		return err
+	}
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		return err
+	}
+	options := "lowerdir=" + imageDir + ",upperdir=" + upper + ",workdir=" + work
+	if err := mount("overlay", newRoot, "overlay", 0, options); err != nil {
+		return err
+	}
+	return mountSystem()
+}
+
+// formatBlank formats a device as ext4 when its first block holds only
+// zeros, as the disk of a sandbox does before its first start. A disk of
+// ext4 has its superblock there.
+func formatBlank(device string) error {
+	blank, err := isBlank(device)
+	if err != nil || !blank {
+		return err
+	}
+	// The disk is a sparse file of zeros on the Mac: mke2fs need not write
+	// zeros or discard, which would make the file take its whole size. No
+	// block is kept for root, as every program of a sandbox runs as root.
+	out, err := exec.Command(mke2fs, "-q", "-t", "ext4", "-m", "0", //nolint:gosec // the mke2fs of the RAM disk.
+		"-E", "assume_storage_prezeroed=1,nodiscard", device).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("format %s: %w: %s", device, err, bytes.TrimSpace(out))
+	}
+	// The host tells a new sandbox from one whose disk lost its start.
+	log.Printf("formatted the blank disk %s", device)
+	return nil
+}
+
+// isBlank reports whether the first 4 KiB of a file or device are zeros.
+func isBlank(device string) (bool, error) {
+	f, err := os.Open(device) //nolint:gosec // a disk of the VM.
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	block := make([]byte, 4096)
+	if _, err := io.ReadFull(f, block); err != nil {
+		return false, fmt.Errorf("read %s: %w", device, err)
+	}
+	return bytes.Count(block, []byte{0}) == len(block), nil
+}
+
+// mountSystem mounts what programs expect below newRoot: the /dev and /proc
+// of the RAM disk, which move there, /sys, and the shared folders. The image
+// and the disk can hold any file at these paths, so none of them is followed
+// if it is a symbolic link.
+func mountSystem() error {
+	var dirs [4]int
+	for i, p := range []string{"/dev", "/sys", wire.ShareRoot, "/proc"} {
+		fd, err := openDir(newRoot+p, true)
+		if err != nil {
+			return err
+		}
+		defer closeFD(fd)
+		dirs[i] = fd
+	}
+	dev, sys, shares, proc := dirs[0], dirs[1], dirs[2], dirs[3]
+	if err := moveMount("/dev", dev, "/dev"); err != nil {
+		return err
+	}
+	if err := mountDev(); err != nil {
+		return err
+	}
+	if err := mountAt("sysfs", sys, "/sys", "sysfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, ""); err != nil {
+		return err
+	}
+	if err := mountAt(shareTag, shares, wire.ShareRoot, "virtiofs", 0, ""); err != nil {
+		return err
+	}
+	// The other mounts reach their folders through /proc, so it moves last.
+	return moveMount("/proc", proc, "/proc")
+}
+
+// mountDev adds to the /dev of newRoot what devtmpfs lacks: terminals,
+// shared memory, and the links that programs use for their descriptors.
+func mountDev() error {
+	pts, err := openDir(newRoot+"/dev/pts", true)
+	if err != nil {
+		return err
+	}
+	defer closeFD(pts)
+	if err := mountAt("devpts", pts, "/dev/pts", "devpts", unix.MS_NOSUID|unix.MS_NOEXEC, "mode=0620,ptmxmode=0666,gid=5"); err != nil {
+		return err
+	}
+	shm, err := openDir(newRoot+"/dev/shm", true)
+	if err != nil {
+		return err
+	}
+	defer closeFD(shm)
+	if err := mountAt("shm", shm, "/dev/shm", "tmpfs", unix.MS_NOSUID|unix.MS_NODEV, "mode=1777"); err != nil {
+		return err
+	}
+	for name, target := range map[string]string{
+		"fd": "/proc/self/fd", "stdin": "/proc/self/fd/0", "stdout": "/proc/self/fd/1", "stderr": "/proc/self/fd/2",
+	} {
+		if err := os.Symlink(target, path.Join(newRoot, "dev", name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// switchRoot makes newRoot the root of init, as switch_root does: the RAM
+// disk cannot be unmounted, so newRoot moves over it.
+func switchRoot() error {
+	if err := unix.Chdir(newRoot); err != nil {
+		return err
+	}
+	if err := unix.Mount(".", "/", "", unix.MS_MOVE, ""); err != nil {
+		return fmt.Errorf("move %s to the root: %w", newRoot, err)
+	}
+	if err := unix.Chroot("."); err != nil {
+		return err
+	}
+	return unix.Chdir("/")
+}
+
+// mount mounts source at a path of the RAM disk.
+func mount(source, target, fstype string, flags uintptr, data string) error {
+	if err := unix.Mount(source, target, fstype, flags, data); err != nil {
+		return fmt.Errorf("mount %s on %s: %w", source, target, err)
+	}
+	return nil
+}
+
+// mountAt mounts source at the folder fd, whose path in the sandbox is at.
+func mountAt(source string, fd int, at, fstype string, flags uintptr, data string) error {
+	if err := unix.Mount(source, fdPath(fd), fstype, flags, data); err != nil {
+		return fmt.Errorf("mount %s on %s: %w", source, at, err)
+	}
+	return nil
+}
+
+// moveMount moves the mount at a path of the RAM disk to the folder fd, whose
+// path in the sandbox is at.
+func moveMount(source string, fd int, at string) error {
+	if err := unix.Mount(source, fdPath(fd), "", unix.MS_MOVE, ""); err != nil {
+		return fmt.Errorf("move %s to %s: %w", source, at, err)
+	}
+	return nil
+}
