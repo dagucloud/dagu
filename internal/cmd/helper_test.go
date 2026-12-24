@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -99,18 +100,49 @@ func TestDispatchBoundWorker(t *testing.T) {
 	assert.Empty(t, client.task.NodeStep)
 }
 
-// A started run reaches its worker with the params it was started with, since
-// the worker loads the definition again.
+// A run reaches its worker with its params, since the worker loads the definition
+// again: a started one with those it was given, and one restored from an earlier
+// run, as for a restart, with all that the earlier run recorded.
 func TestDispatchParams(t *testing.T) {
 	t.Parallel()
 
-	ctx := &Context{Context: context.Background(), Config: &config.Config{}, Quiet: true}
-	client := &smtpDispatchClient{err: errors.New("stop after dispatch")}
-	dag := &ir.DAG{Name: "deploy-one", Params: []string{"DIR=/tmp/a b"}}
-	err := dispatchToCoordinatorAndWait(ctx, dag, "run", runOptions{}, client)
-	require.ErrorIs(t, err, client.err)
-	require.NotNil(t, client.task)
-	assert.Equal(t, `DIR="/tmp/a b"`, client.task.Params)
+	definition := []byte(`
+params:
+  - name: DIR
+    default: /srv
+  - name: STAMP
+    eval: '$(echo now)'
+steps:
+  - run: echo
+`)
+	started, err := spec.LoadYAML(context.Background(), definition, spec.WithName("deploy-one"), spec.WithParams(`DIR="/tmp/a b"`))
+	require.NoError(t, err)
+
+	stored, err := json.Marshal(started)
+	require.NoError(t, err)
+	snapshot := &ir.DAG{}
+	require.NoError(t, json.Unmarshal(stored, snapshot))
+	restored, err := restoreDAGFromStatus(context.Background(), snapshot,
+		&ir.DAGRunStatus{ParamsList: []string{"DIR=/tmp/a b", "STAMP=before"}}, nil, nil)
+	require.NoError(t, err)
+
+	for name, tt := range map[string]struct {
+		dag  *ir.DAG
+		want string
+	}{
+		"Started":  {started, `DIR="/tmp/a b"`},
+		"Restored": {restored, `DIR="/tmp/a b" STAMP="before"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := &Context{Context: context.Background(), Config: &config.Config{}, Quiet: true}
+			client := &smtpDispatchClient{err: errors.New("stop after dispatch")}
+			err := dispatchToCoordinatorAndWait(ctx, tt.dag, "run", runOptions{}, client)
+			require.ErrorIs(t, err, client.err)
+			require.NotNil(t, client.task)
+			assert.Equal(t, tt.want, client.task.Params)
+		})
+	}
 }
 
 // A retry of a run bound to a worker node is dispatched to that worker as a

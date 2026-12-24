@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -122,6 +123,49 @@ func TestRefusedShortfallOfNamespaceRefusal(t *testing.T) {
 		"no workers match the required selector: the run belongs to another project than the default one, and no matching worker has projects on",
 	} {
 		assert.Equal(t, queue.NoNamespaceWorker, queue.RefusedShortfall(errors.New(refusal)), refusal)
+	}
+}
+
+// A queued run names one thing that its matching workers lack, and connections
+// only when a consumer that needs one is missing.
+func TestShortfallNamesWhatWorkersLack(t *testing.T) {
+	t.Parallel()
+
+	const (
+		connections = spec.ConnectionConsumerMCP
+		identity    = connection.ConsumerIdentity
+		agentRun    = spec.ConnectionConsumerAgentRun
+		chat        = spec.ConnectionConsumerChat
+	)
+	type consumers = []string
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		needs   consumers
+		workers []consumers
+		want    queue.WorkerShortfall
+	}{
+		"Connections": {consumers{connections}, []consumers{nil}, queue.NoConnectionWorker},
+		"Identity":    {consumers{identity}, []consumers{nil}, queue.NoIdentityWorker},
+		"AgentRun":    {consumers{agentRun, agentRun + ".codex"}, []consumers{nil}, queue.NoAgentRunWorker},
+		"Chat":        {consumers{chat}, []consumers{nil}, queue.NoChatWorker},
+
+		"ConnectionsAndIdentity": {consumers{identity, connections}, []consumers{nil}, queue.NoConnectionWorker},
+		"ConnectionsAndAgentRun": {consumers{agentRun, connections}, []consumers{nil}, queue.NoConnectionWorker},
+		"ConnectionsAndChat":     {consumers{chat, connections}, []consumers{nil}, queue.NoConnectionWorker},
+		"IdentityAndAgentRun":    {consumers{agentRun, identity}, []consumers{nil}, queue.NoIdentityWorker},
+		"IdentityAndChat":        {consumers{chat, identity}, []consumers{nil}, queue.NoIdentityWorker},
+		"AgentRunAndChat":        {consumers{chat, agentRun}, []consumers{nil}, queue.NoAgentRunWorker},
+
+		"OnlyIdentityOfPair": {consumers{connections, identity}, []consumers{{connections}}, queue.NoIdentityWorker},
+		"ClosestWorker":      {consumers{connections, identity, chat}, []consumers{nil, {connections, identity}, {connections, chat}}, queue.NoChatWorker},
+		"OneRunsAll":         {consumers{identity, chat}, []consumers{nil, {identity, chat}}, queue.NoShortfall},
+		"NoNeeds":            {nil, []consumers{nil}, queue.NoShortfall},
+	} {
+		var records []dispatch.WorkerHeartbeatRecord
+		for _, runs := range tc.workers {
+			records = append(records, dispatch.WorkerHeartbeatRecord{WorkerID: "worker", LastHeartbeatAt: now.UnixMilli(), ConnectionConsumers: runs})
+		}
+		assert.Equal(t, tc.want, queue.WorkerNeed{Consumers: tc.needs}.Shortfall(records, now, time.Minute), name)
 	}
 }
 

@@ -255,7 +255,7 @@ func (h *remoteTaskHandler) handleStart(ctx context.Context, task *coordinatorv1
 	err = h.executeDAGRun(ctx, dag, run)
 	var initErr *taskInitError
 	if errors.As(err, &initErr) && !initErr.reported {
-		h.reportTaskInitFailure(ctx, run, initErr.err)
+		h.reportFailedStart(ctx, dag, run, initErr.err)
 	}
 	return err
 }
@@ -316,7 +316,7 @@ func (h *remoteTaskHandler) handleRetry(ctx context.Context, task *coordinatorv1
 	err = h.executeDAGRun(ctx, dag, run)
 	var initErr *taskInitError
 	if errors.As(err, &initErr) && !initErr.reported {
-		h.reportTaskInitFailure(ctx, run, initErr.err)
+		h.reportFailedStart(ctx, dag, run, initErr.err)
 	}
 	return err
 }
@@ -329,13 +329,19 @@ func retryTaskProfileName(status *ir.DAGRunStatus) string {
 }
 
 func (h *remoteTaskHandler) reportTaskLoadFailure(ctx context.Context, run remoteRun, loadErr error) {
+	run.handlers.status = coordreport.NewTaskStatusPusher(h.runClient(), h.workerID, run.task, run.owner)
+	h.reportFailedStart(ctx, nil, run, loadErr)
+}
+
+// reportFailedStart reports that the run of dag failed with err before its
+// first step. dag is nil when the worker could not load it, and the
+// coordinator then records the params it started the run with.
+func (h *remoteTaskHandler) reportFailedStart(ctx context.Context, dag *ir.DAG, run remoteRun, err error) {
 	task := run.task
-	statusPusher := coordreport.NewTaskStatusPusher(h.runClient(), h.workerID, task, run.owner)
-	finishedAt := stringutil.FormatTime(time.Now())
-	logger.Warn(ctx, "Failed to load DAG on worker",
+	logger.Warn(ctx, "Failed to start DAG run on worker",
 		tag.Target(task.Target),
 		tag.RunID(task.DagRunId),
-		tag.Error(loadErr),
+		tag.Error(err),
 	)
 	status := ir.DAGRunStatus{
 		Root:         run.root,
@@ -344,8 +350,8 @@ func (h *remoteTaskHandler) reportTaskLoadFailure(ctx context.Context, run remot
 		DAGRunID:     task.DagRunId,
 		AttemptID:    task.AttemptId,
 		Status:       ir.Failed,
-		FinishedAt:   finishedAt,
-		Error:        sanitizeTaskLoadError(task.Target, loadErr),
+		FinishedAt:   stringutil.FormatTime(time.Now()),
+		Error:        sanitizeTaskLoadError(task.Target, err),
 		Params:       task.Params,
 		ParallelItem: task.ParallelItem,
 		ProfileName:  run.profileName,
@@ -357,70 +363,13 @@ func (h *remoteTaskHandler) reportTaskLoadFailure(ctx context.Context, run remot
 		// The run ended before any step could use a model.
 		ModelUsageRecorded: true,
 	}
-
-	if err := statusPusher.Push(ctx, status); err != nil {
-		logger.Warn(ctx, "Failed to report load failure status",
+	if dag != nil {
+		initial := ir.InitialStatus(dag)
+		status.Params, status.ParamsList = initial.Params, initial.ParamsList
+	}
+	if err := run.handlers.status.Push(ctx, status); err != nil {
+		logger.Warn(ctx, "Failed to report the failed DAG run",
 			tag.Target(task.Target),
-			tag.RunID(task.DagRunId),
-			tag.Error(err),
-		)
-	}
-}
-
-func (h *remoteTaskHandler) reportTaskInitFailure(
-	ctx context.Context,
-	run remoteRun,
-	initErr error,
-) {
-	if run.handlers.status == nil || initErr == nil {
-		return
-	}
-
-	h.reportDAGRunInitFailure(ctx, run.task.Target, run.task.Params, run, initErr)
-}
-
-func (h *remoteTaskHandler) reportDAGRunInitFailure(
-	ctx context.Context,
-	target string,
-	params string,
-	run remoteRun,
-	initErr error,
-) {
-	task := run.task
-	statusPusher := run.handlers.status
-	if statusPusher == nil || initErr == nil {
-		return
-	}
-
-	finishedAt := stringutil.FormatTime(time.Now())
-	logger.Warn(ctx, "Failed to initialize DAG on worker",
-		tag.Target(target),
-		tag.RunID(task.DagRunId),
-		tag.Error(initErr),
-	)
-	status := ir.DAGRunStatus{
-		Root:         run.root,
-		Parent:       run.parent,
-		Name:         target,
-		DAGRunID:     task.DagRunId,
-		AttemptID:    task.AttemptId,
-		Status:       ir.Failed,
-		FinishedAt:   finishedAt,
-		Error:        initErr.Error(),
-		Params:       params,
-		ProfileName:  run.profileName,
-		DefinitionID: task.DefinitionId,
-		TriggerActor: task.TriggerActor,
-		TriggerType:  run.triggerType(),
-		TargetNodes:  run.targetNodes(),
-		NodeList:     run.nodeList(),
-		// The run ended before any step could use a model.
-		ModelUsageRecorded: true,
-	}
-
-	if err := statusPusher.Push(ctx, status); err != nil {
-		logger.Warn(ctx, "Failed to report init failure status",
-			tag.Target(target),
 			tag.RunID(task.DagRunId),
 			tag.Error(err),
 		)
@@ -914,15 +863,9 @@ func (h *remoteTaskHandler) executeDAGRun(
 	}
 	if err != nil {
 		if schedulerFinalizer != nil && statusPusher != nil {
-			target := dagRunID
-			params := ""
-			if dag != nil {
-				target = dag.Name
-				params = strings.Join(dag.Params, " ")
-			}
 			failedRun := run
 			failedRun.handlers.status = statusPusher
-			h.reportDAGRunInitFailure(ctx, target, params, failedRun, err)
+			h.reportFailedStart(ctx, dag, failedRun, err)
 			return newReportedTaskInitError(err)
 		}
 		return newTaskInitError(err)

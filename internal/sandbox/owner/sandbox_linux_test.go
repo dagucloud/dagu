@@ -9,12 +9,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ import (
 func TestKeptFiles(t *testing.T) {
 	requireHost(t)
 	sb := open(t, named("kept"))
-	mustSh(t, sb, "echo kept > /root/file && chown 123:456 /root/file && rm /etc/motd")
+	mustSh(t, sb, "echo kept > /root/file && chown 123:456 /root/file && rm /etc/motd && echo kept > /tmp/file")
 	require.NoError(t, sb.Close())
 	eventually(t, testIdle+time.Minute, func() bool { return len(owners(namedDir("kept"))) == 0 },
 		"the owner of an idle sandbox ended")
@@ -42,6 +43,19 @@ func TestKeptFiles(t *testing.T) {
 	defer func() { _ = sb.Close() }()
 	assert.Equal(t, "123:456 kept", mustSh(t, sb, "stat -c %u:%g /root/file | tr '\\n' ' '; cat /root/file"))
 	assert.Equal(t, "gone", mustSh(t, sb, "test -e /etc/motd || echo gone"))
+	assert.Equal(t, "kept", mustSh(t, sb, "cat /tmp/file"))
+}
+
+// TestSystem checks what programs expect of a Linux system: that they can
+// listen at the host name, and that /tmp and /dev/shm are open to every
+// user.
+func TestSystem(t *testing.T) {
+	requireHost(t)
+	sb := open(t, named("system"))
+	defer func() { _ = sb.Close() }()
+	assert.Equal(t, "heard", mustSh(t, sb,
+		"nc -l -p 9999 -s $(hostname) > /root/heard & sleep 0.3; echo heard | nc -w 1 $(hostname) 9999; wait; cat /root/heard"))
+	assert.Equal(t, "1777\n1777", mustSh(t, sb, "stat -c %a /tmp /dev/shm"))
 }
 
 // TestShare checks that a command sees a folder of the host at its path,
@@ -105,32 +119,86 @@ func TestShareLink(t *testing.T) {
 	assert.NoFileExists(t, filepath.Join(outside, "planted"))
 }
 
-// TestHostSocket checks that a program in the sandbox cannot connect to a
-// Unix socket of the host in a shared folder.
-func TestHostSocket(t *testing.T) {
+// TestHostSockets checks that a command cannot reach a process of the host
+// through a shared folder, by a Unix socket or a named pipe, whether it was
+// there when the folder was shared or came later. Nor can it reach an
+// abstract Unix socket of the host.
+func TestHostSockets(t *testing.T) {
 	requireHost(t)
-	dir := t.TempDir()
-	l, err := net.Listen("unix", filepath.Join(dir, "host.sock"))
-	require.NoError(t, err)
-	defer func() { _ = l.Close() }()
-	go func() {
-		for {
-			conn, err := l.Accept()
-			if err != nil {
-				return
-			}
-			_, _ = conn.Write([]byte("reached the host\n"))
-			_ = conn.Close()
-		}
-	}()
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	sb := open(t, named("host-socket"))
+	dir := t.TempDir()
+	var reached atomic.Int32
+	serveHost(t, filepath.Join(dir, "before.sock"), &reached)
+	pipes := []*os.File{hostPipe(t, filepath.Join(dir, "before.fifo"))}
+
+	sb := open(t, named("host-sockets"))
 	defer func() { _ = sb.Close() }()
-	out, err := sh(t, sb, exe+" "+dialMode+" host.sock", dir, exe)
-	require.Error(t, err, out)
-	assert.Contains(t, out, "dial host.sock", "the program ran")
-	assert.NotContains(t, out, "reached the host")
+	mustSh(t, sb, "true", dir)
+	serveHost(t, filepath.Join(dir, "after.sock"), &reached)
+	pipes = append(pipes, hostPipe(t, filepath.Join(dir, "after.fifo")))
+	abstract := "@dagu-sandbox-test-" + strconv.Itoa(os.Getpid())
+	serveHost(t, abstract, &reached)
+
+	for _, addr := range []string{"before.sock", "after.sock", abstract} {
+		out, err := sh(t, sb, exe+" "+dialMode+" "+addr, dir, exe)
+		require.Error(t, err, out)
+		assert.Contains(t, out, "dial unix "+addr+": connect: connection refused")
+	}
+	assert.Zero(t, reached.Load(), "the host took a connection of the sandbox")
+
+	out, err := sh(t, sb, "cat before.fifo; echo sandbox > before.fifo; cat after.fifo; echo sandbox > after.fifo", dir)
+	require.Error(t, err)
+	assert.Equal(t, 4, strings.Count(out, "Operation not permitted"), out)
+	// The command ended, so what it wrote to a pipe of the host is there.
+	for _, pipe := range pipes {
+		require.NoError(t, pipe.SetReadDeadline(time.Now().Add(time.Second)))
+		buf := make([]byte, 64)
+		n, err := pipe.Read(buf)
+		require.NoError(t, err)
+		assert.Equal(t, "host\n", string(buf[:n]), "%s is as the host left it", pipe.Name())
+	}
+}
+
+// TestSandboxSockets checks that a Unix socket and a named pipe that a
+// command makes in a shared folder work between the programs of the
+// sandbox, and do not appear on the host.
+func TestSandboxSockets(t *testing.T) {
+	requireHost(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	sb := open(t, named("sandbox-sockets"))
+	defer func() { _ = sb.Close() }()
+
+	served := startSh(t, sb, exe+" "+serveMode+" sandbox.sock", dir, exe)
+	assert.NoFileExists(t, filepath.Join(dir, "sandbox.sock"), "the socket of the sandbox is on the host")
+	assert.Equal(t, "dial sandbox.sock\nsandbox", mustSh(t, sb, exe+" "+dialMode+" sandbox.sock", dir, exe))
+	require.NoError(t, <-served)
+
+	mustSh(t, sb, "mkfifo pipe", dir)
+	assert.NoFileExists(t, filepath.Join(dir, "pipe"), "the pipe of the sandbox is on the host")
+	assert.Equal(t, "through the pipe", mustSh(t, sb, "test -p pipe && (echo through the pipe > pipe &) && cat pipe", dir))
+}
+
+// TestInitDescriptors checks that a command, as root of the sandbox with
+// Yama turned off, cannot take the socket of init to the host: it can
+// neither trace init, open its memory, nor take or open its descriptors.
+func TestInitDescriptors(t *testing.T) {
+	requireHost(t)
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	sb := open(t, named("init-descriptors"))
+	defer func() { _ = sb.Close() }()
+
+	out := mustSh(t, sb, exe+" "+takeMode, t.TempDir(), exe)
+	assert.Equal(t, strings.Join([]string{
+		"yama: ok",
+		"trace: operation not permitted",
+		"mem: permission denied",
+		"getfd: operation not permitted",
+		"fd: permission denied",
+	}, "\n"), out)
 }
 
 // TestOneOwner checks that steps that start at once, in this process and in
@@ -625,13 +693,16 @@ func openAsync(req owner.Request) <-chan opened {
 
 // startSh starts script, which prints a line once it runs, and returns the
 // outcome of the command once it ends.
-func startSh(t *testing.T, sb *owner.Sandbox, script string) <-chan error {
+func startSh(t *testing.T, sb *owner.Sandbox, script string, shares ...string) <-chan error {
 	t.Helper()
-	cmd, err := sb.Command(context.Background(), nil, "/bin/sh", "-c", script)
+	cmd, err := sb.Command(context.Background(), shares, "/bin/sh", "-c", script)
 	require.NoError(t, err)
 	started := make(chan struct{})
 	var once sync.Once
 	cmd.Env, cmd.Dir = sb.Env(), "/"
+	if len(shares) > 0 {
+		cmd.Dir = shares[0]
+	}
 	cmd.Stdout = writerFunc(func(p []byte) (int, error) {
 		once.Do(func() { close(started) })
 		return len(p), nil

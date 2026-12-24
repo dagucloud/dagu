@@ -272,7 +272,8 @@ An `s3.*` step cannot have both an `aws` identity and one of `access_key_id`,
   directory has mode `0700`, and its files have mode `0600`. On Windows, only
   the user that runs Dagu has access.
 - A private key is stored encrypted, with the key that encrypts connection
-  secrets. It never leaves the data directory.
+  secrets. On its own, Dagu sends it neither to a worker nor to Dagu Cloud. This
+  does not keep it from the server's DAG authors.
 - Processes that share the data directory share one key set. When several
   create it at once, all use the first one stored.
 - When the key set exists and cannot be read or decrypted, every mint fails.
@@ -452,6 +453,12 @@ run, and its answer holds nothing.
   the parent and run the child in its own process. The child then fails when the
   DAG or a step has the key, but a Vault secret that names an identity is read
   with the `VAULT_TOKEN` of the worker.
+- While every matching worker lacks a consumer of the run, the waiting run, the
+  refusal, and the error once the wait passes say to upgrade the workers, and
+  name one reason. It is connections when a worker lacks a consumer that needs
+  one, else the identity, else `agent.run`, else chat steps. Of several workers
+  with different reasons, the one that comes last in this order counts. The run
+  waits as any run without a matching worker does.
 - A coordinator that does not know the request fails the run, and the error
   says to upgrade the coordinator.
 - When the coordinator cannot be reached, the step or the secret fails.
@@ -759,10 +766,10 @@ Both endpoints need the admin role, and return the same state:
 - A rotation that the key set does not allow answers 409, as does one before
   the first key exists or while the server ID cannot be read. It then changes no
   key. A missing or unknown `step` answers 400.
-- The trust boundary: while steps run on the server's host, DAG authors can
-  mint a token with any `sub`. A condition on one DAG or one namespace binds
-  them only when every run goes to workers. It is always present, since a DAG
-  can choose the server's host for its steps.
+- The trust boundary: a Dagu server and its workers are one trust domain. Whoever
+  can write DAGs on the server can get a token for any of its DAGs, also when
+  every run goes to workers, since a DAG can choose the server's host for its
+  steps (`worker_selector: local`). The sentence is always present.
 
 ### Identity Connections
 
@@ -1163,8 +1170,8 @@ fails when it needs the managed host.
 
 Dagu writes the setup of AWS, Google Cloud, Azure, and Vault in two forms: a
 POSIX shell script for the provider's own CLI, and a Terraform configuration. The
-forms are alternatives. Dagu applies none, and writes them without a network
-call.
+script is for a Unix shell, which on Windows is WSL. The forms are alternatives.
+Dagu applies none, and writes them without a network call.
 
 Each form has two parts:
 
@@ -1183,11 +1190,11 @@ Each form has two parts:
   principal without a service account, the admin passes the role to the
   document when applying it, as the variable whose name ends in `_role` in
   Terraform and `DAGU_ROLE` in the script.
-- While steps run on the server's host, each form carries this sentence:
+- Each form carries this sentence:
 
-  > While steps run on the host of the Dagu server, DAG authors can mint a
-  > token with any sub. A condition on one DAG or one namespace binds them
-  > only when every run goes to workers.
+  > The Dagu server and its workers are one trust domain: whoever can write
+  > DAGs on this server can get a token for any of its DAGs, also when every
+  > run goes to workers. To separate teams, use separate Dagu servers.
 
 - The names of the Terraform blocks follow what a part creates, so setups for
   different roles can be files of one directory. Terraform refuses a part that
@@ -1202,8 +1209,11 @@ again, and for another DAG. It stops at its first failure.
 - AWS: the script creates the OIDC provider, or adds the audience to it. A role
   that exists keeps its permissions and its trust policy. All DAGs of a server
   share one statement there, to which the script adds the `sub`, since IAM limits
-  the length of a policy. Other statements, and other conditions of this one,
-  stay. It changes nothing when the policy trusts the `sub` already.
+  the length of a policy. That statement allows `sts:AssumeRoleWithWebIdentity`
+  to the server's OIDC provider with the audience. One for another principal or
+  another action trusts no DAG, even when it names the `sub`. Other statements,
+  and other conditions of this one, stay. The script changes nothing when that
+  statement lists the `sub` already.
 - Google Cloud: the script creates the pool and its provider. For a provider that
   exists, it replaces the keys and adds the audience to those it has. The
   attribute mapping and the attribute condition stay. The binding is added to the
@@ -1214,9 +1224,20 @@ again, and for another DAG. It stops at its first failure.
 - Vault: the script enables the mount, or replaces the keys of one that exists,
   which keeps its other settings. A role that this setup made for another DAG gets
   the `sub` besides those it has, and keeps its policies and the type of its
-  claims.
+  claims. After each such write the script reads the mount or the role back. When
+  another setting is not as it was, it fails and prints that setting. A second
+  run does not show it.
 
-A script says what it did once it did it.
+Before a script changes something that exists, it prints what it adds or
+replaces. It does not ask. It says what it did once it did it.
+
+Of a role that exists, the scripts for AWS and Vault say that it lists the `sub`,
+not that it accepts the token. A `Deny`, another condition, or another claim can
+still refuse it. `dagu identity test` shows that.
+
+The scripts for AWS and Vault need `jq` to edit a role or a mount that exists.
+Where `jq` is not installed, they say so and leave the role or mount as it is. To
+create one, they need no `jq`.
 
 What exists can belong to another server or another login. A script changes
 nothing more when:
@@ -1224,8 +1245,8 @@ nothing more when:
 - the Google Cloud provider or the Vault mount trusts another issuer. After
   the server's own issuer changes, the admin changes it there first
 - the Vault mount holds no keys, since it fetches them itself
-- the Vault role exists and this setup did not make it, as when it pins another
-  issuer or audience. Its policies would go to the `sub`
+- the Vault role is not as this setup makes one, as when it pins another issuer
+  or audience, or has a `bound_subject`. Its policies would go to the `sub`
 - it is not allowed to look, or the answer is another failure than that there is
   no such thing.
 

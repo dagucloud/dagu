@@ -1,10 +1,13 @@
-{{notes "The credential trusts one sub of one Dagu server. It grants no role of its own: the DAG gets every role that the application or managed identity has." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Sign in to the tenant " .TenantID " first.")}}
+{{shNotes "The credential trusts one sub of one Dagu server. It grants no role of its own: the DAG gets every role that the application or managed identity has." "Azure fetches the keys from the issuer, which must answer on the internet." (print "Sign in to the tenant " .TenantID " first.")}}
 (
 set -e
 echo 'Once per server: nothing. Azure trusts each sub by itself.' >&2
 
 client_id={{sh .ClientID}}
 name={{sh .CredentialName}}
+issuer={{sh .Issuer}}
+sub={{sh .Subject}}
+audience={{sh .Audience}}
 if ! managed_identity=$(az ad sp show --id="$client_id" --output=tsv \
   --query="alternativeNames[?starts_with(@, '/subscriptions/')] | [0]"); then
   echo "An application signs in through its service principal. If it has none, run 'az ad sp create --id=$client_id' first." >&2
@@ -13,24 +16,44 @@ fi
 if [ -n "$managed_identity" ]; then
   subscription=${managed_identity#/subscriptions/}
   group=${subscription#*/*/}
+  echo "Adding or updating the credential $name of the managed identity ${managed_identity##*/}: $sub" >&2
   az identity federated-credential create \
     --name="$name" \
     --identity-name="${managed_identity##*/}" \
     --resource-group="${group%%/*}" \
     --subscription="${subscription%%/*}" \
-    --issuer={{sh .Issuer}} \
-    --subject={{sh .Subject}} \
-    --audiences={{sh .Audience}}
+    --issuer="$issuer" \
+    --subject="$sub" \
+    --audiences="$audience"
   echo 'Per {{.Per}}: the managed identity trusts its sub.' >&2
   exit
 fi
-credential={{sh (jsonIndent .Credential)}}
 found=$(az ad app federated-credential list --id="$client_id" --output=tsv \
   --query="[?name=='$name'].name")
 if [ -n "$found" ]; then
+{{- /* Azure cannot change the name of a credential, so an update has none. */}}
+  credential=$(cat <<EOF
+{
+  "issuer": "$issuer",
+  "subject": "$sub",
+  "audiences": ["$audience"]
+}
+EOF
+)
+  echo "Updating the credential $name of the application $client_id: $sub" >&2
   az ad app federated-credential update --id="$client_id" \
     --federated-credential-id="$name" --parameters="$credential"
 else
+  credential=$(cat <<EOF
+{
+  "name": "$name",
+  "issuer": "$issuer",
+  "subject": "$sub",
+  "audiences": ["$audience"]
+}
+EOF
+)
+  echo "Adding the credential $name to the application $client_id: $sub" >&2
   az ad app federated-credential create --id="$client_id" --parameters="$credential"
 fi
 echo 'Per {{.Per}}: the application trusts its sub.' >&2

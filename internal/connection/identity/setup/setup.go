@@ -20,10 +20,9 @@ import (
 	"strings"
 )
 
-// TrustBoundary states what a trust on a sub is worth while steps run where
-// the server's signing key is.
-const TrustBoundary = "While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. " +
-	"A condition on one DAG or one namespace binds them only when every run goes to workers."
+// TrustBoundary states whom a trust on a sub really covers.
+const TrustBoundary = "The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, " +
+	"also when every run goes to workers. To separate teams, use separate Dagu servers."
 
 // trust is what the cloud checks on a token.
 type trust struct {

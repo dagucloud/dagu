@@ -173,27 +173,13 @@ export function StepPanel({
           onClose={onClose}
         />
       )}
-      <header
-        className={cn(PANEL_HEADER_CLASS, inRow && ROW_PANEL_HEADER_CLASS)}
-      >
-        {statusDot}
-        <div className="min-w-0 flex-1 leading-tight">
-          <p className="truncate text-[11px] text-muted-foreground">
-            {dagData.dag?.name ?? fileName}
-          </p>
-          <h2 className="truncate text-sm font-semibold text-foreground">
-            {step}
-          </h2>
-        </div>
-        {!inColumn && (
-          <IconButton
-            icon={X}
-            size="sm"
-            label={ts('Close')}
-            onClick={onClose}
-          />
-        )}
-      </header>
+      <StepPanelHeader
+        dagName={dagData.dag?.name ?? fileName}
+        step={step}
+        statusDot={statusDot}
+        inRow={inRow}
+        onClose={inColumn ? undefined : onClose}
+      />
       <div className="min-h-0 flex-1">
         <StepRunTabs
           // The tab chosen for one step is not the tab of the next one.
@@ -216,7 +202,7 @@ export function StepPanel({
           toolbar={
             <StepPanelActions
               step={step}
-              run={run}
+              handlers={run.handlers}
               gates={gates}
               onStepCommand={onStepCommand}
               onOpenStep={onOpenStep}
@@ -225,6 +211,36 @@ export function StepPanel({
         />
       </div>
     </aside>
+  );
+}
+
+export function StepPanelHeader({
+  dagName,
+  step,
+  statusDot,
+  inRow,
+  onClose,
+}: {
+  dagName: string;
+  step: string;
+  statusDot: ReactNode;
+  inRow?: boolean;
+  onClose?(): void;
+}) {
+  const { ts } = useI18n();
+  return (
+    <header className={cn(PANEL_HEADER_CLASS, inRow && ROW_PANEL_HEADER_CLASS)}>
+      {statusDot}
+      <div className="min-w-0 flex-1 leading-tight">
+        <p className="truncate text-[11px] text-muted-foreground">{dagName}</p>
+        <h2 className="truncate text-sm font-semibold text-foreground">
+          {step}
+        </h2>
+      </div>
+      {onClose && (
+        <IconButton icon={X} size="sm" label={ts('Close')} onClick={onClose} />
+      )}
+    </header>
   );
 }
 
@@ -242,21 +258,21 @@ function contains(box: DOMRect, at: ClickPoint): boolean {
  * step and no Change status, a step with sub-runs opens them, and each
  * command meets its gate again in the host.
  */
-function StepPanelActions({
+export function StepPanelActions({
   step,
-  run,
+  handlers,
   gates,
   onStepCommand,
   onOpenStep,
 }: {
   step: string;
-  run: WorkspaceRunValue;
+  handlers: WorkspaceRunValue['handlers'];
   gates: StepCommandGates;
   onStepCommand(cmd: StepCommand): void;
   onOpenStep(): void;
 }) {
   const { ts } = useI18n();
-  const handler = run.handlers.some((h) => h.node.step.name === step);
+  const handler = handlers.some((h) => h.node.step.name === step);
   const retry = !handler && gates.canRetry(step);
   const retryReason =
     handler || retry ? undefined : gates.retryDisabledReason?.(step);
@@ -356,9 +372,20 @@ function StepPanelDetails({
       </PanelMessage>
     );
   }
+  return <StepDetailsBody definition={definition}>{facts}</StepDetailsBody>;
+}
+
+export function StepDetailsBody({
+  definition,
+  children,
+}: {
+  definition?: ApiStep;
+  children: ReactNode;
+}) {
+  const { ts } = useI18n();
   return (
     <div data-testid="ww-step-panel-details" className="space-y-3 p-3">
-      {facts}
+      {children}
       {definition && (
         <details open className="space-y-2">
           <summary className="cursor-pointer text-xs font-medium text-muted-foreground">

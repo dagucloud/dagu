@@ -1,7 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -12,6 +18,7 @@ import {
   type components,
 } from '@/api/v1/schema';
 import { SubRunOpenProvider } from '@/features/dags/components/common/SubRunStackModal';
+import type * as StepActions from '../../step/useStepRunActions';
 import { SubRunView } from '../SubRunView';
 import { loadLazy } from '@/test/loadLazy';
 
@@ -30,12 +37,43 @@ vi.mock('@/features/dag-runs/components/common/RunMetaLine', () => ({
   RunMetaLine: () => null,
 }));
 vi.mock('@/features/dags/components/dag-execution/StepLog', () => ({
-  default: ({ stepName, stream }: { stepName: string; stream?: string }) => (
-    <div data-testid="step-log" data-stream={stream}>
+  default: ({
+    stepName,
+    stream,
+    dagRunId,
+  }: {
+    stepName: string;
+    stream?: string;
+    dagRunId: string;
+  }) => (
+    <div data-testid="step-log" data-stream={stream} data-holder={dagRunId}>
       {stepName}
     </div>
   ),
 }));
+const command = vi.hoisted(() => vi.fn());
+vi.mock('../../step/useStepRunActions', async (importOriginal) => {
+  const original = await importOriginal<typeof StepActions>();
+  return {
+    ...original,
+    useStepRunActions: ({ holder }: { holder: DAGRunDetails }) => {
+      const subRuns = original.useStepSubRunsOpener();
+      const node = (step: string) =>
+        holder.nodes.find((n) => n.step.name === step);
+      return {
+        can: (step: string) => ({
+          retry: true,
+          setStatus: true,
+          subRuns: !!node(step)?.subRuns?.length,
+        }),
+        retryStep: (step: string) => command('retry', holder.dagRunId, step),
+        setStatus: (step: string) => command('status', holder.dagRunId, step),
+        openSubRun: (step: string) => subRuns.open(node(step)!, holder),
+        dialogs: subRuns.picker,
+      };
+    },
+  };
+});
 // The facts and the actions of a step have their own tests: here they show
 // what the view gives them.
 vi.mock('../../step/StepFacts', () => ({
@@ -160,7 +198,9 @@ const run = {
   statusLabel: StatusLabel.succeeded,
   log: '',
   nodes: [
-    node('extract'),
+    node('extract', {
+      step: { name: 'extract', description: 'Child definition' },
+    }),
     node('review', {
       status: NodeStatus.Waiting,
       statusLabel: NodeStatusLabel.waiting,
@@ -209,6 +249,9 @@ describe('SubRunView', () => {
       </MemoryRouter>
     );
 
+    expect(screen.queryByRole('button', { name: 'Retry step' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Change status' })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
     expect(await screen.findByTestId('step-log')).toHaveTextContent('cleanup');
   });
 
@@ -216,10 +259,40 @@ describe('SubRunView', () => {
     renderView();
 
     fireEvent.click(await screen.findByRole('button', { name: 'extract' }));
+    expect(screen.getByText('Child definition')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
     expect(screen.getByTestId('step-log')).toHaveTextContent('extract');
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(screen.queryByTestId('step-log')).not.toBeInTheDocument();
+  });
+
+  it('keeps the definition, commands and history selection on the child', async () => {
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: 'extract' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open step' }));
+    expect(
+      within(screen.getByRole('dialog')).getByText('Child definition')
+    ).toBeVisible();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Retry step' }));
+    expect(command).toHaveBeenCalledWith('retry', 'c-1', 'extract');
+    fireEvent.click(screen.getByRole('button', { name: 'Change status' }));
+    expect(command).toHaveBeenCalledWith('status', 'c-1', 'extract');
+    fireEvent.click(screen.getByRole('tab', { name: 'Output' }));
+    expect(
+      screen.getByText(
+        'The outputs of a step of a sub-run are not available here.'
+      )
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
+    const row = screen.getByTestId('ww-step-history-row-c-1');
+    fireEvent.click(row.querySelector('[aria-current="true"]')!);
+    expect(screen.getByTestId('step-log')).toHaveAttribute(
+      'data-holder',
+      'c-1'
+    );
   });
 
   // A waiting step needs a person: it opens on its facts and actions, which
@@ -350,10 +423,12 @@ describe('SubRunView', () => {
     fireEvent.click(
       await screen.findByRole('button', { name: 'call-grandchild' })
     );
-    expect(screen.getByTestId('ww-step-sub-runs')).toHaveTextContent(
-      'This step ran grandchild as a sub-run.'
+    fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
+    const strip = screen.getByTestId('ww-step-sub-runs');
+    expect(strip).toHaveTextContent('This step ran grandchild as a sub-run.');
+    fireEvent.click(
+      within(strip).getByRole('button', { name: 'Open sub-run' })
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Open sub-run' }));
 
     expect(push).toHaveBeenCalledWith({
       name: 'grandchild',

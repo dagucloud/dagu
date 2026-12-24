@@ -13,6 +13,13 @@
 // command, and opens another as soon as a command arrives on it. It ends
 // when it cannot reach the host, which ends the sandbox.
 //
+// In gVisor, init holds wire.HostFD and each stream so that they close on
+// exec: no command inherits them. Nor does a program take them from init,
+// also as root of the sandbox with Yama turned off: init is not dumpable,
+// and no program in the sandbox has CAP_SYS_PTRACE, so gVisor does not let
+// it trace init, open /proc/1/mem, take a descriptor of init with
+// pidfd_getfd, or open one through /proc/1/fd.
+//
 // Before init starts, the sandbox has:
 //
 //   - wire.HostFD, a socket of the host, which the commands do not inherit
@@ -47,6 +54,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
+// hostName is the name of the sandbox, which every resolver in it finds, so
+// that programs can listen at it: init's DNS answers it with loopback.
+const hostName = "localhost"
+
 func main() {
 	fmt.Fprintln(os.Stderr, "sandbox init:", run())
 	os.Exit(1)
@@ -64,11 +75,22 @@ func run() error {
 		}
 		dial, stopVM = dialVM, stop
 	} else {
+		// Yama alone does not keep the programs of the sandbox from tracing
+		// init, since root of the sandbox can turn it off.
+		if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+			return fmt.Errorf("make init not dumpable: %w", err)
+		}
 		h, err := openHost()
 		if err != nil {
 			return fmt.Errorf("take the socket of the host: %w", err)
 		}
 		dial = h.dial
+		if err := exposeTmp(); err != nil {
+			return err
+		}
+	}
+	if err := unix.Sethostname([]byte(hostName)); err != nil {
+		return fmt.Errorf("set the host name: %w", err)
 	}
 	s := newServer(dial)
 	if err := startNetwork(dial, s.listeners.refused); err != nil {

@@ -17,8 +17,8 @@ export const identityMessages = defineMessages({
     'Audience (aud)': 'Audience (aud)',
     'Trust this server': 'Trust this server',
     'DAG to trust': 'DAG to trust',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -125,8 +125,8 @@ export const identityMessages = defineMessages({
     'Audience (aud)': '受众 (aud)',
     'Trust this server': '信任此服务器',
     'DAG to trust': '要信任的 DAG',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      '只要步骤在 Dagu 服务器的主机上运行，DAG 作者就能签发带任意 sub 的令牌。只有当所有运行都交给 worker 时，针对单个 DAG 或单个命名空间的条件才能约束他们。',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'Dagu 服务器与其 worker 同属一个信任域：能在此服务器上编写 DAG 的人，都能获取该服务器上任意 DAG 的令牌，即使所有运行都交给 worker 也是如此。要隔离不同团队，请使用各自独立的 Dagu 服务器。',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       '此服务器未连接到 Dagu Cloud，而 Dagu Cloud 负责向校验令牌的云发布它的密钥。请由管理员在“套餐与功能”页面连接。免费许可证即可；离线许可证不会让服务器连接。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -233,8 +233,8 @@ export const identityMessages = defineMessages({
     'Audience (aud)': 'オーディエンス (aud)',
     'Trust this server': 'このサーバーを信頼させる',
     'DAG to trust': '信頼する DAG',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      'ステップが Dagu サーバーのホストで動く間は、DAG の作成者は任意の sub のトークンを発行できます。一つの DAG や名前空間に対する条件が作成者を制限するのは、すべての実行がワーカーに送られる場合だけです。',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'Dagu サーバーとそのワーカーは一つの信頼ドメインです。このサーバーで DAG を書ける人は、すべての実行をワーカーに送っている場合でも、そのサーバーのどの DAG のトークンでも取得できます。チームを分けるには、別々の Dagu サーバーを使ってください。',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'このサーバーは Dagu Cloud に接続されていません。トークンを検証するクラウドには、Dagu Cloud がこのサーバーの公開鍵を公開します。管理者が「プランと機能」ページで接続します。無料のライセンスで十分です。オフラインライセンスでは接続されません。',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -341,8 +341,8 @@ export const identityMessages = defineMessages({
     'Audience (aud)': 'Zielgruppe (aud)',
     'Trust this server': 'Diesem Server vertrauen',
     'DAG to trust': 'DAG, dem vertraut wird',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      'Solange Schritte auf dem Host des Dagu-Servers laufen, können DAG-Autoren ein Token mit beliebigem sub ausstellen. Eine Bedingung auf einen DAG oder einen Namespace bindet sie nur, wenn jeder Lauf an Worker geht.',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'Der Dagu-Server und seine Worker bilden eine Vertrauensdomäne: Wer auf diesem Server DAGs schreiben kann, kann ein Token für jeden DAG dieses Servers erhalten, auch wenn jeder Lauf an Worker geht. Um Teams zu trennen, verwenden Sie getrennte Dagu-Server.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'Dieser Server ist nicht mit Dagu Cloud verbunden. Dagu Cloud veröffentlicht seine Schlüssel für die Clouds, die die Tokens prüfen. Ein Administrator verbindet ihn auf der Seite „Tarif & Funktionen“. Eine kostenlose Lizenz reicht aus; eine Offline-Lizenz verbindet einen Server nicht.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':
@@ -451,8 +451,8 @@ export const identityMessages = defineMessages({
     'Audience (aud)': 'Audience (aud)',
     'Trust this server': 'Faire confiance à ce serveur',
     'DAG to trust': 'DAG de confiance',
-    'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.':
-      'Tant que des étapes s’exécutent sur l’hôte du serveur Dagu, les auteurs de DAG peuvent émettre un jeton avec n’importe quel sub. Une condition sur un DAG ou un espace de noms ne les contraint que si toutes les exécutions vont à des workers.',
+    'The Dagu server and its workers are one trust domain: whoever can write DAGs on this server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.':
+      'Le serveur Dagu et ses workers forment un même domaine de confiance\u00a0: quiconque peut écrire des DAG sur ce serveur peut obtenir un jeton pour n’importe quel DAG de ce serveur, même lorsque toutes les exécutions vont à des workers. Pour séparer des équipes, utilisez des serveurs Dagu distincts.',
     'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. An admin connects it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.':
       'Ce serveur n’est pas connecté à Dagu Cloud, qui publie ses clés pour les clouds qui vérifient les jetons. Un administrateur le connecte sur la page «\u00a0Offre et fonctionnalités\u00a0». Une licence gratuite suffit\u00a0; une licence hors ligne ne connecte pas un serveur.',
     'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.':

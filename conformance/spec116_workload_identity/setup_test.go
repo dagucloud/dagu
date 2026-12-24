@@ -46,7 +46,7 @@ secrets:
 	setup.ExpectStderrContains(s.issuer, v.url, "dagu identity test daily")
 	subject := subjectIn(t, setup.Stderr())
 	assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:daily"), subject)
-	expectStdout(t, setup, "vault write", subject, s.issuer, "BEGIN PUBLIC KEY", "DAG authors can mint a token")
+	expectStdout(t, setup, "vault write", subject, s.issuer, "BEGIN PUBLIC KEY", "one trust domain")
 	assert.NotContains(t, setup.Stdout(), "PRIVATE")
 
 	refused := s.identity("test", "daily")
@@ -188,7 +188,4 @@ func TestSetupAPI(t *testing.T) {
 			assert.Contains(t, document, pinned, form)
 		}
 	}
-
-	status, _ = startServer(t).do(t, http.MethodPost, "/identity/setup", `{"identity": "partner"}`)
-	assert.Equal(t, http.StatusNotFound, status, "with the switch off")
 }
