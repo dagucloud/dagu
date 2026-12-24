@@ -5,11 +5,16 @@
 
 package owner
 
-import "github.com/dagucloud/dagu/v2/internal/sandbox"
+import (
+	"fmt"
+	"runtime"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+)
 
 // errUnsupported is the error of each sandbox on this system.
 var errUnsupported = &sandbox.HostError{Missing: []sandbox.Need{{
-	What: "Sandboxes do not run on this operating system. They run on Linux, and on Macs with Apple silicon.",
+	What: fmt.Sprintf("Sandboxes do not run on %s.", runtime.GOOS),
 	Fix:  "Run the sandboxed steps on Linux, or on a Mac with Apple silicon.",
 }}, Unsupported: true}
 

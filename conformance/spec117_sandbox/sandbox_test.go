@@ -226,7 +226,7 @@ func unfitHost() string {
 }
 
 // unsupportedSystem is part of what a host says on which no sandbox runs.
-const unsupportedSystem = "Sandboxes do not run on this operating system."
+const unsupportedSystem = "Sandboxes do not run on windows."
 
 // dagu dry does not look up the commands of sandboxed run steps, nor the CLI
 // of sandboxed harness.run steps, on this host.
