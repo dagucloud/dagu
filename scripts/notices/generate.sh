@@ -443,6 +443,29 @@ EOF
 	cat
 }
 
+# Prints the part of the Go modules of gVisor that $tmp/gvisor lists: the
+# license and notice files of each, which it downloads. It fails for a
+# module that it cannot download or that has no such file.
+print_gvisor_modules() {
+	part "Go modules of gVisor"
+	while read -r path version; do
+		if ! info=$(cd "$root" && go mod download -json "$path@$version"); then
+			printf 'generate.sh: download %s@%s for its license:\n%s\n' "$path" "$version" "$info" >&2
+			exit 1
+		fi
+		dir=$(printf '%s\n' "$info" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)",$/\1/p')
+		if [ -z "$dir" ] || ! has_notice "$dir"; then
+			echo "generate.sh: $path $version of gVisor has no license file; check its license" >&2
+			exit 1
+		fi
+		for file in "$dir"/*; do
+			if [ -f "$file" ] && is_notice "${file##*/}"; then
+				entry "$path $version, ${file##*/}" "$file"
+			fi
+		done
+	done <"$tmp/gvisor"
+}
+
 # Writes the notices of the programs of sandboxes on Linux in $1 to $2:
 # gVisor, and init.
 write_sandbox_linux() {
@@ -472,16 +495,7 @@ EOF
 		part "gVisor"
 		cat "$here/licenses/gvisor/LICENSE.txt"
 
-		part "Go modules of gVisor"
-		while read -r path version; do
-			dir=$(cd "$root" && go mod download -json "$path@$version" |
-				sed -n 's/^[[:space:]]*"Dir": "\(.*\)",$/\1/p')
-			for file in "$dir"/*; do
-				if [ -f "$file" ] && is_notice "${file##*/}"; then
-					entry "$path $version, ${file##*/}" "$file"
-				fi
-			done
-		done <"$tmp/gvisor"
+		print_gvisor_modules
 
 		print_modules "Go modules of init"
 
