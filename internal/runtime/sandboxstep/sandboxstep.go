@@ -299,28 +299,36 @@ func (s *ShellSandbox) Close() error {
 // addCLIs holds for the shells the builds of agent CLIs that fit a sandbox
 // with libc, and returns their folders: each build that is in place on the
 // host, and the build of missing, a CLI that the sandbox lacks, which it
-// downloads as for a step. missing is "" for none.
+// downloads as for a step. missing is "" for none. The builds in place are
+// held first, so that the room for the build of missing takes none of them.
 func (s *ShellSandbox) addCLIs(ctx context.Context, libc agentcli.Libc, missing string) ([]string, error) {
 	var dirs []string
+	add := func(held *clicache.Held) {
+		s.clis = append(s.clis, held)
+		dirs = append(dirs, filepath.Dir(held.Program))
+	}
 	for _, cli := range agentcli.All() {
-		if cli.Sandbox == nil || cli.Sandbox.Release == nil {
+		if cli.Sandbox == nil || cli.Sandbox.Release == nil || cli.Harness.Binary == missing {
 			continue
 		}
-		release := cli.Sandbox.Release
-		var held *clicache.Held
-		var err error
-		if cli.Harness.Binary == missing {
-			held, err = fetchCLI(ctx, s.host, missing, release, libc, s.log)
-		} else if build, ok := release.Build(goruntime.GOARCH, libc); ok {
-			held, err = owner.FindCLI(s.host, cli.Harness.Binary, build)
+		build, ok := cli.Sandbox.Release.Build(goruntime.GOARCH, libc)
+		if !ok {
+			continue
 		}
+		held, err := owner.FindCLI(s.host, cli.Harness.Binary, build)
 		if err != nil {
 			return nil, err
 		}
 		if held != nil {
-			s.clis = append(s.clis, held)
-			dirs = append(dirs, filepath.Dir(held.Program))
+			add(held)
 		}
+	}
+	if missing != "" {
+		held, err := fetchCLI(ctx, s.host, missing, releaseOf(missing), libc, s.log)
+		if err != nil {
+			return nil, err
+		}
+		add(held)
 	}
 	return dirs, nil
 }
