@@ -73,15 +73,14 @@ func (*gvisorKind) build() (string, error) {
 
 // start pins a copy of the programs at the first start, since an upgrade
 // can replace them while the owner runs, and its sandboxes keep the
-// programs of its release. Each start checks the copy, which a write in
-// place, unlike an upgrade, changes.
+// programs of its release. Each later start checks the copy, which a write
+// in place, unlike an upgrade, changes.
 func (k *gvisorKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
 	if k.hold == nil {
 		if err := k.pin(ctx, cfg); err != nil {
 			return nil, err
 		}
-	}
-	if err := k.copy.Verify(); err != nil {
+	} else if err := verifyCopy(k.copy.Dir); err != nil {
 		return nil, err
 	}
 	return gvisor.Start(ctx, gvisor.Config{
@@ -109,7 +108,10 @@ func (k *gvisorKind) pin(ctx context.Context, cfg machineConfig) error {
 	if err != nil {
 		return err
 	}
-	dir, hold, err := holdCopy(ctx, cfg.Programs, key(files), k.programs.CopyTo, cfg.Log)
+	if err := os.MkdirAll(cfg.Programs, dirMode); err != nil {
+		return err
+	}
+	dir, hold, err := holdCopy(ctx, cfg.Programs, key(files), k.programs.CopyTo, verifyCopy, cfg.Log)
 	if err != nil {
 		return err
 	}
@@ -121,15 +123,25 @@ func (k *gvisorKind) pin(ctx context.Context, cfg machineConfig) error {
 	return nil
 }
 
-// holdCopy returns the folder of the copy of the programs of release in
-// programs, which copyTo makes in a new folder when it is missing, and
-// holds the copy until the lock is released, or the process ends. It
-// removes the copies of other releases that no process holds, and tells
-// log what it could not remove.
-func holdCopy(ctx context.Context, programs, release string, copyTo func(dir string) error, log io.Writer) (string, *flock.Flock, error) {
-	if err := os.MkdirAll(programs, dirMode); err != nil {
-		return "", nil, err
+// verifyCopy checks the copy of the programs in dir. Its error names the
+// copy, which no install of dagu changes, rather than the install.
+func verifyCopy(dir string) error {
+	err := gvisor.Programs{Dir: dir}.Verify()
+	if programsErr, ok := errors.AsType[*gvisor.ProgramsError](err); ok {
+		return fmt.Errorf("the copy of the sandbox programs in %s is not that of this release: %s",
+			dir, strings.ReplaceAll(programsErr.Err.Error(), "\n", "; "))
 	}
+	return err
+}
+
+// holdCopy returns the folder of the copy of the programs of release in the
+// folder programs, and holds the copy until the lock is released, or the
+// process ends. copyTo makes the copy in a new folder when it is missing,
+// or when verify fails it and no process holds it, and verify checks each
+// new copy. holdCopy removes the copies of other releases that no process
+// holds, and tells log of a copy that it makes again, and of what it could
+// not remove.
+func holdCopy(ctx context.Context, programs, release string, copyTo, verify func(dir string) error, log io.Writer) (string, *flock.Flock, error) {
 	unlock, err := lockWait(ctx, newLock(filepath.Join(programs, copyLockFile)))
 	if err != nil {
 		return "", nil, err
@@ -139,7 +151,10 @@ func holdCopy(ctx context.Context, programs, release string, copyTo func(dir str
 		_, _ = fmt.Fprintf(log, "Dagu could not remove the sandbox programs of other releases: %s\n", strings.ReplaceAll(err.Error(), "\n", "; "))
 	}
 	dir := filepath.Join(programs, release)
-	if err := makeCopy(dir, copyTo); err != nil {
+	if err := removeBadCopy(dir, verify, log); err != nil {
+		return "", nil, err
+	}
+	if err := makeCopy(dir, copyTo, verify); err != nil {
 		return "", nil, err
 	}
 	lock := newLock(filepath.Join(dir, useLockFile))
@@ -149,9 +164,36 @@ func holdCopy(ctx context.Context, programs, release string, copyTo func(dir str
 	return dir, lock, nil
 }
 
-// makeCopy makes the copy in dir with copyTo unless dir exists, so that no
-// owner finds a copy in part.
-func makeCopy(dir string, copyTo func(dir string) error) error {
+// removeBadCopy removes the copy in dir when verify fails it, as after a
+// power loss or a write in place, and tells log. It fails when a process
+// holds that copy.
+func removeBadCopy(dir string, verify func(dir string) error, log io.Writer) error {
+	_, err := os.Stat(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	bad := verify(dir)
+	if bad == nil {
+		return nil
+	}
+	removed, err := removeCopy(dir)
+	switch {
+	case err != nil:
+		return errors.Join(bad, err)
+	case !removed:
+		return fmt.Errorf("%w; the owner of a running sandbox holds it, so Dagu can make it again only once that sandbox stops", bad)
+	}
+	_, _ = fmt.Fprintf(log, "%s; Dagu makes it again\n", bad)
+	return nil
+}
+
+// makeCopy makes the copy in dir with copyTo unless dir exists. It makes
+// the copy in a new folder, checks it with verify, and renames it to dir,
+// so that no owner finds a copy in part.
+func makeCopy(dir string, copyTo, verify func(dir string) error) error {
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -160,6 +202,9 @@ func makeCopy(dir string, copyTo func(dir string) error) error {
 		return err
 	}
 	if err := copyTo(tmp); err != nil {
+		return errors.Join(err, sandbox.RemoveAll(tmp))
+	}
+	if err := verify(tmp); err != nil {
 		return errors.Join(err, sandbox.RemoveAll(tmp))
 	}
 	if err := os.Rename(tmp, dir); err != nil {
@@ -178,26 +223,31 @@ func sweepCopies(programs, release string) error {
 	var errs []error
 	for _, e := range entries {
 		if e.IsDir() && e.Name() != release {
-			errs = append(errs, sweepCopy(filepath.Join(programs, e.Name())))
+			_, err := removeCopy(filepath.Join(programs, e.Name()))
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)
 }
 
-// sweepCopy removes the copy in dir unless a process holds it. Only
-// holdCopy makes the lock of a copy, under copy.lock, so a copy without it
-// was made or removed in part.
-func sweepCopy(dir string) error {
+// removeCopy removes the copy in dir unless a process holds it, and reports
+// whether it did. Only holdCopy makes the lock of a copy, under copy.lock,
+// so a copy without it was made or removed in part.
+func removeCopy(dir string) (bool, error) {
 	lock := flock.New(filepath.Join(dir, useLockFile), flock.SetFlag(os.O_RDWR))
 	ok, err := lock.TryLock()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return sandbox.RemoveAll(dir)
+		// A copy made or removed in part, which no process holds.
 	case err != nil || !ok:
-		return err
+		return false, err
+	default:
+		defer func() { _ = lock.Unlock() }()
 	}
-	defer func() { _ = lock.Unlock() }()
-	return sandbox.RemoveAll(dir)
+	if err := sandbox.RemoveAll(dir); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // goBuildID returns the Go build ID of the executable at path, which the

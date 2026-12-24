@@ -108,7 +108,7 @@ func (p Programs) Verify() error {
 	return nil
 }
 
-// CopyTo copies each program into the folder dir, and checks the copies.
+// CopyTo copies each program into the folder dir.
 func (p Programs) CopyTo(dir string) error {
 	files, err := Files()
 	if err != nil {
@@ -120,7 +120,7 @@ func (p Programs) CopyTo(dir string) error {
 			return err
 		}
 	}
-	return to.Verify()
+	return nil
 }
 
 // path returns the path of the program f in the folder.
