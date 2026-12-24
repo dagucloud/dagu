@@ -85,6 +85,17 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// copyBinary places the Dagu binary in dir, a temporary folder of t, and
+// returns its path. Windows can hold the binary for a moment after its
+// process exits, and t.TempDir fails the test when it cannot remove it, so
+// the binary is removed first, with retries.
+func copyBinary(t *testing.T, dir string) string {
+	t.Helper()
+	binary := harness.CopyBinary(t, dir)
+	t.Cleanup(func() { _ = fileutil.Remove(binary) })
+	return binary
+}
+
 // newDesktopInstall returns an install of the shared desktop binary with a
 // new Desktop folder.
 func newDesktopInstall(t *testing.T) *desktopInstall {

@@ -252,6 +252,31 @@ func TestDispatchRepeatConflictIsRefused(t *testing.T) {
 	assert.Equal(t, 1, f.claimAll(t))
 }
 
+// A retry task whose previous status cannot be read is refused before its
+// attempt is created, so the attempt ID stays free for a corrected dispatch.
+func TestDispatchRefusesUnreadablePreviousStatus(t *testing.T) {
+	t.Parallel()
+
+	for name, jsonData := range map[string]string{"malformed": "{", "empty": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newHoldFixture(t, 0)
+			task := repeatTask("child")
+			task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+			task.RootDagRunName, task.RootDagRunId = "root", "root-1"
+			task.ParentDagRunName, task.ParentDagRunId = "root", "root-1"
+			task.Definition = "params:\n  - REGION: us\n" + repeatDefinition
+			task.Params = "REGION=eu"
+			task.PreviousStatus = &coordinatorv1.DAGRunStatusProto{JsonData: jsonData}
+
+			_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+			assert.Equal(t, codes.InvalidArgument, status.Code(err))
+			assert.ErrorContains(t, err, "previous status")
+			assert.Nil(t, f.subAttempt("root-1", "child"))
+		})
+	}
+}
+
 // A coordinator that stopped after it created the attempt but before it
 // queued the task leaves the admission to the repeat.
 func TestDispatchRepeatFinishesInterruptedAdmission(t *testing.T) {
