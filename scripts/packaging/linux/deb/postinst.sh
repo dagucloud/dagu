@@ -6,10 +6,21 @@
 # the first visitor of a new Dagu server creates its admin account. An upgrade
 # keeps the state an administrator chose and restarts a running service. This
 # follows debhelper's snippets for --no-enable --no-start.
+#
+# Before that, it adds the AppArmor profile that lets dagu and the programs
+# of sandboxes make user namespaces, where AppArmor parses it, and loads it
+# where AppArmor runs, as dh_apparmor does.
 set -e
 
 case "$1" in
 configure | abort-upgrade | abort-deconfigure | abort-remove)
+	if [ -e /etc/apparmor.d/abi/4.0 ]; then
+		install -m 0644 /usr/lib/dagu/apparmor /etc/apparmor.d/dagu
+		if aa-enabled --quiet 2>/dev/null &&
+			! apparmor_parser -r -T -W /etc/apparmor.d/dagu; then
+			echo "AppArmor did not load /etc/apparmor.d/dagu, which sandboxed steps need." >&2
+		fi
+	fi
 	# debian-installed holds once the helper has recorded the unit's state.
 	if deb-systemd-helper debian-installed dagu.service &&
 		deb-systemd-helper --quiet was-enabled dagu.service; then

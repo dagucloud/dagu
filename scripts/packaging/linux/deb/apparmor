@@ -1,0 +1,19 @@
+# AppArmor profile of dagu and the programs of its sandboxes, which postinst
+# adds as /etc/apparmor.d/dagu where AppArmor parses version 4.0 of the
+# policy. Ubuntu 23.10 and later let a program make a user namespace only
+# under a profile that allows it, and sandboxes need them (Spec 117,
+# "Hosts"). The profiles confine nothing else.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile dagu /usr/lib/dagu/dagu flags=(unconfined) {
+  userns,
+
+  include if exists <local/dagu>
+}
+
+profile dagu-programs /usr/lib/dagu/dagu-sandbox/{runsc,gvisor-bin/*} flags=(unconfined) {
+  userns,
+
+  include if exists <local/dagu-programs>
+}
