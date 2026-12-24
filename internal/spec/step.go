@@ -1090,14 +1090,18 @@ func parseStepRetryLimit(val any) (int, string, error) {
 }
 
 func parseStepRetryInterval(val any) (time.Duration, string, error) {
+	const maxSeconds = math.MaxInt64 / int64(time.Second)
 	switch v := val.(type) {
 	case int:
-		return time.Second * time.Duration(v), "", nil
+		return parseStepRetryInterval(int64(v))
 	case int64:
+		if v > maxSeconds {
+			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum %d", v, maxSeconds))
+		}
 		return time.Second * time.Duration(v), "", nil
 	case uint64:
-		if v > math.MaxInt64 {
-			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum int64", v))
+		if v > uint64(maxSeconds) {
+			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum %d", v, maxSeconds))
 		}
 		return time.Second * time.Duration(v), "", nil
 	case string:
