@@ -282,9 +282,13 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
         } catch {
             reply = Reply(error: describe(error))
         }
-        guard var data = try? JSONEncoder().encode(reply) else { fail("encode a reply") }
-        data.append(UInt8(ascii: "\n"))
-        try? FileHandle.standardOutput.write(contentsOf: data)
+        do {
+            var data = try JSONEncoder().encode(reply)
+            data.append(UInt8(ascii: "\n"))
+            try FileHandle.standardOutput.write(contentsOf: data)
+        } catch {
+            fail("answer on standard output: \(describe(error))")
+        }
     }
 
     /// share adds a folder to the file system device, where the guest finds

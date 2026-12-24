@@ -76,8 +76,8 @@ func dialVM(kind wire.Kind) (net.Conn, error) {
 // openConsole makes the console at wire.ConsolePort the standard error of
 // init, and returns it.
 func openConsole() (*os.File, error) {
-	// Blocking, the descriptor writes each line of the log whole, however
-	// slowly the host reads.
+	// The socket stays in blocking mode, which standard error is in: a
+	// write to it would fail instead of waiting when the host reads slowly.
 	fd, err := connectVsock(wire.ConsolePort)
 	if err != nil {
 		return nil, fmt.Errorf("open the console: %w", err)
@@ -96,7 +96,7 @@ func stopOnClose(console *os.File) {
 	_ = unix.Kill(-1, unix.SIGKILL)
 	unix.Sync()
 	// Power off returns only when it fails. The end of init then stops the
-	// VM too: the kernel panics, and restarts the VM, which ends it.
+	// VM too: the kernel panics and restarts the VM, which the helper ends.
 	_ = unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF)
 	os.Exit(1)
 }
