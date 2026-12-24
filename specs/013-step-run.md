@@ -339,7 +339,7 @@ Shell selection order is:
 - The response has `carried`, `missing`, and `profile`, the runtime profile the run would use, resolved as the start resolves it; it is empty for none. `carried` lists, in the order of the DAG, each skipped step that would carry outputs from a run, and each entry of `outputsFromRuns` whose run cannot give the step. An item has the fields of an item of `details.refusedSteps`, with `status` `unchanged`, `changed`, or `unavailable`, and `startedAt` and `finishedAt`, the times of the step in that run when it has them. `message` is absent for `unchanged`.
 - `missing` lists, in the order of the DAG, the steps that a selected step depends on and that take outputs from nowhere.
 - A request that the start would reject for another reason, such as an unknown step or a selected step named in `outputsFromRuns`, is rejected the same way. A run named by `outputsFromRunId` that does not exist is rejected with HTTP 404.
-- The preview resolves the parameters as the start does and needs the permission of the start. A parameter whose `eval` waits for the run, as Spec 003 defines, has no value yet, so it counts as changed.
+- The preview resolves the parameters as the start does, with the [Computed Parameters](#computed-parameters) of the runs it names, and needs the permission of the start.
 
 #### Changed Steps
 
@@ -358,9 +358,17 @@ A step changed since a run when one of these differs between that run and the ne
 - `settings` leaves out `params`, which count as resolved. Of the handlers, only `handler_on.init` counts, since it runs before the steps; the other handlers run after them.
 - `settings` also leaves out the keys that describe, schedule, notify, retain, or limit runs, which cannot change what a step that succeeded gave: `group`, `description`, `labels`, `tags`, `disabled`, `schedule`, `skip_if_successful`, `catchup_window`, `overlap_policy`, `webhook`, `watch`, `smtp`, `mail_accounts`, `mail_on`, `error_mail`, `info_mail`, `wait_mail`, `hist_retention_days`, `hist_retention_runs`, `slot_retention_days`, `log_dir`, `otel`, `queue`, `max_active_runs`, `max_active_steps`, `timeout_sec`, `delay_sec`, `restart_wait_sec`, `restart_policy`, `retry_policy`, and `max_clean_up_time_sec`.
 - The base config counts the same way: its handlers other than init and the keys above do not count.
-- The reason names every change in the order of the table, joined as a sentence and followed by `changed since that run`, such as `the step and the parameters (MAX) changed since that run`. The noun of `params` names, in parentheses, the parameters whose values changed: in the order of the new run, then the ones that only that run had, with a positional parameter named `$1`, `$2`, and so on. It names none when that run kept no list of its parameters.
+- The reason names every change in the order of the table, joined as a sentence and followed by `changed since that run`, such as `the step and the parameters (MAX) changed since that run`. The noun of `params` names, in parentheses, the parameters whose values changed: in the order of the new run, then the ones that only that run had, then the ones that the new run has yet to compute, with a positional parameter named `$1`, `$2`, and so on. It names none when that run kept no list of its parameters.
 - A step gives the change `carried` when, in that run, it or a step it depends on took outputs of a changed step with consent, as `changes` of [Reused Inputs](#reused-inputs) records. Its outputs there came from what the step did before, although the definitions now match. The reason is `in that run it or a step it depends on took outputs of a changed step`.
 - A run that keeps no definition that can be compared gives the change `unknown`, with the reason `what that run ran cannot be compared`.
+
+#### Computed Parameters
+
+A run that carries steps takes the value of a parameter with `eval` (Spec 003) from the runs that it names, when the caller gives none, all of those runs recorded the same value, and since then neither the definition of the parameter nor the value of a parameter before it changed.
+
+- An `eval` that references the `dates` or `context` namespace is for its own run. Its value is never taken.
+- A parameter that takes no value has none until the run starts and computes it, so it counts as changed, and the reason names it.
+- A run that carries nothing computes every parameter anew.
 
 #### Reusing Unchanged Steps
 
@@ -370,7 +378,7 @@ A step changed since a run when one of these differs between that run and the ne
 
 - Every other step runs, and so does every step after a step that runs, so it reads what that step does now. Every step that gives the same `browser.share` as a step that runs runs too, since each starts on the page the step before it left.
 
-- When no step can be reused, or no step changed, every step runs and nothing is carried.
+- When no step can be reused, or no step changed, every step runs and nothing is carried. If parameters changed since that run, `dagu start` prints `reusing no step from run Y: the parameters (MAX) changed since that run` on standard error, with their names, and the server logs the reason.
 
 - `reuseFrom` cannot be sent with `steps`, `outputsFromRunId`, `outputsFromRuns`, `outputs`, or `outputsSources`; the server rejects such a request with HTTP 400. A run that does not exist for the DAG is rejected with HTTP 404, and a run that is not finished with HTTP 400.
 
