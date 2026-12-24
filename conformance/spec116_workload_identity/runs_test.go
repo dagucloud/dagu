@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -178,7 +179,7 @@ steps:
 		subject, _ := claims["sub"].(string)
 		assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
 		for claim, want := range map[string]string{
-			"dag": "dag:etl", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": step,
+			"dag": "etl", "dag_source": "dag", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": step,
 		} {
 			assert.Equal(t, want, claims[claim], claim)
 		}
@@ -204,7 +205,16 @@ steps:
 		fmt.Sprintf("DAGU_SCHEDULER_PORT=%d", harness.FreePort(t)))...)
 	code, body := s.do(t, http.MethodPost, "/dags/etl/enqueue", `{"dagRunId":"queued"}`)
 	require.Equal(t, http.StatusOK, code, body)
-	s.runner.WaitForStatus(s.env, "queued", "nightly", "Succeeded")
+	require.Eventually(t, func() bool {
+		_, body = s.do(t, http.MethodGet, "/dag-runs/nightly/queued", "")
+		// Each step has a status label too, and the steps run side by side.
+		var run struct {
+			Details struct {
+				StatusLabel string `json:"statusLabel"`
+			} `json:"dagRunDetails"`
+		}
+		return json.Unmarshal([]byte(body), &run) == nil && run.Details.StatusLabel == "succeeded"
+	}, harness.WaitTimeout(t), 100*time.Millisecond, "the queued run did not succeed")
 	check("queued")
 }
 

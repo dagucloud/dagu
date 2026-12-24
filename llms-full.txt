@@ -3005,7 +3005,7 @@ dagu scheduler [--dags/-d <dir>]
 
 ### dagu coordinator
 
-Start gRPC coordinator: `dagu coordinator [--coordinator.host/-H <host>] [--coordinator.port/-P <port>] [--peer.*]`
+Start gRPC coordinator: `dagu coordinator [--coordinator.host/-H <host>] [--coordinator.port/-P <port>] [--peer.*]`. `coordinator.require_token: true` limits who may call it to callers with its peer token, a worker certificate, or a client certificate that its `peer.client_ca_file` verified; the default is `false`.
 
 ### dagu worker
 

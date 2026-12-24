@@ -543,7 +543,8 @@ What a worker can reach depends on how it joined:
   any DAG and be given the run. It can also start an inline spec in any
   namespace, or with any `workspace` label, and get tokens for it. A
   coordinator that accepts calls without the token trusts everyone who reaches
-  its port in the same way.
+  its port in the same way. `coordinator.require_token` limits who may call
+  it.
 - **With a [worker certificate](108-peer-transport.md#worker-certificate), a
   worker gets tokens only for the runs that it holds**, and for the child runs
   that those call. It starts a run of a DAG that uses an identity only as
