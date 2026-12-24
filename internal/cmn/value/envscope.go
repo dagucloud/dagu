@@ -40,6 +40,7 @@ const (
 	EnvSourcePresolved EnvSource = "presolved_build" // From presolved build env transport
 	EnvSourceSecret    EnvSource = "secret"          // From secrets
 	EnvSourceStepEnv   EnvSource = "step_env"        // From step.env field
+	EnvSourceTools     EnvSource = "tools"           // From the tools of the DAG on this host
 )
 
 // EnvSourceStep is deprecated: use EnvSourceOutput instead
@@ -261,20 +262,46 @@ func (e *EnvScope) ToSliceWithoutOriginOrSources(origin string, sources ...EnvSo
 	return result
 }
 
-// Without returns a scope with one layer: the effective entries of this scope
-// except the entries that drop reports. The decision applies to the entry that
-// wins the scope chain, so a dropped name is absent, and no value that it
-// shadows takes its place. Each kept entry keeps its source and origin, and
-// the values added with WithMaskedSecrets stay.
+// Without returns a scope with the effective entries of this scope except the
+// entries that drop reports. The decision applies to the entry that wins the
+// scope chain, so a dropped name is absent, and no value that it shadows takes
+// its place. Each kept entry keeps its source and origin, and the values added
+// with WithMaskedSecrets stay. The entries of EnvSourceTools stay a layer above
+// the rest, so that Except(EnvSourceTools) still finds the entries they shadow.
 func (e *EnvScope) Without(drop func(EnvEntry) bool) *EnvScope {
 	result := &EnvScope{entries: make(map[string]EnvEntry), masked: make(map[string]string)}
 	if e == nil {
 		return result
 	}
+	winners := make(map[string]EnvEntry)
+	tools := make(map[string]EnvEntry)
 	for key, entry := range e.collectAllEntries() {
-		if drop(entry) {
+		winners[envScopeKeyID(key)] = entry
+		if entry.Source == EnvSourceTools && !drop(entry) {
+			tools[key] = entry
+		}
+	}
+	for key, entry := range e.collectMatchingEntries(func(entry EnvEntry) bool { return entry.Source != EnvSourceTools }) {
+		if drop(entry) || drop(winners[envScopeKeyID(key)]) {
 			continue
 		}
+		result.entries[key] = entry
+		result.holdsMaskedOutput = result.holdsMaskedOutput || entry.Masked
+	}
+	e.collectMasked(result.masked)
+	return result.WithEnvEntries(slices.Collect(maps.Values(tools)))
+}
+
+// Except returns a scope with one layer: the effective entries of this scope
+// as if the entries of sources were absent, so that a name whose entry is
+// excluded keeps the entry that it shadows, if any. Each entry keeps its
+// source and origin, and the values added with WithMaskedSecrets stay.
+func (e *EnvScope) Except(sources ...EnvSource) *EnvScope {
+	result := &EnvScope{entries: make(map[string]EnvEntry), masked: make(map[string]string)}
+	if e == nil {
+		return result
+	}
+	for key, entry := range e.collectMatchingEntries(func(entry EnvEntry) bool { return !slices.Contains(sources, entry.Source) }) {
 		result.entries[key] = entry
 		result.holdsMaskedOutput = result.holdsMaskedOutput || entry.Masked
 	}

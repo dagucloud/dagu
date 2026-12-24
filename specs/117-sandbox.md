@@ -15,22 +15,35 @@ Implemented so far, with the switch on:
 
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
-  `dagu validate` refuses. A sandboxed step fails before its command, on every
-  host, and nothing resolves `image` and `name` yet. `dagu dry` reports each
-  one that the dry run reaches, which leaves out the handlers of failure,
-  abort, and wait. The parser still requires `image`, and refuses `true`, `"*"`,
-  and `host.internal`.
-
-Built for Linux and for macOS on Apple silicon, but not yet used by any step:
-
-- The sandbox of a name or of a DAG run of
+  `dagu validate` refuses. The parser still requires `image`, and refuses `true`,
+  `"*"`, and `host.internal`.
+- On Linux, `run` steps run in their sandbox:
   [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
-  [Life of a Sandbox](#life-of-a-sandbox), the limits of `memory` and `disk` of
-  [Limits](#limits), `sandbox.deny_network`, and the check of the host of
-  [Hosts](#hosts), without `dagu sandbox check`. A step with another `image`
-  still replaces the sandbox, and a shared path with any symbolic link is still
-  refused.
+  [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
+  [Environment and User](#environment-and-user), [Network](#network),
+  [Images](#images), the limits of `memory` and `disk` of [Limits](#limits),
+  [Hosts](#hosts) without `dagu sandbox check`, the keys `max_memory`,
+  `max_disk`, and `deny_network` of [Configuration](#configuration), and the
+  errors of these. `max_disk` refuses only an image that does not fit in it. A
+  step with another `image` still replaces the sandbox, and a shared path with
+  any symbolic link is still refused.
+- `dagu dry` reports each `harness.run` step with a sandbox that the dry run
+  reaches, which leaves out the handlers of failure, abort, and wait. It does
+  not look for the shell and the commands of a sandboxed `run` step on the
+  host.
+
+Not implemented yet:
+
+- [Agents](#agents). A `harness.run` step with a sandbox fails before its
+  command, on every host.
+- Sandboxes on macOS. They are built, but no step uses them yet: on every host
+  but Linux, a sandboxed step fails before its command.
+- `sandbox.max_running`, `sandbox.keep_unused`, and the deletions of
+  [Disk Space](#disk-space).
+- [Commands](#commands), and [UI and REST API](#ui-and-rest-api).
 - The sockets and named pipes of shared folders of [Files](#files).
+- The rule of [Excluded Folders](#excluded-folders) that the host's folder is
+  not visible: a command still sees it below `/.dagu/shares` (#5611).
 
 ## Scope
 
@@ -231,8 +244,15 @@ the user that runs Dagu.
 
 These are shared too, each at its host path:
 
-- the file that `DAGU_OUTPUT_FILE` names
-- the folders that `DAG_RUN_ARTIFACTS_DIR` and `DAG_RUN_WORK_DIR` name
+- the folder of the step's output file, `DAGU_OUTPUT_FILE`, which holds nothing
+  else
+- the run's folders of artifacts and work, `DAG_RUN_ARTIFACTS_DIR` and
+  `DAG_RUN_WORK_DIR`
+- the folders of the files of the step's identities (Spec 116)
+- the file of the step's script, in a folder of its own
+
+These are the folders that Dagu made for the run and the step. A variable of the
+same name that a step or a `dotenv` file sets does not change what is shared.
 
 On macOS, a shared file must be on the volume of the data directory of Dagu.
 
@@ -243,7 +263,12 @@ The path of a working directory can pass through symbolic links of the host, as
 `/tmp` does on macOS. The command sees the folder at the path as written. A link
 that lies in a folder that Dagu shared with a sandbox before, in any run, fails
 the step, since a program in that sandbox can have made it to reach another folder
-of the host. The error names the link.
+of the host. The error names the link. A file that Dagu opens on the host for a
+sandboxed step, such as its `stdin` file or the file of its `stdout` or `stderr`,
+follows the same rule.
+
+A working directory cannot be the root folder, or `/proc`, `/sys`, `/dev`, or
+`/.dagu`, or lie in one of them.
 
 A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
@@ -288,9 +313,11 @@ The command gets, each replacing the one before:
 2. the variables that the DAG gives to the step: `env`, `dotenv`, `secrets`, and
    params
 3. the built-in variables of Spec 017
+4. `IS_SANDBOX`, set to `1`
 
-It gets no other variable of the Dagu process. A variable whose value comes from
-the host's environment in an `env` entry is a variable of the DAG.
+It gets no other variable of the Dagu process, and none of the tools of `tools`,
+which are programs of the host. A variable whose value comes from the host's
+environment in an `env` entry is a variable of the DAG.
 
 The command runs as root of the sandbox. This gives it no right on the host. The
 image's user, entrypoint, command, and working directory are not used.
@@ -537,8 +564,9 @@ These fail the step before its command runs. The error gives the reason:
 - a limit of [Configuration](#configuration) does not allow the sandbox
 - an excluded path is a file or a symbolic link
 - a named sandbox was made from another image than the one that the step names
-- the path of a working directory passes through a symbolic link in a folder that
-  was shared with a sandbox
+- the path of a working directory, or of the `stdin`, `stdout`, or `stderr` file,
+  passes through a symbolic link in a folder that was shared with a sandbox, or is
+  a path that [Files](#files) does not allow
 - the kept files of the sandbox cannot be read or restored, as when they do not
   fit a smaller `disk`, or on macOS, for any smaller `disk`, or when the VM
   cannot mount them. Dagu keeps them for a later start
@@ -561,6 +589,7 @@ Every command of a DAG in one sandbox, with one step on the host, which reads no
 file of the working directory:
 
 ```yaml
+working_dir: ~/src/shop
 sandbox: { name: dev, image: node:22 }
 steps:
   - id: test
@@ -599,9 +628,10 @@ steps:
     run: git push "https://x-access-token:$SHOP_TOKEN@github.com/acme/shop.git" HEAD
 ```
 
-A sandbox for one run, which reaches one site:
+A sandbox for one run, which reaches one site, in the folder of the DAG:
 
 ```yaml
+working_dir: .
 steps:
   - id: build
     sandbox:

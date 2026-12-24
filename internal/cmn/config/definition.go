@@ -33,6 +33,7 @@ type Definition struct {
 	LoginShellPath         string       `mapstructure:"login_shell_path"`
 	OpenCode               *OpenCodeDef `mapstructure:"opencode"`
 	Browser                *BrowserDef  `mapstructure:"browser"`
+	Sandbox                *SandboxDef  `mapstructure:"sandbox"`
 
 	// Authentication
 	Auth *AuthDef `mapstructure:"auth"`
@@ -115,6 +116,13 @@ type Definition struct {
 type OpenCodeDef struct {
 	Executable     string   `mapstructure:"executable"`
 	EnvPassthrough []string `mapstructure:"env_passthrough"`
+}
+
+// SandboxDef holds the limits of the sandboxes of this host (Spec 117).
+type SandboxDef struct {
+	MaxMemory   string   `mapstructure:"max_memory"`
+	MaxDisk     string   `mapstructure:"max_disk"`
+	DenyNetwork []string `mapstructure:"deny_network"`
 }
 
 // BrowserDef configures the browsers that browser steps start on this host.

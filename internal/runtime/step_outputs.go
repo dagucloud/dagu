@@ -18,21 +18,28 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 var outputFileDelimiterPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-func readDeclaredStepOutputs(ctx context.Context, path string, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
-	data, err := readStepOutputFile(path, maxOutputSize(ctx))
+func readDeclaredStepOutputs(ctx context.Context, path string, sandboxed bool, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
+	data, err := readStepOutputFile(path, sandboxed, maxOutputSize(ctx))
 	if err != nil {
 		return nil, err
 	}
 	return parseDeclaredStepOutputs(data, declarations)
 }
 
-func readStepOutputFile(path string, limit int64) ([]byte, error) {
-	// #nosec G304 -- DAGU_OUTPUT_FILE is created by the runtime for the current step attempt.
-	file, err := os.Open(path)
+func readStepOutputFile(path string, sandboxed bool, limit int64) ([]byte, error) {
+	var file *os.File
+	var err error
+	if sandboxed {
+		file, err = openSandboxedOutputFile(path)
+	} else {
+		// #nosec G304 -- DAGU_OUTPUT_FILE is created by the runtime for the current step attempt.
+		file, err = os.Open(path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -46,6 +53,25 @@ func readStepOutputFile(path string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("step outputs exceeded maximum size limit of %d bytes", limit)
 	}
 	return data, nil
+}
+
+// openSandboxedOutputFile opens the output file of a sandboxed step, which
+// must be a regular file. A program of the sandbox can put a symbolic link in
+// place of the file, so no path through one is followed (Spec 117, "Files").
+func openSandboxedOutputFile(path string) (*os.File, error) {
+	file, err := sandbox.OpenFile(path, os.O_RDONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", path)
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
 }
 
 func parseDeclaredStepOutputs(data []byte, declarations []ir.StepOutputDeclaration) (map[string]string, error) {
@@ -280,7 +306,7 @@ func (n *Node) captureDeclaredStepOutputs(ctx context.Context) error {
 		return fmt.Errorf("%s was not set", runenv.EnvKeyDAGUOutputFile)
 	}
 
-	values, err := readDeclaredStepOutputs(ctx, path, declarations)
+	values, err := readDeclaredStepOutputs(ctx, path, n.Step().Sandboxed(), declarations)
 	if err != nil {
 		return fmt.Errorf("failed to parse %s: %w", runenv.EnvKeyDAGUOutputFile, err)
 	}

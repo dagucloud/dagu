@@ -871,7 +871,6 @@ func (h *remoteTaskHandler) executeDAGRun(
 		}
 		return newTaskInitError(err)
 	}
-	extraEnvs := append(taskExtraEnvs(task), toolEnvs...)
 
 	// Create a remote DAG loader that fetches DAG definitions from the coordinator
 	// as a fallback when the local DAG repository misses.
@@ -954,7 +953,8 @@ func (h *remoteTaskHandler) executeDAGRun(
 		StatusPusher:             statusPusher,
 		LogWriterFactory:         logStreamer,
 		SchedulerLogWriter:       streamingWriter,
-		ExtraEnvs:                extraEnvs,
+		ExtraEnvs:                taskExtraEnvs(task),
+		ToolEnvs:                 toolEnvs,
 		QueuedRun:                run.queued,
 		AttemptID:                attemptID,
 		StateStore:               h.stateStore,

@@ -466,6 +466,50 @@ func TestResolverDockerDirectCommandFieldPreservesTargetEnv(t *testing.T) {
 	assert.Equal(t, "$VALUE_RESOLUTION_DOCKER_TARGET", got)
 }
 
+// A variable of the host is not one of a sandboxed command, which gets it from
+// the variables of its sandbox, if they have it.
+func TestResolverSandboxCommandFieldsPreserveSandboxEnv(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("VALUE_RESOLUTION_SANDBOX", "from-host")
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{})
+
+	for _, tt := range []struct {
+		name  string
+		shell []string
+		field func(string, value.CommandContext) value.Field
+	}{
+		{name: "direct command", field: value.DirectCommandField},
+		{name: "direct shell", shell: []string{"direct"}, field: value.DirectCommandField},
+		{name: "shell command", shell: []string{"/bin/sh"}, field: value.ShellCommandField},
+		{name: "command script", shell: []string{"/bin/sh"}, field: value.CommandScriptField},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			command := value.CommandContext{Target: value.CommandTargetSandbox, Shell: tt.shell, ShellConfigured: len(tt.shell) > 0}
+			got, err := resolver.String(ctx, "$VALUE_RESOLUTION_SANDBOX", tt.field("steps[0].run", command))
+			require.NoError(t, err)
+			assert.Equal(t, "$VALUE_RESOLUTION_SANDBOX", got)
+		})
+	}
+}
+
+// A command of a sandbox resolves a variable that the tools of the DAG set to
+// the value of the DAG, since the tools belong to this host.
+func TestResolverSandboxCommandFieldsSkipTools(t *testing.T) {
+	scope := value.NewEnvScope(nil, false).
+		WithEntries(map[string]string{"PATH": "/dag/bin"}, value.EnvSourceDAGEnv).
+		WithEntries(map[string]string{"PATH": "/worker/bin"}, value.EnvSourceTools)
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
+
+	sandbox := value.CommandContext{Target: value.CommandTargetSandbox}
+	got, err := resolver.String(context.Background(), "$PATH", value.DirectCommandField("steps[0].run", sandbox))
+	require.NoError(t, err)
+	assert.Equal(t, "/dag/bin", got)
+
+	got, err = resolver.String(context.Background(), "$PATH", value.DirectCommandField("steps[0].run", value.CommandContext{}))
+	require.NoError(t, err)
+	assert.Equal(t, "/worker/bin", got)
+}
+
 func TestResolverSSHCommandFieldsPreserveRemoteEnv(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("VALUE_RESOLUTION_SSH_REMOTE", "from-host")

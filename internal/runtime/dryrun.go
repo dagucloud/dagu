@@ -137,25 +137,25 @@ func splitDryRunField(message string) (string, string) {
 // on this host now, without running the step: the executable-access failures
 // of a local command step, and whatever check the step's executor registers,
 // such as a workbook that does not exist. Every problem found is reported.
-// A sandboxed step is refused alone: its command does not run on this host.
-// A foreach step reports each sandboxed step of its body, which fails it.
+// A sandboxed step whose action does not run in a sandbox is refused alone.
+// A foreach step reports each such step of its body, which fails it.
 func checkDryRunStep(ctx context.Context, step ir.Step) error {
-	if step.Sandboxed() {
+	caps := registry.ExecutorCapabilitiesFor(step.ExecutorConfig.Type)
+	if step.Sandboxed() && !caps.Sandbox {
 		return fmt.Errorf("field 'sandbox': %w", executor.ErrNoSandbox)
 	}
-	caps := registry.ExecutorCapabilitiesFor(step.ExecutorConfig.Type)
 	return errors.Join(dryRunHook(ctx, step, caps), checkDryRunCommands(ctx, step, caps), checkDryRunBody(step))
 }
 
 // checkDryRunBody refuses, by name, each sandboxed step of the foreach body of
-// step, at any depth.
+// step, at any depth, whose action does not run in a sandbox.
 func checkDryRunBody(step ir.Step) error {
 	if step.Foreach == nil {
 		return nil
 	}
 	var errs []error
 	for _, body := range step.Foreach.Steps {
-		if body.Sandboxed() {
+		if body.Sandboxed() && !registry.ExecutorCapabilitiesFor(body.ExecutorConfig.Type).Sandbox {
 			errs = append(errs, fmt.Errorf("field 'sandbox': step %q: %w", body.Name, executor.ErrNoSandbox))
 			continue
 		}
@@ -184,8 +184,8 @@ func dryRunHook(ctx context.Context, step ir.Step, caps registry.ExecutorCapabil
 // checkDryRunCommands reports the executable-access failures a local command
 // step would hit — a shell that is not on PATH, a command name that does not
 // resolve, or a command path that is not executable. Steps whose executor
-// runs off the host (containers, SSH, remote jobs) are skipped because their
-// commands resolve in an environment the dry run cannot observe.
+// runs off the host (containers, SSH, remote jobs, sandboxes) are skipped
+// because their commands resolve in an environment the dry run cannot observe.
 func checkDryRunCommands(ctx context.Context, step ir.Step, caps registry.ExecutorCapabilities) error {
 	if caps.CommandContext == nil {
 		return nil
