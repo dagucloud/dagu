@@ -100,6 +100,20 @@ jobs:
           CGO_ENABLED: "0"
         run: make sandbox
 
+      # The fix of the host check names the program that ran the check, the
+      # test binary. Dagu starts the sandboxes of steps itself, so it needs
+      # the same profile.
+      - name: Let dagu start sandboxes
+        run: |
+          sudo tee /etc/apparmor.d/dagu-sandbox-steps <<EOF
+          abi <abi/4.0>,
+          include <tunables/global>
+          profile dagu-sandbox-steps ${GITHUB_WORKSPACE}/.local/bin/dagu flags=(unconfined) {
+            userns,
+          }
+          EOF
+          sudo apparmor_parser -r /etc/apparmor.d/dagu-sandbox-steps
+
       - name: Run sandboxed steps
         env:
           CGO_ENABLED: "0"
