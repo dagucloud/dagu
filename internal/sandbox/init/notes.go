@@ -13,7 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
-// maxNotes bounds the refusals that one command hears of.
+// maxNotes bounds the destinations that one command hears of (Spec 117,
+// "Network").
 const maxNotes = 100
 
 // listeners are the commands that hear of the connections that the host

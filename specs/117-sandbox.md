@@ -283,8 +283,9 @@ looked up as a fully qualified name: the search domains of the host do not apply
 - UDP, except name lookup, and ICMP do not work.
 - Nothing outside the sandbox can connect to it. Its loopback is its own.
 - For a refused connection, the program gets an error at once. The step's log gets
-  one line with the host, the port, and the reason, once for each destination. When
-  several steps use the sandbox, each of their logs gets it.
+  one line with the host, the port, and the reason, once for each destination, for
+  up to 100 destinations. When several steps use the sandbox, each of their logs
+  gets it.
 
 ### Agents
 

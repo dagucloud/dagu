@@ -324,8 +324,8 @@ Init makes a virtual interface in the sandbox, and answers DNS itself with an
 address that stands for the name. When a program connects to it, init asks the
 host for the name and the port. A program needs no proxy setting, and any
 protocol over TCP works. There is no UDP but name lookups, and no ICMP, and the
-sandbox accepts no connection from outside. Init reaches the host over a Unix socket in gVisor and
-over vsock in the VM.
+sandbox accepts no connection from outside. Init reaches the host over a Unix
+socket in gVisor and over vsock in the VM.
 
 - The step's log names each refused host and port. When several steps share
   the sandbox, the line is in the log of each.

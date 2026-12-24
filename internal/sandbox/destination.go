@@ -80,8 +80,8 @@ func (d Destination) exact(host string, port int) bool {
 
 // CanonicalHost returns a host name in lower case and in its IDNA ASCII form,
 // or an address in its shortest form, with an IPv4-mapped IPv6 address as
-// IPv4, so that two spellings of one host compare equal. It refuses anything else, such as a name that ends with a
-// dot, or an IPv6 address with a zone.
+// IPv4, so that two spellings of one host compare equal. It refuses anything
+// else, such as a name that ends with a dot, or an IPv6 address with a zone.
 func CanonicalHost(host string) (string, error) {
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if addr.Zone() != "" {
