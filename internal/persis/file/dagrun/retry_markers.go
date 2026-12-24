@@ -265,7 +265,9 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 	if strings.HasPrefix(newest, ".") {
 		return judged, nil
 	}
-	attempt, err := run.latestAttemptIn(ctx, attDirs, store.cache)
+	// The status cache that the UI shares is left alone, as the full scan,
+	// which reads no status, leaves it.
+	attempt, err := run.latestAttemptIn(ctx, attDirs, nil)
 	if errors.Is(err, dagrun.ErrNoStatusData) {
 		return judged, nil
 	}
