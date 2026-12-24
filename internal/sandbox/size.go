@@ -34,11 +34,19 @@ func ParseSize(text string) (int64, error) {
 	return number << shift, nil
 }
 
-// FormatSize returns bytes as a size of Spec 117: in GiB when they are whole
-// GiB, and in MiB otherwise.
-func FormatSize(bytes int64) string {
-	if bytes%(1<<gibibyteShift) == 0 {
-		return strconv.FormatInt(bytes>>gibibyteShift, 10) + "GiB"
+// FormatSize returns n bytes as a size of Spec 117: in GiB when they are
+// whole GiB, and otherwise in MiB. Bytes that are no whole MiB, as measured
+// ones, get a decimal place, in GiB from 1GiB on.
+func FormatSize(n int64) string {
+	const mib, gib = 1 << mebibyteShift, 1 << gibibyteShift
+	switch {
+	case n%gib == 0:
+		return strconv.FormatInt(n/gib, 10) + "GiB"
+	case n%mib == 0:
+		return strconv.FormatInt(n/mib, 10) + "MiB"
+	case n >= gib:
+		return strconv.FormatFloat(float64(n)/gib, 'f', 1, 64) + "GiB"
+	default:
+		return strconv.FormatFloat(float64(n)/mib, 'f', 1, 64) + "MiB"
 	}
-	return strconv.FormatInt(bytes>>mebibyteShift, 10) + "MiB"
 }
