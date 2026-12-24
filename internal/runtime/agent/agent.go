@@ -1624,6 +1624,13 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			tag.AttemptID(a.dagRunAttemptID),
 			slog.String("retry-target-attempt-id", a.retryTarget.AttemptID),
 		)
+		for _, condition := range a.retryTarget.Conditions {
+			// The coordinator adds a Runnable condition that is true to warn of
+			// something in the run's log.
+			if condition.Type == ir.DAGRunConditionRunnable && condition.Status == ir.DAGRunConditionStatusTrue {
+				logger.Warn(attemptBoundaryCtx, condition.Message)
+			}
+		}
 	} else {
 		logger.Info(attemptBoundaryCtx, "DAG run started",
 			tag.AttemptID(a.dagRunAttemptID),
