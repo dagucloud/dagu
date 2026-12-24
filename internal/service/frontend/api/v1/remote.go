@@ -208,7 +208,9 @@ func withRemoteNode(resolver *remotenode.Resolver, apiBasePath string, filter fu
 
 // redactRemoteResponse applies the caller's env policy to the remote responses
 // that carry DAG env values. The remote node answers as its stored credential,
-// which may read values that the caller may not.
+// which may read values that the caller may not. A validation response carries
+// them too and needs no policy, since validation is forwarded only for a caller
+// who may read them.
 func (a *API) redactRemoteResponse(r *http.Request, body []byte) ([]byte, error) {
 	switch operation, _ := r.Context().Value(remoteNodeOperationKey{}).(string); operation {
 	case "GetDAGDetails", "GetDAGSpec":
