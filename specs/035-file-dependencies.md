@@ -53,14 +53,14 @@ A DAG can use declared files from its working directory with the same isolated w
 
 ### Retries
 
-- Each independently executed retry creates a fresh snapshot from the DAG working directory, unless a step of the run [still waits for a person](#waiting-runs). Every other retry takes the current files, after an approval too, and also an automatic one by the DAG's `retry_policy`.
+- Each independently executed retry creates a fresh snapshot from the DAG working directory, unless the run or a step of it [still waits for a person](#waiting-runs). Every other retry takes the current files, after an approval too, and also an automatic one by the DAG's `retry_policy`.
 - A local retry keeps the run work directory and writes the snapshot over it. A snapshot entry replaces whatever is at its path, also a file that a step changed. Every other file stays, such as those that steps wrote. A retry on a worker has only the files of its snapshot.
 - When every declaration still matches, a file of an earlier snapshot that the DAG working directory no longer has therefore stays in the run work directory of a local retry, such as one deleted from a declared directory.
 
 ### Waiting runs
 
 - A local run that goes on after an approval, a push-back, a human task, or a reply to a waiting chat or agent step keeps its work directory as it is and takes no snapshot, so a file that changed at the source after a person reviewed the run does not reach it.
-- A local run that is retried while a step still waits for a person keeps its work directory in the same way.
+- A local run that is retried while it or a step of it still waits for a person keeps its work directory in the same way.
 - When the directory that such a run waited in is gone, or is not its run work directory, the run does not take the current files instead: it fails to go on before any step starts. It then still waits, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty.
 - Inline child DAGs that such a run starts, or that wait themselves, get the declared files as they are in the parent's work directory.
 

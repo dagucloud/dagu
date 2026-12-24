@@ -81,10 +81,18 @@ func TestResumeAfterWaitElsewhere(t *testing.T) {
 	for _, dir := range []string{own, waited} {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "input.txt"), nil, 0o600))
 	}
-	a := &Agent{
-		dag:         &ir.DAG{Steps: []ir.Step{{Dependencies: []string{"input.txt"}}}},
-		retryTarget: &ir.DAGRunStatus{Status: ir.Queued, Resume: true, WorkingDir: waited},
+	for _, target := range []ir.DAGRunStatus{
+		{Status: ir.Queued, Resume: true},
+		// The start of the resume failed, so no step waits any more.
+		{Status: ir.Waiting},
+		{Status: ir.Queued, Nodes: []*ir.Node{{Status: ir.NodeWaiting}}},
+	} {
+		target.WorkingDir = waited
+		a := &Agent{
+			dag:         &ir.DAG{Steps: []ir.Step{{Dependencies: []string{"input.txt"}}}},
+			retryTarget: &target,
+		}
+		_, err := a.prepareWorkDir(t.Context(), workDirAttempt{dir: own})
+		require.ErrorContains(t, err, "the files that the run waited with in "+waited+" are gone")
 	}
-	_, err := a.prepareWorkDir(t.Context(), workDirAttempt{dir: own})
-	require.ErrorContains(t, err, "the files that the run waited with in "+waited+" are gone")
 }
