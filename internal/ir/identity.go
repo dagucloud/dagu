@@ -277,7 +277,7 @@ type IdentitySetting struct {
 }
 
 // Settings returns the settings that a target of t's provider has: those of
-// the provider alone, which t must hold, then the scope and the audience.
+// the provider alone, which t must hold, then the audience and the scope.
 func (t *IdentityTarget) Settings() []IdentitySetting {
 	var settings []IdentitySetting
 	switch t.Provider {
@@ -311,8 +311,8 @@ func (t *IdentityTarget) Settings() []IdentitySetting {
 	}
 	noDefault := t.Provider == IdentityProviderVault || t.Provider == IdentityProviderOIDC
 	return append(settings,
-		IdentitySetting{"scope", (*string)(&t.Scope), false, matches(identityScopePattern, "dag, namespace, or server")},
 		IdentitySetting{"audience", &t.Audience, noDefault, nil},
+		IdentitySetting{"scope", (*string)(&t.Scope), false, matches(identityScopePattern, "dag, namespace, or server")},
 	)
 }
 
