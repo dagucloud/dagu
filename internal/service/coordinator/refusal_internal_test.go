@@ -81,6 +81,7 @@ func TestCredentialRefusalGuidance(t *testing.T) {
 		want   string
 	}{
 		"Worker":        {auth: withPeerCA, method: poll, call: []string{":authority", "coord.example.com:50055"}, want: missing + fmt.Sprintf(invite, "coord.example.com:50055")},
+		"IPv6":          {auth: withPeerCA, method: poll, call: []string{":authority", "[2001:db8::1]:50055"}, want: missing + fmt.Sprintf(invite, `"[2001:db8::1]:50055"`)},
 		"AddressUnfit":  {auth: withPeerCA, method: poll, call: []string{":authority", "$(id):50055"}, want: missing + fmt.Sprintf(invite, "<host:port>")},
 		"WrongToken":    {auth: withPeerCA, method: poll, call: []string{peerTokenMetadataKey, "other"}, want: "the peer token does not match the coordinator's peer token. " + fmt.Sprintf(invite, "<host:port>")},
 		"WithoutPeerCA": {auth: withoutPeerCA, method: poll, want: missing + "Set peer.token to the coordinator's peer token, or set peer.client_ca_file on the coordinator and peer.cert_file and peer.key_file on this process"},

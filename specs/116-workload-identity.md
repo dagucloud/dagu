@@ -430,9 +430,10 @@ no cloud.
 The coordinator answers only a caller that proved a
 [credential](108-peer-transport.md#credentials), whatever
 `coordinator.require_token` says. It refuses any other with
-`PermissionDenied`, and the error says how to give the worker one. A run's
-claim token is no credential, since without a required one whoever reaches the
-port can claim a run.
+`PermissionDenied`, or as it refuses any call when that setting is `true`, and
+the error says how to give the worker one. A run's claim token is no
+credential, since without a required one whoever reaches the port can claim a
+run.
 
 A request says which run, step, retry, and identity it is for. Nothing in it
 becomes a claim: the coordinator refuses it, with `PermissionDenied`, unless

@@ -514,8 +514,9 @@ The rules are the same over TLS and h2c:
 - A worker gets an [identity token](116-workload-identity.md#tokens-on-workers)
   only with a credential, whatever `coordinator.require_token` says.
 - The refusal says how to get a credential. With a peer CA, it names the
-  address the caller dialed, or `<host:port>` when `--address` of
-  [`dagu worker invite`](#dagu-worker-invite) would not take its form:
+  address the caller dialed, in double quotes for IPv6, or `<host:port>` when
+  `--address` of [`dagu worker invite`](#dagu-worker-invite) would not take
+  its form:
 
   ```text
   the coordinator requires a credential, and this call has none. For a worker, run 'dagu worker invite --address 192.168.1.20:50055' on the coordinator's host, and start the worker with the command it prints. For any other process, set peer.token to the coordinator's peer token

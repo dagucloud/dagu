@@ -211,7 +211,7 @@ Modify `configmap.yaml` to adjust configuration:
 - `DAGU_COORDINATOR_ADVERTISE`: Address the coordinator advertises to other server-side components
 - `DAGU_COORDINATOR_PORT`: Coordinator gRPC port (default: 50055)
 - Worker deployments pass `--worker.coordinators=dagu-server:50055` so workers connect to the coordinator service directly
-- `DAGU_PEER_INSECURE`: Use insecure gRPC (true for local)
+- `DAGU_COORDINATOR_REQUIRE_TOKEN`: Refuse callers without a credential
 - `DAGU_TZ`: Timezone
 
 **Important**: For distributed execution to work:
@@ -230,7 +230,7 @@ To pin to a specific version instead of `latest`:
 
 ```bash
 # Update both deployments
-export DAGU_VERSION=2.11.1 # Image tags do not include a leading "v"
+export DAGU_VERSION=2.31.1 # 2.28.0 or later, for the worker invite. Image tags do not include a leading "v"
 kubectl set image deployment/dagu-server -n dagu-dev dagu=ghcr.io/dagucloud/dagu:${DAGU_VERSION}
 kubectl set image deployment/dagu-worker -n dagu-dev dagu=ghcr.io/dagucloud/dagu:${DAGU_VERSION}
 ```
@@ -307,24 +307,26 @@ kind delete cluster --name dagu-test
 k3d cluster delete dagu-test
 ```
 
-## Advanced: Using with TLS
+## Advanced: Using Your Own Certificates
 
-For production-like testing with TLS:
+The workers already connect over TLS, with certificates that Dagu issues. To use your own instead:
 
-1. Generate certificates (see Dagu docs)
-2. Create TLS secret:
+1. Issue a certificate for the name `dagu-server` that allows server and client authentication, from a CA that signs for Dagu only (see Dagu docs)
+2. Create the secret:
    ```bash
-   kubectl create secret tls dagu-tls -n dagu-dev \
-     --cert=path/to/cert.pem \
-     --key=path/to/key.pem
+   kubectl create secret generic dagu-tls -n dagu-dev \
+     --from-file=tls.crt=path/to/cert.pem \
+     --from-file=tls.key=path/to/key.pem \
+     --from-file=ca.crt=path/to/ca.pem
    ```
 3. Update configmap:
    ```yaml
    DAGU_PEER_INSECURE: "false"
    DAGU_PEER_CERT_FILE: "/etc/tls/tls.crt"
    DAGU_PEER_KEY_FILE: "/etc/tls/tls.key"
+   DAGU_PEER_CLIENT_CA_FILE: "/etc/tls/ca.crt"
    ```
-4. Mount secret in deployments
+4. Mount the secret at `/etc/tls` in both deployments, and remove `DAGU_WORKER_INVITE` from `worker-deployment.yaml`. A certificate from this CA is now the workers' credential, and Dagu refuses an invite beside it.
 
 ## Next Steps
 

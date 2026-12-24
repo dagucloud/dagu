@@ -16,6 +16,7 @@ import (
 	"maps"
 	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -356,6 +357,9 @@ func credentialRemedy(ctx context.Context, invites bool) string {
 	address := incomingValue(ctx, authorityMetadataKey)
 	if !ValidInviteAddress(address) {
 		address = "<host:port>"
+	} else if strings.HasPrefix(address, "[") {
+		// A shell takes the brackets of an IPv6 address for a pattern.
+		address = strconv.Quote(address)
 	}
 	return fmt.Sprintf("For a worker, run 'dagu worker invite --address %s' on the coordinator's host, and start the worker with the command it prints. "+
 		"For any other process, set peer.token to the coordinator's peer token", address)
