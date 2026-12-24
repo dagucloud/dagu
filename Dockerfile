@@ -26,10 +26,21 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=ui-builder /app/dist/ ./internal/service/frontend/assets/
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -ldflags="${LDFLAGS}" -o ./bin/dagu ./cmd
+# On the CPU architectures that sandboxes run on, the programs of sandboxes
+# go beside dagu, whose build pins their digests (Spec 117, "Hosts").
+RUN set -eu; \
+    pins=; \
+    mkdir -p ./out ./bin; \
+    case "$TARGETARCH" in \
+    amd64|arm64) \
+      sh scripts/packaging/sandbox-programs.sh /tmp/sandbox "linux_$TARGETARCH"; \
+      pins=$(cat "/tmp/sandbox/linux_$TARGETARCH/ldflags"); \
+      mv "/tmp/sandbox/linux_$TARGETARCH/dagu-sandbox" ./out/ ;; \
+    esac; \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -ldflags="${LDFLAGS} ${pins}" -o ./out/dagu ./cmd
 COPY --from=ui-builder /notices/web-ui.txt /tmp/web-ui-notices.txt
-RUN sh scripts/notices/generate.sh dagu ./bin/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
+RUN sh scripts/notices/generate.sh dagu ./out/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
 
 # Stage 3: Dagu
 FROM --platform=$TARGETPLATFORM ubuntu:26.04 AS dagu
@@ -90,7 +101,7 @@ RUN set -eux; \
     apt-get clean && rm -rf /var/lib/apt/lists/*; \
     ln -sf /usr/bin/tini /usr/local/bin/tini
 
-COPY --from=go-builder /app/bin/dagu /usr/local/bin/
+COPY --from=go-builder /app/out/ /usr/local/bin/
 COPY --from=go-builder /app/bin/THIRD-PARTY-NOTICES.txt /usr/share/doc/dagu/
 COPY ./entrypoint.sh /entrypoint.sh
 
