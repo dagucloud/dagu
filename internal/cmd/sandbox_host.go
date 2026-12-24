@@ -1,0 +1,43 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"context"
+	"io"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
+)
+
+// sandboxHost gives the server the named sandboxes of this host, which the
+// commands of dagu sandbox manage too.
+type sandboxHost struct {
+	host owner.Host
+}
+
+var _ frontend.SandboxHost = sandboxHost{}
+
+func (h sandboxHost) List(ctx context.Context, namespace string) ([]owner.Info, error) {
+	return owner.List(ctx, h.host, namespace)
+}
+
+func (h sandboxHost) Stop(ctx context.Context, namespace, name string) error {
+	return owner.Stop(ctx, h.host, namespace, name)
+}
+
+func (h sandboxHost) Delete(ctx context.Context, namespace, name string) error {
+	return owner.Delete(ctx, h.host, namespace, name)
+}
+
+func (sandboxHost) Check(context.Context) error { return owner.Check() }
+
+func (h sandboxHost) OpenShell(ctx context.Context, namespace, name, image string, log io.Writer) (terminal.Sandbox, error) {
+	sb, err := owner.OpenShell(ctx, h.host, owner.ShellRequest{Namespace: namespace, Name: name, Image: image, Log: log})
+	if err != nil {
+		return nil, err
+	}
+	return sb, nil
+}

@@ -63,14 +63,18 @@ func serveRemoteNodeRequestTo(t *testing.T, remote http.Handler, server config.S
 // configuration.
 func serveRemoteNodeRequestWith(t *testing.T, remote http.Handler, cfg *config.Config, user *auth.User, method, path, body string, header http.Header) int {
 	t.Helper()
-	server := &cfg.Server
+	return serveRemoteNodeAPIRequest(t, remote, &API{config: cfg, authService: remoteSyncAuthService{user: user}}, method, path, body, header)
+}
+
+// serveRemoteNodeAPIRequest is serveRemoteNodeRequestWith through the routes
+// of a, whose authentication service gives the caller.
+func serveRemoteNodeAPIRequest(t *testing.T, remote http.Handler, a *API, method, path, body string, header http.Header) int {
+	t.Helper()
+	server := &a.config.Server
 
 	server.APIBasePath = "/api/v1"
 	server.Auth = config.Auth{Mode: config.AuthModeBuiltin}
-	router := remoteNodeRouter(t, &API{
-		config:      cfg,
-		authService: remoteSyncAuthService{user: user},
-	}, remote)
+	router := remoteNodeRouter(t, a, remote)
 
 	request := httptest.NewRequest(method, path+"?remoteNode=edge", strings.NewReader(body))
 	maps.Copy(request.Header, header)
@@ -251,6 +255,50 @@ func TestRemoteNodeAuthorization(t *testing.T) {
 			status, called := serveRemoteNodeRequest(t, config.Server{Permissions: test.permissions}, test.user, test.method, test.path)
 
 			assert.Equal(t, test.wantCall, called)
+			if !test.wantCall {
+				assert.Equal(t, http.StatusForbidden, status)
+			}
+		})
+	}
+}
+
+// A remote node serves its own sandboxes, with the rights that the local
+// endpoints need: a reader lists them and checks the host, a stop needs the
+// right to run DAGs, and a deletion an admin.
+func TestRemoteNodeSandboxAuthorization(t *testing.T) {
+	t.Parallel()
+	all := auth.AllWorkspaceAccess()
+	viewer := &auth.User{Role: auth.RoleViewer, WorkspaceAccess: all}
+	operator := &auth.User{Role: auth.RoleOperator, WorkspaceAccess: all}
+	admin := &auth.User{Role: auth.RoleAdmin, WorkspaceAccess: all}
+	run := map[config.Permission]bool{config.PermissionRunDAGs: true}
+
+	for _, test := range []struct {
+		name        string
+		method      string
+		path        string
+		user        *auth.User
+		permissions map[config.Permission]bool
+		wantCall    bool
+	}{
+		{name: "viewer lists sandboxes", method: http.MethodGet, path: "/api/v1/sandboxes", user: viewer, wantCall: true},
+		{name: "viewer checks the host", method: http.MethodGet, path: "/api/v1/sandboxes/check", user: viewer, wantCall: true},
+		{name: "viewer cannot stop a sandbox", method: http.MethodPost, path: "/api/v1/sandboxes/dev/stop", user: viewer, permissions: run},
+		{name: "operator stops a sandbox", method: http.MethodPost, path: "/api/v1/sandboxes/dev/stop", user: operator, permissions: run, wantCall: true},
+		{name: "a stop needs run permission", method: http.MethodPost, path: "/api/v1/sandboxes/dev/stop", user: admin},
+		{name: "operator cannot delete a sandbox", method: http.MethodDelete, path: "/api/v1/sandboxes/dev", user: operator, permissions: run},
+		{name: "admin deletes a sandbox", method: http.MethodDelete, path: "/api/v1/sandboxes/dev", user: admin, wantCall: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			var called atomic.Bool
+			cfg := &config.Config{Server: config.Server{Permissions: test.permissions}, SandboxEnabled: true}
+			// The remote node serves the request, so the local host is
+			// never asked.
+			a := &API{config: cfg, authService: remoteSyncAuthService{user: test.user}, sandboxes: struct{ SandboxHost }{}}
+			status := serveRemoteNodeAPIRequest(t, recordingRemoteNode(&called), a, test.method, test.path, "", nil)
+
+			assert.Equal(t, test.wantCall, called.Load())
 			if !test.wantCall {
 				assert.Equal(t, http.StatusForbidden, status)
 			}

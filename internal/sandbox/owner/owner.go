@@ -397,7 +397,7 @@ func (o *owner) advance() {
 		l.id = rand.Text()
 		o.leases[l.id] = l
 		o.changing()
-		o.reply(l, reply{Ready: &ready{Lease: l.id, Env: o.img.Env}})
+		o.reply(l, reply{Ready: &ready{Lease: l.id, Env: o.img.Env, Image: o.record.Settings.Image, Digest: o.record.Digest}})
 		o.queue = o.queue[1:]
 	}
 }
