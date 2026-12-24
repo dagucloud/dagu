@@ -816,7 +816,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		if err := h.ensureWaitingWorkerAvailability(ctx, req.Task.WorkerSelector, req.Task.TargetWorkerId, needs); err != nil {
 			return nil, status.Error(dispatchErrorCode(err), err.Error())
 		}
-		if err := h.prepareDispatchTaskWorkspace(ctx, req.Task); err != nil {
+		if err := h.prepareTaskFiles(ctx, req.Task); err != nil {
 			return nil, err
 		}
 
@@ -905,7 +905,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 		return nil, status.Error(dispatchErrorCode(shortfall), shortfall.Error())
 	}
 	needs().apply(req.Task)
-	if err := h.prepareDispatchTaskWorkspace(ctx, req.Task); err != nil {
+	if err := h.prepareTaskFiles(ctx, req.Task); err != nil {
 		h.releaseAdmissionToken(ctx, admissionToken)
 		return nil, err
 	}
@@ -996,6 +996,14 @@ func workspaceBundleTouchErrorCode(err error) codes.Code {
 	default:
 		return codes.Internal
 	}
+}
+
+// prepareTaskFiles gives task the bundle with the files that its run uses.
+func (h *Handler) prepareTaskFiles(ctx context.Context, task *coordinatorv1.Task) error {
+	if err := h.prepareDispatchTaskWorkspace(ctx, task); err != nil {
+		return err
+	}
+	return h.restoreWaitingBundle(ctx, task)
 }
 
 func (h *Handler) prepareDispatchTaskWorkspace(ctx context.Context, task *coordinatorv1.Task) error {
@@ -3741,6 +3749,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		dagRunStatus.CertificateID = activeLease.CertificateID
 	}
 
+	h.keepWaitingBundle(ctx, dagRunStatus, activeLease)
 	attempt := latestAttempt
 	if dagRunStatus.Status == ir.Waiting {
 		h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, latestAttempt.ID())

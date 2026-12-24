@@ -6,14 +6,18 @@ package distr_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -136,6 +140,45 @@ steps:
 		require.Equal(t, map[string]string{"feedback": feedback}, waiting.Nodes[0].PushBackInputs)
 		require.Equal(t, ir.NodeWaiting, waiting.Nodes[1].Status)
 	}
+}
+
+// A run that waited for a person goes on with the files that it waited with,
+// also when they changed at the source since.
+func TestHumanTask_ResumeKeepsFileDependencies(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	root := t.TempDir()
+	message := filepath.Join(root, "message.txt")
+	require.NoError(t, os.WriteFile(message, []byte("reviewed"), 0o600))
+	f := newTestFixture(t, fmt.Sprintf(`
+working_dir: %q
+worker_selector:
+  type: test-worker
+steps:
+  - id: review
+    action: human.task
+    with: {prompt: Review the message}
+  - id: after
+    depends: review
+    action: file.read
+    with: {path: message.txt}
+    dependencies: message.txt
+    output: AFTER
+`, root), withLabels(map[string]string{"type": "test-worker"}))
+	defer f.cleanup()
+
+	require.NoError(t, f.enqueue())
+	f.waitForQueued()
+	f.startScheduler(30 * time.Second)
+	waiting := f.waitForStatus(ir.Waiting, 20*time.Second)
+
+	require.NoError(t, os.WriteFile(message, []byte("edited"), 0o600))
+	// The store drops the bundle of a run that waits for long.
+	require.NoError(t, os.RemoveAll(workspacebundle.StoreDir(f.coord.Config.Paths.DataDir)))
+	f.runHumanTaskCommand("complete", "--run-id="+waiting.DAGRunID, "--step=review")
+
+	completed := f.waitForStatus(ir.Succeeded, 20*time.Second)
+	assert.Equal(t, "reviewed", nodeOutputValue(t, completed.Nodes[1], "AFTER"))
 }
 
 func (f *testFixture) runHumanTaskCommand(args ...string) {

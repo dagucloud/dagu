@@ -9,15 +9,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -224,6 +230,103 @@ func TestWorkspaceBundleCleanupFailsClosed(t *testing.T) {
 	handler.cleanupWorkspaceBundles(ctx, now)
 
 	assert.True(t, handler.workspaceBundleStore.Has(digest))
+}
+
+// Only a run that goes on after a wait gets the bundle that it last waited
+// with. A task without that bundle keeps the current one and carries a warning.
+func TestWaitingRunKeepsWorkspaceBundle(t *testing.T) {
+	t.Parallel()
+
+	root := ir.NewDAGRunRef("deploy", "run-1")
+	sub := ir.NewDAGRunRef("check", "run-2")
+	path := dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "call", RunID: sub.ID}}, Leaf: dagrun.RetryLeafResume}
+	resumed := ir.DAGRunStatus{Status: ir.Queued, Resume: true}
+	for name, tc := range map[string]struct {
+		run      ir.DAGRunRef
+		waits    []string
+		previous ir.DAGRunStatus
+		path     string
+		want     string
+		warns    bool
+	}{
+		"Resume":       {run: root, waits: []string{"first"}, previous: resumed, want: "first"},
+		"SubRunResume": {run: sub, waits: []string{"first"}, previous: resumed, want: "first"},
+		"CallerOfResumedRun": {
+			run: root, waits: []string{"first"}, previous: ir.DAGRunStatus{Status: ir.Waiting}, path: path.Encode(), want: "first",
+		},
+		"SecondWait":     {run: root, waits: []string{"first", "second"}, previous: resumed, want: "second"},
+		"Retry":          {run: root, waits: []string{"first"}, previous: ir.DAGRunStatus{Status: ir.Failed}, want: "current"},
+		"NothingStored":  {run: root, previous: resumed, want: "current", warns: true},
+		"LostBeforeSave": {run: root, waits: []string{"first", ""}, previous: resumed, want: "current", warns: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := t.Context()
+			dir := t.TempDir()
+			leases := newTestDAGRunLeaseStore(filepath.Join(dir, "distributed"))
+			runs := newMockDAGRunStore()
+			runs.repository = persis.NewDAGRunRepository(runs, filedagrun.NewWorkDirStore(filepath.Join(dir, "work"), dir), persis.DAGRunRepositoryOptions{})
+			h := NewHandler(HandlerConfig{
+				DAGRunRepository: runs.repository, DAGRunLeaseStore: leases, WorkspaceBundleDir: filepath.Join(dir, "bundles"),
+			})
+			put := func(content string) string {
+				desc := workspacebundle.Descriptor{Digest: workspaceBundleDigest([]byte(content)), Size: int64(len(content))}
+				require.NoError(t, h.workspaceBundleStore.Put(ctx, desc, []byte(content)))
+				return desc.Digest
+			}
+
+			for i, content := range tc.waits {
+				attempt := fmt.Sprintf("attempt-%d", i)
+				running := ir.DAGRunStatus{
+					Name: tc.run.Name, DAGRunID: tc.run.ID, Root: root, AttemptID: attempt, AttemptKey: attempt, Status: ir.Running,
+				}
+				if tc.run == sub {
+					runs.addSubAttempt(root, sub.ID, &running)
+				} else {
+					runs.addAttempt(root, &running)
+				}
+				digest := workspaceBundleDigest([]byte("lost"))
+				if content != "" {
+					digest = put(content)
+				}
+				require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+					AttemptKey: attempt, DAGRun: tc.run, Root: root, AttemptID: attempt, WorkerID: "worker-1",
+					ClaimedAt: time.Now().UnixMilli(), LastHeartbeatAt: time.Now().UnixMilli(), WorkspaceBundleDigest: digest,
+				}))
+				waiting := running
+				waiting.Status, waiting.WorkerID = ir.Waiting, "worker-1"
+				reported, err := convert.DAGRunStatusToProto(&waiting)
+				require.NoError(t, err)
+				resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{WorkerId: "worker-1", Status: reported})
+				require.NoError(t, err)
+				require.True(t, resp.Accepted, resp.Error)
+			}
+			require.NoError(t, os.RemoveAll(filepath.Join(dir, "bundles")))
+
+			tc.previous.Name, tc.previous.DAGRunID, tc.previous.Root = tc.run.Name, tc.run.ID, root
+			previous, err := convert.DAGRunStatusToProto(&tc.previous)
+			require.NoError(t, err)
+			task := &coordinatorv1.Task{
+				Operation: coordinatorv1.Operation_OPERATION_RETRY, PreviousStatus: previous, RetryPath: tc.path,
+				WorkspaceBundleDigest: put("current"), WorkspaceBundleSize: int64(len("current")),
+			}
+			require.NoError(t, h.prepareTaskFiles(ctx, task))
+
+			data, err := h.workspaceBundleStore.Get(ctx, task.WorkspaceBundleDigest)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, string(data))
+			assert.Equal(t, int64(len(tc.want)), task.WorkspaceBundleSize)
+			dispatched, err := retriedStatus(task)
+			require.NoError(t, err)
+			if !tc.warns {
+				assert.Empty(t, dispatched.Conditions)
+				return
+			}
+			require.Len(t, dispatched.Conditions, 1)
+			assert.Equal(t, waitingBundleMissingMessage, dispatched.Conditions[0].Message)
+		})
+	}
 }
 
 func TestDispatchRejectsMissingWorkspaceBundle(t *testing.T) {

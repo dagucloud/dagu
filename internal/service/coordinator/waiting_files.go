@@ -1,0 +1,149 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package coordinator
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+)
+
+// waitingBundleFile holds, in the server's directory of a run, the workspace
+// bundle that the run last waited with.
+const waitingBundleFile = ".dagu-waiting-bundle.tar.gz"
+
+const waitingBundleMissingMessage = "The files that this run waited with are not stored, so it goes on with the current files, which may differ from the reviewed ones"
+
+// keepWaitingBundle keeps the workspace bundle of lease for a run that starts
+// to wait, so that what a person reviews is what runs then. The bundle store
+// drops a bundle that no task or lease has named for a while. A failure does
+// not stop the run from waiting.
+func (h *Handler) keepWaitingBundle(ctx context.Context, runStatus *ir.DAGRunStatus, lease *dispatch.DAGRunLease) {
+	// A sub DAG-run in the process of its caller has the lease of that caller.
+	if runStatus.Status != ir.Waiting || lease == nil || lease.WorkspaceBundleDigest == "" ||
+		lease.DAGRun.ID != runStatus.DAGRunID || h.workspaceBundleStore == nil {
+		return
+	}
+	if err := h.saveWaitingBundle(ctx, runStatus, lease.WorkspaceBundleDigest); err != nil {
+		logger.Error(ctx, "Failed to store the files of a waiting run",
+			tag.DAG(runStatus.Name), tag.RunID(runStatus.DAGRunID), tag.Error(err))
+	}
+}
+
+func (h *Handler) saveWaitingBundle(ctx context.Context, runStatus *ir.DAGRunStatus, digest string) error {
+	path, err := h.waitingBundlePath(ctx, runStatus)
+	if err != nil {
+		return err
+	}
+	// The bundle of an earlier wait must not outlive a failure below.
+	if err := fileutil.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove the earlier workspace bundle: %w", err)
+	}
+	bundle, _, err := h.workspaceBundleStore.Open(ctx, digest)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = bundle.Close() }()
+	if err := os.Link(bundle.Name(), path); err == nil {
+		return nil
+	}
+	// The run's directory can be on another volume than the store.
+	data, err := io.ReadAll(bundle)
+	if err != nil {
+		return fmt.Errorf("read workspace bundle: %w", err)
+	}
+	return fileutil.WriteFileAtomic(path, data, 0o600)
+}
+
+// restoreWaitingBundle gives a task that goes on after a wait the files that
+// its run waited with, in place of the current ones that it carries. Without
+// them, the task keeps the current files, and the logs of the run and of the
+// server say so.
+func (h *Handler) restoreWaitingBundle(ctx context.Context, task *coordinatorv1.Task) error {
+	if task.WorkspaceBundleDigest == "" || h.workspaceBundleStore == nil || h.stores(ctx).DAGRunRepository == nil {
+		return nil
+	}
+	waited, err := retriedStatus(task)
+	if err != nil {
+		return status.Error(codes.InvalidArgument, err.Error())
+	}
+	if !goesOnAfterWait(waited, task.RetryPath) {
+		return nil
+	}
+	path, err := h.waitingBundlePath(ctx, waited)
+	if err != nil {
+		return status.Error(codes.Internal, err.Error())
+	}
+	bundle, err := os.Open(path) //nolint:gosec // path is in the run's own directory.
+	if errors.Is(err, fs.ErrNotExist) {
+		logger.Warn(ctx, waitingBundleMissingMessage, tag.DAG(waited.Name), tag.RunID(waited.DAGRunID))
+		// The worker writes the message of this condition to the run's log.
+		waited.Conditions = []ir.DAGRunCondition{ir.NewDAGRunCondition(ir.DAGRunConditionRunnable,
+			ir.DAGRunConditionStatusTrue, "ReviewedFilesMissing", waitingBundleMissingMessage, time.Now())}
+		if task.PreviousStatus, err = convert.DAGRunStatusToProto(waited); err != nil {
+			return status.Error(codes.Internal, "failed to encode the previous status of a waiting run: "+err.Error())
+		}
+		return nil
+	}
+	if err != nil {
+		return status.Error(codes.Internal, "failed to open the files of a waiting run: "+err.Error())
+	}
+	defer func() { _ = bundle.Close() }()
+	hash := sha256.New()
+	size, err := io.Copy(hash, bundle)
+	if err == nil {
+		_, err = bundle.Seek(0, io.SeekStart)
+	}
+	desc := workspacebundle.Descriptor{Digest: hex.EncodeToString(hash.Sum(nil)), Size: size}
+	if err == nil {
+		err = h.workspaceBundleStore.PutReader(ctx, desc, bundle)
+	}
+	if err != nil {
+		return status.Error(codes.Internal, "failed to restore the files of a waiting run: "+err.Error())
+	}
+	task.WorkspaceBundleDigest, task.WorkspaceBundleSize = desc.Digest, desc.Size
+	return nil
+}
+
+// goesOnAfterWait reports whether a retry of the run of waited goes on from
+// where the run waited for a person: it is a queued resume, or it waits on the
+// way to the sub DAG-run that the person acted on.
+func goesOnAfterWait(waited *ir.DAGRunStatus, retryPath string) bool {
+	if waited.Status == ir.Queued {
+		return waited.Resume
+	}
+	path, err := dagrun.ParseRetryPath(retryPath)
+	return err == nil && path.ContinuesRuns() && waited.Status == ir.Waiting
+}
+
+func (h *Handler) waitingBundlePath(ctx context.Context, runStatus *ir.DAGRunStatus) (string, error) {
+	dir, err := h.stores(ctx).DAGRunRepository.MaterializeWorkDir(ctx,
+		dagrun.WorkDirRef{RootDAGRun: runStatus.Root, DAGRun: runStatus.DAGRun()})
+	if err == nil && dir == "" {
+		err = errors.New("the server has no directory for it")
+	}
+	if err != nil {
+		return "", fmt.Errorf("find the directory of the run: %w", err)
+	}
+	return filepath.Join(dir, waitingBundleFile), nil
+}
