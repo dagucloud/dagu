@@ -69,6 +69,10 @@ type Node struct {
 	// liveChildRetry scopes a reopened finished parallel step execution to one
 	// targeted child retry. Guarded by mu.
 	liveChildRetry *liveChildRetryExec
+	// reopenedIncomplete reports that this node ended NodeAborted without an
+	// error because a reopened finished parallel step's child retry was
+	// incomplete. Guarded by mu.
+	reopenedIncomplete bool
 	// bypassPreconditions skips step precondition evaluation for this node.
 	// Step-retry plans set it when the retry asks to bypass preconditions.
 	bypassPreconditions bool
@@ -1334,6 +1338,24 @@ func (n *Node) clearLiveChildRetry() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.liveChildRetry = nil
+}
+
+func (n *Node) hasLiveChildRetry() bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.liveChildRetry != nil
+}
+
+func (n *Node) setReopenedIncomplete(v bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.reopenedIncomplete = v
+}
+
+func (n *Node) isReopenedIncomplete() bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.reopenedIncomplete
 }
 
 func cloneRunParams(params []executor.RunParams) []executor.RunParams {

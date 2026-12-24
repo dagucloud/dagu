@@ -92,7 +92,10 @@ func (e *parallelExecutor) runScheduled(ctx context.Context, attempt scheduledAt
 	}
 	res.result, res.err = e.runAttempt(ctx, &res.attempt)
 	if res.result == nil && attempt.startsChildRetry() {
-		res.notStarted = attempt.childRetry.Confirm(ctx) == nil
+		if attempt.childRetry.Confirm(ctx) == nil {
+			res.notStarted = true
+			res.reuseOriginal = true
+		}
 	}
 	return res
 }

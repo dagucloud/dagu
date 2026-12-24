@@ -81,6 +81,10 @@ type attemptResult struct {
 	err     error
 	// notStarted reports a child retry that left the child as it was.
 	notStarted bool
+	// reuseOriginal reports that runAttempt failed before creating a new child
+	// attempt and the child's original persisted failure is still current, so a
+	// reopened parallel step should reuse that original result.
+	reuseOriginal bool
 }
 
 func newParallelExecutor(
@@ -262,12 +266,25 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 				logger.Warn(ctx, "Child step retry not started", tag.SubRunID(res.attempt.runParams.RunID), tag.Error(res.err))
 				e.lock.Lock()
 				_, hasPrior := e.results[res.attempt.runParams.RunID]
-				if !hasPrior && res.err != nil && !e.cancelled() && !errors.Is(res.err, errParallelCancelled) && !errors.Is(res.err, context.Canceled) {
-					if e.noResult == nil {
-						e.noResult = make(map[string]struct{})
+				cancelled := e.cancelled() || errors.Is(res.err, errParallelCancelled) || errors.Is(res.err, context.Canceled)
+				if !hasPrior && !cancelled {
+					if res.reuseOriginal {
+						e.lock.Unlock()
+						reuse := scheduledAttempt{runParams: res.attempt.runParams, reuse: true}
+						key := pendingAttemptKey(reuse)
+						if _, exists := pendingSet[key]; !exists {
+							pending = append(pending, reuse)
+							pendingSet[key] = struct{}{}
+						}
+						break
 					}
-					e.noResult[res.attempt.runParams.RunID] = struct{}{}
-					e.errors[res.attempt.runParams.RunID] = fmt.Errorf("sub DAG %s failed: %w", res.attempt.runParams.RunID, res.err)
+					if res.err != nil {
+						if e.noResult == nil {
+							e.noResult = make(map[string]struct{})
+						}
+						e.noResult[res.attempt.runParams.RunID] = struct{}{}
+						e.errors[res.attempt.runParams.RunID] = fmt.Errorf("sub DAG %s failed: %w", res.attempt.runParams.RunID, res.err)
+					}
 				}
 				e.lock.Unlock()
 				break
@@ -588,7 +605,7 @@ func (e *parallelExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 		return ir.NodeFailed, fmt.Errorf("no results available for node status determination")
 	}
 
-	if len(e.noResult) > 0 && len(e.errors) > 0 {
+	if e.initialChildRetry != nil && len(e.noResult) > 0 && len(e.errors) > 0 {
 		if e.nodes != nil {
 			return ir.NodeFailed, e.unsettledFailure(fmt.Errorf(
 				"%d of %d node(s) failed; first: %v",

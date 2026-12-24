@@ -1561,3 +1561,89 @@ func TestRetryResolvesArgsAgain(t *testing.T) {
 	assert.NotEmpty(t, attempts[1][0])
 	assert.NotEqual(t, attempts[0][0], attempts[1][0])
 }
+
+type statusDeterminingExec struct {
+	status ir.NodeStatus
+}
+
+func (*statusDeterminingExec) SetStdout(io.Writer) {}
+func (*statusDeterminingExec) SetStderr(io.Writer) {}
+func (*statusDeterminingExec) Kill(os.Signal) error {
+	return nil
+}
+func (*statusDeterminingExec) Run(context.Context) error { return nil }
+func (e *statusDeterminingExec) DetermineNodeStatus() (ir.NodeStatus, error) {
+	return e.status, nil
+}
+
+type testExecutorOverrides map[string]func() runtimeexec.Executor
+
+func (m testExecutorOverrides) Executor(_ context.Context, step ir.Step) (runtimeexec.Executor, bool) {
+	fn, ok := m[step.Name]
+	if !ok {
+		return nil, false
+	}
+	return fn(), true
+}
+
+// Node preparation failures belong to the node (not global lastError), so
+// forgetting that node's error clears it while preserving unrelated failures.
+func TestRunner_PrepareFailureScopedToNode(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		withUnrelatedError bool
+	}{
+		{"ForgetClearsPrepareFailure", false},
+		{"PreservesUnrelatedNodeFailure", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := []ir.Step{{Name: "fanout"}, {Name: "other"}}
+			plan, err := NewPlan(steps...)
+			require.NoError(t, err)
+			r := New(&Config{})
+			otherErr := errors.New("unrelated failure")
+			prepErr := errors.New("prepare failed")
+
+			if tc.withUnrelatedError {
+				r.recordNodeError(plan.GetNodeByName("other"), otherErr)
+			}
+			r.recordNodeError(plan.GetNodeByName("fanout"), prepErr)
+
+			r.mu.Lock()
+			r.forgetNodeError(plan.GetNodeByName("fanout"))
+			r.mu.Unlock()
+			r.settleNodeErrors()
+
+			if tc.withUnrelatedError {
+				require.ErrorIs(t, r.lastError, otherErr)
+			} else {
+				require.NoError(t, r.lastError)
+			}
+		})
+	}
+}
+
+// Ordinary runs (not a reopened finished parallel step) must keep their
+// existing ErrUpstreamAborted behavior when an aborted step blocks a dependent.
+func TestUpstreamAbortedPreservedForOrdinaryRun(t *testing.T) {
+	dir := t.TempDir()
+	steps := []ir.Step{
+		{Name: "a", ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+		{Name: "b", Depends: []string{"a"}, ExecutorConfig: ir.ExecutorConfig{Type: "command"}},
+	}
+	plan, err := NewPlan(steps...)
+	require.NoError(t, err)
+	runner := New(&Config{
+		LogDir: dir,
+		ExecutorOverride: testExecutorOverrides{
+			"a": func() runtimeexec.Executor { return &statusDeterminingExec{status: ir.NodeAborted} },
+			"b": func() runtimeexec.Executor { return &statusDeterminingExec{status: ir.NodeSucceeded} },
+		},
+	})
+	ctx := NewContext(t.Context(), &ir.DAG{Name: "ordinary-abort", WorkingDir: dir, Steps: steps}, "run-1", "")
+	err = runner.Run(ctx, plan, nil)
+	require.ErrorIs(t, err, ErrUpstreamAborted)
+	assert.Equal(t, ir.Failed, runner.Status(ctx, plan))
+	assert.Equal(t, ir.NodeAborted, plan.GetNodeByName("a").Status())
+	assert.Equal(t, ir.NodeAborted, plan.GetNodeByName("b").Status())
+}

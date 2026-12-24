@@ -228,4 +228,249 @@ describe('canRetryStep', () => {
       }).reason
     ).toBe('Retry unavailable while the root DAG run is running.');
   });
+
+  it('names the blocking downstream step when a finished parallel call was consumed', () => {
+    const child = {
+      dagRunId: 'child-eth',
+      attemptId: 'att-1',
+      status: Status.Failed,
+      finishedAt: '2026-01-01T00:00:02Z',
+      rootDAGRunId: 'root-1',
+      parentDAGRunId: 'root-1',
+    };
+    const failedNoOffer = node(NodeStatus.Failed);
+    const makeRoot = (extraNodes: Node[], parentStatus = NodeStatus.Failed) =>
+      ({
+        dagRunId: 'root-1',
+        attemptId: 'root-att-1',
+        status: Status.Running,
+        nodes: [
+          {
+            status: parentStatus,
+            step: { name: 'fanout', call: 'child', parallel: {} },
+            subRuns: [{ dagRunId: 'child-eth' }],
+            startedAt: '2026-01-01T00:00:00Z',
+            finishedAt: '2026-01-01T00:00:02Z',
+            doneCount: 1,
+          } as Node,
+          {
+            status: NodeStatus.Running,
+            step: { name: 'hold' },
+            startedAt: '2026-01-01T00:00:00Z',
+            finishedAt: '',
+            doneCount: 0,
+          } as Node,
+          ...extraNodes,
+        ],
+      }) as components['schemas']['DAGRunDetails'];
+
+    const direct = canRetryStep(child, failedNoOffer, {
+      runDags: true,
+      rootRunning: true,
+      root: makeRoot(
+        [
+          {
+            status: NodeStatus.Success,
+            step: { name: 'report', depends: ['fanout'] },
+            startedAt: '2026-01-01T00:00:03Z',
+            finishedAt: '2026-01-01T00:00:04Z',
+            doneCount: 1,
+          } as Node,
+        ],
+        NodeStatus.PartialSuccess
+      ),
+    });
+    expect(direct.disabled).toBe(true);
+    expect(direct.reason).toBe(
+      'Step "report" already used the result of "fanout"; retry after the root DAG run finishes.'
+    );
+
+    const indirect = canRetryStep(child, failedNoOffer, {
+      runDags: true,
+      rootRunning: true,
+      root: makeRoot([
+        {
+          status: NodeStatus.Aborted,
+          error: 'upstream failed',
+          step: { name: 'mid', depends: ['fanout'] },
+          startedAt: '',
+          finishedAt: '',
+          doneCount: 0,
+        } as Node,
+        {
+          status: NodeStatus.Running,
+          step: { name: 'summary', depends: ['mid'] },
+          startedAt: '2026-01-01T00:00:03Z',
+          finishedAt: '',
+          doneCount: 0,
+        } as Node,
+      ]),
+    });
+    expect(indirect.disabled).toBe(true);
+    expect(indirect.reason).toContain('"summary"');
+    expect(indirect.reason).toContain('"fanout"');
+
+    const inferred = canRetryStep(child, failedNoOffer, {
+      runDags: true,
+      rootRunning: true,
+      root: makeRoot([
+        {
+          status: NodeStatus.Running,
+          step: { name: 'aggregate', inferredDepends: ['fanout'] },
+          startedAt: '2026-01-01T00:00:03Z',
+          finishedAt: '',
+          doneCount: 0,
+        } as Node,
+      ]),
+    });
+    expect(inferred.disabled).toBe(true);
+    expect(inferred.reason).toContain('"aggregate"');
+    expect(inferred.reason).toContain('"fanout"');
+  });
+
+  it('does not misreport other missing-failureId cases as consumed', () => {
+    const generic = 'Retry unavailable while the root DAG run is running.';
+    const baseChild = {
+      dagRunId: 'child-eth',
+      attemptId: 'att-1',
+      status: Status.Failed,
+      finishedAt: '2026-01-01T00:00:02Z',
+      rootDAGRunId: 'root-1',
+      parentDAGRunId: 'root-1',
+    };
+    const failedNoOffer = node(NodeStatus.Failed);
+    const consumedDep = {
+      status: NodeStatus.Success,
+      step: { name: 'report', depends: ['fanout'] },
+      startedAt: '2026-01-01T00:00:03Z',
+      finishedAt: '2026-01-01T00:00:04Z',
+      doneCount: 1,
+    } as Node;
+    const makeRoot = (
+      overrides?: Partial<components['schemas']['DAGRunDetails']>,
+      parentOverrides?: Partial<Node>,
+      extraNodes: Node[] = [consumedDep],
+      withHold = true
+    ) =>
+      ({
+        dagRunId: 'root-1',
+        attemptId: 'root-att-1',
+        status: Status.Running,
+        nodes: [
+          {
+            status: NodeStatus.Failed,
+            step: { name: 'fanout', call: 'child', parallel: {} },
+            subRuns: [{ dagRunId: 'child-eth' }],
+            startedAt: '2026-01-01T00:00:00Z',
+            finishedAt: '2026-01-01T00:00:02Z',
+            doneCount: 1,
+            ...parentOverrides,
+          } as Node,
+          ...(withHold
+            ? [
+                {
+                  status: NodeStatus.Running,
+                  step: { name: 'hold' },
+                  startedAt: '2026-01-01T00:00:00Z',
+                  finishedAt: '',
+                  doneCount: 0,
+                } as Node,
+              ]
+            : []),
+          ...extraNodes,
+        ],
+        ...overrides,
+      }) as components['schemas']['DAGRunDetails'];
+
+    // Unconsumed dependents (blocked by upstream failure or NotStarted): must stay generic.
+    expect(
+      canRetryStep(baseChild, failedNoOffer, {
+        runDags: true,
+        rootRunning: true,
+        root: makeRoot(undefined, undefined, [
+          {
+            status: NodeStatus.Aborted,
+            error: 'upstream failed',
+            step: { name: 'report', depends: ['fanout'] },
+            startedAt: '',
+            finishedAt: '',
+            doneCount: 0,
+          } as Node,
+          {
+            status: NodeStatus.NotStarted,
+            step: { name: 'join', depends: ['fanout', 'hold'] },
+            startedAt: '',
+            finishedAt: '',
+            doneCount: 0,
+          } as Node,
+        ]),
+      }).reason
+    ).toBe(generic);
+
+    // Active (Running) parallel parent without failureId: must stay generic.
+    expect(
+      canRetryStep(baseChild, failedNoOffer, {
+        runDags: true,
+        rootRunning: true,
+        root: makeRoot(undefined, { status: NodeStatus.Running }),
+      }).reason
+    ).toBe(generic);
+
+    // Child still running: must stay generic.
+    expect(
+      canRetryStep(
+        { ...baseChild, status: Status.Running, finishedAt: '' },
+        failedNoOffer,
+        { runDags: true, rootRunning: true, root: makeRoot() }
+      ).reason
+    ).toBe(generic);
+
+    // Succeeded step in failed child: must stay generic.
+    expect(
+      canRetryStep(baseChild, node(NodeStatus.Success), {
+        runDags: true,
+        rootRunning: true,
+        root: makeRoot(),
+      }).reason
+    ).toBe(generic);
+
+    // Root has no active steps (e.g. handlers running): must stay generic.
+    expect(
+      canRetryStep(baseChild, failedNoOffer, {
+        runDags: true,
+        rootRunning: true,
+        root: makeRoot(undefined, undefined, [consumedDep], false),
+      }).reason
+    ).toBe(generic);
+
+    // Nested child (parentDAGRunId != root.dagRunId): must stay generic.
+    expect(
+      canRetryStep(
+        { ...baseChild, parentDAGRunId: 'nested-parent' },
+        failedNoOffer,
+        { runDags: true, rootRunning: true, root: makeRoot() }
+      ).reason
+    ).toBe(generic);
+
+    // Remote worker root/child: must stay generic.
+    expect(
+      canRetryStep(baseChild, failedNoOffer, {
+        runDags: true,
+        rootRunning: true,
+        root: makeRoot({ workerId: 'worker-1' }),
+      }).reason
+    ).toBe(generic);
+
+    // Agent step: must stay generic.
+    expect(
+      canRetryStep(
+        baseChild,
+        {
+          ...failedNoOffer,
+          step: { name: 'agent', executorConfig: { type: 'agent' } },
+        },
+        { runDags: true, rootRunning: true, root: makeRoot() }
+      ).reason
+    ).toBe(generic);
+  });
 });

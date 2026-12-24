@@ -632,6 +632,9 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// the clamped times.
 				defer func() {
 					defer wg.Done()
+					if n.hasLiveChildRetry() && n.Status() == ir.NodeAborted && n.Error() == nil && !r.isCanceled() {
+						n.setReopenedIncomplete(true)
+					}
 					n.clearLiveChildRetry()
 					r.finishNode(n, nil)
 					r.clampDependentStarts(plan, n)
@@ -645,7 +648,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				ctx, err = r.setupVariables(ctx, plan, n)
 				if err != nil {
 					err = preferMaskedRead(ctx, n, err)
-					r.setLastError(err)
+					r.recordNodeError(n, err)
 					n.MarkError(err)
 					n.SetStatus(ir.NodeFailed)
 					return
@@ -658,7 +661,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				if !r.dry {
 					if err := validateBuildRuntimeRedirectAliases(ctx, plan, n); err != nil {
 						err = preferMaskedRead(ctx, n, err)
-						r.setLastError(err)
+						r.recordNodeError(n, err)
 						n.MarkError(err)
 						n.SetStatus(ir.NodeFailed)
 						return
@@ -667,7 +670,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 				if err := r.prepareNode(ctx, n); err != nil {
 					err = preferMaskedRead(ctx, n, err)
-					r.setLastError(err)
+					r.recordNodeError(n, err)
 					n.MarkError(err)
 					n.SetStatus(ir.NodeFailed)
 					return
@@ -1216,6 +1219,15 @@ func (r *Runner) setLastError(err error) {
 type nodeFailure struct {
 	node *Node
 	err  error
+}
+
+func (r *Runner) recordNodeError(node *Node, err error) {
+	if err == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nodeErrors = append(r.nodeErrors, nodeFailure{node: node, err: err})
 }
 
 // Called with r.mu held when a repeat or a step retry actually starts.
@@ -1979,11 +1991,39 @@ func upstreamBlock(plan *Plan) error {
 		if errors.Is(err, ErrUpstreamFailed) {
 			return err
 		}
-		if plan.retrySelection != nil {
-			block = err
+		if errors.Is(err, ErrUpstreamAborted) && abortedOnlyByReopenedIncomplete(plan, node) {
+			continue
 		}
+		block = err
 	}
 	return block
+}
+
+// abortedOnlyByReopenedIncomplete reports whether every aborted dependency of
+// node traces exclusively to reopened finished parallel steps that ended
+// incomplete. Ordinary runs and active-group retries never set
+// reopenedIncomplete, so their ErrUpstreamAborted behavior is unchanged.
+func abortedOnlyByReopenedIncomplete(plan *Plan, node *Node) bool {
+	hasAbortedDep := false
+	for _, depID := range plan.Dependencies(node.id) {
+		dep := plan.GetNode(depID)
+		if dep == nil {
+			continue
+		}
+		state := dep.State()
+		if state.Status != ir.NodeAborted {
+			continue
+		}
+		hasAbortedDep = true
+		if dep.isReopenedIncomplete() {
+			continue
+		}
+		if errors.Is(state.Error, ErrUpstreamAborted) && abortedOnlyByReopenedIncomplete(plan, dep) {
+			continue
+		}
+		return false
+	}
+	return hasAbortedDep
 }
 
 // failedStepError returns the error of a failed step, preferring one that
@@ -2754,9 +2794,7 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 		return
 	}
 	node.MarkError(execErr)
-	r.mu.Lock()
-	r.nodeErrors = append(r.nodeErrors, nodeFailure{node, execErr})
-	r.mu.Unlock()
+	r.recordNodeError(node, execErr)
 }
 
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy

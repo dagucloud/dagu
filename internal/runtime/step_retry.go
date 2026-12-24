@@ -553,6 +553,17 @@ func (r *Runner) acceptFinishedChildStepRetry(
 			Reason: fmt.Sprintf("step %q already used the result of %q; retry after the root DAG-run finishes", blocker.Name(), node.Name()),
 		}
 	}
+	if req.ctx.Err() != nil {
+		return nil, errChildRetryUnavailable
+	}
+	// Re-verify the child failure under serialized graph-loop admission before
+	// locking so a stale request that passed pre-check before another retry
+	// replaced the child attempt is rejected instead of accepted.
+	if req.child.Confirm != nil {
+		if err := req.child.Confirm(req.ctx); err != nil {
+			return nil, err
+		}
+	}
 	// Serialize admission with stop. Only the graph loop mutates the queue.
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -595,6 +606,7 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 	// the step actually gets its slot. A join may still be NotStarted.
 	for _, child := range retry.dependents {
 		child.SetBypassPreconditions(false)
+		child.setReopenedIncomplete(false)
 		if child.Status() == ir.NodeAborted && (child.Error() == ErrUpstreamFailed || child.Error() == ErrUpstreamAborted) {
 			child.clearStateForRetry(child.Step())
 		}
@@ -626,6 +638,7 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 	node.SetRetryCount(previous.RetryCount)
 	node.SetRetriedAt(previous.RetriedAt)
 	node.mu.Lock()
+	node.reopenedIncomplete = false
 	node.retryLog = strings.TrimSuffix(previous.Stdout, filepath.Ext(previous.Stdout))
 	if retry.child != nil {
 		// The parent step already ran; bypassPreconditions on the request
