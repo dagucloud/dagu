@@ -1429,6 +1429,7 @@ remove_binary_path() {
     fi
     sudo_if_needed rm -f "${path}"
     parent="$(dirname "${path}")"
+    sudo_if_needed rm -rf "${parent}/dagu-sandbox"
     if ! is_unsafe_delete_target "${parent}"; then
         sudo_if_needed rmdir "${parent}" >/dev/null 2>&1 || true
     fi
@@ -1637,6 +1638,8 @@ sudo_if_needed() {
     return 1
 }
 
+# Installs the dagu of the extracted archive, with the programs of sandboxes
+# that the archive holds beside it in dagu-sandbox.
 install_binary() {
     local source_binary="$1"
     if [[ "$DRY_RUN" == "1" ]]; then
@@ -1644,14 +1647,39 @@ install_binary() {
         return 0
     fi
 
-    mkdir -p "${DAGU_INSTALL_DIR}" 2>/dev/null || true
-    if install -m 0755 "${source_binary}" "${INSTALL_PATH}" 2>/dev/null; then
+    if place_release "" "$(dirname "${source_binary}")" 2>/dev/null; then
         return 0
     fi
 
     ui_info "Using sudo to install into ${DAGU_INSTALL_DIR}"
-    sudo mkdir -p "${DAGU_INSTALL_DIR}"
-    sudo install -m 0755 "${source_binary}" "${INSTALL_PATH}"
+    place_release sudo "$(dirname "${source_binary}")"
+}
+
+# Puts dagu and the programs of sandboxes of the archive extracted in $2 in
+# place, running each command with $1, sudo or nothing. Each file goes in
+# under a temporary name beside its place and is renamed over the old one,
+# the programs first and dagu last: a dagu runs only the programs of its own
+# release, so until the new dagu is in place, the old one refuses the new
+# programs, also when the install stops halfway. The files of the folder
+# are replaced and never the folder, which the sandboxes that run keep.
+place_release() {
+    local as="$1" dir="$2" programs="${DAGU_INSTALL_DIR}/dagu-sandbox" file mode
+    ${as} mkdir -p "${DAGU_INSTALL_DIR}" || return 1
+    if [[ -d "${dir}/dagu-sandbox" ]]; then
+        (cd "${dir}/dagu-sandbox" && find . -type f) | while read -r file; do
+            mode=0644
+            [[ -x "${dir}/dagu-sandbox/${file}" ]] && mode=0755
+            ${as} mkdir -p "$(dirname "${programs}/${file}")" &&
+                ${as} install -m "${mode}" "${dir}/dagu-sandbox/${file}" "${programs}/${file}.new" &&
+                ${as} mv -f "${programs}/${file}.new" "${programs}/${file}" || exit 1
+        done || return 1
+        # The files of an older release that this one lacks.
+        (cd "${programs}" && find . -type f) | while read -r file; do
+            [[ -e "${dir}/dagu-sandbox/${file}" ]] || ${as} rm -f "${programs}/${file}" || exit 1
+        done || return 1
+    fi
+    ${as} install -m 0755 "${dir}/dagu" "${INSTALL_PATH}.new" &&
+        ${as} mv -f "${INSTALL_PATH}.new" "${INSTALL_PATH}"
 }
 
 managed_path_block() {

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/mholt/archives"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 // InstallOptions configures the installation operation.
@@ -32,7 +34,11 @@ type InstallResult struct {
 	Installed  bool
 }
 
-// Install extracts the binary from the archive and replaces the current binary.
+// Install extracts the binary from the archive and replaces the current
+// binary. The programs of sandboxes that the archive holds replace those
+// beside the binary first: a dagu runs only the programs of its own
+// release, so the old binary refuses the new programs until it is
+// replaced, also when the install stops between the two.
 func Install(ctx context.Context, opts InstallOptions) (*InstallResult, error) {
 	result := &InstallResult{}
 
@@ -66,6 +72,13 @@ func Install(ctx context.Context, opts InstallOptions) (*InstallResult, error) {
 			return nil, fmt.Errorf("failed to create backup: %w", err)
 		}
 		result.BackupPath = backupPath
+	}
+
+	programs := filepath.Join(filepath.Dir(extractedBinary), sandbox.ProgramsDir)
+	if info, err := os.Stat(programs); err == nil && info.IsDir() {
+		if err := installPrograms(programs, filepath.Join(filepath.Dir(opts.TargetPath), sandbox.ProgramsDir)); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := replaceBinary(extractedBinary, opts.TargetPath); err != nil {
