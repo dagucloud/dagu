@@ -100,8 +100,16 @@ func TestFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			started := time.Now()
+			// A key of its own tells the step's requests from those of other
+			// processes, which can reach a server on a port they used before.
+			key := "decision-test-key-" + tc.name
 			var calls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer "+key {
+					t.Logf("request of another process after %s: %s %s from %s (%s)", time.Since(started), r.Method, r.URL.Path, r.RemoteAddr, r.UserAgent())
+					http.NotFound(w, r)
+					return
+				}
 				n := calls.Add(1)
 				t.Logf("decision request %d after %s: %s %s (%d bytes)", n, time.Since(started), r.Method, r.URL.Path, r.ContentLength)
 				_, _ = io.Copy(io.Discard, r.Body)
@@ -114,7 +122,7 @@ func TestFailures(t *testing.T) {
 			}))
 			defer srv.Close()
 			dagu := harness.NewRunner(t)
-			result := dagu.RunWithEnv([]string{"ENDPOINT=" + srv.URL, "PROVIDER=openrouter", "DECISION_KEY=decision-test-key"}, "start", tc.fixture)
+			result := dagu.RunWithEnv([]string{"ENDPOINT=" + srv.URL, "PROVIDER=openrouter", "DECISION_KEY=" + key}, "start", tc.fixture)
 			result.ExpectNonZeroExitCode()
 			result.ExpectStderrContains(tc.wantErr)
 			assert.Equal(t, tc.calls, calls.Load())
