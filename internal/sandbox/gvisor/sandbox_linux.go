@@ -267,13 +267,13 @@ func mountRun(p paths) error {
 
 // command returns runsc with its global flags and args. Runsc gets
 // SIGKILL when ctx is done, or when the thread that starts it ends. The
-// sandbox reaches no Unix socket of the host, also not in a shared folder:
-// init gets its streams over the socket at wire.HostFD.
+// sandbox reaches no Unix socket or named pipe of the host, also not in a
+// shared folder: init gets its streams over the socket at wire.HostFD.
 func (s *Sandbox) command(ctx context.Context, args ...string) *exec.Cmd {
 	global := []string{
 		"--root", s.paths.state,
 		"--rootless", "--ignore-cgroups",
-		"--network=none", "--host-uds=none",
+		"--network=none", "--host-uds=none", "--host-fifo=none",
 		// The flag gives the folder of what the sandbox writes, and the
 		// annotations of the bundle give its size.
 		"--overlay2=root:dir=" + s.paths.overlay,
