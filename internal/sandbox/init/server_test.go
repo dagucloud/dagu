@@ -17,6 +17,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -197,6 +198,61 @@ func TestLostStreamKills(t *testing.T) {
 	require.NoError(t, stream.Close())
 	requireGone(t, pid)
 }
+
+// stallOnce returns a writer that waits past drainDelay at its first write,
+// as a host that writes the output to slow storage does, and counts the
+// bytes.
+func stallOnce(written *int) io.Writer {
+	var once sync.Once
+	return writerFunc(func(p []byte) (int, error) {
+		once.Do(func() { time.Sleep(drainDelay + 500*time.Millisecond) })
+		*written += len(p)
+		return len(p), nil
+	})
+}
+
+// outputSize is more than a pipe holds, and less than the pipe, a read that
+// the host holds, and a read that init holds: a command that writes it ends
+// while the host stalls, with output left in the pipe.
+const outputSize = 68 << 10
+
+// TestSlowHost checks that the host gets all the output of a command that
+// ended while the host did not read it.
+func TestSlowHost(t *testing.T) {
+	cmd := command(t, context.Background(), "head", "-c", strconv.Itoa(outputSize), "/dev/zero")
+	var written int
+	cmd.Stdout = stallOnce(&written)
+	require.NoError(t, cmd.Run())
+	assert.Equal(t, outputSize, written)
+}
+
+// TestOutputHeldOpen checks that a process that left the group of a command
+// and holds its output open does not hold the end of the command, and that
+// the host still gets what the command wrote.
+func TestOutputHeldOpen(t *testing.T) {
+	script := "setsid sleep 1000 & echo $!; head -c " + strconv.Itoa(outputSize) + " /dev/zero"
+	cmd := command(t, context.Background(), "sh", "-c", script)
+	var written int
+	var pidLine string
+	stall := stallOnce(&written)
+	cmd.Stdout = writerFunc(func(p []byte) (int, error) {
+		if pidLine == "" {
+			pidLine, _, _ = strings.Cut(string(p), "\n")
+		}
+		return stall.Write(p)
+	})
+	start := time.Now()
+	require.NoError(t, cmd.Run())
+	assert.Less(t, time.Since(start), 5*time.Second)
+	left := pidOf(t, pidLine)
+	require.NoError(t, syscall.Kill(left, syscall.SIGKILL))
+	requireGone(t, left)
+	assert.Equal(t, len(pidLine)+1+outputSize, written)
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 func TestTerminal(t *testing.T) {
 	cmd := command(t, context.Background(), "sh", "-c", "tty; stty size")

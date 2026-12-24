@@ -22,9 +22,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
-// drainDelay is how long init waits for the output of a command after the
-// command and its group ended, for a process that left the group and holds
-// the output open.
+// drainDelay is how long init waits for the output of a command to end
+// after the command and its group ended, for a process that left the group
+// and holds the output open.
 const drainDelay = time.Second
 
 // server runs the commands of the host.
@@ -110,19 +110,19 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	})
 
 	status := <-sess.proc.exited
-	drained := make(chan struct{})
-	go func() {
-		output.Wait()
-		close(drained)
-	}()
-	select {
-	case <-drained:
-	case <-time.After(drainDelay):
-	}
+	// The output ends when each process that holds it closed it. Past
+	// drainDelay, a process that left the group no longer holds it: each
+	// output sends what it holds then, and ends.
+	expire := time.AfterFunc(drainDelay, func() {
+		for _, f := range sess.outputs {
+			_ = f.SetReadDeadline(time.Now())
+		}
+	})
+	output.Wait()
+	expire.Stop()
 	for _, f := range sess.outputs {
 		_ = f.Close()
 	}
-	output.Wait()
 	sess.stdin.stop()
 	s.listeners.remove(listener)
 	notes.Wait()
@@ -247,22 +247,69 @@ func (sess *session) input(r *wire.Reader, procs *procs) {
 	}
 }
 
-// pump sends what the command writes to f, until f ends or closes.
+// pump sends what the command writes to f, until f ends. After the read
+// deadline of f passed, a process that still holds f open no longer delays
+// the end: pump sends what f holds then, and stops.
 func (sess *session) pump(f *os.File, message func([]byte) wire.Message) {
 	buf := make([]byte, wire.MaxData)
-	for {
-		n, err := f.Read(buf)
+	// left is how many more bytes pump sends, or -1 for each until the end.
+	left := -1
+	for left != 0 {
+		p := buf
+		if left > 0 {
+			p = buf[:min(left, len(buf))]
+		}
+		n, err := f.Read(p)
 		if n > 0 {
-			if sess.w.Write(message(buf[:n])) != nil {
+			if sess.w.Write(message(p[:n])) != nil {
 				return
 			}
+			if left > 0 {
+				left -= n
+			}
 		}
-		if err != nil {
-			// The end of the output, a terminal whose processes all closed it
-			// (EIO), or a close after drainDelay.
+		switch {
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			held, open, err := pending(f)
+			if err == nil {
+				err = f.SetReadDeadline(time.Time{})
+			}
+			if err != nil {
+				log.Printf("session: %v", err)
+				return
+			}
+			if open {
+				left = held
+			}
+		case err != nil:
+			// The end of the output, or a terminal whose processes all
+			// closed it (EIO).
 			return
 		}
 	}
+}
+
+// pending returns how many bytes f holds, and whether a process holds its
+// other end open: a writer of a pipe, or the command's side of a terminal.
+// Of a terminal, it counts only what a read returns at once.
+func pending(f *os.File) (int, bool, error) {
+	raw, err := f.SyscallConn()
+	if err != nil {
+		return 0, false, err
+	}
+	var held int
+	var open bool
+	var callErr error
+	err = raw.Control(func(fd uintptr) {
+		fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}} //nolint:gosec // a descriptor fits in int32.
+		if _, callErr = unix.Poll(fds, 0); callErr != nil {
+			return
+		}
+		open = fds[0].Revents&unix.POLLHUP == 0
+		// TIOCINQ is FIONREAD, for a pipe as for a terminal.
+		held, callErr = unix.IoctlGetInt(int(fd), unix.TIOCINQ)
+	})
+	return held, open, errors.Join(err, callErr)
 }
 
 func exitOf(status syscall.WaitStatus) wire.Exit {
@@ -304,8 +351,8 @@ func openTerminal(size wire.TerminalSize) (*os.File, *os.File, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("open a terminal: %w", err)
 	}
-	// A file in non-blocking mode goes to the poller, so that Close stops a
-	// Read.
+	// A file in non-blocking mode goes to the poller, so that a deadline
+	// stops a Read.
 	terminal := os.NewFile(uintptr(fd), "/dev/ptmx")
 	child, err := func() (*os.File, error) {
 		if err := unix.IoctlSetPointerInt(fd, unix.TIOCSPTLCK, 0); err != nil {
