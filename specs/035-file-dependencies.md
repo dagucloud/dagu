@@ -65,7 +65,7 @@ A run that goes on after an approval, a push-back, a human task, or a reply to a
 On the Dagu host:
 
 - The run keeps its work directory as it is, with what its steps wrote, and takes no snapshot.
-- When the directory that a run of a DAG with declared files waited in is gone, or is not its run work directory, the run fails to go on before any step starts. It then still waits, with the action of the person recorded, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty. A run that waited without declared files goes on in a new directory.
+- When the directory that a run of a DAG with declared files waited in is gone, or is not its run work directory, the run fails to go on before any step starts. It then still waits, with the action of the person recorded, unless a queue dispatched it or it went on with its parent. A directory that the steps emptied stays empty. A run that waited without declared files goes on in a new directory when its own is gone.
 - An inline child DAG that waited keeps its own work directory in the same way. One that such a run starts gets the declared files as they are in the parent's work directory, and so does one that goes on with its parent when the directory that it waited in is gone.
 - The run of an inline child DAG does not record that it had files of its parent. When the child declares none, its run work directory is gone, and it goes on without its parent, as when its call step repeats, it therefore goes on in a new directory without those files. Only a child that waited under an earlier version, in a temporary directory, fails to go on.
 
