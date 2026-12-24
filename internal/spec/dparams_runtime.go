@@ -111,13 +111,24 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 
 // StartParams returns the params to start a run of dag with, which params
 // resolved: params themselves, or, when dag's queue or worker selector reads a
-// param that the load evaluated, every value the load resolved. The run then
-// keeps the values that placed it.
+// param that the load evaluated, every value the load resolved, as a JSON
+// object. The run then keeps the values that placed it. The members of params
+// that are a JSON object keep their types.
 func StartParams(dag *ir.DAG, params string) string {
 	if !dag.ParamsEvaluated {
 		return params
 	}
-	return strings.Join(QuoteRuntimeParams(dag.Params, dag.ParamDefs), " ")
+	resolved := make(map[string]any, len(dag.Params))
+	for _, param := range dag.Params {
+		name, value, _ := strings.Cut(param, "=")
+		resolved[name] = value
+	}
+	if given, ok := decodeJSONNumbers(detectJSONParams(params)); ok {
+		if members, ok := given.(map[string]any); ok {
+			maps.Copy(resolved, members)
+		}
+	}
+	return jsonParamText(resolved)
 }
 
 // ReloadRuntimeSnapshot reloads a DAG from its captured source with runtime

@@ -306,31 +306,35 @@ params:
 	assert.JSONEq(t, `{"base_dir":"/custom/base","output_dir":"/custom/base/output"}`, evaluated.ParamsJSON)
 }
 
-// A run takes the values that its queue was resolved with. Other starts pass
-// their params on as given.
+// A run placed by a param's eval gets every value that the load resolved, and a
+// load with them resolves the same values. The members of a JSON object keep
+// their types. Other starts pass their params on as given.
 func TestStartParams(t *testing.T) {
 	t.Parallel()
 
+	const typed = "params:\n  - name: region\n    eval: us east\n  - name: count\n    type: integer\n    default: 3\n"
 	for _, tt := range []struct {
-		name, queue, want string
+		name, yaml, params, want string
 	}{
-		{name: "QueueReadsAParam", queue: "queue: q-${params.count}", want: `region="us east" count="5"`},
-		{name: "NoFieldReadsAParam", want: `{"count":5}`},
+		{name: "Tokens", yaml: "queue: q-${params.zone}\n" + typed, params: "count=5", want: `{"count":"5","region":"us east","zone":"a"}`},
+		{name: "Positional", yaml: "queue: q-${params.zone}\nparams: foo bar\n", params: "x", want: `{"1":"x","2":"bar","zone":"a"}`},
+		{name: "JSONObject", yaml: "queue: q-${params.zone}\n" + typed, params: `{"count":5}`, want: `{"count":5,"region":"us east","zone":"a"}`},
+		{name: "JSONGivesTheParam", yaml: "queue: q-${params.zone}\n" + typed, params: `{"zone":"<b>"}`, want: `{"count":"3","region":"us east","zone":"<b>"}`},
+		{name: "NoFieldReadsAParam", yaml: typed, params: `{"count":5}`, want: `{"count":5}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			yaml := []byte(tt.queue + `
-params:
-  - name: region
-    eval: "us east"
-  - name: count
-    type: integer
-`)
-			const params = `{"count":5}`
-			dag, err := LoadYAML(context.Background(), yaml, WithParams(params))
+			base := filepath.Join(t.TempDir(), "base.yaml")
+			require.NoError(t, os.WriteFile(base, []byte("params:\n  - name: zone\n    eval: a\n"), 0o600))
+			dag, err := LoadYAML(context.Background(), []byte(tt.yaml), WithParams(tt.params), WithBaseConfig(base))
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, StartParams(dag, params))
+
+			started := StartParams(dag, tt.params)
+			assert.Equal(t, tt.want, started)
+			run, err := LoadYAML(context.Background(), []byte(tt.yaml), WithParams(started), WithBaseConfig(base))
+			require.NoError(t, err)
+			assert.Equal(t, dag.Params, run.Params)
 		})
 	}
 }
