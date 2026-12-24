@@ -177,7 +177,7 @@ func TestTerm(t *testing.T) {
 
 // TestUnremovedSave checks that a save that Dagu cannot remove fails
 // neither the save after it nor the next start: the next step hears of no
-// lost files.
+// lost files, and the log of the owner names the save.
 func TestUnremovedSave(t *testing.T) {
 	requireHost(t)
 	group := otherGroup(t)
@@ -206,6 +206,9 @@ func TestUnremovedSave(t *testing.T) {
 	defer func() { _ = sb.Close() }()
 	assert.NotContains(t, log.String(), "may lack changes")
 	assert.Equal(t, "second", mustSh(t, sb, "cat /root/file"))
+	data, err := os.ReadFile(filepath.Join(dir, "owner.log"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "remove an old save: ", "the start logs the save that it cannot remove")
 }
 
 // TestSaveAfterFailedSave checks that a save during which a step began
