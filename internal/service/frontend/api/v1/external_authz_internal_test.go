@@ -345,7 +345,8 @@ func TestExternalAuthzRunAsName(t *testing.T) {
 	}, env.pdp.questions())
 }
 
-// Creating or renaming a workflow writes the workflow its body names.
+// Creating, renaming, or validating a workflow writes the workflow its body
+// names.
 func TestExternalAuthzBodyNamedWorkflows(t *testing.T) {
 	t.Parallel()
 	env := newExternalTestEnv(t,
@@ -367,10 +368,18 @@ func TestExternalAuthzBodyNamedWorkflows(t *testing.T) {
 	code, _ = env.serve(t, rename, "/api/v1/dags/report/rename", "alice")
 	require.Equal(t, http.StatusForbidden, code)
 
+	validate := externalRoute{
+		method: http.MethodPost, pattern: "/api/v1/dags/validate", operationID: "ValidateDAGSpec", takesNamespace: true,
+		request: generatedapi.ValidateDAGSpecRequestObject{Body: &generatedapi.ValidateDAGSpecJSONRequestBody{Name: new("payroll")}},
+	}
+	code, _ = env.serve(t, validate, "/api/v1/dags/validate", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+
 	require.Equal(t, []string{
 		"alice workflows.write workflow:default/draft",
 		"alice workflows.write workflow:default/report",
 		"alice workflows.write workflow:default/deploy",
+		"alice workflows.write workflow:default/payroll",
 	}, env.pdp.questions())
 }
 

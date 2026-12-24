@@ -5,6 +5,7 @@ package convert
 
 import (
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -32,6 +33,28 @@ func TestDAGRunStatusToProto(t *testing.T) {
 		require.NotNil(t, result)
 		assert.NotEmpty(t, result.JsonData)
 	})
+
+	// A stored run may hold empty entries, and its status is still sent.
+	t.Run("empty entries", func(t *testing.T) {
+		node := &ir.Node{Step: ir.Step{Name: "step-1"}}
+		retry := ir.PendingStepRetry{StepName: "step-1", Interval: time.Second}
+		status := &ir.DAGRunStatus{
+			Name:               "test-dag",
+			Nodes:              []*ir.Node{nil, node},
+			PendingStepRetries: []ir.PendingStepRetry{{}, retry},
+		}
+
+		proto, err := DAGRunStatusToProto(status)
+		require.NoError(t, err)
+		result, err := ProtoToDAGRunStatus(proto)
+		require.NoError(t, err)
+
+		require.Len(t, result.Nodes, 1)
+		assert.Equal(t, "step-1", result.Nodes[0].Step.Name)
+		assert.Equal(t, []ir.PendingStepRetry{retry}, result.PendingStepRetries)
+		assert.Equal(t, []*ir.Node{nil, node}, status.Nodes)
+		assert.Equal(t, []ir.PendingStepRetry{{}, retry}, status.PendingStepRetries)
+	})
 }
 
 func TestProtoToDAGRunStatus(t *testing.T) {
@@ -54,6 +77,31 @@ func TestProtoToDAGRunStatus(t *testing.T) {
 		require.Error(t, err)
 		assert.Nil(t, result)
 		assert.Contains(t, err.Error(), "failed to unmarshal")
+	})
+
+	t.Run("entries", func(t *testing.T) {
+		for _, tt := range []struct {
+			name    string
+			data    string
+			wantErr string
+		}{
+			{"null node", `{"nodes":[{"step":{"name":"a"}},null]}`, "node 1 is empty"},
+			{"null pending retry", `{"pendingStepRetries":[null]}`, "pending step retry 0 names no step"},
+			{"unnamed pending retry", `{"pendingStepRetries":[{"interval":"1s"}]}`, "pending step retry 0 names no step"},
+			{"null lists", `{"nodes":null,"pendingStepRetries":null}`, ""},
+			{"no lists", `{"name":"test-dag"}`, ""},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				result, err := ProtoToDAGRunStatus(&coordinatorv1.DAGRunStatusProto{JsonData: tt.data})
+				if tt.wantErr == "" {
+					require.NoError(t, err)
+					assert.NotNil(t, result)
+					return
+				}
+				require.ErrorContains(t, err, tt.wantErr)
+				assert.Nil(t, result)
+			})
+		}
 	})
 }
 
