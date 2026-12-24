@@ -58,7 +58,6 @@ func TestMessagesRoundTrip(t *testing.T) {
 	}
 	fromInit := slices.Concat(relayed, []wire.Message{
 		wire.OutOfMemory{Killed: 2},
-		wire.OutOfMemory{Ended: true},
 		wire.DiskFull{},
 	})
 	for _, tc := range []struct {
@@ -68,6 +67,8 @@ func TestMessagesRoundTrip(t *testing.T) {
 		{fromHost, wire.NewInitReader},
 		{fromInit, wire.NewHostReader},
 		{slices.Concat(relayed, []wire.Message{wire.Limit{Text: "the sandbox used its memory", Killed: true}, wire.Limit{Text: "disk"}}), wire.NewClientReader},
+		{[]wire.Message{wire.Sync{}}, wire.NewInitControlReader},
+		{[]wire.Message{wire.Synced{}, wire.Synced{Err: "write the disk: input/output error"}, wire.MemoryHeld{}, wire.Stopped{}, wire.Stopped{Err: "write the disk: input/output error"}}, wire.NewHostControlReader},
 	} {
 		var stream bytes.Buffer
 		w := wire.NewWriter(&stream)
@@ -115,7 +116,8 @@ func TestHostReaderRefuses(t *testing.T) {
 		"a code beside a signal":              frame(exit, []byte{1, 9}),
 		"a reason that is not UTF-8":          frame(typeOf(t, wire.StartFailed{}), []byte{0xff}),
 		"a credit over the window":            frame(typeOf(t, wire.StdinCredit{Bytes: 1}), binary.BigEndian.AppendUint32(nil, wire.StdinWindow+1)),
-		"memory that killed nothing":          frame(typeOf(t, wire.OutOfMemory{Ended: true}), make([]byte, 5)),
+		"memory that killed nothing":          frame(typeOf(t, wire.OutOfMemory{Killed: 1}), make([]byte, 4)),
+		"a message of the control stream":     frame(typeOf(t, wire.Stopped{}), nil),
 	} {
 		_, err := wire.NewHostReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)
@@ -136,6 +138,27 @@ func TestClientReaderRefuses(t *testing.T) {
 		require.NoError(t, wire.NewWriter(&stream).Write(m))
 		_, err := wire.NewClientReader(&stream).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, "%T", m)
+	}
+}
+
+// TestControlReadersRefuse checks that each side of the control stream takes
+// only what the other side sends on it.
+func TestControlReadersRefuse(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		stream []byte
+		reader func(io.Reader) *wire.Reader
+	}{
+		"init: a message of init":          {frame(typeOf(t, wire.Synced{}), nil), wire.NewInitControlReader},
+		"init: a message of a session":     {frame(typeOf(t, wire.Signal{Number: 9}), []byte{9}), wire.NewInitControlReader},
+		"host: a message of the host":      {frame(typeOf(t, wire.Sync{}), nil), wire.NewHostControlReader},
+		"host: a message of a session":     {frame(typeOf(t, wire.Exit{}), []byte{0, 0}), wire.NewHostControlReader},
+		"host: an error that is not UTF-8": {frame(typeOf(t, wire.Stopped{}), []byte{0xff}), wire.NewHostControlReader},
+		"host: a payload of a held memory": {frame(typeOf(t, wire.MemoryHeld{}), []byte{1}), wire.NewHostControlReader},
+	} {
+		_, err := tc.reader(bytes.NewReader(tc.stream)).Read()
+		assert.ErrorIs(t, err, wire.ErrProtocol, name)
 	}
 }
 
@@ -228,6 +251,12 @@ func TestHello(t *testing.T) {
 
 	_, err = wire.ReadHello(strings.NewReader("GET / HTTP/1.1\r\n"))
 	assert.ErrorIs(t, err, wire.ErrProtocol)
+
+	stream.Reset()
+	require.NoError(t, wire.WriteHello(&stream, wire.KindControl))
+	kind, err = wire.ReadHello(&stream)
+	require.NoError(t, err)
+	assert.Equal(t, wire.KindControl, kind)
 }
 
 func TestCheckSharePath(t *testing.T) {

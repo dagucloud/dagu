@@ -59,6 +59,9 @@ const (
 	// stopWait bounds the wait for the processes to end when the VM stops.
 	// A process that waits in the kernel, as for a disk, may not end at once.
 	stopWait = 5 * time.Second
+	// stoppedTimeout bounds each wait of the stop for the host: to take
+	// Stopped, and then to close the control stream once it read it.
+	stoppedTimeout = time.Second
 
 	// clockStep is the least offset of the clock of the VM from the time of
 	// the host that init corrects. A smaller one matters to no program.
@@ -71,9 +74,15 @@ const (
 
 // vm is the VM on a Mac that init runs in.
 type vm struct {
-	console *os.File
-	// disk is the folder of the disk, below the root of the sandbox, open
-	// as O_PATH.
+	// console is closed by the host to stop the VM, and consoleClosed then.
+	console       *os.File
+	consoleClosed chan struct{}
+	// control is the control stream, to which controlW writes. hostClosed
+	// is closed once the host closed it.
+	control    net.Conn
+	controlW   *wire.Writer
+	hostClosed chan struct{}
+	// disk is the folder of the disk, below the root of the sandbox.
 	disk   int
 	limits *limits
 	// stopping makes the stop run once.
@@ -96,20 +105,83 @@ func bootVM() (*vm, error) {
 	if err := mountRoot(); err != nil {
 		return nil, err
 	}
-	// The disk stays reachable for the stop, below the root of the sandbox.
-	disk, err := unix.Open(diskDir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	// The disk stays reachable for the syncs and the stop, below the root of
+	// the sandbox. A descriptor of O_PATH would not do for syncfs.
+	disk, err := unix.Open(diskDir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", diskDir, err)
 	}
 	if err := switchRoot(); err != nil {
 		return nil, err
 	}
-	v := &vm{console: console, disk: disk}
-	v.limits, err = newLimits(disk, v.stop)
+	v := &vm{console: console, consoleClosed: make(chan struct{}), disk: disk}
+	v.limits, err = newLimits(disk, v.memoryHeld)
 	if err != nil {
 		return nil, fmt.Errorf("watch the limits of the VM: %w", err)
 	}
 	return v, nil
+}
+
+// serve opens the control stream, which tells the host that init serves,
+// before any other stream. It then serves the host on the control stream
+// and the console, and watches the memory of the commands.
+func (v *vm) serve() error {
+	conn, err := dialVM(wire.KindControl)
+	if err != nil {
+		return fmt.Errorf("open the control stream: %w", err)
+	}
+	v.control, v.controlW, v.hostClosed = conn, wire.NewWriter(conn), make(chan struct{})
+	go v.serveControl()
+	go v.serveConsole()
+	go v.limits.watchMemory()
+	return nil
+}
+
+// serveControl answers each Sync of the host once the disk is written, until
+// the host closes the control stream.
+func (v *vm) serveControl() {
+	defer close(v.hostClosed)
+	r := wire.NewInitControlReader(v.control)
+	for {
+		m, err := r.Read()
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				log.Printf("control: %v", err)
+			}
+			return
+		}
+		if _, ok := m.(wire.Sync); ok {
+			_ = v.controlW.Write(wire.Synced{Err: errorText(v.syncDisk())})
+		}
+	}
+}
+
+// memoryHeld tells the host that files in memory hold the memory of the
+// commands, which no kill frees, and returns once the host began to stop the
+// VM for it, as it closes the console.
+func (v *vm) memoryHeld() {
+	if err := v.controlW.Write(wire.MemoryHeld{}); err != nil {
+		log.Printf("tell the host that files in memory hold the memory: %v", err)
+		return
+	}
+	<-v.consoleClosed
+}
+
+// syncDisk writes to the disk what the sandbox wrote to its files. It fails
+// also when a write to the disk failed since it last returned.
+func (v *vm) syncDisk() error {
+	if err := unix.Syncfs(v.disk); err != nil {
+		return fmt.Errorf("write the disk of the sandbox: %w", err)
+	}
+	return nil
+}
+
+// errorText returns the text of err, or "" for nil.
+func errorText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // serveConsole sets the clock to each time that the host writes to the
@@ -122,6 +194,7 @@ func (v *vm) serveConsole() {
 		}
 		setClock(t)
 	}
+	close(v.consoleClosed)
 	v.stop()
 }
 
@@ -168,11 +241,9 @@ func openConsole() (*os.File, error) {
 	return os.NewFile(uintptr(fd), "console"), nil
 }
 
-// stop stops the VM, once the host closed the console or init ends the
-// sandbox, as at its memory limit. It ends every process, and then remounts
-// the sandbox's disk read-only, which writes it and leaves it clean, as an
-// unmount does. Nothing can report a failure here, since the host closed
-// the console, or the VM ends at once.
+// stop stops the VM once the host closed the console. It ends every
+// process, writes the sandbox's disk, tells the host whether it could, and
+// powers the VM off.
 func (v *vm) stop() {
 	v.stopping.Do(func() {
 		_ = unix.Kill(-1, unix.SIGKILL)
@@ -180,8 +251,18 @@ func (v *vm) stop() {
 		for deadline := time.Now().Add(stopWait); hasChildren() && time.Now().Before(deadline); {
 			time.Sleep(10 * time.Millisecond)
 		}
+		// The remount writes the disk and leaves it clean, as an unmount
+		// does. It fails while a process that did not end holds a file open
+		// to write, and the sync then writes the disk.
 		_ = unix.Mount("", fdPath(v.disk), "", unix.MS_REMOUNT|unix.MS_RDONLY, "")
-		unix.Sync()
+		_ = v.control.SetWriteDeadline(time.Now().Add(stoppedTimeout))
+		if v.controlW.Write(wire.Stopped{Err: errorText(v.syncDisk())}) == nil {
+			// Stopped could be lost on its way, as the VM powers off.
+			select {
+			case <-v.hostClosed:
+			case <-time.After(stoppedTimeout):
+			}
+		}
 		// Power off returns only when it fails. The end of init then stops
 		// the VM too: the kernel panics and restarts the VM, which the helper
 		// ends.

@@ -39,6 +39,10 @@ const (
 	typeLimit
 	typeOutOfMemory
 	typeDiskFull
+	typeSync
+	typeSynced
+	typeMemoryHeld
+	typeStopped
 )
 
 type decoder struct {
@@ -67,8 +71,20 @@ var fromInit = map[msgType]decoder{
 	typeRefused:     {"Refused", 3 + maxHost, decodeRefused},
 	typeExit:        {"Exit", 2, decodeExit},
 	typeDial:        {"Dial", 2 + maxHost, decodeDial},
-	typeOutOfMemory: {"OutOfMemory", 5, decodeOutOfMemory},
+	typeOutOfMemory: {"OutOfMemory", 4, decodeOutOfMemory},
 	typeDiskFull:    {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
+}
+
+// controlFromHost are the messages that the host sends on the control stream.
+var controlFromHost = map[msgType]decoder{
+	typeSync: {"Sync", 0, func([]byte) (Message, error) { return Sync{}, nil }},
+}
+
+// controlFromInit are the messages that init sends on the control stream.
+var controlFromInit = map[msgType]decoder{
+	typeSynced:     {"Synced", maxText, decodeSynced},
+	typeMemoryHeld: {"MemoryHeld", 0, func([]byte) (Message, error) { return MemoryHeld{}, nil }},
+	typeStopped:    {"Stopped", maxText, decodeStopped},
 }
 
 // fromOwner are the messages that the client of a command receives: those of
@@ -211,18 +227,38 @@ type Limit struct {
 }
 
 // OutOfMemory tells the host, from the VM on a Mac, that the sandbox ran out
-// of memory while the command ran. Its kernel then killed Killed processes
-// of the command, and init ends the sandbox if Ended is true, since files in
-// memory hold the memory that no kill frees. It comes before Exit, or before
-// the end of the session when the sandbox ends.
+// of memory while the command ran, and its kernel killed Killed processes of
+// the command. It comes before Exit.
 type OutOfMemory struct {
 	Killed int
-	Ended  bool
 }
 
 // DiskFull tells the host, from the VM on a Mac, that the sandbox used
 // nearly all of its disk while the command ran. It comes before Exit.
 type DiskFull struct{}
+
+// Sync asks init, on the control stream, to write to the disk of the VM what
+// the sandbox wrote to its files. Init answers each with Synced, in turn.
+type Sync struct{}
+
+// Synced answers Sync once init wrote the disk, or failed to: Err tells why,
+// or is empty. Err travels as the reason of StartFailed does.
+type Synced struct {
+	Err string
+}
+
+// MemoryHeld tells the host, on the control stream, that files in memory hold
+// the memory of the commands, which no kill frees, so that no command can
+// run. The host then stops the VM.
+type MemoryHeld struct{}
+
+// Stopped tells the host, on the control stream, that init ended every
+// process of the sandbox, and wrote the disk of the VM or failed to: Err
+// tells why, or is empty. The VM powers off after it. Err travels as the
+// reason of StartFailed does.
+type Stopped struct {
+	Err string
+}
 
 // Dial asks the host for a connection to a host name or an address, as a
 // program in the sandbox dialed it.
@@ -594,29 +630,46 @@ func decodeExit(p []byte) (Message, error) {
 }
 
 func (m OutOfMemory) encode() (msgType, []byte, error) {
-	if m.Killed < 0 || m.Killed > math.MaxInt32 || (m.Killed == 0 && !m.Ended) {
+	if m.Killed < 1 || m.Killed > math.MaxInt32 {
 		return 0, nil, fmt.Errorf("%d killed processes", m.Killed)
 	}
-	var ended byte
-	if m.Ended {
-		ended = 1
-	}
-	return typeOutOfMemory, append(binary.BigEndian.AppendUint32(nil, uint32(m.Killed)), ended), nil //nolint:gosec // checked above.
+	return typeOutOfMemory, binary.BigEndian.AppendUint32(nil, uint32(m.Killed)), nil //nolint:gosec // checked above.
 }
 
 func decodeOutOfMemory(p []byte) (Message, error) {
-	if len(p) != 5 || p[4] > 1 {
-		return nil, errors.New("not an outcome of memory")
+	if len(p) != 4 {
+		return nil, errors.New("not a count of killed processes")
 	}
 	killed := binary.BigEndian.Uint32(p)
-	m := OutOfMemory{Killed: int(killed), Ended: p[4] == 1}
-	if killed > math.MaxInt32 || (killed == 0 && !m.Ended) {
+	if killed < 1 || killed > math.MaxInt32 {
 		return nil, fmt.Errorf("%d killed processes", killed)
 	}
-	return m, nil
+	return OutOfMemory{Killed: int(killed)}, nil
 }
 
 func (DiskFull) encode() (msgType, []byte, error) { return typeDiskFull, nil, nil }
+
+func (Sync) encode() (msgType, []byte, error) { return typeSync, nil, nil }
+
+func (m Synced) encode() (msgType, []byte, error) { return typeSynced, appendText(nil, m.Err), nil }
+
+func (MemoryHeld) encode() (msgType, []byte, error) { return typeMemoryHeld, nil, nil }
+
+func (m Stopped) encode() (msgType, []byte, error) { return typeStopped, appendText(nil, m.Err), nil }
+
+func decodeSynced(p []byte) (Message, error) {
+	if !printable(p) {
+		return nil, errors.New("the error is not printable UTF-8")
+	}
+	return Synced{Err: string(p)}, nil
+}
+
+func decodeStopped(p []byte) (Message, error) {
+	if !printable(p) {
+		return nil, errors.New("the error is not printable UTF-8")
+	}
+	return Stopped{Err: string(p)}, nil
+}
 
 func (m Dial) encode() (msgType, []byte, error) {
 	p, err := appendDestination(nil, m.Host, m.Port)

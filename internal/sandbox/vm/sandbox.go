@@ -9,6 +9,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
 const (
@@ -66,6 +68,10 @@ type Config struct {
 	Disk   int64
 	// Log receives what the helper and init print.
 	Log io.Writer
+	// OnMemoryHeld is called once files in memory hold the memory of the
+	// sandbox, which no kill frees, before the sandbox stops for it as Stop
+	// stops it. No call comes once the sandbox ended.
+	OnMemoryHeld func()
 }
 
 // Sandbox is a running sandbox VM. Its methods can be called at the same
@@ -76,8 +82,8 @@ type Sandbox struct {
 
 	host    *net.UnixListener
 	console net.Conn
-	// first is the stream that init opened first, until Accept returns it.
-	first net.Conn
+	// control writes to the control stream of init.
+	control *wire.Writer
 
 	helper *exec.Cmd
 	// output keeps the end of what the helper and init printed, for errors.
@@ -86,8 +92,21 @@ type Sandbox struct {
 	// err is why the sandbox ended, set before done closes.
 	err error
 
-	mu       sync.Mutex
-	stopping bool
+	// saving makes saves run one at a time.
+	saving sync.Mutex
+
+	mu sync.Mutex
+	// exited is set once the helper ended. controlRead is closed once the
+	// reader of the control stream ended, and is nil before it started.
+	exited      bool
+	controlRead chan struct{}
+	// synced takes the answer to the Sync of the save that waits, and is
+	// nil while none waits. staleSyncs counts the answers that come before
+	// it, those to the Syncs of saves that gave up.
+	synced     chan error
+	staleSyncs int
+	// stopped is what init said once it stopped the VM, or nil.
+	stopped *wire.Stopped
 	// requests and replies are the standard input and output of the
 	// helper, which carry the requests to share a folder, until it ended.
 	requests, replyPipe *os.File
@@ -209,9 +228,10 @@ func (s *Sandbox) launch() error {
 	return nil
 }
 
-// awaitInit waits until init opened the console, and then its first
-// stream. It sets the clock of the VM once the console is open, and keeps
-// it right while the VM runs.
+// awaitInit waits until init opened the console, and then the control
+// stream, the first stream that init opens to the host once it serves. It
+// sets the clock of the VM once the console is open, and keeps it right
+// while the VM runs.
 func (s *Sandbox) awaitInit(ctx context.Context, console *net.UnixListener) error {
 	conn, err := s.acceptWithin(ctx, console)
 	if err != nil {
@@ -222,11 +242,33 @@ func (s *Sandbox) awaitInit(ctx context.Context, console *net.UnixListener) erro
 	s.mu.Unlock()
 	go func() { _, _ = io.Copy(io.MultiWriter(s.cfg.Log, s.output), conn) }()
 	go keepClock(conn, s.done)
-	first, err := s.acceptWithin(ctx, s.host)
+	control, err := s.acceptWithin(ctx, s.host)
 	if err != nil {
 		return fmt.Errorf("init did not reach the host: %w", err)
 	}
-	s.first = first
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = control.SetReadDeadline(deadline)
+	}
+	kind, err := wire.ReadHello(control)
+	_ = control.SetReadDeadline(time.Time{})
+	if err == nil && kind != wire.KindControl {
+		err = fmt.Errorf("its first stream is of kind %d", kind)
+	}
+	if err != nil {
+		_ = control.Close()
+		return fmt.Errorf("init opened no control stream: %w", err)
+	}
+	s.mu.Lock()
+	if s.exited {
+		s.mu.Unlock()
+		_ = control.Close()
+		<-s.done
+		return s.err
+	}
+	s.control = wire.NewWriter(control)
+	s.controlRead = make(chan struct{})
+	go s.readControl(control, s.controlRead)
+	s.mu.Unlock()
 	return nil
 }
 
@@ -267,21 +309,97 @@ func (s *Sandbox) acceptWithin(ctx context.Context, l *net.UnixListener) (net.Co
 	}
 }
 
-// end records how the helper ended, and frees what the sandbox held. Done
-// closes before the listener of the streams, so that a wait for one that
-// fails then finds why the sandbox ended.
-func (s *Sandbox) end(err error) {
+// readControl reads what init says on the control stream conn, and closes
+// read once the stream ended: the answers to Sync, that files in memory hold
+// the memory, for which the sandbox stops, and that init stopped the VM.
+// After Stopped, it closes the stream, which tells init that the host read
+// it, so that init powers the VM off. Init ends the stream only as the VM
+// ends, and a stream that breaks the protocol ends the VM.
+func (s *Sandbox) readControl(conn net.Conn, read chan<- struct{}) {
+	defer close(read)
+	defer func() { _ = conn.Close() }()
+	r := wire.NewHostControlReader(conn)
+	held := false
+	for {
+		m, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil {
+			// The host would not learn of saves and of the stop, so the
+			// sandbox ends.
+			_, _ = fmt.Fprintf(s.cfg.Log, "the control stream of init: %v\n", err)
+			_ = s.helper.Process.Kill()
+			return
+		}
+		switch m := m.(type) {
+		case wire.Synced:
+			s.answerSync(m)
+		case wire.MemoryHeld:
+			if !held {
+				held = true
+				s.cfg.OnMemoryHeld()
+				s.stop()
+			}
+		case wire.Stopped:
+			s.mu.Lock()
+			s.stopped = &m
+			s.mu.Unlock()
+			return
+		}
+	}
+}
+
+// answerSync gives m to the save that waits for it, unless it answers the
+// Sync of a save that gave up.
+func (s *Sandbox) answerSync(m wire.Synced) {
 	s.mu.Lock()
-	stopping := s.stopping
+	if s.staleSyncs > 0 {
+		s.staleSyncs--
+		s.mu.Unlock()
+		return
+	}
+	synced := s.synced
+	s.synced = nil
 	s.mu.Unlock()
+	if synced == nil {
+		return
+	}
+	if m.Err != "" {
+		synced <- errors.New(m.Err)
+		return
+	}
+	synced <- nil
+}
+
+// end records how the helper ended, once the reader of the control stream
+// saw all that init said, and frees what the sandbox held. Done closes
+// before the listener of the streams, so that a wait for one that fails
+// then finds why the sandbox ended.
+func (s *Sandbox) end(exit error) {
+	s.mu.Lock()
+	s.exited = true
+	read := s.controlRead
+	s.mu.Unlock()
+	// The stream ends with the helper.
+	if read != nil {
+		<-read
+	}
+	s.mu.Lock()
+	stopped := s.stopped
+	s.mu.Unlock()
+	output := bytes.TrimSpace([]byte(s.output.String()))
+	var err error
 	switch {
-	case err == nil && stopping:
-	case err == nil:
-		// Init powers the VM off by itself only when it ends the sandbox, as
-		// at its memory limit, and its log says why.
-		err = fmt.Errorf("the sandbox ended: %s", bytes.TrimSpace([]byte(s.output.String())))
+	case stopped != nil && stopped.Err == "":
+		// Init wrote the disk before the VM ended.
+	case stopped != nil:
+		err = fmt.Errorf("the sandbox stopped without a save of its files: %s", stopped.Err)
+	case exit != nil:
+		err = fmt.Errorf("the sandbox ended: %w: %s", exit, output)
 	default:
-		err = fmt.Errorf("the sandbox ended: %w: %s", err, bytes.TrimSpace([]byte(s.output.String())))
+		// The VM powered off without Stopped from init.
+		err = fmt.Errorf("the sandbox ended: %s", output)
 	}
 	if rmErr := sandbox.RemoveAll(filepath.Join(s.cfg.Dir, filesDir)); rmErr != nil {
 		_, _ = fmt.Fprintf(s.cfg.Log, "remove the links of the shared files: %v\n", rmErr)
@@ -314,39 +432,67 @@ func (s *Sandbox) FullDisk(time.Time) (string, bool) { return "", false }
 // Accept returns the next stream that init opened. It fails once the
 // sandbox ends.
 func (s *Sandbox) Accept() (net.Conn, error) {
-	s.mu.Lock()
-	first := s.first
-	s.first = nil
-	s.mu.Unlock()
-	if first != nil {
-		return first, nil
-	}
 	return s.host.Accept()
 }
 
-// Save returns nil: what the sandbox writes goes to its disk, which keeps
-// it.
-func (s *Sandbox) Save(context.Context) error { return nil }
-
-// Stop asks init to end every process and power the VM off, which leaves
-// the disk clean, and returns once the VM ended. It returns nil: the disk
-// keeps what the sandbox wrote, with no save that can fail. A VM that does
-// not power off within stopTimeout is killed, and the log says so; Err
-// tells how the VM ended.
-func (s *Sandbox) Stop(ctx context.Context) error {
+// Save has init write to the disk of the VM what the sandbox wrote to its
+// files, so that a kill of the VM loses none of it, and returns once init
+// did. Once the sandbox ended, Save returns how it ended.
+func (s *Sandbox) Save(ctx context.Context) error {
+	s.saving.Lock()
+	defer s.saving.Unlock()
+	synced := make(chan error, 1)
 	s.mu.Lock()
-	s.stopping = true
-	_ = s.console.Close()
+	s.synced = synced
 	s.mu.Unlock()
+	// A write that fails means that the VM ends, and Done tells how.
+	_ = s.control.Write(wire.Sync{})
+	select {
+	case err := <-synced:
+		return err
+	case <-s.done:
+		return s.err
+	case <-ctx.Done():
+	}
+	s.mu.Lock()
+	gaveUp := s.synced == synced
+	if gaveUp {
+		s.synced = nil
+		s.staleSyncs++
+	}
+	s.mu.Unlock()
+	if !gaveUp {
+		// The answer came meanwhile.
+		return <-synced
+	}
+	return fmt.Errorf("write the disk of the sandbox: %w", ctx.Err())
+}
+
+// Stop has init end every process, write the disk of the VM, and power the
+// VM off, and returns once the VM ended. A VM that does not power off by the
+// end of ctx, or within stopTimeout, is killed. Stop returns nil when init
+// wrote the disk, also for a sandbox that ended so before Stop.
+func (s *Sandbox) Stop(ctx context.Context) error {
+	s.stop()
 	ctx, cancel := context.WithTimeout(ctx, stopTimeout)
 	defer cancel()
 	select {
 	case <-s.done:
+		return s.err
 	case <-ctx.Done():
-		_, _ = fmt.Fprintf(s.cfg.Log, "the sandbox did not power off within %s, and Dagu killed it\n", stopTimeout)
-		s.Kill()
+	}
+	s.Kill()
+	if s.err != nil {
+		return fmt.Errorf("the sandbox did not power off in time, and Dagu killed it: %w", s.err)
 	}
 	return nil
+}
+
+// stop closes the console, after which init stops the VM.
+func (s *Sandbox) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.console.Close()
 }
 
 // Kill ends the VM at once, and returns once it ended. Its disk is then as
@@ -359,8 +505,9 @@ func (s *Sandbox) Kill() {
 // Done is closed when the sandbox ended.
 func (s *Sandbox) Done() <-chan struct{} { return s.done }
 
-// Err tells why the sandbox ended, once Done is closed. It is nil after a
-// Stop that powered the VM off.
+// Err tells why the sandbox ended, once Done is closed. It is nil when init
+// wrote the disk as it stopped the VM: after Stop, and after files in
+// memory held the memory.
 func (s *Sandbox) Err() error {
 	<-s.done
 	return s.err

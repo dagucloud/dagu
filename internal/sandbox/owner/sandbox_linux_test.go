@@ -31,10 +31,17 @@ var (
 	// was "kept" at the last save and "changed" since: gVisor restores the
 	// last save.
 	afterOwnerKill = []string{"kept"}
-	// closeAndKeep ends a lease, and waits until the sandbox kept its files:
-	// gVisor saves them while it is idle.
-	closeAndKeep = closeAndSave
 )
+
+// awaitLimitSave waits until the processes of the sandbox in dir, which
+// ends at its memory limit, ended while its save at the limit still runs,
+// for which the next command waits.
+func awaitLimitSave(t *testing.T, dir string) {
+	t.Helper()
+	eventually(t, 30*time.Second, func() bool { return len(sandboxProcesses(dir)) == 0 },
+		"the processes of the sandbox ended")
+	require.Empty(t, lastSave(dir), "the save at the limit ended before the next command")
+}
 
 // plantShares puts a folder and a link to victim in the folder of shares,
 // at names that shares once had.
@@ -152,7 +159,7 @@ func TestKillRunsc(t *testing.T) {
 		"no process of the sandbox is left")
 	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
 	assert.Contains(t, log.String(),
-		"The sandbox has the files of an earlier save, and may lack changes that steps made to them since: the sandbox ended")
+		"The sandbox has the files that it kept, which may lack changes that steps made to them: the sandbox ended")
 }
 
 // TestDamagedSave checks that a sandbox whose kept files are not as Dagu
@@ -202,7 +209,7 @@ func TestFailedSave(t *testing.T) {
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
 	assert.Contains(t, log.String(),
-		"The sandbox has the files of an earlier save, and may lack changes that steps made to them since: save the files of the sandbox")
+		"The sandbox has the files that it kept, which may lack changes that steps made to them: save the files of the sandbox")
 	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
 }
 
