@@ -269,8 +269,9 @@ type IdentitySetting struct {
 	// Name is the setting as the key identity spells it, such as role_arn.
 	Name string
 	// Value is where the target holds the setting.
-	Value    *string
-	required bool
+	Value *string
+	// Required reports whether the setting has no default and must be set.
+	Required bool
 	// check reports whether a value that is set is well-formed, or is nil
 	// when any text is.
 	check func(value string) error
@@ -318,7 +319,7 @@ func (t *IdentityTarget) Settings() []IdentitySetting {
 
 func (s IdentitySetting) validate() error {
 	switch {
-	case *s.Value == "" && s.required:
+	case *s.Value == "" && s.Required:
 		return &IdentitySettingError{s.Name, "is required"}
 	case *s.Value == "":
 		return nil

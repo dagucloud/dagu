@@ -89,13 +89,12 @@ func (c *connectionCLI) completeIdentity(ctx context.Context, name *string, targ
 	if *name == "" {
 		missing = append(missing, "a connection name")
 	}
-	for _, setting := range identitySettingsOf(target.Provider) {
-		if !setting.required {
+	for _, setting := range identitySettingsOf(target) {
+		if !setting.Required {
 			continue
 		}
-		value := setting.target(target)
-		questions = append(questions, missingAnswer{value, setting.label})
-		if *value == "" {
+		questions = append(questions, missingAnswer{setting.Value, setting.label})
+		if *setting.Value == "" {
 			missing = append(missing, "--"+setting.flag().name)
 		}
 	}
