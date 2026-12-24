@@ -2915,7 +2915,7 @@ export interface paths {
         };
         /**
          * List the named sandboxes of this host
-         * @description Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request.
+         * @description Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request.
          */
         get: operations["listSandboxes"];
         put?: never;
@@ -2946,7 +2946,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/sandboxes/{name}/stop": {
+    "/sandboxes/{namespace}/{name}/stop": {
         parameters: {
             query?: never;
             header?: never;
@@ -2957,7 +2957,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a named sandbox
-         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace. The audit log records it.
+         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists. The audit log records it.
          */
         post: operations["stopSandbox"];
         delete?: never;
@@ -2966,7 +2966,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/sandboxes/{name}": {
+    "/sandboxes/{namespace}/{name}": {
         parameters: {
             query?: never;
             header?: never;
@@ -2978,7 +2978,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a named sandbox
-         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin in the namespace. The audit log records it.
+         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin, in every namespace for a namespace that no longer exists. The audit log records it.
          */
         delete: operations["deleteSandbox"];
         options?: never;
@@ -13811,6 +13811,8 @@ export interface components {
         NamespaceSearchSelector: string;
         /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
         GitHubAccountID: string;
+        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+        SandboxNamespace: string;
         /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
         SandboxName: string;
         /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
@@ -23430,11 +23432,11 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
-                namespace?: components["parameters"]["NamespaceSelector"];
             };
             header?: never;
             path: {
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];
             };
@@ -23492,11 +23494,11 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
-                namespace?: components["parameters"]["NamespaceSelector"];
             };
             header?: never;
             path: {
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];
             };

@@ -283,11 +283,11 @@ func TestRemoteNodeSandboxAuthorization(t *testing.T) {
 	}{
 		{name: "viewer lists sandboxes", method: http.MethodGet, path: "/api/v1/sandboxes", user: viewer, wantCall: true},
 		{name: "viewer checks the host", method: http.MethodGet, path: "/api/v1/sandboxes/check", user: viewer, wantCall: true},
-		{name: "viewer cannot stop a sandbox", method: http.MethodPost, path: "/api/v1/sandboxes/dev/stop", user: viewer, permissions: run},
-		{name: "operator stops a sandbox", method: http.MethodPost, path: "/api/v1/sandboxes/dev/stop", user: operator, permissions: run, wantCall: true},
-		{name: "a stop needs run permission", method: http.MethodPost, path: "/api/v1/sandboxes/dev/stop", user: admin},
-		{name: "operator cannot delete a sandbox", method: http.MethodDelete, path: "/api/v1/sandboxes/dev", user: operator, permissions: run},
-		{name: "admin deletes a sandbox", method: http.MethodDelete, path: "/api/v1/sandboxes/dev", user: admin, wantCall: true},
+		{name: "viewer cannot stop a sandbox", method: http.MethodPost, path: "/api/v1/sandboxes/default/dev/stop", user: viewer, permissions: run},
+		{name: "operator stops a sandbox", method: http.MethodPost, path: "/api/v1/sandboxes/default/dev/stop", user: operator, permissions: run, wantCall: true},
+		{name: "a stop needs run permission", method: http.MethodPost, path: "/api/v1/sandboxes/default/dev/stop", user: admin},
+		{name: "operator cannot delete a sandbox", method: http.MethodDelete, path: "/api/v1/sandboxes/default/dev", user: operator, permissions: run},
+		{name: "admin deletes a sandbox", method: http.MethodDelete, path: "/api/v1/sandboxes/default/dev", user: admin, wantCall: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

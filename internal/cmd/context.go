@@ -465,7 +465,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		ArtifactRecordCache: artifactRecordCache,
 	}
 	addressed := defaultNamespace()
-	if cfg.NamespacesEnabled && !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) {
+	if cfg.NamespacesEnabled && !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !reachesDeletedNamespaces(commandName) {
 		if addressed, err = addressedNamespace(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
 			return nil, err
 		}

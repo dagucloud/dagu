@@ -43,6 +43,37 @@ func TestSandboxCommandOff(t *testing.T) {
 	assert.NotContains(t, root.UsageString(), sandboxCommandName)
 }
 
+// TestSandboxDeletedNamespace checks that ls, stop, and rm reach a sandbox
+// whose namespace no longer exists, which a namespace delete leaves on the
+// host, and that a shell makes no sandbox in such a namespace.
+func TestSandboxDeletedNamespace(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t, true)
+	content, err := os.ReadFile(h.config)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(h.config, append(content, "experimental_sandbox: true\n"...), 0o600))
+	named := filepath.Join(h.home, "data", "sandboxes", "named")
+	box := filepath.Join(named, "gone", "old")
+	require.NoError(t, os.MkdirAll(box, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(`{"settings":{"image":"alpine"}}`), 0o600))
+	commands := []*cobra.Command{Sandbox()}
+
+	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls", "--namespace", "gone")
+	require.NoError(t, err)
+	assert.Contains(t, stdout, "gone       old")
+	stdout, _, err = h.runDagu(t, commands, "sandbox", "stop", "--namespace", "gone", "old")
+	require.NoError(t, err)
+	assert.Equal(t, "Stopped sandbox old of namespace gone.\n", stdout)
+	stdout, _, err = h.runDagu(t, commands, "sandbox", "rm", "--namespace", "gone", "old")
+	require.NoError(t, err)
+	assert.Equal(t, "Deleted sandbox old of namespace gone.\n", stdout)
+	assert.NoDirExists(t, box)
+
+	_, _, err = h.runDagu(t, commands, "sandbox", "shell", "--namespace", "gone", "dev", "--dagu-home="+h.home, "--config="+h.config, "--", "true")
+	assert.ErrorContains(t, err, `namespace "gone" does not exist`)
+	assert.NoDirExists(t, filepath.Join(named, "gone", "dev"), "a shell makes no sandbox in a namespace that does not exist")
+}
+
 // TestSandboxCommands checks what the commands print for a host without
 // sandboxes, and that they name the namespace while namespaces are on.
 func TestSandboxCommands(t *testing.T) {
