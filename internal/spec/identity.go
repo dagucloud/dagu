@@ -197,11 +197,11 @@ func parseIdentityEntry(field string, value any) ([]ir.Identity, error) {
 // or the text of the setting that identityShortForms gives the provider. The
 // target it returns holds the provider's defaults.
 func parseIdentityTarget(provider ir.IdentityProvider, value any) (*ir.IdentityTarget, error) {
-	target := ir.IdentityTarget{Provider: provider}
-	fields := identityTargetFields(&target)
+	target := ir.NewIdentityTarget(provider)
+	fields := target.Settings()
 	names := make([]string, len(fields))
 	for i, field := range fields {
-		names[i] = field.name
+		names[i] = field.Name
 	}
 
 	settings, ok := value.(map[string]any)
@@ -220,63 +220,12 @@ func parseIdentityTarget(provider ir.IdentityProvider, value any) (*ir.IdentityT
 		if !ok {
 			return nil, fmt.Errorf("%s must be a string, got %T", key, settings[key])
 		}
-		*fields[i].value = text
+		*fields[i].Value = text
 	}
 	if err := target.Validate(); err != nil {
 		return nil, err
 	}
-	target = target.WithDefaults()
-	return &target, nil
-}
-
-// identityTargetField is a setting of a target, as the key identity spells
-// it, and where the target holds it.
-type identityTargetField struct {
-	name  string
-	value *string
-}
-
-// identityTargetFields gives target the empty settings of its provider and
-// returns the fields of the target that the key identity sets.
-func identityTargetFields(target *ir.IdentityTarget) []identityTargetField {
-	var fields []identityTargetField
-	switch target.Provider {
-	case ir.IdentityProviderAWS:
-		target.AWS = &ir.AWSIdentity{}
-		fields = []identityTargetField{
-			{"role_arn", &target.AWS.RoleARN},
-			{"region", &target.AWS.Region},
-		}
-	case ir.IdentityProviderGCP:
-		target.GCP = &ir.GCPIdentity{}
-		fields = []identityTargetField{
-			{"pool_provider", &target.GCP.PoolProvider},
-			{"service_account", &target.GCP.ServiceAccount},
-			{"project", &target.GCP.Project},
-		}
-	case ir.IdentityProviderAzure:
-		target.Azure = &ir.AzureIdentity{}
-		fields = []identityTargetField{
-			{"tenant_id", &target.Azure.TenantID},
-			{"client_id", &target.Azure.ClientID},
-			{"authority_host", &target.Azure.AuthorityHost},
-		}
-	case ir.IdentityProviderVault:
-		target.Vault = &ir.VaultIdentity{}
-		fields = []identityTargetField{
-			{"address", &target.Vault.Address},
-			{"role", &target.Vault.Role},
-			{"mount", &target.Vault.Mount},
-			{"vault_namespace", &target.Vault.Namespace},
-			{"ca_cert", &target.Vault.CACert},
-		}
-	case ir.IdentityProviderOIDC:
-		// Its one setting is the audience, which every target has.
-	}
-	return append(fields,
-		identityTargetField{"scope", (*string)(&target.Scope)},
-		identityTargetField{"audience", &target.Audience},
-	)
+	return new(target.WithDefaults()), nil
 }
 
 // listNames joins names as an error message lists them.
