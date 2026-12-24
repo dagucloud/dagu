@@ -400,12 +400,19 @@ with the keys, the server ID, and the license of its data directory, and
 answers it with its lifetime in seconds and the identity's settings. It calls
 no cloud.
 
-The coordinator mints a token only for a caller it authenticated: one that
-holds a [worker certificate](108-peer-transport.md#worker-certificate) or sends
-the peer token. This holds whatever `coordinator.require_token` says, since a
-token is cloud access, and a run's claim token proves no credential when the
-token is not required: whoever reaches the coordinator's port can claim a run.
-A caller it did not authenticate is refused with `PermissionDenied`.
+The coordinator mints a token only for a caller that proved one of these
+credentials:
+
+- a [worker certificate](108-peer-transport.md#worker-certificate)
+- the coordinator's peer token
+- on a coordinator with own certificates, a client certificate that
+  `peer.client_ca_file` verified on the connection
+
+This holds whatever `coordinator.require_token` says. A run's claim token is no
+credential, since without a required one whoever reaches the port can claim a
+run. The coordinator refuses any other caller with `PermissionDenied`. The
+error says how to give the worker a credential: an invite or the peer token, or
+with own certificates `peer.client_ca_file` or the peer token.
 
 A request says which run, step, retry, and identity it is for. Nothing in it
 becomes a claim: the coordinator refuses it, with `PermissionDenied`, unless
@@ -496,9 +503,16 @@ What a worker can reach depends on how it joined:
   coordinator can mint.** All of them hold the same credential, which is also
   that of the server and the scheduler. A worker that is taken over can start
   any DAG and be given the run. It can also start an inline spec in any
-  namespace, or with any `workspace` label, and get tokens for it. A
-  coordinator that accepts calls without the token trusts everyone who reaches
-  its port in the same way.
+  namespace, or with any `workspace` label, and get tokens for it.
+- **A coordinator that accepts calls without a credential trusts everyone who
+  reaches its port in the same way.** Such a caller gets no token itself, but
+  it can dispatch a DAG that a worker with a credential then runs. Identities
+  with workers therefore need `coordinator.require_token: true`, or own
+  certificates with `peer.client_ca_file`.
+- **With own certificates, every holder of a client certificate from the CA in
+  `peer.client_ca_file` is trusted like a worker on the peer token.** The
+  certificate names no worker, and the coordinator cannot revoke it. Use a CA
+  that signs for Dagu only, not the company's general one.
 - **With a [worker certificate](108-peer-transport.md#worker-certificate), a
   worker gets tokens only for the runs that it holds**, and for the child runs
   that those call. It starts a run of a DAG that uses an identity only as
@@ -518,7 +532,7 @@ What a worker can reach depends on how it joined:
   is what the worker reports, not what its certificate says; a token is minted
   from the run's own namespace, not the caller's. Dedicated workers per
   namespace do not change this: the worker still reports which namespaces it
-  serves. The only namespace boundary is a separate coordinator per namespace.
+  serves.
 - **The server and its workers are one trust domain.** Whoever can write a DAG
   the server runs, or run a step on any of its workers, can reach any identity
   the server can mint. Separate trust domains take separate Dagu servers; those

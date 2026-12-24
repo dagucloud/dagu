@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -238,9 +239,8 @@ func (a *PeerTokenAuth) StreamInterceptor() grpc.StreamServerInterceptor {
 	}
 }
 
-// peerAuthenticatedKey marks a context whose call the coordinator
-// authenticated with a worker certificate or a matching peer token, as opposed
-// to one it let through only because coordinator.require_token is off.
+// peerAuthenticatedKey marks the context of a call that proved a credential,
+// as opposed to one that passed only because coordinator.require_token is off.
 type peerAuthenticatedKey struct{}
 
 // withPeerAuthenticated marks ctx as an authenticated call.
@@ -248,18 +248,16 @@ func withPeerAuthenticated(ctx context.Context) context.Context {
 	return context.WithValue(ctx, peerAuthenticatedKey{}, true)
 }
 
-// CallerAuthenticated reports whether the coordinator authenticated the call
-// with a worker certificate or the peer token. A call let through only because
-// the peer token is not required is not authenticated, so a handler that hands
-// out a credential can refuse it even when coordinator.require_token is off.
-func CallerAuthenticated(ctx context.Context) bool {
+// callerAuthenticated reports whether the call passed the peer token check
+// with a worker certificate, the coordinator's peer token, or a client
+// certificate that peer.client_ca_file verified.
+func callerAuthenticated(ctx context.Context) bool {
 	authenticated, _ := ctx.Value(peerAuthenticatedKey{}).(bool)
 	return authenticated
 }
 
-// authorize checks the credential of a call and returns a context that marks
-// it authenticated when it carried a worker certificate or a matching peer
-// token.
+// authorize checks the credential of a call. The context it returns satisfies
+// callerAuthenticated when the call proved one.
 func (a *PeerTokenAuth) authorize(ctx context.Context, method string) (context.Context, error) {
 	// Health probes carry no data and answer whatever credential they
 	// come with, so a removed worker learns of its removal from its real
@@ -303,7 +301,27 @@ func (a *PeerTokenAuth) authorize(ctx context.Context, method string) (context.C
 		return ctx, reasonedRefusal(codes.Unauthenticated, reasonPeerAuthMissing, peerTokenMissingMessage)
 	}
 	a.warn(ctx, method, got != "")
+	if a.verifiedOwnCertificate(ctx) {
+		return withPeerAuthenticated(ctx), nil
+	}
 	return ctx, nil
+}
+
+// verifiedOwnCertificate reports whether the connection of the call verified a
+// client certificate that the peer CA did not sign. Only peer.client_ca_file
+// verifies one. It names no worker and does not replace the peer token.
+func (a *PeerTokenAuth) verifiedOwnCertificate(ctx context.Context) bool {
+	p, ok := peer.FromContext(ctx)
+	if !ok {
+		return false
+	}
+	info, ok := p.AuthInfo.(credentials.TLSInfo)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(info.State.VerifiedChains, func(chain []*x509.Certificate) bool {
+		return len(chain) > 0 && !chain[len(chain)-1].Equal(a.workerCA)
+	})
 }
 
 // workerCertificate returns the client certificate of a call over TLS when

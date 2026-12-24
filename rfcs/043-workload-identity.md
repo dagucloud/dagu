@@ -99,8 +99,8 @@ prints the cloud side, ready to apply.
 
 Promised:
 
-- The private signing key never leaves the data directory. Workers, Dagu
-  Cloud, and steps on workers never receive it.
+- Dagu sends the private signing key nowhere: not to a worker, not to Dagu
+  Cloud, and not to a step. This keeps no DAG author from it (see below).
 - A token is minted only for a step or a secret of a run whose DAG names
   the identity, inline or through a connection of the run's namespace.
 - `sub` is derived from the run's records, never from a value the step or
@@ -114,13 +114,12 @@ Promised:
 Not promised:
 
 - **Separation between DAG authors on one server.** A server and its
-  workers are one trust domain. On a server that runs steps locally, the
-  admin and any DAG author can read the signing key. Moving runs to workers
-  does not separate authors: a worker's labels are not bound to its
-  certificate, and a step runs as the worker's user and can read the
-  worker's credential, so an author can claim another DAG's run and get its
-  token. Separate teams need separate servers. See
-  [Trust boundary](#trust-boundary).
+  workers are one trust domain, and any DAG author can get the signing key,
+  also when every run goes to workers. Moving runs to workers does not
+  separate authors: a worker's labels are not bound to its certificate, and
+  a step runs as the worker's user and can read the worker's credential, so
+  an author can claim another DAG's run and get its token. Separate teams
+  need separate servers. See [Trust boundary](#trust-boundary).
 - **Protection from a compromised worker that joined with the peer
   token.** It can get any token that its coordinator can mint.
 - **Short life of the cloud's credentials.** The cloud decides how long
@@ -444,11 +443,11 @@ new RPC, `MintIdentityToken`.
 
 - **Authorization** is that of `ResolveConnectionToken`: the attempt was
   dispatched to this worker, proven by its claim token or worker
-  certificate. On top of that, the coordinator mints a token only for a
-  caller it authenticated, a worker certificate or the peer token, whatever
-  `coordinator.require_token` says: a claim token proves no credential when
-  the peer token is not required, since whoever reaches the port can claim a
-  run.
+  certificate. On top of that, the caller must prove a credential, whatever
+  `coordinator.require_token` says: a worker certificate, the peer token, or
+  a client certificate that `peer.client_ca_file` verified. A claim token
+  proves none when the peer token is not required, since whoever reaches the
+  port can claim a run.
 - **Per step,** as Spec 103 fetches a step's secrets: the DAG snapshot's
   step names or inherits the identity, and neither the attempt nor the
   step has a final status. A secret's request names no step and needs only
@@ -763,8 +762,13 @@ connections.
   its coordinator can mint.** All workers and the server share that
   credential, so a compromised worker can start any DAG, be given the run,
   and get its tokens. The same holds for an inline spec in any namespace,
-  or with any workspace label. A coordinator that accepts calls without
-  the token trusts everyone who reaches its port.
+  or with any workspace label. A coordinator that accepts calls without a
+  credential trusts everyone who reaches its port: such a caller gets no
+  token itself, but can dispatch a DAG to a worker that does. Identities
+  with workers need `coordinator.require_token: true`, or own certificates
+  with `peer.client_ca_file`. Then every holder of a certificate from that
+  CA is trusted like a worker on the peer token, so the CA should sign for
+  Dagu only.
 - **With a worker certificate (Spec 108), a worker gets tokens only for
   the runs that it holds** and for the child runs that those call by a name
   spelled out in the DAG. It cannot start a run to get an identity. It can

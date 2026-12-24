@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
@@ -138,7 +139,15 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 func (c *Coordinator) start(t *testing.T, listener net.Listener) {
 	t.Helper()
 
-	grpcServer := grpc.NewServer()
+	// As in the coordinator command: workers of the test send the peer token,
+	// and calls without one pass.
+	token, err := coordinator.LoadOrCreatePeerToken(peerTokenFile(c.Config.Paths.DataDir))
+	require.NoError(t, err)
+	auth := coordinator.NewPeerTokenAuth(token, false, false)
+	grpcServer := grpc.NewServer(
+		grpc.ChainUnaryInterceptor(auth.UnaryInterceptor()),
+		grpc.ChainStreamInterceptor(auth.StreamInterceptor()),
+	)
 	healthServer := health.NewServer()
 	grpc_health_v1.RegisterHealthServer(grpcServer, healthServer)
 
@@ -278,7 +287,13 @@ func (c *Coordinator) GetCoordinatorClient(t *testing.T) coordinator.Client {
 func CoordinatorClientConfig(dataDir string) *coordinator.Config {
 	config := coordinator.DefaultConfig()
 	config.WorkspaceBundleDir = workspacebundle.StoreDir(dataDir)
+	config.TokenFile = peerTokenFile(dataDir)
 	return config
+}
+
+// peerTokenFile is where a coordinator with dataDir keeps its peer token.
+func peerTokenFile(dataDir string) string {
+	return filepath.Join(dataDir, "coordinator", "peer-token")
 }
 
 // Handler returns the coordinator handler for direct testing

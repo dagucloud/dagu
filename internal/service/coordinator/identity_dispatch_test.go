@@ -78,7 +78,7 @@ func (f *identityFixture) withCertificate(t *testing.T) *identityFixture {
 func (f *identityFixture) certificateContext(id string) context.Context {
 	leaf := &x509.Certificate{Subject: pkix.Name{CommonName: id}, NotAfter: time.Now().Add(time.Hour)}
 	call, _ := peer.FromContext(workerCertificateContext(leaf, f.h.peerCA))
-	return peer.NewContext(f.ctx, call)
+	return withPeerAuthenticated(peer.NewContext(f.ctx, call))
 }
 
 // startWith starts task from the server on a worker with the certificate id.

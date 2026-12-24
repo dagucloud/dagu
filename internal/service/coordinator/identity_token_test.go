@@ -82,8 +82,8 @@ type identityFixture struct {
 	ctx   context.Context
 	conns connection.Store
 	runs  *persis.DAGRunRepository
-	// worker is the context of the calls of identityWorker: ctx, for a worker
-	// on the peer token, unless withCertificate gave it a certificate.
+	// worker is the context of the calls of identityWorker, a worker on the
+	// peer token unless withCertificate gave it a certificate.
 	worker context.Context
 	keys   *identitytest.KeyStore
 	// logs is all that the calls with ctx log.
@@ -97,8 +97,8 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 	registerCommandExecutorCapsForCoordinatorTest()
 	f := &identityFixture{logs: &bytes.Buffer{}, dags: t.TempDir(), keys: &identitytest.KeyStore{}}
 	f.ctx = logger.WithLogger(t.Context(), logger.NewLogger(logger.WithDebug(), logger.WithQuiet(), logger.WithWriter(f.logs)))
-	// The default worker reaches the coordinator with the peer token, which the
-	// interceptor marks on the context.
+	// The handler is called without the peer token check, which marks the
+	// calls of a worker on the peer token. TestMintIdentityTokenCallers covers it.
 	f.worker = withPeerAuthenticated(f.ctx)
 	f.writeDAG(t, "etl/backup.yaml", backupDAG)
 
@@ -340,27 +340,6 @@ func TestMintIdentityToken(t *testing.T) {
 	assert.NotContains(t, f.logs.String(), resp.GetToken())
 }
 
-// The coordinator mints no token for a caller it did not authenticate, even
-// one that holds a run's claim token, since a claim proves no credential when
-// the peer token is not required.
-func TestMintIdentityTokenUnauthenticated(t *testing.T) {
-	t.Parallel()
-	f := newIdentityFixture(t)
-	run := f.start(t, f.backupTask())
-	run.report(t, ir.Running, node("upload", ir.NodeRunning, 2))
-
-	req := &coordinatorv1.MintIdentityTokenRequest{
-		Provider: "aws", StepName: "upload", StepRetry: 2,
-		WorkerId: identityWorker, AttemptKey: run.task.AttemptKey, AttemptId: run.task.AttemptId, ClaimToken: run.task.ClaimToken,
-	}
-	// f.ctx carries neither a worker certificate nor the peer-token mark, as a
-	// caller that reached the port with coordinator.require_token off.
-	_, err := f.h.MintIdentityToken(f.ctx, req)
-	require.Error(t, err)
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.Contains(t, status.Convert(err).Message(), "holds a certificate or sends the peer token")
-}
-
 // A secret's request names no step. It gets the identity that the secret
 // names and that of the DAG, but not one that only a step names.
 func TestMintIdentityTokenSecret(t *testing.T) {
@@ -475,7 +454,7 @@ func TestMintIdentityTokenCaller(t *testing.T) {
 			WorkerId: identityWorker, AttemptKey: run.task.AttemptKey, AttemptId: run.task.AttemptId, ClaimToken: run.task.ClaimToken,
 		}
 		change(req)
-		resp, err := f.h.MintIdentityToken(f.ctx, req)
+		resp, err := f.h.MintIdentityToken(f.worker, req)
 		assert.Equal(t, codes.PermissionDenied, status.Code(err), name)
 		assert.Nil(t, resp, name)
 	}
