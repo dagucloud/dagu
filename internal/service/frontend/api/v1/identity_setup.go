@@ -38,7 +38,8 @@ var inlineSubjectNote = api.IdentitySetupNote{
 	Code: api.IdentitySetupNoteCodeInlineSubject,
 	Message: "The sub holds only the name of this DAG, since its file is outside the DAG directory. " +
 		"Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. " +
-		"For a sub that names the file, keep the file or a link to it in the DAG directory.",
+		"For a sub that names the file, keep the file or a link to it in the DAG directory. " +
+		"Whoever can write DAGs on this server can still get a token with that sub.",
 }
 
 // errNoIdentityKey is why a caller who may not create the server's first key
