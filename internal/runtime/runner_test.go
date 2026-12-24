@@ -3596,6 +3596,7 @@ func TestRunner_SignalHandling(t *testing.T) {
 
 		start := time.Now()
 		result := plan.assertRun(t, ir.Aborted)
+		elapsed := time.Since(start)
 
 		// Wait for signal completion
 		select {
@@ -3605,7 +3606,7 @@ func TestRunner_SignalHandling(t *testing.T) {
 			t.Fatal("Signal handling did not complete in time")
 		}
 
-		assert.Less(t, time.Since(start), stepDuration, "the signal must end the step")
+		assert.Less(t, elapsed, stepDuration, "the signal must end the step")
 
 		result.assertNodeStatus(t, "1", ir.NodeAborted)
 		result.assertNodeStatus(t, "2", ir.NodeNotStarted)
