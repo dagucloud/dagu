@@ -5781,6 +5781,14 @@ func TestHandler_ReportStatus(t *testing.T) {
 		require.Equal(t, codes.InvalidArgument, st.Code())
 	})
 
+	t.Run("EmptyStatusReturnsError", func(t *testing.T) {
+		t.Parallel()
+		h := NewHandler(HandlerConfig{DAGRunRepository: newMockDAGRunStore().repository})
+
+		_, err := h.ReportStatus(t.Context(), &coordinatorv1.ReportStatusRequest{Status: &coordinatorv1.DAGRunStatusProto{}})
+		require.Equal(t, codes.InvalidArgument, status.Code(err))
+	})
+
 	t.Run("NilDAGRunRepositoryReturnsError", func(t *testing.T) {
 		t.Parallel()
 

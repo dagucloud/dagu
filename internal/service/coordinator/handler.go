@@ -785,6 +785,11 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if req.Task.AttemptId != "" && !dispatchAttemptIDPattern.MatchString(req.Task.AttemptId) {
 		return nil, status.Error(codes.InvalidArgument, "invalid task.AttemptId")
 	}
+	if req.Task.PreviousStatus != nil {
+		if _, err := convert.ProtoToDAGRunStatus(req.Task.PreviousStatus); err != nil {
+			return nil, status.Error(codes.InvalidArgument, "invalid previous status of the task: "+err.Error())
+		}
+	}
 	if err := h.ensureWorkspaceBundle(ctx, req.Task); err != nil {
 		return nil, err
 	}
@@ -1096,7 +1101,7 @@ func taskDefinitionLoadOptionsWithParams(task *coordinatorv1.Task) ([]spec.LoadO
 		if err != nil {
 			return nil, fmt.Errorf("decode previous task status: %w", err)
 		}
-		if previousStatus != nil && len(previousStatus.ParamsList) > 0 {
+		if len(previousStatus.ParamsList) > 0 {
 			loadOpts = append(loadOpts, spec.WithParams(spec.QuoteRuntimeParams(previousStatus.ParamsList, nil)))
 		}
 	}
@@ -1176,7 +1181,7 @@ func queueDispatchStatusForTask(task *coordinatorv1.Task) (*ir.DAGRunStatus, err
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode previous task status: %w", err)
 	}
-	if status == nil || status.Status != ir.Queued {
+	if status.Status != ir.Queued {
 		return nil, nil
 	}
 	return status, nil
@@ -1830,9 +1835,6 @@ func retriedStatus(task *coordinatorv1.Task) (*ir.DAGRunStatus, error) {
 	previous, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
 	if err != nil {
 		return nil, fmt.Errorf("decode previous task status: %w", err)
-	}
-	if previous == nil {
-		return &ir.DAGRunStatus{}, nil
 	}
 	return previous, nil
 }
@@ -4212,7 +4214,7 @@ func withChatStepMessages(ctx context.Context, attempt dagrun.Attempt, task *coo
 		return nil
 	}
 	previous, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
-	if err != nil || previous == nil {
+	if err != nil {
 		return err
 	}
 	if err := readChatStepMessages(ctx, attempt, previous); err != nil {
