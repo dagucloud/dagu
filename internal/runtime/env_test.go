@@ -334,15 +334,20 @@ func TestSandboxShell(t *testing.T) {
 	t.Setenv("DAGU_DEFAULT_SHELL", "")
 
 	for _, tc := range []struct {
-		name, yaml string
-		want       []string
+		name, base, yaml string
+		want             []string
 	}{
 		{name: "NoShell", yaml: "steps:\n  - run: echo ok\n", want: []string{runtime.SandboxDefaultShell}},
 		{name: "ShellArgs", yaml: "shell_args: [-e]\nsteps:\n  - run: echo ok\n", want: []string{runtime.SandboxDefaultShell, "-e"}},
 		{name: "DAGShell", yaml: "shell: bash -e\nsteps:\n  - run: echo ok\n", want: []string{"bash", "-e"}},
+		{name: "DAGShellWithBase", base: "env: [{ A: b }]\n", yaml: "shell: bash -e\nsteps:\n  - run: echo ok\n", want: []string{"bash", "-e"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			loaded, err := spec.LoadYAML(context.Background(), []byte(tc.yaml))
+			var opts []spec.LoadOption
+			if tc.base != "" {
+				opts = append(opts, spec.WithBaseConfigContent([]byte(tc.base)))
+			}
+			loaded, err := spec.LoadYAML(context.Background(), []byte(tc.yaml), opts...)
 			require.NoError(t, err)
 			data, err := json.Marshal(loaded)
 			require.NoError(t, err)
