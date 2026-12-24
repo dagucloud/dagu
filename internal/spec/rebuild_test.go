@@ -439,6 +439,74 @@ steps:
 	assert.Contains(t, restored.Env, "SNAPSHOT_ONLY=kept")
 }
 
+// The captured env is stored with a run, so it holds no value of a variable that
+// an env secret reads, whichever entry takes it. The other entries stay.
+func TestCapturedEnvHoldsNoEnvSecret(t *testing.T) {
+	const value = "s3cret-value"
+	t.Setenv("DB_PW", value)
+	t.Setenv("DB_HOST", "db1")
+
+	const secret = "secrets: [{name: PW, provider: env, key: DB_PW}]\n"
+	const steps = "steps: [{run: 'true'}]\n"
+	for name, tc := range map[string]struct {
+		base     string
+		dag      string
+		buildEnv map[string]string
+		want     map[string]string
+	}{
+		"Copy":       {dag: secret + "env: [{COPY: '${DB_PW}'}, {HOST: '${DB_HOST}'}]\n", want: map[string]string{"HOST": "db1"}},
+		"Part":       {dag: secret + "env: [{URL: 'u:${env.DB_PW}@${DB_HOST}'}, {CHAIN: 'x-${URL}'}]\n"},
+		"BaseEntry":  {base: secret + "env: [{COPY: '${DB_PW}'}, {HOST: '${DB_HOST}'}]\n", want: map[string]string{"HOST": "db1"}},
+		"BaseSecret": {base: secret, dag: "env: [{COPY: '${DB_PW}'}]\n"},
+		"DAGSecret":  {base: "env: [{COPY: '${DB_PW}'}]\n", dag: secret},
+		// The secret can read an entry of the DAG.
+		"KeyEntry": {
+			dag:  "secrets: [{name: PW, provider: env, key: KEY}]\nenv: [{KEY: '${DB_PW}'}, {HOST: '${DB_HOST}'}]\n",
+			want: map[string]string{"HOST": "db1"},
+		},
+		// A process hands its env to the one that it starts.
+		"HandedOn": {dag: secret, buildEnv: map[string]string{"COPY": value, "HOST": "db1"}, want: map[string]string{"HOST": "db1"}},
+		"NoSecret": {dag: "env: [{HOST: '${DB_HOST}'}]\n", want: map[string]string{"HOST": "db1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := []spec.LoadOption{spec.WithBaseConfigContent([]byte(tc.base))}
+			if tc.buildEnv != nil {
+				opts = append(opts, spec.WithBuildEnvSnapshot(buildenv.Snapshot{Env: tc.buildEnv}))
+			}
+			dag, err := spec.LoadYAML(t.Context(), []byte(tc.dag+steps), opts...)
+			require.NoError(t, err)
+
+			assert.Equal(t, len(tc.want), len(dag.PresolvedBuildEnv))
+			for key, want := range tc.want {
+				assert.Equal(t, want, dag.PresolvedBuildEnv[key])
+			}
+			stored, err := json.Marshal(dag)
+			require.NoError(t, err)
+			assert.NotContains(t, string(stored), value)
+		})
+	}
+}
+
+// A rebuild resolves an entry with a secret again, and drops the value that an
+// older version stored.
+func TestRebuildFromYAMLDropsCapturedEnvSecret(t *testing.T) {
+	t.Setenv("DB_PW", "s3cret-value")
+
+	dag := &ir.DAG{
+		Name: "stored-secret",
+		YamlData: []byte(`
+secrets: [{name: PW, provider: env, key: DB_PW}]
+env: [{COPY: "${DB_PW}"}, {HOST: "${DB_HOST}"}]
+steps: [{run: "true"}]
+`),
+		PresolvedBuildEnv: map[string]string{"COPY": "s3cret-value", "HOST": "db1"},
+	}
+	restored, err := spec.RebuildFromYAML(t.Context(), dag)
+	require.NoError(t, err)
+	assert.Subset(t, restored.Env, []string{"COPY=s3cret-value", "HOST=db1"})
+	assert.Equal(t, map[string]string{"HOST": "db1"}, restored.PresolvedBuildEnv)
+}
+
 // The params whose eval waits for the run get their values from its dates
 // and context, and so do the env entries and later params that read them.
 func TestEvaluateDeferredParams(t *testing.T) {
