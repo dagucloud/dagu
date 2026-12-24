@@ -376,11 +376,14 @@ sandbox-vm: sandbox-vm-helper sandbox-init
 
 # sandbox-vm-helper builds the helper that starts the VM of a sandbox, signed
 # ad hoc with the entitlement that the Virtualization framework requires.
+SANDBOX_VM_HELPER_BUILD=swift build -c release --package-path internal/sandbox/vm/helper \
+	--scratch-path ${LOCAL_DIR}/sandbox-vm-helper
 .PHONY: sandbox-vm-helper
 sandbox-vm-helper:
 	@printf '%b\n' "${COLOR_GREEN}Building the helper of sandbox VMs...${COLOR_RESET}"
 	@mkdir -p ${BIN_DIR}
-	@swiftc -O -target arm64-apple-macos12.0 -o ${BIN_DIR}/dagu-sandbox-vm internal/sandbox/vm/helper/main.swift
+	@${SANDBOX_VM_HELPER_BUILD}
+	@cp "$$(${SANDBOX_VM_HELPER_BUILD} --show-bin-path)/dagu-sandbox-vm" ${BIN_DIR}/dagu-sandbox-vm
 	@codesign --force --sign - --options runtime \
 		--entitlements internal/sandbox/vm/helper/entitlements.plist ${BIN_DIR}/dagu-sandbox-vm
 

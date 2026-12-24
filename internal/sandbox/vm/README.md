@@ -60,6 +60,14 @@ The helper answers each line with one line on standard output: `{}`, or
 `wire.ShareRoot` under its name, and a command can use it. A name is shared
 once, and a share stays until the VM ends.
 
+The path is absolute and holds no symbolic link, or the helper refuses it.
+A program in a sandbox can make links in a shared folder, and a link would
+lead a later share to any folder of the Mac. The owner resolves the links of
+its own paths, such as `/tmp`, which leads to `/private/tmp`, but never one
+below a folder that a sandbox can write to. The share keeps the folder that
+the path named at the request, wherever it moves later. A folder on a volume
+without lasting inode numbers, such as FAT or exFAT, cannot be shared.
+
 Only folders can be shared. A file that a command needs, such as the one that
 `DAGU_OUTPUT_FILE` names, cannot be shared alone.
 
@@ -79,6 +87,9 @@ the next start, and what was not written to the disk yet is lost.
 
 The helper exits with 1 and a message on standard error when it cannot start
 the VM, when the VM fails, or when the guest restarted.
+
+`swift test --package-path internal/sandbox/vm/helper` runs the tests of the
+helper, which need no VM.
 
 ## The guest kernel
 

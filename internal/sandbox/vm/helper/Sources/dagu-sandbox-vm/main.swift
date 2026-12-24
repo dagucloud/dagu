@@ -33,6 +33,11 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
+/// systemError returns the message of errno.
+func systemError() -> String {
+    String(cString: strerror(errno))
+}
+
 /// Options are the arguments of the helper.
 struct Options {
     var kernel = ""
@@ -296,15 +301,11 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
     func share(_ request: ShareRequest) throws {
         guard shared[request.name] == nil else { throw Failure("the name \(request.name) is shared already") }
         try VZMultipleDirectoryShare.validateName(request.name)
-        var isDirectory: ObjCBool = false
-        guard request.path.hasPrefix("/"), FileManager.default.fileExists(atPath: request.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
-            throw Failure("\(request.path) is not the absolute path of a folder")
-        }
+        let folder = try pinFolder(request.path)
         guard let device = vm.directorySharingDevices.first as? VZVirtioFileSystemDevice else {
             fail("the VM has no file system device")
         }
-        shared[request.name] = VZSharedDirectory(url: URL(fileURLWithPath: request.path), readOnly: false)
+        shared[request.name] = VZSharedDirectory(url: folder, readOnly: false)
         device.share = VZMultipleDirectoryShare(directories: shared)
     }
 

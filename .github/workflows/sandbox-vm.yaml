@@ -94,6 +94,9 @@ jobs:
       - name: Build
         run: make sandbox-vm-helper
 
+      - name: Test
+        run: swift test --package-path internal/sandbox/vm/helper --scratch-path .local/sandbox-vm-helper
+
       - name: Check the signature
         run: |
           codesign --verify --strict .local/bin/dagu-sandbox-vm
