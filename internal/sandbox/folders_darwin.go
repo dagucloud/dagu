@@ -19,14 +19,14 @@ const (
 	shareFlags = unix.O_RDONLY | unix.O_NONBLOCK
 )
 
-func devOf(st *unix.Stat_t) uint64 { return uint64(uint32(st.Dev)) }
+func devOf(st *unix.Stat_t) uint64 { return uint64(uint32(st.Dev)) } //nolint:gosec // dev_t names a device: the conversion keeps its 32 bits
 
 // pathOf returns the one path that the system gives the open file fd, which a
 // walk reached by path: names in another case lead to the same folder, and
 // so does a path below /System/Volumes/Data.
 func pathOf(fd int, path string) (string, error) {
 	var buf [unix.PathMax]byte
-	_, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(fd), unix.F_GETPATH, uintptr(unsafe.Pointer(&buf[0]))) //nolint:gosec // F_GETPATH takes the address of its buffer
+	_, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(fd), unix.F_GETPATH, uintptr(unsafe.Pointer(&buf[0]))) //nolint:gosec,staticcheck // F_GETPATH takes the address of its buffer, which no fcntl wrapper of x/sys/unix passes
 	if errno != 0 {
 		return "", &os.PathError{Op: "fcntl", Path: path, Err: errno}
 	}
