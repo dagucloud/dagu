@@ -97,10 +97,10 @@ func (f *diagnosisFixture) diagnose(t *testing.T, ref ir.DAGRunRef) map[string]a
 	return structuredMap(t, result)["data"].(map[string]any)
 }
 
-// diagnosisStep returns a step that ended with status and references the
-// given child runs.
+// diagnosisStep returns a step that started, ended with status, and references
+// the given child runs.
 func diagnosisStep(name string, status ir.NodeStatus, errText string, children ...ir.DAGRunRef) *ir.Node {
-	node := &ir.Node{Step: ir.Step{Name: name}, Status: status, Error: errText}
+	node := &ir.Node{Step: ir.Step{Name: name}, Status: status, Error: errText, StartedAt: "2026-03-13T10:00:00Z"}
 	for _, child := range children {
 		node.SubRuns = append(node.SubRuns, ir.SubDAGRun{DAGRunID: child.ID, DAGName: child.Name})
 	}

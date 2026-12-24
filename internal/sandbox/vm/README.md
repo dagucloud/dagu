@@ -55,8 +55,11 @@ dagu-sandbox-vm --kernel vm-kernel --initrd vm-initrd \
 | `--host` | Each stream that init opens at `wire.HostPort` joins a new connection to this socket |
 | `--console` | The stream that init opens at `wire.ConsolePort` joins a connection to this socket |
 
-The owner serves the `--host` streams as those that init asks for at `wire.HostFD`
-under gVisor: package `guest` describes how. Each starts with a hello. The
+The first `--host` stream is the control stream, which init opens once it
+serves, before any program of the sandbox can run: the owner waits for it to
+know that the VM started. The owner serves the others as those that init asks
+for at `wire.HostFD` under gVisor: package `guest` describes how. Each starts
+with a hello. The
 guest has at most 2048 streams open at once, twice the connections that
 package `egress` allows. The helper refuses more, and says so once on
 standard error. A stream ends when both of its sides ended, or when the owner
@@ -118,6 +121,15 @@ In a shared folder, what the guest writes belongs to the user that runs the
 helper, and the guest sees every file as root's. A change of owner in the
 guest changes nothing.
 
+## Saving
+
+What the sandbox writes reaches the disk once the guest writes it there,
+which Linux does once it is half a minute old. To save an idle sandbox, the owner
+sends `Sync` on the control stream. Init has Linux write all that it holds
+of the disk (`syncfs`), and answers with `Synced` and the error, if any. The
+helper attaches the disk with full synchronization, so what the guest wrote
+is on the disk of the Mac then, and a kill of the VM loses none of it.
+
 ## Limits
 
 The memory of the sandbox is that of the VM. Init runs each command in a
@@ -125,7 +137,11 @@ cgroup of its own, below one whose memory is what the VM has once init runs,
 less 8 MiB for init and the kernel. When the commands run out of it, the
 kernel kills one of their processes, and init tells the host, which names the
 limit in the log of the step. When files in memory, which no kill frees,
-leave the commands less than 8 MiB, init ends the sandbox.
+leave the commands less than 8 MiB, init sends `MemoryHeld` on the control
+stream. The owner names the limit in the logs of the steps, and stops the VM
+as below. A command whose process the kernel killed then tells the host how
+it ended only once the host began the stop, so that the command hears of the
+end, and the next command of its step waits for the next start.
 
 The disk of the sandbox is that of the VM, with what ext4 takes of it. While
 a command runs, init measures the space left every 100 ms. Below 1 MiB, the
@@ -135,11 +151,14 @@ disk counts as full, and the host names the limit in the log of the step.
 
 | The owner | The VM |
 | --- | --- |
-| Closes the console | Init ends every process, makes its disk read-only, which writes it, and powers off. The helper exits with 0. A VM that has not powered off after 30 seconds is killed |
+| Closes the console | Init ends every process, and makes its disk read-only, which writes it. It sends `Stopped` on the control stream, with the error of the write, if any, and powers off once the owner closed that stream, or after a second: the power off could lose `Stopped` on its way. The helper exits with 0. A VM that has not powered off after 30 seconds is killed |
 | Closes standard input, or goes away, even by `kill -9` | Ends at once, and the helper exits with 0 or is gone |
 
-A VM that ended at once has its disk as after a power loss. ext4 recovers at
-the next start, and what was not written to the disk yet is lost.
+The owner takes the files of a VM as saved only after `Stopped` without an
+error. A control stream that ends before `Stopped`, or breaks the protocol,
+ends the VM at once, since the owner would hear of no save and no stop. A VM
+that ended at once has its disk as after a power loss. ext4 recovers at the
+next start, and what was not written to the disk yet is lost.
 
 The helper exits with 1 and a message on standard error when it cannot start
 the VM, when the VM fails, when the guest restarted, or when the guest did

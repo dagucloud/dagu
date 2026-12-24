@@ -101,7 +101,9 @@ func run() error {
 	// network writes. Otherwise init would fail, and the VM restart.
 	if guest != nil {
 		s.limits = guest.limits
-		go guest.serveConsole()
+		if err := guest.serve(); err != nil {
+			return err
+		}
 	}
 	return s.serve()
 }

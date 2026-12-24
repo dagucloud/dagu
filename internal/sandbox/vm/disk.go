@@ -43,7 +43,7 @@ func prepareDisk(ctx context.Context, dir string, size int64) (disk, error) {
 	path := filepath.Join(dir, diskFile)
 	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // in the folder of the sandbox
 	if errors.Is(err, fs.ErrNotExist) {
-		return newDisk(dir, size, nil)
+		return newDisk(dir, size)
 	}
 	if err != nil {
 		return disk{}, err
@@ -64,7 +64,12 @@ func prepareDisk(ctx context.Context, dir string, size int64) (disk, error) {
 		if err := os.Remove(path); err != nil {
 			return disk{}, err
 		}
-		return newDisk(dir, size, damage)
+		d, err := newDisk(dir, size)
+		if err != nil {
+			return disk{}, discardedError(damage, err)
+		}
+		d.discarded = damage
+		return d, nil
 	}
 	switch {
 	case info.Size() > size:
@@ -79,9 +84,8 @@ func prepareDisk(ctx context.Context, dir string, size int64) (disk, error) {
 }
 
 // newDisk makes a new disk of size bytes in dir, which stays sparse until
-// init formats it, after discarded, why the disk of an earlier start was
-// deleted, or nil.
-func newDisk(dir string, size int64, discarded error) (disk, error) {
+// init formats it.
+func newDisk(dir string, size int64) (disk, error) {
 	path := filepath.Join(dir, newDiskFile)
 	// One that a start left, which the VM may not have formatted.
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -98,7 +102,14 @@ func newDisk(dir string, size int64, discarded error) (disk, error) {
 	if err != nil {
 		return disk{}, fmt.Errorf("give the disk of the sandbox %s: %w", sandbox.FormatSize(size), err)
 	}
-	return disk{path: path, discarded: discarded}, nil
+	return disk{path: path}, nil
+}
+
+// discardedError adds to err, which failed the start of a sandbox with a new
+// disk, why Dagu deleted the disk of an earlier start: no later start can
+// tell of it.
+func discardedError(discarded, err error) error {
+	return fmt.Errorf("from its image, since Dagu deleted the kept files of the sandbox (%v): %w", discarded, err)
 }
 
 // awaitUnlocked waits until no VM has the disk f, until ctx is done: a VM

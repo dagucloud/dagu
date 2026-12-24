@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -362,13 +363,14 @@ func TestNewBuild(t *testing.T) {
 
 // TestKillOwner checks that a kill of the owner leaves no process of the
 // sandbox, fails the command that ran, and that the next step gets the
-// sandbox with the files that it kept, as afterOwnerKill tells.
+// sandbox with the files that it kept, as afterOwnerKill tells, and hears
+// that they may lack changes.
 func TestKillOwner(t *testing.T) {
 	requireHost(t)
 	req := named("kill-owner")
 	sb := open(t, req)
 	mustSh(t, sb, "echo kept > /root/file")
-	closeAndKeep(t, sb, namedDir("kill-owner"))
+	closeAndSave(t, sb, namedDir("kill-owner"))
 
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
@@ -381,8 +383,12 @@ func TestKillOwner(t *testing.T) {
 	eventually(t, 10*time.Second, func() bool { return len(sandboxProcesses(namedDir("kill-owner"))) == 0 },
 		"no process of the sandbox is left")
 
+	var log syncBuffer
+	req.Log = &log
 	next := open(t, req)
 	defer func() { _ = next.Close() }()
+	assert.Contains(t, log.String(),
+		"The sandbox has the files that it kept, which may lack changes that steps made to them: the sandbox ended before Dagu saved them")
 	assert.Contains(t, afterOwnerKill, mustSh(t, next, "cat /root/file"))
 }
 
@@ -441,11 +447,16 @@ func TestRunSandbox(t *testing.T) {
 
 // TestMemoryLimit checks that a process that takes the sandbox over its
 // memory is killed, that the error of its command names the limit, and
-// that the sandbox ends when the memory stays over it.
+// that the sandbox ends when the memory stays over it, with its files
+// saved but those in memory. The next command waits for the end.
 func TestMemoryLimit(t *testing.T) {
 	requireHost(t)
 	req := named("memory")
 	req.Sandbox.Memory = 256 << 20
+	req.Sandbox.Disk = 2 << 30
+	dir := namedDir("memory")
+	var log syncBuffer
+	req.Log = &log
 	sb := open(t, req)
 	defer func() { _ = sb.Close() }()
 	// The shell grows by 8 MiB at a time.
@@ -457,22 +468,32 @@ func TestMemoryLimit(t *testing.T) {
 	}
 	assert.Equal(t, "alive", mustSh(t, sb, "echo alive"))
 
-	// Files in memory are no process to kill.
-	_, err = sh(t, sb, "mkdir /mnt/fill && mount -t tmpfs -o size=1g tmpfs /mnt/fill && "+
-		"dd if=/dev/zero of=/mnt/fill/x bs=1M count=300 2>/dev/null; sleep 60")
+	// Files in memory are no process to kill, so the sandbox ends. It saves
+	// first what no save holds yet: /root/file, and a large file, which
+	// makes the save at the limit of gVisor last.
+	mustSh(t, sb, "head -c 1048576000 /dev/urandom > /root/big && echo kept > /root/file")
+	err = fillMemory(t, sb, 1, 300)
 	require.Error(t, err)
 	for _, text := range memoryEnd {
 		assert.Contains(t, err.Error(), text)
 	}
-	eventually(t, 30*time.Second, func() bool { return len(sandboxProcesses(namedDir("memory"))) == 0 },
-		"the sandbox ended")
-	// No command ran when the sandbox ended, so the test cannot know when
-	// the owner saw the end. A command just before fails as one in a
-	// sandbox that ends does.
-	eventually(t, 10*time.Second, func() bool {
-		out, err := sh(t, sb, "test -e /mnt/fill/x || echo empty")
-		return err == nil && out == "empty\n"
-	}, "the next command started the sandbox again, without the files in memory")
+	awaitLimitEnd(t, dir)
+	// The next command waits for the end, and starts the sandbox again
+	// without the files in memory.
+	assert.Equal(t, "kept 1048576000 empty",
+		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) $(test -e /mnt/fill/1 || echo empty)"))
+	assert.NotContains(t, log.String(), "may lack changes")
+}
+
+// fillMemory runs a command in sb whose writers each write mib MiB to a
+// file in /mnt/fill, a file system in memory, at once, and then sleeps. It
+// returns the error of the command.
+func fillMemory(t *testing.T, sb *owner.Sandbox, writers, mib int) error {
+	t.Helper()
+	_, err := sh(t, sb, fmt.Sprintf("mkdir -p /mnt/fill && mount -t tmpfs -o size=1g tmpfs /mnt/fill && "+
+		"for i in $(seq %d); do dd if=/dev/zero of=/mnt/fill/$i bs=1M count=%d 2>/dev/null & done; wait; sleep 60",
+		writers, mib))
+	return err
 }
 
 // TestDiskLimit checks that a write past the disk of the sandbox fails as
@@ -510,7 +531,7 @@ func TestSmallerDisk(t *testing.T) {
 	req := named("smaller-disk")
 	sb := open(t, req)
 	mustSh(t, sb, "dd if=/dev/zero of=/root/big bs=1M count=100 2>/dev/null")
-	closeAndKeep(t, sb, namedDir("smaller-disk"))
+	closeAndSave(t, sb, namedDir("smaller-disk"))
 
 	smaller := req
 	smaller.Sandbox.Disk = 64 << 20

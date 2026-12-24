@@ -24,9 +24,10 @@ Implemented so far, with the switch on:
   [Images](#images), the limits of `memory` and `disk` of [Limits](#limits),
   [Hosts](#hosts) without `dagu sandbox check`, the keys `max_memory`,
   `max_disk`, and `deny_network` of [Configuration](#configuration), and the
-  errors of these. `max_disk` refuses only an image that does not fit in it. A
-  step with another `image` still replaces the sandbox, and a shared path with
-  any symbolic link is still refused.
+  errors of these. `max_disk` refuses only an image that does not fit in it.
+  A step with another `image` still replaces a named sandbox. On the paths of
+  [Files](#files), every symbolic link still counts as one in a folder that was
+  shared with a sandbox, also one that the user made.
 - `dagu dry` reports each `harness.run` step with a sandbox that the dry run
   reaches, which leaves out the handlers of failure, abort, and wait. It does
   not look for the shell and the commands of a sandboxed `run` step on the
@@ -49,7 +50,8 @@ Not implemented yet:
   [Disk Space](#disk-space).
 - [Commands](#commands), and [UI and REST API](#ui-and-rest-api).
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
-  not visible: a command still sees it below `/.dagu/shares` (#5611).
+  neither visible nor changed: a command still sees and changes it below
+  `/.dagu/shares` (#5611).
 - The sandbox programs in Dagu Desktop on Linux, beside the command line tool
   of Dagu Desktop, and in the npm package.
 
@@ -232,11 +234,16 @@ its `memory` limit keeps them too.
 
 Dagu saves the files of a sandbox when it stops or ends at its `memory` limit, and
 those of a named sandbox also once it was idle for half a minute. A sandbox that
-ends otherwise, as when Dagu is killed, or the host shuts down or loses power, can
-come back as Dagu last saved it. So does a sandbox whose files Dagu could not save:
-it has those of an earlier save, or those of its image when it has none. Files of
-the working directory are not affected. When the sandbox may lack changes that
-steps made to its files, the log of the step that starts it next says so.
+ends otherwise, as when Dagu is killed, or the host shuts down or loses power, or
+whose files Dagu could not save, comes back with these files:
+
+- On Linux, those of the last save that succeeded, or those of its image when it
+  has none.
+- On macOS, those of its disk as after a power loss, which can hold changes that
+  steps made after the last save, and lack others.
+
+Files of the working directory are not affected. When the sandbox may lack changes
+that steps made to its files, the log of the step that starts it next says so.
 
 When a step ends, Dagu ends the processes that it started, as on the host. If the
 process of a run ends without ending its steps, the commands of those steps end
@@ -273,12 +280,15 @@ The path of a working directory can pass through symbolic links of the host, as
 `/tmp` does on macOS. The command sees the folder at the path as written. A link
 that lies in a folder that Dagu shared with a sandbox before, in any run, fails
 the step, since a program in that sandbox can have made it to reach another folder
-of the host. The error names the link. A file that Dagu opens on the host for a
-sandboxed step, such as its `stdin` file or the file of its `stdout` or `stderr`,
-follows the same rule.
-
-A working directory cannot be the root folder, or `/proc`, `/sys`, `/dev`, or
-`/.dagu`, or lie in one of them.
+of the host. The error names the link. The same holds for each other path that a
+step shares, and for each file or folder that Dagu opens or creates on the host
+for a sandboxed step, such as its `stdin` file, the files of its `stdout` and
+`stderr`, and the file of an output with `from: file`. For a DAG with a sandboxed
+step, Dagu does not load a dotenv file whose path passes through such a link, and
+logs a warning. Nor does it read the file of a secret of the provider `file`
+through one, and the run fails, as for a missing file. Nor can a shared path be
+the root folder, or `/proc`, `/sys`, `/dev`, or `/.dagu`, or lie in one of them.
+Such a path fails the step.
 
 A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
@@ -582,20 +592,20 @@ These fail the step before its command runs. The error gives the reason:
 - a limit of [Configuration](#configuration) does not allow the sandbox
 - an excluded path is a file or a symbolic link
 - a named sandbox was made from another image than the one that the step names
-- the path of a working directory, or of the `stdin`, `stdout`, or `stderr` file,
-  passes through a symbolic link in a folder that was shared with a sandbox, or is
-  a path that [Files](#files) does not allow
+- a shared path, such as the working directory, or the `stdin`, `stdout`, or
+  `stderr` file passes through a symbolic link in a folder that was shared with a
+  sandbox, or is a path that [Files](#files) does not allow
 - the kept files of the sandbox cannot be read or restored, as when they do not
-  fit a smaller `disk`, or on macOS, for any smaller `disk`, or when the VM
-  cannot mount them. Dagu keeps them for a later start
+  fit a smaller `disk`, or on macOS, for any smaller `disk`, or are damaged in a
+  way that only the start of the sandbox finds. Dagu keeps them for a later start
 - a shared file on macOS is on another volume than the data directory
 - the shell or the CLI is not in the sandbox
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
 
-If the kept files of a sandbox are not as Dagu saved them, Dagu makes the sandbox
-again from its image. The step's log says so.
+If Dagu finds before the start of a sandbox that its kept files are not as Dagu
+saved them, it makes the sandbox again from its image. The step's log says so.
 
 A stop or a timeout of a step sends its signal to the processes of that step, and
 kills them after the grace period that applies on the host. The sandbox and its

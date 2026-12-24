@@ -38,6 +38,19 @@
 // init sends Dial, the host sends Answer, and if the host connected, both
 // sides then send the bytes of the connection.
 //
+// In the VM on a Mac, init opens one control stream, before any other stream
+// and before any program of the sandbox runs, so the host takes the first
+// stream for it. It carries what concerns the whole sandbox:
+//
+//	host                                  init
+//	Sync                          ->
+//	                              <-      Synced
+//	                              <-      MemoryHeld, after which the host
+//	                                      closes the console
+//	                              <-      Stopped, once the console closed
+//	closes the stream, and the VM
+//	powers off
+//
 // A message is a frame: its type in one byte, the length of its payload in
 // four bytes in big-endian order, and the payload. Each type has a limit on
 // its length, and a reader refuses a type that the other side does not send.
@@ -79,8 +92,8 @@ const (
 	// opens once, before any program of the sandbox runs, and to which it
 	// writes its log. The host writes the time to it, as WriteClock does,
 	// for init to set the clock of the VM. When the host closes it, init
-	// ends every process, writes what the VM's disk holds, and powers the VM
-	// off.
+	// ends every process, writes the VM's disk, sends Stopped on the control
+	// stream, and powers the VM off.
 	ConsolePort = 1025
 )
 
@@ -134,6 +147,8 @@ const (
 	KindSession Kind = 1
 	// KindNetwork carries one TCP connection of a program in the sandbox.
 	KindNetwork Kind = 2
+	// KindControl is the control stream of the VM on a Mac.
+	KindControl Kind = 3
 )
 
 var magic = [4]byte{'D', 'S', 'B', 'X'}
@@ -162,7 +177,7 @@ func ReadHello(r io.Reader) (Kind, error) {
 		return 0, fmt.Errorf("%w: init speaks version %d and the host %d", ErrVersion, version, Version)
 	}
 	kind := Kind(hello[6])
-	if kind != KindSession && kind != KindNetwork {
+	if kind != KindSession && kind != KindNetwork && kind != KindControl {
 		return 0, fmt.Errorf("%w: unknown stream kind %d", ErrProtocol, kind)
 	}
 	return kind, nil
@@ -225,6 +240,18 @@ func NewClientReader(r io.Reader) *Reader {
 // NewInitReader returns a reader of the messages that the host sends.
 func NewInitReader(r io.Reader) *Reader {
 	return &Reader{r: r, types: fromHost}
+}
+
+// NewHostControlReader returns a reader of the messages that init sends on
+// the control stream.
+func NewHostControlReader(r io.Reader) *Reader {
+	return &Reader{r: r, types: controlFromInit}
+}
+
+// NewInitControlReader returns a reader of the messages that the host sends
+// on the control stream.
+func NewInitControlReader(r io.Reader) *Reader {
+	return &Reader{r: r, types: controlFromHost}
 }
 
 // Read returns the next message. It returns io.EOF when the stream ends

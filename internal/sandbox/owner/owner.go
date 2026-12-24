@@ -482,12 +482,10 @@ func (o *owner) run(l *lease, note func(string)) error {
 	}
 	why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile))
 	switch {
+	case err == nil && m.Restored():
+		note(fmt.Sprintf("The sandbox has the files that it kept, which may lack changes that steps made to them: %s", why))
 	case err == nil:
-		files := "the files of its image"
-		if m.Restored() {
-			files = "the files of an earlier save"
-		}
-		note(fmt.Sprintf("The sandbox has %s, and may lack changes that steps made to them since: %s", files, why))
+		note(fmt.Sprintf("The sandbox has the files of its image, and may lack changes that steps made to them since: %s", why))
 	case !errors.Is(err, fs.ErrNotExist):
 		o.log.Printf("read what the kept files of the sandbox lack: %v", err)
 	}

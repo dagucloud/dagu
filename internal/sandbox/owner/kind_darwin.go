@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/vm"
 )
 
@@ -86,17 +87,21 @@ func (vmKind) build() (string, error) {
 
 // start starts a VM, which checks the programs at each start, since an
 // upgrade can replace them while an owner of the release before runs. The
-// VM reports its limits with the commands that reach them, so it never
-// calls cfg.OnLimit.
+// VM reports the kills at its memory limit and a full disk with the
+// commands that reach them, so cfg.OnLimit hears only of the end at the
+// memory limit.
 func (k vmKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
+	end := limit{Ended: true, Text: fmt.Sprintf("the sandbox ran out of memory at its limit of %s, and files in memory hold it, which no kill frees, so Dagu ended the sandbox",
+		sandbox.FormatSize(cfg.Memory))}
 	return vm.Start(ctx, vm.Config{
-		Programs: k.programs,
-		Dir:      cfg.Dir,
-		RootFS:   cfg.RootFS,
-		CPUs:     cfg.CPUs,
-		Memory:   cfg.Memory,
-		Disk:     cfg.Disk,
-		Log:      cfg.Log,
+		Programs:     k.programs,
+		Dir:          cfg.Dir,
+		RootFS:       cfg.RootFS,
+		CPUs:         cfg.CPUs,
+		Memory:       cfg.Memory,
+		Disk:         cfg.Disk,
+		Log:          cfg.Log,
+		OnMemoryHeld: func() { cfg.OnLimit(end) },
 	})
 }
 
