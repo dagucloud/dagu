@@ -41,7 +41,7 @@ A DAG can use declared files from its working directory with the same isolated w
 - Overlapping selections include each filesystem entry once.
 - Every declaration must match at least one filesystem entry when the run workspace is prepared.
 - Absolute paths, parent traversal, `.git` paths, symlinks, special files, and invalid glob patterns are invalid.
-- The file of a relative `params.schema` is a file like any other. A run in distributed execution finds it only when a step declares it.
+- The file of a relative `params.schema` is a file like any other. The snapshot of a run holds it only when a step declares it.
 
 ### Workspace execution
 
@@ -71,7 +71,7 @@ A DAG can use declared files from its working directory with the same isolated w
 | Named child changed after remote resolution | dispatch fails and instructs the caller to reload and retry |
 | Authoritative named-child source unavailable | dispatch fails before worker execution |
 | Worker download, verification, or extraction failure | DAG-run fails before step execution |
-| Relative `params.schema` that no step declares, in distributed execution | DAG-run fails before step execution, naming `params.schema`, its path, and `dependencies` |
+| Relative `params.schema`, without a variable, that a worker finds neither in the snapshot nor on its host | DAG-run fails before step execution, naming `params.schema`, the place of the file in the snapshot, and `dependencies` |
 
 ## Examples
 

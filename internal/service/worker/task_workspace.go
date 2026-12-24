@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -87,8 +88,9 @@ func materializeTaskWorkspace(
 }
 
 // explainMissingSchema adds to err, the failed load of a DAG from the workspace
-// of desc, how the file of a relative params.schema gets there. The workspace of
-// an action holds all files of the action, so its err stays as it is.
+// of desc, where in the workspace the file of a relative params.schema belongs.
+// It returns err as it is for a path with a variable, whose value can differ on
+// the worker, and for an action, whose workspace holds all files of the action.
 func explainMissingSchema(err error, desc workspacebundle.Descriptor) error {
 	params, ok := errors.AsType[*ir.ValidationError](err)
 	if !ok || params.Field != "params" || desc.OriginalRef != "" {
@@ -99,10 +101,14 @@ func explainMissingSchema(err error, desc workspacebundle.Descriptor) error {
 		return err
 	}
 	ref, _ := schema.Value.(string)
-	if path := os.ExpandEnv(ref); filepath.IsAbs(path) || strings.HasPrefix(path, "~") {
+	if ref != os.ExpandEnv(ref) || filepath.IsAbs(ref) || strings.HasPrefix(ref, "~") {
 		return err
 	}
-	return fmt.Errorf("the workspace of the run has no params.schema %q: keep the file in the working directory and list it in the dependencies of a step: %w", ref, err)
+	want := path.Join(path.Dir(desc.DAGPath), filepath.ToSlash(ref))
+	if strings.HasPrefix(want, "../") {
+		return fmt.Errorf("params.schema %q leads out of the workspace of the run: the file must lie in the working directory and be listed in the dependencies of a step: %w", ref, err)
+	}
+	return fmt.Errorf("the workspace of the run has no %[1]q, where params.schema %[2]q leads from the DAG file: list %[1]q of the working directory in the dependencies of a step: %[3]w", want, ref, err)
 }
 
 // remoteWorkspaceRunDir makes the folder that holds the workspace of a

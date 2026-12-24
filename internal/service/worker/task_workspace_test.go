@@ -4,6 +4,7 @@
 package worker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -100,31 +101,37 @@ func TestExplainMissingSchema(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 	for name, tc := range map[string]struct {
+		dagPath    string // dag.yaml by default
+		action     string
 		definition string
-		desc       workspacebundle.Descriptor
 		want       string
 	}{
-		"Relative":    {definition: "params: {schema: ./schemas/params.json}", want: `params.schema "./schemas/params.json"`},
-		"InlineChild": {definition: "steps: [{run: 'true'}]\n---\nname: child\nparams: {schema: ./params.json}", want: `params.schema "./params.json"`},
+		"NextToDAG":   {definition: "params: {schema: ./schemas/params.json}", want: `list "schemas/params.json" of the working directory`},
+		"InlineChild": {definition: "steps: [{run: 'true'}]\n---\nname: child\nparams: {schema: ./params.json}", want: `list "params.json" of the working directory`},
+		"DAGInFolder": {definition: "params: {schema: params.json}", dagPath: "dags/dag.yaml", want: `has no "dags/params.json", where params.schema "params.json" leads`},
+		"AboveDAG":    {definition: "params: {schema: ../params.json}", dagPath: "dags/dag.yaml", want: `list "params.json" of the working directory`},
+		"Outside":     {definition: "params: {schema: ../params.json}", want: `params.schema "../params.json" leads out of the workspace`},
 		"Absolute":    {definition: "params: {schema: " + filepath.ToSlash(filepath.Join(t.TempDir(), "params.json")) + "}"},
 		"Env":         {definition: "params: {schema: '${SCHEMA_DIR}/params.json'}"},
+		"EnvUnset":    {definition: "params: {schema: './schemas/${NO_SUCH_REGION}.json'}"},
 		"Home":        {definition: "params: {schema: ~/no-such-folder/params.json}"},
 		"URL":         {definition: "params: {schema: " + server.URL + "/params.json}"},
-		"Action":      {definition: "params: {schema: ./params.json}", desc: workspacebundle.Descriptor{OriginalRef: "source:deploy@v1"}},
+		"Action":      {definition: "params: {schema: ./params.json}", action: "source:deploy@v1"},
 		"OtherError":  {definition: "params: 5"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := spec.LoadYAMLAt(t.Context(), []byte(tc.definition), filepath.Join(t.TempDir(), "dag.yaml"))
+			desc := workspacebundle.Descriptor{DAGPath: cmp.Or(tc.dagPath, "dag.yaml"), OriginalRef: tc.action}
+			_, err := spec.LoadYAMLAt(t.Context(), []byte(tc.definition), filepath.Join(t.TempDir(), filepath.FromSlash(desc.DAGPath)))
 			require.Error(t, err)
 
-			explained := explainMissingSchema(err, tc.desc)
+			explained := explainMissingSchema(err, desc)
 			if tc.want == "" {
 				assert.Equal(t, err, explained)
 				return
 			}
 			assert.ErrorIs(t, explained, err)
 			assert.Contains(t, explained.Error(), tc.want)
-			assert.Contains(t, explained.Error(), "dependencies")
+			assert.Contains(t, explained.Error(), "dependencies of a step")
 		})
 	}
 }

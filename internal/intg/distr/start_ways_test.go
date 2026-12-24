@@ -157,7 +157,7 @@ func TestStartReadsTheParamsSchemaNextToTheDAG(t *testing.T) {
 	}{
 		"NoFiles":    {},
 		"Files":      {dependencies: "dependencies: [note.txt, deploy-params.json]"},
-		"Undeclared": {dependencies: "dependencies: note.txt", wantErr: "list it in the dependencies of a step"},
+		"Undeclared": {dependencies: "dependencies: note.txt", wantErr: `list "deploy-params.json" of the working directory in the dependencies of a step`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			parallelUnlessWindows(t)
