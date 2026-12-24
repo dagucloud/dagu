@@ -125,13 +125,16 @@ Rules:
   deletion, so a pull writes the branch's file back, as `pull` preview
   lists it.
 - A pull keeps a local deletion only while the item's local directory
-  (the DAGs, Wiki, calendars, or A2A directory) still holds, in it or
-  below, the file of some tracked item of the git sync. A directory that
-  holds none was lost, as when it is absent or recreated empty beside a
-  kept data directory, so a pull writes the branch's files back into it,
-  as `pull` preview lists them, while publishing is on too. Deleting the
-  last tracked items of a directory on purpose therefore needs a publish
-  of the deletions before the next pull.
+  (the DAGs, Wiki, calendars, or A2A directory) is present: it, or an item
+  directory that contains it, still holds, in it or below, the file of
+  some tracked item of the git sync. The Wiki and A2A directories lie in
+  the DAGs directory by default, so a deletion of the last page there
+  stays pending while the DAGs directory holds tracked files. A directory
+  that is not present was lost, as when it is absent or recreated empty
+  beside a kept data directory, so a pull writes the branch's files back
+  into it, as `pull` preview lists them, while publishing is on too.
+  Deleting every tracked file of an outermost directory on purpose
+  therefore needs a publish of the deletions before the next pull.
 - A deletion in conflict keeps the status `missing`, and the status counts
   and summary count it as a conflict. `dagu_read` and `dagu_sync` report it
   with the status `conflict` and the revision `deleted`. The git sync page lists it with the

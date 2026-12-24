@@ -1574,54 +1574,52 @@ func keepsLocalDeletion(itemState *SyncItemState, keeps func(SyncItemKind) bool)
 // keepsLocalDeletions returns whether a pull keeps the local deletions of
 // the tracked items of state of a kind pending, as it keeps local edits:
 // while they were synced from the configured path, a publish can push the
-// deletions, and the local directory of the kind still holds the file of a
-// tracked item, in it or below. A server that cannot publish follows the
-// branch instead, and writing a deleted file back loses nothing. A
-// directory that holds no tracked file was lost, as to a new volume,
-// rather than emptied by deletions meant for the branch.
+// deletions, and the local directory of the kind is present. A server that
+// cannot publish follows the branch instead, and writing a deleted file
+// back loses nothing. A directory counts as present when it, or an item
+// directory that contains it, holds the file of a tracked item; one that
+// does not was lost, as to a new volume, rather than emptied by deletions
+// meant for the branch.
 func (s *serviceImpl) keepsLocalDeletions(state *State) func(SyncItemKind) bool {
 	if !s.cfg.PushEnabled || !s.syncedAtConfiguredPath(state) {
 		return func(SyncItemKind) bool { return false }
 	}
-	held := s.heldItemDirs(state)
-	return func(kind SyncItemKind) bool { return held[s.itemBaseDir(kind)] }
+	present := s.presentItemDirs(state)
+	return func(kind SyncItemKind) bool { return present[s.itemBaseDir(kind)] }
 }
 
-// heldItemDirs returns the local directories of the items of state, each
-// mapped to whether it holds the file of a tracked item, in it or below.
-func (s *serviceImpl) heldItemDirs(state *State) map[string]bool {
-	held := make(map[string]bool)
+// presentItemDirs maps the local directories of the items of state to
+// whether each is present: the outermost item directory that contains it,
+// itself included, holds the file of a tracked item.
+func (s *serviceImpl) presentItemDirs(state *State) map[string]bool {
+	outermost := make(map[string]string)
 	for id := range state.Items {
-		held[s.itemBaseDir(itemKind(state, id))] = false
+		dir := s.itemBaseDir(itemKind(state, id))
+		outermost[dir] = dir
 	}
-	unheld := len(held)
-	for id, itemState := range state.Items {
-		if unheld == 0 {
-			break
+	for dir := range outermost {
+		for other := range outermost {
+			if len(other) < len(outermost[dir]) && ensurePathWithinBase(other, dir) == nil {
+				outermost[dir] = other
+			}
 		}
-		if itemState.Status == StatusUntracked {
+	}
+	held := make(map[string]bool)
+	for id, itemState := range state.Items {
+		root := outermost[s.itemBaseDir(itemKind(state, id))]
+		if itemState.Status == StatusUntracked || held[root] {
 			continue
 		}
 		filePath, err := s.safeItemFilePath(id, itemKind(state, id), s.syncItemFileExtension(id, itemState))
-		if err != nil {
-			continue
+		if err == nil && pathExists(filePath) {
+			held[root] = true
 		}
-		// Only a file that could hold a directory not yet held is read.
-		var dirs []string
-		for dir, isHeld := range held {
-			if !isHeld && ensurePathWithinBase(dir, filePath) == nil {
-				dirs = append(dirs, dir)
-			}
-		}
-		if len(dirs) == 0 || !pathExists(filePath) {
-			continue
-		}
-		for _, dir := range dirs {
-			held[dir] = true
-		}
-		unheld -= len(dirs)
 	}
-	return held
+	present := make(map[string]bool, len(outermost))
+	for dir, root := range outermost {
+		present[dir] = held[root]
+	}
+	return present
 }
 
 // syncedAtConfiguredPath reports whether the items of state were synced

@@ -210,6 +210,31 @@ func TestPublishChangesRenameAfterRemoteAhead(t *testing.T) {
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "c.yaml"))
 }
 
+// The Wiki directory lies in the DAGs directory, which still holds tracked
+// files, so a pull keeps the deletion of its last page pending, and the
+// deletion that remote_ahead refused publishes after the pull it asks for.
+func TestPublishChangesLastWikiPageAfterRemoteAhead(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "wiki/home.md", content: "# home\n"})
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "wiki", "home.md")))
+	items := env.revisions(t, "wiki/home")
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "c.yaml", "steps: []\n", "add c")
+	env.push(t)
+	_, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Delete home"})
+	_, ok := errors.AsType[*gitsync.RemoteAheadError](err)
+	require.True(t, ok, "error = %v", err)
+
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(env.dagsDir, "wiki", "home.md"))
+	result, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Delete home"})
+
+	require.NoError(t, err)
+	require.True(t, result.Committed)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "wiki/home.md")
+}
+
 // A pull keeps the local deletion of a file the remote edited as a
 // conflict, which neither a publish without its resolution nor a delete
 // without force pushes over the remote edit.
