@@ -12,9 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
@@ -37,8 +35,6 @@ const (
 )
 
 var defaultSandboxExclude = []string{"node_modules", ".venv"}
-
-var sandboxSizePattern = regexp.MustCompile(`^([1-9][0-9]*)(MiB|GiB)$`)
 
 // sandboxFields are the keys that describe a sandbox.
 var sandboxFields = []string{"image", "name", "exclude", "network", "cpus", "memory", "disk"}
@@ -225,20 +221,11 @@ func sandboxCPUs(value any) (int, error) {
 }
 
 func sandboxSize(value any) (int64, error) {
-	text, _ := value.(string)
-	match := sandboxSizePattern.FindStringSubmatch(text)
-	if match == nil {
+	text, ok := value.(string)
+	if !ok {
 		return 0, fmt.Errorf("must be a whole number with MiB or GiB, such as 4GiB, got %v", value)
 	}
-	shift := 20
-	if match[2] == "GiB" {
-		shift = 30
-	}
-	number, err := strconv.ParseInt(match[1], 10, 64)
-	if err != nil || number > (1<<62)>>shift {
-		return 0, fmt.Errorf("%s is too large", text)
-	}
-	return number << shift, nil
+	return sandbox.ParseSize(text)
 }
 
 // sandboxResolver settles the sandbox of each step of a DAG.

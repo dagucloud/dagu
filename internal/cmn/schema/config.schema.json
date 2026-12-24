@@ -226,6 +226,12 @@
     "browser": {
       "$ref": "#/definitions/BrowserDef"
     },
+    "sandbox": {
+      "$ref": "#/definitions/SandboxDef"
+    },
+    "sandbox": {
+      "$ref": "#/definitions/SandboxDef"
+    },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"
     },
@@ -1555,6 +1561,58 @@
           "type": "boolean",
           "description": "Fail a step at admission with connection_required when it would use a CLI's own sign-in, or when chat.completion would use its provider keys.",
           "default": false
+        }
+      }
+    },
+    "SandboxDef": {
+      "type": "object",
+      "description": "Experimental. Limits of the sandboxes in which sandboxed steps run on this host.",
+      "additionalProperties": false,
+      "properties": {
+        "max_memory": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(MiB|GiB)$",
+          "description": "The most memory that one sandbox can have, as a whole number with MiB or GiB. A step whose sandbox asks for more fails before its command runs.",
+          "default": "8GiB"
+        },
+        "max_disk": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(MiB|GiB)$",
+          "description": "The space for every image and sandbox of this host together, as a whole number with MiB or GiB. An image that takes more is refused.",
+          "default": "60GiB"
+        },
+        "deny_network": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Destinations that no sandbox reaches, whatever a DAG allows: host names, wildcards such as *.internal, or IP addresses, each with an optional port. An entry without a port means every port."
+        }
+      }
+    },
+    "SandboxDef": {
+      "type": "object",
+      "description": "Experimental. Limits of the sandboxes in which sandboxed steps run on this host.",
+      "additionalProperties": false,
+      "properties": {
+        "max_memory": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(MiB|GiB)$",
+          "description": "The most memory that one sandbox can have, as a whole number with MiB or GiB. A step whose sandbox asks for more fails before its command runs.",
+          "default": "8GiB"
+        },
+        "max_disk": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(MiB|GiB)$",
+          "description": "The space for every image and sandbox of this host together, as a whole number with MiB or GiB. An image that takes more is refused.",
+          "default": "60GiB"
+        },
+        "deny_network": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Destinations that no sandbox reaches, whatever a DAG allows: host names, wildcards such as *.internal, or IP addresses, each with an optional port. An entry without a port means every port."
         }
       }
     },
