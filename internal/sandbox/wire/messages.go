@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strconv"
 	"unicode"
@@ -68,9 +69,7 @@ var fromInit = map[msgType]decoder{
 // init, which the owner of the sandbox relays, and Limit.
 var fromOwner = func() map[msgType]decoder {
 	types := map[msgType]decoder{typeLimit: {"Limit", 1 + maxText, decodeLimit}}
-	for t, d := range fromInit {
-		types[t] = d
-	}
+	maps.Copy(types, fromInit)
 	return types
 }()
 

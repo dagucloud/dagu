@@ -296,8 +296,7 @@ func clientMain() int {
 	}
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = sb.Env(), "/", os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		var exit *guest.ExitError
-		if errors.As(err, &exit) {
+		if exit, ok := errors.AsType[*guest.ExitError](err); ok {
 			return exit.Code
 		}
 		fmt.Fprintln(os.Stderr, err)
