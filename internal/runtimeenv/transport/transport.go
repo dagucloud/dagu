@@ -27,20 +27,21 @@ func Resolve(ctx context.Context, dag *ir.DAG, params any, opts Options) (runtim
 		return runtimeenv.Result{}, nil
 	}
 	if canReuseCurrentEnv(dag, params) {
-		return runtimeenv.Result{Env: append([]string{}, dag.Env...)}, nil
+		return runtimeenv.Result{Env: append([]string{}, dag.Env...), Complete: true}, nil
 	}
 
 	reloadOpts := spec.ResolveRuntimeParamsOptions{
 		BaseConfig:             opts.BaseConfig,
 		WorkspaceBaseConfigDir: opts.WorkspaceBaseConfigDir,
 	}
-	runtimeParams, err := resolveRuntimeParams(ctx, dag, params, reloadOpts)
-	if err != nil {
-		return runtimeenv.Result{}, err
-	}
-
 	cloned := dag.Clone()
-	cloned.Params = runtimeParams
+	if hasDAGSource(dag) {
+		fresh, err := spec.ReloadRuntimeSnapshot(ctx, dag, params, reloadOpts, envReloadOptions()...)
+		if err != nil {
+			return runtimeenv.Result{}, err
+		}
+		cloned.Params, cloned.DeferredParams = fresh.Params, fresh.DeferredParams
+	}
 	cloned.RuntimeResolved = false
 	if shouldRecomputeEnv(dag, params) {
 		// Recompute DAG/base-config env entries when params or raw source-backed
@@ -94,22 +95,6 @@ func envReloadOptions() []spec.LoadOption {
 	return []spec.LoadOption{spec.SkipSkillRead(), spec.DeferAllParamEvals()}
 }
 
-func resolveRuntimeParams(
-	ctx context.Context,
-	dag *ir.DAG,
-	params any,
-	opts spec.ResolveRuntimeParamsOptions,
-) ([]string, error) {
-	if !hasDAGSource(dag) {
-		return append([]string(nil), dag.Params...), nil
-	}
-	fresh, err := spec.ReloadRuntimeSnapshot(ctx, dag, params, opts, envReloadOptions()...)
-	if err != nil {
-		return nil, err
-	}
-	return append([]string(nil), fresh.Params...), nil
-}
-
 func hasRuntimeParams(params any) bool {
 	switch value := params.(type) {
 	case nil:
@@ -145,6 +130,6 @@ func PrepareRetry(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, opt
 			runenv.EnvKeyParallelItem+"="+status.ParallelItem,
 		)
 	}
-	prepared.RuntimeResolved = true
+	prepared.RuntimeResolved = result.Complete
 	return prepared, nil
 }

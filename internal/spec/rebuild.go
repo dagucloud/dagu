@@ -46,16 +46,10 @@ func EvaluateDeferredParams(ctx context.Context, dag *ir.DAG, dates []ir.DateVal
 }
 
 // reloadFromYAML reloads dag from its YamlData with params, reusing the
-// captured env. When some params had no value as dag was built, the env
-// entries that the DAG and its base config declare are resolved again, since
-// they may read them.
+// captured env.
 func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...LoadOption) (*ir.DAG, error) {
 	if len(dag.YamlData) == 0 {
 		return dag, nil
-	}
-	var resolveAgain map[string]struct{}
-	if len(dag.DeferredParams) > 0 {
-		resolveAgain = declaredEnvKeys(dag.BaseConfigData, dag.YamlData)
 	}
 
 	loadedEnv := append([]string{}, dag.Env...)
@@ -71,9 +65,6 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...
 	}
 	transportEnv := buildenv.FromMap(presolvedBuildEnv.Env)
 	maps.Copy(buildEnvMap, presolvedBuildEnv.Env)
-	for key := range resolveAgain {
-		delete(buildEnvMap, key)
-	}
 
 	// The steps of dag keep the skills that the run received, so the
 	// rebuild reads no skill folder. The run keeps the queue it was admitted
@@ -104,41 +95,22 @@ func reloadFromYAML(ctx context.Context, dag *ir.DAG, params []string, extra ...
 		return nil, err
 	}
 
+	if len(dag.DeferredParams) > 0 {
+		// The captured env takes the values of the entries that waited for a
+		// param, for the next rebuild.
+		for key, value := range buildenv.ToMap(fresh.Env) {
+			if _, captured := dag.PresolvedBuildEnv[key]; captured {
+				dag.PresolvedBuildEnv[key] = value
+			}
+		}
+	}
 	dag.RestoreUnpersistedFrom(fresh)
 	dag.DeferredParams = fresh.DeferredParams
 	// Env is the one restored field that is merged rather than replaced, so it is
-	// resolved after the wholesale copy. The captured env takes the values of
-	// the entries resolved again, for the next rebuild.
-	resolved := buildenv.ToMap(fresh.Env)
-	for key := range resolveAgain {
-		_, captured := dag.PresolvedBuildEnv[key]
-		if value, ok := resolved[key]; ok && captured {
-			dag.PresolvedBuildEnv[key] = value
-		}
-	}
+	// resolved after the wholesale copy.
 	dag.Env = buildenv.AppendMissing(fresh.Env, loadedEnv, buildenv.FromMap(dag.PresolvedBuildEnv), transportEnv)
 
 	ir.InitializeDefaults(dag)
 
 	return dag, nil
-}
-
-// declaredEnvKeys returns the keys of the env entries that the first document
-// of each of sources declares.
-func declaredEnvKeys(sources ...[]byte) map[string]struct{} {
-	keys := make(map[string]struct{})
-	for _, source := range sources {
-		docs, err := decodeDocuments(source)
-		if err != nil || len(docs) == 0 {
-			continue
-		}
-		def, err := decode(docs[0].data)
-		if err != nil || def == nil {
-			continue
-		}
-		for _, entry := range def.Env.Entries() {
-			keys[entry.Key] = struct{}{}
-		}
-	}
-	return keys
 }

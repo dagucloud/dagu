@@ -59,6 +59,8 @@ type envScopeState struct {
 	paramsJSON        string
 	paramDeclarations cmnvalue.Values
 	acceptedParams    []string
+	evalParams        []string // Names of the params with an eval
+	deferredParams    []string // Those whose eval waits for the run
 }
 
 type paramsState struct {

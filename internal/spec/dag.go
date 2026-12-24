@@ -2662,6 +2662,12 @@ func buildParams(ctx buildContext, d *dag) ([]string, error) {
 		ctx.envScope.params = paramValuesFromResult(result)
 		ctx.envScope.paramsJSON = result.ParamsJSON
 		ctx.envScope.acceptedParams = result.AcceptedParams
+		ctx.envScope.deferredParams = result.DeferredParams
+		for _, def := range result.ParamDefs {
+			if def.Eval != "" {
+				ctx.envScope.evalParams = append(ctx.envScope.evalParams, def.Name)
+			}
+		}
 		if len(result.Params) > 0 {
 			paramVars := make(map[string]string, len(result.Params))
 			for _, p := range result.Params {
