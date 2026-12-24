@@ -36,7 +36,12 @@ type server struct {
 }
 
 func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
-	return &server{dial: dial, procs: newProcs(), shares: &shares{}, listeners: &listeners{set: map[*listener]struct{}{}}}
+	return &server{
+		dial:      dial,
+		procs:     newProcs(),
+		shares:    &shares{root: wire.ShareRoot},
+		listeners: &listeners{set: map[*listener]struct{}{}},
+	}
 }
 
 // serve keeps a session stream open for the next command, and runs each
@@ -185,7 +190,7 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 		sess.proc, err = launch()
 	} else {
 		sess.proc, err = inNewMountNamespace(func() (*proc, error) {
-			if err := bindExcluded(req.Dir, req.Exclude); err != nil {
+			if err := bindExcluded(excludeRoot, req.Dir, req.Exclude); err != nil {
 				return nil, err
 			}
 			return launch()

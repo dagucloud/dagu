@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"path"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,42 +25,36 @@ import (
 // excludeRoot keeps the excluded folders of each working directory.
 const excludeRoot = "/.dagu/exclude"
 
-// shares are the paths at which init mounted a shared folder or file. They
-// stay mounted until the sandbox stops, so that no step loses the open files
-// of another.
+// shares mounts the folders and files that the host shares, each at its
+// path. A mount stays until the sandbox stops, so that no step loses the
+// open files of another.
 type shares struct {
-	mu      sync.Mutex
-	mounted []string
+	// root is the folder in which the host shares each under its name.
+	root string
+	mu   sync.Mutex
 }
 
-// mount mounts each share at its path, unless a share mounted before already
-// shows it.
+// mount mounts each share at its path, unless the path shows it already,
+// through a share made before at that path or above it. A path that shows
+// another file, such as a folder that the host deleted and made again, gets
+// the share mounted over it.
 func (s *shares) mount(list []wire.Share) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for _, share := range list {
 		if err := checkShare(share); err != nil {
 			return err
 		}
-		if s.shown(share.Path) {
-			continue
-		}
-		if err := bindShare(share); err != nil {
+	}
+	// A share above another one comes first, so that the other is found
+	// through it.
+	list = slices.SortedFunc(slices.Values(list), func(a, b wire.Share) int { return strings.Compare(a.Path, b.Path) })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, share := range list {
+		if err := s.bind(share); err != nil {
 			return fmt.Errorf("share %s: %w", share.Path, err)
 		}
-		s.mounted = append(s.mounted, share.Path)
 	}
 	return nil
-}
-
-// shown reports whether p is at or below a mounted share.
-func (s *shares) shown(p string) bool {
-	for _, m := range s.mounted {
-		if p == m || strings.HasPrefix(p, m+"/") {
-			return true
-		}
-	}
-	return false
 }
 
 // systemPaths are the paths at and below which a share would hide what the
@@ -81,24 +76,20 @@ func checkShare(share wire.Share) error {
 	return nil
 }
 
-// bindShare mounts what the host shared under the share's name at the share's
-// path, which it makes if it is missing.
-func bindShare(share wire.Share) error {
-	root, err := openDir(wire.ShareRoot, false)
+// bind mounts what the host shared under the share's name at the share's
+// path, which it makes if it is missing, unless the path shows it already.
+func (s *shares) bind(share wire.Share) error {
+	root, err := openDir(s.root, false)
 	if err != nil {
 		return err
 	}
 	defer closeFD(root)
-	source, err := unix.Openat(root, share.Name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	source, st, err := openAt(root, path.Join(s.root, share.Name), share.Name)
 	if err != nil {
 		return fmt.Errorf("the host did not share %s: %w", share.Name, err)
 	}
 	defer closeFD(source)
-	var st unix.Stat_t
-	if err := unix.Fstat(source, &st); err != nil {
-		return err
-	}
-	kind := st.Mode & unix.S_IFMT
+	kind := fileType(st)
 	if kind != unix.S_IFDIR && kind != unix.S_IFREG {
 		return fmt.Errorf("the host shared %s, which is neither a folder nor a file", share.Name)
 	}
@@ -121,13 +112,18 @@ func bindShare(share wire.Share) error {
 	if err != nil && !errors.Is(err, unix.EEXIST) {
 		return err
 	}
-	target, targetKind, err := openAt(parent, share.Path, name)
+	target, shown, err := openAt(parent, share.Path, name)
 	if err != nil {
 		return err
 	}
 	defer closeFD(target)
-	if targetKind != kind {
-		return fmt.Errorf("%s is in the way of the share: %w", share.Path, kindError(targetKind))
+	// The device and the inode name a file. The file that the path showed
+	// before is in use by its mount, so a new file cannot have its inode.
+	if shown.Dev == st.Dev && shown.Ino == st.Ino {
+		return nil
+	}
+	if fileType(shown) != kind {
+		return fmt.Errorf("%s is in the way of the share: %w", share.Path, kindError(fileType(shown)))
 	}
 	return bind(source, target)
 }
@@ -141,11 +137,11 @@ func checkExclude(entry string) error {
 }
 
 // bindExcluded mounts, at each entry of exclude below dir, which must be a
-// folder, the folder that the sandbox keeps for it. It changes the mount
-// namespace of the calling thread only.
-func bindExcluded(dir string, exclude []string) error {
+// folder, the folder that the sandbox keeps for it below root. It changes the
+// mount namespace of the calling thread only.
+func bindExcluded(root, dir string, exclude []string) error {
 	sum := sha256.Sum256([]byte(dir))
-	keep := path.Join(excludeRoot, hex.EncodeToString(sum[:]))
+	keep := path.Join(root, hex.EncodeToString(sum[:]))
 	for _, entry := range exclude {
 		target, err := openDir(path.Join(dir, entry), false)
 		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
@@ -218,14 +214,14 @@ func openDir(p string, create bool) (int, error) {
 				return -1, fmt.Errorf("make %s: %w", walked, err)
 			}
 		}
-		next, kind, err := openAt(fd, walked, name)
+		next, st, err := openAt(fd, walked, name)
 		closeFD(fd)
 		if err != nil {
 			return -1, err
 		}
-		if kind != unix.S_IFDIR {
+		if fileType(st) != unix.S_IFDIR {
 			closeFD(next)
-			return -1, fmt.Errorf("%s: %w", walked, kindError(kind))
+			return -1, fmt.Errorf("%s: %w", walked, kindError(fileType(st)))
 		}
 		fd = next
 	}
@@ -233,20 +229,22 @@ func openDir(p string, create bool) (int, error) {
 }
 
 // openAt opens name in the folder dir as O_PATH, without following a symbolic
-// link, and returns its type, the S_IFMT bits of its mode. walked is the path
-// of name, for errors.
-func openAt(dir int, walked, name string) (int, uint32, error) {
+// link, and returns its status. walked is the path of name, for errors.
+func openAt(dir int, walked, name string) (int, unix.Stat_t, error) {
+	var st unix.Stat_t
 	fd, err := unix.Openat(dir, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return -1, 0, fmt.Errorf("open %s: %w", walked, err)
+		return -1, st, fmt.Errorf("open %s: %w", walked, err)
 	}
-	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
 		closeFD(fd)
-		return -1, 0, err
+		return -1, st, err
 	}
-	return fd, st.Mode & unix.S_IFMT, nil
+	return fd, st, nil
 }
+
+// fileType returns the type of a file, the S_IFMT bits of its mode.
+func fileType(st unix.Stat_t) uint32 { return st.Mode & unix.S_IFMT }
 
 // kindError explains a file of a type that is not the one wanted.
 func kindError(kind uint32) error {
