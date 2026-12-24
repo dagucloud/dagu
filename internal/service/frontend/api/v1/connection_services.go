@@ -96,8 +96,8 @@ func (a *API) StoredConnectionTools(ctx context.Context, name string, workspace 
 
 // TestConnection probes each of a connection's services with its live
 // token, or a static mcp connection's server with its stored credential. A
-// model connection reads its models instead, and an identity connection trades
-// a token with its provider.
+// model connection reads its models instead. An identity connection is refused,
+// since TestIdentity tests it.
 func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequestObject) (api.TestConnectionResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
 	if err != nil {
