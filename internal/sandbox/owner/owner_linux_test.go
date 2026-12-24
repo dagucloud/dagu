@@ -243,7 +243,12 @@ func TestSaveAfterFailedSave(t *testing.T) {
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
 	require.Empty(t, lastSave(dir), "the step began after the save ended")
-	eventually(t, time.Minute, func() bool { return lastSave(dir) != "" }, "the save ended")
+	// The owner records the reason only after the save is in place.
+	eventually(t, time.Minute, func() bool {
+		why, _ := os.ReadFile(filepath.Join(dir, "unsaved"))
+		return string(why) == "the sandbox ended before Dagu saved them"
+	}, "the owner replaced the reason of the failed save")
+	require.NotEmpty(t, lastSave(dir), "the save ended")
 
 	owned := owners(dir)
 	require.Len(t, owned, 1)
