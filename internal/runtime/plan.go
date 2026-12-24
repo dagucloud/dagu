@@ -720,6 +720,11 @@ type PlanNodeStates struct {
 	HasAborted    bool
 }
 
+// succeeded reports whether every node succeeded or was skipped.
+func (s PlanNodeStates) succeeded() bool {
+	return s == PlanNodeStates{}
+}
+
 // NodeStates returns which states the nodes are in.
 // Single pass, single lock for atomic read.
 func (p *Plan) NodeStates() PlanNodeStates {
