@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,8 +70,8 @@ type span struct {
 }
 
 // NewMasker creates a masker from sourced environment variables. Each value
-// is masked as written and as it appears inside a JSON string, so a secret
-// that JSON escaping rewrites is still hidden in JSON text.
+// is masked as written and as it appears inside a JSON or Go string, so a
+// secret that escaping rewrites is still hidden in quoted text.
 func NewMasker(sources SourcedEnvVars) *Masker {
 	values := make([]string, 0, len(sources.Secrets))
 	for _, env := range sources.Secrets {
@@ -120,7 +121,7 @@ func (m *Masker) Remove(values ...string) {
 }
 
 // maskForms returns the distinct forms of values to mask: each as written
-// and as it appears inside a JSON string. Empty values are skipped.
+// and as it appears inside a quoted string. Empty values are skipped.
 func maskForms(values []string) []string {
 	seen := make(map[string]bool)
 	forms := make([]string, 0, len(values))
@@ -129,7 +130,7 @@ func maskForms(values []string) []string {
 		if val == "" {
 			continue
 		}
-		for _, form := range jsonForms(val) {
+		for _, form := range quotedForms(val) {
 			if !seen[form] {
 				seen[form] = true
 				forms = append(forms, form)
@@ -139,11 +140,15 @@ func maskForms(values []string) []string {
 	return forms
 }
 
-// jsonForms returns val and its distinct spellings inside a JSON string:
-// escaped with and without HTML characters as \u escapes, each as written
-// and as ASCII only.
-func jsonForms(val string) []string {
+// quotedForms returns val and its distinct spellings inside quotes: in a Go
+// string, as Dagu quotes the value of a reference, and in a JSON string, escaped
+// with and without HTML characters as \u escapes, each as written and as ASCII
+// only.
+func quotedForms(val string) []string {
 	forms := []string{val}
+	if body := goStringBody(val); body != val {
+		forms = append(forms, body)
+	}
 	for _, escapeHTML := range []bool{false, true} {
 		body := jsonStringBody(val, escapeHTML)
 		for _, form := range []string{body, asciiOnly(body)} {
@@ -153,6 +158,12 @@ func jsonForms(val string) []string {
 		}
 	}
 	return forms
+}
+
+// goStringBody quotes val as a Go string and returns the text between the quotes.
+func goStringBody(val string) string {
+	quoted := strconv.Quote(val)
+	return quoted[1 : len(quoted)-1]
 }
 
 // jsonStringBody encodes val as a JSON string and returns the text between
