@@ -59,6 +59,25 @@ func TestShare(t *testing.T) {
 	assert.Equal(t, uint32(os.Getuid()), info.Sys().(*syscall.Stat_t).Uid)
 }
 
+// TestShareTarget checks that a program in the sandbox cannot point the
+// next share at a file of the host, as a link in the folder of shares.
+func TestShareTarget(t *testing.T) {
+	requireHost(t)
+	victim := filepath.Join(t.TempDir(), "victim")
+	require.NoError(t, os.WriteFile(victim, []byte("intact"), 0o600))
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, []byte("shared"), 0o600))
+	sb := open(t, named("share-target"))
+	defer func() { _ = sb.Close() }()
+	// The first share of a sandbox is named 1.
+	mustSh(t, sb, "ln -s "+victim+" /.dagu/shares/1")
+	_, err := sh(t, sb, "true", file)
+	require.ErrorContains(t, err, "file exists")
+	data, err := os.ReadFile(victim)
+	require.NoError(t, err)
+	assert.Equal(t, "intact", string(data))
+}
+
 // TestOneOwner checks that steps that start at once, in this process and in
 // others, share one owner, which outlives the processes of the steps.
 func TestOneOwner(t *testing.T) {

@@ -425,22 +425,41 @@ func (s *Sandbox) Share(path string) (wire.Share, error) {
 		return wire.Share{Name: name, Path: path}, nil
 	}
 	name := strconv.Itoa(len(s.shared) + 1)
-	target := filepath.Join(s.paths.shares, name)
-	if kind == unix.S_IFDIR {
-		err = os.Mkdir(target, 0o700)
-	} else {
-		err = os.WriteFile(target, nil, 0o600)
-	}
+	target, err := makeTarget(s.paths.shares, name, kind == unix.S_IFDIR)
 	if err != nil {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
+		return wire.Share{}, fmt.Errorf("share %s as %s: %w", path, name, err)
 	}
-	// The bind goes through the descriptor, so that it shows the file that
-	// was checked even if path changed since.
-	if err := unix.Mount("/proc/self/fd/"+strconv.Itoa(fd), target, "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
+	defer func() { _ = unix.Close(target) }()
+	// The bind goes from the file that was checked to the target that was
+	// made, through their descriptors, even if a path changed since.
+	if err := unix.Mount(fdPath(fd), fdPath(target), "", unix.MS_BIND|unix.MS_REC, ""); err != nil {
 		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
 	}
 	s.shared[id] = name
 	return wire.Share{Name: name, Path: path}, nil
+}
+
+// makeTarget makes name in the folder of shares dir, a folder or an empty
+// file, and returns a descriptor of it. The sandbox writes in dir too, so
+// name must not exist, and no link is followed.
+func makeTarget(dir, name string, folder bool) (int, error) {
+	dirFD, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	defer func() { _ = unix.Close(dirFD) }()
+	if !folder {
+		return unix.Openat(dirFD, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	}
+	if err := unix.Mkdirat(dirFD, name, 0o700); err != nil {
+		return -1, err
+	}
+	return unix.Openat(dirFD, name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+}
+
+// fdPath returns the path at which this process opens the file of fd.
+func fdPath(fd int) string {
+	return "/proc/self/fd/" + strconv.Itoa(fd)
 }
 
 // Save keeps what the sandbox wrote to its files, while it runs on.
