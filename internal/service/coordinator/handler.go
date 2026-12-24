@@ -2429,8 +2429,9 @@ func (h *Handler) writeHeldAttemptStatus(ctx context.Context, dagRunID string, a
 
 // heldDispatchError is the run error for a held dispatch no worker took. It
 // says what the matching workers lack, as the conditions of the waiting run
-// did. While none matches, it says what one must support. It names no worker,
-// since the run's readers need not see the worker list.
+// did. While none matches, it says that one must support the DAG's identity or
+// connections, if the DAG has any. It names no worker, since the run's readers
+// need not see the worker list.
 func (h *Handler) heldDispatchError(task *dispatch.DispatchTask, workers healthyWorkers) string {
 	var shortfall error
 	if task.Namespace != (dispatch.NamespaceScope{}) || len(task.ConnectionConsumers) > 0 {
