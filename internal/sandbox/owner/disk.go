@@ -70,10 +70,10 @@ type diskFullError struct {
 }
 
 func (e *diskFullError) Error() string {
-	msg := fmt.Sprintf("the images and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted every unused image and idle named sandbox",
+	msg := fmt.Sprintf("the images and sandboxes of this host take %s, and sandbox.max_disk is %s: Dagu deleted every image that no sandbox needs and every stopped named sandbox",
 		formatBytes(e.used), formatBytes(e.max))
 	if len(e.kept) == 0 {
-		return msg + ", and the rest is in use"
+		return msg
 	}
 	names := make([]string, len(e.kept))
 	for i, b := range e.kept {
@@ -220,8 +220,9 @@ func readBox(dir string) (box, bool, error) {
 	return b, kept, err
 }
 
-// expire deletes the idle named sandboxes that no step used since before,
-// and then the images that no sandbox needs and none used since before.
+// expire deletes the stopped named sandboxes that no step used since
+// before, and then the images that no sandbox needs and none used since
+// before.
 func (s space) expire(ctx context.Context, u *usage, before time.Time) error {
 	for _, b := range slices.Clone(u.named) {
 		if !b.used.Before(before) {
@@ -244,9 +245,9 @@ func (s space) expire(ctx context.Context, u *usage, before time.Time) error {
 	return nil
 }
 
-// fit deletes images that no sandbox needs, and then idle named sandboxes,
-// each in the order of their last use, until the space in use is below
-// max_disk. It never deletes the image keep.
+// fit deletes images that no sandbox needs, and then stopped named
+// sandboxes, each in the order of their last use, until the space in use is
+// below max_disk. It never deletes the image keep.
 func (s space) fit(ctx context.Context, u *usage, keep digest.Digest) error {
 	for u.total >= s.limits.MaxDisk {
 		i := slices.IndexFunc(u.images, func(img image.Image) bool {
@@ -277,8 +278,8 @@ func (s space) deleteImage(ctx context.Context, u *usage, img image.Image) error
 	return nil
 }
 
-// deleteBox deletes the named sandbox b unless an owner runs or starts for
-// it, or a person opened a shell in it meanwhile, and leaves it out of u.
+// deleteBox deletes the named sandbox b unless it runs or starts, or a
+// person opened a shell in it meanwhile, and leaves it out of u.
 func (s space) deleteBox(u *usage, b box) error {
 	u.named = slices.DeleteFunc(u.named, func(n box) bool { return n.dir == b.dir })
 	deleted, err := deleteIdle(s.host, b.dir)
@@ -292,8 +293,8 @@ func (s space) deleteBox(u *usage, b box) error {
 	return nil
 }
 
-// deleteIdle deletes the sandbox in dir if it is idle and no person opened
-// a shell in it, and reports whether it did. The folder moves to trash/
+// deleteIdle deletes the sandbox in dir if no owner runs or starts for it
+// and no person opened a shell in it, and reports whether it did. The folder moves to trash/
 // at once, while the process holds the locks of the sandbox, so that a
 // process that waits for one sees that the folder moved.
 func deleteIdle(host, dir string) (bool, error) {

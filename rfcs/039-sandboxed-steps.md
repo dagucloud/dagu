@@ -567,6 +567,9 @@ last save or cleanup measured. The commands and the API use the same package.
 - **Steps that share a sandbox.** One can read and change what another left
   there, a sign-in included. An agent that reads text from strangers should not
   share a name with work that must stay private.
+- **A shared folder that a person moves.** Dagu knows the folders that it
+  shared by their place on the host. One that a person moves can leave the
+  list, and a link that a sandbox made in it is then followed.
 - **Flaws in the sandbox.** A bug in gVisor, in the VM software, or in the CPU
   can break the boundary.
 

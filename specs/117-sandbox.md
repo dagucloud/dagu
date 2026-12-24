@@ -22,11 +22,9 @@ Implemented so far, with the switch on:
   [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
   [Environment and User](#environment-and-user), [Network](#network),
   [Images](#images), the limits of `memory` and `disk` of [Limits](#limits),
-  [Hosts](#hosts) without `dagu sandbox check`, the keys `max_memory`,
-  `max_disk`, and `deny_network` of [Configuration](#configuration), and the
-  errors of these. `max_disk` refuses only an image that does not fit in it. A
-  step with another `image` still replaces the sandbox, and a shared path with
-  any symbolic link is still refused.
+  [Hosts](#hosts) without `dagu sandbox check`,
+  [Configuration](#configuration), [Disk Space](#disk-space), and the errors of
+  these. A step with another `image` still replaces the sandbox.
 - `dagu dry` reports each `harness.run` step with a sandbox that the dry run
   reaches, which leaves out the handlers of failure, abort, and wait. It does
   not look for the shell and the commands of a sandboxed `run` step on the
@@ -38,8 +36,6 @@ Not implemented yet:
   command, on every host.
 - Sandboxes on macOS. They are built, but no step uses them yet: on every host
   but Linux, a sandboxed step fails before its command.
-- `sandbox.max_running`, `sandbox.keep_unused`, and the deletions of
-  [Disk Space](#disk-space).
 - [Commands](#commands), and [UI and REST API](#ui-and-rest-api).
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
   not visible: a command still sees it below `/.dagu/shares` (#5611).
@@ -264,7 +260,8 @@ that lies in a folder that Dagu shared with a sandbox before, in any run, fails
 the step, since a program in that sandbox can have made it to reach another folder
 of the host. The error names the link. A file that Dagu opens on the host for a
 sandboxed step, such as its `stdin` file or the file of its `stdout` or `stderr`,
-follows the same rule.
+follows the same rule. A folder that a person moved on the host since Dagu shared
+it can count as one that Dagu never shared.
 
 A working directory cannot be the root folder, or `/proc`, `/sys`, `/dev`, or
 `/.dagu`, or lie in one of them.
@@ -463,7 +460,7 @@ both values.
   cannot make again. Dagu never deletes it by itself, for its age or for space.
   Only a person deletes it.
 - Before Dagu makes a sandbox or adds an image, it brings the space in use below
-  `max_disk`. It deletes images that no sandbox uses, and then idle named
+  `max_disk`. It deletes images that no sandbox uses, and then stopped named
   sandboxes, each in the order of their last use. If that is not enough, the step
   fails, and names the limit and the sandboxes that only a person can delete.
 - Dagu never deletes a sandbox that is in use, and never changes files of a working

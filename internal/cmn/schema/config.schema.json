@@ -1581,7 +1581,7 @@
         "max_disk": {
           "type": "string",
           "pattern": "^[1-9][0-9]*(MiB|GiB)$",
-          "description": "The space for every image and sandbox of this host together, as a whole number with MiB or GiB. Before Dagu makes a sandbox or adds an image, it deletes unused images, and then idle named sandboxes in which no person opened a shell, until the space in use is below it.",
+          "description": "The space for every image and sandbox of this host together, as a whole number with MiB or GiB. Before Dagu makes a sandbox or adds an image, it deletes unused images, and then stopped named sandboxes in which no person opened a shell, until the space in use is below it.",
           "default": "60GiB"
         },
         "keep_unused": {
