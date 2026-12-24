@@ -185,14 +185,17 @@ func withPreparedLocalExecution(
 
 // runFailed records that the run that the command prepared failed with err,
 // unless err is nil or the run has a status, which the agent writes once it has
-// set up the run. logFile is the log of the run, or nil when it has none.
+// set up the run. Only the first failure counts, as its callers pass it on.
+// logFile is the log of the run, or nil when it has none.
 func (c *Context) runFailed(err error, logFile *os.File) {
-	if err == nil || c.recordFailure == nil {
+	record := c.recordFailure
+	if err == nil || record == nil {
 		return
 	}
+	c.recordFailure = nil
 	var opts []ir.StatusOption
 	if logFile != nil {
 		opts = append(opts, ir.WithLogFilePath(logFile.Name()))
 	}
-	c.recordFailure(err, opts...)
+	record(err, opts...)
 }
