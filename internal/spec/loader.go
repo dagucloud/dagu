@@ -1128,7 +1128,7 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 		return ctx, new(ir.DAG), nil
 	}
 
-	baseDAG, baseDefaults, err := buildDocumentBase(ctx, baseDef, spec)
+	baseDAG, baseDefaults, err := buildDocumentBase(ctx, baseDef)
 	if err != nil {
 		return ctx, nil, err
 	}
@@ -1138,8 +1138,8 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 }
 
 // buildDocumentBase builds the reusable base DAG and decoded defaults.
-func buildDocumentBase(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, *defaults, error) {
-	baseDAG, err := buildBaseDAG(ctx, baseDef, childSpec)
+func buildDocumentBase(ctx buildContext, baseDef *dag) (*ir.DAG, *defaults, error) {
+	baseDAG, err := buildBaseDAG(ctx, baseDef)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1164,7 +1164,7 @@ func documentYAML(index int, doc map[string]any, fullData []byte) ([]byte, error
 }
 
 // buildBaseDAG builds a new base DAG from the base definition.
-func buildBaseDAG(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, error) {
+func buildBaseDAG(ctx buildContext, baseDef *dag) (*ir.DAG, error) {
 	if err := validateBaseRestartPolicy(baseDef); err != nil {
 		return nil, fmt.Errorf("failed to build base ir.DAG: %w", err)
 	}
