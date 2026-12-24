@@ -207,6 +207,9 @@ func TestCLICalls(t *testing.T) {
 			require.Len(t, calls, 2)
 			assert.Contains(t, calls[0].args, "update-oidc")
 			assert.Equal(t, want, calls[0].flag(t, "--allowed-audiences"))
+			// The keys replace those that the provider had, one of which can
+			// have leaked.
+			assert.JSONEq(t, string(fixture(t, "jwks.json")), calls[0].keyFile)
 		}
 
 		assert.Empty(t, failingScript(t, script), "the admin has not chosen the role")
@@ -250,6 +253,12 @@ func TestCLICalls(t *testing.T) {
 			"bound_audiences": ["vault"],
 			"bound_claims": {"iss": "`+ownIssuer+`", "sub": ["`+dagSubject+`"]}
 		}`, calls[2].stdin)
+
+		// A mount that is set up already gets the same keys, and keeps none
+		// that it had, since one can have leaked.
+		again := runScript(t, script, "STUB_EXISTS=/config")
+		require.Len(t, again, 2)
+		assert.Equal(t, calls[1], again[0])
 
 		// The CLI would send the admin's token to a Vault that the DAG names.
 		assert.Empty(t, failingScript(t, script, "VAULT_ADDR=https://vault.example.org"))

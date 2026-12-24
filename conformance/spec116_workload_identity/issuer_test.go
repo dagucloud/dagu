@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -116,4 +117,45 @@ func TestRotate(t *testing.T) {
 	replaced := published()
 	require.Len(t, replaced, 1)
 	assert.NotContains(t, both, replaced[0])
+}
+
+// Spec 116 "Key Rotation": after a key leaked, the setup of a DAG sends Google
+// Cloud and Vault the new key alone, which replaces what they hold.
+func TestReplacedKeyLeavesSetup(t *testing.T) {
+	t.Parallel()
+	s := newIssuerServer(t)
+	s.verifier(t) // It creates the first key.
+	const (
+		loader = "loader@example.iam.gserviceaccount.com"
+		vault  = "https://vault.example.com/jwt/etl"
+	)
+	s.writeDAG(t, "daily.yaml", "", `
+identity:
+  - gcp: {pool_provider: projects/1/locations/global/workloadIdentityPools/dagu/providers/osaka, service_account: `+loader+`}
+  - vault: {address: https://vault.example.com, role: etl, audience: vault}
+`)
+	s.start(t)
+	keyIn := map[string]*regexp.Regexp{
+		loader: regexp.MustCompile(`"kid": "([^"]+)"`),
+		vault:  regexp.MustCompile(`BEGIN PUBLIC KEY-----([^-]+)-----END`),
+	}
+	keys := func(name string) []string {
+		setup := s.identity("setup", "daily", "--identity", name)
+		setup.ExpectExitCode(0)
+		var found []string
+		for _, match := range keyIn[name].FindAllStringSubmatch(setup.Stdout(), -1) {
+			found = append(found, match[1])
+		}
+		return found
+	}
+
+	s.identity("rotate").ExpectExitCode(0)
+	old := map[string][]string{loader: keys(loader), vault: keys(vault)}
+	s.identity("rotate", "--activate", "--now", "--yes").ExpectExitCode(0)
+	for name, before := range old {
+		require.Len(t, before, 2, name)
+		after := keys(name)
+		require.Len(t, after, 1, name)
+		assert.NotContains(t, before, after[0], name)
+	}
 }
