@@ -60,7 +60,7 @@ func TestResolve(t *testing.T) {
 	_, err = Resolve(ctx, ir.Sandbox{Image: "${EMPTY}"})
 	require.EqualError(t, err, `sandbox.image "${EMPTY}" is empty once its references resolve`)
 	_, err = Resolve(ctx, ir.Sandbox{Name: "${EMPTY}"})
-	require.ErrorContains(t, err, `sandbox.name "": the sandbox name "" must have 1 to 63`)
+	require.ErrorContains(t, err, `sandbox.name "${EMPTY}": the sandbox name "" must have 1 to 63`)
 }
 
 // The variables of the step replace those of the image, and IS_SANDBOX

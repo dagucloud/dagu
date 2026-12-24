@@ -566,6 +566,7 @@ of the same name:
 
 These fail the step before its command runs. The error gives the reason:
 
+- an `image` that is empty once its references resolve
 - a `name` that breaks the rule of a name once its references resolve
 - the host cannot run a sandbox
 - the image cannot be pulled, or has no build for this CPU architecture

@@ -85,9 +85,7 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 		return nil, fmt.Errorf("the sandbox asks for %s of memory, over the %s of sandbox.max_memory of this host",
 			sandbox.FormatSize(sb.Memory), sandbox.FormatSize(cfg.Sandbox.MaxMemory))
 	}
-	// A named sandbox without an image is made from the default one when it
-	// does not exist.
-	login, err := loginFor(ctx, cmp.Or(sb.Image, sandbox.DefaultImage))
+	login, err := loginFor(ctx, sb.Image)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +167,7 @@ func Resolve(ctx context.Context, sb ir.Sandbox) (ir.Sandbox, error) {
 	}
 	if sb.Name != "" {
 		if err := sandbox.CheckName(name); err != nil {
-			return sb, fmt.Errorf("sandbox.name %q: %w", name, err)
+			return sb, fmt.Errorf("sandbox.name %q: %w", sb.Name, err)
 		}
 	}
 	if name == "" {
