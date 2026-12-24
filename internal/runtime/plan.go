@@ -37,6 +37,8 @@ type Plan struct {
 	// retrySelection holds the steps a step retry selected. It is nil for every
 	// other plan, which sets out to run all of its steps.
 	retrySelection map[int]struct{}
+	// graph decides which steps can start. Only the graph loop uses it.
+	graph *runGraph
 
 	// Adjacency lists (immutable after planning; exposed for unit tests)
 	DependencyMap map[int][]int // node ID -> list of dependency node IDs (upstream)
@@ -631,19 +633,38 @@ func (p *Plan) routes(node *Node) []stepRoute {
 	return routes
 }
 
-// dependencyNames returns the names of the steps the named step depends on.
-func (p *Plan) dependencyNames(step string) []string {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	node := p.nodeByName[step]
-	if node == nil {
-		return nil
+// runGraph returns the graph that decides which steps can start. It is built on
+// first use, once planning has added every edge, from the restored statuses.
+func (p *Plan) runGraph(ctx context.Context) *runGraph {
+	if p.graph != nil {
+		return p.graph
 	}
-	names := make([]string, 0, len(p.DependencyMap[node.id]))
-	for _, id := range p.DependencyMap[node.id] {
-		names = append(names, p.nodeByID[id].Name())
+	steps := make(map[int]graphStep, len(p.nodes))
+	state := make(map[int]stepState, len(p.nodes))
+	for _, node := range p.nodes {
+		steps[node.id] = graphStep{
+			name:              node.Name(),
+			deps:              p.DependencyMap[node.id],
+			dependents:        p.DependantMap[node.id],
+			router:            node.Step().Router,
+			continueOnSkipped: node.ContinueOn().Skipped,
+		}
+		if s := node.State(); s.Status != ir.NodeNotStarted {
+			state[node.id] = stepState{started: true, outcome: nodeOutcome(ctx, node), notRoutedBy: s.NotRoutedBy}
+		}
 	}
-	return names
+	p.graph = newRunGraph(steps, state)
+	return p.graph
+}
+
+// showBlocked shows the given steps that the graph blocks as aborted or skipped,
+// all at once to a reader of the plan.
+func (p *Plan) showBlocked(ids []int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range ids {
+		p.nodeByID[id].showBlocked(p.graph.state[id])
+	}
 }
 
 // Dependents returns the IDs of the nodes that depend on the given node.
