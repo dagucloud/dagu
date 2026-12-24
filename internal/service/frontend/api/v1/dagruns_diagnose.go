@@ -8,6 +8,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -151,6 +152,11 @@ func (w *diagnosisWalk) visitChildren(ctx context.Context, step *ir.Node, path [
 	// A dag.enqueue step ends once its child is queued, before the child
 	// runs.
 	if step.Step.ExecutorConfig.Type == ir.ExecutorTypeDAGEnqueue {
+		return
+	}
+	// A step that a retry reset lists the child runs of an earlier attempt
+	// until it starts.
+	if startedAt, err := stringutil.ParseTime(step.StartedAt); err == nil && startedAt.IsZero() {
 		return
 	}
 	for _, ref := range step.SubRuns {

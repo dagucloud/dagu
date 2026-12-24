@@ -207,17 +207,12 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 func (s *session) limitOf(msg wire.Message) (wire.Limit, bool) {
 	switch msg := msg.(type) {
 	case wire.OutOfMemory:
-		text := "the sandbox ran out of memory at its limit of " + sandbox.FormatSize(s.memory)
-		switch {
-		case msg.Killed == 1:
-			text += ", and its kernel killed a process of the command"
-		case msg.Killed > 1:
-			text += fmt.Sprintf(", and its kernel killed %d processes of the command", msg.Killed)
+		killed := "a process"
+		if msg.Killed > 1 {
+			killed = fmt.Sprintf("%d processes", msg.Killed)
 		}
-		if msg.Ended {
-			text += "; files in memory hold it, which no kill frees, so Dagu ended the sandbox"
-		}
-		return wire.Limit{Kind: wire.LimitMemory, Text: text, Killed: true}, true
+		return wire.Limit{Kind: wire.LimitMemory, Text: fmt.Sprintf("the sandbox ran out of memory at its limit of %s, and its kernel killed %s of the command",
+			sandbox.FormatSize(s.memory), killed), Killed: true}, true
 	case wire.DiskFull:
 		return wire.Limit{Kind: wire.LimitDisk, Text: fmt.Sprintf("the sandbox used nearly all of its disk of %s; a write past it fails as on a full disk", sandbox.FormatSize(s.disk))}, true
 	}
@@ -335,6 +330,10 @@ func (o *owner) acceptStreams(m machine, streams chan<- net.Conn, network *egres
 					// programs in the sandbox.
 					_ = conn.Close()
 				}
+			case wire.KindControl:
+				// The machine takes the control stream before it serves
+				// others, so this one comes from a program in the sandbox.
+				_ = conn.Close()
 			}
 		}()
 	}

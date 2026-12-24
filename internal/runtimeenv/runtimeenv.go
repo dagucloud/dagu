@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/joho/godotenv"
 )
 
@@ -56,10 +57,11 @@ func Resolve(ctx context.Context, dag *ir.DAG) (Result, error) {
 		relativeTos = append(relativeTos, fileDir)
 	}
 	resolver := fileutil.NewFileResolver(relativeTos)
+	sandboxed := dag.HasSandboxedStep()
 
 	var errs ir.ErrorList
 	for _, path := range deduplicate(append([]string{".env"}, dag.Dotenv...)) {
-		if err := loadFile(ctx, dag, resolver, path, &result); err != nil {
+		if err := loadFile(ctx, dag, resolver, path, sandboxed, &result); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -203,6 +205,7 @@ func loadFile(
 	dag *ir.DAG,
 	resolver *fileutil.FileResolver,
 	path string,
+	sandboxed bool,
 	result *Result,
 ) error {
 	if strings.TrimSpace(path) == "" {
@@ -228,7 +231,7 @@ func loadFile(
 		return nil
 	}
 
-	vars, err := godotenv.Read(resolvedPath)
+	vars, err := readDotenv(resolvedPath, sandboxed)
 	if err != nil {
 		result.Warnings = append(result.Warnings, fmt.Sprintf("failed to load .env file %q: %v", resolvedPath, err))
 		return nil
@@ -237,6 +240,22 @@ func loadFile(
 		result.Env = append(result.Env, key+"="+vars[key])
 	}
 	return nil
+}
+
+// readDotenv reads the dotenv file at path. The variables of a DAG with a
+// sandboxed step reach the sandbox, and a program of it can put a symbolic
+// link in the working directory, so for such a DAG no path through one is
+// followed, and the file must be a regular file (Spec 117, "Files").
+func readDotenv(path string, sandboxed bool) (map[string]string, error) {
+	if !sandboxed {
+		return godotenv.Read(path)
+	}
+	file, err := sandbox.OpenRegularFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return godotenv.Parse(file)
 }
 
 // pathReference matches the start of ${NAME.path}, unless its dollar is escaped.

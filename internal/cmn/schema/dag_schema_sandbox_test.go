@@ -50,3 +50,19 @@ func TestDAGSchemaSandboxMemory(t *testing.T) {
 		require.Error(t, validate(memory), memory)
 	}
 }
+
+// true is an object without keys, and an object needs no image, on a DAG and
+// on a step. false runs a step on the host, and is not valid on a DAG.
+func TestDAGSchemaSandboxForms(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	for _, doc := range []string{
+		"sandbox: true\nsteps:\n  - run: ls\n",
+		"sandbox: {name: dev}\nsteps:\n  - run: ls\n    sandbox: true\n  - run: ls\n    sandbox: false\n",
+		"steps:\n  - run: ls\n    sandbox: {network: ['*', 'host.internal:5432']}\n",
+	} {
+		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
+	}
+	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, "sandbox: false\nsteps:\n  - run: ls\n")))
+}

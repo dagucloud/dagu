@@ -42,6 +42,27 @@ func TestOpenRefusesMemory(t *testing.T) {
 	require.EqualError(t, err, "the sandbox asks for 4GiB of memory, over the 2GiB of sandbox.max_memory of this host")
 }
 
+// A sandbox of a run without an image is the sandbox of a run with the
+// default image, and a named one keeps none, so that it is used as it is. An
+// image or a name that resolves to nothing fails.
+func TestResolve(t *testing.T) {
+	dag := &ir.DAG{Name: "resolve", Env: []string{"EMPTY="}}
+	ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "build"}))
+
+	sb, err := Resolve(ctx, ir.Sandbox{})
+	require.NoError(t, err)
+	assert.Equal(t, sandbox.DefaultImage, sb.Image)
+	sb, err = Resolve(ctx, ir.Sandbox{Name: "dev"})
+	require.NoError(t, err)
+	assert.Empty(t, sb.Image)
+
+	_, err = Resolve(ctx, ir.Sandbox{Image: "${EMPTY}"})
+	require.EqualError(t, err, `sandbox.image "${EMPTY}" is empty once its references resolve`)
+	_, err = Resolve(ctx, ir.Sandbox{Name: "${EMPTY}"})
+	require.ErrorContains(t, err, `sandbox.name "${EMPTY}": the sandbox name "" must have 1 to 63`)
+}
+
 // The variables of the step replace those of the image, and IS_SANDBOX
 // replaces both, so that each name has one entry.
 func TestCommandEnv(t *testing.T) {

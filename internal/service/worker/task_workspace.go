@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -83,6 +85,30 @@ func materializeTaskWorkspace(
 		desc:    desc,
 		archive: data,
 	}, nil
+}
+
+// explainMissingSchema adds to err, the failed load of a DAG from the workspace
+// of desc, where in the workspace the file of a relative params.schema belongs.
+// It returns err as it is for a path with a variable, whose value can differ on
+// the worker, and for an action, whose workspace holds all files of the action.
+func explainMissingSchema(err error, desc workspacebundle.Descriptor) error {
+	params, ok := errors.AsType[*ir.ValidationError](err)
+	if !ok || params.Field != "params" || desc.OriginalRef != "" {
+		return err
+	}
+	schema, ok := errors.AsType[*ir.ValidationError](params.Err)
+	if !ok || schema.Field != "schema" {
+		return err
+	}
+	ref, _ := schema.Value.(string)
+	if ref != os.ExpandEnv(ref) || filepath.IsAbs(ref) || strings.HasPrefix(ref, "~") {
+		return err
+	}
+	want := path.Join(path.Dir(desc.DAGPath), filepath.ToSlash(ref))
+	if strings.HasPrefix(want, "../") {
+		return fmt.Errorf("params.schema %q leads out of the workspace of the run: the file must lie in the working directory and be listed in the dependencies of a step: %w", ref, err)
+	}
+	return fmt.Errorf("the workspace of the run has no %[1]q, where params.schema %[2]q leads from the DAG file: list %[1]q of the working directory in the dependencies of a step: %[3]w", want, ref, err)
 }
 
 // remoteWorkspaceRunDir makes the folder that holds the workspace of a

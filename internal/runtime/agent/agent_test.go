@@ -4,6 +4,7 @@
 package agent_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
@@ -617,6 +619,29 @@ func TestStopStartupKeepsRetriedSteps(t *testing.T) {
 	require.Equal(t, ir.NodeFailed, stopped.Nodes[1].Status)
 	require.Equal(t, failed.Nodes[0].StartedAt, stopped.Nodes[0].StartedAt)
 	require.Equal(t, failed.WorkingDir, stopped.WorkingDir)
+}
+
+// The log of a retry holds the warning that came with its checkpoint, and not
+// why the run waited for a worker before.
+func TestRetryLogsCheckpointWarning(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: exit 1\n")
+	run := dag.Agent()
+	run.RunError(t)
+	failed := run.Status(th.Context)
+	failed.Conditions = []ir.DAGRunCondition{
+		ir.NewDAGRunCondition(ir.DAGRunConditionRunnable, ir.DAGRunConditionStatusTrue, "Test", "files may differ", time.Now()),
+		ir.NewDAGRunCondition(ir.DAGRunConditionRunnable, ir.DAGRunConditionStatusFalse, "Test", "no worker yet", time.Now()),
+	}
+
+	var log bytes.Buffer
+	retry := dag.Agent(test.WithDAGRunID(failed.DAGRunID), test.WithAgentOptions(agent.Options{RetryTarget: &failed}))
+	require.Error(t, retry.Run(logger.WithLogger(th.Context, logger.NewLogger(logger.WithWriter(&log), logger.WithQuiet()))))
+
+	require.Contains(t, log.String(), "files may differ")
+	require.NotContains(t, log.String(), "no worker yet")
 }
 
 // A step retry stopped in its startup still owes the steps that it was to run

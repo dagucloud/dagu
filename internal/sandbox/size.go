@@ -34,9 +34,9 @@ func ParseSize(text string) (int64, error) {
 	return number << shift, nil
 }
 
-// FormatSize returns n bytes as a size of Spec 117, in GiB when they are whole
-// GiB and otherwise in MiB. A number of bytes that is no such size, as one
-// that was measured, has a decimal place.
+// FormatSize returns n bytes as a size of Spec 117: in GiB when they are
+// whole GiB, and otherwise in MiB. Bytes that are no whole MiB, as measured
+// ones, get a decimal place, in GiB from 1GiB on.
 func FormatSize(n int64) string {
 	const mib, gib = 1 << mebibyteShift, 1 << gibibyteShift
 	switch {

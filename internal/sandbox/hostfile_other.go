@@ -11,9 +11,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
-// No sandbox runs on this system, so no program of one puts a symbolic link
-// on a path of the host, and the functions below do what those of os and
-// fileutil do.
+// No sandboxed step runs on this system, so no program of a sandbox puts a
+// symbolic link on a path that Dagu opens for a step, and the functions below
+// do what those of os and fileutil do.
 
 // OpenFile opens the file at path as os.OpenFile does.
 func OpenFile(path string, flag int, perm os.FileMode) (*os.File, error) {
