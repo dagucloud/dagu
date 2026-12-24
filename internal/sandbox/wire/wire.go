@@ -4,12 +4,12 @@
 // Package wire is the protocol between the host and init, the first process
 // of a sandbox.
 //
-// Init opens every stream to the host. The protocol needs only a stream of
-// bytes: gVisor gives a Unix socket, and the VM on a Mac gives vsock. Every
-// program in the sandbox runs as root and can open a stream as init does, so
-// the host trusts a stream no more than the sandbox: a session stream that a
-// program opened receives the next command of any step that uses the
-// sandbox, and reports its outcome.
+// The host opens no stream: init opens them. The protocol needs only a
+// stream of bytes: gVisor gives a Unix socket, and the VM on a Mac gives
+// vsock. Every program in the sandbox runs as root and can open a stream as
+// init does, so the host trusts a stream no more than the sandbox: a session
+// stream that a program opened receives the next command of any step that
+// uses the sandbox, and reports its outcome.
 //
 // A stream starts with a hello, which names its kind and the version of the
 // protocol, and the host closes a stream whose version is not its own. A
