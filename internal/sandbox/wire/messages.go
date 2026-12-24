@@ -115,7 +115,8 @@ type Start struct {
 	Dir string
 	// Shares are the folders and files that the command needs at their host
 	// paths. Init mounts them for the command and its processes alone, and
-	// unmounts them before it sends Exit.
+	// takes them from their paths before it sends Exit, but not from a
+	// process that still holds them.
 	Shares []Share
 	// Exclude are folders of Dir, as relative paths, at which the command
 	// sees a folder of the sandbox instead of the shared one.

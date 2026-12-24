@@ -277,8 +277,9 @@ func (o *owner) started(s *session, group int) {
 	s.early = nil
 }
 
-// endSession forgets s, ends its shares, and closes its client. Init
-// unmounted the shares of a command before it told how the command ended.
+// endSession forgets s, ends its shares, and closes its client. Init took
+// the shares of the command from their paths before it told how the
+// command ended; a process that still holds one does not delay its end.
 func (o *owner) endSession(s *session) {
 	o.mu.Lock()
 	delete(o.sessions, s)
