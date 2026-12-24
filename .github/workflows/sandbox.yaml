@@ -1,9 +1,10 @@
 name: Sandbox
 
-# Runs real gVisor sandboxes with the tests of internal/sandbox/owner, on
-# Ubuntu, whose AppArmor restricts unprivileged user namespaces. The host
-# check names that restriction first, and the fix that it gives lets the
-# sandboxes run. In Docker with its default options, the check names those.
+# Runs real gVisor sandboxes with the tests of internal/sandbox/owner, and
+# sandboxed steps with the conformance tests of Spec 117, on Ubuntu, whose
+# AppArmor restricts unprivileged user namespaces. The host check names that
+# restriction first, and the fix that it gives lets the sandboxes run. In
+# Docker with its default options, the check names those.
 on:
   pull_request:
     types:
@@ -15,6 +16,9 @@ on:
     paths:
       - internal/sandbox/**
       - internal/ir/sandbox.go
+      - internal/runtime/sandboxstep/**
+      - internal/runtime/builtin/command/**
+      - conformance/spec117_sandbox/**
       - internal/cmn/fileutil/**
       - internal/cmn/signal/**
       - go.mod
@@ -28,6 +32,9 @@ on:
     paths:
       - internal/sandbox/**
       - internal/ir/sandbox.go
+      - internal/runtime/sandboxstep/**
+      - internal/runtime/builtin/command/**
+      - conformance/spec117_sandbox/**
       - internal/cmn/fileutil/**
       - internal/cmn/signal/**
       - go.mod
@@ -87,6 +94,18 @@ jobs:
         env:
           DAGU_SANDBOX_TEST: "1"
         run: .local/bin/sandbox-owner.test -test.v
+
+      - name: Build dagu with the programs of sandboxes
+        env:
+          CGO_ENABLED: "0"
+        run: make sandbox
+
+      - name: Run sandboxed steps
+        env:
+          CGO_ENABLED: "0"
+          DAGU_BIN: ${{ github.workspace }}/.local/bin/dagu
+          DAGU_SANDBOX_TEST: "1"
+        run: go test -count=1 -v ./conformance/spec117_sandbox/
 
       - name: Check Docker with its default options
         run: >-
