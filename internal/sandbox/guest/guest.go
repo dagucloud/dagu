@@ -12,8 +12,8 @@
 // # The owner of a sandbox
 //
 // One process on the host owns a sandbox, and serves the streams that its
-// init opens at wire.HostSocket. It reads the hello of each stream, and
-// closes a stream whose hello fails:
+// init opens. It reads the hello of each stream, and closes a stream whose
+// hello fails:
 //
 //	kind, err := wire.ReadHello(conn)
 //	switch kind {

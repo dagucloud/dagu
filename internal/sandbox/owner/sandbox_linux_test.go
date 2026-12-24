@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,6 +103,34 @@ func TestShareLink(t *testing.T) {
 	require.ErrorContains(t, err, filepath.Join(repo, "web")+" is a symbolic link")
 	assert.NotContains(t, out, "secret")
 	assert.NoFileExists(t, filepath.Join(outside, "planted"))
+}
+
+// TestHostSocket checks that a program in the sandbox cannot connect to a
+// Unix socket of the host in a shared folder.
+func TestHostSocket(t *testing.T) {
+	requireHost(t)
+	dir := t.TempDir()
+	l, err := net.Listen("unix", filepath.Join(dir, "host.sock"))
+	require.NoError(t, err)
+	defer func() { _ = l.Close() }()
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Write([]byte("reached the host\n"))
+			_ = conn.Close()
+		}
+	}()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	sb := open(t, named("host-socket"))
+	defer func() { _ = sb.Close() }()
+	out, err := sh(t, sb, exe+" "+dialMode+" host.sock", dir, exe)
+	require.Error(t, err, out)
+	assert.Contains(t, out, "dial host.sock", "the program ran")
+	assert.NotContains(t, out, "reached the host")
 }
 
 // TestOneOwner checks that steps that start at once, in this process and in

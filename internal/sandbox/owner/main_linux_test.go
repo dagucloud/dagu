@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -37,6 +38,9 @@ import (
 const (
 	// clientMode runs the test binary as a step's Dagu process.
 	clientMode = "sandbox-test-client"
+	// dialMode runs the test binary as a program in a sandbox that
+	// connects to a Unix socket.
+	dialMode = "sandbox-test-dial"
 	// testIdle is how long a sandbox stays idle in these tests.
 	testIdle = 3 * time.Second
 )
@@ -63,6 +67,8 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		case clientMode:
 			os.Exit(clientMain())
+		case dialMode:
+			os.Exit(dialMain())
 		}
 	}
 	dir, err := os.MkdirTemp("", "dagu-sandbox-test-")
@@ -302,6 +308,20 @@ func clientMain() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
+	return 0
+}
+
+// dialMain connects to the Unix socket that its argument names, and copies
+// what it reads to stdout.
+func dialMain() int {
+	fmt.Println("dial", os.Args[2])
+	conn, err := net.Dial("unix", os.Args[2])
+	if err != nil {
+		fmt.Println(err)
+		return 1
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = io.Copy(os.Stdout, conn)
 	return 0
 }
 

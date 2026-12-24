@@ -36,6 +36,9 @@ const (
 	containerID = "sandbox"
 	// startTimeout bounds the wait for init to reach the host.
 	startTimeout = time.Minute
+	// passedFD is the descriptor at which runsc gets the first of its
+	// ExtraFiles.
+	passedFD = 3
 	// runSize and sharesSize bound the file systems in memory of a running
 	// sandbox. The state of runsc and the bundle take a few kilobytes, and
 	// each share an inode, of which shareNodes bounds the number.
@@ -84,9 +87,11 @@ type Sandbox struct {
 	// discarded is why the files of the last save were not restored.
 	discarded error
 
-	streams *net.UnixListener
-	// first is the stream by which init reached the host first, until
-	// Accept returns it.
+	// host is the end on the host of the socket on which init asks for
+	// streams.
+	host *net.UnixConn
+	// first is the stream that init asked for first, until Accept returns
+	// it.
 	first net.Conn
 
 	runsc *exec.Cmd
@@ -122,10 +127,9 @@ type fileID struct{ dev, ino uint64 }
 //	<dir>/run/          a file system in memory of the owner while it runs:
 //	    state/          the state of runsc, which the sandbox does not see
 //	    bundle/         the OCI bundle
-//	    host/init.sock  where init reaches the host, at /.dagu/host
 //	    shares/         another file system in memory, at wire.ShareRoot
 type paths struct {
-	dir, overlay, saves, saved, run, state, bundle, host, shares string
+	dir, overlay, saves, saved, run, state, bundle, shares string
 }
 
 func newPaths(dir string) paths {
@@ -138,7 +142,6 @@ func newPaths(dir string) paths {
 		run:     run,
 		state:   filepath.Join(run, "state"),
 		bundle:  filepath.Join(run, "bundle"),
-		host:    filepath.Join(run, "host"),
 		shares:  filepath.Join(run, "shares"),
 	}
 }
@@ -179,31 +182,34 @@ func start(ctx context.Context, cfg Config, p paths, save string) (*Sandbox, err
 	if err := mountRun(p); err != nil {
 		return nil, fmt.Errorf("prepare the folders of the sandbox: %w", err)
 	}
-	streams, err := listenUnix(p.host, filepath.Base(wire.HostSocket))
-	if err != nil {
-		return nil, fmt.Errorf("listen for init: %w", err)
-	}
 	if err := writeBundle(cfg, p); err != nil {
-		_ = streams.Close()
 		return nil, fmt.Errorf("write the bundle of the sandbox: %w", err)
 	}
-	s := &Sandbox{
-		cfg:     cfg,
-		paths:   p,
-		streams: streams,
-		output:  &tail{max: 4 << 10},
-		done:    make(chan struct{}),
-		shared:  map[fileID]string{},
+	host, guest, err := hostSocket()
+	if err != nil {
+		return nil, fmt.Errorf("make the socket of init: %w", err)
 	}
-	args := []string{"run", "--bundle", p.bundle}
+	s := &Sandbox{
+		cfg:    cfg,
+		paths:  p,
+		host:   host,
+		output: &tail{max: 4 << 10},
+		done:   make(chan struct{}),
+		shared: map[fileID]string{},
+	}
+	args := []string{"run", "--bundle", p.bundle, fmt.Sprintf("--pass-fd=%d:%d", passedFD, wire.HostFD)}
 	if save != "" {
 		args = append(args, "--fs-restore-image-path="+save)
 	}
 	s.runsc = s.command(context.Background(), append(args, containerID)...)
+	s.runsc.ExtraFiles = []*os.File{guest}
 	s.runsc.Stdout = io.MultiWriter(cfg.Log, s.output)
 	s.runsc.Stderr = s.runsc.Stdout
-	if err := s.launch(); err != nil {
-		_ = streams.Close()
+	err = s.launch()
+	// Runsc holds the end of init once it started, and passes it to init.
+	_ = guest.Close()
+	if err != nil {
+		_ = host.Close()
 		return nil, fmt.Errorf("start runsc: %w", err)
 	}
 	if err := s.awaitInit(ctx); err != nil {
@@ -228,7 +234,7 @@ func mountRun(p paths) error {
 	if err := unix.Mount("tmpfs", p.run, "tmpfs", flags, "mode=0700,size="+runSize); err != nil {
 		return fmt.Errorf("mount a file system in memory at %s: %w", p.run, err)
 	}
-	for _, dir := range []string{p.state, p.bundle, p.host, p.shares} {
+	for _, dir := range []string{p.state, p.bundle, p.shares} {
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return err
 		}
@@ -243,12 +249,14 @@ func mountRun(p paths) error {
 }
 
 // command returns runsc with its global flags and args. Runsc gets
-// SIGKILL when ctx is done, or when the thread that starts it ends.
+// SIGKILL when ctx is done, or when the thread that starts it ends. The
+// sandbox reaches no Unix socket of the host, also not in a shared folder:
+// init gets its streams over the socket at wire.HostFD.
 func (s *Sandbox) command(ctx context.Context, args ...string) *exec.Cmd {
 	global := []string{
 		"--root", s.paths.state,
 		"--rootless", "--ignore-cgroups",
-		"--network=none", "--host-uds=open",
+		"--network=none", "--host-uds=none",
 		// The flag gives the folder of what the sandbox writes, and the
 		// annotations of the bundle give its size.
 		"--overlay2=root:dir=" + s.paths.overlay,
@@ -352,20 +360,20 @@ func (s *Sandbox) end(err error) {
 		err = fmt.Errorf("the sandbox ended: %w: %s", err, bytes.TrimSpace([]byte(s.output.String())))
 	}
 	s.err = err
-	_ = s.streams.Close()
+	_ = s.host.Close()
 	if err := unix.Unmount(s.paths.run, unix.MNT_DETACH); err != nil {
 		_, _ = fmt.Fprintf(s.cfg.Log, "unmount %s: %v\n", s.paths.run, err)
 	}
 	close(s.done)
 }
 
-// awaitInit waits until init opens its first stream to the host.
+// awaitInit waits until init asks for its first stream.
 func (s *Sandbox) awaitInit(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
 	accepted := make(chan net.Conn, 1)
 	go func() {
-		conn, err := s.streams.Accept()
+		conn, err := s.accept()
 		if err != nil {
 			close(accepted)
 			return
@@ -391,7 +399,8 @@ func (s *Sandbox) awaitInit(ctx context.Context) error {
 // nil.
 func (s *Sandbox) Discarded() error { return s.discarded }
 
-// Accept returns the next stream that init opened to the host.
+// Accept returns the next stream that init asked for. Calls of Accept
+// must not overlap.
 func (s *Sandbox) Accept() (net.Conn, error) {
 	s.mu.Lock()
 	first := s.first
@@ -400,7 +409,52 @@ func (s *Sandbox) Accept() (net.Conn, error) {
 	if first != nil {
 		return first, nil
 	}
-	return s.streams.Accept()
+	return s.accept()
+}
+
+// accept waits until init asks for a stream, which each message on the
+// socket of init does, and answers with a message that carries the end of
+// init of a new stream.
+func (s *Sandbox) accept() (net.Conn, error) {
+	if _, err := s.host.Read(make([]byte, 1)); err != nil {
+		return nil, err
+	}
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = unix.Close(fds[1]) }()
+	conn, err := fileConn(fds[0])
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := s.host.WriteMsgUnix([]byte{0}, unix.UnixRights(fds[1]), nil); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+// hostSocket returns the two ends of a new socket on which init asks for
+// streams: the one of the host, and the one that runsc passes to init.
+func hostSocket() (*net.UnixConn, *os.File, error) {
+	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	conn, err := fileConn(fds[0])
+	if err != nil {
+		_ = unix.Close(fds[1])
+		return nil, nil, err
+	}
+	return conn.(*net.UnixConn), os.NewFile(uintptr(fds[1]), "init"), nil
+}
+
+// fileConn returns a connection of the Unix socket fd, which it takes.
+func fileConn(fd int) (net.Conn, error) {
+	f := os.NewFile(uintptr(fd), "")
+	defer func() { _ = f.Close() }()
+	return net.FileConn(f)
 }
 
 // Done is closed when the sandbox ended.
@@ -573,25 +627,6 @@ func (s *Sandbox) pid(ctx context.Context) (int, error) {
 		return 0, errors.New("the state of the sandbox has no process")
 	}
 	return state.Pid, nil
-}
-
-// listenUnix listens on a Unix socket named name in dir. It reaches dir
-// through a descriptor, since the path of a socket has a short limit.
-func listenUnix(dir, name string) (*net.UnixListener, error) {
-	d, err := os.Open(dir) //nolint:gosec // a folder of the sandbox
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = d.Close() }()
-	addr := &net.UnixAddr{Net: "unix", Name: "/proc/self/fd/" + strconv.Itoa(int(d.Fd())) + "/" + name}
-	l, err := net.ListenUnix("unix", addr)
-	if err != nil {
-		return nil, err
-	}
-	// The path through the descriptor is gone once d closes; the socket
-	// goes with the file system in memory that holds it.
-	l.SetUnlinkOnClose(false)
-	return l, nil
 }
 
 // tail keeps the last max bytes written to it.

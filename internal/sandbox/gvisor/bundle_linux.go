@@ -8,7 +8,6 @@ package gvisor
 import (
 	"encoding/json"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 
@@ -105,9 +104,6 @@ func writeBundle(cfg Config, p paths) error {
 			{Destination: "/dev", Type: "tmpfs", Source: "tmpfs"},
 			{Destination: "/sys", Type: "sysfs", Source: "sysfs", Options: []string{"ro", "nosuid", "nodev", "noexec"}},
 			{Destination: initPath, Type: "bind", Source: cfg.Programs.Init(), Options: []string{"bind", "ro"}},
-			// Runsc needs at least one bind mount to keep what the sandbox
-			// writes on the disk.
-			{Destination: path.Dir(wire.HostSocket), Type: "bind", Source: p.host, Options: []string{"bind", "ro"}},
 			{Destination: wire.ShareRoot, Type: "bind", Source: p.shares, Options: []string{"rbind", "rw"}},
 		},
 		Annotations: map[string]string{
