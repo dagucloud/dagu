@@ -439,7 +439,10 @@ func TestTestIdentity(t *testing.T) {
 	require.Len(t, entries, 2)
 	for _, details := range entries {
 		assert.Equal(t, "target", details["identity"])
+		assert.Equal(t, "ops", details["namespace"])
+		assert.NotContains(t, details, "dag")
 		assert.Equal(t, "aws", details["provider"])
+		assert.Equal(t, identityRoleARN, details["target"])
 		assert.Equal(t, "sts.us-east-1.amazonaws.com", details["host"])
 		assert.Equal(t, subject, details["subject"])
 		assert.Equal(t, "sts.amazonaws.com", details["audience"])
@@ -494,7 +497,10 @@ func TestTestIdentityOfDAG(t *testing.T) {
 	caCert := filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(caCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: vault.Certificate().Raw}), 0o600))
 
-	server := setupBuiltinAuthServer(t, withIdentity(t))
+	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
+		withIdentity(t)(cfg)
+		cfg.Server.Audit.Enabled = true
+	})
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
 	spec := "labels: [workspace=ops]\nidentity: {vault: {address: '" + vault.URL + "', role: etl, audience: vault, ca_cert: '" + caCert + "'}}\n" + plainDAG
 	writeDAG(t, server.Config.Paths.DAGsDir, "nightly.yaml", spec)
@@ -532,6 +538,24 @@ func TestTestIdentityOfDAG(t *testing.T) {
 	developer("missing", http.StatusNotFound)
 	server.Client().Post("/api/v1/identity/test", of("nightly")).ExpectStatus(http.StatusUnauthorized).Send(t)
 	assert.Empty(t, logins)
+
+	// The name of an identity that the DAG holds is its provider alone, so the
+	// audit log tells it by the DAG and the target.
+	var log apigen.ListAuditLogs200JSONResponse
+	server.Client().Get("/api/v1/audit?category=system").WithBearerToken(admin.token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &log)
+	var tested []any
+	for _, entry := range log.Entries {
+		if entry.Action != "identity_test" {
+			continue
+		}
+		var details map[string]any
+		require.NoError(t, json.Unmarshal([]byte(valueOf(entry.Details)), &details))
+		assert.Equal(t, "vault", details["identity"])
+		assert.Equal(t, "ops", details["namespace"])
+		assert.Equal(t, vault.URL+"/jwt/etl", details["target"])
+		tested = append(tested, details["dag"])
+	}
+	assert.ElementsMatch(t, []any{"dag:nightly", "dag:other"}, tested)
 }
 
 // lookedAt is a key store that closes looked once its keys were read.

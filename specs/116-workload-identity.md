@@ -943,8 +943,9 @@ Rules:
   DAG's file, also where the file system ignores case. It answers 404 otherwise.
 - A request that names a remote node is refused.
 - The audit log records each test that minted a token, as `identity_test` of the
-  category `system`: the identity's name, its provider, the host that the token
-  goes to, the `sub`, the `aud`, and the outcome.
+  category `system`: the identity's name, its provider and target, such as the
+  ARN of a role, the host that the token goes to, the DAG, if the request names
+  one, the namespace or workspace, the `sub`, the `aud`, and the outcome.
 - The token goes only to the target of an identity that a DAG or a connection
   holds. No request names a target of its own.
 

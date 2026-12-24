@@ -4,6 +4,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 )
 
 // TestIdentity trades a token with the provider of an identity, as a run of its
@@ -60,17 +62,22 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	}, nil
 }
 
-// auditIdentityTest records where a test of id sent a token, which sub and aud
-// the token had, and the outcome. The entry holds no token, and is written also
-// when the client left.
+// auditIdentityTest records whose token a test of id sent, to which target and
+// host, which sub and aud the token had, and the outcome. The entry holds no
+// token, and is written also when the client left.
 func (a *API) auditIdentityTest(ctx context.Context, id namedIdentity, result *probe.Result) {
 	details := map[string]any{
-		"identity": id.name,
-		"provider": string(id.target.Provider),
-		"host":     result.Host,
-		"subject":  result.Subject,
-		"audience": result.Audience,
-		"ok":       result.Failure == "",
+		"identity":  id.name,
+		"namespace": cmp.Or(id.namespace, namespace.DefaultName),
+		"provider":  string(id.target.Provider),
+		"target":    id.target.Name(),
+		"host":      result.Host,
+		"subject":   result.Subject,
+		"audience":  result.Audience,
+		"ok":        result.Failure == "",
+	}
+	if dag := id.dag.String(); dag != "" {
+		details["dag"] = dag
 	}
 	if result.Failure != "" {
 		details["reason"] = result.Failure
