@@ -10,6 +10,9 @@ import (
 	"runtime"
 )
 
+// errUnsupported is the error of each sandbox on this system.
+var errUnsupported = fmt.Errorf("sandboxes do not run on %s yet; they run on Linux", runtime.GOOS)
+
 func newKind() (kind, error) {
-	return nil, fmt.Errorf("sandboxes do not run on %s yet; they run on Linux", runtime.GOOS)
+	return nil, errUnsupported
 }
