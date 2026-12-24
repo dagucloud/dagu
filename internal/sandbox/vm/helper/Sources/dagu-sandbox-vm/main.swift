@@ -20,8 +20,10 @@ let kernelCommandLine = "-- vm"
 let hostPort: UInt32 = 1024
 let consolePort: UInt32 = 1025
 
-/// The most bytes that one read moves between vsock and a Unix socket.
-let bufferSize = 64 << 10
+/// The most streams of the guest that are open at once: twice the network
+/// connections that package egress lets a sandbox have, so that egress
+/// refuses first, with a reason, and commands still find room.
+let maxStreams = 2048
 
 struct Failure: Error, CustomStringConvertible {
     let description: String
@@ -29,8 +31,13 @@ struct Failure: Error, CustomStringConvertible {
 }
 
 func fail(_ message: String) -> Never {
-    FileHandle.standardError.write(Data("dagu-sandbox-vm: \(message)\n".utf8))
+    warn(message)
     exit(1)
+}
+
+/// warn writes a message to standard error.
+func warn(_ message: String) {
+    FileHandle.standardError.write(Data("dagu-sandbox-vm: \(message)\n".utf8))
 }
 
 /// systemError returns the message of errno.
@@ -153,66 +160,31 @@ func connectUnix(_ path: String) throws -> Int32 {
     guard path.utf8.count < capacity else { throw Failure("the socket path \(path) is longer than \(capacity - 1) bytes") }
     withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path.utf8) }
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-    guard fd >= 0 else { throw Failure("make a socket: \(String(cString: strerror(errno)))") }
+    guard fd >= 0 else { throw Failure("make a socket: \(systemError())") }
     let connected = withUnsafePointer(to: &address) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
     }
     guard connected == 0 else {
-        let reason = String(cString: strerror(errno))
+        let reason = systemError()
         close(fd)
         throw Failure("connect to \(path): \(reason)")
     }
     return fd
 }
 
-/// join copies the bytes of a vsock connection and a Unix socket both ways
-/// until both sides ended, each on a thread of its own, and then closes
-/// both. The end of one side's bytes ends the other's writing half.
-func join(_ connection: VZVirtioSocketConnection, _ unixSocket: Int32) {
-    let guest = connection.fileDescriptor
-    for fd in [guest, unixSocket] {
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
+/// raiseDescriptorLimit lets the helper hold two descriptors for each stream
+/// of the guest, besides the 256 that a process on macOS may open at first.
+func raiseDescriptorLimit() throws {
+    var limit = rlimit()
+    guard getrlimit(RLIMIT_NOFILE, &limit) == 0 else { throw Failure("get the limit of descriptors: \(systemError())") }
+    let needed = rlim_t(2 * maxStreams + 256)
+    guard limit.rlim_cur < needed else { return }
+    guard limit.rlim_max >= needed else {
+        throw Failure("the helper needs \(needed) descriptors, and the hard limit is \(limit.rlim_max)")
     }
-    let group = DispatchGroup()
-    for (from, to) in [(guest, unixSocket), (unixSocket, guest)] {
-        group.enter()
-        Thread.detachNewThread {
-            if copyAll(from: from, to: to) {
-                shutdown(to, SHUT_WR)
-            } else {
-                // The other thread may wait on a read that nothing ends.
-                shutdown(from, SHUT_RDWR)
-                shutdown(to, SHUT_RDWR)
-            }
-            group.leave()
-        }
-    }
-    group.notify(queue: .global()) {
-        close(unixSocket)
-        connection.close()
-    }
-}
-
-/// copyAll copies from one descriptor to another until the end of from, and
-/// reports whether it reached the end without an error.
-func copyAll(from: Int32, to: Int32) -> Bool {
-    var buffer = [UInt8](repeating: 0, count: bufferSize)
-    while true {
-        let n = read(from, &buffer, buffer.count)
-        if n == 0 { return true }
-        if n < 0 {
-            if errno == EINTR { continue }
-            return false
-        }
-        var sent = 0
-        while sent < n {
-            let w = buffer.withUnsafeBytes { write(to, $0.baseAddress! + sent, n - sent) }
-            if w < 0 {
-                if errno == EINTR { continue }
-                return false
-            }
-            sent += w
-        }
+    limit.rlim_cur = needed
+    guard setrlimit(RLIMIT_NOFILE, &limit) == 0 else {
+        throw Failure("raise the limit of descriptors to \(needed): \(systemError())")
     }
 }
 
@@ -234,12 +206,15 @@ struct Reply: Encodable {
 final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerDelegate {
     let vm: VZVirtualMachine
     let options: Options
+    let streams: Streams
     var shared: [String: VZSharedDirectory] = [:]
     var consoleOpened = false
+    var refusedStreams = false
 
-    init(_ vm: VZVirtualMachine, options: Options) {
+    init(_ vm: VZVirtualMachine, options: Options, streams: Streams) {
         self.vm = vm
         self.options = options
+        self.streams = streams
     }
 
     func listen() {
@@ -268,11 +243,24 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
         default:
             return false
         }
+        guard streams.count < maxStreams else {
+            if !refusedStreams {
+                refusedStreams = true
+                warn("the guest has \(maxStreams) streams open, the most that it can, and its next ones are refused")
+            }
+            return false
+        }
         do {
-            join(connection, try connectUnix(path))
+            let owner = try connectUnix(path)
+            do {
+                try streams.add(guest: connection.fileDescriptor, owner: owner) { connection.close() }
+            } catch {
+                close(owner)
+                throw error
+            }
             return true
         } catch {
-            FileHandle.standardError.write(Data("dagu-sandbox-vm: \(describe(error))\n".utf8))
+            warn(describe(error))
             return false
         }
     }
@@ -323,15 +311,18 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
 signal(SIGPIPE, SIG_IGN)
 let options: Options
 let config: VZVirtualMachineConfiguration
+let streams: Streams
 do {
     options = try Options(Array(CommandLine.arguments.dropFirst()))
     guard VZVirtualMachine.isSupported else { throw Failure("this Mac cannot run virtual machines") }
     config = try configuration(options)
+    try raiseDescriptorLimit()
+    streams = try Streams()
 } catch {
     fail(describe(error))
 }
 let vm = VZVirtualMachine(configuration: config)
-let machine = Machine(vm, options: options)
+let machine = Machine(vm, options: options, streams: streams)
 vm.delegate = machine
 machine.listen()
 vm.start { result in

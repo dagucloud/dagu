@@ -41,7 +41,11 @@ dagu-sandbox-vm --kernel dagu-sandbox-vm-kernel --initrd dagu-sandbox-vm-initrd 
 | `--console` | The stream that init opens at `wire.ConsolePort` joins a connection to this socket |
 
 The owner serves the `--host` streams as the streams at `wire.HostSocket`
-under gVisor: package `guest` describes how. Each starts with a hello.
+under gVisor: package `guest` describes how. Each starts with a hello. The
+guest has at most 2048 streams open at once, twice the connections that
+package `egress` allows. The helper refuses more, and says so once on
+standard error. A stream ends when both of its sides ended, or when the owner
+closed its connection.
 
 The console carries init's log, and its last line says why init ended when it
 fails. Init opens the console once. The helper ends a VM whose guest opens it
