@@ -57,17 +57,17 @@ func TestShareAlone(t *testing.T) {
 		"ls node_modules/host-file",
 		"unshare -Urm sh -c 'umount -l node_modules; ls node_modules/host-file'",
 	})
-	// Each command can make a user namespace, so that its tries with one
-	// are not vain.
-	assertUnreached(t, runSh(t, sb, "unshare -Urm true && "+triesScript(withShare), []string{work}, []string{"node_modules"}), withShare)
-	assertUnreached(t, mustSh(t, sb, "unshare -Urm true && "+triesScript(tries)), tries)
+	assertUnreached(t, runSh(t, sb, triesScript(withShare), []string{work}, []string{"node_modules"}), withShare)
+	assertUnreached(t, mustSh(t, sb, triesScript(tries)), tries)
 }
 
 // triesScript returns a script that runs each of tries, and prints the
 // index of each one that succeeds, and the bounding set of capabilities of
-// the command.
+// the command. The script fails unless the command can make a user
+// namespace, so that its tries with one are not vain.
 func triesScript(tries []string) string {
 	var script strings.Builder
+	script.WriteString("unshare -Urm true || exit 1\n")
 	for i, try := range tries {
 		fmt.Fprintf(&script, "if ( %s ) >/dev/null 2>&1; then echo reached %d; fi\n", try, i)
 	}
@@ -117,14 +117,16 @@ func TestShareEnds(t *testing.T) {
 	require.NotEmpty(t, made)
 
 	// The first command holds a file of dir open while others use dir and
-	// other, and end. The second leaves a process that holds a file of dir.
-	first := startSh(t, sb, "exec 3<in; echo started; sleep 3; cat <&3 > seen", dir, output)
+	// other, and end; it runs until the test makes the file end in dir.
+	// The second leaves a process that holds a file of dir.
+	first := startSh(t, sb, "exec 3<in; echo started; until [ -e end ]; do sleep 0.1; done; cat <&3 > seen", dir, output)
 	start := time.Now()
 	pid := mustSh(t, sb, "setsid sh -c 'exec 3<in; exec sleep 60' </dev/null >/dev/null 2>&1 & "+
 		"while [ ! -e /proc/$!/fd/3 ]; do sleep 0.1; done; echo $!", dir)
 	assert.Less(t, time.Since(start), 5*time.Second, "the process that holds a file delayed the end of its command")
 	mustSh(t, sb, "true", other)
 	assert.Positive(t, hostShares(t, namedDir("share-ends")), "the host shares nothing while a command uses dir")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "end"), nil, 0o600))
 	require.NoError(t, <-first)
 	seen, err := os.ReadFile(filepath.Join(dir, "seen"))
 	require.NoError(t, err)
