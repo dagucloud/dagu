@@ -6,8 +6,9 @@ name: Sandbox VM
 # The kernel and mke2fs must match internal/sandbox/vm/kernel/SHA256SUMS.
 # The cache of the build is keyed on that file too, so a change of the
 # digests builds again, and shows that the build reproduces them. A push to
-# main publishes them to the sandbox-vm release, a prerelease that never
-# becomes the latest, from which `make sandbox-vm` downloads them.
+# main publishes them, with their sources, to the sandbox-vm release, a
+# prerelease that never becomes the latest, from which `make sandbox-vm`
+# downloads them.
 on:
   pull_request:
     types:
@@ -103,13 +104,14 @@ jobs:
           codesign -d --entitlements - --xml .local/bin/dagu-sandbox-vm | grep -q com.apple.security.virtualization
 
   # Publishing runs in a job of its own, so that the build, which runs the
-  # build scripts of upstream sources, has no token that can write.
+  # build scripts of upstream sources, has no token that can write. This job
+  # only downloads the sources.
   publish:
     name: Publish
     needs: kernel
     if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -123,17 +125,27 @@ jobs:
           path: out
 
       # An asset is named after its digest and never replaced, so that every
-      # commit's SHA256SUMS keeps naming files that exist.
+      # commit's SHA256SUMS keeps naming files that exist. The sources of the
+      # files go first, as source-<sha256 of SHA256SUMS>.tar, so that no file
+      # is published without them.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          SUMS: internal/sandbox/vm/kernel/SHA256SUMS
         run: |
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "Sandbox VM" \
-              --notes "The guest kernel and mke2fs of the sandbox VM on a Mac. internal/sandbox/vm/kernel/SHA256SUMS names the files of each commit."
+              --notes "The guest kernel and mke2fs of the sandbox VM on a Mac, and their sources. internal/sandbox/vm/kernel/SHA256SUMS names the files of each commit, and source-<sha256 of SHA256SUMS>.tar holds their sources."
           fi
           attached=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
+          source="source-$(sha256sum "$SUMS" | cut -d' ' -f1).tar"
+          if ! grep -qxF "$source" <<<"$attached"; then
+            docker build --platform linux/arm64 --target source \
+              --output "type=local,dest=$RUNNER_TEMP/source" internal/sandbox/vm/kernel
+            tar -cf "$RUNNER_TEMP/$source" -C "$RUNNER_TEMP/source" .
+            gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$source"
+          fi
           while read -r digest name; do
             asset="$name-$digest"
             if grep -qxF "$asset" <<<"$attached"; then
@@ -141,4 +153,4 @@ jobs:
             fi
             cp "out/$name" "$RUNNER_TEMP/$asset"
             gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$asset"
-          done <internal/sandbox/vm/kernel/SHA256SUMS
+          done <"$SUMS"

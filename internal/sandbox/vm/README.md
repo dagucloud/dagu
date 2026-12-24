@@ -109,7 +109,9 @@ time. `kernel/config` lists what the kernel has beyond `allnoconfig`.
 
 The build runs in CI, not on a laptop, and is cached by its inputs. A push to
 `main` publishes the kernel and `mke2fs` as assets of the release
-`sandbox-vm`, each named with its digest, such as `kernel-<sha256>`.
+`sandbox-vm`, each named with its digest, such as `kernel-<sha256>`. Beside
+them, `source-<sha256 of SHA256SUMS>.tar` holds the sources of Linux,
+e2fsprogs, and the C library in `mke2fs`, with the files of `kernel/`.
 `kernel/SHA256SUMS` names the digests, and `kernel/fetch.sh` downloads them
 for `make sandbox-vm`. A release asset stays as long as the release, so every
 commit's `SHA256SUMS` keeps naming files that exist, and a release of Dagu
