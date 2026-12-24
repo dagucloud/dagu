@@ -156,7 +156,7 @@ func (p *sandboxProcess) Read(b []byte) (int, error) { return p.output.Read(b) }
 
 func (p *sandboxProcess) Write(b []byte) (int, error) {
 	if !p.starting.Load() {
-		return len(b), nil
+		return 0, errInputDropped
 	}
 	return p.input.Write(b)
 }

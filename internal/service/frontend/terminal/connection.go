@@ -303,6 +303,10 @@ func (c *Connection) readFromWebSocket(ctx context.Context, auditSvc *audit.Serv
 			}
 
 			if _, err := c.proc.Write(input); err != nil {
+				if errors.Is(err, errInputDropped) {
+					// The input reached no shell, so it is no command.
+					continue
+				}
 				if c.isClosing() || errors.Is(ctx.Err(), context.Canceled) {
 					return
 				}
