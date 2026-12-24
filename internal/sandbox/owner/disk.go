@@ -5,7 +5,6 @@ package owner
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gofrs/flock"
 	"github.com/opencontainers/go-digest"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -29,10 +27,10 @@ import (
 // them, and of its sandboxes, as their size files tell (Spec 117, "Disk
 // Space"). Owners measure a sandbox when it is saved or stops, and every
 // measureInterval while it runs, so that what it writes counts and no step
-// waits for a walk of its files. Deletions for age and for space run
-// under disk.lock, which an owner also holds from the check that the image
-// of a new sandbox is stored until its record names that image: an image
-// that a record names is never deleted.
+// waits for a walk of its files. Deletions for age and for space, and
+// those of a person, run under disk.lock, which an owner also holds from
+// the check that the image of a new sandbox is stored until its record
+// names that image: an image that a record names is never deleted.
 
 // space is the disk space of the sandboxes and the images of a host.
 type space struct {
@@ -83,9 +81,9 @@ func (e *diskFullError) Error() string {
 	return msg + ". Only a person can delete the named sandboxes in which a person opened a shell: " + strings.Join(names, ", ")
 }
 
-// locked runs fn while the process holds disk.lock.
-func (s space) locked(ctx context.Context, fn func() error) error {
-	unlock, err := lockWait(ctx, newLock(filepath.Join(s.host, diskLockFile)))
+// withDiskLock runs fn while the process holds disk.lock of host.
+func withDiskLock(ctx context.Context, host string, fn func() error) error {
+	unlock, err := lockWait(ctx, newLock(filepath.Join(host, diskLockFile)))
 	if err != nil {
 		return err
 	}
@@ -94,7 +92,7 @@ func (s space) locked(ctx context.Context, fn func() error) error {
 }
 
 // cleanup deletes what keep_unused allows no longer, and what deletions
-// that did not finish left behind. Deletions for space wait until Dagu
+// that did not finish left in trash/. Deletions for space wait until Dagu
 // makes a sandbox or adds an image. The caller holds disk.lock.
 func (s space) cleanup(ctx context.Context) error {
 	trash := filepath.Join(s.host, trashDir)
@@ -202,20 +200,14 @@ func readBox(dir string) (box, bool, error) {
 		}
 		b.digest = r.Digest
 	}
-	data, err = os.ReadFile(filepath.Join(dir, sizeFile)) //nolint:gosec // in the folder of the sandbox
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if b.size, err = sandbox.DiskUsage(dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return box{}, false, err
-		}
-	case err != nil:
-		return box{}, false, err
-	default:
-		if b.size, err = strconv.ParseInt(string(data), 10, 64); err != nil {
-			return box{}, false, fmt.Errorf("read %s: %w", filepath.Join(dir, sizeFile), err)
-		}
+	b.size, err = readSize(filepath.Join(dir, sizeFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		b.size, err = sandbox.DiskUsage(dir)
 	}
-	kept, err := isKept(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return box{}, false, err
+	}
+	kept, err := present(filepath.Join(dir, keptFile))
 	return b, kept, err
 }
 
@@ -277,51 +269,25 @@ func (s space) deleteImage(ctx context.Context, u *usage, img image.Image) error
 	return nil
 }
 
-// deleteBox deletes the named sandbox b unless it runs or starts, or a
-// person opened a shell in it meanwhile, and leaves it out of u.
+// deleteBox deletes the named sandbox b unless an owner runs, starts, or
+// ends in it, or a person opened a shell in it meanwhile, and leaves it out
+// of u.
 func (s space) deleteBox(u *usage, b box) error {
 	u.named = slices.DeleteFunc(u.named, func(n box) bool { return n.dir == b.dir })
-	deleted, err := deleteIdle(s.host, b.dir)
-	if err != nil || !deleted {
+	removed, err := removeFolder(s.host, b.dir, true)
+	switch {
+	case errors.Is(err, errFolderGone):
+		// Something besides Dagu removed it, and it takes no space either.
+	case err != nil:
 		return err
+	case removed == nil:
+		return nil
 	}
 	u.total -= b.size
 	if b.digest != "" {
 		u.needs[b.digest]--
 	}
 	return nil
-}
-
-// deleteIdle deletes the sandbox in dir if no owner runs or starts for it
-// and no person opened a shell in it, and reports whether it did. The folder moves to trash/
-// at once, while the process holds the locks of the sandbox, so that a
-// process that waits for one sees that the folder moved.
-func deleteIdle(host, dir string) (bool, error) {
-	for _, name := range []string{startLockFile, ownerLockFile} {
-		lock := flock.New(filepath.Join(dir, name), flock.SetFlag(os.O_RDWR))
-		ok, err := lock.TryLock()
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			// No process ever took it, and one that makes it now finds that
-			// the folder moved.
-			continue
-		case err != nil || !ok:
-			return false, err
-		}
-		defer func() { _ = lock.Close() }()
-	}
-	if kept, err := isKept(dir); err != nil || kept {
-		return false, err
-	}
-	trash := filepath.Join(host, trashDir)
-	if err := os.MkdirAll(trash, dirMode); err != nil {
-		return false, err
-	}
-	gone := filepath.Join(trash, rand.Text())
-	if err := os.Rename(dir, gone); err != nil {
-		return false, err
-	}
-	return true, sandbox.RemoveAll(gone)
 }
 
 // measure records the bytes that the sandbox takes on the disk of the
@@ -369,13 +335,4 @@ func lastUse(dir string) time.Time {
 		return time.Time{}
 	}
 	return info.ModTime()
-}
-
-// isKept reports whether a person opened a shell in the sandbox in dir.
-func isKept(dir string) (bool, error) {
-	_, err := os.Lstat(filepath.Join(dir, keptFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
 }

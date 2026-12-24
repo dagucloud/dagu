@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,10 +35,6 @@ import (
 
 // slotPoll is how often an owner that waits for a place looks again.
 const slotPoll = 250 * time.Millisecond
-
-// errInUse is the answer of an owner to a stop while a step uses or waits
-// for its sandbox.
-var errInUse = errors.New("the sandbox is in use")
 
 // held is a file of running/ or waiting/ whose lock this process holds.
 type held struct {
@@ -203,16 +198,18 @@ func lastUses(dirs []string) map[string]time.Time {
 func stopIdlest(used map[string]time.Time) string {
 	dirs := slices.SortedFunc(maps.Keys(used), func(a, b string) int { return used[a].Compare(used[b]) })
 	for _, dir := range dirs {
-		if askStop(dir) == nil {
+		if evict(dir) == nil {
 			return dir
 		}
 	}
 	return ""
 }
 
-// askStop asks the owner of the sandbox in dir to stop it and end, which it
-// does unless the sandbox is in use.
-func askStop(dir string) error {
+// evict asks the owner of the sandbox in dir to stop it and end, for a
+// step of another sandbox that needs its place, and returns nil once the
+// owner agreed. The owner refuses while the sandbox is in use. evict gives
+// up after requestTimeout, and the owner then stops nothing.
+func evict(dir string) error {
 	conn, err := dial(dir)
 	if err != nil {
 		return err
@@ -228,28 +225,14 @@ func askStop(dir string) error {
 	if err := readFrame(conn, &rep); err != nil {
 		return err
 	}
-	if !rep.Stopping {
+	switch {
+	case rep.Stopping:
+		return nil
+	case rep.Stopped != nil:
+		return fmt.Errorf("%w: %s", ErrInUse, rep.Stopped.InUse)
+	default:
 		return errors.New(rep.Error)
 	}
-	return nil
-}
-
-// stopIdle stops the sandbox and ends the owner for the stop of conn, unless
-// a step uses or waits for the sandbox. An asker that gave up before the
-// answer, as while the owner was busy, stops nothing: it may have stopped
-// another sandbox meanwhile.
-func (o *owner) stopIdle(conn net.Conn) {
-	defer func() { _ = conn.Close() }()
-	_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
-	if o.inUse() {
-		_ = writeFrame(conn, reply{Error: errInUse.Error()})
-		return
-	}
-	if err := writeFrame(conn, reply{Stopping: true}); err != nil {
-		return
-	}
-	o.stop()
-	o.end(nil)
 }
 
 // inUse reports whether a step uses or waits for the sandbox.
@@ -279,14 +262,14 @@ func (o *owner) placed() bool {
 	return false
 }
 
-// waitSlot tells the steps that wait why, once the wait for a place among
-// the limit sandboxes that run at once knows that none is free.
+// waitSlot tells the steps and shells that wait why, once the wait for a
+// place among the limit sandboxes that run at once knows that none is free.
 func (o *owner) waitSlot(limit int) {
-	o.slotWait = fmt.Sprintf("sandbox.max_running is %d, and no place among the sandboxes that run on this host is free. The step waits in turn until one of them is idle, and Dagu stops that one.", limit)
+	o.slotWait = fmt.Sprintf("sandbox.max_running is %d, and no place among the sandboxes that run on this host is free.", limit)
 	o.tellSlotWait()
 }
 
-// tellSlotWait tells each step that waits for a place why, once.
+// tellSlotWait tells each step and shell that waits for a place why, once.
 func (o *owner) tellSlotWait() {
 	if o.slotWait == "" {
 		return
@@ -294,7 +277,7 @@ func (o *owner) tellSlotWait() {
 	for _, l := range o.queue {
 		if !l.slotTold {
 			l.slotTold = true
-			o.note(l, o.slotWait)
+			o.note(l, fmt.Sprintf("%s The %s waits in turn until one of them is idle, and Dagu stops that one.", o.slotWait, user(l)))
 		}
 	}
 }

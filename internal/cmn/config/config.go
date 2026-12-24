@@ -66,9 +66,6 @@ type Config struct {
 	// ConnectionsEnabled turns connections on. It comes from the
 	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
-	// WorkloadIdentityEnabled turns workload identity on. It comes from the
-	// undocumented experimental_workload_identity key and is off by default.
-	WorkloadIdentityEnabled bool
 	// SandboxEnabled turns sandboxed steps on. It comes from the undocumented
 	// experimental_sandbox key and is off by default.
 	SandboxEnabled bool

@@ -38,48 +38,53 @@ import (
 //	running/<key>               a place among sandbox.max_running, held by
 //	                            the owner of the sandbox whose folder it holds
 //	waiting/<turn>              held by an owner that waits for a place
-//	disk.lock                   held while Dagu deletes for age or for space,
-//	                            and from the check of the image of a new
-//	                            sandbox until its record names that image
-//	trash/<name>                a sandbox that is being deleted
+//	disk.lock                   held while Dagu deletes a named sandbox, an
+//	                            image, or what trash/ holds, and from the
+//	                            check of the image of a new sandbox until its
+//	                            record names that image
+//	trash/<name>/               a named sandbox that is being deleted
 //	shared/, shared.lock        the list of sandbox.Folders
 //
 // The folder of a sandbox:
 //
 //	owner.lock     held by its owner while it lives
-//	start.lock     held by the process that starts an owner
+//	start.lock     held by the process that starts an owner, and by the
+//	               one that moves the folder to trash/
 //	owner.sock     where the owner takes connections
 //	owner.log      what the owner and runsc print
+//	state.json     whether the sandbox runs, and the steps that use it,
+//	               while its owner lives
 //	settings.json  the settings and the image digest of its files
 //	unsaved        why the kept files may lack changes of steps, until a
 //	               save keeps them all
-//	used           its time of change is when a step last used the sandbox
-//	size           the bytes that the folder took when it was last measured
-//	kept           a person opened a shell in the sandbox; Dagu never
-//	               deletes it by itself
+//	kept           there once a person opened a shell in the sandbox,
+//	               which Dagu then never deletes by itself
+//	used           its modification time is the last use of the sandbox
+//	size           the size of the sandbox in bytes, as measured last
 //	sandbox/       the files of the sandbox, which its kind keeps
 const (
 	imagesDir     = "images"
 	namedDir      = "named"
 	runsDir       = "runs"
 	runsLockFile  = "runs.lock"
+	trashDir      = "trash"
 	runLockFile   = "run.lock"
 	ownerLockFile = "owner.lock"
 	startLockFile = "start.lock"
 	socketFile    = "owner.sock"
 	logFile       = "owner.log"
+	stateFile     = "state.json"
 	settingsFile  = "settings.json"
 	unsavedFile   = "unsaved"
+	keptFile      = "kept"
 	usedFile      = "used"
 	sizeFile      = "size"
-	keptFile      = "kept"
 	sandboxDir    = "sandbox"
 
 	runningLockFile = "running.lock"
 	runningDir      = "running"
 	waitingDir      = "waiting"
 	diskLockFile    = "disk.lock"
-	trashDir        = "trash"
 
 	dirMode  = 0o700
 	fileMode = 0o600
@@ -95,15 +100,23 @@ func dial(dir string) (net.Conn, error) {
 
 // namedPath returns the folder of the sandbox name in namespace ns.
 func namedPath(host Host, ns, name string) (string, error) {
-	// Namespaces are checked when they are made; the folder needs only one
-	// local name.
-	if !filepath.IsLocal(ns) || filepath.Base(ns) != ns {
-		return "", fmt.Errorf("the namespace %q cannot name a folder", ns)
+	if err := checkNamespace(ns); err != nil {
+		return "", err
 	}
 	if err := sandbox.CheckName(name); err != nil {
 		return "", fmt.Errorf("the sandbox name %q: %w", name, err)
 	}
 	return filepath.Join(host.Dir, namedDir, ns, name), nil
+}
+
+// checkNamespace refuses a namespace that cannot name the folder of its
+// sandboxes. Namespaces are checked when they are made; the folder needs
+// only one local name.
+func checkNamespace(ns string) error {
+	if !filepath.IsLocal(ns) || filepath.Base(ns) != ns {
+		return fmt.Errorf("the namespace %q cannot name a folder", ns)
+	}
+	return nil
 }
 
 // runPath returns the folder of the sandboxes of a DAG run.
@@ -254,6 +267,97 @@ func removeRun(dir string, take func(box string) (release func(), err error)) er
 		return nil
 	}
 	return sandbox.RemoveAll(dir)
+}
+
+// removeFiles removes what the folder dir keeps of a sandbox: its record
+// first, so that a removal that stops halfway leaves no sandbox, and then
+// its files and what tells of them.
+func removeFiles(dir string) error {
+	for _, name := range []string{settingsFile, unsavedFile, keptFile, usedFile, sizeFile, sandboxDir} {
+		if err := sandbox.RemoveAll(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// errFolderGone tells that the folder of a sandbox was deleted while a
+// process waited for its start lock.
+var errFolderGone = errors.New("the folder of the sandbox was deleted")
+
+// takeStart takes the start lock of the sandbox in dir, and waits while
+// another process holds it, until ctx is done. A deletion moves the folder
+// to trash/ while it holds the lock, so a process that waited meanwhile
+// gets the lock of a file that moved, or finds no folder; takeStart then
+// fails with errFolderGone.
+func takeStart(ctx context.Context, dir string) (unlock func(), err error) {
+	lock := newLock(filepath.Join(dir, startLockFile))
+	unlock, err = lockWait(ctx, lock)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, errFolderGone
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := lockedAtPath(lock); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// tryStart takes the start lock of the sandbox in dir unless another
+// process holds it, and returns nil then. Like takeStart, it fails with
+// errFolderGone when the folder moved or does not exist.
+func tryStart(dir string) (unlock func(), err error) {
+	lock := newLock(filepath.Join(dir, startLockFile))
+	ok, err := lock.TryLock()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, errFolderGone
+	case err != nil || !ok:
+		return nil, err
+	}
+	if err := lockedAtPath(lock); err != nil {
+		_ = lock.Unlock()
+		return nil, err
+	}
+	return func() { _ = lock.Unlock() }, nil
+}
+
+// lockedAtPath fails with errFolderGone unless the file whose lock lock
+// holds is still at its path.
+func lockedAtPath(lock *flock.Flock) error {
+	held, err := lock.Stat()
+	if err != nil {
+		return err
+	}
+	at, err := os.Stat(lock.Path())
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return errFolderGone
+	case err != nil:
+		return err
+	case !os.SameFile(held, at):
+		return errFolderGone
+	}
+	return nil
+}
+
+// ownerLives reports whether an owner holds the lock of the sandbox in dir.
+// It takes no lock that an owner would wait for longer than the check.
+func ownerLives(dir string) (bool, error) {
+	lock := flock.New(filepath.Join(dir, ownerLockFile), flock.SetFlag(os.O_RDONLY))
+	free, err := lock.TryRLock()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	case err != nil:
+		return false, err
+	case !free:
+		return true, nil
+	}
+	return false, lock.Unlock()
 }
 
 // lockWait takes lock, and waits while another process holds it, until ctx

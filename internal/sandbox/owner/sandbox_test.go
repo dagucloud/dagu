@@ -202,10 +202,9 @@ func TestOneOwner(t *testing.T) {
 	assert.Equal(t, owned, owners(namedDir("one")), "the owner outlived the steps that started it")
 }
 
-// TestSettings checks that a step with another image gets a new sandbox,
-// one with other limits gets the sandbox restarted with its files, and
-// that a step that waits for the sandbox to be idle gets it before later
-// steps with the current settings.
+// TestSettings checks that a step with other limits gets the sandbox
+// restarted with its files, and that a step that waits for the sandbox to
+// be idle gets it before later steps with the current settings.
 func TestSettings(t *testing.T) {
 	requireHost(t)
 	var log syncBuffer
@@ -242,17 +241,8 @@ func TestSettings(t *testing.T) {
 	}
 	require.NoError(t, sb.Close())
 	sb = (<-later).get(t)
-	assert.Equal(t, "1", mustSh(t, sb, "nproc"))
-	require.NoError(t, sb.Close())
-
-	log.Reset()
-	other := two
-	other.Sandbox.Image = busybox
-	sb = open(t, other)
 	defer func() { _ = sb.Close() }()
-	assert.Contains(t, log.String(), "had the image "+alpine)
-	assert.Contains(t, log.String(), "makes the sandbox from "+busybox+" (sha256:")
-	assert.Equal(t, "new", mustSh(t, sb, "test -e /root/file || echo new"))
+	assert.Equal(t, "1", mustSh(t, sb, "nproc"))
 }
 
 // TestNetwork checks that a sandbox reaches the Internet but what the host
@@ -353,7 +343,7 @@ func TestNewBuild(t *testing.T) {
 	mustSh(t, sb, "echo kept > /root/file")
 	require.NoError(t, sb.Close())
 
-	retired, err := owner.LeaseAsBuild(namedDir("build"), "another-build", req.Sandbox)
+	retired, err := owner.LeaseAsBuild(host, namedDir("build"), "another-build", req.Sandbox)
 	require.NoError(t, err)
 	assert.True(t, retired)
 	eventually(t, testIdle-time.Second, func() bool { return len(owners(namedDir("build"))) == 0 },

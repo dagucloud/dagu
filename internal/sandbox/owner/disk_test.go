@@ -45,7 +45,7 @@ func TestCleanupExpires(t *testing.T) {
 	writeBox(t, run, imgRun, mib, old)
 
 	s := testSpace(t, host, testLimits)
-	require.NoError(t, s.locked(context.Background(), func() error { return s.cleanup(context.Background()) }))
+	require.NoError(t, withDiskLock(context.Background(), host, func() error { return s.cleanup(context.Background()) }))
 
 	assert.NoDirExists(t, unused)
 	for _, dir := range []string{kept, inUse, recent, run} {
@@ -90,7 +90,9 @@ func TestFitFull(t *testing.T) {
 	img := addImage(t, host, "a")
 	kept := addBox(t, host, "shell", img, 100*mib, time.Now())
 	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
-	s := testSpace(t, host, limits{MaxRunning: 1, MaxDisk: 50 * mib, KeepUnused: time.Hour})
+	lim := testLimits
+	lim.MaxDisk = 50 * mib
+	s := testSpace(t, host, lim)
 	u, err := s.usage("")
 	require.NoError(t, err)
 
@@ -129,7 +131,8 @@ func TestMakeFull(t *testing.T) {
 	img := addImage(t, host, "a")
 	kept := addBox(t, host, "shell", img, 100*mib, time.Now())
 	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
-	lim := limits{MaxRunning: 1, MaxDisk: 50 * mib, KeepUnused: time.Hour}
+	lim := testLimits
+	lim.MaxDisk = 50 * mib
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
 
 	_, err := askTestLease(o.cfg.Dir, imageSettings(img), lim, io.Discard)
@@ -145,7 +148,8 @@ func TestCleanupAtStart(t *testing.T) {
 	img := addImage(t, host, "a")
 	old := addBox(t, host, "old", img, mib, time.Now().Add(-2*time.Hour))
 	recent := addBox(t, host, "recent", img, 100*mib, time.Now())
-	lim := limits{MaxRunning: 1, MaxDisk: mib, KeepUnused: time.Hour}
+	lim := testLimits
+	lim.MaxDisk = mib
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
 
 	receive(t, o.cleaned)
@@ -188,30 +192,6 @@ func imageSettings(d digest.Digest) settings {
 	set := testSettings()
 	set.Image = "test@" + d.String()
 	return set
-}
-
-// A step that starts the owner of a sandbox that Dagu deletes meanwhile
-// starts it in a new folder.
-func TestLockStartDeleted(t *testing.T) {
-	host := tempDir(t)
-	dir := filepath.Join(host, namedDir, "default", "web")
-	unlock, err := lockStart(t.Context(), dir)
-	require.NoError(t, err)
-	locked := make(chan func(), 1)
-	go func() {
-		unlock, err := lockStart(context.Background(), dir)
-		assert.NoError(t, err)
-		locked <- unlock
-	}()
-	time.Sleep(2 * lockPoll)
-	require.NoError(t, os.Rename(dir, filepath.Join(host, "gone")))
-	unlock()
-
-	unlock = receive(t, locked)
-	defer unlock()
-	ok, err := newLock(filepath.Join(dir, startLockFile)).TryLock()
-	require.NoError(t, err)
-	assert.False(t, ok, "the lock in the new folder is held")
 }
 
 // testSpace returns the space of host with lim.

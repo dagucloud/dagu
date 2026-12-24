@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -3457,9 +3456,8 @@ func TestMetadataEntryFile(t *testing.T) {
 	if err := os.Symlink(filepath.Join("..data-v1", "etl.yaml"), entry); err != nil {
 		t.Skipf("symlink creation is unavailable: %v", err)
 	}
-	ctx := config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
 	for _, id := range []string{"etl", "./etl.yaml", entry} {
-		dag, err := newRepository(dir, WithSkipExamples(true)).GetMetadata(ctx, id)
+		dag, err := newRepository(dir, WithSkipExamples(true)).GetMetadata(t.Context(), id)
 		require.NoError(t, err)
 		assert.Equal(t, entry, dag.IdentityFile, id)
 		assert.Equal(t, target, dag.SourceFile, id)

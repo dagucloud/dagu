@@ -59,3 +59,8 @@ func (s *KeyStore) stored() (identity.KeySet, error) {
 	}
 	return slices.Clone(s.keys), nil
 }
+
+// ServerID returns an identity.Server.ID that gives id.
+func ServerID(id string) func() (string, error) {
+	return func() (string, error) { return id, nil }
+}

@@ -38,7 +38,7 @@ func connectionIssues(body api.ValidateDAGSpec200JSONResponse) []api.ValidationI
 // has. The warnings block neither saving nor running.
 func TestEditorConnectionIssues(t *testing.T) {
 	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled, c.WorkloadIdentityEnabled = true, true }))
+	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.ConnectionsEnabled = true }))
 	store, err := persisfile.NewServerStores(server.Config).ConnectionStore()
 	require.NoError(t, err)
 	for _, conn := range []*connection.Connection{

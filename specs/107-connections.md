@@ -1703,7 +1703,7 @@ dagu connection import NAME --app APP --scopes a,b --bound-host HOST [--device-c
     [--workspace W]
 dagu connection add model [NAME] --preset P [--base-url PROTOCOL=URL]... [--auth PROTOCOL=FORM]... \
     [--allowed-model ID]... [--key-stdin | --no-key]
-dagu connection add aws|gcp|azure|vault|oidc [NAME] SETTINGS   # Spec 116, not released
+dagu connection add aws|gcp|azure|vault|oidc [NAME] SETTINGS   # Spec 116
 dagu connection list
 dagu connection show NAME
 dagu connection test NAME

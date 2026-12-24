@@ -55,7 +55,7 @@ func TestS3IdentityConflicts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := spec.LoadYAML(identityContext(t), []byte(tc.dag), spec.WithBaseConfig(writeBaseConfig(t, tc.base)))
+			_, err := spec.LoadYAML(t.Context(), []byte(tc.dag), spec.WithBaseConfig(writeBaseConfig(t, tc.base)))
 			if tc.want == "" {
 				require.NoError(t, err)
 				return
@@ -65,7 +65,7 @@ func TestS3IdentityConflicts(t *testing.T) {
 		})
 	}
 
-	_, err := spec.LoadYAML(identityContext(t), []byte(listStepYAML),
+	_, err := spec.LoadYAML(t.Context(), []byte(listStepYAML),
 		spec.WithBaseConfigFallback(writeBaseConfig(t, awsIdentityYAML), writeBaseConfig(t, s3KeysYAML)))
 	require.ErrorContains(t, err, "s3.access_key_id", "two base configs")
 }

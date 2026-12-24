@@ -50,6 +50,23 @@
 // Check says what the host lacks to start a sandbox, for "dagu sandbox
 // check".
 //
+// # Use by the commands
+//
+// The commands "dagu sandbox" and the API manage named sandboxes. List
+// reads the folders of named sandboxes and starts no owner; the owner of a
+// sandbox writes in its folder whether the sandbox runs and which steps use
+// it, which List trusts only while the owner holds its lock. Stop and
+// Delete ask the owner, which refuses while a step or a shell uses the
+// sandbox or waits for it, and otherwise ends; Delete removes the folder
+// of a sandbox without an owner itself, through trash/. OpenShell is Open
+// for a shell of a person: it takes the sandbox with the settings that it
+// has, but the deny list of the host, and marks it kept.
+//
+//	sb, err := owner.OpenShell(ctx, host, req)
+//	cmd, err := sb.Shell(ctx, vars, args...)
+//	err = cmd.Run()
+//	err = sb.Close()
+//
 // # Tests
 //
 // The tests start real sandboxes when DAGU_SANDBOX_TEST is set, and skip

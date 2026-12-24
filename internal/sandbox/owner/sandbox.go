@@ -45,12 +45,23 @@ type Host struct {
 	// MaxRunning is sandbox.max_running: the most sandboxes that run at
 	// once on the host.
 	MaxRunning int
+	// MaxMemory is sandbox.max_memory, in bytes. A sandbox with more memory
+	// is refused, for a step and for a shell.
+	MaxMemory int64
 	// MaxDisk is sandbox.max_disk, in bytes: the space of the images and
 	// sandboxes of the host together.
 	MaxDisk int64
 	// KeepUnused is sandbox.keep_unused: how long a named sandbox that no
 	// step used, or an image that no sandbox used, is kept.
 	KeepUnused time.Duration
+	// Namespaces tells that namespaces are on. A command that an error
+	// names then names the namespace of the sandbox.
+	Namespaces bool
+}
+
+// limits returns the limits of h, which its owners apply.
+func (h Host) limits() limits {
+	return limits{MaxRunning: h.MaxRunning, MaxMemory: h.MaxMemory, MaxDisk: h.MaxDisk, KeepUnused: h.KeepUnused}
 }
 
 // Request asks for the sandbox of a step.
@@ -59,7 +70,11 @@ type Request struct {
 	// Run and Attempt name the DAG run that owns a sandbox without a name.
 	Run     ir.DAGRunRef
 	Attempt string
-	// Sandbox is the sandbox of the step, with its values resolved.
+	// Use is the step, which List shows while it uses the sandbox.
+	Use Use
+	// Sandbox is the sandbox of the step, with its values resolved. Without
+	// Image, the step takes the image of a named sandbox that exists, and a
+	// sandbox that Dagu makes has the default image.
 	Sandbox ir.Sandbox
 	// Login authenticates the pull of the image.
 	Login image.Login
@@ -68,8 +83,17 @@ type Request struct {
 	Log io.Writer
 }
 
-// Sandbox is a sandbox that is in use by a step. It keeps the settings of
-// the step until Close.
+// Use is a step that uses a sandbox.
+type Use struct {
+	// DAG is the name of the DAG of the step.
+	DAG string `json:"dag"`
+	// Run is the root DAG run of the run of the step.
+	Run  ir.DAGRunRef `json:"run"`
+	Step string       `json:"step"`
+}
+
+// Sandbox is a sandbox that is in use by a step or a shell. It keeps its
+// settings until Close.
 type Sandbox struct {
 	dir   string
 	lease net.Conn
@@ -88,6 +112,11 @@ type Sandbox struct {
 // it. A step of another build of dagu than the owner's waits until the
 // sandbox is idle too, and then for the owner to end.
 func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
+	return open(ctx, host, req, false)
+}
+
+// open opens the sandbox of req, for a shell with shell.
+func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, error) {
 	k, err := newKind()
 	if err != nil {
 		return nil, err
@@ -105,15 +134,25 @@ func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 		return nil, fmt.Errorf("identify the build of dagu: %w", err)
 	}
 	cfg.Build = build
-	cfg.Limits = limits{MaxRunning: host.MaxRunning, MaxDisk: host.MaxDisk, KeepUnused: host.KeepUnused}
-	ask := request{Lease: &leaseRequest{Build: build, Settings: set, Login: req.Login, Limits: cfg.Limits}}
+	cfg.Limits = host.limits()
+	ask := request{Lease: &leaseRequest{
+		Build:      build,
+		Settings:   set,
+		Login:      req.Login,
+		Limits:     cfg.Limits,
+		Namespaces: host.Namespaces,
+		Use:        req.Use,
+		Shell:      shell,
+	}}
 	// A wait for an owner of another build is no attempt: that owner ends
 	// once the sandbox is idle.
 	for attempts := 0; attempts < maxAttempts; {
 		conn, err := dial(dir)
 		if err != nil {
 			attempts++
-			if err := spawn(ctx, k, dir, cfg); err != nil {
+			// A person deleted the sandbox meanwhile, and the next attempt
+			// makes it anew.
+			if err := spawn(ctx, k, dir, cfg); err != nil && !errors.Is(err, errFolderGone) {
 				return nil, err
 			}
 			continue
@@ -250,7 +289,8 @@ func (s *Sandbox) Command(ctx context.Context, shares []string, name string, arg
 
 // Close ends the use of the sandbox by the step. The commands of the step
 // that still run are killed, as the processes of a step are when it ends,
-// and their Wait returns an error.
+// and their Wait returns an error. Once it returns, a stop or a deletion
+// no longer finds the sandbox in use by the step.
 func (s *Sandbox) Close() error {
 	// The commands are done before the owner ends their streams, so that
 	// their error tells why.
@@ -260,6 +300,12 @@ func (s *Sandbox) Close() error {
 	}
 	s.ends = nil
 	s.mu.Unlock()
+	// The owner closes the connection once it released the lease, so that
+	// a stop that follows finds the sandbox idle.
+	if half, ok := s.lease.(interface{ CloseWrite() error }); ok && half.CloseWrite() == nil {
+		_ = s.lease.SetReadDeadline(time.Now().Add(requestTimeout))
+		_, _ = io.Copy(io.Discard, s.lease)
+	}
 	return s.lease.Close()
 }
 
@@ -290,12 +336,10 @@ func Check() error {
 // settingsOf returns the settings of sb, and checks them.
 func settingsOf(sb ir.Sandbox, host Host) (settings, error) {
 	switch {
-	case sb.Image == "":
-		return settings{}, errors.New("the sandbox has no image; name one with sandbox.image")
 	case sb.CPUs < 1 || sb.Memory < 1 || sb.Disk < 1:
 		return settings{}, fmt.Errorf("the sandbox needs CPUs, memory, and disk, got %d, %d, and %d", sb.CPUs, sb.Memory, sb.Disk)
-	case host.Dir == "" || host.MaxRunning < 1 || host.MaxDisk < 1 || host.KeepUnused <= 0:
-		return settings{}, errors.New("the host has no folder, no limits, or no disk space for sandboxes")
+	case host.Dir == "" || host.MaxRunning < 1 || host.MaxMemory < 1 || host.MaxDisk < 1 || host.KeepUnused <= 0:
+		return settings{}, errors.New("the host has no folder or no limits for sandboxes")
 	}
 	if _, err := networkOf(sb.Network, host.DenyNetwork); err != nil {
 		return settings{}, err
@@ -343,7 +387,7 @@ func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, er
 	cfg := ownerConfig{Host: host.Dir, Images: filepath.Join(host.Dir, imagesDir)}
 	if req.Sandbox.Name != "" {
 		dir, err := namedPath(host, req.Namespace, req.Sandbox.Name)
-		cfg.Dir = dir
+		cfg.Dir, cfg.Namespace, cfg.Name = dir, req.Namespace, req.Sandbox.Name
 		return dir, cfg, err
 	}
 	if req.Run.Name == "" || req.Run.ID == "" || req.Attempt == "" {
@@ -359,9 +403,13 @@ func boxOf(ctx context.Context, host Host, req Request) (string, ownerConfig, er
 }
 
 // spawn starts the owner of the sandbox in dir unless another process
-// started one, and returns once it takes connections.
+// started one, and returns once it takes connections. It fails with
+// errFolderGone when a person deleted the sandbox meanwhile.
 func spawn(ctx context.Context, k kind, dir string, cfg ownerConfig) error {
-	unlock, err := lockStart(ctx, dir)
+	if err := os.MkdirAll(dir, dirMode); err != nil {
+		return err
+	}
+	unlock, err := takeStart(ctx, dir)
 	if err != nil {
 		return err
 	}
@@ -414,40 +462,6 @@ func spawn(ctx context.Context, k kind, dir string, cfg ownerConfig) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-}
-
-// lockStart takes the lock of the start of an owner in dir, and makes dir
-// if it is missing. A deletion of the idle sandbox moves its folder away
-// while it holds the lock, so a lock whose file moved is taken anew.
-func lockStart(ctx context.Context, dir string) (unlock func(), err error) {
-	path := filepath.Join(dir, startLockFile)
-	for {
-		if err := os.MkdirAll(dir, dirMode); err != nil {
-			return nil, err
-		}
-		lock := newLock(path)
-		unlock, err := lockWait(ctx, lock)
-		if errors.Is(err, fs.ErrNotExist) {
-			// The folder moved since MkdirAll.
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		held, err := lock.Stat()
-		if err != nil {
-			unlock()
-			return nil, err
-		}
-		current, err := os.Stat(path)
-		if err == nil && os.SameFile(held, current) {
-			return unlock, nil
-		}
-		unlock()
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
-		}
 	}
 }
 

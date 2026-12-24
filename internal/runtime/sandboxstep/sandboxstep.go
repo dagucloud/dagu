@@ -43,9 +43,6 @@ const (
 	endRunTimeout = time.Minute
 	// excludedDirMode is the mode of an excluded folder that Dagu creates.
 	excludedDirMode = 0o750
-	// sandboxEnvName is the variable that tells a program that it runs in a
-	// sandbox (Spec 117, "Agents").
-	sandboxEnvName = "IS_SANDBOX"
 )
 
 var errOff = errors.New("sandboxed steps need experimental_sandbox in the configuration of this host")
@@ -84,10 +81,6 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	if sb.Memory > cfg.Sandbox.MaxMemory {
-		return nil, fmt.Errorf("the sandbox asks for %s of memory, over the %s of sandbox.max_memory of this host",
-			sandbox.FormatSize(sb.Memory), sandbox.FormatSize(cfg.Sandbox.MaxMemory))
-	}
 	login, err := loginFor(ctx, sb.Image)
 	if err != nil {
 		return nil, err
@@ -96,10 +89,12 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 		return nil, errHost
 	}
 	rCtx := runtime.GetDAGContext(ctx)
-	box, err := owner.Open(ctx, hostOf(cfg), owner.Request{
+	run := ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID)
+	box, err := owner.Open(ctx, HostOf(cfg), owner.Request{
 		Namespace: namespaceOf(rCtx),
-		Run:       ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID),
+		Run:       run,
 		Attempt:   rCtx.AttemptID,
+		Use:       owner.Use{DAG: rCtx.DAG.Name, Run: cmp.Or(rCtx.RootDAGRun, run), Step: env.Step.Name},
 		Sandbox:   sb,
 		Login:     login,
 		Log:       log,
@@ -205,7 +200,7 @@ func EndRun(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, endRunTimeout)
 	defer cancel()
 	rCtx := runtime.GetDAGContext(ctx)
-	return owner.EndRun(ctx, hostOf(config.GetConfig(ctx)), namespaceOf(rCtx),
+	return owner.EndRun(ctx, HostOf(config.GetConfig(ctx)), namespaceOf(rCtx),
 		ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), rCtx.AttemptID)
 }
 
@@ -221,14 +216,17 @@ func stepSandbox(ctx context.Context, step ir.Step) (ir.Sandbox, error) {
 	return dag.sandbox, dag.err
 }
 
-// hostOf returns how this host runs sandboxes.
-func hostOf(cfg *config.Config) owner.Host {
+// HostOf returns how this host runs sandboxes. Every data directory of the
+// host shares its sandboxes.
+func HostOf(cfg *config.Config) owner.Host {
 	return owner.Host{
 		Dir:         sandbox.HostDir(cfg.Paths.HostDataDir()),
-		MaxRunning:  cfg.Sandbox.MaxRunning,
-		KeepUnused:  cfg.Sandbox.KeepUnused,
 		DenyNetwork: cfg.Sandbox.DenyNetwork,
+		MaxRunning:  cfg.Sandbox.MaxRunning,
+		MaxMemory:   cfg.Sandbox.MaxMemory,
 		MaxDisk:     cfg.Sandbox.MaxDisk,
+		KeepUnused:  cfg.Sandbox.KeepUnused,
+		Namespaces:  cfg.NamespacesEnabled,
 	}
 }
 
@@ -295,7 +293,7 @@ func commandEnv(imageEnv []string, stepEnv map[string]string) []string {
 	for _, name := range slices.Sorted(maps.Keys(stepEnv)) {
 		set(name, stepEnv[name])
 	}
-	set(sandboxEnvName, "1")
+	set(owner.SandboxVariable, "1")
 	return env
 }
 

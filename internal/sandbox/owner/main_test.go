@@ -58,6 +58,7 @@ var host owner.Host
 func TestMain(m *testing.M) {
 	owner.SetIdleTimeout(testIdle)
 	owner.SetSaveDelay(testSaveDelay)
+	owner.SetDefaultImage(alpine)
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case owner.OwnerCommand:
@@ -90,7 +91,7 @@ func TestMain(m *testing.M) {
 	}
 	// The saves of these tests stay far below the disk limit, so that Dagu
 	// deletes no sandbox for space while a test still needs it.
-	host = owner.Host{Dir: dir, MaxRunning: 4, MaxDisk: 16 << 30, KeepUnused: time.Hour}
+	host = owner.Host{Dir: dir, MaxRunning: 4, MaxMemory: 8 << 30, MaxDisk: 16 << 30, KeepUnused: time.Hour}
 	code := m.Run()
 	// Owners end once their sandboxes are idle.
 	if err := awaitNoOwner(dir, 2*time.Minute); err != nil {

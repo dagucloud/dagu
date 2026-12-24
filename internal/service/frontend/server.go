@@ -814,9 +814,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	if stores.Secret != nil {
 		apiOpts = append(apiOpts, apiv1.WithSecretStore(stores.Secret))
 	}
-	if stores.Identity != nil {
-		apiOpts = append(apiOpts, apiv1.WithWorkloadIdentity(stores.Identity), apiv1.WithIdentityProber(stores.IdentityProber))
-	}
+	apiOpts = append(apiOpts, apiv1.WithWorkloadIdentity(stores.Identity), apiv1.WithIdentityProber(stores.IdentityProber))
 	if stores.Connections != nil && stores.Connect != nil {
 		apiOpts = append(apiOpts,
 			apiv1.WithConnections(stores.Connections, stores.Connect, stores.ToolCatalog, stores.StaticMCP),

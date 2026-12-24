@@ -55,6 +55,7 @@ func TestGenerateFull(t *testing.T) {
 		"# Context References, Scoped Values, And Step Outputs",
 		"# Build Workflows",
 		"# File Dependencies",
+		"# Workload Identity",
 		"# External CLI Harnesses",
 		"# Operating a Running Dagu Server",
 		"# Coming From Rundeck",
@@ -80,6 +81,7 @@ func TestGenerateIndex(t *testing.T) {
 		"- [Context References, Scoped Values, And Step Outputs]("+rawBase+"skills/dagu/references/context.md): Load when using context",
 		"- [Build Workflows]("+rawBase+"skills/dagu/references/build.md): Load when building files",
 		"- [File Dependencies]("+rawBase+"skills/dagu/references/file-dependencies.md): Load when a DAG needs files",
+		"- [Workload Identity]("+rawBase+"skills/dagu/references/identity.md): Load when a step needs a cloud",
 		"- [External CLI Harnesses]("+rawBase+"skills/dagu/references/harnesses.md): Load only when using harnesses",
 		"- [Operating a Running Dagu Server]("+rawBase+"skills/dagu/references/server-operations.md): Load when targeting a server",
 		"- [Coming From Rundeck]("+rawBase+"skills/dagu/references/coming-from-rundeck.md): Load when moving from Rundeck",
@@ -251,6 +253,7 @@ Use graph DAGs.
 - ` + "`references/context.md`" + ` when using context
 - ` + "`references/build.md`" + ` when building files
 - ` + "`references/file-dependencies.md`" + ` when a DAG needs files
+- ` + "`references/identity.md`" + ` when a step needs a cloud
 - ` + "`references/harnesses.md`" + ` only when using harnesses
 - ` + "`references/coming-from-rundeck.md`" + ` when moving from Rundeck
 - ` + "`references/coming-from-ansible.md`" + `
@@ -279,6 +282,10 @@ Reuse stable file transformations.
 		filepath.Join("references", "file-dependencies.md"): `# File Dependencies
 
 Bundle working-directory files.
+`,
+		filepath.Join("references", "identity.md"): `# Workload Identity
+
+Name a target.
 `,
 		filepath.Join("references", "harnesses.md"): `# External CLI Harnesses
 

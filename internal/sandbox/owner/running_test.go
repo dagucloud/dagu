@@ -28,7 +28,7 @@ import (
 )
 
 // testLimits are the limits of the hosts of these tests.
-var testLimits = limits{MaxRunning: 1, MaxDisk: 1 << 30, KeepUnused: time.Hour}
+var testLimits = limits{MaxRunning: 1, MaxMemory: 1 << 30, MaxDisk: 1 << 30, KeepUnused: time.Hour}
 
 // A step that needs a sandbox while sandbox.max_running run waits, and its
 // log says why. Once a sandbox is idle, Dagu stops it, and the step runs.
@@ -145,7 +145,7 @@ func TestStopIdlest(t *testing.T) {
 				asked = append(asked, name)
 				mu.Unlock()
 				if name == "old" {
-					_ = writeFrame(conn, reply{Error: errInUse.Error()})
+					_ = writeFrame(conn, reply{Stopped: &stopped{InUse: "1 step runs in it"}})
 				} else {
 					_ = writeFrame(conn, reply{Stopping: true})
 				}
@@ -171,7 +171,7 @@ func TestStopAfterAskerLeft(t *testing.T) {
 
 	handled := make(chan struct{})
 	o.do(func() {
-		o.stopIdle(conn)
+		o.stopFor(conn, &stopRequest{})
 		close(handled)
 	})
 	receive(t, handled)
@@ -179,6 +179,25 @@ func TestStopAfterAskerLeft(t *testing.T) {
 	case <-o.ended:
 		t.Fatal("the owner ended")
 	default:
+	}
+}
+
+// A stop of a person hears that the owner stops the sandbox, and then, once
+// the sandbox stopped and the owner ended, that it did.
+func TestStopReply(t *testing.T) {
+	host := tempDir(t)
+	o := serveTestOwner(t, host, "web", addImage(t, host, "a"))
+	conn, err := askTestLease(o.cfg.Dir, testSettings(), testLimits, io.Discard)
+	require.NoError(t, err)
+	// Close returns once the owner released the lease.
+	require.NoError(t, (&Sandbox{lease: conn}).Close())
+
+	require.NoError(t, Stop(t.Context(), Host{Dir: host}, "default", "web"))
+	assert.True(t, o.kind.(*fakeKind).stopped(), "the sandbox was saved and stopped")
+	select {
+	case <-o.ended:
+	default:
+		t.Fatal("the owner answered before it ended")
 	}
 }
 

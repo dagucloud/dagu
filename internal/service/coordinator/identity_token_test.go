@@ -75,8 +75,8 @@ steps:
 `
 )
 
-// identityFixture is a coordinator of a server with workload identity on. The
-// DAG backup is the file etl/backup.yaml of its DAG directory.
+// identityFixture is a coordinator that signs identity tokens. The DAG
+// backup is the file etl/backup.yaml of its DAG directory.
 type identityFixture struct {
 	h     *Handler
 	ctx   context.Context
@@ -96,8 +96,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 	t.Helper()
 	registerCommandExecutorCapsForCoordinatorTest()
 	f := &identityFixture{logs: &bytes.Buffer{}, dags: t.TempDir(), keys: &identitytest.KeyStore{}}
-	f.ctx = config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
-	f.ctx = logger.WithLogger(f.ctx, logger.NewLogger(logger.WithDebug(), logger.WithQuiet(), logger.WithWriter(f.logs)))
+	f.ctx = logger.WithLogger(t.Context(), logger.NewLogger(logger.WithDebug(), logger.WithQuiet(), logger.WithWriter(f.logs)))
 	f.worker = f.ctx
 	f.writeDAG(t, "etl/backup.yaml", backupDAG)
 
@@ -117,7 +116,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 		ConnectionsEnabled:   true,
 		IdentitySigner: &identity.Signer{
 			DAGsDir:    f.dags,
-			Minter:     func() (*identity.Minter, error) { return identity.NewMinter(f.keys, identityServer(true)), nil },
+			Minter:     func() *identity.Minter { return identity.NewMinter(f.keys, identityServer(true)) },
 			Connection: conns.Get,
 			ReadDAG: func(ctx context.Context, run ir.DAGRunRef) (*ir.DAG, error) {
 				attempt, err := f.runs.FindAttempt(ctx, run)
@@ -135,7 +134,7 @@ func newIdentityFixture(t *testing.T) *identityFixture {
 // identityServer is the server of the tests, connected to Dagu Cloud or not.
 func identityServer(connected bool) identity.Server {
 	return identity.Server{
-		ID: identityServerID, CloudURL: "https://console.example.com",
+		ID: identitytest.ServerID(identityServerID), CloudURL: "https://console.example.com",
 		Licensed: func(context.Context) (bool, error) { return connected, nil },
 	}
 }
@@ -279,8 +278,7 @@ func callOf(name, definition string) ir.DAGCall {
 // DAG file.
 func definitionIn(t *testing.T, file, name string) string {
 	t.Helper()
-	ctx := config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
-	dag, err := spec.LoadYAML(ctx, []byte(file))
+	dag, err := spec.LoadYAML(t.Context(), []byte(file))
 	require.NoError(t, err)
 	require.Contains(t, dag.LocalDAGs, name)
 	return string(dag.LocalDAGs[name].YamlData)
@@ -754,8 +752,8 @@ func TestAdmitIdentities(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newIdentityFixture(t)
-			f.h.defaults.IdentitySigner.Minter = func() (*identity.Minter, error) {
-				return identity.NewMinter(f.keys, identityServer(!test.disconnected)), nil
+			f.h.defaults.IdentitySigner.Minter = func() *identity.Minter {
+				return identity.NewMinter(f.keys, identityServer(!test.disconnected))
 			}
 			if test.connected {
 				f.connectVaultOps(t)
@@ -815,16 +813,4 @@ func TestAdmitIdentitiesUploadsKeys(t *testing.T) {
 	require.NoError(t, admit())
 	require.NoError(t, admit())
 	assert.Len(t, cloud.got, 2, "accepted keys are not sent again")
-}
-
-// Without workload identity a coordinator mints nothing, whatever the switch
-// of the worker.
-func TestMintIdentityTokenOff(t *testing.T) {
-	t.Parallel()
-	_, err := NewHandler(HandlerConfig{}).MintIdentityToken(t.Context(), &coordinatorv1.MintIdentityTokenRequest{Provider: "aws"})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, "experimental_workload_identity")
-	_, err = NewHandler(HandlerConfig{}).AdmitIdentities(t.Context(), &coordinatorv1.AdmitIdentitiesRequest{})
-	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.ErrorContains(t, err, "experimental_workload_identity")
 }

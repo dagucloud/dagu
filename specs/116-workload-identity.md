@@ -2,34 +2,7 @@
 
 ## Status
 
-Not implemented.
-
-The behavior is behind the undocumented switch
-`experimental_workload_identity`, off by default. With the switch off, the
-key `identity` is an unknown field of a DAG and of a step, the REST API
-refuses [identity connections](#identity-connections), `dagu identity` and
-the identity providers of `dagu connection add` answer as commands that do
-not exist, and the paths of the [Identity API](#identity-api) and the
-[Setup API](#setup-api) are not found.
-
-Behavior lands in parts, tracked in #5443. Each part that implements a
-section of this spec updates this status and adds conformance tests for what
-the binary shows.
-
-Implemented so far, with the switch on:
-
-- [Naming an Identity](#naming-an-identity).
-- [Issuer](#issuer), with the upload of the keys to [Dagu Cloud](#dagu-cloud),
-  and [Key Rotation](#key-rotation).
-- [CLI](#cli) and [Identity API](#identity-api).
-- [Identity Connections](#identity-connections).
-- [Testing an Identity](#testing-an-identity).
-- [Runs](#runs), [Tokens on Workers](#tokens-on-workers),
-  [Secrets](#secrets), [S3 Actions](#s3-actions),
-  [Files and Variables](#files-and-variables), and
-  [Step Attempts](#step-attempts).
-- [Setup Documents](#setup-documents), by `dagu identity setup`, the
-  [Setup API](#setup-api), and the web UI.
+Implemented.
 
 ## Scope
 
@@ -75,8 +48,9 @@ cloud's own CLIs and SDKs work in the step without code for Dagu.
 
 The data directory is `paths.data_dir`.
 
-The server ID is the UUID in `license/server_id` of the data directory. A
-server has one with or without a license.
+The server ID is the UUID in `license/server_id` of the data directory. Dagu
+creates it when a license or an identity first needs one, and not at the start
+of a server that has neither.
 
 A verifier is a system that checks a token: a cloud's token service, Vault,
 or another relying party.
@@ -471,16 +445,14 @@ its own records, with the same errors as on the server, and then
 [sends the keys to Dagu Cloud](#dagu-cloud). The request needs no report of the
 run, and its answer holds nothing.
 
-- With the switch off on the coordinator, it refuses both requests.
-- **Upgrade every worker, and turn the switch on there, before any DAG names an
-  identity.** A run whose DAG, or a DAG in the same file, has the key
-  `identity` goes only to a worker that reports the consumer `identity`, also
-  when [nothing uses](#runs) the identity or the key is an opt-out, since any
-  other worker cannot read the key. A child DAG of another file does not count,
-  so a worker without the feature or with the switch off can be given the parent
-  and run such a child in its own process. The child then fails when the DAG or
-  a step has the key, but a Vault secret that names an identity is read with the
-  `VAULT_TOKEN` of the worker.
+- **Upgrade every worker before any DAG names an identity.** A run whose DAG, or
+  a DAG in the same file, has the key `identity` goes only to a worker that
+  reports the consumer `identity`, also when [nothing uses](#runs) the identity
+  or the key is an opt-out, since a worker of an earlier version cannot read the
+  key. A child DAG of another file does not count, so such a worker can be given
+  the parent and run the child in its own process. The child then fails when the
+  DAG or a step has the key, but a Vault secret that names an identity is read
+  with the `VAULT_TOKEN` of the worker.
 - While every matching worker lacks a consumer of the run, the waiting run, the
   refusal, and the error once the wait passes say to upgrade the workers, and
   name one reason. It is connections when a worker lacks a consumer that needs
@@ -565,7 +537,7 @@ What a worker can reach depends on how it joined:
   binds neither the worker's ID nor its labels, so a worker that is taken over
   can claim a run that `worker_selector` meant for others, and get its tokens.
 - A coordinator that lost the record of a run that a certificate holds gives it
-  no more tokens, and so does one whose switch was off when the run started.
+  no more tokens, and neither does one for a run that an earlier version started.
   Start the run again.
 - In a run that it was given, a worker decides what the steps do. It also says
   which step runs, at which retry, which child runs start, and with which
@@ -792,7 +764,8 @@ Both endpoints need the admin role, and return the same state:
 | `trustBoundary` | The trust boundary, as a sentence |
 
 - A rotation that the key set does not allow answers 409, as does one before
-  the first key exists. A missing or unknown `step` answers 400.
+  the first key exists or while the server ID cannot be read. It then changes no
+  key. A missing or unknown `step` answers 400.
 - The trust boundary: a Dagu server and its workers are one trust domain. Whoever
   can write DAGs on the server can get a token for any of its DAGs, also when
   every run goes to workers, since a DAG can choose the server's host for its
@@ -859,7 +832,8 @@ accepts this server's tokens, and with which settings. It holds no secret.
   depends on another setting holds that setting's name in angle brackets.
 - A response also has `issuer`, the `iss` of the connection's tokens, and
   `subjectPrefix`, their `sub` with the scope `namespace`. `issuer` is as in the
-  [Identity API](#identity-api), and both are absent while the switch is off.
+  [Identity API](#identity-api), and both are absent when the server has no
+  usable server ID.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
 
@@ -877,8 +851,6 @@ accepts this server's tokens, and with which settings. It holds no secret.
   to run next.
 - `reconnect`, `rotate`, and `test` refuse an identity connection and name
   `dagu identity test`. `remove` says that the trust at the provider stays.
-- With the switch off, `dagu connection add <provider>` answers as a command
-  that does not exist.
 
 ### Testing an Identity
 
