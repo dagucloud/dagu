@@ -480,7 +480,7 @@ func buildLegacyParamPlan(input any) (*dagParamPlan, error) {
 func buildExternalSchemaParamPlan(input any, workingDir, dagLocation string) (*dagParamPlan, error) {
 	resolvedSchema, err := resolveSchemaFromParams(input, workingDir, dagLocation)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get JSON schema: %w", err)
+		return nil, ir.NewValidationError("params", nil, fmt.Errorf("failed to get JSON schema: %w", err))
 	}
 	if resolvedSchema == nil {
 		return &dagParamPlan{kind: dagParamKindExternalSchema}, nil

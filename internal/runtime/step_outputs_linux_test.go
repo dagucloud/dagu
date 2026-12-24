@@ -42,3 +42,30 @@ func TestSandboxedStepOutputRefusesSymbolicLink(t *testing.T) {
 	require.ErrorContains(t, err, "is a symbolic link")
 	require.Nil(t, node.State().StepOutputsValue)
 }
+
+// The same holds for the file of an output with `from: file`, which the
+// command can link to another file of the host.
+func TestSandboxedStructuredOutputRefusesSymbolicLink(t *testing.T) {
+	workDir := t.TempDir()
+	hostFile := filepath.Join(t.TempDir(), "id_ed25519")
+	require.NoError(t, os.WriteFile(hostFile, []byte("host secret"), 0o600))
+	executorType := registerOutputExecutor(t, registry.ExecutorCapabilities{Sandbox: true}, func(context.Context, *declaredOutputExecutor) error {
+		return os.Symlink(hostFile, filepath.Join(workDir, "result.txt"))
+	})
+	logDir := t.TempDir()
+	node := runtime.NewNode(ir.Step{
+		Name:             "publish",
+		ID:               "publish",
+		ExecutorConfig:   ir.ExecutorConfig{Type: executorType},
+		StructuredOutput: map[string]ir.StepOutputEntry{"r": {From: ir.StepOutputSourceFile, Path: "result.txt"}},
+		InheritsSandbox:  true,
+	}, runtime.NodeState{
+		Stdout: filepath.Join(logDir, "publish.out"),
+		Stderr: filepath.Join(logDir, "publish.err"),
+	})
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{}, "run-1", "dag.log", runtime.WithWorkDir(workDir))
+
+	err := runtime.NewStepExecutor().Execute(ctx, node)
+	require.ErrorContains(t, err, filepath.Join(workDir, "result.txt")+" is a symbolic link")
+	require.Nil(t, node.State().OutputsValue)
+}

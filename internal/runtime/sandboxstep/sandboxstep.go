@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,6 +53,12 @@ const (
 
 var errOff = errors.New("sandboxed steps need experimental_sandbox in the configuration of this host")
 
+// errHost is the error of a sandboxed step on a system where the files that
+// Dagu opens for it would follow a symbolic link that a program of the
+// sandbox put in a shared folder: package sandbox refuses such links only on
+// Linux (Spec 117, "Files").
+var errHost = fmt.Errorf("sandboxes do not run on %s yet; they run on Linux", goruntime.GOOS)
+
 // Sandbox is the sandbox of one attempt of a step.
 type Sandbox struct {
 	box *owner.Sandbox
@@ -88,6 +95,9 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	login, err := loginFor(ctx, sb.Image)
 	if err != nil {
 		return nil, err
+	}
+	if goruntime.GOOS != "linux" {
+		return nil, errHost
 	}
 	rCtx := runtime.GetDAGContext(ctx)
 	box, err := owner.Open(ctx, hostOf(cfg), owner.Request{

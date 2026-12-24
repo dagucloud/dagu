@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"os"
 	"path"
 	"strconv"
@@ -42,10 +41,6 @@ const (
 	// fullMargin is the space left on the disk below which the disk counts
 	// as full: a write that needs more fails as on a full disk.
 	fullMargin = 1 << 20
-	// endNoticeTimeout bounds the telling of the commands that the sandbox
-	// ends at its memory limit, so that a host that does not read cannot
-	// hold the end.
-	endNoticeTimeout = time.Second
 )
 
 // limits watches, in the VM on a Mac, how the commands reach the limits of
@@ -55,10 +50,19 @@ const (
 // processes. The disk of the sandbox is that of the VM, which init measures
 // while a command runs.
 type limits struct {
-	// disk is the folder of the disk, open as O_PATH.
+	// disk is the folder of the disk.
 	disk int
-	// end ends the sandbox.
-	end func()
+	// notify is the inotify instance that reports a change of the
+	// memory.events of the commands.
+	notify int
+	// held tells the host that files in memory hold the memory of the
+	// commands, and returns once the host began to end the sandbox for it.
+	held func()
+
+	// endMu makes a check of the memory wait for the host to begin the end
+	// that another check found. ended is set once one did.
+	endMu sync.Mutex
+	ended bool
 
 	mu sync.Mutex
 	// next numbers the cgroup of the next command.
@@ -71,29 +75,20 @@ type limits struct {
 	stopWatch chan struct{}
 	// fullAt is when the disk was last found full.
 	fullAt time.Time
-	// ended is set once the sandbox ends at its memory limit, which each
-	// command heard of.
-	ended bool
 }
 
 // commandWatch is a command whose limits init watches.
 type commandWatch struct {
-	// conn is the stream of the command, to which w writes.
-	conn  net.Conn
-	w     *wire.Writer
 	group string
 	// fd is the cgroup of the command, open until the command started in it.
 	fd      int
 	started time.Time
-	// announced is set once the host heard that the command started, and
-	// told once it heard that the sandbox ends at its memory limit. l.mu
-	// guards them.
-	announced, told bool
 }
 
 // newLimits makes the cgroup of the commands, and returns the watch of the
-// limits, which measures the disk at the folder disk. end ends the sandbox.
-func newLimits(disk int, end func()) (*limits, error) {
+// limits, which measures the disk at the folder disk, and calls held once
+// files in memory hold the memory of the commands.
+func newLimits(disk int, held func()) (*limits, error) {
 	if err := writeControl("/sys/fs/cgroup/cgroup.subtree_control", "+memory"); err != nil {
 		return nil, err
 	}
@@ -125,14 +120,11 @@ func newLimits(disk int, end func()) (*limits, error) {
 		closeFD(notify)
 		return nil, fmt.Errorf("watch the memory of the commands: %w", err)
 	}
-	l := &limits{disk: disk, end: end, running: map[*commandWatch]struct{}{}}
-	go l.watchMemory(notify)
-	return l, nil
+	return &limits{disk: disk, notify: notify, held: held, running: map[*commandWatch]struct{}{}}, nil
 }
 
-// begin makes the cgroup of a command that reports to w, which writes to
-// conn, and which the command starts in.
-func (l *limits) begin(conn net.Conn, w *wire.Writer) (*commandWatch, error) {
+// begin makes the cgroup of a command, which the command starts in.
+func (l *limits) begin() (*commandWatch, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.next++
@@ -145,7 +137,7 @@ func (l *limits) begin(conn net.Conn, w *wire.Writer) (*commandWatch, error) {
 		_ = unix.Rmdir(group)
 		return nil, fmt.Errorf("open the cgroup of the command: %w", err)
 	}
-	c := &commandWatch{conn: conn, w: w, group: group, fd: fd, started: time.Now()}
+	c := &commandWatch{group: group, fd: fd, started: time.Now()}
 	if len(l.running) == 0 {
 		l.stopWatch = make(chan struct{})
 		go l.watchDisk(l.stopWatch)
@@ -160,35 +152,26 @@ func (c *commandWatch) launched() {
 	closeFD(c.fd)
 }
 
-// announce records that the host heard that the command of c started.
-func (l *limits) announce(c *commandWatch) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	c.announced = true
-}
-
 // finish returns what the host hears of the limits that the command of c
-// reached, once the command ended. A command in a sandbox that ends at its
-// memory limit hears only that, once.
+// reached, once the command ended. A command whose process the kernel
+// killed as files in memory came to hold the memory returns once the host
+// began to end the sandbox for it, and hears from the host only of the end,
+// before it hears how it ended.
 func (l *limits) finish(c *commandWatch) []wire.Message {
 	l.measureDisk()
 	killed, err := oomKills(c.group)
 	if err != nil {
 		log.Printf("limits: %v", err)
 	}
+	ended := l.checkMemory(killed > 0)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	var reports []wire.Message
-	switch {
-	case l.ended && !c.told:
-		reports = append(reports, wire.OutOfMemory{Killed: killed, Ended: true})
-	case !l.ended:
-		if killed > 0 {
-			reports = append(reports, wire.OutOfMemory{Killed: killed})
-		}
-		if !l.fullAt.Before(c.started) {
-			reports = append(reports, wire.DiskFull{})
-		}
+	if killed > 0 && !ended {
+		reports = append(reports, wire.OutOfMemory{Killed: killed})
+	}
+	if !l.fullAt.Before(c.started) {
+		reports = append(reports, wire.DiskFull{})
 	}
 	l.drop(c)
 	return reports
@@ -219,17 +202,15 @@ func (l *limits) drop(c *commandWatch) {
 	}
 }
 
-// watchMemory ends the sandbox once files in memory hold the memory of the
-// commands, which no kill frees. It checks each time the kernel killed a
-// process because the commands ran out of memory, as the inotify instance
-// notify reports a change of their memory.events.
-func (l *limits) watchMemory(notify int) {
+// watchMemory checks the memory of the commands each time the kernel killed
+// a process because they ran out of it, as notify reports a change of their
+// memory.events, until files in memory hold it.
+func (l *limits) watchMemory() {
 	events := make([]byte, 4<<10)
 	var kills int64
 	for {
-		if _, err := unix.Read(notify, events); err != nil {
-			log.Printf("limits: watch the memory of the commands: %v; init ends the sandbox", err)
-			l.end()
+		if _, err := unix.Read(l.notify, events); err != nil {
+			log.Printf("limits: watch the memory of the commands: %v; the sandbox no longer ends when files in memory hold it", err)
 			return
 		}
 		n, err := readField(path.Join(commandsGroup, "memory.events"), "oom_kill")
@@ -241,11 +222,24 @@ func (l *limits) watchMemory(notify int) {
 			continue
 		}
 		kills = n
-		if l.stuck() {
-			l.endStuck()
+		if l.checkMemory(true) {
 			return
 		}
 	}
+}
+
+// checkMemory has the host end the sandbox when files in memory hold the
+// memory of the commands, which no kill frees. It checks only after the
+// kernel killed a process for want of memory, as killed tells, and returns
+// once the host began the end, also one that another check found.
+func (l *limits) checkMemory(killed bool) bool {
+	l.endMu.Lock()
+	defer l.endMu.Unlock()
+	if !l.ended && killed && l.stuck() {
+		l.ended = true
+		l.held()
+	}
+	return l.ended
 }
 
 // stuck reports whether files in memory leave the commands too little
@@ -269,33 +263,8 @@ func (l *limits) stuck() bool {
 	if limit-shmem >= runFloor {
 		return false
 	}
-	log.Printf("files in memory hold %d KiB of the %d KiB of the commands, which leaves too little to run a command: init ends the sandbox", shmem>>10, limit>>10)
+	log.Printf("files in memory hold %d KiB of the %d KiB of the commands, which leaves too little to run a command", shmem>>10, limit>>10)
 	return true
-}
-
-// endStuck tells each command that the sandbox ends at its memory limit,
-// with how many of its processes the kernel killed, and ends the sandbox.
-// It holds l.mu meanwhile, so that each command hears of it between its
-// start and its end: one that the host has not heard start yet hears of it
-// when it ends, as finish tells.
-func (l *limits) endStuck() {
-	l.mu.Lock()
-	l.ended = true
-	deadline := time.Now().Add(endNoticeTimeout)
-	for c := range l.running {
-		if !c.announced {
-			continue
-		}
-		killed, err := oomKills(c.group)
-		if err != nil {
-			log.Printf("limits: %v", err)
-		}
-		_ = c.conn.SetWriteDeadline(deadline)
-		_ = c.w.Write(wire.OutOfMemory{Killed: killed, Ended: true})
-		c.told = true
-	}
-	l.mu.Unlock()
-	l.end()
 }
 
 // watchDisk measures the disk until stop closes.
@@ -348,7 +317,7 @@ func memAvailable(meminfo []byte) (int64, error) {
 
 // readField returns the number of key in file, a file of cgroup keys.
 func readField(file, key string) (int64, error) {
-	content, err := os.ReadFile(file)
+	content, err := os.ReadFile(file) //nolint:gosec // a file of a cgroup of the VM
 	if err != nil {
 		return 0, err
 	}
