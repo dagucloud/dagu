@@ -70,7 +70,7 @@ func ReportTaskLoadFailureStatusForTest(ctx context.Context, task *coordinatorv1
 func ReportTaskInitFailureStatusForTest(ctx context.Context, task *coordinatorv1.Task, root, parent ir.DAGRunRef, initErr error, profileName string) (*ir.DAGRunStatus, error) {
 	pusher := &captureStatusPusherForTest{}
 	handler := &remoteTaskHandler{}
-	handler.reportTaskInitFailure(ctx, &ir.DAG{Name: task.Target}, remoteRun{
+	handler.reportFailedStart(ctx, &ir.DAG{Name: task.Target}, remoteRun{
 		task:        task,
 		root:        root,
 		parent:      parent,

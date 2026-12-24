@@ -1339,7 +1339,7 @@ func (h *Handler) createAttemptForTask(ctx context.Context, task *coordinatorv1.
 		return nil, fmt.Errorf("failed to open attempt: %w", err)
 	}
 
-	if writeErr := h.writeInitialStatus(ctx, attempt, task, dag.Name, ir.DAGRunRef{}, labels); writeErr != nil {
+	if writeErr := h.writeInitialStatus(ctx, attempt, task, dag, ir.DAGRunRef{}, labels); writeErr != nil {
 		closeErr := attempt.Close(context.WithoutCancel(ctx))
 		return nil, errors.Join(fmt.Errorf("failed to write initial status: %w", writeErr), closeErr)
 	}
@@ -1463,7 +1463,7 @@ func (h *Handler) createSubAttemptForTask(ctx context.Context, task *coordinator
 		return nil, fmt.Errorf("failed to open sub-attempt: %w", err)
 	}
 
-	if writeErr := h.writeInitialStatus(ctx, attempt, task, task.Target, rootRef, labels); writeErr != nil {
+	if writeErr := h.writeInitialStatus(ctx, attempt, task, dag, rootRef, labels); writeErr != nil {
 		closeErr := attempt.Close(context.WithoutCancel(ctx))
 		return nil, errors.Join(fmt.Errorf("failed to write initial status: %w", writeErr), closeErr)
 	}
@@ -1775,13 +1775,16 @@ func (h *Handler) dispatchOutstanding(ctx context.Context, attemptKey string, fr
 
 // writeInitialStatus writes an initial NotStarted status to the attempt.
 // This ensures the status file is not empty when read before the worker reports its first status.
-func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt, task *coordinatorv1.Task, dagName string, root ir.DAGRunRef, labels []string) error {
+// It records the params of dag, which is loaded with those of the run, for a worker that fails
+// before it can name them.
+func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt, task *coordinatorv1.Task, dag *ir.DAG, root ir.DAGRunRef, labels []string) error {
 	retried, err := retriedStatus(task)
 	if err != nil {
 		return err
 	}
+	initial := ir.InitialStatus(dag)
 	initialStatus := ir.DAGRunStatus{
-		Name:             dagName,
+		Name:             dag.Name,
 		DAGRunID:         task.DagRunId,
 		AttemptID:        attempt.ID(),
 		AttemptKey:       task.AttemptKey,
@@ -1798,6 +1801,8 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 		DefinitionID:     task.DefinitionId,
 		ProfileName:      task.ProfileName,
 		TargetNodes:      task.TargetNodes,
+		Params:           initial.Params,
+		ParamsList:       initial.ParamsList,
 		// Only a run bound to a worker node names its node in the task.
 		BoundWorker: task.BoundNode,
 		// Every step's model usage is recorded from the start.
@@ -3641,6 +3646,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// A worker's failure report is built from the task and lacks these.
 	if latestStatus.RetryDisabled {
 		dagRunStatus.RetryDisabled = true
+	}
+	if len(dagRunStatus.ParamsList) == 0 && len(latestStatus.ParamsList) > 0 {
+		dagRunStatus.Params, dagRunStatus.ParamsList = latestStatus.Params, slices.Clone(latestStatus.ParamsList)
 	}
 	if dagRunStatus.A2AContextID == "" {
 		dagRunStatus.A2AContextID = latestStatus.A2AContextID

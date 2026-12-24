@@ -4,6 +4,7 @@
 package distr_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -304,40 +306,62 @@ func statusErrorsContain(errs []error, needle string) bool {
 	return false
 }
 
-// A run whose worker cannot set it up ends before its first step. A retry of
-// it runs with the params that the run was given, not with the defaults.
-func TestParams_RetryAfterFailedSetup(t *testing.T) {
-	parallelUnlessWindows(t)
-
-	f := newTestFixture(t, fmt.Sprintf(`
+// A run that its worker cannot load or set up ends before its first step. A
+// retry of it runs with the params that the run was given, not with the
+// defaults.
+func TestParams_RetryAfterFailedStart(t *testing.T) {
+	const definition = `
 worker_selector:
-  test: "true"
+  start: fails
 params:
   - name: DIR
     default: /srv
-tools:
-  registry:
-    type: local
-    path: %q
-  packages:
-    - package: example/tool
-      version: v1.0.0
-      commands: [tool]
 steps:
-  - run: tool
-`, filepath.Join(t.TempDir(), "missing.yaml")), withCoordinatorEnabled())
-	builder := launcher.NewSubCmdBuilder(f.coord.Config)
+  - run: echo
+`
+	for name, tc := range map[string]struct {
+		definition string
+		// onTask changes the task that the worker received.
+		onTask  func(context.Context, *coordinatorv1.Task) bool
+		wantErr string
+	}{
+		"Load": {
+			definition: definition,
+			onTask: func(_ context.Context, task *coordinatorv1.Task) bool {
+				task.Definition = "steps: ["
+				return false
+			},
+			wantErr: "failed to load DAG",
+		},
+		"Setup": {
+			definition: definition + fmt.Sprintf(`
+tools:
+  registry: {type: local, path: %q}
+  packages:
+    - {package: example/tool, version: v1.0.0, commands: [tool]}
+`, filepath.Join(t.TempDir(), "missing.yaml")),
+			wantErr: "prepare DAG tools",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
 
-	require.Error(t, f.runCommand(asUser(builder.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true, Params: `DIR="/tmp/a b"`}))))
-	first, err := f.latestStatus()
-	require.NoError(t, err)
-	require.Contains(t, first.Error, "prepare DAG tools")
+			f := newTestFixture(t, tc.definition, withCoordinatorEnabled())
+			f.workers = append(f.workers, f.setupWorkerWithAfterAckHook("failing-worker", map[string]string{"start": "fails"}, "", tc.onTask))
+			builder := launcher.NewSubCmdBuilder(f.coord.Config)
 
-	// The retry fails the same way, so its status names what the worker loaded.
-	require.Error(t, f.runCommand(asUser(builder.Retry(f.dagWrapper.DAG, launcher.RetryOptions{DAGRunID: first.DAGRunID}))))
-	retried, err := f.latestStatus()
-	require.NoError(t, err)
-	require.NotEqual(t, first.AttemptID, retried.AttemptID)
-	assert.Equal(t, "DIR=/tmp/a b", retried.Params)
-	assert.Equal(t, []string{"DIR=/tmp/a b"}, retried.ParamsList)
+			require.Error(t, f.runCommand(asUser(builder.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true, Params: `DIR="/tmp/a b"`}))))
+			first, err := f.latestStatus()
+			require.NoError(t, err)
+			require.Contains(t, first.Error, tc.wantErr)
+
+			// The retry fails the same way, so its status names the params it got.
+			require.Error(t, f.runCommand(asUser(builder.Retry(f.dagWrapper.DAG, launcher.RetryOptions{DAGRunID: first.DAGRunID}))))
+			retried, err := f.latestStatus()
+			require.NoError(t, err)
+			require.NotEqual(t, first.AttemptID, retried.AttemptID)
+			assert.Equal(t, "DIR=/tmp/a b", retried.Params)
+			assert.Equal(t, []string{"DIR=/tmp/a b"}, retried.ParamsList)
+		})
+	}
 }
