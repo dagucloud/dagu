@@ -143,3 +143,10 @@ func TestHoldCopyDamaged(t *testing.T) {
 	require.NoError(t, verifyFakePrograms(dir), "the copy is made again once no owner holds it")
 	require.NoError(t, lock.Unlock())
 }
+
+// TestCheckExec checks that the folder of the copies must allow programs to
+// run. systemd and container runtimes mount /proc noexec.
+func TestCheckExec(t *testing.T) {
+	require.NoError(t, checkExec("/"))
+	require.ErrorContains(t, checkExec("/proc"), "mounted noexec")
+}

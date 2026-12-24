@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/gofrs/flock"
+	"golang.org/x/sys/unix"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
@@ -111,6 +112,9 @@ func (k *gvisorKind) pin(ctx context.Context, cfg machineConfig) error {
 	if err := os.MkdirAll(cfg.Programs, dirMode); err != nil {
 		return err
 	}
+	if err := checkExec(cfg.Programs); err != nil {
+		return err
+	}
 	dir, hold, err := holdCopy(ctx, cfg.Programs, key(files), k.programs.CopyTo, verifyCopy, cfg.Log)
 	if err != nil {
 		return err
@@ -132,6 +136,19 @@ func verifyCopy(dir string) error {
 			dir, strings.ReplaceAll(programsErr.Err.Error(), "\n", "; "))
 	}
 	return err
+}
+
+// checkExec fails when dir is on a file system mounted noexec, from which
+// an owner cannot run its copy of the programs.
+func checkExec(dir string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return fmt.Errorf("statfs %s: %w", dir, err)
+	}
+	if st.Flags&unix.ST_NOEXEC != 0 {
+		return fmt.Errorf("sandboxes run their programs from %s, whose file system is mounted noexec; mount it without noexec", dir)
+	}
+	return nil
 }
 
 // holdCopy returns the folder of the copy of the programs of release in the
