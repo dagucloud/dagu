@@ -30,6 +30,9 @@ const (
 	// refusedLine starts each line of a step's log about a refused
 	// connection.
 	refusedLine = "The sandbox refused a connection to "
+	// thisHost begins the reason for a connection to the host, which says
+	// how to reach it.
+	thisHost = "it leads to this host, which a sandbox reaches only as host.internal on a port that network lists with it"
 	// ownerWait bounds the wait for the processes of sandboxes to end.
 	ownerWait = 30 * time.Second
 )
@@ -185,7 +188,7 @@ func TestSandboxNetwork(t *testing.T) {
 	require.Equal(t, "metadata refused\nmetadata refused again\nprivate refused\nhost refused\n", refused.Stdout)
 	require.Equal(t, 1, strings.Count(refused.Stderr, refusedLine+"169.254.169.254:80: "))
 	require.Contains(t, refused.Stderr, refusedLine+"10.255.255.1:8080: ")
-	require.Contains(t, refused.Stderr, refusedLine+net.JoinHostPort(hostIP, "8080")+": it leads to this host; to reach a service on its loopback interface, list host.internal with this port in network")
+	require.Contains(t, refused.Stderr, refusedLine+net.JoinHostPort(hostIP, "8080")+": "+thisHost)
 
 	none := steps["none"]
 	require.Equal(t, "name refused\naddress refused\n", none.Stdout)
@@ -216,7 +219,7 @@ steps:
 
 	reach := h.run(t, 0, "run_host_internal.yaml")["reach"]
 	require.Equal(t, "listed\nother refused\npublic\n", reach.Stdout, reach.Stderr)
-	require.Contains(t, reach.Stderr, refusedLine+"host.internal:"+other+": ")
+	require.Contains(t, reach.Stderr, refusedLine+"host.internal:"+other+": "+thisHost)
 }
 
 // listenLoopback listens on a port of 127.0.0.1 until the test ends, and

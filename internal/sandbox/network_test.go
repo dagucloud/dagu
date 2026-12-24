@@ -30,6 +30,11 @@ func TestNetworkCheckHost(t *testing.T) {
 	denying := sandbox.Network{Open: true, Deny: destinations(t, 0, "*.internal", "8.8.8.8")}
 	everyPublic := sandbox.Network{Allow: destinations(t, sandbox.DefaultPort, "*", "host.internal:5432")}
 	widest := sandbox.Network{Allow: destinations(t, sandbox.DefaultPort, "*", "*.internal")}
+	denyingPublic := sandbox.Network{Allow: destinations(t, sandbox.DefaultPort, "*", "*.example.net", "db.example.com", "host.internal:5432"),
+		Deny: destinations(t, 0, "*")}
+	denyingLoopback := func(entry string) sandbox.Network {
+		return sandbox.Network{Allow: everyPublic.Allow, Deny: destinations(t, 0, entry)}
+	}
 
 	for _, tc := range []struct {
 		name    string
@@ -51,11 +56,24 @@ func TestNetworkCheckHost(t *testing.T) {
 		{"every public address", everyPublic, "example.com", 22, nil},
 		{"every public address by address", everyPublic, "1.1.1.1", 53, nil},
 		{"host.internal on a listed port", everyPublic, "host.internal", 5432, nil},
-		{"host.internal on another port", everyPublic, "host.internal", 6379, sandbox.ErrNotListed},
-		{"host.internal by wildcards", widest, "host.internal", 443, sandbox.ErrNotListed},
-		{"host.internal without network", sandbox.Network{Open: true}, "host.internal", 5432, sandbox.ErrNotListed},
+		{"host.internal on another port", everyPublic, "host.internal", 6379, sandbox.ErrThisHost},
+		{"host.internal by wildcards", widest, "host.internal", 443, sandbox.ErrThisHost},
+		{"host.internal without network", sandbox.Network{Open: true}, "host.internal", 5432, sandbox.ErrThisHost},
 		{"host.internal denied", sandbox.Network{Allow: everyPublic.Allow, Deny: destinations(t, 0, "host.internal")}, "host.internal", 5432, sandbox.ErrDenied},
 		{"host.internal denied by a wildcard", sandbox.Network{Allow: everyPublic.Allow, Deny: destinations(t, 0, "*.internal")}, "host.internal", 5432, sandbox.ErrDenied},
+		// host.internal leads to both loopback addresses, so that denying
+		// either one on the port denies it.
+		{"host.internal with 127.0.0.1 denied", denyingLoopback("127.0.0.1:5432"), "host.internal", 5432, sandbox.ErrDenied},
+		{"host.internal with ::1 denied", denyingLoopback("::1"), "host.internal", 5432, sandbox.ErrDenied},
+		{"host.internal with another loopback port denied", denyingLoopback("127.0.0.1:6379"), "host.internal", 5432, nil},
+		// With "*" denied, a name without an exact entry could reach no
+		// address, and is refused before its lookup.
+		{"name with * denied", denyingPublic, "example.com", 443, sandbox.ErrDenied},
+		{"name below a wildcard with * denied", denyingPublic, "a.example.net", 443, sandbox.ErrDenied},
+		{"name without network and * denied", sandbox.Network{Open: true, Deny: denyingPublic.Deny}, "example.com", 443, sandbox.ErrDenied},
+		{"exact name with * denied", denyingPublic, "db.example.com", 443, nil},
+		{"address with * denied", denyingPublic, "10.0.0.9", 443, nil},
+		{"host.internal with * denied", denyingPublic, "host.internal", 5432, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -118,11 +136,11 @@ func TestNetworkCheckAddr(t *testing.T) {
 		// The hint to list host.internal does not help where the host
 		// denies it.
 		{"host where host.internal is denied", denyingHost, "example.com", "203.0.114.7", sandbox.ErrHostAddress},
+		{"host where its loopback is denied", denyingLoopback, "example.com", "203.0.114.7", sandbox.ErrHostAddress},
 		{"host.internal to loopback", internal, "host.internal", "127.0.0.1", nil},
 		{"host.internal to IPv6 loopback", internal, "host.internal", "::1", nil},
 		{"host.internal to the host", internal, "host.internal", "203.0.114.7", sandbox.ErrHostAddress},
 		{"host.internal to a public address", internal, "host.internal", "1.1.1.1", sandbox.ErrHostAddress},
-		{"host.internal to a denied loopback", denyingLoopback, "host.internal", "127.0.0.1", sandbox.ErrDenied},
 		{"public address denied by *", denyingPublic, "a.example.com", "1.1.1.1", sandbox.ErrDenied},
 		{"exact private address with * denied", denyingPublic, "db.internal", "10.0.0.9", nil},
 	} {

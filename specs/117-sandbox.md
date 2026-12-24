@@ -364,7 +364,10 @@ a name leads to them:
 
 A destination that `sandbox.deny_network` of the configuration names is refused
 too, whatever the DAG says. `host.internal` in that list keeps every sandbox from
-the services of the host.
+the services of the host. A loopback address in it, such as `127.0.0.1:5432`,
+refuses `host.internal` on its ports too. With `"*"` in it, a name that no entry of
+`network` names exactly is refused before it is looked up, since it could lead to
+public addresses only.
 
 Dagu checks the address that it connects to. A name that resolves to an allowed
 address at one time and to a refused one at another is refused then. A name is
@@ -377,8 +380,9 @@ looked up as a fully qualified name: the search domains of the host do not apply
 - For a refused connection, the program gets an error at once. The step's log gets
   one line with the host, the port, and the reason, once for each destination, for
   up to 100 destinations. When several steps use the sandbox, each of their logs
-  gets it. For an address of the host, the reason says how to list
-  `host.internal`, unless `sandbox.deny_network` names it.
+  gets it. For an address of the host, and for `host.internal` on a port that
+  `network` does not list with it, the reason says how to reach the host, unless
+  `sandbox.deny_network` refuses `host.internal` on that port.
 
 ### Agents
 

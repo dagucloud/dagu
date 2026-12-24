@@ -14,7 +14,7 @@ var (
 	ErrNotListed      = errors.New("the key network of the sandbox does not list it")
 	ErrDenied         = errors.New("sandbox.deny_network of this host lists it")
 	ErrHostAddress    = errors.New("it leads to this host, or to a loopback, link-local, multicast, or cloud metadata address")
-	ErrThisHost       = errors.New("it leads to this host; to reach a service on its loopback interface, list host.internal with this port in network, and connect to host.internal")
+	ErrThisHost       = errors.New(`it leads to this host, which a sandbox reaches only as host.internal on a port that network lists with it; list "*" beside it for the Internet`)
 	ErrPrivateAddress = errors.New("it leads to an address that is not public, which only an entry of network that names the host exactly allows")
 	ErrInvalidHost    = errors.New("it is not a host name or an address")
 	ErrNoAddress      = errors.New("its name does not resolve")
@@ -37,25 +37,29 @@ type Network struct {
 // CheckHost returns why a connection to host and port is refused before host
 // is resolved, or nil. host is in the form that CanonicalHost gives. Only an
 // entry that names host.internal with the port reaches it: no wildcard, and
-// not "*".
+// not "*". A name that each of its addresses would be refused for is refused
+// here, so that its lookup carries nothing out of the sandbox.
 func (n Network) CheckHost(host string, port int) error {
+	exact := slices.ContainsFunc(n.Allow, func(d Destination) bool { return d.exact(host, port) })
 	switch {
-	case matchesAny(n.Deny, host, port):
+	case matchesAny(n.Deny, host, port), host == HostInternal && n.deniesHostInternal(port):
 		return ErrDenied
-	case host == HostInternal:
-		if !slices.ContainsFunc(n.Allow, func(d Destination) bool { return d.exact(host, port) }) {
-			return ErrNotListed
-		}
+	case host == HostInternal && !exact:
+		return ErrThisHost
 	case !n.Open && !slices.ContainsFunc(n.Allow, isPublic) && !matchesAny(n.Allow, host, port):
 		return ErrNotListed
+	case !exact && !isAddr(host) && slices.ContainsFunc(n.Deny, isPublic):
+		// Without an exact entry, a name leads to public addresses only,
+		// which "*" denies.
+		return ErrDenied
 	}
 	return nil
 }
 
-// CheckAddr returns why a connection to host and port must not go to addr,
-// an address that host resolves to, or nil. hostAddrs are the addresses of
-// this host, without zones. host.internal leads to a loopback address only,
-// and no other host does.
+// CheckAddr returns why a connection to host and port, which CheckHost
+// allowed, must not go to addr, an address that host resolves to, or nil.
+// hostAddrs are the addresses of this host, without zones. host.internal
+// leads to a loopback address only, and no other host does.
 func (n Network) CheckAddr(host string, port int, addr netip.Addr, hostAddrs []netip.Addr) error {
 	if addr.Zone() != "" {
 		// Only a link-local address has a zone.
@@ -64,11 +68,8 @@ func (n Network) CheckAddr(host string, port int, addr netip.Addr, hostAddrs []n
 	addr = addr.Unmap()
 	inner := embeddedAddr(addr)
 	if host == HostInternal {
-		switch {
-		case !addr.IsLoopback():
+		if !addr.IsLoopback() {
 			return ErrHostAddress
-		case n.deniesAddr(addr, port):
-			return ErrDenied
 		}
 		return nil
 	}
@@ -77,7 +78,7 @@ func (n Network) CheckAddr(host string, port int, addr netip.Addr, hostAddrs []n
 	case ownAddress(addr, hostAddrs), ownAddress(inner, hostAddrs):
 		// The program may look for a service of the host, unless the host
 		// denies that too.
-		if matchesAny(n.Deny, HostInternal, port) {
+		if n.deniesHostInternal(port) {
 			return ErrHostAddress
 		}
 		return ErrThisHost
@@ -95,6 +96,19 @@ func (n Network) CheckAddr(host string, port int, addr netip.Addr, hostAddrs []n
 // zone and unmapped, on port: by the address, or with "*" for a public one.
 func (n Network) deniesAddr(addr netip.Addr, port int) bool {
 	return matchesAny(n.Deny, addr.String(), port) || publicAddr(addr) && slices.ContainsFunc(n.Deny, isPublic)
+}
+
+// deniesHostInternal reports whether sandbox.deny_network refuses
+// host.internal on port: by that name, or by a loopback address, since
+// host.internal is the loopback interface of the host.
+func (n Network) deniesHostInternal(port int) bool {
+	return slices.ContainsFunc(n.Deny, func(d Destination) bool {
+		if addr, err := netip.ParseAddr(d.host); err == nil && addr.IsLoopback() {
+			// An entry with an address names it on the ports of the entry.
+			return d.Matches(d.host, port)
+		}
+		return d.Matches(HostInternal, port)
+	})
 }
 
 func matchesAny(list []Destination, host string, port int) bool {
