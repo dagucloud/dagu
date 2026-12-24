@@ -6,7 +6,6 @@ package wire
 import (
 	"bytes"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -64,36 +63,38 @@ var fromInit = map[msgType]decoder{
 }
 
 // Start asks init to run a command. It is the first message of a session.
+// Its strings arrive as the bytes that they hold, UTF-8 or not, as Linux
+// takes them.
 type Start struct {
 	// Args are the command and its arguments. Init looks the command up in
 	// the PATH of Env when it has no slash, as execvp does.
-	Args []string `json:"args"`
+	Args []string
 	// Env is the whole environment of the command.
-	Env []string `json:"env"`
+	Env []string
 	// Dir is the absolute path of the working directory.
-	Dir string `json:"dir"`
+	Dir string
 	// Shares are the folders and files that the command needs at their host
 	// paths.
-	Shares []Share `json:"shares,omitempty"`
+	Shares []Share
 	// Exclude are folders of Dir, as relative paths, at which the command
 	// sees a folder of the sandbox instead of the shared one.
-	Exclude []string `json:"exclude,omitempty"`
+	Exclude []string
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Init then sends no Stderr.
-	Terminal *TerminalSize `json:"terminal,omitempty"`
+	Terminal *TerminalSize
 }
 
 // Share is a folder or a file that the host makes appear in ShareRoot under
 // Name, for init to mount at Path, its path on the host.
 type Share struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	Name string
+	Path string
 }
 
 // TerminalSize is the size of a terminal in characters.
 type TerminalSize struct {
-	Rows uint16 `json:"rows"`
-	Cols uint16 `json:"cols"`
+	Rows uint16
+	Cols uint16
 }
 
 // Stdin is input for the command.
@@ -197,28 +198,125 @@ func reasonOf(code byte) (error, error) {
 	return reasons[code-1], nil
 }
 
+// The payload of Start holds its fields in order. A string is its length in
+// four bytes and its bytes, a list is its length in four bytes and its items,
+// a share is its name and its path, and the terminal is a byte of 0 for none,
+// or 1 and its rows and columns in two bytes each.
 func (m Start) encode() (msgType, []byte, error) {
-	payload, err := json.Marshal(m)
-	if err == nil && len(payload) > maxStart {
-		err = fmt.Errorf("the command, its environment, and its folders take %d bytes, over the limit of %d", len(payload), maxStart)
+	var p []byte
+	p = appendStrings(p, m.Args)
+	p = appendStrings(p, m.Env)
+	p = appendString(p, m.Dir)
+	p = binary.BigEndian.AppendUint32(p, uint32(len(m.Shares))) //nolint:gosec // maxStart bounds the payload.
+	for _, share := range m.Shares {
+		p = appendString(appendString(p, share.Name), share.Path)
 	}
-	return typeStart, payload, err
+	p = appendStrings(p, m.Exclude)
+	if m.Terminal == nil {
+		p = append(p, 0)
+	} else {
+		p = binary.BigEndian.AppendUint16(append(p, 1), m.Terminal.Rows)
+		p = binary.BigEndian.AppendUint16(p, m.Terminal.Cols)
+	}
+	if len(p) > maxStart {
+		return 0, nil, fmt.Errorf("the command, its environment, and its folders take %d bytes, over the limit of %d", len(p), maxStart)
+	}
+	return typeStart, p, nil
 }
 
 func decodeStart(p []byte) (Message, error) {
-	var m Start
-	d := json.NewDecoder(bytes.NewReader(p))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&m); err != nil {
-		return nil, err
+	f := fields{p: p}
+	m := Start{Args: f.strings(), Env: f.strings(), Dir: f.string()}
+	// A share takes at least the lengths of its name and its path.
+	if n := f.length(8); n > 0 {
+		m.Shares = make([]Share, n)
+		for i := range m.Shares {
+			m.Shares[i] = Share{Name: f.string(), Path: f.string()}
+		}
 	}
-	if len(m.Args) == 0 {
+	m.Exclude = f.strings()
+	if terminal := f.take(1); len(terminal) == 1 && terminal[0] != 0 {
+		size := f.take(4)
+		if terminal[0] != 1 || len(size) != 4 {
+			return nil, errors.New("not a terminal size")
+		}
+		m.Terminal = &TerminalSize{Rows: binary.BigEndian.Uint16(size), Cols: binary.BigEndian.Uint16(size[2:])}
+	}
+	switch {
+	case f.err != nil:
+		return nil, f.err
+	case len(f.p) > 0:
+		return nil, fmt.Errorf("%d bytes after the fields", len(f.p))
+	case len(m.Args) == 0:
 		return nil, errors.New("no command")
-	}
-	if m.Terminal != nil && (m.Terminal.Rows == 0 || m.Terminal.Cols == 0) {
+	case m.Terminal != nil && (m.Terminal.Rows == 0 || m.Terminal.Cols == 0):
 		return nil, errors.New("a terminal without rows or columns")
 	}
 	return m, nil
+}
+
+func appendString(p []byte, s string) []byte {
+	return append(binary.BigEndian.AppendUint32(p, uint32(len(s))), s...) //nolint:gosec // maxStart bounds the payload.
+}
+
+func appendStrings(p []byte, list []string) []byte {
+	p = binary.BigEndian.AppendUint32(p, uint32(len(list))) //nolint:gosec // maxStart bounds the payload.
+	for _, s := range list {
+		p = appendString(p, s)
+	}
+	return p
+}
+
+// fields reads the fields of a payload in order. After the first field that
+// the payload lacks, err is set and each read returns nothing.
+type fields struct {
+	p   []byte
+	err error
+}
+
+func (f *fields) take(n int) []byte {
+	if f.err != nil {
+		return nil
+	}
+	if n > len(f.p) {
+		f.err = errors.New("a field runs past the end of the payload")
+		return nil
+	}
+	taken := f.p[:n]
+	f.p = f.p[n:]
+	return taken
+}
+
+// length reads the length of a string, or of a list whose items take at
+// least unit bytes each, so that no length leads past the end.
+func (f *fields) length(unit uint64) int {
+	b := f.take(4)
+	if b == nil {
+		return 0
+	}
+	n := binary.BigEndian.Uint32(b)
+	if uint64(n)*unit > uint64(len(f.p)) {
+		f.err = fmt.Errorf("a length of %d in %d bytes", n, len(f.p))
+		return 0
+	}
+	return int(n) //nolint:gosec // at most the length of the payload.
+}
+
+func (f *fields) string() string {
+	return string(f.take(f.length(1)))
+}
+
+// strings reads a list of strings. An empty list is nil.
+func (f *fields) strings() []string {
+	n := f.length(4)
+	if n == 0 {
+		return nil
+	}
+	list := make([]string, n)
+	for i := range list {
+		list[i] = f.string()
+	}
+	return list
 }
 
 func (m Stdin) encode() (msgType, []byte, error) { return typeStdin, m, checkData(m) }

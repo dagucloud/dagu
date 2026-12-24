@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,6 +28,13 @@ func TestMessagesRoundTrip(t *testing.T) {
 			Exclude:  []string{"node_modules"},
 			Terminal: &wire.TerminalSize{Rows: 24, Cols: 80},
 		},
+		// Linux takes any bytes but NUL, and so does Start.
+		wire.Start{
+			Args: []string{"echo", "\xe9t\xe9"}, Env: []string{"K=\xff\xfe"}, Dir: "/w\xe9",
+			Shares:  []wire.Share{{Name: "1", Path: "/w\xe9"}, {Name: "2", Path: "/out\x80"}},
+			Exclude: []string{"\xc0"},
+		},
+		wire.Start{Args: []string{"true"}, Dir: "/"},
 		wire.Stdin("input"),
 		wire.CloseStdin{},
 		wire.Signal{Number: 15},
@@ -87,7 +95,7 @@ func TestHostReaderRefuses(t *testing.T) {
 	refused := typeOf(t, wire.Refused{Host: "example.com", Port: 443, Reason: sandbox.ErrDenied})
 	exit := typeOf(t, wire.Exit{})
 	for name, stream := range map[string][]byte{
-		"a message that the host sends": frame(typeOf(t, wire.Start{Args: []string{"true"}}), []byte(`{"args":["true"]}`)),
+		"a message that the host sends": frame(typeOf(t, wire.Start{Args: []string{"true"}}), nil),
 		"an unknown type":               frame(200, nil),
 		"output over the limit":         frame(typeOf(t, wire.Stdout("x")), make([]byte, wire.MaxData+1)),
 		"a payload where none belongs":  frame(typeOf(t, wire.Started{}), []byte{1}),
@@ -105,6 +113,25 @@ func TestHostReaderRefuses(t *testing.T) {
 
 	_, err := wire.NewHostReader(bytes.NewReader(frame(exit, []byte{0, 0})[:6])).Read()
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF, "a payload that the stream lacks")
+}
+
+func TestInitReaderRefuses(t *testing.T) {
+	t.Parallel()
+
+	var valid bytes.Buffer
+	require.NoError(t, wire.NewWriter(&valid).Write(wire.Start{Args: []string{"true"}, Dir: "/"}))
+	start, payload := valid.Bytes()[0], valid.Bytes()[5:]
+	for name, stream := range map[string][]byte{
+		// Five empty lists and strings, and no terminal.
+		"no command":                frame(start, make([]byte, 21)),
+		"a list over the payload":   frame(start, slices.Concat(binary.BigEndian.AppendUint32(nil, 1<<30), payload[4:])),
+		"a payload that ends early": frame(start, payload[:len(payload)-3]),
+		"bytes after the fields":    frame(start, slices.Concat(payload, []byte{0})),
+		"a terminal of no size":     frame(start, slices.Concat(payload[:len(payload)-1], []byte{1, 0, 0, 0, 0})),
+	} {
+		_, err := wire.NewInitReader(bytes.NewReader(stream)).Read()
+		assert.ErrorIs(t, err, wire.ErrProtocol, name)
+	}
 }
 
 func TestReaderLeavesTheRestOfTheStream(t *testing.T) {
@@ -142,8 +169,9 @@ func TestWriterRefuses(t *testing.T) {
 		wire.Refused{Host: "example.com", Port: 443, Reason: wire.ErrUnreachable},
 		wire.Dial{Host: strings.Repeat("a", 254), Port: 443},
 		wire.Start{Args: []string{"true"}, Env: []string{strings.Repeat("x", 4<<20)}},
+		wire.Resize{},
 	} {
-		assert.Error(t, w.Write(m), "%T", m)
+		assert.ErrorIs(t, w.Write(m), wire.ErrInvalid, "%T", m)
 	}
 }
 

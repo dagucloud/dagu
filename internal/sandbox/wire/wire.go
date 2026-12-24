@@ -5,8 +5,13 @@
 // of a sandbox.
 //
 // Init opens every stream to the host. The protocol needs only a stream of
-// bytes: gVisor gives a Unix socket, and the VM on a Mac gives vsock. A
-// stream starts with a hello, which names its kind and the version of the
+// bytes: gVisor gives a Unix socket, and the VM on a Mac gives vsock. Every
+// program in the sandbox runs as root and can open a stream as init does, so
+// the host trusts a stream no more than the sandbox: a session stream that a
+// program opened receives the next command of any step that uses the
+// sandbox, and reports its outcome.
+//
+// A stream starts with a hello, which names its kind and the version of the
 // protocol, and the host closes a stream whose version is not its own. A
 // session stream then carries one command:
 //
@@ -73,6 +78,10 @@ const (
 // ErrProtocol is the error of a message that breaks the protocol.
 var ErrProtocol = errors.New("sandbox protocol violation")
 
+// ErrInvalid is the error of a message that Writer does not send, because it
+// would break the protocol, such as one over the limit of its type.
+var ErrInvalid = errors.New("invalid sandbox message")
+
 // ErrVersion is the error of a hello of another version.
 var ErrVersion = errors.New("sandbox protocol version mismatch")
 
@@ -134,11 +143,12 @@ func NewWriter(w io.Writer) *Writer {
 	return &Writer{w: w}
 }
 
-// Write sends a message.
+// Write sends a message. For a message that would break the protocol, it
+// sends nothing and returns an error that wraps ErrInvalid.
 func (w *Writer) Write(m Message) error {
 	t, payload, err := m.encode()
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 	var header [5]byte
 	header[0] = byte(t)
