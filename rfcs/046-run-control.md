@@ -15,6 +15,12 @@ Give a run one way to be changed from outside, whatever its state and wherever
 it runs. Four commands replace every special case: `set`, `rerun`, `settle`,
 and `deliver`.
 
+Two features come first:
+
+- **Hold a step.** A user marks a step that has not started. When the run
+  reaches it, the step waits until a user releases it.
+- **Retry a step while its run is running.** Other branches are not touched.
+
 Five rules carry the design:
 
 1. **One owner.** At any moment at most one process may change a run.
@@ -28,9 +34,9 @@ Five rules carry the design:
 
 ## Problem
 
-Retrying a child step, approving a step, and suspending a run look like three
-features. They are one missing concept: Dagu has no definition of who may change
-a run, and how.
+Retrying a step, approving a step, and holding a step look like three features.
+They are one missing concept: Dagu has no definition of who may change a run,
+and how.
 
 **A run has two worlds that cannot do each other's work.**
 
@@ -49,7 +55,7 @@ Every operation is written once per world, and the missing cells become issues:
 - #2839: approving one branch does not resume it while another branch waits.
 - #4111: a failed child cannot be retried while its root runs. #5446 added one
   cell of the table. #5590 adds one more with 4,051 lines.
-- #70: suspend and resume, closed without a design.
+- #70: pause and resume, closed without a design.
 
 **A retry has to undo history.** A node holds one state, so a second execution
 overwrites the first. The code must then clear the node, save the old state in
@@ -75,7 +81,7 @@ operations do not converge by adding cases.
 ```
 
 - A **live** run is owned by its process.
-- A **parked** run (waiting, held, or finished) is owned by whoever holds the
+- A **parked** run (waiting, on hold, or finished) is owned by whoever holds the
   run's lock, for one command.
 
 Both apply commands with the same function:
@@ -171,8 +177,8 @@ Every operation of today is one of them:
 | Reject | `settle` as rejected |
 | Push back | `rerun` with input, including later steps |
 | Chat message, answer to an agent | `deliver` |
-| **New:** suspend and resume a run | `set hold`, `set run` |
-| **New:** hold one step, as a breakpoint | `set hold` on the step |
+| **New:** hold and release a step | `set hold`, `set run` on the step |
+| **Later:** hold and release a run | `set hold`, `set run` |
 | **New:** stop one step | `set stop` on the step |
 | **New:** skip a step | `settle` as skipped |
 
@@ -197,7 +203,7 @@ A command, here a retry inside a child run:
 The server sets `actor` and `at`. The others differ only in their own fields:
 
 ```json
-{"op": "set", "target": {}, "desired": "hold"}
+{"op": "set", "target": {"step": "deploy"}, "desired": "hold"}
 {"op": "settle", "target": {"step": "gate", "epoch": 1}, "outcome": "succeeded", "outputs": {"ticket": "OPS-12"}}
 {"op": "deliver", "target": {"step": "chat", "epoch": 1}, "message": "Use staging"}
 ```
@@ -230,20 +236,32 @@ either way. A UI can ask, and send the second form.
 
 ### Hold
 
-`hold` starts nothing new. Work in progress finishes, as in Temporal, Conductor,
-and Argo. The status shows the two facts apart, as cgroup v2 does with
-`cgroup.freeze` and `cgroup.events`:
+```text
+build ok --> test running --> deploy (on hold)
+                         \--> report
+```
 
-- `hold` requested: something still runs.
-- `held`: nothing runs. The run parks and its process exits, so a run can stay
-  held for a month and use no slot, process, or worker.
+- A hold applies to a step that has not started. Holding a step that runs is
+  refused: it can only be stopped.
+- The steps before it and on other branches run as usual. The steps after it
+  wait.
+- When the run reaches the step, the step is on hold. When nothing else is left
+  to do, the run parks and its process exits, so a hold can last for a month and
+  use no slot, process, or worker.
+- A release before the run reaches the step removes the mark, and the run never
+  stops. A later release starts the step.
+- `stop` works on a run with a step on hold.
+- The DAG timeout starts again after a park, as it does for a waiting run today.
 
-Automatic retries wait for the release. `stop` works on a held run. The DAG
-timeout starts again after a park, as it does for a waiting run today.
+The UI shows **On hold** and who set it, apart from **Waiting**, which means an
+approval or a task. The words are "hold" and "release", since "suspend" already
+means turning off the schedule of a DAG, and a step on hold never started, so it
+has nothing to resume.
 
-Pausing a program in the middle of its work is not part of this RFC. A remote
-call, an SSH session, or a lease cannot be frozen. An executor that can do it may
-offer it later as its own capability.
+Holding a whole run is the same field on the run, and comes later if users need
+it. Work in progress then finishes, as in Temporal, Conductor, and Argo. Pausing
+a program in the middle of its work is not part of this RFC. A remote call, an
+SSH session, or a lease cannot be frozen.
 
 ### Workers
 
@@ -265,7 +283,8 @@ rules in `stepStatusGate.ts` go away.
 
 `POST /dag-runs/{name}/{dagRunId}/commands` takes a command. The endpoints of
 today stay and call it. Each command keeps its current permission and audit
-entry. The CLI gets `dagu hold` and `dagu release`.
+entry. The CLI gets `dagu hold` and `dagu release`, both
+with `--step`.
 
 ## Evidence
 
@@ -293,11 +312,11 @@ The second model also checks a law that replaces most scenario tests:
 
 > **A run whose failed steps were retried ends like a run that never failed.**
 
-It held in all 101,992 end states where every failed step was retried. A hold
-never let a step start, and a repeated command never applied twice.
+It held in all 101,992 end states where every failed step was retried. A hold of
+the whole run never let a step start, and a repeated command never applied twice.
 
-The models do not cover child runs, workers, network file systems, or a step
-that fails twice. Conformance tests must.
+The models do not cover a hold of one step, child runs, workers, network file
+systems, or a step that fails twice. Tests of the implementation must.
 
 ## Performance
 
@@ -324,13 +343,13 @@ or ended run.
 
 ## Compatibility
 
-- Added status fields are ignored by older binaries. A held run is stored as
-  `waiting` with a condition, so no status value is added.
+- Added status fields are ignored by older binaries. A step on hold is stored
+  as `waiting` with a condition, so no status value is added.
 - During an upgrade, an owner older than this RFC still gets `stop` through the
   present flag. Other commands to it are refused.
 - Older binaries change a parked run under the lock of its DAG. While they are
   supported, a command to a parked run takes that lock too.
-- Before a downgrade, release held runs. An older binary shows them as waiting
+- Before a downgrade, release held steps. An older binary shows them as waiting
   and cannot release them.
 
 ## Delivery
@@ -339,15 +358,18 @@ Each step ships alone and removes the code that it replaces.
 
 1. **Core.** `Apply`, `Next`, and `View` as a package without I/O, with the
    second model as its test. "Blocked" becomes computed. No visible change.
-2. **Door.** The control log, the locked park, and `stop` and the live `retry`
-   moved onto it.
-3. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
+2. **Door.** The control log, the locked park, and `stop` moved onto it.
+3. **Retry during a run.** Any failed step of a running run, at the root or in a
+   child run, including one in a finished call. The scenarios of #5590 become
+   acceptance tests, with credit to their author.
+4. **Hold a step.** The test of this design: it should need one field, one
+   condition in `Next`, and a button. If it needs more, the core is wrong.
+5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
    approval during a running branch, and #2839. Removes the outside writers.
-4. **Hold.** The test of this design: it should need one field, one condition in
-   `Next`, and a button. If it needs more, the core is wrong.
-5. **Rerun of finished calls.** The scenarios of #5590 become its acceptance
-   tests, with credit to their author.
-6. **Workers.**
+6. **Workers.** Until then, a run on a worker gets what it has today, and other
+   commands to it are refused with a reason.
+
+Holding a whole run is not planned until users ask for it.
 
 ## Alternatives considered
 
@@ -359,8 +381,8 @@ Each step ships alone and removes the code that it replaces.
   Dagu ends a run whose process died, so it would pay for nothing.
 - **Only desired state,** as Kubernetes does. It fits `hold` and `stop`, which
   is why `set` works that way. An approval is a fact that happens once.
-- **Keep every run's process alive** and always use the socket. A held or
-  waiting run would hold a slot for days, and a socket does not reach other
+- **Keep every run's process alive** and always use the socket. A
+  waiting run would keep a slot for days, and a socket does not reach other
   hosts.
 - **Let the coordinator own all runs.** A local run would need a server.
 
@@ -378,5 +400,5 @@ Each step ships alone and removes the code that it replaces.
 1. When a later step used the result, should the UI offer to run it again, or
    only explain the refusal? Proposed: offer it as an explicit choice.
 2. Should a hold have an optional end time?
-3. Does a held run block the next scheduled run under `overlap_policy: skip`?
-   A waiting run is the closest case.
+3. Does a run with a step on hold block the next scheduled run under
+   `overlap_policy: skip`? A waiting run is the closest case.
