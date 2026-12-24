@@ -48,12 +48,12 @@ type shellBox struct {
 	closed  chan struct{}
 }
 
-func (b *shellBox) Env() []string { return []string{"PATH=/usr/bin", "HOME=/root"} }
-
-func (b *shellBox) Command(ctx context.Context, _ []string, name string, arg ...string) (*guest.Cmd, error) {
+func (b *shellBox) Shell(ctx context.Context, vars []string, _ ...string) (*guest.Cmd, error) {
 	host, init := net.Pipe()
 	go b.serve(init)
-	return guest.Command(ctx, host, name, arg...), nil
+	cmd := guest.Command(ctx, host, "/bin/sh")
+	cmd.Dir, cmd.Env = "/root", vars
+	return cmd, nil
 }
 
 func (b *shellBox) Close() error {
@@ -95,8 +95,8 @@ func (b *shellBox) serve(conn net.Conn) {
 }
 
 // A session that names a sandbox opens it, says what the opening does, runs
-// the shell in it from /root with the terminal of the UI, and ends the use
-// of the sandbox when the shell exits.
+// the shell of the sandbox with the terminal of the UI, and ends the use of
+// the sandbox when the shell exits.
 func TestTerminal_SandboxShell(t *testing.T) {
 	host := &shellHost{
 		opened: make(chan string, 1),
@@ -111,10 +111,9 @@ func TestTerminal_SandboxShell(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 	require.NoError(t, err)
-	assert.Equal(t, "default/dev alpine", <-host.opened)
-	start := <-host.box.started
-	assert.Equal(t, "/root", start.Dir)
-	assert.Contains(t, start.Env, "TERM=xterm-256color")
+	assert.Equal(t, "default/dev alpine", receive(t, host.opened))
+	start := receive(t, host.box.started)
+	assert.Equal(t, []string{"TERM=xterm-256color"}, start.Env)
 	assert.NotNil(t, start.Terminal)
 
 	sendInput(t, conn, "echo hi\r")
@@ -125,11 +124,20 @@ func TestTerminal_SandboxShell(t *testing.T) {
 	assert.Contains(t, output, "echo hi\r")
 	assert.Contains(t, output, "Shell closed.")
 	assert.Empty(t, errorMessages)
+	receive(t, host.box.closed)
+}
+
+// receive returns the next value of ch, and fails the test when none comes
+// in time.
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	var v T
 	select {
-	case <-host.box.closed:
+	case v = <-ch:
 	case <-time.After(terminalTestTimeout(5 * time.Second)):
-		t.Fatal("the use of the sandbox did not end")
+		t.Fatal("no value came in time")
 	}
+	return v
 }
 
 // A server that serves no sandboxes answers a session that names one as a

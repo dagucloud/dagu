@@ -35,24 +35,16 @@ type Sandboxes interface {
 
 // Sandbox is a sandbox that a shell uses until Close.
 type Sandbox interface {
-	// Env returns the environment of a command of the sandbox.
-	Env() []string
-	// Command returns a command of the sandbox that runs name with arg, and
-	// sees the files of the host at shares.
-	Command(ctx context.Context, shares []string, name string, arg ...string) (*guest.Cmd, error)
+	// Shell returns a command that runs args, or the shell of a person
+	// without them, as "dagu sandbox shell" does. vars, such as TERM, add
+	// to its variables. The caller sets the terminal, the input, and the
+	// output.
+	Shell(ctx context.Context, vars []string, args ...string) (*guest.Cmd, error)
 	Close() error
 }
 
-// sandboxShell is the shell of a sandbox: bash if the image has it, else
-// sh.
-var sandboxShell = []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash; exec sh"}
-
-const (
-	// sandboxShellDir is where the shell starts (Spec 117, "Commands").
-	sandboxShellDir = "/root"
-	// sandboxShellTerm names the terminal of the UI, that of xterm.js.
-	sandboxShellTerm = "TERM=xterm-256color"
-)
+// sandboxShellTerm names the terminal of the UI, that of xterm.js.
+const sandboxShellTerm = "TERM=xterm-256color"
 
 // sandboxTarget is the named sandbox that a session runs its shell in.
 type sandboxTarget struct {
@@ -88,14 +80,12 @@ func (t *sandboxTarget) start(ctx context.Context, log io.Writer) (*sandboxProce
 }
 
 func startSandboxShell(ctx context.Context, box Sandbox) (*sandboxProcess, error) {
-	cmd, err := box.Command(ctx, nil, sandboxShell[0], sandboxShell[1:]...)
+	cmd, err := box.Shell(ctx, []string{sandboxShellTerm})
 	if err != nil {
 		return nil, err
 	}
 	inputEnd, input := io.Pipe()
 	output, outputEnd := io.Pipe()
-	cmd.Dir = sandboxShellDir
-	cmd.Env = append(box.Env(), sandboxShellTerm)
 	cmd.Terminal = &guest.TerminalSize{Rows: defaultTerminalRows, Cols: defaultTerminalCols}
 	cmd.Stdin = inputEnd
 	cmd.Stdout = outputEnd
