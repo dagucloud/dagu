@@ -277,13 +277,14 @@ worker_selector:
 		opts       []dagu.RunOption
 		want       map[string]string
 	}{
-		"None":             {definition: unrestricted},
-		"DAG":              {definition: restricted, want: map[string]string{"pool": "cpu"}},
-		"DAGWithParams":    {definition: restricted, opts: []dagu.RunOption{dagu.WithParams(map[string]string{"POOL": "gpu"})}, want: map[string]string{"pool": "gpu"}},
-		"EngineOverDAG":    {definition: restricted, engine: engineSelector, want: engineSelector},
-		"RunOverDAG":       {definition: restricted, opts: []dagu.RunOption{runSelector}, want: map[string]string{"pool": "run"}},
-		"RunOverEngine":    {definition: restricted, engine: engineSelector, opts: []dagu.RunOption{runSelector}, want: map[string]string{"pool": "run"}},
-		"EngineWithoutDAG": {definition: unrestricted, engine: engineSelector, want: engineSelector},
+		"None":                 {definition: unrestricted},
+		"DAG":                  {definition: restricted, want: map[string]string{"pool": "cpu"}},
+		"DAGWithParams":        {definition: restricted, opts: []dagu.RunOption{dagu.WithParams(map[string]string{"POOL": "gpu"})}, want: map[string]string{"pool": "gpu"}},
+		"EngineOverDAG":        {definition: restricted, engine: engineSelector, want: engineSelector},
+		"RunOverDAG":           {definition: restricted, opts: []dagu.RunOption{runSelector}, want: map[string]string{"pool": "run"}},
+		"RunOverEngine":        {definition: restricted, engine: engineSelector, opts: []dagu.RunOption{runSelector}, want: map[string]string{"pool": "run"}},
+		"EmptyReplacesNothing": {definition: restricted, engine: map[string]string{}, opts: []dagu.RunOption{dagu.WithWorkerSelector(map[string]string{})}, want: map[string]string{"pool": "cpu"}},
+		"EngineWithoutDAG":     {definition: unrestricted, engine: engineSelector, want: engineSelector},
 	} {
 		t.Run(name, func(t *testing.T) {
 			engine, received := newDispatchingEngine(t, t.TempDir(), tc.engine)
