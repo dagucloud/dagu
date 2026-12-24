@@ -8,18 +8,26 @@
 // "dagu sandbox-owner", which runs Serve. Later steps connect to the owner,
 // also from other Dagu processes on the host. The owner starts the sandbox,
 // relays the commands of steps to init in it, serves its network with
-// package egress, and saves its files when it becomes idle. It outlives the
-// run that started it, and ends with the sandbox after five idle minutes.
+// package egress, and saves its files once it was idle for half a minute; a
+// step that asks during that save gets the sandbox at once. A sandbox that
+// ends at its memory limit saves its files first; a step that asks meanwhile
+// waits for the end, and starts it again. The owner outlives the run that
+// started it. After five idle minutes, and on SIGTERM, it saves and
+// stops the sandbox, and ends; a SIGTERM that reaches runsc too, as at a
+// shutdown of the host, can end the sandbox before the save. When the
+// sandbox ends without a save after a step used it, also with its owner,
+// the step that starts it next hears that its files may lack changes.
 //
 //	process of a step                 owner                       sandbox
 //	Open     -- lease ------------->  queue, settings, start  ->  init
 //	Command  -- session ----------->  shares, relay          <->  command
-//	Close    -- end of the lease -->  save when idle, stop when idle long
+//	Close    -- end of the lease -->  save when idle a while, stop when idle long
 //
 // A named sandbox belongs to its namespace. A sandbox without a name
 // belongs to its DAG run: the processes of the run hold a lock of the run,
 // and once none does, also after they were killed, the owner deletes the
-// sandbox and ends.
+// sandbox and ends. Such a sandbox is saved only when it stops while its
+// run goes on.
 //
 // What depends on the kind of sandbox, gVisor on Linux, lies behind the
 // interface kind: how the owner process starts, and how it starts a
@@ -51,10 +59,11 @@
 //	make sandbox-test
 //	DAGU_SANDBOX_TEST=1 .local/bin/sandbox-owner.test -test.v
 //
-// On a Mac, in Docker:
+// On a Mac, in Docker, where --group-add gives the user the second group
+// that a test needs:
 //
 //	GOOS=linux make sandbox-test
 //	docker run --rm --init --security-opt seccomp=unconfined --user "$(id -u)" \
-//	    --volume "$PWD/.local/bin:/w:ro" --env DAGU_SANDBOX_TEST=1 \
+//	    --group-add 4242 --volume "$PWD/.local/bin:/w:ro" --env DAGU_SANDBOX_TEST=1 \
 //	    gcr.io/distroless/static-debian12 /w/sandbox-owner.test -test.v
 package owner

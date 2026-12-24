@@ -51,7 +51,8 @@ type limit struct {
 	// Group is the process group in the sandbox of the process that Dagu
 	// kills, or 0.
 	Group int
-	// Ended is true when Dagu ends the sandbox.
+	// Ended is true when Dagu ends the sandbox, in one call of OnLimit at
+	// most.
 	Ended bool
 	Text  string
 }
@@ -65,14 +66,17 @@ type machine interface {
 	// Share makes the folder or file of the host at path appear in
 	// wire.ShareRoot until the sandbox stops.
 	Share(path string) (wire.Share, error)
-	// Save keeps what the sandbox wrote to its files, while it runs on.
+	// Save keeps what the sandbox wrote to its files, and leaves it running.
+	// The sandbox may pause until Save returns.
 	Save(ctx context.Context) error
 	// Stop saves, and ends the sandbox also when the save fails. It returns
-	// the error of the save.
+	// the error of the save. Save and Stop of a sandbox that ended succeed
+	// only if it ended with a save.
 	Stop(ctx context.Context) error
 	// Kill ends the sandbox without a save, and returns once it ended.
 	Kill()
-	// Done is closed when the sandbox ended, and Err then tells why.
+	// Done is closed when the sandbox ended, and Err then tells why. Err is
+	// nil when the sandbox ended with a save of its files.
 	Done() <-chan struct{}
 	Err() error
 	// Restored tells whether the sandbox started with the kept files of its

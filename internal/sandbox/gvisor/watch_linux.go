@@ -36,15 +36,19 @@ const (
 	// keeps its memory, and what it writes to its files.
 	memoryFile      = "/memfd:runsc-memory (deleted)"
 	filestorePrefix = "runsc-filestore"
+	// limitSaveTimeout bounds how long runsc writes the save at the memory
+	// limit, while the sandbox holds its memory; a save of a full disk takes
+	// minutes.
+	limitSaveTimeout = 30 * time.Minute
 )
 
 // watch measures the memory and the disk of the sandbox until it ends.
 // gVisor gives the memory limit to the programs as the total memory, and
 // does not enforce it: above the limit, the watch kills the process that
-// uses the most memory, and ends the sandbox if that does not help, or at
-// twice the limit, which only many processes that grow at once reach
-// before a kill. Of the disk, the watch remembers when it was last nearly
-// full, for FullDisk.
+// uses the most memory, and saves and ends the sandbox if that does not
+// help, or at twice the limit, which only many processes that grow at once
+// reach before a kill. Of the disk, the watch remembers when it was last
+// nearly full, for FullDisk.
 func (s *Sandbox) watch(ctx context.Context) error {
 	pid, err := s.pid(ctx)
 	if err != nil {
@@ -199,11 +203,23 @@ func (s *Sandbox) limit(l Limit) {
 	}
 }
 
-// endAtLimit ends the sandbox, which uses used bytes of memory.
+// endAtLimit saves the files of the sandbox, which uses used bytes of
+// memory, and ends it, as Stop does: the save pauses the sandbox, so that
+// its memory grows no more, and keeps no file in memory. While runsc writes
+// another save, which pauses the sandbox too, the save at the limit follows
+// it. When a stop saves and ends the sandbox already, endAtLimit waits for
+// that save instead.
 func (s *Sandbox) endAtLimit(used int64) {
-	s.limit(Limit{Ended: true, Text: fmt.Sprintf("the sandbox used %s of memory, over its limit of %s, and Dagu ended it",
-		formatSize(used), formatSize(s.cfg.Memory))})
-	_ = s.runsc.Process.Kill()
+	text := fmt.Sprintf("the sandbox used %s of memory, over its limit of %s, and Dagu ended it",
+		formatSize(used), formatSize(s.cfg.Memory))
+	s.limit(Limit{Ended: true, Text: text})
+	ctx, cancel := context.WithTimeout(context.Background(), limitSaveTimeout)
+	defer cancel()
+	if err := s.save(ctx, false); err != nil {
+		s.mu.Lock()
+		s.failure = fmt.Errorf("%s, without a save of its files: %w", text, err)
+		s.mu.Unlock()
+	}
 }
 
 // guestProcess is a process in the sandbox, as runsc lists it.

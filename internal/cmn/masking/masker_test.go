@@ -183,6 +183,14 @@ func TestMasker_Matches(t *testing.T) {
 	assert.False(t, NewValueMasker(nil).Matches("anything"))
 }
 
+func TestMasker_Ranges(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"abc", "cde", `q"`})
+	assert.Equal(t, [][2]int{{1, 6}, {7, 10}, {11, 14}}, m.Ranges(`-abcde-abc-q\"`), "overlaps join, and a JSON spelling counts")
+	assert.Empty(t, m.Ranges("plain text"))
+}
+
 func TestNewValueMasker_JoinsPatternMatches(t *testing.T) {
 	t.Parallel()
 

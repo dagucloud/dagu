@@ -5,7 +5,9 @@ package subflow_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -885,6 +887,42 @@ func TestRunnerRetryDispatchesPreviousStatus(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, result.Status)
 }
 
+// A retry packs the files of the parent's run again, so the coordinator may not
+// have their bundle yet.
+func TestRunnerRetryUploadsWorkspace(t *testing.T) {
+	t.Parallel()
+
+	req := runtimeexec.SubWorkflowRequest{
+		DAG:          &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun:   ir.NewDAGRunRef("parent", "root-1"),
+		ParentDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+		RunID:        "child-1",
+		Workspace:    &runtimeexec.SubWorkflowWorkspace{Descriptor: workspacebundle.Descriptor{Digest: "changed"}},
+	}
+	for name, retry := range map[string]func(*subflow.Runner) (*ir.RunStatus, error){
+		"Run": func(r *subflow.Runner) (*ir.RunStatus, error) { return r.Run(context.Background(), req) },
+		"Step": func(r *subflow.Runner) (*ir.RunStatus, error) {
+			return r.Retry(context.Background(), runtimeexec.SubWorkflowRetryRequest{SubWorkflowRequest: req, StepName: "flaky"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Failed}},
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Succeeded}},
+			}}
+
+			_, err := retry(newFastRunner(dispatcher))
+
+			require.NoError(t, err)
+			require.Len(t, dispatcher.dispatches, 1)
+			assert.Equal(t, dispatch.DispatchOperationRetry, dispatcher.dispatches[0].Operation)
+			assert.Equal(t, "changed", dispatcher.dispatches[0].WorkspaceBundleDigest)
+		})
+	}
+}
+
 // A child that waits for a person ends the call, so that its parent waits as
 // well instead of following the child.
 func TestRunnerRunReturnsWaitingChild(t *testing.T) {
@@ -1056,6 +1094,7 @@ func newFastRunner(dispatcher dispatch.Dispatcher) *subflow.Runner {
 
 type mockDispatcher struct {
 	dispatches   []*dispatch.DispatchTask
+	bundles      []string
 	statuses     []*dispatch.DAGRunStatusResult
 	cancels      []cancelRequest
 	cleanupCalls int
@@ -1067,12 +1106,18 @@ type cancelRequest struct {
 	root *ir.DAGRunRef
 }
 
+// Dispatch refuses a task whose workspace bundle was not uploaded, as the
+// coordinator does.
 func (m *mockDispatcher) Dispatch(_ context.Context, req dispatch.DispatchRequest) error {
+	if digest := req.Task.WorkspaceBundleDigest; digest != "" && !slices.Contains(m.bundles, digest) {
+		return errors.New("workspace bundle is missing or corrupt")
+	}
 	m.dispatches = append(m.dispatches, req.Task)
 	return nil
 }
 
-func (m *mockDispatcher) PutWorkspaceBundle(context.Context, workspacebundle.Descriptor, []byte) error {
+func (m *mockDispatcher) PutWorkspaceBundle(_ context.Context, desc workspacebundle.Descriptor, _ []byte) error {
+	m.bundles = append(m.bundles, desc.Digest)
 	return nil
 }
 

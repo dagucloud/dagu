@@ -38,6 +38,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -890,7 +891,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		logger.Warn(ctx, warning)
 	}
 
-	configVars := runtimeConfigVars(a.dag.Env, profileValues, secretEnvs)
+	configScope := runtimeConfigScope(cmnvalue.GetEnvScope(ctx), a.dag.Env, profileValues, secretEnvs)
 
 	// Extract trace context from environment variables if present
 	// This must be done BEFORE initializing the tracer so sub DAGs
@@ -901,7 +902,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 
 	// Initialize OpenTelemetry tracer. A test run exports no trace.
 	if a.testSideEffects == nil {
-		tracer, err := telemetry.NewTracer(ctx, a.dag, configVars)
+		tracer, err := telemetry.NewTracer(ctx, a.dag, configScope)
 		if err != nil {
 			logger.Warn(ctx, "Failed to initialize OpenTelemetry tracer", tag.Error(err))
 			// Continue without tracing
@@ -1156,6 +1157,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		contextOpts = append(contextOpts, runtime.WithLogWriterFactory(a.logWriterFactory))
 	}
 	ctx = runtime.NewContext(ctx, a.dag, a.dagRunID, a.logFile, contextOpts...)
+	ctx = withDeclaredValues(ctx, payload.params, slices.Concat(
+		profileValues.defaultEnvs, profileValues.selectedEnvs, profileValues.allSecrets(), a.extraEnvs,
+	), secretEnvs)
 	// Set even when empty, so an in-process child never reads its parent's.
 	ctx = sshconn.WithSecretValues(ctx, credentials)
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
@@ -1892,15 +1896,16 @@ func envSliceToMap(envSlices ...[]string) map[string]string {
 	return result
 }
 
-func runtimeConfigVars(dagEnv []string, profileValues resolvedProfileValues, secretEnvs []string) map[string]string {
-	return envSliceToMap(
-		profileValues.defaultEnvs,
-		profileValues.defaultSecrets,
-		dagEnv,
-		profileValues.selectedEnvs,
-		profileValues.selectedSecrets,
-		secretEnvs,
-	)
+// runtimeConfigScope adds to base the values that a run has before its context,
+// in run environment precedence. Each entry keeps whether it is a secret.
+func runtimeConfigScope(base *cmnvalue.EnvScope, dagEnv []string, profileValues resolvedProfileValues, secretEnvs []string) *cmnvalue.EnvScope {
+	return base.
+		WithEntries(envSliceToMap(profileValues.defaultEnvs), cmnvalue.EnvSourceDAGEnv).
+		WithEntries(envSliceToMap(profileValues.defaultSecrets), cmnvalue.EnvSourceSecret).
+		WithEntries(envSliceToMap(dagEnv), cmnvalue.EnvSourceDAGEnv).
+		WithEntries(envSliceToMap(profileValues.selectedEnvs), cmnvalue.EnvSourceDAGEnv).
+		WithEntries(envSliceToMap(profileValues.selectedSecrets), cmnvalue.EnvSourceSecret).
+		WithEntries(envSliceToMap(secretEnvs), cmnvalue.EnvSourceSecret)
 }
 
 // errorString returns the error message or empty string if err is nil.
@@ -2073,10 +2078,23 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 
 	// Handle case where runner wasn't initialized (early failure in Run())
 	if a.runner == nil {
-		statusOpts := []ir.StatusOption{
+		var statusOpts []ir.StatusOption
+		if source != nil {
+			statusOpts = append(statusOpts, ir.WithRetriedRun(source), ir.WithRetriedSteps(source))
+			if a.stepRetry != "" {
+				// The run still owes the steps that the retry was to run again.
+				// Without a plan, the retry fails for the reason of err.
+				if plan, err := a.setupRetryPlan(ctx); err == nil {
+					statusOpts = append(statusOpts, transform.WithNodes(plan.NodeData()))
+				}
+			}
+		}
+		if a.evaluatedWorkingDir != "" {
+			statusOpts = append(statusOpts, ir.WithWorkingDir(a.evaluatedWorkingDir))
+		}
+		statusOpts = append(statusOpts,
 			ir.WithAttemptID(a.dagRunAttemptID),
 			ir.WithHierarchyRefs(a.rootDAGRun, a.parentDAGRun),
-			ir.WithWorkingDir(a.evaluatedWorkingDir),
 			ir.WithArchiveDir(a.artifactDir),
 			ir.WithTriggerType(a.triggerType),
 			ir.WithTriggerActor(a.triggerActor),
@@ -2092,22 +2110,7 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 			ir.WithDefinitionDigest(a.definitionDigest),
 			ir.WithNoReuse(a.noReuse),
 			ir.WithFinishedAt(a.startupFinishedAt),
-		}
-		if source != nil {
-			statusOpts = append(statusOpts,
-				ir.WithQueuedAt(source.QueuedAt),
-				ir.WithCreatedAt(source.CreatedAt),
-				ir.WithAgentSessions(source.AgentSessions),
-				ir.WithEphemeral(source.Ephemeral),
-				ir.WithSkipHandlers(source.SkipHandlers),
-				ir.WithReusedInputs(source.ReusedInputs),
-				ir.WithBackfillID(source.BackfillID),
-				ir.WithTriggerSubject(source.TriggerSubject),
-				ir.WithRetryDisabled(source.RetryDisabled),
-				ir.WithA2AContextID(source.A2AContextID),
-				ir.WithA2AContextKey(source.A2AContextKey),
-			)
-		}
+		)
 		statusOpts = append(statusOpts, a.slotStatusOptions(source)...)
 		runStatus := ir.Failed
 		if !a.startupFinishedAt.IsZero() {
@@ -2138,7 +2141,11 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 	} else {
 		nodes = a.plan.NodeData()
 	}
-	opts := []ir.StatusOption{
+	var opts []ir.StatusOption
+	if source != nil {
+		opts = append(opts, ir.WithRetriedRun(source))
+	}
+	opts = append(opts,
 		ir.WithFinishedAt(finishedAt),
 		transform.WithNodes(nodes),
 		ir.WithLogFilePath(a.logFile),
@@ -2167,26 +2174,7 @@ func (a *Agent) status(ctx context.Context, withFailures bool) ir.DAGRunStatus {
 		ir.WithDAGDefinitionID(a.definitionID),
 		ir.WithDefinitionDigest(a.definitionDigest),
 		ir.WithNoReuse(a.noReuse),
-	}
-
-	// If the current execution is based on a persisted target, copy timing data
-	// from that target. Otherwise, use the schedule time provided directly.
-	// Otherwise, use the schedule time provided directly via CLI flag.
-	if source != nil {
-		opts = append(opts,
-			ir.WithQueuedAt(source.QueuedAt),
-			ir.WithCreatedAt(source.CreatedAt),
-			ir.WithAgentSessions(source.AgentSessions),
-			ir.WithEphemeral(source.Ephemeral),
-			ir.WithSkipHandlers(source.SkipHandlers),
-			ir.WithReusedInputs(source.ReusedInputs),
-			ir.WithBackfillID(source.BackfillID),
-			ir.WithTriggerSubject(source.TriggerSubject),
-			ir.WithRetryDisabled(source.RetryDisabled),
-			ir.WithA2AContextID(source.A2AContextID),
-			ir.WithA2AContextKey(source.A2AContextKey),
-		)
-	}
+	)
 	opts = append(opts, a.slotStatusOptions(source)...)
 	if runnerStatus == ir.Aborted {
 		// No step of the run holds this error.
@@ -2353,30 +2341,22 @@ func (a *Agent) setDates(dates []ir.DateValue) {
 	a.dates = dates
 }
 
-// slotStatusOptions records the run's slot, window, and dates: those of the
-// run it continues, else those it was started with or settled as it
-// started. The caller holds the lock.
+// slotStatusOptions records the slot and window that the run was started with,
+// unless it continues a run that has its own, and the dates that were settled
+// as it started. The caller holds the lock.
 func (a *Agent) slotStatusOptions(source *ir.DAGRunStatus) []ir.StatusOption {
 	var opts []ir.StatusOption
-	switch {
-	case source != nil && source.ScheduleTime != "":
-		opts = append(opts,
-			ir.WithScheduleTime(source.ScheduleTime),
-			ir.WithScheduleWindow(source.ScheduleWindow()),
-			ir.WithDefaultSlot(source.DefaultSlot),
-		)
-	case a.scheduleTime != "":
+	if a.scheduleTime != "" && (source == nil || source.ScheduleTime == "") {
 		opts = append(opts,
 			ir.WithScheduleTime(a.scheduleTime),
 			ir.WithScheduleWindow(a.scheduleWindow),
 			ir.WithDefaultSlot(a.defaultSlot),
 		)
 	}
-	dates := a.dates
-	if dates == nil && source != nil {
-		dates = source.Dates
+	if a.dates != nil {
+		opts = append(opts, ir.WithDates(a.dates))
 	}
-	return append(opts, ir.WithDates(dates))
+	return opts
 }
 
 func contextTimeValue(raw string) string {
@@ -3173,11 +3153,7 @@ func credentialMasks(values map[string]string) map[string]string {
 // buildEnvScopeForSecrets creates the EnvScope secrets resolve against: DAG
 // env vars and runtime profile entries, in run environment precedence.
 func (a *Agent) buildEnvScopeForSecrets(profileValues resolvedProfileValues) *cmnvalue.EnvScope {
-	envScope := cmnvalue.NewEnvScope(nil, true)
-	if envs := runtimeConfigVars(a.dag.Env, profileValues, nil); len(envs) > 0 {
-		envScope = envScope.WithEntries(envs, cmnvalue.EnvSourceDAGEnv)
-	}
-	return envScope
+	return runtimeConfigScope(cmnvalue.NewEnvScope(nil, true), a.dag.Env, profileValues, nil)
 }
 
 // buildSecretBaseDirs returns base directories for file-based secret resolution.
@@ -3195,6 +3171,98 @@ func (a *Agent) buildSecretBaseDirs(ctx context.Context, envScope *cmnvalue.EnvS
 		baseDirs = append(baseDirs, filepath.Dir(a.dag.Location))
 	}
 	return baseDirs
+}
+
+// withDeclaredValues returns ctx with the environment in which the DAG's own
+// fields resolve. A child run in this process starts with the environment of
+// the step that calls it. Here a name that the child or its run declares gets
+// the value that the child's steps read, so only the other names come from the
+// caller. A value such as https://${HOST} may still refer to one of those, and
+// the field that reads the value resolves it.
+//
+// Besides the env of the DAG, the run declares its params, the values given by
+// its profile and caller, and the secrets that have a value.
+func withDeclaredValues(ctx context.Context, params, given, secrets []string) context.Context {
+	rCtx := runtime.GetDAGContext(ctx)
+	env, ok := runtime.LookupEnv(ctx)
+	if !ok || env.DAGRunID == rCtx.DAGRunID {
+		return ctx
+	}
+	child, dag := rCtx.DAG, *env.DAG
+	// declared holds the names, each with whether it has a value.
+	declared := make(map[string]bool)
+	for name := range stringutil.KeyValuesToMap(slices.Concat(params, child.Env, given)) {
+		declared[name] = true
+	}
+	if len(child.Params) > 0 {
+		dag.ParamsJSON = child.ParamsJSON
+		declared[runenv.EnvKeyDAGParamsJSON], declared[runenv.EnvKeyDAGParamsJSONCompat] = true, true
+	}
+	resolved := stringutil.KeyValuesToMap(secrets)
+	for _, secret := range child.Secrets {
+		_, declared[secret.Name] = resolved[secret.Name]
+	}
+
+	caller := settledValues(env.Scope, slices.Collect(maps.Keys(declared)))
+	var entries []cmnvalue.EnvEntry
+	for name, hasValue := range declared {
+		entry, ok := rCtx.EnvScope.GetEntry(name)
+		if !ok || !hasValue {
+			continue
+		}
+		// REGION: ${REGION} without a value on the host asks for the caller's.
+		if own, ok := caller.GetEntry(name); ok && refersTo(entry, name) {
+			entry = resolvedEntry(entry, cmnvalue.NewEnvScope(nil, false).WithEnvEntries([]cmnvalue.EnvEntry{own}))
+		}
+		entries = append(entries, entry)
+	}
+	env.Scope = caller.Without(func(entry cmnvalue.EnvEntry) bool {
+		_, ok := declared[entry.Key]
+		return ok
+	}).WithEnvEntries(entries)
+	env.Dates = overlaid(env.Dates, rCtx.Dates)
+	dag.Consts = overlaid(dag.Consts, child.Consts)
+	dag.Params = slices.Concat(dag.Params, child.Params, params)
+	env.DAG = &dag
+	return runtime.WithEnv(ctx, env)
+}
+
+// settledValues returns the scope of the caller with each value that refers to
+// one of names resolved, so that it doesn't take the child's value.
+func settledValues(caller *cmnvalue.EnvScope, names []string) *cmnvalue.EnvScope {
+	var settled []cmnvalue.EnvEntry
+	for name := range caller.ToMap() {
+		if entry, ok := caller.GetEntry(name); ok && refersTo(entry, names...) {
+			settled = append(settled, resolvedEntry(entry, caller))
+		}
+	}
+	return caller.WithEnvEntries(settled)
+}
+
+// refersTo reports whether the value of entry refers to one of names. The value
+// of a secret is data.
+func refersTo(entry cmnvalue.EnvEntry, names ...string) bool {
+	return entry.Source != cmnvalue.EnvSourceSecret && cmnvalue.HasReferenceToName(entry.Value, names...)
+}
+
+// resolvedEntry returns entry with its value resolved on scope, or as it is if
+// that fails.
+func resolvedEntry(entry cmnvalue.EnvEntry, scope *cmnvalue.EnvScope) cmnvalue.EnvEntry {
+	ctx := cmnvalue.TrackMaskedReads(context.Background())
+	value, err := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: scope}).
+		String(ctx, entry.Value, cmnvalue.DAGEnvCompletionField(entry.Key))
+	if err == nil {
+		entry.Value, entry.Masked = value, entry.Masked || cmnvalue.MaskedRead(ctx) != nil
+	}
+	return entry
+}
+
+// overlaid returns the values of base with those of top over them.
+func overlaid[M ~map[string]any](base, top M) M {
+	merged := make(M, len(base)+len(top))
+	maps.Copy(merged, base)
+	maps.Copy(merged, top)
+	return merged
 }
 
 // evaluateMailConfigs evaluates SMTP and mail notification configs with

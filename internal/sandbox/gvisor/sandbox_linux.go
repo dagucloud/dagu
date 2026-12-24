@@ -73,7 +73,8 @@ type Limit struct {
 	// Group is the process group in the sandbox of the process that Dagu
 	// killed at the memory limit, or 0.
 	Group int
-	// Ended is true when Dagu ended the sandbox at the memory limit.
+	// Ended is true when Dagu ended the sandbox at the memory limit, in one
+	// call at most.
 	Ended bool
 	// Text says what happened, for the log of a step.
 	Text string
@@ -105,6 +106,13 @@ type Sandbox struct {
 
 	// watching counts the goroutines of the watch.
 	watching sync.WaitGroup
+
+	// saving is held while runsc writes a save, and guards final, the save
+	// that ends the sandbox, once one began. publishing is held while a save
+	// is put in place. Method save tells how they order saves.
+	saving     sync.Mutex
+	final      *finalSave
+	publishing sync.Mutex
 
 	mu       sync.Mutex
 	shared   map[fileID]string
@@ -347,15 +355,16 @@ func pinCPUs(dir string, n int) error {
 // that starts next in the same folder.
 func (s *Sandbox) end(err error) {
 	s.mu.Lock()
-	stopping, failure := s.stopping, s.failure
 	s.ended = true
 	stopWatch := s.stopWatch
 	s.mu.Unlock()
 	if stopWatch != nil {
 		stopWatch()
 	}
+	// The watch tells why it ended the sandbox before it returns.
 	s.watching.Wait()
 	s.mu.Lock()
+	stopping, failure := s.stopping, s.failure
 	if s.disk != nil {
 		_ = s.disk.Close()
 		s.disk = nil
@@ -493,8 +502,9 @@ func fileConn(fd int) (net.Conn, error) {
 // Done is closed when the sandbox ended.
 func (s *Sandbox) Done() <-chan struct{} { return s.done }
 
-// Err tells why the sandbox ended, once Done is closed. It is nil after a
-// Stop that saved.
+// Err tells why the sandbox ended, once Done is closed. It is nil when a
+// save ended it: after a Stop that saved, and after a save at the memory
+// limit.
 func (s *Sandbox) Err() error {
 	<-s.done
 	return s.err
@@ -635,28 +645,25 @@ func fdPath(fd int) string {
 	return "/proc/self/fd/" + strconv.Itoa(fd)
 }
 
-// Save keeps what the sandbox wrote to its files, while it runs on.
+// Save keeps what the sandbox wrote to its files, and leaves it running.
+// The sandbox pauses while runsc writes the save, for a part of Save. Once
+// a save ended the sandbox, Save returns how that save ended.
 func (s *Sandbox) Save(ctx context.Context) error {
-	return s.checkpoint(ctx, true)
+	return s.save(ctx, true)
 }
 
 // Stop saves what the sandbox wrote to its files, and ends it. It returns
 // the error of the save. If the save fails, Stop ends the sandbox anyway,
 // and the files of the last save stay; Err tells how the sandbox ended.
+// Once a save ended the sandbox, Stop returns how that save ended.
 func (s *Sandbox) Stop(ctx context.Context) error {
-	s.mu.Lock()
-	s.stopping = true
-	s.mu.Unlock()
-	if err := s.checkpoint(ctx, false); err != nil {
-		s.Kill()
-		return err
-	}
+	err := s.save(ctx, false)
 	select {
 	case <-s.done:
 	case <-ctx.Done():
 		s.Kill()
 	}
-	return nil
+	return err
 }
 
 // pid returns the process ID of the sandbox on the host.

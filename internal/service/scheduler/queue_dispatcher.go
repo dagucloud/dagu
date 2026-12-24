@@ -187,6 +187,10 @@ const (
 
 	queuedConditionRefreshInterval   = time.Minute
 	queuedConditionRefreshBatchLimit = 100
+
+	// boundWorkerSilentAfter is the age of its last heartbeat after which the
+	// worker of a bound run may be restarting. A worker sends one every second.
+	boundWorkerSilentAfter = 5 * time.Second
 )
 
 var (
@@ -1087,8 +1091,9 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 			return false, nil
 		}
 		// A run bound to a worker node fails when it cannot reach its worker,
-		// rather than waiting for it (RFC 013 §Matching).
-		if isWorkerNodeUnreachable(err) {
+		// or the worker cannot run it, rather than waiting for it (RFC 013
+		// §Matching).
+		if isWorkerNodeUnreachable(err) || d.boundWorkerLacks(ctx, dag, dagStatus, err) {
 			logger.Warn(ctx, "Queued DAG run cannot reach its worker node; marking run failed",
 				tag.DAG(runRef.Name),
 				tag.Error(err),
@@ -1763,21 +1768,49 @@ func handoffOutcomeUnknown(err error) bool {
 
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node
 // that no coordinator can reach, whose node no longer names its worker, or
-// that the coordinator refused because the worker is offline, being
-// removed, or without namespaces for another namespace's run.
+// that the coordinator refused because the worker is offline or being removed.
 func isWorkerNodeUnreachable(err error) bool {
 	if errors.Is(err, intake.ErrNoCoordinator) || errors.Is(err, intake.ErrWorkerNodeChanged) {
 		return true
 	}
 	message := errorMessage(err)
-	if !strings.Contains(message, `worker node "`) {
+	return namesWorkerNode(err) &&
+		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`))
+}
+
+// boundWorkerLacks reports whether refusal is that of a run bound to a worker
+// node whose worker, which is up, does not support something that the run
+// needs. A worker that fell silent may be restarting in a version that does,
+// so its run stays queued until the worker is back or counts as offline.
+func (d *queueDispatcher) boundWorkerLacks(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, refusal error) bool {
+	// The shortfalls after NoMatchingWorker are those of a worker that matches.
+	if !namesWorkerNode(refusal) || queuedomain.RefusedShortfall(refusal) <= queuedomain.NoMatchingWorker {
 		return false
 	}
-	switch queuedomain.RefusedShortfall(err) { //nolint:exhaustive // The other refusals name no worker node.
-	case queuedomain.NoNamespaceWorker, queuedomain.NoAgentRunWorker, queuedomain.NoChatWorker:
+	if d.workerHeartbeatStore == nil {
 		return true
 	}
-	return strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`)
+	worker, err := d.dagExecutor.boundWorker(ctx, dag, status)
+	if err != nil {
+		return false
+	}
+	record, err := d.workerHeartbeatStore.Get(ctx, worker)
+	if err != nil {
+		return false
+	}
+	// The refusal may be about an older heartbeat, from before an upgrade. The
+	// coordinator's clock sets the time of a heartbeat, so one that is far in
+	// the future does not tell that the worker is up.
+	now := time.Now()
+	need := queuedomain.NewWorkerNeed(dag, worker, d.dispatchScope != (dispatch.NamespaceScope{}))
+	return record.LastHeartbeatTime().Before(now.Add(boundWorkerSilentAfter)) &&
+		need.Shortfall([]dispatch.WorkerHeartbeatRecord{*record}, now, boundWorkerSilentAfter) > queuedomain.NoMatchingWorker
+}
+
+// namesWorkerNode reports whether err is the coordinator's refusal of a run
+// bound to a worker node.
+func namesWorkerNode(err error) bool {
+	return strings.Contains(errorMessage(err), `worker node "`)
 }
 
 func errorMessage(err error) string {

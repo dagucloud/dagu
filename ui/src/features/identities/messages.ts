@@ -48,8 +48,8 @@ export const identityMessages = defineMessages({
     'Once the trust is in place, test it with the token that a run gets.':
       'Once the trust is in place, test it with the token that a run gets.',
     'Accepted as {principal}': 'Accepted as {principal}',
-    'The token was minted, and no provider checked it.':
-      'The token was minted, and no provider checked it.',
+    'The test cannot tell whether a run gets access.':
+      'The test cannot tell whether a run gets access.',
     'Use it in a DAG': 'Use it in a DAG',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.',
@@ -156,8 +156,8 @@ export const identityMessages = defineMessages({
     'Once the trust is in place, test it with the token that a run gets.':
       '信任就绪后，用运行所获得的令牌进行测试。',
     'Accepted as {principal}': '被接受为 {principal}',
-    'The token was minted, and no provider checked it.':
-      '令牌已签发，但没有提供方检查过它。',
+    'The test cannot tell whether a run gets access.':
+      '此测试无法判断运行能否获得访问权限。',
     'Use it in a DAG': '在 DAG 中使用',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       '将其添加到提供方信任的 DAG，或该 DAG 的某个步骤中。步骤随后会获得短期凭据。',
@@ -264,8 +264,8 @@ export const identityMessages = defineMessages({
     'Once the trust is in place, test it with the token that a run gets.':
       '信頼を設定したら、実行が受け取るトークンでテストしてください。',
     'Accepted as {principal}': '{principal} として受け入れられました',
-    'The token was minted, and no provider checked it.':
-      'トークンは発行されましたが、プロバイダーによる確認は行われていません。',
+    'The test cannot tell whether a run gets access.':
+      'このテストでは、実行がアクセスできるかどうかは分かりません。',
     'Use it in a DAG': 'DAG で使う',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'プロバイダーが信頼する DAG、またはそのステップの一つに追加してください。ステップは短期間の認証情報を受け取ります。',
@@ -372,8 +372,8 @@ export const identityMessages = defineMessages({
     'Once the trust is in place, test it with the token that a run gets.':
       'Sobald das Vertrauen eingerichtet ist, testen Sie es mit dem Token, das ein Lauf erhält.',
     'Accepted as {principal}': 'Akzeptiert als {principal}',
-    'The token was minted, and no provider checked it.':
-      'Das Token wurde ausgestellt, und kein Anbieter hat es geprüft.',
+    'The test cannot tell whether a run gets access.':
+      'Der Test kann nicht feststellen, ob ein Lauf Zugriff erhält.',
     'Use it in a DAG': 'In einem DAG verwenden',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'Fügen Sie dies einem DAG hinzu, dem der Anbieter vertraut, oder einem seiner Schritte. Die Schritte erhalten dann kurzlebige Zugangsdaten.',
@@ -482,8 +482,8 @@ export const identityMessages = defineMessages({
     'Once the trust is in place, test it with the token that a run gets.':
       'Une fois la confiance en place, testez-la avec le jeton que reçoit une exécution.',
     'Accepted as {principal}': 'Accepté en tant que {principal}',
-    'The token was minted, and no provider checked it.':
-      'Le jeton a été émis, et aucun fournisseur ne l’a vérifié.',
+    'The test cannot tell whether a run gets access.':
+      'Le test ne peut pas dire si une exécution obtient l’accès.',
     'Use it in a DAG': 'L’utiliser dans un DAG',
     'Add this to a DAG that the provider trusts, or to one of its steps. The steps then get short-lived credentials.':
       'Ajoutez ceci à un DAG auquel le fournisseur fait confiance, ou à l’une de ses étapes. Les étapes reçoivent alors des identifiants de courte durée.',

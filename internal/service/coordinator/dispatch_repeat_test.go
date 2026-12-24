@@ -341,7 +341,7 @@ func TestDispatchRetryAfterRollbackAdmits(t *testing.T) {
 		Operation:  dispatch.DispatchOperationStart,
 		DAGRunID:   "run-flaky",
 		Target:     "routed",
-		Definition: repeatDefinition,
+		Definition: "retry_policy: {limit: 3, interval_sec: 1}\n" + repeatDefinition,
 	}})
 	require.NoError(t, err)
 
@@ -350,6 +350,7 @@ func TestDispatchRetryAfterRollbackAdmits(t *testing.T) {
 	runStatus := f.status(t, "run-flaky")
 	assert.Equal(t, ir.NotStarted, runStatus.Status)
 	assert.Empty(t, runStatus.Error)
+	assert.Equal(t, 3, runStatus.AutoRetryLimit)
 	assert.Equal(t, 1, f.claimAll(t))
 }
 
@@ -725,7 +726,8 @@ func TestAckRefusesDuplicateOfFinishedAttempt(t *testing.T) {
 }
 
 // A rollback whose check for another admission fails marks the attempt
-// failed, so the run does not wait forever with no task.
+// failed, so the run does not wait forever with no task. Its caller may repeat
+// the dispatch, which retry_policy must not run into.
 func TestDispatchRollbackWhenCheckFails(t *testing.T) {
 	t.Parallel()
 
@@ -741,12 +743,15 @@ func TestDispatchRollbackWhenCheckFails(t *testing.T) {
 	})
 	t.Cleanup(func() { h.Close(context.Background()) })
 
-	_, err := h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: repeatTask("run-check")})
+	task := repeatTask("run-check")
+	task.Definition = "retry_policy: {limit: 3, interval_sec: 1}\n" + task.Definition
+	_, err := h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.Error(t, err)
 
 	runStatus := f.status(t, "run-check")
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Contains(t, runStatus.Error, handoffFailedPrefix)
+	assert.False(t, runStatus.AwaitsAutoRetry())
 }
 
 // The rollback reset of a repeat changes nothing when the attempt moved on,

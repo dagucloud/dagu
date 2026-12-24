@@ -14,6 +14,10 @@ import (
 // it.
 func SetIdleTimeout(d time.Duration) { idleTimeout = d }
 
+// SetSaveDelay sets how long a named sandbox stays idle before its owner
+// saves it.
+func SetSaveDelay(d time.Duration) { saveDelay = d }
+
 // LeaseAsBuild asks the owner of the sandbox in dir for a lease of sb, as a
 // dagu of another build does, and reports whether the owner retired.
 func LeaseAsBuild(dir, build string, sb ir.Sandbox) (bool, error) {

@@ -37,6 +37,8 @@ func ExecuteAgent(ctx *Context, agentInstance *agent.Agent, dag *ir.DAG, dagRunI
 		logger.Error(logCtx, "Failed to execute dag-run",
 			tag.Error(err),
 		)
+		// The process may end here, before its caller sees the error.
+		ctx.runFailed(err, logFile)
 		if ctx.Proc != nil {
 			_ = ctx.Proc.Stop(ctx)
 		}

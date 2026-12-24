@@ -728,19 +728,28 @@ func executeRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOp
 }
 
 // withRetryAgent builds the agent of a retry of a DAG run, which writes to the
-// original run's log file, and calls run with it.
+// original run's log file, or to a new one if it has none, and calls run with
+// it.
 func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOptions, run func(*agent.Agent, *os.File) error) error {
 	if opts.step != "" {
 		ctx.Context = logger.WithValues(ctx.Context, tag.Step(opts.step))
 	}
 	logger.Debug(ctx, "Executing dag-run retry")
 
+	logPath := status.Log
+	if logPath == "" {
+		// The run failed before it had a log.
+		var err error
+		if logPath, err = ctx.GenLogFileName(dag, status.DAGRunID); err != nil {
+			return fmt.Errorf("failed to initialize log file: %w", err)
+		}
+	}
 	// Intake records the log path of a queued or seeded run without creating
 	// its directory.
-	if err := os.MkdirAll(filepath.Dir(status.Log), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o750); err != nil {
 		return fmt.Errorf("failed to create log directory: %w", err)
 	}
-	logFile, err := fileutil.OpenOrCreateFile(status.Log)
+	logFile, err := fileutil.OpenOrCreateFile(logPath)
 	if err != nil {
 		return fmt.Errorf("failed to open log file: %w", err)
 	}

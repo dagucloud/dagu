@@ -351,7 +351,7 @@ func (h *remoteTaskHandler) reportFailedStart(ctx context.Context, dag *ir.DAG, 
 		AttemptID:    task.AttemptId,
 		Status:       ir.Failed,
 		FinishedAt:   stringutil.FormatTime(time.Now()),
-		Error:        sanitizeTaskLoadError(task.Target, err),
+		Error:        failedStartMessage(task.Target, err),
 		Params:       task.Params,
 		ParallelItem: task.ParallelItem,
 		ProfileName:  run.profileName,
@@ -376,8 +376,10 @@ func (h *remoteTaskHandler) reportFailedStart(ctx context.Context, dag *ir.DAG, 
 	}
 }
 
-func sanitizeTaskLoadError(target string, loadErr error) string {
-	message := loadErr.Error()
+// failedStartMessage returns the message of err, which kept the run of target
+// from starting, without the path of the file that the worker loaded it from.
+func failedStartMessage(target string, err error) string {
+	message := err.Error()
 	rest, ok := strings.CutPrefix(message, "failed to load DAG from ")
 	if !ok {
 		return message
@@ -645,6 +647,7 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 	}
 
 	loadOpts := []spec.LoadOption{
+		spec.WithName(task.Target),
 		spec.WithDefaultWorkingDir(workspace.dir),
 		spec.WithSkills(convert.SkillsFromTask(task)),
 	}
@@ -658,15 +661,13 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 	}
 	loadOpts = append(loadOpts, spec.WithParams(params), spec.WithQueue(task.QueueName))
 
-	dag, err := spec.Load(ctx, workspace.dagFile, loadOpts...)
+	// The DAG file of the workspace is that of the run whose files it holds,
+	// which for an inline child DAG is its parent, so the task's own definition
+	// takes the params.
+	dag, err := spec.LoadYAMLAt(ctx, []byte(task.Definition), workspace.dagFile, loadOpts...)
 	if err != nil {
 		cleanupFunc()
 		return nil, fmt.Errorf("failed to load DAG from workspace: %w", err)
-	}
-	if localDAG, ok := dag.LocalDAGs[task.Target]; ok {
-		dag = localDAG.Clone()
-	} else {
-		dag.Name = task.Target
 	}
 	dag.SourceFile = task.SourceFile
 	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {

@@ -96,6 +96,9 @@ type Context struct {
 	// report is the pipe on which the desktop service reports how its
 	// listeners came up, or nil.
 	report *reportPipe
+	// recordFailure records the failure of the run that the command prepared,
+	// unless the run has a status. It is nil while there is no such run.
+	recordFailure func(cause error, opts ...ir.StatusOption)
 	// localChildren runs every child DAG of a run in this process, as a
 	// workflow test case does.
 	localChildren bool

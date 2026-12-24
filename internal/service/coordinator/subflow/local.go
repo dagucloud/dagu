@@ -829,7 +829,11 @@ func loadInProcessDAG(
 			return nil, localWorkspace{}, err
 		}
 		workDir = workspace.dir
-		target = workspace.dagPath
+		// The DAG file of the workspace is that of the parent of an inline
+		// child, whose location is a copy of its own definition.
+		if !isInlineChild(req) {
+			target = workspace.dagPath
+		}
 	}
 
 	loadOpts := inProcessLoadOptions(ctx, req, workDir)
@@ -838,6 +842,11 @@ func loadInProcessDAG(
 		err error
 	)
 	switch {
+	case target != "" && req.NodeStep != "" && len(req.DAG.YamlData) > 0:
+		// The child of a step with nodes runs its parent's definition. On a
+		// worker, the file at the parent's location may be that of another
+		// DAG, the one whose files the workspace holds.
+		dag, err = spec.LoadYAMLAt(ctx, req.DAG.YamlData, target, loadOpts...)
 	case target != "":
 		dag, err = spec.Load(ctx, target, loadOpts...)
 	case len(req.DAG.YamlData) > 0 && req.DAG.SourceFile != "":
@@ -875,7 +884,7 @@ func loadInProcessDAG(
 	spec.KeepIdentityFile(dag, req.DAG)
 	// A DAG of the parent's file runs from a copy that writes the other DAGs
 	// anew, and the coordinator knows them by the text of the file.
-	if calls := req.CallPath.Calls; len(calls) > 0 && req.ParentDAG != nil && req.ParentDAG.LocalDAGs[calls[len(calls)-1].Name] != nil {
+	if isInlineChild(req) {
 		for name, local := range dag.LocalDAGs {
 			if original := req.ParentDAG.LocalDAGs[name]; original != nil {
 				local.YamlData = original.YamlData
@@ -887,6 +896,12 @@ func loadInProcessDAG(
 		dag.BaseConfigWorkspace = baseWorkspace
 	}
 	return dag, workspace, nil
+}
+
+// isInlineChild reports whether the child is a DAG of its parent's file.
+func isInlineChild(req executor.SubWorkflowRequest) bool {
+	calls := req.CallPath.Calls
+	return len(calls) > 0 && req.ParentDAG != nil && req.ParentDAG.LocalDAGs[calls[len(calls)-1].Name] != nil
 }
 
 func inProcessLoadOptions(

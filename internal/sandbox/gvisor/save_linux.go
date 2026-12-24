@@ -38,47 +38,131 @@ type savedFile struct {
 	CRC32C uint32 `json:"crc32c"`
 }
 
-// checkpoint saves the files of the sandbox in a new save, which replaces
-// the last one once it is complete. Unless leaveRunning, the sandbox ends
-// after the save.
-func (s *Sandbox) checkpoint(ctx context.Context, leaveRunning bool) error {
+// finalSave is the save that ends the sandbox.
+type finalSave struct {
+	// err is how the save ended, set before done is closed.
+	err  error
+	done chan struct{}
+}
+
+// save saves the files of the sandbox in a new save, which replaces the
+// last one once it is complete, and ends the sandbox after it unless
+// leaveRunning. Once a save that ends the sandbox began, save waits for it
+// instead, and returns how it ended.
+//
+// Runsc writes one save at a time, with the sandbox paused, under saving.
+// The manifest of the save and the link to it follow under publishing,
+// which the save takes before it releases saving. So the next save can
+// begin meanwhile, and saves replace each other in the order in which
+// runsc wrote them:
+//
+//	save 1  [runsc][manifest, link]
+//	save 2         [runsc]         [manifest, link]
+func (s *Sandbox) save(ctx context.Context, leaveRunning bool) error {
+	s.saving.Lock()
+	if final := s.final; final != nil {
+		s.saving.Unlock()
+		<-final.done
+		return final.err
+	}
+	var final *finalSave
+	if !leaveRunning {
+		final = &finalSave{done: make(chan struct{})}
+		s.final = final
+		s.mu.Lock()
+		s.stopping = true
+		s.mu.Unlock()
+	}
+	work, err := s.capture(ctx, leaveRunning)
+	if err != nil && final != nil {
+		// The sandbox ends also when runsc did not save it.
+		_ = s.runsc.Process.Kill()
+	}
+	s.publishing.Lock()
+	s.saving.Unlock()
+	if err == nil {
+		err = s.publish(work)
+	}
+	s.publishing.Unlock()
+	if err != nil {
+		err = fmt.Errorf("save the files of the sandbox: %w", err)
+	}
+	if final != nil {
+		final.err = err
+		close(final.done)
+	}
+	return err
+}
+
+// capture has runsc write what the sandbox wrote to its files in a new
+// folder of saves, and returns the folder. Unless leaveRunning, the
+// sandbox ends after it.
+func (s *Sandbox) capture(ctx context.Context, leaveRunning bool) (string, error) {
 	work, err := os.MkdirTemp(s.paths.saves, "save-")
 	if err != nil {
-		return fmt.Errorf("save the files of the sandbox: %w", err)
+		return "", err
 	}
 	args := []string{"fscheckpoint", "--image-path", work}
 	if leaveRunning {
 		args = append(args, "--leave-running")
 	}
 	if _, err := s.run(ctx, append(args, containerID)...); err != nil {
-		return errors.Join(fmt.Errorf("save the files of the sandbox: %w", err), os.RemoveAll(work))
+		return "", errors.Join(err, os.RemoveAll(work))
 	}
-	if err := writeManifest(work); err != nil {
-		return errors.Join(fmt.Errorf("save the files of the sandbox: %w", err), os.RemoveAll(work))
-	}
-	if err := fileutil.SyncDir(s.paths.saves); err != nil {
-		return errors.Join(fmt.Errorf("save the files of the sandbox: %w", err), os.RemoveAll(work))
-	}
-	// The link changes by a rename, so that it names the old save or the
-	// new one, also after a crash.
-	next := s.paths.saved + ".next"
-	if err := os.Remove(next); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	rel, err := filepath.Rel(s.paths.dir, work)
+	return work, nil
+}
+
+// publish makes the save in work the last save, and then removes the save
+// that it replaced. Only that one goes: the next save may be in the folder
+// of saves already.
+func (s *Sandbox) publish(work string) error {
+	replaced, err := linkSave(s.paths, work)
 	if err != nil {
-		return err
-	}
-	if err := os.Symlink(rel, next); err != nil {
-		return err
-	}
-	if err := os.Rename(next, s.paths.saved); err != nil {
-		return err
+		return errors.Join(err, os.RemoveAll(work))
 	}
 	if err := fileutil.SyncDir(s.paths.dir); err != nil {
 		return err
 	}
-	return removeSaves(s.paths, false)
+	// The save is in place. The one that it replaced only takes space until
+	// the next start removes it.
+	if replaced != "" {
+		if err := os.RemoveAll(filepath.Join(s.paths.dir, replaced)); err != nil {
+			_, _ = fmt.Fprintf(s.cfg.Log, "remove the save before the last one: %v\n", err)
+		}
+	}
+	return nil
+}
+
+// linkSave writes the manifest of the save in work, and points the link to
+// the last save at it. It returns the target that the link had, or "". The
+// link changes by a rename, so that it names the old save or the new one,
+// also after a crash.
+func linkSave(p paths, work string) (string, error) {
+	replaced, err := os.Readlink(p.saved)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	if err := writeManifest(work); err != nil {
+		return "", err
+	}
+	if err := fileutil.SyncDir(p.saves); err != nil {
+		return "", err
+	}
+	next := p.saved + ".next"
+	if err := os.Remove(next); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	rel, err := filepath.Rel(p.dir, work)
+	if err != nil {
+		return "", err
+	}
+	if err := os.Symlink(rel, next); err != nil {
+		return "", err
+	}
+	if err := os.Rename(next, p.saved); err != nil {
+		return "", err
+	}
+	return replaced, nil
 }
 
 // writeManifest syncs each file of the save in dir, and writes their

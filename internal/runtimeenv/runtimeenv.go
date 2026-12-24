@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -232,10 +233,40 @@ func loadFile(
 		result.Warnings = append(result.Warnings, fmt.Sprintf("failed to load .env file %q: %v", resolvedPath, err))
 		return nil
 	}
-	for key, value := range vars {
-		result.Env = append(result.Env, key+"="+value)
+	for _, key := range referenceOrder(vars) {
+		result.Env = append(result.Env, key+"="+vars[key])
 	}
 	return nil
+}
+
+// pathReference matches the start of ${NAME.path}, unless its dollar is escaped.
+var pathReference = regexp.MustCompile(`(?:^|[^\\])(?:\\\\)*\$\{(\w+)\.`)
+
+// referenceOrder returns the names in vars, each after the names that its value
+// refers to, because the entries resolve one by one. Names are otherwise in
+// alphabetical order. The reference that closes a cycle is ignored.
+func referenceOrder(vars map[string]string) []string {
+	order := make([]string, 0, len(vars))
+	visited := make(map[string]bool, len(vars))
+	var visit func(name string)
+	visit = func(name string) {
+		value, ok := vars[name]
+		if !ok || visited[name] {
+			return
+		}
+		visited[name] = true
+		for _, ref := range cmnvalue.EnvReferenceNames(value) {
+			visit(ref)
+		}
+		for _, ref := range pathReference.FindAllStringSubmatch(value, -1) {
+			visit(ref[1])
+		}
+		order = append(order, name)
+	}
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		visit(name)
+	}
+	return order
 }
 
 func deduplicate(values []string) []string {
