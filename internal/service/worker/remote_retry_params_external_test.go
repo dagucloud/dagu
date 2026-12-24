@@ -78,7 +78,8 @@ func TestRemoteRetryLoadDAGCleansTempFileWhenPreviousStatusInvalid(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			target := "cleanup-retry-params-" + name
+			// A longer name is cut in the file's name, which pattern then misses.
+			target := "retry-params-" + name
 			pattern := filepath.Join(os.TempDir(), "dagu", "worker-dags", target+"-*.yaml")
 			before, err := filepath.Glob(pattern)
 			require.NoError(t, err)
