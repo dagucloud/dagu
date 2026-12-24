@@ -4,8 +4,6 @@
 package command
 
 import (
-	"context"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -18,8 +16,14 @@ type Shell interface {
 	// The name is lowercase and without path (e.g., "bash", "powershell.exe").
 	Match(name string) bool
 
-	// Build constructs an exec.Cmd for executing the command in this shell.
-	Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd, error)
+	// Build returns the program and the arguments that execute the command
+	// in this shell.
+	Build(b *shellCommandBuilder) ([]string, error)
+}
+
+// argv returns the arguments of a process: name, and then args.
+func argv(name string, args ...string) []string {
+	return append([]string{name}, args...)
 }
 
 // shellRegistry holds all registered shell implementations.

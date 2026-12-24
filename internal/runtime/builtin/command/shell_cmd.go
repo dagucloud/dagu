@@ -4,10 +4,8 @@
 package command
 
 import (
-	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -63,7 +61,7 @@ func resolveCmdPath(shell string) string {
 	return shell
 }
 
-func (s *cmdShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd, error) {
+func (s *cmdShell) Build(b *shellCommandBuilder) ([]string, error) {
 	cmd := resolveCmdPath(b.Shell[0])
 
 	// When running a command directly with a script, don't include cmd.exe arguments
@@ -71,7 +69,7 @@ func (s *cmdShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd
 	if b.Command != "" && b.Script != "" {
 		args := cloneArgs(b.Args)
 		args = append(args, b.Script)
-		return exec.CommandContext(ctx, b.Command, args...), nil // nolint: gosec
+		return argv(b.Command, args...), nil
 	}
 
 	// When running just a script file with shell (no explicit command)
@@ -87,7 +85,7 @@ func (s *cmdShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd
 			args = append(args, "/c")
 		}
 		args = append(args, b.Script)
-		return exec.CommandContext(ctx, cmd, args...), nil // nolint: gosec
+		return argv(cmd, args...), nil
 	}
 
 	// Running a command string via shell
@@ -102,7 +100,7 @@ func (s *cmdShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd
 	}
 	args = append(args, b.ShellCommandArgs)
 
-	return exec.CommandContext(ctx, cmd, args...), nil // nolint: gosec
+	return argv(cmd, args...), nil
 }
 
 func validateCmdCommandCarrier(args []string) error {
