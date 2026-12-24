@@ -4,21 +4,30 @@
 package intg_test
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
 	"github.com/google/uuid"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1320,14 +1329,175 @@ steps:
 	})
 }
 
-// TestSubDAG_PreconditionsReadChildValues covers the DAG-level preconditions
-// of a child run in this process: what the child declares wins, and names it
-// does not declare still resolve to the values of the step that calls it.
-func TestSubDAG_PreconditionsReadChildValues(t *testing.T) {
-	parallelUnlessWindows(t)
+// TestSubDAG_FieldsReadChildValues covers the DAG-level fields of a child run
+// in this process: what the child declares wins, and names it does not declare
+// still resolve to the values of the step that calls it. Each stand-in returns
+// the value that the field gave it.
+func TestSubDAG_FieldsReadChildValues(t *testing.T) {
+	const (
+		ref  = "${CHILD_ENV}_${CHILD_PARAM}_${SHARED_ENV}_${STEP_ENV}"
+		want = "env_param_child_step"
+	)
+	login := harness.SSHServerOptions{User: want, Password: "password"}
+	sshChild, sshCaller := harness.StartSSHServer(t, login), harness.StartSSHServer(t, login)
+	mailPort, sender := startMailRecorder(t)
 
-	th := test.Setup(t)
-	dag := th.DAG(t, `
+	// Docker and S3 refuse a request once its values are recorded.
+	var pulled, registryUser, s3Key atomic.Value
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/info"):
+			_, _ = io.WriteString(w, `{"OSType":"linux","Architecture":"amd64"}`)
+			return
+		case strings.HasSuffix(r.URL.Path, "/images/create"):
+			var auth struct{ Username string }
+			data, _ := base64.URLEncoding.DecodeString(r.Header.Get("X-Registry-Auth"))
+			_ = json.Unmarshal(data, &auth)
+			registryUser.Store(auth.Username)
+			pulled.Store(path.Base(r.URL.Query().Get("fromImage")))
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(daemon.Close)
+	t.Setenv("DOCKER_HOST", "tcp://"+daemon.Listener.Addr().String())
+	t.Setenv("DAGU_CONTAINER_RUNTIME", "")
+	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, credential, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+		key, _, _ := strings.Cut(credential, "/")
+		s3Key.Store(key)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(bucket.Close)
+
+	tests := []struct {
+		name string
+		// child is the rest of the child's YAML.
+		child string
+		want  any
+		got   func(child *ir.DAGRunStatus) any
+	}{
+		{
+			name: "Preconditions",
+			child: `
+preconditions:
+  - {condition: "` + ref + `", expected: ` + want + `}
+  - {condition: "${env.CHILD_ENV}", expected: env}
+  - {condition: "${params.CHILD_PARAM}", expected: param}
+  - {condition: "${params.PASSED}", expected: passed}
+  - {condition: "${params.SHARED_PARAM}", expected: child}
+  - {condition: "${consts.child_const}", expected: child}
+  - {condition: "${consts.shared_const}", expected: child}
+  - {condition: "${RUN_ENV}", expected: step}
+  - {condition: "${PARENT_ENV}", expected: parent}
+  - {condition: "${PARENT_OUTPUT}", expected: parent}
+  - {condition: "${greet.exitCode}", expected: "0"}
+  - {condition: "${params.PARENT_PARAM}", expected: parent}
+  - {condition: "${consts.parent_const}", expected: parent}
+  - {condition: "${context.step.id}", expected: call}
+  - condition: |
+      ` + test.ForOS(`test "$CHILD_ENV$STEP_ENV" = envstep`, `if ("$env:CHILD_ENV$env:STEP_ENV" -ne "envstep") { exit 1 }`) + `
+steps:
+  - run: echo ok
+`,
+			want: "",
+			got: func(child *ir.DAGRunStatus) any {
+				var notMet []string
+				for _, result := range child.Preconditions {
+					if result.Error != "" {
+						notMet = append(notMet, result.Condition.Condition+": "+result.Error)
+					}
+				}
+				return strings.Join(notMet, "\n")
+			},
+		},
+		{
+			name: "SSH",
+			child: `
+ssh: {user: "` + ref + `", host: 127.0.0.1, port: "${SSH_PORT}", password: password, strict_host_key: false}
+steps:
+  - action: ssh.run
+    with: {command: "true"}
+`,
+			want: "child 1, caller 0",
+			got: func(*ir.DAGRunStatus) any {
+				return fmt.Sprintf("child %d, caller %d", len(sshChild.Commands()), sshCaller.AuthAttempts())
+			},
+		},
+		{
+			name: "ErrorMail",
+			child: `
+smtp: {host: 127.0.0.1, port: "${SMTP_PORT}"}
+mail_on: {failure: true}
+error_mail: {from: "` + ref + `@error.test", to: ops@example.test}
+steps:
+  - run: exit 1
+`,
+			want: want + "@error.test",
+			got:  func(*ir.DAGRunStatus) any { return sender.Load() },
+		},
+		{
+			name: "InfoMail",
+			child: `
+smtp: {host: 127.0.0.1, port: "${SMTP_PORT}"}
+mail_on: {success: true}
+info_mail: {from: "` + ref + `@info.test", to: ops@example.test}
+steps:
+  - run: exit 0
+`,
+			want: want + "@info.test",
+			got:  func(*ir.DAGRunStatus) any { return sender.Load() },
+		},
+		{
+			name: "WaitMail",
+			child: `
+smtp: {host: 127.0.0.1, port: "${SMTP_PORT}"}
+mail_on: {wait: true}
+wait_mail: {from: "` + ref + `@wait.test", to: ops@example.test}
+steps:
+  - id: review
+    run: exit 0
+    approval: {prompt: ok}
+`,
+			want: want + "@wait.test",
+			got:  func(*ir.DAGRunStatus) any { return sender.Load() },
+		},
+		{
+			name: "S3",
+			child: `
+s3: {endpoint: "` + bucket.URL + `", force_path_style: true, region: us-east-1, bucket: data, access_key_id: "` + ref + `", secret_access_key: key}
+steps:
+  - action: s3.list
+`,
+			want: want,
+			got:  func(*ir.DAGRunStatus) any { return s3Key.Load() },
+		},
+		{
+			name: "RegistryAuths",
+			child: `
+registry_auths:
+  registry.test: {username: "` + ref + `", password: password}
+steps:
+  - action: docker.run
+    with: {image: "registry.test/app", pull: always}
+`,
+			want: want,
+			got:  func(*ir.DAGRunStatus) any { return registryUser.Load() },
+		},
+		{
+			name: "Container",
+			child: `
+container: {image: "` + ref + `", pull_policy: always}
+steps:
+  - run: echo ok
+`,
+			want: want,
+			got:  func(*ir.DAGRunStatus) any { return pulled.Load() },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			th := test.Setup(t)
+			dag := th.DAG(t, `
 params:
   - PARENT_PARAM: parent
   - SHARED_PARAM: parent
@@ -1347,59 +1517,79 @@ steps:
       - STEP_ENV: step
       - SHARED_ENV: step
       - RUN_ENV: step
+      - SSH_PORT: "`+sshCaller.Port+`"
     action: dag.run
     with:
-      dag: guarded
+      dag: child
       params:
         PASSED: passed
 ---
-name: guarded
+name: child
 params:
-  - CHILD_PARAM: child
+  - CHILD_PARAM: param
   - SHARED_PARAM: child
   - PASSED: ""
 consts:
   - child_const: child
   - shared_const: child
 env:
-  - CHILD_ENV: child
+  - CHILD_ENV: env
   - SHARED_ENV: child
-preconditions:
-  - {condition: "${CHILD_ENV}", expected: child}
-  - {condition: "${env.CHILD_ENV}", expected: child}
-  - {condition: "${CHILD_PARAM}", expected: child}
-  - {condition: "${params.CHILD_PARAM}", expected: child}
-  - {condition: "${params.PASSED}", expected: passed}
-  - {condition: "${consts.child_const}", expected: child}
-  - {condition: "${SHARED_ENV}", expected: child}
-  - {condition: "${params.SHARED_PARAM}", expected: child}
-  - {condition: "${consts.shared_const}", expected: child}
-  - {condition: "${STEP_ENV}", expected: step}
-  - {condition: "${RUN_ENV}", expected: step}
-  - {condition: "${PARENT_ENV}", expected: parent}
-  - {condition: "${PARENT_OUTPUT}", expected: parent}
-  - {condition: "${greet.exitCode}", expected: "0"}
-  - {condition: "${params.PARENT_PARAM}", expected: parent}
-  - {condition: "${consts.parent_const}", expected: parent}
-  - {condition: "${context.step.id}", expected: call}
-  - condition: |
-      `+test.ForOS(`test "$CHILD_ENV$STEP_ENV" = childstep`, `if ("$env:CHILD_ENV$env:STEP_ENV" -ne "childstep") { exit 1 }`)+`
-steps:
-  - run: echo ok
-`)
-	dag.Agent().RunSuccess(t)
+  - SSH_PORT: "`+sshChild.Port+`"
+  - SMTP_PORT: "`+mailPort+`"
+`+tt.child)
+			if err := dag.Agent().Run(th.Context); err != nil {
+				t.Log(err)
+			}
 
-	status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
-	require.NoError(t, err)
-	call, err := status.NodeByName("call")
-	require.NoError(t, err)
-	require.Len(t, call.SubRuns, 1)
-	attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, status.DAGRun(), call.SubRuns[0].DAGRunID)
-	require.NoError(t, err)
-	child, err := attempt.ReadStatus(th.Context)
-	require.NoError(t, err)
-	for _, result := range child.Preconditions {
-		assert.Empty(t, result.Error, result.Condition.Condition)
+			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+			call, err := status.NodeByName("call")
+			require.NoError(t, err)
+			require.Len(t, call.SubRuns, 1)
+			attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, status.DAGRun(), call.SubRuns[0].DAGRunID)
+			require.NoError(t, err)
+			child, err := attempt.ReadStatus(th.Context)
+			require.NoError(t, err)
+			require.Equal(t, tt.want, tt.got(child))
+		})
 	}
-	require.Equal(t, ir.Succeeded, child.Status)
+}
+
+// startMailRecorder starts an SMTP server without TLS or login. It returns the
+// server's port and the sender of the last message.
+func startMailRecorder(t *testing.T) (port string, sender *atomic.Value) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	sender = new(atomic.Value)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.WriteString(conn, "220 ready\r\n")
+			for lines, inData := bufio.NewScanner(conn), false; lines.Scan(); {
+				line := lines.Text()
+				if from, ok := strings.CutPrefix(line, "MAIL FROM:"); ok {
+					address, _, _ := strings.Cut(strings.TrimPrefix(from, "<"), ">")
+					sender.Store(address)
+				}
+				switch {
+				case line == "DATA":
+					inData = true
+					_, _ = io.WriteString(conn, "354 go on\r\n")
+				case !inData || line == ".":
+					inData = false
+					_, _ = io.WriteString(conn, "250 ok\r\n")
+				}
+			}
+			_ = conn.Close()
+		}
+	}()
+	_, port, err = net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	return port, sender
 }

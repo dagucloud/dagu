@@ -1156,6 +1156,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		contextOpts = append(contextOpts, runtime.WithLogWriterFactory(a.logWriterFactory))
 	}
 	ctx = runtime.NewContext(ctx, a.dag, a.dagRunID, a.logFile, contextOpts...)
+	ctx = withDeclaredValues(ctx)
 	// Set even when empty, so an in-process child never reads its parent's.
 	ctx = sshconn.WithSecretValues(ctx, credentials)
 	ctx = runtimeexec.WithSubWorkflowRunner(ctx, subWorkflowRunner)
@@ -3195,6 +3196,39 @@ func (a *Agent) buildSecretBaseDirs(ctx context.Context, envScope *cmnvalue.EnvS
 		baseDirs = append(baseDirs, filepath.Dir(a.dag.Location))
 	}
 	return baseDirs
+}
+
+// withDeclaredValues returns ctx with the environment that the DAG-level fields
+// of the run resolve against. A child run in this process starts with the
+// environment of the step that calls it. The env, params and consts that the
+// child declares go on top; every other name keeps the value it has for that
+// step.
+func withDeclaredValues(ctx context.Context) context.Context {
+	rCtx := runtime.GetDAGContext(ctx)
+	env, ok := runtime.LookupEnv(ctx)
+	if !ok || env.DAGRunID == rCtx.DAGRunID {
+		return ctx
+	}
+	caller, child := env.DAG, rCtx.DAG
+
+	var declared []cmnvalue.EnvEntry
+	for name := range stringutil.KeyValuesToMap(slices.Concat(child.Params, child.Env)) {
+		if entry, ok := rCtx.EnvScope.GetEntry(name); ok {
+			declared = append(declared, entry)
+		}
+	}
+	env.Scope = env.Scope.WithEnvEntries(declared)
+
+	merged := *caller
+	merged.Consts = make(map[string]any, len(caller.Consts)+len(child.Consts))
+	maps.Copy(merged.Consts, caller.Consts)
+	maps.Copy(merged.Consts, child.Consts)
+	merged.Params = slices.Concat(caller.Params, child.Params)
+	if len(child.Params) > 0 {
+		merged.ParamsJSON = child.ParamsJSON
+	}
+	env.DAG = &merged
+	return runtime.WithEnv(ctx, env)
 }
 
 // evaluateMailConfigs evaluates SMTP and mail notification configs with
