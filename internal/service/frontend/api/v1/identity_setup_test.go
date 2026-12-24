@@ -401,12 +401,12 @@ func TestIdentitySetupSendsKeys(t *testing.T) {
 		return resp.(api.GetIdentitySetup200JSONResponse)
 	}
 
-	assert.Contains(t, *setup(viewerIn("ops")).Cli, identityIssuer)
+	assert.Contains(t, *setup(viewerIn("ops")).Terraform, identityIssuer)
 	_, err = keys.Keys(t.Context())
 	require.ErrorIs(t, err, identity.ErrNoKeySet)
 	assert.Empty(t, cloud.served)
 
-	assert.Contains(t, *setup(opsManager()).Cli, identityIssuer)
+	assert.Contains(t, *setup(opsManager()).Terraform, identityIssuer)
 	require.Len(t, cloud.served, 1)
 	assert.Len(t, (<-cloud.served).Keys, 1)
 }
