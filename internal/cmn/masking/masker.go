@@ -157,7 +157,8 @@ func quotedForms(val string) []string {
 }
 
 // paramBodies returns the spellings of val between the quotes of a param, which
-// Dagu quotes as a Go string. A backslash at the end of a param is a hex escape.
+// Dagu quotes as a Go string. Where it writes the params text that a parser
+// reads, a backslash at the end of a param is a hex escape.
 func paramBodies(val string) []string {
 	quoted := strconv.Quote(val)
 	body := quoted[1 : len(quoted)-1]
