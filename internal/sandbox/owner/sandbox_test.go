@@ -421,13 +421,13 @@ func TestMemoryLimit(t *testing.T) {
 	// Files in memory are no process to kill, so the sandbox ends. It saves
 	// first what no save holds yet: /root/file, and a large file, which
 	// makes the save at the limit of gVisor last.
-	mustSh(t, sb, "dd if=/dev/urandom of=/root/big bs=1M count=1000 2>/dev/null && echo kept > /root/file")
+	mustSh(t, sb, "head -c 1048576000 /dev/urandom > /root/big && echo kept > /root/file")
 	err = fillMemory(t, sb, 1, 300)
 	require.Error(t, err)
 	for _, text := range memoryEnd {
 		assert.Contains(t, err.Error(), text)
 	}
-	awaitLimitSave(t, dir)
+	awaitLimitEnd(t, dir)
 	// The next command waits for the end, and starts the sandbox again
 	// without the files in memory.
 	assert.Equal(t, "kept 1048576000 empty",

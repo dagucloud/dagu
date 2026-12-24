@@ -49,10 +49,10 @@ func closeAndSave(t *testing.T, sb *owner.Sandbox, dir string) {
 	}, "the idle sandbox saved its files")
 }
 
-// awaitLimitSave returns at once: the VM has no save at its memory limit
+// awaitLimitEnd returns at once: the VM has no save at its memory limit
 // that outlasts its processes, and the next command comes while init writes
 // the disk and the VM powers off.
-func awaitLimitSave(*testing.T, string) {}
+func awaitLimitEnd(*testing.T, string) {}
 
 // plantShares tries to put a folder and a link to victim in the folder of
 // shares, at names that shares once had, which the VM keeps from programs.

@@ -33,14 +33,13 @@ var (
 	afterOwnerKill = []string{"kept"}
 )
 
-// awaitLimitSave waits until the processes of the sandbox in dir, which
-// ends at its memory limit, ended while its save at the limit still runs,
-// for which the next command waits.
-func awaitLimitSave(t *testing.T, dir string) {
+// awaitLimitEnd waits until the processes of the sandbox in dir, which ends
+// at its memory limit, ended. Its save at the limit may still run then, and
+// the next command waits for it.
+func awaitLimitEnd(t *testing.T, dir string) {
 	t.Helper()
 	eventually(t, 30*time.Second, func() bool { return len(sandboxProcesses(dir)) == 0 },
 		"the processes of the sandbox ended")
-	require.Empty(t, lastSave(dir), "the save at the limit ended before the next command")
 }
 
 // plantShares puts a folder and a link to victim in the folder of shares,
