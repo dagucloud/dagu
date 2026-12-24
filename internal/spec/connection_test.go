@@ -241,7 +241,9 @@ func TestSMTPConnectionErrors(t *testing.T) {
 }
 
 // A DAG uses each connection consumer once, also in a foreach body, a
-// handler, or a local DAG. An mcp.call without a connection uses none.
+// handler, or a local DAG. An mcp.call without a connection uses none. The
+// snapshot of a run, from which a queued run is dispatched, uses the same
+// consumers as the DAG that the YAML loads to.
 func TestConnectionConsumers(t *testing.T) {
 	t.Parallel()
 
@@ -369,6 +371,66 @@ steps:
       mcp_servers: [docs]
       fallback: [{provider: claude, model: opus}]
 `, want: []string{spec.ConnectionConsumerMCPServers, "mcp_servers.claude"}},
+		{name: "AgentRunOnCustomHarness", yaml: `
+harnesses:
+  my-cli: {binary: my-agent}
+steps:
+  - action: agent.run
+    with: {provider: my-cli, prompt: Review.}
+`, want: []string{spec.ConnectionConsumerAgentRun, "agent.run.harness"}},
+		{name: "AgentRunOnACPAgent", yaml: `
+harnesses:
+  my-agent: {protocol: acp, binary: my-agent-acp}
+steps:
+  - action: agent.run
+    with: {provider: my-agent, prompt: Review.}
+`, want: []string{spec.ConnectionConsumerAgentRun, "agent.run.harness"}},
+		{name: "AgentRunFallbackInLocalDAG", yaml: `
+steps:
+  - action: dag.run
+    with: {dag: child}
+---
+name: child
+harnesses:
+  my-cli: {binary: my-agent}
+  my-agent: {protocol: acp, binary: my-agent-acp}
+steps:
+  - action: agent.run
+    with:
+      provider: amp
+      prompt: Review.
+      fallback: [{provider: my-cli}, {provider: my-agent}]
+`, want: []string{spec.ConnectionConsumerAgentRun, "agent.run.amp", "agent.run.harness"}},
+		// An entry of harnesses comes before the CLI of its name, has no
+		// model adapter, and passes its connection to its command.
+		{name: "HarnessNamedLikeCLI", yaml: `
+harnesses:
+  claude: {binary: my-agent}
+llm: {connection: anthropic-main, model: claude-sonnet-4-6}
+steps:
+  - action: agent.run
+    with: {provider: claude, prompt: Review.}
+  - action: harness.run
+    with: {provider: claude, prompt: Review., fallback: [{provider: claude, connection: work}]}
+`, want: []string{spec.ConnectionConsumerAgentRun, "agent.run.harness"}},
+		// The connection of an account and of smtp can also serve a step or a
+		// secret.
+		{name: "MailOnConnectionOfStep", yaml: `
+mail_accounts:
+  ops@example.com:
+    imap: {host: imap.example.com}
+    connection: work
+steps:
+  - action: http.request
+    with: {connection: work, method: GET, url: "https://api.example.com/v1"}
+`, want: []string{spec.ConnectionConsumerHTTP, spec.ConnectionConsumerMail}},
+		{name: "SMTPOnConnectionOfSecret", yaml: `
+smtp: {host: smtp.example.com, username: ops@example.com, connection: work}
+secrets:
+  - {name: TOKEN, provider: connection, key: work}
+steps:
+  - run: "true"
+`, want: []string{spec.ConnectionConsumerMail, spec.ConnectionConsumerSecret}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -376,6 +438,12 @@ steps:
 			dag, err := spec.LoadYAML(context.Background(), []byte(tt.yaml))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, spec.ConnectionConsumers(dag))
+
+			data, err := json.Marshal(dag)
+			require.NoError(t, err)
+			var snapshot ir.DAG
+			require.NoError(t, json.Unmarshal(data, &snapshot))
+			assert.Equal(t, tt.want, spec.ConnectionConsumers(&snapshot), "snapshot")
 		})
 	}
 }

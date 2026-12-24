@@ -1260,6 +1260,76 @@ func writeLegacyCommandProcFile(
 	return path
 }
 
+// A run that fails before its first step is listed as failed, with the reason,
+// in which the secrets that are resolved by then are masked.
+func TestStartCommand_RecordsFailedSetup(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, field, step, want string
+		// repairable is set if the run succeeds once the file is gone that is in
+		// the place of a directory.
+		repairable bool
+	}{
+		{name: "Tools", want: "prepare DAG tools", field: `
+retry_policy: {limit: 2, interval_sec: 1}
+tools:
+  registry: {type: local, path: ./missing.yaml}
+  packages:
+    - {package: example/tool, version: v1.0.0, commands: [tool]}
+`},
+		{name: "LogDir", want: "failed to initialize log file", field: "log_dir: ./file/logs\n", repairable: true},
+		{name: "ArtifactDir", want: "failed to initialize artifact directory", field: "artifacts: {enabled: true, dir: ./file/artifacts}\n", repairable: true},
+		{name: "Dependencies", want: "prepare DAG file dependencies", step: "    dependencies: missing.txt\n"},
+		{name: "Secret", want: "*******.txt", step: "    dependencies: s3cr3t.txt\n",
+			field: "secrets: [{name: TOKEN, provider: env, key: SETUP_TOKEN}]\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := test.SetupCommand(t, test.WithBuiltExecutable())
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "file"), nil, 0o600))
+			dag := th.DAG(t, fmt.Sprintf("working_dir: %q\nparams: {REGION: tokyo}\n%ssteps:\n  - run: exit 0\n%s", dir,
+				strings.ReplaceAll(tt.field, "./", filepath.ToSlash(dir)+"/"), tt.step))
+
+			readStatus := func(runID string) *ir.DAGRunStatus {
+				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dag.Name, runID))
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(th.Context)
+				require.NoError(t, err)
+				return status
+			}
+
+			// A quiet command, as the server starts it, ends within the run.
+			for i, args := range [][]string{{"-q"}, nil} {
+				runID := fmt.Sprintf("run-%d", i)
+				args = append([]string{"start", "--run-id", runID}, args...)
+				_, err := test.RunBuiltCLICommand(t, th.Helper, []string{"SETUP_TOKEN=s3cr3t"}, append(args, dag.Location, "--", "REGION=osaka")...)
+				require.Error(t, err)
+
+				status := readStatus(runID)
+				require.Equal(t, ir.Failed, status.Status)
+				require.Contains(t, status.Error, tt.want)
+				require.NotContains(t, status.Error, "s3cr3t")
+				require.Equal(t, []string{"REGION=osaka"}, status.ParamsList)
+				require.Equal(t, ir.TriggerTypeManual, status.TriggerType)
+				if dag.RetryPolicy != nil {
+					require.Equal(t, dag.RetryPolicy.Limit, status.AutoRetryLimit)
+				}
+			}
+
+			if tt.repairable {
+				require.NoError(t, os.Remove(filepath.Join(dir, "file")))
+				test.RunBuiltCLI(t, th.Helper, nil, "retry", "--run-id", "run-1", dag.Name)
+				retried := readStatus("run-1")
+				require.Equal(t, ir.Succeeded, retried.Status)
+				require.FileExists(t, retried.Log)
+			}
+		})
+	}
+}
+
 // A DAG with a restart_policy has one run at a time: no command starts a run
 // next to the active one. Once none is active, a manual start works again.
 func TestStartCommand_ServiceDAGRunsOneAtATime(t *testing.T) {

@@ -242,12 +242,13 @@ func executeDAGWithRunID(
 	dagRunID string,
 	opts runOptions,
 	preparedAttempt dagrun.Attempt,
-) error {
+) (err error) {
 	logFile, err := ctx.OpenLogFile(dag, dagRunID)
 	if err != nil {
 		return fmt.Errorf("failed to initialize log file: %w", err)
 	}
 	defer func() {
+		ctx.runFailed(err, logFile)
 		_ = logFile.Close()
 	}()
 

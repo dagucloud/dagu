@@ -18,7 +18,8 @@ Implemented so far, with the switch on:
   `dagu validate` refuses. A sandboxed step fails before its command, on every
   host, and nothing resolves `image` and `name` yet. `dagu dry` reports each
   one that the dry run reaches, which leaves out the handlers of failure,
-  abort, and wait.
+  abort, and wait. The parser still requires `image`, and refuses `true`, `"*"`,
+  and `host.internal`.
 
 Built for Linux, but not yet used by any step:
 
@@ -26,7 +27,9 @@ Built for Linux, but not yet used by any step:
   [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
   [Life of a Sandbox](#life-of-a-sandbox), the limits of `memory` and `disk` of
   [Limits](#limits), `sandbox.deny_network`, and the check of the host of
-  [Hosts](#hosts), without `dagu sandbox check`.
+  [Hosts](#hosts), without `dagu sandbox check`. A step with another `image`
+  still replaces the sandbox, and a shared path with any symbolic link is still
+  refused.
 - The sockets and named pipes of shared folders of [Files](#files).
 
 ## Scope
@@ -39,13 +42,13 @@ This spec defines:
 - how an agent CLI of `harness.run` runs in a sandbox
 - the limits that an operator sets, and how disk space is bounded
 - the commands of `dagu sandbox`
+- how the UI and the REST API show and manage sandboxes
 
 This spec does not define:
 
 - `sandbox` on `agent.run`, and model connections and MCP servers in a sandbox,
   which are errors until a later version of this spec
 - sandboxes on workers
-- sandboxes in the UI and the REST API
 - the field `container`
 
 ## Goal
@@ -87,7 +90,7 @@ is open in it. Otherwise it is idle, running or stopped.
 working_dir: ~/src/shop
 steps:
   - id: fix
-    sandbox: { name: dev, image: node:22 }
+    sandbox: { name: dev }
     action: harness.run
     with:
       provider: codex
@@ -95,19 +98,18 @@ steps:
   - id: test
     sandbox: dev
     run: npm ci && npm test
-  - id: push
-    run: git push
 ```
 
 `sandbox` on a DAG or a step takes one of:
 
 - an object, which describes a sandbox
+- `true`, the same as an object without keys
 - a string, the name of a sandbox that an object in the same document describes
 - `false`, on a step only, which runs the step on the host
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `image` | string | Required | The OCI image that holds the sandbox's files |
+| `image` | string | [See below](#which-sandbox-a-step-uses) | The OCI image that holds the sandbox's files |
 | `name` | string | None | The name under which steps share the sandbox |
 | `exclude` | list of strings | `[node_modules, .venv]` | Folders of the working directory that are [not shared](#excluded-folders) |
 | `network` | list of strings | The Internet | The only destinations that it [reaches](#network) |
@@ -171,21 +173,29 @@ step on the host. The exit code of the step is the exit code of its command.
 Steps that share a sandbox can run at the same time. They see each other's
 processes and files.
 
-A named sandbox has the image and the settings of the step that last started it.
-A step that asks for others waits until the sandbox is idle. Then:
+Dagu makes a sandbox from `image`. Without `image`, it makes one from `node:26`,
+which has Node.js, Python, git, and a C compiler. A later release of Dagu can use
+another image for the sandboxes that it makes from then on.
 
-- For another `image`, Dagu deletes the sandbox and makes a new one from that
-  image. The step's log says so.
-- For another `network`, `cpus`, `memory`, or `disk`, or another
-  `sandbox.deny_network` of the configuration, Dagu restarts the sandbox and keeps
-  its files.
+A named sandbox keeps the image that it was made from until it is deleted:
+
+- A step without `image` uses the sandbox with the image that it has.
+- A step with another `image` than the sandbox was made from fails before its
+  command. The error names both images, and the command
+  `dagu sandbox rm NAME`, after which the next step makes the sandbox from its own
+  image. Dagu never deletes a sandbox because a step asks for another image.
+
+A named sandbox has the other settings of the step that last started it. A step
+with another `network`, `cpus`, `memory`, or `disk`, or another
+`sandbox.deny_network` of the configuration, waits until the sandbox is idle. Dagu
+then restarts the sandbox with these settings, and keeps its files.
 
 While a step waits for this, steps that come after it and use the current settings
 wait too, so that it gets its turn. `exclude` is not such a setting. It belongs
 to the step.
 
-The image is the one that `image` named when the sandbox was made. A tag that
-points to another image later changes nothing until the sandbox is deleted.
+Images are compared as references. A tag that points to another image later
+changes nothing until the sandbox is deleted.
 
 ### Life of a Sandbox
 
@@ -224,9 +234,13 @@ These are shared too, each at its host path:
 - the folders that `DAG_RUN_ARTIFACTS_DIR` and `DAG_RUN_WORK_DIR` name
 
 No other file of the host is visible. A symbolic link in a shared folder leads to
-a path in the sandbox, not on the host. A path that a step shares cannot pass
-through a symbolic link on the host, since a program in a sandbox can make one in
-a shared folder.
+a path in the sandbox, not on the host.
+
+The path of a working directory can pass through symbolic links of the host, as
+`/tmp` does on macOS. The command sees the folder at the path as written. A link
+that lies in a folder that Dagu shared with a sandbox before, in any run, fails
+the step, since a program in that sandbox can have made it to reach another folder
+of the host. The error names the link.
 
 A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
@@ -238,6 +252,14 @@ the command, it does not appear on the host.
 Steps with different working directories can use one sandbox at the same time. A
 step that starts does not disturb the open files of another. Each working directory
 that a step used stays visible until the sandbox stops.
+
+A sandbox does not check what a command writes in the working directory. A later
+step on the host that runs a program from there, or that uses a file there as
+configuration, does what that file says, with the rights of Dagu. This includes
+scripts, a `Makefile`, the scripts of `package.json`, and the hooks and the
+configuration in `.git`, which `git commit` and `git push` run. Such a step belongs
+in a sandbox too. The [examples](#examples) show a push that does not run on the
+host.
 
 `dagu validate` warns when the working directory of a sandboxed step is the home
 folder of the user, is the root folder, or holds the data directory of Dagu. It
@@ -285,18 +307,31 @@ none is written. A wildcard, such as `*.github.io`, matches every name below
 `github.io`, and not `github.io` itself. An IPv6 address with a port is in brackets,
 such as `[2001:db8::1]:443`. A name can be in Unicode or in its IDNA form.
 
+Two entries have a meaning of their own:
+
+| Entry | Destinations |
+| --- | --- |
+| `"*"` | Every public address on every port, as without `network` |
+| `host.internal:PORT` | The port of the loopback interface of the host, such as a database that listens on `localhost` there. The port is required |
+
+In the sandbox, the name `host.internal` leads to the host. `localhost` is the
+sandbox itself. A sandbox that needs the Internet and a database of the host has
+`network: ["*", "host.internal:5432"]`.
+
 An entry that names a host or an address exactly can lead to a private address. A
 wildcard entry leads to public addresses only. An empty list refuses every
 connection.
 
-These are refused in every case, also when an entry or a name leads to them:
+These are refused in every case but for `host.internal`, also when another entry or
+a name leads to them:
 
 - loopback, link-local, multicast, and unspecified addresses
 - each address of the host
 - the metadata addresses of cloud providers
 
 A destination that `sandbox.deny_network` of the configuration names is refused
-too, whatever the DAG says.
+too, whatever the DAG says. `host.internal` in that list keeps every sandbox from
+the services of the host.
 
 Dagu checks the address that it connects to. A name that resolves to an allowed
 address at one time and to a refused one at another is refused then. A name is
@@ -320,7 +355,12 @@ Otherwise the step fails and names the CLI. The CLI of the host is never used.
 
 The CLI finds its API key in the variables of the step. Dagu copies no sign-in and
 no configuration of the host's CLI into the sandbox. A person can sign a CLI in
-with [`dagu sandbox shell`](#commands), and the sign-in is kept as other files are.
+with [`dagu sandbox shell`](#commands) or the terminal of the [UI](#ui-and-rest-api),
+also before a step used the sandbox. The sign-in is kept as other files are, and
+Dagu does not delete the sandbox [by itself](#disk-space) from then on.
+
+Without `network`, an agent can send what it can read to any public address: the
+working directory, and the variables and secrets of its step.
 
 Dagu sets `IS_SANDBOX=1`, by which a CLI can learn that it may work as root.
 
@@ -390,10 +430,13 @@ both values.
 
 - Dagu deletes a named sandbox that no step used for `keep_unused`, and an image
   that no sandbox used for that long.
+- A named sandbox in which a person opened a shell can hold a sign-in, which Dagu
+  cannot make again. Dagu never deletes it by itself, for its age or for space.
+  Only a person deletes it.
 - Before Dagu makes a sandbox or adds an image, it brings the space in use below
   `max_disk`. It deletes images that no sandbox uses, and then idle named
   sandboxes, each in the order of their last use. If that is not enough, the step
-  fails and names the limit.
+  fails, and names the limit and the sandboxes that only a person can delete.
 - Dagu never deletes a sandbox that is in use, and never changes files of a working
   directory to free space.
 
@@ -415,21 +458,55 @@ working directory, logs, and artifacts.
 | --- | --- |
 | `dagu sandbox check` | Says whether this host can run a sandbox. If not, it lists what is missing, prints the commands that add it, and exits with 1 |
 | `dagu sandbox ls` | Lists the named sandboxes: name, state, image, size, and last use. `--json` prints them as JSON |
-| `dagu sandbox shell NAME [-- COMMAND]` | Runs a shell, or the command, in an existing sandbox with a terminal, and exits with its exit code |
-| `dagu sandbox rm NAME` | Deletes a sandbox and its files. It fails when the sandbox is in use |
+| `dagu sandbox shell NAME [-- COMMAND]` | Runs a shell, or the command, in the sandbox with a terminal, and exits with its exit code. If there is no sandbox of the name, it makes one and says so |
+| `dagu sandbox stop NAME` | Stops a sandbox and keeps its files. It fails when the sandbox is in use |
+| `dagu sandbox rm NAME` | Deletes a sandbox and its files, sign-ins included. It fails when the sandbox is in use |
 
 The commands act on the host that they run on, and need the rights of the user that
-runs Dagu there. `ls`, `shell`, and `rm` take `--namespace`, like other commands.
+runs Dagu there. All but `check` take `--namespace`, like other commands.
+
+`shell` makes a sandbox with the defaults of [the field](#the-field-sandbox), and
+from the image of `--image` if it is given. A step that uses the sandbox later
+gives it its own settings. With `--image`, `shell` fails for a sandbox that was
+made from another image.
 
 `shell` starts in `/root`. It sees no working directory unless a step that runs or
 ran since the start of the sandbox shares one.
+
+### UI and REST API
+
+The UI shows the named sandboxes of the host that the Dagu server runs on.
+
+| Place | Content |
+| --- | --- |
+| The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs. If the host cannot run a sandbox, what is missing and the commands that add it |
+| The details of a step | The name of its sandbox, the image and its digest, the refused destinations, and each limit that the sandbox reached while the step ran |
+
+A person can do this with a sandbox on the page, with the results of the commands
+of the same name:
+
+| Action | Needs |
+| --- | --- |
+| See the page | The right to see the DAGs of the namespace |
+| Stop | The right to run the DAGs of the namespace |
+| Delete | The role `admin` |
+| Open a terminal, also in a sandbox that does not exist yet | The role `admin`, and the web terminal turned on with `terminal.enabled` |
+
+- Before a deletion, the UI says that installed tools and sign-ins go too.
+- A terminal is a shell of `dagu sandbox shell`: the sandbox is in use while it is
+  open, and Dagu never deletes that sandbox by itself from then on. The limits of
+  the web terminal on sessions and its audit log apply. A stop and a deletion are
+  in the audit log too.
+- The details of a `harness.run` step that failed in a named sandbox offer the
+  terminal of that sandbox, where a person can sign its CLI in.
+- The UI does not make or change the settings of a sandbox. The DAG describes them.
+- The REST API has what the page shows, and stop and delete, with the same rights.
 
 ## Errors
 
 `dagu validate` refuses, and names the step and the field:
 
 - a key that the object does not have, or a value of another type
-- an object without `image`
 - a string that no object in the document describes
 - two objects of one name that differ
 - `false` on a DAG
@@ -441,7 +518,7 @@ ran since the start of the sandbox shares one.
   DAG with `sandbox`, unless the step sets `sandbox: false`
 - an entry of `exclude` that is absolute or has `..`
 - an entry of `network` that is not a literal host name, wildcard, or address, or
-  has a port out of range
+  has a port out of range, and `host.internal` without a port
 - `sandbox` on `agent.run`, and on a step that [Agents](#agents) excludes
 
 These fail the step before its command runs. The error gives the reason:
@@ -451,7 +528,9 @@ These fail the step before its command runs. The error gives the reason:
 - the image cannot be pulled, or has no build for this CPU architecture
 - a limit of [Configuration](#configuration) does not allow the sandbox
 - an excluded path is a file or a symbolic link
-- a shared path, such as the working directory, passes through a symbolic link
+- a named sandbox was made from another image than the one that the step names
+- the path of a working directory passes through a symbolic link in a folder that
+  was shared with a sandbox
 - the kept files of the sandbox cannot be read or restored, as when they do not
   fit a smaller `disk`. Dagu keeps them for a later start
 - the shell or the CLI is not in the sandbox
@@ -468,16 +547,46 @@ other steps continue.
 
 ## Examples
 
-Every command of a DAG in one sandbox, with one step on the host:
+Every command of a DAG in one sandbox, with one step on the host, which reads no
+file of the working directory:
 
 ```yaml
 sandbox: { name: dev, image: node:22 }
 steps:
   - id: test
     run: npm test
-  - id: push
+  - id: report
     sandbox: false
-    run: git push
+    run: uptime
+```
+
+An agent changes a project, and another sandbox pushes it. The hooks and the
+configuration of `.git` that the agent could change run in the sandbox of `push`,
+which nothing else uses. Only this step gets the token, which should give access to
+this repository alone:
+
+```yaml
+working_dir: ~/src/shop
+secrets:
+  - name: OPENAI_API_KEY
+    provider: env
+    key: OPENAI_API_KEY
+  - name: SHOP_TOKEN
+    provider: env
+    key: SHOP_TOKEN
+steps:
+  - id: fix
+    sandbox: { name: dev }
+    secrets: [OPENAI_API_KEY]
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests and commit the fix.
+  - id: push
+    depends: fix
+    sandbox: true
+    secrets: [SHOP_TOKEN]
+    run: git push "https://x-access-token:$SHOP_TOKEN@github.com/acme/shop.git" HEAD
 ```
 
 A sandbox for one run, which reaches one site:
@@ -504,6 +613,12 @@ Cases for conformance tests:
 | The host has `node_modules/a`; the step writes `node_modules/b` | The host has only `a`, and the next step sees only `b` |
 | A step connects to `169.254.169.254`, a private address, and the host | Each is refused, and the log names it |
 | `network: []` | Every connection is refused |
+| `network: ["host.internal:5432"]`, and the host listens on port 5432 of its loopback | The step connects to it at `host.internal`, and to nothing else |
+| A second DAG uses the name with another image | Its step fails and names both images; what the first installed is still there |
+| A second DAG uses the name without `image` | Its step runs in the sandbox that is there |
+| The working directory passes through a symbolic link that the user made | The step runs in the folder that the link leads to |
+| A step makes a link in the working directory to a folder of the host; the next step has the link as its working directory | The next step fails and names the link |
+| A person opens a shell in a sandbox that does not exist | It is made, and is still there after `keep_unused` |
 | A step sets an output and writes an artifact | A later step on the host reads both |
 | A command exits with 3 | The step fails with exit code 3 |
 | `dagu sandbox rm` of a sandbox in use | Fails, and the step goes on |

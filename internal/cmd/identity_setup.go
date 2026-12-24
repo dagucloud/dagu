@@ -190,6 +190,10 @@ func identityTestCommand() *cobra.Command {
 		Long: `Send the provider the token that a run of the DAG gets, and print what it answers.
 The DAG does not run. The command fails when the provider refuses the token.
 
+A pass shows whom the provider takes the DAG for, not what that identity may do.
+Google Cloud without a service account, and an oidc service, do not show even
+that. The command then says what it could not test.
+
 The server sends the token from its own host, so it must be running. Neither the
 token nor a credential is printed, and a Vault token is revoked at once. It needs
 the right to write and to run the DAG.
@@ -213,15 +217,19 @@ or server.`,
 // trust must hold where the provider did not accept the token. It fails when the
 // test failed.
 func (c *identityCall) printTest(out io.Writer, tested *api.IdentityTest) error {
-	failure := ""
-	if !tested.Ok {
+	failure, open := "", ""
+	switch {
+	case !tested.Ok:
 		failure = cmp.Or(derefString(tested.Error), "the server gave no reason")
+	case tested.Principal == nil:
+		open = "whether a run gets access"
 	}
 	printLabeled(out, "", []labeledValue{
 		{"Issuer", tested.Issuer},
 		{"Subject", tested.Subject},
 		{"Audience", tested.Audience},
 		{"Accepted as", derefString(tested.Principal)},
+		{"Not tested", open},
 		{"Failed", failure},
 	})
 	texts := tested.Notes
