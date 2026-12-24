@@ -606,9 +606,9 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				node.start()
 				graph.start(node.id)
 			} else if started, err := r.dispatchStepRetry(ctx, plan, node, retry); !started {
+				r.dropStepRetry(ctx, plan, node, enqueue)
 				if err != nil {
 					logger.Warn(ctx, "Could not dispatch step retry", tag.Step(node.Name()), tag.Error(err))
-					r.processCompletedNode(ctx, plan, node, enqueue)
 					if running > 0 || len(queued) > 0 {
 						r.offerStepRetry(ctx, plan, node)
 					}
@@ -710,7 +710,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// A socket stop can close dispatch before an accepted retry gets a slot.
 	for node, retry := range queued {
 		if retry != nil {
-			plan.restoreStepRetry(node)
+			r.dropStepRetry(ctx, plan, node, enqueue)
 			reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
 		}
 	}
@@ -802,6 +802,7 @@ func isUnsettledFailureState(state NodeState) bool {
 
 // processCompletedNode records how node ended and settles the steps that this
 // decides: it queues those that can start and shows why the others never will.
+// Every end of a node reaches the graph here.
 func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
 	if r.isCanceled() {
 		return

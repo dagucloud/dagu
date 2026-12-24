@@ -252,24 +252,24 @@ func isFailedCommand(node *Node) bool {
 	return exited
 }
 
-// dispatchStepRetry starts the queued retry of node. When the run
-// ends first or the stop cannot be read, it returns false and node keeps its earlier failure.
+// dispatchStepRetry starts the queued retry of node. When the run ends first or
+// the stop cannot be read, it changes nothing and returns false.
 func (r *Runner) dispatchStepRetry(ctx context.Context, plan *Plan, node *Node, retry *queuedStepRetry) (bool, error) {
 	stopped, err := r.stopRequested(ctx, plan)
-	if err != nil || stopped || !r.startStepRetry(ctx, plan, node, retry) {
-		plan.restoreStepRetry(node)
+	if err != nil || stopped {
 		return false, err
 	}
-	return true, nil
+	return r.startStepRetry(ctx, plan, node, retry), nil
 }
 
-// restoreStepRetry gives node back the failure that it had before its retry
-// was queued.
-func (p *Plan) restoreStepRetry(node *Node) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+// dropStepRetry ends a queued retry that did not start. It gives node back its
+// earlier failure, which decides the steps after it like any other end.
+func (r *Runner) dropStepRetry(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
+	plan.mu.Lock()
 	node.retryPending = false
 	node.SetStatus(ir.NodeFailed)
+	plan.mu.Unlock()
+	r.processCompletedNode(ctx, plan, node, enqueue)
 }
 
 // acceptStepRetry queues the retry that req names and returns its node, or nil

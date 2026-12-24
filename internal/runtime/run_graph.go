@@ -104,7 +104,8 @@ func newRunGraph(steps map[int]graphStep, state map[int]stepState) *runGraph {
 }
 
 // requeue records that an ended step waits to run again. The steps that its end
-// blocked stay blocked until it starts.
+// blocked stay blocked until it starts. If it cannot start, finish must record
+// its earlier end again.
 func (g *runGraph) requeue(id int) {
 	g.state[id] = stepState{started: true}
 }

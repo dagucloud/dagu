@@ -5220,6 +5220,46 @@ func TestAttemptRetryDispatchFailure(t *testing.T) {
 	}
 }
 
+// The dispatch of an accepted retry is refused because the store holds a stop
+// that the run has not seen yet. The failure stands, so it blocks a step whose
+// other dependency ends later.
+func TestAttemptRetryRefused(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	var retryQueued func() bool
+	r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
+		cfg.DAGRunIsRoot = true
+		cfg.MaxActiveSteps = 2
+		cfg.CheckAttemptStop = func(context.Context) (bool, error) { return retryQueued(), nil }
+	})
+	steps := []ir.Step{
+		newStep("A", withScript("exit 1")),
+		newStep("B", withScript("while [ ! -f end_b ]; do sleep 0.05; done")),
+		newStep("C", withScript("while [ ! -f end_c ]; do sleep 0.05; done")),
+		newStep("D", withDepends("B", "A"), withScript("true")),
+	}
+	p := r.newPlan(t, steps...)
+	failed := p.GetNodeByName("A")
+	retryQueued = func() bool { return failed.Status() == ir.NodeNotStarted }
+	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "refused", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+	done := make(chan error, 1)
+	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+	var id string
+	require.Eventually(t, func() bool {
+		_, ids := r.runner.NodesWithFailures(p.Plan)
+		id = ids["A"]
+		return id != "" && p.GetNodeByName("C").Status() == ir.NodeRunning
+	}, 5*time.Second, 10*time.Millisecond)
+	require.True(t, r.runner.RetryFailedStep(ctx, p.Plan, "A", id))
+	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "end_c"), nil, 0600))
+	require.Eventually(t, func() bool { return failed.Status() == ir.NodeFailed }, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "end_b"), nil, 0600))
+	require.NotErrorIs(t, <-done, runtime.ErrDeadlockDetected)
+	require.Equal(t, ir.NodeAborted, p.GetNodeByName("D").Status())
+	require.ErrorIs(t, p.GetNodeByName("D").Error(), runtime.ErrUpstreamFailed)
+}
+
 func TestRetryFailedStep(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")
