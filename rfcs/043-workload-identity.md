@@ -254,10 +254,10 @@ The issuer is in every trust policy. It is always at Dagu Cloud:
 
 ### Key rotation
 
-1. `dagu identity rotate` adds a `next` key. It is published at once: Dagu
+1. `dagu identity rotate add` adds a `next` key. It is published at once: Dagu
    Cloud receives it, and `dagu identity setup` includes it.
 2. The admin applies the new setup to each verifier that holds uploaded keys.
-3. `dagu identity rotate --activate` makes the `next` key `current`. The
+3. `dagu identity rotate activate` makes the `next` key `current`. The
    old key becomes `retired`. This is refused until Dagu Cloud has had the
    `next` key for one hour, since verifiers cache the keys: AWS and Azure would
    refuse every token signed before. Until then, the old key goes on signing.
@@ -273,7 +273,7 @@ so the Dagu Cloud upload follows at once. Rotation is never automatic: a
 verifier with uploaded keys learns of a key only when the admin uploads
 it.
 
-For a leaked key, `dagu identity rotate --activate --now` adds and
+For a leaked key, `dagu identity rotate replace` adds and
 activates a key and withdraws every other one, without the 20 minutes of a
 retired key: a setup applied in that time would keep the leaked key trusted.
 A withdrawn key signs no token. It only proves the upload that replaces it, and
@@ -558,7 +558,7 @@ GET /oidc/servers/<server-id>/jwks.json
 | Command | Purpose |
 | --- | --- |
 | `dagu identity show` | Issuer, server ID, keys with `kid`, state, and age, the Dagu Cloud upload state, and the trust boundary |
-| `dagu identity rotate [--activate] [--now]` | [Key rotation](#key-rotation) |
+| `dagu identity rotate <add\|activate\|replace>` | [Key rotation](#key-rotation) |
 | `dagu identity setup ...` | [Setup generation](#setup-generation) |
 | `dagu identity test ...` | [Explaining denials](#explaining-denials) |
 | `dagu connection add aws\|gcp\|azure\|vault\|oidc <name>` | Adds an identity connection, with `--namespace` |
@@ -820,7 +820,7 @@ connections.
    gone.
 8. No token appears in run status, outputs, events, audit entries, or API
    responses, and a step that prints its token logs a masked value.
-9. Rotation with `--activate` keeps every verifier working when the new key
+9. `dagu identity rotate activate` keeps every verifier working when the new key
    was uploaded first. A retired key leaves the JWKS after 20 minutes.
 10. An undecryptable key set fails the step and leaves the files as they
     were.
@@ -876,7 +876,7 @@ connections.
    local steps cannot read the private key. That would make `sub`
    conditions hold in local mode.
 2. **Activation delay.** How long Dagu Cloud should publish a `next` key
-   before `--activate` is allowed, given verifiers' JWKS caches. One hour is
+   before `rotate activate` is allowed, given verifiers' JWKS caches. One hour is
    the proposal.
 3. **AWS session tags.** Adding `https://aws.amazon.com/tags` with the
    namespace, DAG, and run, so IAM policies and CloudTrail see them as

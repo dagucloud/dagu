@@ -31,7 +31,7 @@ func TestIdentityCommandOff(t *testing.T) {
 	for _, args := range [][]string{
 		{"identity"},
 		{"identity", "show"},
-		{"identity", "rotate", "--now"},
+		{"identity", "rotate", "later"},
 		{"identity", "setup", "--connection", "prod"},
 		{"identity", "setup", "aws", "--role-arn", testRoleARN, "--scope", "server"},
 		{"identity", "test"},
@@ -136,15 +136,15 @@ func TestPrintRotation(t *testing.T) {
 		activatableAt *time.Time
 		want          string
 	}{
-		"Published":       {&from, "From " + from.Format(connectionTimeLayout) + " on, 'dagu identity rotate --activate' makes it sign."},
-		"NotAtCloudSoFar": {nil, "One hour after Dagu Cloud got it, 'dagu identity rotate --activate' makes it sign."},
+		"Published":       {&from, "From " + from.Format(connectionTimeLayout) + " on, 'dagu identity rotate activate' makes it sign."},
+		"NotAtCloudSoFar": {nil, "One hour after Dagu Cloud got it, 'dagu identity rotate activate' makes it sign."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx, stdout, _ := printContext(t)
 			require.NoError(t, printRotation(ctx, &api.IdentityStatus{Keys: []api.IdentityKey{
 				{Kid: "new", State: api.IdentityKeyStateNext, ActivatableAt: test.activatableAt},
-			}}, false, false))
+			}}, api.IdentityRotationStepAdd))
 			assert.Contains(t, stdout.String(), test.want)
 		})
 	}

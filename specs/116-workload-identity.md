@@ -722,7 +722,7 @@ key only when the admin uploads it.
 | `dagu identity show` | Shows the state that [`GET /identity`](#identity-api) returns |
 | `dagu identity setup <provider> <settings>`, or `--connection <name>` | [Prints](#setup-command) what makes a target trust the server's tokens |
 | `dagu identity test <provider> <settings>` | [Tests](#testing-an-identity) a target that the flags describe |
-| `dagu identity rotate [--activate [--now]]` | [Rotates](#key-rotation) the keys |
+| `dagu identity rotate <add\|activate\|replace>` | Makes one step of a [rotation](#key-rotation) of the keys |
 
 - No command prints a token or a private key.
 - `show` and `rotate` call the server of the CLI context, which must run.
@@ -730,11 +730,10 @@ key only when the admin uploads it.
 
 `rotate`:
 
-- adds a `next` key without a flag, and activates it with `--activate`
-- with `--activate --now`, replaces every key at once. It first says that
-  tokens already signed stop verifying, and that a running step fails until
-  its token is replaced, and asks to confirm
-- refuses `--now` without `--activate`
+- with `add`, adds a `next` key, and with `activate`, activates it
+- with `replace`, replaces every key at once. It first says that tokens already
+  signed stop verifying, and that a running step fails until its token is
+  replaced, and asks to confirm
 
 A command that asks to confirm changes nothing without a terminal, unless
 `--yes` is set.
@@ -746,7 +745,7 @@ Both endpoints need the admin role, and return the same state:
 | Endpoint | Effect |
 | --- | --- |
 | `GET /identity` | Changes no key |
-| `POST /identity/rotate` | [Rotates](#key-rotation) the keys, with `activate` and `now` as the flags of `dagu identity rotate`. It is recorded in the audit log |
+| `POST /identity/rotate` | Makes one step of a [rotation](#key-rotation) of the keys: `step` is `add`, `activate`, or `replace`, as in `dagu identity rotate`. It is recorded in the audit log |
 
 | Field | Value |
 | --- | --- |
@@ -758,7 +757,7 @@ Both endpoints need the admin role, and return the same state:
 | `trustBoundary` | The trust boundary, as a sentence |
 
 - A rotation that the key set does not allow answers 409, as does one before
-  the first key exists. `now` without `activate` answers 400.
+  the first key exists. A missing or unknown `step` answers 400.
 - The trust boundary: while steps run on the server's host, DAG authors can
   mint a token with any `sub`. A condition on one DAG or one namespace binds
   them only when every run goes to workers. It is always present, since a DAG

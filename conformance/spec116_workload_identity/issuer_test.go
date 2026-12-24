@@ -95,7 +95,7 @@ func TestRotate(t *testing.T) {
 	first := published()
 	require.Len(t, first, 1)
 
-	s.identity("rotate").ExpectExitCode(0)
+	s.identity("rotate", "add").ExpectExitCode(0)
 	both := published()
 	require.Len(t, both, 2)
 	assert.Equal(t, first[0], both[0])
@@ -103,16 +103,16 @@ func TestRotate(t *testing.T) {
 	shown.ExpectExitCode(0)
 	expectStdout(t, shown, s.issuer, both[0], both[1], "current", "next", "DAG authors can mint a token with any sub")
 
-	early := s.identity("rotate", "--activate")
+	early := s.identity("rotate", "activate")
 	early.ExpectNonZeroExitCode()
 	early.ExpectStderrContains("Dagu Cloud does not have the next key")
 
-	unconfirmed := s.identity("rotate", "--activate", "--now")
+	unconfirmed := s.identity("rotate", "replace")
 	unconfirmed.ExpectNonZeroExitCode()
 	assert.Contains(t, unconfirmed.Stdout(), "Tokens already signed stop verifying")
 	assert.Equal(t, both, published())
 
-	s.identity("rotate", "--activate", "--now", "--yes").ExpectExitCode(0)
+	s.identity("rotate", "replace", "--yes").ExpectExitCode(0)
 	replaced := published()
 	require.Len(t, replaced, 1)
 	assert.NotContains(t, both, replaced[0])

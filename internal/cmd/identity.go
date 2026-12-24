@@ -22,24 +22,12 @@ import (
 // identity is experimental.
 const identityCommandName = "identity"
 
-var (
-	identityYesFlag = commandLineFlag{
-		name:      "yes",
-		shorthand: "y",
-		usage:     "Make the change without asking",
-		isBool:    true,
-	}
-	identityActivateFlag = commandLineFlag{
-		name:   "activate",
-		usage:  "Make the next key sign, once it was published for one hour",
-		isBool: true,
-	}
-	identityNowFlag = commandLineFlag{
-		name:   "now",
-		usage:  "With --activate, replace every key with a new one at once, for a key that leaked",
-		isBool: true,
-	}
-)
+var identityYesFlag = commandLineFlag{
+	name:      "yes",
+	shorthand: "y",
+	usage:     "Make the change without asking",
+	isBool:    true,
+}
 
 // Identity returns the command group for the server's workload identity
 // (Spec 116).
@@ -193,33 +181,28 @@ func confirmIdentityChange(ctx *Context, warning string) (bool, error) {
 
 func identityRotateCommand() *cobra.Command {
 	return newIdentityCommand(&cobra.Command{
-		Use:   "rotate [--activate [--now]]",
+		Use:   "rotate <add|activate|replace>",
 		Short: "Rotate the keys that sign the server's tokens",
-		Long: `Rotate the server's keys in two steps. Without a flag, a next key is added. It
-is sent to Dagu Cloud at once and does not sign yet. With --activate, that key
-signs from now on, and the key it replaces stays published for 20 minutes.
---activate is refused until Dagu Cloud has had the next key for one hour, so that
-verifiers that cache the keys know it.
+		Long: `Make one step of a key rotation:
 
-For a key that leaked, --activate --now replaces every key with a new one at
-once. Tokens already signed stop verifying, and a running step that uses one
-fails until its token is replaced. The command says so and asks first. --yes
-rotates without asking, and is needed without a terminal.
+  add       Add a next key. It is sent to Dagu Cloud at once and does not sign
+            yet.
+  activate  Make the next key sign. The key it replaces stays published for 20
+            minutes. Refused until Dagu Cloud has had the next key for one hour,
+            so that verifiers that cache the keys know it.
+  replace   Replace every key with a new one at once, for a key that leaked.
+            Tokens already signed stop verifying, and a running step that uses
+            one fails until its token is replaced. The command says so and asks
+            first. --yes replaces without asking, and is needed without a
+            terminal.
 
 It asks the server, which must be running.`,
-	}, []commandLineFlag{identityActivateFlag, identityNowFlag, identityYesFlag}, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		activate, err := ctx.Command.Flags().GetBool(identityActivateFlag.name)
-		if err != nil {
-			return err
-		}
-		now, err := ctx.Command.Flags().GetBool(identityNowFlag.name)
-		if err != nil {
-			return err
-		}
-		if now && !activate {
-			return withUsageLine(ctx.Command, errors.New("--now needs --activate"))
-		}
-		if now {
+		ValidArgs: []string{
+			string(api.IdentityRotationStepAdd), string(api.IdentityRotationStepActivate), string(api.IdentityRotationStepReplace),
+		},
+	}, []commandLineFlag{identityYesFlag}, cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs), func(ctx *Context, args []string) error {
+		step := api.IdentityRotationStep(args[0])
+		if step == api.IdentityRotationStepReplace {
 			confirmed, err := confirmIdentityChange(ctx,
 				"This publishes only a new key. Tokens already signed stop verifying, so a running step that uses one fails until its token is replaced. "+
 					"A verifier that holds uploaded or cached keys refuses every token until it has the new key.")
@@ -227,33 +210,33 @@ It asks the server, which must be running.`,
 				return err
 			}
 		}
-		status, err := callIdentityAPI(ctx, http.MethodPost, "/identity/rotate", api.RotateIdentityKeysJSONBody{Activate: &activate, Now: &now})
+		status, err := callIdentityAPI(ctx, http.MethodPost, "/identity/rotate", api.RotateIdentityKeysJSONBody{Step: step})
 		if err != nil {
 			return err
 		}
-		return printRotation(ctx, status, activate, now)
+		return printRotation(ctx, status, step)
 	})
 }
 
-// printRotation says which key a rotation added or activated, and what the
-// admin does next, which is nothing for a next key that verifiers know already.
-func printRotation(ctx *Context, status *api.IdentityStatus, activate, now bool) error {
+// printRotation says which key step added or made sign, and what the admin does
+// next, which is nothing for a next key that verifiers know already.
+func printRotation(ctx *Context, status *api.IdentityStatus, step api.IdentityRotationStep) error {
 	keys := make(map[api.IdentityKeyState]api.IdentityKey, len(status.Keys))
 	for _, key := range status.Keys {
 		keys[key.State] = key
 	}
 	out := ctx.Command.OutOrStdout()
-	if activate {
-		_, _ = fmt.Fprintf(out, "The key %s signs from now on.\n", keys[api.IdentityKeyStateCurrent].Kid)
-	} else {
+	if step == api.IdentityRotationStepAdd {
 		next := keys[api.IdentityKeyStateNext]
 		from := "One hour after Dagu Cloud got it"
 		if next.ActivatableAt != nil {
 			from = "From " + next.ActivatableAt.Local().Format(connectionTimeLayout) + " on"
 		}
-		_, _ = fmt.Fprintf(out, "Added the key %s, which does not sign yet. %s, 'dagu identity rotate --activate' makes it sign.\n", next.Kid, from)
+		_, _ = fmt.Fprintf(out, "Added the key %s, which does not sign yet. %s, 'dagu identity rotate activate' makes it sign.\n", next.Kid, from)
+	} else {
+		_, _ = fmt.Fprintf(out, "The key %s signs from now on.\n", keys[api.IdentityKeyStateCurrent].Kid)
 	}
-	if activate && !now {
+	if step == api.IdentityRotationStepActivate {
 		return nil
 	}
 	_, err := fmt.Fprintln(out, "Google Cloud and Vault hold the keys themselves: for each identity there, apply what "+
