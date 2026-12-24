@@ -42,12 +42,20 @@ builds:
       - goos: windows
         goarch: arm
         goarm: "7"
-      # Built by dagu-linux below.
+      # Built by dagu-linux and dagu-darwin-arm64 below.
       - goos: linux
         goarch: amd64
       - goos: linux
         goarch: arm64
+      - goos: darwin
+        goarch: arm64
 
+  # The targets that sandboxes run on, whose archives carry the programs of
+  # sandboxes beside dagu (Spec 117, "Hosts"), and whose dagu pins their
+  # digests. scripts/packaging/sandbox-programs.sh writes both to
+  # .local/sandbox/<os>_<arch> before GoReleaser runs. The flags start with
+  # the default ones of GoReleaser, which the dagu build uses.
+  #
   # The Linux targets that the .deb and .rpm packages also carry. nfpms
   # selects binaries only by build, so these are built apart from the rest.
   - id: dagu-linux
@@ -55,6 +63,9 @@ builds:
     binary: dagu
     env:
       - CGO_ENABLED=0
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }} -X main.date={{ .Date }} -X main.builtBy=goreleaser
+      - '{{ mustReadFile (printf ".local/sandbox/%s_%s/ldflags" .Os .Arch) }}'
     hooks:
       post:
         - cmd: sh scripts/notices/generate.sh dagu "{{ .Path }}" "{{ .Env.DAGU_WEB_UI_NOTICES }}" "{{ dir .Path }}/THIRD-PARTY-NOTICES.txt"
@@ -64,9 +75,30 @@ builds:
       - "amd64"
       - "arm64"
 
+  - id: dagu-darwin-arm64
+    dir: ./cmd
+    binary: dagu
+    env:
+      - CGO_ENABLED=0
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }} -X main.date={{ .Date }} -X main.builtBy=goreleaser
+      - '{{ mustReadFile (printf ".local/sandbox/%s_%s/ldflags" .Os .Arch) }}'
+    hooks:
+      post:
+        - cmd: sh scripts/notices/generate.sh dagu "{{ .Path }}" "{{ .Env.DAGU_WEB_UI_NOTICES }}" "{{ dir .Path }}/THIRD-PARTY-NOTICES.txt"
+    goos:
+      - darwin
+    goarch:
+      - "arm64"
+
 release:
   mode: keep-existing
   prerelease: auto
+  # The source code of the guest kernel and mke2fs of the VM in the darwin
+  # arm64 archive, which their GPL asks to offer from the same place. The
+  # release workflow downloads it from the sandbox-vm release.
+  extra_files:
+    - glob: .local/sandbox/dagu-sandbox-vm-source.tar
 
 checksum:
   name_template: "checksums.txt"
@@ -87,11 +119,27 @@ archives:
   # download these, so their names must not change. Each archive carries the
   # third-party notices of its binary.
   - id: default
+    ids:
+      - dagu
     files:
       - LICENSE*
       - README*
       - src: "{{ dir .ArtifactPath }}/THIRD-PARTY-NOTICES.txt"
         strip_parent: true
+
+  # The archives of the targets that sandboxes run on, under the same names,
+  # with the programs of sandboxes in dagu-sandbox beside dagu.
+  - id: sandbox
+    ids:
+      - dagu-linux
+      - dagu-darwin-arm64
+    files:
+      - LICENSE*
+      - README*
+      - src: "{{ dir .ArtifactPath }}/THIRD-PARTY-NOTICES.txt"
+        strip_parent: true
+      - src: ".local/sandbox/{{ .Os }}_{{ .Arch }}/dagu-sandbox"
+        dst: dagu-sandbox
 
   # Scoop can only install from zip archives, so Windows builds are also
   # packaged as zip. Non-Windows targets are skipped with the "none" format
@@ -139,6 +187,16 @@ nfpms:
         type: symlink
       - src: "{{ dir .ArtifactPath }}/THIRD-PARTY-NOTICES.txt"
         dst: /usr/lib/dagu/THIRD-PARTY-NOTICES.txt
+        file_info:
+          mode: 0644
+      - src: ".local/sandbox/linux_{{ .Arch }}/dagu-sandbox"
+        dst: /usr/lib/dagu/dagu-sandbox
+        type: tree
+      # postinst adds the profile to AppArmor where it parses it, see
+      # scripts/packaging/linux/deb/apparmor.
+      - src: scripts/packaging/linux/deb/apparmor
+        dst: /usr/lib/dagu/apparmor
+        packager: deb
         file_info:
           mode: 0644
       - src: scripts/packaging/linux/deb/install-owner
@@ -198,8 +256,13 @@ brews:
     homepage: "https://github.com/dagucloud/dagu"
     description: "A compact, portable, and language-agnostic workflow engine"
     license: "GNU General Public License v3.0"
+    # dagu runs the programs of sandboxes beside its file, which the link
+    # in bin leads to. Only the archives of the targets that sandboxes run
+    # on hold them.
     install: |
-      bin.install "dagu"
+      libexec.install "dagu"
+      libexec.install "dagu-sandbox" if File.directory?("dagu-sandbox")
+      bin.install_symlink libexec/"dagu"
       prefix.install "THIRD-PARTY-NOTICES.txt"
     caveats: |
       Start Dagu as a background service:
@@ -226,8 +289,13 @@ brews:
     homepage: "https://github.com/dagucloud/dagu"
     description: "A compact, portable, and language-agnostic workflow engine"
     license: "GNU General Public License v3.0"
+    # dagu runs the programs of sandboxes beside its file, which the link
+    # in bin leads to. Only the archives of the targets that sandboxes run
+    # on hold them.
     install: |
-      bin.install "dagu"
+      libexec.install "dagu"
+      libexec.install "dagu-sandbox" if File.directory?("dagu-sandbox")
+      bin.install_symlink libexec/"dagu"
       prefix.install "THIRD-PARTY-NOTICES.txt"
     caveats: |
       Start Dagu as a background service:
