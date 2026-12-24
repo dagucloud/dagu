@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1157,4 +1158,81 @@ steps:
 	require.Len(t, aggregate.Outputs, 2)
 	require.NotEmpty(t, aggregate.Outputs[0].Run)
 	require.NotEqual(t, aggregate.Outputs[0].Run, aggregate.Outputs[1].Run)
+}
+
+// A child run sees nothing of the foreach step that calls it but what pass_env
+// names, in the parent's process as on a worker.
+func TestSubDAG_ForeachScopeStaysOutOfChild(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for name, selector := range map[string]string{
+		"inProcess": "",
+		"onWorker":  "worker_selector:\n  type: test-worker\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			f := newTestFixture(t, `
+steps:
+  - id: plan
+    run: echo hello
+    output: GREETING
+  - id: each
+    depends: [plan]
+    env:
+      - REGION: eu
+    foreach:
+      items: [a]
+      steps:
+        - id: call
+          action: dag.run
+          with:
+            dag: child
+        - id: call_with_region
+          action: dag.run
+          with:
+            dag: child
+          pass_env: [REGION]
+      collect:
+        call: ${call.outputs.run}
+        call_with_region: ${call_with_region.outputs.run}
+---
+name: child
+`+selector+`
+steps:
+  - id: report
+    action: outputs.write
+    with:
+      values:
+        run: ${context.run.id}
+        region: ${REGION}
+        greeting: ${GREETING}
+        item: ${foreach.item}
+`, withLabels(map[string]string{"type": "test-worker"}))
+
+			f.dagWrapper.Agent().RunSuccess(t)
+			status, err := f.latestStatus()
+			require.NoError(t, err)
+			raw, err := os.ReadFile(requireNodeByID(t, status, "each").Stdout)
+			require.NoError(t, err)
+			var aggregate struct {
+				Outputs []map[string]string `json:"outputs"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &aggregate))
+			require.Len(t, aggregate.Outputs, 1)
+
+			for step, region := range map[string]string{"call": "${REGION}", "call_with_region": "eu"} {
+				runID := aggregate.Outputs[0][step]
+				attempt, err := f.coord.DAGRunRepository.FindSubAttempt(f.coord.Context, status.DAGRun(), runID)
+				require.NoError(t, err)
+				child, err := attempt.ReadStatus(f.coord.Context)
+				require.NoError(t, err)
+				seen := requireNodeByID(t, *child, "report").OutputsValue
+				require.NotNil(t, seen)
+				assert.JSONEq(t, fmt.Sprintf(
+					`{"run": %q, "region": %q, "greeting": "${GREETING}", "item": "${foreach.item}"}`, runID, region,
+				), *seen, step)
+			}
+		})
+	}
 }

@@ -221,17 +221,12 @@ func newEnv(ctx context.Context, step ir.Step, rCtx Context, workingDir string, 
 	var foreach cmnvalue.Values
 	var foreachItem, foreachItemKey, foreachLane string
 	var foreachParentEntries []cmnvalue.EnvEntry
-	if inherited, ok := LookupEnv(ctx); ok {
+	if inherited, ok := lookupRunEnv(ctx, rCtx); ok {
 		foreach = inherited.Foreach
 		foreachItem = inherited.ForeachItem
+		foreachItemKey = inherited.ForeachItemKey
 		foreachLane = inherited.ForeachLane
 		foreachParentEntries = inherited.ForeachParentEntries
-		// A child run in this process starts with the context of the step
-		// that calls it, but its own steps are not in that step's item: their
-		// child runs have the IDs they would have on a worker.
-		if inherited.DAGRunID == rCtx.DAGRunID {
-			foreachItemKey = inherited.ForeachItemKey
-		}
 	}
 	if scope == nil {
 		scope = cmnvalue.NewEnvScope(nil, true) // Fallback: OS layer only
@@ -335,7 +330,7 @@ func expandRuntimeValue(ctx context.Context, raw string, rCtx Context, dag *ir.D
 		rCtx.DAG = dag
 	}
 	var foreach cmnvalue.Values
-	if inherited, ok := LookupEnv(ctx); ok {
+	if inherited, ok := lookupRunEnv(ctx, rCtx); ok {
 		foreach = inherited.Foreach
 	}
 	resolver := cmnvalue.NewResolver(
@@ -798,6 +793,15 @@ func WithEnv(ctx context.Context, e Env) context.Context {
 func LookupEnv(ctx context.Context) (Env, bool) {
 	v, ok := ctx.Value(envCtxKey{}).(Env)
 	return v, ok
+}
+
+// lookupRunEnv returns the environment in ctx when it is one of the run of
+// rCtx. A child run in this process starts with the context of the step that
+// calls it, but its own steps are not in the foreach item of that step, as they
+// are not on a worker.
+func lookupRunEnv(ctx context.Context, rCtx Context) (Env, bool) {
+	env, ok := LookupEnv(ctx)
+	return env, ok && env.DAGRunID == rCtx.DAGRunID
 }
 
 // GetEnv returns the execution context from the given context.

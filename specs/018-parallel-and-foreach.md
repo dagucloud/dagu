@@ -616,6 +616,10 @@ Rules:
   child run started by the body step inherits. Passing one to a child run
   requires `pass_env` (Spec 006, "Sub-DAG Passed Environment").
 
+- The steps of a child run started by a body step are not in the item body, so
+  item scope is unavailable to them. An item value reaches the child run through
+  its params, or through `pass_env` from the body step's own `env`.
+
 - Top-level steps after the `foreach` step cannot reference body step outputs
   directly. They must consume the `foreach` aggregate output.
 
