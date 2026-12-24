@@ -72,6 +72,22 @@ func TestDotenvReferences(t *testing.T) {
 			want:  map[string]string{"address": "db:5432"},
 		},
 		{
+			name:  "JSONPathOutputKey",
+			first: "report=${settings.output}/r.csv\nsettings={\"output\":\"/data\"}\n",
+			want:  map[string]string{"report": "/data/r.csv"},
+		},
+		{
+			name:  "JSONPathIndex",
+			first: "address=${hosts.[0]}:5432\nhosts=[\"db\"]\n",
+			want:  map[string]string{"address": "db:5432"},
+		},
+		{
+			// An escaped reference is text, so the two names form no cycle.
+			name:  "EscapedJSONPath",
+			first: "one='\\${two.host}'\ntwo='{\"host\":\"${one}\"}'\n",
+			want:  map[string]string{"two": `{"host":"${two.host}"}`},
+		},
+		{
 			name:  "OwnName",
 			first: "search=/opt/bin:${search}\n",
 			want:  map[string]string{"search": "/opt/bin:/usr/bin"},

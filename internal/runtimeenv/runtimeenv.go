@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -238,6 +239,9 @@ func loadFile(
 	return nil
 }
 
+// pathReference matches the start of ${NAME.path}, unless its dollar is escaped.
+var pathReference = regexp.MustCompile(`(?:^|[^\\])(?:\\\\)*\$\{(\w+)\.`)
+
 // referenceOrder returns the names in vars, each after the names that its value
 // refers to, because the entries resolve one by one. Names are otherwise in
 // alphabetical order. The reference that closes a cycle is ignored.
@@ -254,8 +258,8 @@ func referenceOrder(vars map[string]string) []string {
 		for _, ref := range cmnvalue.EnvReferenceNames(value) {
 			visit(ref)
 		}
-		for _, ref := range cmnvalue.RuntimeDAGEnvField(name).JSONPathReferences(value) {
-			visit(ref.Name)
+		for _, ref := range pathReference.FindAllStringSubmatch(value, -1) {
+			visit(ref[1])
 		}
 		order = append(order, name)
 	}
