@@ -436,7 +436,7 @@ func (r *sandboxResolver) refusal(step *ir.Step) string {
 		return "its provider or a fallback entry is a remote agent, which runs on another host"
 	case harnessRunsACPAgent(step.ExecutorConfig.Config, dag.Harnesses):
 		return "its provider or a fallback entry is an ACP agent, which does not support it yet"
-	case harnessRequiresManagedServer(step.ExecutorConfig.Config):
+	case harnessRequiresManagedServer(step.ExecutorConfig.Config, dag.Harnesses):
 		return "managed: true runs OpenCode in the managed server of the host"
 	case hasHarnessSkills(step):
 		return "skills do not support it yet"
@@ -470,11 +470,12 @@ func harnessRunsACPAgent(config map[string]any, defs ir.HarnessDefinitions) bool
 }
 
 // harnessRequiresManagedServer reports whether a provider attempt of a
-// harness step requires the managed server of its CLI.
-func harnessRequiresManagedServer(config map[string]any) bool {
+// harness step requires the managed server of its built-in CLI, which a
+// definition of the same name in defs replaces.
+func harnessRequiresManagedServer(config map[string]any, defs ir.HarnessDefinitions) bool {
 	return slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
-		cli, ok := agentcli.Lookup(harnessProviderName(attempt))
-		if !ok || cli.Harness.Managed == nil {
+		cli := agentcli.Resolve(harnessProviderName(attempt), defs).CLI
+		if cli == nil || cli.Harness.Managed == nil {
 			return false
 		}
 		mode, _ := cli.Harness.Managed(attempt)
