@@ -62,8 +62,12 @@ func (h *held) release() error {
 func takeSlot(ctx context.Context, host, dir string, limit int, wait func()) (_ *held, err error) {
 	var turn *held
 	defer func() {
-		if turn != nil {
-			err = errors.Join(err, turn.release())
+		if turn == nil {
+			return
+		}
+		// Joined only on failure, so that a cancel alone stays ctx.Err().
+		if failed := turn.release(); failed != nil {
+			err = errors.Join(err, failed)
 		}
 	}()
 	var stopping string

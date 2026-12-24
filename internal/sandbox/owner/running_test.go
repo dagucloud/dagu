@@ -86,6 +86,12 @@ func TestTakeSlot(t *testing.T) {
 	a, err := takeSlot(ctx, host, "a", 1, nil)
 	require.NoError(t, err)
 
+	// A wait canceled after it took a turn returns the cancel alone, which
+	// the owner does not report.
+	canceled, cancel := context.WithCancel(ctx)
+	_, err = takeSlot(canceled, host, "b", 1, cancel)
+	require.Equal(t, context.Canceled, err)
+
 	took := map[string]chan *held{"c": make(chan *held, 1), "d": make(chan *held, 1)}
 	waits := make(chan struct{}, 2)
 	wait := func(dir string) {
