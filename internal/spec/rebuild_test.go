@@ -611,15 +611,13 @@ steps:
 // A param evaluated to place the run keeps its value when the params that wait
 // for the run get theirs, and the given params keep their JSON types.
 func TestEvaluateDeferredParams_KeepsPlacementValues(t *testing.T) {
-	t.Parallel()
-
-	counter := filepath.Join(t.TempDir(), "evals")
-	yaml := []byte(fmt.Sprintf(`
+	t.Setenv("PLACEMENT_ZONE", "at-load")
+	yaml := []byte(`
 worker_selector:
   zone: "${params.zone}"
 params:
   - name: zone
-    eval: "`+"`echo x >> %s; grep -c x %s`"+`"
+    eval: "$PLACEMENT_ZONE"
   - name: count
     type: integer
     default: 1
@@ -627,18 +625,20 @@ params:
     eval: "${context.run.id}"
 steps:
   - run: echo
-`, counter, counter))
+`)
 	dag, err := spec.LoadYAML(context.Background(), yaml, spec.WithParams(`{"count": 3}`))
 	require.NoError(t, err)
-	require.Equal(t, map[string]string{"zone": "1"}, dag.WorkerSelector)
+	require.Equal(t, map[string]string{"zone": "at-load"}, dag.WorkerSelector)
 	require.Equal(t, []string{"run"}, dag.DeferredParams)
 
+	// A second eval would read this value.
+	t.Setenv("PLACEMENT_ZONE", "at-run")
 	runContext := cmnvalue.NewBuiltinContext(map[string]string{"context.run.id": "run-1"})
 	evaluated, err := spec.EvaluateDeferredParams(context.Background(), dag, nil, runContext)
 	require.NoError(t, err)
 
-	assert.Equal(t, []string{"zone=1", "count=3", "run=run-1"}, evaluated.Params)
-	assert.JSONEq(t, `{"count":3,"zone":"1"}`, evaluated.ParamsJSON)
+	assert.Equal(t, []string{"zone=at-load", "count=3", "run=run-1"}, evaluated.Params)
+	assert.JSONEq(t, `{"count":3,"zone":"at-load"}`, evaluated.ParamsJSON)
 }
 
 // The run keeps the working directory that its load gave it: the directory of
