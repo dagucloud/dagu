@@ -12,6 +12,8 @@
 # replaced. Its audiences, its attribute mapping, and its attribute condition
 # stay.
 #
+# Run this script in a Unix shell. On Windows, that is WSL.
+#
 # While steps run on the host of the Dagu server, DAG authors can mint a token
 # with any sub. A condition on one DAG or one namespace binds them only when
 # every run goes to workers.
@@ -76,6 +78,8 @@ if exists gcloud iam workload-identity-pools providers describe "$provider"; the
   *",$audience,"*) ;;
   *) audiences="$audiences,$audience" ;;
   esac
+  echo "Replacing all keys of $provider with those that this Dagu server publishes now." >&2
+  echo "Adding the audience $audience to it, if it lacks it." >&2
   gcloud iam workload-identity-pools providers update-oidc "$provider" \
     --allowed-audiences="$audiences" \
     --jwk-json-path="$keys"
@@ -92,10 +96,14 @@ else
     --jwk-json-path="$keys"
 fi
 echo 'Once per server: the pool provider accepts the tokens of this Dagu server.' >&2
+
+member='principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/subject/server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34'
+account='loader@example-plant.iam.gserviceaccount.com'
+echo "Adding to the members of roles/iam.workloadIdentityUser on $account, if it is not there yet: $member" >&2
 gcloud iam service-accounts add-iam-policy-binding \
-  'projects/-/serviceAccounts/loader@example-plant.iam.gserviceaccount.com' \
+  "projects/-/serviceAccounts/$account" \
   --role=roles/iam.workloadIdentityUser \
-  --member='principal://iam.googleapis.com/projects/123456789/locations/global/workloadIdentityPools/dagu/subject/server:0197c5a1-7d3e-7b52-9c41-2f8e6d0b1a34' \
+  --member="$member" \
   --condition=None
 echo 'Per server: its sub has the access.' >&2
 )

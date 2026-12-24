@@ -1,4 +1,4 @@
-{{notes "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com." "This document holds the keys that the server publishes now. After a key rotation, run a new one." "The provider serves this server alone: the keys of one that exists are replaced. Its audiences, its attribute mapping, and its attribute condition stay."}}
+{{shNotes "The provider accepts only tokens of one Dagu server, and the binding names one sub." "The project of the pool needs the APIs iam.googleapis.com, cloudresourcemanager.googleapis.com, iamcredentials.googleapis.com, and sts.googleapis.com." "This document holds the keys that the server publishes now. After a key rotation, run a new one." "The provider serves this server alone: the keys of one that exists are replaced. Its audiences, its attribute mapping, and its attribute condition stay."}}
 #
 {{- if .ServiceAccount}}
 # The DAG gets every role that the service account has.
@@ -30,6 +30,8 @@ if exists gcloud iam workload-identity-pools providers describe "$provider"; the
   *",$audience,"*) ;;
   *) audiences="$audiences,$audience" ;;
   esac
+  echo "Replacing all keys of $provider with those that this Dagu server publishes now." >&2
+  echo "Adding the audience $audience to it, if it lacks it." >&2
   gcloud iam workload-identity-pools providers update-oidc "$provider" \
     --allowed-audiences="$audiences" \
     --jwk-json-path="$keys"
@@ -47,15 +49,20 @@ else
 fi
 echo 'Once per server: the pool provider accepts the tokens of this Dagu server.' >&2
 
+member={{sh .Principal}}
 {{- if .ServiceAccount}}
+account={{sh .ServiceAccount}}
+echo "Adding to the members of roles/iam.workloadIdentityUser on $account, if it is not there yet: $member" >&2
 gcloud iam service-accounts add-iam-policy-binding \
-  {{sh (print "projects/-/serviceAccounts/" .ServiceAccount)}} \
+  "projects/-/serviceAccounts/$account" \
   --role=roles/iam.workloadIdentityUser \
 {{- else}}
-gcloud projects add-iam-policy-binding {{if .Project}}{{sh .Project}}{{else}}"$DAGU_PROJECT"{{end}} \
+project={{if .Project}}{{sh .Project}}{{else}}$DAGU_PROJECT{{end}}
+echo "Adding to the members of $DAGU_ROLE on the project $project, if it is not there yet: $member" >&2
+gcloud projects add-iam-policy-binding "$project" \
   --role="$DAGU_ROLE" \
 {{- end}}
-  --member={{sh .Principal}} \
+  --member="$member" \
   --condition=None
 echo 'Per {{.Per}}: its sub has the access.' >&2
 )

@@ -25,6 +25,9 @@ var templateFiles embed.FS
 const keepTerraformFile = "Terraform needs the part that is per server in one place only. " +
 	"Leave it out of the setup of another DAG. Removing a block from a file destroys what it made."
 
+// unixShell is a note of the scripts of a whole setup.
+const unixShell = "Run this script in a Unix shell. On Windows, that is WSL."
+
 // templates returns the documents' templates. A template writes each value
 // through hcl or sh, since text/template itself escapes nothing, and each
 // name of a Terraform block from terraformName.
@@ -35,6 +38,9 @@ var templates = sync.OnceValue(func() *template.Template {
 		"jsonIndent": indentedJSON,
 		"notes":      notes,
 		"sh":         cmdutil.ShellQuote,
+		"shNotes": func(texts ...string) string {
+			return notes(append(texts, unixShell)...)
+		},
 		"tfNotes": func(texts ...string) string {
 			return notes(append(texts, keepTerraformFile)...)
 		},

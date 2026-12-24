@@ -28,33 +28,13 @@ var (
 type vaultData struct {
 	trust
 	ir.VaultIdentity
-	Config     vaultConfig
-	RoleConfig vaultRole
+	// Algorithm and PublicKeys, in PEM, are what the mount verifies tokens with.
+	Algorithm  string
+	PublicKeys []string
 	// ServerName names the Terraform block that a server needs once in the
 	// mount, and TerraformName that of the role.
 	ServerName    string
 	TerraformName string
-}
-
-type vaultConfig struct {
-	BoundIssuer          string   `json:"bound_issuer"`
-	JWTSupportedAlgs     []string `json:"jwt_supported_algs"`
-	JWTValidationPubKeys []string `json:"jwt_validation_pubkeys"`
-}
-
-type vaultRole struct {
-	RoleType       string           `json:"role_type"`
-	UserClaim      string           `json:"user_claim"`
-	BoundAudiences []string         `json:"bound_audiences"`
-	BoundClaims    vaultBoundClaims `json:"bound_claims"`
-}
-
-// vaultBoundClaims are the claims that a role requires. A claim with a list
-// must have one of its values, so a role takes the subs of several DAGs, for
-// which bound_subject has no room.
-type vaultBoundClaims struct {
-	Issuer   string   `json:"iss"`
-	Subjects []string `json:"sub"`
 }
 
 // vault returns the setup of a JWT auth mount for the trust's issuer, and of
@@ -87,17 +67,8 @@ func vault(t trust, target ir.VaultIdentity, jwks []byte) (*Setup, error) {
 	return renderSetup("vault", &vaultData{
 		trust:         t,
 		VaultIdentity: target,
-		Config: vaultConfig{
-			BoundIssuer:          t.Issuer,
-			JWTSupportedAlgs:     []string{signingAlgorithm},
-			JWTValidationPubKeys: keys,
-		},
-		RoleConfig: vaultRole{
-			RoleType:       "jwt",
-			UserClaim:      "sub",
-			BoundAudiences: []string{t.Audience},
-			BoundClaims:    vaultBoundClaims{Issuer: t.Issuer, Subjects: []string{t.Subject}},
-		},
+		Algorithm:     signingAlgorithm,
+		PublicKeys:    keys,
 		ServerName:    terraformName("server", target.Address, target.Namespace, target.Mount),
 		TerraformName: terraformName(target.Role, target.Address, target.Namespace, target.Mount, target.Role),
 	})
