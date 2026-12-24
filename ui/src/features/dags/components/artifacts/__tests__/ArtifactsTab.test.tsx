@@ -394,6 +394,7 @@ describe('ArtifactsTab', () => {
     const srcDoc = iframe.srcdoc || iframe.getAttribute('srcdoc') || '';
     expect(iframe).toHaveAttribute('sandbox', '');
     expect(iframe).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(iframe.style.colorScheme).toBe('light');
     expect(srcDoc).toContain('<meta http-equiv="Content-Security-Policy"');
     expect(srcDoc.indexOf('Content-Security-Policy')).toBeLessThan(
       srcDoc.indexOf('<h1>Report</h1>')

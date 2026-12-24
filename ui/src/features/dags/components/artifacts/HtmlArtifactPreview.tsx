@@ -28,6 +28,7 @@ export function HtmlArtifactPreview({
       sandbox=""
       referrerPolicy="no-referrer"
       srcDoc={srcDoc}
+      style={{ colorScheme: 'light' }}
       className={cn(
         'w-full rounded-md border border-border bg-white',
         fillHeight ? 'h-full min-h-[24rem]' : 'h-[32rem]',
