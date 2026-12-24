@@ -81,7 +81,7 @@ func SupportedConnectionConsumers() []string {
 		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers, ConnectionConsumerChat,
 	}
 	for _, cli := range agentcli.All() {
-		consumers = append(consumers, agentRunConsumer(agentcli.Provider{Name: cli.Name, CLI: cli}))
+		consumers = append(consumers, agentRunConsumer(cli.Name, agentcli.Provider{Name: cli.Name, CLI: cli}.Type()))
 		if cli.Model != nil {
 			consumers = append(consumers, modelAdapterConsumer(cli.Name))
 		}
@@ -93,12 +93,12 @@ func SupportedConnectionConsumers() []string {
 }
 
 // agentRunConsumer returns the worker consumer of an agent.run step whose
-// provider is p.
-func agentRunConsumer(p agentcli.Provider) string {
-	if p.Definition != nil {
+// provider selects agent.
+func agentRunConsumer(provider string, agent ir.AgentType) string {
+	if agent == ir.AgentCustom || agent == ir.AgentACP {
 		return agentRunHarnessConsumer
 	}
-	return ConnectionConsumerAgentRun + "." + p.Name
+	return ConnectionConsumerAgentRun + "." + provider
 }
 
 // IsAgentRunConsumer reports whether consumer is ConnectionConsumerAgentRun
@@ -201,7 +201,8 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
 // uses none but the consumers of its agent.run and chat steps, and that of the
-// key identity, which stands for a worker that can read the key.
+// key identity, which stands for a worker that can read the key. The snapshot
+// of a run uses the same consumers as the DAG that its YAML loads to.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -212,17 +213,14 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	var visit func(*ir.DAG)
 	visit = func(dag *ir.DAG) {
 		walkSteps(dag, func(step ir.Step, _ string) {
-			harnessUses := agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, true)
-			if len(ChatConnections(step)) > 0 || len(harnessUses) > 0 {
+			if len(ChatConnections(step)) > 0 {
 				add(ConnectionConsumerModel)
 			}
-			for _, use := range harnessUses {
-				add(modelAdapterConsumer(use.Provider))
-			}
-			if step.AgentRun != nil {
+			if run := step.AgentRun; run != nil {
 				add(ConnectionConsumerAgentRun)
-				for _, provider := range step.AgentRun.Providers() {
-					add(agentRunConsumer(agentcli.Resolve(provider, dag.Harnesses)))
+				add(agentRunConsumer(run.Provider, run.Agent))
+				for _, entry := range run.Fallback {
+					add(agentRunConsumer(entry.Provider, entry.Agent))
 				}
 			}
 			if step.MCPServers() != nil {
@@ -257,16 +255,18 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
 			add(ConnectionConsumerSecret)
 		}
-		// A run's DAG snapshot has neither mail accounts nor smtp, so the
-		// fields count only when the YAML is loaded; the snapshot keeps
-		// the connections that only they name, marked CheckAtUse.
-		usesMail := slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool { return ref.CheckAtUse }) ||
-			(dag.SMTP != nil && dag.SMTP.Connection != "")
-		for _, account := range dag.MailAccounts {
-			usesMail = usesMail || (account != nil && account.Connection != "")
-		}
-		if usesMail {
-			add(ConnectionConsumerMail)
+		// A run's DAG snapshot has no harnesses, mail accounts, or smtp, so
+		// the CLIs on a model connection and mail come from the references,
+		// which the load made with them.
+		for _, ref := range slices.Concat(dag.Connections, dag.InheritedConnections) {
+			for _, name := range ref.Consumers {
+				if name == ConnectionConsumerMail {
+					add(ConnectionConsumerMail)
+				} else if _, isCLI := agentcli.Lookup(name); isCLI {
+					add(ConnectionConsumerModel)
+					add(modelAdapterConsumer(name))
+				}
+			}
 		}
 		for _, child := range dag.LocalDAGs {
 			if child != nil {
