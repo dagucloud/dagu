@@ -6,6 +6,7 @@
 package sandbox
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,15 +25,21 @@ import (
 
 // The list in the folder of the sandboxes of a host:
 //
-//	shared/<device>-<inode>   the entry of the folder of that identity,
-//	                          which holds its path with the links resolved
-//	shared.lock               held while an entry is added or the list is
-//	                          swept, and shared while an entry is read; it
+//	shared/<device>-<inode>   the entry of a folder by its identity
+//	shared/p-<hash>           the entry of the same folder by its path
+//	shared.lock               held while a folder is added or the list is
+//	                          swept, and shared while entries are read; it
 //	                          holds the count of the entries
 //
+// Both entries of a folder hold its path, with the links resolved, and the
+// mount point at or above it. The identity finds the folder at whatever
+// path, as below a bind mount or a renamed folder. But a volume that is
+// mounted again, as after a reboot, can have another device number, and some
+// file systems then number their files anew. The path finds the folder then.
+//
 // An entry appears whole, by a rename, before Dagu shares its folder. A
-// lookup of a link takes no lock: it asks only whether the entry of a
-// folder exists.
+// lookup of a link takes no lock: it asks only whether an entry of a folder
+// exists.
 // An entry whose folder is gone leaves the list at a sweep, which runs once
 // the list has twice the entries that the last sweep left, so that each
 // added entry costs a sweep one look on average.
@@ -68,19 +75,9 @@ func (id fileID) String() string {
 	return strconv.FormatUint(id.dev, 16) + "-" + strconv.FormatUint(id.ino, 16)
 }
 
-// parseFileID returns the identity that the name of an entry stands for.
-func parseFileID(name string) (fileID, bool) {
-	dev, ino, ok := strings.Cut(name, "-")
-	if !ok {
-		return fileID{}, false
-	}
-	d, err1 := strconv.ParseUint(dev, 16, 64)
-	i, err2 := strconv.ParseUint(ino, 16, 64)
-	if err1 != nil || err2 != nil {
-		return fileID{}, false
-	}
-	id := fileID{dev: d, ino: i}
-	return id, id.String() == name
+// pathEntry returns the name of the entry of the folder at path.
+func pathEntry(path string) string {
+	return fmt.Sprintf("p-%x", sha256.Sum256([]byte(path)))
 }
 
 // Share opens the folder or file at path, an absolute path, to share it
@@ -93,7 +90,10 @@ func (f Folders) Share(path string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkShared(path, resolved); err != nil {
+	if resolved, err = pathOf(fd, resolved); err == nil {
+		err = checkShared(path, resolved)
+	}
+	if err != nil {
 		_ = unix.Close(fd)
 		return nil, err
 	}
@@ -318,8 +318,12 @@ func (w *walker) checkLink(name string) (string, error) {
 		if err := unix.Fstat(d.fd, &st); err != nil {
 			return "", &os.PathError{Op: "stat", Path: d.path, Err: err}
 		}
+		path, err := pathOf(d.fd, d.path)
+		if err != nil {
+			return "", err
+		}
 		id := idOf(&st)
-		shared, err := w.list.has(id)
+		shared, err := w.list.has(id.String(), pathEntry(path))
 		if err != nil {
 			return "", err
 		}
@@ -411,8 +415,8 @@ type list struct {
 	fd int
 }
 
-// has tells whether the list has the folder id.
-func (l *list) has(id fileID) (bool, error) {
+// has tells whether the list has an entry of one of names.
+func (l *list) has(names ...string) (bool, error) {
 	if l.fd < 0 {
 		fd, err := unix.Open(l.dir, dirFlags|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		if errors.Is(err, unix.ENOENT) {
@@ -424,16 +428,17 @@ func (l *list) has(id fileID) (bool, error) {
 		}
 		l.fd = fd
 	}
-	var st unix.Stat_t
-	err := unix.Fstatat(l.fd, id.String(), &st, unix.AT_SYMLINK_NOFOLLOW)
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, unix.ENOENT):
-		return false, nil
-	default:
-		return false, &os.PathError{Op: "stat", Path: filepath.Join(l.dir, id.String()), Err: err}
+	for _, name := range names {
+		var st unix.Stat_t
+		err := unix.Fstatat(l.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, unix.ENOENT) {
+			return false, &os.PathError{Op: "stat", Path: filepath.Join(l.dir, name), Err: err}
+		}
 	}
+	return false, nil
 }
 
 func (l *list) close() {
@@ -445,31 +450,33 @@ func (l *list) close() {
 // add adds the folder id at path to the list, or records its path anew.
 func (f Folders) add(id fileID, path string) error {
 	dir := filepath.Join(f.dir, sharedDir)
-	entry := filepath.Join(dir, id.String())
-	if listed, err := f.listed(entry, path); err != nil || listed {
+	entries := []string{filepath.Join(dir, id.String()), filepath.Join(dir, pathEntry(path))}
+	text := path + "\x00" + mountPoint(path)
+	if listed, err := f.listed(entries, text); err != nil || listed {
 		return err
 	}
 	if err := os.MkdirAll(dir, listDirMode); err != nil {
 		return err
 	}
 	return f.locked(func(count *listCount) error {
-		_, err := os.Lstat(entry)
-		known := err == nil
-		if err := fileutil.WriteFileAtomic(entry, []byte(path), listFileMode); err != nil {
-			return err
-		}
-		if !known {
-			count.Entries++
+		for _, entry := range entries {
+			_, err := os.Lstat(entry)
+			known := err == nil
+			if err := fileutil.WriteFileAtomic(entry, []byte(text), listFileMode); err != nil {
+				return err
+			}
+			if !known {
+				count.Entries++
+			}
 		}
 		return nil
 	})
 }
 
-// listed tells whether the entry at entry holds path. It reads the entry
-// under the shared lock of the list, so that a sweep does not remove the
-// entry after the read, as of a folder that it found gone before the
-// folder came back.
-func (f Folders) listed(entry, path string) (bool, error) {
+// listed tells whether each of entries holds text. It reads them under the
+// shared lock of the list, so that a sweep does not remove an entry after
+// the read, as of a folder that it found gone before the folder came back.
+func (f Folders) listed(entries []string, text string) (bool, error) {
 	lock, err := os.Open(filepath.Join(f.dir, sharedLockFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		// No folder was shared yet.
@@ -482,16 +489,40 @@ func (f Folders) listed(entry, path string) (bool, error) {
 	if err := unix.Flock(int(lock.Fd()), unix.LOCK_SH); err != nil {
 		return false, &os.PathError{Op: "flock", Path: lock.Name(), Err: err}
 	}
-	data, err := os.ReadFile(entry) //nolint:gosec // an entry of the list
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	for _, entry := range entries {
+		data, err := os.ReadFile(entry) //nolint:gosec // an entry of the list
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil || string(data) != text {
+			return false, err
+		}
 	}
-	return err == nil && string(data) == path, err
+	return true, nil
+}
+
+// mountPoint returns the mount point at or above the folder at path.
+func mountPoint(path string) string {
+	for !isMountPoint(path) {
+		path = filepath.Dir(path)
+	}
+	return path
+}
+
+// isMountPoint tells whether a volume is mounted at path.
+func isMountPoint(path string) bool {
+	if path == "/" {
+		return true
+	}
+	var st, above unix.Stat_t
+	if unix.Lstat(path, &st) != nil || unix.Lstat(filepath.Dir(path), &above) != nil {
+		return false
+	}
+	return st.Dev != above.Dev || isMountRoot(path)
 }
 
 // Sweep removes the entries of the folders that are gone, once the list
-// has grown enough since the last sweep, and returns their count. A folder
-// is gone when no folder of its identity is at its path.
+// has grown enough since the last sweep, and returns their count.
 func (f Folders) Sweep() (int, error) {
 	removed := 0
 	err := f.locked(func(count *listCount) error {
@@ -523,34 +554,46 @@ func (f Folders) sweep() (live, gone int, err error) {
 	}
 	for _, e := range entries {
 		entry := filepath.Join(dir, e.Name())
-		id, ok := parseFileID(e.Name())
-		if ok && f.present(entry, id) {
+		// The name of a temporary file of an add has a dot.
+		unfinished := strings.Contains(e.Name(), ".")
+		if !unfinished && present(entry) {
 			live++
 			continue
 		}
 		if err := os.Remove(entry); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return 0, 0, err
 		}
-		if ok {
+		if !unfinished {
 			gone++
 		}
 	}
 	return live, gone, nil
 }
 
-// present tells whether the folder of the entry at path, the folder id, is
-// still at the path that the entry holds. An entry that cannot be checked
+// present tells whether the entry of the list at entry stays. One by identity
+// stays while its folder is at its path. One by path stays while any folder
+// is there, since the identity of the shared one can have changed, and while
+// the volume of the folder is not mounted. An entry that cannot be checked
 // stays.
-func (f Folders) present(path string, id fileID) bool {
-	data, err := os.ReadFile(path) //nolint:gosec // an entry of the list
+func present(entry string) bool {
+	data, err := os.ReadFile(entry) //nolint:gosec // an entry of the list
 	if err != nil {
 		return !errors.Is(err, fs.ErrNotExist)
 	}
+	path, mount, _ := strings.Cut(string(data), "\x00")
+	byPath := filepath.Base(entry) == pathEntry(path)
 	var st unix.Stat_t
-	if err := unix.Stat(string(data), &st); err != nil {
-		return !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTDIR)
+	err = unix.Stat(path, &st)
+	switch {
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ENOTDIR):
+		return byPath && !isMountPoint(mount)
+	case err != nil:
+		return true
+	case byPath:
+		return st.Mode&unix.S_IFMT == unix.S_IFDIR
+	default:
+		return filepath.Base(entry) == idOf(&st).String()
 	}
-	return idOf(&st) == id
 }
 
 // locked runs fn with the lock of the list, and the count that the lock

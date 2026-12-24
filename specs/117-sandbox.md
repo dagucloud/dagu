@@ -276,6 +276,9 @@ step, Dagu does not load a dotenv file whose path passes through such a link, an
 logs a warning. Nor does it read the file of a secret of the provider `file`
 through one, and the run fails, as for a missing file. A folder that a person
 moved on the host since Dagu shared it can count as one that Dagu never shared.
+So can a folder of a volume that was mounted again since, as after a reboot, if
+the path to it is another one now, or if another volume was mounted in its place
+meanwhile.
 
 A shared path cannot be the root folder, or `/proc`, `/sys`, `/dev`, or `/.dagu`,
 or lie in one of them, nor lead through symbolic links to the root folder of the

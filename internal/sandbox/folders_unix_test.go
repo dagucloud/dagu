@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -433,7 +434,7 @@ func TestOpenFileRace(t *testing.T) {
 func TestSweep(t *testing.T) {
 	host := tempDir(t)
 	folders := sandbox.NewFolders(host)
-	// 256 entries make the first sweep due.
+	// 256 entries make the first sweep due, and a folder has two.
 	dirs := make([]string, 256)
 	for i := range dirs {
 		dirs[i] = filepath.Join(tempDir(t), fmt.Sprint(i))
@@ -443,16 +444,17 @@ func TestSweep(t *testing.T) {
 	for _, dir := range dirs[:100] {
 		require.NoError(t, os.Remove(dir))
 	}
-	// A folder that took the path of a shared one is another folder.
+	// The folder that took the path of a shared one keeps the entry of the
+	// path, but not the one of the identity.
 	require.NoError(t, os.Remove(dirs[100]))
 	require.NoError(t, os.Mkdir(dirs[100], 0o750))
 
 	removed, err := folders.Sweep()
 	require.NoError(t, err)
-	assert.Equal(t, 101, removed)
+	assert.Equal(t, 201, removed)
 	entries, err := os.ReadDir(filepath.Join(host, "shared"))
 	require.NoError(t, err)
-	assert.Len(t, entries, 155)
+	assert.Len(t, entries, 311)
 
 	// The next sweep is due at twice the entries that stayed.
 	removed, err = folders.Sweep()
@@ -462,6 +464,86 @@ func TestSweep(t *testing.T) {
 	require.NoError(t, os.Symlink(tempDir(t), link))
 	_, err = folders.OpenFile(filepath.Join(link, "x"), os.O_RDONLY, 0)
 	requireRefused(t, err, link, dirs[200])
+}
+
+// remount gives the entries of the list of host another device number, which
+// a volume can get when it is mounted again, as after a reboot.
+func remount(t *testing.T, host string) {
+	t.Helper()
+	entries, err := filepath.Glob(filepath.Join(host, "shared", "[0-9a-f]*-*"))
+	require.NoError(t, err)
+	for _, entry := range entries {
+		_, inode, _ := strings.Cut(filepath.Base(entry), "-")
+		require.NoError(t, os.Rename(entry, filepath.Join(filepath.Dir(entry), "fffff-"+inode)))
+	}
+}
+
+// sweep sweeps the list of host, whatever its count of entries: a count that
+// cannot be read is due for a sweep.
+func sweep(t *testing.T, host string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(filepath.Join(host, "shared.lock"), []byte("?"), 0o600))
+	_, err := sandbox.NewFolders(host).Sweep()
+	require.NoError(t, err)
+}
+
+// Dagu opens the files of a step before the step shares its folders again, so
+// a shared folder must stay known.
+func TestSharedFolderStaysKnown(t *testing.T) {
+	// setup shares the folder shop/web, in which a program of the sandbox
+	// then makes the link build.log.
+	setup := func(t *testing.T) (host, shop string) {
+		t.Helper()
+		host, shop = tempDir(t), filepath.Join(tempDir(t), "shop")
+		web := filepath.Join(shop, "web")
+		require.NoError(t, os.MkdirAll(web, 0o750))
+		share(t, sandbox.NewFolders(host), web)
+		require.NoError(t, os.Symlink(filepath.Join(tempDir(t), ".bashrc"), filepath.Join(web, "build.log")))
+		return host, shop
+	}
+	refuses := func(t *testing.T, host, web string) {
+		t.Helper()
+		link := filepath.Join(web, "build.log")
+		_, err := sandbox.NewFolders(host).OpenFile(link, appendFlag, 0o600)
+		requireRefused(t, err, link, web)
+	}
+	t.Run("VolumeMountedAgain", func(t *testing.T) {
+		host, shop := setup(t)
+		remount(t, host)
+		refuses(t, host, filepath.Join(shop, "web"))
+		sweep(t, host)
+		refuses(t, host, filepath.Join(shop, "web"))
+	})
+	// A sweep runs while the volume is not mounted. For the test, the volume
+	// is the folder shop, which is no mount point and gone meanwhile.
+	t.Run("VolumeNotMounted", func(t *testing.T) {
+		host, shop := setup(t)
+		entries, err := filepath.Glob(filepath.Join(host, "shared", "*"))
+		require.NoError(t, err)
+		for _, entry := range entries {
+			require.NoError(t, os.WriteFile(entry, []byte(filepath.Join(shop, "web")+"\x00"+shop), 0o600))
+		}
+		require.NoError(t, os.Rename(shop, shop+".away"))
+		sweep(t, host)
+		require.NoError(t, os.Rename(shop+".away", shop))
+		remount(t, host)
+		refuses(t, host, filepath.Join(shop, "web"))
+	})
+	t.Run("FolderAboveRenamed", func(t *testing.T) {
+		host, shop := setup(t)
+		require.NoError(t, os.Rename(shop, shop+".new"))
+		refuses(t, host, filepath.Join(shop+".new", "web"))
+	})
+	// The names of a volume on macOS have no case.
+	t.Run("OtherCase", func(t *testing.T) {
+		host, shop := setup(t)
+		other := filepath.Join(filepath.Dir(shop), "SHOP")
+		if _, err := os.Stat(other); err != nil {
+			t.Skip("the names of this volume have a case")
+		}
+		remount(t, host)
+		refuses(t, host, filepath.Join(other, "web"))
+	})
 }
 
 func TestRemoveAll(t *testing.T) {

@@ -14,3 +14,15 @@ const (
 )
 
 func devOf(st *unix.Stat_t) uint64 { return st.Dev }
+
+// pathOf returns path, the path of the open file fd that a walk took.
+func pathOf(_ int, path string) (string, error) { return path, nil }
+
+// isMountRoot tells whether path is a mount point, also of a bind mount of
+// a folder of the same volume, which has the device of the folder above it.
+// Before Linux 5.8, it does not know.
+func isMountRoot(path string) bool {
+	var st unix.Statx_t
+	return unix.Statx(unix.AT_FDCWD, path, unix.AT_SYMLINK_NOFOLLOW, 0, &st) == nil &&
+		st.Attributes&unix.STATX_ATTR_MOUNT_ROOT != 0
+}
