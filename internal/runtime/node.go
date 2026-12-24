@@ -1164,7 +1164,7 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 		fileutil.SafeName(n.Name()),
 		n.GetRetryCount(),
 	)
-	file, err := os.CreateTemp(logDir, pattern)
+	file, err := createStepOutputFile(logDir, pattern, n.Step().Sandboxed())
 	if err != nil {
 		return ctx, fmt.Errorf("failed to create step output file: %w", err)
 	}
@@ -1179,12 +1179,34 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 	return WithEnv(ctx, env), nil
 }
 
+// sandboxOutputFile is the name of the output file of a sandboxed step in
+// its folder.
+const sandboxOutputFile = "output"
+
+// createStepOutputFile creates the output file of a step in dir, with a name
+// of pattern. A sandbox shares folders rather than files, so the file of a
+// sandboxed step is alone in a folder of that name.
+func createStepOutputFile(dir, pattern string, sandboxed bool) (*os.File, error) {
+	if !sandboxed {
+		return os.CreateTemp(dir, pattern)
+	}
+	folder, err := os.MkdirTemp(dir, pattern)
+	if err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(folder, sandboxOutputFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // in a folder that MkdirTemp made
+}
+
 func (n *Node) cleanupStepOutputFile() error {
 	path := n.stepOutputFile()
 	if path == "" {
 		return nil
 	}
 	n.setStepOutputFile("")
+	if n.Step().Sandboxed() {
+		// A program of the sandbox can have added files to the folder.
+		return fileutil.RemoveAll(filepath.Dir(path))
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
