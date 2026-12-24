@@ -1072,6 +1072,32 @@ func TestCalendarRefreshSameStampSwap(t *testing.T) {
 	}
 }
 
+// An idle symlink poll must not read calendar files, which can sit on a slow
+// network file system. A calendar made unreadable without changing its size
+// or modification time shows whether a poll reads it.
+func TestCalendarPollIdle(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file permissions do not deny reads")
+	}
+	t.Parallel()
+	calendars := t.TempDir()
+	calendarFile := filepath.Join(calendars, "jp.yaml")
+	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01]\n"), 0600))
+	dir := t.TempDir()
+	repo := newRepository(dir, WithSkipExamples(true))
+	reader := NewFileEntryReader(dir, repo, false, "", "", WatchCalendars(calendars))
+	require.NoError(t, reader.Init(t.Context()))
+	require.False(t, reader.polledInputsChanged())
+
+	require.NoError(t, os.Chmod(calendarFile, 0))
+	t.Cleanup(func() { _ = os.Chmod(calendarFile, 0600) })
+	require.False(t, reader.polledInputsChanged(), "an idle poll read the calendar")
+
+	require.NoError(t, os.Chmod(calendarFile, 0600))
+	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01, 2027-01-11]\n"), 0600))
+	require.True(t, reader.polledInputsChanged(), "a calendar change was missed")
+}
+
 type observedWatcher struct {
 	filenotify.FileWatcher
 	added func(string)
