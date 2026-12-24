@@ -188,6 +188,43 @@ queue:
     - region=local
 ```
 
+### Worker Credentials
+
+The worker pods connect without a credential, which is enough for a local test but not for a DAG with an [`identity`](https://docs.dagu.sh/features/identity/): the coordinator refuses its token. Give the pods a worker invite, and refuse calls without a credential:
+
+1. In `configmap.yaml`, remove `DAGU_PEER_INSECURE`, which rules out an invite, and add `DAGU_COORDINATOR_REQUIRE_TOKEN: "true"`. Apply it and restart the server. The worker pods cannot connect until step 4.
+
+   ```bash
+   kubectl apply -f deploy/k8s/configmap.yaml
+   kubectl rollout restart deployment/dagu-server -n dagu-dev
+   ```
+
+2. Create a reusable invite. Each new worker pod starts with an empty volume and joins with it.
+
+   ```bash
+   kubectl exec -n dagu-dev deploy/dagu-server -- \
+     sudo -E -H -u dagu dagu worker invite --reusable --address dagu-server:50055
+   ```
+
+3. Store the invite, the line after `Invite (reusable, ...)`, in a Secret:
+
+   ```bash
+   kubectl create secret generic dagu-worker-invite -n dagu-dev --from-literal=invite='<the invite>'
+   ```
+
+4. Add it to the container in `worker-deployment.yaml`, and apply the file:
+
+   ```yaml
+   env:
+     - name: DAGU_WORKER_INVITE
+       valueFrom:
+         secretKeyRef:
+           name: dagu-worker-invite
+           key: invite
+   ```
+
+If you cannot use an invite, set `DAGU_PEER_TOKEN` to one secret value in the server and worker pods instead.
+
 ### Environment Variables
 
 Modify `configmap.yaml` to adjust configuration:
