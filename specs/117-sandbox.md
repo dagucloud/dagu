@@ -267,8 +267,10 @@ step shares, and for each file or folder that Dagu opens or creates on the host
 for a sandboxed step, such as its `stdin` file, the files of its `stdout` and
 `stderr`, and the file of an output with `from: file`. For a DAG with a sandboxed
 step, Dagu does not load a dotenv file whose path passes through such a link, and
-logs a warning. Nor can a shared path be the root folder, or `/proc`, `/sys`,
-`/dev`, or `/.dagu`, or lie in one of them. Such a path fails the step.
+logs a warning. Nor does it read the file of a secret of the provider `file`
+through one, and the run fails, as for a missing file. Nor can a shared path be
+the root folder, or `/proc`, `/sys`, `/dev`, or `/.dagu`, or lie in one of them.
+Such a path fails the step.
 
 A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was

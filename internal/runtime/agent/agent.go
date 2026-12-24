@@ -3060,6 +3060,9 @@ func (a *Agent) resolveSecrets(ctx context.Context, profileValues resolvedProfil
 	secretCtx = providers.WithIdentities(secretCtx, providers.Identities{
 		DAG: a.dag.Identities, Connections: conns, Source: a.identitySource,
 	})
+	if a.dag.HasSandboxedStep() {
+		secretCtx = providers.WithSandboxedDAG(secretCtx)
+	}
 
 	baseDirs := a.buildSecretBaseDirs(ctx, envScope)
 	secretRegistry := providers.NewRegistryWithReferenceResolver(a.secretReferenceResolver, baseDirs...)
