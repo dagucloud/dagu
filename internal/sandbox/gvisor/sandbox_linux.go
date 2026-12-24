@@ -480,13 +480,14 @@ func (s *Sandbox) Kill() {
 
 // Share makes the folder or file of the host at path appear in
 // wire.ShareRoot, until the sandbox stops, and returns its name there. A
-// path that shows the same file again gets the same share. A path that
-// passes through a symbolic link is refused: a program in a sandbox can
-// make links in a shared folder, and one of them must not lead a later
-// share out to another folder of the host.
+// path that shows the same file again gets the same share. A path at which
+// init mounts no share is refused, as is one that passes through a
+// symbolic link: a program in a sandbox can make links in a shared folder,
+// and one of them must not lead a later share out to another folder of the
+// host.
 func (s *Sandbox) Share(path string) (wire.Share, error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return wire.Share{}, fmt.Errorf("share %q: not an absolute, clean path", path)
+	if err := wire.CheckSharePath(path); err != nil {
+		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
 	}
 	fd, err := openNoLinks(path)
 	if err != nil {

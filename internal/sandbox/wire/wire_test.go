@@ -195,3 +195,14 @@ func TestHello(t *testing.T) {
 	_, err = wire.ReadHello(strings.NewReader("GET / HTTP/1.1\r\n"))
 	assert.ErrorIs(t, err, wire.ErrProtocol)
 }
+
+func TestCheckSharePath(t *testing.T) {
+	t.Parallel()
+
+	for _, p := range []string{"/work", "/home/me/repo", "/process", "/devices", "/.daguish"} {
+		assert.NoError(t, wire.CheckSharePath(p), p)
+	}
+	for _, p := range []string{"", "work", "/work/", "/a/../b", "/", "/.dagu", "/.dagu/shares/x", "/proc", "/proc/1", "/sys", "/dev/net"} {
+		assert.Error(t, wire.CheckSharePath(p), p)
+	}
+}

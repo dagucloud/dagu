@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"path"
 	"strconv"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -100,6 +102,28 @@ type Start struct {
 type Share struct {
 	Name string
 	Path string
+}
+
+// systemPaths are the paths of the sandbox at and below which a share would
+// hide what the sandbox needs.
+var systemPaths = []string{"/.dagu", "/proc", "/sys", "/dev"}
+
+// CheckSharePath returns why init mounts no share at p, or nil. A share is
+// at an absolute, clean path, and hides neither the root of the sandbox nor
+// what the sandbox needs.
+func CheckSharePath(p string) error {
+	switch {
+	case !path.IsAbs(p) || path.Clean(p) != p:
+		return errors.New("not an absolute, clean path")
+	case p == "/":
+		return errors.New("a share cannot hide the root of the sandbox")
+	}
+	for _, sys := range systemPaths {
+		if p == sys || strings.HasPrefix(p, sys+"/") {
+			return fmt.Errorf("a share cannot hide %s of the sandbox", sys)
+		}
+	}
+	return nil
 }
 
 // TerminalSize is the size of a terminal in characters.
