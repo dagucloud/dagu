@@ -30,14 +30,23 @@ final class StreamsTests: XCTestCase {
         XCTAssertEqual(try take(ends.guest, 1), "")
     }
 
-    // A guest that writes its last message and closes at once still has the
-    // message reach the owner.
+    // A guest that writes its last bytes and closes at once still has them
+    // reach the owner. They are several times what the join reads at once,
+    // so that it still holds some of them when it sees the close, however
+    // fast the owner reads.
     func testDeliversTheLastBytesOfAGuestThatClosed() throws {
         let streams = try Streams()
-        let ends = try join(streams)
-        try put(ends.guest, "exit")
-        close(ends.guest)
-        XCTAssertEqual(try take(ends.owner, 4), "exit")
+        let last = String(repeating: "exit", count: 64 << 10)
+        let ends = try join(streams) { ends in
+            // Room for all of them before the join reads any.
+            var size = Int32(last.utf8.count)
+            guard setsockopt(ends.guest, SOL_SOCKET, SO_SNDBUF, &size, socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                throw Failure("setsockopt: \(systemError())")
+            }
+            try put(ends.guest, last)
+            close(ends.guest)
+        }
+        XCTAssertEqual(try take(ends.owner, last.utf8.count), last)
         XCTAssertEqual(try take(ends.owner, 1), "")
         try waitForNoJoins(streams)
     }
