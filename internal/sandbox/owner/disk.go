@@ -305,10 +305,10 @@ func (s space) deleteImage(ctx context.Context, u *usage, img image.Image) error
 }
 
 // deleteBuild deletes the build b of an agent CLI unless a step or a shell
-// holds it, and leaves it out of u.
+// holds it or used it since u was read, and leaves it out of u.
 func (s space) deleteBuild(u *usage, b clicache.Stored) error {
 	u.builds = slices.DeleteFunc(u.builds, func(n clicache.Stored) bool { return n.SHA256 == b.SHA256 })
-	gone, err := clicache.Remove(filepath.Join(s.host, clisDir), b.SHA256)
+	gone, err := clicache.Remove(filepath.Join(s.host, clisDir), b)
 	if err != nil {
 		return err
 	}

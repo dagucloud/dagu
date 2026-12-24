@@ -43,13 +43,18 @@ func TestHeldCLIs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{filepath.Dir(program)}, dirs)
 
-	for _, held := range [][]*clicache.Held{step.clis, shell.clis} {
-		gone, err := clicache.Remove(clis, build.SHA256)
+	remove := func() bool {
+		t.Helper()
+		stored, err := clicache.List(clis)
 		require.NoError(t, err)
-		require.False(t, gone)
+		require.Len(t, stored, 1)
+		gone, err := clicache.Remove(clis, stored[0])
+		require.NoError(t, err)
+		return gone
+	}
+	for _, held := range [][]*clicache.Held{step.clis, shell.clis} {
+		require.False(t, remove())
 		require.NoError(t, releaseCLIs(held))
 	}
-	gone, err := clicache.Remove(clis, build.SHA256)
-	require.NoError(t, err)
-	require.True(t, gone)
+	require.True(t, remove())
 }

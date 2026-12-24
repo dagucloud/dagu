@@ -7,7 +7,7 @@
 // pins before anything uses it. A build is never changed once it is in
 // place, and sandboxes see it read-only. A step or a shell holds each build
 // that it uses until it ends, and Remove takes away only a build that none
-// holds.
+// holds or used since List returned it.
 //
 //	<dir>/<hex>/<name>   the program of a build, by the SHA-256 of the file
 //	                     that Dagu downloads; the modification time of the
@@ -144,7 +144,7 @@ func fetchLocked(ctx context.Context, dir, folder, name, version string, b agent
 	}
 	if err := room(ctx); err != nil {
 		releaseErr := held.Release()
-		_, removeErr := Remove(dir, b.SHA256)
+		_, removeErr := remove(folder, time.Now())
 		return nil, errors.Join(err, releaseErr, removeErr)
 	}
 	return held, nil
@@ -213,10 +213,15 @@ func List(dir string) ([]Stored, error) {
 	return builds, nil
 }
 
-// Remove deletes the build of the digest sum, in hex, from dir unless a
-// step or a shell holds it, and reports whether the build is gone.
-func Remove(dir, sum string) (bool, error) {
-	folder := filepath.Join(dir, sum)
+// Remove deletes b, a build in dir as List returned it, unless a step or a
+// shell holds it or used it since, and reports whether b is gone.
+func Remove(dir string, b Stored) (bool, error) {
+	return remove(filepath.Join(dir, b.SHA256), b.LastUsed)
+}
+
+// remove deletes the build in folder unless a step or a shell holds it or
+// used it after lastUsed, and reports whether the build is gone.
+func remove(folder string, lastUsed time.Time) (bool, error) {
 	lock := flock.New(folder, flock.SetFlag(os.O_RDONLY))
 	ok, err := lock.TryLock()
 	switch {
@@ -224,6 +229,22 @@ func Remove(dir, sum string) (bool, error) {
 		return true, nil
 	case err != nil || !ok:
 		return false, err
+	}
+	// While this lock is held alone, no step or shell takes the build or
+	// marks it used, and no other removal moves it. Another removal can
+	// have moved it before, and a download put the build in place again.
+	locked, err := lock.Stat()
+	if err != nil {
+		return false, errors.Join(err, lock.Close())
+	}
+	current, err := os.Stat(folder)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return true, lock.Close()
+	case err != nil:
+		return false, errors.Join(err, lock.Close())
+	case !os.SameFile(locked, current) || locked.ModTime().After(lastUsed):
+		return false, lock.Close()
 	}
 	// The rename makes the build vanish at once, also when the removal
 	// stops half way: List removes the rest.

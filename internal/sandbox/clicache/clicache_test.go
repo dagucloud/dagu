@@ -114,7 +114,7 @@ func TestFetch(t *testing.T) {
 				return nil
 			}
 			require.FileExists(t, filepath.Join(dir, b.SHA256, "agent"))
-			gone, err := Remove(dir, b.SHA256)
+			gone, err := remove(filepath.Join(dir, b.SHA256), time.Now())
 			require.NoError(t, err)
 			require.False(t, gone, "the build is held while room runs again")
 			return nil
@@ -205,8 +205,8 @@ func TestFetchRefuses(t *testing.T) {
 	}
 }
 
-// Remove leaves a build that a step or a shell holds, and deletes it once
-// none does. Find then finds nothing.
+// Remove leaves a build that a step or a shell holds, or used since List
+// returned it, and deletes it once none does. Find then finds nothing.
 func TestRemove(t *testing.T) {
 	url, _ := server(t, map[string][]byte{"/agent": []byte(program)})
 	dir := t.TempDir()
@@ -215,15 +215,21 @@ func TestRemove(t *testing.T) {
 	require.NoError(t, err)
 	found, err := Find(dir, "agent", b)
 	require.NoError(t, err)
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(filepath.Dir(found.Program), old, old))
+	listed := listOne(t, dir)
 
 	for _, held := range []*Held{fetched, found} {
-		gone, err := Remove(dir, b.SHA256)
+		gone, err := Remove(dir, listed)
 		require.NoError(t, err)
 		require.False(t, gone)
 		require.FileExists(t, held.Program)
 		require.NoError(t, held.Release())
 	}
-	gone, err := Remove(dir, b.SHA256)
+	gone, err := Remove(dir, listed)
+	require.NoError(t, err)
+	require.False(t, gone, "the releases marked the build used since it was listed")
+	gone, err = Remove(dir, listOne(t, dir))
 	require.NoError(t, err)
 	require.True(t, gone)
 	held, err := Find(dir, "agent", b)
@@ -232,6 +238,15 @@ func TestRemove(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Empty(t, entries)
+}
+
+// listOne returns the one build in dir.
+func listOne(t *testing.T, dir string) Stored {
+	t.Helper()
+	builds, err := List(dir)
+	require.NoError(t, err)
+	require.Len(t, builds, 1)
+	return builds[0]
 }
 
 // List gives each build with its size and its last use, which a release
