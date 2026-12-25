@@ -195,6 +195,9 @@ vi.mock('../pages/system-status', () => ({
   default: () => <h1>System Status</h1>,
 }));
 vi.mock('../pages/terminal', () => ({ default: () => <h1>Terminal</h1> }));
+vi.mock('../pages/worker-screens', () => ({
+  default: () => <h1>Worker Screens</h1>,
+}));
 vi.mock('../pages/remote-nodes', () => ({
   default: () => <h1>Remote Nodes</h1>,
 }));
@@ -629,6 +632,46 @@ describe('App remote node names', () => {
       expect(remoteNodeLists()).toHaveLength(0);
     }
   });
+});
+
+// A worker's screen shows the runs of every namespace, so while this server
+// serves namespaces only admins open the page.
+describe('App worker screens route', () => {
+  it.each([
+    { namespacesEnabled: false, role: UserRole.developer, opens: true },
+    { namespacesEnabled: true, role: UserRole.developer, opens: false },
+    { namespacesEnabled: true, role: UserRole.admin, opens: true },
+  ])(
+    'opens with namespaces $namespacesEnabled for a $role: $opens',
+    async ({ namespacesEnabled, role, opens }) => {
+      localStorage.setItem(TOKEN_KEY, 'token');
+      vi.mocked(fetch).mockImplementation(async (input) =>
+        Response.json(
+          String(input).endsWith('/auth/me')
+            ? { user: { id: 'u1', username: 'u1', role } }
+            : { remoteNodes: [], type: 'object', properties: {} }
+        )
+      );
+
+      renderAt(
+        '/screens',
+        makeConfig({ authMode: 'builtin', namespacesEnabled })
+      );
+
+      if (opens) {
+        expect(
+          await screen.findByRole('heading', { name: 'Worker Screens' })
+        ).toBeVisible();
+      } else {
+        await waitFor(() =>
+          expect(window.location.pathname).not.toBe('/screens')
+        );
+        expect(
+          screen.queryByRole('heading', { name: 'Worker Screens' })
+        ).not.toBeInTheDocument();
+      }
+    }
+  );
 });
 
 describe('App in a desktop session', () => {

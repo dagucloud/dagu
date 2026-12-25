@@ -12,9 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
@@ -30,18 +28,18 @@ import (
 
 const sandboxKey = "sandbox"
 
-const (
-	defaultSandboxCPUs         = 2
-	defaultSandboxMemory int64 = 4 << 30
-	defaultSandboxDisk   int64 = 20 << 30
-)
-
-var defaultSandboxExclude = []string{"node_modules", ".venv"}
-
-var sandboxSizePattern = regexp.MustCompile(`^([1-9][0-9]*)(MiB|GiB)$`)
+// minSandboxMemory is the least memory on which a sandbox starts on every
+// host. The VM on a Mac needs it for its kernel and init.
+const minSandboxMemory int64 = 64 << 20
 
 // sandboxFields are the keys that describe a sandbox.
 var sandboxFields = []string{"image", "name", "exclude", "network", "cpus", "memory", "disk"}
+
+// The values that the key sandbox takes on a DAG and on a step.
+const (
+	dagSandboxForms  = "an object, true, or the name of a sandbox"
+	stepSandboxForms = "an object, true, false, or the name of a sandbox"
+)
 
 // checkSandboxEnabled returns an error for the key sandbox of the DAG or step
 // that location names when the configuration leaves sandboxes off. The key then
@@ -67,7 +65,7 @@ func buildSandbox(ctx buildContext, d *dag) (*ir.Sandbox, string, error) {
 		return nil, "", ir.NewValidationError(sandboxKey, nil,
 			errors.New("false is valid only on a step, which it runs on the host"))
 	}
-	return parseSandbox(d.Sandbox)
+	return parseSandbox(d.Sandbox, dagSandboxForms)
 }
 
 // buildStepSandbox reads the key sandbox of the step.
@@ -84,14 +82,15 @@ func buildStepSandbox(ctx stepBuildContext, s *step, result *ir.Step) error {
 		result.SandboxOff = true
 		return nil
 	}
-	described, name, err := parseSandbox(s.Sandbox)
+	described, name, err := parseSandbox(s.Sandbox, stepSandboxForms)
 	result.Sandbox, result.SandboxRef = described, name
 	return err
 }
 
-// parseSandbox reads value: the description of a sandbox, or the name of one
-// that the document describes, which is literal.
-func parseSandbox(value any) (*ir.Sandbox, string, error) {
+// parseSandbox reads value, other than false: the description of a sandbox,
+// true for one without keys, or the name of one that the document describes,
+// which is literal. forms names the values of the key, for an error.
+func parseSandbox(value any, forms string) (*ir.Sandbox, string, error) {
 	switch v := value.(type) {
 	case string:
 		if err := sandbox.CheckName(v); err != nil {
@@ -101,26 +100,21 @@ func parseSandbox(value any) (*ir.Sandbox, string, error) {
 	case map[string]any:
 		described, err := parseSandboxObject(v)
 		return described, "", err
-	default:
-		return nil, "", ir.NewValidationError(sandboxKey, nil,
-			fmt.Errorf("must be an object with an image, or the name of a sandbox, got %T", value))
+	case bool:
+		if v {
+			described, err := parseSandboxObject(nil)
+			return described, "", err
+		}
 	}
+	return nil, "", ir.NewValidationError(sandboxKey, nil, fmt.Errorf("must be %s, got %T", forms, value))
 }
 
 func parseSandboxObject(raw map[string]any) (*ir.Sandbox, error) {
-	result := &ir.Sandbox{
-		Exclude: slices.Clone(defaultSandboxExclude),
-		CPUs:    defaultSandboxCPUs,
-		Memory:  defaultSandboxMemory,
-		Disk:    defaultSandboxDisk,
-	}
+	result := new(ir.DefaultSandbox())
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		if err := setSandboxField(result, key, raw[key]); err != nil {
 			return nil, ir.NewValidationError(sandboxKey+"."+key, nil, err)
 		}
-	}
-	if result.Image == "" {
-		return nil, ir.NewValidationError(sandboxKey, nil, errors.New("image is required"))
 	}
 	return result, nil
 }
@@ -141,7 +135,9 @@ func setSandboxField(result *ir.Sandbox, key string, value any) (err error) {
 	case "cpus":
 		result.CPUs, err = sandboxCPUs(value)
 	case "memory":
-		result.Memory, err = sandboxSize(value)
+		if result.Memory, err = sandboxSize(value); err == nil && result.Memory < minSandboxMemory {
+			err = fmt.Errorf("must be at least 64MiB, got %v", value)
+		}
 	case "disk":
 		result.Disk, err = sandboxSize(value)
 	default:
@@ -196,7 +192,8 @@ func validateSandboxNetwork(entry string) error {
 	if strings.Contains(entry, "$") {
 		return errors.New("must be literal; network takes no reference")
 	}
-	return sandbox.CheckDestination(entry)
+	_, err := sandbox.ParseDestination(entry, sandbox.DefaultPort)
+	return err
 }
 
 // sandboxCPUs reads cpus: a whole number of at least 1 that fits an int on
@@ -224,20 +221,11 @@ func sandboxCPUs(value any) (int, error) {
 }
 
 func sandboxSize(value any) (int64, error) {
-	text, _ := value.(string)
-	match := sandboxSizePattern.FindStringSubmatch(text)
-	if match == nil {
+	text, ok := value.(string)
+	if !ok {
 		return 0, fmt.Errorf("must be a whole number with MiB or GiB, such as 4GiB, got %v", value)
 	}
-	shift := 20
-	if match[2] == "GiB" {
-		shift = 30
-	}
-	number, err := strconv.ParseInt(match[1], 10, 64)
-	if err != nil || number > (1<<62)>>shift {
-		return 0, fmt.Errorf("%s is too large", text)
-	}
-	return number << shift, nil
+	return sandbox.ParseSize(text)
 }
 
 // sandboxResolver settles the sandbox of each step of a DAG.
@@ -377,7 +365,7 @@ func (r *sandboxResolver) describe(path string, s *ir.Sandbox) {
 func (r *sandboxResolver) lookUp(path, name string) *ir.Sandbox {
 	described, ok := r.named[name]
 	if !ok {
-		r.fail(path, fmt.Errorf("no sandbox %q is described in this DAG; give one step or the DAG an object with this name and an image", name))
+		r.fail(path, fmt.Errorf("no sandbox %q is described in this DAG; give one step or the DAG an object with this name", name))
 	}
 	return described
 }
@@ -446,6 +434,12 @@ func (r *sandboxResolver) refusal(step *ir.Step) string {
 		return ""
 	case harnessReachesRemoteAgent(step.ExecutorConfig.Config, dag.Harnesses):
 		return "its provider or a fallback entry is a remote agent, which runs on another host"
+	case harnessRunsACPAgent(step.ExecutorConfig.Config, dag.Harnesses):
+		return "its provider or a fallback entry is an ACP agent, which does not support it yet"
+	case harnessRequiresManagedServer(step.ExecutorConfig.Config, dag.Harnesses):
+		return "managed: true runs OpenCode in the managed server of the host"
+	case hasHarnessSkills(step):
+		return "skills do not support it yet"
 	case step.Chat || step.AskUser || step.Conversation != "":
 		return "chat, ask_user, and conversation do not support it yet"
 	case len(step.HarnessMCPServers) > 0:
@@ -464,6 +458,36 @@ func harnessReachesRemoteAgent(config map[string]any, defs ir.HarnessDefinitions
 		def := defs[harnessProviderName(attempt)]
 		return def != nil && def.IsRemote()
 	})
+}
+
+// harnessRunsACPAgent reports whether a provider attempt of a harness step
+// runs a local ACP agent.
+func harnessRunsACPAgent(config map[string]any, defs ir.HarnessDefinitions) bool {
+	return slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
+		def := defs[harnessProviderName(attempt)]
+		return def != nil && def.Protocol == ir.HarnessProtocolACP
+	})
+}
+
+// harnessRequiresManagedServer reports whether a provider attempt of a
+// harness step requires the managed server of its built-in CLI, which a
+// definition of the same name in defs replaces.
+func harnessRequiresManagedServer(config map[string]any, defs ir.HarnessDefinitions) bool {
+	return slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
+		cli := agentcli.Resolve(harnessProviderName(attempt), defs).CLI
+		if cli == nil || cli.Harness.Managed == nil {
+			return false
+		}
+		mode, _ := cli.Harness.Managed(attempt)
+		return mode.Required
+	})
+}
+
+// hasHarnessSkills reports whether a harness step installs skills in its
+// working directory, from GitHub or from the skills directory.
+func hasHarnessSkills(step *ir.Step) bool {
+	_, fromGitHub := step.ExecutorConfig.Config["skills"]
+	return fromGitHub || len(step.HarnessSkills) > 0
 }
 
 // sandboxWarnings reports, once each, the working directories of sandboxed
@@ -507,10 +531,24 @@ func sandboxWorkingDir(ctx buildContext, dag *ir.DAG, step ir.Step) string {
 	return filepath.Join(base, dir)
 }
 
+// loadEnvScope returns the environment that the load has: the one of the
+// process, and the env a process before it resolved for the run.
+func loadEnvScope(ctx buildContext) *cmnvalue.EnvScope {
+	if ctx.envScope != nil && ctx.envScope.scope != nil {
+		return ctx.envScope.scope
+	}
+
+	scope := cmnvalue.NewEnvScope(nil, true)
+	if len(ctx.opts.BuildEnv) > 0 {
+		scope = scope.WithEntries(ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
+	}
+	return scope
+}
+
 // knownPath returns path with the variables of the environment and a leading ~
 // expanded, or "" when it refers to a value that the load does not have.
 func knownPath(ctx buildContext, path string) string {
-	path = buildParamEvalScope(ctx).ExpandPath(path)
+	path = loadEnvScope(ctx).ExpandPath(path)
 	if strings.Contains(path, "$") {
 		return ""
 	}
@@ -525,20 +563,31 @@ func knownPath(ctx buildContext, path string) string {
 }
 
 // broadWorkingDir says what is broad about dir, an absolute and clean path, or
-// returns "".
+// returns "". The sandbox gets the folder that dir leads to through symbolic
+// links, so the folders compare as their links lead.
 func broadWorkingDir(ctx buildContext, dir string) string {
+	dir = realPath(dir)
 	if dir == filepath.Dir(dir) {
 		return "is the root folder"
 	}
-	if home, err := os.UserHomeDir(); err == nil && dir == filepath.Clean(home) {
+	if home, err := os.UserHomeDir(); err == nil && dir == realPath(filepath.Clean(home)) {
 		return "is the home folder"
 	}
 	data := config.GetConfig(ctx.ctx).Paths.DataDir
 	if data == "" {
 		return ""
 	}
-	if rel, err := filepath.Rel(dir, data); err == nil && filepath.IsLocal(rel) {
+	if rel, err := filepath.Rel(dir, realPath(data)); err == nil && filepath.IsLocal(rel) {
 		return "holds the data directory of Dagu"
 	}
 	return ""
+}
+
+// realPath returns path with the symbolic links of its existing part
+// resolved, or path when they cannot be.
+func realPath(path string) string {
+	if real, err := fileutil.ResolveExistingAncestor(path); err == nil {
+		return real
+	}
+	return path
 }

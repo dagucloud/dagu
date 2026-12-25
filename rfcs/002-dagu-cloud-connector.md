@@ -21,9 +21,10 @@ off until an administrator of the server turns it on, on the server itself,
 and it never exceeds the role they choose.
 
 Workflows never depend on Dagu Cloud, except for steps that use a cloud-held
-connection ([RFC 034](034-cloud-held-connections.md)). Losing the connection
-stops reports and remote access, and those steps once their cached token runs
-low, nothing else.
+connection ([RFC 034](034-cloud-held-connections.md)) and steps with an
+identity ([RFC 043](043-workload-identity.md)). Losing the connection stops
+reports and remote access, and steps with a cloud-held connection once their
+cached token runs low, nothing else.
 
 ## Problem statement
 
@@ -54,7 +55,11 @@ Today they:
    how workflows run, except for steps that use a cloud-held connection
    ([RFC 034](034-cloud-held-connections.md)). Such a step needs Dagu Cloud
    when its cached access token has less than the step's `minTTL` left (five
-   minutes for most steps), within about an hour for Google.
+   minutes for most steps), within about an hour for Google. A step with an
+   identity ([RFC 043](043-workload-identity.md)) needs a server that is
+   connected to Dagu Cloud. It needs no call to Dagu Cloud, but AWS and Azure
+   fetch the server's keys from there. While Dagu Cloud cannot serve them, they
+   may refuse the token.
 6. **Versioned contracts.** Servers upgrade years apart; every message carries
    a protocol version.
 

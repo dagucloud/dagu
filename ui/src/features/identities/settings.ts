@@ -5,7 +5,6 @@ import {
   ConnectionIdentityScope,
   ConnectionProviderName,
   IdentitySetupErrorCode,
-  IdentitySetupNoteCode,
   type components,
 } from '@/api/v1/schema';
 
@@ -34,43 +33,43 @@ type SettingText = { label: string; hint?: string; example?: string };
 const SETTING_TEXTS: Record<keyof IdentityTarget, SettingText> = {
   roleArn: {
     label: 'Role ARN',
-    hint: 'The IAM role to assume. The setup creates it, so it need not exist yet.',
+    hint: 'The setup creates it if it does not exist.',
     example: 'arn:aws:iam::111122223333:role/dagu-etl',
   },
   region: {
     label: 'Region',
-    hint: 'The region that tools work in.',
+    hint: 'The default region for steps.',
     example: 'us-east-1',
   },
   poolProvider: {
     label: 'Pool provider',
-    hint: 'The resource name of a workload identity pool’s provider, with the number of its project. The setup creates it, so it need not exist yet.',
+    hint: 'Use the project number, not the ID. The setup creates it if it does not exist.',
     example:
       'projects/123456789012/locations/global/workloadIdentityPools/dagu/providers/dagu',
   },
   serviceAccount: {
     label: 'Service account',
-    hint: 'The service account to impersonate. Leave it empty to grant access to the pool’s principal.',
+    hint: 'Leave empty to give the pool’s principal access directly.',
     example: 'loader@example-project.iam.gserviceaccount.com',
   },
   project: {
     label: 'Project ID',
-    hint: 'The project that tools work in.',
+    hint: 'The default project for steps.',
     example: 'example-project',
   },
   tenantId: {
     label: 'Tenant',
-    hint: 'The ID or a domain name of the Microsoft Entra ID tenant.',
+    hint: 'Tenant ID or domain name.',
     example: 'contoso.onmicrosoft.com',
   },
   clientId: {
     label: 'Client ID',
-    hint: 'The client ID of an app registration or a managed identity.',
+    hint: 'Of an app registration or a managed identity.',
     example: '00000000-0000-0000-0000-000000000000',
   },
   authorityHost: {
     label: 'Authority host',
-    hint: 'Only for a national cloud: the URL of its sign-in endpoint.',
+    hint: 'Only for national clouds.',
     example: 'https://login.microsoftonline.us',
   },
   address: {
@@ -79,24 +78,23 @@ const SETTING_TEXTS: Record<keyof IdentityTarget, SettingText> = {
   },
   role: {
     label: 'Vault role',
-    hint: 'The role of the JWT auth method. The setup creates it, so it need not exist yet.',
+    hint: 'The setup creates it if it does not exist.',
     example: 'dagu-etl',
   },
-  mount: { label: 'Auth mount', hint: 'The path of the JWT auth method.' },
+  mount: { label: 'Auth mount', hint: 'Path of the JWT auth method.' },
   vaultNamespace: {
     label: 'Vault namespace',
-    hint: 'The Vault namespace of the auth method.',
     example: 'admin',
   },
   caCert: {
     label: 'CA certificate file',
-    hint: 'The path of the certificate that signed Vault’s, on the host that runs the step.',
+    hint: 'Path on the host that runs the step.',
     example: '/etc/ssl/vault-ca.pem',
   },
   scope: { label: 'Scope' },
   audience: {
     label: 'Audience',
-    hint: 'Whom the tokens are for, which the provider checks.',
+    hint: 'Must match what the provider expects.',
     example: 'https://service.example.com',
   },
 };
@@ -118,63 +116,42 @@ const SCOPE_TEXTS: Record<
 > = {
   [ConnectionIdentityScope.dag]: {
     label: 'One DAG',
-    hint: 'The provider trusts each DAG by the path of its file, so each one needs a setup.',
+    hint: 'Each DAG needs its own setup.',
   },
   [ConnectionIdentityScope.namespace]: {
     label: 'One namespace',
-    hint: 'The provider trusts every DAG of the namespace, or of the workspace while namespaces are off.',
+    hint: 'Trusts every DAG in the namespace, or in the workspace if namespaces are off.',
   },
   [ConnectionIdentityScope.server]: {
     label: 'The whole server',
-    hint: 'The provider trusts every DAG of this server.',
+    hint: 'Trusts every DAG on this server.',
   },
 };
-
-/** The providers whose role trusts a single sub, and so one DAG of a scope. */
-const ONE_SUB_PER_ROLE: ReadonlySet<ConnectionProviderName> = new Set([
-  ConnectionProviderName.aws,
-  ConnectionProviderName.vault,
-]);
 
 /** The name of scope, which a newer server may have added. */
 export function scopeLabel(scope: ConnectionIdentityScope): string {
   return SCOPE_TEXTS[scope]?.label ?? scope;
 }
 
-/** What provider trusts with scope, as a key of the static messages. */
-export function scopeHint(
-  provider: ConnectionProviderName | null | undefined,
-  scope: ConnectionIdentityScope
-): string {
-  if (
-    scope === ConnectionIdentityScope.dag &&
-    provider &&
-    ONE_SUB_PER_ROLE.has(provider)
-  ) {
-    return 'The role trusts one DAG, by the path of its file. For several DAGs, use the scope “One namespace”, or a connection with a role of its own for each DAG.';
-  }
+/** What a provider trusts with scope, as a key of the static messages. */
+export function scopeHint(scope: ConnectionIdentityScope): string {
   return SCOPE_TEXTS[scope].hint;
 }
 
 /**
- * Whom a trust really covers, as a key of the static messages. It holds for
- * every setup while the server runs steps on its own host.
+ * Whom a trust really covers, as a key of the static messages. A server and
+ * its workers are one trust domain, so a trust on a sub does not separate the
+ * DAG authors on one server.
  */
 export const TRUST_BOUNDARY_TEXT =
-  'While steps run on the host of the Dagu server, DAG authors can mint a token with any sub. A condition on one DAG or one namespace binds them only when every run goes to workers.';
+  'Anyone who can write DAGs on this server can use this identity. To separate teams, use separate servers.';
 
 /** Why there is no setup, as keys of the static messages. */
 export const SETUP_ERROR_TEXTS: Record<IdentitySetupErrorCode, string> = {
   [IdentitySetupErrorCode.not_connected]:
-    'This server is not connected to Dagu Cloud, which publishes its keys to the clouds that check the tokens. Connect it on the page “Plan & features”. A free license is enough; an offline license does not connect a server.',
+    'This server is not connected to Dagu Cloud. An admin can connect it with a free license.',
   [IdentitySetupErrorCode.no_key]:
-    'This server has no signing key yet, and the setup for this provider must hold it. Someone who may create connections here, such as a manager or an admin, creates the key by opening this setup.',
-};
-
-/** What to know of a sub, as keys of the static messages. */
-export const SETUP_NOTE_TEXTS: Record<IdentitySetupNoteCode, string> = {
-  [IdentitySetupNoteCode.inline_subject]:
-    'The sub holds only the name of this DAG, since its file is outside the DAG directory. Anyone who may run an inline spec in this namespace can give it the same name, and its run gets the same sub. For a sub that names the file, keep the file itself in the DAG directory, not a link to it.',
+    'This server has no signing key yet. Ask a manager or an admin to open this page.',
 };
 
 /** The scope of the tokens for target, which a provider's default completes. */

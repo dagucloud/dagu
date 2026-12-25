@@ -302,7 +302,11 @@ func runStart(ctx *Context, args []string) error {
 		}
 
 		// Load parameters and DAG
-		dag, params, err = loadDAGWithParams(ctx, args, isSubDAGRun)
+		var loadOpts []spec.LoadOption
+		if len(selection.steps) > 0 || selection.reuseFrom != "" {
+			loadOpts = append(loadOpts, spec.DeferAllParamEvals())
+		}
+		dag, params, err = loadDAGWithParams(ctx, args, isSubDAGRun, loadOpts...)
 		if err != nil {
 			return err
 		}
@@ -761,12 +765,13 @@ func executeDAGRun(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions) er
 
 // withDAGRunAgent opens the log file of a DAG run, builds the agent that runs
 // it, and calls run with both.
-func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, run func(*agent.Agent, *os.File) error) error {
+func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, run func(*agent.Agent, *os.File) error) (err error) {
 	logFile, err := ctx.OpenLogFile(d, dagRunID)
 	if err != nil {
 		return fmt.Errorf("failed to initialize log file for DAG %s: %w", d.Name, err)
 	}
 	defer func() {
+		ctx.runFailed(err, logFile)
 		_ = logFile.Close()
 	}()
 
@@ -789,7 +794,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 	queuedRun := opts.workerID != "local"
 
 	as := ctx.runtimeStores()
-	extraEnvs, err := opts.prepareTools(ctx, d)
+	toolEnvs, err := opts.prepareTools(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -810,7 +815,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 		opts.withTestOptions(agent.Options{
 			ParentDAGRun:             opts.parent,
 			ProgressDisplay:          shouldEnableProgress(ctx),
-			ExtraEnvs:                extraEnvs,
+			ToolEnvs:                 toolEnvs,
 			WorkerID:                 opts.workerID,
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
 			QueuedRun:                queuedRun,
@@ -980,10 +985,10 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	case opts.retried != nil:
 		operation = dispatch.DispatchOperationRetry
 		taskOpts = append(taskOpts, retryTaskOptions(opts)...)
-	case len(d.Params) > 0:
+	default:
 		// The worker loads the definition again, so a new run carries the
 		// params it was started with.
-		taskOpts = append(taskOpts, executor.WithTaskParams(strings.Join(spec.QuoteRuntimeParams(d.Params, d.ParamDefs), " ")))
+		taskOpts = append(taskOpts, executor.WithTaskParams(spec.StartParams(d)))
 	}
 
 	task := executor.CreateTask(

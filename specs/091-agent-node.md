@@ -2827,7 +2827,8 @@ leaves the files.
 ### No worker that runs `agent.run`
 
 A run bound to a worker node keeps its admission rules ([Spec 089](089-node-targeting.md)), and
-fails at once when that worker does not run `agent.run`. Another run whose matching workers run
+fails at once when that worker is up and does not run `agent.run`. A queued run of a worker that
+fell silent stays queued, as Spec 089 says. Another run whose matching workers run
 every other consumer of its connections ([Spec 094](094-ai-gateway.md#version-check)) but not
 `agent.run` follows the rules for a run with no matching worker: the coordinator holds a direct
 dispatch for `coordinator.worker_wait_timeout`, or refuses it at once when the timeout is 0, and a

@@ -96,6 +96,11 @@ service CoordinatorService {
   // coordinator's connection store.
   rpc ResolveConnectionToken (ResolveConnectionTokenRequest) returns (ResolveConnectionTokenResponse);
 
+  // AdmitIdentities fails when a run on a worker cannot get a token of an
+  // identity that its DAG uses (Spec 116). It comes before the run's first
+  // secret and step, and readies the server's keys for the verifiers.
+  rpc AdmitIdentities (AdmitIdentitiesRequest) returns (AdmitIdentitiesResponse);
+
   // MintIdentityToken answers a new token of an identity that the DAG of a
   // run on a worker names (Spec 116), with the identity's settings. Every
   // claim comes from the coordinator's records of the run.
@@ -966,6 +971,21 @@ message ConnectionBinding {
   IdentityTarget identity = 9;         // Settings of an identity connection; unset for other providers
 }
 
+// AdmitIdentitiesRequest names a run that the worker holds, which may not have
+// reported a status yet. The fields are those of MintIdentityTokenRequest.
+message AdmitIdentitiesRequest {
+  string worker_id = 1;
+  string attempt_key = 2;
+  string attempt_id = 3;
+  string claim_token = 4;
+  string dag_name = 5;
+  string dag_run_id = 6;
+  repeated DAGCall calls = 7;
+}
+
+message AdmitIdentitiesResponse {
+}
+
 // MintIdentityTokenRequest names an identity of a run that the worker holds,
 // and what uses it. It selects among the coordinator's records and gives no
 // claim.
@@ -984,17 +1004,13 @@ message MintIdentityTokenRequest {
   string provider = 8;   // Provider of an inline identity; ignored with connection
   string step_name = 9;  // Step that gets the token; empty for a secret
   int32 step_retry = 10; // Retry count of the step
-  // When true, answer the target alone, once a token for the request could be
-  // minted. The run may not have started, so neither its status nor
-  // step_retry counts.
-  bool check_only = 11;
   // The calls that lead from the attempt's run to dag_run_id, for a child run
   // in the process of the attempt.
-  repeated DAGCall calls = 12;
+  repeated DAGCall calls = 11;
 }
 
 message MintIdentityTokenResponse {
-  string token = 1; // Empty in a check-only answer, as is all but target
+  string token = 1;
   int64 lifetime_seconds = 2; // Lifetime left, rounded down
   string token_id = 3;        // The token's jti
   string issuer = 4;

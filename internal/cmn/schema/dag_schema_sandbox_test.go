@@ -34,3 +34,35 @@ func TestDAGSchemaSandboxName(t *testing.T) {
 		require.Error(t, validate(named(name)), name)
 	}
 }
+
+// The memory of a sandbox is at least 64MiB, as the loader checks it.
+func TestDAGSchemaSandboxMemory(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	validate := func(memory string) error {
+		return resolved.Validate(mustParseYAMLDocument(t, "steps:\n  - run: ls\n    sandbox: {image: 'node:22', memory: "+memory+"}\n"))
+	}
+	for _, memory := range []string{"64MiB", "70MiB", "100MiB", "4096MiB", "1GiB"} {
+		require.NoError(t, validate(memory), memory)
+	}
+	for _, memory := range []string{"63MiB", "6MiB", "10MiB", "0GiB", "64MB"} {
+		require.Error(t, validate(memory), memory)
+	}
+}
+
+// true is an object without keys, and an object needs no image, on a DAG and
+// on a step. false runs a step on the host, and is not valid on a DAG.
+func TestDAGSchemaSandboxForms(t *testing.T) {
+	t.Parallel()
+
+	resolved := mustResolveDAGSchema(t)
+	for _, doc := range []string{
+		"sandbox: true\nsteps:\n  - run: ls\n",
+		"sandbox: {name: dev}\nsteps:\n  - run: ls\n    sandbox: true\n  - run: ls\n    sandbox: false\n",
+		"steps:\n  - run: ls\n    sandbox: {network: ['*', 'host.internal:5432']}\n",
+	} {
+		require.NoError(t, resolved.Validate(mustParseYAMLDocument(t, doc)), doc)
+	}
+	require.Error(t, resolved.Validate(mustParseYAMLDocument(t, "sandbox: false\nsteps:\n  - run: ls\n")))
+}

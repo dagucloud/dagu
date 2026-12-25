@@ -23,14 +23,22 @@ import (
 )
 
 const (
-	staleThreshold = 4 * time.Second
-	retryInterval  = 250 * time.Millisecond
+	retryInterval = 250 * time.Millisecond
 	// startupAllowance covers scheduler startup on a loaded CI machine.
 	startupAllowance = 10 * time.Second
 
 	roleActive  = "active"
 	roleStandby = "standby"
 )
+
+// staleThreshold leaves the active scheduler three quarters of itself to
+// renew its lock, which a loaded Windows machine can hold up for seconds.
+var staleThreshold = func() time.Duration {
+	if runtime.GOOS == "windows" {
+		return 8 * time.Second
+	}
+	return 4 * time.Second
+}()
 
 type scheduler struct {
 	process *harness.Process

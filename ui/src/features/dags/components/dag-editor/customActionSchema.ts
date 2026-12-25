@@ -729,8 +729,8 @@ const BUILT_SCHEMAS_KEPT = 8;
 /**
  * The schema of the editor: the base schema with the legacy definitions, the
  * custom actions, the harnesses and the calendar names of the document, and
- * the connections of its workspace. The same inputs give the same schema
- * object, which the caller must not change.
+ * the connections of its workspace. The base schema is a dereferenced one. The
+ * same inputs give the same schema object, which the caller must not change.
  */
 export function buildAugmentedDAGSchema(
   baseSchema: JSONSchema,
@@ -877,38 +877,32 @@ function buildSchema(
     customActionDescriptions.push(action.description || 'Custom action.');
   }
 
-  if (legacyDefinitions.length > 0) {
-    definitions[localLegacyDefinitionSchemaDefinitionsKey] = {
-      definitions: legacyDefinitionDefinitions,
-    };
-  }
-  if (actions.length > 0) {
-    definitions[localCustomActionSchemaDefinitionsKey] = {
-      definitions: customActionDefinitions,
-    };
-  }
-
-  const resolved = dereferenceSchema(augmented);
-  const resolvedLegacyDefinitionRules =
-    dereferenceSchema({
-      definitions: {
+  // Only the parts that the document adds have references to resolve. The base
+  // is dereferenced already: to walk it again would copy each object that it
+  // shares at every use.
+  const added = dereferenceSchema({
+    definitions: {
+      ...(legacyDefinitions.length > 0 && {
         [localLegacyDefinitionSchemaDefinitionsKey]: {
           definitions: legacyDefinitionDefinitions,
         },
-      },
-      allOf: cloneJson(legacyDefinitionRules),
-    }).allOf ?? legacyDefinitionRules;
-  const resolvedCustomActionRules =
-    dereferenceSchema({
-      definitions: {
+      }),
+      ...(actions.length > 0 && {
         [localCustomActionSchemaDefinitionsKey]: {
           definitions: customActionDefinitions,
         },
-      },
-      allOf: cloneJson(customActionRules),
-    }).allOf ?? customActionRules;
+      }),
+    },
+    properties: {
+      legacy: { allOf: legacyDefinitionRules },
+      actions: { allOf: customActionRules },
+    },
+  });
+  Object.assign(definitions, added.definitions);
+  const resolvedLegacyDefinitionRules = added.properties?.legacy?.allOf ?? [];
+  const resolvedCustomActionRules = added.properties?.actions?.allOf ?? [];
 
-  for (const schema of collectStepSchemas(resolved)) {
+  for (const schema of collectStepSchemas(augmented)) {
     if (!isStepLikeSchema(schema)) {
       continue;
     }
@@ -923,5 +917,5 @@ function buildSchema(
     );
   }
 
-  return resolved;
+  return augmented;
 }

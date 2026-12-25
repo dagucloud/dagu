@@ -94,7 +94,7 @@ func (s *issuerServer) startCertificateWorker(t *testing.T) {
 
 	worker := s.runner.StartWithEnv([]string{
 		"DAGU_HOME=" + t.TempDir(), "DAGU_WORKER_INVITE=" + invite.Invite,
-		"DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY=true", "DAGU_EXPERIMENTAL_NAMESPACES=true",
+		"DAGU_EXPERIMENTAL_NAMESPACES=true",
 	},
 		"worker", "--worker.id=spec116-worker", "--worker.health-port=0", "--worker.labels=test=true", "--worker.coordinators="+address)
 	t.Cleanup(worker.Stop)
@@ -185,7 +185,7 @@ steps:
 	aws.mu.Lock()
 	for step, claims := range map[string]jwt.MapClaims{"call": called, "upload": aws.claims} {
 		for claim, want := range map[string]string{
-			"sub": vault.subjects[1], "dag": "load", "root_dag": "dag:nightly", "root_run_id": "nightly", "step": step,
+			"sub": vault.subjects[1], "dag": "dag:load", "root_dag": "dag:nightly", "root_run_id": "nightly", "step": step,
 		} {
 			assert.Equal(t, want, claims[claim], claim)
 		}

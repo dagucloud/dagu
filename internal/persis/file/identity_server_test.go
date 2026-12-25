@@ -28,10 +28,11 @@ func TestIdentityServerIssuer(t *testing.T) {
 		}
 	}
 	issuerOf := func(t *testing.T, cfg *config.Config) (issuer, serverID string, err error) {
-		server, err := file.NewServerStores(cfg).IdentityServer()
+		server := file.NewServerStores(cfg).IdentityServer()
+		serverID, err = server.ID()
 		require.NoError(t, err)
 		issuer, err = server.Issuer(t.Context())
-		return issuer, server.ID, err
+		return issuer, serverID, err
 	}
 
 	t.Run("Connected", func(t *testing.T) {

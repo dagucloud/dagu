@@ -8,6 +8,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -48,37 +50,33 @@ type remoteIdentities struct {
 
 var _ identity.Admission = (*remoteIdentities)(nil)
 
-// Admit checks each identity that the DAG uses on the coordinator, whose
-// records also name the attempt. The coordinator sends the server's keys to
-// Dagu Cloud with the first check.
+// Admit asks the coordinator, whose records also name the attempt.
 func (s *remoteIdentities) Admit(ctx context.Context, _ string) error {
-	providers := make(map[string]ir.IdentityProvider)
-	var errs []error
-	for _, use := range s.dag.UsedIdentities() {
-		req := identity.TokenRequest{Connection: use.Identity.Connection, Step: use.Step}
-		if use.Identity.Target != nil {
-			req.Provider = string(use.Identity.Target.Provider)
-		}
-		_, target, err := s.ask(ctx, req, true)
-		if errors.Is(err, errIdentityCoordinatorUpgrade) {
-			return err
-		}
-		if err != nil {
-			errs = append(errs, err)
-		}
-		providers[req.Connection] = target.Provider
+	err := s.client.AdmitIdentities(ctx, s.owner, &coordinatorv1.AdmitIdentitiesRequest{
+		WorkerId: s.run.WorkerID, AttemptKey: s.run.AttemptKey, AttemptId: s.run.AttemptID, ClaimToken: s.claimToken,
+		DagName: s.dag.Name, DagRunId: s.dagRunID, Calls: convert.DAGCallsToProto(s.calls),
+	})
+	if err != nil {
+		return coordinatorIdentityError(err)
 	}
-	if err := errors.Join(errs...); err != nil {
-		return err
-	}
-	return identity.CheckProviders(s.dag, func(name string) (ir.IdentityProvider, error) { return providers[name], nil })
+	return nil
 }
 
 func (s *remoteIdentities) Token(ctx context.Context, req identity.TokenRequest) (*identity.Token, error) {
 	sent := s.now()
-	resp, target, err := s.ask(ctx, req, false)
+	name := cmp.Or(req.Connection, req.Provider)
+	resp, err := s.client.MintIdentityToken(ctx, s.owner, &coordinatorv1.MintIdentityTokenRequest{
+		WorkerId: s.run.WorkerID, AttemptKey: s.run.AttemptKey, AttemptId: s.run.AttemptID, ClaimToken: s.claimToken,
+		DagName: s.dag.Name, DagRunId: s.dagRunID, Calls: convert.DAGCallsToProto(s.calls),
+		Connection: req.Connection, Provider: req.Provider,
+		StepName: req.Step, StepRetry: int32(req.StepRetry), //nolint:gosec // A retry count is small.
+	})
 	if err != nil {
-		return nil, err
+		return nil, identityTokenError(name, err)
+	}
+	target, err := convert.ProtoToIdentityTarget(resp.GetTarget())
+	if err != nil {
+		return nil, fmt.Errorf("identity %q: the coordinator answered settings that this worker cannot use: %w", name, err)
 	}
 	return &identity.Token{
 		Value: resp.GetToken(),
@@ -93,38 +91,26 @@ func (s *remoteIdentities) Token(ctx context.Context, req identity.TokenRequest)
 	}, nil
 }
 
-// ask sends req to the coordinator and returns its answer with the settings of
-// the identity. An answer to a check holds no token.
-func (s *remoteIdentities) ask(ctx context.Context, req identity.TokenRequest, checkOnly bool) (*coordinatorv1.MintIdentityTokenResponse, ir.IdentityTarget, error) {
-	name := cmp.Or(req.Connection, req.Provider)
-	resp, err := s.client.MintIdentityToken(ctx, s.owner, &coordinatorv1.MintIdentityTokenRequest{
-		WorkerId: s.run.WorkerID, AttemptKey: s.run.AttemptKey, AttemptId: s.run.AttemptID, ClaimToken: s.claimToken,
-		DagName: s.dag.Name, DagRunId: s.dagRunID,
-		Connection: req.Connection, Provider: req.Provider,
-		StepName: req.Step, StepRetry: int32(req.StepRetry), //nolint:gosec // A retry count is small.
-		CheckOnly: checkOnly,
-		Calls:     convert.DAGCallsToProto(s.calls),
-	})
-	if err != nil {
-		return nil, ir.IdentityTarget{}, identityTokenError(name, err)
-	}
-	target, err := convert.ProtoToIdentityTarget(resp.GetTarget())
-	if err != nil {
-		return nil, ir.IdentityTarget{}, fmt.Errorf("identity %q: the coordinator answered settings that this worker cannot use: %w", name, err)
-	}
-	return resp, target, nil
-}
-
 // identityTokenError names the identity called name in the coordinator's
 // error.
 func identityTokenError(name string, err error) error {
+	err = coordinatorIdentityError(err)
+	if strings.Contains(err.Error(), strconv.Quote(name)) {
+		return err
+	}
+	return fmt.Errorf("identity %q: %w", name, err)
+}
+
+// coordinatorIdentityError returns err with the coordinator's own words when it
+// answered.
+func coordinatorIdentityError(err error) error {
 	st, ok := status.FromError(err)
 	switch {
 	case !ok:
-		return fmt.Errorf("identity %q: %w", name, err)
+		return err
 	case st.Code() == codes.Unimplemented:
-		return fmt.Errorf("identity %q: %w", name, errIdentityCoordinatorUpgrade)
+		return errIdentityCoordinatorUpgrade
 	default:
-		return errors.New(naming("identity", name, st.Message()))
+		return errors.New(st.Message())
 	}
 }

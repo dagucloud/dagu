@@ -242,12 +242,13 @@ func executeDAGWithRunID(
 	dagRunID string,
 	opts runOptions,
 	preparedAttempt dagrun.Attempt,
-) error {
+) (err error) {
 	logFile, err := ctx.OpenLogFile(dag, dagRunID)
 	if err != nil {
 		return fmt.Errorf("failed to initialize log file: %w", err)
 	}
 	defer func() {
+		ctx.runFailed(err, logFile)
 		_ = logFile.Close()
 	}()
 
@@ -270,7 +271,7 @@ func executeDAGWithRunID(
 	}
 
 	as := ctx.runtimeStores()
-	extraEnvs, err := prepareDAGTools(ctx, dag)
+	toolEnvs, err := prepareDAGTools(ctx, dag)
 	if err != nil {
 		return err
 	}
@@ -286,7 +287,7 @@ func executeDAGWithRunID(
 		dr,
 		agent.Options{
 			Dry:                      false,
-			ExtraEnvs:                extraEnvs,
+			ToolEnvs:                 toolEnvs,
 			AttemptID:                agentAttemptID("", preparedAttempt),
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,

@@ -596,6 +596,7 @@ var metadataParamsEnvStage = transformStage{
 	dagField("param_schema", buildParamSchema, func(out *ir.DAG, v json.RawMessage) { out.ParamSchema = v }),
 	dagField("params_json", buildParamsJSON, func(out *ir.DAG, v string) { out.ParamsJSON = v }),
 	dagField("deferred_params", buildDeferredParams, func(out *ir.DAG, v []string) { out.DeferredParams = v }),
+	dagField("evaluated_params", buildEvaluatedParams, func(out *ir.DAG, v []string) { out.EvaluatedParams = v }),
 	dagField("accepted_params", buildAcceptedParams, func(out *ir.DAG, v []string) { out.AcceptedParams = v }),
 	dagField("env", buildEnvs, func(out *ir.DAG, v []string) { out.Env = v }),
 }
@@ -664,6 +665,7 @@ var fullRetentionStage = transformStage{
 
 var fullExecutionDefaultsStage = transformStage{
 	dagField("shell", buildShell, func(out *ir.DAG, v string) { out.Shell = v }),
+	dagField("shell", buildShellDefaulted, func(out *ir.DAG, v bool) { out.ShellDefaulted = v }),
 	dagField("shell_args", buildShellArgs, func(out *ir.DAG, v []string) { out.ShellArgs = v }),
 	dagField("working_dir", buildWorkingDir, func(out *ir.DAG, v string) { out.WorkingDir = v }),
 	dagField("container", buildContainer, func(out *ir.DAG, v *ir.Container) { out.Container = v }),
@@ -783,6 +785,7 @@ func (s *dagBuildState) prepareParamEnvStage() {
 	if len(buildEnv) > 0 {
 		baseScope = baseScope.WithEntries(buildEnv, cmnvalue.EnvSourceDotEnv)
 	}
+	baseScope = baseScope.WithMaskedSecrets(s.envSecretMasks(baseScope))
 	var consts map[string]any
 	if s.ctx.baseDAG != nil && len(s.ctx.baseDAG.Consts) > 0 {
 		consts = maps.Clone(s.ctx.baseDAG.Consts)
@@ -794,6 +797,25 @@ func (s *dagBuildState) prepareParamEnvStage() {
 		consts:   consts,
 	}
 	s.ctx.paramsState = &paramsState{}
+}
+
+// envSecretMasks labels the value of each variable that an env secret reads.
+func (s *dagBuildState) envSecretMasks(scope *cmnvalue.EnvScope) map[string]string {
+	masks := make(map[string]string)
+	add := func(provider, key string) {
+		if value, ok := scope.Get(key); ok && provider == "env" {
+			masks["env-secret:"+key] = value
+		}
+	}
+	for _, secret := range s.spec.Secrets {
+		add(secret.Provider, secret.Key)
+	}
+	if s.ctx.baseDAG != nil {
+		for _, secret := range s.ctx.baseDAG.Secrets {
+			add(secret.Provider, secret.Key)
+		}
+	}
+	return masks
 }
 
 func (s *dagBuildState) runFieldStages() {
@@ -992,9 +1014,13 @@ func (s *dagBuildState) newPlacementResolver() (cmnvalue.Resolver, context.Conte
 }
 
 func (s *dagBuildState) resolveWorkerSelector() {
-	if s.ctx.opts.Has(buildFlagNoEval) ||
-		s.ctx.opts.Has(buildFlagDeferWorkerSelector) ||
-		len(s.result.WorkerSelector) == 0 {
+	if len(s.result.WorkerSelector) == 0 {
+		return
+	}
+	if s.ctx.opts.Has(buildFlagNoEval) || s.ctx.opts.Has(buildFlagDeferWorkerSelector) {
+		for k, v := range s.result.WorkerSelector {
+			s.result.Unplaced = s.result.Unplaced || cmnvalue.HasAnyReference(k) || cmnvalue.HasAnyReference(v)
+		}
 		return
 	}
 
@@ -1010,6 +1036,10 @@ func (s *dagBuildState) resolveWorkerSelector() {
 		resolvedVal, err := resolver.String(evalCtx, v, field)
 		if err != nil {
 			s.errs = append(s.errs, ir.NewValidationError("worker_selector", v, err))
+			return
+		}
+		if s.placementWaitsForCall(k, v, resolvedKey, resolvedVal) {
+			s.result.Unplaced = true
 			return
 		}
 		key := strings.TrimSpace(resolvedKey)
@@ -1028,6 +1058,16 @@ func (s *dagBuildState) resolveWorkerSelector() {
 	s.result.WorkerSelector = resolved
 }
 
+// placementWaitsForCall reports whether a queue or worker selector, given as
+// written and as resolved, reads a param that waits for its eval. In a DAG after
+// the first of a file, the field then stays as written: the call that runs the
+// DAG resolves it.
+func (s *dagBuildState) placementWaitsForCall(texts ...string) bool {
+	return s.ctx.index > 0 && slices.ContainsFunc(texts, func(text string) bool {
+		return readsParams(text, s.result.DeferredParams)
+	})
+}
+
 // resolveQueue sets the queue the run is admitted to. An explicit override
 // replaces the field, a literal name stays as written, and a name that reads
 // values resolves like the worker selector unless the load defers it.
@@ -1042,6 +1082,7 @@ func (s *dagBuildState) resolveQueue() {
 		return
 	}
 	if s.ctx.opts.Has(buildFlagDeferQueue) {
+		s.result.Unplaced = true
 		return
 	}
 	// A name no run can pass leaves every run's queue unresolved, so the
@@ -1051,6 +1092,7 @@ func (s *dagBuildState) resolveQueue() {
 		return
 	}
 	if s.ctx.opts.Has(buildFlagNoEval) {
+		s.result.Unplaced = true
 		return
 	}
 
@@ -1058,6 +1100,10 @@ func (s *dagBuildState) resolveQueue() {
 	resolved, err := resolver.String(evalCtx, raw, cmnvalue.WorkflowField("queue"))
 	if err != nil {
 		s.errs = append(s.errs, ir.NewValidationError("queue", raw, err))
+		return
+	}
+	if s.placementWaitsForCall(raw, resolved) {
+		s.result.Unplaced = true
 		return
 	}
 	resolved = strings.TrimSpace(resolved)
@@ -1500,9 +1546,10 @@ func (s *dagBuildState) validateResult() {
 		s.errs = append(s.errs, validateNodeRequired(s.result)...)
 		s.errs = append(s.errs, validateNodeCommandSteps(s.result)...)
 		s.errs = append(s.errs, validateStepTrust(s.result, s.spec.Env)...)
-		// A DAG can still replace the identity or the settings of its base
-		// config.
+		// A DAG can still replace the identity, the steps, or the settings of
+		// its base config.
 		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
+			s.errs = append(s.errs, validateForeachIdentities(s.result)...)
 			s.errs = append(s.errs, validateS3Identities(s.result)...)
 		}
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
@@ -1534,6 +1581,13 @@ func (s *dagBuildState) capturePresolvedBuildEnv() {
 	if len(s.ctx.envScope.buildEnv) > 0 {
 		s.result.PresolvedBuildEnv = maps.Clone(s.ctx.envScope.buildEnv)
 	}
+}
+
+func (s *dagBuildState) keepGivenParams() {
+	if params := s.ctx.opts.Parameters; params != "" {
+		s.result.GivenParams = append(s.result.GivenParams, params)
+	}
+	s.result.GivenParams = append(s.result.GivenParams, s.ctx.opts.ParametersList...)
 }
 
 func (s *dagBuildState) markEnvEvaluated() {
@@ -1573,6 +1627,7 @@ func (d *dag) build(ctx buildContext) (*ir.DAG, error) {
 	state.validateDates()
 	state.resolveWorkerSelector()
 	state.resolveQueue()
+	state.keepGivenParams()
 	state.markEnvEvaluated()
 	state.buildActionGraph()
 	state.collectCredentialRefs()
@@ -1599,6 +1654,8 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 		return nil, err
 	}
 	inheritSSHAuth(effective, base, current)
+	effective.Unplaced = false // The load of current resolves what it inherits.
+	inheritShell(effective, base, current, currentSpec)
 	effective.Params = mergeInheritedParams(base.Params, current.Params)
 	effective.AcceptedParams = current.AcceptedParams
 	applyHistoryRetentionOverride(effective, currentSpec.HistRetentionDays != nil, currentSpec.HistRetentionRuns != nil)
@@ -1637,6 +1694,25 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 
 	return effective, nil
+}
+
+// inheritShell sets the shell of effective, the merge of base and current. The
+// default shell of the host, which a DAG without a shell gets, does not replace
+// a shell that base chooses. The arguments that base gives its shell do not
+// apply to a shell that current chooses, even if that is the default one.
+func inheritShell(effective, base, current *ir.DAG, currentSpec *dag) {
+	if !currentSpec.Shell.IsZero() {
+		effective.Shell = current.Shell
+		effective.ShellDefaulted = current.ShellDefaulted
+		if !base.ShellDefaulted {
+			effective.ShellArgs = current.ShellArgs
+		}
+		return
+	}
+	effective.ShellDefaulted = base.ShellDefaulted
+	if !base.ShellDefaulted {
+		effective.Shell = base.Shell
+	}
 }
 
 // smtpSignsInWithToken reports whether cfg signs in with an OAuth token, so
@@ -2621,6 +2697,8 @@ type paramsResult struct {
 	ParamsJSON    string // JSON representation of resolved params (original payload when provided as JSON)
 	// DeferredParams names the params whose eval waits for the run.
 	DeferredParams []string
+	// EvaluatedParams names the params whose eval ran.
+	EvaluatedParams []string
 	// AcceptedParams holds the value of ir.DAG.AcceptedParams.
 	AcceptedParams []string
 }
@@ -2636,6 +2714,12 @@ func buildParams(ctx buildContext, d *dag) ([]string, error) {
 		ctx.envScope.params = paramValuesFromResult(result)
 		ctx.envScope.paramsJSON = result.ParamsJSON
 		ctx.envScope.acceptedParams = result.AcceptedParams
+		ctx.envScope.deferredParams = result.DeferredParams
+		for _, def := range result.ParamDefs {
+			if def.Eval != "" {
+				ctx.envScope.evalParams = append(ctx.envScope.evalParams, def.Name)
+			}
+		}
 		if len(result.Params) > 0 {
 			paramVars := make(map[string]string, len(result.Params))
 			for _, p := range result.Params {
@@ -2714,6 +2798,14 @@ func buildDeferredParams(ctx buildContext, d *dag) ([]string, error) {
 	return result.DeferredParams, nil
 }
 
+func buildEvaluatedParams(ctx buildContext, d *dag) ([]string, error) {
+	result, err := parseParamsInternal(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	return result.EvaluatedParams, nil
+}
+
 func buildAcceptedParams(ctx buildContext, d *dag) ([]string, error) {
 	result, err := parseParamsInternal(ctx, d)
 	if err != nil {
@@ -2757,11 +2849,7 @@ func parseDAGRetryInterval(v any) (time.Duration, string, error) {
 	if v == nil {
 		return 60 * time.Second, "", nil
 	}
-	interval, intervalStr, err := parseConcreteDAGRetryInt("retry_policy.interval_sec", v, false)
-	if err != nil {
-		return 0, "", err
-	}
-	return time.Second * time.Duration(interval), intervalStr, nil
+	return parseDAGRetrySeconds("retry_policy.interval_sec", v)
 }
 
 func parseDAGRetryBackoff(v any) (float64, error) {
@@ -2776,11 +2864,22 @@ func parseDAGRetryMaxInterval(v any) (time.Duration, error) {
 	if v == nil {
 		return time.Hour, nil
 	}
-	seconds, _, err := parseConcreteDAGRetryInt("retry_policy.max_interval_sec", v, false)
+	maxInterval, _, err := parseDAGRetrySeconds("retry_policy.max_interval_sec", v)
+	return maxInterval, err
+}
+
+// parseDAGRetrySeconds parses a DAG retry policy field given in positive
+// seconds. The string it returns is the field's value when given as a string.
+func parseDAGRetrySeconds(fieldName string, v any) (time.Duration, string, error) {
+	seconds, raw, err := parseConcreteDAGRetryInt(fieldName, v, false)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return time.Second * time.Duration(seconds), nil
+	d, err := ir.DurationFromSeconds(int64(seconds))
+	if err != nil {
+		return 0, "", ir.NewValidationError(fieldName, v, err)
+	}
+	return d, raw, nil
 }
 
 func parseDAGRetryLimit(v any) (int, error) {
@@ -3007,6 +3106,12 @@ func buildShell(ctx buildContext, d *dag) (string, error) {
 		return "", err
 	}
 	return result.Shell, nil
+}
+
+// buildShellDefaulted reports that the DAG chooses no shell, so that
+// parseShellInternal gives it the default shell of the host.
+func buildShellDefaulted(_ buildContext, d *dag) (bool, error) {
+	return d.Shell.Command() == "", nil
 }
 
 func buildShellArgs(ctx buildContext, d *dag) ([]string, error) {
@@ -3982,11 +4087,11 @@ func buildHarness(ctx buildContext, d *dag) (*ir.HarnessConfig, error) {
 	}, nil
 }
 
-func buildSecrets(ctx buildContext, d *dag) ([]secretref.Ref, error) {
+func buildSecrets(_ buildContext, d *dag) ([]secretref.Ref, error) {
 	if len(d.Secrets) == 0 {
 		return nil, nil
 	}
-	return parseSecretRefs(ctx, d)
+	return parseSecretRefs(d)
 }
 
 func buildTools(_ buildContext, d *dag) (*ir.ToolConfig, error) {

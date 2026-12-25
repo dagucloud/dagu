@@ -243,7 +243,7 @@ func newServer(t *testing.T) *server {
 	s := &server{
 		t: t, keys: &identitytest.KeyStore{}, cloud: &fakeCloud{},
 		identity: identity.Server{
-			ID: serverID, CloudURL: cloudURL,
+			ID: identitytest.ServerID(serverID), CloudURL: cloudURL,
 			Licensed: func(context.Context) (bool, error) { return true, nil },
 		},
 		state: &memory{}, audit: &auditLog{}, log: &bytes.Buffer{},
@@ -658,7 +658,7 @@ func TestRestoredDataDirectory(t *testing.T) {
 			// to replace it, and then names the fresh key.
 			restored := s.published()[0]
 			require.Contains(t, status.Error, "allow the new key "+restored)
-			assert.Contains(t, status.Error, "'dagu identity rotate --activate --now'")
+			assert.Contains(t, status.Error, "'dagu identity rotate replace'")
 			s.rotate(replaceAll)
 			uploader.KeysChanged()
 			synctest.Wait()
@@ -1009,6 +1009,30 @@ func TestCheckActivationUnreadable(t *testing.T) {
 			require.ErrorIs(t, cloudidentity.New(cfg).CheckActivation(t.Context()), errUnreadable)
 		})
 	}
+}
+
+// The issuer holds the server ID, so the keys wait until it can be read.
+func TestServerIDUnreadable(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := newServer(t)
+		var readable atomic.Bool
+		s.identity.ID = func() (string, error) {
+			if !readable.Load() {
+				return "", errUnreadable
+			}
+			return serverID, nil
+		}
+		_, stop := s.start()
+		defer stop()
+		assert.Empty(t, s.cloud.got())
+		assert.Contains(t, s.log.String(), errUnreadable.Error())
+
+		readable.Store(true)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		assert.Len(t, s.cloud.got(), 1)
+	})
 }
 
 // The first token is minted by a run, and is of no use before Dagu Cloud has

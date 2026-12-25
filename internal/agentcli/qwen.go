@@ -54,6 +54,10 @@ func init() {
 			GatewayMissed: qwenGatewayMissed,
 			ToolCalls:     streamCalls,
 		},
+		Sandbox: &Sandbox{
+			Unattended: map[string]any{"yolo": true},
+			Permission: Refusal{"yolo", "approvalmode", "allowedtools"},
+		},
 	})
 }
 

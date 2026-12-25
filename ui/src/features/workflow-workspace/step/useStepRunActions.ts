@@ -281,9 +281,8 @@ export function useStepRunActions(
       canRetryStep(details, node, {
         runDags: permissions.canRunDags,
         rootRunning,
-        root: run.details,
       }),
-    [details, permissions.canRunDags, rootRunning, run.details]
+    [details, permissions.canRunDags, rootRunning]
   );
 
   const can = useCallback(
@@ -613,8 +612,7 @@ export function useStepRunActions(
           dagRun: details,
           stepName: retryNode.step.name,
           failureId: retryNode.failureId,
-          parallelChild: retryGateOf(retryNode).parallelChild,
-          disabled: retryGateOf(retryNode).disabled,
+          refusal: retryGateOf(retryNode).reason,
           onRetried: () => void refreshHolder(),
         })
       : null,

@@ -37,6 +37,8 @@ type Plan struct {
 	// retrySelection holds the steps a step retry selected. It is nil for every
 	// other plan, which sets out to run all of its steps.
 	retrySelection map[int]struct{}
+	// graph decides which steps can start. Only the graph loop uses it.
+	graph *runGraph
 
 	// Adjacency lists (immutable after planning; exposed for unit tests)
 	DependencyMap map[int][]int // node ID -> list of dependency node IDs (upstream)
@@ -228,13 +230,19 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 // step, which build planning may have resolved, but takes the human-task
 // template so a reopened task resolves its prompt and artifacts again. A retry
 // that resumes a retrying node keeps its retry budget and its execution count,
-// which the repeat index and limit read.
+// which the repeat index and limit read. A step that calls a DAG keeps its child
+// runs until it starts or the runner ends it, so that a retry that never gets
+// there can be requested again for a step of a child.
 func resetStepRetryNode(node *Node, template ir.Step, resumeRetry bool) {
 	retryCount := node.GetRetryCount()
 	doneCount := node.GetDoneCount()
+	previous := node.State()
 	step := node.Step()
 	step.HumanTask = template.HumanTask
 	clearNodeForRetry(node, step)
+	if step.SubDAG != nil {
+		node.keepChildRuns(previous)
+	}
 	node.SetRetryCount(retryCount)
 	node.resumesRetry = resumeRetry
 	if resumeRetry {
@@ -625,19 +633,39 @@ func (p *Plan) routes(node *Node) []stepRoute {
 	return routes
 }
 
-// dependencyNames returns the names of the steps the named step depends on.
-func (p *Plan) dependencyNames(step string) []string {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	node := p.nodeByName[step]
-	if node == nil {
-		return nil
+// runGraph returns the graph that decides which steps can start. It is built on
+// first use, once planning has added every edge, from the restored statuses.
+func (p *Plan) runGraph(ctx context.Context) *runGraph {
+	if p.graph != nil {
+		return p.graph
 	}
-	names := make([]string, 0, len(p.DependencyMap[node.id]))
-	for _, id := range p.DependencyMap[node.id] {
-		names = append(names, p.nodeByID[id].Name())
+	steps := make(map[int]graphStep, len(p.nodes))
+	state := make(map[int]stepState, len(p.nodes))
+	for _, node := range p.nodes {
+		steps[node.id] = graphStep{
+			name:              node.Name(),
+			deps:              p.DependencyMap[node.id],
+			dependents:        p.DependantMap[node.id],
+			router:            node.Step().Router,
+			continueOnSkipped: node.ContinueOn().Skipped,
+		}
+		if s := node.State(); s.Status != ir.NodeNotStarted {
+			kept := s.StartedAt.IsZero() && (s.Status == ir.NodeAborted || s.Status == ir.NodeSkipped)
+			state[node.id] = stepState{started: !kept, kept: kept, outcome: nodeOutcome(ctx, node), notRoutedBy: s.NotRoutedBy}
+		}
 	}
-	return names
+	p.graph = newRunGraph(steps, state)
+	return p.graph
+}
+
+// showBlocked shows the given steps that the graph blocks as aborted or skipped,
+// all at once to a reader of the plan.
+func (p *Plan) showBlocked(ids []int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, id := range ids {
+		p.nodeByID[id].showBlocked(p.graph.state[id])
+	}
 }
 
 // Dependents returns the IDs of the nodes that depend on the given node.
@@ -712,6 +740,11 @@ type PlanNodeStates struct {
 	HasRejected   bool
 	HasFailed     bool
 	HasAborted    bool
+}
+
+// succeeded reports whether every node succeeded or was skipped.
+func (s PlanNodeStates) succeeded() bool {
+	return s == PlanNodeStates{}
 }
 
 // NodeStates returns which states the nodes are in.
@@ -819,6 +852,7 @@ func (p *Plan) NodeData() []NodeData {
 			// Queueing and reserving a slot are in-memory scheduling
 			// decisions. Crash repair must see the last execution.
 			ret[i].State.Status = ir.NodeFailed
+			ret[i].State.RetryQueued = true
 		}
 	}
 	return ret

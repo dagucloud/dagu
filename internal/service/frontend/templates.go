@@ -165,6 +165,7 @@ type funcsConfig struct {
 	GitSyncEnabled        func() bool
 	ConnectionsEnabled    bool
 	NamespacesEnabled     bool
+	SandboxEnabled        bool
 	WorkspaceStore        workspacepkg.Store
 
 	SetupRequiredChecker SetupRequiredChecker
@@ -263,6 +264,7 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 			return boolStr(cfg.ConnectionsEnabled)
 		},
 		"namespacesEnabled": func() string { return boolStr(cfg.NamespacesEnabled) },
+		"sandboxEnabled":    func() string { return boolStr(cfg.SandboxEnabled) },
 
 		"setupRequired": func() string {
 			if cfg.SetupRequiredChecker == nil {

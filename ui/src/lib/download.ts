@@ -69,7 +69,8 @@ export async function downloadFile(
   if (!response.ok) {
     // HTTP/2 has no status text.
     throw new Error(
-      `Download failed: ${response.statusText || response.status}`
+      (await refusalMessage(response)) ||
+        `Download failed: ${response.statusText || response.status}`
     );
   }
   const blob = await response.blob();
@@ -78,6 +79,16 @@ export async function downloadFile(
       .get('Content-Disposition')
       ?.match(/filename="(.+)"/)?.[1] || fallbackFilename;
   return downloadBlob(blob, filename);
+}
+
+/** The message of an API error, or undefined when response holds none. */
+async function refusalMessage(response: Response): Promise<string | undefined> {
+  try {
+    const { message } = await response.json();
+    return typeof message === 'string' ? message : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Requests a native browser download from a same-origin form endpoint. */

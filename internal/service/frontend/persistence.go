@@ -105,9 +105,9 @@ type Stores struct {
 	// workspace. It is nil while Connections is.
 	Cloud *cloudconn.Client
 	// Identity publishes and rotates the keys of the server's identity
-	// tokens. It is nil while workload identity is off.
+	// tokens.
 	Identity *identity.Publisher
-	// IdentityProber tests identity connections. It is nil while Identity is.
+	// IdentityProber tests identity connections.
 	IdentityProber *probe.Prober
 	// RecordConnectionStatus records a status change that this process
 	// made to a connection or an OAuth app.

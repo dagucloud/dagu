@@ -198,6 +198,7 @@ type JSONLReader struct {
 	columns      []string
 	nullValues   map[string]bool
 	headerRead   bool
+	started      bool  // Whether the first line has been read
 	firstRow     []any // Preserved first row when columns are auto-detected
 	firstRowRead bool  // Whether the preserved first row has been returned
 }
@@ -234,14 +235,10 @@ func (r *JSONLReader) ReadHeader() ([]string, error) {
 	}
 
 	// Read first line to determine column order
-	if !r.scanner.Scan() {
-		if err := r.scanner.Err(); err != nil {
-			return nil, fmt.Errorf("failed to read JSONL: %w", err)
-		}
-		return nil, io.EOF
+	line, err := r.nextLine()
+	if err != nil {
+		return nil, err
 	}
-
-	line := r.scanner.Text()
 	if line == "" {
 		return nil, fmt.Errorf("empty first line in JSONL")
 	}
@@ -283,13 +280,10 @@ func (r *JSONLReader) ReadRow() ([]any, error) {
 	// Read lines until we get a non-empty one (iterative, not recursive)
 	var line string
 	for {
-		if !r.scanner.Scan() {
-			if err := r.scanner.Err(); err != nil {
-				return nil, fmt.Errorf("failed to read JSONL: %w", err)
-			}
-			return nil, io.EOF
+		var err error
+		if line, err = r.nextLine(); err != nil {
+			return nil, err
 		}
-		line = r.scanner.Text()
 		if line != "" {
 			break
 		}
@@ -319,6 +313,23 @@ func (r *JSONLReader) ReadRow() ([]any, error) {
 	}
 
 	return row, nil
+}
+
+// nextLine returns the next line, or io.EOF at the end of the input. It drops
+// a byte order mark at the start of the input, as CSVReader.read does.
+func (r *JSONLReader) nextLine() (string, error) {
+	if !r.scanner.Scan() {
+		if err := r.scanner.Err(); err != nil {
+			return "", fmt.Errorf("failed to read JSONL: %w", err)
+		}
+		return "", io.EOF
+	}
+	line := r.scanner.Text()
+	if !r.started {
+		r.started = true
+		line = strings.TrimPrefix(line, textenc.UTF8BOM)
+	}
+	return line, nil
 }
 
 // decodeJSONLObject decodes one line as a JSON object. An integer becomes an

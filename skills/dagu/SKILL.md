@@ -12,6 +12,7 @@ Load only the reference file that matches the task.
 - Prefer `type: graph` for new DAGs. It supports both sequential flow via `depends:` and parallel flow.
 - Use an Agent DAG (`type: agent`) only when the step order cannot be written down in advance and an LLM must choose it. It requires `llm:` and a `tasks:` list stating when the run is finished. The model may select multiple distinct, independent actions in one turn; Dagu runs them concurrently up to `max_active_steps` (`0` is unlimited, `1` is serial). Same-batch actions cannot consume sibling outputs, while failures do not cancel siblings. `set_task_status` and `ask_user` must be called alone.
 - For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or namespace, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a model call with optional DAG tools, skills, and MCP servers; `agent.run` for a coding agent limited to the tools the step names, on any `harness.run` provider; and `harness.run` to give a CLI its own flags or its own sign-in.
+- For a step or a secret that needs AWS, Google Cloud, Azure, or Vault, prefer `identity` over stored cloud keys: the step gets credentials that last minutes. The provider must trust the server first, so check `references/identity.md`.
 - Use `type: build` only for local regular-file pipelines whose unchanged transformations should be reused across runs.
 - Prefer `id` on every step. Omit `name` unless the display label must differ from the step ID.
 - Prefer `dagu schema ...` and `dagu validate ...` over guessing field names or shapes.
@@ -222,6 +223,7 @@ Load only the file you need:
 - `references/context.md` when using `${context.*}` metadata references or declared step `outputs:`
 - `references/build.md` when creating or troubleshooting a `type: build` file workflow, path references, reuse decisions, or `--no-reuse`
 - `references/file-dependencies.md` when a DAG needs scripts, configuration, or other files from its working directory
+- `references/identity.md` when a step or a secret needs AWS, Google Cloud, Azure, Vault, or another service that accepts OIDC tokens and no cloud key should be stored in Dagu, or when a run with `identity` fails
 - `references/harnesses.md` only when the DAG invokes external CLI harnesses through `harness.run`
 - `references/coming-from-rundeck.md` when moving Rundeck nodes, node filters, or jobs that dispatch to nodes to Dagu inventories and steps with `nodes`
 - `references/coming-from-ansible.md` when moving Ansible inventories, plays, `serial`, `forks`, or `--limit` to Dagu inventories and steps with `nodes`

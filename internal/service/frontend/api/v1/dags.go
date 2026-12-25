@@ -2093,7 +2093,7 @@ func (a *API) startDAGRunWithOptions(ctx context.Context, dag *ir.DAG, opts star
 		}
 	}
 
-	return a.startPreparedDAGRunWithOptions(ctx, dag, opts, opts.params)
+	return a.startPreparedDAGRunWithOptions(ctx, dag, opts, spec.StartParams(dag))
 }
 
 func (a *API) startPreparedDAGRunWithOptions(
@@ -2375,9 +2375,6 @@ type enqueueRequest struct {
 
 func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest) error {
 	params, dagRunID := req.params, req.dagRunID
-	if err := launchParamsError(params); err != nil {
-		return err
-	}
 	resolvedDAG, err := spec.ResolveRuntimeParams(ctx, dag, params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig:    a.config.Paths.BaseConfig,
 		DAGsDir:       a.config.Paths.DAGsDir,
@@ -2409,6 +2406,11 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 		}
 	}
 
+	startParams := spec.StartParams(dag)
+	if err := launchParamsError(startParams); err != nil {
+		return err
+	}
+
 	// The checks read the queue resolved from the run's params.
 	if req.singleton {
 		if err := a.checkSingletonRunning(ctx, dag); err != nil {
@@ -2425,7 +2427,7 @@ func (a *API) enqueueDAGRun(ctx context.Context, dag *ir.DAG, req enqueueRequest
 		triggerTypeStr = req.triggerType.String()
 	}
 	opts := launcher.EnqueueOptions{
-		Params:         params,
+		Params:         startParams,
 		DAGRunID:       dagRunID,
 		NameOverride:   req.nameOverride,
 		TriggerType:    triggerTypeStr,

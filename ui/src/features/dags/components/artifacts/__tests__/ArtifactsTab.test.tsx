@@ -10,9 +10,10 @@ import {
 } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ConfigContext } from '@/contexts/ConfigContext';
 import { useClient } from '@/hooks/api';
 import ArtifactsTab from '../ArtifactsTab';
 
@@ -39,11 +40,13 @@ const dagRun = {
   artifactsAvailable: true,
 } as never;
 
-function renderArtifactsTab() {
+function renderArtifactsTab(run = dagRun) {
   return render(
-    <AppBarContext.Provider value={appBarValue}>
-      <ArtifactsTab dagRun={dagRun} artifactEnabled />
-    </AppBarContext.Provider>,
+    <ConfigContext.Provider value={{ apiURL: '/api/v1' } as never}>
+      <AppBarContext.Provider value={appBarValue}>
+        <ArtifactsTab dagRun={run} artifactEnabled />
+      </AppBarContext.Provider>
+    </ConfigContext.Provider>,
     { wrapper: ToastProvider }
   );
 }
@@ -109,6 +112,10 @@ function mockNavigationArtifacts({
 }
 
 describe('ArtifactsTab', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     clipboardWriteTextMock.mockResolvedValue(undefined);
@@ -505,10 +512,53 @@ describe('ArtifactsTab', () => {
     expect(await screen.findByRole('button', { name: 'Copy' })).toBeDisabled();
   });
 
-  it('says why a download failed and keeps the preview', async () => {
-    mockNavigationArtifacts({
-      download: { error: { message: 'artifact is gone' } },
+  // An artifact can be larger than the memory of Dagu Desktop: the page must
+  // not read it.
+  it.each([
+    [dagRun, 'example-dag/run-1'],
+    [
+      {
+        name: 'child',
+        dagRunId: 'sub-1',
+        rootDAGRunName: 'root dag',
+        rootDAGRunId: 'run-1',
+        parentDAGRunId: 'run-1',
+        artifactsAvailable: true,
+      } as never,
+      'root%20dag/run-1/sub-dag-runs/sub-1',
+    ],
+  ])('has the desktop app save an artifact (%#)', async (run, runPath) => {
+    const saveDownload = vi.fn(async () => 'saved');
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      saveDownload,
     });
+    mockNavigationArtifacts();
+    renderArtifactsTab(run);
+    await screen.findByText('contents of out/a.txt');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+
+    await waitFor(() =>
+      expect(saveDownload).toHaveBeenCalledExactlyOnceWith(
+        `${window.location.origin}/api/v1/dag-runs/${runPath}/artifacts/download?remoteNode=local&path=out%2Fa.txt`,
+        expect.anything(),
+        'a.txt'
+      )
+    );
+  });
+
+  it('says why a download failed and keeps the preview', async () => {
+    mockNavigationArtifacts();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: false,
+        status: 404,
+        json: async () => ({ message: 'artifact is gone' }),
+      }))
+    );
     renderArtifactsTab();
     await screen.findByText('contents of out/a.txt');
 

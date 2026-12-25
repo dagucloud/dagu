@@ -86,6 +86,32 @@ handler_on:
 	require.True(t, dag.HandlerOn.Exit.InheritsSandbox)
 }
 
+// true is an object without keys, on a DAG and on a step. Without image, the
+// DAG holds none, so that a named sandbox can be used as it is.
+func TestSandboxWithoutImage(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+sandbox: true
+steps:
+  - id: inherits
+    run: ls
+  - id: named
+    sandbox: { name: dev }
+    run: ls
+  - id: own
+    sandbox: true
+    run: ls
+`)
+	defaults := &ir.Sandbox{Exclude: []string{"node_modules", ".venv"}, CPUs: 2, Memory: 4 << 30, Disk: 20 << 30}
+	require.Equal(t, defaults, dag.Sandbox)
+	require.True(t, dag.Steps[0].InheritsSandbox)
+	named := *defaults
+	named.Name = "dev"
+	require.Equal(t, &named, dag.Steps[1].Sandbox)
+	require.Equal(t, defaults, dag.Steps[2].Sandbox)
+}
+
 // image and name take references as container.image does: a step output that
 // image reads orders the step after the step that sets it, also a step that
 // names the sandbox. A name with a reference is checked once it resolves.
@@ -177,6 +203,27 @@ func TestSandboxWarnsAboutBroadWorkingDir(t *testing.T) {
 	}
 }
 
+// A working directory that leads to a broad folder through a symbolic link
+// shares that folder, and gets the warning too.
+func TestSandboxWarnsThroughLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a symbolic link needs a privilege on Windows")
+	}
+	t.Parallel()
+
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	for name, warning := range map[string]string{home: "is the home folder", "/": "is the root folder"} {
+		link := filepath.Join(dir, filepath.Base(name)+"-link")
+		require.NoError(t, os.Symlink(name, link))
+
+		dag := loadSandboxed(t, sandboxedSteps(link, ""))
+		require.Len(t, dag.BuildWarnings, 1)
+		require.Contains(t, dag.BuildWarnings[0], warning)
+	}
+}
+
 // A relative working directory of a step is below the working directory of
 // the DAG, not of the process that loads it.
 func TestSandboxWarningIgnoresCurrentDir(t *testing.T) {
@@ -197,4 +244,21 @@ func sandboxedSteps(dagDir, stepDir string) string {
 		}
 	}
 	return yaml
+}
+
+// An entry of harnesses named opencode replaces the built-in CLI, so managed
+// is an option of the entry, and the step can have a sandbox.
+func TestSandboxHarnessNamedOpenCode(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+harnesses:
+  opencode: { binary: my-opencode }
+steps:
+  - id: a
+    sandbox: { image: "node:22" }
+    action: harness.run
+    with: { provider: opencode, managed: true, prompt: Fix it. }
+`)
+	require.Equal(t, "node:22", dag.Steps[0].Sandbox.Image)
 }

@@ -145,10 +145,7 @@ func addressedNamespace(ctx context.Context, cmd *cobra.Command, cfg *config.Con
 	name := namedNamespace(cmd)
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	if name != "" {
-		if strings.EqualFold(name, namespace.DefaultName) {
-			return defaultNamespace(), nil
-		}
-		p, err := registry.Get(ctx, name)
+		p, err := registeredNamespace(ctx, registry, name)
 		if errors.Is(err, namespace.ErrNotFound) {
 			return namespace.Namespace{}, unknownNamespaceError(cmd, name)
 		}
@@ -166,6 +163,15 @@ func addressedNamespace(ctx context.Context, cmd *cobra.Command, cfg *config.Con
 		return defaultNamespace(), err
 	}
 	return registry.Get(ctx, owner)
+}
+
+// registeredNamespace returns the namespace called name: the default one,
+// or one of registry. A name that none has is namespace.ErrNotFound.
+func registeredNamespace(ctx context.Context, registry namespace.Registry, name string) (namespace.Namespace, error) {
+	if strings.EqualFold(name, namespace.DefaultName) {
+		return defaultNamespace(), nil
+	}
+	return registry.Get(ctx, name)
 }
 
 // namedNamespace returns the namespace name that --namespace or --project
@@ -259,7 +265,7 @@ func namespaceManagerOptions(cfg *config.Config, p namespace.Namespace) ([]runti
 	if !cfg.NamespacesEnabled {
 		return nil, nil
 	}
-	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p.Name)}
+	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p)}
 	if !strings.EqualFold(p.Name, namespace.DefaultName) {
 		dir, _, err := file.NamespaceWikiDir(cfg, p)
 		if err != nil {

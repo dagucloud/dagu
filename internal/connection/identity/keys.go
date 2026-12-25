@@ -162,7 +162,7 @@ func (s KeySet) ActivateNext(now time.Time, minPublished time.Duration) (KeySet,
 
 // ReplaceCurrent returns the set with a new current key and every other one
 // withdrawn, for a current key that leaked: whoever read the leaked key could
-// read the others too. So the tokens that the old keys signed stop verifying.
+// read the others too.
 func (s KeySet) ReplaceCurrent(now time.Time) (KeySet, error) {
 	key, err := generateKey(KeyCurrent, now)
 	if err != nil {

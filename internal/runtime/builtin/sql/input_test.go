@@ -633,3 +633,34 @@ func TestCSVReader_LeadingWhitespace(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []any{"Alice", "30"}, row)
 }
+
+// A byte order mark, which some Windows tools write, is not part of the first
+// line, whether that line gives the columns or only a row.
+func TestJSONLReader_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	const input = "\ufeff{\"id\":1}\n{\"id\":2}\n"
+	for name, columns := range map[string][]string{
+		"detected columns": nil,
+		"given columns":    {"id"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := DefaultInputOptions("jsonl")
+			opts.Columns = columns
+			reader := NewJSONLReader(strings.NewReader(input), opts)
+
+			header, err := reader.ReadHeader()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"id"}, header)
+			for _, want := range []int64{1, 2} {
+				row, err := reader.ReadRow()
+				require.NoError(t, err)
+				assert.Equal(t, []any{want}, row)
+			}
+			_, err = reader.ReadRow()
+			assert.ErrorIs(t, err, io.EOF)
+		})
+	}
+}

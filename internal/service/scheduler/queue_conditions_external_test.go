@@ -468,7 +468,7 @@ func TestQueueProcessorModelConnectionRun(t *testing.T) {
 			dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{
 				"provider": "opencode", "connection": "anthropic-main", "model": "claude-sonnet-4-6",
 			}}
-			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main"}}
+			dag.Connections = []ir.ConnectionRef{{Name: "anthropic-main", Consumers: []string{"opencode"}}}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -533,7 +533,7 @@ func TestQueueProcessorCLIConnectionRun(t *testing.T) {
 			f.dag.Steps[0].ExecutorConfig = ir.ExecutorConfig{Type: "harness", Config: map[string]any{
 				"provider": provider, "connection": "model-main", "model": "m",
 			}}
-			f.dag.Connections = []ir.ConnectionRef{{Name: "model-main"}}
+			f.dag.Connections = []ir.ConnectionRef{{Name: "model-main", Consumers: []string{provider}}}
 			f.enqueueRun("waiting-run", nil)
 			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
 				WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(),

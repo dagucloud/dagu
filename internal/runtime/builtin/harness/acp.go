@@ -17,11 +17,9 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
-	"github.com/dagucloud/dagu/v2/internal/runtime/resourcelimit"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
 )
 
 const (
@@ -174,20 +172,15 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 	// Bound cleanup when agent descendants keep the stderr pipe open.
 	cmd.WaitDelay = time.Second
 	e.mu.Lock()
-	var process *cmdutil.ManagedProcess
+	var process *stepprocess.Host
 	if e.step.AgentRun != nil {
-		process, err = startAgentProcess(cmd, e.step.Name, runSecrets(ctx), nil)
+		process, err = startAgentProcess(ctx, cmd, e.step.Name, runSecrets(ctx), nil)
 	} else {
-		process, err = cmdutil.StartManagedProcess(cmd)
+		process, err = stepprocess.StartHost(ctx, cmd)
 	}
 	if err != nil {
 		e.mu.Unlock()
 		return nil, fmt.Errorf("harness: start ACP agent: %w", err)
-	}
-	if guard := resourcelimit.FromContext(ctx); guard != nil {
-		if assignErr := guard.AssignProcess(process.PID()); assignErr != nil {
-			logger.Warn(ctx, "Resource limits requested but process assignment failed", tag.Error(assignErr))
-		}
 	}
 	e.process = process
 	e.mu.Unlock()
@@ -209,14 +202,13 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 		}
 		_ = output.Close()
 		<-conn.Done()
-		_ = process.Release()
 		e.mu.Lock()
 		e.process = nil
 		e.mu.Unlock()
 	}()
 	defer watchACPCancellation(ctx, conn, client, func() {
 		_ = input.Close()
-		_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
+		_ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 	})()
 	if err = e.acpTurn(ctx, conn, client, cmd.Dir, prompt); err != nil {
 		if ctxErr := client.turnContextErr(ctx); ctxErr != nil {
@@ -240,7 +232,7 @@ func (e *harnessExecutor) runACP(parent context.Context, cfg providerConfig, pro
 
 // stopACPAgent ends a local adapter and returns its wait result. A positive
 // grace lets the adapter exit on its own first, so its exit code survives.
-func stopACPAgent(process *cmdutil.ManagedProcess, grace time.Duration) error {
+func stopACPAgent(process stepprocess.Process, grace time.Duration) error {
 	waited := make(chan error, 1)
 	go func() { waited <- process.Wait() }()
 	if grace > 0 {
@@ -250,7 +242,7 @@ func stopACPAgent(process *cmdutil.ManagedProcess, grace time.Duration) error {
 		case <-time.After(grace):
 		}
 	}
-	_, _ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
+	_ = process.Stop(cmdutil.StopRequest{Intent: cmdutil.ForceTermination()})
 	return <-waited
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
@@ -1127,6 +1128,66 @@ steps:
 	f.assertAllNodesSucceeded(status)
 	require.Len(t, status.Nodes, 1)
 	assert.Equal(t, dependencyContent, nodeOutputValue(t, status.Nodes[0], "CONTENT"))
+}
+
+// An inline child reads the files of its parent's snapshot and takes the
+// params of its call, on a worker that it is dispatched to and in the process
+// of its parent.
+func TestExecution_FileDependenciesInlineChild(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for name, childSelector := range map[string]string{
+		"Dispatched": `worker_selector: {test: "true"}`,
+		"InProcess":  "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, "message.txt"), []byte("from the snapshot"), 0o600))
+			f := newTestFixture(t, fmt.Sprintf(`
+worker_selector: {test: "true"}
+working_dir: %q
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: reads-message
+      params: REGION=osaka
+---
+name: reads-message
+%s
+params:
+  - name: REGION
+    default: tokyo
+steps:
+  - id: read
+    action: file.read
+    with:
+      path: message.txt
+    dependencies: message.txt
+    output: MESSAGE
+  - id: region
+    run: echo ${params.REGION}
+    output: REGION
+`, root, childSelector), withCoordinatorEnabled())
+			defer f.cleanup()
+
+			start := launcher.NewSubCmdBuilder(f.coord.Config).Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true})
+			require.NoError(t, f.runCommand(asUser(start)))
+
+			status := f.requireRanOn(ir.Succeeded, "worker-1")
+			require.Len(t, status.Nodes, 1)
+			require.Len(t, status.Nodes[0].SubRuns, 1)
+			attempt, err := f.coord.DAGRunRepository.FindSubAttempt(f.coord.Context, status.DAGRun(), status.Nodes[0].SubRuns[0].DAGRunID)
+			require.NoError(t, err)
+			child, err := attempt.ReadStatus(f.coord.Context)
+			require.NoError(t, err)
+			require.Len(t, child.Nodes, 2)
+			assert.Equal(t, "from the snapshot", nodeOutputValue(t, child.Nodes[0], "MESSAGE"))
+			assert.Equal(t, "osaka", nodeOutputValue(t, child.Nodes[1], "REGION"))
+		})
+	}
 }
 
 func TestExecution_QueueLifecycle(t *testing.T) {

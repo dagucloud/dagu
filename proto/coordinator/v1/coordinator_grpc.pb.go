@@ -48,6 +48,7 @@ const (
 	CoordinatorService_ResolveRuntimeProfile_FullMethodName       = "/coordinator.v1.CoordinatorService/ResolveRuntimeProfile"
 	CoordinatorService_ResolveNodes_FullMethodName                = "/coordinator.v1.CoordinatorService/ResolveNodes"
 	CoordinatorService_ResolveConnectionToken_FullMethodName      = "/coordinator.v1.CoordinatorService/ResolveConnectionToken"
+	CoordinatorService_AdmitIdentities_FullMethodName             = "/coordinator.v1.CoordinatorService/AdmitIdentities"
 	CoordinatorService_MintIdentityToken_FullMethodName           = "/coordinator.v1.CoordinatorService/MintIdentityToken"
 	CoordinatorService_RelayModelRequest_FullMethodName           = "/coordinator.v1.CoordinatorService/RelayModelRequest"
 	CoordinatorService_GetJoinReadiness_FullMethodName            = "/coordinator.v1.CoordinatorService/GetJoinReadiness"
@@ -139,6 +140,10 @@ type CoordinatorServiceClient interface {
 	// check_only the binding alone. Used by workers that cannot read the
 	// coordinator's connection store.
 	ResolveConnectionToken(ctx context.Context, in *ResolveConnectionTokenRequest, opts ...grpc.CallOption) (*ResolveConnectionTokenResponse, error)
+	// AdmitIdentities fails when a run on a worker cannot get a token of an
+	// identity that its DAG uses (Spec 116). It comes before the run's first
+	// secret and step, and readies the server's keys for the verifiers.
+	AdmitIdentities(ctx context.Context, in *AdmitIdentitiesRequest, opts ...grpc.CallOption) (*AdmitIdentitiesResponse, error)
 	// MintIdentityToken answers a new token of an identity that the DAG of a
 	// run on a worker names (Spec 116), with the identity's settings. Every
 	// claim comes from the coordinator's records of the run.
@@ -488,6 +493,16 @@ func (c *coordinatorServiceClient) ResolveConnectionToken(ctx context.Context, i
 	return out, nil
 }
 
+func (c *coordinatorServiceClient) AdmitIdentities(ctx context.Context, in *AdmitIdentitiesRequest, opts ...grpc.CallOption) (*AdmitIdentitiesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AdmitIdentitiesResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_AdmitIdentities_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *coordinatorServiceClient) MintIdentityToken(ctx context.Context, in *MintIdentityTokenRequest, opts ...grpc.CallOption) (*MintIdentityTokenResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MintIdentityTokenResponse)
@@ -757,6 +772,10 @@ type CoordinatorServiceServer interface {
 	// check_only the binding alone. Used by workers that cannot read the
 	// coordinator's connection store.
 	ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error)
+	// AdmitIdentities fails when a run on a worker cannot get a token of an
+	// identity that its DAG uses (Spec 116). It comes before the run's first
+	// secret and step, and readies the server's keys for the verifiers.
+	AdmitIdentities(context.Context, *AdmitIdentitiesRequest) (*AdmitIdentitiesResponse, error)
 	// MintIdentityToken answers a new token of an identity that the DAG of a
 	// run on a worker names (Spec 116), with the identity's settings. Every
 	// claim comes from the coordinator's records of the run.
@@ -905,6 +924,9 @@ func (UnimplementedCoordinatorServiceServer) ResolveNodes(context.Context, *Reso
 }
 func (UnimplementedCoordinatorServiceServer) ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveConnectionToken not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) AdmitIdentities(context.Context, *AdmitIdentitiesRequest) (*AdmitIdentitiesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AdmitIdentities not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) MintIdentityToken(context.Context, *MintIdentityTokenRequest) (*MintIdentityTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method MintIdentityToken not implemented")
@@ -1403,6 +1425,24 @@ func _CoordinatorService_ResolveConnectionToken_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CoordinatorService_AdmitIdentities_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AdmitIdentitiesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).AdmitIdentities(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_AdmitIdentities_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).AdmitIdentities(ctx, req.(*AdmitIdentitiesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _CoordinatorService_MintIdentityToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(MintIdentityTokenRequest)
 	if err := dec(in); err != nil {
@@ -1731,6 +1771,10 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveConnectionToken",
 			Handler:    _CoordinatorService_ResolveConnectionToken_Handler,
+		},
+		{
+			MethodName: "AdmitIdentities",
+			Handler:    _CoordinatorService_AdmitIdentities_Handler,
 		},
 		{
 			MethodName: "MintIdentityToken",

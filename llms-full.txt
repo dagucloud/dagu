@@ -15,6 +15,7 @@ Load only the reference file that matches the task.
 - Prefer `type: graph` for new DAGs. It supports both sequential flow via `depends:` and parallel flow.
 - Use an Agent DAG (`type: agent`) only when the step order cannot be written down in advance and an LLM must choose it. It requires `llm:` and a `tasks:` list stating when the run is finished. The model may select multiple distinct, independent actions in one turn; Dagu runs them concurrently up to `max_active_steps` (`0` is unlimited, `1` is serial). Same-batch actions cannot consume sibling outputs, while failures do not cancel siblings. `set_task_status` and `ask_user` must be called alone.
 - For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or namespace, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a model call with optional DAG tools, skills, and MCP servers; `agent.run` for a coding agent limited to the tools the step names, on any `harness.run` provider; and `harness.run` to give a CLI its own flags or its own sign-in.
+- For a step or a secret that needs AWS, Google Cloud, Azure, or Vault, prefer `identity` over stored cloud keys: the step gets credentials that last minutes. The provider must trust the server first, so check `references/identity.md`.
 - Use `type: build` only for local regular-file pipelines whose unchanged transformations should be reused across runs.
 - Prefer `id` on every step. Omit `name` unless the display label must differ from the step ID.
 - Prefer `dagu schema ...` and `dagu validate ...` over guessing field names or shapes.
@@ -225,6 +226,7 @@ Load only the file you need:
 - `references/context.md` when using `${context.*}` metadata references or declared step `outputs:`
 - `references/build.md` when creating or troubleshooting a `type: build` file workflow, path references, reuse decisions, or `--no-reuse`
 - `references/file-dependencies.md` when a DAG needs scripts, configuration, or other files from its working directory
+- `references/identity.md` when a step or a secret needs AWS, Google Cloud, Azure, Vault, or another service that accepts OIDC tokens and no cloud key should be stored in Dagu, or when a run with `identity` fails
 - `references/harnesses.md` only when the DAG invokes external CLI harnesses through `harness.run`
 - `references/coming-from-rundeck.md` when moving Rundeck nodes, node filters, or jobs that dispatch to nodes to Dagu inventories and steps with `nodes`
 - `references/coming-from-ansible.md` when moving Ansible inventories, plays, `serial`, `forks`, or `--limit` to Dagu inventories and steps with `nodes`
@@ -1255,6 +1257,8 @@ steps:
 ```
 
 Connection fields: `region`, `endpoint`, `access_key_id`, `secret_access_key`, `session_token`, `profile`, `force_path_style`.
+
+With an `aws` `identity`, the step's own or the DAG's, the step uses the credentials of that role and needs no stored key. It then takes no `access_key_id`, `secret_access_key`, `session_token`, or `profile`. See `references/identity.md`.
 
 Custom endpoints may include a path prefix. Dagu preserves the prefix when constructing and signing S3 requests. For example, Supabase can be configured at the DAG level:
 
@@ -2568,7 +2572,7 @@ A retry goes where `dagu start` would place the run, so a retry of a run with a 
 
 A retried step with `nodes` runs again only on the nodes that did not succeed, keeping the nodes it last recorded, or matching its selector again when it has no readable records; see `nodes:` in the step types reference.
 
-`dagu retry` needs a finished run. While other steps still run, **Retry step** in the UI retries a failed command in the same attempt, or a failed step of a finished child run whose parallel step is still running. The run must be on the server's host. Fix the cause first: earlier side effects remain. Only steps that the failure blocked can start after it. The UI, the API, and MCP report a `failureId` on each step that can be retried this way; a container, SSH, or repeating step cannot, and neither can a failure that `continue_on` lets the run go past. Over REST, send `POST /dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry` with `stepName` and the step's `failureId`; for a step of a child run, add `child` with `parentStep` and `subDAGRunId`. A `202` means accepted, not succeeded. When the reply is lost, read the run before trying again.
+While the run is still running, `--step` retries a failed step in the same attempt, then the steps that its failure blocked; other steps are not touched. The command returns once the run accepts the retry, and fails with one sentence when it refuses: a later step already used the result (named), the failure was already retried, the run is stopping, or the run is on a worker. Without `--step`, `dagu retry` needs a finished run. The same retry is **Retry step** in the UI, `POST /dag-runs/{name}/{dagRunId}/retry` with `stepName` over REST, and `action=retry` over MCP; for a step of a child run, add the child's run ID (`--sub-run-id`, `subDAGRunId`). Pass the step's `failureId` over REST or MCP so that a repeated request runs the step once. Fix the cause first: earlier side effects remain. A step of a child run that has ended can be retried while the parallel step that called it still runs, or once the root run ends.
 
 ### dagu human-task complete
 
@@ -2930,7 +2934,7 @@ dagu nodes export [--inventory <name|id>]
 
 While the server sets `experimental_connections: false`, every subcommand fails, saying the server does not serve connections.
 
-Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a workspace's DAGs name from `mcp.call`, and, for `mcp` connections only, from `mcp_servers` of AI steps (Spec 107), and model connections, which hold a model provider's API key (Spec 093). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context. No command prints a client secret, API key, refresh token, or access token.
+Add and manage connections: named OAuth sign-ins, such as a Google Workspace account, any OAuth 2.0 server, or any remote MCP server, that a workspace's DAGs name from `mcp.call`, and, for `mcp` connections only, from `mcp_servers` of AI steps (Spec 107), model connections, which hold a model provider's API key (Spec 093), and identity connections, which hold the settings of a target that trusts the server's workload identity and no secret (Spec 116). `connections` is an alias. Every subcommand calls the server's REST API: a remote context's server, or, with the local context, the server this host's configuration describes (`localhost` when it binds every address), which must be running; with builtin auth, the local context has no API key, so use a remote context. No command prints a client secret, API key, refresh token, or access token.
 
 ```sh
 dagu connection providers
@@ -2938,6 +2942,11 @@ dagu connection add google [<name>] --services gmail,calendar:write [--agent] [-
 dagu connection add oauth2 [<name>] --scopes a,b --bound-host <host> [--bound-host <host>] [--grant authorization_code|client_credentials | --device-code] [--app <id|name> | --token-url <url> [--authorize-url <url>] [--revoke-url <url>] [--device-url <url>] --client-id <id> [--client-secret-stdin] [--client-type web|desktop] [--no-pkce] [--token-auth basic|post] [--auth-param <key>=<value>]...] [--no-browser] [--workspace <name>]
 dagu connection add mcp [<name>] --url <url> [--app <id|name> | --client cimd|dcr] [--scopes a,b] [--no-browser] [--workspace <name>]
 dagu connection add model [<name>] --preset <preset> [--base-url <protocol>=<url>]... [--auth <protocol>=x-api-key|bearer]... [--allowed-model <id>]... [--key-stdin | --no-key] [--workspace <name>]
+dagu connection add aws [<name>] --role-arn <arn> [--region <region>] [--scope dag|namespace|server] [--audience <aud>] [--workspace <name>]
+dagu connection add gcp [<name>] --pool-provider <provider> [--service-account <email>] [--gcp-project <project>] [--scope dag|namespace|server] [--audience <aud>] [--workspace <name>]
+dagu connection add azure [<name>] --tenant-id <tenant> --client-id <id> [--authority-host <url>] [--scope dag|namespace|server] [--audience <aud>] [--workspace <name>]
+dagu connection add vault [<name>] --address <url> --role <role> --audience <aud> [--mount <path>] [--vault-namespace <namespace>] [--ca-cert <file>] [--scope dag|namespace|server] [--workspace <name>]
+dagu connection add oidc [<name>] --audience <aud> [--scope dag|namespace|server] [--workspace <name>]
 dagu connection import <name> --app <id|name> --scopes a,b --bound-host <host> [--bound-host <host>] [--device-code] [--refresh-token-stdin] [--workspace <name>]
 dagu connection list [--workspace <name>]
 dagu connection show <name> [--workspace <name>]
@@ -2964,12 +2973,31 @@ dagu connection apps remove <id|name>
 - `add mcp` — Creates a connection to a remote MCP server that follows the MCP authorization spec, from its HTTPS `--url`, and signs in its account. The server reads the MCP server's protected resource metadata and its authorization server's metadata, accepted only for its issuer, then uses this server's Client ID Metadata Document (`<public_url>/oauth/client-metadata.json`) when the authorization server takes one and `public_url` or the tunnel URL is HTTPS, else registers a client for this connection alone. A manager may do either. `--client dcr` registers a client even then, for a public URL the authorization server cannot reach, which a Client ID Metadata Document needs; `--client cimd` insists on the document. Removing the connection deletes its registered client's app in Dagu, as a best effort; the client stays registered at the authorization server. An authorization server that offers neither fails, naming the client to register there; `--app` then names the `mcp` app an admin added for it, which skips discovery, so pass `--scopes` the server needs. Without `--app`, the scopes default to those the MCP server names, with `offline_access` when offered. The sign-in sends PKCE and the URL as `resource`, and refuses an answer from another issuer (RFC 9207). An `mcp` connection has no bound hosts: its token goes only to the MCP server. `mcp.call` then takes `connection: <name>` without `server` or `url`. On a terminal it asks for a missing name or URL
 - Sign-in: a web client uses the mode the server picks, the server callback; a desktop client uses a listener on `127.0.0.1` when a browser opens on this host, else paste mode, where the person pastes the address the browser lands on (read without echo). `--no-browser`, and SSH, print the URL instead of opening it. Before consent it prints the redirect URI to register in the client and the client ID, and for Google, where a Workspace admin trusts the client. It then waits, asks to confirm the account, warns about another connection of the workspace on the same account and client, and prints each service with its access and check. Ctrl-C, or a failure, at any point before the confirm cancels the session. The cancel discards the unconfirmed tokens; when it cannot reach the server, the tokens stay until a later sign-in or remove touches the session, and the CLI names the command to run. While the server is unreachable for a moment, the CLI says so once and keeps waiting until the 10-minute session ends. A new connection whose sign-in fails stays `pending`. Hints for the next command keep `--workspace` and `--context`
 - `add model` — Creates a model connection: a model provider's API key, which `chat.completion`, `agent.run`, and `harness.run` steps name with `connection` and use without seeing it. `--preset` names the provider, such as `anthropic`, `openai`, or `ollama`, or `custom`. Without `--base-url` or `--auth` the connection serves every protocol of the preset with the preset's base URL and auth form; `--base-url <protocol>=<url>` and `--auth <protocol>=x-api-key|x-goog-api-key|bearer`, repeated, set them for a protocol (`anthropic-messages`, `openai-chat`, `openai-responses`, `gemini-generate-content`), and once either names a protocol the connection serves only the protocols they name, each taking the preset's default for what is not set. The key comes from the first line of stdin with `--key-stdin`, or is asked for without echo on a terminal; no flag takes it as a value. `--no-key` holds no key, for a local-model preset. `--allowed-model`, repeated, limits the model IDs requests may name; without it every model is allowed. Prints the preset, each protocol's origin and auth form, the allowed models, and when the key was set. Needs manager in the workspace
+- `add aws|gcp|azure|vault|oidc` — Creates an identity connection, which a DAG, a step, or a secret names with `identity`. It holds the settings of the target alone, signs in no account, and stores no secret. The provider must trust the DAG first: `dagu identity setup <dag>` prints what makes it do so, and `dagu identity test <dag>` tests it. `reconnect`, `rotate`, and `test` of this command refuse an identity connection. `--scope` defaults to `dag`, and to `namespace` for `azure`. See `references/identity.md`
 - `rotate` — Replaces the API key of a model connection, read as `add model` reads it; the base URLs and auth forms stay, and a connection whose key was rejected is connected again. A connection without a key, or another provider's, is refused before the key is read
 - `import` — Moves an existing refresh token, such as a mail account's `oauth` block holds, into a new `oauth2` connection with no consent. `--app` names the `oauth2` app an admin registered for the client the token was issued to; `--scopes` and `--bound-host` are as for `add oauth2`, and `--device-code` makes later reconnects use a code. The token comes from the first line of stdin with `--refresh-token-stdin`, or is asked for without echo on a terminal. The server fetches a token with it once and reads the account (from the ID token, with `openid` in the scopes) and the granted scopes. A token that the server refuses fails with 502, and one that a connection on this server stores, or was imported from, also after the provider rotated it, fails with 409; neither stores anything. Replace every `oauth` block that holds the token with `connection:`: a copy left behind refreshes on its own, and a provider that revokes reused tokens can break both. Needs manager in the workspace
 - `reconnect` — Signs the account in again; the previous tokens stay live until the confirm. It expects the account the connection holds, so the same account is confirmed without asking, and its services are then tested. A `client_credentials` connection fetches the client's token again instead. A model connection is refused, naming `rotate`
 - `test` — Probes each service with the live token; fails when any service fails
 - `remove` — Removes the connection with its tokens and revokes its refresh token, unless another connection on the server holds the same account and client. Connections on other servers that use the same client, for Google any client of the same Google Cloud project, may lose access. A model connection's key is deleted from the server and stays valid at the provider. Asks first; without a terminal it needs `--yes`
 - `--workspace` — The workspace that owns the connection; default `global`, the connections of DAGs without a workspace label
+
+### dagu identity
+
+Make AWS, Google Cloud, Azure, Vault, or another OIDC service trust the server's DAGs, and manage the keys that sign their tokens (Spec 116). Every subcommand asks the running server, as `dagu connection` does. To sign a token, the server must be connected to Dagu Cloud with an online license, for which the free plan is enough. No command prints a token or a private key. `references/identity.md` covers `identity` in a DAG
+
+```sh
+dagu identity setup <dag> [--format cli|terraform|keys] [--identity <name>] [--library] [--workspace <name>]
+dagu identity test <dag> [--identity <name>] [--library] [--workspace <name>]
+dagu identity show
+dagu identity rotate add|activate|replace [--yes/-y]
+```
+
+- `setup` — Prints a script for the provider's CLI that makes the provider trust the DAG, with the settings of the identity in the DAG. It changes nothing itself: an admin of the provider pipes it to `sh`. It can run again, and for another DAG. `--format terraform` prints a Terraform configuration, and `--format keys` a script that only sends the server's public keys to Google Cloud or Vault. The document goes to stdout, and the token's `iss`, `sub`, and `aud` to stderr. An `oidc` identity has no document: the claims are what its service must check. Needs viewer, and manager when it creates the server's first key, for Google Cloud or Vault
+- `test` — Sends the provider the token that a run of the DAG gets, without running the DAG, and prints the answer. Fails when the provider refuses. For `oidc` it only prints the claims, so a pass does not show that the service accepts them. Needs developer
+- `--identity` — Which identity, when the DAG has several: a connection, or a target such as the ARN of a role. Without a DAG, an identity connection whose scope is `namespace` or `server`
+- `<dag>` is the name of the DAG's file without `.yaml`, not a path. A DAG in a subdirectory is not found
+- `show` — The issuer, the server ID, each key with its state and age, and whether Dagu Cloud has the keys. Needs admin
+- `rotate` — `add` adds the next key, which does not sign yet. `activate` makes it sign, and is refused until Dagu Cloud has had it for one hour. `replace` replaces every key at once, for a key that leaked; it asks first, and without a terminal needs `--yes`. Google Cloud and Vault hold the keys themselves: run `setup <dag> --format keys` after `add` and before `activate`, or right after `replace`, once for each pool provider and each auth mount. Needs admin
 
 ## Server & Scheduling
 
@@ -3005,7 +3033,7 @@ dagu scheduler [--dags/-d <dir>]
 
 ### dagu coordinator
 
-Start gRPC coordinator: `dagu coordinator [--coordinator.host/-H <host>] [--coordinator.port/-P <port>] [--peer.*]`
+Start gRPC coordinator: `dagu coordinator [--coordinator.host/-H <host>] [--coordinator.port/-P <port>] [--peer.*]`. `coordinator.require_token: true` limits who may call it to callers with its peer token, a worker certificate, or a client certificate that its `peer.client_ca_file` verified; the default is `false`.
 
 ### dagu worker
 
@@ -3370,6 +3398,127 @@ Every item must match when the run workspace is prepared. Do not use `${...}` re
 Local execution materializes the bundle directly; distributed execution transfers it through the coordinator before worker materialization. The result is exposed as `DAG_RUN_WORK_DIR` and `${context.paths.work_dir}` and becomes the DAG process working directory. An explicit step working directory retains its normal precedence.
 
 Retries create a new snapshot. Inline multi-document child DAGs reuse their parent's snapshot, while separately fetched named child DAGs create an independent snapshot from their authoritative source workspace. In shared-nothing distributed execution, the coordinator packages the named child's declared files before dispatch. If the named DAG changed after the worker fetched it, dispatch fails and instructs the caller to reload and retry.
+
+---
+
+# Workload Identity
+
+A step or a secret gets a token that lasts 15 minutes and trades it for the credentials of a cloud, so no cloud key is stored in Dagu. The server signs the token, and the provider must trust the DAG first.
+
+## Name An Identity
+
+```yaml
+identity:                         # the steps whose process Dagu starts
+  aws: arn:aws:iam::111122223333:role/dagu-etl
+steps:
+  - id: extract
+    run: aws s3 cp s3://example-raw/today.csv .
+  - id: load
+    identity:                     # replaces the DAG's identity for this step
+      gcp:
+        pool_provider: projects/123456789/locations/global/workloadIdentityPools/dagu/providers/plant
+        project: example-plant
+    run: bq load plant.readings today.csv
+  - id: notify
+    identity: false               # no identity
+    run: ./notify.sh
+```
+
+`identity` takes a map from provider to target, the name of an identity connection, or a list of either, with at most one identity per provider. `false` is valid only on a step. Every value is literal: no `${...}`.
+
+| Provider | Required | Optional | Short form | What the step gets |
+| --- | --- | --- | --- | --- |
+| `aws` | `role_arn` | `region` | `role_arn` | `AWS_ROLE_ARN` and `AWS_WEB_IDENTITY_TOKEN_FILE`, which the AWS CLI and SDKs read |
+| `gcp` | `pool_provider`, with the project's number | `service_account`, `project` | `pool_provider` | `GOOGLE_APPLICATION_CREDENTIALS`, and the same for `gcloud` and `bq` |
+| `azure` | `tenant_id`, `client_id` | `authority_host` | none | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_FEDERATED_TOKEN_FILE` |
+| `vault` | `address` (HTTPS), `role`, `audience` | `mount`, `vault_namespace`, `ca_cert` | none | `VAULT_ADDR` and `VAULT_TOKEN`; Dagu logs in and ends the Vault token after the step |
+| `oidc` | `audience` | none | `audience` | `DAG_RUN_IDENTITY_TOKEN_FILE`, a file with the token itself |
+
+- Every target also takes `scope` and `audience`.
+- The Azure CLI does not read the token file. Log in first: `az login --service-principal -u "$AZURE_CLIENT_ID" -t "$AZURE_TENANT_ID" --federated-token "$(cat "$AZURE_FEDERATED_TOKEN_FILE")"`.
+- For `oidc`, read the file for each request, such as `curl -H "Authorization: Bearer $(cat "$DAG_RUN_IDENTITY_TOKEN_FILE")" https://api.example.com`. Dagu replaces the token in it before it expires.
+
+## Which Steps Get It
+
+| Step | Takes `identity` | Inherits the DAG's |
+| --- | --- | --- |
+| `run`, also in a container that Dagu starts; `container.run` and `docker.run` with an image; `s3.*` | Yes | Yes |
+| `harness.run`, `agent.run` | Yes | No |
+| Every other step, such as `ssh.run`, `kubernetes.run`, `http.request`, a step with `nodes`, the steps of a `foreach` body, and `dag.run` | No | No |
+
+- A child DAG does not get the parent's identity. Write `identity` in the child, whose own file is then in the token.
+- A DAG with an identity does not load when a step of a `foreach` body would inherit it. Move the work to a child DAG with its own `identity`, and call it from the body with `dag.run`. If the steps need no identity, set `identity: false` on the `foreach` step.
+- `defaults` does not take `identity`. A base config does, and a DAG's `identity` replaces it whole.
+- An `s3.*` step with an `aws` identity takes no `access_key_id`, `secret_access_key`, `session_token`, or `profile`.
+- `dagu test` gives no token to a step.
+
+## Secrets
+
+A secret of the provider `aws`, `gcp`, `azure`, or `vault` is read with the DAG's identity of that provider. `options.identity` names another identity connection, or `none` for the credentials of the Dagu process. The identity of a step does not count.
+
+```yaml
+identity:
+  aws: arn:aws:iam::111122223333:role/dagu-etl
+secrets:
+  - name: DB_PASSWORD
+    provider: aws
+    key: etl/db-password
+  - name: PROXY_PASSWORD
+    provider: aws
+    key: shared/proxy-password
+    options:
+      identity: none
+steps:
+  - id: load
+    run: ./load.sh
+```
+
+## Scope
+
+`scope` sets how much the token's `sub` names, and so what a trust policy can tell apart. `dag` is the default, and `namespace` is that of `azure`.
+
+| `scope` | `sub` | Who can use a target that trusts it |
+| --- | --- | --- |
+| `dag` | `server:<server-id>:namespace:<namespace>:dag:<path>` | One DAG file |
+| `namespace` | `server:<server-id>:namespace:<namespace>` | Every DAG of one namespace, or of one workspace while namespaces are off |
+| `server` | `server:<server-id>` | Every DAG of the server |
+
+- `<path>` is the path of the file in the DAG directory without `.yaml`, such as `etl/daily`. Moving or renaming the file changes the `sub`, so set up the trust again.
+- The claim `dag` holds the last part alone, such as `dag:etl/daily`, and `root_dag` the same of the DAG that started the run.
+- A DAG of the library has `library:<path>` in place of `dag:<path>`. A DAG in neither directory, such as a spec sent to the API, has `inline:` and its name.
+- A path holds only letters, digits, `-`, `_`, `.`, and `/`. A DAG with another character in its path gets no token.
+- Google Cloud takes a `sub` of at most 127 bytes.
+
+## Set Up The Trust
+
+Write `identity` into the DAG first: the commands read the provider, the role, the scope, and the audience from it. The server must run, and be connected to Dagu Cloud with an online license, for which the free plan is enough. Then, signed in to the provider as an admin:
+
+```bash
+dagu identity setup etl > setup.sh   # changes nothing itself
+sh setup.sh
+dagu identity test etl               # sends the token that a run gets
+```
+
+- Give the role the permissions that the DAG needs. The script grants none.
+- The script is for a Unix shell. On Windows, that is WSL. It needs `jq` to edit what exists: a role in AWS, and an auth mount or a role in Vault. `--format keys` always needs it for Vault.
+- `--format terraform` prints a Terraform configuration instead. `references/cli.md` lists the flags and the roles that the commands need.
+- After `dagu identity rotate add`, send the new key to Google Cloud and Vault with `dagu identity setup etl --format keys > keys.sh`, which you read and then run with `sh keys.sh`. Only then run `dagu identity rotate activate`. The other providers fetch the keys from Dagu Cloud.
+- Do not run a setup script or a rotation for the user without being asked: the script changes their cloud account.
+
+## Errors
+
+| Error | What to do |
+| --- | --- |
+| `this server cannot sign identity tokens: it is not connected to Dagu Cloud` | Connect the server: **Plan & features** in the web UI, or `dagu license activate <key>`. An offline license does not connect it |
+| The provider refuses the token | Run `dagu identity test <dag>`. It prints `iss`, `sub`, `aud`, and what the trust must hold. Run `dagu identity setup <dag>` again |
+| The provider refuses a new key | AWS and Azure can take up to one hour to fetch it. Google Cloud and Vault hold the keys: run `dagu identity setup <dag> --format keys > keys.sh`, read the script, then `sh keys.sh` |
+| `this server does not have the keys that Dagu Cloud has for it` | Restore the data directory that has the keys, or have an owner of the Dagu Cloud workspace allow the new key on the page that the message names |
+| `the clock of this server is wrong` | Set the clock. The server then sends its keys by itself |
+| `unknown field "identity"` | This Dagu is too old. Upgrade the server and every worker before a DAG names an identity |
+| `the identity of the DAG does not reach "<step>" in foreach.steps` | See [Which Steps Get It](#which-steps-get-it) |
+| A run is refused, or stays `queued`, though a worker matches | Upgrade the workers: a run whose DAG has the key `identity` goes only to a worker that knows it |
+
+A Dagu server and its workers are one trust domain: whoever can write DAGs on the server can get a token for any of its DAGs, also when every run goes to workers. To separate teams, use separate Dagu servers.
 
 ---
 

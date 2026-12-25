@@ -703,7 +703,7 @@ func (s *step) build(ctx stepBuildContext) (*ir.Step, error) {
 	// Capabilities-based validators handle all execution type conflicts
 	errs = append(errs, runStepValidationStages(result)...)
 	errs = append(errs, buildStepTrust(s, result)...)
-	if err := buildStepIdentity(ctx, s, result); err != nil {
+	if err := buildStepIdentity(s, result); err != nil {
 		errs = append(errs, err)
 	}
 	errs = append(errs, checkHarnessConnections(ctx, result)...)
@@ -1063,7 +1063,10 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 
 	// Parse maxIntervalSec
 	if s.RetryPolicy.MaxIntervalSec > 0 {
-		result.MaxInterval = time.Second * time.Duration(s.RetryPolicy.MaxIntervalSec)
+		result.MaxInterval, err = ir.DurationFromSeconds(int64(s.RetryPolicy.MaxIntervalSec))
+		if err != nil {
+			return ir.RetryPolicy{}, ir.NewValidationError("retry_policy.max_interval_sec", s.RetryPolicy.MaxIntervalSec, err)
+		}
 	}
 
 	return result, nil
@@ -1090,16 +1093,16 @@ func parseStepRetryLimit(val any) (int, string, error) {
 }
 
 func parseStepRetryInterval(val any) (time.Duration, string, error) {
+	var seconds int64
 	switch v := val.(type) {
 	case int:
-		return time.Second * time.Duration(v), "", nil
+		seconds = int64(v)
 	case int64:
-		return time.Second * time.Duration(v), "", nil
+		seconds = v
 	case uint64:
-		if v > math.MaxInt64 {
-			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum int64", v))
-		}
-		return time.Second * time.Duration(v), "", nil
+		// A value past int64 is past a duration's range too, so saturating
+		// lets the range check below reject it.
+		seconds = int64(min(v, math.MaxInt64))
 	case string:
 		return 0, v, nil
 	case nil:
@@ -1107,6 +1110,12 @@ func parseStepRetryInterval(val any) (time.Duration, string, error) {
 	default:
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("invalid type: %T", v))
 	}
+
+	interval, err := ir.DurationFromSeconds(seconds)
+	if err != nil {
+		return 0, "", ir.NewValidationError("retry_policy.interval_sec", val, err)
+	}
+	return interval, "", nil
 }
 
 // parseBackoffValue parses a backoff value from various types (bool, int, float64).
@@ -2875,7 +2884,7 @@ func parseForeachSteps(ctx stepBuildContext, value any, defs *defaults) ([]ir.St
 			return nil, ir.NewValidationError("foreach.steps", rawStep,
 				fmt.Errorf("foreach.steps[%d] must be an object, got %T", idx, rawStep))
 		}
-		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", nil); err != nil {
+		if err := rejectStepTrustKeys(fmt.Sprintf("foreach.steps[%d]", idx), stepMap, "a step of foreach.steps", foreachTrustHints); err != nil {
 			return nil, err
 		}
 		builtStep, err := buildStepFromRaw(ctx, idx, stepMap, names, defs)

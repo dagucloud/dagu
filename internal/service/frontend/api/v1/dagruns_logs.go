@@ -210,10 +210,16 @@ func streamsResponse(r *http.Request, apiBasePath string) bool {
 	return isDownload(r, apiBasePath) || isNodeEventStream(r, apiBasePath) || isScreenStream(r, apiBasePath)
 }
 
-// isDownload matches the downloads whose size has no small bound: log
-// downloads and skill ZIP downloads.
+// isDownload matches the downloads whose size has no small bound: logs,
+// artifacts, and skill ZIPs.
 func isDownload(r *http.Request, apiBasePath string) bool {
-	return isLogDownload(r, apiBasePath) || isSkillDownload(r, apiBasePath)
+	return isLogDownload(r, apiBasePath) || isArtifactDownload(r, apiBasePath) || isSkillDownload(r, apiBasePath)
+}
+
+// isArtifactDownload matches the artifact downloads of runs and sub-runs.
+func isArtifactDownload(r *http.Request, apiBasePath string) bool {
+	suffix, ok := strings.CutPrefix(r.URL.Path, strings.TrimRight(apiBasePath, "/")+"/dag-runs/")
+	return ok && r.Method == http.MethodGet && strings.HasSuffix(suffix, "/artifacts/download")
 }
 
 // isLogDownload matches scheduler, step, and all-step log downloads.

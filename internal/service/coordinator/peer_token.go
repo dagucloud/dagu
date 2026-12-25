@@ -13,7 +13,9 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +43,7 @@ const (
 	// the file again, such as one that dialed before the coordinator wrote it.
 	peerTokenRetryInterval = time.Second
 	// peerTokenWarnInterval bounds how often the coordinator logs that it
-	// accepted a call without a valid peer token.
+	// accepted a call with another coordinator's peer token.
 	peerTokenWarnInterval = 10 * time.Minute
 	// grpcHealthMethodPrefix names the health service, which probes call
 	// without credentials.
@@ -50,6 +52,9 @@ const (
 	// with a wrong peer token, and one without the token it needs.
 	peerTokenMismatchMessage = "the peer token does not match the coordinator's peer token" //nolint:gosec // A message, not a credential.
 	peerTokenMissingMessage  = "the coordinator requires a peer token: set peer.token"
+	// inviteHintFormat follows either message on a coordinator that takes
+	// invites, for the calls that a worker certificate can make.
+	inviteHintFormat = ". A worker can join with an invite instead: run 'dagu worker invite --address %s' on the coordinator's host"
 	// expiredWorkerCertificateMessage refuses a call with a worker
 	// certificate past its expiry, also on a connection opened before it.
 	expiredWorkerCertificateMessage = "the worker certificate expired: enroll the worker again"
@@ -175,21 +180,22 @@ func (c *peerTokenCredentials) current() string {
 //
 // A call with the coordinator's token passes. A call with another token fails
 // when the token was configured or required, since only a generated token can
-// differ between coordinators that do not share a data directory. A call
-// without a token fails only when the token is required; otherwise it passes
-// and the coordinator logs a warning. Administration calls, such as
-// GetJoinReadiness, always require the token. Enroll needs none, since its
-// invite admits it.
+// differ between coordinators that do not share a data directory; otherwise it
+// passes and the coordinator logs a warning. A call without a token fails only
+// when the token is required. A client certificate that peer.client_ca_file
+// verified counts as the token until it expires. Administration calls, such as
+// GetJoinReadiness, always require the token itself. Enroll needs none, since
+// its invite admits it.
 type PeerTokenAuth struct {
 	token      string
 	configured bool
 	require    bool
 	// workerCA issues the worker certificates that count as the peer
-	// token, or nil when none do.
+	// token. It is nil on a coordinator without a peer CA.
 	workerCA *x509.Certificate
 	// removals refuses the worker certificates that were revoked.
 	removals *workerRemovals
-	// now reads the time that worker certificate expiries are checked at.
+	// now reads the time that certificate expiries are checked at.
 	now func() time.Time
 
 	warnMu   sync.Mutex
@@ -199,7 +205,7 @@ type PeerTokenAuth struct {
 // NewPeerTokenAuth returns a check for token. configured reports whether the
 // token came from peer.token, and require whether calls must carry it.
 func NewPeerTokenAuth(token string, configured, require bool) *PeerTokenAuth {
-	return &PeerTokenAuth{token: token, configured: configured, require: require}
+	return &PeerTokenAuth{token: token, configured: configured, require: require, now: time.Now}
 }
 
 // AcceptWorkerCertificates makes a call over TLS with a client certificate
@@ -253,14 +259,18 @@ func (a *PeerTokenAuth) authorize(ctx context.Context, method string) error {
 	if method == coordinatorv1.CoordinatorService_Enroll_FullMethodName {
 		return nil
 	}
+	administration := peerTokenOnlyMethods[method]
 	if cert != nil {
 		// The handshake checks the expiry only when a connection opens.
 		if a.now().After(cert.NotAfter) {
 			return status.Error(codes.Unauthenticated, expiredWorkerCertificateMessage)
 		}
-		if peerTokenOnlyMethods[method] {
+		if administration {
 			return status.Error(codes.PermissionDenied, "this call needs the peer token; a worker certificate cannot make it")
 		}
+		return nil
+	}
+	if !administration && a.hasOwnCertificate(ctx) {
 		return nil
 	}
 	var got string
@@ -272,23 +282,62 @@ func (a *PeerTokenAuth) authorize(ctx context.Context, method string) error {
 	if got != "" && a.token != "" && subtle.ConstantTimeCompare([]byte(got), []byte(a.token)) == 1 {
 		return nil
 	}
-	require := a.require || peerTokenOnlyMethods[method]
+	require := a.require || administration
 	switch {
 	case got != "" && (a.configured || require):
-		return reasonedRefusal(codes.Unauthenticated, reasonPeerAuthMismatch, peerTokenMismatchMessage)
+		return a.refusal(ctx, administration, reasonPeerAuthMismatch, peerTokenMismatchMessage)
 	case got == "" && require:
-		return reasonedRefusal(codes.Unauthenticated, reasonPeerAuthMissing, peerTokenMissingMessage)
+		return a.refusal(ctx, administration, reasonPeerAuthMissing, peerTokenMissingMessage)
+	case got != "":
+		a.warnOtherToken(ctx, method)
 	}
-	a.warn(ctx, method, got != "")
 	return nil
 }
 
-// workerCertificate returns the client certificate of a call over TLS when
-// it chains to ca, or nil.
-func workerCertificate(ctx context.Context, ca *x509.Certificate) *x509.Certificate {
-	if ca == nil {
-		return nil
+// refusal refuses a call for its peer token with reason and message. On a
+// coordinator that takes invites, the message also names the command that lets
+// a worker join, except for administration calls, which an invite does not
+// admit.
+func (a *PeerTokenAuth) refusal(ctx context.Context, administration bool, reason, message string) error {
+	if !administration && a.workerCA != nil {
+		message += fmt.Sprintf(inviteHintFormat, dialedAddress(ctx))
 	}
+	return reasonedRefusal(codes.Unauthenticated, reason, message)
+}
+
+// hasOwnCertificate reports whether the caller proved a client certificate
+// that has not expired, on a coordinator with own certificates. Without a peer
+// CA, only peer.client_ca_file verifies one.
+func (a *PeerTokenAuth) hasOwnCertificate(ctx context.Context) bool {
+	chains := verifiedChains(ctx)
+	// The handshake checks the expiry only when a connection opens.
+	return a.workerCA == nil && len(chains) > 0 && !a.now().After(chains[0][0].NotAfter)
+}
+
+// dialedAddress returns the address that the caller of ctx dialed, as an
+// argument of a shell command, or "<host:port>" when a worker on another host
+// cannot dial it.
+func dialedAddress(ctx context.Context) string {
+	const unknown = "<host:port>"
+	authority := metadata.ValueFromIncomingContext(ctx, ":authority")
+	if len(authority) == 0 || !ValidInviteAddress(authority[0]) {
+		return unknown
+	}
+	address := authority[0]
+	host, _, _ := net.SplitHostPort(address)
+	if ip := net.ParseIP(host); isLoopbackHost(host) || ip != nil && !ip.IsGlobalUnicast() {
+		return unknown
+	}
+	if strings.HasPrefix(address, "[") {
+		// A shell takes the brackets of an IPv6 address for a pattern.
+		return strconv.Quote(address)
+	}
+	return address
+}
+
+// verifiedChains returns the chains that verified the caller's client
+// certificate when its connection opened, or nil.
+func verifiedChains(ctx context.Context) [][]*x509.Certificate {
 	p, ok := peer.FromContext(ctx)
 	if !ok {
 		return nil
@@ -297,7 +346,16 @@ func workerCertificate(ctx context.Context, ca *x509.Certificate) *x509.Certific
 	if !ok {
 		return nil
 	}
-	for _, chain := range info.State.VerifiedChains {
+	return info.State.VerifiedChains
+}
+
+// workerCertificate returns the client certificate of a call over TLS when
+// it chains to ca, or nil.
+func workerCertificate(ctx context.Context, ca *x509.Certificate) *x509.Certificate {
+	if ca == nil {
+		return nil
+	}
+	for _, chain := range verifiedChains(ctx) {
 		if len(chain) > 1 && chain[len(chain)-1].Equal(ca) {
 			return chain[0]
 		}
@@ -305,7 +363,7 @@ func workerCertificate(ctx context.Context, ca *x509.Certificate) *x509.Certific
 	return nil
 }
 
-func (a *PeerTokenAuth) warn(ctx context.Context, method string, mismatched bool) {
+func (a *PeerTokenAuth) warnOtherToken(ctx context.Context, method string) {
 	a.warnMu.Lock()
 	if !a.lastWarn.IsZero() && time.Since(a.lastWarn) < peerTokenWarnInterval {
 		a.warnMu.Unlock()
@@ -318,13 +376,9 @@ func (a *PeerTokenAuth) warn(ctx context.Context, method string, mismatched bool
 	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {
 		remote = p.Addr.String()
 	}
-	message := "Coordinator accepted a call without a peer token"
-	if mismatched {
-		message = "Coordinator accepted a call with another coordinator's peer token"
-	}
-	logger.Warn(ctx, message,
+	logger.Warn(ctx, "Coordinator accepted a call with another coordinator's peer token",
 		slog.String("method", method),
 		slog.String("peer", remote),
-		slog.String("hint", "set coordinator.require_token: true once every worker sends the peer token"),
+		slog.String("hint", "set the same peer.token on the coordinator and the caller"),
 	)
 }

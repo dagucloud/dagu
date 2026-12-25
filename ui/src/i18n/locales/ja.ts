@@ -10,6 +10,8 @@ import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
+import { sandboxMessages } from '@/pages/sandboxes/messages';
+import { terminalMessages } from '@/features/terminal/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -1968,24 +1970,19 @@ export const baseJapanese = {
   'Retry loading more': 'さらに読み込むのを再試行',
   'Retry queue': '再試行キュー',
   'Retry request accepted': '再試行リクエストが承認されました',
-  'Blocked steps can start once their dependencies are satisfied.':
-    '依存条件が満たされると、ブロックされたステップを開始できます。',
-  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
-    '実行中は失敗したステップのみ再試行できます。前提条件は引き続き適用されます。外部への影響は取り消されません。',
-  'Retry not confirmed. Check the run before trying again.':
-    '再試行を確認できませんでした。もう一度試す前に実行を確認してください。',
+  'Only a failed step can be retried while its run is running.':
+    '実行中は失敗したステップのみ再試行できます。',
+  'This server runs an older version of Dagu, so the step can be retried once the run ends.':
+    'このサーバーは古いバージョンの Dagu を実行しているため、ステップは実行の終了後に再試行できます。',
+  'The steps that this failure blocked run after it.':
+    'この失敗でブロックされたステップは、その後に実行されます。',
   'This retry is no longer available. Close this dialog and check the run.':
     'この再試行は利用できなくなりました。このダイアログを閉じて実行を確認してください。',
-  'Step retry accepted': 'ステップの再試行が受け付けられました',
   'Retry scope': '再試行範囲',
   'Retry selected': '選択項目を再試行',
   'Retry step': 'ステップを再試行',
   'Retry: {step}': '再試行: {step}',
   'Retry this step?': 'このステップを再試行しますか？',
-  'Retry unavailable while the DAG run is running.':
-    'DAG 実行が実行中のため再試行できません。',
-  'Retry unavailable while the root DAG run is running.':
-    '最上位の DAG 実行が実行中のため再試行できません。',
   'Retrying...': '再試行中...',
   'Reuse previous output': '前回の出力を再利用',
   Revert: '元に戻す',
@@ -3073,8 +3070,8 @@ export const baseJapanese = {
   'Run status': '実行状況',
   'Error messages': 'エラーメッセージ',
   'Dagu sends no telemetry.': 'Dagu はテレメトリを送信しません。',
-  'Get an email when a workflow fails or this server goes down. Free for one server.':
-    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。1 台まで無料です。',
+  'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.':
+    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。3 台まで無料です。',
   'Remote MCP through Dagu Cloud': 'Dagu Cloud 経由のリモート MCP',
   'Remote MCP': 'リモート MCP',
   'Remote MCP role': 'リモート MCP のロール',
@@ -3106,8 +3103,8 @@ export const baseJapanese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud がワークスペースのオーナーと管理者にアラートをメールで送ります。',
   'Dagu Cloud alerts': 'Dagu Cloud のアラート',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。1 台まで無料です。',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
+    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。3 台まで無料です。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'このサーバーは Dagu Cloud に何も報告していないため、Dagu Cloud はアラートを送りません。',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3387,7 +3384,7 @@ export const baseJapanese = {
   'Dagu Cloud': 'Dagu Cloud',
   'Notification channel': '通知チャネル',
   'Local MCP': 'ローカル MCP',
-  'Free for one server': '1 台まで無料',
+  'Free for up to 3 servers': '3 台まで無料',
   'Paid plan or trial': '有料プランまたはトライアル',
   'Watches this server from outside: alerts when it goes down or a workflow fails.':
     'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
@@ -3736,6 +3733,8 @@ export const japanese = {
   ...namespaceMessages.ja,
   ...libraryMessages.ja,
   ...skillMessages.ja,
+  ...sandboxMessages.ja,
+  ...terminalMessages.ja,
   ...gitSyncMessages.ja,
   ...baseJapanese,
 } as const satisfies Record<StaticMessage, string>;

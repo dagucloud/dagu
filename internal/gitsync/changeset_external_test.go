@@ -210,6 +210,31 @@ func TestPublishChangesRenameAfterRemoteAhead(t *testing.T) {
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "c.yaml"))
 }
 
+// The Wiki directory lies in the DAGs directory, which still holds tracked
+// files, so a pull keeps the deletion of its last page pending, and the
+// deletion that remote_ahead refused publishes after the pull it asks for.
+func TestPublishChangesLastWikiPageAfterRemoteAhead(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t, pullExternalTestFile{path: "wiki/home.md", content: "# home\n"})
+	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "wiki", "home.md")))
+	items := env.revisions(t, "wiki/home")
+	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "c.yaml", "steps: []\n", "add c")
+	env.push(t)
+	_, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Delete home"})
+	_, ok := errors.AsType[*gitsync.RemoteAheadError](err)
+	require.True(t, ok, "error = %v", err)
+
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	assert.NoFileExists(t, filepath.Join(env.dagsDir, "wiki", "home.md"))
+	result, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Delete home"})
+
+	require.NoError(t, err)
+	require.True(t, result.Committed)
+	assertPullExternalHeadFileMissing(t, env.remoteRepo, "wiki/home.md")
+}
+
 // A pull keeps the local deletion of a file the remote edited as a
 // conflict, which neither a publish without its resolution nor a delete
 // without force pushes over the remote edit.
@@ -280,10 +305,11 @@ func TestSyncItemDiffOfConflictDeletedSinceScan(t *testing.T) {
 
 // Deleting every missing item from the branch leaves a deletion in
 // conflict, which would push the deletion over the branch's newer version.
+// c.yaml stays, so the pull keeps the deletions.
 func TestDeleteAllMissingLeavesDeletionConflict(t *testing.T) {
 	t.Parallel()
 
-	env := newChangeSetTest(t)
+	env := newChangeSetTest(t, pullExternalTestFile{path: "c.yaml", content: "steps: [c]\n"})
 	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
 	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
 	commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote edit]\n", "remote edit")
@@ -325,6 +351,47 @@ func TestPullRestoresDeletionsWhilePushIsOff(t *testing.T) {
 	assert.Equal(t, "steps: [remote edit]\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, "a.yaml")))
 	assert.Equal(t, "steps: []\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, "b.yaml")))
 	assert.Equal(t, map[string]gitsync.SyncStatus{"a": gitsync.StatusSynced, "b": gitsync.StatusSynced}, env.statuses(t, "a", "b"))
+}
+
+// A DAGs directory that holds no tracked file was lost, as a fresh volume
+// beside a kept data directory, rather than emptied file by file. A pull
+// writes the branch's files back, as the preview lists them, so a delete
+// of every missing item removes nothing from the branch.
+func TestPullRestoresLostDAGsDir(t *testing.T) {
+	t.Parallel()
+
+	for name, lose := range map[string]func(dir string) error{
+		"Absent": os.RemoveAll,
+		"RecreatedEmpty": func(dir string) error {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+			return os.Mkdir(dir, 0o750)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t)
+			require.NoError(t, lose(env.dagsDir))
+
+			preview, err := env.svc.PreviewPull(env.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, []gitsync.IncomingItem{{ID: "a"}, {ID: "b"}}, preview.Items)
+
+			_, err = env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			assert.FileExists(t, filepath.Join(env.dagsDir, "a.yaml"))
+			assert.FileExists(t, filepath.Join(env.dagsDir, "b.yaml"))
+			assert.Equal(t, map[string]gitsync.SyncStatus{"a": gitsync.StatusSynced, "b": gitsync.StatusSynced}, env.statuses(t, "a", "b"))
+
+			deleted, err := env.svc.DeleteAllMissing(env.ctx, "Delete missing")
+			require.NoError(t, err)
+			assert.Empty(t, deleted)
+			assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "a.yaml"))
+			assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "b.yaml"))
+		})
+	}
 }
 
 // A conflict publishes only with resolves set to its remote commit.
@@ -441,12 +508,13 @@ type changeSetTest struct {
 	*pullExternalPushTest
 }
 
-func newChangeSetTest(t *testing.T) changeSetTest {
+// newChangeSetTest syncs a.yaml, b.yaml, and the extra files.
+func newChangeSetTest(t *testing.T, extra ...pullExternalTestFile) changeSetTest {
 	t.Helper()
-	return changeSetTest{newPullExternalPushTest(t, []pullExternalTestFile{
+	return changeSetTest{newPullExternalPushTest(t, append([]pullExternalTestFile{
 		{path: "a.yaml", content: "steps: []\n"},
 		{path: "b.yaml", content: "steps: []\n"},
-	})}
+	}, extra...))}
 }
 
 func (e changeSetTest) writeDAG(t *testing.T, name, content string) {
@@ -557,11 +625,12 @@ func TestPreviewPullMarksConflicts(t *testing.T) {
 
 // A pull writes a file of the branch that no local item records even when
 // the branch has not moved, and leaves a local deletion pending, so the
-// preview lists the first alone.
+// preview lists the first alone. c.yaml stays, so the pull keeps the
+// deletion.
 func TestPreviewPullListsMissingFiles(t *testing.T) {
 	t.Parallel()
 
-	env := newChangeSetTest(t)
+	env := newChangeSetTest(t, pullExternalTestFile{path: "c.yaml", content: "steps: [c]\n"})
 	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
 	require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "b.yaml")))
 	env.statuses(t, "a", "b")

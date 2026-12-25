@@ -77,6 +77,17 @@ func TestBuildValidationIssuesStep(t *testing.T) {
 	assert.Equal(t, "careful", issues[2].Message)
 }
 
+// A params schema that is not found is an issue of params.schema.
+func TestBuildValidationIssuesMissingSchema(t *testing.T) {
+	t.Parallel()
+	_, err := spec.LoadYAML(t.Context(), []byte("params: {schema: ./missing.json}\nsteps: [{run: 'true'}]"))
+	issues := buildValidationIssues(err, nil, nil)
+	require.Len(t, issues, 1)
+	require.NotNil(t, issues[0].FieldPath)
+	assert.Equal(t, "params.schema", *issues[0].FieldPath)
+	assert.Contains(t, issues[0].Message, "field 'params': failed to get JSON schema: failed to load schema from ./missing.json: schema file not found for")
+}
+
 func TestBuildValidationIssuesNotice(t *testing.T) {
 	t.Parallel()
 	issues := buildValidationIssues(nil, nil, []cmnvalue.ValueReferenceNotice{{

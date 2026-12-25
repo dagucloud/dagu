@@ -57,6 +57,11 @@ type NodeState struct {
 	FinishedAt time.Time
 	// RetryCount is the number of retries happened based on the retry policy.
 	RetryCount int
+	// Epoch is the number of the node's execution in the attempt once the node
+	// ran again on request, and 0 before.
+	Epoch int
+	// RetryQueued reports that the failed node waits to run again.
+	RetryQueued bool
 	// RetriedAt is the time when the node was retried last time.
 	RetriedAt time.Time
 	// DoneCount is the number of times the node was executed.
@@ -157,6 +162,8 @@ type NodeState struct {
 	// MCPRefused counts the calls of the latest attempt that the MCP gateway
 	// did not send to a server.
 	MCPRefused int
+	// Sandbox is the sandbox of the step's latest attempt.
+	Sandbox *ir.NodeSandbox
 	// ApprovalInputs stores key-value parameters provided during approval.
 	// These are available as environment variables in subsequent steps.
 	ApprovalInputs map[string]string
@@ -369,6 +376,15 @@ func (d *Data) AddSubRunsRepeated(subRun ...SubDAGRun) {
 	defer d.mu.Unlock()
 
 	d.inner.State.SubRunsRepeated = append(d.inner.State.SubRunsRepeated, subRun...)
+}
+
+// clearSubRuns drops the sub DAG runs of the node, the repeated ones included.
+func (d *Data) clearSubRuns() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.SubRuns = nil
+	d.inner.State.SubRunsRepeated = nil
 }
 
 func (d *Data) Setup(ctx context.Context, logFile string, startedAt time.Time) error {
@@ -997,6 +1013,12 @@ func (d *Data) endConversation(at time.Time) {
 	d.inner.State.Chat = &ir.NodeChat{EndedAt: stringutil.FormatTime(at)}
 }
 
+func (d *Data) setEpoch(epoch int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Epoch = epoch
+}
+
 func (d *Data) MarkError(err error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -1100,6 +1122,13 @@ func (d *Data) SetConnectionCause(names []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.ConnectionCause = slices.Clone(names)
+}
+
+// SetSandbox records the sandbox of the step's attempt.
+func (d *Data) SetSandbox(sb *ir.NodeSandbox) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Sandbox = sb.Clone()
 }
 
 // SetMCPUse records how the step's attempt used the MCP gateway.

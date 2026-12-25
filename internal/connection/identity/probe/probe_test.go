@@ -40,6 +40,8 @@ const (
 	vaultToken   = "hvs.session-token"
 )
 
+var nightly = identity.DAGRef{Source: identity.DAGSourceFile, Path: "etl/nightly"}
+
 // provider is a fake STS, Entra ID, and Vault. It takes only a token that the
 // server's published keys verify, and keeps the claims of the last one.
 type provider struct {
@@ -148,7 +150,7 @@ func newProber(t *testing.T, fake *provider, age time.Duration) probe.Prober {
 	t.Cleanup(server.Close)
 	return probe.Prober{
 		Keys:   fake.keys,
-		Server: identity.Server{ID: serverID, Licensed: func(context.Context) (bool, error) { return true, nil }},
+		Server: identity.Server{ID: identitytest.ServerID(serverID), Licensed: func(context.Context) (bool, error) { return true, nil }},
 		Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: server.URL, GoogleSTS: server.URL, Entra: server.URL}},
 	}
 }
@@ -169,12 +171,12 @@ func TestTestAccepted(t *testing.T) {
 		requests  []string
 	}{
 		"AWS": {
-			awsTarget(), namespaceSubject + ":test:target", "sts.amazonaws.com", "sts.us-east-1.amazonaws.com", sessionARN,
+			awsTarget(), namespaceSubject + ":dag:etl/nightly", "sts.amazonaws.com", "sts.us-east-1.amazonaws.com", sessionARN,
 			[]string{"AssumeRoleWithWebIdentity", "GetCallerIdentity"},
 		},
 		"GCP": {
 			ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: poolProvider}},
-			namespaceSubject + ":test:target", "https://iam.googleapis.com/" + poolProvider, "sts.googleapis.com", poolProvider,
+			namespaceSubject + ":dag:etl/nightly", "https://iam.googleapis.com/" + poolProvider, "sts.googleapis.com", "",
 			[]string{"/v1/token"},
 		},
 		"Azure": {
@@ -190,7 +192,7 @@ func TestTestAccepted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fake := &provider{}
-			result, err := newProber(t, fake, 0).Test(t.Context(), probe.Request{Target: tt.target, Name: "target", Namespace: "ops"})
+			result, err := newProber(t, fake, 0).Test(t.Context(), probe.Request{Target: tt.target, Name: "target", Namespace: "ops", DAG: nightly})
 			require.NoError(t, err)
 			assert.Empty(t, result.Failure)
 			assert.Equal(t, tt.principal, result.Principal)
@@ -199,28 +201,34 @@ func TestTestAccepted(t *testing.T) {
 			assert.Equal(t, tt.requests, fake.requests)
 			if len(tt.requests) > 0 {
 				assert.Equal(t, tt.subject, fake.claims["sub"])
-				assert.Equal(t, "test", fake.claims["dag_source"])
+				assert.Equal(t, nightly.String(), fake.claims["dag"])
 				assert.Equal(t, "target", fake.claims["identity"])
-				assert.Equal(t, "test:target", fake.claims["root_dag"])
+				assert.Equal(t, nightly.String(), fake.claims["root_dag"])
 			}
-
-			// A sub of scope dag names no DAG, which a reader must know. A trust
-			// that holds it refuses every DAG, so the needed one names a DAG.
-			notes := strings.Join(result.Notes, "\n")
-			if strings.Contains(tt.subject, ":test:") {
-				for _, text := range []string{notes, result.Trust} {
-					assert.Contains(t, text, namespaceSubject+":dag:<path>")
-					assert.Contains(t, text, "library:<path>")
-				}
-				assert.NotContains(t, result.Trust, ":test:")
-			} else {
-				assert.NotContains(t, notes, ":dag:")
-				assert.Contains(t, result.Trust, tt.subject)
-				assert.NotContains(t, result.Trust, "<path>")
-			}
+			assert.Contains(t, result.Trust, tt.subject)
 			// Only the relying party of an oidc token can say more.
-			assert.Equal(t, tt.requests == nil, strings.Contains(notes, "relying party"))
+			assert.Equal(t, tt.requests == nil, strings.Contains(strings.Join(result.Notes, "\n"), "relying party"))
 		})
+	}
+}
+
+// Google's token service accepts a token whose sub has no role. The result of a
+// target without a service account names no principal, says so, and has the
+// command that lists the roles.
+func TestTestDirectAccess(t *testing.T) {
+	t.Parallel()
+	const member = `"principal://iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/dagu/subject/server:` + serverID + `:namespace:default:dag:etl/nightly"`
+	for project, argument := range map[string]string{"": "PROJECT_ID", "example-plant": "example-plant", "$(id)": "'$(id)'"} {
+		target := ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: poolProvider, Project: project}}
+		result, err := newProber(t, &provider{}, 0).Test(t.Context(), probe.Request{Target: target, Name: "gcp", DAG: nightly})
+		require.NoError(t, err)
+		assert.Empty(t, result.Failure)
+		assert.Empty(t, result.Principal)
+		require.Len(t, result.Notes, 3)
+		assert.Contains(t, result.Notes[0], "cannot tell whether a run may do anything")
+		assert.Equal(t, "gcloud projects get-iam-policy "+argument+" '--flatten=bindings[].members' "+
+			"'--filter=bindings.members<="+member+" AND bindings.members>="+member+"' "+
+			"'--format=value(bindings.role,bindings.condition.title)'", result.Notes[2])
 	}
 }
 
@@ -300,19 +308,19 @@ func TestTestRefused(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			fake := &provider{refuse: true}
-			result, err := newProber(t, fake, tt.keyAge).Test(t.Context(), probe.Request{Target: awsTarget(), Name: "aws"})
+			result, err := newProber(t, fake, tt.keyAge).Test(t.Context(), probe.Request{Target: awsTarget(), Name: "aws", DAG: nightly})
 			require.NoError(t, err)
 			assert.Empty(t, result.Principal)
 			assert.Contains(t, result.Failure, "AssumeRoleWithWebIdentity: AccessDenied: Not authorized")
-			assert.Contains(t, result.Trust, "server:"+serverID+":namespace:default:dag:<path>")
+			assert.Contains(t, result.Trust, "server:"+serverID+":namespace:default:dag:etl/nightly")
 			assert.Equal(t, tt.noted, strings.Contains(strings.Join(result.Notes, "\n"), newKey))
 			assert.NotContains(t, fmt.Sprintf("%+v", *result), fake.token)
 		})
 	}
 }
 
-// Only a provider that refuses the token itself may lack its key. No other
-// failure gets the note of a new key.
+// Only a provider that reads the keys at the issuer, and refuses the token
+// itself, may lack its key. No other failure gets the note of a new key.
 func TestTestNewKeyNote(t *testing.T) {
 	t.Parallel()
 	reply := func(status int, body string) func(http.ResponseWriter) {
@@ -330,8 +338,6 @@ func TestTestNewKeyNote(t *testing.T) {
 	vault := ir.IdentityTarget{Provider: ir.IdentityProviderVault, Audience: "vault", Vault: &ir.VaultIdentity{Role: "etl"}}
 	unknownPartition := awsTarget()
 	unknownPartition.AWS = &ir.AWSIdentity{RoleARN: "arn:aws-iso:iam::111122223333:role/dagu-backup"}
-	missingCA := vault
-	missingCA.Vault = &ir.VaultIdentity{Role: "etl", CACert: "missing.pem"}
 
 	for name, tt := range map[string]struct {
 		target ir.IdentityTarget
@@ -339,17 +345,13 @@ func TestTestNewKeyNote(t *testing.T) {
 		noted  bool
 	}{
 		"AWSRefusal":       {awsTarget(), reply(http.StatusBadRequest, fmt.Sprintf(stsError, "InvalidIdentityToken")), true},
-		"GCPRefusal":       {gcp, reply(http.StatusBadRequest, `{"error":"invalid_grant","error_description":"no"}`), true},
+		"GCPRefusal":       {gcp, reply(http.StatusBadRequest, `{"error":"invalid_grant","error_description":"no"}`), false},
 		"AzureRefusal":     {azure, reply(http.StatusUnauthorized, `{"error":"invalid_client","error_description":"no"}`), true},
-		"VaultRefusal":     {vault, reply(http.StatusBadRequest, `{"errors":["error validating token"]}`), true},
 		"AWSUnavailable":   {awsTarget(), reply(http.StatusServiceUnavailable, fmt.Sprintf(stsError, "ServiceUnavailable")), false},
 		"AzureUnavailable": {azure, reply(http.StatusServiceUnavailable, `{"error":"temporarily_unavailable"}`), false},
-		"VaultSealed":      {vault, reply(http.StatusServiceUnavailable, `{"errors":["Vault is sealed"]}`), false},
 		"NotGoogle":        {gcp, reply(http.StatusForbidden, "<html>blocked</html>"), false},
 		"NotVault":         {vault, reply(http.StatusForbidden, "<html>blocked</html>"), false},
-		"JSONNotOfVault":   {vault, reply(http.StatusForbidden, `{"message":"Forbidden"}`), false},
 		"UnknownPartition": {unknownPartition, nil, false},
-		"MissingCACert":    {missingCA, nil, false},
 		// Google accepted the token before it refused the service account.
 		"ServiceAccountRefused": {impersonating, nil, false},
 	} {
@@ -371,7 +373,7 @@ func TestTestNewKeyNote(t *testing.T) {
 				defer denied.Close()
 				prober.Clouds.Endpoints.GoogleIAMCredentials = denied.URL
 			}
-			result, err := prober.Test(t.Context(), probe.Request{Target: tt.target, Name: "target"})
+			result, err := prober.Test(t.Context(), probe.Request{Target: tt.target, Name: "target", DAG: nightly})
 			require.NoError(t, err)
 			require.NotEmpty(t, result.Failure)
 			notes := strings.Join(result.Notes, "\n")
@@ -388,7 +390,7 @@ func TestTestUnreachable(t *testing.T) {
 	t.Parallel()
 	prober := newProber(t, &provider{}, 0)
 	prober.Clouds.Endpoints.AWSSTS = "http://127.0.0.1:1"
-	result, err := prober.Test(t.Context(), probe.Request{Target: awsTarget(), Name: "aws"})
+	result, err := prober.Test(t.Context(), probe.Request{Target: awsTarget(), Name: "aws", DAG: nightly})
 	require.NoError(t, err)
 	assert.Contains(t, result.Failure, "127.0.0.1:1")
 	assert.NotContains(t, strings.Join(result.Notes, "\n"), newKey)
@@ -402,7 +404,7 @@ func TestTestUnreachable(t *testing.T) {
 	}))
 	defer hung.Close()
 	prober.Clouds.Endpoints.AWSSTS = hung.URL
-	result, err = prober.Test(ctx, probe.Request{Target: awsTarget(), Name: "aws"})
+	result, err = prober.Test(ctx, probe.Request{Target: awsTarget(), Name: "aws", DAG: nightly})
 	require.NoError(t, err)
 	assert.Contains(t, result.Failure, "context canceled")
 	assert.NotContains(t, strings.Join(result.Notes, "\n"), newKey)
@@ -414,7 +416,7 @@ func TestTestLongGoogleSubject(t *testing.T) {
 	fake := &provider{}
 	result, err := newProber(t, fake, 0).Test(t.Context(), probe.Request{
 		Target: ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{PoolProvider: poolProvider}},
-		Name:   strings.Repeat("a", 63), Namespace: "operations",
+		Name:   "gcp", DAG: identity.DAGRef{Source: identity.DAGSourceFile, Path: strings.Repeat("a", 63)}, Namespace: "operations",
 	})
 	require.NoError(t, err)
 	assert.Contains(t, result.Failure, "more than the 127 that Google Cloud accepts")
@@ -426,6 +428,6 @@ func TestTestNotConnected(t *testing.T) {
 	t.Parallel()
 	prober := newProber(t, &provider{}, 0)
 	prober.Server.Licensed = func(context.Context) (bool, error) { return false, nil }
-	_, err := prober.Test(t.Context(), probe.Request{Target: awsTarget(), Name: "aws"})
+	_, err := prober.Test(t.Context(), probe.Request{Target: awsTarget(), Name: "aws", DAG: nightly})
 	require.ErrorIs(t, err, identity.ErrNotConnected)
 }

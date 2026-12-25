@@ -155,6 +155,33 @@ func TestMasker_MaskString(t *testing.T) {
 			input:    `{"ascii_html":"h\u00e9llo\u003c\ud83d\udd11\u003e","html":"héllo\u003c🔑\u003e","ascii":"h\u00e9llo<\ud83d\udd11>"}`,
 			expected: `{"ascii_html":"*******","html":"*******","ascii":"*******"}`,
 		},
+		// Dagu quotes the value of a double-quoted reference this way, as in
+		// the params of a child run.
+		{
+			name: "secret as a quoted Go string",
+			sources: SourcedEnvVars{
+				Secrets: []string{"TOKEN=hé\u00a0llo\x1b\u3000\v"},
+			},
+			input:    `PW="hé\u00a0llo\x1b\u3000\v" NEXT="1"`,
+			expected: `PW="*******" NEXT="1"`,
+		},
+		{
+			name: "secret that ends in a backslash as a quoted param",
+			sources: SourcedEnvVars{
+				Secrets: []string{`TOKEN=a"b\`},
+			},
+			input:    `PW="a\"b\x5c" NEXT="1"`,
+			expected: `PW="*******" NEXT="1"`,
+		},
+		// The output of dag.enqueue holds the params of the child as JSON.
+		{
+			name: "secrets in quoted params inside JSON text",
+			sources: SourcedEnvVars{
+				Secrets: []string{`ONE=a"b\c<é`, `TWO=d"e\`},
+			},
+			input:    `{"params":"A=\"a\\\"b\\\\c<é\" B=\"d\\\"e\\x5c\""} {"html":"a\\\"b\\\\c\u003cé"}`,
+			expected: `{"params":"A=\"*******\" B=\"*******\""} {"html":"*******"}`,
+		},
 	}
 
 	for _, tt := range tests {
@@ -181,6 +208,14 @@ func TestMasker_Matches(t *testing.T) {
 	assert.True(t, m.Matches("x"+DefaultMaskString+"y"), "a value equal to the mask")
 	assert.False(t, m.Matches("plain text"))
 	assert.False(t, NewValueMasker(nil).Matches("anything"))
+}
+
+func TestMasker_Ranges(t *testing.T) {
+	t.Parallel()
+
+	m := NewValueMasker([]string{"abc", "cde", `q"`})
+	assert.Equal(t, [][2]int{{1, 6}, {7, 10}, {11, 14}}, m.Ranges(`-abcde-abc-q\"`), "overlaps join, and a JSON spelling counts")
+	assert.Empty(t, m.Ranges("plain text"))
 }
 
 func TestNewValueMasker_JoinsPatternMatches(t *testing.T) {

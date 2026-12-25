@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -41,9 +42,6 @@ func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionP
 	available := a.connectEngine.Providers()
 	resp.Providers = []api.ConnectionProvider{}
 	for _, provider := range connection.Providers() {
-		if provider.WorkloadIdentity() && !a.workloadIdentityEnabled() {
-			continue
-		}
 		p := toConnectionProvider(provider, a.connectEngine.Guide(provider))
 		// A model connection holds a key, and an identity connection its
 		// settings. Neither signs anyone in, so every server with
@@ -95,8 +93,8 @@ func (a *API) StoredConnectionTools(ctx context.Context, name string, workspace 
 
 // TestConnection probes each of a connection's services with its live
 // token, or a static mcp connection's server with its stored credential. A
-// model connection reads its models instead, and an identity connection trades
-// a token with its provider.
+// model connection reads its models instead. An identity connection is refused,
+// since TestIdentity tests it.
 func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequestObject) (api.TestConnectionResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
 	if err != nil {
@@ -106,7 +104,8 @@ func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequ
 		return a.testModelConnection(ctx, conn)
 	}
 	if conn.Provider.WorkloadIdentity() {
-		return a.testIdentityConnection(ctx, conn)
+		return nil, badConnectionRequest(fmt.Sprintf(
+			"Connection %q is an identity connection. Test it for a DAG with 'dagu identity test <dag> --identity %s'", conn.Name, conn.Name))
 	}
 	probes, err := a.connectEngine.Test(ctx, conn)
 	if err != nil {

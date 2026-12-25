@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package probe tests a workload identity (Spec 116 §Testing an Identity). It
-// mints a token as a run does, trades it with the identity's provider, and
+// mints the token that a run gets, trades it with the identity's provider, and
 // reports what the provider answered.
 package probe
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,8 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/exchange"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 	"github.com/dagucloud/dagu/v2/internal/connection/vaultauth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -27,10 +30,6 @@ const (
 	vaultLoginTimeout = 30 * time.Second
 	// vaultRevokeTimeout bounds the revocation that follows.
 	vaultRevokeTimeout = 10 * time.Second
-
-	// pathPlaceholder stands for the path of a DAG. No DAG has it as its path,
-	// since a sub holds no angle bracket.
-	pathPlaceholder = "<path>"
 )
 
 // Prober tests identities with the tokens of one server.
@@ -47,8 +46,9 @@ type Request struct {
 	Target ir.IdentityTarget
 	// Name is the connection's name, or the provider of an inline identity.
 	Name string
-	// Namespace is the namespace of the token, as in identity.MintRequest.
+	// Namespace and DAG are those of the token, as in identity.MintRequest.
 	Namespace string
+	DAG       identity.DAGRef
 }
 
 // Result is what a test found. It holds neither the token nor a credential.
@@ -56,14 +56,14 @@ type Result struct {
 	Issuer   string
 	Subject  string
 	Audience string
-	// Trust says what the provider must hold to accept the token. For
-	// ir.IdentityScopeDAG, it says so of a DAG's token, not of the test's.
+	// Trust says what the provider must hold to accept the token.
 	Trust string
 	// Host is the host that the trade sends the token to. It is empty when the
 	// token goes nowhere, as for ir.IdentityProviderOIDC.
 	Host string
 	// Principal is who the provider took the token for. It is empty when the
-	// trade failed, and for ir.IdentityProviderOIDC, which has none.
+	// trade failed, and when it cannot tell whether a run gets access: for
+	// ir.IdentityProviderOIDC, and for Google Cloud without a service account.
 	Principal string
 	// Failure says why the trade failed, in the provider's words when it
 	// answered. It is empty when the provider accepted the token.
@@ -78,14 +78,12 @@ type Result struct {
 // error says why the server cannot mint, as identity.Minter.Mint does. The
 // first token of a server creates its key, as that of a run does.
 func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
-	// A test is no DAG, so its token never has the sub of one.
-	dag := identity.DAGRef{Source: identity.DAGSourceTest, Path: req.Name}
 	token, err := identity.NewMinter(p.Keys, p.Server).Mint(ctx, identity.MintRequest{
 		Target:    req.Target,
 		Identity:  req.Name,
 		Namespace: req.Namespace,
-		DAG:       dag,
-		RootDAG:   dag,
+		DAG:       req.DAG,
+		RootDAG:   req.DAG,
 	})
 	if err != nil {
 		return nil, err
@@ -95,18 +93,6 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 		Subject:  token.Subject,
 		Audience: token.Audience,
 		Trust:    token.RequiredTrust(),
-	}
-	if token.Target.Scope == ir.IdentityScopeDAG {
-		file := identity.DAGRef{Source: identity.DAGSourceFile, Path: pathPlaceholder}
-		library := identity.DAGRef{Source: identity.DAGSourceLibrary, Path: pathPlaceholder}
-		// A trust that holds the sub of the test refuses every DAG.
-		ofDAG := *token
-		ofDAG.Subject = strings.TrimSuffix(token.Subject, dag.String()) + file.String()
-		result.Trust = fmt.Sprintf("%s Here, %s stands for the path of the DAG, and the sub of a library DAG ends in %s. "+
-			"The setup for the DAG gives its exact sub.", ofDAG.RequiredTrust(), pathPlaceholder, library)
-		result.Notes = append(result.Notes, fmt.Sprintf(
-			"This sub names the test. A DAG has the sub %s instead, which ends in %s for a library DAG. So a trust of one DAG "+
-				"refuses the test, and a test that passes does not show that a DAG would.", ofDAG.Subject, library))
 	}
 	if token.Target.Provider == ir.IdentityProviderOIDC {
 		result.Notes = append(result.Notes,
@@ -121,7 +107,7 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 
 	if err := p.trade(ctx, token, result); err != nil {
 		result.Failure = err.Error()
-		if errors.Is(err, exchange.ErrRefused) || errors.Is(err, vaultauth.ErrRefused) {
+		if errors.Is(err, exchange.ErrRefused) && !setup.HoldsKeys(token.Target.Provider) {
 			result.Notes = append(result.Notes, p.newKeyNotes(ctx)...)
 		}
 	}
@@ -141,6 +127,9 @@ func (p Prober) trade(ctx context.Context, token *identity.Token, result *Result
 		target := exchange.GCPTarget{PoolProvider: settings.GCP.PoolProvider, ServiceAccount: settings.GCP.ServiceAccount}
 		result.Host = target.Host()
 		result.Principal, err = p.Clouds.GCP(ctx, target, token.Value)
+		if err == nil && target.ServiceAccount == "" {
+			result.Notes = append(result.Notes, directAccessNotes(settings.GCP, token.Subject)...)
+		}
 	case ir.IdentityProviderAzure:
 		target := exchange.AzureTarget{
 			TenantID: settings.Azure.TenantID, ClientID: settings.Azure.ClientID, AuthorityHost: settings.Azure.AuthorityHost,
@@ -153,6 +142,29 @@ func (p Prober) trade(ctx context.Context, token *identity.Token, result *Result
 		// Only the relying party knows how it takes a token.
 	}
 	return err
+}
+
+// directAccessNotes says what a trade without a service account leaves open,
+// which roles subject has, and how an admin lists them. Google tells a caller
+// only whether it has a permission that it names on a resource that it names,
+// and the target holds neither.
+func directAccessNotes(target *ir.GCPIdentity, subject string) []string {
+	pool, _, _ := strings.Cut(target.PoolProvider, "/providers/")
+	member := fmt.Sprintf(`"principal://iam.googleapis.com/%s/subject/%s"`, pool, subject)
+	command := cmdutil.ShellQuoteArgs([]string{
+		"gcloud", "projects", "get-iam-policy", cmp.Or(target.Project, "PROJECT_ID"), "--flatten=bindings[].members",
+		// gcloud's = ignores case, and a later gcloud will match longer subs
+		// with it. <= with >= is its test for equality.
+		fmt.Sprintf("--filter=bindings.members<=%[1]s AND bindings.members>=%[1]s", member),
+		"--format=value(bindings.role,bindings.condition.title)",
+	})
+	return []string{
+		"Google's token service accepted the token. It does not look at roles, so this test cannot tell whether a run may do anything on Google Cloud.",
+		"An admin of the project can list the roles that it gives to this sub with the command below. " +
+			"A title beside a role names the IAM condition that limits it. The list leaves out roles on a folder, " +
+			"the organization, or a single resource such as a bucket, and roles of a principalSet that holds the sub.",
+		command,
+	}
 }
 
 // tradeVault is trade for Vault, whose token it revokes at once.
@@ -178,8 +190,9 @@ func tradeVault(ctx context.Context, target *ir.VaultIdentity, token string, res
 	return nil
 }
 
-// newKeyNotes says, while the key that signs is new, that a provider that
-// refused its token may not have it yet. It returns none for an older key.
+// newKeyNotes says, while the key that signs is new, that a provider that reads
+// the keys at the issuer, and refused the token, may not have it yet. It returns
+// none for an older key.
 func (p Prober) newKeyNotes(ctx context.Context) []string {
 	keys, err := p.Keys.Keys(ctx)
 	if err != nil {

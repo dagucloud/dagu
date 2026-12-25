@@ -8,7 +8,8 @@ type Sandbox struct {
 	// Name is the name under which steps share the sandbox. It is empty for a
 	// sandbox of the DAG run.
 	Name string `json:"name,omitempty"`
-	// Image is the reference of the OCI image that holds the sandbox's files.
+	// Image is the reference of the OCI image that holds the sandbox's files,
+	// or empty when the description names none.
 	Image string `json:"image,omitempty"`
 	// Exclude lists the folders of the working directory that are not shared.
 	Exclude []string `json:"exclude,omitempty"`
@@ -23,7 +24,28 @@ type Sandbox struct {
 	Disk int64 `json:"disk,omitempty"`
 }
 
+// DefaultSandbox returns a sandbox with the defaults of the keys of Spec 117,
+// "The Field sandbox", and without a name and an image.
+func DefaultSandbox() Sandbox {
+	return Sandbox{
+		Exclude: []string{"node_modules", ".venv"},
+		CPUs:    2,
+		Memory:  4 << 30,
+		Disk:    20 << 30,
+	}
+}
+
 // Sandboxed reports whether the step runs in a sandbox, its own or the DAG's.
 func (s Step) Sandboxed() bool {
 	return s.Sandbox != nil || s.InheritsSandbox
+}
+
+// HasSandboxedStep reports whether a step of d, a handler, or a step in the
+// body of a foreach step runs in a sandbox.
+func (d *DAG) HasSandboxedStep() bool {
+	found := false
+	d.walkSteps(func(step *Step) {
+		found = found || step.Sandboxed()
+	})
+	return found
 }

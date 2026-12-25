@@ -110,6 +110,15 @@ func (a *eventingAttempt) Dir() string {
 	return ""
 }
 
+// ControlLog returns the control log of the wrapped attempt, or nil when it has
+// none.
+func (a *eventingAttempt) ControlLog() dagrun.ControlLog {
+	if p, ok := a.Attempt.(interface{ ControlLog() dagrun.ControlLog }); ok {
+		return p.ControlLog()
+	}
+	return nil
+}
+
 func (a *eventingAttempt) SetDAG(dag *ir.DAG) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

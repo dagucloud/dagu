@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -379,6 +381,59 @@ func TestBodyStepsKnowTheirItem(t *testing.T) {
 	}
 	assert.Len(t, distinct, 6, "each body has an item of its own: %q", first)
 	assert.ElementsMatch(t, first, run(), "a body keeps its item from run to run")
+}
+
+// callExecutor stands for a body step that calls a child DAG, and reports the
+// item and the ID of the child run.
+type callExecutor struct{ itemExecutor }
+
+func (e *callExecutor) Run(ctx context.Context) error {
+	id := runtime.GenerateSubDAGRunIDForTarget(ctx, "child", "", false)
+	e.report(fmt.Sprintf("%v %s", runtime.GetEnv(ctx).Foreach["item"], id))
+	return nil
+}
+
+// Every item, of a nested foreach too, gets a child run of its own for the
+// same call. A retry finds it by the item's key, wherever the item is then.
+func TestChildRunIDPerItem(t *testing.T) {
+	executorType := "test-foreach-call"
+	var mu sync.Mutex
+	var calls []string
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &callExecutor{itemExecutor{report: func(call string) {
+			mu.Lock()
+			defer mu.Unlock()
+			calls = append(calls, call)
+		}}}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	call := ir.Step{Name: "call", ID: "call", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}
+	inner := ir.Step{
+		Name: "inner", ID: "inner", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeForeach},
+		Foreach: &ir.ForeachConfig{Items: []any{"x", "y"}, As: "item", Steps: []ir.Step{call}},
+	}
+	run := func(items ...any) []string {
+		t.Helper()
+		calls = nil
+		e := &foreachExecutor{step: ir.Step{
+			Name:    "each",
+			Foreach: &ir.ForeachConfig{Items: items, As: "item", Key: "${foreach.item}", Steps: []ir.Step{call, inner}},
+		}}
+		e.SetStdout(io.Discard)
+		ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "", runtime.WithDAGRunLogDir(t.TempDir()))
+		require.NoError(t, e.Run(ctx))
+		return slices.Clone(calls)
+	}
+
+	first := run("a", "b")
+	ids := map[string]bool{}
+	for _, made := range first {
+		_, id, _ := strings.Cut(made, " ")
+		ids[id] = true
+	}
+	assert.Len(t, ids, 6, "a run for each item and each item of its inner foreach: %q", first)
+	assert.ElementsMatch(t, first, run("b", "a"))
 }
 
 // laneExecutor reports the lane it runs in and stays there for a moment.

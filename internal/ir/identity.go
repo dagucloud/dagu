@@ -4,6 +4,7 @@
 package ir
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/url"
@@ -121,6 +122,7 @@ const (
 )
 
 var (
+	identityScopePattern     = regexp.MustCompile(`^(dag|namespace|server)$`)
 	awsRoleARNPattern        = regexp.MustCompile(`^arn:aws[a-z0-9-]*:iam::[0-9]{12}:role/[!-~]+$`)
 	awsRegionPattern         = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)+$`)
 	gcpPoolProviderPattern   = regexp.MustCompile(`^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$`)
@@ -178,15 +180,15 @@ func (t IdentityTarget) WithDefaults() IdentityTarget {
 	return t
 }
 
-// Name returns the setting that tells a person which target t is: the role,
-// the pool provider, the application, the Vault role with its auth method, or
-// the audience.
+// Name returns the setting that tells a person which target t is: the role, the
+// service account or else the pool provider, the application, the Vault role
+// with its auth method, or the audience.
 func (t IdentityTarget) Name() string {
 	switch {
 	case t.AWS != nil:
 		return t.AWS.RoleARN
 	case t.GCP != nil:
-		return t.GCP.PoolProvider
+		return cmp.Or(t.GCP.ServiceAccount, t.GCP.PoolProvider)
 	case t.Azure != nil:
 		return t.Azure.TenantID + "/" + t.Azure.ClientID
 	case t.Vault != nil:
@@ -219,15 +221,10 @@ func (t IdentityTarget) Validate() error {
 	if err := t.validateProvider(); err != nil {
 		return err
 	}
-	for _, setting := range t.settings() {
+	for _, setting := range t.Settings() {
 		if err := setting.validate(); err != nil {
 			return err
 		}
-	}
-	switch t.Scope {
-	case "", IdentityScopeServer, IdentityScopeNamespace, IdentityScopeDAG:
-	default:
-		return &IdentitySettingError{"scope", fmt.Sprintf("%q must be %s, %s, or %s", t.Scope, IdentityScopeDAG, IdentityScopeNamespace, IdentityScopeServer)}
 	}
 	return nil
 }
@@ -268,72 +265,74 @@ func (t IdentityTarget) validateProvider() error {
 	return nil
 }
 
-// identitySetting is one setting of a target, as the key identity spells it.
-type identitySetting struct {
-	name     string
-	value    string
-	required bool
+// IdentitySetting is one setting of an IdentityTarget.
+type IdentitySetting struct {
+	// Name is the setting as the key identity spells it, such as role_arn.
+	Name string
+	// Value is where the target holds the setting.
+	Value *string
+	// Required reports whether the setting has no default and must be set.
+	Required bool
 	// check reports whether a value that is set is well-formed, or is nil
 	// when any text is.
 	check func(value string) error
 }
 
-// settings returns the settings of t's provider, and its audience.
-func (t IdentityTarget) settings() []identitySetting {
-	audience := identitySetting{name: "audience", value: t.Audience}
+// Settings returns the settings that a target of t's provider has: those of
+// the provider alone, which t must hold, then the audience and the scope.
+func (t *IdentityTarget) Settings() []IdentitySetting {
+	var settings []IdentitySetting
 	switch t.Provider {
 	case IdentityProviderAWS:
-		return []identitySetting{
-			{"role_arn", t.AWS.RoleARN, true, matches(awsRoleARNPattern, "the ARN of an IAM role, such as arn:aws:iam::111122223333:role/deploy")},
-			{"region", t.AWS.Region, false, matches(awsRegionPattern, "an AWS region, such as us-east-1")},
-			audience,
+		settings = []IdentitySetting{
+			{"role_arn", &t.AWS.RoleARN, true, matches(awsRoleARNPattern, "the ARN of an IAM role, such as arn:aws:iam::111122223333:role/deploy")},
+			{"region", &t.AWS.Region, false, matches(awsRegionPattern, "an AWS region, such as us-east-1")},
 		}
 	case IdentityProviderGCP:
-		return []identitySetting{
-			{"pool_provider", t.GCP.PoolProvider, true, matches(gcpPoolProviderPattern,
+		settings = []IdentitySetting{
+			{"pool_provider", &t.GCP.PoolProvider, true, matches(gcpPoolProviderPattern,
 				"projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>, with the number of the project and not its ID")},
-			{"service_account", t.GCP.ServiceAccount, false, matches(gcpServiceAccountPattern, "the email of a service account")},
-			{"project", t.GCP.Project, false, matches(gcpProjectPattern, "the ID of a Google Cloud project")},
-			audience,
+			{"service_account", &t.GCP.ServiceAccount, false, matches(gcpServiceAccountPattern, "the email of a service account")},
+			{"project", &t.GCP.Project, false, matches(gcpProjectPattern, "the ID of a Google Cloud project")},
 		}
 	case IdentityProviderAzure:
-		return []identitySetting{
-			{"tenant_id", t.Azure.TenantID, true, matches(azureTenantPattern, "the ID or a domain name of a tenant")},
-			{"client_id", t.Azure.ClientID, true, matches(azureClientPattern, "the ID of an application or managed identity, a UUID")},
-			{"authority_host", t.Azure.AuthorityHost, false, checkBaseURL},
-			audience,
+		settings = []IdentitySetting{
+			{"tenant_id", &t.Azure.TenantID, true, matches(azureTenantPattern, "the ID or a domain name of a tenant")},
+			{"client_id", &t.Azure.ClientID, true, matches(azureClientPattern, "the ID of an application or managed identity, a UUID")},
+			{"authority_host", &t.Azure.AuthorityHost, false, checkBaseURL},
 		}
 	case IdentityProviderVault:
-		audience.required = true
-		return []identitySetting{
-			{"address", t.Vault.Address, true, checkBaseURL},
-			{"role", t.Vault.Role, true, nil},
-			{"mount", t.Vault.Mount, false, matches(vaultMountPattern, "the path of a JWT auth method, such as jwt")},
-			{"vault_namespace", t.Vault.Namespace, false, nil},
-			{"ca_cert", t.Vault.CACert, false, nil},
-			audience,
+		settings = []IdentitySetting{
+			{"address", &t.Vault.Address, true, checkBaseURL},
+			{"role", &t.Vault.Role, true, nil},
+			{"mount", &t.Vault.Mount, false, matches(vaultMountPattern, "the path of a JWT auth method, such as jwt")},
+			{"vault_namespace", &t.Vault.Namespace, false, nil},
+			{"ca_cert", &t.Vault.CACert, false, nil},
 		}
 	case IdentityProviderOIDC:
-		audience.required = true
 	}
-	return []identitySetting{audience}
+	noDefault := t.Provider == IdentityProviderVault || t.Provider == IdentityProviderOIDC
+	return append(settings,
+		IdentitySetting{"audience", &t.Audience, noDefault, nil},
+		IdentitySetting{"scope", (*string)(&t.Scope), false, matches(identityScopePattern, "dag, namespace, or server")},
+	)
 }
 
-func (s identitySetting) validate() error {
+func (s IdentitySetting) validate() error {
 	switch {
-	case s.value == "" && s.required:
-		return &IdentitySettingError{s.name, "is required"}
-	case s.value == "":
+	case *s.Value == "" && s.Required:
+		return &IdentitySettingError{s.Name, "is required"}
+	case *s.Value == "":
 		return nil
-	case cmnvalue.HasAnyReference(s.value):
-		return &IdentitySettingError{s.name, "must be a literal value, not a reference"}
-	case strings.TrimSpace(s.value) != s.value, strings.ContainsFunc(s.value, unicode.IsControl):
-		return &IdentitySettingError{s.name, "must not start or end with a space or hold a control character"}
+	case cmnvalue.HasAnyReference(*s.Value):
+		return &IdentitySettingError{s.Name, "must be a literal value, not a reference"}
+	case strings.TrimSpace(*s.Value) != *s.Value, strings.ContainsFunc(*s.Value, unicode.IsControl):
+		return &IdentitySettingError{s.Name, "must not start or end with a space or hold a control character"}
 	case s.check == nil:
 		return nil
 	}
-	if err := s.check(s.value); err != nil {
-		return &IdentitySettingError{s.name, err.Error()}
+	if err := s.check(*s.Value); err != nil {
+		return &IdentitySettingError{s.Name, err.Error()}
 	}
 	return nil
 }

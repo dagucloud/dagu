@@ -571,7 +571,7 @@ func (e *DAGExecutor) prepareDAGForSubprocess(ctx context.Context, dag *ir.DAG, 
 	prepared.Env = result.Env
 	// Planner entries are metadata-only and carry no dotenv list, so no dotenv
 	// was loaded here; the subprocess loads it from the full definition.
-	prepared.RuntimeResolved = dag.RuntimeResolved || len(dag.Dotenv) > 0
+	prepared.RuntimeResolved = dag.RuntimeResolved || len(dag.Dotenv) > 0 && result.Complete
 	return prepared, nil
 }
 

@@ -14,13 +14,12 @@ const (
 )
 
 func scopeForCommand(name string) commandScope {
-	// Every connection subcommand calls the server's REST API.
-	if name == "connection" || strings.HasPrefix(name, "connection ") {
+	// Their subcommands all call the server's REST API.
+	if family, _, _ := strings.Cut(name, " "); family == "connection" || family == identityCommandName {
 		return commandScopeContextAware
 	}
 	switch name {
 	case "start", "enqueue", "status", "history", "stop", "retry", "restart", "dequeue",
-		"identity show", "identity rotate",
 		"nodes list", "nodes show", "nodes add", "nodes remove", "nodes forget", "nodes test", "nodes import", "nodes export":
 		return commandScopeContextAware
 	case "version", "schema", "xlsx":

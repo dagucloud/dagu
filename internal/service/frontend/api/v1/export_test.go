@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+	"github.com/getkin/kin-openapi/openapi3"
 )
 
 // Test exports expose internal helpers to external-package tests.
@@ -59,4 +61,18 @@ func WithRunSortDAGLimitForTest(limit int) APIOption {
 // request from this host that reached the server directly at origin.
 func WithLocalhostOrigin(ctx context.Context, origin string) context.Context {
 	return context.WithValue(context.WithValue(ctx, localhostOriginKey{}, origin), sameHostKey{}, true)
+}
+
+// ExternalActionsForTest returns the actions that the external authorization
+// policy is asked for operation, which swagger describes.
+func ExternalActionsForTest(swagger *openapi3.T, operation string) []extauthz.Action {
+	checks, listed := externalOperations[operation]
+	if !listed {
+		checks = derivedExternalChecks(swagger)[operation]
+	}
+	actions := make([]extauthz.Action, 0, len(checks))
+	for _, check := range checks {
+		actions = append(actions, check.action)
+	}
+	return actions
 }

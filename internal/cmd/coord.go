@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
@@ -217,6 +216,9 @@ func newCoordinator(
 	serverOpts = append(serverOpts,
 		grpc.MaxRecvMsgSize(grpcMaxMsgSize),
 		grpc.MaxSendMsgSize(grpcMaxMsgSize),
+		// Recovery comes first, so it also covers the other interceptors.
+		grpc.ChainUnaryInterceptor(recoverUnary(ctx)),
+		grpc.ChainStreamInterceptor(recoverStream(ctx)),
 	)
 
 	peerAuth, err := coordinatorPeerAuth(ctx, cfg)
@@ -239,8 +241,8 @@ func newCoordinator(
 	if err != nil {
 		return nil, nil, err
 	}
-	// h2c callers come first, so the list also holds the calls that
-	// coordinator.require_tls refuses.
+	// h2c callers come before the transport's interceptors, so the list also
+	// holds the calls that coordinator.require_tls refuses.
 	h2cCallers := coordinator.NewH2CCallers()
 	serverOpts = append(serverOpts,
 		grpc.ChainUnaryInterceptor(h2cCallers.UnaryInterceptor()),
@@ -251,9 +253,6 @@ func newCoordinator(
 		grpc.ChainUnaryInterceptor(peerAuth.UnaryInterceptor()),
 		grpc.ChainStreamInterceptor(peerAuth.StreamInterceptor()),
 	)
-	if cfg.WorkloadIdentityEnabled {
-		serverOpts = append(serverOpts, grpc.ChainUnaryInterceptor(coordinator.WorkloadIdentityUnaryInterceptor()))
-	}
 
 	// Create gRPC server with options
 	grpcServer := grpc.NewServer(serverOpts...)
@@ -298,10 +297,6 @@ func newCoordinator(
 				ctx.connectionStatusRecorder(eventstore.SourceServiceCoordinator).Record, coordinator.DialMCPServer)
 		}
 	}
-	var identities *identity.Signer
-	if cfg.WorkloadIdentityEnabled {
-		identities = ctx.namespaceStores.IdentitySigner()
-	}
 	// Create the handler with DAG-run status persistence and streamed log storage.
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{
 		DAGRunRepository:          persistence.DAGRunRepository,
@@ -320,7 +315,7 @@ func newCoordinator(
 		ConnectionStore:           connections,
 		ConnectionTokens:          tokens,
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
-		IdentitySigner:            identities,
+		IdentitySigner:            ctx.namespaceStores.IdentitySigner(),
 		ModelGateway:              models,
 		MCPGateway:                mcp,
 		SkillsDir:                 ctx.namespaceSkillsDir(),
@@ -510,7 +505,7 @@ func coordinatorConnections(ctx *Context) (connection.Store, broker.Source, *aig
 // coordinatorPeerAuth checks the peer token on coordinator calls: the
 // configured peer.token, or the token generated in the data directory. When the
 // generated token cannot be prepared and no token is required, the coordinator
-// still starts and accepts calls with a warning, as it did before peer tokens.
+// still starts, without a token.
 func coordinatorPeerAuth(ctx *Context, cfg *config.Config) (*coordinator.PeerTokenAuth, error) {
 	require := cfg.Coordinator.RequireToken
 	if token := cfg.Core.Peer.Token; token != "" {

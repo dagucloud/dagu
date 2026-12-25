@@ -10,6 +10,8 @@ import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
+import { sandboxMessages } from '@/pages/sandboxes/messages';
+import { terminalMessages } from '@/features/terminal/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -1947,24 +1949,19 @@ export const baseEnglish = {
   'Retry loading more': 'Retry loading more',
   'Retry queue': 'Retry queue',
   'Retry request accepted': 'Retry request accepted',
-  'Blocked steps can start once their dependencies are satisfied.':
-    'Blocked steps can start once their dependencies are satisfied.',
-  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
-    'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.',
-  'Retry not confirmed. Check the run before trying again.':
-    'Retry not confirmed. Check the run before trying again.',
+  'Only a failed step can be retried while its run is running.':
+    'Only a failed step can be retried while its run is running.',
+  'This server runs an older version of Dagu, so the step can be retried once the run ends.':
+    'This server runs an older version of Dagu, so the step can be retried once the run ends.',
+  'The steps that this failure blocked run after it.':
+    'The steps that this failure blocked run after it.',
   'This retry is no longer available. Close this dialog and check the run.':
     'This retry is no longer available. Close this dialog and check the run.',
-  'Step retry accepted': 'Step retry accepted',
   'Retry scope': 'Retry scope',
   'Retry selected': 'Retry selected',
   'Retry step': 'Retry step',
   'Retry: {step}': 'Retry: {step}',
   'Retry this step?': 'Retry this step?',
-  'Retry unavailable while the DAG run is running.':
-    'Retry unavailable while the DAG run is running.',
-  'Retry unavailable while the root DAG run is running.':
-    'Retry unavailable while the root DAG run is running.',
   'Retrying...': 'Retrying...',
   'Reuse previous output': 'Reuse previous output',
   Revert: 'Revert',
@@ -3043,8 +3040,8 @@ export const baseEnglish = {
   'Run status': 'Run status',
   'Error messages': 'Error messages',
   'Dagu sends no telemetry.': 'Dagu sends no telemetry.',
-  'Get an email when a workflow fails or this server goes down. Free for one server.':
-    'Get an email when a workflow fails or this server goes down. Free for one server.',
+  'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.':
+    'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.',
   'Remote MCP through Dagu Cloud': 'Remote MCP through Dagu Cloud',
   'Remote MCP': 'Remote MCP',
   'Remote MCP role': 'Remote MCP role',
@@ -3076,8 +3073,8 @@ export const baseEnglish = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     "Dagu Cloud emails alerts to the workspace's owners and admins.",
   'Dagu Cloud alerts': 'Dagu Cloud alerts',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
+    'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3354,7 +3351,7 @@ export const baseEnglish = {
   'Dagu Cloud': 'Dagu Cloud',
   'Notification channel': 'Notification channel',
   'Local MCP': 'Local MCP',
-  'Free for one server': 'Free for one server',
+  'Free for up to 3 servers': 'Free for up to 3 servers',
   'Paid plan or trial': 'Paid plan or trial',
   'Watches this server from outside: alerts when it goes down or a workflow fails.':
     'Watches this server from outside: alerts when it goes down or a workflow fails.',
@@ -3703,6 +3700,8 @@ export const english = {
   ...namespaceMessages.en,
   ...libraryMessages.en,
   ...skillMessages.en,
+  ...sandboxMessages.en,
+  ...terminalMessages.en,
   ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;

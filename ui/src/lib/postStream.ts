@@ -12,9 +12,10 @@ import { getAuthHeaders } from './authHeaders';
 import { desktopBridge } from './desktopSession';
 
 /**
- * Sends a POST of body, as JSON, to url, which answers with server-sent
- * events, and resolves with the response once its head arrives. Its body
- * streams as the server sends it, in a browser and in Dagu Desktop.
+ * Sends a POST of body, as JSON, to url, which answers with a stream, and
+ * resolves with the response once its head arrives. Its body streams as the
+ * server sends it, in a browser and in Dagu Desktop, which sends only the
+ * routes that its app lists.
  */
 export function postStream(
   url: string,

@@ -299,6 +299,7 @@ func TestLoad_Env(t *testing.T) {
 		},
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		Sandbox:    defaultSandbox,
 		AgentTools: defaultAgentTools(t),
 		AI:         defaultAI(),
 		Server: Server{
@@ -1277,6 +1278,7 @@ scheduler:
 		},
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		Sandbox:    defaultSandbox,
 		AgentTools: defaultAgentTools(t),
 		AI:         defaultAI(),
 		Server: Server{
@@ -1596,19 +1598,42 @@ func TestLoad_NamespacesSwitch(t *testing.T) {
 	})
 }
 
-func TestLoad_WorkloadIdentitySwitch(t *testing.T) {
-	t.Run("OffByDefault", func(t *testing.T) {
-		assert.False(t, loadFromYAML(t, "# empty").WorkloadIdentityEnabled)
+// defaultSandbox is the block sandbox of a file without one.
+var defaultSandbox = SandboxConfig{MaxRunning: 4, MaxMemory: 8 << 30, MaxDisk: 60 << 30, KeepUnused: 336 * time.Hour}
+
+func TestLoad_Sandbox(t *testing.T) {
+	t.Run("Defaults", func(t *testing.T) {
+		assert.Equal(t, defaultSandbox, loadFromYAML(t, "# empty").Sandbox)
 	})
 
 	t.Run("Config", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, "experimental_workload_identity: true\n").WorkloadIdentityEnabled)
+		cfg := loadFromYAML(t, "sandbox:\n  max_running: 2\n  max_memory: 512MiB\n  max_disk: 100GiB\n  keep_unused: 24h\n  deny_network: ['*.internal', '10.0.0.1:22']\n")
+		assert.Equal(t, SandboxConfig{MaxRunning: 2, MaxMemory: 512 << 20, MaxDisk: 100 << 30, KeepUnused: 24 * time.Hour, DenyNetwork: []string{"*.internal", "10.0.0.1:22"}}, cfg.Sandbox)
 	})
 
 	t.Run("Environment", func(t *testing.T) {
-		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_EXPERIMENTAL_WORKLOAD_IDENTITY": "true"})
-		assert.True(t, cfg.WorkloadIdentityEnabled)
+		cfg := loadWithEnv(t, "# empty", map[string]string{
+			"DAGU_SANDBOX_MAX_RUNNING":  "8",
+			"DAGU_SANDBOX_MAX_MEMORY":   "2GiB",
+			"DAGU_SANDBOX_MAX_DISK":     "10GiB",
+			"DAGU_SANDBOX_KEEP_UNUSED":  "1h30m",
+			"DAGU_SANDBOX_DENY_NETWORK": "*.internal,metadata.example",
+		})
+		assert.Equal(t, SandboxConfig{MaxRunning: 8, MaxMemory: 2 << 30, MaxDisk: 10 << 30, KeepUnused: 90 * time.Minute, DenyNetwork: []string{"*.internal", "metadata.example"}}, cfg.Sandbox)
 	})
+
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"Size":        {"sandbox:\n  max_disk: 60GB\n", "sandbox.max_disk must be a whole number with MiB or GiB"},
+		"Destination": {"sandbox:\n  deny_network: ['bad host']\n", `sandbox.deny_network entry "bad host"`},
+		"Running":     {"sandbox:\n  max_running: 0\n", "sandbox.max_running must be at least 1, got 0"},
+		"Duration":    {"sandbox:\n  keep_unused: 2w\n", "sandbox.keep_unused must be a positive duration, such as 336h, got 2w"},
+	} {
+		t.Run("Refuses"+name, func(t *testing.T) {
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(tc.yaml), 0o600))
+			require.ErrorContains(t, testLoadWithError(t, WithConfigFile(configFile)), tc.want)
+		})
+	}
 }
 
 // Every process of a server signs with one issuer, so each reads the settings
@@ -1635,7 +1660,7 @@ func TestLoad_UnusedIssuerURLs(t *testing.T) {
 		"license:\n  cloud_url: http://console.example.com\n": {ServiceScheduler, ServiceWorker, ServiceCoordinator},
 	} {
 		configFile := filepath.Join(t.TempDir(), "config.yaml")
-		require.NoError(t, os.WriteFile(configFile, []byte("experimental_workload_identity: true\n"+content), 0600))
+		require.NoError(t, os.WriteFile(configFile, []byte(content), 0600))
 		for _, service := range services {
 			assert.NoError(t, testLoadWithError(t, WithConfigFile(configFile), WithService(service)), "service %v: %s", service, content)
 		}

@@ -16,7 +16,6 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -86,9 +85,7 @@ func TestAgentReadsSecretWithIdentity(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			address, caCert := startIdentityVault(t, tt.refuse)
-			th := test.Setup(t, test.WithCaptureLoggingOutput(), test.WithConfigMutator(func(cfg *config.Config) {
-				cfg.WorkloadIdentityEnabled = true
-			}))
+			th := test.Setup(t, test.WithCaptureLoggingOutput())
 			dag := th.DAG(t, fmt.Sprintf(`
 identity:
   vault: {address: %q, role: etl, audience: vault, ca_cert: %q}
@@ -108,7 +105,7 @@ steps:
 				require.NoError(t, err)
 				assert.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status)
 				assert.Contains(t, status.Error, "403: invalid subject in *******")
-				assert.Contains(t, status.Error, "bound_subject server:1:namespace:default:dag:etl")
+				assert.Contains(t, status.Error, "the sub server:1:namespace:default:dag:etl")
 			} else {
 				a.RunSuccess(t)
 				assert.Contains(t, dag.ReadOutputs(t)["response"], "password *******")

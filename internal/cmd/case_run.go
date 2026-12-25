@@ -626,10 +626,12 @@ func casePaths(paths config.PathsConfig, dir string) config.PathsConfig {
 
 // caseDAG returns a copy of dag whose logs and artifacts go to the case
 // directory instead of a DAG-level directory. A test case runs a DAG that
-// sets disabled: true too, since its run is not one of the DAG's runs.
+// sets disabled: true too, since its run is not one of the DAG's runs. It runs
+// here, so neither a queue nor a worker selector places it.
 func caseDAG(dag *ir.DAG) *ir.DAG {
 	clone := dag.Clone()
 	clone.Disabled = false
+	clone.Queue, clone.WorkerSelector, clone.Unplaced = "", nil, false
 	clone.LogDir = ""
 	if clone.Artifacts != nil {
 		clone.Artifacts.Dir = ""

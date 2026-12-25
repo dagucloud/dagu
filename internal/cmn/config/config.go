@@ -25,6 +25,7 @@ type Config struct {
 	Core            Core
 	OpenCode        OpenCodeConfig
 	Browser         BrowserConfig
+	Sandbox         SandboxConfig
 	AgentTools      AgentToolsConfig
 	AI              AIConfig
 	Server          Server
@@ -65,9 +66,6 @@ type Config struct {
 	// ConnectionsEnabled turns connections on. It comes from the
 	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
-	// WorkloadIdentityEnabled turns workload identity on. It comes from the
-	// undocumented experimental_workload_identity key and is off by default.
-	WorkloadIdentityEnabled bool
 	// SandboxEnabled turns sandboxed steps on. It comes from the undocumented
 	// experimental_sandbox key and is off by default.
 	SandboxEnabled bool
@@ -997,8 +995,8 @@ type Coordinator struct {
 	// is held for one to register before the run fails. Default: 2m; 0 refuses
 	// such a dispatch at once.
 	WorkerWaitTimeout time.Duration
-	// RequireToken rejects calls that do not carry the peer token. When
-	// false, such calls are accepted with a warning.
+	// RequireToken rejects calls that carry neither the peer token, a worker
+	// certificate, nor a client certificate that Peer.ClientCaFile verified.
 	RequireToken bool
 	// RequireTLS refuses calls over h2c on a coordinator with a peer CA.
 	RequireTLS bool

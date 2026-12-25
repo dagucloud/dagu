@@ -31,6 +31,8 @@ import (
 	dockerexec "github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest/guesttest"
 	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -2745,12 +2747,19 @@ func TestManagedOpenCodeCancelUnconfirmedSubagent(t *testing.T) {
 		h.interruptStatus = http.StatusInternalServerError
 	})
 	client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	// The client interrupts the subagent only after it saw it active.
+	go func() {
+		for ctx.Err() == nil && host.count("POST /session/session-child/abort") == 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
 
 	err := client.interruptAndAwaitIdle(ctx, "session-1")
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Contains(t, err.Error(), "active subagent sessions")
 }
 
@@ -2815,18 +2824,24 @@ func TestInterruptRootSparesLaterTurn(t *testing.T) {
 
 	host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
 	client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
-	ctx, cancel := context.WithTimeout(t.Context(), 800*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() {
-		for host.count("GET /session/status") < 2 && ctx.Err() == nil {
+	awaitPolls := func(n int) {
+		for host.count("GET /session/status") < n && ctx.Err() == nil {
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+	go func() {
+		awaitPolls(2)
 		host.setBusy("session-1", true)
+		// By then the client has seen the later turn and could have interrupted it.
+		awaitPolls(5)
+		cancel()
 	}()
 
 	err := client.interruptRootAndAwaitIdle(ctx, "session-1")
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, host.count("POST /session/session-1/abort"), "a later turn of the root was interrupted")
 }
 
@@ -2855,4 +2870,98 @@ func TestSettleDiscardedSessionWaitsForSubagent(t *testing.T) {
 		require.ErrorContains(t, err, "may still be running")
 		assert.NotContains(t, host.requestLog(), "POST /session/session-child/abort")
 	})
+}
+
+// Neither a stop nor a kill of a sandboxed step waits for a start of its
+// CLI that init never answers. A kill or a timeout ends the step and the
+// stream, so that init ends what it started, also after a stop.
+func TestSandboxedStartUnanswered(t *testing.T) {
+	stop := func(e *harnessExecutor) error { return e.Stop(cmdutil.TerminationFromSignal(syscall.SIGTERM)) }
+	kill := func(e *harnessExecutor) error { return e.Kill(syscall.SIGKILL) }
+	for name, ends := range map[string][]func(*harnessExecutor) error{
+		"stop and kill": {stop, kill},
+		"kill":          {kill},
+		"timeout":       nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := newHarnessTestContext(t, nil, ir.Step{Name: "agent"})
+			if ends == nil {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancel()
+			}
+			cmd, init := guesttest.Unanswered(t, ctx)
+			stdout, err := newStdoutSpool()
+			require.NoError(t, err)
+			e := &harnessExecutor{}
+			ran := make(chan error, 1)
+			go func() {
+				e.mu.Lock()
+				start := func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil }
+				_, err := e.startAndWaitLocked(ctx, start, stdout, runtime.NewOutputTail(ctx, io.Discard), nil)
+				ran <- err
+			}()
+			select {
+			case <-init.Started:
+			case err := <-ran:
+				t.Fatalf("the step ended before init read the start: %v", err)
+			}
+			for _, end := range ends {
+				ended := make(chan error, 1)
+				go func() { ended <- end(e) }()
+				select {
+				case err := <-ended:
+					require.NoError(t, err)
+				case <-time.After(5 * time.Second):
+					t.Fatal("the stop waited for the start")
+				}
+			}
+			err = <-ran
+			<-init.Closed
+			if ends == nil {
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
+}
+
+// A sandboxed step fails before it starts when a provider resolves at run
+// time to what runs on the host, which the load of the DAG cannot see when
+// a reference names the provider. Each CLI of another step gets the option
+// with which it works without asking.
+func TestSandboxedProviders(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{Harnesses: ir.HarnessDefinitions{"agent": {Protocol: ir.HarnessProtocolACP, Binary: "agent-acp"}}}
+	for _, tc := range []struct {
+		name string
+		with map[string]any
+		want string
+	}{
+		{"ACP agent", map[string]any{"provider": "agent"}, `the ACP agent "agent" cannot run in a sandbox`},
+		{"ACP agent as fallback", map[string]any{"provider": "claude", "fallback": []any{map[string]any{"provider": "agent"}}}, `the ACP agent "agent" cannot run in a sandbox`},
+		{"managed OpenCode", map[string]any{"provider": "opencode", "managed": true}, "managed OpenCode cannot run in a sandbox"},
+		{"skills", map[string]any{"provider": "claude", "skills": []any{"owner/repo"}}, "skills cannot reach a sandbox"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			step := ir.Step{InheritsSandbox: true, ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: tc.with}, Commands: []ir.CommandEntry{{Command: "Fix it."}}}
+			_, err := newHarness(newHarnessTestContext(t, dag, step), step)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+
+	step := ir.Step{
+		InheritsSandbox: true, Commands: []ir.CommandEntry{{Command: "Fix it."}},
+		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{
+			"provider": "codex", "fallback": []any{map[string]any{"provider": "claude", "permission-mode": "plan"}},
+		}},
+	}
+	exec, err := newHarness(newHarnessTestContext(t, dag, step), step)
+	require.NoError(t, err)
+	configs := exec.(*harnessExecutor).configs
+	added, _ := configs[0].flags["dangerously-bypass-approvals-and-sandbox"].(bool)
+	require.True(t, added)
+	require.NotContains(t, configs[1].flags, "dangerously-skip-permissions")
 }

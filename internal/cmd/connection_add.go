@@ -142,8 +142,8 @@ func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bo
 // identityHasNoAccount refuses to sign in or rotate conn, an identity
 // connection, and says what checks it instead.
 func (c *connectionCLI) identityHasNoAccount(conn *api.Connection) error {
-	return fmt.Errorf("connection %s is an identity connection, which has no account and no key; check it with '%s'",
-		conn.Name, c.command("test", conn.Name))
+	return fmt.Errorf("connection %s is an identity connection, which has no account and no key; check it with 'dagu identity test <dag> --identity %s%s'",
+		conn.Name, conn.Name, c.ownerFlags())
 }
 
 // googleAddRequest is what 'connection add google' was given. The wizard

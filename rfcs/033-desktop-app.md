@@ -561,12 +561,12 @@ token to a server it has not identified through the OS.
   adapter. The app's core forwards each request over the verified socket;
   nothing listens on the network for the window, so no other process can
   take its origin.
-- **Streams:** server-sent events, the terminal and node test results,
-  the one streamed response to a request with a body, go through an
-  adapter over Tauri IPC that relays the socket stream. The core sends
-  such a request only to the node test routes, and reads the next chunk
-  from the socket only when the page asks for one, so it reads at most a
-  chunk ahead of a slow page. Downloads also leave the custom protocol:
+- **Streams:** server-sent events, the terminal, and the streamed
+  responses to requests with a body, node test results and the screens of
+  workers, go through an adapter over Tauri IPC that relays the socket
+  stream. The core sends such a request only to the routes that stream,
+  and reads the next chunk from the socket only when the page asks for
+  one, so it reads at most a chunk ahead of a slow page. Downloads also leave the custom protocol:
   for a download route, such as the step-log archive, the core sends the
   `GET` and streams the response to the file the user picks in a native
   dialog; a file that the page builds, such as a graph export, reaches the

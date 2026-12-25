@@ -1,0 +1,458 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { render, screen, waitFor, within } from '@testing-library/react';
+import React from 'react';
+import userEvent from '@/test/userEvent';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SandboxState, UserRole, type components } from '@/api/v1/schema';
+import { AppBarContext } from '@/contexts/AppBarContext';
+import {
+  NamespaceContext,
+  type NamespaceContextValue,
+} from '@/contexts/NamespaceContext';
+import { useClient, useQuery } from '@/hooks/api';
+import SandboxesPage, { FIRST_SANDBOX_YAML } from '..';
+
+vi.mock('@/hooks/api', () => ({ useQuery: vi.fn(), useClient: vi.fn() }));
+const session = vi.hoisted(() => ({
+  role: 'admin' as string,
+  terminalEnabled: true,
+  runDags: true,
+}));
+vi.mock('@/contexts/AuthContext', () => ({
+  useAuth: () => ({ user: { username: 'alice', role: session.role } }),
+  useIsAdmin: () => session.role === 'admin',
+}));
+vi.mock('@/contexts/ConfigContext', () => ({
+  useConfig: () => ({
+    authMode: 'builtin',
+    terminalEnabled: session.terminalEnabled,
+    permissions: { runDags: session.runDags },
+  }),
+}));
+
+const useQueryMock = useQuery as unknown as ReturnType<typeof vi.fn>;
+const useClientMock = useClient as unknown as ReturnType<typeof vi.fn>;
+
+type Sandbox = components['schemas']['Sandbox'];
+type SandboxHostNeed = components['schemas']['SandboxHostNeed'];
+
+function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
+  return {
+    namespace: 'default',
+    name,
+    state: SandboxState.stopped,
+    image: 'node:26',
+    digest: 'sha256:abc',
+    size: 0,
+    kept: false,
+    uses: [],
+    ...overrides,
+  };
+}
+
+// The list and the host check that the server answers, and the mutation
+// of the list, which shows the sandboxes that it is given.
+function answer(
+  sandboxes: Sandbox[] | undefined,
+  missing: SandboxHostNeed[] = []
+) {
+  const list = { sandboxes, rerenders: new Set<() => void>() };
+  const mutateList = vi.fn(async (data?: { sandboxes: Sandbox[] }) => {
+    if (data) list.sandboxes = data.sandboxes;
+    for (const rerender of list.rerenders) rerender();
+  });
+  useQueryMock.mockImplementation((path: string) => {
+    const [, rerender] = React.useReducer((count: number) => count + 1, 0);
+    if (path !== '/sandboxes') return { data: { missing }, mutate: vi.fn() };
+    list.rerenders.add(rerender);
+    return {
+      data: list.sandboxes && { sandboxes: list.sandboxes },
+      mutate: mutateList,
+    };
+  });
+  return mutateList;
+}
+
+// The client of the New sandbox dialog, which reads the sandboxes again
+// before it makes one.
+function serveList(sandboxes: Sandbox[]) {
+  useClientMock.mockReturnValue({
+    GET: vi.fn().mockResolvedValue({ data: { sandboxes } }),
+  });
+}
+
+function renderPage(
+  remoteNode = 'local',
+  namespaces?: Partial<NamespaceContextValue>
+) {
+  const page = (
+    <AppBarContext.Provider
+      value={{ setTitle: vi.fn(), selectedRemoteNode: remoteNode } as never}
+    >
+      <SandboxesPage />
+    </AppBarContext.Provider>
+  );
+  render(
+    <MemoryRouter initialEntries={['/sandboxes']}>
+      <Routes>
+        <Route
+          path="/sandboxes"
+          element={
+            namespaces ? (
+              <NamespaceContext.Provider
+                value={namespaces as NamespaceContextValue}
+              >
+                {page}
+              </NamespaceContext.Provider>
+            ) : (
+              page
+            )
+          }
+        />
+        <Route path="/sandboxes/:name" element={<LocationProbe />} />
+      </Routes>
+    </MemoryRouter>
+  );
+}
+
+// Stands in for the page of a sandbox, with where the list led.
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <output aria-label="location">
+      {location.pathname + location.search} {JSON.stringify(location.state)}
+    </output>
+  );
+}
+
+async function openActions(name: string) {
+  await userEvent.click(
+    screen.getByRole('button', { name: `Actions for ${name}` })
+  );
+}
+
+describe('SandboxesPage', () => {
+  beforeEach(() => {
+    useQueryMock.mockReset();
+    useClientMock.mockReset();
+    session.role = UserRole.admin;
+    session.terminalEnabled = true;
+    session.runDags = true;
+  });
+
+  it('lists each sandbox with the steps that use it, linked to their runs', () => {
+    answer([
+      sandbox('dev', {
+        state: SandboxState.running,
+        image: 'ubuntu:24.04',
+        size: 2048,
+        kept: true,
+        uses: [
+          {
+            dagName: 'etl',
+            dagRunName: 'etl',
+            dagRunId: 'run-1',
+            stepName: 'build',
+          },
+        ],
+      }),
+    ]);
+    renderPage();
+
+    expect(useQueryMock).toHaveBeenCalledWith('/sandboxes', {
+      params: { query: { remoteNode: 'local' } },
+    });
+    const row = screen.getByText('dev').closest('tr') as HTMLElement;
+    expect(within(row).getByRole('link', { name: 'dev' })).toHaveAttribute(
+      'href',
+      '/sandboxes/dev?remoteNode=local'
+    );
+    expect(within(row).getByText('Running')).toBeVisible();
+    expect(within(row).getByText('Kept')).toBeVisible();
+    expect(within(row).getByText('ubuntu:24.04')).toBeVisible();
+    expect(within(row).getByText('2.0 KB')).toBeVisible();
+    expect(
+      within(row).getByRole('link', { name: 'etl / build' })
+    ).toHaveAttribute(
+      'href',
+      '/dags/etl?remoteNode=local&run=run-1&step=build'
+    );
+  });
+
+  it('shows the YAML of a first sandbox while there is none', () => {
+    answer([]);
+    renderPage();
+
+    expect(screen.getByText('No sandboxes yet')).toBeVisible();
+    expect(screen.getByText(/sandbox: \{ name: dev \}/)).toHaveTextContent(
+      FIRST_SANDBOX_YAML.replace(/\n/g, ' ').replace(/\s+/g, ' ')
+    );
+  });
+
+  it('says what the host lacks to run a sandbox, with the commands to copy', () => {
+    answer(
+      [],
+      [
+        { what: 'KVM', fix: 'sudo modprobe kvm' },
+        { what: 'this system does not run sandboxes' },
+      ]
+    );
+    renderPage();
+
+    const check = screen.getByRole('region', {
+      name: 'This host cannot run a sandbox',
+    });
+    expect(within(check).getByText('KVM')).toBeVisible();
+    expect(within(check).getByText('sudo modprobe kvm')).toBeVisible();
+    expect(
+      within(check).getByText('this system does not run sandboxes')
+    ).toBeVisible();
+    expect(
+      within(check).getAllByRole('button', { name: 'Copy the commands' })
+    ).toHaveLength(1);
+  });
+
+  it('says that tools and sign-ins go before it deletes a sandbox', async () => {
+    const mutateList = answer([sandbox('dev')]);
+    const DELETE = vi.fn().mockResolvedValue({});
+    useClientMock.mockReturnValue({ DELETE, POST: vi.fn() });
+    renderPage();
+
+    await openActions('dev');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete sandbox dev' });
+    expect(
+      within(dialog).getByText(
+        /the tools installed in it and the sign-ins in it/
+      )
+    ).toBeVisible();
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    );
+
+    expect(DELETE).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}', {
+      params: {
+        path: { namespace: 'default', name: 'dev' },
+        query: { remoteNode: 'local' },
+      },
+    });
+    await waitFor(() => expect(mutateList).toHaveBeenCalled());
+  });
+
+  // A namespace delete leaves the sandboxes of the namespace, which a user
+  // with a role in every namespace stops and deletes with that role. The
+  // page and its dialog tell them from those of a namespace created again
+  // under the same name, and the request names the deleted namespace by its
+  // ID.
+  it('links and stops a sandbox of a deleted namespace by its ID', async () => {
+    const deletedNamespaceId = '0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d';
+    answer([
+      sandbox('dev', { namespace: 'team', state: SandboxState.running }),
+      sandbox('dev', {
+        namespace: 'team',
+        deletedNamespaceId,
+        state: SandboxState.running,
+      }),
+    ]);
+    const POST = vi.fn().mockResolvedValue({});
+    useClientMock.mockReturnValue({ POST, DELETE: vi.fn() });
+    renderPage('local', {
+      enabled: true,
+      namespaces: ['default', 'team'].map(
+        (name) =>
+          ({
+            name,
+            displayName: '',
+            state: 'active',
+            role: UserRole.admin,
+          }) as never
+      ),
+    });
+
+    const [, created, deleted] = screen.getAllByRole('row');
+    expect(within(created!).queryByText('Deleted')).toBeNull();
+    expect(within(created!).getByRole('link', { name: 'dev' })).toHaveAttribute(
+      'href',
+      '/sandboxes/dev?remoteNode=local&namespace=team'
+    );
+    within(deleted!).getByText('Deleted');
+    expect(within(deleted!).getByRole('link', { name: 'dev' })).toHaveAttribute(
+      'href',
+      `/sandboxes/dev?remoteNode=local&deletedNamespace=${deletedNamespaceId}`
+    );
+    await userEvent.click(
+      within(deleted!).getByRole('button', { name: 'Actions for dev' })
+    );
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent)
+    ).toEqual(['Stop', 'Delete']);
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Stop' }));
+    const dialog = screen.getByRole('dialog', { name: 'Stop sandbox dev' });
+    within(dialog).getByText('It belongs to the deleted namespace team.');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
+
+    expect(POST).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}/stop', {
+      params: {
+        path: { namespace: deletedNamespaceId, name: 'dev' },
+        query: { remoteNode: 'local' },
+      },
+    });
+  });
+
+  it('shows why the server refused a stop', async () => {
+    answer([sandbox('dev', { state: SandboxState.running })]);
+    const POST = vi.fn().mockResolvedValue({
+      error: { code: 'conflict', message: 'sandbox dev is in use' },
+    });
+    useClientMock.mockReturnValue({ POST, DELETE: vi.fn() });
+    renderPage();
+
+    await openActions('dev');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Stop' }));
+    await userEvent.click(
+      within(
+        screen.getByRole('dialog', { name: 'Stop sandbox dev' })
+      ).getByRole('button', { name: 'Stop' })
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'sandbox dev is in use'
+    );
+  });
+
+  it('offers an operator only the stop', async () => {
+    session.role = UserRole.operator;
+    answer([sandbox('dev', { state: SandboxState.running })]);
+    renderPage();
+
+    await openActions('dev');
+    expect(
+      screen.getAllByRole('menuitem').map((item) => item.textContent)
+    ).toEqual(['Stop']);
+    expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+  });
+
+  // The page of the sandbox makes it and opens its terminal: the list only
+  // leads there with what the dialog asked for.
+  it('leads from the dialog to the page of the new sandbox', async () => {
+    answer([sandbox('dev')]);
+    serveList([sandbox('dev')]);
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'build');
+    await userEvent.type(within(dialog).getByLabelText('Image'), 'alpine:3');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Create' })
+    );
+
+    expect(
+      await screen.findByRole('status', { name: 'location' })
+    ).toHaveTextContent(
+      '/sandboxes/build?remoteNode=local {"createSandbox":{"image":"alpine:3"}}'
+    );
+  });
+
+  // A step may make the sandbox after the page read the sandboxes.
+  it('reads the sandboxes again before it makes one', async () => {
+    answer([]);
+    serveList([sandbox('dev')]);
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'dev');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Create' })
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'A sandbox of this name exists.'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Create' })
+    ).toBeDisabled();
+    expect(screen.queryByRole('status', { name: 'location' })).toBeNull();
+  });
+
+  it('makes no sandbox while it cannot read the sandboxes', async () => {
+    answer([]);
+    useClientMock.mockReturnValue({
+      GET: vi.fn().mockResolvedValue({
+        error: { code: 'internal', message: 'the disk is full' },
+      }),
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'dev');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Create' })
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'the disk is full'
+    );
+    expect(screen.queryByRole('status', { name: 'location' })).toBeNull();
+  });
+
+  it('links to the sandbox of a name that exists instead of making one', async () => {
+    answer([sandbox('dev')]);
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'dev');
+
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'A sandbox of this name exists.'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Create' })
+    ).toBeDisabled();
+    await userEvent.click(
+      within(dialog).getByRole('link', { name: 'Open its page' })
+    );
+    expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
+      '/sandboxes/dev?remoteNode=local null'
+    );
+  });
+
+  it('gives the command that makes the sandbox while the web terminal is off', async () => {
+    session.terminalEnabled = false;
+    answer([]);
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'build');
+    await userEvent.type(within(dialog).getByLabelText('Image'), 'alpine:3');
+
+    expect(
+      within(dialog).getByText('dagu sandbox shell --image alpine:3 build')
+    ).toBeVisible();
+    expect(within(dialog).queryByRole('button', { name: 'Create' })).toBeNull();
+  });
+
+  // A pasted command runs in the shell of the host, so each value stays one
+  // word of it, and a name that no sandbox can have stays out.
+  it('keeps each value of the command one word of the shell', async () => {
+    session.terminalEnabled = false;
+    answer([]);
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'x;id');
+    await userEvent.type(within(dialog).getByLabelText('Image'), "it's; id");
+
+    expect(
+      within(dialog).getByText(`dagu sandbox shell --image 'it'\\''s; id' NAME`)
+    ).toBeVisible();
+  });
+});

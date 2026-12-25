@@ -488,6 +488,23 @@ func TestHasAnyReference(t *testing.T) {
 	}
 }
 
+func TestHasReferenceBesides(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]bool{
+		"plain":                           false,
+		"${consts.zone}":                  false,
+		"q-${consts.zone}-${consts.tier}": false,
+		`${consts.zone}\${params.x}`:      false,
+		"${consts.zone}-${params.x}":      true,
+		"${params.consts.zone}":           true,
+		"$ZONE":                           true,
+		"$1":                              true,
+	} {
+		assert.Equal(t, want, value.HasReferenceBesides(text, "consts"), "%q", text)
+	}
+}
+
 func TestStepTextReferences(t *testing.T) {
 	t.Parallel()
 

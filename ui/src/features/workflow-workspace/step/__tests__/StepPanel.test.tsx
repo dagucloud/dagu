@@ -268,7 +268,8 @@ describe('StepPanel', () => {
   });
 
   it('keeps Retry visible but disabled after success during a run', () => {
-    const retryReason = 'Retry unavailable while the DAG run is running.';
+    const retryReason =
+      'Only a failed step can be retried while its run is running.';
     const { onStepCommand } = setup({
       details: run('r1', [node('build')], Status.Running),
       allow: false,
@@ -276,7 +277,7 @@ describe('StepPanel', () => {
     });
     const button = screen.getByRole('button', { name: 'Retry step' });
     expect(button).toBeDisabled();
-    expect(screen.getByTitle(retryReason)).toBeVisible();
+    expect(screen.getByText(retryReason)).toBeVisible();
     fireEvent.click(button);
     expect(onStepCommand).not.toHaveBeenCalled();
   });

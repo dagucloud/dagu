@@ -24,34 +24,25 @@ type Identity struct {
 	Target *IdentityTarget `json:"target,omitempty"`
 }
 
-// UsedIdentity is an identity that a run of a DAG uses.
-type UsedIdentity struct {
-	Identity Identity
-	// Step is the first step or handler that gets the identity. It is empty
-	// when a secret uses it.
-	Step string
-}
-
 // UsedIdentities returns the identities that the secrets, the steps, and the
 // handlers of the DAG use, inherited ones included. It has each once, those of
-// the secrets first. The admission of a run checks them in this order, also
-// when a worker asks the coordinator. An identity that the DAG names and
-// nothing uses is not among them.
-func (d *DAG) UsedIdentities() []UsedIdentity {
+// the secrets first. An identity that the DAG names and nothing uses is not
+// among them.
+func (d *DAG) UsedIdentities() []Identity {
 	if d == nil {
 		return nil
 	}
-	var used []UsedIdentity
-	add := func(step string, identities []Identity) {
+	var used []Identity
+	add := func(identities []Identity) {
 		for _, identity := range identities {
-			if !slices.ContainsFunc(used, func(u UsedIdentity) bool { return u.Identity == identity }) {
-				used = append(used, UsedIdentity{Identity: identity, Step: step})
+			if !slices.Contains(used, identity) {
+				used = append(used, identity)
 			}
 		}
 	}
-	add("", d.SecretIdentities())
+	add(d.SecretIdentities())
 	for _, step := range d.IdentitySteps() {
-		add(step.Name, d.IdentitiesOf(step))
+		add(d.IdentitiesOf(step))
 	}
 	return used
 }

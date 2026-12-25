@@ -91,7 +91,7 @@ func TestConnectionAddIdentity(t *testing.T) {
 				Services: []api.ConnectionServiceRequest{}, Identity: &tt.want,
 			}, body)
 			assert.Contains(t, out.String(), "Added identity connection target.")
-			assert.Contains(t, out.String(), "dagu connection test target --workspace ops")
+			assert.Contains(t, out.String(), "dagu identity setup <dag> --workspace ops")
 			for i := 1; i < len(tt.args); i += 2 {
 				assert.Contains(t, out.String(), tt.args[i])
 			}
@@ -145,7 +145,6 @@ func TestConnectionViewIdentity(t *testing.T) {
 	assert.Equal(t, `Name:       aws-prod
 Workspace:  ops
 Provider:   aws
-Status:     connected
 Role ARN:   arn:aws:iam::111122223333:role/dagu-backup
 Region:     us-east-1
 Scope:      namespace
@@ -157,7 +156,7 @@ Scope:      namespace
 	tables := strings.Split(out.String(), "\n\n")
 	require.Len(t, tables, 3)
 	assert.NotContains(t, tables[0], "aws-prod")
-	assert.Regexp(t, `NAME +PROVIDER +STATUS +SETTINGS\naws-prod +aws +connected +role-arn=`+testRoleARN+`, region=us-east-1, scope=namespace\n`, tables[2])
+	assert.Regexp(t, `NAME +PROVIDER +SETTINGS\naws-prod +aws +role-arn=`+testRoleARN+`, region=us-east-1, scope=namespace\n`, tables[2])
 
 	c, out = testConnectionCLI(client, strings.NewReader(""), nil)
 	require.NoError(t, c.providers(t.Context()))
@@ -179,7 +178,7 @@ func TestConnectionChangeIdentity(t *testing.T) {
 	} {
 		err := change(t.Context())
 		require.ErrorContains(t, err, "is an identity connection, which has no account and no key", name)
-		require.ErrorContains(t, err, "dagu connection test aws-prod --workspace ops", name)
+		require.ErrorContains(t, err, "dagu identity test <dag> --identity aws-prod --workspace ops", name)
 	}
 	assert.NotContains(t, strings.Join(fake.sent(), "\n"), "/oauth-apps")
 

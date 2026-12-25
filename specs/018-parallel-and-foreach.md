@@ -654,6 +654,11 @@ Rules:
 
 - Item body execution order is not guaranteed.
 
+- Each item has child runs of its own: items whose body steps call the same
+  child DAG with the same params start one child run each. A retry of the
+  parent step finds an item's child runs by its item key, and in a nested
+  `foreach` also by the keys of the enclosing items.
+
 - The parent `foreach` step does not finish until every item body has reached a
   terminal status, unless the parent step is aborted or times out.
 

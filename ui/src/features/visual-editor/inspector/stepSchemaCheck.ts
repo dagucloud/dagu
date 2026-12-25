@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import validator from '@rjsf/validator-ajv8';
+import { customizeValidator } from '@rjsf/validator-ajv8';
 import type { JSONSchema } from '../contracts';
 import { resolveSchemaRef, stepSchemaOf } from './actionRules';
 import { getActionWithSchema } from './withSchema';
@@ -23,7 +23,25 @@ interface AjvLike {
   compile(schema: object): CompiledCheck;
 }
 
-const compiled = new WeakMap<JSONSchema, Map<string, CompiledCheck | null>>();
+/** The checks of one DAG schema, and the validator that compiles them. */
+interface SchemaChecks {
+  ajv?: AjvLike;
+  byShape: Map<string, CompiledCheck | null>;
+}
+
+// A validator keeps what it compiles for as long as it lives. Each DAG schema
+// has its own, so that both go away with the schema.
+const compiled = new WeakMap<JSONSchema, SchemaChecks>();
+
+function checksOf(schema: JSONSchema): SchemaChecks {
+  let checks = compiled.get(schema);
+  if (!checks) {
+    const { ajv } = customizeValidator() as unknown as { ajv?: AjvLike };
+    checks = { ajv, byShape: new Map() };
+    compiled.set(schema, checks);
+  }
+  return checks;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -76,6 +94,7 @@ function lightStepSchema(
 }
 
 const DEFINITION_REF = '#/definitions/';
+const STEP_DEFINITION = 'step';
 
 /** True for an own key: a name such as `constructor` is no inherited member. */
 function hasOwn(object: object | undefined, key: string): boolean {
@@ -87,7 +106,9 @@ function hasOwn(object: object | undefined, key: string): boolean {
 /**
  * The definitions that a schema refers to, directly or through other
  * definitions. The validator walks every definition that it gets, and the
- * dereferenced DAG schema keeps few references: its recursive rules.
+ * dereferenced DAG schema keeps few references: its recursive rules. A step
+ * inside the step accepts any object: it has a check of its own, and the whole
+ * step definition is very slow and large to compile.
  */
 function referencedDefinitions(
   schema: JSONSchema,
@@ -110,9 +131,12 @@ function referencedDefinitions(
         .split('/')[0]!
         .replace(/~1/g, '/')
         .replace(/~0/g, '~');
-      const definition = hasOwn(schema.definitions, name)
-        ? schema.definitions?.[name]
-        : undefined;
+      const definition =
+        name === STEP_DEFINITION
+          ? { type: 'object' }
+          : hasOwn(schema.definitions, name)
+            ? schema.definitions?.[name]
+            : undefined;
       if (definition && !hasOwn(definitions, name)) {
         definitions[name] = definition;
         pending.push(definition);
@@ -132,16 +156,11 @@ function compileStepCheck(
   const keys = Object.keys(value).sort();
   const action = typeof value.action === 'string' ? value.action : '';
   const cacheKey = `${action}|${keys.join(',')}`;
-  let cache = compiled.get(schema);
-  if (!cache) {
-    cache = new Map();
-    compiled.set(schema, cache);
-  }
-  if (cache.has(cacheKey)) {
-    return cache.get(cacheKey) ?? null;
+  const { ajv, byShape } = checksOf(schema);
+  if (byShape.has(cacheKey)) {
+    return byShape.get(cacheKey) ?? null;
   }
   let check: CompiledCheck | null = null;
-  const ajv = (validator as unknown as { ajv?: AjvLike }).ajv;
   const light = lightStepSchema(schema, keys, action);
   if (ajv && light) {
     try {
@@ -153,7 +172,7 @@ function compileStepCheck(
       check = null;
     }
   }
-  cache.set(cacheKey, check);
+  byShape.set(cacheKey, check);
   return check;
 }
 
@@ -186,10 +205,18 @@ export interface StepSchemaError {
 const CHOICE_PATH =
   /^#\/definitions\/|\/(?:anyOf|oneOf)\/\d+(?:\/|$)|\/(?:then|else)(?:\/|$)/;
 
+/** The steps of the `foreach` body of a step, each with its place in it. */
+function bodySteps(value: Record<string, unknown>): [string, unknown][] {
+  const steps = isRecord(value.foreach) ? value.foreach.steps : undefined;
+  return Array.isArray(steps)
+    ? steps.map((step, index) => [`/foreach/steps/${index}`, step])
+    : [];
+}
+
 /**
  * Checks one step value like `checkStepSchema`, and gives every failed rule
- * with its path, with no limit on their number. Gives none when the schema
- * cannot compile.
+ * with its path, with no limit on their number. The steps of a `foreach` body
+ * are checked the same way. Gives none when the schema cannot compile.
  */
 export function checkStepSchemaErrors(
   schema: JSONSchema,
@@ -198,6 +225,22 @@ export function checkStepSchemaErrors(
   if (!isRecord(value)) {
     return [];
   }
+  return [
+    ...ownErrors(schema, value),
+    ...bodySteps(value).flatMap(([path, step]) =>
+      checkStepSchemaErrors(schema, step).map((error) => ({
+        ...error,
+        instancePath: path + error.instancePath,
+      }))
+    ),
+  ];
+}
+
+/** The failed rules of a step, without those of the steps in its body. */
+function ownErrors(
+  schema: JSONSchema,
+  value: Record<string, unknown>
+): StepSchemaError[] {
   const check = compileStepCheck(schema, value);
   if (!check || check(value)) {
     return [];

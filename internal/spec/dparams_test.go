@@ -36,7 +36,7 @@ steps:
     command: "true"
 `)
 
-	_, err := LoadYAML(context.Background(), yaml)
+	_, err := LoadYAML(context.Background(), yaml, WithRunValues(nil, cmnvalue.BuiltinContext{}))
 	require.Error(t, err)
 	assert.Equal(t, 1, strings.Count(err.Error(), "field 'params'"),
 		"one failing eval must be reported exactly once, got: %s", err)
@@ -246,7 +246,7 @@ params:
 	}
 }
 
-func TestInlineParamDefs_EvalResolvesDuringNormalBuild(t *testing.T) {
+func TestInlineParamDefs_EvalResolvesForTheRun(t *testing.T) {
 	t.Setenv("WORK_DIR", "/tmp/work")
 	ctx := context.Background()
 	if runtime.GOOS == "windows" {
@@ -267,7 +267,7 @@ params:
     eval: "` + "`echo 7`" + `"
 `)
 
-	dag, err := LoadYAML(ctx, yaml)
+	dag, err := LoadYAML(ctx, yaml, WithRunValues(nil, cmnvalue.BuiltinContext{}))
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"base_dir=/tmp/work/pipeline",
@@ -294,7 +294,7 @@ params:
     eval: "$base_dir/output"
 `)
 
-	dag, err := LoadYAML(context.Background(), yaml, WithParams(`base_dir=/custom/base`))
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(`base_dir=/custom/base`), WithRunValues(nil, cmnvalue.BuiltinContext{}))
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"base_dir=/custom/base",
@@ -316,7 +316,7 @@ params:
     eval: "$base_dir/output"
 `)
 
-	dag, err := LoadYAML(context.Background(), yaml, WithParams(`base_dir=""`))
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(`base_dir=""`), WithRunValues(nil, cmnvalue.BuiltinContext{}))
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"base_dir=",
@@ -343,7 +343,7 @@ params:
     default: default
 `)
 
-	dag, err := LoadYAML(context.Background(), yaml, WithParams(`mode=override`))
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(`mode=override`), WithRunValues(nil, cmnvalue.BuiltinContext{}))
 	require.NoError(t, err)
 	assert.Equal(t, []string{
 		"token=token-1",
@@ -367,7 +367,7 @@ params:
     default: fallback-date
 `)
 
-	dag, err := LoadYAML(context.Background(), yaml)
+	dag, err := LoadYAML(context.Background(), yaml, WithRunValues(nil, cmnvalue.BuiltinContext{}))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"run_date=fallback-date"}, dag.Params)
 	assert.Equal(t, `run_date="fallback-date"`, dag.DefaultParams)
@@ -383,7 +383,7 @@ params:
     eval: "` + "`command_that_does_not_exist_12345`" + `"
 `)
 
-	_, err := LoadYAML(context.Background(), yaml)
+	_, err := LoadYAML(context.Background(), yaml, WithRunValues(nil, cmnvalue.BuiltinContext{}))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `parameter "run_date" eval failed`)
 }
@@ -666,10 +666,9 @@ func TestExternalSchemaParamDefs_MetadataAndExecution(t *testing.T) {
 	assert.JSONEq(t, `{"region":"us-east-1","count":"4"}`, dag.ParamsJSON)
 }
 
-// An eval that reads the run's dates or context waits for the run: a load
-// without run values leaves it, and every eval after it, unset. An eval
-// before it, and a param the caller gives, keep their values.
-func TestInlineParamDefs_EvalReadingRunValuesWaitsForTheRun(t *testing.T) {
+// Every eval waits for the run: a load without run values leaves it unset.
+// A param the caller gives keeps its value.
+func TestInlineParamDefs_EvalWaitsForTheRun(t *testing.T) {
 	t.Parallel()
 
 	yaml := []byte(`
@@ -689,15 +688,15 @@ params:
 
 	dag, err := LoadYAML(context.Background(), yaml)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
-	assert.Equal(t, []string{"day", "run", "path"}, dag.DeferredParams)
+	assert.Empty(t, dag.Params)
+	assert.Equal(t, []string{"region", "day", "run", "path"}, dag.DeferredParams)
 	require.Len(t, dag.ParamDefs, 4)
 	assert.Equal(t, "${dates.target_day}", dag.ParamDefs[1].Eval)
 
 	dag, err = LoadYAML(context.Background(), yaml, WithParams(`day=2026-11-01`))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"region=us-east-1", "day=2026-11-01"}, dag.Params)
-	assert.Equal(t, []string{"run", "path"}, dag.DeferredParams)
+	assert.Equal(t, []string{"day=2026-11-01"}, dag.Params)
+	assert.Equal(t, []string{"region", "run", "path"}, dag.DeferredParams)
 
 	dates := []ir.DateValue{{Name: "target_day", Value: "2026-11-09"}}
 	runContext := cmnvalue.NewBuiltinContext(map[string]string{"context.run.id": "run-1"})
@@ -788,8 +787,8 @@ steps:
 }
 
 // A map-form worker selector resolves as the DAG loads and routes the run,
-// so a load that defers evals still evaluates them when the selector reads
-// a value, unless it defers all of them and leaves the selector unresolved.
+// so the load evaluates the params when the selector reads a value, unless
+// it leaves the selector unresolved.
 func TestInlineParamDefs_WorkerSelectorKeepsEvalsAtLoad(t *testing.T) {
 	t.Parallel()
 
@@ -802,7 +801,7 @@ params:
     eval: "us-east-1"
 `)
 
-	dag, err := LoadYAML(context.Background(), yaml, WithParams(""), DeferParamEvals())
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
 	assert.Empty(t, dag.DeferredParams)
@@ -813,6 +812,160 @@ params:
 	require.NoError(t, err)
 	assert.Equal(t, []string{"region"}, dag.DeferredParams)
 	assert.Equal(t, map[string]string{"region": "${params.region}"}, dag.WorkerSelector)
+}
+
+// A load says when it left the queue or the worker selector as written, also one
+// that the DAG inherits, so no run is recorded with a reference in them.
+func TestLoadMarksUnplacedDAG(t *testing.T) {
+	t.Parallel()
+
+	const steps = "steps:\n  - run: echo\n"
+	for name, tt := range map[string]struct {
+		yaml, base string
+		opts       []LoadOption
+		unplaced   bool
+	}{
+		"Resolved":         {yaml: "queue: q-${consts.x}\nworker_selector: {x: \"${consts.x}\"}\nconsts: [x: a]\n"},
+		"DeferredQueue":    {yaml: "queue: q-${consts.x}\nconsts: [x: a]\n", opts: []LoadOption{DeferQueue()}, unplaced: true},
+		"DeferredSelector": {yaml: "worker_selector: {x: \"${consts.x}\"}\nconsts: [x: a]\n", opts: []LoadOption{DeferAllParamEvals()}, unplaced: true},
+		"NoEvalQueue":      {yaml: "queue: q-$x\nparams: [x: a]\n", opts: []LoadOption{WithoutEval()}, unplaced: true},
+		"NoEvalSelector":   {yaml: "worker_selector: {\"${params.x}\": a}\nparams: [x: a]\n", opts: []LoadOption{WithoutEval()}, unplaced: true},
+		"Literal":          {yaml: "queue: q\nworker_selector: {x: a}\n", opts: []LoadOption{WithoutEval(), DeferAllParamEvals()}},
+		"QueueOverride":    {yaml: "queue: q-${consts.x}\nconsts: [x: a]\n", opts: []LoadOption{DeferQueue(), WithQueue("own")}},
+		"InheritedDefers":  {yaml: "", base: "queue: q-${consts.x}\nconsts: [x: a]\n", opts: []LoadOption{DeferQueue()}, unplaced: true},
+		"InheritedResolve": {yaml: "", base: "queue: q-${consts.x}\nconsts: [x: a]\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dag, err := LoadYAML(context.Background(), []byte(tt.yaml+steps), append(tt.opts, WithBaseConfigContent([]byte(tt.base)))...)
+			require.NoError(t, err)
+			assert.Equal(t, tt.unplaced, dag.Unplaced)
+		})
+	}
+}
+
+// A constant reads no param, so the load of a queue and a worker selector that
+// read only constants leaves every eval to the run.
+func TestInlineParamDefs_ConstPlacementLeavesEvals(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: const-placement
+queue: "bench-${consts.region}"
+worker_selector:
+  region: ${consts.region}
+consts:
+  - region: us-east-1
+params:
+  - name: token
+    eval: "secret"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"token"}, dag.DeferredParams)
+	assert.Equal(t, "bench-us-east-1", dag.Queue)
+	assert.Equal(t, map[string]string{"region": "us-east-1"}, dag.WorkerSelector)
+}
+
+// An eval that reads the run's dates or context waits also when the queue
+// reads a value, and so does every eval after it.
+func TestInlineParamDefs_QueueLeavesEvalsOfRunValues(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: eval-queue-run-values
+queue: "bench-${params.region}"
+dates:
+  target_day: -1d
+params:
+  - name: region
+    eval: "us-east-1"
+  - name: day
+    eval: "${dates.target_day}"
+  - name: path
+    eval: "/data/$region"
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
+	assert.Equal(t, []string{"day", "path"}, dag.DeferredParams)
+	assert.Equal(t, "bench-us-east-1", dag.Queue)
+}
+
+// The load of a file evaluates none of the params of its other DAGs. A queue
+// and a worker selector that need one stay as written, for the call that runs
+// the DAG to resolve; others resolve as the file loads.
+func TestInlineParamDefs_LocalDAGPlacementWaitsForTheCall(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+name: parent
+steps:
+  - action: dag.run
+    with:
+      dag: child
+
+---
+
+name: child
+queue: "bench-${params.region}"
+worker_selector:
+  region: ${params.region}
+params:
+  - name: region
+    eval: "us-east-1"
+steps:
+  - run: echo ${params.region}
+
+---
+
+name: via-env
+queue: "${env.Q}"
+worker_selector:
+  region: $Q
+env:
+  - Q: bench-${params.region}
+params:
+  - name: region
+    eval: "us-east-1"
+steps:
+  - run: echo ${params.region}
+
+---
+
+name: settled
+queue: "${env.Q}"
+worker_selector:
+  zone: "${consts.z}"
+consts:
+  - z: east
+env:
+  - Q: q9
+params:
+  - name: region
+    eval: "us-east-1"
+steps:
+  - run: echo ${params.region}
+`)
+
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""))
+	require.NoError(t, err)
+	child, ok := dag.LocalDAGs["child"]
+	require.True(t, ok)
+	assert.Equal(t, []string{"region"}, child.DeferredParams)
+	assert.Equal(t, "bench-${params.region}", child.Queue)
+	assert.Equal(t, map[string]string{"region": "${params.region}"}, child.WorkerSelector)
+	viaEnv, ok := dag.LocalDAGs["via-env"]
+	require.True(t, ok)
+	assert.Equal(t, "${env.Q}", viaEnv.Queue)
+	assert.Equal(t, map[string]string{"region": "$Q"}, viaEnv.WorkerSelector)
+	settled, ok := dag.LocalDAGs["settled"]
+	require.True(t, ok)
+	assert.Equal(t, []string{"region"}, settled.DeferredParams)
+	assert.Equal(t, "q9", settled.Queue)
+	assert.Equal(t, map[string]string{"zone": "east"}, settled.WorkerSelector)
 }
 
 func TestInlineParamDefs_QueueKeepsEvalsAtLoad(t *testing.T) {
@@ -826,7 +979,7 @@ params:
     eval: "us-east-1"
 `)
 
-	dag, err := LoadYAML(context.Background(), yaml, WithParams(""), DeferParamEvals())
+	dag, err := LoadYAML(context.Background(), yaml, WithParams(""))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
 	assert.Empty(t, dag.DeferredParams)
@@ -838,9 +991,9 @@ params:
 	assert.Equal(t, "bench-${params.region}", dag.Queue)
 }
 
-// A load that defers evals still evaluates the base config's params when the
-// queue the DAG resolves, its own or else the base's, reads a value. Each
-// eval that would fail shows it stayed deferred.
+// A load evaluates the base config's params when the queue the DAG resolves,
+// its own or else the base's, reads a value. Each eval that would fail shows
+// it stayed deferred.
 func TestInlineParamDefs_BaseDynamicQueueDeferral(t *testing.T) {
 	t.Parallel()
 
@@ -866,7 +1019,7 @@ queue: static-q
 steps:
   - run: "true"
 `)
-		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""))
 		require.NoError(t, err)
 		assert.Equal(t, "static-q", dag.Queue)
 		assert.Contains(t, dag.DeferredParams, "region")
@@ -886,7 +1039,7 @@ name: child-inherited
 steps:
   - run: "true"
 `)
-		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""))
 		require.NoError(t, err)
 		assert.Equal(t, "bench-us-east-1", dag.Queue)
 		assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
@@ -908,11 +1061,32 @@ queue: "bench-${params.region}"
 steps:
   - run: "true"
 `)
-		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals())
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""))
 		require.NoError(t, err)
 		assert.Equal(t, "bench-us-east-1", dag.Queue)
 		assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
 		assert.Empty(t, dag.DeferredParams)
+	})
+
+	t.Run("ChildSelectorEvaluatesBaseParams", func(t *testing.T) {
+		t.Parallel()
+
+		basePath := writeBase(t, `
+params:
+  - name: region
+    eval: "us-east-1"
+`)
+		child := []byte(`
+name: child-selector
+worker_selector:
+  region: ${params.region}
+steps:
+  - run: "true"
+`)
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"region": "us-east-1"}, dag.WorkerSelector)
+		assert.Equal(t, []string{"region=us-east-1"}, dag.Params)
 	})
 
 	t.Run("WithQueueOverrideSkipsBaseDynamicQueueEval", func(t *testing.T) {
@@ -929,7 +1103,7 @@ name: child-override
 steps:
   - run: "true"
 `)
-		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), DeferParamEvals(), WithQueue("manual"))
+		dag, err := LoadYAML(context.Background(), child, WithBaseConfig(basePath), WithParams(""), WithQueue("manual"))
 		require.NoError(t, err)
 		assert.Equal(t, "manual", dag.Queue)
 		assert.Contains(t, dag.DeferredParams, "region")
@@ -977,6 +1151,7 @@ params:
 		context.Background(),
 		yaml,
 		WithParams(string(paramsJSON)),
+		WithRunValues(nil, cmnvalue.BuiltinContext{}),
 	)
 	require.NoError(t, err)
 	assert.Contains(t, dag.Params, "from_unbraced="+backtickPayload)

@@ -647,7 +647,7 @@ export interface paths {
         put?: never;
         /**
          * Preview the carried steps of a selected-steps run
-         * @description Plans a run of selected steps as /dags/{fileName}/start would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The start refuses a changed step unless allowChangedSteps names it. The preview evaluates the parameters as the start does, including command substitution, and needs the same permission. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
+         * @description Plans a run of selected steps as /dags/{fileName}/start would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The start refuses a changed step unless allowChangedSteps names it. The preview resolves the parameters as the start does and needs the same permission. A parameter with eval has the value that the named runs computed for it, and counts as changed when it can take none. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
          */
         post: operations["previewExecuteDAG"];
         delete?: never;
@@ -1466,7 +1466,7 @@ export interface paths {
         put?: never;
         /**
          * Preview the carried steps of a selected-steps run from inline spec
-         * @description Plans a run of selected steps of a submitted DAG specification as POST /dag-runs would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The preview evaluates the parameters as the start does, including command substitution, and needs the same permission. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
+         * @description Plans a run of selected steps of a submitted DAG specification as POST /dag-runs would, without starting it, and returns each skipped step that would carry outputs from a run, with what changed for it since that run. The preview resolves the parameters as the start does and needs the same permission. A parameter with eval has the value that the named runs computed for it, and counts as changed when it can take none. It takes no outputs, reuseFrom, or labels, and reserves no run ID.
          */
         post: operations["previewExecuteDAGRunFromSpec"];
         delete?: never;
@@ -1783,26 +1783,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/dag-runs/{name}/{dagRunId}/attempts/{attemptId}/retry": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Retry a failed step in the current attempt
-         * @description Retries a failed command in a running local root attempt, or a failed step of a finished direct child while its local parallel call is still running. Only the selected child starts a new attempt. Never falls back to a queued retry. Refresh run details if the response is lost.
-         */
-        post: operations["retryAttempt"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/dag-runs/{name}/{dagRunId}/retry": {
         parameters: {
             query?: never;
@@ -1814,7 +1794,7 @@ export interface paths {
         put?: never;
         /**
          * Retry DAG-run execution
-         * @description Retries the existing DAG-run by reusing its DAG-run ID rather than creating a new DAG-run. Resets only the selected step or reachable descendants.
+         * @description Retries the existing DAG-run by reusing its DAG-run ID rather than creating a new DAG-run. Resets only the selected step or reachable descendants. While the DAG-run is running, stepName retries that failed step in the running attempt, then the steps that its failure blocked, and leaves every other step alone. The response then follows the decision of the DAG-run: 409 tells why the step is not retried, and 502 that the DAG-run has not decided yet and may still retry it.
          */
         post: operations["retryDAGRun"];
         delete?: never;
@@ -2901,6 +2881,86 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the named sandboxes of this host
+         * @description Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves, each with deletedNamespaceId. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request.
+         */
+        get: operations["listSandboxes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Say whether this host can run a sandbox
+         * @description Says what the host that the server runs on lacks to run a sandbox, and how to add it, as dagu sandbox check does. The check verifies the programs that run sandboxes and starts a probe, so it reads them on each request. Any caller who can see the DAGs of a namespace.
+         */
+        get: operations["checkSandboxHost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/{namespace}/{name}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stop a named sandbox
+         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists. The audit log records it.
+         */
+        post: operations["stopSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/{namespace}/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a named sandbox
+         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin, in every namespace for a namespace that no longer exists. The audit log records it.
+         */
+        delete: operations["deleteSandbox"];
         options?: never;
         head?: never;
         patch?: never;
@@ -4767,7 +4827,7 @@ export interface paths {
         };
         /**
          * Get the server's workload identity
-         * @description Returns the issuer that the server's identity tokens name, the server ID that every subject holds, and the published keys, never a private one. It changes nothing. Admin only. Not found while workload identity is off.
+         * @description Returns the issuer that the server's identity tokens name, the server ID that every subject holds, and the published keys, never a private one. It changes no key. Admin only.
          */
         get: operations["getIdentity"];
         put?: never;
@@ -4789,7 +4849,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate the server's identity keys
-         * @description Without activate, adds a next key, which is published at once and does not sign yet. With activate, the next key signs from now on, once Dagu Cloud has published it for one hour, and the key it replaces stays published for 20 minutes. With activate and now, for a key that leaked, one new key replaces every key at once, and tokens already signed stop verifying. Admin only, and audited. Not found while workload identity is off.
+         * @description Makes one step of a key rotation. Admin only, and audited.
          */
         post: operations["rotateIdentityKeys"];
         delete?: never;
@@ -4809,9 +4869,29 @@ export interface paths {
         put?: never;
         /**
          * Get the setup of a workload identity
-         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The identity is a connection, or a provider with its settings. The sub is that of the DAG that dag names, and of the workspace or namespace otherwise. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace. Not found while workload identity is off.
+         * @description Returns what the provider of an identity must trust, the iss, sub, and aud of its tokens, and the documents that make it do so. Dagu applies none of them. The provider, its settings, the scope, and the audience are those of the DAG or the connection. The setup for gcp and vault holds the server's public keys. When there are none yet, a caller who may create connections in the workspace creates them, and anyone else gets the claims and an error that says so. Needs viewer or above in the workspace.
          */
         post: operations["getIdentitySetup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/identity/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a workload identity
+         * @description Mints the token that a run of the DAG gets, trades it once with the identity's provider, except for oidc, and returns what the provider answered. The token and the credentials are not returned, and a Vault token is revoked at once. Each test is audited. Needs developer or above in the workspace, and that the server lets DAGs be written and run. A library DAG needs an admin while namespaces are on, as a change of it does.
+         */
+        post: operations["testIdentity"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6285,7 +6365,7 @@ export interface paths {
         put?: never;
         /**
          * Test a connection
-         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection mints a token as a run does, which needs no DAG, and trades it once with the provider, except for oidc; it returns 200 with one result with an empty service, and identity, and is refused with 409 while the server is not connected to Dagu Cloud, and with 403 when the caller could not write and run a DAG in the workspace, as while the server lets nobody do so. Each such test is audited. Needs developer or above in the workspace.
+         * @description Probes each service with the connection's live token. With an app that has the agent flag, a service with an MCP server runs tools/list, which refreshes its tool catalog. Any other service reads its REST profile, which checks neither MCP access nor the catalog. A connection with tokens that needs a reconnect is refused with 409, and a refresh that fails for a reason that may pass returns 502 with the provider's error. A model connection reads its models instead, as POST .../models/reload does, and returns 200 with one result with an empty service, which fails, without calling the provider, while the connection's key needs a rotation; one with no models URL is refused with 400. An identity connection is refused with 400, since POST /identity/test tests it. Needs developer or above in the workspace.
          */
         post: operations["testConnection"];
         delete?: never;
@@ -6621,12 +6701,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        RetryAttemptChild: {
-            parentStep: string;
-            subDAGRunId: components["schemas"]["DAGRunId"];
-            includeDownstream?: boolean;
-            bypassPreconditions?: boolean;
-        };
         /**
          * @deprecated
          * @description Deprecated alias for Labels. Additional labels to apply to the DAG-run (format: key=value or key-only). Merged with labels defined in the DAG spec. Mutually exclusive with `labels`; the server returns HTTP 400 if both are set.
@@ -9693,8 +9767,10 @@ export interface components {
             statusLabel: components["schemas"]["NodeStatusLabel"];
             /** @description Number of retry attempts made for this step */
             retryCount: number;
-            /** @description Identifies a failure that the running local root run can retry once in its current attempt: a failed command of the root run, or a failed step of a finished child run whose parallel step still runs. */
+            /** @description Identifies the failure of a failed step. It changes when the step runs again. */
             failureId?: string;
+            /** @description Why the failed step cannot be retried while the root DAG-run is running, in one sentence. Absent when it can be. */
+            retryRefusal?: string;
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
@@ -9749,6 +9825,7 @@ export interface components {
             mcpCalls?: number;
             /** @description Calls of the step's latest attempt that the MCP gateway did not send to a server */
             mcpRefused?: number;
+            sandbox?: components["schemas"]["NodeSandbox"];
         };
         /** @description The state of a chat step or an ask_user step after a person or its agent acted on it (RFC 040). It never holds the text of a message. */
         NodeChat: {
@@ -9846,6 +9923,81 @@ export interface components {
              * @enum {string}
              */
             failure?: NodeConnectionFailure;
+        };
+        /** @description The sandbox of a step's latest attempt (Spec 117) */
+        NodeSandbox: {
+            /** @description Name of the sandbox; absent for a sandbox of the DAG run */
+            name?: string;
+            /** @description The image that the sandbox was made from, or, when the sandbox did not open, the image that the step names */
+            image?: string;
+            /** @description Digest of the image; absent when the sandbox did not open */
+            digest?: string;
+            /** @description Destinations, as host:port, that the sandbox refused to the step, in the order of their first refusal, up to 100. The log of the step names the reason of each */
+            refused?: string[];
+            /** @description Each limit that the sandbox reached while the step ran */
+            limits?: components["schemas"]["SandboxLimit"][];
+        };
+        /**
+         * @description A limit of a sandbox: memory, at which Dagu kills a process or ends the sandbox, or disk, at which a write fails
+         * @enum {string}
+         */
+        SandboxLimit: SandboxLimit;
+        SandboxesResponse: {
+            sandboxes: components["schemas"]["Sandbox"][];
+        };
+        /** @description A named sandbox of the host that the server runs on */
+        Sandbox: {
+            /** @description Name of the namespace that the sandbox belongs to */
+            namespace: string;
+            /** @description Set only when the namespace of the sandbox no longer exists: the ID of that namespace, which the paths of stop and delete take in place of its name. namespace is then the name that it had, which a namespace that exists may have too */
+            deletedNamespaceId?: string;
+            name: string;
+            state: components["schemas"]["SandboxState"];
+            /** @description The image that the sandbox was made from */
+            image: string;
+            /** @description Digest of the image */
+            digest: string;
+            /**
+             * Format: int64
+             * @description Bytes that the sandbox holds, as its last save or cleanup measured them; 0 before the first measure
+             */
+            size: number;
+            /**
+             * Format: date-time
+             * @description When a step or a shell last used the sandbox; absent when none did
+             */
+            lastUsed?: string;
+            /** @description A person opened a shell in the sandbox, which can hold a sign-in, so Dagu never deletes it by itself */
+            kept: boolean;
+            /** @description The steps that use the sandbox now */
+            uses: components["schemas"]["SandboxUse"][];
+        };
+        /**
+         * @description running while the sandbox runs, in use or idle, and stopped otherwise
+         * @enum {string}
+         */
+        SandboxState: SandboxState;
+        /** @description A step that uses a sandbox now */
+        SandboxUse: {
+            /** @description Name of the DAG of the step */
+            dagName: string;
+            /** @description Name of the DAG run of the step, which dagRunName and dagRunId address */
+            dagRunName: string;
+            /** @description ID of the DAG run of the step */
+            dagRunId: string;
+            /** @description Name of the step */
+            stepName: string;
+        };
+        /** @description What the host lacks to run a sandbox; nothing when it can run one */
+        SandboxHostCheck: {
+            missing: components["schemas"]["SandboxHostNeed"][];
+        };
+        /** @description Something that the host lacks to run a sandbox */
+        SandboxHostNeed: {
+            /** @description What is missing */
+            what: string;
+            /** @description The commands that add it, one per line, or what to change; absent when nothing on this host adds it */
+            fix?: string;
         };
         /** @description A connection of a step's mcp_servers */
         NodeMCPConnection: {
@@ -11299,7 +11451,7 @@ export interface components {
             cloudUpload?: components["schemas"]["IdentityCloudUpload"];
             /** @description Why the server signs no token now, such as no connection to Dagu Cloud, or keys that cannot be read */
             error?: string;
-            /** @description What a trust policy on a subject is worth while steps run on the server's host */
+            /** @description Whom a trust policy on a subject really covers: a server and its workers are one trust domain */
             trustBoundary: string;
         };
         /** @description How the published keys stand at Dagu Cloud. Absent before the first key, and while the server signs no token. With neither property, the upload is under way */
@@ -11338,30 +11490,17 @@ export interface components {
          * @enum {string}
          */
         IdentityKeyState: IdentityKeyState;
-        /** @description The identity to set up: connection, or provider and identity */
-        IdentitySetupRequest: {
-            /** @description The name of an identity connection of the DAG's workspace, or without dag, of the workspace given */
-            connection?: string;
-            provider?: components["schemas"]["ConnectionProviderName"];
-            identity?: components["schemas"]["ConnectionIdentity"];
+        /**
+         * @description add adds a next key, which is published at once and does not sign yet. activate makes the next key sign, once Dagu Cloud has published it for one hour, and the key it replaces stays published for 20 minutes. replace, for a key that leaked, puts one new key in place of every key at once. Google Cloud and Vault trust the old keys until an admin sends them the new one, and every other verifier until its copy of Dagu Cloud's keys expires
+         * @enum {string}
+         */
+        IdentityRotationStep: IdentityRotationStep;
+        /** @description The identity that a setup or a test is for: that of a DAG, or an identity connection */
+        IdentityRequest: {
             /** @description The file name of the DAG whose tokens the provider must trust. Required when the identity's scope is dag */
             dag?: string;
-            /**
-             * @description Whether an earlier setup made the cloud trust the server's issuer, so that its IAM OIDC provider, pool provider, or Vault mount exists. Azure has none
-             * @default false
-             */
-            providerExists: boolean;
-            /**
-             * @description gcp only: whether the workload identity pool exists
-             * @default false
-             */
-            poolExists: boolean;
-            managedIdentity?: components["schemas"]["IdentityManagedIdentity"];
-        };
-        /** @description azure only: the user-assigned managed identity that the client ID belongs to. Absent, it belongs to an application */
-        IdentityManagedIdentity: {
-            resourceGroup: string;
-            name: string;
+            /** @description Which identity of the DAG, by the name in its identities. Required when the DAG has several. A name that the DAG lacks, and any name without dag, is that of an identity connection of the workspace */
+            identity?: string;
         };
         /** @description What the provider of an identity must trust, and the documents that make it do so. The documents are alternatives, and an admin applies one of them. An oidc identity has none: its relying party must pin the issuer, the subject, and the audience */
         IdentitySetup: {
@@ -11378,8 +11517,9 @@ export interface components {
             terraform?: string;
             /** @description A shell script that calls the provider's own CLI */
             cli?: string;
-            cloudFormation?: components["schemas"]["IdentityCloudFormation"];
-            /** @description What a trust on a subject is worth while steps run on the server's host */
+            /** @description The part of cli that is per server, as a shell script of its own. It replaces every key that the provider holds of the server, as after a rotation, and needs and changes nothing of a DAG. Only Google Cloud and Vault hold keys */
+            keys?: string;
+            /** @description Whom a trust on a subject really covers: a server and its workers are one trust domain */
             trustBoundary: string;
             /** @description What to know of this subject before a provider trusts it */
             notes: components["schemas"]["IdentitySetupNote"][];
@@ -11397,20 +11537,29 @@ export interface components {
             code: IdentitySetupNoteCode;
             message: string;
         };
-        /** @description aws only: the setup as a CloudFormation stack */
-        IdentityCloudFormation: {
-            template: string;
-            /** @description The file name that the script saves the template as, in the working directory */
-            templateFile: string;
-            /** @description A shell script that saves the template and creates the stack from it */
-            cli: string;
-            /** @description The ID of the AWS account of the role */
-            account: string;
-            /** @description Opens the AWS console with the stack filled in. The link creates it in the account that the browser is signed in to, which must be account, and an OIDC provider that exists must already list the audience. Absent when no template is published for the role's partition */
-            quickCreateLink?: string;
+        /** @description The token that a test minted, and what the provider answered. The token itself is not returned */
+        IdentityTest: {
+            /** @description Whether the trade succeeded. True for oidc, whose token is not traded. It says nothing about what the identity may do. Without a principal, the test cannot tell whether a run gets access */
+            ok: boolean;
+            /** @description Why the trade failed, in the provider's words when it answered */
+            error?: string;
+            /** @description The token's iss */
+            issuer: string;
+            /** @description The token's sub */
+            subject: string;
+            /** @description The token's aud */
+            audience: string;
+            /** @description Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, for oidc, and for Google Cloud without a service account */
+            principal?: string;
+            /** @description What the provider must hold to accept the token */
+            trust: string;
+            /** @description What a person needs to know to read the result */
+            notes: string[];
         };
         /** @description An identity that a DAG names: a connection, or a provider with its settings */
         DAGIdentity: {
+            /** @description The name that no other identity of the DAG has, by which a setup or a test takes it: the connection, or the provider with all settings of the target */
+            name: string;
             /** @description The name of an identity connection */
             connection?: string;
             provider?: components["schemas"]["ConnectionProviderName"];
@@ -12458,9 +12607,9 @@ export interface components {
              */
             grant?: ConnectionGrant;
             identity?: components["schemas"]["ConnectionIdentity"];
-            /** @description identity connection only: the iss of its tokens. Absent when the server ID or license.cloud_url gives none, and while workload identity is off. */
+            /** @description identity connection only: the iss of its tokens. Absent when the server ID or license.cloud_url gives none. */
             issuer?: string;
-            /** @description identity connection only: the sub of its tokens for the scope namespace. With the scope dag, the sub also names the DAG: POST /identity/setup returns it whole. Absent while workload identity is off. */
+            /** @description identity connection only: the sub of its tokens for the scope namespace. With the scope dag, the sub also names the DAG: POST /identity/setup returns it whole. Absent when the server has no usable server ID. */
             subjectPrefix?: string;
             /** @description static mcp only: the host of the MCP server's URL, with its port when not 443. The rest of the URL can hold a secret, so no response shows it. */
             host?: string;
@@ -13002,22 +13151,6 @@ export interface components {
         };
         ConnectionTestResponse: {
             services: components["schemas"]["ConnectionProbe"][];
-            identity?: components["schemas"]["ConnectionIdentityTest"];
-        };
-        /** @description aws, gcp, azure, vault, and oidc only: the token that the test minted, and who the provider took it for. The token itself is not returned. */
-        ConnectionIdentityTest: {
-            /** @description The token's iss. */
-            issuer: string;
-            /** @description The token's sub. With scope dag, it names the test and not a DAG. */
-            subject: string;
-            /** @description The token's aud. */
-            audience: string;
-            /** @description What the provider must hold to accept the token. With scope dag, it says so of a DAG's token, with <path> in place of the DAG's path, and names the form of a library DAG, since a trust that holds the sub of the test refuses every DAG. */
-            trust: string;
-            /** @description Who the provider took the token for, such as the ARN of the assumed role. Absent when the trade failed, and for oidc, whose token is not traded. */
-            principal?: string;
-            /** @description What a person needs to know to read the result. */
-            notes: string[];
         };
         ConnectionTool: {
             name: string;
@@ -13656,6 +13789,10 @@ export interface components {
         NamespaceSearchSelector: string;
         /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
         GitHubAccountID: string;
+        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+        SandboxNamespace: string;
+        /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
+        SandboxName: string;
         /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
         NamespaceSelector: string;
         /** @description Leave out every run of the service DAGs, the DAGs that set a restart policy, whoever started it. Their state is read from the service DAG list instead. The service DAGs come from the DAG index, so a DAG file edited outside Dagu counts after the next DAG listing. */
@@ -19650,55 +19787,6 @@ export interface operations {
             };
         };
     };
-    retryAttempt: {
-        parameters: {
-            query?: {
-                /** @description name of the remote node */
-                remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
-                namespace?: components["parameters"]["NamespaceSelector"];
-                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
-                library?: components["parameters"]["LibrarySelector"];
-            };
-            header?: never;
-            path: {
-                /** @description name of the DAG */
-                name: components["parameters"]["DAGName"];
-                /** @description ID of the DAG-run; must not be the special 'latest' alias */
-                dagRunId: components["parameters"]["DAGRunConcreteId"];
-                attemptId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": {
-                    stepName: string;
-                    /** @description The failureId that the failed step reports. */
-                    failureId: string;
-                    child?: components["schemas"]["RetryAttemptChild"];
-                };
-            };
-        };
-        responses: {
-            /** @description Accepted by the running attempt. Execution follows normal scheduling. */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Generic error response */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
-        };
-    };
     retryDAGRun: {
         parameters: {
             query?: {
@@ -19729,6 +19817,8 @@ export interface operations {
                     /** @description Optional. When true, skip step precondition evaluation for the steps reset by this retry. Requires stepName. DAG-level preconditions and lifecycle handlers still apply. */
                     bypassPreconditions?: boolean;
                     subDAGRunId?: components["schemas"]["DAGRunId"] & unknown;
+                    /** @description Optional. The failureId of the step. Requires stepName. A failure that was already retried is refused, so sending the same request twice runs the step once. */
+                    failureId?: string;
                 };
             };
         };
@@ -19740,7 +19830,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Conflict: the DAG-run is ephemeral */
+            /** @description Conflict: the DAG-run is ephemeral, or the step cannot be retried now */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -23186,6 +23276,194 @@ export interface operations {
             };
             /** @description Invalid cursor */
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listSandboxes: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandboxes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxesResponse"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    checkSandboxHost: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the host lacks, if anything */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxHostCheck"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stopSandbox: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                namespace: components["parameters"]["SandboxNamespace"];
+                /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
+                name: components["parameters"]["SandboxName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox stopped, or was stopped already */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller may not run the DAGs of the namespace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The namespace has no sandbox of the name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox is in use: a step runs in it, or a shell is open in it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteSandbox: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path: {
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                namespace: components["parameters"]["SandboxNamespace"];
+                /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
+                name: components["parameters"]["SandboxName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sandbox is deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller is not an admin of the namespace */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The namespace has no sandbox of the name */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The sandbox is in use: a step runs in it, or a shell is open in it */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -29885,13 +30163,6 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Workload identity is off. The body is that of a path that does not exist */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
             /** @description Unexpected error */
             default: {
                 headers: {
@@ -29916,16 +30187,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /**
-                     * @description Make the next key sign
-                     * @default false
-                     */
-                    activate?: boolean;
-                    /**
-                     * @description Replace every key with a new one at once. Needs activate
-                     * @default false
-                     */
-                    now?: boolean;
+                    step: components["schemas"]["IdentityRotationStep"];
                 };
             };
         };
@@ -29939,7 +30201,7 @@ export interface operations {
                     "application/json": components["schemas"]["IdentityStatus"];
                 };
             };
-            /** @description now without activate */
+            /** @description step is missing or unknown */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -29957,14 +30219,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Workload identity is off. The body is that of a path that does not exist */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud */
+            /** @description The keys do not allow the change: there is no key yet, a next key exists already, or it is missing, was published for less than one hour, or has not reached Dagu Cloud. Or the server ID cannot be read */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -30002,7 +30257,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["IdentitySetupRequest"];
+                "application/json": components["schemas"]["IdentityRequest"];
             };
         };
         responses: {
@@ -30015,7 +30270,7 @@ export interface operations {
                     "application/json": components["schemas"]["IdentitySetup"];
                 };
             };
-            /** @description The request names no identity or two, a setting is missing or malformed, dag is missing for the scope dag, or the DAG is of another workspace than the one given */
+            /** @description The request names no identity, or a DAG that has none, several, or an error; dag is missing for the scope dag; or the DAG is of another workspace than the one given */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -30033,8 +30288,86 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description No such connection or DAG. While workload identity is off, the body is that of a path that does not exist */
+            /** @description No such connection or DAG */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unexpected error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    testIdentity: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+                /** @description The workspace that owns the connection: global, or omitted, for the connections of DAGs without a workspace label, or a lowercase workspace name. While namespaces are on, the connection belongs to the namespace the request addresses and takes no workspace: give global or omit it. */
+                workspace?: components["parameters"]["ConnectionWorkspace"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentityRequest"];
+            };
+        };
+        responses: {
+            /** @description What the provider answered, also when it refused the token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityTest"];
+                };
+            };
+            /** @description The request names no identity, or a DAG that has none, several, or an error; dag is missing for the scope dag; or the DAG is of another workspace than the one given */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such connection or DAG */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The server cannot sign tokens, as while it is not connected to Dagu Cloud */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -36495,6 +36828,14 @@ export enum NodeConnectionFailure {
     reconnect_required = "reconnect_required",
     needs_attention = "needs_attention"
 }
+export enum SandboxLimit {
+    memory = "memory",
+    disk = "disk"
+}
+export enum SandboxState {
+    running = "running",
+    stopped = "stopped"
+}
 export enum NodeMCPConnectionFailure {
     reconnect_required = "reconnect_required",
     needs_attention = "needs_attention"
@@ -36681,6 +37022,11 @@ export enum IdentityKeyState {
     next = "next",
     current = "current",
     retired = "retired"
+}
+export enum IdentityRotationStep {
+    add = "add",
+    activate = "activate",
+    replace = "replace"
 }
 export enum IdentitySetupErrorCode {
     no_key = "no_key",

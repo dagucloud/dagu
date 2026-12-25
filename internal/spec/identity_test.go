@@ -4,7 +4,6 @@
 package spec_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
@@ -27,16 +25,9 @@ const (
 	testPoolProvider = "projects/123/locations/global/workloadIdentityPools/dagu/providers/osaka"
 )
 
-// identityContext returns a context whose configuration turns workload
-// identity on.
-func identityContext(t *testing.T) context.Context {
-	t.Helper()
-	return config.WithConfig(t.Context(), &config.Config{WorkloadIdentityEnabled: true})
-}
-
 func loadIdentityDAG(t *testing.T, yaml string, opts ...spec.LoadOption) *ir.DAG {
 	t.Helper()
-	dag, err := spec.LoadYAML(identityContext(t), []byte(yaml), opts...)
+	dag, err := spec.LoadYAML(t.Context(), []byte(yaml), opts...)
 	require.NoError(t, err)
 	return dag
 }
@@ -170,13 +161,13 @@ func TestIdentityValueErrors(t *testing.T) {
 		{"unknown provider", "{awss: x}", `field 'identity': unknown provider "awss"; the providers are aws, gcp, azure, vault and oidc`},
 		{"connection name", "Backup_S3", `the connection name "Backup_S3" must be up to 63 lowercase letters`},
 		{"connection reference", "'${CONN}'", `the connection name "${CONN}" must be a literal name, not a reference`},
-		{"unknown setting", "{aws: {role: x}}", `field 'identity.aws': unknown setting "role"; the settings are role_arn, region, scope and audience`},
+		{"unknown setting", "{aws: {role: x}}", `field 'identity.aws': unknown setting "role"; the settings are role_arn, region, audience and scope`},
 		{"missing setting", "{aws: {region: us-east-1}}", "field 'identity.aws': role_arn is required"},
 		{"malformed setting", "{aws: etl}", `field 'identity.aws': role_arn "etl" must be the ARN of an IAM role`},
 		{"setting of another type", "{gcp: {pool_provider: " + testPoolProvider + ", project: 7}}", "field 'identity.gcp': project must be a string"},
 		{"setting reference", "{aws: 'arn:aws:iam::111122223333:role/${ROLE}'}", "field 'identity.aws': role_arn must be a literal value, not a reference"},
 		{"scope", "{oidc: {audience: a, scope: step}}", `field 'identity.oidc': scope "step" must be dag, namespace, or server`},
-		{"azure has no short form", "{azure: contoso.example}", "field 'identity.azure': the target must be a map of the settings tenant_id, client_id, authority_host, scope and audience"},
+		{"azure has no short form", "{azure: contoso.example}", "field 'identity.azure': the target must be a map of the settings tenant_id, client_id, authority_host, audience and scope"},
 		{"vault needs an audience", "{vault: {address: 'https://vault.example.com', role: etl}}", "field 'identity.vault': audience is required"},
 		{"null target", "{aws: null}", "field 'identity.aws': the target must be a map"},
 		{"provider in two entries", "[{aws: '" + testRoleARN + "'}, {aws: '" + testRoleARN + "'}]", "field 'identity[1]': the provider aws occurs two times"},
@@ -190,7 +181,7 @@ func TestIdentityValueErrors(t *testing.T) {
 				"steps:\n  - id: load\n    identity: " + tc.value + "\n    run: ./load.sh\n",
 				"steps:\n  - run: ./load.sh\nhandler_on:\n  exit:\n    identity: " + tc.value + "\n    run: ./load.sh\n",
 			} {
-				_, err := spec.LoadYAML(identityContext(t), []byte(yaml))
+				_, err := spec.LoadYAML(t.Context(), []byte(yaml))
 				require.ErrorContains(t, err, tc.want, yaml)
 			}
 		})
@@ -213,9 +204,13 @@ func TestIdentityPlacement(t *testing.T) {
 		{"defaults", "defaults:\n  identity: backup-s3\nsteps:\n  - run: echo\n",
 			`field 'defaults.identity': the key "identity" is not valid in defaults; set it on the DAG`},
 		{"foreach body", "steps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - id: one\n          identity: false\n          run: echo\n",
-			`the key "identity" is not valid in a step of foreach.steps`},
+			`the key "identity" is not valid in a step of foreach.steps; move the work to a DAG that has the key identity, and call that DAG with action: dag.run, or, for no identity, set identity: false on the foreach step`},
 		{"foreach", "steps:\n  - id: each\n" + named + "    foreach:\n      items: [a]\n      steps:\n        - id: one\n          run: echo\n",
 			`field 'steps[0].identity': step "each" ` + onlySteps},
+		{"DAG with a foreach", "identity: backup-s3\nsteps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - {id: get, action: http.request, with: {method: GET, url: 'https://example.com'}}\n        - {id: load, run: ls}\n" +
+			"        - id: nested\n          foreach: {items: [b], steps: [{id: list, action: s3.list}]}\n",
+			`field 'steps[0].identity': the identity of the DAG does not reach "load" and "list" in foreach.steps of step "each": ` +
+				`move the work to a DAG that has the key identity, and call that DAG with action: dag.run, or set identity: false on step "each"`},
 		{"http", "steps:\n  - id: get\n" + named + "    action: http.request\n    with: {method: GET, url: 'https://example.com'}\n",
 			`step "get" ` + onlySteps},
 		{"ssh", "steps:\n  - id: remote\n" + named + "    action: ssh.run\n    with: {user: a, host: example.com, command: ls}\n",
@@ -247,7 +242,7 @@ func TestIdentityPlacement(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := spec.LoadYAML(identityContext(t), []byte(tc.yaml))
+			_, err := spec.LoadYAML(t.Context(), []byte(tc.yaml))
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
@@ -305,7 +300,14 @@ steps:
   - id: nodes
     nodes: web
     run: ls
+  - id: calls
+    foreach:
+      items: [a]
+      steps:
+        - action: dag.run
+          with: {dag: child}
   - id: each
+    identity: false
     foreach:
       items: [a]
       steps:
@@ -344,45 +346,35 @@ handler_on:
 }
 
 // A DAG without an identity stores only its workspace, which an action that it
-// runs takes. With the switch off it stores nothing.
+// runs takes.
 func TestIdentityAbsent(t *testing.T) {
 	t.Parallel()
 
-	const yaml = "steps:\n  - run: ls\n"
-	on := loadIdentityDAG(t, yaml)
-	require.NotNil(t, on.IdentityWorkspace)
-	assert.Empty(t, *on.IdentityWorkspace)
-	on.IdentityWorkspace = nil
-	off, err := spec.LoadYAML(t.Context(), []byte(yaml))
-	require.NoError(t, err)
+	dag := loadIdentityDAG(t, "steps:\n  - run: ls\n")
+	require.NotNil(t, dag.IdentityWorkspace)
+	assert.Empty(t, *dag.IdentityWorkspace)
+	dag.IdentityWorkspace = nil
 
-	for name, dag := range map[string]*ir.DAG{"On": on, "Off": off} {
-		data, err := json.Marshal(dag)
-		require.NoError(t, err)
-		assert.NotContains(t, string(data), "dentit", name)
-	}
+	data, err := json.Marshal(dag)
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "dentit")
 }
 
 // A file that is loaded from where its links lead keeps the path that names it,
-// in every DAG that it defines. Nothing is stored when that is the file itself,
-// or with the switch off.
+// in every DAG that it defines. Nothing is stored when that is the file itself.
 func TestIdentityEntryFile(t *testing.T) {
 	t.Parallel()
 
 	path, entry := linkedDAGFile(t, "steps:\n  - run: ls\n---\nname: child\nsteps:\n  - run: ls\n")
 	moved, elsewhere := linkedDAGFile(t, "steps: []\n")
 	require.NotEqual(t, path, moved)
-	for name, tt := range map[string]struct {
-		ctx         context.Context
-		entry, want string
-	}{
-		"Linked":    {identityContext(t), entry, entry},
-		"Elsewhere": {identityContext(t), elsewhere, ""},
-		"Same":      {identityContext(t), path, ""},
-		"Unknown":   {identityContext(t), "", ""},
-		"Off":       {t.Context(), entry, ""},
+	for name, tt := range map[string]struct{ entry, want string }{
+		"Linked":    {entry, entry},
+		"Elsewhere": {elsewhere, ""},
+		"Same":      {path, ""},
+		"Unknown":   {"", ""},
 	} {
-		dag, err := spec.Load(tt.ctx, path, spec.WithEntryFile(tt.entry))
+		dag, err := spec.Load(t.Context(), path, spec.WithEntryFile(tt.entry))
 		require.NoError(t, err)
 		assert.Equal(t, tt.want, dag.IdentityFile, name)
 		assert.Equal(t, tt.want, dag.LocalDAGs["child"].IdentityFile, name)
@@ -405,7 +397,7 @@ func TestIdentityFileReloaded(t *testing.T) {
 		"MovedAndEdited": {edited: true, moved: true},
 	} {
 		path, entry := linkedDAGFile(t, "steps:\n  - run: ls\n")
-		dag, err := spec.Load(identityContext(t), path, spec.WithEntryFile(entry))
+		dag, err := spec.Load(t.Context(), path, spec.WithEntryFile(entry))
 		require.NoError(t, err)
 		if tt.moved {
 			require.NoError(t, os.Remove(entry))
@@ -414,7 +406,7 @@ func TestIdentityFileReloaded(t *testing.T) {
 		if tt.edited {
 			require.NoError(t, os.WriteFile(path, []byte("steps:\n  - run: whoami\n"), 0o600))
 		}
-		resolved, err := spec.ResolveRuntimeParams(identityContext(t), dag, "", spec.ResolveRuntimeParamsOptions{})
+		resolved, err := spec.ResolveRuntimeParams(t.Context(), dag, "", spec.ResolveRuntimeParamsOptions{})
 		require.NoError(t, err)
 		want := ""
 		if tt.want {
@@ -459,6 +451,18 @@ func TestIdentityBaseConfig(t *testing.T) {
 
 	dag = load("ssh: {user: a, host: example.com}\nsteps:\n  - run: ls\n")
 	assert.Empty(t, namesOf(dag, dag.Steps[0]))
+}
+
+// A foreach step of a base config is refused only for a DAG that keeps the step
+// and the identity.
+func TestIdentityBaseForeach(t *testing.T) {
+	t.Parallel()
+	base := spec.WithBaseConfig(writeBaseConfig(t, "identity: base-aws\nsteps:\n  - id: each\n    foreach:\n      items: [a]\n      steps:\n        - {id: load, run: ./load.sh}\n"))
+	dag := loadIdentityDAG(t, "steps:\n  - run: ./own.sh\n", base)
+	assert.Equal(t, []string{"base-aws"}, namesOf(dag, dag.Steps[0]))
+
+	_, err := spec.LoadYAML(t.Context(), []byte("name: daily\n"), base)
+	require.ErrorContains(t, err, `the identity of the DAG does not reach "load" in foreach.steps of step "each"`)
 }
 
 // The identity of a handler stays with the command it was written for,
@@ -649,7 +653,7 @@ func TestIdentityKeyCase(t *testing.T) {
 		"Identity:\nsteps:\n  - run: ls\n",
 		"steps:\n  - {run: ls, Identity: null}\n",
 	} {
-		_, err := spec.LoadYAML(identityContext(t), []byte(yaml))
+		_, err := spec.LoadYAML(t.Context(), []byte(yaml))
 		require.ErrorContains(t, err, "field 'identity': must be a map", yaml)
 	}
 
@@ -712,7 +716,6 @@ func TestIdentityConnections(t *testing.T) {
 	assert.Empty(t, spec.ConnectionConsumers(loadIdentityDAG(t, "steps:\n  - run: ls\n")))
 }
 
-// While workload identity is off, the key reads as one that does not exist.
 // options.identity leaves the options of a secret, so its provider gets only
 // its own.
 func TestSecretIdentity(t *testing.T) {
@@ -751,36 +754,9 @@ func TestSecretIdentityErrors(t *testing.T) {
 		"Empty":       {"aws", "''", "must be up to 63"},
 		"Provider":    {"env", "backup-s3", "a secret of env cannot be read with an identity; the providers that can are aws, gcp, azure and vault"},
 	} {
-		_, err := spec.LoadYAML(identityContext(t), []byte("secrets:\n  - {name: DB, provider: "+tt.provider+
+		_, err := spec.LoadYAML(t.Context(), []byte("secrets:\n  - {name: DB, provider: "+tt.provider+
 			", key: db, options: {identity: "+tt.identity+"}}\nsteps:\n  - run: ls\n"))
 		require.ErrorContains(t, err, `secret "DB": options.identity`, name)
 		require.ErrorContains(t, err, tt.want, name)
-	}
-}
-
-// With the switch off, a provider gets the option as any other.
-func TestSecretIdentityOff(t *testing.T) {
-	t.Parallel()
-
-	dag, err := spec.LoadYAML(t.Context(), []byte("secrets:\n  - {name: DB, provider: env, key: db, options: {identity: Any_Text}}\nsteps:\n  - run: ls\n"))
-	require.NoError(t, err)
-	assert.Equal(t, []secretref.Ref{{Name: "DB", Provider: "env", Key: "db", Options: map[string]string{"identity": "Any_Text"}}}, dag.Secrets)
-	assert.Empty(t, dag.Connections)
-	assert.False(t, dag.UsesIdentity())
-}
-
-func TestIdentityOff(t *testing.T) {
-	t.Parallel()
-
-	off := config.WithConfig(t.Context(), &config.Config{})
-	for yaml, want := range map[string]string{
-		"identity: backup-s3\nsteps:\n  - run: ls\n":                                        `DAG: unknown field "identity"`,
-		"steps:\n  - id: load\n    identity: false\n    run: ls\n":                          `Step "load": unknown field "identity"`,
-		"steps:\n  - run: ls\nhandler_on:\n  exit:\n    identity: backup-s3\n    run: ls\n": `unknown field "identity"`,
-	} {
-		for _, ctx := range []context.Context{off, t.Context()} {
-			_, err := spec.LoadYAML(ctx, []byte(yaml))
-			require.ErrorContains(t, err, want)
-		}
 	}
 }

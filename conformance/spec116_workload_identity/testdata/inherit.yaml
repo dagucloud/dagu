@@ -57,6 +57,7 @@ steps:
       method: GET
       url: https://api.example.com
   - id: each
+    identity: false
     foreach:
       items: [a, b]
       steps:

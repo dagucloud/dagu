@@ -77,6 +77,27 @@ func TestPublisherRotate(t *testing.T) {
 	})
 }
 
+// No token can name a new key while the server ID cannot be opened, so the
+// server keeps the keys that it has.
+func TestPublisherRotateWithoutServerID(t *testing.T) {
+	t.Parallel()
+	store, server := &identitytest.KeyStore{}, connectedServer()
+	before, err := identity.EnsureKeys(t.Context(), store, time.Now())
+	require.NoError(t, err)
+	unreadable := errors.New("the license directory cannot be read")
+	server.ID = func() (string, error) { return "", unreadable }
+
+	publisher := identity.NewPublisher(identity.NewMinter(store, server))
+	for _, step := range []identity.RotationStep{identity.AddNextKey, identity.ActivateNextKey, identity.ReplaceKeys} {
+		_, err := publisher.Rotate(t.Context(), step)
+		require.ErrorIs(t, err, identity.ErrNoIssuer)
+		require.ErrorIs(t, err, unreadable)
+	}
+	after, err := store.Keys(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}
+
 func TestPublisherStatus(t *testing.T) {
 	t.Parallel()
 	ctx, store, server := t.Context(), &failingStore{}, connectedServer()

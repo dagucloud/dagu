@@ -91,9 +91,10 @@ type Attempt struct {
 	isClosing atomic.Bool                       // Flag to prevent writes during Close/Compact
 	// appended counts the records written since the file was opened or compacted.
 	appended int
-	// finished is whether the last record written is of a finished run.
-	finished bool
-	dag      *ir.DAG // DAG associated with the status file
+	// parked is whether the last record written is of a run that has finished
+	// or waits for a person.
+	parked bool
+	dag    *ir.DAG // DAG associated with the status file
 
 	// artifactRoot is the configured global artifact directory, where this
 	// attempt records its run in the artifact index. Empty disables indexing.
@@ -316,8 +317,8 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	ir.NormalizeDAGRunConditions(&status)
 
 	stored := storedPaths(att.paths, status)
-	att.finished = stored.Status.IsTerminal()
-	if !att.finished || !att.replaceLocked(ctx, &stored) {
+	att.parked = stored.Status.IsTerminal() || stored.Status == ir.Waiting
+	if !att.parked || !att.replaceLocked(ctx, &stored) {
 		if err := att.appendLocked(ctx, &stored); err != nil {
 			return err
 		}
@@ -346,9 +347,9 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	return nil
 }
 
-// replaceLocked writes the record of a finished run by replacing the status
+// replaceLocked writes the record of a parked run by replacing the status
 // file with a file that holds only this record, and reports whether it did.
-// Others may change the run as soon as they can read that it finished, so the
+// Others may change the run as soon as they can read that it is parked, so the
 // attempt must not write again: a later compaction could put this record back
 // over their change.
 // Must be called with the write lock held.
@@ -375,7 +376,7 @@ func (att *Attempt) appendLocked(ctx context.Context, record *ir.DAGRunStatus) e
 		return fmt.Errorf("%w: %w", ErrWriteFailed, err)
 	}
 	att.appended++
-	if !att.finished {
+	if !att.parked {
 		att.compactIfLargeLocked(ctx, record)
 	}
 	return nil
@@ -434,7 +435,7 @@ func (att *Attempt) updateArtifactIndex(status ir.DAGRunStatus) error {
 }
 
 // Close properly closes the status file, performs compaction, and invalidates the cache.
-// It does not compact the file of a finished run, which others may have changed since.
+// It does not compact the file of a parked run, which others may have changed since.
 // It's safe to call Close multiple times. The context can be used to cancel the operation.
 func (att *Attempt) Close(ctx context.Context) error {
 	// Set the closing flag to prevent new writes
@@ -457,7 +458,7 @@ func (att *Attempt) Close(ctx context.Context) error {
 		return fmt.Errorf("failed to close writer: %w", closeErr)
 	}
 
-	if !att.finished {
+	if !att.parked {
 		// Attempt to compact the file
 		if compactErr := att.compactLocked(ctx); compactErr != nil {
 			logger.Warn(ctx, "Failed to compact file during close",
@@ -637,9 +638,8 @@ func (att *Attempt) ReadStatus(ctx context.Context) (*ir.DAGRunStatus, error) {
 // ReadStatusUncached reads the latest status without retaining it in the shared cache.
 func (att *Attempt) ReadStatusUncached(ctx context.Context) (*ir.DAGRunStatus, error) {
 	att.mu.RLock()
+	defer att.mu.RUnlock()
 	latest, noLine, parseErr := readLatestStatusSnapshot(ctx, att.file)
-	att.mu.RUnlock()
-
 	if parseErr != nil {
 		if errors.Is(parseErr, io.EOF) {
 			// A file that held no complete line has no status yet, as before

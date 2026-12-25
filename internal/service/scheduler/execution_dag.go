@@ -26,7 +26,6 @@ func rehydrateExecutionDAG(
 		BaseConfig:             baseConfig,
 		WorkspaceBaseConfigDir: workspaceBaseConfigDir,
 		DAGsDir:                dagsDir,
-		DeferEvals:             true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("rehydrate execution DAG: %w", err)

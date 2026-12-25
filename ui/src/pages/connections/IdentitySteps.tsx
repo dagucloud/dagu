@@ -62,11 +62,7 @@ export function IdentityConnectionStep({
 
   return (
     <div className="space-y-3">
-      <p>
-        {ts(
-          'Steps get short-lived credentials for this target, and no secret is stored. Once added, the connection’s page shows how to make the provider trust this server.'
-        )}
-      </p>
+      <p>{ts('No secret is stored. Set up trust on the next page.')}</p>
       <NameField
         workspace={workspace}
         name={name}
@@ -98,7 +94,7 @@ export function IdentityConnectionStep({
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                {ts(scopeHint(draft.provider, scope))}
+                {ts(scopeHint(scope))}
               </p>
             </div>
           );

@@ -15,24 +15,19 @@ import (
 )
 
 // connectionAddIdentityCommand returns the command that adds an identity
-// connection of provider. It stays hidden while workload identity is
-// experimental.
+// connection of provider.
 func connectionAddIdentityCommand(provider ir.IdentityProvider) *cobra.Command {
-	cmd := connectionCommand(&cobra.Command{
-		Use:    string(provider) + " [name]",
-		Short:  "Add an identity connection to " + identityProviderTitles[provider],
-		Hidden: true,
+	return connectionCommand(&cobra.Command{
+		Use:   string(provider) + " [name]",
+		Short: "Add an identity connection to " + identityProviderTitles[provider],
 		Long: `Add an identity connection: the settings of a target that accepts the tokens
 of this server's workload identity. It holds no secret and signs in no account.
 
-A step names the connection to get a token for the target. The provider must
-trust the server first; 'dagu connection test' says what the trust must hold,
-and whether the provider accepts a token.`,
+A DAG or a step names the connection to get credentials for the target. The
+provider must trust the server first: 'dagu identity setup' prints what makes it
+do so, and 'dagu identity test' tests it.`,
 		Args: cobra.MaximumNArgs(1),
 	}, append(identityTargetFlags(provider), connectionWorkspaceFlag), func(ctx *Context, c *connectionCLI, args []string) error {
-		if !identityOn(ctx.Config) {
-			return unknownIdentityProvider(ctx.Command)
-		}
 		target, err := identityTargetOf(ctx, provider)
 		if err != nil {
 			return err
@@ -43,17 +38,6 @@ and whether the provider accepts a token.`,
 		}
 		return c.addIdentity(ctx, name, target)
 	})
-	hideHelp(cmd, identityOn, unknownIdentityProvider)
-	return cmd
-}
-
-// unknownIdentityProvider prints and returns the error of a provider that does
-// not exist, for use while workload identity is off.
-func unknownIdentityProvider(cmd *cobra.Command) error {
-	err := fmt.Errorf("unknown command %q for %q", cmd.Name(), cmd.Parent().CommandPath())
-	cmd.SilenceErrors = true
-	cmd.PrintErrln(cmd.ErrPrefix(), err.Error())
-	return err
 }
 
 // addIdentity creates the identity connection name to target and prints what
@@ -76,8 +60,8 @@ func (c *connectionCLI) addIdentity(ctx context.Context, name string, target *ir
 		return err
 	}
 	c.term.printf("Added identity connection %s.\n", conn.Name)
-	printLabeled(c.term.out, "", identityRows(conn))
-	c.term.printf("Run '%s' to see what the trust at the provider must hold, and whether it does.\n", c.command("test", conn.Name))
+	printLabeled(c.term.out, "", identityRows(conn.Provider, conn.Identity))
+	c.term.printf("\nAdd 'identity: %s' to a DAG. Then run 'dagu identity setup <dag>%s' and apply what it prints.\n", conn.Name, c.ownerFlags())
 	return nil
 }
 
@@ -89,13 +73,12 @@ func (c *connectionCLI) completeIdentity(ctx context.Context, name *string, targ
 	if *name == "" {
 		missing = append(missing, "a connection name")
 	}
-	for _, setting := range identitySettingsOf(target.Provider) {
-		if !setting.required {
+	for _, setting := range identitySettingsOf(target) {
+		if !setting.Required {
 			continue
 		}
-		value := setting.target(target)
-		questions = append(questions, missingAnswer{value, setting.label})
-		if *value == "" {
+		questions = append(questions, missingAnswer{setting.Value, setting.label})
+		if *setting.Value == "" {
 			missing = append(missing, "--"+setting.flag().name)
 		}
 	}

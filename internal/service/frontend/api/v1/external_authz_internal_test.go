@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +25,9 @@ import (
 
 	generatedapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -32,6 +36,7 @@ import (
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
+	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/go-chi/chi/v5"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
@@ -342,7 +347,8 @@ func TestExternalAuthzRunAsName(t *testing.T) {
 	}, env.pdp.questions())
 }
 
-// Creating or renaming a workflow writes the workflow its body names.
+// Creating, renaming, or validating a workflow writes the workflow its body
+// names.
 func TestExternalAuthzBodyNamedWorkflows(t *testing.T) {
 	t.Parallel()
 	env := newExternalTestEnv(t,
@@ -364,10 +370,18 @@ func TestExternalAuthzBodyNamedWorkflows(t *testing.T) {
 	code, _ = env.serve(t, rename, "/api/v1/dags/report/rename", "alice")
 	require.Equal(t, http.StatusForbidden, code)
 
+	validate := externalRoute{
+		method: http.MethodPost, pattern: "/api/v1/dags/validate", operationID: "ValidateDAGSpec", takesNamespace: true,
+		request: generatedapi.ValidateDAGSpecRequestObject{Body: &generatedapi.ValidateDAGSpecJSONRequestBody{Name: new("payroll")}},
+	}
+	code, _ = env.serve(t, validate, "/api/v1/dags/validate", "alice")
+	require.Equal(t, http.StatusForbidden, code)
+
 	require.Equal(t, []string{
 		"alice workflows.write workflow:default/draft",
 		"alice workflows.write workflow:default/report",
 		"alice workflows.write workflow:default/deploy",
+		"alice workflows.write workflow:default/payroll",
 	}, env.pdp.questions())
 }
 
@@ -399,39 +413,53 @@ func TestExternalAuthzModelChoices(t *testing.T) {
 	}, env.pdp.questions())
 }
 
-// The setup of an identity asks for the right to read what the request names: a
-// connection, a DAG, or both. One that names neither describes a connection.
-func TestExternalAuthzIdentitySetup(t *testing.T) {
+// The setup of an identity asks for the right to read connections, one of which
+// the identity can be, and the DAG that the request names. A test sends a token
+// of the DAG to the target of any connection, so it asks for the right to write
+// connections and the DAG, and to run it. Without a DAG, the token is that of
+// the namespace.
+func TestExternalAuthzIdentity(t *testing.T) {
 	t.Parallel()
-	const (
-		readConnections = "alice connections.read namespace:default"
-		readForecast    = "alice workflows.read workflow:default/forecast"
-	)
-	provider := new(generatedapi.ConnectionProviderNameAws)
+	body := func(dag string) *generatedapi.IdentityRequest {
+		return &generatedapi.IdentityRequest{Identity: new("warehouse"), Dag: &dag}
+	}
 	for name, tc := range map[string]struct {
-		body generatedapi.IdentitySetupRequest
-		asks []string
+		operation string
+		request   any
+		asks      []string
 	}{
-		"connection":        {generatedapi.IdentitySetupRequest{Connection: new("warehouse")}, []string{readConnections}},
-		"DAG":               {generatedapi.IdentitySetupRequest{Provider: provider, Dag: new("forecast.yaml")}, []string{readForecast}},
-		"connection of DAG": {generatedapi.IdentitySetupRequest{Connection: new("warehouse"), Dag: new("forecast")}, []string{readConnections, readForecast}},
-		"neither":           {generatedapi.IdentitySetupRequest{Provider: provider}, []string{readConnections}},
-		"empty DAG":         {generatedapi.IdentitySetupRequest{Provider: provider, Dag: new("")}, []string{readConnections}},
+		"setup": {
+			"GetIdentitySetup", generatedapi.GetIdentitySetupRequestObject{Body: body("")},
+			[]string{"alice connections.read namespace:default"},
+		},
+		"setup of DAG": {
+			"GetIdentitySetup", generatedapi.GetIdentitySetupRequestObject{Body: body("forecast.yaml")},
+			[]string{"alice connections.read namespace:default", "alice workflows.read workflow:default/forecast"},
+		},
+		"test": {
+			"TestIdentity", generatedapi.TestIdentityRequestObject{Body: body("")},
+			[]string{"alice connections.write namespace:default", "alice workflows.write namespace:default", "alice runs.start namespace:default"},
+		},
+		"test of DAG": {
+			"TestIdentity", generatedapi.TestIdentityRequestObject{Body: body("forecast")},
+			[]string{"alice connections.write namespace:default", "alice workflows.write workflow:default/forecast", "alice runs.start workflow:default/forecast"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			route := externalRoute{
-				method: http.MethodPost, pattern: "/api/v1/identity/setup", operationID: "GetIdentitySetup", takesNamespace: true,
-				request: generatedapi.GetIdentitySetupRequestObject{Body: &tc.body},
-			}
+			const path = "/api/v1/identity"
+			route := externalRoute{method: http.MethodPost, pattern: path, operationID: tc.operation, takesNamespace: true, request: tc.request}
 			env := newExternalTestEnv(t, tc.asks...)
-			code, _ := env.serve(t, route, "/api/v1/identity/setup", "alice")
+			code, _ := env.serve(t, route, path, "alice")
 			require.Equal(t, http.StatusOK, code)
 			require.Equal(t, tc.asks, env.pdp.questions())
 
-			code, called := newExternalTestEnv(t, tc.asks[1:]...).serve(t, route, "/api/v1/identity/setup", "alice")
-			require.Equal(t, http.StatusForbidden, code)
-			require.False(t, called)
+			// Each right is needed.
+			for i := range tc.asks {
+				code, called := newExternalTestEnv(t, slices.Delete(slices.Clone(tc.asks), i, i+1)...).serve(t, route, path, "alice")
+				require.Equal(t, http.StatusForbidden, code)
+				require.False(t, called)
+			}
 		})
 	}
 }
@@ -476,6 +504,58 @@ func TestExternalAuthzNamespaceResource(t *testing.T) {
 		"alice secrets.read namespace:default",
 		"alice users.read server:dagu",
 		"alice workflows.search server:dagu",
+	}, env.pdp.questions())
+}
+
+// An operation whose path names its namespace, as a stop or a deletion of
+// a sandbox, is asked on that namespace by its stored name, and on the ID
+// that the path gives for a namespace that no longer exists. A grant on the
+// server reaches neither.
+func TestExternalAuthzPathNamespace(t *testing.T) {
+	t.Parallel()
+	registry := namespaceregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	_, err = registry.Create(t.Context(), namespace.CreateInput{Name: "payments"})
+	require.NoError(t, err)
+	swagger, err := loadBaseOpenAPISpec()
+	require.NoError(t, err)
+	derived := derivedExternalChecks(swagger)
+	const deletedID = "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d"
+
+	env := newExternalTestEnv(t,
+		"alice sandboxes.write namespace:payments",
+		"alice sandboxes.write server:dagu",
+	)
+	env.api.namespaceRequests = namespaceaccess.New(registry)
+	env.api.namespaceAPIs = func(namespace.Namespace) (*API, bool) { return env.api, true }
+
+	stop := externalRoute{method: http.MethodPost, pattern: "/api/v1/sandboxes/{namespace}/{name}/stop", operationID: "StopSandbox", derived: derived}
+	remove := externalRoute{method: http.MethodDelete, pattern: "/api/v1/sandboxes/{namespace}/{name}", operationID: "DeleteSandbox", derived: derived}
+	for _, tt := range []struct {
+		route   externalRoute
+		target  string
+		allowed bool
+	}{
+		{stop, "/api/v1/sandboxes/Payments/dev/stop", true},
+		{remove, "/api/v1/sandboxes/payments/dev", true},
+		{stop, "/api/v1/sandboxes/" + deletedID + "/old/stop", false},
+		{remove, "/api/v1/sandboxes/" + deletedID + "/old", false},
+	} {
+		code, called := env.serve(t, tt.route, tt.target, "alice")
+		if tt.allowed {
+			require.Equal(t, http.StatusOK, code, tt.target)
+		} else {
+			require.Equal(t, http.StatusForbidden, code, tt.target)
+		}
+		require.Equal(t, tt.allowed, called, tt.target)
+	}
+
+	require.Equal(t, []string{
+		"alice sandboxes.write namespace:payments",
+		"alice sandboxes.write namespace:payments",
+		"alice sandboxes.write namespace:" + deletedID,
+		"alice sandboxes.write namespace:" + deletedID,
 	}, env.pdp.questions())
 }
 
@@ -664,6 +744,16 @@ func asSubject(sub string) context.Context {
 	return extauthz.WithSubject(context.Background(), extauthz.Subject{Type: extauthz.SubjectTypeUser, ID: sub})
 }
 
+// oneConnection is a store whose every name finds conn.
+type oneConnection struct {
+	connection.Store
+	conn *connection.Connection
+}
+
+func (s oneConnection) Get(context.Context, connection.Key) (*connection.Connection, error) {
+	return s.conn, nil
+}
+
 // Reading the setup of an identity creates the server's first key only for a
 // caller whom the PDP lets write connections.
 func TestExternalIdentityKey(t *testing.T) {
@@ -671,16 +761,19 @@ func TestExternalIdentityKey(t *testing.T) {
 	env := newExternalTestEnv(t, "alice connections.write namespace:default")
 	keys := &identitytest.KeyStore{}
 	env.api.identity = identity.NewPublisher(identity.NewMinter(keys, identity.Server{
-		ID:       "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f",
+		ID:       identitytest.ServerID("0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f"),
 		Licensed: func(context.Context) (bool, error) { return true, nil },
 	}))
-	request := generatedapi.GetIdentitySetupRequestObject{Body: &generatedapi.IdentitySetupRequest{
-		Provider: new(generatedapi.ConnectionProviderNameVault),
-		Identity: &generatedapi.ConnectionIdentity{
-			Address: new("https://vault.example.com"), Role: new("etl"), Audience: new("vault"),
-			Scope: new(generatedapi.ConnectionIdentityScopeNamespace),
+	env.api.config.ConnectionsEnabled = true
+	env.api.connectEngine = &connect.Engine{}
+	env.api.connectionStore = oneConnection{conn: &connection.Connection{
+		Name: "warehouse", Provider: connection.ProviderVault, Grant: connection.GrantWorkloadIdentity,
+		Identity: &ir.IdentityTarget{
+			Provider: ir.IdentityProviderVault, Audience: "vault", Scope: ir.IdentityScopeNamespace,
+			Vault: &ir.VaultIdentity{Address: "https://vault.example.com", Role: "etl"},
 		},
 	}}
+	request := generatedapi.GetIdentitySetupRequestObject{Body: &generatedapi.IdentityRequest{Identity: new("warehouse")}}
 	setup := func(sub string) generatedapi.GetIdentitySetup200JSONResponse {
 		resp, err := env.api.GetIdentitySetup(asSubject(sub), request)
 		require.NoError(t, err)
@@ -701,7 +794,7 @@ func TestExternalIdentityKey(t *testing.T) {
 	// The policy knows no admin, so nobody reads why the server cannot sign.
 	publisher := env.api.identity
 	env.api.identity = identity.NewPublisher(identity.NewMinter(keys, identity.Server{
-		ID:       "0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f",
+		ID:       identitytest.ServerID("0f9ad1c1-5c8e-4e0b-9d3c-7a1c2b3d4e5f"),
 		Licensed: func(context.Context) (bool, error) { return false, errors.New("read license.json") },
 	}))
 	require.NotContains(t, *setup("alice").Error, "license.json")
@@ -720,6 +813,28 @@ func TestExternalIdentityKey(t *testing.T) {
 		"bob connections.write namespace:default",
 		"alice connections.write namespace:default",
 	}, env.pdp.questions(), "a key that exists needs no right to create one")
+}
+
+// The policy is asked about a DAG by the name in the request, so a spelling that
+// only a file system without case finds reaches no DAG.
+func TestExternalIdentityDAGSpelling(t *testing.T) {
+	t.Parallel()
+	env := newExternalTestEnv(t)
+	dir := t.TempDir()
+	file := filepath.Join(dir, "nightly.yaml")
+	require.NoError(t, os.WriteFile(file, []byte("steps: [{run: 'true'}]\n"), 0o600))
+	if !fileutil.IsCaseInsensitiveFS(file) {
+		t.Skip("the file system tells names apart by case")
+	}
+	env.api.dagRepository = testutil.NewFileDAGRepository(dir)
+
+	_, err := env.api.identityDAG(asSubject("alice"), "nightly")
+	require.NoError(t, err)
+	_, err = env.api.identityDAG(asSubject("alice"), "Nightly")
+	var refused *Error
+	require.ErrorAs(t, err, &refused)
+	require.Equal(t, http.StatusNotFound, refused.HTTPStatus)
+	require.NotContains(t, refused.Message, "nightly")
 }
 
 // An edit retry records its run under the name its spec or dagName gives,
@@ -792,6 +907,11 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 				switch check.scope {
 				case scopeServer:
 					require.Falsef(t, takes[id], "%s takes namespace but is checked on the server", id)
+					require.NotContainsf(t, path, "{namespace}", "%s names its namespace in its path but is checked on the server", id)
+				case scopeNamespace:
+					require.NotContainsf(t, path, "{namespace}", "%s names its namespace in its path but is checked on the namespace of its query", id)
+				case scopePathNamespace:
+					require.Containsf(t, path, "{namespace}", "%s is checked on the namespace of a path that names none", id)
 				case scopeWorkflow:
 					require.Containsf(t, path, "{fileName}", "%s is checked on the workflow of a fileName it lacks", id)
 				case scopeRun:
@@ -800,9 +920,9 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 					requireRunAsName(t, id)
 				case scopeModelChoicesWorkflow:
 					require.Equalf(t, "ListModelChoices", id, "%s is checked on the workflow of a dag query parameter it lacks", id)
-				case scopeSetupConnection, scopeSetupWorkflow:
-					require.Equalf(t, "GetIdentitySetup", id, "%s is checked on the connection or DAG of a setup it does not return", id)
-				case scopeNamespace, scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
+				case scopeIdentityWorkflow:
+					require.Containsf(t, []string{"GetIdentitySetup", "TestIdentity"}, id, "%s is checked on the DAG of an identity it does not take", id)
+				case scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
 					// These fit any path: they read the namespace or the body.
 				}
 			}

@@ -18,17 +18,18 @@ import (
 const ActivationDelay = time.Hour
 
 // RotationStep is a change of the server's keys that an admin asks for.
-type RotationStep int
+type RotationStep string
 
 const (
 	// AddNextKey publishes a new key, which does not sign yet.
-	AddNextKey RotationStep = iota
+	AddNextKey RotationStep = "add"
 	// ActivateNextKey makes the next key sign, once it was published for
 	// ActivationDelay, and retires the current one.
-	ActivateNextKey
+	ActivateNextKey RotationStep = "activate"
 	// ReplaceKeys replaces every key with a new one at once, for a key that
-	// leaked. Tokens already signed stop verifying.
-	ReplaceKeys
+	// leaked. A verifier with a copy of the old keys trusts them until the copy
+	// is replaced or expires.
+	ReplaceKeys RotationStep = "replace"
 )
 
 // Publisher shows and rotates the keys that a server publishes. It is safe for
@@ -60,8 +61,12 @@ func (p *Publisher) EnsureKeys(ctx context.Context) (KeySet, error) {
 
 // Rotate changes the server's keys by step and returns the keys that are
 // published since. It fails with ErrRotationRefused when the key set does not
-// allow the step, and with ErrNoKeySet before the server's first token.
+// allow the step, with ErrNoKeySet before the server's first token, and with
+// ErrNoIssuer while the server ID cannot be opened.
 func (p *Publisher) Rotate(ctx context.Context, step RotationStep) (KeySet, error) {
+	if _, err := p.minter.server.openID(); err != nil {
+		return nil, err
+	}
 	set, err := p.minter.store.UpdateKeys(ctx, func(set KeySet) (KeySet, error) {
 		now := time.Now()
 		switch step {
@@ -72,7 +77,7 @@ func (p *Publisher) Rotate(ctx context.Context, step RotationStep) (KeySet, erro
 		case ReplaceKeys:
 			return set.ReplaceCurrent(now)
 		}
-		return nil, fmt.Errorf("unknown step %d of a key rotation", step)
+		return nil, fmt.Errorf("unknown step %q of a key rotation", step)
 	})
 	if err != nil {
 		return nil, err
@@ -82,6 +87,7 @@ func (p *Publisher) Rotate(ctx context.Context, step RotationStep) (KeySet, erro
 
 // Status is the state of a server's identity.
 type Status struct {
+	// ServerID is empty when Err says why the server has none.
 	ServerID string
 	// Issuer is what the server's tokens name, as Server.IssuerURL tells. It is
 	// empty when the server has none.
@@ -102,8 +108,9 @@ func (p *Publisher) Status(ctx context.Context) Status {
 		keysErr = nil
 	}
 	_, issuerErr := server.Issuer(ctx)
-	status := Status{ServerID: server.ID, Keys: keys.Published(time.Now()), Err: errors.Join(issuerErr, keysErr)}
-	// The issuer is known before the server is connected.
+	status := Status{Keys: keys.Published(time.Now()), Err: errors.Join(issuerErr, keysErr)}
+	// Both are known before the server is connected.
+	status.ServerID, _ = server.ID()
 	status.Issuer, _ = server.IssuerURL()
 	return status
 }

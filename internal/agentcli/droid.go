@@ -54,6 +54,12 @@ func init() {
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
 		},
+		Sandbox: &Sandbox{
+			// droid exec reads but changes nothing without an option, and
+			// takes the option only without --auto.
+			Unattended: map[string]any{"skip-permissions-unsafe": true},
+			Permission: Refusal{"skippermissionsunsafe", "auto"},
+		},
 	})
 }
 

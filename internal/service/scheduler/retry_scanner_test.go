@@ -478,7 +478,8 @@ func TestRetryScannerSkipsRetryDisabledRun(t *testing.T) {
 			require.NoError(t, err)
 
 			listed := tt.listed(store.mustStatus(status.DAGRun()))
-			require.NoError(t, scanner.processFailedRun(context.Background(), listed, now))
+			_, err = scanner.processFailedRun(context.Background(), listed, now)
+			require.NoError(t, err)
 
 			latest := store.mustStatus(status.DAGRun())
 			assert.Equal(t, ir.Failed, latest.Status)
@@ -555,7 +556,8 @@ func TestRetryScannerSkipsUnsettledRun(t *testing.T) {
 			require.NoError(t, err)
 
 			listed := tt.listed(store.mustStatus(status.DAGRun()))
-			require.NoError(t, scanner.processFailedRun(context.Background(), listed, now))
+			_, err = scanner.processFailedRun(context.Background(), listed, now)
+			require.NoError(t, err)
 
 			latest := store.mustStatus(status.DAGRun())
 			assert.Equal(t, ir.Failed, latest.Status)
@@ -953,7 +955,7 @@ func TestRetryScannerLeavesRetryPendingWhenSuspensionReadFails(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	err = scanner.processFailedRun(context.Background(), status, now)
+	_, err = scanner.processFailedRun(context.Background(), status, now)
 	require.ErrorIs(t, err, readErr)
 	assert.Equal(t, ir.Failed, store.mustStatus(status.DAGRun()).Status)
 	assert.Equal(t, 0, store.mustStatus(status.DAGRun()).AutoRetryCount)

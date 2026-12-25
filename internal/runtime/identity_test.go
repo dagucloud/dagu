@@ -95,7 +95,7 @@ func (s *fakeSource) Token(ctx context.Context, req identity.TokenRequest) (*ide
 	i := slices.IndexFunc(s.targets, func(target ir.IdentityTarget) bool { return string(target.Provider) == req.Provider })
 	s.requests = append(s.requests, req)
 	id := fmt.Sprintf("jti-%d", len(s.requests))
-	payload, _ := json.Marshal(map[string]string{"jti": id, "dag": "team/etl", "run_id": "run-1", "labels": strings.Repeat(id, 200)})
+	payload, _ := json.Marshal(map[string]string{"jti": id, "dag": "dag:team/etl", "run_id": "run-1", "labels": strings.Repeat(id, 200)})
 	signature := sha512.Sum512(payload)
 	value := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256"}`)) + "." +
 		base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(signature[:])

@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -35,6 +36,10 @@ func Retry() *cobra.Command {
 			Use:   "retry [flags] <DAG name or file>",
 			Short: "Retry a previously executed DAG-run with the same run ID",
 			Long: `Create a new run for a previously executed DAG-run using the same DAG-run ID.
+
+While the DAG-run is running, --step retries that failed step in the running
+attempt, then the steps that its failure blocked, and leaves other steps alone.
+The command returns once the DAG-run has accepted or refused the retry.
 
 Flags:
   --run-id string (required) Unique identifier of the DAG-run to retry.
@@ -102,7 +107,8 @@ func runRetry(ctx *Context, args []string) error {
 		return fmt.Errorf("DAG-run repository is not available")
 	}
 	dagRunID, _ := ctx.StringParam("run-id")
-	stepName, _ := ctx.StringParam("step")
+	requestedStep, _ := ctx.StringParam("step")
+	stepName := requestedStep
 	includeDownstream, err := ctx.Command.Flags().GetBool("downstream")
 	if err != nil {
 		return fmt.Errorf("failed to get --downstream: %w", err)
@@ -227,6 +233,26 @@ func runRetry(ctx *Context, args []string) error {
 	// what it was given.
 	if !queueDispatchRetry && workerID == "local" && rootRun.Zero() {
 		if err := ctx.DAGRunMgr.CheckNewRun(ctx, runDefinition(ctx, dag), dagRunID); err != nil {
+			return err
+		}
+		if requestedStep != "" && retryPathValue == "" && status.Status == ir.Running {
+			err := rerun.Submit(ctx, ctx.Persistence.DAGRunRepository, ctx.DAGRunMgr, rerun.Request{
+				Root:       ref,
+				ChildRunID: subDAGRunID,
+				Step:       requestedStep,
+				Actor:      triggerActor,
+				RerunOptions: dagrun.RerunOptions{
+					IncludeDownstream:   includeDownstream,
+					BypassPreconditions: bypassPreconditions,
+				},
+			})
+			if err == nil {
+				logger.Info(ctx, "The running dag-run accepted the retry", tag.Step(requestedStep), tag.RunID(dagRunID))
+			}
+			if errors.Is(err, rerun.ErrRunEnded) {
+				// Every check above has to hold for what the run ended with.
+				return runRetry(ctx, args)
+			}
 			return err
 		}
 	}
@@ -423,7 +449,7 @@ func backfillMissingRunWorkingDirSnapshot(
 	status *ir.DAGRunStatus,
 	workDirRef dagrun.WorkDirRef,
 ) error {
-	if dag == nil || status == nil || status.WorkingDir != "" {
+	if dag == nil || status == nil || status.WorkingDir != "" || executor.HasDAGFileDependencies(dag) {
 		return nil
 	}
 
@@ -728,19 +754,28 @@ func executeRetry(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOp
 }
 
 // withRetryAgent builds the agent of a retry of a DAG run, which writes to the
-// original run's log file, and calls run with it.
+// original run's log file, or to a new one if it has none, and calls run with
+// it.
 func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts runOptions, run func(*agent.Agent, *os.File) error) error {
 	if opts.step != "" {
 		ctx.Context = logger.WithValues(ctx.Context, tag.Step(opts.step))
 	}
 	logger.Debug(ctx, "Executing dag-run retry")
 
+	logPath := status.Log
+	if logPath == "" {
+		// The run failed before it had a log.
+		var err error
+		if logPath, err = ctx.GenLogFileName(dag, status.DAGRunID); err != nil {
+			return fmt.Errorf("failed to initialize log file: %w", err)
+		}
+	}
 	// Intake records the log path of a queued or seeded run without creating
 	// its directory.
-	if err := os.MkdirAll(filepath.Dir(status.Log), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o750); err != nil {
 		return fmt.Errorf("failed to create log directory: %w", err)
 	}
-	logFile, err := fileutil.OpenOrCreateFile(status.Log)
+	logFile, err := fileutil.OpenOrCreateFile(logPath)
 	if err != nil {
 		return fmt.Errorf("failed to open log file: %w", err)
 	}
@@ -767,7 +802,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 
 	as := ctx.runtimeStores()
 	triggerType := queue.ExecutionTriggerType(status)
-	extraEnvs, err := opts.prepareTools(ctx, dag)
+	toolEnvs, err := opts.prepareTools(ctx, dag)
 	if err != nil {
 		return err
 	}
@@ -785,7 +820,7 @@ func withRetryAgent(ctx *Context, dag *ir.DAG, status *ir.DAGRunStatus, opts run
 			RetryTarget:              status,
 			ParentDAGRun:             status.Parent,
 			ProgressDisplay:          shouldEnableProgress(ctx),
-			ExtraEnvs:                extraEnvs,
+			ToolEnvs:                 toolEnvs,
 			StepRetry:                opts.step,
 			IncludeDownstream:        opts.includeDownstream,
 			BypassPreconditions:      opts.bypassPreconditions,

@@ -132,6 +132,8 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	node.Step = ir.MaskStep(node.Step, masker.MaskString)
 	node.Error = masker.MaskString(node.Error)
 	node.StatusDetails = maskNodeStatusDetails(masker, node.StatusDetails)
+	node.SubRuns = maskSubRuns(masker, node.SubRuns)
+	node.SubRunsRepeated = maskSubRuns(masker, node.SubRunsRepeated)
 	// A node is masked on every status write, and text masked earlier no
 	// longer changes, so the record starts from the earlier one.
 	masked := node.MaskedOutputs.Clone()
@@ -155,6 +157,7 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	node.StepOutputsValue = stepOutputsValue
 	node.MaskedOutputs = maskedRecord(masked)
 	node.AgentSession = ir.MaskAgentSession(node.AgentSession, masker.MaskString)
+	node.Sandbox = ir.MaskNodeSandbox(node.Sandbox, masker.MaskString)
 }
 
 // maskStepOutputs masks the outputs a step published. Human-task outputs are
@@ -184,6 +187,17 @@ func maskNodeStatusDetails(masker *masking.Masker, details []ir.NodeStatusDetail
 	masked := append([]ir.NodeStatusDetail(nil), details...)
 	for i := range masked {
 		masked[i].Label = masker.MaskString(masked[i].Label)
+	}
+	return masked
+}
+
+// maskSubRuns masks what a step passed to its child runs. The status only shows
+// these values. A retry takes them from the step or from the child's own status.
+func maskSubRuns(masker *masking.Masker, runs []ir.SubDAGRun) []ir.SubDAGRun {
+	masked := slices.Clone(runs)
+	for i := range masked {
+		masked[i].Params = masker.MaskString(masked[i].Params)
+		masked[i].ParallelItem = masker.MaskString(masked[i].ParallelItem)
 	}
 	return masked
 }

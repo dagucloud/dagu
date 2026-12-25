@@ -10,7 +10,8 @@
 //
 //	images/<algorithm>-<hex>/   an image, which appears complete by a rename
 //	    rootfs.erofs            its files
-//	    image.json              its environment
+//	    image.json              its environment; its time of change is the
+//	                            last use of the image
 //	refs/<hash>                 the digest that a reference named last
 //	locks/<algorithm>-<hex>     held while a pull or a deletion of the digest runs
 //	locks/refs                  held while a record of refs changes
@@ -36,6 +37,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/distribution/reference"
 	"github.com/gofrs/flock"
 	"github.com/opencontainers/go-digest"
@@ -79,6 +81,9 @@ type Image struct {
 	Env []string
 	// Size is the space that the image takes in the store, in bytes.
 	Size int64
+	// LastUsed is when a sandbox last used the image, by Touch, or else
+	// when it was stored.
+	LastUsed time.Time
 }
 
 // Login is the credential for the registry of a reference.
@@ -159,11 +164,10 @@ func blockSize() int64 {
 // ref named when Get last pulled it, so a tag that moves in the registry
 // changes nothing until that image is deleted.
 func (s *Store) Get(ctx context.Context, ref string, opts PullOptions) (Image, error) {
-	named, err := reference.ParseNormalizedNamed(ref)
+	named, err := parseRef(ref)
 	if err != nil {
-		return Image{}, fmt.Errorf("image reference %q: %w", ref, err)
+		return Image{}, err
 	}
-	named = reference.TagNameOnly(named)
 	img, err := s.find(named)
 	if !errors.Is(err, fs.ErrNotExist) {
 		return img, err
@@ -173,6 +177,26 @@ func (s *Store) Get(ctx context.Context, ref string, opts PullOptions) (Image, e
 		return Image{}, pullError{fmt.Errorf("pull %s: %w", named, err)}
 	}
 	return img, nil
+}
+
+// Find returns the stored image that Get returns for ref, without a pull.
+// Its error wraps fs.ErrNotExist when Get would pull.
+func (s *Store) Find(ref string) (Image, error) {
+	named, err := parseRef(ref)
+	if err != nil {
+		return Image{}, err
+	}
+	return s.find(named)
+}
+
+// parseRef returns the reference ref, with the tag latest if it names
+// none.
+func parseRef(ref string) (reference.Named, error) {
+	named, err := reference.ParseNormalizedNamed(ref)
+	if err != nil {
+		return nil, fmt.Errorf("image reference %q: %w", ref, err)
+	}
+	return reference.TagNameOnly(named), nil
 }
 
 // maxMessage bounds the message of an error of a pull. The message can quote
@@ -351,7 +375,8 @@ func (s *Store) load(d digest.Digest) (Image, error) {
 		return Image{}, err
 	}
 	dir := s.path(imagesDir, d)
-	data, err := os.ReadFile(filepath.Join(dir, configFile)) //nolint:gosec // path is built from the store's own layout
+	configPath := filepath.Join(dir, configFile)
+	data, err := os.ReadFile(configPath) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return Image{}, err
 	}
@@ -359,12 +384,35 @@ func (s *Store) load(d digest.Digest) (Image, error) {
 	if err := json.Unmarshal(data, &config); err != nil {
 		return Image{}, fmt.Errorf("read the config of %s: %w", d, err)
 	}
+	configInfo, err := os.Stat(configPath) //nolint:gosec // path is built from the store's own layout
+	if err != nil {
+		return Image{}, err
+	}
 	rootfs := filepath.Join(dir, rootFSFile)
 	info, err := os.Stat(rootfs) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return Image{}, err
 	}
-	return Image{Digest: d, RootFS: rootfs, Env: config.Env, Size: info.Size() + int64(len(data))}, nil
+	return Image{
+		Digest:   d,
+		RootFS:   rootfs,
+		Env:      config.Env,
+		Size:     sandbox.Allocated(info) + sandbox.Allocated(configInfo),
+		LastUsed: configInfo.ModTime(),
+	}, nil
+}
+
+// Touch records that a sandbox uses the image of digest d now. Its error
+// wraps fs.ErrNotExist when the store lacks the image.
+func (s *Store) Touch(d digest.Digest) error {
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	now := time.Now()
+	if err := os.Chtimes(filepath.Join(s.path(imagesDir, d), configFile), now, now); err != nil {
+		return fmt.Errorf("the image %s: %w", d, err)
+	}
+	return nil
 }
 
 // List returns the stored images, ordered by digest. It first removes what
@@ -395,6 +443,16 @@ func (s *Store) List() ([]Image, error) {
 	}
 	slices.SortFunc(images, func(a, b Image) int { return strings.Compare(string(a.Digest), string(b.Digest)) })
 	return images, nil
+}
+
+// Image returns the stored image of digest d, without a pull. Its error
+// wraps fs.ErrNotExist when the store lacks the image.
+func (s *Store) Image(d digest.Digest) (Image, error) {
+	img, err := s.load(d)
+	if err != nil {
+		return Image{}, fmt.Errorf("the image %s: %w", d, err)
+	}
+	return img, nil
 }
 
 // Delete removes the image of digest d, and the records of the references

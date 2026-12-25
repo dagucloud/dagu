@@ -76,8 +76,7 @@ func TestMint(t *testing.T) {
 			"jti":         token.ID,
 			"server_id":   serverID,
 			"namespace":   "ops",
-			"dag":         "etl/daily",
-			"dag_source":  "dag",
+			"dag":         "dag:etl/daily",
 			"run_id":      "run-1",
 			"attempt_id":  "attempt-1",
 			"root_dag":    "library:nightly",
@@ -112,7 +111,7 @@ func TestMintWithoutStep(t *testing.T) {
 	require.NoError(t, err)
 	payload := verify(t, keys, token.Value)
 	assert.Equal(t, "default", payload["namespace"])
-	assert.Equal(t, "etl/daily", payload["dag"])
+	assert.Equal(t, "dag:etl/daily", payload["dag"])
 	assert.Equal(t, "", payload["step"])
 	assert.Equal(t, float64(0), payload["step_retry"])
 }
@@ -166,8 +165,13 @@ func TestMintRefused(t *testing.T) {
 		"WiderScope": {func(_ *identity.Server, r *identity.MintRequest) {
 			r.Target.Scope, r.DAG.Path = ir.IdentityScopeServer, "日次"
 		}, `the DAG "日次"`},
+		"WiderScopeWithoutDAG": {func(_ *identity.Server, r *identity.MintRequest) {
+			r.Target.Scope, r.DAG, r.Namespace = ir.IdentityScopeServer, identity.DAGRef{}, "a:b"
+		}, `the namespace name "a:b"`},
 		"NotConnected": {func(s *identity.Server, _ *identity.MintRequest) { s.Licensed = licensed(false) }, "is not connected to Dagu Cloud"},
-		"ServerID":     {func(s *identity.Server, _ *identity.MintRequest) { s.ID = "urn:uuid:" + serverID }, "is not a UUID"},
+		"ServerID": {func(s *identity.Server, _ *identity.MintRequest) {
+			s.ID = identitytest.ServerID("urn:uuid:" + serverID)
+		}, "is not a UUID"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -209,7 +213,7 @@ func TestIssuer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, err := identity.Server{ID: serverID, CloudURL: test.cloudURL, Licensed: test.licensed}.Issuer(t.Context())
+			got, err := identity.Server{ID: identitytest.ServerID(serverID), CloudURL: test.cloudURL, Licensed: test.licensed}.Issuer(t.Context())
 			assert.Equal(t, test.want, got)
 			if test.want != "" {
 				require.NoError(t, err)
@@ -231,7 +235,7 @@ func TestIssuerServerID(t *testing.T) {
 		"", "01900000-ABCD-7000-8000-000000000042", "01900000abcd70008000000000000042",
 		"{01900000-abcd-7000-8000-000000000042}", "urn:uuid:01900000-abcd-7000-8000-000000000042",
 	} {
-		_, err := identity.Server{ID: id, Licensed: licensed(true)}.Issuer(t.Context())
+		_, err := identity.Server{ID: identitytest.ServerID(id), Licensed: licensed(true)}.Issuer(t.Context())
 		require.ErrorIs(t, err, identity.ErrNoIssuer, id)
 		require.ErrorContains(t, err, "license/server_id", id)
 	}
@@ -240,7 +244,7 @@ func TestIssuerServerID(t *testing.T) {
 // Each scope's subject starts with the subject of the wider one.
 func TestSubject(t *testing.T) {
 	t.Parallel()
-	server := identity.Server{ID: serverID}
+	server := identity.Server{ID: identitytest.ServerID(serverID)}
 	dag := identity.DAGRef{Source: identity.DAGSourceLibrary, Path: "etl/daily"}
 	for scope, want := range map[ir.IdentityScope]string{
 		ir.IdentityScopeServer:    "server:" + serverID,
@@ -435,7 +439,7 @@ func TestProveUpload(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"alg": "RS256", "typ": "dagu-identity-keys+jwt", "kid": set[0].ID}, parsed.Header)
 	assert.Equal(t, jwt.MapClaims{
-		"iss": server.ID, "sub": server.ID, "aud": issuer + "/keys", "iat": float64(now.Unix()), "exp": float64(now.Add(5 * time.Minute).Unix()),
+		"iss": serverID, "sub": serverID, "aud": issuer + "/keys", "iat": float64(now.Unix()), "exp": float64(now.Add(5 * time.Minute).Unix()),
 		"keys": []any{set[1].ID, set[2].ID},
 	}, claims)
 
@@ -529,7 +533,7 @@ func awsTarget() ir.IdentityTarget {
 
 // connectedServer is a server that is connected to Dagu Cloud.
 func connectedServer() identity.Server {
-	return identity.Server{ID: serverID, Licensed: licensed(true)}
+	return identity.Server{ID: identitytest.ServerID(serverID), Licensed: licensed(true)}
 }
 
 func licensed(licensed bool) func(context.Context) (bool, error) {

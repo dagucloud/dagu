@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -18,7 +17,7 @@ import (
 )
 
 // WithWorkloadIdentity sets what shows and rotates the server's identity keys.
-// Without it, the API answers no identity endpoint.
+// Every API that serves identities needs it.
 func WithWorkloadIdentity(publisher *identity.Publisher) APIOption {
 	return func(a *API) {
 		a.identity = publisher
@@ -34,26 +33,11 @@ func WithCloudIdentity(uploader *cloudidentity.Uploader) APIOption {
 	}
 }
 
-// WithIdentityProber sets what tests identity connections. Without it, the API
-// refuses to test one.
+// WithIdentityProber sets what tests identities. Every API that serves
+// identities needs it.
 func WithIdentityProber(prober *probe.Prober) APIOption {
 	return func(a *API) {
 		a.identityProber = prober
-	}
-}
-
-// hideIdentityRoutes answers every identity endpoint as the router answers a
-// path it does not serve, for use while workload identity is off.
-func hideIdentityRoutes(mountedAPIPath string) func(http.Handler) http.Handler {
-	root := strings.TrimRight(mountedAPIPath, "/") + "/identity"
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == root || strings.HasPrefix(r.URL.Path, root+"/") {
-				http.NotFound(w, r)
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
 	}
 }
 
@@ -73,16 +57,10 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	if request.Body == nil {
 		return nil, ErrInvalidRequestBody
 	}
-	activate, now := valueOf(request.Body.Activate), valueOf(request.Body.Now)
-	step := identity.AddNextKey
-	switch {
-	case activate && now:
-		step = identity.ReplaceKeys
-	case activate:
-		step = identity.ActivateNextKey
-	case now:
-		return nil, &Error{Code: api.ErrorCodeBadRequest, Message: "now needs activate", HTTPStatus: http.StatusBadRequest}
+	if !request.Body.Step.Valid() {
+		return nil, &Error{Code: api.ErrorCodeBadRequest, Message: "step must be add, activate, or replace", HTTPStatus: http.StatusBadRequest}
 	}
+	step := identity.RotationStep(request.Body.Step)
 	if step == identity.ActivateNextKey && a.identityUploader != nil {
 		err := a.identityUploader.CheckActivation(ctx)
 		if errors.Is(err, identity.ErrRotationRefused) {
@@ -93,7 +71,7 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 		}
 	}
 	keys, err := a.identity.Rotate(ctx, step)
-	if errors.Is(err, identity.ErrNoKeySet) || errors.Is(err, identity.ErrRotationRefused) {
+	if errors.Is(err, identity.ErrNoKeySet) || errors.Is(err, identity.ErrRotationRefused) || errors.Is(err, identity.ErrNoIssuer) {
 		return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
 	}
 	if a.identityUploader != nil {
@@ -110,9 +88,8 @@ func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentity
 	current.Keys = keys
 	status := a.identityStatus(ctx, current)
 	a.logAudit(ctx, audit.CategorySystem, "identity_rotate", map[string]any{
-		"activate": activate,
-		"now":      now,
-		"keys":     status.Keys,
+		"step": step,
+		"keys": status.Keys,
 	})
 	return api.RotateIdentityKeys200JSONResponse(status), nil
 }

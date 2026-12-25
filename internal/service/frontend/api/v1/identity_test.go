@@ -27,13 +27,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// withIdentity turns workload identity on, on a server that is connected to Dagu
-// Cloud.
+// withIdentity connects a server to Dagu Cloud, without which it signs no
+// identity token.
 func withIdentity(t *testing.T) func(*config.Config) {
-	return func(cfg *config.Config) {
-		cfg.WorkloadIdentityEnabled = true
-		test.ConnectToCloud(t, cfg)
-	}
+	return func(cfg *config.Config) { test.ConnectToCloud(t, cfg) }
 }
 
 // cloudIssuer is the issuer of the server called serverID that withIdentity
@@ -62,18 +59,18 @@ func TestIdentityRotate(t *testing.T) {
 	t.Parallel()
 	server := setupBuiltinAuthServer(t, withIdentity(t))
 	admin := getAdminToken(t, server)
-	rotate := func(activate, now bool, status int) *test.Response {
-		return server.Client().Post("/api/v1/identity/rotate", map[string]bool{"activate": activate, "now": now}).
+	rotate := func(step string, status int) *test.Response {
+		return server.Client().Post("/api/v1/identity/rotate", map[string]string{"step": step}).
 			WithBearerToken(admin).ExpectStatus(status).Send(t)
 	}
 
 	developer := createAPIKeyForRole(t, server, admin, "developer", api.UserRoleDeveloper)
 	server.Client().Get("/api/v1/identity").ExpectStatus(http.StatusUnauthorized).Send(t)
 	server.Client().Get("/api/v1/identity").WithBearerToken(developer).ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Post("/api/v1/identity/rotate", map[string]bool{}).WithBearerToken(developer).
+	server.Client().Post("/api/v1/identity/rotate", map[string]string{"step": "add"}).WithBearerToken(developer).
 		ExpectStatus(http.StatusForbidden).Send(t)
 
-	rotate(false, false, http.StatusConflict)
+	rotate("add", http.StatusConflict)
 	createIdentityKeys(t, server)
 	var before api.IdentityStatus
 	server.Client().Get("/api/v1/identity").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &before)
@@ -81,20 +78,20 @@ func TestIdentityRotate(t *testing.T) {
 	assert.Equal(t, new(cloudIssuer(before.ServerId)), before.Issuer)
 	assert.Nil(t, before.Error)
 	assert.Nil(t, before.CloudUpload)
-	assert.Contains(t, before.TrustBoundary, "DAG authors can mint a token with any sub")
+	assert.Contains(t, before.TrustBoundary, "one trust domain")
 	assert.Equal(t, []api.IdentityKeyState{api.IdentityKeyStateCurrent}, identityKeyStates(before))
 
 	var added api.IdentityStatus
-	rotate(false, false, http.StatusOK).Unmarshal(t, &added)
+	rotate("add", http.StatusOK).Unmarshal(t, &added)
 	require.Equal(t, []api.IdentityKeyState{api.IdentityKeyStateCurrent, api.IdentityKeyStateNext}, identityKeyStates(added))
 	next := added.Keys[1]
 
-	rotate(false, true, http.StatusBadRequest)
-	refused := rotate(true, false, http.StatusConflict)
+	rotate("later", http.StatusBadRequest)
+	refused := rotate("activate", http.StatusConflict)
 	assert.Contains(t, refused.Body, next.CreatedAt.Add(time.Hour).UTC().Format(time.RFC3339))
 
 	var replaced api.IdentityStatus
-	rotate(true, true, http.StatusOK).Unmarshal(t, &replaced)
+	rotate("replace", http.StatusOK).Unmarshal(t, &replaced)
 	require.Equal(t, []api.IdentityKeyState{api.IdentityKeyStateCurrent}, identityKeyStates(replaced))
 	assert.NotContains(t, []string{added.Keys[0].Kid, next.Kid}, replaced.Keys[0].Kid)
 }
@@ -104,7 +101,6 @@ func TestIdentityRotate(t *testing.T) {
 func TestIdentityNotConnected(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.WorkloadIdentityEnabled = true
 		cfg.Identity.CloudURL = test.CloudURL
 	}))
 	var status api.IdentityStatus
@@ -152,8 +148,7 @@ func newCloudHostedServer(t *testing.T, rotated func(identity.KeyStore) identity
 	}
 	test.ConnectToCloud(t, cfg)
 	stores := file.NewServerStores(cfg)
-	identityServer, err := stores.IdentityServer()
-	require.NoError(t, err)
+	identityServer := stores.IdentityServer()
 	issuer, err := identityServer.IssuerURL()
 	require.NoError(t, err)
 	_, err = identity.EnsureKeys(t.Context(), stores.IdentityKeyStore(), time.Now())
@@ -165,7 +160,6 @@ func newCloudHostedServer(t *testing.T, rotated func(identity.KeyStore) identity
 	})
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(c *config.Config) {
-			c.WorkloadIdentityEnabled = true
 			c.Paths.DataDir, c.Identity.CloudURL = cfg.Paths.DataDir, cfg.Identity.CloudURL
 		}),
 		test.WithServerOptions(
@@ -188,7 +182,7 @@ func newCloudHostedServer(t *testing.T, rotated func(identity.KeyStore) identity
 func TestIdentityFailedRotateReachesDaguCloud(t *testing.T) {
 	t.Parallel()
 	server, cloud := newCloudHostedServer(t, func(store identity.KeyStore) identity.KeyStore { return lateFailure{store} })
-	server.Client().Post("/api/v1/identity/rotate", map[string]bool{}).
+	server.Client().Post("/api/v1/identity/rotate", map[string]string{"step": "add"}).
 		WithBearerToken(getAdminToken(t, server)).ExpectStatus(http.StatusInternalServerError).Send(t)
 	select {
 	case served := <-cloud.served:
@@ -205,8 +199,8 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	server, cloud := newCloudHostedServer(t, func(store identity.KeyStore) identity.KeyStore { return store })
 
 	admin := getAdminToken(t, server)
-	rotate := func(activate bool, status int) *test.Response {
-		return server.Client().Post("/api/v1/identity/rotate", map[string]bool{"activate": activate}).
+	rotate := func(step string, status int) *test.Response {
+		return server.Client().Post("/api/v1/identity/rotate", map[string]string{"step": step}).
 			WithBearerToken(admin).ExpectStatus(status).Send(t)
 	}
 	waitForUpload := func(done func(api.IdentityCloudUpload) bool) api.IdentityStatus {
@@ -220,12 +214,12 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	}
 
 	cloud.down.Store(true)
-	rotate(false, http.StatusOK)
+	rotate("add", http.StatusOK)
 	status := waitForUpload(func(upload api.IdentityCloudUpload) bool { return upload.Error != nil })
 	assert.Equal(t, "cloud is down", *status.CloudUpload.Error)
 	assert.Nil(t, status.CloudUpload.AcknowledgedAt)
 	assert.Nil(t, status.Keys[1].ActivatableAt)
-	assert.Contains(t, rotate(true, http.StatusConflict).Body, "Dagu Cloud does not have the next key")
+	assert.Contains(t, rotate("activate", http.StatusConflict).Body, "Dagu Cloud does not have the next key")
 
 	cloud.down.Store(false)
 	served := (<-cloud.served).Keys
@@ -234,14 +228,5 @@ func TestIdentityRotateReachesDaguCloud(t *testing.T) {
 	assert.Nil(t, status.CloudUpload.Error)
 	assert.Equal(t, served[1].ID, status.Keys[1].Kid)
 	assert.Equal(t, new(status.CloudUpload.AcknowledgedAt.Add(time.Hour)), status.Keys[1].ActivatableAt)
-	assert.Contains(t, rotate(true, http.StatusConflict).Body, "it can be activated from")
-}
-
-func TestIdentityOff(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-	client := server.Client()
-	client.Get("/api/v1/identity").ExpectStatus(http.StatusNotFound).Send(t)
-	client.Post("/api/v1/identity/rotate", map[string]bool{}).ExpectStatus(http.StatusNotFound).Send(t)
-	client.Post("/api/v1/identity/setup", map[string]string{"connection": "target"}).ExpectStatus(http.StatusNotFound).Send(t)
+	assert.Contains(t, rotate("activate", http.StatusConflict).Body, "it can be activated from")
 }

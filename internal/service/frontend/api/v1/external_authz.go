@@ -69,6 +69,8 @@ const (
 	// scopeNamespace is the namespace the request addresses, or the server for
 	// an operation that takes no namespace or a search of every namespace.
 	scopeNamespace
+	// scopePathNamespace is the namespace of the namespace path parameter.
+	scopePathNamespace
 	// scopeWorkflow is the workflow of the fileName path parameter, with the
 	// run of the dagRunId path parameter when the path has one.
 	scopeWorkflow
@@ -93,13 +95,10 @@ const (
 	// scopeModelChoicesWorkflow is the workflow whose model choices a
 	// request reads, named by its dag query parameter.
 	scopeModelChoicesWorkflow
-	// scopeSetupConnection is the namespace of the connection whose identity
-	// a setup names in its body. The check does not apply to a body that names
-	// a DAG and no connection.
-	scopeSetupConnection
-	// scopeSetupWorkflow is the workflow a setup names by dag in its body.
-	// The check applies only when the body names one.
-	scopeSetupWorkflow
+	// scopeIdentityWorkflow is the workflow whose identity a setup or a test
+	// names by dag in its body. For a body that names none, a setup is not
+	// checked, and a test is on the namespace, whose tokens it sends.
+	scopeIdentityWorkflow
 )
 
 // externalCheck is one action the PDP must allow on the resource of scope.
@@ -176,6 +175,8 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 		return extauthz.ServerResource(), true
 	case scopeNamespace:
 		return namespaceResource(), true
+	case scopePathNamespace:
+		return extauthz.NamespaceResource(a.externalNamedNamespace(ctx, pathParam(r, namespaceParam))), true
 	case scopeWorkflow:
 		return externalWorkflow(ctx, pathParam(r, "fileName"), pathParam(r, "dagRunId")), true
 	case scopeRun:
@@ -206,16 +207,18 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 		if req, ok := request.(api.ListModelChoicesRequestObject); ok {
 			return externalWorkflow(ctx, req.Params.Dag, ""), true
 		}
-	case scopeSetupConnection:
-		if req, ok := request.(api.GetIdentitySetupRequestObject); ok && req.Body != nil && req.Body.Connection == nil && valueOf(req.Body.Dag) != "" {
-			return extauthz.Resource{}, false
+	case scopeIdentityWorkflow:
+		switch req := request.(type) {
+		case api.GetIdentitySetupRequestObject:
+			if req.Body == nil || valueOf(req.Body.Dag) == "" {
+				return extauthz.Resource{}, false
+			}
+			return externalWorkflow(ctx, *req.Body.Dag, ""), true
+		case api.TestIdentityRequestObject:
+			if req.Body != nil && valueOf(req.Body.Dag) != "" {
+				return externalWorkflow(ctx, *req.Body.Dag, ""), true
+			}
 		}
-	case scopeSetupWorkflow:
-		req, ok := request.(api.GetIdentitySetupRequestObject)
-		if !ok || req.Body == nil || valueOf(req.Body.Dag) == "" {
-			return extauthz.Resource{}, false
-		}
-		return externalWorkflow(ctx, *req.Body.Dag, ""), true
 	}
 	// A body that names no workflow is asked on its namespace, which only a
 	// grant on every workflow of the namespace allows.
@@ -400,7 +403,7 @@ func (a *API) ExternalStreamAuthorization(next http.Handler) http.Handler {
 		if isRemoteNodeRequest(r) {
 			return externalQuestion{extauthz.ActionRemoteNodesUse, extauthz.RemoteNodeResource(r.URL.Query().Get("remoteNode"))}
 		}
-		name := a.externalStreamNamespace(r.Context(), r.URL.Query().Get(namespaceParam))
+		name := a.externalNamedNamespace(r.Context(), r.URL.Query().Get(namespaceParam))
 		return externalQuestion{extauthz.ActionStreamRead, extauthz.NamespaceResource(name)}
 	})
 }
@@ -462,11 +465,12 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	}
 }
 
-// externalStreamNamespace returns the name of the namespace called name, as the
+// externalNamedNamespace returns the name of the namespace called name, as the
 // API resolves the namespace of a request: the default namespace when name is
 // empty or namespaces are off. A name that resolves to no namespace is returned
-// as given, since the stream serves nothing for it.
-func (a *API) externalStreamNamespace(ctx context.Context, name string) string {
+// as given: a stream serves nothing for it, and the path of a sandbox of a
+// namespace that no longer exists gives the ID of that namespace.
+func (a *API) externalNamedNamespace(ctx context.Context, name string) string {
 	if name == "" || !a.NamespacesEnabled() {
 		return namespace.DefaultName
 	}

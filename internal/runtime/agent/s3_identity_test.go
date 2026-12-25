@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -46,7 +45,7 @@ func TestAgentS3UsesDAGIdentity(t *testing.T) {
 	t.Parallel()
 
 	encode := base64.RawURLEncoding.EncodeToString
-	token := encode([]byte(`{"alg":"RS256"}`)) + "." + encode([]byte(`{"dag":"nightly","run_id":"run-1"}`)) + ".c2ln"
+	token := encode([]byte(`{"alg":"RS256"}`)) + "." + encode([]byte(`{"dag":"dag:nightly","run_id":"run-1"}`)) + ".c2ln"
 	var mu sync.Mutex
 	signedBy := make(map[string]string)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -73,7 +72,7 @@ func TestAgentS3UsesDAGIdentity(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.WorkloadIdentityEnabled = true }))
+	th := test.Setup(t)
 	source := filepath.Join(t.TempDir(), "source.txt")
 	require.NoError(t, os.WriteFile(source, []byte("dump"), 0o600))
 	dag := th.DAG(t, fmt.Sprintf(`

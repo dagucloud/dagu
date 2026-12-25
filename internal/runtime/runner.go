@@ -98,16 +98,20 @@ type Runner struct {
 	dagRunIsRoot         bool
 	checkNodeList        bool
 
-	canceled          int32
-	failed            int32
-	timedOut          bool // the DAG timeout cut off the steps
-	mu                sync.RWMutex
-	lastError         error
-	nodeErrors        []nodeFailure
-	retryableFailures map[string]string
-	retryRequests     chan retryAdmission
-	checkAttemptStop  func(context.Context) (bool, error)
-	preconditions     []ir.ConditionResult
+	attemptID        string
+	checkAttemptStop func(context.Context) (bool, error)
+	saveStatus       func(context.Context) error
+	childStatus      func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
+	commands         chan commandRequest
+
+	canceled      int32
+	failed        int32
+	timedOut      bool // the DAG timeout cut off the steps
+	mu            sync.RWMutex
+	lastError     error
+	nodeErrors    []nodeFailure
+	answers       []ir.CommandAnswer
+	preconditions []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check.
 	preconditionCancel context.CancelFunc
 	forceCancel        context.CancelFunc
@@ -168,7 +172,11 @@ func New(cfg *Config) *Runner {
 		dagRunAutoRetryLimit: cfg.DAGRunAutoRetryLimit,
 		dagRunIsRoot:         cfg.DAGRunIsRoot,
 		checkNodeList:        cfg.CheckNodeList,
+		attemptID:            cfg.AttemptID,
 		checkAttemptStop:     cfg.CheckAttemptStop,
+		saveStatus:           cfg.SaveStatus,
+		childStatus:          cfg.ChildStatus,
+		commands:             make(chan commandRequest),
 	}
 }
 
@@ -220,8 +228,15 @@ type Config struct {
 	DAGRunAutoRetryCount int
 	DAGRunAutoRetryLimit int
 	DAGRunIsRoot         bool
+	// AttemptID is the attempt that the failures of its steps are named after.
+	AttemptID string
 	// CheckAttemptStop observes this attempt's durable stop and initiates cleanup.
 	CheckAttemptStop func(context.Context) (bool, error)
+	// SaveStatus saves the current status of the run. Only a runner that gets
+	// commands needs it, and ChildStatus, which reads the saved status of a
+	// child run.
+	SaveStatus  func(context.Context) error
+	ChildStatus func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
 }
 
 // Run runs the plan of steps.
@@ -358,7 +373,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	// steps before or after a stop is requested, and however a step it ended
 	// reports it. A run whose steps all succeeded, or that a stop ended
 	// first, keeps its outcome.
-	if !r.isCanceled() && r.runDeadlineEnded(ctx) && !r.isSucceed(plan) {
+	if !r.isCanceled() && r.runDeadlineEnded(ctx) && !plan.NodeStates().succeeded() {
 		r.setCanceled()
 		r.recordDeadline(ctx)
 	}
@@ -526,25 +541,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			readyCh <- node
 		}
 	}
-	var requests chan retryAdmission
-	if r.dagRunIsRoot && !r.dry {
-		requests = make(chan retryAdmission)
-		r.mu.Lock()
-		r.retryRequests = requests
-		r.mu.Unlock()
-		defer func() {
-			r.mu.Lock()
-			r.retryRequests = nil
-			r.retryableFailures = nil
-			r.mu.Unlock()
-		}()
-	}
-
-	settleBlockedNodes(ctx, plan, nodes)
+	// The restored steps of a retry can block steps before anything runs.
+	graph := plan.runGraph(ctx)
+	plan.showBlocked(graph.order)
 
 	// Find initial ready nodes
 	for _, node := range nodes {
-		if node.State().Status == ir.NodeNotStarted && isReady(ctx, plan, node) {
+		if graph.state[node.id].ready {
 			logger.Debug(ctx, "Initial node ready", tag.Step(node.Name()))
 			enqueue(node)
 		}
@@ -601,15 +604,10 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			if retry == nil {
 				// Immediately mark as running to prevent duplicate execution
 				// when multiple parents complete simultaneously
-				node.SetStatus(ir.NodeRunning)
-			} else if started, err := r.dispatchStepRetry(ctx, plan, node, retry); !started {
-				if err != nil {
-					logger.Warn(ctx, "Could not dispatch step retry", tag.Step(node.Name()), tag.Error(err))
-					r.processCompletedNode(ctx, plan, node, enqueue)
-					if running > 0 || len(queued) > 0 {
-						r.offerStepRetry(ctx, plan, node, queued)
-					}
-				}
+				node.start()
+				graph.start(node.id)
+			} else if !r.startStepRetry(ctx, plan, node, retry) {
+				r.dropStepRetry(ctx, plan, node, enqueue)
 				reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
 				continue
 			}
@@ -640,10 +638,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				var err error
 				ctx, err = r.setupVariables(ctx, plan, n)
 				if err != nil {
-					err = preferMaskedRead(ctx, n, err)
-					r.setLastError(err)
-					n.MarkError(err)
-					n.SetStatus(ir.NodeFailed)
+					r.failNode(n, preferMaskedRead(ctx, n, err))
 					return
 				}
 				if n.Step().HumanTask != nil {
@@ -653,19 +648,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				}
 				if !r.dry {
 					if err := validateBuildRuntimeRedirectAliases(ctx, plan, n); err != nil {
-						err = preferMaskedRead(ctx, n, err)
-						r.setLastError(err)
-						n.MarkError(err)
-						n.SetStatus(ir.NodeFailed)
+						r.failNode(n, preferMaskedRead(ctx, n, err))
 						return
 					}
 				}
 
 				if err := r.prepareNode(ctx, n); err != nil {
-					err = preferMaskedRead(ctx, n, err)
-					r.setLastError(err)
-					n.MarkError(err)
-					n.SetStatus(ir.NodeFailed)
+					r.failNode(n, preferMaskedRead(ctx, n, err))
 					return
 				}
 
@@ -686,16 +675,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
 			r.processCompletedNode(ctx, plan, node, enqueue)
-			if requests != nil && node.Status() == ir.NodeFailed && (running > 0 || len(queued) > 0) {
-				r.offerStepRetry(ctx, plan, node, queued)
-			}
 
-		case req := <-requests:
-			node := r.acceptStepRetry(ctx, plan, req, queued)
-			req.accepted <- node != nil
+		case req := <-r.commands:
+			node, err := r.answerCommand(ctx, plan, req.cmd, queued, enqueue)
 			if node != nil {
 				readyCh <- node
 			}
+			req.reply <- err
 
 		case <-ctxDoneCh:
 			r.recordDeadline(ctx)
@@ -707,7 +693,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	// A socket stop can close dispatch before an accepted retry gets a slot.
 	for node, retry := range queued {
 		if retry != nil {
-			plan.restoreStepRetry(node)
+			r.dropStepRetry(ctx, plan, node, enqueue)
 			reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
 		}
 	}
@@ -797,36 +783,30 @@ func isUnsettledFailureState(state NodeState) bool {
 		(state.Unsettled || executor.IsUnsettled(state.Error))
 }
 
+// processCompletedNode records how node ended and settles the steps that this
+// decides: it queues those that can start and shows why the others never will.
+// Every end of a node reaches the graph here.
 func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
 	if r.isCanceled() {
 		return
 	}
+	graph := plan.runGraph(ctx)
+	decided := graph.finish(node.id, nodeOutcome(ctx, node), node.State().NotRoutedBy)
+	plan.showBlocked(decided)
 
-	// Queue of nodes to process (nodes that just finished)
-	queue := []*Node{node}
-
-	for len(queue) > 0 {
-		curr := queue[0]
-		queue = queue[1:]
-
-		for _, childID := range plan.Dependents(curr.id) {
-			child := plan.GetNode(childID)
-			if child.State().Status == ir.NodeNotStarted {
-				if isReady(ctx, plan, child) {
-					logger.Debug(ctx, "Dependency satisfied, node ready",
-						tag.Step(child.Name()),
-						tag.Parent(curr.Name()),
-					)
-					enqueue(child)
-				} else if child.State().Status != ir.NodeNotStarted {
-					if child.Status() == ir.NodeSkipped || child.Error() == ErrUpstreamRejected {
-						r.withdrawStepRetries(plan, child)
-					}
-					// Child was marked as Aborted/Skipped/Failed by isReady
-					// Add to queue to propagate to its children
-					queue = append(queue, child)
-				}
-			}
+	for _, id := range decided {
+		next := plan.GetNode(id)
+		if graph.state[id].ready {
+			logger.Debug(ctx, "Dependency satisfied, node ready",
+				tag.Step(next.Name()),
+				tag.Parent(node.Name()),
+			)
+			enqueue(next)
+		} else {
+			logger.Debug(ctx, "Step will not start",
+				tag.Step(next.Name()),
+				tag.Error(next.Error()),
+			)
 		}
 	}
 }
@@ -903,9 +883,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		}()
 	}
 	if err != nil {
-		r.setLastError(err)
-		node.MarkError(err)
-		node.SetStatus(ir.NodeFailed)
+		r.failNode(node, err)
 		reportPreparedNode()
 		return
 	}
@@ -914,9 +892,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	// step's env, working directory, or log paths, so a masked read there
 	// fails the step whatever the preconditions decide.
 	if err := maskedReadError(ctx, node); err != nil {
-		r.setLastError(err)
-		node.MarkError(err)
-		node.SetStatus(ir.NodeFailed)
+		r.failNode(node, err)
 		reportPreparedNode()
 		return
 	}
@@ -950,9 +926,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	}
 
 	if err := r.setupChatContext(ctx, node); err != nil {
-		r.setLastError(err)
-		node.MarkError(err)
-		node.SetStatus(ir.NodeFailed)
+		r.failNode(node, err)
 		reportPreparedNode()
 		return
 	}
@@ -967,9 +941,7 @@ ExecRepeat: // repeat execution
 		attemptCtx, nextStagingPath, attemptErr := prepareBuildAttempt(ctx, node, buildSession, declaredStep)
 		stagingPath = nextStagingPath
 		if attemptErr != nil {
-			r.setLastError(attemptErr)
-			node.MarkError(attemptErr)
-			node.SetStatus(ir.NodeFailed)
+			r.failNode(node, attemptErr)
 			return
 		}
 		cont.beforeExecution(node)
@@ -1027,9 +999,7 @@ ExecRepeat: // repeat execution
 			node.resetForAttempt(declaredStep)
 			ctx, err = r.setupRepeatEnv(spanCtx, plan, node, buildSession)
 			if err != nil {
-				r.setLastError(err)
-				node.MarkError(err)
-				node.SetStatus(ir.NodeFailed)
+				r.failNode(node, err)
 				return
 			}
 			r.prepareNodeForRepeat(ctx, node, progressCh, cont)
@@ -1207,6 +1177,19 @@ type nodeFailure struct {
 	err  error
 }
 
+// failNode marks node as failed with err, which is an error of the run too until
+// node runs again.
+func (r *Runner) failNode(node *Node, err error) {
+	r.setNodeError(node, err)
+	node.MarkError(err)
+}
+
+func (r *Runner) setNodeError(node *Node, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nodeErrors = append(r.nodeErrors, nodeFailure{node, err})
+}
+
 // Called with r.mu held when a repeat or a step retry actually starts.
 func (r *Runner) forgetNodeError(node *Node) {
 	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool { return f.node == node })
@@ -1335,7 +1318,7 @@ func (r *Runner) teardownNode(node *Node) error {
 
 func (r *Runner) teardownPreparedNode(node *Node) {
 	if err := r.teardownNode(node); err != nil {
-		r.setLastError(err)
+		r.setNodeError(node, err)
 		node.SetStatus(ir.NodeFailed)
 	}
 }
@@ -1813,58 +1796,46 @@ func (r *Runner) Cancel(p *Plan) {
 
 // Status returns the status of the runner.
 func (r *Runner) Status(ctx context.Context, p *Plan) ir.Status {
-	if r.isFailed() {
-		return ir.Failed
-	}
-	if r.isCanceled() && !r.isSucceed(p) {
-		return ir.Aborted
-	}
-	if !p.IsStarted() {
-		return ir.NotStarted
-	}
-
-	// Get node states atomically, then check plan finished state.
-	// Note: IsFinished() is called separately, so there's a small window where
-	// the plan could be marked finished between these calls. This is acceptable
-	// for status reporting as it self-corrects on the next Status() call.
+	// The facts are read after the node states, so the plan can finish in
+	// between. This is acceptable for status reporting as it self-corrects on
+	// the next Status() call.
 	states := p.NodeStates()
+	run := r.runFacts(p)
+	if status, open := openStatus(states, run); open {
+		return status
+	}
+	return endStatus(endedSteps(ctx, p), run)
+}
 
-	if states.HasRunning {
-		return ir.Running
+// runFacts returns what the status of the run depends on besides its steps.
+func (r *Runner) runFacts(p *Plan) runFacts {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return runFacts{
+		failed:   r.failed == 1,
+		canceled: r.canceled == 1,
+		started:  p.IsStarted(),
+		finished: p.IsFinished(),
+		errored:  r.lastError != nil || len(r.nodeErrors) != 0,
+		timedOut: r.timedOut,
+		agent:    p.IsAgent(),
+		forced:   r.forcedStatus,
 	}
-	if states.HasRetrying {
-		return ir.Queued
-	}
-	if states.HasRejected {
-		return ir.Rejected
-	}
-	if states.HasWaiting {
-		return ir.Waiting
-	}
-	if states.HasNotStarted && !p.IsFinished() {
-		return ir.Running
-	}
-	if r.forcedStatus != nil {
-		return *r.forcedStatus
-	}
+}
 
-	partial := r.isPartialSuccess(ctx, p)
-	// A step that an earlier attempt left failed set no error in this one.
-	if !partial && (r.isError() || states.HasFailed) {
-		return ir.Failed
-	}
-	// The work of an aborted step is not done, also when an earlier attempt left
-	// it so. In an agent DAG the agent decides whether the work is done.
-	if states.HasAborted && !p.IsAgent() {
-		if r.isTimedOut() {
-			return ir.Failed
+// endedSteps returns what the end of each step of p means to the run.
+func endedSteps(ctx context.Context, p *Plan) []endedStep {
+	nodes := p.Nodes()
+	steps := make([]endedStep, 0, len(nodes))
+	for _, node := range nodes {
+		step := endedStep{status: node.Status(), blocked: blockedByUpstream(p, node)}
+		if step.status == ir.NodeFailed {
+			step.continues = node.ShouldContinue(ctx)
+			step.markedSuccess = node.ShouldMarkSuccess(ctx)
 		}
-		return ir.Aborted
+		steps = append(steps, step)
 	}
-	if partial {
-		return ir.PartiallySucceeded
-	}
-	return ir.Succeeded
+	return steps
 }
 
 // IncompleteError returns the error of a run that ends aborted although neither
@@ -1878,13 +1849,6 @@ func (r *Runner) IncompleteError(ctx context.Context, p *Plan) error {
 		return errors.New(text)
 	}
 	return nil
-}
-
-// isTimedOut reports whether the DAG timeout cut off the steps.
-func (r *Runner) isTimedOut() bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.timedOut
 }
 
 func (r *Runner) isError() bool {
@@ -1945,12 +1909,6 @@ func (r *Runner) isCanceled() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.canceled == 1
-}
-
-func (r *Runner) isFailed() bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.failed == 1
 }
 
 // upstreamBlock returns the error of a step this attempt set out to run and
@@ -2014,139 +1972,33 @@ func blockedByUpstream(plan *Plan, node *Node) bool {
 	return plan.IsRetrySelected(node) && (errors.Is(err, ErrUpstreamFailed) || errors.Is(err, ErrUpstreamAborted))
 }
 
-// settleBlockedNodes ends every node that the restored state of a retry blocks
-// before anything runs. No completion reaches these nodes later, and a node can
-// be listed before the upstream that blocks it, so the scan repeats until
-// nothing changes.
-func settleBlockedNodes(ctx context.Context, plan *Plan, nodes []*Node) {
-	for changed := true; changed; {
-		changed = false
-		for _, node := range nodes {
-			if node.State().Status != ir.NodeNotStarted {
-				continue
-			}
-			isReady(ctx, plan, node)
-			changed = changed || node.State().Status != ir.NodeNotStarted
+// nodeOutcome returns what the status of node means to the steps after it.
+func nodeOutcome(ctx context.Context, node *Node) stepOutcome {
+	state := node.State()
+	switch state.Status {
+	case ir.NodeSucceeded, ir.NodePartiallySucceeded:
+		return outcomePassed
+	case ir.NodeFailed:
+		if node.ShouldContinue(ctx) {
+			return outcomePassed
 		}
-	}
-}
-
-// isReady reports whether every dependency of node lets it start. It ends a
-// node that a dependency keeps from starting: aborted after a failure, or
-// skipped after a skipped dependency. A dependency that is not routed leaves
-// the decision to routing (Spec 040), which needs every dependency finished.
-func isReady(ctx context.Context, plan *Plan, node *Node) bool {
-	routing := false
-	for _, depID := range plan.Dependencies(node.id) {
-		dep := plan.GetNode(depID)
-		state := dep.State()
-		status := state.Status
-
-		switch status {
-		case ir.NodeSucceeded, ir.NodePartiallySucceeded:
-			continue
-
-		case ir.NodeFailed:
-			if dep.ShouldContinue(ctx) {
-				logger.Debug(ctx, "Dependency failed but allowed to continue",
-					tag.Step(node.Name()), tag.Dependency(dep.Name()))
-				continue
-			}
-			logger.Debug(ctx, "Dependency failed",
-				tag.Step(node.Name()), tag.Dependency(dep.Name()))
-			node.SetStatus(ir.NodeAborted)
-			node.SetError(ErrUpstreamFailed)
-			return false
-
-		case ir.NodeSkipped:
-			if dep.State().SkippedByRetry {
-				logger.Debug(ctx, "Dependency skipped by retry",
-					tag.Step(node.Name()), tag.Dependency(dep.Name()))
-				continue
-			}
-			if dep.State().SkippedByNodeList {
-				logger.Debug(ctx, "Dependency skipped by the node list",
-					tag.Step(node.Name()), tag.Dependency(dep.Name()))
-				continue
-			}
-			if dep.ShouldContinue(ctx) {
-				logger.Debug(ctx, "Dependency skipped but allowed to continue",
-					tag.Step(node.Name()), tag.Dependency(dep.Name()))
-				continue
-			}
-			if len(state.NotRoutedBy) > 0 {
-				logger.Debug(ctx, "Dependency not routed",
-					tag.Step(node.Name()), tag.Dependency(dep.Name()))
-				routing = true
-				continue
-			}
-			logger.Debug(ctx, "Dependency skipped",
-				tag.Step(node.Name()), tag.Dependency(dep.Name()))
-			node.SetStatus(ir.NodeSkipped)
-			node.SetError(ErrUpstreamSkipped)
-			return false
-
-		case ir.NodeAborted:
-			logger.Debug(ctx, "Dependency aborted",
-				tag.Step(node.Name()), tag.Dependency(dep.Name()))
-			node.SetStatus(ir.NodeAborted)
-			node.SetError(ErrUpstreamAborted)
-			return false
-
-		case ir.NodeRejected:
-			logger.Debug(ctx, "Dependency rejected",
-				tag.Step(node.Name()), tag.Dependency(dep.Name()))
-			node.SetStatus(ir.NodeAborted)
-			node.SetError(ErrUpstreamRejected)
-			return false
-
-		case ir.NodeNotStarted, ir.NodeRunning:
-			logger.Debug(ctx, "Dependency not finished",
-				tag.Step(node.Name()), tag.Dependency(dep.Name()),
-				tag.Status(status.String()))
-			return false
-
-		case ir.NodeRetrying:
-			logger.Debug(ctx, "Dependency waiting for retry",
-				tag.Step(node.Name()), tag.Dependency(dep.Name()))
-			return false
-
-		case ir.NodeWaiting:
-			logger.Debug(ctx, "Dependency waiting for manual completion",
-				tag.Step(node.Name()), tag.Dependency(dep.Name()))
-			return false
-
-		default:
-			return false
+		return outcomeFailed
+	case ir.NodeSkipped:
+		switch {
+		case state.SkippedByRetry || state.SkippedByNodeList || node.ShouldContinue(ctx):
+			return outcomePassed
+		case len(state.NotRoutedBy) > 0:
+			return outcomeNotRouted
 		}
+		return outcomeSkipped
+	case ir.NodeAborted:
+		return outcomeAborted
+	case ir.NodeRejected:
+		return outcomeRejected
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
+		return outcomeNone
 	}
-	if routing {
-		if routers := ir.NotRoutedBy(routeDependencies(ctx, plan, node), plan.dependencyNames); len(routers) > 0 {
-			logger.Debug(ctx, "Step not routed",
-				tag.Step(node.Name()), slog.Any("routers", routers))
-			node.markNotRouted(routers)
-			return false
-		}
-	}
-	return true
-}
-
-// routeDependencies returns the finished dependencies of node as routing
-// reads them.
-func routeDependencies(ctx context.Context, plan *Plan, node *Node) []ir.RouteDependency {
-	ids := plan.Dependencies(node.id)
-	deps := make([]ir.RouteDependency, 0, len(ids))
-	for _, id := range ids {
-		dep := plan.GetNode(id)
-		state := dep.State()
-		deps = append(deps, ir.RouteDependency{
-			Step:        dep.Name(),
-			NotRoutedBy: state.NotRoutedBy,
-			Proceeds:    state.SkippedByRetry || state.SkippedByNodeList || dep.ShouldContinue(ctx),
-			RoutesStep:  dep.Step().Router.HasTarget(node.Name()),
-		})
-	}
-	return deps
+	return outcomeNone
 }
 
 func (r *Runner) runEventHandler(ctx context.Context, plan *Plan, node *Node, extraEnvs map[string]string, progressCh chan ProgressUpdate) error {
@@ -2290,69 +2142,6 @@ func (r *Runner) resetRunState(plan *Plan) {
 	r.preconditions = nil
 }
 
-func (r *Runner) isSucceed(p *Plan) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	for _, node := range p.Nodes() {
-		nodeStatus := node.State().Status
-		if nodeStatus == ir.NodeSucceeded || nodeStatus == ir.NodeSkipped || nodeStatus == ir.NodePartiallySucceeded {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
-// isPartialSuccess checks if the DAG completed with some failures that were allowed to continue.
-// This represents scenarios where execution continued despite failures due to continueOn conditions.
-func (r *Runner) isPartialSuccess(ctx context.Context, p *Plan) bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	hasFailuresWithContinueOn := false
-	hasSuccessfulNodes := false
-
-	// First pass: check if any failed node is NOT allowed to continue
-	// If so, this is an error, not partial success
-	for _, node := range p.Nodes() {
-		if node.State().Status == ir.NodeFailed {
-			if !node.ShouldContinue(ctx) {
-				// Found a failed node that was NOT allowed to continue
-				// This disqualifies the DAG from being partial success
-				return false
-			}
-		}
-		// A step the plan set out to run never ran, so its work is not done.
-		if blockedByUpstream(p, node) {
-			return false
-		}
-	}
-
-	// Second pass: check for partial success conditions
-	for _, node := range p.Nodes() {
-		switch node.State().Status {
-		case ir.NodeSucceeded:
-			hasSuccessfulNodes = true
-		case ir.NodeFailed:
-			if node.ShouldContinue(ctx) && !node.ShouldMarkSuccess(ctx) {
-				hasFailuresWithContinueOn = true
-			}
-		case ir.NodePartiallySucceeded:
-			// Partial success at node level contributes to overall partial success
-			hasFailuresWithContinueOn = true
-			hasSuccessfulNodes = true
-		case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeAborted, ir.NodeSkipped, ir.NodeWaiting, ir.NodeRejected:
-			// These statuses don't affect partial success determination, but are needed for linter
-		}
-	}
-
-	// Partial success requires:
-	// 1. At least one failed node with continueOn (some non-critical failures)
-	// 2. No failed nodes without continueOn (checked in first pass)
-	// Note: Skipped nodes alone do not count as successful completion
-	return hasSuccessfulNodes && hasFailuresWithContinueOn
-}
-
 func (r *Runner) isTimeout(startedAt time.Time) bool {
 	return r.timeout > 0 && time.Since(startedAt) > r.timeout
 }
@@ -2478,8 +2267,7 @@ func (r *Runner) recoverNodePanic(ctx context.Context, node *Node, progressCh ch
 			tag.Error(err),
 			slog.String("stack", stack),
 		)
-		node.MarkError(err)
-		r.setLastError(err)
+		r.failNode(node, err)
 
 		// Update metrics for failed node
 		r.mu.Lock()
@@ -2623,9 +2411,7 @@ func isMaskedRead(err error) bool {
 func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) (bool, error) {
 	err, readErr := evalPreconditions(ctx, node, plan.routes(node), r.scriptedPrecondition(ctx, node))
 	if readErr != nil && !errors.Is(err, errConditionInterrupted) {
-		node.SetStatus(ir.NodeFailed)
-		node.MarkError(readErr)
-		r.setLastError(readErr)
+		r.failNode(node, readErr)
 		r.report(ctx, progressCh, node)
 		return false, nil
 	}
@@ -2679,6 +2465,8 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 			)
 			// Ensure status is failed (in case earlier logic differed)
 			node.SetStatus(ir.NodeFailed)
+			r.setNodeError(node, execErr)
+			return false
 		} else if r.isTimeout(plan.StartAt()) {
 			// DAG-level timeout -> treat as aborted (global cancellation semantics)
 			logger.Info(ctx, "Step deadline exceeded (DAG-level timeout)",
@@ -2740,10 +2528,7 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 		node.SetStatus(ir.NodeSucceeded)
 		return
 	}
-	node.MarkError(execErr)
-	r.mu.Lock()
-	r.nodeErrors = append(r.nodeErrors, nodeFailure{node, execErr})
-	r.mu.Unlock()
+	r.failNode(node, execErr)
 }
 
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
@@ -2809,7 +2594,7 @@ func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error
 		node.SetStatus(ir.NodeSucceeded)
 		return false
 	}
-	r.setLastError(err)
+	r.setNodeError(node, err)
 	return false
 }
 

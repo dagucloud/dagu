@@ -80,7 +80,8 @@ func calendarSource(dir string) *spec.CalendarSource {
 	return spec.NewCalendarSource(dir)
 }
 
-// CreateAttempt creates an attempt within a DAG run.
+// CreateAttempt creates an attempt within a DAG run. It returns
+// ir.ErrDAGUnplaced for a DAG whose queue or worker selector is not resolved.
 func (r *DAGRunRepository) CreateAttempt(
 	ctx context.Context,
 	dag *ir.DAG,
@@ -93,6 +94,9 @@ func (r *DAGRunRepository) CreateAttempt(
 	}
 	if !options.RootDAGRun.Zero() && options.RootDAGRun.ID == "" {
 		return nil, dagrun.ErrDAGRunIDEmpty
+	}
+	if dag != nil && dag.Unplaced {
+		return nil, fmt.Errorf("%w: %s", ir.ErrDAGUnplaced, dag.Name)
 	}
 	release, err := r.lockNewRoot(ctx, dag, options)
 	if err != nil {
@@ -305,7 +309,8 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 	}
 
 	store, ephemeral := r.storeHolding(ctx, root)
-	status, swapped, err := store.CompareAndSwapLatestAttemptStatus(ctx, DAGRunCompareAndSwapStatusRequest{
+	answered := false
+	req := DAGRunCompareAndSwapStatusRequest{
 		DAGRun:             dagRun,
 		RootDAGRun:         root,
 		ExpectedAttemptID:  expectedAttemptID,
@@ -322,14 +327,26 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 			}
 			return nil
 		},
-	})
-	if err != nil || !swapped {
+	}
+	if !isSubDAG {
+		req.Answer = func(status *ir.DAGRunStatus, commands []dagrun.Command) bool {
+			dagrun.AnswerCommands(status, commands, time.Now())
+			ir.NormalizeDAGRunConditions(status)
+			answered = status.Status != expectedStatus
+			return answered
+		}
+	}
+	status, swapped, err := store.CompareAndSwapLatestAttemptStatus(ctx, req)
+	if err != nil || !swapped && !answered {
 		return status, swapped, err
 	}
 	if !ephemeral && !status.Ephemeral {
 		r.emitStatusEventAfterSwap(ctx, root, dagRun, expectedStatus, status)
 	}
-	return status, true, nil
+	if answered && expectedStatus == ir.Waiting {
+		r.abortWaitingSubRuns(ctx, status)
+	}
+	return status, swapped, nil
 }
 
 // FindAttempt finds the latest visible attempt for a DAG run.

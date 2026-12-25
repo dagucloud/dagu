@@ -333,7 +333,7 @@ func (r *Local) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.R
 
 	opts := rtagent.Options{
 		TriggerType: ir.TriggerTypeSubDAG,
-		WorkDir:     workspace.dir,
+		WorkDir:     r.givenWorkDir(req, workspace),
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -513,7 +513,7 @@ func (r *Local) Retry(ctx context.Context, req executor.SubWorkflowRetryRequest)
 		IncludeDownstream:   req.IncludeDownstream,
 		BypassPreconditions: req.BypassPreconditions,
 		TriggerType:         queue.ExecutionTriggerType(retryTarget),
-		WorkDir:             workspace.dir,
+		WorkDir:             r.givenWorkDir(req.SubWorkflowRequest, workspace),
 	}
 	if req.Workspace != nil {
 		opts.WorkspaceSeed = &executor.WorkspaceSeed{
@@ -684,7 +684,8 @@ func (r *Local) newAgent(
 	opts.ScheduleWindow = req.ScheduleWindow
 	opts.CallPath = req.CallPath
 	opts.RetryPath = req.RetryPath
-	opts.ExtraEnvs = append(inProcessExtraEnvs(req), toolEnvs...)
+	opts.ExtraEnvs = inProcessExtraEnvs(req)
+	opts.ToolEnvs = toolEnvs
 	opts.InheritedEnvs = inheritedEnvForLocalRunner(rCtx.InheritedEnvs())
 	opts.WorkerID = r.workerID
 	if opts.StatusPusher == nil {
@@ -829,7 +830,11 @@ func loadInProcessDAG(
 			return nil, localWorkspace{}, err
 		}
 		workDir = workspace.dir
-		target = workspace.dagPath
+		// The DAG file of the workspace is that of the parent of an inline
+		// child, whose location is a copy of its own definition.
+		if !isInlineChild(req) {
+			target = workspace.dagPath
+		}
 	}
 
 	loadOpts := inProcessLoadOptions(ctx, req, workDir)
@@ -838,6 +843,11 @@ func loadInProcessDAG(
 		err error
 	)
 	switch {
+	case target != "" && req.NodeStep != "" && len(req.DAG.YamlData) > 0:
+		// The child of a step with nodes runs its parent's definition. On a
+		// worker, the file at the parent's location may be that of another
+		// DAG, the one whose files the workspace holds.
+		dag, err = spec.LoadYAMLAt(ctx, req.DAG.YamlData, target, loadOpts...)
 	case target != "":
 		dag, err = spec.Load(ctx, target, loadOpts...)
 	case len(req.DAG.YamlData) > 0 && req.DAG.SourceFile != "":
@@ -875,7 +885,7 @@ func loadInProcessDAG(
 	spec.KeepIdentityFile(dag, req.DAG)
 	// A DAG of the parent's file runs from a copy that writes the other DAGs
 	// anew, and the coordinator knows them by the text of the file.
-	if calls := req.CallPath.Calls; len(calls) > 0 && req.ParentDAG != nil && req.ParentDAG.LocalDAGs[calls[len(calls)-1].Name] != nil {
+	if isInlineChild(req) {
 		for name, local := range dag.LocalDAGs {
 			if original := req.ParentDAG.LocalDAGs[name]; original != nil {
 				local.YamlData = original.YamlData
@@ -887,6 +897,26 @@ func loadInProcessDAG(
 		dag.BaseConfigWorkspace = baseWorkspace
 	}
 	return dag, workspace, nil
+}
+
+// givenWorkDir returns the directory that the child run must use, or "" for
+// the run's own. An inline child that this process records uses its own, which
+// keeps what its steps wrote for the next attempt. Its workspace then has only
+// what is read before the run has a directory, such as env and secret files.
+//
+// An action ships its whole folder, which its inline children only borrow.
+func (r *Local) givenWorkDir(req executor.SubWorkflowRequest, workspace localWorkspace) string {
+	isAction := req.Workspace != nil && req.Workspace.Descriptor.OriginalRef != ""
+	if r.dagRunRepository != nil && isInlineChild(req) && !isAction {
+		return ""
+	}
+	return workspace.dir
+}
+
+// isInlineChild reports whether the child is a DAG of its parent's file.
+func isInlineChild(req executor.SubWorkflowRequest) bool {
+	calls := req.CallPath.Calls
+	return len(calls) > 0 && req.ParentDAG != nil && req.ParentDAG.LocalDAGs[calls[len(calls)-1].Name] != nil
 }
 
 func inProcessLoadOptions(

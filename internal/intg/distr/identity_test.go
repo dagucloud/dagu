@@ -6,6 +6,7 @@ package distr_test
 import (
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -65,13 +66,10 @@ func newIdentityVault(t *testing.T, secret string) *identityVault {
 	return v
 }
 
-// withIdentity turns workload identity on, on servers that are connected to
-// Dagu Cloud.
+// withIdentity connects the servers to Dagu Cloud, without which they sign no
+// identity token.
 func withIdentity(t *testing.T) fixtureOption {
-	return withConfigMutator(func(c *config.Config) {
-		c.WorkloadIdentityEnabled = true
-		test.ConnectToCloud(t, c)
-	})
+	return withConfigMutator(func(c *config.Config) { test.ConnectToCloud(t, c) })
 }
 
 // A run on a worker reads its secret with an identity whose token the
@@ -133,10 +131,17 @@ steps:
 	files := 0
 	for _, dir := range append([]string{filepath.Dir(f.coord.Config.Paths.DataDir), f.logDir()}, f.workerDataDirs...) {
 		require.NoError(t, filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+			// The coordinator still runs, so a lock can go away during the walk.
+			if path != dir && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			if err != nil || !entry.Type().IsRegular() {
 				return err
 			}
 			content, err := os.ReadFile(path) //nolint:gosec // a file of the test's own run
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			files++
 			for _, token := range vault.tokens {
 				assert.NotContains(t, string(content), token, path)
@@ -227,7 +232,7 @@ secrets:
 				claims := jwt.MapClaims{}
 				_, _, err := jwt.NewParser().ParseUnverified(vault.tokens[i], claims)
 				require.NoError(t, err)
-				assert.Equal(t, want, claims["dag"])
+				assert.Equal(t, "dag:"+want, claims["dag"])
 				assert.Equal(t, role(want), vault.roles[i])
 			}
 		})
@@ -312,7 +317,7 @@ steps:
 			claims := jwt.MapClaims{}
 			_, _, err = jwt.NewParser().ParseUnverified(vault.tokens[0], claims)
 			require.NoError(t, err)
-			assert.Equal(t, test.want, claims["dag"])
+			assert.Equal(t, "dag:"+test.want, claims["dag"])
 		})
 	}
 }

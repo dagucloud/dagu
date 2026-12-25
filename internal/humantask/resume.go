@@ -410,7 +410,7 @@ func nodesByName(nodes []*ir.Node) map[string]*ir.Node {
 	return byName
 }
 
-// dependencyAllowsRun mirrors the runtime readiness check (runtime isReady) for
+// dependencyAllowsRun mirrors the runtime readiness check (runtime runGraph) for
 // states it can decide from stored status. A failed dependency never counts
 // because its continuation can depend on exit codes and logs.
 func dependencyAllowsRun(dep *ir.Node) bool {

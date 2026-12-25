@@ -44,7 +44,7 @@ func TestRequiredTrust(t *testing.T) {
 			"identity client", issuer, subject, "api://AzureADTokenExchange",
 		}},
 		"Vault": {ir.IdentityTarget{Provider: ir.IdentityProviderVault, Vault: &ir.VaultIdentity{Role: "etl"}, Audience: "vault"}, []string{
-			"at jwt", issuer, "role etl", "bound_subject " + subject, "vault among its bound_audiences",
+			"at jwt", issuer, "role etl", "the sub " + subject, "vault among its bound_audiences",
 		}},
 		"OIDC": {ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example"}, []string{
 			"iss " + issuer, "sub " + subject, "aud https://api.example",

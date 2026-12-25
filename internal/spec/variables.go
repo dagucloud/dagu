@@ -6,6 +6,7 @@ package spec
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -88,6 +89,12 @@ func (e evaluatedEnvEntry) String() string {
 
 // evaluatePairs evaluates a list of key-value pairs, expanding environment
 // variables unless buildFlagNoEval is set.
+//
+// An entry that reads a param whose eval waits for the run, directly or through
+// an entry before it, stays as written. The captured env of the build options
+// may hold such an entry from an earlier load. It is then no value to take, and
+// the entry resolves again, so the load of the run, which has the param, gives
+// it its value however many processes hand the env on.
 func evaluatePairs(ctx buildContext, pairs []pair) ([]evaluatedEnvEntry, map[string]string, error) {
 	vars := make(map[string]string, len(pairs))
 	entries := make([]evaluatedEnvEntry, 0, len(pairs))
@@ -114,12 +121,16 @@ func evaluatePairs(ctx buildContext, pairs []pair) ([]evaluatedEnvEntry, map[str
 	var paramsJSON string
 	var paramDeclarations cmnvalue.Values
 	var acceptedParams []string
+	// The names that an unresolved entry reads: here, and in the captured env.
+	var waiting, unresolved []string
 	if ctx.envScope != nil {
 		consts = ctx.envScope.consts
 		params = ctx.envScope.params
 		paramsJSON = ctx.envScope.paramsJSON
 		paramDeclarations = ctx.envScope.paramDeclarations
 		acceptedParams = ctx.envScope.acceptedParams
+		waiting = slices.Clone(ctx.envScope.deferredParams)
+		unresolved = slices.Clone(ctx.envScope.evalParams)
 	}
 
 	for i, p := range pairs {
@@ -130,8 +141,17 @@ func evaluatePairs(ctx buildContext, pairs []pair) ([]evaluatedEnvEntry, map[str
 
 		if !ctx.opts.Has(buildFlagNoEval) {
 			if presolved, ok := ctx.opts.BuildEnv[p.key]; ok {
-				value = presolved
-				scope = scope.WithEntry(p.key, value, cmnvalue.EnvSourcePresolved)
+				if !readsParams(presolved, unresolved) {
+					value = presolved
+					scope = scope.WithEntry(p.key, value, cmnvalue.EnvSourcePresolved)
+					vars[p.key] = value
+					entries = append(entries, evaluatedEnvEntry{key: p.key, value: value})
+					continue
+				}
+				unresolved = append(unresolved, p.key)
+			}
+			if readsParams(value, waiting) {
+				waiting = append(waiting, p.key)
 				vars[p.key] = value
 				entries = append(entries, evaluatedEnvEntry{key: p.key, value: value})
 				continue
@@ -158,6 +178,11 @@ func evaluatePairs(ctx buildContext, pairs []pair) ([]evaluatedEnvEntry, map[str
 	}
 
 	return entries, vars, nil
+}
+
+// readsParams reports whether raw reads one of names, or all params at once.
+func readsParams(raw string, names []string) bool {
+	return len(names) > 0 && (cmnvalue.HasReferenceToName(raw, names...) || cmnvalue.HasReferenceToPath(raw, "params"))
 }
 
 func validateEnvPair(field string, idx int, p pair) error {

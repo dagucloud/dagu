@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import type { components } from '@/api/v1/schema';
+import { useScopedRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import React, { type ReactElement } from 'react';
 import { Link } from 'react-router-dom';
-import { calendarPath, useScopedRemoteNode } from '../navigation';
+import { calendarPath } from '../navigation';
 
 type Schedule = components['schemas']['Schedule'];
 

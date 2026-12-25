@@ -3,7 +3,7 @@
 
 import React from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
-import { getAuthToken } from '@/lib/authSession';
+import { postStream } from '@/lib/postStream';
 import { type ScreenFrame, ScreenFrameParser } from './screenStream';
 
 /** How long a change of the watched workers settles, as while scrolling. */
@@ -13,7 +13,8 @@ const RETRY_MS = 1000;
 /**
  * Watches the screens of `workerIds` in pictures of `width` pixels, all over
  * one connection, and calls `onFrame` with each change. It reconnects when
- * the connection ends, and watches nothing while the page is hidden.
+ * the connection ends or fails, but not after a 4xx answer, and watches
+ * nothing while the page is hidden.
  */
 export function useScreenStream(
   workerIds: string[],
@@ -42,16 +43,13 @@ export function useScreenStream(
 
     async function watch() {
       try {
-        const token = getAuthToken();
-        const response = await fetch(`${apiURL}/workers/screens`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-          },
-          body: JSON.stringify({ workerIds: ids, width }),
-          signal: stop.signal,
-        });
+        const response = await postStream(
+          `${apiURL}/workers/screens`,
+          { workerIds: ids, width },
+          stop.signal
+        );
+        // A refusal, such as a missing role, stays the same on asking again.
+        if (response.status >= 400 && response.status < 500) return;
         const reader = response.ok ? response.body?.getReader() : undefined;
         const parser = new ScreenFrameParser();
         while (reader) {

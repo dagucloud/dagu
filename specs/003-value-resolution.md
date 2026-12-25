@@ -303,7 +303,7 @@ Dagu-owned references are supported only in value-resolved fields and dynamic-ev
 | `steps[].retry_policy.limit` and `steps[].retry_policy.interval_sec` string forms | Value-resolved | Before the retry policy uses the value | Step retry policy string numeric fields resolve Dagu-owned references. Other retry policy fields remain literal unless an owning spec opts in. |
 | `steps[].repeat_policy.condition` | Value-resolved | Before checking the repeat policy | Repeat condition strings resolve Dagu-owned references. |
 | `steps[].repeat_policy.limit`, `steps[].repeat_policy.interval_sec`, and `steps[].repeat_policy.max_interval_sec` string forms | Value-resolved | Before the repeat policy uses the value | Step repeat policy string numeric fields resolve Dagu-owned references. Other repeat policy fields remain literal unless an owning spec opts in. |
-| Sub-DAG invocation target and params | Value-resolved | Before the sub-DAG run or enqueue request is created | Canonical `dag.run` and `dag.enqueue` `with.dag` resolves Dagu-owned references. Scalar string `with.params` resolves as one value. Nested string leaves under object-form or array-form `with.params` resolve individually. Accepted legacy `call` and legacy `params` follow the same target and params rules. |
+| Sub-DAG invocation target and params | Value-resolved | Before the sub-DAG run or enqueue request is created | Canonical `dag.run` and `dag.enqueue` `with.dag` resolves Dagu-owned references. Each param of `with.params` resolves individually, in every form. In string form, an item without a name can hold several params, as "String Insertion" defines. Accepted legacy `call` and legacy `params` follow the same target and params rules. |
 | `steps[].parallel` | Value-resolved | Before expanding the parallel step | `variable`, `items[]`, `items[].value`, and `items[].params.*` string values resolve Dagu-owned references. |
 | `steps[].foreach` | Value-resolved | Before and during the foreach step | `items`, `key`, value-resolved string fields inside `foreach.steps`, and `collect` values resolve Dagu-owned references. Spec 018 defines the scoped `foreach` namespace available to those fields. |
 | `steps[].stdin` | Value-resolved | Step start | Standard input file path strings resolve Dagu-owned references as path fields. A path that resolves to an empty value, or that still carries a supported reference, fails the step. |
@@ -397,8 +397,14 @@ Rules:
 - A parameter value selected from an earlier declaration is available to later `params[].eval` expressions.
 - A `params[].eval` expression cannot resolve its own computed value.
 - A `params[].eval` expression cannot resolve a later computed or default value that has not been selected yet.
-- A `params[].eval` expression that references the `dates` or `context` namespace waits for the run, and so does every `params[].eval` after it. Dagu evaluates them when the run starts, after its slot and dates resolve and before root `env`, with the run's dates (Spec 097) and the context it has at creation (Spec 017). Until then the parameter has no value: a load that starts no run leaves it unset.
-- A run the scheduler queues itself, a catch-up, webhook, watched-file, or backfill run, evaluates every `params[].eval` when it starts, in its own process. The scheduler runs no `eval`, and the queued run records only the params it was given. A DAG whose map-form `worker_selector` or top-level `queue` reads a value is the exception: those fields route the run, so the scheduler evaluates the params as it queues the run. When a queue is configured, it also evaluates them for a scheduled run of a DAG whose `queue` reads a value, to decide whether the run waits for a configured queue.
+- Dagu evaluates each `params[].eval` once per run: when the run starts, on the host that runs it, after its slot and dates resolve and before root `env`. The expression can read the run's dates (Spec 097) and the context the run has at creation (Spec 017). A retry reuses the values the run recorded. When the run failed before it recorded them, as when an `eval` fails, a retry evaluates every `params[].eval` again.
+- A `params[].eval` expression reads the process environment of the run. It reads no root `env` entry and no dotenv value, whatever started the run.
+- A run that carries steps of another run takes the values that run recorded for its `params[].eval`, as Computed Parameters in Spec 013 defines.
+- What starts, queues, schedules, or dispatches a run evaluates no `params[].eval`, and neither does a load that starts no run, except `dagu dry`, which evaluates them as the run would. Until the run starts, the parameter has no value: a queued run records and shows only the parameters it was given. A positional value keeps its parameter although an earlier one has no value yet. A run that does not wait in a queue gets the parameters as the caller wrote them, so a JSON payload keeps the types of its values.
+- A root `env` entry or a `dotenv` path that reads a parameter without a value resolves when the run starts too. No process hands the run an unresolved reference as a value.
+- A DAG whose top-level `queue` or map-form `worker_selector` reads a value outside `consts` is the exception, because those fields place the run before it starts. So is a DAG whose `working_dir` does and whose steps name files that Dagu sends to a worker (Spec 035). The process that places the run evaluates the parameters, and the run keeps those values. There too, an expression that references the `dates` or `context` namespace waits for the run, and so does every `params[].eval` after it.
+- A run is recorded only after its `queue` and `worker_selector` were resolved with its parameters. A start that did not resolve them fails.
+- The `queue` and `worker_selector` of a local sub-DAG resolve when the file loads. One that reads a parameter still to be computed resolves when a step calls the sub-DAG, with the parameters of that call.
 - Dagu does not topologically sort parameter declarations and does not retry preserved parameter references after later declarations are processed.
 - If parameter declarations form a reference cycle, at least one reference in that cycle cannot resolve under the source-order rule and follows the unresolved-reference rules.
 
@@ -616,6 +622,14 @@ steps:
 
 - Dagu does not shell-escape, JSON-escape, URL-escape, or otherwise quote inserted values.
 - The owning field and any later runtime interpret the resulting text.
+
+- The params of a sub-DAG invocation keep an inserted value whole.
+- When a reference stands in a param value, the child receives the inserted value with its quotes, backslashes, and line breaks, as part of that one param.
+- A value that a Dagu-owned reference inserts, such as `${params.text}`, does not expand further. In a value that another reference inserts, such as `$TEXT` or `${TEXT}`, environment variable references can expand in turn.
+- This holds for a param with a name, and for each item of params given as an array.
+- A reference with a space in it, such as `${NAME:-a b}`, resolves as one, also in params given as a string or an array. The result is not defined when it also holds an apostrophe or another `${...}`, as in `${NAME:-by ${USER}}`, or when it stands in an item without a name and holds `=`.
+- In params given as a string, an item without a name that holds no space, tab, line break, or double quote is read as params after its references resolve. It can then hold several params. Any other item without a name keeps the value whole.
+- Double quotes around an item within that string only delimit it. They are not part of the item.
 
 - In shell-backed fields, inserted whitespace, quotes, command separators, command substitutions, redirects, glob characters, and other shell-significant text remain part of the shell input.
 - Workflow authors must use the quoting, escaping, environment passing, files, or direct-argument execution surface appropriate for the later runtime when inserted data must be treated as data.

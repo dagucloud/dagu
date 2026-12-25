@@ -1,0 +1,52 @@
+address={{sh .Address}}
+if [ "${VAULT_ADDR%/}" != "$address" ]; then
+  echo "The identity is in the Vault at $address, and VAULT_ADDR is ${VAULT_ADDR:-not set}." >&2
+  exit 1
+fi
+export VAULT_ADDR
+unset VAULT_AGENT_ADDR VAULT_FORMAT
+{{- if .Namespace}}
+export VAULT_NAMESPACE={{sh .Namespace}}
+{{- else}}
+unset VAULT_NAMESPACE
+{{- end}}
+{{template "exists" "No value found at "}}
+{{template "need-jq"}}
+issuer={{sh .Issuer}}
+mount={{sh .Mount}}
+keys={{sh (jsonIndent .PublicKeys)}}
+
+settings() {
+  answer=$(vault read -format=json "$1") || return
+  printf '%s\n' "$answer" | jq .data
+}
+edit() {
+  target=$1 before=$2 after=$3 changed=$4
+  printf '%s\n' "$after" | vault write "$target" -
+  now=$(settings "$target")
+  lost=$(jq -nc --argjson before "$before" --argjson now "$now" --arg changed "$changed" '
+    # A write can reset what it leaves out, so all other settings must be as before.
+    $before | del(.[$changed]) | with_entries(select(.value != $now[.key]))')
+  if [ "$lost" != '{}' ]; then
+    printf 'Vault did not keep all settings of %s. Write all of them again, with these values, which a second run does not show: %s\n' "$target" "$lost" >&2
+    exit 1
+  fi
+}
+replace_keys() {
+  need_jq "The auth mount $mount"
+  config=$(settings "auth/$mount/config")
+  found=$(printf '%s\n' "$config" | jq -r .bound_issuer)
+  if [ "$found" != "$issuer" ]; then
+    echo "The auth mount $mount serves another issuer: $found. Give the identity another mount." >&2
+    exit 1
+  fi
+  if [ "$(printf '%s\n' "$config" | jq '.jwt_validation_pubkeys | length')" = 0 ]; then
+    echo "The auth mount $mount holds no keys that this could replace: it fetches them." >&2
+    exit 1
+  fi
+  edited=$(printf '%s\n' "$config" | jq --argjson keys "$keys" '.jwt_validation_pubkeys = $keys')
+  if [ "$edited" != "$config" ]; then
+    echo "Replacing all keys of the auth mount $mount with those that this Dagu server publishes now." >&2
+    edit "auth/$mount/config" "$config" "$edited" jwt_validation_pubkeys
+  fi
+}

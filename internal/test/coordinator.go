@@ -105,9 +105,7 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	require.NoError(t, err)
 	cfg.ConnectionTokens = tokens
 	cfg.ConnectionsEnabled = helper.Config.ConnectionsEnabled
-	if helper.Config.WorkloadIdentityEnabled {
-		cfg.IdentitySigner = serverStores.IdentitySigner(helper.DAGRunRepository)
-	}
+	cfg.IdentitySigner = serverStores.IdentitySigner(helper.DAGRunRepository)
 	cfg.WorkerNodeStore, err = store.NewWorkerNodeStore(helper.Backend.Collection(persis.CollectionWorkerNodes), helper.WorkerHeartbeatStore)
 	require.NoError(t, err)
 	cfg.DispatchTaskStore = helper.DispatchTaskStore
@@ -140,11 +138,7 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 func (c *Coordinator) start(t *testing.T, listener net.Listener) {
 	t.Helper()
 
-	var serverOpts []grpc.ServerOption
-	if c.Config.WorkloadIdentityEnabled {
-		serverOpts = append(serverOpts, grpc.ChainUnaryInterceptor(coordinator.WorkloadIdentityUnaryInterceptor()))
-	}
-	grpcServer := grpc.NewServer(serverOpts...)
+	grpcServer := grpc.NewServer()
 	healthServer := health.NewServer()
 	grpc_health_v1.RegisterHealthServer(grpcServer, healthServer)
 
