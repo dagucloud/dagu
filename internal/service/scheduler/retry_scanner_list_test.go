@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/assert"
@@ -92,6 +93,48 @@ func TestRetryScannerKeepsEventDuringFullScan(t *testing.T) {
 			h.queue.AssertExpectations(t)
 		})
 	}
+}
+
+// A retry that fails before it starts fails the same attempt again. The event
+// store keeps the event of that failure too, so the next retry follows its
+// backoff and does not wait for a full scan.
+func TestRetryScannerRetriesSameAttemptAgain(t *testing.T) {
+	t.Parallel()
+
+	h := newRetryListHarness(t)
+	eventDir := t.TempDir()
+	store, err := fileeventstore.New(eventDir)
+	require.NoError(t, err)
+	collector, err := fileeventstore.NewCollector(eventDir, 0)
+	require.NoError(t, err)
+	events := eventstore.New(store)
+	h.ctx = eventstore.WithContext(h.ctx, events, eventstore.Source{Service: eventstore.SourceServiceScheduler})
+	h.scanner.events = events
+	require.NoError(t, h.scanner.scan(h.ctx))
+
+	status := h.writeFailedRun("failed-run", h.now.Add(-2*time.Minute))
+	require.NoError(t, collector.DrainOnce(h.ctx))
+	h.expectRetry(status)
+	h.advance(retryScanInterval)
+	require.NoError(t, h.scanner.scan(h.ctx))
+	h.queue.AssertExpectations(t)
+
+	_, swapped, err := h.repository.CompareAndSwapLatestAttemptStatus(h.ctx, status.DAGRun(), status.AttemptID, ir.Queued,
+		func(latest *ir.DAGRunStatus) error {
+			latest.Status = ir.Failed
+			latest.FinishedAt = h.now.Format(time.RFC3339)
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{})
+	require.NoError(t, err)
+	require.True(t, swapped)
+	require.NoError(t, collector.DrainOnce(h.ctx))
+
+	h.expectRetry(status)
+	for range int(h.dag.RetryPolicy.Interval / retryScanInterval) {
+		h.advance(retryScanInterval)
+		require.NoError(t, h.scanner.scan(h.ctx))
+	}
+	h.queue.AssertExpectations(t)
 }
 
 // A dequeue aborts and hides the retry that waited in the queue. A run in
