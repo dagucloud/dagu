@@ -141,10 +141,6 @@ func (r *Runner) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) b
 	if r == nil || r.dispatcher == nil || req.DAG == nil {
 		return false
 	}
-	// A worker does not learn that a person retries a step below a running run.
-	if req.RetryPath.Live && !req.RetryPath.ContinuesRuns() {
-		return false
-	}
 	if req.RunID == "" || req.RootDAGRun.Zero() {
 		return false
 	}
@@ -493,7 +489,7 @@ func (r *Runner) taskOptions(
 	if req.ExternalStepRetry {
 		options = append(options, executor.WithExternalStepRetry(true))
 	}
-	if len(req.RetryPath.Hops) > 0 {
+	if len(req.RetryPath.Hops) > 0 || req.RetryPath.Live {
 		options = append(options, executor.WithRetryPath(req.RetryPath))
 	}
 	if req.ProfileName != "" {

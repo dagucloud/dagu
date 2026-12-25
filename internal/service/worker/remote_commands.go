@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
@@ -51,9 +52,15 @@ func (c remoteCommands) changeChildRun(ctx context.Context, dagRunID string, cmd
 	}
 	ctx, cancel := context.WithTimeout(ctx, childRunTimeout)
 	defer cancel()
-	resp, err := client.ChangeChildRun(ctx, c.owner, &coordinatorv1.ChangeChildRunRequest{
-		Caller: c.caller, DagRunId: dagRunID, CommandId: cmd.ID, CheckOnly: checkOnly,
-	})
+	req := &coordinatorv1.ChangeChildRunRequest{Caller: c.caller, DagRunId: dagRunID, CommandId: cmd.ID, CheckOnly: checkOnly}
+	if cmd.Reruns() {
+		sent, err := convert.CommandsToProto("", []dagrun.Command{cmd})
+		if err != nil {
+			return nil, err
+		}
+		req.Retry = sent[0]
+	}
+	resp, err := client.ChangeChildRun(ctx, c.owner, req)
 	switch {
 	case status.Code(err) == codes.Unimplemented:
 		return unsupported, nil // An older coordinator.

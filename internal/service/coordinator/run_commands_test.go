@@ -21,6 +21,7 @@ import (
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/worker/coordreport"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -188,6 +189,15 @@ func TestChangeChildRun(t *testing.T) {
 	before := stored()
 
 	otherPath := release("other")
+	retry := func(callStep string) *coordinatorv1.RunCommand {
+		t.Helper()
+		target := dagrun.Target{Path: []dagrun.RetryHop{{Step: callStep, RunID: child.ID}}, Step: "deploy", Failure: "failure-1"}
+		cmd, err := dagrun.NewRerunCommand(target, dagrun.RerunOptions{}, "bob", time.Now())
+		require.NoError(t, err)
+		sent, err := convert.CommandsToProto("", []dagrun.Command{cmd})
+		require.NoError(t, err)
+		return sent[0]
+	}
 	for name, tc := range map[string]struct {
 		mutate func(*coordinatorv1.ChangeChildRunRequest)
 		want   codes.Code
@@ -196,6 +206,7 @@ func TestChangeChildRun(t *testing.T) {
 		"OtherClaim":  {func(req *coordinatorv1.ChangeChildRunRequest) { req.Caller.ClaimToken = "claim-2" }, codes.PermissionDenied},
 		"OtherRun":    {func(req *coordinatorv1.ChangeChildRunRequest) { req.DagRunId = child.ID }, codes.PermissionDenied},
 		"OtherPath":   {func(req *coordinatorv1.ChangeChildRunRequest) { req.CommandId = otherPath }, codes.FailedPrecondition},
+		"RetryPath":   {func(req *coordinatorv1.ChangeChildRunRequest) { req.Retry = retry("other") }, codes.FailedPrecondition},
 	} {
 		_, err := change(tc.mutate)
 		assert.Equal(t, tc.want, status.Code(err), "%s: %v", name, err)
@@ -206,6 +217,9 @@ func TestChangeChildRun(t *testing.T) {
 	resp, err = change(func(req *coordinatorv1.ChangeChildRunRequest) { req.CheckOnly = true })
 	require.NoError(t, err)
 	assert.Empty(t, resp.Refusal)
+	resp, err = change(func(req *coordinatorv1.ChangeChildRunRequest) { req.Retry = retry("call") })
+	require.NoError(t, err)
+	assert.Equal(t, dagrun.RefusedWaiting, resp.Refusal)
 	assert.Equal(t, before, stored())
 
 	var changed *ir.DAGRunStatus

@@ -69,6 +69,18 @@ func TestTaskNeedsHold(t *testing.T) {
 	}
 }
 
+// A retry that a person asked for below a running root run goes only to a worker that
+// also runs the steps that the failure blocked.
+func TestTaskNeedsLiveRetry(t *testing.T) {
+	t.Parallel()
+
+	needs := loadTaskNeeds(t.Context(), &coordinatorv1.Task{
+		Target: "needs", Definition: "steps:\n  - id: deploy\n    run: make\n", LiveRetry: true,
+	})
+	assert.False(t, needs.metByRecord(dispatch.WorkerHeartbeatRecord{ConnectionConsumers: []string{spec.ConnectionConsumerHold}}))
+	assert.True(t, needs.metByRecord(dispatch.WorkerHeartbeatRecord{ConnectionConsumers: spec.SupportedConnectionConsumers()}))
+}
+
 // A definition with the key identity goes only to a worker that can read the
 // key, also when nothing uses the identity. The run of one step with nodes
 // needs such a worker too, since the worker loads the whole definition.

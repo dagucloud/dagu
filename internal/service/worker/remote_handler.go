@@ -293,6 +293,7 @@ func (h *remoteTaskHandler) handleRetry(ctx context.Context, task *coordinatorv1
 	if err != nil {
 		return fmt.Errorf("invalid retry path: %w", err)
 	}
+	retryPath.Live, retryPath.Actor = task.LiveRetry, task.LiveRetryActor
 	profileName := retryTaskProfileName(status)
 	run := remoteRun{
 		task:        task,
