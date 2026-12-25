@@ -15,7 +15,16 @@ const NO_ANSWER = 'timeout';
 const ANSWER_LOST = 'bad_gateway';
 
 /** A query that never retries by itself: a person retries it. */
-export const NO_RETRY = { shouldRetryOnError: false } as const;
+const NO_RETRY = { shouldRetryOnError: false } as const;
+
+/**
+ * The options of a read of the host of a worker, whose failure the page
+ * shows in place of what it reads: a person retries it.
+ */
+export const WORKER_HOST_READ = {
+  ...NO_RETRY,
+  onError: () => undefined,
+} as const;
 
 /**
  * Returns the hosts of the sandboxes of remoteNode, the server's first, as

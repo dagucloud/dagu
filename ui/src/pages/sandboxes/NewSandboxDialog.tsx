@@ -32,6 +32,7 @@ import {
   hostID,
   hostOf,
   type SandboxHost,
+  WORKER_HOST_READ,
   workerHosts,
 } from './hosts';
 import {
@@ -88,7 +89,14 @@ export function NewSandboxDialog({
   const [error, setError] = React.useState<string | null>(null);
   const access = useShellAccess(remoteNode, namespace);
   const query = { params: { query: sandboxesQuery(remoteNode, host) } };
-  const list = useQuery('/sandboxes', query, { revalidateOnMount: true });
+  // Create reads the sandboxes again, and says why a worker did not answer.
+  const list = useQuery(
+    '/sandboxes',
+    query,
+    host
+      ? { revalidateOnMount: true, ...WORKER_HOST_READ }
+      : { revalidateOnMount: true }
+  );
   const nameHintId = React.useId();
   const nameId = React.useId();
   const imageId = React.useId();

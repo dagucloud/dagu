@@ -50,9 +50,9 @@ import { HostLoadError } from './HostLoadError';
 import {
   defaultHost,
   hostID,
-  NO_RETRY,
   type SandboxHost,
   useSandboxHosts,
+  WORKER_HOST_READ,
   workerHosts,
 } from './hosts';
 import { NewSandboxDialog } from './NewSandboxDialog';
@@ -290,7 +290,7 @@ function HostRows({
     host.connected
       ? { params: { query: sandboxesQuery(props.remoteNode, id) } }
       : null,
-    NO_RETRY
+    WORKER_HOST_READ
   );
   const { mutate } = list;
   const readsSeen = React.useRef(reads);
@@ -366,7 +366,7 @@ function HostRows({
                 {ts('Cannot run sandboxes')}
               </Badge>
             )}
-            {!host.server && (
+            {namesWorkers(host) && (
               <span className="break-all font-normal text-muted-foreground">
                 {host.workers.join(', ')}
               </span>
@@ -376,6 +376,17 @@ function HostRows({
       </TableRow>
       {body}
     </TableBody>
+  );
+}
+
+/**
+ * Whether the header of a host lists its workers: those of a host that the
+ * ID of its only worker names add nothing.
+ */
+function namesWorkers(host: SandboxHost): boolean {
+  return (
+    host.workers.length > 0 &&
+    !(host.workers.length === 1 && host.workers[0] === host.name)
   );
 }
 

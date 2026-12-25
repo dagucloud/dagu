@@ -50,9 +50,9 @@ import { HostLoadError } from '../HostLoadError';
 import {
   goneHost,
   hostOf,
-  NO_RETRY,
   type SandboxHost,
   useSandboxHosts,
+  WORKER_HOST_READ,
   workerHosts,
 } from '../hosts';
 import { NewSandboxDialog, type NewSandboxValues } from '../NewSandboxDialog';
@@ -200,7 +200,7 @@ function SandboxView({
     params: { query: sandboxesQuery(remoteNode, target.host) },
   };
   // A person retries a read that the worker of the host did not answer.
-  const retry = target.host ? NO_RETRY : undefined;
+  const retry = target.host ? WORKER_HOST_READ : undefined;
   const list = useQuery('/sandboxes', query, retry);
   const check = useQuery('/sandboxes/check', query, retry);
   const sandboxes = list.data?.sandboxes ?? [];
