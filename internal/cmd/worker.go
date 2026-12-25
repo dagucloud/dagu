@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
@@ -186,6 +187,7 @@ func runWorker(ctx *Context, _ []string) error {
 		Config:            ctx.Config,
 		SecretStore:       ctx.settings.SecretStore(ctx),
 		ProfileStore:      ctx.settings.ProfileStore(ctx),
+		NamespaceRegistry: namespaceregistry.New(ctx.Config.Paths.DataDir),
 	}
 	w.SetHandler(worker.NewRemoteTaskHandler(handlerCfg))
 	logger.Info(ctx, "Using remote task handler")

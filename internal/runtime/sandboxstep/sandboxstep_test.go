@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/docker"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -158,47 +160,70 @@ func TestWorker(t *testing.T) {
 }
 
 // The sandboxes of a run on this host are in the namespace of the run. Those
-// of a run on a worker are in the namespace that the worker gives, and a run
+// of a run on a worker are in the namespace that the worker gives, which is
+// remote when the registry of the worker's host does not hold it, and a run
 // on a worker without one has none: the namespace of the worker's own runs,
-// the default one, is not that of the run.
-func TestNamespaceOf(t *testing.T) {
+// the default one, is not that of the run. A registry that cannot be read
+// fails the sandbox.
+func TestSandboxNamespace(t *testing.T) {
 	const id = "0b6f8f53-6f0e-4c34-9d43-8d5b1c1c6b6e"
+	ctx := context.Background()
 	dag := &ir.DAG{Name: "build"}
 	ops := owner.Namespace{ID: id, Name: "ops"}
-	onWorker := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithWorkerID("gpu-1"))
+	onWorker := runtime.NewContext(ctx, dag, "run-1", "", runtime.WithWorkerID("gpu-1"))
+	separate := namespaceregistry.New(t.TempDir())
+	// The registry of a worker that shares the data directory of the server.
+	shared := namespaceregistry.New(t.TempDir())
+	_, err := shared.Create(ctx, namespace.CreateInput{ID: id, Name: "ops"})
+	require.NoError(t, err)
+	brokenDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(brokenDir, "namespaces.json"), []byte("{"), 0o600))
+	broken := namespaceregistry.New(brokenDir)
 	for name, tc := range map[string]struct {
 		ctx  context.Context
 		want owner.Namespace
-		err  error
+		err  string
 	}{
 		"this host": {
-			ctx:  runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithNamespace("ops"), runtime.WithNamespaceID(id)),
+			ctx:  runtime.NewContext(ctx, dag, "run-1", "", runtime.WithNamespace("ops"), runtime.WithNamespaceID(id)),
 			want: ops,
 		},
 		"namespaces off": {
-			ctx:  runtime.NewContext(context.Background(), dag, "run-1", ""),
+			ctx:  runtime.NewContext(ctx, dag, "run-1", ""),
 			want: owner.Namespace{Name: namespace.DefaultName},
 		},
 		"worker": {
-			ctx:  WithNamespace(onWorker, id, "ops"),
+			ctx:  WithNamespace(onWorker, id, "ops", separate),
 			want: owner.Namespace{ID: id, Name: "ops", Remote: true},
 		},
+		"worker sharing the data directory of the server": {
+			ctx:  WithNamespace(onWorker, id, "ops", shared),
+			want: ops,
+		},
 		"worker, default namespace": {
-			ctx:  WithNamespace(onWorker, "", ""),
+			ctx:  WithNamespace(onWorker, "", "", separate),
 			want: owner.Namespace{Name: namespace.DefaultName},
 		},
 		// As from a coordinator of an older release.
 		"worker, namespace without a name": {
-			ctx: WithNamespace(onWorker, id, ""),
-			err: errNoNamespace,
+			ctx: WithNamespace(onWorker, id, "", separate),
+			err: errNoNamespace.Error(),
 		},
 		"worker without a namespace": {
 			ctx: onWorker,
-			err: errNoNamespace,
+			err: errNoNamespace.Error(),
+		},
+		"worker whose registry cannot be read": {
+			ctx: WithNamespace(onWorker, id, "ops", broken),
+			err: "look up namespace ops in the registry of this host: ",
 		},
 	} {
-		got, err := namespaceOf(tc.ctx)
-		require.ErrorIs(t, err, tc.err, name)
+		got, err := sandboxNamespace(tc.ctx)
+		if tc.err != "" {
+			require.ErrorContains(t, err, tc.err, name)
+			continue
+		}
+		require.NoError(t, err, name)
 		assert.Equal(t, tc.want, got, name)
 	}
 }

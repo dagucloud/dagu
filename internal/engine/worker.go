@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
 )
 
@@ -67,6 +68,7 @@ func (e *Engine) NewWorker(opts WorkerOptions) (*Worker, error) {
 		Config:            &cfg,
 		SecretStore:       stores.SecretStore,
 		ProfileStore:      stores.ProfileStore,
+		NamespaceRegistry: namespaceregistry.New(cfg.Paths.DataDir),
 	}))
 	return &Worker{inner: w}, nil
 }

@@ -105,7 +105,7 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	ns, err := namespaceOf(ctx)
+	ns, err := sandboxNamespace(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -506,20 +506,28 @@ func EndRun(ctx context.Context) error {
 		ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), rCtx.AttemptID)
 }
 
-// namespaceKey carries the namespace of the sandboxes of a run on a worker.
+// namespaceKey carries the workerNamespace of a run on a worker.
 type namespaceKey struct{}
+
+// workerNamespace is the namespace of the sandboxes of a run on a worker,
+// with the namespace registry of the worker's host.
+type workerNamespace struct {
+	namespace owner.Namespace
+	registry  namespace.Registry
+}
 
 // WithNamespace returns ctx for a DAG run on a worker, and the child runs
 // that it runs in the process of the worker: their named sandboxes belong
 // to the namespace that the coordinator gave with the run, by its ID id,
 // empty for the default namespace, and are recorded under its name name.
-// The registry of the worker's host need not hold that namespace.
-func WithNamespace(ctx context.Context, id, name string) context.Context {
-	ns := owner.Namespace{ID: id, Name: name, Remote: true}
+// registry is the namespace registry of the worker's host, which holds the
+// namespace when the worker shares the data directory of the server.
+func WithNamespace(ctx context.Context, id, name string, registry namespace.Registry) context.Context {
+	ns := owner.Namespace{ID: id, Name: name}
 	if id == "" {
 		ns = owner.Namespace{Name: namespace.DefaultName}
 	}
-	return context.WithValue(ctx, namespaceKey{}, ns)
+	return context.WithValue(ctx, namespaceKey{}, workerNamespace{namespace: ns, registry: registry})
 }
 
 // stepSandbox returns the sandbox of step, with its references resolved.
@@ -555,15 +563,34 @@ func HostOf(cfg *config.Config) owner.Host {
 // release does not give, gets errNoNamespace: the namespace of the worker's
 // own runs is not that of the run.
 func namespaceOf(ctx context.Context) (owner.Namespace, error) {
-	ns, given := ctx.Value(namespaceKey{}).(owner.Namespace)
+	worker, ok := ctx.Value(namespaceKey{}).(workerNamespace)
 	rCtx := runtime.GetDAGContext(ctx)
 	switch {
-	case given && ns.Name != "":
-		return ns, nil
-	case given, dispatch.IsRemoteWorkerID(rCtx.WorkerID):
+	case ok && worker.namespace.Name != "":
+		return worker.namespace, nil
+	case ok, dispatch.IsRemoteWorkerID(rCtx.WorkerID):
 		return owner.Namespace{}, errNoNamespace
 	}
 	return owner.Namespace{ID: rCtx.NamespaceID, Name: cmp.Or(rCtx.Namespace, namespace.DefaultName)}, nil
+}
+
+// sandboxNamespace returns the namespace of namespaceOf, which is
+// Namespace.Remote for a run on a worker when the registry of this host
+// does not hold it: this host cannot tell when such a namespace is deleted.
+func sandboxNamespace(ctx context.Context) (owner.Namespace, error) {
+	ns, err := namespaceOf(ctx)
+	worker, ok := ctx.Value(namespaceKey{}).(workerNamespace)
+	if err != nil || !ok || ns.ID == "" {
+		return ns, err
+	}
+	_, err = worker.registry.GetByID(ctx, ns.ID)
+	switch {
+	case errors.Is(err, namespace.ErrNotFound):
+		ns.Remote = true
+	case err != nil:
+		return owner.Namespace{}, fmt.Errorf("look up namespace %s in the registry of this host: %w", ns.Name, err)
+	}
+	return ns, nil
 }
 
 // loginFor returns the login for the registry of ref, which docker steps use

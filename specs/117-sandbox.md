@@ -589,7 +589,9 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
 - Deleting a namespace deletes none of its named sandboxes. They stay on the host,
   and this section applies to them as to others. A person stops and deletes them
   with the [commands](#commands) or on the [page](#ui-and-rest-api). No step or
-  shell makes a sandbox in a namespace that does not exist.
+  shell makes a sandbox in a namespace that does not exist, except a shell on
+  the host of a worker that cannot know of the deletion, as
+  [Commands](#commands) says.
 
 A DAG run leaves nothing on the host that this section does not count, except its
 working directory, logs, and artifacts.
@@ -628,8 +630,12 @@ had. `shell` takes only a namespace that exists.
 The registry of the host of a worker need not hold the namespaces whose runs on
 the worker made sandboxes there. The commands, `shell` included, take such a
 namespace by its name or its ID, and `ls` does not mark it as one that no longer
-exists. A name that more than one such namespace had takes none of them, and
-the error names their IDs.
+exists. That host cannot know when such a namespace is deleted, so `shell` there
+can still make a sandbox in it. A name that more than one such namespace had
+takes none of them, and the error names their IDs. A namespace that the registry
+of the host holds when a run on a worker opens its sandbox, as when the worker
+shares the data directory of the server, is not such a namespace: once deleted,
+it is one that no longer exists, as on the host of the server.
 
 `shell` makes a sandbox with the defaults of [the field](#the-field-sandbox), and
 from the image of `--image` if it is given. A step that uses the sandbox later

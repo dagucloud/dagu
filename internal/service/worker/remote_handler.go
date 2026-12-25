@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
@@ -80,6 +81,10 @@ type RemoteTaskHandlerConfig struct {
 	SecretStore secret.Store
 	// ProfileStore resolves profile values during execution.
 	ProfileStore profile.Store
+	// NamespaceRegistry is the namespace registry of this host, which holds
+	// the namespaces of the server when the worker shares its data
+	// directory.
+	NamespaceRegistry namespace.Registry
 }
 
 type runtimeStores struct {
@@ -112,6 +117,7 @@ func NewRemoteTaskHandler(cfg RemoteTaskHandlerConfig) TaskHandler {
 			SecretStore:  cfg.SecretStore,
 			ProfileStore: cfg.ProfileStore,
 		},
+		namespaceRegistry: cfg.NamespaceRegistry,
 	}
 }
 
@@ -131,6 +137,8 @@ type remoteTaskHandler struct {
 	peerConfig      config.Peer
 	config          *config.Config
 	runtimeStores   runtimeStores
+	// namespaceRegistry is the namespace registry of this host.
+	namespaceRegistry namespace.Registry
 }
 
 // Handle executes a task in-process with remote status/log streaming
@@ -138,7 +146,7 @@ func (h *remoteTaskHandler) Handle(ctx context.Context, task *coordinatorv1.Task
 	h = h.inNamespace(task)
 	// The sandboxes of the run are those of its namespace on the server,
 	// which the coordinator names, not those of the worker's own runs.
-	ctx = sandboxstep.WithNamespace(ctx, h.namespace.ID, task.NamespaceName)
+	ctx = sandboxstep.WithNamespace(ctx, h.namespace.ID, task.NamespaceName, h.namespaceRegistry)
 	logger.Info(ctx, "Executing remote task",
 		slog.String("operation", task.Operation.String()),
 		tag.Target(task.Target),
