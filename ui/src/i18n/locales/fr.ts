@@ -11,6 +11,7 @@ import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
+import { terminalMessages } from '@/features/terminal/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -2002,24 +2003,19 @@ export const baseFrench = {
   'Retry loading more': 'Réessayer de charger la suite',
   'Retry queue': 'Réessayer la mise en file d’attente',
   'Retry request accepted': 'Demande de nouvelle tentative acceptée',
-  'Blocked steps can start once their dependencies are satisfied.':
-    'Les étapes bloquées peuvent démarrer dès que leurs dépendances sont satisfaites.',
-  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
-    'Pendant l’exécution, seule l’étape en échec peut être relancée. Les préconditions restent applicables. Les effets externes ne sont pas annulés.',
-  'Retry not confirmed. Check the run before trying again.':
-    'Nouvelle tentative non confirmée. Vérifiez l’exécution avant de réessayer.',
+  'Only a failed step can be retried while its run is running.':
+    'Pendant l’exécution, seule une étape en échec peut être relancée.',
+  'This server runs an older version of Dagu, so the step can be retried once the run ends.':
+    'Ce serveur utilise une ancienne version de Dagu : l’étape pourra être relancée une fois l’exécution terminée.',
+  'The steps that this failure blocked run after it.':
+    'Les étapes bloquées par cet échec s’exécutent ensuite.',
   'This retry is no longer available. Close this dialog and check the run.':
     'Cette nouvelle tentative n’est plus disponible. Fermez cette boîte de dialogue et vérifiez l’exécution.',
-  'Step retry accepted': 'Nouvelle tentative de l’étape acceptée',
   'Retry scope': 'Portée de la nouvelle tentative',
   'Retry selected': 'Réessayer la sélection',
   'Retry step': 'Réessayer l’étape',
   'Retry: {step}': 'Réessayer\u00a0: {step}',
   'Retry this step?': 'Réessayer cette étape\u00a0?',
-  'Retry unavailable while the DAG run is running.':
-    'Nouvelle tentative impossible tant que l’exécution est en cours.',
-  'Retry unavailable while the root DAG run is running.':
-    'Nouvelle tentative impossible tant que l’exécution de premier niveau est en cours.',
   'Retrying...': 'Nouvelle tentative…',
   'Reuse previous output': 'Réutiliser la sortie précédente',
   Revert: 'Restaurer',
@@ -3813,6 +3809,7 @@ export const french = {
   ...libraryMessages.fr,
   ...skillMessages.fr,
   ...sandboxMessages.fr,
+  ...terminalMessages.fr,
   ...gitSyncMessages.fr,
   ...baseFrench,
 } as const satisfies Record<StaticMessage, string>;

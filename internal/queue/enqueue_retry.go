@@ -356,6 +356,7 @@ func prepareRetry(
 			snapshot := *latest
 			originalStatus = &snapshot
 			now := time.Now()
+			latest.KeepRetriedOutcome()
 			latest.Status = ir.Queued
 			latest.QueuedAt = nextRetryQueuedAt(latest.QueuedAt, now)
 			latest.Conditions = opts.Conditions
@@ -447,6 +448,7 @@ func rollbackQueuedRetry(
 				}
 			}
 			latest.Status = original.Status
+			latest.Retried = original.Retried
 			latest.QueuedAt = original.QueuedAt
 			latest.Conditions = original.Conditions
 			latest.Incomplete = original.Incomplete

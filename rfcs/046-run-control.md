@@ -100,31 +100,38 @@ it is queued if `Next` has work.
 
 ```text
 submit(cmd)                          park()
-  lock(run)                            lock(run)
-  if live:                             if a command is unanswered:
-     append cmd to the control log        unlock, go back to work
-     unlock, ring the owner            write the parked state
-  else:                                unlock
-     write Apply(state, cmd)
-     unlock, queue if there is work
+  if live:                             lock(run)
+     append cmd to the control log     apply the unanswered commands
+     ring the owner                    if that gives work:
+     wait until no park goes on           unlock, go back to work
+  if parked:                           write the parked state
+     write Apply(state, cmd)           unlock
+     queue if there is work
 ```
 
-- **No lost command.** Submit and park exclude each other, and the owner checks
-  again before it parks. It is the rule that `futex(2)` uses against lost
-  wake-ups: compare under the lock, then sleep.
+- **No lost command.** The owner checks again under the lock before it parks,
+  and the sender looks at the run again after that. It is the rule that
+  `futex(2)` uses against lost wake-ups: compare under the lock, then sleep.
 - **The bell is a hint.** The socket only makes the owner look sooner. If it is
   lost, the owner reads the log on the 5-second check that it already makes for
   a stop. A lost message costs time, never correctness.
 - **No double effect.** The status record that holds the effect also holds the
   answer. An owner that takes over after a crash reads both or neither.
 - **Save before acting.** The owner writes an accepted command before it starts
-  or stops anything for it. On a worker, this is one report to the coordinator.
+  anything for it. On a worker, this is one report to the coordinator. A stop is
+  acted on at once, as its command file is on disk before the bell. Its answer
+  follows in the write that parks the run.
 - **Every command has an answer, even if everyone crashed.** It is the one in
   the status if there is one, else `refused: ended` if the run ended, else
   `pending`. If a run is parked with an unanswered command, whoever takes its
   lock next applies that command first. A request for the answer does so too.
 - **Parking is the last write.** The five-second wait for a process to settle,
   which approvals make today, is not needed.
+- **A stuck lock does not hold a run.** Only who parks a run holds its lock, and
+  the bell rings before anyone waits for it. Both sides wait for two seconds at
+  most. A repair then leaves the run to the next one, as it could undo another.
+  The worst case is a command left on a parked run, which the next change
+  of that run applies first.
 
 RFC 027 gave each request four states, a claim, and three timeouts, so that a
 retry never runs after the API said no. Here the API never says no on behalf of
@@ -151,6 +158,9 @@ rerun load@1  ->  load@2 running,  report: pending  (nothing to reset)
   epoch. One that is not current changes nothing.
 - **A retry that cannot start changes nothing.** The epoch advances when the
   execution starts, so there is no old state to restore.
+- **An accepted retry that waits for a slot is `queued`.** The steps that the
+  failure blocked stay blocked, but it blocks no other step until the retry
+  starts or is refused. A refused retry leaves the failure as it was.
 - An execution whose basis is out of date is not a result. It is stopped if it
   still runs, and its step does not start again until it has ended.
 
@@ -223,7 +233,7 @@ One rule covers every depth, and both parallel and single calls:
 > it. The new execution of a call keeps the results of its other children.
 
 The command goes to the innermost run on the path that has not ended. If that
-run ended meanwhile, it answers `moved` and the sender looks once more. When
+run ended meanwhile, it answers `ended` and the sender looks once more. When
 every run on the path has ended, the root opens a new attempt, as today.
 
 A new execution of a call checks its preconditions and routes, like any other,
@@ -289,7 +299,8 @@ with `--step`.
 ## Evidence
 
 Two throwaway models checked every reachable state of the design. They are not in
-the repository. The second becomes the test of the core in delivery step 1.
+the repository. The laws of the second are the test of the core in delivery
+step 1.
 
 **The door**, with crashes on both sides and late bells:
 
@@ -328,9 +339,9 @@ systems, or a step that fails twice. Tests of the implementation must.
   a busy DAG wait for each other.
 - **Per run.** One uncontended lock when it parks or ends, about one per second
   at 100,000 runs a day.
-- **Per command.** One lock, one command file, and one status append. Commands
-  that wait together share one append. An answered command's file is deleted.
-  Nothing scans run history.
+- **Per command.** One command file and one status append. Commands that wait
+  together share one append. An answered command's file is deleted. Nothing scans
+  run history.
 - **Limit.** A run accepts a bounded number of unanswered commands.
 - **Stored.** Epochs and bases are written only for a run with a rerun; without
   them, each execution is the first. A run keeps its latest 32 answers.
@@ -348,7 +359,8 @@ or ended run.
 - During an upgrade, an owner older than this RFC still gets `stop` through the
   present flag. Other commands to it are refused.
 - Older binaries change a parked run under the lock of its DAG. While they are
-  supported, a command to a parked run takes that lock too.
+  supported, a command to a parked run takes that lock, and never together with
+  the lock of the run.
 - Before a downgrade, release held steps. An older binary shows them as waiting
   and cannot release them.
 
@@ -356,12 +368,29 @@ or ended run.
 
 Each step ships alone and removes the code that it replaces.
 
-1. **Core.** `Apply`, `Next`, and `View` as a package without I/O, with the
-   second model as its test. "Blocked" becomes computed. No visible change.
-2. **Door.** The control log, the locked park, and `stop` moved onto it.
+1. **Core.** What can start, what is blocked, and the run's status, decided
+   without I/O in private files of `internal/runtime`, since only the runner
+   uses them. The test checks the laws of the second model. `Apply` as one
+   function, epochs, and the basis come with their first caller, in steps 2 and
+   3. No new commands.
+2. **Door.** The control log, the locked park, and `stop` moved onto it. A stop
+   needs only `id`, `op`, `desired`, and `at`, and the bell is the present
+   `/stop` request, which older owners understand. `target`, `actor`, `desired`
+   in the state, and a request for the answer come with the first command that
+   needs them.
 3. **Retry during a run.** Any failed step of a running run, at the root or in a
    child run, including one in a finished call. The scenarios of #5590 become
-   acceptance tests, with credit to their author.
+   acceptance tests, with credit to their author. It ships in two halves:
+   - **Running runs.** Every run, child runs included, has a control log, and
+     `POST /commands` on its socket is the bell. A target names the failure as
+     `<attempt>.<epoch>`, since a new attempt counts epochs from the start. The
+     API shows that name as `failureId`, and the reason why a failed step
+     cannot be retried as `retryRefusal`. The present `/retry` endpoint sends
+     the command and waits up to seven seconds for the answer. A used result is
+     always refused, so no execution can have a basis that is out of date, and
+     the basis is not stored yet: a later step used a result if it started.
+   - **Finished calls.** Until then, a step of an ended child run can only be
+     retried through a parallel step that still runs.
 4. **Hold a step.** The test of this design: it should need one field, one
    condition in `Next`, and a button. If it needs more, the core is wrong.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes

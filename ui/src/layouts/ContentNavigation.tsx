@@ -93,6 +93,12 @@ function decodePathSegment(segment: string): string {
   }
 }
 
+// The query that keeps the remote node that a page's link names, or none.
+function remoteNodeQuery(search: string): string {
+  const remoteNode = new URLSearchParams(search).get('remoteNode');
+  return remoteNode ? `?remoteNode=${encodeURIComponent(remoteNode)}` : '';
+}
+
 function humanizePathSegment(segment: string): string {
   return decodePathSegment(segment)
     .replace(/[-_]+/g, ' ')
@@ -152,10 +158,7 @@ export function getBreadcrumbItems(
 
   if (segments[0] === 'calendars') {
     // A calendar page on another node keeps that node in its crumbs.
-    const remoteNode = new URLSearchParams(search).get('remoteNode');
-    const query = remoteNode
-      ? `?remoteNode=${encodeURIComponent(remoteNode)}`
-      : '';
+    const query = remoteNodeQuery(search);
     items.push({ label: t('navigation.calendars'), to: `/calendars${query}` });
     if (segments[1]) {
       items.push({
@@ -215,6 +218,22 @@ export function getBreadcrumbItems(
       items.push({
         label: decodePathSegment(segments[1]),
         to: namespaceLink(`/skills/${segments[1]}`, namespace),
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'sandboxes') {
+    // The list holds the sandboxes of every namespace of a node. The query
+    // of a sandbox's page names its node and namespace.
+    items.push({
+      label: t('navigation.sandboxes'),
+      to: `/sandboxes${remoteNodeQuery(search)}`,
+    });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/sandboxes/${segments[1]}${search}`,
       });
     }
     return items;

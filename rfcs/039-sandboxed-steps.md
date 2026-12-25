@@ -563,16 +563,19 @@ dagu sandbox rm dev         # delete it; the next use makes it again
 first run. The commands need the rights of the Dagu user on that host.
 
 Most people use Dagu in a browser, often on a remote server. So the UI has a page
-Sandboxes with the same list and actions, and a terminal, built on Dagu's web
-terminal and its rules: off by default, for administrators, with an audit log. The
-details of a step show its sandbox, the image digest, the refused destinations, and
-the limits that it reached. When an agent failed in a named sandbox, they offer its
-terminal, to sign in.
+Sandboxes with the same list and actions, and a page for each sandbox with its
+terminal, built on Dagu's web terminal and its rules: off by default, for
+administrators, with an audit log. A person makes a sandbox in the UI as `shell`
+does, and its terminal opens at once; a visit or a link opens none. The details of
+a step show its sandbox, the image digest, the refused destinations, and the limits
+that it reached. When an agent failed in a named sandbox, they lead to the page of
+that sandbox, to sign in.
 
 The UI does not edit sandboxes, since the DAG describes them, and draws no live
-graphs of their use. The page reads the folder of each named sandbox when it opens
-and when the reader asks again, and does not poll. Their sizes come from what the
-last save or cleanup measured. The commands and the API use the same package.
+graphs of their use. The pages read the folder of each named sandbox when they
+open, when the reader asks again, and after a terminal, a stop, or a deletion, and
+do not poll. Their sizes come from what the last save or cleanup measured. The
+commands and the API use the same package.
 
 The owner of a sandbox writes in its folder whether the sandbox runs and which
 steps use it. The list trusts that file only while the owner holds its lock, so

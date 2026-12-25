@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -117,4 +118,76 @@ func TestRestartAfterUpgrade(t *testing.T) {
 			assert.Equal(t, tt.wantRan, ran())
 		})
 	}
+}
+
+// Until it installs a release, dagu upgrade leaves a v2 profile as it is,
+// with namespaces on: it neither migrates the profile nor creates state in
+// it. A version with a path separator ends each command at the release lookup,
+// before it reaches the network.
+func TestUpgradeLeavesV2Profile(t *testing.T) {
+	for _, args := range [][]string{{"--dry-run"}, {"--check"}, {"--yes"}} {
+		t.Run(args[0], func(t *testing.T) {
+			home := t.TempDir()
+			configFile := filepath.Join(home, "config.yaml")
+			files := map[string]string{
+				configFile: "experimental_namespaces: true\n",
+				filepath.Join(home, "logs", "etl", "step.log"): "workflow log\n",
+			}
+			for path, content := range files {
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			}
+			before := profileFiles(t, home)
+
+			err := executeUpgrade(t, append([]string{"--dagu-home", home, "--config", configFile, "--version", "a/b"}, args...)...)
+
+			require.ErrorContains(t, err, "contains path separator")
+			assert.Equal(t, before, profileFiles(t, home))
+		})
+	}
+}
+
+// dagu upgrade refuses a remote current context, though it opens no context
+// store.
+func TestUpgradeRefusesRemoteContext(t *testing.T) {
+	home := t.TempDir()
+	dataDir := filepath.Join(home, "data")
+	store, err := newCLIContextStore(dataDir, filepath.Join(dataDir, "contexts"))
+	require.NoError(t, err)
+	require.NoError(t, store.Create(t.Context(), &cliContext{Name: "prod", ServerURL: "https://example.com", APIKey: "dagu_test"}))
+	require.NoError(t, store.Use(t.Context(), "prod"))
+
+	err = executeUpgrade(t, "--dagu-home", home, "--version", "a/b", "--check")
+
+	require.ErrorContains(t, err, "only supports the local context")
+}
+
+// executeUpgrade runs dagu upgrade with args. It skips the check of how dagu
+// was installed, which refuses the test binary in a container.
+func executeUpgrade(t *testing.T, args ...string) error {
+	t.Helper()
+	command := Upgrade()
+	command.PreRunE = nil
+	command.SetArgs(args)
+	return command.ExecuteContext(t.Context())
+}
+
+// profileFiles returns the content of each file below home by its path, and
+// "directory" for each directory.
+func profileFiles(t *testing.T, home string) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	require.NoError(t, filepath.WalkDir(home, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || path == home {
+			return err
+		}
+		if entry.IsDir() {
+			files[path] = "directory"
+			return nil
+		}
+		content, err := os.ReadFile(path)
+		files[path] = string(content)
+		return err
+	}))
+	return files
 }

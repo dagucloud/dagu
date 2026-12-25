@@ -323,6 +323,13 @@ func WithReusedInputs(inputs []ReusedInput) StatusOption {
 	}
 }
 
+// WithAnswers sets the answers to the latest commands of the run.
+func WithAnswers(answers []CommandAnswer) StatusOption {
+	return func(status *DAGRunStatus) {
+		status.Answers = answers
+	}
+}
+
 // WithAgentSessions carries Dagu-owned provider sessions across DAG-run attempts.
 func WithAgentSessions(resources []AgentSessionResource) StatusOption {
 	return func(status *DAGRunStatus) {

@@ -108,9 +108,9 @@ type server struct {
 	mu      sync.Mutex
 	closed  bool
 	tunnels map[net.Conn]struct{}
-	// guard accepts the browser's other https: connections; nil without a
-	// guard, or once it stopped.
-	guard net.Listener
+	// guarding is set while the guard carries the browser's other https:
+	// connections: false without a guard, or once it stopped.
+	guarding bool
 	// carryAll is set when the browser sends every request here, so a
 	// destination Chrome skips in a PAC script can still arrive. Hosts no
 	// entry names keep the device's route.
@@ -239,12 +239,17 @@ func (s *server) serveEvents(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(s.events.after(after))
 }
 
-// guardHandler serves the guard, which tunnels to any host.
+// guardHandler serves the guard, which tunnels to any host until it stops,
+// and resets every connection from then on.
 type guardHandler struct{ s *server }
 
 func (g guardHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodConnect {
 		http.NotFound(w, r)
+		return
+	}
+	if !g.s.guardCarries() {
+		resetConnection(w)
 		return
 	}
 	g.s.handleConnect(w, r, true)
@@ -267,7 +272,7 @@ func (s *server) handleConnect(w http.ResponseWriter, r *http.Request, guard boo
 		switch {
 		case guard:
 			entry = s.guardEntry
-		case s.carryAll && s.guardListening() && !implicitBypass(host):
+		case s.carryAll && s.guardCarries() && !implicitBypass(host):
 			// The guard still carries ordinary hosts. A loopback host the
 			// settings do not name stays on the browser's own TLS, which is
 			// where Chrome sent it before the manual proxy.
@@ -328,7 +333,7 @@ func (s *server) openTunnel(w http.ResponseWriter, host, port string, entry *ups
 		if opened.raw, opened.via, err = s.reach(ctx, pacRequestURL(tlsScheme, host, port, "/"), host, port, entry); err != nil {
 			if s.unreachable(host, entry, guarded, err) {
 				// A reset connection makes the browser try the route after the
-				// guard; a closed guard keeps it on that route.
+				// guard.
 				resetConnection(w)
 				return openedTunnel{}, false
 			}
@@ -412,17 +417,18 @@ func (s *server) reportUnreachable(host string, entry *upstreamEntry, err error)
 	s.events.add(kind, host, entry.label, fmt.Sprintf("the certificate proxy could not reach %s: %s", host, oneLine(err)))
 }
 
-// stopGuard closes the guard, so the browser sends the requests it carried
-// on the route after it, and records why.
+// stopGuard stops the guard, so the browser sends the requests it carried
+// on the route after it, and records why. The guard keeps its port: the
+// browser can try the guard first for as long as it runs, and a process that
+// took a freed port would receive its requests.
 func (s *server) stopGuard(host string) {
 	s.mu.Lock()
-	guard := s.guard
-	s.guard = nil
+	guarding := s.guarding
+	s.guarding = false
 	s.mu.Unlock()
-	if guard == nil {
+	if !guarding {
 		return
 	}
-	_ = guard.Close()
 	s.verified.dropGuarded()
 	detail := "sites without a client certificate now go through the browser's own route; one of them that asks for a client certificate can make the system prompt for it"
 	if s.carryAll {
@@ -499,11 +505,11 @@ func (s *server) scopedEntry(host string) *upstreamEntry {
 	return entry
 }
 
-// guardListening reports whether the guard still accepts connections.
-func (s *server) guardListening() bool {
+// guardCarries reports whether the guard still carries connections.
+func (s *server) guardCarries() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.guard != nil
+	return s.guarding
 }
 
 // relayOpaque tunnels host without ending its TLS, so the browser verifies

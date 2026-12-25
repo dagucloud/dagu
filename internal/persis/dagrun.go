@@ -130,6 +130,10 @@ type DAGRunCompareAndSwapStatusRequest struct {
 	ExpectedAttemptKey string
 	ExpectedStatus     ir.Status
 	Mutate             func(*ir.DAGRunStatus) error
+	// Answer, when set, gets the commands that the owner of a parked run left
+	// unanswered, before Mutate. When it returns true, the store writes the
+	// status without calling Mutate and reports no swap.
+	Answer func(*ir.DAGRunStatus, []dagrun.Command) bool
 }
 
 // DAGRunRetentionRequest describes normalized DAG-run cleanup policy.
@@ -381,6 +385,12 @@ type DAGRunCompareAndSwapOptions struct {
 	RootDAGRun ir.DAGRunRef
 	// ExpectedAttemptKey rejects an update when the persisted key differs.
 	ExpectedAttemptKey string
+	// FromRetriedOutcome makes the update count as a change from the outcome
+	// that a queued retry replaced, as ir.DAGRunStatus.Retried holds it, rather
+	// than from the expected status. So its event does not announce that
+	// outcome again, and a root that it ends from a wait has the sub-DAG-runs
+	// that wait with it ended, as a stop of the wait ends them.
+	FromRetriedOutcome bool
 }
 
 // DAGRunRetentionOptions configures retention cleanup.

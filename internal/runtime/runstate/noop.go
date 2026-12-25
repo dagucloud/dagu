@@ -35,8 +35,13 @@ func (a noopAttempt) RequestCancel(ctx context.Context) error {
 	return a.Abort(ctx)
 }
 
-func (a noopAttempt) CancelRequested(ctx context.Context) (bool, error) {
-	return a.IsAborting(ctx)
+func (a noopAttempt) Commands(ctx context.Context) (bool, []dagrun.Command, error) {
+	stop, err := a.IsAborting(ctx)
+	return stop, nil, err
+}
+
+func (noopAttempt) RemoveCommands(context.Context, []dagrun.Command) error {
+	return nil
 }
 
 func (noopAttempt) MaterializeWorkDir(context.Context) (string, error) {

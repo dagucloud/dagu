@@ -5,6 +5,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
@@ -518,7 +520,18 @@ func toDAGRunsPageResponse(page persis.DAGRunStatusPage) api.DAGRunsPageResponse
 // the counts of the node runs of each step with nodes.
 // This function is exported for use by the SSE package.
 func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
-	return toDAGRunDetails(s, toNodeWithRuns)
+	details := toDAGRunDetails(s, toNodeWithRuns)
+	if s.Status == ir.Running {
+		setRetryRefusals(&details, rerun.Refusals(context.Background(), &s, nil))
+	}
+	return details
+}
+
+// setRetryRefusals shows why failed steps cannot be retried.
+func setRetryRefusals(details *api.DAGRunDetails, refusals map[string]rerun.Refusal) {
+	for i, node := range details.Nodes {
+		details.Nodes[i].RetryRefusal = ptrOf(string(refusals[node.Step.Name]))
+	}
 }
 
 // toDAGRunDetails converts a DAGRunStatus to its API representation, with
@@ -531,6 +544,7 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 	nodes := make([]api.Node, len(s.Nodes))
 	for i, n := range s.Nodes {
 		nodes[i] = convertNode(n)
+		nodes[i].FailureId = ptrOf(s.FailureID(n))
 	}
 
 	var autoRetryLimit *int
@@ -722,9 +736,6 @@ func toNode(node *ir.Node) api.Node {
 		RejectedById:           ptrOf(node.RejectedByID),
 		RejectionReason:        ptrOf(node.RejectionReason),
 		ApprovalIteration:      ptrOf(node.ApprovalIteration),
-	}
-	if node.FailureID != "" {
-		result.FailureId = &node.FailureID
 	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)

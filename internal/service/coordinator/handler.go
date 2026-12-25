@@ -3732,6 +3732,11 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	if dagRunStatus.TriggerSubject == nil {
 		dagRunStatus.TriggerSubject = latestStatus.TriggerSubject
 	}
+	// A worker started without a queued status does not know when the
+	// coordinator queued the run while it waited for a worker.
+	if dagRunStatus.QueuedAt == "" {
+		dagRunStatus.QueuedAt = latestStatus.QueuedAt
+	}
 	// A worker that predates node lists reports neither, and both must
 	// outlive its report so a retry stays narrowed.
 	if len(dagRunStatus.TargetNodes) == 0 && len(latestStatus.TargetNodes) > 0 {
