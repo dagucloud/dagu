@@ -5,7 +5,9 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"os"
 
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
@@ -65,6 +67,22 @@ func (b shellSandbox) StartShell(ctx context.Context, vars []string, size guest.
 		return nil, err
 	}
 	return cmd, nil
+}
+
+// sandboxHostName returns the ID of the folder of the sandboxes of host, and
+// what people know the host by: workerID, the ID that its worker was given,
+// or else the name of the machine.
+func sandboxHostName(host owner.Host, workerID string) (id, name string, err error) {
+	if id, err = host.ID(); err != nil {
+		return "", "", fmt.Errorf("read the ID of the sandboxes of the host: %w", err)
+	}
+	if workerID != "" {
+		return id, workerID, nil
+	}
+	if name, err = os.Hostname(); err != nil {
+		return "", "", fmt.Errorf("read the name of the host: %w", err)
+	}
+	return id, name, nil
 }
 
 // workerSandboxHost gives a worker the named sandboxes of its host, which

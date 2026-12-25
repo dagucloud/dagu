@@ -205,17 +205,13 @@ func runWorker(ctx *Context, _ []string) error {
 		// The server manages the named sandboxes of this host through the
 		// worker. The ID of their folder names the host, so that workers
 		// that share the folder, or restart, are one host to the server.
-		id, err := host.ID()
+		// Without an ID the worker still takes runs.
+		id, name, err := sandboxHostName(host, ctx.Config.Worker.ID)
 		if err != nil {
-			return fmt.Errorf("failed to read the ID of the sandboxes of this host: %w", err)
+			logger.Warn(ctx, "The server cannot manage the sandboxes of this host", tag.Error(err))
+		} else {
+			w.SetSandboxHost(id, name, workerSandboxHost{sandboxHost: sandboxHost{host: host}, registry: registry})
 		}
-		name := ctx.Config.Worker.ID
-		if name == "" {
-			if name, err = os.Hostname(); err != nil {
-				return fmt.Errorf("failed to read the name of this host: %w", err)
-			}
-		}
-		w.SetSandboxHost(id, name, workerSandboxHost{sandboxHost: sandboxHost{host: host}, registry: registry})
 	}
 
 	logger.Info(ctx, "Starting worker", tag.WorkerID(workerID), tag.MaxConcurrency(maxActiveRuns), slog.Any("labels", labels))
