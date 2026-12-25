@@ -572,12 +572,15 @@ the request. Through that stream the worker lists, checks, stops, or deletes
 sandboxes, or runs a shell with its input, output, size, and signals. Each hop
 bounds what it holds: the input of a shell flows within a credit that the
 worker gives, and the output as fast as the browser reads it. Only the server
-may make a request, and a worker answers only its own. A host is named by an
-ID that Dagu writes in its folder of sandboxes, so that workers that share the
-folder are one host, and a link to a sandbox outlives a restart of its worker.
-The namespaces and the rights are those of the server. A request that the
-worker did not take did nothing; one whose answer was lost may have been done,
-so the UI reads the sandboxes again instead of repeating it.
+may make a request, and a worker answers only those to the host that its
+heartbeats report, which the coordinator trusts as it trusts the rest of a
+heartbeat. A worker that waits for its runs before it stops answers until it
+stops. A host is named by an ID that Dagu writes in its folder of sandboxes, so
+that workers that share the folder are one host, and a link to a sandbox
+outlives a restart of its worker. The namespaces and the rights are those of
+the server. A request that the worker did not take did nothing; one whose
+answer was lost may have been done, so the UI reads the sandboxes again instead
+of repeating it.
 
 The UI does not edit sandboxes, since the DAG describes them, and draws no live
 graphs of their use. The pages read the folder of each named sandbox when they
@@ -666,8 +669,10 @@ its place.
 - **The sandboxes of workers in the UI.** Nothing while nobody uses the pages:
   a heartbeat carries a few more bytes, and the server sends no request. Each
   read or action is one stream through one coordinator to one worker, and a
-  terminal holds one while it is open. The page Sandboxes asks each host once
-  when it opens or is read again.
+  terminal holds one while it is open. Before each, the server lists the
+  workers, which has each coordinator read the stored heartbeat of each of
+  its workers. The page Sandboxes lists them once for the hosts and once for
+  each host of a worker, when it opens or is read again.
 - **When it stops.** The sandbox process and its timers end with the sandbox.
 - **Upgrade.** No index change and no migration.
 

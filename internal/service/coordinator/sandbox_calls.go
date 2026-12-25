@@ -255,7 +255,10 @@ func (h *Handler) AnswerSandbox(stream coordinatorv1.CoordinatorService_AnswerSa
 	if workerID == "" || join.GetCallId() == "" {
 		return status.Error(codes.InvalidArgument, "a sandbox answer begins with the join, which names the worker and the call")
 	}
-	// A worker with a certificate answers no other worker's call.
+	// The latest heartbeat of the worker that the join names must have come
+	// with the certificate of the caller. A certificate binds no worker ID
+	// (Spec 116): a worker that sends heartbeats under the ID of another
+	// answers its calls too.
 	h.mu.Lock()
 	known := h.heartbeats[workerID]
 	h.mu.Unlock()

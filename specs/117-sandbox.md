@@ -754,18 +754,28 @@ The sandboxes of the hosts of workers:
   its own. Workers that share it, and those that share the folder of the
   server, are one host, which keeps its ID when they restart, so that the
   address of the page of a sandbox outlives a restart. The UI names a host by
-  the ID set for a worker of it, or else by the name of its machine.
+  the ID set for a worker of it, or else by the name of its machine. The ID
+  names the folder and not the machine: machines that share a data
+  directory, as on a shared volume, are one host, and a request goes to a
+  connected worker of any of them.
 - The page Sandboxes shows the sandboxes of each host apart. Those of the
   server show at once, those of a worker when the worker answers. A worker
   that does not take a request within 5 seconds, and a host without a
   connected worker, are said so, and delay and hide no other host. While no
-  worker manages the sandboxes of its host, the page looks as for the server
-  alone.
+  worker manages the sandboxes of its host, and while no coordinator runs,
+  the page looks as for the server alone. While the workers of a coordinator
+  cannot be read, the page shows the other hosts and says why some are
+  missing.
 - A person makes a sandbox on the host of the server or of a connected worker
   that can run one, and the page of a sandbox and the confirmation of its
   deletion name its host. The same name on two hosts names two sandboxes.
 - The server asks a worker only for what a person does on these pages. A
   request starts at the next heartbeat of the worker, within about a second.
+  A worker that waits for its runs to end before it stops answers until it
+  stops.
+- A worker answers the requests to the host that its heartbeats report. Its
+  certificate binds neither its ID nor that host (Spec 116), so any worker
+  that the coordinators accept can answer for any host, terminals included.
 - The rights are those above, by the namespaces of the server. A sandbox of a
   namespace that the server deleted is one of a namespace that no longer
   exists, as above. A sandbox of a namespace that only the registry of the
@@ -783,7 +793,8 @@ The sandboxes of the hosts of workers:
   breaks, and when the server, a coordinator between them, or the worker
   stops. It says why.
 - The audit log names the host and the worker of each stop, deletion, and
-  terminal on a worker.
+  terminal on a worker. It has a stop or a deletion whose answer was lost
+  too, as of an unknown outcome.
 
 ## Errors
 

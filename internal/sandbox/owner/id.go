@@ -18,8 +18,9 @@ import (
 
 // ID returns the ID of the folder of the sandboxes of h, which the first
 // call makes. Every process that shares the folder gets the same ID, also
-// after a restart, so that the ID tells the sandboxes of one host and data
-// directory from those of another (Spec 117, "Workers").
+// after a restart, so that the ID tells the sandboxes of one folder from
+// those of another (Spec 117, "Workers"). The ID names the folder and not
+// the machine: machines that share it, as on a shared volume, get one ID.
 func (h Host) ID() (string, error) {
 	path := filepath.Join(h.Dir, idFile)
 	id, err := readID(path)
