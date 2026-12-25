@@ -652,7 +652,7 @@ export function useStepRunActions(
             if (!open) setRetryStepName(null);
           },
           dagRun: details,
-          rootRunning,
+          rootRunning: run.details?.status === Status.Running,
           stepName: retryNode.step.name,
           failureId: retryNode.failureId,
           refusal: retryGateOf(retryNode).reason,

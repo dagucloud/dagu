@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,11 @@ const (
 	githubAPIURL = "https://api.github.com/repos/dagucloud/dagu/releases"
 
 	defaultTimeout = 30 * time.Second
+
+	// Each listed release carries its notes and full asset list, so pages
+	// stay small, and the pre-release lookup reads a bounded number of pages.
+	releasesPerPage = 10
+	maxReleasePages = 10
 )
 
 // Release represents a GitHub release.
@@ -53,8 +59,10 @@ func NewGitHubClient() *GitHubClient {
 	return &GitHubClient{client: client}
 }
 
-// GetLatestRelease fetches the latest release from GitHub.
-// If includePreRelease is true, it may return a pre-release version.
+// GetLatestRelease fetches the release that GitHub marks as latest. If
+// includePreRelease is true, it instead returns the newest non-draft
+// release whose tag is a dagu version, searching a bounded number of the
+// newest releases.
 func (c *GitHubClient) GetLatestRelease(ctx context.Context, includePreRelease bool) (*Release, error) {
 	policy := newUpgradeRetryPolicy()
 
@@ -74,26 +82,37 @@ func (c *GitHubClient) GetLatestRelease(ctx context.Context, includePreRelease b
 		return &release, nil
 	}
 
-	var releases []Release
-	err := backoff.Retry(ctx, func(ctx context.Context) error {
-		resp, err := c.client.R().SetContext(ctx).SetResult(&releases).
-			SetQueryParam("per_page", "10").Get(githubAPIURL)
+	for page := 1; page <= maxReleasePages; page++ {
+		var releases []Release
+		err := backoff.Retry(ctx, func(ctx context.Context) error {
+			resp, err := c.client.R().SetContext(ctx).SetResult(&releases).
+				SetQueryParam("per_page", strconv.Itoa(releasesPerPage)).
+				SetQueryParam("page", strconv.Itoa(page)).
+				Get(githubAPIURL)
+			if err != nil {
+				return err
+			}
+			return classifyResponse(resp)
+		}, policy, isRetriableError)
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("failed to fetch releases: %w", err)
 		}
-		return classifyResponse(resp)
-	}, policy, isRetriableError)
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch releases: %w", err)
+
+		for i := range releases {
+			if releases[i].Draft {
+				continue
+			}
+			if _, err := ParseVersion(releases[i].TagName); err == nil {
+				return &releases[i], nil
+			}
+		}
+
+		if len(releases) < releasesPerPage {
+			break
+		}
 	}
 
-	for i := range releases {
-		if !releases[i].Draft {
-			return &releases[i], nil
-		}
-	}
-
-	return nil, fmt.Errorf("no releases found")
+	return nil, fmt.Errorf("no dagu release found in the newest %d releases", releasesPerPage*maxReleasePages)
 }
 
 // GetRelease fetches a specific release by tag.

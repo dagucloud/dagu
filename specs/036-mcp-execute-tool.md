@@ -186,9 +186,10 @@ Other steps are not touched.
   met, the retry is refused with the name of that step. It is also refused when a
   calling step inside an ended child run has preconditions, since only that child
   run could check them. A bypass counts for its own retry only.
-- In a child run that has ended, an agent step, a human task, or a step with
-  nodes cannot be retried this way. Nor can any step of a child run whose calling
-  step repeats or has nodes. They can be retried once the root run ends.
+- In a child run that has ended, an agent step, a human task, a step with nodes,
+  or a step of an agent DAG cannot be retried this way. Nor can any step of a
+  child run whose calling step repeats, has nodes, or is in an agent DAG. They
+  can be retried once the root run ends.
 - `bypassPreconditions` applies to the step, and with `includeDownstream=true`
   also to the steps that its failure blocked. `includeDownstream` has no other
   effect on a running run.
