@@ -31309,7 +31309,7 @@ components:
           $ref: "#/components/schemas/InventoryRef"
         host:
           type: string
-          description: "Host name or IP address. A worker node's is the host its worker reports, shown only"
+          description: "Host name, IP address, or vsock/<CID>. A worker node's is the host its worker reports, shown only"
         port:
           type: integer
         user:

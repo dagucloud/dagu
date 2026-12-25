@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"math"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -28,6 +29,8 @@ const (
 	maxNodeNameLength = 200
 
 	defaultPort    = 22
+	maxTCPPort     = 65535
+	maxVsockPort   = math.MaxUint32 - 1
 	defaultTimeout = 30 * time.Second
 	maxHostLength  = 253
 )
@@ -120,7 +123,7 @@ func (r *resolver) inventory(inv Inventory) []ResolvedNode {
 		}
 	}
 
-	defaults := r.connection(name, "", "defaults.", inv.Defaults.Connection)
+	defaults := r.connection(name, "", "defaults.", inv.Defaults.Connection, false)
 	defaultLabels := r.labels(name, "", "defaults.labels", inv.Defaults.Labels)
 
 	// A bastion names its node exactly as written. Only the uniqueness of
@@ -150,11 +153,15 @@ type resolvedConnection struct {
 	auth ir.SSHAuth
 }
 
-func (r *resolver) connection(inv, node, prefix string, c Connection) resolvedConnection {
+func (r *resolver) connection(inv, node, prefix string, c Connection, vsock bool) resolvedConnection {
 	fail := func(field string, err error) { r.fail(inv, node, prefix+field, err) }
+	maxPort := int64(maxTCPPort)
+	if vsock {
+		maxPort = maxVsockPort
+	}
 	// Port 0 leaves the port unset, so the default applies.
-	if c.Port < 0 || c.Port > 65535 {
-		fail("port", fmt.Errorf("%d is not between 1 and 65535", c.Port))
+	if c.Port < 0 || int64(c.Port) > maxPort {
+		fail("port", fmt.Errorf("%d is not between 1 and %d", c.Port, maxPort))
 	}
 	if c.User != "" && !userPattern.MatchString(c.User) {
 		fail("user", fmt.Errorf("%q must match %s", c.User, userPattern))
@@ -247,14 +254,19 @@ func (r *resolver) node(inv Inventory, n Node, local map[string]Node, defaults r
 			fail("name", fmt.Errorf("is also a node of inventory %q", owner.inventory))
 		}
 	}
+	_, vsock, vsockErr := ir.ParseVsockHost(n.Host)
 	switch {
 	case n.Host == "":
 		fail("host", errors.New("is required"))
+	case vsock:
+		if vsockErr != nil {
+			fail("host", vsockErr)
+		}
 	case !validHost(n.Host):
-		fail("host", fmt.Errorf("%q is not a DNS name, an IPv4 address, or an IPv6 address", n.Host))
+		fail("host", fmt.Errorf("%q is not a DNS name, an IPv4 address, an IPv6 address, or vsock/<CID>", n.Host))
 	}
 
-	own := r.connection(inv.Name, n.Name, "", n.Connection)
+	own := r.connection(inv.Name, n.Name, "", n.Connection, vsock)
 	labels := r.labels(inv.Name, n.Name, "labels", n.Labels)
 
 	c := merge(defaults, own)
@@ -271,6 +283,9 @@ func (r *resolver) node(inv Inventory, n Node, local map[string]Node, defaults r
 		if err := bastionError(local, defaults.Bastion, n.Bastion); err != nil {
 			fail("bastion", err)
 		}
+	}
+	if vsock && c.Bastion != "" {
+		fail("bastion", fmt.Errorf("%q: %w", c.Bastion, ir.ErrVsockBastion))
 	}
 
 	timeout := defaultTimeout

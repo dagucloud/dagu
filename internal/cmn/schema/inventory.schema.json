@@ -54,9 +54,14 @@
         "host": {
           "type": "string",
           "minLength": 1,
-          "description": "DNS name, IPv4 address, or IPv6 address without a zone."
+          "description": "DNS name, IPv4 address, IPv6 address without a zone, or vsock/<CID> for an AF_VSOCK context ID."
         },
-        "port": { "$ref": "#/definitions/port" },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967294,
+          "description": "SSH port (1 to 65535 for TCP, or 1 to 4294967294 for vsock/<CID>). Default 22."
+        },
         "user": { "$ref": "#/definitions/user" },
         "key": { "$ref": "#/definitions/key" },
         "password": { "$ref": "#/definitions/secretRef" },
@@ -72,6 +77,16 @@
           "type": "boolean",
           "description": "Keeps runs off the node. It is still listed and matched."
         }
+      },
+      "if": {
+        "properties": { "host": { "pattern": "^vsock/" } },
+        "required": ["host"]
+      },
+      "then": {
+        "properties": { "port": { "$ref": "#/definitions/vsockPort" } }
+      },
+      "else": {
+        "properties": { "port": { "$ref": "#/definitions/port" } }
       }
     },
     "port": {
@@ -79,6 +94,12 @@
       "minimum": 1,
       "maximum": 65535,
       "description": "SSH port. Default 22."
+    },
+    "vsockPort": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967294,
+      "description": "AF_VSOCK port. Default 22."
     },
     "user": {
       "type": "string",

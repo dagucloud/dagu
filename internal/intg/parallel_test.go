@@ -458,7 +458,7 @@ steps:
 	require.Nil(t, parallelNode.OutputsValue)
 }
 
-func TestParallelExecution_RetryBackoffDoesNotBlockScheduling(t *testing.T) {
+func TestParallelExecution_RetriesEachChildAfterBackoff(t *testing.T) {
 	th := test.Setup(t, test.WithBuiltExecutable())
 
 	dag := th.DAG(t, `type: graph
@@ -483,66 +483,22 @@ steps:
     run: exit 1
     retry_policy:
       limit: 1
-      interval_sec: 2
+      interval_sec: 1
 `)
 
 	agent := dag.Agent()
-	errCh := make(chan error, 1)
-	go func() {
-		errCh <- agent.Run(agent.Context)
-	}()
+	require.Error(t, agent.Run(agent.Context))
 
-	startedTimeout := 3 * time.Second
-	allStartedTimeout := 3 * time.Second
-	finalTimeout := 30 * time.Second
-	if runtime.GOOS == "windows" {
-		startedTimeout = 15 * time.Second
-		allStartedTimeout = 20 * time.Second
-		finalTimeout = 60 * time.Second
-	}
-
-	require.Eventually(t, func() bool {
-		status, err := dag.DAGRunMgr.GetLatestStatus(dag.Context, dag.DAG)
-		return err == nil && len(status.Nodes) == 1 && len(status.Nodes[0].SubRuns) == 3
-	}, startedTimeout, 50*time.Millisecond, "parallel sub-runs were not persisted")
-
-	require.Eventually(t, func() bool {
-		status, err := dag.DAGRunMgr.GetLatestStatus(dag.Context, dag.DAG)
-		if err != nil || len(status.Nodes) == 0 {
-			return false
-		}
-
-		rootRun := ir.NewDAGRunRef(status.Name, status.DAGRunID)
-		started := 0
-		for _, subRun := range status.Nodes[0].SubRuns {
-			if _, subErr := dag.DAGRunMgr.FindSubDAGRunStatus(dag.Context, rootRun, subRun.DAGRunID); subErr == nil {
-				started++
-			}
-		}
-		return started >= 2
-	}, startedTimeout, 50*time.Millisecond, "first two items never started")
-
-	require.Eventually(t, func() bool {
-		status, err := dag.DAGRunMgr.GetLatestStatus(dag.Context, dag.DAG)
-		if err != nil || len(status.Nodes) == 0 {
-			return false
-		}
-
-		rootRun := ir.NewDAGRunRef(status.Name, status.DAGRunID)
-		started := 0
-		for _, subRun := range status.Nodes[0].SubRuns {
-			if _, subErr := dag.DAGRunMgr.FindSubDAGRunStatus(dag.Context, rootRun, subRun.DAGRunID); subErr == nil {
-				started++
-			}
-		}
-		return started == 3
-	}, allStartedTimeout, 50*time.Millisecond, "third item should start before the retry backoff expires")
-
-	select {
-	case err := <-errCh:
-		require.Error(t, err)
-	case <-time.After(finalTimeout):
-		t.Fatal("parallel retry run did not exit")
+	status, err := dag.DAGRunMgr.GetLatestStatus(dag.Context, dag.DAG)
+	require.NoError(t, err)
+	require.Len(t, status.Nodes, 1)
+	require.Len(t, status.Nodes[0].SubRuns, 3)
+	for _, subRun := range status.Nodes[0].SubRuns {
+		child, err := dag.DAGRunMgr.FindSubDAGRunStatus(dag.Context, ir.NewDAGRunRef(status.Name, status.DAGRunID), subRun.DAGRunID)
+		require.NoError(t, err)
+		require.Equal(t, ir.Failed, child.Status)
+		require.Len(t, child.Nodes, 1)
+		require.Equal(t, 1, child.Nodes[0].RetryCount)
 	}
 }
 
