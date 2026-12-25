@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
 const (
@@ -20,6 +21,10 @@ const (
 	// inheritHint ends the refusal of a step that would run in the sandbox
 	// of the DAG.
 	inheritHint = "set sandbox: false on the step to run it without the sandbox of the DAG"
+	// inContainer is the error of each sandbox of a Dagu in a container.
+	inContainer = "this host cannot start a sandbox:\n" +
+		"- Dagu runs in a container, where no sandbox runs, whatever the container allows.\n" +
+		"  Run the sandboxed steps with Dagu installed on a Linux host or a Mac, as the server or as a worker."
 )
 
 func TestSandboxErrors(t *testing.T) {
@@ -163,9 +168,6 @@ func TestSandboxFailsClosed(t *testing.T) {
 func TestSandboxInContainer(t *testing.T) {
 	t.Parallel()
 
-	const inContainer = "this host cannot start a sandbox:\n" +
-		"- Dagu runs in a container, where no sandbox runs, whatever the container allows.\n" +
-		"  Run the sandboxed steps with Dagu installed on a Linux host or a Mac, as the server or as a worker."
 	const pod = "KUBERNETES_SERVICE_HOST=10.96.0.1"
 	dagu := harness.NewRunner(t)
 	check := dagu.RunWithEnv([]string{switchOn, pod}, "sandbox", "check")
@@ -208,14 +210,20 @@ func requireFailsClosed(t *testing.T, dagu *harness.Runner, want string, env ...
 }
 
 // unfitHost is part of the error of a step on a host that cannot start a
-// sandbox: on Windows that none runs there, and elsewhere the head of the
-// list of what the host lacks. The list itself depends on whether the build
-// of dagu pins the programs of sandboxes, and on how dagu was installed.
+// sandbox: inContainer in a container, on Windows that none runs there, and
+// elsewhere the head of the list of what the host lacks. The list itself
+// depends on whether the build of dagu pins the programs of sandboxes, and
+// on how dagu was installed. The dagu of a test runs in the container of the
+// test, if any.
 func unfitHost() string {
-	if goruntime.GOOS == "windows" {
+	switch {
+	case upgrade.RunningInContainer():
+		return inContainer
+	case goruntime.GOOS == "windows":
 		return "sandboxes do not run on windows"
+	default:
+		return "this host cannot start a sandbox:"
 	}
-	return "this host cannot start a sandbox:"
 }
 
 // dagu dry does not look up the commands of sandboxed run steps, nor the CLI
@@ -256,7 +264,8 @@ func TestSandboxCommandsNone(t *testing.T) {
 // the npm package, dagu sandbox check says that the install lacks them and
 // how to get them, and exits with 1. The fix for npm does not depend on
 // whether the build of dagu pins the programs, so it is the same for every
-// build that the test runs.
+// build that the test runs. In a container and on Windows, the check refuses
+// before it looks at the install.
 func TestSandboxCheckLacking(t *testing.T) {
 	t.Parallel()
 
@@ -266,11 +275,11 @@ func TestSandboxCheckLacking(t *testing.T) {
 	npm := harness.NewRunner(t).WithBinary(harness.CopyBinary(t, pkg))
 	result := npm.RunWithEnv([]string{switchOn}, "sandbox", "check")
 	result.ExpectExitCode(1)
-	if goruntime.GOOS == "windows" {
-		result.ExpectStderrContains("sandboxes do not run on windows")
+	result.ExpectStderrContains(unfitHost())
+	if upgrade.RunningInContainer() || goruntime.GOOS == "windows" {
 		return
 	}
-	result.ExpectStderrContains("this host cannot start a sandbox:",
+	result.ExpectStderrContains(
 		"The npm package of Dagu does not carry them. Install Dagu with the installer script, which does:",
 		"curl -fsSL https://raw.githubusercontent.com/dagucloud/dagu/main/scripts/installer.sh | bash")
 }
