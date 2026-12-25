@@ -35,6 +35,22 @@ func TestCheckRejectedRunsc(t *testing.T) {
 	assert.NoFileExists(t, ran, "Check ran the rejected runsc")
 }
 
+// TestCheckNoexec checks that Check names a folder from which owners run
+// the programs on a file system mounted noexec, as dagu sandbox check
+// reports it, also when the programs fail.
+func TestCheckNoexec(t *testing.T) {
+	dir := t.TempDir()
+	pinPrograms(t, dir, map[string]string{runscFile: "runsc"})
+	writeProgram(t, dir, runscFile, "runsc of another release")
+
+	var hostErr *sandbox.HostError
+	require.ErrorAs(t, Check(Programs{Dir: dir}, "/usr/local/bin/dagu", "Restart Dagu.", "/proc/sandboxes/programs"), &hostErr)
+	assert.Contains(t, hostErr.Missing, sandbox.Need{
+		What: "Sandboxes run their programs from /proc/sandboxes/programs, on a file system mounted noexec.",
+		Fix:  "Mount that file system without noexec, or set paths.data_dir to a folder on one that allows programs to run.",
+	})
+}
+
 // TestExecNeed checks that a folder from which programs run must not be on
 // a file system mounted noexec, also before it exists. systemd and
 // container runtimes mount /proc noexec.
