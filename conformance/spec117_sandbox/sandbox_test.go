@@ -153,9 +153,36 @@ func TestSandboxFailsClosed(t *testing.T) {
 
 	dagu := harness.NewRunner(t)
 	dagu = dagu.WithBinary(harness.CopyBinary(t, t.TempDir()))
+	requireFailsClosed(t, dagu, unfitHost())
+}
+
+// A Dagu in a container runs no sandbox, whatever the container allows, and
+// on every system: dagu sandbox check says only that, each sandboxed step
+// fails with it, and no command of a step runs. Kubernetes sets
+// KUBERNETES_SERVICE_HOST in each container of a pod.
+func TestSandboxInContainer(t *testing.T) {
+	t.Parallel()
+
+	const inContainer = "this host cannot start a sandbox:\n" +
+		"- Dagu runs in a container, where no sandbox runs, whatever the container allows.\n" +
+		"  Run the sandboxed steps with Dagu installed on a Linux host or a Mac, as the server or as a worker."
+	const pod = "KUBERNETES_SERVICE_HOST=10.96.0.1"
+	dagu := harness.NewRunner(t)
+	check := dagu.RunWithEnv([]string{switchOn, pod}, "sandbox", "check")
+	check.ExpectExitCode(1)
+	check.ExpectStderr("Error: " + inContainer + "\n")
+	requireFailsClosed(t, dagu, inContainer, pod)
+}
+
+// requireFailsClosed starts fails_closed.yaml with the switch on and the
+// variables in env, and checks that each of its steps failed with an error
+// that contains want, and that none of their commands ran.
+func requireFailsClosed(t *testing.T, dagu *harness.Runner, want string, env ...string) {
+	t.Helper()
+
 	trace := t.TempDir()
-	env := []string{switchOn, "TRACE=" + trace, "DAGU_ENV_PASSTHROUGH=TRACE",
-		"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	env = append(env, switchOn, "TRACE="+trace, "DAGU_ENV_PASSTHROUGH=TRACE",
+		"DAGU_HOME="+filepath.Join(t.TempDir(), "dagu"))
 	dagu.RunWithEnv(env, "start", "fails_closed.yaml").ExpectExitCode(1)
 
 	status := dagu.RunWithEnv(env, "status", "--format", "json", "fails_closed.yaml")
@@ -170,11 +197,10 @@ func TestSandboxFailsClosed(t *testing.T) {
 		errs[step.Name] = step.Error
 	}
 	require.Len(t, errs, 4)
-	unfit := unfitHost()
-	require.Contains(t, errs["write"], unfit)
-	require.Contains(t, errs["each"], unfit)
-	require.Contains(t, errs["onExit"], unfit)
-	require.Contains(t, errs["agent"], unfit)
+	require.Contains(t, errs["write"], want)
+	require.Contains(t, errs["each"], want)
+	require.Contains(t, errs["onExit"], want)
+	require.Contains(t, errs["agent"], want)
 
 	entries, err := os.ReadDir(trace)
 	require.NoError(t, err)
