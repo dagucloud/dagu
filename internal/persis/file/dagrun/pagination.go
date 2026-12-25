@@ -157,10 +157,14 @@ func (store *Store) listStatusesOrdered(
 
 // pageStatus returns the status that a page lists for an item, or nil when
 // its whole status cannot be read. An item beyond the page keeps a summary
-// it has, since no page lists it.
+// it has, since no page lists it. A status read only because its run reached
+// the page stays out of cache, so the list keeps nothing between calls.
 func (store *Store) pageStatus(ctx context.Context, item dagRunListItem, beyondPage bool, cache *fileutil.Cache[*ir.DAGRunStatus]) *ir.DAGRunStatus {
 	if item.whole == nil || (beyondPage && item.Status != nil) {
 		return item.Status
+	}
+	if item.Status == nil {
+		cache = nil
 	}
 	return store.resolveStatus(ctx, item.whole, cache, nil, nil, nil, false)
 }
@@ -230,8 +234,8 @@ type dagRunStatusIterator struct {
 	// too selective for reading runs one by one.
 	preferFull bool
 	// deferred lists runs from the names of their directories and leaves
-	// each status to be read once its run reaches the page. A bounded list
-	// does so when no filter needs a status.
+	// each status to be read once its run reaches the page. A page of at
+	// most pageOnlyLimit runs does so when no filter needs a status.
 	deferred bool
 	// runDay is the day that deferred listing reads, and runEntries are its
 	// entries not listed yet, sorted by name, so the newest run is last.
@@ -311,9 +315,16 @@ func newDAGRunStatusIterator(store *Store, root DataRoot, opts persis.DAGRunStat
 		labelFilters:    labelFilters,
 		statusesFilter:  statusesFilter,
 		hasStatusFilter: len(statusesFilter) > 0,
-		deferred:        iterOpts.pageTarget > 0 && !filtersByStatus(opts, labelFilters),
+		deferred:        opts.Limit > 0 && opts.Limit <= pageOnlyLimit && !filtersByStatus(opts, labelFilters),
 	}, nil
 }
+
+// pageOnlyLimit is the largest page that reads the statuses of its own runs
+// alone. Each of them is parsed on every call, which costs a live page of 100
+// runs a few milliseconds. A larger page, such as a metrics scrape of 1,000,
+// reads whole days as before: from the day index, without parsing, where the
+// day has one.
+const pageOnlyLimit = 100
 
 // filtersByStatus reports whether the query keeps or drops a run by what
 // its status holds.

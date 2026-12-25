@@ -333,8 +333,8 @@ func TestRecentStatusesPage(t *testing.T) {
 	require.Equal(t, []string{"e2", "n2", "e1", "n1"}, ids)
 }
 
-// A day with enough runs is listed from its run index, whose summaries have
-// no nodes. A page of the history still holds whole statuses.
+// A page of the history holds whole statuses, also on a day with enough runs
+// for a run index, whose summaries have no nodes.
 func TestRecentStatusesPageReadsWholeStatuses(t *testing.T) {
 	t.Parallel()
 

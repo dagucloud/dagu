@@ -4,6 +4,7 @@
 package dagrun
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
@@ -396,6 +398,20 @@ func TestQueryStatusesOverIndexedDay(t *testing.T) {
 		require.Equal(t, 10, cache.Size())
 	})
 
+	// A page larger than a live one, such as a metrics scrape, reads the day
+	// as main does: its rows are the summaries of the index, which have no
+	// nodes, and no status goes into the cache.
+	t.Run("LargePageUsesIndex", func(t *testing.T) {
+		store, cache := newStore(t)
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 1000})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 40)
+		for _, item := range page.Items {
+			require.Empty(t, item.Nodes, item.DAGRunID)
+		}
+		require.Zero(t, cache.Size())
+	})
+
 	// A query that skips the status cache keeps none of the statuses that it
 	// reads in the cache: neither the whole statuses of a page nor the runs
 	// that no index covers. It runs last, as it adds those runs.
@@ -604,8 +620,8 @@ func runIDs(statuses []*ir.DAGRunStatus) []string {
 
 // Every page of a list follows the full order of its runs, newest first, then
 // by the directory of their DAG and by run ID, and its cursor resumes after
-// its last run. A list that reads only its page and one that filters every
-// run share the order. Runs that list nothing neither shorten a page nor end
+// its last run. A page that reads only its own runs and one that reads whole
+// days share the order. Runs that list nothing neither shorten a page nor end
 // the paging. Rows of indexed days differ in form between the two, so only
 // order and cursors are compared.
 func TestQueryStatusesPagesFollowTheFullOrder(t *testing.T) {
@@ -652,9 +668,10 @@ func TestQueryStatusesPagesFollowTheFullOrder(t *testing.T) {
 	}
 }
 
-// A list without a filter on statuses reads the status of no run beyond its
-// page and the one run that tells a next page exists, however many runs the
-// day holds.
+// A page with no filter on what a status holds reads the statuses of its own
+// runs and of the one run that tells a next page exists, however many runs
+// the day holds. The status of every other run cannot be read, so a list that
+// read one would log it.
 func TestQueryStatusesReadsOnlyThePage(t *testing.T) {
 	t.Parallel()
 	for _, dags := range []int{4, 16} {
@@ -665,18 +682,44 @@ func TestQueryStatusesReadsOnlyThePage(t *testing.T) {
 			for d := range dags {
 				dag := th.DAG(fmt.Sprintf("dag-%02d", d)).DAG
 				for i := range 3 {
-					th.CreateAttemptWithDAG(t, base.Add(time.Duration(d*3+i)*time.Minute), fmt.Sprintf("run-%02d-%d", d, i), ir.Succeeded, dag)
+					n := d*3 + i
+					attempt := th.CreateAttemptWithDAG(t, base.Add(time.Duration(n)*time.Minute), fmt.Sprintf("run-%02d-%d", d, i), ir.Succeeded, dag)
+					if n < dags*3-5 {
+						require.NoError(t, os.WriteFile(attempt.file, []byte("{broken\n"), 0o600))
+					}
 				}
 			}
-			cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 1000, time.Hour)
-			store := NewStore(th.TmpDir, WithHistoryFileCache(cache))
+			var logs bytes.Buffer
+			ctx := logger.WithFixedLogger(th.Context, logger.NewLogger(
+				logger.WithQuiet(), logger.WithFormat("text"), logger.WithWriter(&logs),
+			))
 
-			page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 4})
+			page, err := th.Backend.QueryStatuses(ctx, persis.DAGRunStatusQuery{Limit: 4})
 			require.NoError(t, err)
 			require.Len(t, page.Items, 4)
 			require.NotEmpty(t, page.NextCursor)
-			require.Equal(t, 5, cache.Size())
+			require.NotContains(t, logs.String(), "Failed to read status")
 		})
+	}
+}
+
+// A live list refetched while new runs arrive leaves the shared status cache
+// as it was: the statuses of its pages are read for each refetch alone.
+func TestQueryStatusesKeepsNoPageInTheCache(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := th.DAG("busy").DAG
+	cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 1000, time.Hour)
+	store := NewStore(th.TmpDir, WithHistoryFileCache(cache))
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	for refetch := range 4 {
+		for i := range 30 {
+			th.CreateAttemptWithDAG(t, base.Add(time.Duration(refetch*30+i)*time.Second), fmt.Sprintf("run-%d-%02d", refetch, i), ir.Succeeded, dag)
+		}
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 100})
+		require.NoError(t, err)
+		require.Len(t, page.Items, min(100, (refetch+1)*30))
+		require.Zero(t, cache.Size(), "refetch %d", refetch)
 	}
 }
 
