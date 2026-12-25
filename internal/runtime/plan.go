@@ -337,6 +337,14 @@ func (p *Plan) IsAgent() bool {
 	return ok
 }
 
+// CanStart reports whether a step of a stopped run can start.
+func (p *Plan) CanStart(ctx context.Context) bool {
+	return !p.IsAgent() && slices.ContainsFunc(p.nodes, func(node *Node) bool {
+		// The stored run does not tell which steps build the inputs of a step.
+		return p.runGraph(ctx).state[node.id].ready && len(node.Step().Inputs) == 0
+	})
+}
+
 // addNode adds a node to the plan structures.
 func (p *Plan) addNode(node *Node) {
 	p.nodeByID[node.id] = node

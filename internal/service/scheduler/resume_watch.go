@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -16,12 +15,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 )
 
 const (
@@ -358,7 +357,7 @@ func (w *resumeWatcher) read(ctx context.Context, root, run ir.DAGRunRef) (dagru
 // launched.
 func (w *resumeWatcher) settleRoot(ctx context.Context, watch dagrun.ResumeWatch, attempt dagrun.Attempt, status *ir.DAGRunStatus) (bool, error) {
 	admitted := status.Status == ir.Queued && status.Resume
-	if !admitted && (!resumeOwed(status, watch) || !humanStepsReady(status, watch)) {
+	if !admitted && !resumeOwed(status, watch) {
 		return true, nil
 	}
 	dag, err := attempt.ReadDAG(ctx)
@@ -416,7 +415,7 @@ func (w *resumeWatcher) settleSubRun(ctx context.Context, watch dagrun.ResumeWat
 		}
 	}
 	rejected := status.Status == ir.Rejected && watch.WhenReady
-	if !rejected && (!resumeOwed(status, watch) || !humanStepsReady(status, watch)) {
+	if !rejected && !resumeOwed(status, watch) {
 		return true, nil
 	}
 	logger.Info(ctx, "Resuming a sub DAG run whose manual action was stored without a resume")
@@ -540,26 +539,13 @@ func (w *resumeWatcher) changeAdmitted(ctx context.Context, root ir.DAGRunRef, s
 }
 
 // resumeOwed reports whether status, the waiting status of the run of watch,
-// holds the action that the watch guards.
+// holds the action that the watch guards, and the run goes on with it.
 func resumeOwed(status *ir.DAGRunStatus, watch dagrun.ResumeWatch) bool {
 	if status.Status != ir.Waiting {
 		return false
 	}
 	node, err := status.NodeByName(watch.Step)
-	return err == nil && node.Status != ir.NodeWaiting
-}
-
-// humanStepsReady reports whether the run of watch goes on now that the
-// action is stored.
-func humanStepsReady(status *ir.DAGRunStatus, watch dagrun.ResumeWatch) bool {
-	if !watch.WhenReady {
-		return true
-	}
-	if watch.Root.Zero() {
-		return humantask.ApprovalResumeReady(status)
-	}
-	// A sub-run resumes only after every manual step is resolved.
-	return !slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Status == ir.NodeWaiting })
+	return err == nil && node.Status != ir.NodeWaiting && (!watch.WhenReady || rerun.CanContinue(status))
 }
 
 // ignoreStale drops the error of a run that changed since it was read, which

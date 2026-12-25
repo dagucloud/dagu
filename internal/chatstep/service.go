@@ -18,11 +18,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 )
 
 // Audit actions of chat steps. A step of a sub DAG-run records them with the
@@ -173,7 +173,7 @@ type action struct {
 	whenReady bool
 	// resume reports whether the run resumes once the action applied to
 	// node in status.
-	resume func(target Target, status *ir.DAGRunStatus, node *ir.Node) bool
+	resume func(status *ir.DAGRunStatus, node *ir.Node) bool
 }
 
 // Send stores message from by as the message that the next turn of the
@@ -192,7 +192,7 @@ func (s *Service) Send(ctx context.Context, target Target, message string, by Ac
 		apply: func(node *ir.Node) error {
 			return dagrun.SendChatMessage(node, chatMessage)
 		},
-		resume: func(Target, *ir.DAGRunStatus, *ir.Node) bool { return true },
+		resume: func(*ir.DAGRunStatus, *ir.Node) bool { return true },
 	})
 }
 
@@ -206,20 +206,10 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 		apply: func(node *ir.Node) error {
 			return dagrun.EndChat(node, by.Name, by.ID, s.now())
 		},
-		resume: func(target Target, status *ir.DAGRunStatus, node *ir.Node) bool {
-			return node.Status == ir.NodeSucceeded && canContinue(target, status)
+		resume: func(status *ir.DAGRunStatus, node *ir.Node) bool {
+			return node.Status == ir.NodeSucceeded && rerun.CanContinue(status)
 		},
 	})
-}
-
-// canContinue reports whether the DAG-run of target can go on from its waiting
-// status now that an action is stored.
-func canContinue(target Target, status *ir.DAGRunStatus) bool {
-	// A sub DAG-run resumes only after every manual step is resolved.
-	if target.SubDAGRunID != "" {
-		return !hasWaitingNodes(status.Nodes)
-	}
-	return humantask.ApprovalResumeReady(status)
 }
 
 // Conversation reads the conversation of the step of target, a step whose
@@ -298,7 +288,7 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 	if err != nil {
 		return Result{}, err
 	}
-	resumed := act.resume(target, updated, node)
+	resumed := act.resume(updated, node)
 	if resumed {
 		undo := func(ctx context.Context) error {
 			if err := s.rollback(ctx, storageRoot, updated, original); err != nil {
@@ -587,15 +577,6 @@ func findNode(status *ir.DAGRunStatus, step string) (*ir.Node, error) {
 		return nil, fmt.Errorf("%w: step %s in DAG-run %s", ErrStepNotFound, step, status.DAGRunID)
 	}
 	return node, nil
-}
-
-func hasWaitingNodes(nodes []*ir.Node) bool {
-	for _, node := range nodes {
-		if node.Status == ir.NodeWaiting {
-			return true
-		}
-	}
-	return false
 }
 
 func cloneStatus(status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {

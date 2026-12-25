@@ -1709,76 +1709,6 @@ steps:
 	})
 }
 
-// A push-back cannot resume while a failed step would re-run and another step
-// waits, so it stays stored. Approving the last waiting step must then queue
-// the resume like a human-task checkpoint instead of starting dagu retry.
-func TestApproveQueuesPendingHumanTaskPushBack(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "human_task_push_back_approval", MaxActiveRuns: 1}}}
-	}))
-
-	dagSpec := `type: graph
-steps:
-  - id: lint
-    run: "exit 1"
-    continue_on:
-      failure: true
-  - id: gate
-    run: "exit 0"
-    approval:
-      prompt: "Approve"
-  - id: implement
-    run: "exit 0"
-  - id: review
-    depends: implement
-    action: human.task
-    with:
-      prompt: "Review"
-      push_back:
-        rewind_to: implement`
-
-	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "human_task_push_back_approval",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/human_task_push_back_approval/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-
-	waitForStoredDAGRunStatus(t, server, "human_task_push_back_approval", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "lint", ir.NodeFailed) &&
-			hasNodeWithStatus(status, "gate", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "review", ir.NodeWaiting)
-	})
-
-	pushBackResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/human_task_push_back_approval/%s/human-tasks/review/push-back", startBody.DagRunId),
-		map[string]any{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var pushBackBody api.PushBackHumanTask200JSONResponse
-	pushBackResp.Unmarshal(t, &pushBackBody)
-	require.False(t, pushBackBody.ResumeRequested)
-
-	approveResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/human_task_push_back_approval/%s/steps/gate/approve", startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var approveBody api.ApproveDAGRunStep200JSONResponse
-	approveResp.Unmarshal(t, &approveBody)
-	require.True(t, approveBody.Resumed)
-
-	queued := waitForStoredDAGRunStatus(t, server, "human_task_push_back_approval", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Queued
-	})
-	implement := requireNodeByName(t, queued, "implement")
-	require.Equal(t, ir.NodeNotStarted, implement.Status)
-	require.Equal(t, 1, implement.ApprovalIteration)
-}
-
 func TestManualStepActionsRejectWhileDAGRunIsRunning(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -1997,12 +1927,15 @@ steps:
 
 	var approveBody api.ApproveSubDAGRunStep200JSONResponse
 	approveResp.Unmarshal(t, &approveBody)
-	require.False(t, approveBody.Resumed)
+	require.True(t, approveBody.Resumed)
 
-	// Child approvals remain waiting until every manual gate is resolved.
+	// The steps after the approved one run while the other branch still waits.
 	waitForStoredSubDAGRunStatus(t, server, rootRef, subDAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting && hasNodeWithStatus(status, "child-wait", ir.NodeSucceeded) &&
-			hasNodeWithStatus(status, "other-wait", ir.NodeWaiting) && hasNodeWithStatus(status, "after-child", ir.NodeNotStarted)
+		return status.Status == ir.Waiting && hasNodeWithStatus(status, "after-child", ir.NodeSucceeded) &&
+			hasNodeWithStatus(status, "other-wait", ir.NodeWaiting)
+	})
+	waitForStoredDAGRunStatus(t, server, dagName, rootStatus.DAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Waiting
 	})
 	approveResp = server.Client().Post(
 		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/other-wait/approve", dagName, startBody.DagRunId, subDAGRunID),

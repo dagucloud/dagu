@@ -399,15 +399,6 @@ func TestPushBackResumeGate(t *testing.T) {
 					stepNode("lint", ir.NodeFailed, "setup"),
 				)
 			},
-		},
-		{
-			name: "partially succeeded step elsewhere while another task waits",
-			mutate: func(_ *testing.T, f *serviceFixture) {
-				f.status.Nodes = append(f.status.Nodes,
-					waitingHumanTaskNode("Other"),
-					stepNode("lint", ir.NodePartiallySucceeded, "setup"),
-				)
-			},
 			queued: true,
 		},
 		{
@@ -416,20 +407,6 @@ func TestPushBackResumeGate(t *testing.T) {
 				f.status.Nodes = append(f.status.Nodes, waitingHumanTaskNode("Other"))
 				f.node(t, "implement").Step.Inputs = []ir.StepInputDeclaration{{Name: "src", Path: "src"}}
 			},
-		},
-		{
-			name: "failed step elsewhere and nothing else waits",
-			mutate: func(_ *testing.T, f *serviceFixture) {
-				f.status.Nodes = append(f.status.Nodes, stepNode("lint", ir.NodeFailed, "setup"))
-			},
-			queued: true,
-		},
-		{
-			name: "partially succeeded step elsewhere and nothing else waits",
-			mutate: func(_ *testing.T, f *serviceFixture) {
-				f.status.Nodes = append(f.status.Nodes, stepNode("lint", ir.NodePartiallySucceeded, "setup"))
-			},
-			queued: true,
 		},
 	}
 	for _, tt := range tests {
@@ -475,7 +452,7 @@ func TestPushBackStaysStoredWhenEnqueueFails(t *testing.T) {
 	assert.Equal(t, ir.Waiting, fixture.status.Status)
 	assert.Equal(t, ir.NodeNotStarted, fixture.node(t, "implement").Status)
 	assert.True(t, ResumePending(fixture.status))
-	assert.True(t, PushBackPending(fixture.status))
+	assert.True(t, hasPendingPushBack(fixture.status.Nodes))
 
 	resumed, err := fixture.service.Resume(t.Context(), fixture.dag.Name, fixture.status.DAGRunID)
 	require.NoError(t, err)

@@ -2170,8 +2170,8 @@ func newAgentResumeFixture(t *testing.T, child, queued bool) *agentResumeFixture
 	return &agentResumeFixture{api: a, root: root, subRunID: subRunID, status: status, queueStore: queueStore, recorder: recorder}
 }
 
-// Root interaction responses and restarts resume their saved session state;
-// child responses keep waiting while an independent approval is unresolved.
+// Interaction responses and restarts resume their saved session state while an
+// independent approval is unresolved.
 func TestAgentResumeQueue(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -2182,7 +2182,7 @@ func TestAgentResumeQueue(t *testing.T) {
 	}{
 		{name: "Response"},
 		{name: "Restart", restart: true},
-		{name: "ChildResponse", child: true},
+		{name: "ChildResponse", child: true, direct: true},
 		{name: "DirectResponse", direct: true},
 		{name: "DirectRestart", direct: true, restart: true},
 	} {
@@ -2199,18 +2199,14 @@ func TestAgentResumeQueue(t *testing.T) {
 				answers := [][]string{{"yes"}}
 				response, err := f.api.respondAgentInteraction(t.Context(), f.root, f.subRunID, "agent", "ask-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers})
 				require.NoError(t, err)
-				assert.Equal(t, !tt.child, response.Resumed)
+				assert.True(t, response.Resumed)
 				assert.Equal(t, answers, status.Nodes[0].AgentSession.Interactions[0].Answers)
 			}
 			assert.Equal(t, ir.NodeNotStarted, status.Nodes[0].Status)
 			assert.Equal(t, ir.NodeWaiting, status.Nodes[1].Status)
 			items, err := f.queueStore.List(t.Context(), status.Name)
 			require.NoError(t, err)
-			if tt.child {
-				assert.Equal(t, ir.Waiting, status.Status)
-				assert.Empty(t, items)
-				assert.Empty(t, f.recorder.dispatched)
-			} else if tt.direct {
+			if tt.direct {
 				assert.Equal(t, ir.Queued, status.Status)
 				assert.True(t, f.recorder.dispatched[0].PreviousStatus.Resume)
 				assert.Empty(t, items)

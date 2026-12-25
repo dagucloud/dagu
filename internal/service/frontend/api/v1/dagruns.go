@@ -1639,7 +1639,7 @@ func (a *API) ApproveDAGRunStep(ctx context.Context, request api.ApproveDAGRunSt
 
 	// Resume DAG if no more waiting steps, or if the approval unblocked a step
 	// while other manual steps keep waiting.
-	shouldResume := humantask.ApprovalResumeReady(updated)
+	shouldResume := rerun.CanContinue(updated)
 	if shouldResume {
 		if resumeErr := a.resumeWaitingDAGRun(ctx, ref, updated); resumeErr != nil {
 			logger.Error(ctx, "Failed to resume DAG", tag.Error(resumeErr))
@@ -1776,7 +1776,7 @@ func (a *API) ApproveSubDAGRunStep(ctx context.Context, request api.ApproveSubDA
 	}
 
 	// Child runs resume only after every manual step is resolved.
-	shouldResume := !hasWaitingSteps(updated.Nodes)
+	shouldResume := rerun.CanContinue(updated)
 	if shouldResume {
 		if err := a.resumeSubDAGRun(ctx, rootRef, mutationRef, request.SubDAGRunId, request.StepName); err != nil {
 			logger.Error(ctx, "Failed to resume sub DAG", tag.Error(err))
@@ -5208,15 +5208,6 @@ func findStepByName(nodes []*ir.Node, stepName string) int {
 		}
 	}
 	return -1
-}
-
-func hasWaitingSteps(nodes []*ir.Node) bool {
-	for _, n := range nodes {
-		if n.Status == ir.NodeWaiting {
-			return true
-		}
-	}
-	return false
 }
 
 // requiredFieldsForStep returns the list of required input field names for a step.

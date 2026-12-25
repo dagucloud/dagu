@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/runtime/stepmock"
@@ -508,7 +509,7 @@ func (c *testCase) settleApproval(dag *ir.DAG, status *ir.DAGRunStatus, node *ir
 	if !swapped {
 		return errors.New("the dag-run changed before the step could be settled")
 	}
-	if reject || !humantask.ApprovalResumeReady(updated) {
+	if reject || !rerun.CanContinue(updated) {
 		return nil
 	}
 	_, err = queue.PrepareRetry(ctx, repository, dag, updated, queue.EnqueueRetryOptions{

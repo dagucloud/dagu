@@ -252,8 +252,7 @@ func ownPushBackPending(node *ir.Node) bool {
 // enqueuePushBackResume queues the resume a stored push-back needs. A queue
 // failure leaves the push-back stored and the resume pending.
 func (s *Service) enqueuePushBackResume(ctx context.Context, target *target, result PushBackResult) (PushBackResult, error) {
-	if !s.resumeAdmissionUnpublished(ctx, target.dag, target.status) &&
-		(target.status.Status != ir.Waiting || !pushBackResumeReady(target.status.Nodes)) {
+	if !s.resumeReady(ctx, target) {
 		return result, nil
 	}
 	result.ResumeRequested = true

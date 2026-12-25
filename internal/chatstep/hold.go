@@ -12,6 +12,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 )
 
 // Audit actions of SetHold, with the prefix "sub_" for a sub DAG-run.
@@ -157,8 +158,8 @@ func holdAction(cmd dagrun.Command, held bool) action {
 			return nil
 		},
 		whenReady: true,
-		resume: func(target Target, status *ir.DAGRunStatus, _ *ir.Node) bool {
-			return !held && canContinue(target, status)
+		resume: func(status *ir.DAGRunStatus, _ *ir.Node) bool {
+			return !held && rerun.CanContinue(status)
 		},
 	}
 	if held {
