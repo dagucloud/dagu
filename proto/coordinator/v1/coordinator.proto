@@ -56,6 +56,11 @@ service CoordinatorService {
   // Used by parent DAGs to poll status of remote sub-DAGs.
   rpc GetDAGRunStatus (GetDAGRunStatusRequest) returns (GetDAGRunStatusResponse);
 
+  // ChangeChildRun applies a command of a running DAG run to the child run that
+  // waits below it (RFC 046). Only the worker that runs the DAG run may call it.
+  // The same call again changes nothing and gets the same answer.
+  rpc ChangeChildRun (ChangeChildRunRequest) returns (ChangeChildRunResponse);
+
   // RequestCancel is called to request cancellation of a DAG run.
   // Used for sub-DAG cancellation where the parent cannot directly access the
   // sub-DAG's attempt.
@@ -384,7 +389,8 @@ message CallerAttempt {
   string worker_id = 1;
   string attempt_key = 2;
   string attempt_id = 3;
-  // Sent only to read chat messages, as in ConversationCaller.
+  // Sent only to read chat messages and to change a child run, as in
+  // ConversationCaller.
   string claim_token = 4;
 }
 
@@ -1009,6 +1015,23 @@ message GetDAGRunStatusResponse {
   DAGRunStatusProto status = 2;     // The status (only set if found)
   string error = 3;                 // Error message if any
   CommandSupport command_support = 4; // The reply to command_op
+}
+
+// Request message for changing a waiting child run. It names the command only: the
+// coordinator reads it, and the child runs that it is about, from its own records.
+message ChangeChildRunRequest {
+  CallerAttempt caller = 1; // The task whose process runs the DAG run
+  string dag_run_id = 2;    // The DAG run that got the command
+  string command_id = 3;
+  bool check_only = 4;      // Only tell whether something refuses the command
+}
+
+message ChangeChildRunResponse {
+  string refusal = 1; // Why the command is refused, empty when it is not
+  string blocker = 2; // The step that is in the way, if one is
+  // The steps that call the child run have to run again to take it, since it
+  // continues or has ended.
+  bool goes_on = 3;
 }
 
 // Request message for cancelling a DAG run.
