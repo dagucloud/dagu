@@ -138,11 +138,12 @@ export function SubRunView({
 }): ReactElement {
   const dag = useMemo(() => dagOfRun(run), [run]);
   const overlay = useMemo(() => buildRunOverlay(run), [run]);
-  // A run that waits for a person opens on the step that waits.
+  // A run that waits opens on the step that waits, or on the one on hold.
   const [picked, setPicked] = useState<string | null>(
     () =>
       initialStep ??
       run.nodes.find((node) => node.status === NodeStatus.Waiting)?.step.name ??
+      run.nodes.find((node) => node.status === NodeStatus.OnHold)?.step.name ??
       null
   );
   const subRuns = useStepSubRunsOpener();

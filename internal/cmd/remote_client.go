@@ -247,6 +247,10 @@ func (c *remoteClient) retryDAGRun(ctx context.Context, name, dagRunID string, b
 	return c.do(ctx, http.MethodPost, dagRunPath(name, dagRunID)+"/retry", body, nil, nil)
 }
 
+func (c *remoteClient) setStepHold(ctx context.Context, name, dagRunID, stepName string, body api.SetStepHoldRequest) error {
+	return c.do(ctx, http.MethodPut, dagRunPath(name, dagRunID)+"/steps/"+url.PathEscape(stepName)+"/hold", body, nil, nil)
+}
+
 func (c *remoteClient) rescheduleDAGRun(ctx context.Context, name, dagRunID string, body api.RescheduleDAGRunJSONBody) (*api.RescheduleDAGRun200JSONResponse, error) {
 	var out api.RescheduleDAGRun200JSONResponse
 	if err := c.do(ctx, http.MethodPost, dagRunPath(name, dagRunID)+"/reschedule", body, &out, nil); err != nil {

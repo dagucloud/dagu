@@ -38,6 +38,7 @@ const (
 type runGraph struct {
 	steps map[int]graphStep // by node ID
 	state map[int]stepState // by node ID
+	held  map[int]bool      // by node ID; a person keeps the step from starting
 	order []int             // every step, after the steps it depends on
 	ids   map[string]int    // node ID by step name
 }
@@ -66,8 +67,10 @@ type stepState struct {
 	// notRoutedBy names the routers that did not route the step.
 	notRoutedBy []string
 
-	// ready reports that every dependency lets the step start.
+	// ready reports that every dependency lets the step start, and held that
+	// only a person who has to release the step does not.
 	ready bool
+	held  bool
 	// blockedBy is the outcome of the dependency that keeps the step from ever
 	// starting, or outcomeNone.
 	blockedBy stepOutcome
@@ -75,13 +78,13 @@ type stepState struct {
 
 // decided reports whether nothing before the step can change its state.
 func (s stepState) decided() bool {
-	return s.started || s.kept || s.ready || s.blockedBy != outcomeNone
+	return s.started || s.kept || s.ready || s.held || s.blockedBy != outcomeNone
 }
 
 // newRunGraph returns the graph of steps, where state holds the started and the
 // kept ones.
 func newRunGraph(steps map[int]graphStep, state map[int]stepState) *runGraph {
-	g := &runGraph{steps: steps, state: state, ids: make(map[string]int, len(steps))}
+	g := &runGraph{steps: steps, state: state, held: make(map[int]bool), ids: make(map[string]int, len(steps))}
 	seen := make(map[int]bool, len(steps))
 	var visit func(id int)
 	visit = func(id int) {
@@ -100,6 +103,12 @@ func newRunGraph(steps map[int]graphStep, state map[int]stepState) *runGraph {
 	}
 	g.decideAll(g.order)
 	return g
+}
+
+// hold keeps a step that has not started from starting, or releases it.
+func (g *runGraph) hold(id int, held bool) {
+	g.held[id] = held
+	g.decideAll([]int{id})
 }
 
 // requeue records that an ended step waits to run again. The steps that its end
@@ -125,8 +134,8 @@ func (g *runGraph) start(id int) {
 }
 
 // finish records how a step ended. It returns the steps that this decides, in
-// the order in which they were reached: those that can start now, and those
-// that never will.
+// the order in which they were reached: those that can start now, those on hold,
+// and those that never will.
 func (g *runGraph) finish(id int, outcome stepOutcome, notRoutedBy []string) []int {
 	g.state[id] = stepState{started: true, outcome: outcome, notRoutedBy: notRoutedBy}
 	var decided []int
@@ -184,7 +193,7 @@ func (g *runGraph) decide(id int) stepState {
 			return step.skipped(outcomeNotRouted, routers)
 		}
 	}
-	return stepState{ready: true}
+	return stepState{ready: !g.held[id], held: g.held[id]}
 }
 
 // skipped returns the state of a step that is skipped because of blockedBy.
@@ -314,7 +323,7 @@ func endStatus(steps []endedStep, run runFacts) ir.Status {
 			tolerated = tolerated || (step.continues && !step.markedSuccess)
 		case ir.NodeAborted:
 			aborted = true
-		case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeSkipped, ir.NodeWaiting, ir.NodeRejected:
+		case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeSkipped, ir.NodeWaiting, ir.NodeOnHold, ir.NodeRejected:
 			// A skipped step alone is no success, and the others do not end a run.
 		}
 	}

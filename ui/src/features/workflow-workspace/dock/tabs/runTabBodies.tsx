@@ -50,6 +50,7 @@ import { useCaptureStepOutputs } from '@/features/visual-editor/run/useCaptureSt
 import { useI18n } from '@/i18n/I18nProvider';
 import { Button } from '@/components/ui/button';
 import { PanelMessage } from '@/components/ui/panel-message';
+import { isUnstartedNodeStatus } from '@/lib/status-utils';
 import { useDock } from '../DockContext';
 import { CachedLogs, cachedSteps } from '../CachedLogs';
 import { useDockHidden } from '../FreezeWhenHidden';
@@ -216,7 +217,7 @@ function stepHasNoOutput(run: RunTabProps['run'], step: string): boolean {
   const status = run.nodeByStep.get(step)?.status;
   return (
     status === undefined ||
-    status === NodeStatus.NotStarted ||
+    isUnstartedNodeStatus(status) ||
     status === NodeStatus.Skipped
   );
 }
@@ -494,7 +495,7 @@ function StepChat({
   const { ts } = useI18n();
   const node = details.nodes?.find((n) => n.step.name === step);
   if (!node || !hasChatHistory(node)) return null;
-  if (node.status === NodeStatus.NotStarted) return null;
+  if (isUnstartedNodeStatus(node.status)) return null;
   return (
     <section className="space-y-1" aria-label={ts('Chat')}>
       <div className="text-xs font-medium text-muted-foreground">

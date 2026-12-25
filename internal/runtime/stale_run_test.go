@@ -31,6 +31,11 @@ func TestRepairStaleLocalRunDoesNotMutateReadStatusSnapshot(t *testing.T) {
 				Step:   ir.Step{Name: "step-1"},
 				Status: ir.NodeRunning,
 			},
+			{
+				Step:   ir.Step{Name: "held"},
+				Status: ir.NodeOnHold,
+				Hold:   &ir.StepHold{By: "alice"},
+			},
 		},
 	}
 
@@ -61,6 +66,8 @@ func TestRepairStaleLocalRunDoesNotMutateReadStatusSnapshot(t *testing.T) {
 	require.Equal(t, ir.Failed, repaired.Status)
 	require.Equal(t, ir.NodeFailed, repaired.Nodes[0].Status)
 	require.Equal(t, staleLocalRunErrorText(), repaired.Nodes[0].Error)
+	require.Equal(t, &ir.Node{Step: ir.Step{Name: "held"}, Status: ir.NodeAborted, Hold: &ir.StepHold{By: "alice"}}, repaired.Nodes[1],
+		"a step on hold never started, so it did not fail")
 	require.Equal(t, ir.Failed, written.Status)
 	require.Equal(t, ir.NodeFailed, written.Nodes[0].Status)
 	require.Equal(t, staleLocalRunErrorText(), written.Nodes[0].Error)

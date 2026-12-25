@@ -2147,6 +2147,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-runs/{name}/{dagRunId}/steps/{stepName}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hold or release a step
+         * @description Puts a step that has not started on hold, or releases it (RFC 046). The step does not start until it is released, and the steps after it wait. Other steps go on. When nothing else is left to do, the DAG-run waits without a process, and a release resumes it. Repeating a request changes nothing. Needs the permission to run the DAG, and is audited.
+         */
+        put: operations["setDAGRunStepHold"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-runs/{name}/{dagRunId}/steps/{stepName}/end-chat": {
         parameters: {
             query?: never;
@@ -6892,8 +6912,10 @@ export interface components {
             failedStep?: string;
             /** @description Error of the failed step or the run, shortened; set on attention runs */
             error?: string;
-            /** @description First step that waits, on a waiting run; absent when no step does, as while a resume is pending */
+            /** @description First step that waits for a person, or else the first on hold, on a waiting run; absent when there is none, as while a resume is pending */
             waitingStep?: string;
+            /** @description True when waitingStep is on hold: the run waits for no answer, but for a user to release the step */
+            onHold?: boolean;
             /** @description Queue the run runs or waits in; set on active runs */
             queue?: string;
         };
@@ -6926,6 +6948,20 @@ export interface components {
         SendStepMessageRequest: {
             /** @description The message, sent to the agent as written. At most 65,536 bytes. */
             message: string;
+        };
+        /** @description Request body for holding or releasing a step */
+        SetStepHoldRequest: {
+            /** @description True to put the step on hold, false to release it */
+            hold: boolean;
+            /** @description The ID of the sub DAG-run that holds the step, or empty for a step of the DAG-run itself */
+            subDAGRunId?: string;
+        };
+        /** @description Who put a step on hold, and when */
+        StepHold: {
+            /** @description The name of the user, absent when it is unknown */
+            by?: string;
+            /** @description RFC 3339 timestamp */
+            at: string;
         };
         /** @description Response after sending a message to a chat step or ending its chat */
         ChatStepActionResponse: {
@@ -8792,11 +8828,13 @@ export interface components {
          *     7: "Waiting for manual action"
          *     8: "Rejected"
          *     9: "Retrying"
+         *     10: "On hold until a user releases it"
          *
          * @enum {integer}
          */
         NodeStatus: NodeStatus;
         UpdateStepStatusRequest: {
+            /** @description Status to give the step. 10 (on hold) is refused: the hold endpoint holds a step. */
             status: components["schemas"]["NodeStatus"];
             /** @description Outputs to record as published by the step when it is marked
              *     successful (status 4), by name: its output variable, a declared
@@ -9771,6 +9809,8 @@ export interface components {
             failureId?: string;
             /** @description Why the failed step cannot be retried while the root DAG-run is running, in one sentence. Absent when it can be. */
             retryRefusal?: string;
+            /** @description Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry. */
+            hold?: components["schemas"]["StepHold"];
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
             /** @description True for a continuous step: a step that repeats without a limit. Its executions are recorded as samples (see the samples, events and availability endpoints). */
@@ -20964,6 +21004,58 @@ export interface operations {
                 };
             };
             /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setDAGRunStepHold: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStepHoldRequest"];
+            };
+        };
+        responses: {
+            /** @description The step is held or released */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The step cannot be held or released now. The message tells why. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -36648,7 +36740,8 @@ export enum NodeStatus {
     PartialSuccess = 6,
     Waiting = 7,
     Rejected = 8,
-    Retrying = 9
+    Retrying = 9,
+    OnHold = 10
 }
 export enum NodeStatusLabel {
     not_started = "not_started",
@@ -36660,7 +36753,8 @@ export enum NodeStatusLabel {
     partially_succeeded = "partially_succeeded",
     waiting = "waiting",
     rejected = "rejected",
-    retrying = "retrying"
+    retrying = "retrying",
+    on_hold = "on_hold"
 }
 export enum SchedulerInstanceStatus {
     active = "active",

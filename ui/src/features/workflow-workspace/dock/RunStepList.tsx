@@ -31,6 +31,7 @@ import {
   runInputProvenance,
   type InputProvenance,
 } from '@/features/visual-editor/run/inputProvenance';
+import { HoldBadge } from '@/components/ui/hold-badge';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
 import { formatStepSpan } from '@/lib/formatStepSpan';
 import { shortRunId } from '@/lib/shortRunId';
@@ -353,7 +354,8 @@ const StepRow = memo(function StepRow({
           </div>
         )}
       </div>
-      <span className="self-start">
+      <span className="flex items-center gap-1 self-start">
+        <HoldBadge node={node} />
         <StepTiming node={node} reused={reused} />
       </span>
     </li>

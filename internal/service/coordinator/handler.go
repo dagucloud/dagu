@@ -2363,7 +2363,7 @@ func (h *Handler) waitAgain(
 	}
 	// The action took a step out of waiting. A step that does not wait tells
 	// the scheduler that the resume is still owed.
-	step := slices.IndexFunc(acted.Nodes, func(node *ir.Node) bool { return node != nil && node.Status != ir.NodeWaiting })
+	step := slices.IndexFunc(acted.Nodes, func(node *ir.Node) bool { return node != nil && !node.Status.IsWaiting() })
 	if step < 0 {
 		return nil, nil
 	}
@@ -5287,7 +5287,8 @@ func withdrawAutoRetry(runStatus *ir.DAGRunStatus) {
 
 // failUnfinishedRun ends runStatus as failed for reason. Its unfinished steps
 // fail with it, so a retry runs them again, and the others keep their results.
-// It replaces the steps that it changes, since other readers may share them.
+// A step on hold never started: it is aborted and keeps its hold. The function
+// replaces the steps that it changes, since other readers may share them.
 func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time) {
 	finishedAt := stringutil.FormatTime(now)
 	if runStatus.Status == ir.Queued {
@@ -5309,6 +5310,10 @@ func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time)
 			failed.FinishedAt = finishedAt
 			failed.Error = reason
 			runStatus.Nodes[i] = &failed
+		case ir.NodeOnHold:
+			aborted := *node
+			aborted.Status = ir.NodeAborted
+			runStatus.Nodes[i] = &aborted
 		case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
 		}
 	}

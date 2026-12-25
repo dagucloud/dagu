@@ -128,6 +128,7 @@ function makeActions(): StepRunActions {
       subRuns: step === 'c',
     })),
     retryStep: vi.fn(),
+    changeHold: vi.fn(),
     setStatus: vi.fn(),
     runStep: vi.fn(),
     runUpstream: vi.fn(),

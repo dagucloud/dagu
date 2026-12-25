@@ -132,6 +132,10 @@ submit(cmd)                          park()
   most. A repair then leaves the run to the next one, as it could undo another.
   The worst case is a command left on a parked run, which the next change
   of that run applies first.
+- **A command about a step is not applied at a park.** The process could not
+  follow it up anymore. The run refuses it as `waiting` or `ended` in the write
+  that parks it, and the sender, which still waits, then changes the parked run
+  itself.
 
 RFC 027 gave each request four states, a claim, and three timeouts, so that a
 retry never runs after the API said no. Here the API never says no on behalf of
@@ -263,18 +267,24 @@ build ok --> test running --> deploy (on hold)
   refused: it can only be stopped.
 - The steps before it and on other branches run as usual. The steps after it
   wait.
-- When the run reaches the step, the step is on hold. When nothing else is left
-  to do, the run parks and its process exits, so a hold can last for a month and
+- When the run reaches the step, the status of the step is `on_hold`. Until then
+  it is `not_started`, with a mark. When nothing else is left to do, the run
+  parks as `waiting` and its process exits, so a hold can last for a month and
   use no slot, process, or worker.
 - A release before the run reaches the step removes the mark, and the run never
   stops. A later release starts the step.
 - `stop` works on a run with a step on hold.
+- Only a person removes a hold: with a release, or with a retry of that very
+  step. Every other retry, automatic or manual, keeps it, so the run stops at the
+  step again. A new run has none.
 - The DAG timeout starts again after a park, as it does for a waiting run today.
 
-The UI shows **On hold** and who set it, apart from **Waiting**, which means an
-approval or a task. The words are "hold" and "release", since "suspend" already
-means turning off the schedule of a DAG, and a step on hold never started, so it
-has nothing to resume.
+The UI shows **On hold** in yellow and who set it, apart from **Waiting**, which
+means an approval or a task. A step has a status of its own for it, since a
+`waiting` step with a mark reads as an approval wherever nobody looks at the mark.
+The run needs none: it waits for a person either way. The words are "hold" and
+"release", since "suspend" already means turning off the schedule of a DAG, and a
+step on hold never started, so it has nothing to resume.
 
 Holding a whole run is the same field on the run, and comes later if users need
 it. Work in progress then finishes, as in Temporal, Conductor, and Argo. Pausing
@@ -362,15 +372,17 @@ or ended run.
 
 ## Compatibility
 
-- Added status fields are ignored by older binaries. A step on hold is stored
-  as `waiting` with a condition, so no status value is added.
+- Added status fields are ignored by older binaries. A step on hold has a new
+  status value, `on_hold`, stored as 10. Older binaries show it as `unknown`.
 - During an upgrade, an owner older than this RFC still gets `stop` through the
   present flag. Other commands to it are refused.
 - Older binaries change a parked run under the lock of its DAG. While they are
   supported, a command to a parked run takes that lock, and never together with
   the lock of the run.
-- Before a downgrade, release held steps. An older binary shows them as waiting
-  and cannot release them.
+- Before a downgrade, release held steps. An older binary cannot release them. It
+  loses no data, but takes the step for one that has ended: when it continues the
+  run, as after an approval on another branch, the run can end without the step,
+  as `succeeded` if no step comes after it.
 
 ## Delivery
 
@@ -404,7 +416,18 @@ Each step ships alone and removes the code that it replaces.
      a human task, or has `nodes`, and a call that repeats or has `nodes`, wait
      for the end of the root run.
 4. **Hold a step.** The test of this design: it should need one field, one
-   condition in `Next`, and a button. If it needs more, the core is wrong.
+   condition in `Next`, and a button. If it needs more, the core is wrong. It
+   refuses what is hard:
+   - The field is `hold` on a step, with who set it and when. A running run saves
+     it with the answer. It outlives the run, so that a retry stops there again.
+   - It needed one thing more, the status `on_hold`. With the field alone, each
+     place that handles a waiting step had to tell an approval from a hold.
+   - A release of a parked run takes the path of the end of a chat: the lock of
+     the DAG, a resume, and the undo of a resume that fails. So it continues a
+     run by the rules of an approval, until step 5 replaces both.
+   - A step of a waiting child run cannot be held or released while its root run
+     runs another step, as for a chat today.
+   - [Spec 118](../specs/118-step-hold.md) defines the behavior.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
    approval during a running branch, and #2839. Removes the outside writers.
 6. **Workers.** Until then, a run on a worker gets what it has today, and other
@@ -440,6 +463,4 @@ Holding a whole run is not planned until users ask for it.
 
 1. When a later step used the result, should the UI offer to run it again, or
    only explain the refusal? Proposed: offer it as an explicit choice.
-2. Should a hold have an optional end time?
-3. Does a run with a step on hold block the next scheduled run under
-   `overlap_policy: skip`? A waiting run is the closest case.
+2. Should a hold have an optional end time? Not in step 4.

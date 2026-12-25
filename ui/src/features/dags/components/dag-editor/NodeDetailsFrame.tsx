@@ -50,6 +50,7 @@ import type { QuickFix } from '@/features/visual-editor/doc/quickFixes';
 import { buildRunOverlay } from '@/features/visual-editor/run/runOverlay';
 import { stepNeighbours } from './stepOrder';
 import { useI18n } from '@/i18n/I18nProvider';
+import { nodeStateText } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 
@@ -672,7 +673,7 @@ export function NodeDetailsFrame({
               {headerNote}
               {run && (
                 <NodeStatusChip status={run.status} size="sm">
-                  {run.statusLabel}
+                  {run.hold ? nodeStateText(run, ts) : run.statusLabel}
                 </NodeStatusChip>
               )}
             </div>

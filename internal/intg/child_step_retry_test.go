@@ -502,14 +502,16 @@ func (r liveRun) read(t *testing.T, childRunID string) (api.DAGRunDetails, map[s
 	return body.DagRunDetails, nodes
 }
 
-// await waits until the named steps of the root run have ended with a status. A
-// step shows its status shortly before its finish time.
+// await waits until the named steps of the root run have a status. A step that ran
+// shows its end shortly before its finish time. One that never started has none.
 func (r liveRun) await(t *testing.T, status ir.NodeStatus, steps ...string) {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		_, nodes := r.read(t, "")
 		return !slices.ContainsFunc(steps, func(step string) bool {
-			return nodes[step].Status != api.NodeStatus(status) || nodes[step].FinishedAt == ""
+			node := nodes[step]
+			unsettled := status.IsDone() && node.StartedAt != "" && node.FinishedAt == ""
+			return node.Status != api.NodeStatus(status) || unsettled
 		})
 	}, 20*time.Second, 50*time.Millisecond)
 }

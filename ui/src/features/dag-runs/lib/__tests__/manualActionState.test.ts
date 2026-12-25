@@ -33,6 +33,23 @@ describe('getManualActionState', () => {
     });
   });
 
+  // A step on hold has not started to wait for its task, approval, or chat.
+  it('finds no action on a step on hold', () => {
+    const steps = [
+      { name: 'approve', approval: {} },
+      { name: 'task', humanTask: {} },
+      { name: 'chat', chat: true },
+    ] as DAGRunNode['step'][];
+    const state = getManualActionState({
+      status: Status.Waiting,
+      nodes: steps.map((step) => node(NodeStatus.OnHold, step)),
+    } as DAGRunDetails);
+
+    expect(state.waitingApprovalNodes).toEqual([]);
+    expect(state.waitingHumanTaskNodes).toEqual([]);
+    expect(state.waitingChatNodes).toEqual([]);
+  });
+
   // The approval gate of a chat step opens once its chat ends.
   it('finds chat steps that wait for a message, not for their approval', () => {
     const step = {

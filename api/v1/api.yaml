@@ -5984,6 +5984,41 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dag-runs/{name}/{dagRunId}/steps/{stepName}/hold:
+    put:
+      summary: "Hold or release a step"
+      description: "Puts a step that has not started on hold, or releases it (RFC 046). The step does not start until it is released, and the steps after it wait. Other steps go on. When nothing else is left to do, the DAG-run waits without a process, and a release resumes it. Repeating a request changes nothing. Needs the permission to run the DAG, and is audited."
+      operationId: "setDAGRunStepHold"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/StepName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetStepHoldRequest"
+      responses:
+        "200":
+          description: "The step is held or released"
+        "409":
+          description: "The step cannot be held or released now. The message tells why."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dag-runs/{name}/{dagRunId}/steps/{stepName}/end-chat:
     post:
       summary: "End the chat of a waiting chat step"
@@ -18847,7 +18882,10 @@ components:
           description: "Error of the failed step or the run, shortened; set on attention runs"
         waitingStep:
           type: string
-          description: "First step that waits, on a waiting run; absent when no step does, as while a resume is pending"
+          description: "First step that waits for a person, or else the first on hold, on a waiting run; absent when there is none, as while a resume is pending"
+        onHold:
+          type: boolean
+          description: "True when waitingStep is on hold: the run waits for no answer, but for a user to release the step"
         queue:
           type: string
           description: "Queue the run runs or waits in; set on active runs"
@@ -18910,6 +18948,33 @@ components:
           description: "The message, sent to the agent as written. At most 65,536 bytes."
       required:
         - message
+
+    SetStepHoldRequest:
+      type: object
+      description: "Request body for holding or releasing a step"
+      properties:
+        hold:
+          type: boolean
+          description: "True to put the step on hold, false to release it"
+          x-go-type: "*bool"
+        subDAGRunId:
+          type: string
+          description: "The ID of the sub DAG-run that holds the step, or empty for a step of the DAG-run itself"
+      required:
+        - hold
+
+    StepHold:
+      type: object
+      description: "Who put a step on hold, and when"
+      properties:
+        by:
+          type: string
+          description: "The name of the user, absent when it is unknown"
+        at:
+          type: string
+          description: "RFC 3339 timestamp"
+      required:
+        - at
 
     ChatStepActionResponse:
       type: object
@@ -22445,7 +22510,7 @@ components:
 
     NodeStatus:
       type: integer
-      enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+      enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       x-enum-varnames:
         - "NotStarted"
         - "Running"
@@ -22457,6 +22522,7 @@ components:
         - "Waiting"
         - "Rejected"
         - "Retrying"
+        - "OnHold"
       description: |
         Numeric status code indicating current node state:
         0: "Not started"
@@ -22469,12 +22535,15 @@ components:
         7: "Waiting for manual action"
         8: "Rejected"
         9: "Retrying"
+        10: "On hold until a user releases it"
 
     UpdateStepStatusRequest:
       type: object
       properties:
         status:
-          $ref: "#/components/schemas/NodeStatus"
+          allOf:
+            - $ref: "#/components/schemas/NodeStatus"
+          description: "Status to give the step. 10 (on hold) is refused: the hold endpoint holds a step."
         outputs:
           type: object
           description: |
@@ -22504,6 +22573,7 @@ components:
         - "waiting"
         - "rejected"
         - "retrying"
+        - "on_hold"
 
     SchedulerStatusResponse:
       type: object
@@ -24265,6 +24335,10 @@ components:
         retryRefusal:
           type: string
           description: "Why the failed step cannot be retried while the root DAG-run is running, in one sentence. Absent when it can be."
+        hold:
+          allOf:
+            - $ref: "#/components/schemas/StepHold"
+          description: "Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry."
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"

@@ -68,6 +68,33 @@ func (a *API) EndSubDAGRunStepChat(ctx context.Context, request api.EndSubDAGRun
 	return api.EndSubDAGRunStepChat200JSONResponse(chatStepActionResponse(request.SubDAGRunId, request.StepName, result)), nil
 }
 
+// SetDAGRunStepHold puts a step on hold or releases it.
+func (a *API) SetDAGRunStepHold(ctx context.Context, request api.SetDAGRunStepHoldRequestObject) (api.SetDAGRunStepHoldResponseObject, error) {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return nil, err
+	}
+	root := ir.NewDAGRunRef(request.Name, request.DagRunId)
+	workspaceName, err := a.workspaceNameForDAGRun(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
+		return nil, err
+	}
+	if request.Body.Hold == nil {
+		return nil, badRequest("hold is required")
+	}
+	target := chatstep.Target{
+		Root:        root,
+		SubDAGRunID: valueOf(request.Body.SubDAGRunId),
+		Step:        request.StepName,
+	}
+	if _, err := a.chatStepService(ctx).SetHold(a.withEventContext(ctx), target, *request.Body.Hold, chatActor(ctx)); err != nil {
+		return nil, chatActionError(err)
+	}
+	return api.SetDAGRunStepHold200Response{}, nil
+}
+
 func chatStepActionResponse(dagRunID, stepName string, result chatstep.Result) api.ChatStepActionResponse {
 	return api.ChatStepActionResponse{
 		DagRunId: dagRunID, StepName: stepName, Resumed: result.Resumed, WorkerWait: toDAGRunCondition(result.WorkerWait),
@@ -98,6 +125,7 @@ func (a *API) chatStepService(ctx context.Context) *chatstep.Service {
 	return &chatstep.Service{
 		DAGRunRepository: a.dagRunRepository,
 		ProcRepository:   a.procRepository,
+		Owner:            &a.dagRunMgr,
 		Resumer:          apiChatResumer{a},
 		Watches:          a.resumeWatches(ctx),
 		Authorize:        a.requireDAGRunStatusExecute,
@@ -128,9 +156,10 @@ func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.D
 
 // chatActionError maps an error of a chat action to its response: 404 for a
 // missing run or step, 409 for a run or step that does not wait for the
-// action and for a missing worker that the run cannot wait for, 503 for a
-// resume that no scheduler would take, and 400 for an action that the step
-// refuses. Other errors, such as a refused permission, pass through.
+// action and for a missing worker that the run cannot wait for, 502 for a
+// running run that did not answer, 503 for a resume that no scheduler would
+// take, and 400 for an action that the step refuses. Other errors, such as a
+// refused permission, pass through.
 func chatActionError(err error) error {
 	wait, waits := errors.AsType[*pathresume.WorkerWait](err)
 	switch {
@@ -140,6 +169,8 @@ func chatActionError(err error) error {
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Nothing was saved: " + wait.Error()}
 	case errors.Is(err, chatstep.ErrRunNotFound), errors.Is(err, chatstep.ErrStepNotFound):
 		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
+	case errors.Is(err, chatstep.ErrPending):
+		return &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: err.Error()}
 	case errors.Is(err, queue.ErrRetryStaleLatest):
 		return staleManualResumeError()
 	case errors.Is(err, queue.ErrNoScheduler):

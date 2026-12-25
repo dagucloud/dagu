@@ -546,7 +546,7 @@ func resumeOwed(status *ir.DAGRunStatus, watch dagrun.ResumeWatch) bool {
 		return false
 	}
 	node, err := status.NodeByName(watch.Step)
-	return err == nil && node.Status != ir.NodeWaiting
+	return err == nil && !node.Status.IsWaiting()
 }
 
 // humanStepsReady reports whether the run of watch goes on now that the
@@ -559,7 +559,7 @@ func humanStepsReady(status *ir.DAGRunStatus, watch dagrun.ResumeWatch) bool {
 		return humantask.ApprovalResumeReady(status)
 	}
 	// A sub-run resumes only after every manual step is resolved.
-	return !slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Status == ir.NodeWaiting })
+	return !slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Status.IsWaiting() })
 }
 
 // ignoreStale drops the error of a run that changed since it was read, which

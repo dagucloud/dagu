@@ -88,6 +88,8 @@ func init() {
 	rootCmd.AddCommand(cmd.Identity())
 	rootCmd.AddCommand(cmd.HumanTask())
 	rootCmd.AddCommand(cmd.Chat())
+	rootCmd.AddCommand(cmd.Hold())
+	rootCmd.AddCommand(cmd.Release())
 	rootCmd.AddCommand(cmd.Secret())
 	rootCmd.AddCommand(cmd.Browser())
 	rootCmd.AddCommand(cmd.Computer())

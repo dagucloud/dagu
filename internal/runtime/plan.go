@@ -211,6 +211,8 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 		return nil, err
 	}
 	resetStepRetryNode(targetNode, template, targetNode.State().Status == ir.NodeRetrying)
+	// Whoever retries this very step wants it to run.
+	targetNode.setHold(nil)
 	if opts.BypassPreconditions {
 		targetNode.SetBypassPreconditions(true)
 	}
@@ -644,6 +646,7 @@ func (p *Plan) runGraph(ctx context.Context) *runGraph {
 	}
 	steps := make(map[int]graphStep, len(p.nodes))
 	state := make(map[int]stepState, len(p.nodes))
+	var held []int
 	for _, node := range p.nodes {
 		steps[node.id] = graphStep{
 			name:              node.Name(),
@@ -652,17 +655,35 @@ func (p *Plan) runGraph(ctx context.Context) *runGraph {
 			router:            node.Step().Router,
 			continueOnSkipped: node.ContinueOn().Skipped,
 		}
-		if s := node.State(); s.Status != ir.NodeNotStarted {
+		s := node.State()
+		if s.Hold != nil {
+			held = append(held, node.id)
+		}
+		// A step on hold has not started.
+		if s.Status != ir.NodeNotStarted && s.Status != ir.NodeOnHold {
 			kept := s.StartedAt.IsZero() && (s.Status == ir.NodeAborted || s.Status == ir.NodeSkipped)
 			state[node.id] = stepState{started: !kept, kept: kept, outcome: nodeOutcome(ctx, node), notRoutedBy: s.NotRoutedBy}
 		}
 	}
 	p.graph = newRunGraph(steps, state)
+	for _, id := range held {
+		p.graph.hold(id, true)
+	}
 	return p.graph
 }
 
+// hold puts a step that has not started on hold, or releases it when hold is nil.
+func (p *Plan) hold(ctx context.Context, node *Node, hold *ir.StepHold) {
+	graph := p.runGraph(ctx)
+	graph.hold(node.id, hold != nil)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	node.setHold(hold)
+	node.showBlocked(graph.state[node.id])
+}
+
 // showBlocked shows the given steps that the graph blocks as aborted or skipped,
-// all at once to a reader of the plan.
+// and those that it holds as on hold, all at once to a reader of the plan.
 func (p *Plan) showBlocked(ids []int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -738,7 +759,7 @@ func (p *Plan) isCancelRequested() bool {
 type PlanNodeStates struct {
 	HasRunning    bool
 	HasRetrying   bool
-	HasWaiting    bool
+	HasWaiting    bool // a step waits for a person or is on hold
 	HasNotStarted bool
 	HasRejected   bool
 	HasFailed     bool
@@ -762,7 +783,7 @@ func (p *Plan) NodeStates() PlanNodeStates {
 			states.HasRunning = true
 		case ir.NodeRetrying:
 			states.HasRetrying = true
-		case ir.NodeWaiting:
+		case ir.NodeWaiting, ir.NodeOnHold:
 			states.HasWaiting = true
 		case ir.NodeNotStarted:
 			states.HasNotStarted = true
@@ -779,13 +800,13 @@ func (p *Plan) NodeStates() PlanNodeStates {
 	return states
 }
 
-// StepNames returns the names of the steps with the given status.
-func (p *Plan) StepNames(status ir.NodeStatus) []string {
+// StepNames returns the names of the steps with one of the given statuses.
+func (p *Plan) StepNames(statuses ...ir.NodeStatus) []string {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	var names []string
 	for _, node := range p.nodes {
-		if node.State().Status == status {
+		if slices.Contains(statuses, node.State().Status) {
 			names = append(names, node.Name())
 		}
 	}

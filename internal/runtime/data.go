@@ -62,6 +62,8 @@ type NodeState struct {
 	Epoch int
 	// RetryQueued reports that the node has ended and waits to run again.
 	RetryQueued bool
+	// Hold keeps the node from starting until a person releases or retries it.
+	Hold *ir.StepHold
 	// RetriedAt is the time when the node was retried last time.
 	RetriedAt time.Time
 	// DoneCount is the number of times the node was executed.
@@ -967,16 +969,17 @@ func (d *Data) ClearState(s ir.Step) {
 }
 
 // clearStateForRetry resets the step for another execution but keeps its
-// push-back context. A retry re-runs the step within the same push-back cycle,
-// so the reviewer feedback still applies. What the earlier attempts spent on
-// models stays, as the run still spent it, and a step with nodes keeps the
-// records of the nodes it ran on.
+// push-back context and its hold. A retry re-runs the step within the same
+// push-back cycle, so the reviewer feedback still applies. What the earlier
+// attempts spent on models stays, as the run still spent it, and a step with
+// nodes keeps the records of the nodes it ran on.
 func (d *Data) clearStateForRetry(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
 	previous := d.inner.State
 	d.inner.State = NodeState{
+		Hold:                   previous.Hold,
 		ApprovalIteration:      previous.ApprovalIteration,
 		PushBackInputs:         previous.PushBackInputs,
 		PushBackHistory:        previous.PushBackHistory,
@@ -1011,6 +1014,12 @@ func (d *Data) endConversation(at time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.Chat = &ir.NodeChat{EndedAt: stringutil.FormatTime(at)}
+}
+
+func (d *Data) setHold(hold *ir.StepHold) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Hold = hold
 }
 
 func (d *Data) setEpoch(epoch int) {

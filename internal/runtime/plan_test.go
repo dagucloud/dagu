@@ -403,6 +403,34 @@ func TestStepRetryPlan_KeepsPushBackContext(t *testing.T) {
 	require.Equal(t, state.PushBackHistory, retried.PushBackHistory)
 }
 
+// Only the retry of a held step itself removes its hold.
+func TestRetryKeepsHolds(t *testing.T) {
+	t.Parallel()
+	dag := &ir.DAG{Steps: []ir.Step{{Name: "A"}, {Name: "B", Depends: []string{"A"}}, {Name: "C", Depends: []string{"B"}}}}
+	for step, want := range map[string][]string{"": {"B", "C"}, "A": {"B", "C"}, "B": {"C"}} {
+		held := runtime.NodeState{Status: ir.NodeAborted, Hold: &ir.StepHold{By: "alice"}}
+		nodes := []*runtime.Node{
+			runtime.NodeWithData(runtime.NodeData{Step: dag.Steps[0], State: runtime.NodeState{Status: ir.NodeFailed}}),
+			runtime.NodeWithData(runtime.NodeData{Step: dag.Steps[1], State: held}),
+			runtime.NodeWithData(runtime.NodeData{Step: dag.Steps[2], State: held}),
+		}
+		var err error
+		if step == "" {
+			_, err = runtime.CreateRetryPlan(t.Context(), dag, nodes...)
+		} else {
+			_, err = runtime.CreateStepRetryPlanWithOptions(dag, nodes, step, runtime.StepRetryPlanOptions{IncludeDownstream: true})
+		}
+		require.NoError(t, err)
+		var got []string
+		for _, node := range nodes {
+			if node.State().Hold != nil {
+				got = append(got, node.Name())
+			}
+		}
+		require.Equal(t, want, got, "retry of %q", step)
+	}
+}
+
 func TestRetryPlan_ResetHumanTaskUsesTemplate(t *testing.T) {
 	t.Parallel()
 

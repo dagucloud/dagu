@@ -48,6 +48,8 @@ func TestSendChatMessageRefused(t *testing.T) {
 
 	running := waitingChatNode(nil)
 	running.Status = ir.NodeRunning
+	held := waitingChatNode(nil)
+	held.Status = ir.NodeOnHold
 	ended := waitingChatNode(nil)
 	require.NoError(t, dagrun.EndChat(ended, "alice", "u-1", time.Now()))
 	gate := waitingChatNode(&ir.ApprovalConfig{})
@@ -60,6 +62,7 @@ func TestSendChatMessageRefused(t *testing.T) {
 		want    error
 	}{
 		{"during a turn", running, "hi", dagrun.ErrChatNotWaiting},
+		{"on hold", held, "hi", dagrun.ErrChatNotWaiting},
 		{"after the chat ended", ended, "hi", dagrun.ErrChatNotWaiting},
 		{"not a chat step", gate, "hi", dagrun.ErrNotChatStep},
 		{"empty", waitingChatNode(nil), " \n", dagrun.ErrInvalidChatMessage},

@@ -383,6 +383,7 @@ const UNFINISHED_NODE: ReadonlySet<NodeStatus> = new Set([
   NodeStatus.Running,
   NodeStatus.Retrying,
   NodeStatus.Waiting,
+  NodeStatus.OnHold,
 ]);
 
 /**

@@ -52,7 +52,7 @@ import {
   getLogStepMessage,
 } from '@/lib/executor-utils';
 import { isHarnessStep } from '@/lib/harness-step';
-import { isActiveNodeStatus, nodeStatusText } from '@/lib/status-utils';
+import { isActiveNodeStatus, nodeStateText } from '@/lib/status-utils';
 import { statusClasses, toneClasses } from '@/lib/statusPalette';
 import { nodesToRetry } from '@/lib/nodeRuns';
 import { cn } from '@/lib/utils';
@@ -123,7 +123,7 @@ function StatusChip({ node }: { node: ApiNode }) {
         decorative
         className="h-1.5 w-1.5"
       />
-      {ts(nodeStatusText(node.status))}
+      {nodeStateText(node, ts)}
     </span>
   );
 }

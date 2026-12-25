@@ -659,6 +659,19 @@ func NormalizeDAGRunConditions(status *DAGRunStatus) {
 	status.Conditions = nil
 }
 
+// AbortHeld shows the steps that a DAG-run left on hold as aborted once the run
+// is over. They keep their hold for a retry of the run.
+func AbortHeld(status *DAGRunStatus) {
+	if !status.Status.IsTerminal() {
+		return
+	}
+	for _, node := range status.Nodes {
+		if node != nil && node.Status == NodeOnHold {
+			node.Status = NodeAborted
+		}
+	}
+}
+
 // ScheduleWindow returns the window the run's schedule slot owns.
 func (st *DAGRunStatus) ScheduleWindow() ScheduleWindow {
 	return ScheduleWindow{

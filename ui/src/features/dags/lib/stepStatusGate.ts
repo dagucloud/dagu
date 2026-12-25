@@ -60,6 +60,47 @@ export function canChangeStepStatus(
 
 type Run = components['schemas']['DAGRunDetails'];
 
+/** The step that runs the agent of an agent DAG. */
+const AGENT_RUN_STEP = '__agent__';
+
+export type StepHoldAction = 'hold' | 'release';
+
+export const STEP_HOLD_LABELS: Record<StepHoldAction, string> = {
+  hold: 'Hold',
+  release: 'Release',
+};
+
+/** What each action does, as a tooltip. */
+export const STEP_HOLD_EFFECTS: Record<StepHoldAction, string> = {
+  hold: 'The step does not start until it is released. Other steps go on.',
+  release: 'The step can start again.',
+};
+
+/**
+ * What a person can do with a step that has not started. Undefined for any other
+ * step, a handler, and a step of a run that is on a worker, of an agent DAG, or
+ * not live.
+ */
+export function stepHoldAction(
+  run: (Partial<Run> & Pick<Run, 'status'>) | null,
+  node: Node,
+  p: { runDags: boolean }
+): StepHoldAction | undefined {
+  const live = run?.status === Status.Running || run?.status === Status.Waiting;
+  const local = !run?.workerId || run.workerId === 'local';
+  if (
+    !p.runDags ||
+    !live ||
+    !local ||
+    !run?.nodes?.some((n) => n.step.name === node.step.name) ||
+    run.nodes.some((n) => n.step.name === AGENT_RUN_STEP)
+  ) {
+    return undefined;
+  }
+  if (node.hold) return 'release';
+  return node.status === NodeStatus.NotStarted ? 'hold' : undefined;
+}
+
 /**
  * Tells whether a surface offers 'Retry step' for a step, and whether it can
  * start now. While the root run runs, only a failed step can, and the server

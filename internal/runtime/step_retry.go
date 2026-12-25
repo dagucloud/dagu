@@ -338,6 +338,8 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 	switch {
 	case r.isCanceled() || plan.isCancelRequested() || ctx.Err() != nil:
 		refusal, blocker = dagrun.RefusedStopping, ""
+	case cmd.SetsHold() && node != nil && !plan.IsAgent():
+		return nil, r.answerHold(ctx, plan, node, cmd, enqueue)
 	case !cmd.Reruns():
 		refusal = dagrun.RefusedUnsupported
 	case refusal != "":
@@ -368,6 +370,25 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 		return nil, err
 	}
 	return node, nil
+}
+
+// answerHold puts node on hold or releases it as cmd asks, answers cmd, and
+// queues a released step that can start.
+func (r *Runner) answerHold(ctx context.Context, plan *Plan, node *Node, cmd dagrun.Command, enqueue func(*Node)) error {
+	current := node.State().Hold
+	hold, refusal := cmd.Hold(current, node.Status() != ir.NodeNotStarted || node.retryOf != ir.NodeNotStarted)
+	if refusal != "" {
+		return r.saveAnswer(ctx, cmd, refusal, "")
+	}
+	plan.hold(ctx, node, hold)
+	if err := r.saveAnswer(ctx, cmd, "", ""); err != nil {
+		plan.hold(ctx, node, current)
+		return err
+	}
+	if plan.runGraph(ctx).state[node.id].ready {
+		enqueue(node)
+	}
+	return nil
 }
 
 // dropStepRetry ends a queued retry that did not start. It gives node back its

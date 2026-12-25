@@ -29,6 +29,8 @@ type graphVariant struct {
 	// routers is the number of steps, from the first, that route each step
 	// that depends on them.
 	routers int
+	// held is the set of steps on hold.
+	held int
 }
 
 func (v graphVariant) steps() map[int]graphStep {
@@ -59,16 +61,39 @@ func (v graphVariant) steps() map[int]graphStep {
 	return steps
 }
 
+// repeats reports whether another variant makes the same graph: a step without
+// edges comes before one that has some, or an option is set where it changes
+// nothing.
+func (v graphVariant) repeats() bool {
+	steps := v.steps()
+	joins, alone := false, false
+	for id := range graphSteps {
+		step := steps[id]
+		joins = joins || len(step.deps) > 1
+		edgeless := len(step.deps)+len(step.dependents) == 0
+		if alone && !edgeless {
+			return true
+		}
+		alone = alone || edgeless
+		if step.continueOnSkipped && len(step.deps) == 0 {
+			return true
+		}
+	}
+	return v.reversed && !joins || v.routers > 0 && len(steps[v.routers-1].dependents) == 0
+}
+
 // copyGraph returns a graph in the state of g that can change on its own.
 func copyGraph(g *runGraph) *runGraph {
 	c := *g
 	c.state = maps.Clone(g.state)
+	c.held = maps.Clone(g.held)
 	return &c
 }
 
 // stepKey and runKey are the state of a step and of a run as comparable values.
 type stepKey struct {
 	started, ready     bool
+	held               bool
 	outcome, blockedBy stepOutcome
 	notRoutedBy        string
 }
@@ -76,7 +101,7 @@ type stepKey struct {
 type runKey [graphSteps]stepKey
 
 func keyOf(s stepState) stepKey {
-	return stepKey{s.started, s.ready, s.outcome, s.blockedBy, strings.Join(s.notRoutedBy, ",")}
+	return stepKey{s.started, s.ready, s.held, s.outcome, s.blockedBy, strings.Join(s.notRoutedBy, ",")}
 }
 
 // startReady starts every step that can start and returns the state of the run.
@@ -122,7 +147,7 @@ func routersOf(g *runGraph, step graphStep) []string {
 
 // wantState is the rule for a step that has not started. The first step before
 // it that has not ended, or whose end blocks it, decides. When there is none,
-// routing does.
+// routing does, and then a hold.
 func wantState(g *runGraph, id int) stepState {
 	step := g.steps[id]
 	want := stepState{}
@@ -135,7 +160,8 @@ func wantState(g *runGraph, id int) stepState {
 	} else if want.notRoutedBy = routersOf(g, step); len(want.notRoutedBy) > 0 {
 		want.blockedBy = outcomeNotRouted
 	} else {
-		want.ready = true
+		want.held = g.held[id]
+		want.ready = !want.held
 	}
 	want.outcome = blockedEnd[want.blockedBy]
 	if step.continueOnSkipped && (want.blockedBy == outcomeSkipped || want.blockedBy == outcomeNotRouted) {
@@ -228,6 +254,23 @@ func (r *graphRun) retry(g *runGraph, id int) {
 	}
 }
 
+// hold checks that putting the step id on hold, or releasing it, in any state of
+// the run changes no other step, and leaves the run as if it had been so from the
+// start, which is a state that the run want reaches.
+func (r *graphRun) hold(id int, held bool, want *graphRun) {
+	for _, g := range r.reached {
+		if g.state[id].started {
+			continue
+		}
+		changed := copyGraph(g)
+		changed.hold(id, held)
+		for other := range graphSteps {
+			r.check(other == id || keyOf(changed.state[other]) == keyOf(g.state[other]), g, "hold=%t of %d changed %d", held, id, other)
+		}
+		r.check(want.reached[startReady(changed)] != nil, changed, "hold=%t of %d left a trace of the time before", held, id)
+	}
+}
+
 // The laws of the graph hold in every state that a run of a small graph can
 // reach, with every way for each step to end, in every order:
 //
@@ -236,14 +279,19 @@ func (r *graphRun) retry(g *runGraph, id int) {
 //   - A failed step can run again until a step after it starts.
 //   - A failed step that runs again leaves the run as if it had never failed, and
 //     one that cannot start again leaves it as if nobody had asked.
+//   - A step on hold does not start, and neither do the steps after it. Once
+//     released, it leaves the run as if nobody had held it.
 //
 // The graph sees a failure that continue_on covers as a success, and a step that
 // repeats as one that has not ended.
 func TestRunGraphLaws(t *testing.T) {
 	t.Parallel()
 
-	explore := func(v graphVariant) {
+	explore := func(v graphVariant) *graphRun {
 		start := newRunGraph(v.steps(), map[int]stepState{})
+		for id := range graphSteps {
+			start.hold(id, v.held>>id&1 == 1)
+		}
 		r := &graphRun{T: t, variant: v, reached: map[runKey]*runGraph{startReady(start): start}}
 		for id := graphSteps - 1; id >= 0; id-- {
 			for _, next := range start.steps[id].dependents {
@@ -272,13 +320,25 @@ func TestRunGraphLaws(t *testing.T) {
 				}
 			}
 		}
+		return r
 	}
 	for edges := range 1 << (graphSteps * (graphSteps - 1) / 2) {
 		for _, reversed := range []bool{false, true} {
 			// The first step is never blocked, and nothing depends on the last one.
 			for _, tolerant := range []int{0b0000, 0b0010, 0b0100, 0b0110} {
 				for routers := range 3 {
-					explore(graphVariant{edges: edges, reversed: reversed, tolerant: tolerant, routers: routers})
+					v := graphVariant{edges: edges, reversed: reversed, tolerant: tolerant, routers: routers}
+					if v.repeats() {
+						continue
+					}
+					released := explore(v)
+					// The order of the dependencies and a hold do not meet.
+					for id := 1; id < graphSteps && !reversed; id++ {
+						v.held = 1 << id
+						held := explore(v)
+						held.hold(id, false, released)
+						released.hold(id, true, held)
+					}
 				}
 			}
 		}

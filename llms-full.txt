@@ -2574,6 +2574,17 @@ A retried step with `nodes` runs again only on the nodes that did not succeed, k
 
 While the run is still running, `--step` retries a failed step in the same attempt, then the steps that its failure blocked; other steps are not touched. The command returns once the run accepts the retry, and fails with one sentence when it refuses: a later step already used the result (named), the failure was already retried, the run is stopping, or the run is on a worker. Without `--step`, `dagu retry` needs a finished run. The same retry is **Retry step** in the UI, `POST /dag-runs/{name}/{dagRunId}/retry` with `stepName` over REST, and `action=retry` over MCP; for a step of a child run, add the child's run ID (`--sub-run-id`, `subDAGRunId`). Pass the step's `failureId` over REST or MCP so that a repeated request runs the step once. Fix the cause first: earlier side effects remain. A step of a child run that has ended can be retried too, at any depth: only that child runs again, and the parallel step that called it keeps the results of its other children. The retry is refused when the step that called the child does not meet its preconditions now, unless you pass `--bypass-preconditions`.
 
+### dagu hold and dagu release
+
+Keep a step that has not started from starting, and let it start again:
+
+```sh
+dagu hold    --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+dagu release --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+```
+
+The run must be running or waiting. The status of the step is `on_hold` once the run reaches it. The steps after it wait, and other steps go on. When nothing else is left to do, the run waits without a process, and `dagu release` continues it in the foreground, or leaves it to the scheduler when its queue is configured. As after an approval, failed and aborted steps of other branches then run again too. A release before the run reaches the step leaves no trace. A retry of the run or of an earlier step, automatic or manual, keeps the hold. A retry of the held step itself removes it and runs the step. Refused with one sentence: a step that has started, a run that has ended, a handler, a step of an agent DAG, and a run on a worker. The same is **Hold** and **Release** on a step in the UI, and `PUT /dag-runs/{name}/{dagRunId}/steps/{stepName}/hold` with `{"hold": true}` or `{"hold": false}` over REST. MCP has no action for it; `dagu_read target=run` shows `hold` on a held step.
+
 ### dagu human-task complete
 
 Complete a waiting human task in a root DAG run. The run may be local or distributed, but the command operates on the local Dagu data store.

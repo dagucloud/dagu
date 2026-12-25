@@ -247,7 +247,7 @@ func hasWaitingNodes(nodes []*ir.Node) bool {
 func countWaitingNodes(nodes []*ir.Node) int {
 	count := 0
 	for _, node := range nodes {
-		if node != nil && node.Status == ir.NodeWaiting {
+		if node != nil && node.Status.IsWaiting() {
 			count++
 		}
 	}
@@ -273,7 +273,7 @@ func hasRetryableNode(nodes []*ir.Node) bool {
 		case ir.NodeFailed, ir.NodeRetrying, ir.NodeAborted, ir.NodeRejected:
 			return true
 		case ir.NodeNotStarted, ir.NodeRunning, ir.NodeSucceeded, ir.NodeSkipped,
-			ir.NodeWaiting, ir.NodePartiallySucceeded:
+			ir.NodeWaiting, ir.NodeOnHold, ir.NodePartiallySucceeded:
 		}
 	}
 	return false
@@ -326,7 +326,7 @@ func hasPendingPushBack(nodes []*ir.Node) bool {
 // because every dependency lets it proceed and routing routes it (Spec 040).
 func nodeRunnable(node *ir.Node, byName map[string]*ir.Node) bool {
 	decided, notRoutedBy := nodeDecided(node, byName)
-	return decided && notRoutedBy == nil
+	return decided && notRoutedBy == nil && node.Hold == nil
 }
 
 // nodeDecided reports whether the dependencies of a not-started step decide
@@ -420,7 +420,7 @@ func dependencyAllowsRun(dep *ir.Node) bool {
 	case ir.NodeSkipped:
 		return dep.SkippedByRetry || dep.SkippedByNodeList || dep.Step.ContinueOn.Skipped
 	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeFailed, ir.NodeAborted,
-		ir.NodeWaiting, ir.NodeRejected, ir.NodeRetrying:
+		ir.NodeWaiting, ir.NodeOnHold, ir.NodeRejected, ir.NodeRetrying:
 		return false
 	}
 	return false

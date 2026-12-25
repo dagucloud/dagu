@@ -2259,6 +2259,15 @@ func TestNormalizeRunDetailsDescribesWaitingSteps(t *testing.T) {
 					Status:      daguapi.NodeStatusWaiting,
 					StatusLabel: "waiting",
 				},
+				{
+					// A step on hold has not opened its task yet.
+					Step: daguapi.Step{
+						Name:      "held",
+						HumanTask: &daguapi.HumanTaskConfig{Prompt: "Confirm the rollout"},
+					},
+					Status:      daguapi.NodeStatusOnHold,
+					StatusLabel: "on_hold",
+				},
 			},
 		},
 	}
@@ -2278,6 +2287,7 @@ func TestNormalizeRunDetailsDescribesWaitingSteps(t *testing.T) {
 		"input":    approvalInput,
 		"required": approvalInput,
 	}, steps[2]["approval"])
+	require.NotContains(t, steps[3], "humanTask")
 }
 
 // A run whose human-task input was accepted still reports itself as waiting
@@ -2366,6 +2376,7 @@ func TestHasWaitingStep(t *testing.T) {
 	}{
 		{name: "open human task", nodes: []daguapi.Node{answered, waitingHumanTask}, want: true},
 		{name: "open approval gate", nodes: []daguapi.Node{answered, waitingApproval}, want: true},
+		{name: "step on hold", nodes: []daguapi.Node{answered, {Status: daguapi.NodeStatusOnHold}}, want: true},
 		// The run still reports itself as waiting here, but it resumes on its
 		// own once the retry is queued, so there is nobody to prompt.
 		{name: "answered with resume not yet queued", nodes: []daguapi.Node{answered}, want: false},

@@ -440,7 +440,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 		if handlerNode != nil {
 			// Set DAG_WAITING_STEPS environment variable
-			waitingSteps := strings.Join(plan.StepNames(ir.NodeWaiting), ",")
+			waitingSteps := strings.Join(plan.StepNames(ir.NodeWaiting, ir.NodeOnHold), ",")
 
 			logger.Info(handlerCtx, "Executing onWait handler",
 				slog.String("waitingSteps", waitingSteps),
@@ -686,7 +686,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
-			r.processCompletedNode(ctx, plan, node, enqueue)
+			held := r.processCompletedNode(ctx, plan, node, enqueue)
+			// The next write can be as far away as the end of a running step,
+			// and a process that dies before it would leave the step as not
+			// reached.
+			if held != nil && running > 0 {
+				r.report(ctx, progressCh, held)
+			}
 
 		case req := <-r.commands:
 			node, err := r.answerCommand(ctx, plan, req.cmd, queued, enqueue)
@@ -796,11 +802,12 @@ func isUnsettledFailureState(state NodeState) bool {
 }
 
 // processCompletedNode records how node ended and settles the steps that this
-// decides: it queues those that can start and shows why the others never will.
-// Every end of a node reaches the graph here.
-func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
+// decides: it queues those that can start and shows why the others do not.
+// Every end of a node reaches the graph here. held is a step that the run
+// reached and that is on hold, if any.
+func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) (held *Node) {
 	if r.isCanceled() {
-		return
+		return nil
 	}
 	graph := plan.runGraph(ctx)
 	decided := graph.finish(node.id, nodeOutcome(ctx, node), node.State().NotRoutedBy)
@@ -815,12 +822,17 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 			)
 			enqueue(next)
 		} else {
-			logger.Debug(ctx, "Step will not start",
+			if graph.state[id].held {
+				held = next
+			}
+			logger.Debug(ctx, "Step does not start",
 				tag.Step(next.Name()),
+				tag.Status(next.Status().String()),
 				tag.Error(next.Error()),
 			)
 		}
 	}
+	return held
 }
 
 func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) {
@@ -2007,7 +2019,7 @@ func nodeOutcome(ctx context.Context, node *Node) stepOutcome {
 		return outcomeAborted
 	case ir.NodeRejected:
 		return outcomeRejected
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
 		return outcomeNone
 	}
 	return outcomeNone
@@ -2320,7 +2332,7 @@ func (r *Runner) countEnd(status ir.NodeStatus, n int) {
 		r.metrics.skippedNodes += n
 	case ir.NodeAborted:
 		r.metrics.canceledNodes += n
-	case ir.NodeWaiting, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
+	case ir.NodeWaiting, ir.NodeOnHold, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
 		// Waiting nodes are counted when they complete after manual input.
 		// NotStarted/Running should not happen at this point.
 	}
