@@ -588,11 +588,8 @@ func referenceByTopic(topic string) (referenceResource, bool) {
 }
 
 // promptNamespace returns the namespace a prompt names and the text that passes
-// it to a tool call; without namespaces, it returns neither.
-func promptNamespace(req *mcpsdk.GetPromptRequest, namespaces bool) (namespaceRef, string) {
-	if !namespaces {
-		return namespaceRef{}, ""
-	}
+// it to a tool call.
+func promptNamespace(req *mcpsdk.GetPromptRequest) (namespaceRef, string) {
 	name := req.Params.Arguments[fieldNamespace]
 	if name == "" {
 		name = req.Params.Arguments[legacyFieldNamespace]
@@ -604,62 +601,62 @@ func promptNamespace(req *mcpsdk.GetPromptRequest, namespaces bool) (namespaceRe
 	return ref, ", namespace=" + ref.name
 }
 
-func promptCreateDAG(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptCreateDAG(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	goal := strings.TrimSpace(req.Params.Arguments["goal"])
 	if goal == "" {
 		goal = "Create a Dagu DAG from the user's request."
 	}
-	_, namespace := promptNamespace(req, namespaces)
+	_, namespace := promptNamespace(req)
 	return promptResult("Create a Dagu DAG", "Use dagu://reference/authoring. Draft a YAML spec for this goal: "+goal+"\n\nCall dagu_change with mode=preview"+namespace+" first. Apply only when the user wants the file written.")
 }
 
-func promptEditDAG(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptEditDAG(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	name := strings.TrimSpace(req.Params.Arguments["name"])
 	change := strings.TrimSpace(req.Params.Arguments["change"])
 	if change == "" {
 		change = "Apply the requested DAG edit."
 	}
-	ref, namespace := promptNamespace(req, namespaces)
+	ref, namespace := promptNamespace(req)
 	return promptResult("Edit a Dagu DAG", "Read "+ref.scopeURI(dagSpecURI(name))+", make only this change: "+change+"\n\nValidate with dagu_change mode=preview"+namespace+". Apply only when the user wants the edit written.")
 }
 
 // promptWikiPage returns the URI of the page a Wiki prompt names, and the
 // text that passes its namespace and path to dagu_change.
-func promptWikiPage(req *mcpsdk.GetPromptRequest, namespaces bool) (string, string) {
+func promptWikiPage(req *mcpsdk.GetPromptRequest) (string, string) {
 	path := strings.TrimSpace(req.Params.Arguments["path"])
-	ref, namespace := promptNamespace(req, namespaces)
+	ref, namespace := promptNamespace(req)
 	space := wikiSpace{name: ref.namespaceName()}
 	return space.pageURI(space.name, path), strings.TrimPrefix(namespace, ", ") + ", path=" + path
 }
 
-func promptCreateWikiPage(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptCreateWikiPage(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	goal := strings.TrimSpace(req.Params.Arguments["goal"])
 	if goal == "" {
 		goal = "Create the Wiki page requested by the user."
 	}
-	_, fields := promptWikiPage(req, namespaces)
+	_, fields := promptWikiPage(req)
 	return promptResult(
 		"Create a Dagu Wiki page",
 		"Draft Markdown for this goal: "+goal+"\n\nCall dagu_change with mode=preview, type=upsert_wiki_page, "+strings.TrimPrefix(fields, ", ")+", and content set to the complete drafted Markdown. Apply only when the user wants the page written.",
 	)
 }
 
-func promptEditWikiPage(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptEditWikiPage(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	change := strings.TrimSpace(req.Params.Arguments["change"])
 	if change == "" {
 		change = "Apply the requested Wiki page edit."
 	}
-	uri, fields := promptWikiPage(req, namespaces)
+	uri, fields := promptWikiPage(req)
 	return promptResult(
 		"Edit a Dagu Wiki page",
 		"Read "+uri+", preserve unrelated content, and make only this change: "+change+"\n\nCall dagu_change with mode=preview, type=upsert_wiki_page, "+strings.TrimPrefix(fields, ", ")+", and content set to the complete edited Markdown. Apply only when the user wants the edit written.",
 	)
 }
 
-func promptDebugRun(req *mcpsdk.GetPromptRequest, namespaces bool) *mcpsdk.GetPromptResult {
+func promptDebugRun(req *mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult {
 	name := strings.TrimSpace(req.Params.Arguments["name"])
 	dagRunID := strings.TrimSpace(req.Params.Arguments["dagRunId"])
-	ref, namespace := promptNamespace(req, namespaces)
+	ref, namespace := promptNamespace(req)
 	runURI := ref.scopeURI(runURI(name, dagRunID))
 	logsURI := ref.scopeURI(runLogsURI(name, dagRunID))
 	return promptResult("Debug a Dagu run", "Read "+runURI+" and "+logsURI+". Identify the failing step, summarize the likely cause, and propose the smallest next action. Use dagu_execute action=retry or action=stop"+namespace+" only when the user asks for it.")

@@ -509,8 +509,8 @@ func HostOf(cfg *config.Config) owner.Host {
 	}
 }
 
-// namespaceOf returns the namespace of the sandboxes of a run. With
-// namespaces off, every run is in the default one.
+// namespaceOf returns the namespace of the sandboxes of a run, the default
+// one when the run names none.
 func namespaceOf(rCtx runtime.Context) owner.Namespace {
 	return owner.Namespace{ID: rCtx.NamespaceID, Name: cmp.Or(rCtx.Namespace, namespace.DefaultName)}
 }

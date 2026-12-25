@@ -38,11 +38,11 @@ const (
 // tools from the saved catalog only to developers, and no secret to
 // anyone. A user without the namespace sees none of it.
 func TestReadConnections(t *testing.T) {
-	svc, store := newConnectionReadFixture(t)
+	svc, store, opsID := newConnectionReadFixture(t)
 	opsRole := func(role auth.Role) context.Context {
 		return auth.WithUser(context.Background(), &auth.User{
-			ID: "cloud:" + string(role), Username: string(role), Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
-			WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: role}}},
+			ID: "cloud:" + string(role), Username: string(role), Role: auth.RoleNone, AuthProvider: auth.AuthProviderCloud,
+			NamespaceGrants: []auth.NamespaceGrant{{NamespaceID: opsID, Role: role}},
 		})
 	}
 	viewer, developer := opsRole(auth.RoleViewer), opsRole(auth.RoleDeveloper)
@@ -65,7 +65,7 @@ func TestReadConnections(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	failed, listed := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnections, "query": "perPage=10"})
+	failed, listed := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnections, "namespace": "ops", "query": "perPage=10"})
 	require.False(t, failed, listed)
 	items := listed["data"].(map[string]any)["items"].([]any)
 	require.Len(t, items, 1)
@@ -79,7 +79,7 @@ func TestReadConnections(t *testing.T) {
 	assert.Equal(t, []any{}, item["boundHosts"])
 	assert.NotContains(t, item, "tools")
 
-	failed, developerRead := readConnectionTarget(t, developer, svc, map[string]any{"target": readTargetConnection, "name": "work"})
+	failed, developerRead := readConnectionTarget(t, developer, svc, map[string]any{"target": readTargetConnection, "namespace": "ops", "name": "work"})
 	require.False(t, failed, developerRead)
 	data := developerRead["data"].(map[string]any)
 	servers := data["tools"].([]any)
@@ -88,7 +88,7 @@ func TestReadConnections(t *testing.T) {
 	assert.Equal(t, "gmail", gmail["server"])
 	assert.Equal(t, "search_threads", gmail["tools"].([]any)[0].(map[string]any)["name"])
 
-	failed, read := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnection, "name": "work"})
+	failed, read := readConnectionTarget(t, viewer, svc, map[string]any{"target": readTargetConnection, "namespace": "ops", "name": "work"})
 	require.False(t, failed, read)
 	data = read["data"].(map[string]any)
 	assert.NotContains(t, data, "tools")
@@ -103,13 +103,12 @@ func TestReadConnections(t *testing.T) {
 	}
 
 	outsider := auth.WithUser(context.Background(), &auth.User{
-		ID: "cloud:outsider", Username: "outsider", Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud,
-		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "sales", Role: auth.RoleDeveloper}}},
+		ID: "cloud:outsider", Username: "outsider", Role: auth.RoleNone, AuthProvider: auth.AuthProviderCloud,
 	})
 	// A hidden namespace reads as not found, so it is not revealed.
 	for _, args := range []map[string]any{
-		{"target": readTargetConnections},
-		{"target": readTargetConnection, "name": "work"},
+		{"target": readTargetConnections, "namespace": "ops"},
+		{"target": readTargetConnection, "namespace": "ops", "name": "work"},
 	} {
 		failed, output := callReadTool(t, outsider, svc, args)
 		assert.True(t, failed)
@@ -122,7 +121,7 @@ func TestReadConnections(t *testing.T) {
 // not mention them.
 func TestConnectionTargetsOff(t *testing.T) {
 	t.Parallel()
-	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil)
+	api := frontendapi.New(nil, nil, nil, nil, runtime.Manager{}, &config.Config{}, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 	svc := &Service{api: api}
 	ctx := auth.WithUser(context.Background(), auth.NewUser("admin", "", auth.RoleAdmin))
 
@@ -173,15 +172,17 @@ func readConnectionTarget(t *testing.T, ctx context.Context, svc *Service, args 
 }
 
 // newConnectionReadFixture returns a service over an API of namespace ops
-// that holds the connection work, created on a Google app.
-func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
+// that holds the connection work, created on a Google app, and the ID of
+// namespace ops.
+func newConnectionReadFixture(t *testing.T) (*Service, connection.Store, string) {
 	t.Helper()
 	dataDir := t.TempDir()
 	cfg := &config.Config{
 		Paths:              config.PathsConfig{DataDir: dataDir},
 		ConnectionsEnabled: true,
 	}
-	_, err := namespaceregistry.New(dataDir).Create(t.Context(), namespace.CreateInput{Name: "ops"})
+	registry := namespaceregistry.New(dataDir)
+	ops, err := registry.Create(t.Context(), namespace.CreateInput{Name: "ops"})
 	require.NoError(t, err)
 	stores := persisfile.NewServerStores(cfg)
 	store, err := stores.ConnectionStore()
@@ -200,8 +201,10 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 	})
 	require.NoError(t, err)
 	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerNamespace(namespace.Namespace{Name: "ops"}))
-	api := frontendapi.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil,
-		frontendapi.WithConnections(store, engine, catalog, nil))
+	var api *frontendapi.API
+	serve := func(namespace.Namespace) (*frontendapi.API, bool) { return api, true }
+	api = frontendapi.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil,
+		frontendapi.WithConnections(store, engine, catalog, nil), frontendapi.WithNamespaceAPIs(registry, serve, nil, nil))
 
 	admin := auth.WithUser(context.Background(), &auth.User{
 		ID: "cloud:admin", Username: "admin", Role: auth.RoleAdmin, AuthProvider: auth.AuthProviderCloud,
@@ -221,5 +224,5 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store) {
 		},
 	})
 	require.NoError(t, err)
-	return &Service{api: api}, store
+	return &Service{api: api}, store, ops.ID
 }

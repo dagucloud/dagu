@@ -32,14 +32,6 @@ type fakeServices struct {
 
 func (s *fakeServices) List(context.Context) ([]ServiceDAG, error) { return s.dags, nil }
 
-func (s *fakeServices) Names(context.Context) ([]string, error) {
-	var names []string
-	for _, d := range s.dags {
-		names = append(names, d.Name)
-	}
-	return names, nil
-}
-
 func (s *fakeServices) HistoryDir(name string) (string, bool) {
 	dir, ok := s.dirs[name]
 	return dir, ok
@@ -146,10 +138,9 @@ func startServiceReporter(t *testing.T, console *fakeConsole, dir *eventDir, ser
 	start time.Time,
 ) (*Reporter, *fakeClock) {
 	t.Helper()
-	events := dir.events()
-	events.Services = services
+	dir.services = services
 	r := newReporter(console.credentials, nil, fixedLevel(level))
-	r.events = newEventFeed(events, nil)
+	r.events = dir.feed()
 	clock := startReporterAt(t.Context(), t, r, noJitter, start)
 	clock.wait()
 	return r, clock
@@ -222,25 +213,7 @@ func TestReportListsServiceDAGs(t *testing.T) {
 	assert.Nil(t, report(t, config.ReportHealth).ServiceDAGs)
 }
 
-// With namespaces off, a service DAG names no namespace, so the report stays
-// as protocol 2 sends it.
-func TestServiceDAGsNameNoNamespaceWhenOff(t *testing.T) {
-	t.Parallel()
-
-	history := newServiceHistory(t)
-	dir := newEventDir(t)
-	console := newFakeConsole(t)
-	_, clock := startServiceReporter(t, console, dir, loopServices(history.dir), config.ReportRuns, testClockStart)
-
-	var got struct {
-		ServiceDAGs []map[string]json.RawMessage `json:"service_dags"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(nextReport(t, clock, console).body), &got))
-	require.Len(t, got.ServiceDAGs, 1)
-	assert.NotContains(t, got.ServiceDAGs[0], "namespace")
-}
-
-// With namespaces on, a report lists the service DAGs of every namespace,
+// A report lists the service DAGs of every namespace,
 // each naming its namespace, so one DAG name in two namespaces is two
 // services, each with its own run history.
 func TestReportListsServiceDAGsOfEveryNamespace(t *testing.T) {
@@ -467,7 +440,11 @@ func TestKeptMarksHoldWhatTheReportCut(t *testing.T) {
 	marks := map[string]serviceMark{
 		"cut": {EventAt: after, Hour: after}, "quiet": {EventAt: after, Hour: after}, "sent": {EventAt: after, Hour: after},
 	}
-	entries := []serviceDAGEntry{{Workflow: "quiet"}, {Workflow: "sent", Events: []serviceEvent{{Type: "failed", At: formatTime(after)}}}}
+	inDefault := reportedNamespace{Name: namespace.DefaultName}
+	entries := []serviceDAGEntry{
+		{Namespace: inDefault, Workflow: "quiet"},
+		{Namespace: inDefault, Workflow: "sent", Events: []serviceEvent{{Type: "failed", At: formatTime(after)}}},
+	}
 
 	kept := keptMarks(entries, marks, accepted)
 

@@ -47,11 +47,8 @@ type openedNamespaceStores struct {
 }
 
 // coordinatorNamespaceSource returns the coordinator's source of the stores
-// that cache holds, or nil on a nil cache.
+// that cache holds.
 func coordinatorNamespaceSource(cfg *config.Config, cache *file.NamespaceStoreCache) coordinator.NamespaceSource {
-	if cache == nil {
-		return nil
-	}
 	return &coordinatorNamespaces{cfg: cfg, cache: cache, opened: make(map[dispatch.NamespaceScope]openedNamespaceStores)}
 }
 

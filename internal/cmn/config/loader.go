@@ -506,7 +506,7 @@ func (l *ConfigLoader) Load() (*Config, error) {
 			return nil, err
 		}
 	}
-	if err := l.readRenamedKeys(renamedKeys, true); err != nil {
+	if err := l.readRenamedKeys(renamedKeys); err != nil {
 		return nil, err
 	}
 	if l.requires(SectionServer) {

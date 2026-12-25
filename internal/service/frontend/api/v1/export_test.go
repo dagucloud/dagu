@@ -5,11 +5,17 @@ package api
 
 import (
 	"context"
+	"fmt"
+	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/stretchr/testify/require"
 )
 
 // Test exports expose internal helpers to external-package tests.
@@ -61,6 +67,38 @@ func WithRunSortDAGLimitForTest(limit int) APIOption {
 // request from this host that reached the server directly at origin.
 func WithLocalhostOrigin(ctx context.Context, origin string) context.Context {
 	return context.WithValue(context.WithValue(ctx, localhostOriginKey{}, origin), sameHostKey{}, true)
+}
+
+// WithNamespacesForTest gives an API the namespace collaborators that a server
+// always wires: a registry that holds the default namespace alone, served by
+// the API itself, and webhook namespaces that hold no other namespace.
+func WithNamespacesForTest(t *testing.T) APIOption {
+	t.Helper()
+	registry := namespaceregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	return func(a *API) {
+		self := func(namespace.Namespace) (*API, bool) { return a, true }
+		dags := func(namespace.Namespace) (*persis.DAGRepository, bool) { return a.dagRepository, true }
+		noLibrary := func(namespace.Namespace) (*API, bool) { return nil, false }
+		WithNamespaceAPIs(registry, self, dags, noLibrary)(a)
+		WithWebhookNamespaces(noWebhookNamespaces{})(a)
+	}
+}
+
+// noWebhookNamespaces holds no namespace other than the default one.
+type noWebhookNamespaces struct{}
+
+func (noWebhookNamespaces) Get(_ context.Context, name string) (*WebhookNamespace, error) {
+	return nil, fmt.Errorf("%w: %q", namespace.ErrNotFound, name)
+}
+
+func (noWebhookNamespaces) Migrated(context.Context, string) (*WebhookNamespace, error) {
+	return nil, nil
+}
+
+func (noWebhookNamespaces) Library(context.Context, string) (bool, error) {
+	return false, nil
 }
 
 // ExternalActionsForTest returns the actions that the external authorization

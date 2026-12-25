@@ -62,7 +62,7 @@ func (a *API) CreateServiceAccount(ctx context.Context, request api.CreateServic
 		return nil, err
 	}
 	var namespaceGrants []auth.NamespaceGrant
-	if manager.namespacesOn && request.Body.NamespaceGrants != nil {
+	if request.Body.NamespaceGrants != nil {
 		if namespaceGrants, err = manager.namespaceGrants(*request.Body.NamespaceGrants); err != nil {
 			return nil, err
 		}
@@ -174,7 +174,7 @@ func (a *API) UpdateServiceAccount(ctx context.Context, request api.UpdateServic
 	if input.Role, input.WorkspaceAccess, err = updatedAccess(body.Role, body.ClearRole); err != nil {
 		return nil, err
 	}
-	if manager.namespacesOn && body.NamespaceGrants != nil {
+	if body.NamespaceGrants != nil {
 		namespaceGrants, err := manager.namespaceGrants(*body.NamespaceGrants)
 		if err != nil {
 			return nil, err

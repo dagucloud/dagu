@@ -16,7 +16,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
-	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
@@ -99,15 +98,6 @@ func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObjec
 	for _, info := range infos {
 		var deletedID *string
 		switch {
-		case visible == nil:
-			// While namespaces are off, every run is in the default
-			// namespace.
-			if info.Namespace.ID != "" {
-				continue
-			}
-			if info.Uses, err = a.visibleSandboxUses(ctx, info.Uses); err != nil {
-				return nil, err
-			}
 		case visible[info.Namespace.ID]:
 			// The caller sees every run of a namespace that it sees.
 		case every.IsSet():
@@ -130,13 +120,9 @@ func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObjec
 }
 
 // sandboxNamespaces returns the IDs of the namespaces whose DAGs the caller
-// can see, as owner.Namespace has them, or nil while namespaces are off,
-// when every run is in the default namespace. every is the role of the
-// caller in every namespace, which is not set for a caller limited to some.
+// can see, as owner.Namespace has them. every is the role of the caller in
+// every namespace, which is not set for a caller limited to some.
 func (a *API) sandboxNamespaces(ctx context.Context) (visible map[string]bool, every auth.Role, err error) {
-	if !a.NamespacesEnabled() {
-		return nil, auth.RoleNone, nil
-	}
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, auth.RoleNone, err
@@ -150,30 +136,6 @@ func (a *API) sandboxNamespaces(ctx context.Context) (visible map[string]bool, e
 		visible[owner.NamespaceOf(p.Namespace).ID] = true
 	}
 	return visible, auth.ServerRole(user.Role, user.WorkspaceAccess), nil
-}
-
-// visibleSandboxUses returns the uses whose runs the caller can see while
-// namespaces are off: those in the workspaces of its access. It reads the
-// run of a use only for a caller limited to some workspaces.
-func (a *API) visibleSandboxUses(ctx context.Context, uses []owner.Use) ([]owner.Use, error) {
-	if len(uses) == 0 || a.workspaceFilterForContext(ctx) == nil {
-		return uses, nil
-	}
-	visible := make([]owner.Use, 0, len(uses))
-	for _, use := range uses {
-		workspaceName, err := a.workspaceNameForDAGRun(ctx, use.Run)
-		switch {
-		case errors.Is(err, dagrun.ErrDAGRunIDNotFound):
-			// The run ended and was removed since the sandbox listed it.
-			continue
-		case err != nil:
-			return nil, fmt.Errorf("find the workspace of the run %s: %w", use.Run, err)
-		}
-		if a.canAccessWorkspace(ctx, workspaceName) {
-			visible = append(visible, use)
-		}
-	}
-	return visible, nil
 }
 
 func toSandbox(info owner.Info) api.Sandbox {
@@ -211,7 +173,7 @@ func (a *API) CheckSandboxHost(ctx context.Context, _ api.CheckSandboxHostReques
 	if err != nil {
 		return nil, err
 	}
-	if a.NamespacesEnabled() && len(visible) == 0 {
+	if len(visible) == 0 {
 		return nil, errInsufficientPermissions
 	}
 	missing := []api.SandboxHostNeed{}
@@ -242,7 +204,7 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
-	ctx, ns, err := a.sandboxAccess(ctx, request.Namespace, request.Name, auth.Role.CanExecute, a.requireOperatorOrAbove)
+	ctx, ns, err := a.sandboxAccess(ctx, request.Namespace, request.Name, auth.Role.CanExecute)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +220,7 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 
 // DeleteSandbox deletes a sandbox and its files.
 func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxRequestObject) (api.DeleteSandboxResponseObject, error) {
-	ctx, ns, err := a.sandboxAccess(ctx, request.Namespace, request.Name, auth.Role.IsAdmin, a.requireAdmin)
+	ctx, ns, err := a.sandboxAccess(ctx, request.Namespace, request.Name, auth.Role.IsAdmin)
 	if err != nil {
 		return nil, err
 	}
@@ -277,19 +239,8 @@ func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxReques
 // which names it in the audit log. ns is the name of a namespace, in which
 // the role of the caller applies, or the ID of one that no longer exists,
 // in which the role of the caller in every namespace applies: a namespace
-// delete leaves the sandboxes of the namespace. While namespaces are off,
-// serverWide requires the role, and only the default namespace has
-// sandboxes.
-func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(auth.Role) bool, serverWide func(context.Context) error) (context.Context, owner.Namespace, error) {
-	if !a.NamespacesEnabled() {
-		if err := serverWide(ctx); err != nil {
-			return nil, owner.Namespace{}, err
-		}
-		if ns != namespace.DefaultName {
-			return nil, owner.Namespace{}, sandboxError(name, owner.ErrNotFound)
-		}
-		return ctx, owner.Namespace{Name: namespace.DefaultName}, nil
-	}
+// delete leaves the sandboxes of the namespace.
+func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(auth.Role) bool) (context.Context, owner.Namespace, error) {
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, owner.Namespace{}, err
@@ -342,12 +293,8 @@ func (a *API) deletedSandboxNamespace(ctx context.Context, id string) (auth.Role
 // SandboxNamespace returns the namespace called name, the default one when
 // name is empty, if the caller can see its DAGs. It returns an error that
 // wraps namespace.ErrNotFound for a namespace that the caller cannot see,
-// as for one that does not exist. While namespaces are off, it returns the
-// default namespace, whatever name.
+// as for one that does not exist.
 func (a *API) SandboxNamespace(ctx context.Context, name string) (namespace.Namespace, error) {
-	if !a.NamespacesEnabled() {
-		return namespace.Namespace{Name: namespace.DefaultName}, nil
-	}
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return namespace.Namespace{}, err

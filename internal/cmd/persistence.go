@@ -75,12 +75,9 @@ func (c *Context) newNamespaceStoreCache() *file.NamespaceStoreCache {
 	)
 }
 
-// runNamespaceStores runs cache until ctx ends. It does nothing on a nil
-// cache.
+// runNamespaceStores runs cache until ctx ends.
 func runNamespaceStores(ctx context.Context, cache *file.NamespaceStoreCache) {
-	if cache != nil {
-		go cache.Run(ctx)
-	}
+	go cache.Run(ctx)
 }
 
 // newPersistence gathers the stores that commands and services use from

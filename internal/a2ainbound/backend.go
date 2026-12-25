@@ -83,7 +83,7 @@ type Run struct {
 // Namespace is the agents of one namespace: its publishing files and the runs
 // of its DAGs.
 type Namespace struct {
-	// Name is the namespace's name, or "" while namespaces are off.
+	// Name is the namespace's name.
 	Name     string
 	Registry *a2apub.Registry
 	Backend  Backend

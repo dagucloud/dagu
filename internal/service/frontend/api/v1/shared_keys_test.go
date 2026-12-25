@@ -266,12 +266,12 @@ func (s *statusSink) Head(_ context.Context, status int, _ http.Header) error {
 
 func (*statusSink) Write(context.Context, []byte) error { return nil }
 
-// While namespaces are on, a key shared with two namespaces serves both. A 401
-// through the gateway to a connection of one sets the key invalid, which
-// both connections show; a rotation brings both back, and the gateway sends
-// the new key. The key's one catalog, read in one namespace, is the stored
-// catalog of the model choices. A key shared with all namespaces reaches a
-// namespace created later, and the share list names the namespaces.
+// A key shared with two namespaces serves both. A 401 through the gateway
+// to a connection of one sets the key invalid, which both connections
+// show; a rotation brings both back, and the gateway sends the new key.
+// The key's one catalog, read in one namespace, is the stored catalog of
+// the model choices. A key shared with all namespaces reaches a namespace
+// created later, and the share list names the namespaces.
 func TestSharedKeyInNamespaces(t *testing.T) {
 	t.Parallel()
 	var accepted atomic.Value

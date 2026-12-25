@@ -31,8 +31,6 @@ import (
 type ServiceDAGs interface {
 	// List returns the service DAGs by name, with their state.
 	List(ctx context.Context) ([]ServiceDAG, error)
-	// Names returns the names of the service DAGs.
-	Names(ctx context.Context) ([]string, error)
 	// HistoryDir returns the directory of the run history of a service DAG;
 	// false when it has none.
 	HistoryDir(name string) (string, bool)
@@ -88,7 +86,6 @@ type serviceMark struct {
 
 // serviceDAGEntry is a service DAG as a report lists it.
 type serviceDAGEntry struct {
-	// Namespace is zero while namespaces are off.
 	Namespace      reportedNamespace `json:"namespace,omitzero"`
 	Workflow       string            `json:"workflow"`
 	RestartPolicy  string            `json:"restart_policy"`
@@ -155,12 +152,11 @@ type serviceRef struct {
 }
 
 // serviceKey is the key of the service DAG called name in ns among what the
-// reporter keeps of each service DAG: the name alone with namespaces off and
-// in the default namespace, so a server that turns namespaces on keeps its
-// services' state, else the namespace's ID and the name. A DAG name holds no
+// reporter keeps of each service DAG: the name alone in the default
+// namespace, else the namespace's ID and the name. A DAG name holds no
 // slash, so the two never meet.
 func serviceKey(ns reportedNamespace, name string) string {
-	if ns.ID == "" || ns.Name == namespace.DefaultName {
+	if ns.Name == namespace.DefaultName {
 		return name
 	}
 	return ns.ID + "/" + name

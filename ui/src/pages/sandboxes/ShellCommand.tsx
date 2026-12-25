@@ -10,9 +10,9 @@ import { CopyableBlock } from './CopyableBlock';
 
 /**
  * The command that opens a shell in the sandbox name of namespace, and
- * makes it from image if there is none. namespace is empty while
- * namespaces are off, and image for the default one. Each value stays one
- * word of the command, whatever it holds.
+ * makes it from image if there is none. An empty namespace or image stands
+ * for the default one. Each value stays one word of the command, whatever
+ * it holds.
  */
 export function shellCommand(
   name: string,

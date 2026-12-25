@@ -38,7 +38,7 @@ import { ShellCommand, shellCommand } from './ShellCommand';
 /** What the dialog starts with. */
 export type NewSandboxValues = {
   name: string;
-  /** Empty while namespaces are off. */
+  /** Empty on a node that lists none. */
   namespace: string;
   image: string;
 };

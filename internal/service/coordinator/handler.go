@@ -392,8 +392,7 @@ type HandlerConfig struct {
 	// when empty, FetchSkillFiles refuses each request of the namespace.
 	SkillsDir string
 	// Namespaces finds the stores of the runs of the namespaces other than the
-	// default namespace's own DAGs, which the fields above hold. Optional -
-	// when nil, a call that addresses another namespace is refused.
+	// default namespace's own DAGs, which the fields above hold.
 	Namespaces NamespaceSource
 
 	// NodeInventory finds the namespace's inventory nodes for runs on workers.
@@ -634,10 +633,6 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 	if req.PollerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "poller_id is required")
 	}
-	if req.Namespaces && !h.servesNamespaces() {
-		// The worker takes no task from a coordinator without namespaces.
-		return &coordinatorv1.PollResponse{}, nil
-	}
 	if h.dispatchTaskStore == nil {
 		// Backward-compatible single-coordinator fallback for tests and legacy
 		// in-memory coordination paths.
@@ -651,7 +646,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			connectedAt: time.Now(),
 
 			connectionConsumers: h.workerConnectionConsumers(ctx, req.ConnectionConsumers, req.ConnectionTokens),
-			namespaces:          req.Namespaces && h.servesNamespaces(),
+			namespaces:          req.Namespaces,
 		}
 		h.mu.Unlock()
 
@@ -665,7 +660,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 				task.AgentRun = true
 				task.McpGateway = true
 			}
-			return &coordinatorv1.PollResponse{Task: task, Namespaces: h.servesNamespaces()}, nil
+			return &coordinatorv1.PollResponse{Task: task, Namespaces: true}, nil
 		case <-ctx.Done():
 			h.mu.Lock()
 			delete(h.waitingPollers, req.PollerId)
@@ -711,7 +706,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			ClaimTimeout: h.staleLeaseThreshold,
 
 			ConnectionConsumers: consumers,
-			Namespaces:          req.Namespaces && h.servesNamespaces(),
+			Namespaces:          req.Namespaces,
 		})
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to claim task: "+err.Error())
@@ -748,7 +743,7 @@ func (h *Handler) Poll(ctx context.Context, req *coordinatorv1.PollRequest) (*co
 			}
 			task.AgentRun = true
 			task.McpGateway = true
-			return &coordinatorv1.PollResponse{Task: task, Namespaces: h.servesNamespaces()}, nil
+			return &coordinatorv1.PollResponse{Task: task, Namespaces: true}, nil
 		}
 
 		woke, err := h.waitForDispatchPollRetry(ctx, req.PollerId, observedGeneration, pollWait)
@@ -2607,7 +2602,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 				PlaintextReason: hb.connection.plaintextReason,
 				Environment:     hb.environment,
 
-				DefaultNamespaceOnly: h.servesNamespaces() && !hb.namespaces,
+				DefaultNamespaceOnly: !hb.namespaces,
 				SharesScreen:         hb.sharesScreen,
 			}
 			if !h.addCertificate(workerInfo, hb.certificateID, hb.inviteID) {
@@ -2620,7 +2615,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			}
 			workers = append(workers, workerInfo)
 		}
-		return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: h.servesNamespaces()}, nil
+		return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: true}, nil
 	}
 
 	records, err := h.workerHeartbeatStore.List(context.Background())
@@ -2645,7 +2640,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 			PlaintextReason: hb.PlaintextReason,
 			Environment:     convert.HostEnvironmentToProto(hb.Environment),
 
-			DefaultNamespaceOnly: h.servesNamespaces() && !hb.Namespaces,
+			DefaultNamespaceOnly: !hb.Namespaces,
 			SharesScreen:         hb.SharesScreen,
 		}
 		if !h.addCertificate(workerInfo, hb.CertificateID, hb.InviteID) {
@@ -2661,7 +2656,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 		workers = append(workers, workerInfo)
 	}
 
-	return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: h.servesNamespaces()}, nil
+	return &coordinatorv1.GetWorkersResponse{Workers: workers, Namespaces: true}, nil
 }
 
 // addCertificate sets, on the listed worker, the certificate certID it
@@ -2715,11 +2710,6 @@ func calculateHealthStatus(sinceLastHeartbeat time.Duration) coordinatorv1.Worke
 func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatRequest) (*coordinatorv1.HeartbeatResponse, error) {
 	if req.WorkerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
-	}
-	if req.Namespaces && !h.servesNamespaces() {
-		// The worker takes nothing from a coordinator without namespaces, so
-		// it is not recorded as available here.
-		return &coordinatorv1.HeartbeatResponse{}, nil
 	}
 	receivedAt := h.clock().UTC()
 	cert := h.callerCertificate(ctx)
@@ -2804,7 +2794,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 
 	return &coordinatorv1.HeartbeatResponse{
 		CancelledRuns: cancelledRuns,
-		Namespaces:    h.servesNamespaces(),
+		Namespaces:    true,
 		ScreenWatch:   h.screenWatch(req),
 	}, nil
 }
@@ -2943,7 +2933,7 @@ func (h *Handler) ClaimAgentSessionCleanup(
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
 	}
 	resp, err := h.claimAgentSessionCleanup(ctx, req.WorkerId)
-	if h.namespaces == nil || (err == nil && resp.GetFound()) {
+	if err == nil && resp.GetFound() {
 		return resp, err
 	}
 	if err != nil {
@@ -4442,9 +4432,6 @@ func (h *Handler) getOrOpenLocked(ctx context.Context, cacheKey string, finder f
 
 // StreamLogs receives log streams from workers and writes them to local filesystem.
 func (h *Handler) StreamLogs(stream coordinatorv1.CoordinatorService_StreamLogsServer) error {
-	if h.namespaces == nil && h.defaults.LogDir == "" {
-		return status.Error(codes.FailedPrecondition, "log streaming not configured: logDir is empty")
-	}
 	scoped, err := h.scopeLogStream(stream)
 	if scoped == nil || err != nil {
 		return err
@@ -4466,14 +4453,6 @@ func (h *Handler) StreamLogs(stream coordinatorv1.CoordinatorService_StreamLogsS
 
 // StreamArtifacts receives artifact streams from workers and writes them to local filesystem.
 func (h *Handler) StreamArtifacts(stream coordinatorv1.CoordinatorService_StreamArtifactsServer) error {
-	if h.namespaces == nil {
-		if h.defaults.ArtifactDir == "" {
-			return status.Error(codes.FailedPrecondition, "artifact streaming not configured: artifactDir is empty")
-		}
-		if h.defaults.DAGRunRepository == nil {
-			return status.Error(codes.FailedPrecondition, "artifact streaming not configured: dagRunRepository is empty")
-		}
-	}
 	scoped, err := h.scopeArtifactStream(stream)
 	if scoped == nil || err != nil {
 		return err

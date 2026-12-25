@@ -440,9 +440,6 @@ var errNamespaceSettingsUnreadable = errors.New("the namespace's settings cannot
 // not use what it checks. A namespace being deleted counts, since a refused
 // delete keeps its settings.
 func (a *API) checkNamespaces(ctx context.Context, inUse error, check func(context.Context, *API) error) error {
-	if a.namespaceRequests == nil || a.namespaceAPIs == nil {
-		return nil
-	}
 	ctx = persis.WithStrictReads(ctx)
 	// Every namespace counts, whatever the caller's role in it.
 	namespaces, err := a.namespaceRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
@@ -505,9 +502,6 @@ func (a *API) dagWebhooks(ctx context.Context) (dagWebhookStore, error) {
 			return nil, nil
 		}
 		return serviceWebhooks{a.authService}, nil
-	}
-	if a.webhookNamespaces == nil {
-		return nil, nil
 	}
 	target, err := a.webhookNamespaces.Get(ctx, a.dagRunMgr.Namespace())
 	if err != nil {

@@ -573,8 +573,7 @@ func WithRunDirs(logDir, artifactDir string) APIOption {
 	}
 }
 
-// WithNamespaceAccess sets the namespace access checker. Setting it turns on the
-// API surface of namespaces, which stays off without it.
+// WithNamespaceAccess sets the namespace access checker.
 func WithNamespaceAccess(c *namespaceaccess.Checker) APIOption {
 	return func(a *API) {
 		a.namespaceAccess = c
@@ -821,9 +820,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			r.Use(a.createValidatorMiddleware(swagger))
 		}
 		r.Use(logDownloadDeadline(mountedAPIPath))
-		if a.namespaceAPIs != nil {
-			r.Use(refuseRemoteLibrary)
-		}
+		r.Use(refuseRemoteLibrary)
 		r.Use(withRemoteNode(a.remoteNodeResolver, mountedAPIPath, a.redactRemoteResponse))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
@@ -845,12 +842,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 			},
 			ResponseErrorHandlerFunc: a.handleError,
 		}
-		if a.namespaceAPIs != nil {
-			r.Mount("/", a.dispatchNamespaces(swagger, middlewares, options))
-			return
-		}
-		handler := api.NewStrictHandlerWithOptions(a, middlewares, options)
-		r.Mount("/", api.Handler(handler))
+		r.Mount("/", a.dispatchNamespaces(swagger, middlewares, options))
 	})
 
 	return nil

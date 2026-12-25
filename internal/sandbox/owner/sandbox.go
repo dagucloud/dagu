@@ -72,8 +72,7 @@ func (h Host) limits() limits {
 // ID of its namespace, so a namespace that is created again under the name
 // of a deleted one has none of the sandboxes of the deleted one.
 type Namespace struct {
-	// ID is the ID of the namespace, or empty for the default namespace,
-	// which has the same sandboxes while namespaces are on and off.
+	// ID is the ID of the namespace, or empty for the default namespace.
 	ID string `json:"id,omitempty"`
 	// Name is the name of the namespace, which the record of a named
 	// sandbox keeps for people to read.

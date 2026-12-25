@@ -53,7 +53,7 @@ func newRunsAPI(t *testing.T) (*frontendapi.API, *persis.DAGRunRepository, strin
 	require.NoError(t, err)
 	runs := persisfile.NewDAGRunRepository(cfg)
 	procs := persisfile.NewProcRepository(cfg)
-	api := frontendapi.New(dags, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil)
+	api := frontendapi.New(dags, runs, nil, procs, runtime.NewManager(runs, procs, cfg), cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 	return api, runs, cfg.Paths.DAGRunsDir
 }
 

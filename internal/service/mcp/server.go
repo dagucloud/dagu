@@ -212,7 +212,7 @@ func newServer(api *frontendapi.API, remote *remoteCalls, watchTopic topicWatche
 
 	registerTools(server, svc)
 	registerResources(server, svc)
-	registerPrompts(server, svc.namespacesEnabled())
+	registerPrompts(server)
 	if err := registerSkills(server, bundledSkills()); err != nil {
 		panic(err)
 	}
@@ -238,14 +238,13 @@ type changeInput struct {
 func registerTools(server *mcpsdk.Server, svc *Service) {
 	falsePtr := new(false)
 	truePtr := new(true)
-	namespaces := svc.namespacesEnabled()
 
 	server.AddTool(&mcpsdk.Tool{
 		Meta:        runInspectorToolMeta(),
 		Name:        toolRead,
 		Title:       "Read Dagu state",
-		Description: readToolDescription(svc.connectionsEnabled()) + namespacesToolDescription(namespaces, toolRead),
-		InputSchema: withNamespaceFields(readToolInputSchema(svc.connectionsEnabled()), namespaces, readNamespaceFields),
+		Description: readToolDescription(svc.connectionsEnabled()) + namespacesToolDescription(toolRead),
+		InputSchema: withNamespaceFields(readToolInputSchema(svc.connectionsEnabled()), readNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			OpenWorldHint: falsePtr,
 			ReadOnlyHint:  true,
@@ -256,8 +255,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 	server.AddTool(&mcpsdk.Tool{
 		Name:        toolChange,
 		Title:       "Preview or apply Dagu changes",
-		Description: changeToolDescription(namespaces),
-		InputSchema: withNamespaceFields(changeToolInputSchema(), namespaces, changeNamespaceFields),
+		Description: changeToolDescription(),
+		InputSchema: withNamespaceFields(changeToolInputSchema(), changeNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
 			OpenWorldHint:   falsePtr,
@@ -269,8 +268,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		Meta:        runInspectorToolMeta(),
 		Name:        toolExecute,
 		Title:       "Execute DAG-runs and decide waiting steps",
-		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a finished run, or a failed step with stepName, also while the run is running; add subDAGRunId for a step of a child run, and failureId from dagu_read so that a repeated call runs the step once; dryRun=true previews a step retry of a finished run. A retry that the run accepts has not succeeded yet. action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. While its chat.waitingFor is message or answer, a step takes action=send_message with message, or end_chat, and refuses a decision. Set wait=true to wait for the run result." + namespacesToolDescription(namespaces, toolExecute),
-		InputSchema: withNamespaceFields(executeToolInputSchema(), namespaces, executeNamespaceFields),
+		Description: "Run control entry point. action=start or enqueue launches a DAG or inline spec; action=retry retries a finished run, or a failed step with stepName, also while the run is running; add subDAGRunId for a step of a child run, and failureId from dagu_read so that a repeated call runs the step once; dryRun=true previews a step retry of a finished run. A retry that the run accepts has not succeeded yet. action=stop terminates a DAG-run. action=add_worker, admin only, walks through Add worker: it reports what to change until the coordinators accept workers from other hosts, and with address creates a worker invite and the commands that join a worker. action=upgrade, admin only, upgrades Dagu to the latest release and restarts it; dagu_read target=upgrade first shows the versions, and why this install cannot upgrade itself when it cannot. When dagu_read target=run shows a step waiting for a person (approval or humanTask), action=approve, reject, or push_back decides that step; pass the run's attemptId from that read so a decision based on a stale read is refused. While its chat.waitingFor is message or answer, a step takes action=send_message with message, or end_chat, and refuses a decision. Set wait=true to wait for the run result." + namespacesToolDescription(toolExecute),
+		InputSchema: withNamespaceFields(executeToolInputSchema(), executeNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
 			OpenWorldHint:   falsePtr,
@@ -281,8 +280,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 	server.AddTool(&mcpsdk.Tool{
 		Name:        toolSync,
 		Title:       "Publish, pull, or discard git sync changes",
-		Description: syncToolDescription(namespaces),
-		InputSchema: withNamespaceFields(syncToolInputSchema(), namespaces, syncNamespaceFields),
+		Description: syncToolDescription(),
+		InputSchema: withNamespaceFields(syncToolInputSchema(), syncNamespaceFields),
 		Annotations: &mcpsdk.ToolAnnotations{
 			DestructiveHint: truePtr,
 			OpenWorldHint:   truePtr,
@@ -294,8 +293,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 		server.AddTool(&mcpsdk.Tool{
 			Name:        toolWatch,
 			Title:       "Wait for a change in Dagu",
-			Description: watchToolDescription + namespacesToolDescription(namespaces, toolWatch),
-			InputSchema: withNamespaceFields(watchToolInputSchema(), namespaces, watchNamespaceFields),
+			Description: watchToolDescription + namespacesToolDescription(toolWatch),
+			InputSchema: withNamespaceFields(watchToolInputSchema(), watchNamespaceFields),
 			Annotations: &mcpsdk.ToolAnnotations{
 				IdempotentHint: true,
 				OpenWorldHint:  falsePtr,
@@ -307,9 +306,9 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 }
 
 // changeToolDescription describes the change tool.
-func changeToolDescription(namespaces bool) string {
+func changeToolDescription() string {
 	return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
-		namespacesToolDescription(namespaces, toolChange)
+		namespacesToolDescription(toolChange)
 }
 
 // readToolDescription describes the read tool, naming connections only
@@ -376,9 +375,7 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 	}, svc.readResource)
 
 	registerWikiResources(server, svc)
-	if svc.namespacesEnabled() {
-		registerNamespaceResources(server, svc)
-	}
+	registerNamespaceResources(server, svc)
 
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceRunsCollectionURI,
@@ -557,19 +554,16 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 	}
 }
 
-// registerPrompts registers the prompts. With namespaces, each takes the
-// namespace it addresses.
-func registerPrompts(server *mcpsdk.Server, namespaces bool) {
+// registerPrompts registers the prompts, each of which takes the namespace it
+// addresses.
+func registerPrompts(server *mcpsdk.Server) {
 	namespace := &mcpsdk.PromptArgument{Name: fieldNamespace, Description: "Namespace name. Defaults to default."}
 	withNamespace := func(args ...*mcpsdk.PromptArgument) []*mcpsdk.PromptArgument {
-		if namespaces {
-			return append(args, namespace)
-		}
-		return args
+		return append(args, namespace)
 	}
-	handler := func(prompt func(*mcpsdk.GetPromptRequest, bool) *mcpsdk.GetPromptResult) mcpsdk.PromptHandler {
+	handler := func(prompt func(*mcpsdk.GetPromptRequest) *mcpsdk.GetPromptResult) mcpsdk.PromptHandler {
 		return func(_ context.Context, req *mcpsdk.GetPromptRequest) (*mcpsdk.GetPromptResult, error) {
-			return prompt(req, namespaces), nil
+			return prompt(req), nil
 		}
 	}
 
@@ -592,14 +586,10 @@ func registerPrompts(server *mcpsdk.Server, namespaces bool) {
 		),
 	}, handler(promptEditDAG))
 
-	wikiDescription := "Draft, preview, and create a Wiki page."
-	if namespaces {
-		wikiDescription = "Draft, preview, and create a Wiki page of a namespace."
-	}
 	server.AddPrompt(&mcpsdk.Prompt{
 		Name:        "dagu_create_wiki_page",
 		Title:       "Create a Dagu Wiki page",
-		Description: wikiDescription,
+		Description: "Draft, preview, and create a Wiki page of a namespace.",
 		Arguments: withNamespace(
 			&mcpsdk.PromptArgument{Name: "path", Description: "Wiki page path without .md.", Required: true},
 			&mcpsdk.PromptArgument{Name: "goal", Description: "What the Wiki page should contain.", Required: true},
@@ -629,14 +619,9 @@ func registerPrompts(server *mcpsdk.Server, namespaces bool) {
 
 // listDAGs returns the normalized DAG collection model: the DAGs of the
 // namespace ctx addresses, and the library DAGs only when ctx addresses the
-// library, as the REST list does. While calls name no namespace, it includes
-// the DAGs discovered under the alternate DAGs directory.
+// library, as the REST list does.
 func (svc *Service) listDAGs(ctx context.Context, query string) (map[string]any, error) {
-	list := svc.apiIn(ctx).GetDAGsListDataIncludingAltDirs
-	if svc.namespacesEnabled() {
-		list = svc.apiIn(ctx).GetDAGsListData
-	}
-	raw, err := list(ctx, query)
+	raw, err := svc.apiIn(ctx).GetDAGsListData(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -1109,7 +1094,7 @@ func (svc *Service) readResourceText(ctx context.Context, rawURI string) (string
 		rawSpec, _ := spec["spec"].(string)
 		return rawSpec, resourceMIMEYAML, nil
 	case "wiki", "docs":
-		input, readErr := parseReadResourceURI(rawURI, svc.namespacesEnabled())
+		input, readErr := parseReadResourceURI(rawURI)
 		if readErr != nil {
 			return "", "", mcpsdk.ResourceNotFoundError(rawURI)
 		}

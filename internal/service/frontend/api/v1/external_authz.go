@@ -470,7 +470,7 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 // serves nothing for it, and the path of a sandbox of a namespace that no
 // longer exists gives the ID of that namespace.
 func (a *API) externalNamedNamespace(ctx context.Context, name string) string {
-	if name == "" || !a.NamespacesEnabled() {
+	if name == "" {
 		return namespace.DefaultName
 	}
 	if access, err := a.namespaceAccessFor(ctx, name); err == nil {

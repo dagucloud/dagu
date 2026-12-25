@@ -264,9 +264,6 @@ func (a *API) countPublicWebhooks(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	public := countPublic(webhooks)
-	if !a.NamespacesEnabled() || a.namespaceRequests == nil || a.webhookNamespaces == nil {
-		return public, nil
-	}
 	namespaces, err := a.namespaceRequests.List(ctx, &auth.User{Role: auth.RoleAdmin})
 	if err != nil {
 		return 0, err

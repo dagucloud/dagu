@@ -224,11 +224,9 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	// follows it; it opens no store until it runs below, after the server is
 	// listed.
 	namespaces := serviceCtx.newNamespaceStoreCache()
-	if namespaces != nil {
-		serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
-	}
+	serviceCtx.Persistence.ServiceRegistry = sharedRegistration{serviceCtx.Persistence.ServiceRegistry}
 	openCodeHost := opencodehost.New(signalCtx, ctx.Config.OpenCode)
-	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, ctx.Persistence, namespaces, openCodeHost)
+	cleanupCancel, cleanupDone := startLocalAgentSessionCleanup(signalCtx, namespaces, openCodeHost)
 	defer func() {
 		stop()
 		shutdownCtx, shutdownCancel := localAgentSessionShutdownContext(ctx)
@@ -322,7 +320,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	serverOpts = append(serverOpts, serviceCtx.servedNamespaces(namespaces)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
-	unregister, err := serviceCtx.registerServer(serviceCtx, namespaces)
+	unregister, err := serviceCtx.registerServer(serviceCtx)
 	if err != nil {
 		return err
 	}

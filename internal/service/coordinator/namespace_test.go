@@ -248,11 +248,8 @@ func TestHandlerRefusesUnservedNamespace(t *testing.T) {
 	ctx := t.Context()
 	unknown := &coordinatorv1.NamespaceScope{NamespaceId: "unknown"}
 
-	_, err := NewHandler(HandlerConfig{}).GetDAG(ctx, &coordinatorv1.GetDAGRequest{Name: "forecast", Namespace: unknown})
-	assert.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-
 	h := NewHandler(HandlerConfig{Namespaces: stubNamespaces{scope: dispatch.NamespaceScope{ID: "weather-id"}}})
-	_, err = h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{DagName: "forecast", DagRunId: "run-1", Namespace: unknown})
+	_, err := h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{DagName: "forecast", DagRunId: "run-1", Namespace: unknown})
 	assert.Equal(t, codes.Unavailable, status.Code(err), err)
 }
 

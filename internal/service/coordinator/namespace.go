@@ -88,9 +88,6 @@ func (h *Handler) inNamespace(ctx context.Context, scope dispatch.NamespaceScope
 		return ctx, nil
 	}
 	if scope != (dispatch.NamespaceScope{}) {
-		if h.namespaces == nil {
-			return ctx, status.Error(codes.FailedPrecondition, "this coordinator serves only the default namespace's own DAGs")
-		}
 		stores, err := h.namespaces.Stores(ctx, scope)
 		if err != nil {
 			return ctx, status.Error(codes.Unavailable, err.Error())

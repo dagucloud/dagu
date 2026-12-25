@@ -22,11 +22,8 @@ import (
 
 // cloudReportNamespaces lists the namespaces for reports to Dagu Console: every
 // registered namespace, with the stores of each one whose stores are open and
-// that is not marked deleting. It returns nil on a nil cache.
+// that is not marked deleting.
 func cloudReportNamespaces(ctx *Context, cache *persisfile.NamespaceStoreCache) func() ([]cloudreport.Namespace, bool) {
-	if cache == nil {
-		return nil
-	}
 	p := &reportedNamespaces{
 		ctx:      ctx,
 		cache:    cache,

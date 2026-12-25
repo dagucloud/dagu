@@ -97,7 +97,7 @@ func changeToolInputSchema() json.RawMessage {
 			"type": {
 				"type": "string",
 				"enum": ["upsert_dag", "rename_dag", "delete_dag", "set_dag_profile", "clear_dag_profile", "upsert_wiki_page", "rename_wiki_page", "delete_wiki_page", "upsert_skill", "delete_skill", "upsert_skill_file", "delete_skill_file"],
-				"description": "Change type. Defaults to upsert_dag. mode and type are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
+				"description": "Change type. Defaults to upsert_dag. mode, type, and namespace are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type."
 			},
 			"name": {
 				"type": "string",
@@ -138,7 +138,7 @@ func (svc *Service) changeTool(ctx context.Context, req *mcpsdk.CallToolRequest)
 		raw = req.Params.Arguments
 	}
 
-	input, changeErr := parseChangeToolInput(raw, svc.namespacesEnabled())
+	input, changeErr := parseChangeToolInput(raw)
 	if changeErr != nil {
 		return changeErrorResult(changeErr), nil
 	}
@@ -556,9 +556,8 @@ func wikiPageChangeOutput(input changeInput) map[string]any {
 	return output
 }
 
-// parseChangeToolInput parses the change tool's arguments. With namespaces,
-// it takes namespace.
-func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *changeToolError) {
+// parseChangeToolInput parses the change tool's arguments.
+func parseChangeToolInput(raw json.RawMessage) (changeInput, *changeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -570,10 +569,8 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 			Message: "Tool input must be a JSON object.",
 		}
 	}
-	if namespaces {
-		if msg := aliasLegacyNamespace(fields); msg != "" {
-			return changeInput{}, &changeToolError{Code: changeErrorInvalidToolInput, Message: msg}
-		}
+	if msg := aliasLegacyNamespace(fields); msg != "" {
+		return changeInput{}, &changeToolError{Code: changeErrorInvalidToolInput, Message: msg}
 	}
 
 	var input changeInput
@@ -585,7 +582,7 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 
 	for _, field := range keys {
 		value := fields[field]
-		if !isChangeInputField(field) && (!namespaces || field != fieldNamespace) {
+		if !isChangeInputField(field) {
 			return changeInput{}, &changeToolError{
 				Code:    changeErrorInvalidToolInput,
 				Message: "Unknown field " + field + ".",
@@ -645,7 +642,7 @@ func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *c
 		err.Code = changeErrorUnsupportedChangeType
 		return input, err
 	}
-	if err := validateChangeInput(input, fields, namespaces); err != nil {
+	if err := validateChangeInput(input, fields); err != nil {
 		return input, err
 	}
 	input.space = wikiSpace{name: input.ref().namespaceName()}
@@ -662,7 +659,8 @@ func isChangeInputField(field string) bool {
 		changeFieldProfile,
 		changeFieldPath,
 		changeFieldContent,
-		changeFieldNewPath:
+		changeFieldNewPath,
+		fieldNamespace:
 		return true
 	default:
 		return false
@@ -702,11 +700,11 @@ func canonicalChangeType(changeType string) string {
 	}
 }
 
-func validateChangeInput(input changeInput, fields map[string]json.RawMessage, namespaces bool) *changeToolError {
+func validateChangeInput(input changeInput, fields map[string]json.RawMessage) *changeToolError {
 	allowed := map[string]bool{
 		changeFieldMode: true,
 		changeFieldType: true,
-		fieldNamespace:  namespaces,
+		fieldNamespace:  true,
 	}
 	required := []string{}
 	changeType := canonicalChangeType(input.Type)

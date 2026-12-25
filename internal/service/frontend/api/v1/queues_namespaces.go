@@ -44,7 +44,7 @@ type sharedQueueView struct {
 // sharesQueues reports whether the queues defined in config.yaml hold the
 // runs of every namespace.
 func (a *API) sharesQueues() bool {
-	return a.sharedQueues != nil && a.NamespacesEnabled()
+	return a.sharedQueues != nil
 }
 
 // sharedQueueView returns what the caller sees of the shared queues, or nil

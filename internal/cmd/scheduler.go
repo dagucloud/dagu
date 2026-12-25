@@ -81,10 +81,7 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 	// The entry readers of every namespace share one file watcher, so the
 	// number of namespaces does not count against the host's limit on
 	// inotify instances.
-	var watchers *filenotify.Shared
-	if namespaces != nil {
-		watchers = filenotify.NewShared(newFileWatcher)
-	}
+	watchers := filenotify.NewShared(newFileWatcher)
 	if deps.EntryReader == nil {
 		deps.EntryReader = newEntryReader(ctx, ctx.Config.Paths.DAGsDir, ctx.Persistence.DAGRepository,
 			ctx.Config.Paths.BaseConfig,
@@ -109,26 +106,22 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 	deps.WorkerCertificates = ctx.workerCertificateStore()
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = ctx.namespaceStores.LibraryRuns()
-	if namespaces != nil {
-		deps.LibraryDAG = libraryDAG(ctx)
-	}
+	deps.LibraryDAG = libraryDAG(ctx)
 	if inventories := ctx.serviceInventoryStore(); inventories != nil {
 		deps.Nodes = inventory.NewNamespaceNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
 	addPublicWebhooks(ctx, &deps)
-	if namespaces != nil {
-		deps.Namespaces = namespaces
-		deps.ServerQueues = ctx.serverStores.QueueStore
-		// Every unit shares the process's notification broker, so the
-		// process keeps one cache of the notification connection's tokens.
-		notificationConnections := deps.NotificationConnections
-		deps.OpenNamespace = func(c context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (scheduler.Dependencies, error) {
-			unit, err := unitDependencies(ctx.WithContext(c), p, stores, watchers)
-			unit.NotificationConnections = notificationConnections
-			return unit, err
-		}
-		deps.InPlace = namespaceregistry.New(ctx.Config.Paths.DataDir).InPlace(ctx.Config.Paths.NamespacesDir)
+	deps.Namespaces = namespaces
+	deps.ServerQueues = ctx.serverStores.QueueStore
+	// Every unit shares the process's notification broker, so the
+	// process keeps one cache of the notification connection's tokens.
+	notificationConnections := deps.NotificationConnections
+	deps.OpenNamespace = func(c context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (scheduler.Dependencies, error) {
+		unit, err := unitDependencies(ctx.WithContext(c), p, stores, watchers)
+		unit.NotificationConnections = notificationConnections
+		return unit, err
 	}
+	deps.InPlace = namespaceregistry.New(ctx.Config.Paths.DataDir).InPlace(ctx.Config.Paths.NamespacesDir)
 	return scheduler.New(ctx.Config, deps)
 }
 

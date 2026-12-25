@@ -74,7 +74,7 @@ type allNamespacesSearchKey struct{}
 // namespace the caller can see.
 func (a *API) searchesAllNamespaces(ctx context.Context) bool {
 	all, _ := ctx.Value(allNamespacesSearchKey{}).(bool)
-	return all && a.namespaceRequests != nil
+	return all
 }
 
 // searchNamespaces returns up to limit results of search in the namespaces the
@@ -223,7 +223,7 @@ func decodeNamespaceSearchCursor(scope, raw string) (namespaceSearchCursor, erro
 func (a *API) namespaceSearchCursor(ctx context.Context, scope, raw string) (string, func(*string) *string, error) {
 	keep := func(next *string) *string { return next }
 	access, ok := namespaceScopeFrom(ctx)
-	if _, inner := ctx.Value(allNamespacesSearchKey{}).(bool); inner || !ok || a.namespaceRequests == nil {
+	if _, inner := ctx.Value(allNamespacesSearchKey{}).(bool); inner || !ok {
 		return raw, keep, nil
 	}
 	bind := func(next *string) *string {
@@ -351,7 +351,7 @@ func searchNamespace[T any](
 // that namespace.
 func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string) *string {
 	access, ok := namespaceScopeFrom(ctx)
-	if !ok || a.namespaceRequests == nil || next == nil || *next == "" {
+	if !ok || next == nil || *next == "" {
 		return next
 	}
 	return ptrOf(pagination.EncodeSearchCursor(namespaceSearchCursor{
@@ -368,7 +368,7 @@ func (a *API) bindMatchesCursor(ctx context.Context, scope string, next *string)
 // bindMatchesCursor made, and refuses one of another namespace.
 func (a *API) matchesCursor(ctx context.Context, scope, raw string) (string, error) {
 	access, ok := namespaceScopeFrom(ctx)
-	if !ok || a.namespaceRequests == nil || raw == "" {
+	if !ok || raw == "" {
 		return raw, nil
 	}
 	cursor, err := decodeNamespaceSearchCursor(scope, raw)

@@ -71,7 +71,7 @@ func WithNamespaceLifecycle(l NamespaceLifecycle) APIOption {
 
 // ListNamespaces lists the namespaces the caller has a role in.
 func (a *API) ListNamespaces(ctx context.Context, _ api.ListNamespacesRequestObject) (api.ListNamespacesResponseObject, error) {
-	caller, err := a.namespacesCaller(ctx)
+	caller, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -229,26 +229,9 @@ func (a *API) DeleteUnattachedStateDirs(ctx context.Context, request api.DeleteU
 	return api.DeleteUnattachedStateDirs204Response{}, nil
 }
 
-// namespacesCaller returns the user whose access the /namespaces paths check:
-// the caller, or an admin when roles do not apply to the caller. The paths
-// are not found on an API given no namespace registry.
-func (a *API) namespacesCaller(ctx context.Context) (*auth.User, error) {
-	if a.namespaceAccess == nil || a.namespaceLifecycle == nil {
-		return nil, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: "not found"}
-	}
-	if !a.rolesApply(ctx) {
-		return &auth.User{Role: auth.RoleAdmin}, nil
-	}
-	user, ok := auth.UserFromContext(ctx)
-	if !ok {
-		return nil, errAuthRequired
-	}
-	return user, nil
-}
-
-// namespacesAdmin is namespacesCaller for a path that only admins may use.
+// namespacesAdmin is namespaceCaller for a path that only admins may use.
 func (a *API) namespacesAdmin(ctx context.Context) (*auth.User, error) {
-	caller, err := a.namespacesCaller(ctx)
+	caller, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, err
 	}

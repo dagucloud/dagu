@@ -206,7 +206,7 @@ func (f *identityFixture) start(t *testing.T, task *coordinatorv1.Task) *identit
 func (f *identityFixture) dispatch(t *testing.T, ctx context.Context, task *coordinatorv1.Task) error {
 	t.Helper()
 	_, err := f.h.Heartbeat(f.worker, &coordinatorv1.HeartbeatRequest{
-		WorkerId: identityWorker, ConnectionTokens: true, ConnectionConsumers: identityConsumers(), Namespaces: f.h.servesNamespaces(),
+		WorkerId: identityWorker, ConnectionTokens: true, ConnectionConsumers: identityConsumers(), Namespaces: true,
 	})
 	require.NoError(t, err)
 	_, err = f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
@@ -223,7 +223,7 @@ func (f *identityFixture) claim(t *testing.T) *identityAttempt {
 	ctx, cancel := context.WithTimeout(f.worker, 10*time.Second)
 	defer cancel()
 	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
-		WorkerId: identityWorker, PollerId: "poller-1", ConnectionTokens: true, ConnectionConsumers: identityConsumers(), Namespaces: f.h.servesNamespaces(),
+		WorkerId: identityWorker, PollerId: "poller-1", ConnectionTokens: true, ConnectionConsumers: identityConsumers(), Namespaces: true,
 	})
 	require.NoError(t, err)
 	claimed := polled.GetTask()

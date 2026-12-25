@@ -50,8 +50,7 @@ type streamNamespaceKey struct{}
 // inStreamNamespace returns the API of the namespace of the stream of ctx and
 // ctx carrying the caller's access to it. The caller and its access are
 // read again for each call, so a fetch never reads with a grant the caller
-// has lost. While the API's NamespacesEnabled is false, it returns the API and
-// ctx unchanged.
+// has lost.
 func (srv *Server) inStreamNamespace(ctx context.Context) (*apiv1.API, context.Context, error) {
 	ctx, err := asStreamCaller(ctx)
 	if err != nil {
@@ -254,9 +253,9 @@ func (srv *Server) resolveStreamNamespace(ctx context.Context, query url.Values)
 var errNamespaceStoresNotOpen = errors.New("its stores are not open yet; retry in a few seconds, and see the server log if this persists")
 
 // topicScope returns the scope of the live-update topics of the namespace
-// whose API is target: empty for the default namespace and while namespaces
-// are off, and the namespace's ID otherwise. It reports false while the
-// server has not opened the namespace's stores.
+// whose API is target: empty for the default namespace, and the namespace's
+// ID otherwise. It reports false while the server has not opened the
+// namespace's stores.
 func (srv *Server) topicScope(target *apiv1.API) (string, bool) {
 	if target == srv.apiV1 {
 		return "", true
