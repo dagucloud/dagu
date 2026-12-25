@@ -7,13 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -419,10 +419,10 @@ func (h *retryListHarness) dropCandidateFiles() {
 	dirs, err := filepath.Glob(filepath.Join(h.baseDir, h.dag.Name, "dag-runs", "*", "*", "*", ".dagrun.retry-candidates"))
 	require.NoError(h.t, err)
 	for _, dir := range dirs {
-		entries, err := os.ReadDir(dir)
+		entries, err := fileutil.ReadDir(dir)
 		require.NoError(h.t, err)
 		for _, entry := range entries {
-			require.NoError(h.t, os.Remove(filepath.Join(dir, entry.Name())))
+			require.NoError(h.t, fileutil.Remove(filepath.Join(dir, entry.Name())))
 		}
 	}
 }
