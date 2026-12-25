@@ -189,8 +189,7 @@ func (a *sandboxAnswerer) take(ctx context.Context, ticket *coordinatorv1.Sandbo
 			return errors.New("the server sent no action first")
 		}
 	case <-callCtx.Done():
-		<-call.received
-		return callEnd(call.recvErr)
+		return call.ended()
 	}
 	reply, err := a.act(callCtx, call, action)
 	if err != nil && ctx.Err() != nil {
@@ -201,16 +200,14 @@ func (a *sandboxAnswerer) take(ctx context.Context, ticket *coordinatorv1.Sandbo
 	}
 	if err := call.send(reply); err != nil {
 		// A send fails once the stream ended, whose end the receiver tells.
-		<-call.received
-		return errors.Join(callEnd(call.recvErr), callEnd(err))
+		return errors.Join(call.ended(), callEnd(err))
 	}
 	if err := call.closeSend(); err != nil {
 		return err
 	}
 	// The coordinator ends the stream once it has passed on the last
 	// reply.
-	<-call.received
-	return callEnd(call.recvErr)
+	return call.ended()
 }
 
 // callEnd returns err, the error with which the stream of a call ended, or
@@ -406,6 +403,19 @@ func (c *sandboxCall) receive(ctx context.Context, cancel context.CancelFunc) {
 	}
 }
 
+// ended waits for the end of the stream, and drops what the server sends
+// meanwhile, which the call no longer serves, such as input typed while the
+// shell ended. It returns the error of the end, as callEnd tells it.
+func (c *sandboxCall) ended() error {
+	for {
+		select {
+		case <-c.requests:
+		case <-c.received:
+			return callEnd(c.recvErr)
+		}
+	}
+}
+
 func (c *sandboxCall) send(reply *coordinatorv1.SandboxReply) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
@@ -417,12 +427,6 @@ func (c *sandboxCall) closeSend() error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	return c.stream.CloseSend()
-}
-
-// fail sends err, which ends the call, and returns nil once it is sent,
-// since the server tells it.
-func (c *sandboxCall) fail(err error) error {
-	return c.send(&coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Error{Error: convert.SandboxErrorToProto(err)}})
 }
 
 // replyWriter sends what it gets as the output of a shell, or as notes of
