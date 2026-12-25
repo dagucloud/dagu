@@ -563,6 +563,22 @@ a step show its sandbox, the image digest, the refused destinations, and the lim
 that it reached. When an agent failed in a named sandbox, they lead to the page of
 that sandbox, to sign in.
 
+A worker has the sandboxes of its own host, which the server cannot read, and
+a worker only connects out. So the UI reaches them through the coordinator, as
+it reaches the screen that a worker shares: a request of the server waits at
+each coordinator, the next heartbeat of the worker names the coordinator that
+holds it, and the worker opens a stream to that coordinator, which joins it to
+the request. Through that stream the worker lists, checks, stops, or deletes
+sandboxes, or runs a shell with its input, output, size, and signals. Each hop
+bounds what it holds: the input of a shell flows within a credit that the
+worker gives, and the output as fast as the browser reads it. Only the server
+may make a request, and a worker answers only its own. A host is named by an
+ID that Dagu writes in its folder of sandboxes, so that workers that share the
+folder are one host, and a link to a sandbox outlives a restart of its worker.
+The namespaces and the rights are those of the server. A request that the
+worker did not take did nothing; one whose answer was lost may have been done,
+so the UI reads the sandboxes again instead of repeating it.
+
 The UI does not edit sandboxes, since the DAG describes them, and draws no live
 graphs of their use. The pages read the folder of each named sandbox when they
 open, when the reader asks again, and after a terminal, a stop, or a deletion, and
@@ -647,6 +663,11 @@ its place.
   not grow with the number of runs.
 - **Stored per run.** The sandbox name and digest of each step, and the refused
   destinations, up to a fixed number.
+- **The sandboxes of workers in the UI.** Nothing while nobody uses the pages:
+  a heartbeat carries a few more bytes, and the server sends no request. Each
+  read or action is one stream through one coordinator to one worker, and a
+  terminal holds one while it is open. The page Sandboxes asks each host once
+  when it opens or is read again.
 - **When it stops.** The sandbox process and its timers end with the sandbox.
 - **Upgrade.** No index change and no migration.
 
