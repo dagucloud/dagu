@@ -3567,6 +3567,11 @@ steps:
     action: harness.run
     with: {provider: claude, prompt: review}
 handler_on:
+  init:
+    action: harness.run
+    with: {provider: claude, prompt: prepare}
+  wait:
+    run: notify
   exit:
     run: make clean
 `,
@@ -3578,12 +3583,21 @@ handler_on:
 	for _, step := range *body.Dag.Steps {
 		defaults[step.Name] = step.DagSandboxDefault
 	}
-	require.NotNil(t, body.Dag.HandlerOn)
-	require.NotNil(t, body.Dag.HandlerOn.Exit)
-	defaults["exit"] = body.Dag.HandlerOn.Exit.DagSandboxDefault
+	handlers := body.Dag.HandlerOn
+	require.NotNil(t, handlers)
+	for event, step := range map[string]*api.Step{
+		"init": handlers.Init,
+		"wait": handlers.Wait,
+		"exit": handlers.Exit,
+	} {
+		require.NotNil(t, step, event)
+		defaults[event] = step.DagSandboxDefault
+	}
 	assert.Equal(t, map[string]*bool{
 		"build":  new(false),
 		"review": new(true),
+		"init":   new(true),
+		"wait":   new(false),
 		"exit":   new(false),
 	}, defaults)
 }

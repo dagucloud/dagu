@@ -1241,21 +1241,21 @@ func toParamScalarUint64(value uint64) (api.ParamScalar, bool) {
 }
 
 func toHandlerOn(dag *ir.DAG) api.HandlerOn {
+	handler := func(step *ir.Step) *api.Step {
+		if step == nil {
+			return nil
+		}
+		return ptrOf(toDefinedStep(dag, step))
+	}
 	handlers := dag.HandlerOn
-	handlerOn := api.HandlerOn{}
-	if handlers.Failure != nil {
-		handlerOn.Failure = ptrOf(toDefinedStep(dag, handlers.Failure))
+	return api.HandlerOn{
+		Init:    handler(handlers.Init),
+		Failure: handler(handlers.Failure),
+		Success: handler(handlers.Success),
+		Abort:   handler(handlers.Abort),
+		Exit:    handler(handlers.Exit),
+		Wait:    handler(handlers.Wait),
 	}
-	if handlers.Success != nil {
-		handlerOn.Success = ptrOf(toDefinedStep(dag, handlers.Success))
-	}
-	if handlers.Abort != nil {
-		handlerOn.Abort = ptrOf(toDefinedStep(dag, handlers.Abort))
-	}
-	if handlers.Exit != nil {
-		handlerOn.Exit = ptrOf(toDefinedStep(dag, handlers.Exit))
-	}
-	return handlerOn
 }
 
 // toDefinedStep converts a step or handler of the definition of dag, with

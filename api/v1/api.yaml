@@ -23453,6 +23453,8 @@ components:
       type: object
       description: "Configuration for event handlers in a DAG-run"
       properties:
+        init:
+          $ref: "#/components/schemas/Step"
         failure:
           $ref: "#/components/schemas/Step"
         success:
@@ -23460,6 +23462,8 @@ components:
         abort:
           $ref: "#/components/schemas/Step"
         exit:
+          $ref: "#/components/schemas/Step"
+        wait:
           $ref: "#/components/schemas/Step"
 
     DAGRunCondition:

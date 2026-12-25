@@ -9345,10 +9345,12 @@ export interface components {
         };
         /** @description Configuration for event handlers in a DAG-run */
         HandlerOn: {
+            init?: components["schemas"]["Step"];
             failure?: components["schemas"]["Step"];
             success?: components["schemas"]["Step"];
             abort?: components["schemas"]["Step"];
             exit?: components["schemas"]["Step"];
+            wait?: components["schemas"]["Step"];
         };
         /** @description Type-keyed current-state runtime condition for a DAG-run. Each condition is the latest observation for its type, not a historical event. */
         DAGRunCondition: {
