@@ -12,11 +12,13 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"tailscale.com/ipn"
 
+	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -79,6 +81,77 @@ func TestTunnel_NoAllowedIPs(t *testing.T) {
 	}
 }
 
+// tunnel.rate_limiting blocks a client of the tunnel by the address that
+// Funnel tells: a header does not give it another bucket or the exemption of
+// loopback, and another client signs in meanwhile.
+func TestTunnel_RateLimiting(t *testing.T) {
+	t.Parallel()
+	server, tunnelAddr := startTunnelServer(t, func(cfg *config.Config) {
+		useBuiltinAuth(cfg)
+		cfg.Tunnel.RateLimiting = config.TunnelRateLimitConfig{
+			Enabled:              true,
+			LoginAttempts:        2,
+			WindowSeconds:        300,
+			BlockDurationSeconds: 900,
+		}
+	})
+	setupAdmin(t, server)
+	attacker := visitor(t, tunnelAddr, "198.51.100.1:4567")
+	other := visitor(t, tunnelAddr, "198.51.100.2:4567")
+	login := "http://" + tunnelAddr + "/api/v1/auth/login"
+
+	for range 2 {
+		resp := visit(t, attacker, http.MethodPost, login, nil, wrongPassword)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	}
+	resp := visit(t, attacker, http.MethodPost, login, nil, rightPassword)
+	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+	assert.Equal(t, "900", resp.Header.Get("Retry-After"), "the block of tunnel.rate_limiting")
+
+	for _, header := range []http.Header{
+		{"True-Client-Ip": {"127.0.0.1"}},
+		{"X-Forwarded-For": {"203.0.113.99"}},
+		{"X-Real-Ip": {"203.0.113.98"}},
+	} {
+		resp := visit(t, attacker, http.MethodPost, login, header, rightPassword)
+		assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "forged %v", header)
+	}
+
+	resp = visit(t, other, http.MethodPost, login, nil, rightPassword)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "another client of the tunnel signs in")
+	resp = visit(t, http.DefaultClient, http.MethodPost, tcpURL(server)+"/api/v1/auth/login", nil, rightPassword)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "a client on TCP signs in")
+}
+
+// With tunnel.rate_limiting off, the server's own limit applies to each
+// client of the tunnel apart, by the address that Funnel tells.
+func TestTunnel_ServerLoginLimit(t *testing.T) {
+	t.Parallel()
+	server, tunnelAddr := startTunnelServer(t, useBuiltinAuth)
+	setupAdmin(t, server)
+	attacker := visitor(t, tunnelAddr, "198.51.100.1:4567")
+	other := visitor(t, tunnelAddr, "198.51.100.2:4567")
+	login := "http://" + tunnelAddr + "/api/v1/auth/login"
+	// The server's own limit: five failed sign-ins.
+	const serverAttempts = 5
+
+	for range serverAttempts {
+		resp := visit(t, attacker, http.MethodPost, login, http.Header{"True-Client-Ip": {"127.0.0.1"}}, wrongPassword)
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	}
+	resp := visit(t, attacker, http.MethodPost, login, nil, rightPassword)
+	assert.Equal(t, http.StatusTooManyRequests, resp.StatusCode)
+
+	resp = visit(t, other, http.MethodPost, login, nil, rightPassword)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "another client of the tunnel signs in")
+}
+
+const (
+	adminPassword = "adminpass"
+	rightPassword = `{"username":"admin","password":"` + adminPassword + `"}`
+	wrongPassword = `{"username":"admin","password":"wrong"}`
+)
+
 // startTunnelServer starts a server with the tunnel on and the
 // configuration that mutate sets, whose tunnel serves a funnelListener, and
 // returns it with the address of the tunnel.
@@ -94,6 +167,21 @@ func startTunnelServer(t *testing.T, mutate func(*config.Config), opts ...fronte
 		test.WithServerOptions(append(opts, frontend.WithTunnelForTest(funnelListener{ln}))...),
 	)
 	return server, ln.Addr().String()
+}
+
+func useBuiltinAuth(cfg *config.Config) {
+	cfg.Server.Auth.Mode = config.AuthModeBuiltin
+	cfg.Server.Auth.Builtin.Token.Secret = "test-jwt-secret-key-tunnel"
+	cfg.Server.Auth.Builtin.Token.TTL = time.Hour
+}
+
+// setupAdmin creates the admin of server on TCP.
+func setupAdmin(t *testing.T, server test.Server) {
+	t.Helper()
+	server.Client().Post("/api/v1/auth/setup", api.SetupRequest{
+		Username: "admin",
+		Password: adminPassword,
+	}).ExpectStatus(http.StatusOK).Send(t)
 }
 
 func tcpHost(server test.Server) string {

@@ -840,7 +840,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 	r.Group(func(r chi.Router) {
 		r.Use(a.restAuditSeedMiddleware())
 		r.Use(frontendauth.ClientIPMiddleware())
-		r.Use(frontendauth.LoginRateLimitMiddleware(loginPath))
+		r.Use(frontendauth.LoginRateLimitMiddleware(loginPath, a.tunnelLoginLimit()))
 		r.Use(stepLogDownloadFormAuth(mountedAPIPath))
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.externalIdentityMiddleware(frontendauth.PublicPathMatcher(authOptions)))
@@ -1224,6 +1224,20 @@ func (a *API) createValidatorMiddleware(swagger *openapi3.T) func(http.Handler) 
 			ErrorHandlerWithOpts: writeValidationError,
 		},
 	)
+}
+
+// tunnelLoginLimit returns the limit of tunnel.rate_limiting on the failed
+// sign-ins of each client of the tunnel, or nil while it is off.
+func (a *API) tunnelLoginLimit() *frontendauth.LoginLimit {
+	rl := a.config.Tunnel.RateLimiting
+	if !a.config.Tunnel.Enabled || !rl.Enabled {
+		return nil
+	}
+	return &frontendauth.LoginLimit{
+		Attempts: rl.LoginAttempts,
+		Window:   time.Duration(rl.WindowSeconds) * time.Second,
+		Block:    time.Duration(rl.BlockDurationSeconds) * time.Second,
+	}
 }
 
 func (a *API) buildAuthOptions(mountedAPIPath string) (frontendauth.Options, error) {
