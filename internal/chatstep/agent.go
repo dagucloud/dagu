@@ -18,9 +18,17 @@ const (
 	errAgentRootRuns conflictError = "The root DAG-run is still working. Try again when it finishes."
 )
 
-// agentAction is an action on a managed agent session. Its caller audits it.
-func agentAction() action {
+// Audit actions of AnswerAgent and RestartAgent, which their caller audits.
+const (
+	AuditAnswer  = "dag_agent_interaction_respond"
+	AuditRestart = "dag_agent_session_restart"
+)
+
+// agentAction is the action name on a managed agent session.
+func agentAction(name string) action {
 	return action{
+		audit:        name,
+		callerAudits: true,
 		awaits:       "an answer",
 		needsHost:    true,
 		outlivesRoot: true,
@@ -35,10 +43,8 @@ func agentAction() action {
 func (s *Service) AnswerAgent(ctx context.Context, target Target, answer dagrun.AgentAnswer, agentHost string, by Actor) (Result, error) {
 	answer.ActorID = by.ID
 	at := s.now()
-	act := agentAction()
+	act := agentAction(AuditAnswer)
 	act.whenReady = true
-	// A second answer is refused the same way whether the run goes on or has ended.
-	act.check = func(node ir.Node) error { return dagrun.AnswerAgent(&node, answer, by.Name, at) }
 	act.resume = func(status *ir.DAGRunStatus, _ *ir.Node) bool { return rerun.CanContinue(status) }
 	result, err := s.decide(ctx, target, act, func(target dagrun.Target) (dagrun.Command, error) {
 		cmd, err := dagrun.NewAnswerCommand(target, answer, by.Name, at)
@@ -64,7 +70,7 @@ func (s *Service) RestartAgent(ctx context.Context, target Target, agentHost str
 	if node.Status.IsDone() {
 		return s.reopenAgent(ctx, target, run, at)
 	}
-	result, err := s.decide(ctx, target, agentAction(), func(target dagrun.Target) (dagrun.Command, error) {
+	result, err := s.decide(ctx, target, agentAction(AuditRestart), func(target dagrun.Target) (dagrun.Command, error) {
 		cmd, err := dagrun.NewDecisionCommand(target, dagrun.Decision{Outcome: dagrun.OutcomeSessionRestarted, ActorID: by.ID}, by.Name, at)
 		cmd.AgentHost = agentHost
 		return cmd, err
@@ -78,7 +84,7 @@ func (s *Service) reopenAgent(ctx context.Context, target Target, run ownedRun, 
 	if run.Status.Status == ir.Running {
 		return Result{}, errAgentRunRuns
 	}
-	act := agentAction()
+	act := agentAction(AuditRestart)
 	if run.root != nil {
 		root, err := pathresume.AwaitRoot(ctx, s.DAGRunRepository, run.storageRoot, run.root.Status, run.Status, s.settleTimeout(), s.pollInterval())
 		if err != nil {

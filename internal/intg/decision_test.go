@@ -497,7 +497,7 @@ steps:
 	dir.touch(t, "busy")
 	run.await(t, ir.NodeFailed, "group", "pair")
 	run.await(t, ir.NodeRunning, "long")
-	dir.requireRan(t, "work-busy", "work-a", "work-b", "work-c", "work-d", "work-e", "work-e", "work-deep", "work-deep",
+	dir.requireRan(t, "work-busy", "work-a", "work-b", "work-c", "work-d", "work-e", "work-deep", "work-deep",
 		"after-busy", "after-a", "after-d", "after-deep", "after_inner", "after_nested")
 }
 
@@ -648,6 +648,67 @@ steps:
 			}
 		})
 	}
+}
+
+// A call that repeats takes the result of the child run that a person decided, and
+// only then its policy tells whether it runs another one. A rejection ends it.
+func TestDecideChildOfRepeatingCall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	dir := decisionDir(t.TempDir())
+	run := startLiveRun(t, server, "decide-repeating", fmt.Sprintf(`type: graph
+steps:
+  - id: single
+    action: dag.run
+    with: {dag: repeating-item, params: "ITEM=single-${DAG_RUN_STEP_REPEAT_INDEX}"}
+    repeat_policy: {repeat: while, limit: 2}
+  - id: after_single
+    depends: single
+    run: echo after_single >> %[1]s/runs
+  - id: pair
+    action: dag.run
+    with: {dag: repeating-item}
+    parallel:
+      items: [ITEM=a, ITEM=b]
+    repeat_policy: {repeat: while, limit: 3}
+---
+name: repeating-item
+type: graph
+params:
+  - ITEM: none
+steps:
+  - id: gate
+    run: echo "${params.ITEM}" >> %[1]s/runs
+    approval: {}
+  - id: after
+    depends: gate
+    run: echo "after-${params.ITEM}" >> %[1]s/runs
+`, test.PosixQuote(string(dir))))
+	decide := func(call string, index int, decision string) {
+		t.Helper()
+		run.awaitEnd(t, ir.Waiting)
+		run.requireDecided(t, run.child(t, index, call), "gate", decision, nil)
+	}
+	run.awaitEnd(t, ir.Waiting)
+	dir.requireRan(t, "single-0", "a", "b")
+
+	decide("single", 0, "approve")
+	decide("single", 0, "approve")
+	decide("pair", 1, "approve")
+	decide("pair", 0, "approve")
+	decide("pair", 1, "approve")
+	decide("pair", 0, "reject")
+	run.awaitEnd(t, ir.Failed)
+	run.await(t, ir.NodeSucceeded, "single", "after_single")
+	run.await(t, ir.NodeFailed, "pair")
+	_, steps := run.read(t, "")
+	require.Len(t, *steps["single"].SubRuns, 1)
+	require.Len(t, *steps["single"].SubRunsRepeated, 1)
+	require.Len(t, *steps["pair"].SubRunsRepeated, 2)
+	dir.requireRan(t, "single-0", "after-single-0", "single-1", "after-single-1", "after_single",
+		"a", "b", "after-a", "after-b", "a", "b", "after-b")
 }
 
 // A stop reaches a call whose child run was told to go on before the call gets a

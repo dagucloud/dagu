@@ -88,7 +88,8 @@ phases:
 
 The coordinator gives the value only when the lease of the attempt is valid, the `secrets` list of
 the step names the secret, and neither the attempt nor the step has a final status; an action of a
-DAG of `type: agent` has none while its attempt runs. Otherwise the step fails with
+DAG of `type: agent` has none while its attempt runs, and neither does a step that ended and is
+about to run again in it. Otherwise the step fails with
 `PermissionDenied`, naming the step and the secret. When a step ends, the worker removes its
 secrets from the variables of every later process.
 

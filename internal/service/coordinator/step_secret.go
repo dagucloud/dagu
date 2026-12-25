@@ -90,7 +90,9 @@ func stepFinalStatus(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName string) (
 	if dag.IsAgent() && slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return s.Name == stepName }) {
 		return 0, false
 	}
-	if node := statusNode(runStatus, stepName); node != nil && !nodeMayFetchSecret(node.Status) {
+	// A step that waits to run again keeps the status of its last execution
+	// until the worker reports the new one, which is after the request.
+	if node := statusNode(runStatus, stepName); node != nil && !node.RetryQueued && !nodeMayFetchSecret(node.Status) {
 		return node.Status, true
 	}
 	return 0, false

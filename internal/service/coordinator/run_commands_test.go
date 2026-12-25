@@ -36,10 +36,10 @@ func (c directClient) ReportStatus(ctx context.Context, req *coordinatorv1.Repor
 	return c.handler.ReportStatus(ctx, req)
 }
 
-// A command goes only to a worker that takes it, and with each heartbeat until the
-// stored status has the answer. The run does not park before that: its worker answers
-// the command and reports again. That ends also when senders that raced left more
-// commands than a status has answers.
+// A command goes only to a worker that holds the lease of the run and takes the
+// command, and with each heartbeat until the stored status has the answer. The run
+// does not park before that: its worker answers the command and reports again. That
+// ends also when senders that raced left more commands than a status has answers.
 func TestRunCommands(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
@@ -61,11 +61,6 @@ func TestRunCommands(t *testing.T) {
 	require.NoError(t, attempt.Write(ctx, running))
 	require.NoError(t, attempt.Close(ctx))
 	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
-	now := time.Now().UnixMilli()
-	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
-		AttemptKey: running.AttemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1", DAGRun: root, Root: root,
-		ClaimedAt: now, LastHeartbeatAt: now,
-	}))
 	handler := coordinator.NewHandler(coordinator.HandlerConfig{DAGRunRepository: repo, DAGRunLeaseStore: leases, StaleLeaseThreshold: time.Minute})
 	heartbeat := func(ops []string) []*coordinatorv1.RunCommand {
 		t.Helper()
@@ -88,6 +83,12 @@ func TestRunCommands(t *testing.T) {
 	require.NoError(t, err)
 	log := attempt.(interface{ ControlLog() dagrun.ControlLog }).ControlLog()
 	require.NoError(t, log.Append(cmd))
+	assert.Empty(t, heartbeat(dagrun.WorkerCommandOps()))
+	now := time.Now().UnixMilli()
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: running.AttemptKey, AttemptID: attempt.ID(), WorkerID: "worker-1", DAGRun: root, Root: root,
+		ClaimedAt: now, LastHeartbeatAt: now,
+	}))
 	assert.Equal(t, coordinatorv1.CommandSupport_COMMAND_SUPPORT_UNKNOWN, ring(cmd.Op))
 	assert.Empty(t, heartbeat(nil))
 	assert.Equal(t, coordinatorv1.CommandSupport_COMMAND_SUPPORT_NOT_TAKEN, ring(cmd.Op))

@@ -6,6 +6,7 @@ package coordinator_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -211,6 +212,27 @@ func TestStepSecretOfUnreportedRetry(t *testing.T) {
 	dispatched := f.status
 	dispatched.Status = ir.NotStarted
 	require.NoError(t, f.attempt.Write(ctx, dispatched))
+
+	resp, err := f.handler.ResolveSecretReference(ctx, f.request("done", false))
+	require.NoError(t, err)
+	assert.Equal(t, stepSecretValue, resp.GetValue())
+}
+
+// A step that ended and runs again while the run runs asks for its secret before
+// the worker reports its start.
+func TestStepSecretOfQueuedRetry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newStepSecretFixture(t)
+
+	queued := f.status
+	queued.Nodes = slices.Clone(f.status.Nodes)
+	i := slices.IndexFunc(queued.Nodes, func(node *ir.Node) bool { return node.Step.Name == "done" })
+	require.GreaterOrEqual(t, i, 0)
+	done := *queued.Nodes[i]
+	done.RetryQueued = true
+	queued.Nodes[i] = &done
+	require.NoError(t, f.attempt.Write(ctx, queued))
 
 	resp, err := f.handler.ResolveSecretReference(ctx, f.request("done", false))
 	require.NoError(t, err)

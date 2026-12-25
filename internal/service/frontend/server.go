@@ -1452,7 +1452,9 @@ func (srv *Server) Serve(ctx context.Context) error {
 		return err
 	}
 
-	if srv.config.Server.Terminal.Enabled && srv.authService != nil {
+	// The terminal needs built-in authentication, which tells apart and
+	// names the people who use it.
+	if srv.authService != nil && (srv.config.Server.Terminal.Enabled || srv.sandboxesOn()) {
 		srv.setupTerminalRoute(ctx, r, apiV1BasePath)
 	}
 
@@ -1930,10 +1932,16 @@ func (srv *Server) setupRegisteredRoutes(ctx context.Context, r chi.Router, apiV
 	}
 }
 
+// setupTerminalRoute serves the web terminal: shells in the sandboxes that
+// the server serves, and a shell on its host only while terminal.enabled is
+// on.
 func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
-	shell := srv.config.Core.DefaultShell
-	if shell == "" {
-		shell = terminal.GetDefaultShell()
+	var shell string
+	if srv.config.Server.Terminal.Enabled {
+		shell = srv.config.Core.DefaultShell
+		if shell == "" {
+			shell = terminal.GetDefaultShell()
+		}
 	}
 	srv.terminalManager = terminal.NewManager(ctx, srv.config.Server.Terminal.MaxSessions)
 	var auditChecker license.Checker
@@ -1943,7 +1951,7 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell, srv.sandboxShells())
 	wsPath := path.Join(apiV1BasePath, "terminal/ws")
 	r.With(auth.SocketUserMiddleware(srv.socketUser)).Get(wsPath, termHandler.ServeHTTP)
-	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath))
+	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath), slog.Bool("hostShell", shell != ""))
 }
 
 // newAppStream watches the default namespace's state where its stores keep it,

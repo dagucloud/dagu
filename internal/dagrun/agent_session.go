@@ -26,7 +26,7 @@ var (
 	// of the step did not ask.
 	ErrInteractionNotFound = errors.New("interaction not found")
 
-	errAgentNotWaiting = errors.New("managed-agent session is not waiting for input")
+	errAgentNotWaiting = refuseDecision("managed-agent session is not waiting for input")
 	errAgentAnswered   = errors.New("managed-agent interaction has already been answered")
 )
 
@@ -58,23 +58,35 @@ func agentWaiting(node *ir.Node) bool {
 	return node.Status == ir.NodeWaiting && node.AgentSession != nil && node.AgentSession.State == ir.AgentSessionWaiting
 }
 
-// AnswerAgent gives answer from by to the agent session of node, which waits for it.
+// PendingInteraction returns the interaction of session with id, which has no answer
+// yet. The error is an ErrInteractionNotFound, or tells that it has one.
+func PendingInteraction(session *ir.AgentSession, id string) (*ir.AgentInteraction, error) {
+	if session != nil {
+		for i := range session.Interactions {
+			interaction := &session.Interactions[i]
+			if interaction.ID != id {
+				continue
+			}
+			if interaction.Status != ir.AgentInteractionPending {
+				return nil, errAgentAnswered
+			}
+			return interaction, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: %s", ErrInteractionNotFound, id)
+}
+
+// answerAgent gives answer from by to the agent session of node, which waits for it.
 // The step runs again to go on with it. An error changes nothing, and does not hold
 // the answer.
-func AnswerAgent(node *ir.Node, answer AgentAnswer, by string, at time.Time) error {
+func answerAgent(node *ir.Node, answer AgentAnswer, by string, at time.Time) error {
+	session := ir.CloneAgentSession(node.AgentSession)
+	interaction, err := PendingInteraction(session, answer.InteractionID)
+	if err != nil {
+		return err
+	}
 	if !agentWaiting(node) {
 		return errAgentNotWaiting
-	}
-	session := ir.CloneAgentSession(node.AgentSession)
-	i := slices.IndexFunc(session.Interactions, func(interaction ir.AgentInteraction) bool {
-		return interaction.ID == answer.InteractionID
-	})
-	if i < 0 {
-		return fmt.Errorf("%w: %s", ErrInteractionNotFound, answer.InteractionID)
-	}
-	interaction := &session.Interactions[i]
-	if interaction.Status != ir.AgentInteractionPending {
-		return errAgentAnswered
 	}
 	if err := answer.check(*interaction); err != nil {
 		return err

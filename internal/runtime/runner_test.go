@@ -7711,6 +7711,36 @@ func TestRunner_ReportsHandlerStart(t *testing.T) {
 	require.Equal(t, []ir.NodeStatus{ir.NodeRunning, ir.NodeSucceeded}, <-drained)
 }
 
+// A step that fails before it starts is reported, so that its failure shows
+// while other steps run.
+func TestRunner_ReportsSetupFailure(t *testing.T) {
+	t.Parallel()
+
+	helper := setupRunner(t)
+	step := successStep("deploy")
+	step.Stdout = os.DevNull + "/deploy.log"
+	plan := helper.newPlan(t, step)
+	dag := &ir.DAG{Name: "test_dag", WorkingDir: plan.workDir}
+	logFile := filepath.Join(helper.cfg.LogDir, dag.Name+".log")
+	ctx := runtime.NewContext(helper.Context, dag, helper.cfg.DAGRunID, logFile)
+
+	progressCh := make(chan runtime.ProgressUpdate)
+	drained := make(chan []ir.NodeStatus, 1)
+	go func() {
+		var statuses []ir.NodeStatus
+		for update := range progressCh {
+			statuses = append(statuses, update.Node.State().Status)
+			update.Ack(nil)
+		}
+		drained <- statuses
+	}()
+	err := helper.runner.Run(ctx, plan.Plan, progressCh)
+	close(progressCh)
+
+	require.Error(t, err)
+	require.Equal(t, []ir.NodeStatus{ir.NodeFailed}, <-drained)
+}
+
 // Each inline retry is reported, so that its count is persisted before the
 // step finishes.
 func TestRunner_ReportsEachRetry(t *testing.T) {

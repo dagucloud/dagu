@@ -58,7 +58,7 @@ func (r Resumer) QueuedConditions(ctx context.Context, dag *ir.DAG, status *ir.D
 	if err != nil {
 		return nil
 	}
-	wait, ok := errors.AsType[*WorkerWait](r.checkWorkers(ctx, &WorkerWait{}, dag, anyWorker, nil))
+	wait, ok := errors.AsType[*WorkerWait](r.checkWorkers(ctx, &WorkerWait{}, dag, status, anyWorker, nil))
 	if !ok {
 		return nil
 	}
@@ -127,15 +127,16 @@ func (r Resumer) goesToAnyWorker(ctx context.Context, dag *ir.DAG, status *ir.DA
 	return r.AnyWorker(ctx, dag, status)
 }
 
-// checkWorkers returns wait when no worker is up for the DAG-run of dag, which
-// goes to a worker when anyWorker is set, or for one of the sub DAG-runs in
-// path, the DAG-runs from the root down, that runs on a worker of its own.
-func (r Resumer) checkWorkers(ctx context.Context, wait *WorkerWait, dag *ir.DAG, anyWorker bool, path []*ir.DAGRunStatus) error {
+// checkWorkers returns wait when no worker is up for the DAG-run of dag and
+// status, which goes to a worker when anyWorker is set, or for one of the sub
+// DAG-runs in path, the DAG-runs from the root down, that runs on a worker of
+// its own.
+func (r Resumer) checkWorkers(ctx context.Context, wait *WorkerWait, dag *ir.DAG, status *ir.DAGRunStatus, anyWorker bool, path []*ir.DAGRunStatus) error {
 	if r.Workers == nil {
 		return nil
 	}
 	if anyWorker {
-		wait.Needs = append(wait.Needs, r.Workers.Need(dag))
+		wait.Needs = append(wait.Needs, r.Workers.Need(dag, status))
 	}
 	for i := 1; i < len(path); i++ {
 		run := path[i]
@@ -152,7 +153,7 @@ func (r Resumer) checkWorkers(ctx context.Context, wait *WorkerWait, dag *ir.DAG
 		if err != nil {
 			return fmt.Errorf("read the DAG of sub DAG-run %s: %w", run.DAGRunID, err)
 		}
-		wait.Needs = append(wait.Needs, r.Workers.Need(sub))
+		wait.Needs = append(wait.Needs, r.Workers.Need(sub, run))
 	}
 	err := r.Workers.Check(ctx, wait.Needs...)
 	if missing, ok := errors.AsType[*queue.NoWorkerError](err); ok {

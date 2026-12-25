@@ -80,6 +80,14 @@ func WithRerun(ctx context.Context, cmd dagrun.Command) context.Context {
 	return runctx.WithContext(ctx, run)
 }
 
+// withoutRetryPath returns the context of a step that repeats: only its first
+// execution was about the child run on the path.
+func withoutRetryPath(ctx context.Context) context.Context {
+	run := runctx.GetContext(ctx)
+	run.RetryPath = dagrun.RetryPath{}
+	return runctx.WithContext(ctx, run)
+}
+
 // inChildRerun reports whether node runs again only for one of its child runs.
 func inChildRerun(ctx context.Context, node *Node) bool {
 	return runctx.GetContext(ctx).RetryPath.RootStep() == node.Name()
@@ -93,14 +101,23 @@ func (r *Runner) AnswerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 	if plan.IsFinished() {
 		return dagrun.ErrStepsEnded
 	}
+	r.mu.RLock()
+	done := r.stepsDone
+	r.mu.RUnlock()
+	if !r.isAnswered(cmd) && !reachesAgentHost(ctx, cmd) {
+		select {
+		case <-done:
+			// The run gets another connection when it resumes.
+			return dagrun.ErrStepsEnded
+		default:
+			return r.saveAnswer(ctx, cmd, dagrun.RefusedAgentHost, "")
+		}
+	}
 	if cmd.Target.InChild() {
 		if answered, err := r.answerInChild(ctx, plan, cmd); answered || err != nil {
 			return err
 		}
 	}
-	r.mu.RLock()
-	done := r.stepsDone
-	r.mu.RUnlock()
 	req := commandRequest{cmd: cmd, reply: make(chan error, 1)}
 	select {
 	case r.commands <- req:
@@ -354,8 +371,6 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 	switch {
 	case r.isCanceled() || plan.isCancelRequested() || ctx.Err() != nil:
 		refusal, blocker = dagrun.RefusedStopping, ""
-	case !reachesAgentHost(ctx, cmd):
-		refusal, blocker = dagrun.RefusedAgentHost, ""
 	case !inChild && cmd.SetsHold() && node != nil && !plan.IsAgent():
 		return nil, r.answerHold(ctx, plan, node, cmd, enqueue)
 	case !inChild && (cmd.Settles() || cmd.Delivers()) && node != nil && !plan.IsAgent():
