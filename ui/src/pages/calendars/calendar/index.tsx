@@ -13,16 +13,16 @@ import {
 } from '@/components/PageStates';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWriteCalendars } from '@/contexts/AuthContext';
+import {
+  useFollowAppBarRemoteNode,
+  useScopedRemoteNode,
+} from '@/contexts/RemoteNodeContext';
 import { CalendarChangesSummary } from '@/features/calendars/components/CalendarChangesSummary';
 import { CalendarDependents } from '@/features/calendars/components/CalendarDependents';
 import { CalendarYearView } from '@/features/calendars/components/CalendarYearView';
 import { useCalendarPreview } from '@/features/calendars/hooks/useCalendarPreview';
 import { useCalendarSchema } from '@/features/calendars/hooks/useCalendarSchema';
-import {
-  calendarsPath,
-  useFollowAppBarRemoteNode,
-  useScopedRemoteNode,
-} from '@/features/calendars/navigation';
+import { calendarsPath } from '@/features/calendars/navigation';
 import { parseValidationMarkers } from '@/features/dags/components/dag-editor/validationMarkers';
 import { useClient, useQuery } from '@/hooks/api';
 import { useContentEditor } from '@/hooks/useContentEditor';
