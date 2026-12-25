@@ -741,9 +741,10 @@ commands of the same name:
 - The form of a step offers a sandbox to a step that
   [can have one](#which-steps-run-in-a-sandbox), and says why another step
   cannot. It names the sandbox of the DAG as the place of a step only where the
-  DAG makes it the default of the step, and leaves the place of a step of a
-  custom action to the action. The validation of the DAG reports the rules
-  that depend on agents or on a base config.
+  definition of the DAG that the server builds, with its base configs, makes it
+  the default of the step, and leaves the place of a step of a custom action to
+  the action. The validation of the DAG reports the rules that depend on
+  agents.
 - The form reads the step and the DAG as the loader does, merge keys included,
   and leaves a value that YAML shares through an anchor, an alias, or a merge
   key to YAML.
@@ -766,6 +767,8 @@ commands of the same name:
 - The REST API has what the page Sandboxes shows, and stop and delete, with the
   same rights. A request names the host of a worker by its ID, and the host of
   the server without one.
+- The definition of a DAG in the REST API says of each step and handler
+  whether a sandbox of the DAG is its default, base configs included.
 - The MCP tools read the same ([Spec 021](021-mcp-read-tool.md)) and stop and
   delete with the same rights ([Spec 036](036-mcp-execute-tool.md)).
 
