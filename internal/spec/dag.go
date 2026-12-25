@@ -1655,9 +1655,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 	inheritSSHAuth(effective, base, current)
 	effective.Unplaced = false // The load of current resolves what it inherits.
-	// The shell of current, chosen or default, replaces that of base, and the
-	// merge keeps a true of base over a false of current.
-	effective.ShellDefaulted = current.ShellDefaulted
+	inheritShell(effective, base, current, currentSpec)
 	effective.Params = mergeInheritedParams(base.Params, current.Params)
 	effective.AcceptedParams = current.AcceptedParams
 	applyHistoryRetentionOverride(effective, currentSpec.HistRetentionDays != nil, currentSpec.HistRetentionRuns != nil)
@@ -1696,6 +1694,25 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 
 	return effective, nil
+}
+
+// inheritShell sets the shell of effective, the merge of base and current. The
+// default shell of the host, which a DAG without a shell gets, does not replace
+// a shell that base chooses. The arguments that base gives its shell do not
+// apply to a shell that current chooses, even if that is the default one.
+func inheritShell(effective, base, current *ir.DAG, currentSpec *dag) {
+	if !currentSpec.Shell.IsZero() {
+		effective.Shell = current.Shell
+		effective.ShellDefaulted = current.ShellDefaulted
+		if !base.ShellDefaulted {
+			effective.ShellArgs = current.ShellArgs
+		}
+		return
+	}
+	effective.ShellDefaulted = base.ShellDefaulted
+	if !base.ShellDefaulted {
+		effective.Shell = base.Shell
+	}
 }
 
 // smtpSignsInWithToken reports whether cfg signs in with an OAuth token, so

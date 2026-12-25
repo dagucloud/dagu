@@ -340,6 +340,7 @@ func TestSandboxShell(t *testing.T) {
 		{name: "NoShell", yaml: "steps:\n  - run: echo ok\n", want: []string{runtime.SandboxDefaultShell}},
 		{name: "ShellArgs", yaml: "shell_args: [-e]\nsteps:\n  - run: echo ok\n", want: []string{runtime.SandboxDefaultShell, "-e"}},
 		{name: "DAGShell", yaml: "shell: bash -e\nsteps:\n  - run: echo ok\n", want: []string{"bash", "-e"}},
+		{name: "BaseShell", base: "shell: bash -e\n", yaml: "steps:\n  - run: echo ok\n", want: []string{"bash", "-e"}},
 		{name: "DAGShellWithBase", base: "env: [{ A: b }]\n", yaml: "shell: bash -e\nsteps:\n  - run: echo ok\n", want: []string{"bash", "-e"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
