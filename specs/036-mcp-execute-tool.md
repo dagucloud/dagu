@@ -168,19 +168,25 @@ Rules:
 again in the attempt that is running, then the steps that its failure blocked.
 Other steps are not touched.
 
-- The run that holds the step, the root run or a running child run of any
-  depth, must run on the server's host.
+- The step can be in the root run or in a child run of any depth, also one that
+  has ended. These runs must run on the server's host.
 - The step must have failed, and no later step may have used its result. A step
   that `continue_on` lets the run go past has been used once a step after it
   starts.
-- A human task, a build step, a step of an agent DAG, and a lifecycle handler
-  cannot be retried this way.
-- A failed step of a child run that has ended can be retried while the parallel
-  step that called the child still runs. Only that child run gets a new attempt,
-  within the concurrency limit of the parallel step. The step must not have a
-  repeat policy or nodes, and the retried step must not be an agent step, a
-  human task, or a step with nodes. Steps of other child runs that have ended
-  can be retried once the root run ends.
+- In a run that is running, a human task, a build step, a step of an agent DAG,
+  and a lifecycle handler cannot be retried this way.
+- When the child run that holds the step has ended, it gets a new attempt, and
+  so does each ended child run above it. The step that called it, a parallel or
+  a single call, runs again only for that child and keeps the results of its
+  other children. When that step still runs, the child runs again within its
+  concurrency limit. In each of these runs, no later step may have used the
+  result, and the steps that the failure blocked follow.
+- A step that calls a child run checks its preconditions again before the child
+  runs again, unless `bypassPreconditions=true`. When they are not met, the child
+  does not run again and the step ends as failed.
+- In a child run that has ended, an agent step, a human task, or a step with
+  nodes cannot be retried this way. Nor can any step of a child run whose calling
+  step repeats or has nodes. They can be retried once the root run ends.
 - `bypassPreconditions` applies to the step, and with `includeDownstream=true`
   also to the steps that its failure blocked. `includeDownstream` has no other
   effect on a running run.

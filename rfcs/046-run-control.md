@@ -198,7 +198,7 @@ A command, here a retry inside a child run:
   "id": "01K8X...",
   "op": "rerun",
   "target": {
-    "path": [{"step": "fanout", "run": "eth-run"}],
+    "path": [{"step": "fanout", "runId": "eth-run"}],
     "step": "transform",
     "epoch": 1
   },
@@ -208,7 +208,8 @@ A command, here a retry inside a child run:
 }
 ```
 
-`path` names the calls from the root to the child run, and is empty for the root.
+`path` names the calls from the run that gets the command down to the ended child
+run that holds the step. It is empty for a step of that run itself.
 The server sets `actor` and `at`. The others differ only in their own fields:
 
 ```json
@@ -236,7 +237,11 @@ run ended meanwhile, it answers `ended` and the sender looks once more. When
 every run on the path has ended, the root opens a new attempt, as today.
 
 A new execution of a call checks its preconditions and routes, like any other,
-unless the command says to bypass them.
+unless the command says to bypass them. When they are not met, the call ends as
+failed and not as skipped, since the failure of the child stands.
+
+The steps that the failure blocked follow in every run on the path, and a used
+result is refused in every run on the path.
 
 **When a later step already used the result,** the default is to refuse and name
 that step. With `consumed: rerun`, the later steps run again too. This is a
@@ -388,8 +393,12 @@ Each step ships alone and removes the code that it replaces.
      the command and waits up to seven seconds for the answer. A used result is
      always refused, so no execution can have a basis that is out of date, and
      the basis is not stored yet: a later step used a result if it started.
-   - **Finished calls.** Until then, a step of an ended child run can only be
-     retried through a parallel step that still runs.
+   - **Finished calls.** A call that has ended runs again for the one child, in
+     its next execution. A call that still runs, such as a parallel step, takes
+     the child up at once instead, so that its other children go on. Both
+     follow the same rules. A step of an ended child run that is an agent step,
+     a human task, or has `nodes`, and a call that repeats or has `nodes`, wait
+     for the end of the root run.
 4. **Hold a step.** The test of this design: it should need one field, one
    condition in `Next`, and a button. If it needs more, the core is wrong.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
