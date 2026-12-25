@@ -13,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
@@ -563,6 +565,52 @@ func TestRetryScannerSkipsUnsettledRun(t *testing.T) {
 			queueStore.AssertNotCalled(t, "Enqueue", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		})
 	}
+}
+
+// A crash after a failed status is stored, and before the day's retry
+// candidate file is written, leaves no candidate file and no mark to rebuild
+// it. The marker written before the status still has the run retried.
+func TestRetryScannerRetriesAfterCrash(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	root := t.TempDir()
+	repository := persisfile.NewDAGRunRepository(&config.Config{Paths: config.PathsConfig{
+		DataDir:    root,
+		DAGRunsDir: filepath.Join(root, "dag-runs"),
+	}})
+	now := time.Date(2026, 3, 14, 14, 0, 0, 0, time.UTC)
+	dag := &ir.DAG{Name: "retry-dag", RetryPolicy: &ir.DAGRetryPolicy{Limit: 3, Interval: time.Minute}}
+	started := now.Add(-10 * time.Minute)
+	attempt, err := repository.CreateAttempt(ctx, dag, started, "crashed-run", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	status := ir.InitialStatus(dag)
+	status.DAGRunID = "crashed-run"
+	status.AttemptID = attempt.ID()
+	status.Status = ir.Failed
+	status.StartedAt = started.Format(time.RFC3339)
+	status.FinishedAt = started.Add(time.Minute).Format(time.RFC3339)
+	require.NoError(t, attempt.Write(ctx, status))
+	require.NoError(t, attempt.Close(ctx))
+
+	candidateDir := filepath.Join(root, "dag-runs", dag.Name, "dag-runs", "2026", "03", "14", ".dagrun.retry-candidates")
+	candidates, err := os.ReadDir(candidateDir)
+	require.NoError(t, err)
+	require.Len(t, candidates, 1)
+	require.NoError(t, os.Remove(filepath.Join(candidateDir, candidates[0].Name())))
+
+	queueStore := &testutil.MockQueueStore{}
+	queueStore.On("Enqueue", mock.Anything, dag.ProcGroup(), queuedomain.QueuePriorityHigh, status.DAGRun()).
+		Return(nil).
+		Once()
+	scanner, err := NewRetryScanner(repository, queueStore, nil, 24*time.Hour, func() time.Time { return now })
+	require.NoError(t, err)
+
+	require.NoError(t, scanner.scan(ctx))
+	require.NoError(t, scanner.scan(ctx))
+
+	queueStore.AssertExpectations(t)
 }
 
 func TestRetryScannerScanEnqueuesRetryWithoutLiveTargets(t *testing.T) {

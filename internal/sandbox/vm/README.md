@@ -82,16 +82,19 @@ start, since its kernel or init failed before.
 
 ## Sharing folders
 
-Each line of the helper's standard input shares a folder of the Mac:
+Each line of the helper's standard input shares a folder of the Mac under a
+name, read-only if `readOnly` is set, or ends the share of a name:
 
 ```json
-{"name": "1", "path": "/Users/me/project"}
+{"name": "1", "path": "/Users/me/project", "readOnly": false}
+{"unshare": "1"}
 ```
 
 The helper answers each line with one line on standard output: `{}`, or
 `{"error": "..."}`. After `{}`, the guest sees the folder at once, at
-`wire.ShareRoot` under its name, and a command can use it. A name is shared
-once, and a share stays until the VM ends.
+`wire.ShareRoot` under its name, and a command can use it, or the guest no
+longer finds it. A name is shared once. The owner ends a share once no
+command uses it; what the guest holds open of it fails from then on.
 
 The path is absolute and holds no symbolic link, or the helper refuses it.
 A program in a sandbox can make links in a shared folder, and a link would
@@ -106,10 +109,11 @@ The helper shares only folders. The owner shares a file, such as the one
 that `DAGU_OUTPUT_FILE` names, as a folder of the sandbox, `files/1`, that
 holds a hard link of it, under the name `1/file`, and init mounts that file.
 So the file is on the volume of the folder of the sandbox, the data directory
-of Dagu. The folder is immutable (`UF_IMMUTABLE`) while the VM runs, which
-the guest cannot change: a command writes the file, but cannot add to the
-folder, remove it, or put another file in place of the shared one.
-`sandbox.RemoveAll` clears the flag when it removes the folder of a sandbox.
+of Dagu. The folder is immutable (`UF_IMMUTABLE`) while the file is shared,
+which the guest cannot change: a command writes the file, but cannot add to
+the folder, remove it, or put another file in place of the shared one.
+`sandbox.RemoveAll` clears the flag when it removes the folder, as the share
+ends, or the folder of a sandbox.
 
 The VM opens a file of several links only while macOS names it by a link in
 a share, and macOS names it by the link of its last lookup. A lookup of the

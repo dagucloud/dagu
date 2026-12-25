@@ -46,6 +46,10 @@ type Context struct {
 	// Namespace names the run's namespace while namespaces are on. It is empty
 	// for a run on a worker.
 	Namespace string
+	// NamespaceID is the ID of the run's namespace, or empty for the default
+	// namespace. A namespace created again under the name of a deleted one
+	// has another ID.
+	NamespaceID string
 	// Library reports that the run is a run of a library DAG of Namespace.
 	Library      bool
 	TriggerType  ir.TriggerType
@@ -390,6 +394,13 @@ func WithWorkerID(workerID string) ContextOption {
 func WithNamespace(name string) ContextOption {
 	return func(o *contextOptions) {
 		o.Namespace = name
+	}
+}
+
+// WithNamespaceID sets the ID of the run's namespace.
+func WithNamespaceID(id string) ContextOption {
+	return func(o *contextOptions) {
+		o.NamespaceID = id
 	}
 }
 

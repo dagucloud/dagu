@@ -13,12 +13,16 @@
 // command, and opens another as soon as a command arrives on it. It ends
 // when it cannot reach the host, which ends the sandbox.
 //
+// The commands run as root of the sandbox, with the capabilities of
+// commandCapabilities, and no others. Init keeps its own.
+//
 // In gVisor, init holds wire.HostFD and each stream so that they close on
-// exec: no command inherits them. Nor does a program take them from init,
-// also as root of the sandbox with Yama turned off: init is not dumpable,
-// and no program in the sandbox has CAP_SYS_PTRACE, so gVisor does not let
-// it trace init, open /proc/1/mem, take a descriptor of init with
-// pidfd_getfd, or open one through /proc/1/fd.
+// exec: no command inherits them. Nor does a program take a descriptor or a
+// folder from init, also as root of the sandbox with Yama turned off: init
+// is not dumpable, and no command has CAP_SYS_PTRACE, so the kernel of
+// gVisor or of the VM does not let it trace init, open /proc/1/mem, take a
+// descriptor of init with pidfd_getfd, or open one through /proc/1/fd, nor
+// a folder through /proc/1/root.
 //
 // Before init starts, the sandbox has:
 //
@@ -28,8 +32,10 @@
 //   - /proc, /dev with /dev/net/tun and /dev/pts, and a root file system
 //     that keeps its files from one start of the sandbox to the next
 //
-// Init writes /etc/resolv.conf, and keeps the excluded folders of each
-// working directory below /.dagu/exclude. It runs as root of the sandbox.
+// Only init reaches wire.ShareRoot: a command sees the shares of its own
+// session at their paths, as type shares describes. Init writes
+// /etc/resolv.conf, and keeps the excluded folders of each working
+// directory below /.dagu/exclude. It runs as root of the sandbox.
 //
 // In the VM on a Mac, the kernel starts init with the argument vm from the
 // initial RAM disk, and init makes what the sandbox has itself. vm.go
@@ -66,6 +72,11 @@ func main() {
 // run serves the host until the sandbox stops, and returns only when it
 // fails.
 func run() error {
+	// Yama alone does not keep the programs of the sandbox from tracing
+	// init, since root of the sandbox can turn it off.
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		return fmt.Errorf("make init not dumpable: %w", err)
+	}
 	var dial func(wire.Kind) (net.Conn, error)
 	var guest *vm
 	if slices.Equal(os.Args[1:], []string{vmArg}) {
@@ -76,11 +87,6 @@ func run() error {
 		}
 		dial = dialVM
 	} else {
-		// Yama alone does not keep the programs of the sandbox from tracing
-		// init, since root of the sandbox can turn it off.
-		if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
-			return fmt.Errorf("make init not dumpable: %w", err)
-		}
 		h, err := openHost()
 		if err != nil {
 			return fmt.Errorf("take the socket of the host: %w", err)
@@ -94,6 +100,12 @@ func run() error {
 		return fmt.Errorf("set the host name: %w", err)
 	}
 	s := newServer(dial)
+	if err := s.shares.hide(); err != nil {
+		return fmt.Errorf("hide the folder of shares: %w", err)
+	}
+	if err := confineCommands(); err != nil {
+		return fmt.Errorf("keep capabilities from the commands: %w", err)
+	}
 	if err := startNetwork(dial, s.listeners.refused); err != nil {
 		return fmt.Errorf("start the network: %w", err)
 	}

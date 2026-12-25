@@ -109,10 +109,17 @@ export function persistNamespace(name: string): void {
 }
 
 // A page of one resource of a namespace: a workflow and its runs, a run, a
-// backfill, a queue, a wiki page, a connection, a skill, or a saved view.
-// The router matches paths without regard to case.
+// backfill, a queue, a wiki page, a connection, a skill, a sandbox, or a
+// saved view. The router matches paths without regard to case.
 const NAMESPACE_RESOURCE_PAGE =
-  /^\/(dags|dag-runs|backfills|queues|wiki|connections|skills|views)\/[^/]/i;
+  /^\/(dags|dag-runs|backfills|queues|wiki|connections|skills|sandboxes|views)\/[^/]/i;
+
+/**
+ * The query parameter of the page of a resource that a namespace delete
+ * left, such as a sandbox, which names that namespace by its ID: a namespace
+ * created again may have its name.
+ */
+export const DELETED_NAMESPACE_PARAM = 'deletedNamespace';
 
 // The list page of each kind of resource page.
 const RESOURCE_LISTS: Record<string, string> = {
@@ -123,6 +130,7 @@ const RESOURCE_LISTS: Record<string, string> = {
   wiki: '/wiki',
   connections: '/connections',
   skills: '/skills',
+  sandboxes: '/sandboxes',
   // A saved view opens from the overview.
   views: '/',
 };
@@ -135,15 +143,19 @@ const ALL_ITEMS_VIEW = 'all';
 /**
  * Whether the page at pathname and search shows one resource of a namespace,
  * so that its address names the namespace. A list page that shows a saved
- * view does: the view is its namespace's.
+ * view does: the view is its namespace's. A page of a resource of a deleted
+ * namespace does not.
  */
 export function showsNamespaceResource(
   pathname: string,
   search: string
 ): boolean {
-  if (NAMESPACE_RESOURCE_PAGE.test(pathname)) return true;
+  const query = new URLSearchParams(search);
+  if (NAMESPACE_RESOURCE_PAGE.test(pathname)) {
+    return !query.has(DELETED_NAMESPACE_PARAM);
+  }
   if (!SAVED_VIEW_LIST_PAGE.test(pathname)) return false;
-  const view = new URLSearchParams(search).get('view')?.trim() ?? '';
+  const view = query.get('view')?.trim() ?? '';
   return view !== '' && view !== ALL_ITEMS_VIEW;
 }
 

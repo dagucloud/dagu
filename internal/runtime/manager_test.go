@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	procctrl "github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -30,6 +31,22 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 )
+
+// TestManagerNamespaceID checks that a Manager bound to a namespace gives
+// its runs the namespace's ID, and none for the default namespace, whose
+// sandboxes stay the same while namespaces are on and off.
+func TestManagerNamespaceID(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{}
+	team := runtime.NewManager(nil, nil, cfg,
+		runtime.WithManagerNamespace(namespace.Namespace{ID: "7f3c2e10-9a4b-4c5d-8e6f-1a2b3c4d5e6f", Name: "team"}))
+	require.Equal(t, "team", team.Namespace())
+	require.Equal(t, "7f3c2e10-9a4b-4c5d-8e6f-1a2b3c4d5e6f", team.NamespaceID())
+	byDefault := runtime.NewManager(nil, nil, cfg,
+		runtime.WithManagerNamespace(namespace.Namespace{ID: "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d", Name: namespace.DefaultName}))
+	require.Equal(t, namespace.DefaultName, byDefault.Namespace())
+	require.Empty(t, byDefault.NamespaceID())
+}
 
 // TestManager exercises DAG run manager status and control behavior.
 func TestManager(t *testing.T) {
@@ -184,7 +201,7 @@ func TestManager(t *testing.T) {
 		ctx := th.Context
 		dagRunID := uuid.Must(uuid.NewV7()).String()
 		weather := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-			runtime.WithManagerNamespace("weather"))
+			runtime.WithManagerNamespace(namespace.Namespace{Name: "weather"}))
 		weatherStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
 		weatherStatus.Error = "weather"
 		stopSocket := startStatusSocketServer(t, ctx,
@@ -218,9 +235,9 @@ func TestManager(t *testing.T) {
 		dagRunID := uuid.Must(uuid.NewV7()).String()
 		for _, name := range []string{"weather", "default"} {
 			own := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-				runtime.WithManagerNamespace(name))
+				runtime.WithManagerNamespace(namespace.Namespace{Name: name}))
 			library := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-				runtime.WithManagerNamespace(name), runtime.WithManagerLibrary())
+				runtime.WithManagerNamespace(namespace.Namespace{Name: name}), runtime.WithManagerLibrary())
 			ref := ir.NewDAGRunRef(dag.Name, dagRunID)
 			require.NotEqual(t, own.SocketAddr(ref), library.SocketAddr(ref), name)
 
@@ -239,7 +256,7 @@ func TestManager(t *testing.T) {
 		// never falls back to the address of one, which another install's
 		// run may hold.
 		library := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-			runtime.WithManagerNamespace("default"), runtime.WithManagerLibrary())
+			runtime.WithManagerNamespace(namespace.Namespace{Name: "default"}), runtime.WithManagerLibrary())
 		legacyStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
 		stopLegacy := startStatusSocketServer(t, ctx, sock.LegacyAddr(dag.Location, dagRunID), legacyStatus)
 		defer stopLegacy()

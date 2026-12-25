@@ -63,8 +63,7 @@ func (store *Store) SweepExpiredDAGRuns(ctx context.Context, req persis.DAGRunSw
 		if err := ctx.Err(); err != nil {
 			return result, errors.Join(append(errs, err)...)
 		}
-		root := newDataRoot(store.baseDir, dir, store.artifactDir)
-		root.paths = store.paths
+		root := store.dataRootIn(dir)
 
 		days, err := root.daysBefore(ctx, oldest)
 		if err != nil {
@@ -288,7 +287,7 @@ func (e *expiry) removeDay(ctx context.Context, dayPath string) error {
 		if _, ok := e.kept[name]; ok {
 			continue
 		}
-		run, err := newDAGRun(filepath.Join(dayPath, name), e.root.artifactDir, e.root.paths)
+		run, err := e.root.dagRun(filepath.Join(dayPath, name))
 		if err != nil || !run.timestamp.Before(e.cutoff) {
 			continue
 		}

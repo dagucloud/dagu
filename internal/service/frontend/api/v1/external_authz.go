@@ -468,8 +468,8 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 // externalNamedNamespace returns the name of the namespace called name, as the
 // API resolves the namespace of a request: the default namespace when name is
 // empty or namespaces are off. A name that resolves to no namespace is returned
-// as given: a stream serves nothing for it, and the sandboxes of a namespace
-// that no longer exists keep its name.
+// as given: a stream serves nothing for it, and the path of a sandbox of a
+// namespace that no longer exists gives the ID of that namespace.
 func (a *API) externalNamedNamespace(ctx context.Context, name string) string {
 	if name == "" || !a.NamespacesEnabled() {
 		return namespace.DefaultName

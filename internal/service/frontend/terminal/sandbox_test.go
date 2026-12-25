@@ -19,6 +19,7 @@ import (
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
@@ -36,16 +37,16 @@ type shellHost struct {
 	box    *shellBox
 }
 
-func (h *shellHost) OpenShell(_ context.Context, namespace, name, image string, log io.Writer) (terminalpkg.Sandbox, error) {
-	h.opened <- namespace + "/" + name + " " + image
+func (h *shellHost) OpenShell(_ context.Context, ns namespace.Namespace, name, image string, log io.Writer) (terminalpkg.Sandbox, error) {
+	h.opened <- ns.Name + "/" + name + " " + image
 	_, _ = fmt.Fprintf(log, "made the sandbox %s\n", name)
 	return h.box, nil
 }
 
-func (h *shellHost) List(context.Context, string) ([]owner.Info, error) { return nil, nil }
-func (h *shellHost) Stop(context.Context, string, string) error         { return nil }
-func (h *shellHost) Delete(context.Context, string, string) error       { return nil }
-func (h *shellHost) Check(context.Context) error                        { return nil }
+func (h *shellHost) List(context.Context) ([]owner.Info, error)            { return nil, nil }
+func (h *shellHost) Stop(context.Context, owner.Namespace, string) error   { return nil }
+func (h *shellHost) Delete(context.Context, owner.Namespace, string) error { return nil }
+func (h *shellHost) Check(context.Context) error                           { return nil }
 
 type shellBox struct {
 	started chan wire.Start
@@ -171,8 +172,8 @@ type openingHost struct {
 	ended chan struct{}
 }
 
-func (h *openingHost) OpenShell(ctx context.Context, namespace, name, image string, _ io.Writer) (terminalpkg.Sandbox, error) {
-	h.opened <- namespace + "/" + name + " " + image
+func (h *openingHost) OpenShell(ctx context.Context, ns namespace.Namespace, name, image string, _ io.Writer) (terminalpkg.Sandbox, error) {
+	h.opened <- ns.Name + "/" + name + " " + image
 	<-ctx.Done()
 	close(h.ended)
 	return nil, ctx.Err()

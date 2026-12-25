@@ -216,7 +216,7 @@ func TestStopReply(t *testing.T) {
 	// Close returns once the owner released the lease.
 	require.NoError(t, (&Sandbox{lease: conn}).Close())
 
-	require.NoError(t, Stop(t.Context(), Host{Dir: host}, "default", "web"))
+	require.NoError(t, Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web"))
 	assert.True(t, o.kind.(*fakeKind).stopped(), "the sandbox was saved and stopped")
 	select {
 	case <-o.ended:
@@ -230,16 +230,17 @@ func TestStopReply(t *testing.T) {
 func serveTestOwner(t *testing.T, host, name string, d digest.Digest) *owner {
 	t.Helper()
 	dir := filepath.Join(host, namedDir, "default", name)
-	writeBox(t, dir, d, 0, time.Now())
+	writeBox(t, dir, "default", d, 0, time.Now())
 	return serveOwner(t, host, dir, testLimits, &fakeKind{})
 }
 
-// serveOwner starts the owner of the sandbox in dir of host, with the limits
-// lim until a lease brings others, and the kind k.
+// serveOwner starts the owner of the sandbox in dir of host, of the default
+// namespace, with the limits lim until a lease brings others, and the kind
+// k.
 func serveOwner(t *testing.T, host, dir string, lim limits, k kind) *owner {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, dirMode))
-	cfg := ownerConfig{Dir: dir, Host: host, Images: filepath.Join(host, imagesDir), Build: "test", Limits: lim}
+	cfg := ownerConfig{Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Images: filepath.Join(host, imagesDir), Build: "test", Limits: lim}
 	o, err := newOwner(cfg, k)
 	require.NoError(t, err)
 	o.log = log.New(io.Discard, "", 0)
@@ -352,8 +353,8 @@ func (m *fakeMachine) Accept() (net.Conn, error) {
 	return nil, errors.New("the sandbox ended")
 }
 
-func (m *fakeMachine) Share(string, *os.File, bool) (wire.Share, error) {
-	return wire.Share{}, errors.New("no shares")
+func (m *fakeMachine) Share(string, *os.File, bool) (wire.Share, func(), error) {
+	return wire.Share{}, nil, errors.New("no shares")
 }
 
 func (m *fakeMachine) Save(context.Context) error { return nil }
