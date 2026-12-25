@@ -965,10 +965,10 @@ The client's address is the one the tunnel tells: the peer's tailnet address,
 or the visitor's under Funnel. Forwarding headers are dropped, so the access
 and audit logs show that address too. While `allowed_ips` is set, a client
 whose address the tunnel cannot tell is refused. `rate_limiting` counts failed
-sign-ins at the built-in login and requires `auth.mode: builtin`; without it,
-the server's own limit of five failed sign-ins in 15 minutes applies to each
-client of the tunnel. Basic authentication has no limit. The shell of the host
-opens through the tunnel only with both `allow_terminal` and
+sign-ins at the built-in login and requires `auth.mode: builtin`. Without
+`rate_limiting`, the server's own limit of five failed sign-ins in 15 minutes
+applies to each client of the tunnel. Basic authentication has no limit. The
+shell of the host opens through the tunnel only with both `allow_terminal` and
 `terminal.enabled`; a shell in a sandbox needs neither.
 
 ### Paths
