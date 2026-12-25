@@ -22,11 +22,12 @@ import (
 
 // Between full scans, DAG-run events tell which runs to read: a scan adds
 // each top-level run that an event says failed to the scanner's list, and
-// reads a listed run only once its retry is due. The full scan, at start
-// and every retryFullScanInterval, replaces the list with what it finds, so
-// a run that no event announced, such as one whose events go to another
-// event store, waits for it. Without events, or while the list cannot be
-// kept, every scan is a full scan.
+// reads a listed run only once its retry is due and nothing holds it back,
+// such as a suspension of its DAG. The full scan, at start and every
+// retryFullScanInterval, replaces the list with what it finds, so a run
+// that no event announced, such as one whose events go to another event
+// store, waits for it. Without events, or while the list cannot be kept,
+// every scan is a full scan.
 //
 // A listed run is judged from its latest stored status before its retry is
 // queued, so the list is only a hint.
@@ -101,6 +102,26 @@ type retryEntry struct {
 	// unseenSince is when a read first found no failed status of attemptID,
 	// which a network file system can show late. It is zero otherwise.
 	unseenSince time.Time
+	// hold is what held the retry back at the last read. While it lasts, the
+	// run is not read again.
+	hold retryHold
+}
+
+// retryHold is what holds a run's retry back: the scheduler's pause alone
+// for a backfill run, which a suspension does not stop, the suspend flag of
+// its DAG for any other run, which a pause sets too, or its DAG being
+// disabled. The zero value holds nothing back.
+type retryHold struct {
+	backfill bool
+	flag     string
+	disabled bool
+}
+
+// retryNext is when a scan reads a failed run again, zero once no automatic
+// retry follows the run, and what holds its retry back until then.
+type retryNext struct {
+	due  time.Time
+	hold retryHold
 }
 
 func NewRetryScanner(
@@ -126,45 +147,57 @@ func NewRetryScanner(
 	}, nil
 }
 
-// held reports whether a run's retry must wait: a backfill run's while the
-// scheduler is paused, any other run's while its DAG is suspended or the
-// scheduler is paused.
-func (s *RetryScanner) held(ctx context.Context, status *ir.DAGRunStatus, dag *ir.DAG) (bool, error) {
+// suspendHold returns what holds the retry of the run of status back while
+// its DAG is suspended or the scheduler is paused. dag is the DAG saved with
+// the run, or nil.
+func suspendHold(status *ir.DAGRunStatus, dag *ir.DAG) retryHold {
 	if status.BackfillID != "" {
+		return retryHold{backfill: true}
+	}
+	return retryHold{flag: suspendFlagName(status, dag, "")}
+}
+
+// holds reports whether hold holds the retry of the run ref back now.
+func (s *RetryScanner) holds(ctx context.Context, ref ir.DAGRunRef, hold retryHold) (bool, error) {
+	switch {
+	case hold.disabled:
+		return s.heldDisabled(ctx, ref, nil), nil
+	case hold.backfill:
 		if s.isPaused == nil {
 			return false, nil
 		}
 		return s.isPaused(ctx)
+	default:
+		return isFlagSuspended(ctx, s.isSuspended, hold.flag)
 	}
-	return isSuspendedRun(ctx, s.isSuspended, status, dag)
 }
 
 // heldDisabled reports whether a due retry must wait because the DAG of the
-// run is disabled, a backfill run's too. dag is the DAG saved with the run,
-// read here when nil. Only a due retry asks, since the answer reads the
+// run ref is disabled, a backfill run's too. dag is the DAG saved with the
+// run, read here when nil. Only a due retry asks, since the answer reads the
 // DAG's current definition.
-func (s *RetryScanner) heldDisabled(ctx context.Context, status *ir.DAGRunStatus, dag *ir.DAG) bool {
+func (s *RetryScanner) heldDisabled(ctx context.Context, ref ir.DAGRunRef, dag *ir.DAG) bool {
 	if s.isDisabled == nil {
 		return false
 	}
 	if dag == nil {
-		dag = s.savedDAG(ctx, status)
+		dag = s.savedDAG(ctx, ref)
 	}
 	if !s.isDisabled(ctx, dag) {
 		return false
 	}
 	logger.Debug(ctx, "Retry scanner skipped DAG run",
-		tag.DAG(status.Name),
-		tag.RunID(status.DAGRunID),
+		tag.DAG(ref.Name),
+		tag.RunID(ref.ID),
 		slog.String("skip_reason", "dag_disabled"),
 	)
 	return true
 }
 
-// savedDAG returns the DAG saved with the run of status, or nil when it
-// cannot be read.
-func (s *RetryScanner) savedDAG(ctx context.Context, status *ir.DAGRunStatus) *ir.DAG {
-	attempt, err := s.dagRunRepository.FindAttempt(ctx, status.DAGRun())
+// savedDAG returns the DAG saved with the run ref, or nil when it cannot be
+// read.
+func (s *RetryScanner) savedDAG(ctx context.Context, ref ir.DAGRunRef) *ir.DAG {
+	attempt, err := s.dagRunRepository.FindAttempt(ctx, ref)
 	if err != nil {
 		return nil
 	}
@@ -245,18 +278,18 @@ func (s *RetryScanner) fullScan(ctx context.Context, now time.Time, from persis.
 		if listed == nil {
 			continue
 		}
-		due, err := s.processFailedRun(ctx, listed, now)
+		next, err := s.processFailedRun(ctx, listed, now)
 		if err != nil {
 			logRetryError(ctx, listed.DAGRun(), err)
 		}
 		if awaiting == nil {
 			continue
 		}
-		if due.IsZero() {
+		if next.due.IsZero() {
 			delete(awaiting, listed.DAGRun())
 			continue
 		}
-		awaiting[listed.DAGRun()] = retryEntry{attemptID: listed.AttemptID, due: due}
+		awaiting[listed.DAGRun()] = retryEntry{attemptID: listed.AttemptID, due: next.due, hold: next.hold}
 		if len(awaiting) > s.listLimit {
 			awaiting = nil
 			s.stopFollowing(ctx, now, "too many runs await a retry", nil)
@@ -357,6 +390,9 @@ func (s *RetryScanner) retryDue(ctx context.Context, now time.Time, from persis.
 // queues its retry when it is due. It returns the entry to keep, and false
 // once the run awaits no automatic retry.
 func (s *RetryScanner) retryListed(ctx context.Context, ref ir.DAGRunRef, entry retryEntry, now time.Time, from persis.TimeInUTC) (retryEntry, bool) {
+	if held, err := s.holds(ctx, ref, entry.hold); err == nil && held {
+		return entry, true
+	}
 	status, err := s.dagRunRepository.LatestRetryStatus(ctx, ref, from)
 	switch {
 	case errors.Is(err, dagrun.ErrDAGRunIDNotFound):
@@ -376,11 +412,11 @@ func (s *RetryScanner) retryListed(ctx context.Context, ref ir.DAGRunRef, entry 
 		}
 		return entry, false
 	}
-	due, err := s.processFailedRun(ctx, status, now)
+	next, err := s.processFailedRun(ctx, status, now)
 	if err != nil {
 		logRetryError(ctx, ref, err)
 	}
-	return retryEntry{attemptID: status.AttemptID, due: due}, !due.IsZero()
+	return retryEntry{attemptID: status.AttemptID, due: next.due, hold: next.hold}, !next.due.IsZero()
 }
 
 // unseen keeps the entry, read again at the next scan, while its failed
@@ -407,15 +443,15 @@ func (s *RetryScanner) listFailedRuns(ctx context.Context, from persis.TimeInUTC
 
 // processFailedRun queues the retry of a failed run once it is due. It
 // returns when the run is read again: when its backoff ends, or now while
-// its retry is held or deferred. It returns zero once no automatic retry
-// follows the run, as once its retry is queued.
+// its retry is held back or deferred. It returns zero once no automatic
+// retry follows the run, as once its retry is queued.
 func (s *RetryScanner) processFailedRun(
 	ctx context.Context,
 	listed *ir.DAGRunStatus,
 	now time.Time,
-) (time.Time, error) {
+) (retryNext, error) {
 	if listed == nil {
-		return time.Time{}, nil
+		return retryNext{}, nil
 	}
 	if metadata, ok := retryMetadataFromStatus(listed); ok {
 		return s.processFailedRunFromSummary(ctx, listed, metadata, now)
@@ -428,13 +464,14 @@ func (s *RetryScanner) processFailedRunFromSummary(
 	listed *ir.DAGRunStatus,
 	metadata dagRetryMetadata,
 	now time.Time,
-) (time.Time, error) {
+) (retryNext, error) {
 	if !listed.Parent.Zero() {
-		return time.Time{}, nil
+		return retryNext{}, nil
 	}
-	suspended, err := s.held(ctx, listed, nil)
+	hold := suspendHold(listed, nil)
+	suspended, err := s.holds(ctx, listed.DAGRun(), hold)
 	if err != nil {
-		return now, err
+		return retryNext{due: now}, err
 	}
 	if suspended {
 		logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -442,7 +479,7 @@ func (s *RetryScanner) processFailedRunFromSummary(
 			tag.RunID(listed.DAGRunID),
 			slog.String("skip_reason", "dag_suspended"),
 		)
-		return now, nil
+		return retryNext{due: now, hold: hold}, nil
 	}
 
 	decision := s.evaluateRetryDecision(ctx, listed, metadata, now)
@@ -454,10 +491,10 @@ func (s *RetryScanner) processFailedRunFromSummary(
 				slog.String("skip_reason", decision.reason),
 			)
 		}
-		return decision.nextRetryAt, nil
+		return retryNext{due: decision.nextRetryAt}, nil
 	}
-	if s.heldDisabled(ctx, listed, nil) {
-		return now, nil
+	if s.heldDisabled(ctx, listed.DAGRun(), nil) {
+		return retryNext{due: now, hold: retryHold{disabled: true}}, nil
 	}
 
 	queued, err := queuedomain.EnqueueRetry(ctx, s.dagRunRepository, s.queueStore, nil, listed, queuedomain.EnqueueRetryOptions{
@@ -471,7 +508,7 @@ func (s *RetryScanner) processFailedRunFromSummary(
 				tag.RunID(listed.DAGRunID),
 				slog.String("skip_reason", "retry_disabled"),
 			)
-			return time.Time{}, nil
+			return retryNext{}, nil
 		}
 		if errors.Is(err, queuedomain.ErrAutoRetryUnsettled) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -479,7 +516,7 @@ func (s *RetryScanner) processFailedRunFromSummary(
 				tag.RunID(listed.DAGRunID),
 				slog.String("skip_reason", "unsettled_failure"),
 			)
-			return time.Time{}, nil
+			return retryNext{}, nil
 		}
 		if errors.Is(err, queuedomain.ErrRetryStaleLatest) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -487,12 +524,12 @@ func (s *RetryScanner) processFailedRunFromSummary(
 				tag.RunID(listed.DAGRunID),
 				slog.String("skip_reason", "stale_latest"),
 			)
-			return time.Time{}, nil
+			return retryNext{}, nil
 		}
-		return now, err
+		return retryNext{due: now}, err
 	}
 	if !queued {
-		return now, nil
+		return retryNext{due: now}, nil
 	}
 
 	logger.Info(ctx, "Retry scanner ensured DAG-level retry is queued",
@@ -501,38 +538,39 @@ func (s *RetryScanner) processFailedRunFromSummary(
 		slog.String("next_retry_at", decision.nextRetryAt.Format(time.RFC3339)),
 		slog.Duration("computed_delay", decision.computedDelay),
 	)
-	return time.Time{}, nil
+	return retryNext{}, nil
 }
 
 func (s *RetryScanner) processFailedRunLegacy(
 	ctx context.Context,
 	listed *ir.DAGRunStatus,
 	now time.Time,
-) (time.Time, error) {
+) (retryNext, error) {
 	ref := listed.DAGRun()
 	attempt, err := s.dagRunRepository.FindAttempt(ctx, ref)
 	if err != nil {
-		return now, err
+		return retryNext{due: now}, err
 	}
 
 	latestStatus, err := attempt.ReadStatus(ctx)
 	if err != nil {
-		return now, err
+		return retryNext{due: now}, err
 	}
 	if latestStatus.AttemptID != listed.AttemptID || latestStatus.Status != ir.Failed {
-		return time.Time{}, nil
+		return retryNext{}, nil
 	}
 	if !latestStatus.Parent.Zero() {
-		return time.Time{}, nil
+		return retryNext{}, nil
 	}
 
 	dagSnapshot, err := attempt.ReadDAG(ctx)
 	if err != nil {
-		return now, err
+		return retryNext{due: now}, err
 	}
-	suspended, err := s.held(ctx, latestStatus, dagSnapshot)
+	hold := suspendHold(latestStatus, dagSnapshot)
+	suspended, err := s.holds(ctx, ref, hold)
 	if err != nil {
-		return now, err
+		return retryNext{due: now}, err
 	}
 	if suspended {
 		logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -540,7 +578,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 			tag.RunID(latestStatus.DAGRunID),
 			slog.String("skip_reason", "dag_suspended"),
 		)
-		return now, nil
+		return retryNext{due: now, hold: hold}, nil
 	}
 
 	metadata, ok := retryMetadataFromDAG(dagSnapshot)
@@ -550,7 +588,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 			tag.RunID(latestStatus.DAGRunID),
 			slog.String("skip_reason", "retry_policy_missing"),
 		)
-		return time.Time{}, nil
+		return retryNext{}, nil
 	}
 
 	decision := s.evaluateRetryDecision(ctx, latestStatus, metadata, now)
@@ -562,10 +600,10 @@ func (s *RetryScanner) processFailedRunLegacy(
 				slog.String("skip_reason", decision.reason),
 			)
 		}
-		return decision.nextRetryAt, nil
+		return retryNext{due: decision.nextRetryAt}, nil
 	}
-	if s.heldDisabled(ctx, latestStatus, dagSnapshot) {
-		return now, nil
+	if s.heldDisabled(ctx, ref, dagSnapshot) {
+		return retryNext{due: now, hold: retryHold{disabled: true}}, nil
 	}
 
 	queued, err := queuedomain.EnqueueRetry(ctx, s.dagRunRepository, s.queueStore, dagSnapshot, latestStatus, queuedomain.EnqueueRetryOptions{
@@ -579,7 +617,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 				tag.RunID(latestStatus.DAGRunID),
 				slog.String("skip_reason", "retry_disabled"),
 			)
-			return time.Time{}, nil
+			return retryNext{}, nil
 		}
 		if errors.Is(err, queuedomain.ErrAutoRetryUnsettled) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -587,7 +625,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 				tag.RunID(latestStatus.DAGRunID),
 				slog.String("skip_reason", "unsettled_failure"),
 			)
-			return time.Time{}, nil
+			return retryNext{}, nil
 		}
 		if errors.Is(err, queuedomain.ErrRetryStaleLatest) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -595,12 +633,12 @@ func (s *RetryScanner) processFailedRunLegacy(
 				tag.RunID(latestStatus.DAGRunID),
 				slog.String("skip_reason", "stale_latest"),
 			)
-			return time.Time{}, nil
+			return retryNext{}, nil
 		}
-		return now, err
+		return retryNext{due: now}, err
 	}
 	if !queued {
-		return now, nil
+		return retryNext{due: now}, nil
 	}
 
 	logger.Info(ctx, "Retry scanner ensured DAG-level retry is queued",
@@ -609,7 +647,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 		slog.String("next_retry_at", decision.nextRetryAt.Format(time.RFC3339)),
 		slog.Duration("computed_delay", decision.computedDelay),
 	)
-	return time.Time{}, nil
+	return retryNext{}, nil
 }
 
 func (s *RetryScanner) evaluateRetryDecision(

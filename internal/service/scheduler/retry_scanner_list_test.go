@@ -206,6 +206,54 @@ func TestRetryScannerForgetsRuns(t *testing.T) {
 	})
 }
 
+// Between full scans, a listed run whose retry is held is not read while the
+// hold lasts, so that the scans cost the same however many runs are held.
+// The scan after the hold ends retries the run.
+func TestRetryScannerReadsNoHeldRun(t *testing.T) {
+	t.Parallel()
+
+	holds := map[string]func(h *retryListHarness, status *ir.DAGRunStatus, held *bool){
+		"suspended DAG": func(h *retryListHarness, _ *ir.DAGRunStatus, held *bool) {
+			h.scanner.isSuspended = func(context.Context, string) (bool, error) { return *held, nil }
+		},
+		"paused scheduler": func(h *retryListHarness, status *ir.DAGRunStatus, held *bool) {
+			// A pause alone holds a backfill run.
+			status.BackfillID = "backfill"
+			h.writeAttempt(status, false)
+			h.scanner.isPaused = func(context.Context) (bool, error) { return *held, nil }
+		},
+		"disabled DAG": func(h *retryListHarness, _ *ir.DAGRunStatus, held *bool) {
+			h.scanner.isDisabled = func(context.Context, *ir.DAG) bool { return *held }
+		},
+	}
+	for name, hold := range holds {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newRetryListHarness(t)
+			held := true
+			status := h.writeFailedRun("failed-run", h.now.Add(-2*time.Minute))
+			hold(h, status, &held)
+			require.NoError(t, h.scanner.scan(h.ctx))
+			require.Contains(t, h.scanner.awaiting, status.DAGRun())
+
+			for range 3 {
+				h.advance(retryScanInterval)
+				require.NoError(t, h.scanner.scan(h.ctx))
+			}
+			assert.Zero(t, h.store.reads, "a held run is not read")
+			assert.Equal(t, 1, h.store.lists)
+
+			held = false
+			h.expectRetry(status)
+			h.advance(retryScanInterval)
+			require.NoError(t, h.scanner.scan(h.ctx))
+			h.queue.AssertExpectations(t)
+			assert.Empty(t, h.scanner.awaiting)
+		})
+	}
+}
+
 // Above its limit, the list is dropped and every scan lists every candidate,
 // so no retry is lost.
 func TestRetryScannerAboveListLimit(t *testing.T) {
@@ -428,18 +476,19 @@ func (h *retryListHarness) dropCandidateFiles() {
 }
 
 func (h *retryListHarness) expectRetry(status *ir.DAGRunStatus) {
-	h.queue.On("Enqueue", mock.Anything, h.dag.ProcGroup(), queuedomain.QueuePriorityHigh, status.DAGRun()).
+	h.queue.On("Enqueue", mock.Anything, h.dag.ProcGroup(), queuedomain.PriorityOf(status), status.DAGRun()).
 		Return(nil).
 		Once()
 }
 
 // listingStore is a file store that counts its full listings of the retry
-// candidates and runs beforeList before each.
+// candidates, and runs beforeList before each, and its reads of one run.
 type listingStore struct {
 	*filedagrun.Store
 
 	lists      int
 	beforeList func()
+	reads      int
 }
 
 func (s *listingStore) ListRetryCandidates(ctx context.Context, from persis.TimeInUTC) ([]*ir.DAGRunStatus, error) {
@@ -448,6 +497,11 @@ func (s *listingStore) ListRetryCandidates(ctx context.Context, from persis.Time
 		s.beforeList()
 	}
 	return s.Store.ListRetryCandidates(ctx, from)
+}
+
+func (s *listingStore) LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, from persis.TimeInUTC) (*ir.DAGRunStatus, error) {
+	s.reads++
+	return s.Store.LatestRetryStatus(ctx, ref, from)
 }
 
 // retryEvents is an event store whose cursor counts the events read.
