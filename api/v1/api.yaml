@@ -24685,7 +24685,7 @@ components:
       properties:
         id:
           type: string
-          description: "ID of the folder of the sandboxes of the host, which the host parameter takes. It stays when a worker restarts"
+          description: "ID of the folder of the sandboxes of the host. It stays when a worker restarts. A request to the host of a worker passes it in the host parameter, and one to the host of the server leaves that parameter out"
         name:
           type: string
           description: "What people know the host by: the name of the host of the server, or the ID that a worker of the host was given, or else the name of its machine"
