@@ -5077,6 +5077,48 @@ func TestRerunBudget(t *testing.T) {
 	require.Equal(t, 1, p.GetNodeByName("B").GetRetryCount())
 }
 
+// The status of a step on hold is saved once the run reaches the step, and not
+// only when another step changes: that can take as long as a branch runs.
+func TestReachedHoldIsSaved(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	t.Parallel()
+	r := setupRunner(t, withTimeout(10*time.Second))
+	steps := []ir.Step{
+		newStep("build", withScript("while [ ! -f started ]; do sleep 0.05; done")),
+		newStep("deploy", withDepends("build"), withScript("exit 1")),
+		newStep("lint", withScript("touch started; while [ ! -f release ]; do sleep 0.05; done")),
+	}
+	dag := &ir.DAG{Name: "hold", Steps: steps, WorkingDir: t.TempDir()}
+	plan, err := runtime.CreateRetryPlan(r.Context, dag,
+		runtime.NewNode(steps[0], runtime.NodeState{}),
+		runtime.NewNode(steps[1], runtime.NodeState{Hold: &ir.StepHold{By: "alice"}}),
+		runtime.NewNode(steps[2], runtime.NodeState{}),
+	)
+	require.NoError(t, err)
+
+	updates := make(chan runtime.ProgressUpdate)
+	saved := make(chan bool, 1)
+	go func() {
+		reached := false
+		for u := range updates {
+			if !reached && plan.GetNodeByName("deploy").Status() == ir.NodeOnHold && plan.GetNodeByName("lint").Status() == ir.NodeRunning {
+				reached = true
+				_ = os.WriteFile(filepath.Join(dag.WorkingDir, "release"), nil, 0600)
+			}
+			u.Ack(nil)
+		}
+		saved <- reached
+	}()
+	ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
+	err = r.runner.Run(ctx, plan, updates)
+	close(updates)
+	require.True(t, <-saved)
+	require.NoError(t, err)
+	require.Equal(t, ir.Waiting, r.runner.Status(ctx, plan))
+}
+
 // An accepted rerun that cannot start gives the step its failure back, as if
 // nobody had asked. One whose answer was not saved starts once it is.
 func TestRerunNotStarted(t *testing.T) {
