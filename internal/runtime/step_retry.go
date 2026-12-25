@@ -14,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 )
 
@@ -99,14 +100,23 @@ func (r *Runner) AnswerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 	if plan.IsFinished() {
 		return dagrun.ErrStepsEnded
 	}
+	r.mu.RLock()
+	done := r.stepsDone
+	r.mu.RUnlock()
+	if !r.isAnswered(cmd) && !reachesAgentHost(ctx, cmd) {
+		select {
+		case <-done:
+			// The run gets another connection when it resumes.
+			return dagrun.ErrStepsEnded
+		default:
+			return r.saveAnswer(ctx, cmd, dagrun.RefusedAgentHost, "")
+		}
+	}
 	if cmd.Target.InChild() {
 		if answered, err := r.answerInChild(ctx, plan, cmd); answered || err != nil {
 			return err
 		}
 	}
-	r.mu.RLock()
-	done := r.stepsDone
-	r.mu.RUnlock()
 	req := commandRequest{cmd: cmd, reply: make(chan error, 1)}
 	select {
 	case r.commands <- req:
@@ -403,6 +413,16 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 		return nil, err
 	}
 	return node, err
+}
+
+// reachesAgentHost reports whether the run has the connection to the agent server
+// that cmd names.
+func reachesAgentHost(ctx context.Context, cmd dagrun.Command) bool {
+	if cmd.AgentHost == "" {
+		return true
+	}
+	host, connected, err := opencodehost.ConfigFromContext(ctx)
+	return err == nil && connected && host.InstanceID == cmd.AgentHost
 }
 
 // answerHold puts node on hold or releases it as cmd asks, answers cmd, and

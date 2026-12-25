@@ -280,7 +280,9 @@ func continues(cmd dagrun.Command, status *ir.DAGRunStatus) bool {
 	switch {
 	case status.Status != ir.Waiting:
 		return false
-	case cmd.Delivers(), cmd.Settles() && cmd.Decision.Outcome == dagrun.OutcomePushedBack:
+	case cmd.Message != nil:
+		return true
+	case cmd.Settles() && (cmd.Decision.Outcome == dagrun.OutcomePushedBack || cmd.Decision.Outcome == dagrun.OutcomeSessionRestarted):
 		return true
 	case cmd.SetsHold():
 		node, err := status.NodeByName(cmd.Target.Step)

@@ -56,6 +56,7 @@ func (s *Service) decide(ctx context.Context, target Target, act action, newComm
 				// The ancestors that wait on a rejected child run take its result.
 				act.resume = func(*ir.DAGRunStatus, *ir.Node) bool { return run.root != nil }
 			}
+			act.alone = run.root != nil && run.root.Status.Status.IsTerminal()
 			result, err := s.applyTo(ctx, target, run.storageRoot, status, act)
 			if errors.Is(err, ErrConflict) {
 				return false, nil
@@ -87,7 +88,9 @@ func (s *Service) decide(ctx context.Context, target Target, act action, newComm
 	act.noteDecision(node)
 	resumed := run.Owner == nil || childGoesOn(ctx, run)
 	s.audit(ctx, target, act, resumed)
-	return Result{Resumed: resumed, Running: true, Iteration: node.ApprovalIteration}, nil
+	result := resultOf(node)
+	result.Resumed, result.Running = resumed, true
+	return result, nil
 }
 
 // noteDecision adds to the audit record what the decision left on node.
@@ -161,7 +164,10 @@ func (s *Service) findDecidable(ctx context.Context, target Target, act action) 
 		return run, fmt.Errorf("%w: step %s in DAG-run %s", ErrStepNotFound, target.Step, run.Status.DAGRunID)
 	}
 	if run, err = s.withOwner(ctx, run); err == nil && run.Owner != nil && run.Owner.Status.Status.IsTerminal() {
-		return run, act.notWaiting(rootRun, run.Owner.Status.Status)
+		if !act.outlivesRoot {
+			return run, act.notWaiting(rootRun, run.Owner.Status.Status)
+		}
+		run.Owner = nil
 	}
 	return run, err
 }

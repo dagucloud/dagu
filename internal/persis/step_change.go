@@ -117,7 +117,7 @@ func isAnswered(ctx context.Context, attempt dagrun.Attempt, cmd dagrun.Command)
 }
 
 // StepCommand returns the command that decides the execution of a step that target
-// names, or that gives it a message.
+// names, or that gives it a message or an answer.
 type StepCommand func(target dagrun.Target) (dagrun.Command, error)
 
 // DecideStep applies the command of newCommand to step as ChangeStep does with c,
@@ -165,6 +165,8 @@ func decisionRefusal(step string, refused *dagrun.RefusedError) error {
 		return dagrun.DecisionRefusal("the run is queued; try again once it runs or waits")
 	case dagrun.RefusedStopping:
 		return dagrun.DecisionRefusal("the run was told to stop")
+	case dagrun.RefusedAgentHost:
+		return dagrun.DecisionRefusal("The OpenCode server that this run was started with is gone. Try again when the running steps of the run have finished.")
 	case dagrun.RefusedUnsupported:
 		if refused.Blocker == "" {
 			return dagrun.ErrCommandUnsupported
