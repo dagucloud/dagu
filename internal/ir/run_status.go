@@ -583,6 +583,23 @@ func NormalizeDAGRunConditions(status *DAGRunStatus) {
 	status.Conditions = nil
 }
 
+// DropHolds releases the steps of a DAG-run that is over, so that its retry
+// starts without holds. A step that the run left on hold is aborted.
+func DropHolds(status *DAGRunStatus) {
+	if !status.Status.IsTerminal() {
+		return
+	}
+	for _, node := range status.Nodes {
+		if node == nil || node.Hold == nil {
+			continue
+		}
+		node.Hold = nil
+		if node.Status == NodeWaiting {
+			node.Status = NodeAborted
+		}
+	}
+}
+
 // ScheduleWindow returns the window the run's schedule slot owns.
 func (st *DAGRunStatus) ScheduleWindow() ScheduleWindow {
 	return ScheduleWindow{

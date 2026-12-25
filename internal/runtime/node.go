@@ -1622,6 +1622,11 @@ func (n *Node) keepChildRuns(previous NodeState) {
 func (n *Node) showBlocked(state stepState) {
 	switch state.blockedBy {
 	case outcomeNone, outcomePassed:
+		if state.held {
+			n.SetStatus(ir.NodeWaiting)
+		} else if !state.started && n.Status() == ir.NodeWaiting {
+			n.SetStatus(ir.NodeNotStarted)
+		}
 		return
 	case outcomeFailed:
 		n.SetStatus(ir.NodeAborted)

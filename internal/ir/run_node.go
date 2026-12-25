@@ -107,12 +107,15 @@ type Node struct {
 	Epoch int `json:"epoch,omitempty"`
 	// RetryQueued reports that the step has ended and waits for a slot to run
 	// again.
-	RetryQueued    bool   `json:"retryQueued,omitempty"`
-	DoneCount      int    `json:"doneCount,omitempty"`
-	Repeated       bool   `json:"repeated,omitempty"`   // indicates if the node has been repeated
-	Continuous     bool   `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
-	SkippedByRetry bool   `json:"skippedByRetry,omitempty"`
-	Error          string `json:"error,omitempty"`
+	RetryQueued bool `json:"retryQueued,omitempty"`
+	// Hold keeps the step from starting until a person releases it. A step that
+	// the run has not reached yet is not started, and one that it has waits.
+	Hold           *StepHold `json:"hold,omitempty"`
+	DoneCount      int       `json:"doneCount,omitempty"`
+	Repeated       bool      `json:"repeated,omitempty"`   // indicates if the node has been repeated
+	Continuous     bool      `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
+	SkippedByRetry bool      `json:"skippedByRetry,omitempty"`
+	Error          string    `json:"error,omitempty"`
 	// Unsettled records that the node failed after an attempt that may have
 	// changed something outside Dagu without confirming it, so automatic
 	// retries skip the run while manual retries remain available.
@@ -228,6 +231,12 @@ type Node struct {
 	// Only StoredStatus sets them; reading a node restores the value.
 	outputsValueFrom     string
 	stepOutputsValueFrom string
+}
+
+// StepHold tells who put a step on hold, and when.
+type StepHold struct {
+	By string `json:"by,omitempty"`
+	At string `json:"at"`
 }
 
 // NodeConnection is the connection a step used (Spec 107 §Run Records).

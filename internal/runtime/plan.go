@@ -390,7 +390,7 @@ func rebindRetryNodesToSteps(nodes []*Node, steps map[string]ir.Step) error {
 func withOpenedHumanTask(node *Node, step ir.Step) ir.Step {
 	opened := node.Step().HumanTask
 	state := node.State()
-	if step.HumanTask == nil || opened == nil ||
+	if step.HumanTask == nil || opened == nil || state.Hold != nil ||
 		(state.Status != ir.NodeWaiting && len(state.HumanTaskInput) == 0) {
 		return step
 	}
@@ -644,6 +644,7 @@ func (p *Plan) runGraph(ctx context.Context) *runGraph {
 	}
 	steps := make(map[int]graphStep, len(p.nodes))
 	state := make(map[int]stepState, len(p.nodes))
+	var held []int
 	for _, node := range p.nodes {
 		steps[node.id] = graphStep{
 			name:              node.Name(),
@@ -652,17 +653,35 @@ func (p *Plan) runGraph(ctx context.Context) *runGraph {
 			router:            node.Step().Router,
 			continueOnSkipped: node.ContinueOn().Skipped,
 		}
-		if s := node.State(); s.Status != ir.NodeNotStarted {
+		s := node.State()
+		if s.Hold != nil {
+			held = append(held, node.id)
+		}
+		// A step that waits on hold has not started.
+		if s.Status != ir.NodeNotStarted && (s.Status != ir.NodeWaiting || s.Hold == nil) {
 			kept := s.StartedAt.IsZero() && (s.Status == ir.NodeAborted || s.Status == ir.NodeSkipped)
 			state[node.id] = stepState{started: !kept, kept: kept, outcome: nodeOutcome(ctx, node), notRoutedBy: s.NotRoutedBy}
 		}
 	}
 	p.graph = newRunGraph(steps, state)
+	for _, id := range held {
+		p.graph.hold(id, true)
+	}
 	return p.graph
 }
 
+// hold puts a step that has not started on hold, or releases it when hold is nil.
+func (p *Plan) hold(ctx context.Context, node *Node, hold *ir.StepHold) {
+	graph := p.runGraph(ctx)
+	graph.hold(node.id, hold != nil)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	node.setHold(hold)
+	node.showBlocked(graph.state[node.id])
+}
+
 // showBlocked shows the given steps that the graph blocks as aborted or skipped,
-// all at once to a reader of the plan.
+// and those on hold as waiting, all at once to a reader of the plan.
 func (p *Plan) showBlocked(ids []int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

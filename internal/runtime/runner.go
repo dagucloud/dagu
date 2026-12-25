@@ -796,7 +796,7 @@ func isUnsettledFailureState(state NodeState) bool {
 }
 
 // processCompletedNode records how node ended and settles the steps that this
-// decides: it queues those that can start and shows why the others never will.
+// decides: it queues those that can start and shows why the others do not.
 // Every end of a node reaches the graph here.
 func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
 	if r.isCanceled() {
@@ -815,8 +815,9 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 			)
 			enqueue(next)
 		} else {
-			logger.Debug(ctx, "Step will not start",
+			logger.Debug(ctx, "Step does not start",
 				tag.Step(next.Name()),
+				tag.Status(next.Status().String()),
 				tag.Error(next.Error()),
 			)
 		}

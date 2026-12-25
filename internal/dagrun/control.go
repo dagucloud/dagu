@@ -15,12 +15,14 @@ import (
 	"github.com/google/uuid"
 )
 
-// A stop sets what the run should be. That is a level: sending it again changes
-// nothing. A rerun names the failure that it is about, so that sending it again
-// changes nothing either.
+// A set tells what the run or a step should be. That is a level: sending it again
+// changes nothing. A rerun names the failure that it is about, so that sending it
+// again changes nothing either.
 const (
 	commandSet   = "set"
 	desiredStop  = "stop"
+	desiredHold  = "hold"
+	desiredRun   = "run"
 	commandRerun = "rerun"
 )
 
@@ -42,6 +44,9 @@ const (
 	// RefusedUnchecked tells that a call inside a child run has preconditions,
 	// which the run that gets the command cannot check.
 	RefusedUnchecked = "unchecked"
+	// RefusedStarted tells that a step cannot be put on hold anymore: it has
+	// started, or a step before it keeps it from running.
+	RefusedStarted = "started"
 	// RefusedStopping tells that the run is being stopped, or was.
 	RefusedStopping = "stopping"
 	// RefusedWaiting tells that the run waits for a person.
@@ -78,14 +83,14 @@ type Command struct {
 	At    time.Time `json:"at"`
 }
 
-// Target names the failure of a step that a command is about.
+// Target names the step that a command is about.
 type Target struct {
 	// Path names the calls from the run that gets the command down to the ended
 	// child run that holds the step. It is empty for a step of the run itself.
 	Path []RetryHop `json:"path,omitempty"`
 	Step string     `json:"step"`
-	// Failure is the ir.FailureID of the failure.
-	Failure string `json:"failure"`
+	// Failure is the ir.FailureID of the failure to retry.
+	Failure string `json:"failure,omitempty"`
 }
 
 // InChild reports whether an ended child run holds the step.
@@ -116,6 +121,15 @@ func NewStopCommand(at time.Time) (Command, error) {
 	return newCommand(Command{Op: commandSet, Desired: desiredStop, At: at})
 }
 
+// NewHoldCommand returns a command that puts a step on hold, or releases it.
+func NewHoldCommand(step string, held bool, actor string, at time.Time) (Command, error) {
+	desired := desiredRun
+	if held {
+		desired = desiredHold
+	}
+	return newCommand(Command{Op: commandSet, Desired: desired, Target: Target{Step: step}, Actor: actor, At: at})
+}
+
 // NewRerunCommand returns a command that runs a failed step again.
 func NewRerunCommand(target Target, opts RerunOptions, actor string, at time.Time) (Command, error) {
 	return newCommand(Command{Op: commandRerun, Target: target, RerunOptions: opts, Actor: actor, At: at})
@@ -138,6 +152,26 @@ func (c Command) Stops() bool {
 // Reruns reports whether the command asks to run a failed step again.
 func (c Command) Reruns() bool {
 	return c.Op == commandRerun
+}
+
+// SetsHold reports whether the command puts a step on hold or releases it.
+func (c Command) SetsHold() bool {
+	return c.Op == commandSet && (c.Desired == desiredHold || c.Desired == desiredRun)
+}
+
+// Hold returns the hold that c, which sets it, leaves on a step that has the hold
+// current, and why c is refused if it is. started reports a step that cannot be
+// put on hold anymore.
+func (c Command) Hold(current *ir.StepHold, started bool) (hold *ir.StepHold, refusal string) {
+	switch {
+	case c.Desired == desiredRun:
+		return nil, ""
+	case current != nil:
+		return current, ""
+	case started:
+		return nil, RefusedStarted
+	}
+	return &ir.StepHold{By: c.Actor, At: stringutil.FormatTime(c.At)}, ""
 }
 
 // RetryPath returns the path that the retry of a failed step takes.
@@ -170,7 +204,7 @@ func AnswerCommands(status *ir.DAGRunStatus, commands []Command, now time.Time) 
 		switch {
 		case Answered(status.Answers, cmd):
 			continue
-		case cmd.Reruns():
+		case cmd.Reruns() || cmd.SetsHold():
 			answer = RefuseParked(cmd, status.Status)
 		case !cmd.Stops():
 			answer.Verdict, answer.Reason = ir.CommandRefused, RefusedUnsupported
@@ -185,8 +219,9 @@ func AnswerCommands(status *ir.DAGRunStatus, commands []Command, now time.Time) 
 	}
 }
 
-// RefuseParked returns the answer to a rerun of a step of a run that parked with
-// status.
+// RefuseParked returns the answer to a command about a step of a run that parked
+// with status. A step of a run that waits can still be held and released by its
+// sender, which also continues the run.
 func RefuseParked(cmd Command, status ir.Status) ir.CommandAnswer {
 	reason := RefusedEnded
 	if status == ir.Aborted {
