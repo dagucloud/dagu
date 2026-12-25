@@ -256,7 +256,10 @@ func TestSlowHost(t *testing.T) {
 // and holds its output open does not hold the end of the command, and that
 // the host still gets what the command wrote.
 func TestOutputHeldOpen(t *testing.T) {
-	script := "setsid sleep 1000 & echo $!; head -c " + strconv.Itoa(outputSize) + " /dev/zero"
+	// The command goes on once the process has left its group: the shell reads
+	// the PID until sleep closes the pipe that carries it.
+	script := "exec 3>&1; echo $(setsid sh -c 'echo $$; exec sleep 1000 >&3' &); head -c " +
+		strconv.Itoa(outputSize) + " /dev/zero"
 	cmd := command(t, context.Background(), "sh", "-c", script)
 	var written int
 	var pidLine string

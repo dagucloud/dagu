@@ -37,6 +37,7 @@ import {
 } from './contexts/NamespaceContext';
 import { NamespaceLinkGate } from './components/namespace/NamespaceLinkGate';
 import { NamespaceLinkSync } from './components/namespace/NamespaceLinkSync';
+import { RemoteNodeLinkGate } from './components/RemoteNodeLinkGate';
 import {
   AuthProvider,
   useCanAccessGitSync,
@@ -150,6 +151,7 @@ const LibraryDAGPage = React.lazy(() => import('./pages/library/dag'));
 const SkillsPage = React.lazy(() => import('./pages/skills'));
 const SkillPage = React.lazy(() => import('./pages/skills/skill'));
 const SandboxesPage = React.lazy(() => import('./pages/sandboxes'));
+const SandboxPage = React.lazy(() => import('./pages/sandboxes/sandbox'));
 const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
@@ -625,7 +627,9 @@ function LazyRoutes({
     <LazyRouteErrorBoundary>
       <React.Suspense fallback={<RouteFallback />}>
         <div className="contents" inert={overlay?.isOpen || undefined}>
-          <NamespaceLinkGate location={shown}>{routes}</NamespaceLinkGate>
+          <RemoteNodeLinkGate>
+            <NamespaceLinkGate location={shown}>{routes}</NamespaceLinkGate>
+          </RemoteNodeLinkGate>
         </div>
       </React.Suspense>
     </LazyRouteErrorBoundary>
@@ -1327,6 +1331,12 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             <Route
                                               path="/sandboxes"
                                               element={<SandboxesPage />}
+                                            />
+                                          )}
+                                          {config.sandboxEnabled && (
+                                            <Route
+                                              path="/sandboxes/:name"
+                                              element={<SandboxPage />}
                                             />
                                           )}
                                           <Route

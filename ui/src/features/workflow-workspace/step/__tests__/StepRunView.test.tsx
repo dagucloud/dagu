@@ -719,8 +719,10 @@ describe('StepRunView facts', () => {
     const retry = screen.getByRole('button', { name: 'Retry step' });
     expect(retry).toBeDisabled();
     expect(
-      screen.getByTitle('Retry unavailable while the DAG run is running.')
-    ).toContainElement(retry);
+      screen.getByText(
+        'Only a failed step can be retried while its run is running.'
+      )
+    ).toBeVisible();
     expect(
       screen.queryByRole('button', { name: 'Change status' })
     ).not.toBeInTheDocument();

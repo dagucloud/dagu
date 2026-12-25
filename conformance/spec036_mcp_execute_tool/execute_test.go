@@ -216,19 +216,19 @@ func TestExecuteInputErrorsAreStructured(t *testing.T) {
 			field:     "dagRunId",
 		},
 		{
-			name:      "retry in a running attempt requires failureId",
+			name:      "retry rejects attemptId",
 			arguments: map[string]any{"action": "retry", "name": "etl", "dagRunId": "run-1", "stepName": "load", "attemptId": "att-1"},
-			field:     "failureId",
+			field:     "attemptId",
 		},
 		{
-			name:      "retry in a running attempt rejects dryRun",
-			arguments: map[string]any{"action": "retry", "name": "etl", "dagRunId": "run-1", "stepName": "load", "attemptId": "att-1", "failureId": "f-1", "dryRun": true},
-			field:     "dryRun",
+			name:      "retry with failureId requires stepName",
+			arguments: map[string]any{"action": "retry", "name": "etl", "dagRunId": "run-1", "failureId": "f-1"},
+			field:     "stepName",
 		},
 		{
-			name:      "retry of a running child requires parentStep",
-			arguments: map[string]any{"action": "retry", "name": "etl", "dagRunId": "run-1", "stepName": "load", "attemptId": "att-1", "failureId": "f-1", "subDAGRunId": "child-1"},
-			field:     "parentStep",
+			name:      "retry with bypassPreconditions requires stepName",
+			arguments: map[string]any{"action": "retry", "name": "etl", "dagRunId": "run-1", "bypassPreconditions": true},
+			field:     "stepName",
 		},
 		{
 			name:      "wait timeout requires wait",
@@ -520,9 +520,10 @@ func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 	server.WaitForDAGRunStatus(t, parentName, dagRunID, api.StatusSuccess)
 }
 
-// A failed command is retried in the attempt that still runs another branch,
-// and a request for a settled failure never starts a new attempt.
-func TestExecuteRetryInRunningAttempt(t *testing.T) {
+// A failed step is retried in the attempt that still runs another branch, and a
+// request for a settled failure never starts a new attempt. A step whose result
+// a later step used is refused with the name of that step.
+func TestExecuteRetryInRunningRun(t *testing.T) {
 	t.Parallel()
 	const name = "retry_running"
 	server := mcptest.NewServer(t)
@@ -535,6 +536,12 @@ steps:
     run: %q
   - name: hold
     run: %q
+  - name: optional
+    run: exit 1
+    continue_on: failed
+  - name: report
+    run: echo report
+    depends: [optional]
 `,
 		test.ForOS(
 			"test -f "+test.PosixQuote(fixed),
@@ -554,13 +561,18 @@ steps:
 	require.Eventually(t, func() bool {
 		run = readRun(t, session, name, runID, "")
 		failureID, _ = readStep(t, run, "load")["failureId"].(string)
-		return failureID != ""
+		return failureID != "" && readStep(t, run, "report")["statusLabel"] == "succeeded"
 	}, 20*time.Second, 100*time.Millisecond)
 	attemptID := requireAttemptID(t, run)
+	require.NotContains(t, readStep(t, run, "load"), "retryRefusal")
+	require.Contains(t, readStep(t, run, "optional")["retryRefusal"], `"report"`)
+
+	used := callExecute(t, session, map[string]any{"action": "retry", "name": name, "dagRunId": runID, "stepName": "optional"})
+	requireExecuteError(t, used, "conflict", "")
+	require.Contains(t, mcptest.StructuredMap(t, used)["message"], `"report"`)
 
 	args := map[string]any{
-		"action": "retry", "name": name, "dagRunId": runID, "stepName": "load",
-		"attemptId": attemptID, "failureId": "stale",
+		"action": "retry", "name": name, "dagRunId": runID, "stepName": "load", "failureId": "stale",
 	}
 	requireExecuteError(t, callExecute(t, session, args), "conflict", "")
 
@@ -568,13 +580,10 @@ steps:
 	args["failureId"] = failureID
 	result := callExecute(t, session, args)
 	require.False(t, result.IsError, "%+v", result.StructuredContent)
-	output := mcptest.StructuredMap(t, result)
-	require.Equal(t, true, output["accepted"])
-	require.Equal(t, attemptID, output["attemptId"])
 	requireExecuteError(t, callExecute(t, session, args), "conflict", "")
 
 	release(finish)
-	server.WaitForDAGRunStatus(t, name, runID, api.StatusSuccess)
+	server.WaitForDAGRunStatus(t, name, runID, api.StatusPartialSuccess)
 	requireExecuteError(t, callExecute(t, session, args), "conflict", "")
 	require.Equal(t, attemptID, requireAttemptID(t, readRun(t, session, name, runID, "")))
 }

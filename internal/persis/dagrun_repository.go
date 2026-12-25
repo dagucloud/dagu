@@ -310,7 +310,8 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 
 	previousStatus := expectedStatus
 	store, ephemeral := r.storeHolding(ctx, root)
-	status, swapped, err := store.CompareAndSwapLatestAttemptStatus(ctx, DAGRunCompareAndSwapStatusRequest{
+	answered := false
+	req := DAGRunCompareAndSwapStatusRequest{
 		DAGRun:             dagRun,
 		RootDAGRun:         root,
 		ExpectedAttemptID:  expectedAttemptID,
@@ -330,14 +331,26 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 			}
 			return nil
 		},
-	})
-	if err != nil || !swapped {
+	}
+	if !isSubDAG {
+		req.Answer = func(status *ir.DAGRunStatus, commands []dagrun.Command) bool {
+			dagrun.AnswerCommands(status, commands, time.Now())
+			ir.NormalizeDAGRunConditions(status)
+			answered = status.Status != expectedStatus
+			return answered
+		}
+	}
+	status, swapped, err := store.CompareAndSwapLatestAttemptStatus(ctx, req)
+	if err != nil || !swapped && !answered {
 		return status, swapped, err
 	}
 	if !ephemeral && !status.Ephemeral {
 		r.emitStatusEventAfterSwap(ctx, root, dagRun, previousStatus, status)
 	}
-	return status, true, nil
+	if answered && expectedStatus == ir.Waiting {
+		r.abortWaitingSubRuns(ctx, status)
+	}
+	return status, swapped, nil
 }
 
 // FindAttempt finds the latest visible attempt for a DAG run.

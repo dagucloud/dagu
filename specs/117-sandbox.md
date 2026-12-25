@@ -612,32 +612,45 @@ The UI shows the named sandboxes of the host that the Dagu server runs on.
 | Place | Content |
 | --- | --- |
 | The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs. If the host cannot run a sandbox, what is missing and the commands that add it |
+| The page of a sandbox | What the page Sandboxes shows of it, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
 | The details of a step | The name of its sandbox, the image and its digest, the refused destinations, and each limit that the sandbox reached while the step ran |
 
-A person can do this with a sandbox on the page, with the results of the commands
-of the same name:
+A person can do this with a sandbox on these pages, with the results of the
+commands of the same name:
 
 | Action | Needs |
 | --- | --- |
-| See the page | The right to see the DAGs of the namespace |
+| See the pages | The right to see the DAGs of the namespace |
 | Stop | The right to run the DAGs of the namespace |
 | Delete | The role `admin` |
-| Open a terminal, also in a sandbox that does not exist yet | The role `admin`, and the web terminal turned on with `terminal.enabled` |
+| Make a sandbox, and open a terminal in one | The role `admin`, and the web terminal turned on with `terminal.enabled` |
 
-- The page shows the sandboxes of a namespace that no longer exists to a person
-  who can see the DAGs of every namespace, marked apart from those of a
+- The page Sandboxes shows the sandboxes of a namespace that no longer exists to
+  a person who can see the DAGs of every namespace, marked apart from those of a
   namespace that has its name now. A stop of one needs the right to run the
   DAGs of every namespace, and a deletion the role `admin` in every namespace.
   No terminal opens in it. The REST API names such a namespace by its ID.
 - Before a deletion, the UI says that installed tools and sign-ins go too.
+- A person makes a sandbox with its name, an image, and a namespace that
+  exists. The UI makes it as `dagu sandbox shell --image` does and opens its
+  terminal at once. For a name that a sandbox of the namespace has, it leads to
+  the page of that sandbox instead.
+- A terminal opens only when a person asks for it on the page of the sandbox: a
+  visit or a link does not make a sandbox, start one, or open a shell.
 - A terminal is a shell of `dagu sandbox shell`: the sandbox is in use while it is
   open, and Dagu never deletes that sandbox by itself from then on. The limits of
   the web terminal on sessions and its audit log apply. A stop and a deletion are
   in the audit log too.
-- The details of a `harness.run` step that failed in a named sandbox offer the
-  terminal of that sandbox, where a person can sign its CLI in.
-- The UI does not make or change the settings of a sandbox. The DAG describes them.
-- The REST API has what the page shows, and stop and delete, with the same rights.
+- Where the web terminal cannot open the shell, because it is off or the
+  sandbox is on a remote node, the UI gives the command of `dagu sandbox shell`
+  that opens it on the host of the sandbox.
+- The page of a sandbox says when its terminal ends, and shows the state of the
+  sandbox after a terminal opens, a stop, and a deletion. It does not poll.
+- The details of a `harness.run` step that failed in a named sandbox lead to the
+  page of that sandbox, where a person can sign its CLI in.
+- The UI changes the settings of no sandbox. The DAG describes them.
+- The REST API has what the page Sandboxes shows, and stop and delete, with the
+  same rights.
 
 ## Errors
 

@@ -362,6 +362,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.namespaceName(), sc.displayName)
 		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.namespaceID, scheduler.namespaceName())
 		scheduler.restartScanner.events = deps.EventService
+		scheduler.retryScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
 			scheduler.restartScanner.followed = scheduler.backfills.OpenDAGs
@@ -466,6 +467,9 @@ func newScheduler(
 	// Resolve IsSuspended once at construction time.
 	eventCh := er.Events()
 	isSuspended := newSuspensionChecker(pauseStore, dagRepository.IsSuspended)
+	suspensionSnapshot := newSuspensionSnapshot(pauseStore, func(ctx context.Context) (IsSuspendedFunc, error) {
+		return dagRepository.SuspensionSnapshot(ctx)
+	})
 	isDisabled := newDisabledChecker(sc.dagLoadOptions())
 	processor := NewQueueProcessor(
 		queueStore,
@@ -562,6 +566,7 @@ func newScheduler(
 			}
 			return 0
 		},
+		SuspensionSnapshot: suspensionSnapshot,
 	})
 
 	// The restart decision follows from the latest run, whatever its day. A

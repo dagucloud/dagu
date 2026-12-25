@@ -6,36 +6,48 @@ import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus, SandboxLimit, type components } from '@/api/v1/schema';
+import { AppBarContext } from '@/contexts/AppBarContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { node } from '../../data/__tests__/fixtures';
 import { StepSandbox } from '../StepSandbox';
 
-const session = vi.hoisted(() => ({ admin: true, terminalEnabled: true }));
+const session = vi.hoisted(() => ({ admin: true }));
 vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => session.admin,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
-  useConfig: () => ({ terminalEnabled: session.terminalEnabled }),
+  useConfig: () => ({ terminalEnabled: true }),
 }));
 vi.mock('@/contexts/NamespaceContext', () => ({
   useRequestNamespace: () => 'payments',
+  useNamespaces: () => ({
+    enabled: true,
+    namespaces: [{ name: 'payments' }],
+  }),
 }));
 
 type NodeSandbox = components['schemas']['NodeSandbox'];
 
 const harness = { executorConfig: { type: 'harness', config: {} } };
 
+// Renders the step of a run of remoteNode, while the app bar selects
+// appBarNode.
 function renderSandbox(
   sandbox: NodeSandbox,
   status = NodeStatus.Success,
   step: Record<string, unknown> = {},
-  remoteNode = 'local'
+  remoteNode = 'local',
+  appBarNode = remoteNode
 ) {
   render(
     <MemoryRouter>
-      <RemoteNodeProvider remoteNode={remoteNode}>
-        <StepSandbox node={node('fix', status, { step })} sandbox={sandbox} />
-      </RemoteNodeProvider>
+      <AppBarContext.Provider
+        value={{ selectedRemoteNode: appBarNode } as never}
+      >
+        <RemoteNodeProvider remoteNode={remoteNode}>
+          <StepSandbox node={node('fix', status, { step })} sandbox={sandbox} />
+        </RemoteNodeProvider>
+      </AppBarContext.Provider>
     </MemoryRouter>
   );
 }
@@ -43,7 +55,6 @@ function renderSandbox(
 describe('StepSandbox', () => {
   beforeEach(() => {
     session.admin = true;
-    session.terminalEnabled = true;
   });
 
   it('shows the sandbox, its image and digest, and the limits it reached', () => {
@@ -79,35 +90,44 @@ describe('StepSandbox', () => {
     expect(screen.getByText('10.0.0.6:443')).toBeVisible();
   });
 
-  it('offers an admin the terminal of the sandbox of a failed harness step', () => {
-    renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness);
+  // A sandbox of the same name on the node that the app bar selects is
+  // another sandbox, on another host.
+  it('links an admin to the sandbox of a failed harness step on the node of the run', () => {
+    renderSandbox(
+      { name: 'dev' },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'edge-1'
+    );
 
     expect(
-      screen.getByRole('link', { name: 'Open the sandbox terminal to sign in' })
-    ).toHaveAttribute('href', '/terminal?sandbox=dev&namespace=payments');
-  });
-
-  it('says how to turn the web terminal on for a failed harness step', () => {
-    session.terminalEnabled = false;
-    renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness);
-
-    expect(
-      screen.getByText('DAGU_TERMINAL_ENABLED=true').parentElement
-    ).toHaveTextContent(
-      'The web terminal is off. Set DAGU_TERMINAL_ENABLED=true on the server to open terminals.'
+      screen.getByRole('link', { name: 'Open the sandbox to sign in' })
+    ).toHaveAttribute(
+      'href',
+      '/sandboxes/dev?remoteNode=local&namespace=payments'
     );
   });
 
-  it('says that the terminal opens only on this server for a run of a remote node', () => {
-    renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness, 'edge-1');
+  // The command makes the sandbox again if it is gone, from the image that
+  // the step can use.
+  it('gives the command of the shell for a run of a remote node', () => {
+    renderSandbox(
+      { name: 'dev', image: 'node:26' },
+      NodeStatus.Failed,
+      harness,
+      'edge-1'
+    );
 
     expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.getAllByText('edge-1')[0]?.parentElement).toHaveTextContent(
-      'The terminal opens on this server, not on edge-1. Open the UI of edge-1 for a terminal in its sandboxes.'
-    );
+    expect(
+      screen.getByText(
+        'dagu sandbox shell --namespace payments --image node:26 dev'
+      )
+    ).toBeVisible();
   });
 
-  it('offers no terminal for a step that succeeded, ran no harness, or to another user', () => {
+  it('offers no sandbox for a step that succeeded, ran no harness, or to another user', () => {
     renderSandbox({ name: 'dev' }, NodeStatus.Success, harness);
     renderSandbox({ name: 'dev' }, NodeStatus.Failed);
     session.admin = false;
@@ -115,6 +135,5 @@ describe('StepSandbox', () => {
 
     expect(screen.getAllByRole('region', { name: 'Sandbox' })).toHaveLength(3);
     expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.queryByText(/The web terminal is off/)).toBeNull();
   });
 });

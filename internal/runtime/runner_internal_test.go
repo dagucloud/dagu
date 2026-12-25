@@ -19,6 +19,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 
 	"github.com/dagucloud/dagu/v2/internal/build"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	filematerialization "github.com/dagucloud/dagu/v2/internal/persis/file/materialization"
@@ -28,14 +29,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestAttemptRetryErrorOwnership(t *testing.T) {
+func TestRerunErrorOwnership(t *testing.T) {
 	for _, runFailure := range []bool{false, true} {
 		steps := []ir.Step{{Name: "repeat"}, {Name: "hard"}, {Name: "retry"}, {Name: "active"}}
 		p, err := NewPlan(steps...)
 		require.NoError(t, err)
 		ctx := NewContext(t.Context(), &ir.DAG{Name: "errors", Steps: steps}, "run", "")
-		r := New(&Config{})
-		r.retryableFailures = map[string]string{"retry": "first"}
+		r := New(&Config{AttemptID: "attempt", SaveStatus: func(context.Context) error { return nil }})
 		p.GetNodeByName("active").SetStatus(ir.NodeRunning)
 		hard := errors.New("independent failure")
 		want := hard
@@ -50,11 +50,12 @@ func TestAttemptRetryErrorOwnership(t *testing.T) {
 		r.finalizeFailedNode(ctx, repeating, errors.New("transient"))
 		r.finalizeFailedNode(ctx, p.GetNodeByName("retry"), errors.New("fixed"))
 		queued := make(map[*Node]*queuedStepRetry)
-		target := r.acceptStepRetry(ctx, p, retryAdmission{ctx: ctx, step: "retry", failure: "first"}, queued)
-		require.NotNil(t, target)
-		started, err := r.dispatchStepRetry(ctx, p, target, queued[target])
+		cmd, err := dagrun.NewRerunCommand(dagrun.Target{Step: "retry", Failure: "attempt.1"}, dagrun.RerunOptions{}, "", time.Now())
 		require.NoError(t, err)
-		require.True(t, started)
+		target, err := r.answerCommand(ctx, p, cmd, queued, nil)
+		require.NoError(t, err)
+		require.NotNil(t, target)
+		require.True(t, r.startStepRetry(ctx, p, target, queued[target]))
 		r.prepareNodeForRepeat(ctx, repeating, nil, nil)
 		for _, n := range []*Node{target, repeating, p.GetNodeByName("active")} {
 			n.SetStatus(ir.NodeSucceeded)
@@ -63,38 +64,6 @@ func TestAttemptRetryErrorOwnership(t *testing.T) {
 		require.ErrorIs(t, r.lastError, want)
 		require.True(t, r.isError())
 	}
-}
-
-func TestAttemptRetrySnapshot(t *testing.T) {
-	steps := []ir.Step{{Name: "B"}, {Name: "C"}, {Name: "join", Depends: []string{"C", "B"}}, {Name: "other"}}
-	p, err := NewPlan(steps...)
-	require.NoError(t, err)
-	ctx := NewContext(t.Context(), &ir.DAG{Name: "snapshot", Steps: steps}, "run", "")
-	r := New(&Config{})
-	b, c := p.GetNodeByName("B"), p.GetNodeByName("C")
-	c.SetStatus(ir.NodeRunning)
-	p.GetNodeByName("other").SetStatus(ir.NodeRunning)
-	r.finalizeFailedNode(ctx, b, errors.New("first error"))
-	r.retryableFailures = map[string]string{"B": "one"}
-	first, ids := r.NodesWithFailures(p)
-	queued := make(map[*Node]*queuedStepRetry)
-	target := r.acceptStepRetry(ctx, p, retryAdmission{ctx: ctx, step: "B", failure: "one"}, queued)
-	require.Same(t, b, target)
-	started, err := r.dispatchStepRetry(ctx, p, target, queued[target])
-	require.NoError(t, err)
-	require.True(t, started)
-	r.finalizeFailedNode(ctx, b, errors.New("second error"))
-	r.retryableFailures["B"] = "two"
-	require.EqualError(t, first[0].State.Error, "first error")
-	require.Equal(t, "one", ids["B"])
-	second, ids := r.NodesWithFailures(p)
-	require.EqualError(t, second[0].State.Error, "second error")
-	require.Equal(t, "two", ids["B"])
-	c.SetStatus(ir.NodeSkipped)
-	r.processCompletedNode(ctx, p, c, func(*Node) { t.Fatal("join should be skipped") })
-	require.Equal(t, ir.NodeSkipped, p.GetNodeByName("join").Status())
-	_, ids = r.NodesWithFailures(p)
-	require.Empty(t, ids)
 }
 
 func TestExternalStepRetryEnabled(t *testing.T) {

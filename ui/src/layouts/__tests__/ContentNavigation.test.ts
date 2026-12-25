@@ -172,6 +172,26 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
+  // A sandbox of the same name on another node or in another namespace is
+  // another sandbox.
+  it('places a sandbox under the sandboxes of its node, with its namespace', () => {
+    expect(
+      getBreadcrumbItems(
+        '/sandboxes/dev',
+        undefined,
+        '?remoteNode=edge&namespace=team',
+        false,
+        true,
+        true,
+        true
+      )
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Sandboxes', to: '/sandboxes?remoteNode=edge' },
+      { label: 'dev', to: '/sandboxes/dev?remoteNode=edge&namespace=team' },
+    ]);
+  });
+
   it('keeps an unknown segment as its path name', () => {
     const items = getBreadcrumbItems('/dags/etl/some-page');
     expect(last(items.map((item) => item.label))).toBe('Some Page');

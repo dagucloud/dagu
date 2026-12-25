@@ -1615,6 +1615,30 @@ func (n *Node) keepChildRuns(previous NodeState) {
 	n.AddSubRunsRepeated(previous.SubRunsRepeated...)
 }
 
+// showBlocked shows in the status of the node why the run graph keeps it from
+// starting. The graph does not read it back.
+func (n *Node) showBlocked(state stepState) {
+	switch state.blockedBy {
+	case outcomeNone, outcomePassed:
+		return
+	case outcomeFailed:
+		n.SetStatus(ir.NodeAborted)
+		n.SetError(ErrUpstreamFailed)
+	case outcomeAborted:
+		n.SetStatus(ir.NodeAborted)
+		n.SetError(ErrUpstreamAborted)
+	case outcomeRejected:
+		n.SetStatus(ir.NodeAborted)
+		n.SetError(ErrUpstreamRejected)
+	case outcomeSkipped:
+		n.SetStatus(ir.NodeSkipped)
+		n.SetError(ErrUpstreamSkipped)
+	case outcomeNotRouted:
+		n.markNotRouted(state.notRoutedBy)
+	}
+	n.dropEarlierChildRuns()
+}
+
 // start marks the node as running, without the child runs of an earlier attempt.
 func (n *Node) start() {
 	n.dropEarlierChildRuns()
@@ -2139,7 +2163,10 @@ func (n *Node) setupRetryPolicy(ctx context.Context) error {
 			return fmt.Errorf("failed to substitute retry interval %q: %w", step.RetryPolicy.IntervalSecStr, err)
 		}
 
-		interval = time.Duration(v) * time.Second
+		interval, err = ir.DurationFromSeconds(int64(v))
+		if err != nil {
+			return fmt.Errorf("invalid retry interval %q (%d): %w", step.RetryPolicy.IntervalSecStr, v, err)
+		}
 	}
 
 	n.retryPolicy = RetryPolicy{
