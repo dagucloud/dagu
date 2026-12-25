@@ -67,7 +67,6 @@ func DefaultNamespaceV2StateDirs(cfg *config.Config) []V2StateDir {
 		return !entry.IsDir() && strings.HasSuffix(entry.Name(), ".suspend") && err != nil
 	})
 	add(filepath.Join(v2.OtherStateDir, slotIndexDirName), filepath.Join(to.OtherStateDir, slotIndexDirName), nil)
-	add(filepath.Join(v2.OtherStateDir, retryMarkersDirName), filepath.Join(to.OtherStateDir, retryMarkersDirName), nil)
 	add(filebackfill.Dir(v2.OtherStateDir), filebackfill.Dir(to.OtherStateDir), nil)
 	add(filepath.Join(v2.OtherStateDir, materializationsDirName), filepath.Join(to.OtherStateDir, materializationsDirName), nil)
 	add(dagIndexDir(v2.OtherStateDir), dagIndexDir(to.OtherStateDir), nil)
