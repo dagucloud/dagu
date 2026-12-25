@@ -19,6 +19,8 @@ func TestResolveDates(t *testing.T) {
 	newYork := mustZone(t, "America/New_York")
 	berlin := mustZone(t, "Europe/Berlin")
 	lordHowe := mustZone(t, "Australia/Lord_Howe")
+	gooseBay := mustZone(t, "America/Goose_Bay")
+	blantyre := mustZone(t, "Africa/Blantyre")
 	weekdays, _ := ir.BuiltinCalendar(ir.CalendarWeekdays)
 	withHoliday := *weekdays
 	withHoliday.Name = "jp"
@@ -188,6 +190,32 @@ func TestResolveDates(t *testing.T) {
 			},
 			want: []ir.DateValue{
 				{Name: "hour", Value: "2026-04-05T01:00:00+11:00"},
+			},
+		},
+		{
+			name: "an hour that repeats after midnight keeps its day",
+			specs: []ir.DateSpec{
+				{Name: "hour", Shift: []string{"hour_start"}, Format: "datetime"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2010, 11, 7, 3, 30, 0, 0, time.UTC).In(gooseBay),
+				Window:      ir.ScheduleWindow{Timezone: "America/Goose_Bay"},
+			},
+			want: []ir.DateValue{
+				{Name: "hour", Value: "2010-11-06 23:00:00"},
+			},
+		},
+		{
+			name: "an hour that a change of seconds extends starts on the hour",
+			specs: []ir.DateSpec{
+				{Name: "hour", Shift: []string{"hour_start"}, Format: "datetime"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(1914, 6, 29, 21, 38, 50, 0, time.UTC).In(blantyre),
+				Window:      ir.ScheduleWindow{Timezone: "Africa/Blantyre"},
+			},
+			want: []ir.DateValue{
+				{Name: "hour", Value: "1914-06-29 23:00:00"},
 			},
 		},
 		{

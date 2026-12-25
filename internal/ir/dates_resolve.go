@@ -375,13 +375,13 @@ func startOfUnit(t time.Time, unit dateUnit) time.Time {
 	case unitHour:
 		// A wall-clock hour that repeats when daylight saving ends names two
 		// instants, so step back from t to stay in the pass t is in. A
-		// half-hour change within the hour leaves the result off the hour.
-		_, minute, sec := t.Clock()
+		// change within the hour can leave the result off the start of it.
+		hour, minute, sec := t.Clock()
 		sinceHour := time.Duration(minute)*time.Minute + time.Duration(sec)*time.Second + time.Duration(t.Nanosecond())
-		if start := t.Add(-sinceHour); start.Minute() == 0 {
+		if start := t.Add(-sinceHour); start.Hour() == hour && start.Minute() == 0 && start.Second() == 0 {
 			return start
 		}
-		return time.Date(year, month, day, t.Hour(), 0, 0, 0, loc)
+		return time.Date(year, month, day, hour, 0, 0, 0, loc)
 	case unitDay, unitBusinessDay:
 		return time.Date(year, month, day, 0, 0, 0, 0, loc)
 	case unitWeek:
