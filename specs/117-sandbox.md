@@ -36,13 +36,16 @@ Implemented so far, with the switch on:
 The sandbox programs of [Hosts](#hosts) ship beside `dagu`, also with the switch
 off, in each package for Linux on x86-64 or ARM64 and macOS on Apple silicon:
 the release archives, which the installer and `dagu upgrade` install, Homebrew,
-the `.deb` and `.rpm` packages, the container images, and Dagu Desktop on macOS,
+the `.deb` and `.rpm` packages, and Dagu Desktop on macOS,
 beside the `dagu` of its service and of the runs that it starts. Where AppArmor
 restricts unprivileged user namespaces, as on Ubuntu 23.10 and later, no package
 lets `dagu` make them: the error of a sandboxed step names the profile that does.
 
 Not implemented yet:
 
+- The rule of [Hosts](#hosts) that a Dagu in a container runs no sandbox: one still
+  runs where its container allows user namespaces, and the container images still
+  hold the sandbox programs.
 - The usage of the models of a `harness.run` step in a sandbox: Dagu reads
   none, as for a step in a container.
 - The options of [Agents](#agents) with which a CLI works without asking, for
@@ -80,6 +83,7 @@ This spec does not define:
 - how the UI and the REST API show and manage the sandboxes of the host of a
   worker
 - the field `container`
+- sandboxes where Dagu runs in a container
 
 ## Goal
 
@@ -518,6 +522,7 @@ the host or in a container instead.
 | --- | --- |
 | Linux on x86-64 or ARM64 | Unprivileged user namespaces, and a data directory on a file system that is not mounted `noexec` |
 | macOS on Apple silicon | The ARM64 build of Dagu, not the x86-64 one under Rosetta, and hardware virtualization, which a Mac that is itself a VM can lack |
+| Dagu in a container, on any host | Cannot run a sandbox, whatever the container allows |
 | Other | Cannot run a sandbox |
 
 Hardware virtualization is not needed on Linux.
@@ -858,4 +863,5 @@ Cases for conformance tests:
 | A step sets an output and writes an artifact | A later step on the host reads both |
 | A command exits with 3 | The step fails with exit code 3 |
 | `dagu sandbox rm` of a sandbox in use | Fails, and the step goes on |
+| Dagu runs in a container | The step fails and says why, and its command left no trace |
 | A host without user namespaces | The step fails, and its command left no trace |
