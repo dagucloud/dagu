@@ -7,6 +7,8 @@ import (
 	"crypto/tls"
 	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -53,4 +55,18 @@ func TestClientAddr(t *testing.T) {
 			assert.Equal(t, tt.want, tunnel.ClientAddr(tt.conn))
 		})
 	}
+}
+
+// A node that cannot start, here on a state folder that became a file, fails
+// Start with the error of tsnet, and the tunnel reports it.
+func TestTailscaleProviderStartFailure(t *testing.T) {
+	stateDir := filepath.Join(t.TempDir(), "tailscale")
+	p, err := tunnel.NewTailscaleProvider(&tunnel.TailscaleConfig{Hostname: "dagu-test", StateDir: stateDir}, t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(stateDir))
+	require.NoError(t, os.WriteFile(stateDir, nil, 0o600))
+
+	err = p.Start(t.Context())
+	require.ErrorContains(t, err, "failed to start tailscale")
+	assert.Equal(t, tunnel.StatusError, p.Info().Status)
 }
