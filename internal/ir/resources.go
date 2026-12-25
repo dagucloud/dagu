@@ -138,7 +138,8 @@ func ParseMemoryLimit(value string) (int64, error) {
 		return 0, fmt.Errorf("unknown suffix %q", suffix)
 	}
 	bytes := amount * multiplier
-	if bytes > float64(math.MaxInt64) {
+	// float64(math.MaxInt64) rounds up to 2^63, which int64 cannot hold.
+	if bytes >= float64(math.MaxInt64) {
 		return 0, fmt.Errorf("value is too large")
 	}
 	rounded := int64(math.Round(bytes))
@@ -185,6 +186,9 @@ func parseCPUCoresToMillis(value string) (int64, error) {
 		fracValue, err := strconv.ParseInt(frac, 10, 64)
 		if err != nil {
 			return 0, err
+		}
+		if fracValue > math.MaxInt64-millis {
+			return 0, fmt.Errorf("value is too large")
 		}
 		millis += fracValue
 	}
