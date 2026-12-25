@@ -2011,7 +2011,8 @@ steps:
 			switch mode {
 			case "after-stop":
 				stop()
-				require.Contains(t, retry(http.StatusConflict), "The run is stopping.")
+				// The bell brings the stop first. C can end before the answer.
+				require.Regexp(t, "The run is stopping|All steps of the run have ended", retry(http.StatusConflict))
 				want, runs = ir.Aborted, "B\n"
 			case "queued-stop":
 				retry(http.StatusOK)
@@ -2130,10 +2131,11 @@ func TestStopWithoutSocket(t *testing.T) {
 	}
 }
 
-// stalledAttempt never finishes the write that shows step "short" succeeded
-// before release is closed, as on a stalled disk.
+// stalledAttempt never finishes a write that stalls picks before release is
+// closed, as on a stalled disk.
 type stalledAttempt struct {
 	dagrun.Attempt
+	stalls  func(ir.DAGRunStatus) bool
 	stalled chan struct{}
 	release chan struct{}
 }
@@ -2143,7 +2145,7 @@ func (a stalledAttempt) ControlLog() dagrun.ControlLog {
 }
 
 func (a stalledAttempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
-	if short, err := status.NodeByName("short"); err == nil && short.Status == ir.NodeSucceeded {
+	if a.stalls(status) {
 		select {
 		case <-a.release:
 		default:
@@ -2155,11 +2157,16 @@ func (a stalledAttempt) Write(ctx context.Context, status ir.DAGRunStatus) error
 }
 
 // A stop reaches the steps while a write of the status is stalled, through the
-// socket and through the abort flag.
+// socket and through the abort flag, also when that write saves the answer to a
+// command.
 func TestStopDuringStalledWrite(t *testing.T) {
+	abort := func(t *testing.T, a *test.Agent, attempt dagrun.Attempt) {
+		require.NoError(t, attempt.Abort(a.Context))
+	}
 	for _, tc := range []struct {
-		name string
-		stop func(*testing.T, *test.Agent, dagrun.Attempt)
+		name      string
+		answering bool
+		stop      func(*testing.T, *test.Agent, dagrun.Attempt)
 	}{
 		{
 			name: "Socket",
@@ -2176,12 +2183,8 @@ func TestStopDuringStalledWrite(t *testing.T) {
 				}
 			},
 		},
-		{
-			name: "AbortFlag",
-			stop: func(t *testing.T, a *test.Agent, attempt dagrun.Attempt) {
-				require.NoError(t, attempt.Abort(a.Context))
-			},
-		},
+		{name: "AbortFlag", stop: abort},
+		{name: "AbortFlagDuringAnswer", answering: true, stop: abort},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			th := test.Setup(t)
@@ -2201,7 +2204,14 @@ func TestStopDuringStalledWrite(t *testing.T) {
 			const id = "stalled-write"
 			created, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
 			require.NoError(t, err)
-			attempt := stalledAttempt{Attempt: created, stalled: make(chan struct{}), release: make(chan struct{})}
+			shortEnded := func(status ir.DAGRunStatus) bool {
+				short, err := status.NodeByName("short")
+				return err == nil && short.Status == ir.NodeSucceeded
+			}
+			attempt := stalledAttempt{Attempt: created, stalls: shortEnded, stalled: make(chan struct{}), release: make(chan struct{})}
+			if tc.answering {
+				attempt.stalls = func(status ir.DAGRunStatus) bool { return len(status.Answers) > 0 }
+			}
 			a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
 				RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
 			}))
@@ -2211,6 +2221,15 @@ func TestStopDuringStalledWrite(t *testing.T) {
 			release := sync.OnceFunc(func() { close(attempt.release) })
 			defer release()
 
+			if tc.answering {
+				require.Eventually(t, func() bool {
+					status, err := attempt.ReadStatus(th.Context)
+					return err == nil && shortEnded(*status)
+				}, agentRunStartTimeout(), 10*time.Millisecond)
+				command, err := dagrun.NewRerunCommand(dagrun.Target{Step: "short", Failure: "none"}, dagrun.RerunOptions{}, "", time.Now())
+				require.NoError(t, err)
+				require.NoError(t, attempt.ControlLog().Append(command))
+			}
 			select {
 			case <-attempt.stalled:
 			case err := <-done:

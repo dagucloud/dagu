@@ -2660,7 +2660,14 @@ func (a *Agent) watchCancelRequested(ctx context.Context, attempt runstate.Attem
 			if stop {
 				a.stopChildren(ctx, syscall.SIGTERM, true)
 			}
-			_ = a.answerCommands(ctx, attempt, commands)
+			// An answer is saved with the status, and that write can stall. The
+			// next check for a stop must not wait for it.
+			if len(commands) > 0 && a.commandMu.TryLock() {
+				go execWithRecovery(ctx, func() {
+					defer a.commandMu.Unlock()
+					_ = a.answerCommands(ctx, attempt, commands)
+				})
+			}
 		}
 	}
 }
@@ -2730,17 +2737,17 @@ func (a *Agent) takeCommands(ctx context.Context) error {
 	if stop {
 		a.requestStop(ctx, syscall.SIGTERM, true)
 	}
+	if len(commands) == 0 {
+		return err
+	}
+	a.commandMu.Lock()
+	defer a.commandMu.Unlock()
 	return errors.Join(err, a.answerCommands(ctx, attempt, commands))
 }
 
 // answerCommands answers the commands of the control log, and removes those
-// whose answer is saved.
+// whose answer is saved. The caller holds a.commandMu.
 func (a *Agent) answerCommands(ctx context.Context, attempt runstate.Attempt, commands []dagrun.Command) error {
-	if len(commands) == 0 {
-		return nil
-	}
-	a.commandMu.Lock()
-	defer a.commandMu.Unlock()
 	a.lock.RLock()
 	runner, plan := a.runner, a.plan
 	a.lock.RUnlock()
