@@ -154,12 +154,10 @@ type PushBack struct {
 // its own previous stdout. The new iteration exceeds the iteration of the
 // source and of every reset step, and is returned.
 func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, error) {
-	target := nodeByStepName(status.Nodes, pb.TargetName)
-	if target == nil {
+	rewound := rewoundNodes(status.Nodes, pb.TargetName)
+	if len(rewound) == 0 {
 		return 0, fmt.Errorf("push-back target step %s does not exist", pb.TargetName)
 	}
-
-	rewound := append([]*ir.Node{target}, dependentNodes(status.Nodes, pb.TargetName)...)
 	iteration := source.ApprovalIteration
 	for _, node := range rewound {
 		iteration = max(iteration, node.ApprovalIteration)
@@ -195,6 +193,16 @@ func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, 
 		node.PushBackPreviousStdout = previousStdout
 	}
 	return iteration, nil
+}
+
+// rewoundNodes returns the steps that a push-back to stepName resets, or none when
+// that step does not exist.
+func rewoundNodes(nodes []*ir.Node, stepName string) []*ir.Node {
+	target := nodeByStepName(nodes, stepName)
+	if target == nil {
+		return nil
+	}
+	return append([]*ir.Node{target}, dependentNodes(nodes, stepName)...)
 }
 
 // ReopenBlocked resets the steps after stepName that its end kept from running,

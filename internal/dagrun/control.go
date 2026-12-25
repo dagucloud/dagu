@@ -16,14 +16,16 @@ import (
 )
 
 // A set tells what the run or a step should be. That is a level: sending it again
-// changes nothing. A rerun names the failure that it is about, so that sending it
-// again changes nothing either.
+// changes nothing. A rerun and a settle name the execution that they are about, so
+// that sending them again changes nothing either.
 const (
 	commandSet   = "set"
 	desiredStop  = "stop"
 	desiredHold  = "hold"
 	desiredRun   = "run"
 	commandRerun = "rerun"
+	// commandSettle decides a step that waits for a person.
+	commandSettle = "settle"
 )
 
 // Reasons of a refused command.
@@ -31,7 +33,8 @@ const (
 	// RefusedEnded tells that the run does not own the step anymore: its steps
 	// have ended, or the child run that holds the step runs again.
 	RefusedEnded = "ended"
-	// RefusedStale tells that the failure is not the latest result of its step.
+	// RefusedStale tells that the failure is not the latest result of its step, or
+	// that the step does not wait for the decision anymore.
 	RefusedStale = "stale"
 	// RefusedQueued tells that the step, or the call above it, already waits to
 	// run again.
@@ -54,6 +57,15 @@ const (
 	// RefusedUnsupported tells that the owner cannot apply the command.
 	RefusedUnsupported = "unsupported"
 )
+
+// RefusedError reports a command that the owner of a run refused.
+type RefusedError struct {
+	Reason string
+	// Blocker is the step that is in the way, if one is.
+	Blocker string
+}
+
+func (e *RefusedError) Error() string { return "the DAG-run refused the command: " + e.Reason }
 
 // MaxAnswers is how many of its latest answers a run keeps, and how many reruns
 // can wait for their answer, so that none is dropped before its sender reads it.
@@ -79,8 +91,9 @@ type Command struct {
 	Desired string `json:"desired,omitempty"`
 	Target  Target `json:"target,omitzero"`
 	RerunOptions
-	Actor string    `json:"actor,omitempty"`
-	At    time.Time `json:"at"`
+	Decision *Decision `json:"decision,omitempty"`
+	Actor    string    `json:"actor,omitempty"`
+	At       time.Time `json:"at"`
 }
 
 // Target names the step that a command is about.
@@ -89,7 +102,8 @@ type Target struct {
 	// child run that holds the step. It is empty for a step of the run itself.
 	Path []RetryHop `json:"path,omitempty"`
 	Step string     `json:"step"`
-	// Failure is the ir.FailureID of the failure to retry.
+	// Failure is the ir.FailureID of the failure to retry, or of the execution
+	// that waits for the decision.
 	Failure string `json:"failure,omitempty"`
 }
 
@@ -135,6 +149,11 @@ func NewRerunCommand(target Target, opts RerunOptions, actor string, at time.Tim
 	return newCommand(Command{Op: commandRerun, Target: target, RerunOptions: opts, Actor: actor, At: at})
 }
 
+// NewDecisionCommand returns a command that decides a waiting step.
+func NewDecisionCommand(target Target, decision Decision, actor string, at time.Time) (Command, error) {
+	return newCommand(Command{Op: commandSettle, Target: target, Decision: &decision, Actor: actor, At: at})
+}
+
 func newCommand(cmd Command) (Command, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -157,6 +176,11 @@ func (c Command) Reruns() bool {
 // SetsHold reports whether the command puts a step on hold or releases it.
 func (c Command) SetsHold() bool {
 	return c.Op == commandSet && (c.Desired == desiredHold || c.Desired == desiredRun)
+}
+
+// Settles reports whether the command decides a step that waits for a person.
+func (c Command) Settles() bool {
+	return c.Op == commandSettle && c.Decision != nil
 }
 
 // Hold returns the hold that c, which sets it, leaves on a step that has the hold
@@ -204,7 +228,7 @@ func AnswerCommands(status *ir.DAGRunStatus, commands []Command, now time.Time) 
 		switch {
 		case Answered(status.Answers, cmd):
 			continue
-		case cmd.Reruns() || cmd.SetsHold():
+		case cmd.Reruns() || cmd.SetsHold() || cmd.Settles():
 			answer = RefuseParked(cmd, status.Status)
 		case !cmd.Stops():
 			answer.Verdict, answer.Reason = ir.CommandRefused, RefusedUnsupported
@@ -220,8 +244,8 @@ func AnswerCommands(status *ir.DAGRunStatus, commands []Command, now time.Time) 
 }
 
 // RefuseParked returns the answer to a command about a step of a run that parked
-// with status. A step of a run that waits can still be held and released by its
-// sender, which also continues the run.
+// with status. A step of a run that waits can still be decided, held, and
+// released by the sender, which also continues the run.
 func RefuseParked(cmd Command, status ir.Status) ir.CommandAnswer {
 	reason := RefusedEnded
 	if status == ir.Aborted {

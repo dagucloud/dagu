@@ -40,16 +40,21 @@ func ApproveStep(node *ir.Node, inputs map[string]string, by, byID string) {
 	if inputs == nil {
 		return
 	}
-	if node.OutputVariables == nil {
-		node.OutputVariables = &collections.SyncMap{}
+	// Other records of the step can share what this one points to.
+	variables := &collections.SyncMap{}
+	if node.OutputVariables != nil {
+		node.OutputVariables.Range(func(k, v any) bool {
+			variables.Store(k, v)
+			return true
+		})
 	}
 	camelInputs := make(map[string]string, len(inputs))
 	for k, v := range inputs {
-		node.OutputVariables.Store(k, k+"="+v)
+		variables.Store(k, k+"="+v)
 		camelInputs[stringutil.ScreamingSnakeToCamel(k)] = v
 	}
-	node.ApprovalInputs = camelInputs
-	if node.MaskedOutputs != nil {
+	node.OutputVariables, node.ApprovalInputs = variables, camelInputs
+	if node.MaskedOutputs = node.MaskedOutputs.Clone(); node.MaskedOutputs != nil {
 		node.MaskedOutputs.Variables = slices.DeleteFunc(node.MaskedOutputs.Variables, func(name string) bool {
 			_, ok := inputs[name]
 			return ok
