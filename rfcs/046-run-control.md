@@ -326,6 +326,11 @@ only save the status of the owner.
   without the response, a scheduler continues the child, as after a process that
   died. When the coordinator is too old for the RPC, the command is refused with a
   reason.
+- For the retry of a step in a child run that has ended, the same RPC only tells
+  whether the child can take it. The child gets its new attempt when the call runs
+  it again. The task for that says that a person asked during the run, so that the
+  steps that the failure blocked follow. A worker that is too old for this gets no
+  such task.
 - The coordinator holds the lock when a worker's run parks. If a command is
   unanswered, it saves nothing and returns the command. The worker refuses it, as
   a local run does then, and reports again.
