@@ -1050,11 +1050,14 @@ func TestNodePrepareRejectsRetryIntervalPastMaxDuration(t *testing.T) {
 	env.Scope = env.Scope.WithEntry("RETRY_INTERVAL", "10000000000", cmnvalue.EnvSourceStepEnv)
 	ctx = runtime.WithEnv(ctx, env)
 
+	// Created before the cleanup below, so that it is removed after the node
+	// closes its log files.
+	logDir := t.TempDir()
 	node := runtime.NewNode(step, runtime.NodeState{})
 	t.Cleanup(func() {
 		require.NoError(t, node.Teardown())
 	})
-	require.ErrorContains(t, node.Prepare(ctx, t.TempDir(), "run-1"), "exceeds the maximum of 9223372036 seconds")
+	require.ErrorContains(t, node.Prepare(ctx, logDir, "run-1"), "exceeds the maximum of 9223372036 seconds")
 }
 
 func TestNodeItemToParam(t *testing.T) {
