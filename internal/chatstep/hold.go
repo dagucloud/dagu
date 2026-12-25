@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -80,18 +82,18 @@ func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Acto
 	case errors.Is(err, dagrun.ErrCommandUnsupported):
 		return Result{}, errHoldOldOwner
 	case isRefused:
-		return Result{}, holdRefusal(refused.Reason)
+		return Result{}, holdRefusal(refused)
 	case isUnreachable:
 		return Result{}, conflictError(unreachable)
 	case err != nil:
 		return Result{}, err
 	}
-	s.audit(ctx, target, act, false)
+	s.audit(ctx, target, act, run.Owner != nil && childGoesOn(ctx, run))
 	return Result{}, nil
 }
 
-func holdRefusal(reason string) error {
-	switch reason {
+func holdRefusal(refused *dagrun.RefusedError) error {
+	switch refused.Reason {
 	case dagrun.RefusedUnsupported:
 		return errHoldOldOwner
 	case dagrun.RefusedStarted:
@@ -99,6 +101,10 @@ func holdRefusal(reason string) error {
 	case dagrun.RefusedStopping:
 		return errHoldStopping
 	case dagrun.RefusedQueued:
+		if refused.Blocker != "" {
+			return conflictError(fmt.Sprintf(
+				"Step %q, which calls the run, waits to run again, such as for a free slot. Try again once it has started.", refused.Blocker))
+		}
 		return errHoldNotActive
 	}
 	return errHoldFinishing
@@ -189,6 +195,18 @@ func (s *Service) findHoldable(ctx context.Context, target Target) (ownedRun, er
 		return run, errHoldNotActive
 	}
 	return run, err
+}
+
+// childGoesOn reports whether run, a sub DAG-run that waited, goes on after its
+// owner changed it. Only the stored status tells, since the owner may have applied
+// the change of another person in between.
+func childGoesOn(ctx context.Context, run ownedRun) bool {
+	status, err := run.Attempt.ReadStatusUncached(context.WithoutCancel(ctx))
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the changed sub DAG-run", tag.SubRunID(run.Status.DAGRunID), tag.Error(err))
+		return false
+	}
+	return status.Status != ir.Waiting
 }
 
 // holdAction returns the action of cmd, which holds or releases a step, on a

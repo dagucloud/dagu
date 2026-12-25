@@ -79,8 +79,7 @@ func (s *Service) Decide(ctx context.Context, target Target, decision dagrun.Dec
 		return Result{}, err
 	}
 	act.noteDecision(node)
-	// A child run that waits goes on only when the decision ends it or lets a step run.
-	resumed := run.Owner == nil || act.ends || act.resume(decided, node)
+	resumed := run.Owner == nil || childGoesOn(ctx, run)
 	s.audit(ctx, target, act, resumed)
 	return Result{Resumed: resumed, Iteration: node.ApprovalIteration}, nil
 }
