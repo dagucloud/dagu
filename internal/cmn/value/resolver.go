@@ -54,8 +54,9 @@ func (r Resolver) String(ctx context.Context, raw string, field Field) (string, 
 	return r.resolveString(ctx, raw, field)
 }
 
-// ReportNotices reports the value-reference notices that String reports for
-// raw, without resolving raw: no value is expanded and no command runs.
+// ReportNotices reports a notice for each value reference in raw that the
+// resolver's scopes leave unresolved for field. It resolves nothing: no value
+// is expanded and no command runs.
 func (r Resolver) ReportNotices(ctx context.Context, raw string, field Field) {
 	if raw == "" || r.notices == nil || !policyForField(field).strict {
 		return
