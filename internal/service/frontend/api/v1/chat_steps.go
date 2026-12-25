@@ -73,11 +73,19 @@ func (a *API) SetDAGRunStepHold(ctx context.Context, request api.SetDAGRunStepHo
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
+	root := ir.NewDAGRunRef(request.Name, request.DagRunId)
+	workspaceName, err := a.workspaceNameForDAGRun(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
+		return nil, err
+	}
 	if request.Body.Hold == nil {
 		return nil, badRequest("hold is required")
 	}
 	target := chatstep.Target{
-		Root:        ir.NewDAGRunRef(request.Name, request.DagRunId),
+		Root:        root,
 		SubDAGRunID: valueOf(request.Body.SubDAGRunId),
 		Step:        request.StepName,
 	}
