@@ -96,10 +96,10 @@ func TestNamespacePaths(t *testing.T) {
 			DAGRunWorkDir: true,
 		}
 		state := filepath.Join(cfg.Paths.DataDir, "namespaces", "weather")
-		logs := filepath.Join(cfg.Paths.LogDir, ".namespaces", "weather")
-		artifacts := filepath.Join(cfg.Paths.ArtifactDir, ".namespaces", "weather")
-		runs := filepath.Join(cfg.Paths.DAGRunsDir, ".namespaces", "weather")
-		work := filepath.Join(cfg.Paths.DAGRunWorkDir, ".namespaces", "weather")
+		logs := filepath.Join(cfg.Paths.LogDir, "namespaces", "weather")
+		artifacts := filepath.Join(cfg.Paths.ArtifactDir, "namespaces", "weather")
+		runs := filepath.Join(cfg.Paths.DAGRunsDir, "namespaces", "weather")
+		work := filepath.Join(cfg.Paths.DAGRunWorkDir, "namespaces", "weather")
 
 		paths, err := cfg.NamespacePaths("weather")
 		require.NoError(t, err)
@@ -137,8 +137,8 @@ func TestNamespacePaths(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{
 			filepath.Join(cfg.Paths.DataDir, "namespaces", "weather"),
-			filepath.Join(cfg.Paths.LogDir, ".namespaces", "weather"),
-			filepath.Join(cfg.Paths.LogDir, ".namespaces", "weather.library"),
+			filepath.Join(cfg.Paths.LogDir, "namespaces", "weather"),
+			filepath.Join(cfg.Paths.LogDir, "namespaces", "weather.library"),
 		}, paths.RecordDirs)
 	})
 
@@ -258,8 +258,8 @@ func TestLibraryPaths(t *testing.T) {
 		require.NoError(t, err)
 		library := filepath.Join(cfg.Paths.DataDir, "namespaces", "weather", "library")
 		assert.Equal(t, filepath.Join(cfg.Paths.NamespacesDir, "weather"), paths.DAGsDir)
-		assert.Equal(t, filepath.Join(cfg.Paths.LogDir, ".namespaces", "weather.library"), paths.LogDir)
-		assert.Equal(t, filepath.Join(cfg.Paths.DAGRunsDir, ".namespaces", "weather.library"), paths.DAGRunsDir)
+		assert.Equal(t, filepath.Join(cfg.Paths.LogDir, "namespaces", "weather.library"), paths.LogDir)
+		assert.Equal(t, filepath.Join(cfg.Paths.DAGRunsDir, "namespaces", "weather.library"), paths.DAGRunsDir)
 		assert.Equal(t, filepath.Join(library, "artifacts"), paths.ArtifactDir)
 		assert.Empty(t, paths.RecordDirs)
 	})
