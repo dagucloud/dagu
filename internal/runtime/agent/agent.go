@@ -324,6 +324,8 @@ type Agent struct {
 	// chooseAttemptID gave the run.
 	// When set, the agent creates an attempt with this ID instead of generating a new one.
 	attemptID string
+	// newAttemptID is Options.NewAttemptID.
+	newAttemptID bool
 
 	// workDir is the per-run work directory (for DAG_RUN_WORK_DIR).
 	workDir string
@@ -499,6 +501,10 @@ type Options struct {
 	QueuedRun bool
 	// AttemptID uses a caller-assigned attempt identifier when non-empty.
 	AttemptID string
+	// NewAttemptID gives the run a new attempt identifier. A sub DAG-run in the
+	// process of its caller on a worker otherwise has its run ID as one, which
+	// all its executions would share.
+	NewAttemptID bool
 	// RunStateStore records execution state for this DAG run.
 	RunStateStore runstate.Store
 	// StateStore is the persistent state store shared across DAG runs.
@@ -704,6 +710,7 @@ func New(
 		schedulerLogWriter:       opts.SchedulerLogWriter,
 		queuedRun:                opts.QueuedRun,
 		attemptID:                opts.AttemptID,
+		newAttemptID:             opts.NewAttemptID,
 		triggerType:              opts.TriggerType,
 		triggerActor:             opts.TriggerActor,
 		parallelItem:             opts.ParallelItem,

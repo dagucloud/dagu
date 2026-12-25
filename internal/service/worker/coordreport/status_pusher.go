@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
@@ -37,7 +38,7 @@ func finalDeliveryRetryPolicy() backoff.RetryPolicy {
 	return backoff.WithJitter(policy, backoff.Jitter)
 }
 
-var _ runtime.StatusPusher = (*StatusPusher)(nil)
+var _ runtime.RetryStatusPusher = (*StatusPusher)(nil)
 
 // StatusPusher sends status updates to coordinator via gRPC
 type StatusPusher struct {
@@ -47,6 +48,11 @@ type StatusPusher struct {
 	claimKey   string
 	sourceFile string
 	labels     string
+	// retries is the attempt that the reported one follows (ForRetry).
+	retries string
+	// storesRetries tells whether the coordinator that accepted the latest
+	// status stores such an attempt. The pushers of ForRetry share it.
+	storesRetries *atomic.Bool
 }
 
 // NewTaskStatusPusher creates a StatusPusher bound to a dispatched task.
@@ -92,7 +98,19 @@ func NewStatusPusher(client coordinator.Client, workerID, claimKey string, owner
 		workerID: workerID,
 		owner:    target,
 		claimKey: claimKey,
+
+		storesRetries: new(atomic.Bool),
 	}
+}
+
+// ForRetry implements runtime.RetryStatusPusher.
+func (p *StatusPusher) ForRetry(attemptID string) (runtime.StatusPusher, bool) {
+	if attemptID == "" || !p.storesRetries.Load() {
+		return nil, false
+	}
+	retry := *p
+	retry.retries = attemptID
+	return &retry, true
 }
 
 // Push sends a status update to the coordinator
@@ -119,6 +137,7 @@ func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunSta
 		SourceFile:         p.sourceFile,
 		Labels:             p.labels,
 		ContinuesSubRuns:   true,
+		RetriesAttemptId:   p.retries,
 	}
 
 	var resp *coordinatorv1.ReportStatusResponse
@@ -148,6 +167,7 @@ func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunSta
 	if !resp.Accepted {
 		return "", &AttemptRejectedError{Reason: resp.Error}
 	}
+	p.storesRetries.Store(resp.StoresRetries)
 
 	return resp.SavedAttemptId, nil
 }
