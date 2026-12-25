@@ -524,8 +524,9 @@ or `/run/.containerenv` exists, as for the environment that a worker reports in
 
 In a container, on a host of the row Other, and with the x86-64 build of Dagu
 on macOS, Dagu never starts a sandbox, whatever the host adds. There,
-`dagu sandbox` offers only `check` in its help, and the UI makes no sandbox,
-opens no terminal of one, and shows no field `sandbox` to copy.
+`dagu sandbox` offers only `check` in its help, and the UI makes no sandbox on
+that host, opens no terminal of one, and shows no field `sandbox` to copy. On
+the hosts of workers that can run sandboxes, the UI still does all three.
 
 Dagu uses only the sandbox programs of its own release. If they are missing or are
 not the ones of the release, a step or a shell fails and says so before Dagu pulls
@@ -583,9 +584,9 @@ with its own configuration, as this spec says for the host of the server.
   one there.
 - The step's log and its details show the sandbox of a step on a worker as of
   a step on the host of the server.
-- A worker on a system that runs no sandbox, in a container, or of an older
-  release reports no host, and the UI shows nothing of the sandboxes of its
-  host.
+- A worker where Dagu never starts a sandbox, as [Hosts](#hosts) says, or of
+  an older release reports no host, and the UI shows nothing of the sandboxes
+  of its host.
 
 ### Configuration
 

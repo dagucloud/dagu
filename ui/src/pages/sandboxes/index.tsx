@@ -123,10 +123,14 @@ export default function SandboxesPage(): React.ReactElement {
   const list = useQuery('/sandboxes', query);
   const check = useQuery('/sandboxes/check', query);
   const sandboxes = list.data?.sandboxes ?? [];
-  // A new sandbox goes to the server unless its check says it cannot run
-  // one, also while the check runs.
-  const serverUnable = !!check.error || (check.data?.missing.length ?? 0) > 0;
-  const supported = useHostSupported(remoteNode, check.data?.supported);
+  const supported = useHostSupported(remoteNode, '', check.data?.supported);
+  // A new sandbox goes to the server where Dagu starts sandboxes, unless its
+  // check says it cannot run one, also while the check runs.
+  const serverReady =
+    supported === true &&
+    !check.error &&
+    (check.data?.missing.length ?? 0) === 0;
+  const workerCanMake = workers.some((host) => canMakeOn(host));
 
   const refresh = async () => {
     setReads((count) => count + 1);
@@ -202,11 +206,11 @@ export default function SandboxesPage(): React.ReactElement {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {isAdmin && supported && (
+          {isAdmin && (supported || workerCanMake) && (
             <Button
               size="sm"
               variant="primary"
-              disabled={!list.data && !workers.some(canMakeOn)}
+              disabled={!list.data && !workerCanMake}
               onClick={() => setCreating(true)}
             >
               <Plus className="h-4 w-4" />
@@ -258,13 +262,14 @@ export default function SandboxesPage(): React.ReactElement {
       {creating && (
         <NewSandboxDialog
           initial={{
-            host: defaultHost(hosts, !serverUnable),
+            host: defaultHost(hosts, serverReady),
             name: '',
             namespace: namespacesOn ? selected : '',
             image: '',
           }}
           remoteNode={remoteNode}
           hosts={hosts}
+          serverSupported={supported}
           onClose={() => setCreating(false)}
           onCreate={createSandbox}
         />

@@ -806,4 +806,29 @@ describe('SandboxesPage', () => {
       '/sandboxes/build?remoteNode=local&host=gpu-1 {"createSandbox":{"image":""}}'
     );
   });
+
+  // A worker runs sandboxes on its own host, also where the host of the
+  // server never runs one, as when the server runs in a container.
+  it('makes a new sandbox on the host of a worker where the server runs none', async () => {
+    session.sandboxSupported = false;
+    answerHosts([SERVER_HOST, host('gpu-1')], { server: [], 'gpu-1': [] }, [
+      { what: 'Dagu runs in a container.' },
+    ]);
+    serveList([]);
+    renderPage();
+
+    within(
+      screen.getByRole('region', {
+        name: 'The host server cannot run a sandbox',
+      })
+    ).getByText('Each sandboxed step fails here.');
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    const choice = within(dialog).getByRole('combobox', { name: 'Host' });
+    expect(choice).toHaveTextContent('gpu-1');
+    await userEvent.click(choice);
+    expect(
+      screen.getByRole('option', { name: /^server/ })
+    ).toHaveAttribute('aria-disabled', 'true');
+  });
 });

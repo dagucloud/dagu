@@ -202,7 +202,15 @@ function SandboxView({
   const sandboxes = list.data?.sandboxes ?? [];
   const sandbox = sandboxes.find((item) => isSandboxOf(item, target));
   const unsupported =
-    useHostSupported(remoteNode, check.data?.supported) === false;
+    useHostSupported(remoteNode, target.host, check.data?.supported) ===
+    false;
+  // The check of this page is that of the host of the sandbox, which tells
+  // of the host of the server only for a sandbox there.
+  const serverSupported = useHostSupported(
+    remoteNode,
+    '',
+    target.host ? undefined : check.data?.supported
+  );
   // No shell opens in a sandbox of a namespace that the server does not
   // hold, none for a name that no sandbox can have, which an address may
   // hold, and none on a host where Dagu never starts a sandbox.
@@ -300,6 +308,7 @@ function SandboxView({
           initial={dialog}
           remoteNode={remoteNode}
           hosts={hosts}
+          serverSupported={serverSupported}
           onClose={() => setDialog(null)}
           onCreate={create}
         />

@@ -156,7 +156,7 @@ function SandboxSignIn({
   const remoteNode = useRemoteNode();
   const namespace = useRequestNamespace();
   const shell = useShellAccess(remoteNode, namespace);
-  const supported = useHostSupported(remoteNode);
+  const supported = useHostSupported(remoteNode, '');
   if (shell === null) return null;
   if (workerId && workerId !== LOCAL_WORKER) {
     const command = (

@@ -67,6 +67,7 @@ export function NewSandboxDialog({
   initial,
   remoteNode,
   hosts,
+  serverSupported,
   onClose,
   onCreate,
 }: {
@@ -74,6 +75,8 @@ export function NewSandboxDialog({
   remoteNode: string;
   /** The hosts of the node, the server's first; empty for it alone. */
   hosts: SandboxHost[];
+  /** Whether Dagu ever starts a sandbox on the host of the server. */
+  serverSupported: boolean | undefined;
   onClose: () => void;
   onCreate: (target: SandboxTarget, image: string) => void;
 }): React.ReactElement {
@@ -244,7 +247,7 @@ export function NewSandboxDialog({
                     <SelectItem
                       key={choice.id}
                       value={choice.id}
-                      disabled={!canMakeOn(choice)}
+                      disabled={!canMakeOn(choice, serverSupported)}
                     >
                       <HostChoice host={choice} />
                     </SelectItem>

@@ -149,7 +149,7 @@ function answerWorker(read: Sandbox[] | { code: string; message: string }) {
       if (path === '/sandboxes/check') {
         return onWorker && !Array.isArray(read)
           ? { error: read, mutate }
-          : { data: { missing: [] }, mutate };
+          : { data: { supported: true, missing: [] }, mutate };
       }
       if (!onWorker) return { data: { sandboxes: [] }, mutate };
       return Array.isArray(read)
@@ -987,6 +987,25 @@ describe('SandboxPage', () => {
         query: { remoteNode: 'local', host: 'gpu' },
       },
     });
+  });
+
+  // The host of a worker runs sandboxes also where the host of the server
+  // never runs one.
+  it('opens the terminal on the host of a worker where the server runs none', async () => {
+    session.sandboxSupported = false;
+    answerWorker([
+      sandbox('train', { state: SandboxState.running, kept: true }),
+    ]);
+    const sockets = recordSockets();
+    renderPage('/sandboxes/train?host=gpu');
+
+    expect(screen.getByText(/sandbox: \{/)).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open terminal' })
+    );
+    expect(socketQuery(sockets[0])).toBe(
+      '?sandbox=train&host=gpu&image=node%3A26'
+    );
   });
 
   // The check of the host fails as the read does, and the page says why
