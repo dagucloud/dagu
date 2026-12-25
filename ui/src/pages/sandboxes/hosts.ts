@@ -13,10 +13,15 @@ const NO_ANSWER = 'timeout';
 // The code of the error of a request that the worker took and whose answer
 // was lost, so that what it did is unknown.
 const ANSWER_LOST = 'bad_gateway';
-// The statuses of a request to the sandboxes of a worker that the worker
-// never got: no worker of the host is connected, the call failed before it
-// reached one, or none took it in time.
-const NOT_TAKEN_STATUSES = [503, 504];
+// The codes, by status, of the errors of a request to the sandboxes of a
+// worker that the worker never got: no worker of the host is connected or
+// the call failed before it reached one (503), or none took it in time
+// (504). A proxy in front of the server answers these statuses without
+// them, also after it passed the request on.
+const NOT_TAKEN_CODES: Record<number, string> = {
+  503: 'internal_error',
+  504: NO_ANSWER,
+};
 
 /**
  * The options of a read of the hosts, or of the host of a worker, whose
@@ -114,9 +119,10 @@ export function isAnswerLost(error: unknown): boolean {
 }
 
 /**
- * Whether the status of a failed request to the host of a worker tells that
- * no worker got it, so that nothing changed on the host.
+ * Whether error, with the status of the response, tells that no worker got a
+ * request to the host of a worker, so that nothing changed on the host.
  */
-export function isNotTaken(status: number): boolean {
-  return NOT_TAKEN_STATUSES.includes(status);
+export function isNotTaken(error: unknown, status: number): boolean {
+  const code = getQueryErrorCode(error);
+  return code !== undefined && NOT_TAKEN_CODES[status] === code;
 }

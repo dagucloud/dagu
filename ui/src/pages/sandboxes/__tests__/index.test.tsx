@@ -605,17 +605,14 @@ describe('SandboxesPage', () => {
     expect(mutate).toHaveBeenCalledOnce();
   });
 
-  // A worker that did not take the request did nothing, so the person can
-  // send it again.
-  it('says that nothing changed when no worker of the host took the action', async () => {
+  // Deletes the sandbox train of the host gpu-1, to which the server
+  // answers with error and status, and returns the dialog.
+  async function deleteOnWorker(error: unknown, status: number) {
     answerHosts([SERVER_HOST, host('gpu-1')], {
       server: [],
       'gpu-1': [sandbox('train')],
     });
-    const DELETE = vi.fn().mockResolvedValue({
-      error: { code: 'timeout', message: 'gpu-1 did not take the call' },
-      response: { status: 504 },
-    });
+    const DELETE = vi.fn().mockResolvedValue({ error, response: { status } });
     useClientMock.mockReturnValue({ DELETE, POST: vi.fn() });
     renderPage();
 
@@ -625,6 +622,16 @@ describe('SandboxesPage', () => {
     await userEvent.click(
       within(dialog).getByRole('button', { name: 'Delete' })
     );
+    return dialog;
+  }
+
+  // A worker that did not take the request did nothing, so the person can
+  // send it again.
+  it('says that nothing changed when no worker of the host took the action', async () => {
+    const dialog = await deleteOnWorker(
+      { code: 'timeout', message: 'gpu-1 did not take the call' },
+      504
+    );
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
       'Nothing changed on the host: gpu-1 did not take the call'
@@ -632,6 +639,19 @@ describe('SandboxesPage', () => {
     expect(
       within(dialog).getByRole('button', { name: 'Delete' })
     ).toBeEnabled();
+  });
+
+  // A proxy in front of the server answers 504 also after it passed the
+  // request on, so only the answer of Dagu tells that nothing changed.
+  it('does not say that nothing changed for a 504 of a proxy', async () => {
+    const dialog = await deleteOnWorker(
+      '<html><body>504 Gateway Time-out</body></html>',
+      504
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      /^The request failed\.$/
+    );
   });
 
   // The server that cannot run a sandbox is no default for a new one.

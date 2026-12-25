@@ -89,7 +89,7 @@ export function SandboxActionDialog({
           ts('The request failed.')
         );
         setError(
-          pending.host && isNotTaken(response.status)
+          pending.host && isNotTaken(apiError, response.status)
             ? ts('Nothing changed on the host: {reason}', { reason })
             : reason
         );
