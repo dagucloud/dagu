@@ -209,7 +209,10 @@ func (r *DAGRunRepository) resolvePath(
 		}
 		repeats := node.Step.RepeatPolicy.RepeatMode != ""
 		latest := slices.ContainsFunc(node.SubRuns, func(run ir.SubDAGRun) bool { return run.DAGRunID == current.DAGRunID })
-		if (repeats || len(node.SubRunsRepeated) > 0) && !(resume && repeats && latest) {
+		// A step that repeats waits on its latest child runs, so a resume can go
+		// through it to one of those.
+		resumable := resume && repeats && latest
+		if (repeats || len(node.SubRunsRepeated) > 0) && !resumable {
 			return dagrun.RetryPath{}, nil, fmt.Errorf(
 				"%w: step %s in DAG run %s repeats",
 				dagrun.ErrRepeatingStepTarget,
