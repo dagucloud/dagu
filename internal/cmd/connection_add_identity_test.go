@@ -143,13 +143,13 @@ func TestConnectionViewIdentity(t *testing.T) {
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 	require.NoError(t, c.show(t.Context(), "aws-prod"))
 	assert.Equal(t, `Name:       aws-prod
-Workspace:  ops
+Namespace:  ops
 Provider:   aws
 Role ARN:   arn:aws:iam::111122223333:role/dagu-backup
 Region:     us-east-1
 Scope:      namespace
 `, out.String())
-	assert.Equal(t, []string{"GET /connections/aws-prod?workspace=ops"}, fake.sent())
+	assert.Equal(t, []string{"GET /connections/aws-prod?namespace=ops&project=ops"}, fake.sent())
 
 	c, out = testConnectionCLI(client, strings.NewReader(""), nil)
 	require.NoError(t, c.list(t.Context()))
@@ -178,7 +178,7 @@ func TestConnectionChangeIdentity(t *testing.T) {
 	} {
 		err := change(t.Context())
 		require.ErrorContains(t, err, "is an identity connection, which has no account and no key", name)
-		require.ErrorContains(t, err, "dagu identity test <dag> --identity aws-prod --workspace ops", name)
+		require.ErrorContains(t, err, "dagu identity test <dag> --identity aws-prod --namespace ops", name)
 	}
 	assert.NotContains(t, strings.Join(fake.sent(), "\n"), "/oauth-apps")
 

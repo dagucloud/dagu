@@ -523,14 +523,14 @@ func TestIdentityConnectionRoundTrip(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newConnectionFixture(t)
-	old, err := f.store.Create(ctx, newTestConnection("ops", "backup-s3"))
+	old, err := f.store.Create(ctx, newTestConnection("payments", "backup-s3"))
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(ctx, old, setRefreshToken("old-refresh"))
 	require.NoError(t, err)
-	require.NoError(t, f.conns.Delete(ctx, "ops/backup-s3"))
+	require.NoError(t, f.conns.Delete(ctx, "backup-s3"))
 
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Namespace: "ops", Name: "backup-s3", Provider: connection.ProviderVault, Grant: connection.GrantWorkloadIdentity,
+		Namespace: "payments", Name: "backup-s3", Provider: connection.ProviderVault, Grant: connection.GrantWorkloadIdentity,
 		Identity: &ir.IdentityTarget{
 			Provider: ir.IdentityProviderVault,
 			Vault:    &ir.VaultIdentity{Address: "https://vault.example:8200", Role: "etl", Namespace: "admin"},
@@ -542,7 +542,7 @@ func TestIdentityConnectionRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, conn, got)
 
-	_, err = f.tokens.Get(ctx, "ops/backup-s3")
+	_, err = f.tokens.Get(ctx, "backup-s3")
 	require.ErrorIs(t, err, persis.ErrNotFound)
 	state, err := f.store.TokenState(ctx, conn)
 	require.NoError(t, err)
