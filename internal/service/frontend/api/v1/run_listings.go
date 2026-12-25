@@ -404,12 +404,10 @@ func measureActivityListing(listing activityListing) (int, uint64) {
 
 // digestTime returns the instant of a run time in seconds, the precision of
 // the day index, so that a run digests alike whether the store read it from
-// the index or from its status file.
+// the index or from its status file. A time that does not parse counts as
+// none, as in the index.
 func digestTime(value string) string {
-	parsed, err := stringutil.ParseTime(value)
-	if err != nil {
-		return value
-	}
+	parsed, _ := stringutil.ParseTime(value)
 	return strconv.FormatInt(parsed.Unix(), 10)
 }
 
