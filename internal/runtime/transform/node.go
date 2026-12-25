@@ -155,6 +155,8 @@ func newNode(node runtime.NodeData) *ir.Node {
 		Status:                 node.State.Status,
 		RetriedAt:              stringutil.FormatTime(node.State.RetriedAt),
 		RetryCount:             node.State.RetryCount,
+		Epoch:                  node.State.Epoch,
+		RetryQueued:            node.State.RetryQueued,
 		DoneCount:              node.State.DoneCount,
 		Repeated:               node.State.Repeated,
 		Continuous:             node.State.Continuous,

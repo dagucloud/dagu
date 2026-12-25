@@ -313,12 +313,12 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			e.noteNodeFinish(res.attempt.runParams.RunID, res.result, retries)
 
 		case req := <-e.childRetries:
-			attempt, err := e.scheduleChildRetry(req.retry, pending, busyRuns)
-			if err == nil {
+			attempt, refusal, err := e.scheduleChildRetry(req.retry, pending, busyRuns)
+			if refusal == "" && err == nil {
 				pending = append(pending, attempt)
 				pendingSet[pendingAttemptKey(attempt)] = struct{}{}
 			}
-			req.reply <- err
+			req.reply <- childRetryReply{refusal: refusal, err: err}
 
 		case <-e.cancel:
 			if timer != nil {

@@ -102,12 +102,16 @@ type Node struct {
 	Status              NodeStatus        `json:"status"`
 	RetriedAt           string            `json:"retriedAt,omitempty"`
 	RetryCount          int               `json:"retryCount,omitempty"`
-	FailureID           string            `json:"failureId,omitempty"` // socket status only
-	DoneCount           int               `json:"doneCount,omitempty"`
-	Repeated            bool              `json:"repeated,omitempty"`   // indicates if the node has been repeated
-	Continuous          bool              `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
-	SkippedByRetry      bool              `json:"skippedByRetry,omitempty"`
-	Error               string            `json:"error,omitempty"`
+	// Epoch is the number of the step's current execution in its attempt, when a
+	// person ran the step again while the run was running, and 0 otherwise.
+	Epoch int `json:"epoch,omitempty"`
+	// RetryQueued reports that the failed step waits for a slot to run again.
+	RetryQueued    bool   `json:"retryQueued,omitempty"`
+	DoneCount      int    `json:"doneCount,omitempty"`
+	Repeated       bool   `json:"repeated,omitempty"`   // indicates if the node has been repeated
+	Continuous     bool   `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
+	SkippedByRetry bool   `json:"skippedByRetry,omitempty"`
+	Error          string `json:"error,omitempty"`
 	// Unsettled records that the node failed after an attempt that may have
 	// changed something outside Dagu without confirming it, so automatic
 	// retries skip the run while manual retries remain available.
@@ -473,7 +477,6 @@ func storedNode(n *Node) *Node {
 		return nil
 	}
 	stored := *n
-	stored.FailureID = ""
 	if sameOutput(n.OutputsValue, n.OutputValue) {
 		stored.OutputsValue, stored.outputsValueFrom = nil, outputValueField
 	}

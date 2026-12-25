@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -31,9 +32,9 @@ func TestParallelRetry(t *testing.T) {
 		f := startFanout(t)
 		f.failTarget(t)
 
-		require.Error(t, f.retry("stale"))
-		require.NoError(t, f.retry(originalAttempt))
-		require.Error(t, f.retry(originalAttempt), "one failure is retried once")
+		f.requireRefused(t, dagrun.RefusedStale, "stale")
+		f.requireAccepted(t)
+		f.requireRefused(t, dagrun.RefusedQueued, originalAttempt)
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 
 		f.requireRetryRuns(t)
@@ -47,7 +48,7 @@ func TestParallelRetryAfterLastSibling(t *testing.T) {
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 
 		require.Error(t, <-f.done)
-		require.Error(t, f.retry(originalAttempt))
+		f.requireRefused(t, dagrun.RefusedEnded, originalAttempt)
 		require.Equal(t, ir.Failed, f.status())
 	})
 }
@@ -55,7 +56,7 @@ func TestParallelRetryAfterLastSibling(t *testing.T) {
 func TestParallelRetryDuringAutomaticRetry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := startFanout(t)
-		require.Error(t, f.retry(originalAttempt))
+		f.requireRefused(t, dagrun.RefusedStale, originalAttempt)
 
 		f.children.results <- ir.RunStatus{
 			Status:             ir.Queued,
@@ -63,7 +64,7 @@ func TestParallelRetryDuringAutomaticRetry(t *testing.T) {
 			PendingStepRetries: []ir.PendingStepRetry{{StepName: retriedStep}},
 		}
 		synctest.Wait()
-		require.ErrorContains(t, f.retry(originalAttempt), "attempt pending")
+		f.requireRefused(t, dagrun.RefusedQueued, originalAttempt)
 
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 		synctest.Wait()
@@ -89,7 +90,7 @@ func TestParallelRetryStopped(t *testing.T) {
 			f := startFanout(t)
 			f.failTarget(t)
 			f.stopRecorded = true
-			require.Error(t, f.retry(originalAttempt))
+			f.requireRefused(t, dagrun.RefusedStopping, originalAttempt)
 			requireStopped(t, f)
 		})
 	})
@@ -98,7 +99,7 @@ func TestParallelRetryStopped(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			f := startFanout(t)
 			f.failTarget(t)
-			require.NoError(t, f.retry(originalAttempt))
+			f.requireAccepted(t)
 			f.stopRecorded = true
 			f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 			requireStopped(t, f)
@@ -112,7 +113,7 @@ func TestParallelRetryStaleAtDispatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := startFanout(t)
 		f.failTarget(t)
-		require.NoError(t, f.retry(originalAttempt))
+		f.requireAccepted(t)
 
 		f.children.setAttempt("replacement")
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
@@ -129,11 +130,11 @@ func TestParallelRetryRefusedAtDispatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := startFanout(t)
 		f.failTarget(t)
-		require.NoError(t, f.retry(originalAttempt))
+		f.requireAccepted(t)
 		read := make(chan struct{})
-		f.isCurrent = func(string) bool {
+		f.beforeRead = func() {
 			<-read
-			return false
+			f.children.setAttempt("replacement")
 		}
 
 		f.backOffSibling()
@@ -159,12 +160,12 @@ func TestParallelRetryNotStarted(t *testing.T) {
 		f.backOffSibling()
 
 		f.children.refuse.Store(true)
-		require.NoError(t, f.retry(originalAttempt))
+		f.requireAccepted(t)
 		synctest.Wait()
 		f.requireStarted(t, f.target, f.sibling)
 
 		f.children.refuse.Store(false)
-		require.NoError(t, f.retry(originalAttempt))
+		f.requireAccepted(t)
 		synctest.Wait()
 		f.requireStarted(t, f.target, f.sibling, f.target)
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
@@ -182,11 +183,11 @@ func TestParallelRetryLostResult(t *testing.T) {
 		f.failTarget(t)
 		f.backOffSibling()
 
-		require.NoError(t, f.retry(originalAttempt))
+		f.requireAccepted(t)
 		f.children.loseResult <- struct{}{}
 		synctest.Wait()
 		f.requireStarted(t, f.target, f.sibling, f.target)
-		require.ErrorContains(t, f.retry(originalAttempt), "unavailable")
+		f.requireRefused(t, dagrun.RefusedStale, originalAttempt)
 
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 		require.Error(t, <-f.done)
@@ -207,8 +208,8 @@ type runningFanout struct {
 	done            chan error
 	// stopRecorded is the durable stop, which only a retry reads here.
 	stopRecorded bool
-	// isCurrent tells whether a failure is the latest attempt of the target.
-	isCurrent func(failureID string) bool
+	// beforeRead runs before the run reads the latest attempt of the target.
+	beforeRead func()
 }
 
 // startFanout starts the run and returns once target runs. It must be called
@@ -235,7 +236,7 @@ func startFanout(t *testing.T) *runningFanout {
 		children: &heldChildren{results: make(chan ir.RunStatus), loseResult: make(chan struct{})},
 		done:     make(chan error, 1),
 	}
-	f.isCurrent = func(failureID string) bool { return failureID == f.children.snapshot().attempt }
+	f.beforeRead = func() {}
 	cfg := &runtime.Config{
 		LogDir:   dir,
 		DAGRunID: "root-run",
@@ -245,6 +246,15 @@ func startFanout(t *testing.T) *runningFanout {
 				f.runner.Signal(ctx, f.plan, syscall.SIGTERM, nil, false)
 			}
 			return f.stopRecorded, nil
+		},
+		SaveStatus: func(context.Context) error { return nil },
+		ChildStatus: func(_ context.Context, runID string) (*ir.DAGRunStatus, error) {
+			f.beforeRead()
+			return &ir.DAGRunStatus{
+				DAGRunID: runID, AttemptID: f.children.snapshot().attempt, Status: ir.Failed, FinishedAt: "now",
+				Parent: ir.NewDAGRunRef(root.Name, "root-run"),
+				Nodes:  []*ir.Node{{Step: ir.Step{Name: retriedStep}, Status: ir.NodeFailed}},
+			}, nil
 		},
 	}
 	f.runner = runtime.New(cfg)
@@ -278,16 +288,36 @@ func (f *runningFanout) backOffSibling() {
 	synctest.Wait()
 }
 
-func (f *runningFanout) retry(failureID string) error {
-	req := runtime.StepRetryRequest{
-		ParentStep:          "fanout",
-		SubRunID:            f.target,
-		FailureID:           failureID,
-		StepName:            retriedStep,
-		IncludeDownstream:   true,
-		BypassPreconditions: true,
+// retry asks the run to retry the failure of an attempt of the target, and
+// returns the reason of a refusal. It returns an error when the run does not
+// know yet.
+func (f *runningFanout) retry(attemptID string) (string, error) {
+	cmd, err := dagrun.NewRerunCommand(
+		dagrun.Target{Run: f.target, Step: retriedStep, Failure: ir.FailureID(attemptID, 0)},
+		dagrun.RerunOptions{IncludeDownstream: true, BypassPreconditions: true}, "", time.Now(),
+	)
+	if err != nil {
+		return "", err
 	}
-	return f.runner.RetryChildStep(f.ctx, f.plan, req, func(context.Context) bool { return f.isCurrent(failureID) })
+	if err := f.runner.AnswerCommand(f.ctx, f.plan, cmd); err != nil {
+		return "", err
+	}
+	answers := f.runner.Answers()
+	return answers[len(answers)-1].Reason, nil
+}
+
+func (f *runningFanout) requireAccepted(t *testing.T) {
+	t.Helper()
+	refusal, err := f.retry(originalAttempt)
+	require.NoError(t, err)
+	require.Empty(t, refusal)
+}
+
+func (f *runningFanout) requireRefused(t *testing.T, want, attemptID string) {
+	t.Helper()
+	refusal, err := f.retry(attemptID)
+	require.NoError(t, err)
+	require.Equal(t, want, refusal)
 }
 
 func (f *runningFanout) status() ir.Status { return f.runner.Status(f.ctx, f.plan) }
@@ -307,7 +337,7 @@ func (f *runningFanout) requireRetryRuns(t *testing.T) {
 	require.Equal(t, retriedStep, f.children.snapshot().request.StepName)
 	require.True(t, f.children.snapshot().request.IncludeDownstream)
 	require.True(t, f.children.snapshot().request.BypassPreconditions)
-	require.Error(t, f.retry(originalAttempt))
+	f.requireRefused(t, dagrun.RefusedStale, originalAttempt)
 
 	f.children.results <- ir.RunStatus{Status: ir.Succeeded, AttemptID: "new"}
 	require.NoError(t, <-f.done)

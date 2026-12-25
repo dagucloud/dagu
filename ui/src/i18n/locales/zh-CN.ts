@@ -1901,24 +1901,19 @@ export const baseChinese = {
   'Retry loading more': '重试加载更多',
   'Retry queue': '重试队列',
   'Retry request accepted': '已接受重试请求',
-  'Blocked steps can start once their dependencies are satisfied.':
-    '依赖满足后，被阻断的步骤可以继续执行。',
-  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
-    '运行中仅可重试失败的步骤，仍需检查前置条件。已产生的外部影响不会回滚。',
-  'Retry not confirmed. Check the run before trying again.':
-    '重试未确认。请先检查运行，再重试。',
+  'Only a failed step can be retried while its run is running.':
+    '运行中仅可重试失败的步骤。',
+  'This server runs an older version of Dagu, so the step can be retried once the run ends.':
+    '此服务器运行的是旧版 Dagu，因此该步骤只能在运行结束后重试。',
+  'The steps that this failure blocked run after it.':
+    '因此次失败而被阻断的步骤将随后运行。',
   'This retry is no longer available. Close this dialog and check the run.':
     '此重试已不可用。请关闭此对话框并检查运行。',
-  'Step retry accepted': '已接受步骤重试',
   'Retry scope': '重试范围',
   'Retry selected': '重试所选',
   'Retry step': '重试步骤',
   'Retry: {step}': '重试: {step}',
   'Retry this step?': '重试此步骤？',
-  'Retry unavailable while the DAG run is running.':
-    'DAG 运行正在运行，无法重试。',
-  'Retry unavailable while the root DAG run is running.':
-    '顶层 DAG 运行正在运行，无法重试。',
   'Retrying...': '正在重试...',
   'Reuse previous output': '重用上次输出',
   Revert: '还原',

@@ -5,6 +5,7 @@ package persis
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// A command reaches a root run through one door:
+// A command reaches a run through one door:
 //
 //	submit                            park
 //	  running: append to its log        lock the run
@@ -36,6 +37,11 @@ import (
 // and a stop must return, even if the lock is stuck, so both then go on
 // without it.
 const runLockTimeout = 2 * time.Second
+
+// ringInterval is the time between two calls of a run that has not answered.
+const ringInterval = 500 * time.Millisecond
+
+var errTooManyCommands = errors.New("too many commands wait for an answer of the DAG-run")
 
 // SubmitCommand gives cmd to the owner of the root DAG-run of attempt, and
 // returns the status that the run had. When a stop ends that status, as
@@ -65,15 +71,80 @@ func (r *DAGRunRepository) SubmitCommand(
 	}
 	ringErr := ring()
 	// The run may have read its log before cmd was in it, and parked since.
-	waitCtx, cancel := context.WithTimeout(ctx, runLockTimeout)
-	defer cancel()
-	if err := log.AwaitUnlock(waitCtx); err != nil {
-		logger.Warn(ctx, "Continuing without the lock of the DAG run", tag.Error(err))
-	}
+	awaitUnlock(ctx, log)
 	if latest, err := attempt.ReadStatusUncached(ctx); err == nil && dagrun.StopEndsParked(latest) {
 		return latest, r.stopParked(ctx, latest, cmd)
 	}
 	return status, ringErr
+}
+
+// SubmitRerun gives cmd to the running local DAG-run of attempt and returns the
+// answer. It calls ring, which makes the run read its control log, until the
+// answer is there. Without an answer by the end of ctx it returns
+// dagrun.ErrCommandPending, and the run can still apply cmd. After any other
+// error it cannot: dagrun.ErrStepsEnded tells that the run only finishes, and
+// dagrun.ErrCommandUnsupported that it reads no commands.
+func (r *DAGRunRepository) SubmitRerun(
+	ctx context.Context, attempt dagrun.Attempt, cmd dagrun.Command, ring func() error,
+) (ir.CommandAnswer, error) {
+	log := controlLogOf(attempt)
+	if log == nil {
+		return ir.CommandAnswer{}, dagrun.ErrCommandUnsupported
+	}
+	saved, err := log.Commands()
+	if err != nil {
+		return ir.CommandAnswer{}, err
+	}
+	if len(saved) >= dagrun.MaxAnswers {
+		return ir.CommandAnswer{}, errTooManyCommands
+	}
+	if err := log.Append(cmd); err != nil {
+		return ir.CommandAnswer{}, err
+	}
+	// Nobody applies a rerun once it is withdrawn, or once the run has parked.
+	withdraw := func() {
+		if err := log.Remove([]dagrun.Command{cmd}); err != nil {
+			logger.Warn(ctx, "Failed to withdraw a command from the DAG run", tag.Error(err))
+		}
+	}
+	for {
+		ringErr := ring()
+		if errors.Is(ringErr, dagrun.ErrCommandUnsupported) {
+			withdraw()
+			return ir.CommandAnswer{}, ringErr
+		}
+		awaitUnlock(ctx, log)
+		status, err := attempt.ReadStatusUncached(ctx)
+		if err == nil {
+			for _, answer := range status.Answers {
+				if answer.ID == cmd.ID {
+					return answer, nil
+				}
+			}
+			if status.Status != ir.Running {
+				withdraw()
+				return dagrun.RefuseParked(cmd, status.Status), nil
+			}
+		}
+		if errors.Is(ringErr, dagrun.ErrStepsEnded) {
+			withdraw()
+			return ir.CommandAnswer{}, ringErr
+		}
+		select {
+		case <-time.After(ringInterval):
+		case <-ctx.Done():
+			return ir.CommandAnswer{}, dagrun.ErrCommandPending
+		}
+	}
+}
+
+// awaitUnlock waits for a run that is parking, but not for a stuck lock.
+func awaitUnlock(ctx context.Context, log dagrun.ControlLog) {
+	waitCtx, cancel := context.WithTimeout(ctx, runLockTimeout)
+	defer cancel()
+	if err := log.AwaitUnlock(waitCtx); err != nil && ctx.Err() == nil {
+		logger.Warn(ctx, "Continuing without the lock of the DAG run", tag.Error(err))
+	}
 }
 
 // appendCommand saves cmd unless the log holds the same request already.

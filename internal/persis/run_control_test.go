@@ -80,6 +80,89 @@ func TestDoorOrders(t *testing.T) {
 	}
 }
 
+// TestRerunOrders sends a rerun to a run whose process looks at its log once and
+// then parks the run, in every order of their storage operations and with a
+// crash of either at every point. The step runs again at most once, and only
+// with a saved answer. The sender knows that answer, unless it gave up waiting:
+// the command is then answered, or still in the log for the next look.
+func TestRerunOrders(t *testing.T) {
+	t.Parallel()
+	ctx := logger.WithLogger(t.Context(), logger.NewLogger(logger.WithQuiet()))
+	// The sender asks once and does not wait for another look.
+	impatient, cancel := context.WithCancel(ctx)
+	cancel()
+
+	for parked, reason := range map[ir.Status]string{
+		ir.Failed:  dagrun.RefusedEnded,
+		ir.Waiting: dagrun.RefusedWaiting,
+		ir.Aborted: dagrun.RefusedStopping,
+	} {
+		t.Run(parked.String(), func(t *testing.T) {
+			t.Parallel()
+			everyOrder(func(choose func(int) int) {
+				s := &sharedRun{crashes: 1}
+				s.status = ir.DAGRunStatus{Name: "dag", DAGRunID: "run", AttemptID: "attempt", Status: ir.Running}
+				cmd, err := dagrun.NewRerunCommand(dagrun.Target{Step: "step", Failure: "attempt.1"}, dagrun.RerunOptions{}, "", time.Now())
+				require.NoError(t, err)
+
+				var answer ir.CommandAnswer
+				var submitErr error
+				reruns := 0
+				submitter := s.start(func(p *party) {
+					answer, submitErr = p.repository().SubmitRerun(impatient, p.attempt(), cmd, noRing)
+				})
+				owner := s.start(func(p *party) {
+					reruns += answerReruns(ctx, p)
+					runAndPark(ctx, p, parked)
+				})
+				s.afterCrash = map[*party]func(*party){owner: func(p *party) {
+					_, _, _ = runtime.RepairStaleLocalRun(ctx, p.attempt(), nil)
+				}}
+				s.finish(choose)
+
+				saved := s.status.Answers
+				require.Equal(t, reruns, len(slices.DeleteFunc(slices.Clone(saved), func(a ir.CommandAnswer) bool {
+					return a.Verdict != ir.CommandApplied
+				})))
+				require.LessOrEqual(t, len(saved), 1)
+				if submitter.crashed {
+					return
+				}
+				if submitErr != nil {
+					require.ErrorIs(t, submitErr, dagrun.ErrCommandPending)
+					require.True(t, len(saved)+len(s.log) > 0, "the command was lost")
+					return
+				}
+				if len(saved) > 0 {
+					require.Equal(t, saved[0], answer)
+				}
+				if answer.Verdict == ir.CommandRefused {
+					require.Contains(t, []string{reason, dagrun.RefusedEnded}, answer.Reason)
+				}
+			})
+		})
+	}
+}
+
+// answerReruns does what the process of a running run does when the bell rings,
+// and returns how many steps it runs again.
+func answerReruns(ctx context.Context, p *party) (reruns int) {
+	attempt, err := persis.NewRunStateStore(p.repository(), p.attempt()).BeginAttempt(ctx, runstate.BeginAttemptRequest{RunID: "run"})
+	if err != nil {
+		return 0
+	}
+	_, commands, _ := attempt.Commands(ctx)
+	for _, cmd := range commands {
+		status := p.run.status
+		status.Answers = dagrun.AddAnswer(status.Answers, ir.CommandAnswer{ID: cmd.ID, Verdict: ir.CommandApplied})
+		if attempt.RecordStatus(ctx, status) == nil {
+			reruns++
+		}
+	}
+	_ = attempt.RemoveCommands(ctx, commands)
+	return reruns
+}
+
 // runAndPark does what the process of a run does with its storage once its last
 // step has ended, when a stop comes too late for its steps.
 func runAndPark(ctx context.Context, p *party, last ir.Status) {

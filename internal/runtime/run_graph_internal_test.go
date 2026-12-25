@@ -192,8 +192,6 @@ func (r *graphRun) eachEnd(g *runGraph, waiting int, next func(*runGraph)) {
 				if !state.started && (waiting < 0 || !slices.Contains(r.after[waiting], other)) {
 					r.check(keyOf(wantState(ended, other)) == keyOf(state), ended, "step %d breaks the rule", other)
 				}
-				lost := g.state[other].outcome == outcomeFailed && g.canRunAgain(other) && !ended.canRunAgain(other)
-				r.check(!lost || ended.endsRetries(decided), ended, "finish of %d ended the retry of %d unnoticed", id, other)
 			}
 			next(ended)
 		}
@@ -235,8 +233,7 @@ func (r *graphRun) retry(g *runGraph, id int) {
 //
 //   - A step that has not started is what wantState says. With the steps that
 //     started, this leaves one possible state for each step.
-//   - A failed step can run again until a step after it starts, or is blocked by
-//     other than a failure.
+//   - A failed step can run again until a step after it starts.
 //   - A failed step that runs again leaves the run as if it had never failed, and
 //     one that cannot start again leaves it as if nobody had asked.
 //
@@ -268,12 +265,8 @@ func TestRunGraphLaws(t *testing.T) {
 				if state := g.state[id]; !state.started || state.outcome != outcomeFailed {
 					continue
 				}
-				used := slices.ContainsFunc(r.after[id], func(next int) bool {
-					state := g.state[next]
-					return state.started || (state.blockedBy != outcomeNone && blockedEnd[state.blockedBy] != outcomeAborted) ||
-						state.blockedBy == outcomeRejected
-				})
-				r.check(g.canRunAgain(id) == !used, g, "step %d can run again: want %t", id, !used)
+				used := slices.ContainsFunc(r.after[id], func(next int) bool { return g.state[next].started })
+				r.check((g.usedBy(id) != "") == used, g, "step %d was used: want %t", id, used)
 				if !used {
 					r.retry(g, id)
 				}
@@ -306,6 +299,25 @@ func TestRunGraphOrder(t *testing.T) {
 	}, map[int]stepState{})
 	g.start(0)
 	require.Equal(t, []int{1, 2, 3, 4}, g.finish(0, outcomeSkipped, nil))
+}
+
+// A step that an earlier attempt left blocked waits again once the failed step
+// before it runs again.
+func TestRunGraphKept(t *testing.T) {
+	t.Parallel()
+
+	g := newRunGraph(map[int]graphStep{
+		0: {dependents: []int{1}},
+		1: {deps: []int{0}},
+	}, map[int]stepState{
+		0: {started: true, outcome: outcomeFailed},
+		1: {kept: true, outcome: outcomeAborted},
+	})
+	require.Empty(t, g.usedBy(0))
+	g.requeue(0)
+	g.start(0)
+	require.Equal(t, []int{1}, g.finish(0, outcomePassed, nil))
+	require.True(t, g.state[1].ready)
 }
 
 // A step that never starts shows which end before it is the reason.

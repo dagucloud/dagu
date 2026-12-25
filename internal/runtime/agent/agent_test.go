@@ -19,7 +19,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1928,21 +1927,21 @@ func TestAgent_DryRun(t *testing.T) {
 	})
 }
 
-// A successful Stop need not reach the socket. Hold the cancel poll until
-// after the test so only the step retry path can observe the marker.
-func TestAttemptRetryDurableStop(t *testing.T) {
+// A retry goes to the control log of the run, and the socket is only the bell:
+// a run whose socket is lost finds the retry at its next look. A stop wins, also
+// when only the store holds it, over a retry that has not started.
+func TestRerunThroughDoor(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("uses POSIX shell gates and a symlink loop")
+		t.Skip("uses POSIX shell gates")
 	}
 	server := test.SetupServer(t)
-	for _, mode := range []string{"after-stop", "in-flight", "queued", "read-error", "dispatch-error", "recover"} {
+	for _, mode := range []string{"after-stop", "queued-stop", "lost-bell", "recover"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(server.Context)
 			defer cancel()
 			dir := t.TempDir()
-			queued := mode == "queued" || mode == "dispatch-error"
 			limit := 2
-			if queued {
+			if mode == "queued-stop" {
 				limit = 1 // C takes the only slot when B fails.
 			}
 			dag := server.DAG(t, fmt.Sprintf(`name: retry-%s
@@ -1960,28 +1959,21 @@ steps:
       while [ ! -f release ]; do sleep 0.05; done
 `, mode, dir, limit))
 			ref := ir.NewDAGRunRef(dag.Name, mode)
-			entered, resume := make(chan struct{}), make(chan struct{})
-			unblock := sync.OnceFunc(func() { close(resume) })
-			defer unblock()
-			var stopFailed atomic.Bool
 			factory := func(addr string, handler sock.HTTPHandlerFunc) (agent.SocketServer, error) {
 				return sock.NewServer(addr, func(w http.ResponseWriter, r *http.Request) {
-					switch r.URL.Path {
-					case "/stop":
-						stopFailed.Store(true)
+					if r.URL.Path == "/stop" || (mode == "lost-bell" && r.URL.Path == rt.CommandsPath) {
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
 						return
-					case "/retry":
-						if mode == "in-flight" {
-							close(entered)
-							<-resume
-						}
 					}
 					handler(w, r)
 				})
 			}
 			a := dag.Agent(test.WithDAGRunID(mode), test.WithAgentOptions(agent.Options{SocketServerFactory: factory}))
-			agent.SetCancelRequestPollForTest(a.Agent, time.Hour)
+			poll := time.Hour // Only the bell makes the run look at its log.
+			if mode == "lost-bell" {
+				poll = 50 * time.Millisecond
+			}
+			agent.SetCancelRequestPollForTest(a.Agent, poll)
 			done := make(chan error, 1)
 			go func() { done <- a.Run(ctx) }()
 			waitForTestFile(t, filepath.Join(dir, "started"), agentRunStartTimeout())
@@ -1993,123 +1985,75 @@ steps:
 			})
 			require.NoError(t, err)
 			defer func() { _ = handle.Stop(ctx) }()
-
-			client := sock.NewClient(server.DAGRunMgr.SocketAddr(ref))
-			var failure string
+			saved := func() *ir.DAGRunStatus {
+				status, err := attempt.ReadStatus(ctx)
+				require.NoError(t, err)
+				return status
+			}
 			require.Eventually(t, func() bool {
-				saved, err := attempt.ReadStatus(ctx)
-				if err != nil || saved.Status != ir.Running {
-					return false
-				}
-				data, err := client.Request(http.MethodGet, "/status")
-				var status ir.DAGRunStatus
-				if err != nil || json.Unmarshal([]byte(data), &status) != nil || len(status.Nodes) != 2 {
-					return false
-				}
-				failure = status.Nodes[0].FailureID
-				return failure != "" && status.Nodes[1].Status == ir.NodeRunning
+				nodes := saved().Nodes
+				return nodes[0].Status == ir.NodeFailed && nodes[1].Status == ir.NodeRunning
 			}, agentRunStartTimeout(), 10*time.Millisecond)
+
 			touch := func(name string) {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600))
 			}
 			touch("fixed")
-			retryAttempt := func(id, failureID string, want int) {
-				server.Client().Post("/api/v1/dag-runs/"+ref.Name+"/"+ref.ID+"/attempts/"+id+"/retry",
-					api.RetryAttemptJSONRequestBody{StepName: "B", FailureId: failureID},
-				).ExpectStatus(want).Send(t)
+			step, failure := "B", saved().FailureID(saved().Nodes[0])
+			retry := func(want int) string {
+				return server.Client().Post("/api/v1/dag-runs/"+ref.Name+"/"+ref.ID+"/retry",
+					api.RetryDAGRunJSONRequestBody{DagRunId: ref.ID, StepName: &step, FailureId: &failure},
+				).ExpectStatus(want).Send(t).Body
 			}
-			retry := func(want int) { retryAttempt(attempt.ID(), failure, want) }
-			stop := func() {
-				require.NoError(t, server.DAGRunMgr.Stop(ctx, dag.DAG, ref.ID))
-				require.True(t, stopFailed.Load())
-				stopped, err := attempt.IsAborting(ctx)
-				require.NoError(t, err)
-				require.True(t, stopped)
-			}
-			count := func() string {
-				data, err := os.ReadFile(filepath.Join(dir, "count"))
-				require.NoError(t, err)
-				return string(data)
-			}
-			require.Equal(t, "B\n", count())
-			want := ir.Aborted
+			stop := func() { require.NoError(t, server.DAGRunMgr.Stop(ctx, dag.DAG, ref.ID)) }
+
+			want, runs := ir.Succeeded, "B\nB\n"
 			switch mode {
 			case "after-stop":
 				stop()
-				retry(http.StatusConflict)
-			case "in-flight":
-				reply := make(chan error, 1)
-				go func() {
-					reply <- server.DAGRunMgr.RetryFailedStep(ctx, rt.StepRetryRequest{
-						Run: ref, AttemptID: attempt.ID(), StepName: "B", FailureID: failure,
-					})
-				}()
-				select {
-				case <-entered:
-				case <-time.After(5 * time.Second):
-					t.Fatal("retry did not reach the owner")
-				}
-				stop()
-				unblock()
-				require.ErrorIs(t, <-reply, sock.ErrRejected)
-			case "queued":
-				retry(http.StatusAccepted)
+				// The bell brings the stop first. C can end before the answer.
+				require.Regexp(t, "The run is stopping|All steps of the run have ended", retry(http.StatusConflict))
+				want, runs = ir.Aborted, "B\n"
+			case "queued-stop":
+				retry(http.StatusOK)
+				require.True(t, saved().Nodes[0].RetryQueued)
+				require.Contains(t, retry(http.StatusConflict), "The step already waits to run again.")
 				stop()
 				touch("release")
-			case "read-error", "dispatch-error":
-				if queued {
-					retry(http.StatusAccepted)
-				}
-				marker := filepath.Join(attempt.(interface{ Dir() string }).Dir(), filedagrun.CancelRequestedFlag)
-				require.NoError(t, os.Symlink(marker, marker))
-				if !queued {
+				want, runs = ir.Aborted, "B\n"
+			case "lost-bell", "recover":
+				if mode == "recover" {
+					// The current definition decides whether anything may run.
+					source, err := os.ReadFile(dag.SourceFile)
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(dag.SourceFile, append([]byte("disabled: true\n"), source...), 0600))
 					retry(http.StatusConflict)
+					require.NoError(t, os.WriteFile(dag.SourceFile, source, 0600))
 				}
-				touch("release")
-				want = ir.Failed
-			case "recover":
-				// Disabling the current definition refuses the retry even
-				// though this attempt still offers it.
-				source, err := os.ReadFile(dag.SourceFile)
-				require.NoError(t, err)
-				require.NoError(t, os.WriteFile(dag.SourceFile, append([]byte("disabled: true\n"), source...), 0600))
-				retry(http.StatusConflict)
-				require.Equal(t, "B\n", count())
-				require.NoError(t, os.WriteFile(dag.SourceFile, source, 0600))
-				retryAttempt("stale", failure, http.StatusConflict)
-				retryAttempt(attempt.ID(), "stale", http.StatusConflict)
-				retry(http.StatusAccepted)
-				retry(http.StatusConflict)
+				retry(http.StatusOK)
 				require.Eventually(t, func() bool {
-					status := a.Status(ctx)
-					return status.Nodes[0].Status == ir.NodeSucceeded && status.Nodes[1].Status == ir.NodeRunning
+					nodes := saved().Nodes
+					return nodes[0].Status == ir.NodeSucceeded && nodes[1].Status == ir.NodeRunning
 				}, agentRunStartTimeout(), 10*time.Millisecond)
+				require.Contains(t, retry(http.StatusConflict), "This failure was already retried.")
 				touch("release")
-				want = ir.Succeeded
 			}
 			select {
 			case runErr := <-done:
-				if want == ir.Succeeded {
-					require.NoError(t, runErr)
-				}
+				require.Equal(t, want == ir.Succeeded, runErr == nil, "%v", runErr)
 			case <-time.After(agentRunStartTimeout()):
-				t.Fatal("run did not settle before the cancel poll")
+				t.Fatal("run did not end")
 			}
-			final, err := attempt.ReadStatus(ctx)
-			require.NoError(t, err)
+			final := saved()
 			require.Equal(t, attempt.ID(), final.AttemptID)
 			require.Equal(t, want, final.Status)
-			if queued {
+			if want == ir.Aborted {
 				require.Equal(t, ir.NodeFailed, final.Nodes[0].Status)
-				require.NotEmpty(t, final.Nodes[0].FinishedAt)
-				require.NotEmpty(t, final.Nodes[0].Stdout)
 				require.Contains(t, final.Nodes[0].Error, "exit status 1")
 			}
-			if want == ir.Succeeded {
-				require.Equal(t, "B\nB\n", count())
-			} else {
-				require.Equal(t, "B\n", count())
-			}
+			count, err := os.ReadFile(filepath.Join(dir, "count"))
+			require.NoError(t, err)
+			require.Equal(t, runs, string(count))
 		})
 	}
 }
@@ -2187,10 +2131,11 @@ func TestStopWithoutSocket(t *testing.T) {
 	}
 }
 
-// stalledAttempt never finishes the write that shows step "short" succeeded
-// before release is closed, as on a stalled disk.
+// stalledAttempt never finishes a write that stalls picks before release is
+// closed, as on a stalled disk.
 type stalledAttempt struct {
 	dagrun.Attempt
+	stalls  func(ir.DAGRunStatus) bool
 	stalled chan struct{}
 	release chan struct{}
 }
@@ -2200,7 +2145,7 @@ func (a stalledAttempt) ControlLog() dagrun.ControlLog {
 }
 
 func (a stalledAttempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
-	if short, err := status.NodeByName("short"); err == nil && short.Status == ir.NodeSucceeded {
+	if a.stalls(status) {
 		select {
 		case <-a.release:
 		default:
@@ -2212,11 +2157,16 @@ func (a stalledAttempt) Write(ctx context.Context, status ir.DAGRunStatus) error
 }
 
 // A stop reaches the steps while a write of the status is stalled, through the
-// socket and through the abort flag.
+// socket and through the abort flag, also when that write saves the answer to a
+// command.
 func TestStopDuringStalledWrite(t *testing.T) {
+	abort := func(t *testing.T, a *test.Agent, attempt dagrun.Attempt) {
+		require.NoError(t, attempt.Abort(a.Context))
+	}
 	for _, tc := range []struct {
-		name string
-		stop func(*testing.T, *test.Agent, dagrun.Attempt)
+		name      string
+		answering bool
+		stop      func(*testing.T, *test.Agent, dagrun.Attempt)
 	}{
 		{
 			name: "Socket",
@@ -2233,12 +2183,8 @@ func TestStopDuringStalledWrite(t *testing.T) {
 				}
 			},
 		},
-		{
-			name: "AbortFlag",
-			stop: func(t *testing.T, a *test.Agent, attempt dagrun.Attempt) {
-				require.NoError(t, attempt.Abort(a.Context))
-			},
-		},
+		{name: "AbortFlag", stop: abort},
+		{name: "AbortFlagDuringAnswer", answering: true, stop: abort},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			th := test.Setup(t)
@@ -2258,7 +2204,14 @@ func TestStopDuringStalledWrite(t *testing.T) {
 			const id = "stalled-write"
 			created, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
 			require.NoError(t, err)
-			attempt := stalledAttempt{Attempt: created, stalled: make(chan struct{}), release: make(chan struct{})}
+			shortEnded := func(status ir.DAGRunStatus) bool {
+				short, err := status.NodeByName("short")
+				return err == nil && short.Status == ir.NodeSucceeded
+			}
+			attempt := stalledAttempt{Attempt: created, stalls: shortEnded, stalled: make(chan struct{}), release: make(chan struct{})}
+			if tc.answering {
+				attempt.stalls = func(status ir.DAGRunStatus) bool { return len(status.Answers) > 0 }
+			}
 			a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
 				RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
 			}))
@@ -2268,6 +2221,15 @@ func TestStopDuringStalledWrite(t *testing.T) {
 			release := sync.OnceFunc(func() { close(attempt.release) })
 			defer release()
 
+			if tc.answering {
+				require.Eventually(t, func() bool {
+					status, err := attempt.ReadStatus(th.Context)
+					return err == nil && shortEnded(*status)
+				}, agentRunStartTimeout(), 10*time.Millisecond)
+				command, err := dagrun.NewRerunCommand(dagrun.Target{Step: "short", Failure: "none"}, dagrun.RerunOptions{}, "", time.Now())
+				require.NoError(t, err)
+				require.NoError(t, attempt.ControlLog().Append(command))
+			}
 			select {
 			case <-attempt.stalled:
 			case err := <-done:

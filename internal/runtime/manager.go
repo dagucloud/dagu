@@ -4,9 +4,7 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -643,15 +641,32 @@ func (m *Manager) stopSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []strin
 	return m.dagSocketCandidates(dagRun, dag)
 }
 
-// RetryFailedStep sends the request to the process that runs req.Run on this
-// host. An error that is not sock.ErrRejected can follow an accepted retry
-// whose reply was lost, so the caller must not send the request again.
-func (m *Manager) RetryFailedStep(ctx context.Context, req StepRetryRequest) error {
-	body, err := json.Marshal(req)
-	if err != nil {
+const (
+	// CommandsPath is the request that makes a run read its control log.
+	CommandsPath = "/commands"
+	// StepsEndedReply answers CommandsPath once no step of the run can start.
+	StepsEndedReply = "steps ended"
+)
+
+// RingRun makes the process that runs dagRun on this host read its control log
+// now. It returns dagrun.ErrCommandUnsupported when that process has none, and
+// dagrun.ErrStepsEnded once no step of the run can start. After any other error
+// the run can still read the log later.
+func (m *Manager) RingRun(ctx context.Context, dagRun ir.DAGRunRef) error {
+	err := sock.ErrNotSent
+	for _, addr := range m.stopSocketCandidates(dagRun, nil) {
+		var reply string
+		if reply, err = sock.NewClient(addr).RequestContext(ctx, http.MethodPost, CommandsPath, nil); errors.Is(err, sock.ErrNotSent) {
+			continue
+		}
+		switch {
+		case errors.Is(err, sock.ErrRejected):
+			return dagrun.ErrCommandUnsupported
+		case reply == StepsEndedReply:
+			return dagrun.ErrStepsEnded
+		}
 		return err
 	}
-	_, err = sock.NewClient(m.SocketAddr(req.Run)).RequestContext(ctx, http.MethodPost, "/retry", bytes.NewReader(body))
 	return err
 }
 

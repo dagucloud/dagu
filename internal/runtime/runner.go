@@ -98,16 +98,20 @@ type Runner struct {
 	dagRunIsRoot         bool
 	checkNodeList        bool
 
-	canceled          int32
-	failed            int32
-	timedOut          bool // the DAG timeout cut off the steps
-	mu                sync.RWMutex
-	lastError         error
-	nodeErrors        []nodeFailure
-	retryableFailures map[string]string
-	retryRequests     chan retryAdmission
-	checkAttemptStop  func(context.Context) (bool, error)
-	preconditions     []ir.ConditionResult
+	attemptID        string
+	checkAttemptStop func(context.Context) (bool, error)
+	saveStatus       func(context.Context) error
+	childStatus      func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
+	commands         chan commandRequest
+
+	canceled      int32
+	failed        int32
+	timedOut      bool // the DAG timeout cut off the steps
+	mu            sync.RWMutex
+	lastError     error
+	nodeErrors    []nodeFailure
+	answers       []ir.CommandAnswer
+	preconditions []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check.
 	preconditionCancel context.CancelFunc
 	forceCancel        context.CancelFunc
@@ -168,7 +172,11 @@ func New(cfg *Config) *Runner {
 		dagRunAutoRetryLimit: cfg.DAGRunAutoRetryLimit,
 		dagRunIsRoot:         cfg.DAGRunIsRoot,
 		checkNodeList:        cfg.CheckNodeList,
+		attemptID:            cfg.AttemptID,
 		checkAttemptStop:     cfg.CheckAttemptStop,
+		saveStatus:           cfg.SaveStatus,
+		childStatus:          cfg.ChildStatus,
+		commands:             make(chan commandRequest),
 	}
 }
 
@@ -220,8 +228,15 @@ type Config struct {
 	DAGRunAutoRetryCount int
 	DAGRunAutoRetryLimit int
 	DAGRunIsRoot         bool
+	// AttemptID is the attempt that the failures of its steps are named after.
+	AttemptID string
 	// CheckAttemptStop observes this attempt's durable stop and initiates cleanup.
 	CheckAttemptStop func(context.Context) (bool, error)
+	// SaveStatus saves the current status of the run. Only a runner that gets
+	// commands needs it, and ChildStatus, which reads the saved status of a
+	// child run.
+	SaveStatus  func(context.Context) error
+	ChildStatus func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
 }
 
 // Run runs the plan of steps.
@@ -526,20 +541,6 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			readyCh <- node
 		}
 	}
-	var requests chan retryAdmission
-	if r.dagRunIsRoot && !r.dry {
-		requests = make(chan retryAdmission)
-		r.mu.Lock()
-		r.retryRequests = requests
-		r.mu.Unlock()
-		defer func() {
-			r.mu.Lock()
-			r.retryRequests = nil
-			r.retryableFailures = nil
-			r.mu.Unlock()
-		}()
-	}
-
 	// The restored steps of a retry can block steps before anything runs.
 	graph := plan.runGraph(ctx)
 	plan.showBlocked(graph.order)
@@ -605,14 +606,8 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// when multiple parents complete simultaneously
 				node.start()
 				graph.start(node.id)
-			} else if started, err := r.dispatchStepRetry(ctx, plan, node, retry); !started {
+			} else if !r.startStepRetry(ctx, plan, node, retry) {
 				r.dropStepRetry(ctx, plan, node, enqueue)
-				if err != nil {
-					logger.Warn(ctx, "Could not dispatch step retry", tag.Step(node.Name()), tag.Error(err))
-					if running > 0 || len(queued) > 0 {
-						r.offerStepRetry(ctx, plan, node)
-					}
-				}
 				reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
 				continue
 			}
@@ -643,10 +638,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				var err error
 				ctx, err = r.setupVariables(ctx, plan, n)
 				if err != nil {
-					err = preferMaskedRead(ctx, n, err)
-					r.setLastError(err)
-					n.MarkError(err)
-					n.SetStatus(ir.NodeFailed)
+					r.failNode(n, preferMaskedRead(ctx, n, err))
 					return
 				}
 				if n.Step().HumanTask != nil {
@@ -656,19 +648,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				}
 				if !r.dry {
 					if err := validateBuildRuntimeRedirectAliases(ctx, plan, n); err != nil {
-						err = preferMaskedRead(ctx, n, err)
-						r.setLastError(err)
-						n.MarkError(err)
-						n.SetStatus(ir.NodeFailed)
+						r.failNode(n, preferMaskedRead(ctx, n, err))
 						return
 					}
 				}
 
 				if err := r.prepareNode(ctx, n); err != nil {
-					err = preferMaskedRead(ctx, n, err)
-					r.setLastError(err)
-					n.MarkError(err)
-					n.SetStatus(ir.NodeFailed)
+					r.failNode(n, preferMaskedRead(ctx, n, err))
 					return
 				}
 
@@ -689,16 +675,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
 			r.processCompletedNode(ctx, plan, node, enqueue)
-			if requests != nil && node.Status() == ir.NodeFailed && (running > 0 || len(queued) > 0) {
-				r.offerStepRetry(ctx, plan, node)
-			}
 
-		case req := <-requests:
-			node := r.acceptStepRetry(ctx, plan, req, queued)
-			req.accepted <- node != nil
+		case req := <-r.commands:
+			node, err := r.answerCommand(ctx, plan, req.cmd, queued, enqueue)
 			if node != nil {
 				readyCh <- node
 			}
+			req.reply <- err
 
 		case <-ctxDoneCh:
 			r.recordDeadline(ctx)
@@ -810,9 +793,6 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 	graph := plan.runGraph(ctx)
 	decided := graph.finish(node.id, nodeOutcome(ctx, node), node.State().NotRoutedBy)
 	plan.showBlocked(decided)
-	if graph.endsRetries(decided) {
-		r.withdrawStepRetries(graph)
-	}
 
 	for _, id := range decided {
 		next := plan.GetNode(id)
@@ -903,9 +883,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 		}()
 	}
 	if err != nil {
-		r.setLastError(err)
-		node.MarkError(err)
-		node.SetStatus(ir.NodeFailed)
+		r.failNode(node, err)
 		reportPreparedNode()
 		return
 	}
@@ -914,9 +892,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	// step's env, working directory, or log paths, so a masked read there
 	// fails the step whatever the preconditions decide.
 	if err := maskedReadError(ctx, node); err != nil {
-		r.setLastError(err)
-		node.MarkError(err)
-		node.SetStatus(ir.NodeFailed)
+		r.failNode(node, err)
 		reportPreparedNode()
 		return
 	}
@@ -950,9 +926,7 @@ func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, p
 	}
 
 	if err := r.setupChatContext(ctx, node); err != nil {
-		r.setLastError(err)
-		node.MarkError(err)
-		node.SetStatus(ir.NodeFailed)
+		r.failNode(node, err)
 		reportPreparedNode()
 		return
 	}
@@ -967,9 +941,7 @@ ExecRepeat: // repeat execution
 		attemptCtx, nextStagingPath, attemptErr := prepareBuildAttempt(ctx, node, buildSession, declaredStep)
 		stagingPath = nextStagingPath
 		if attemptErr != nil {
-			r.setLastError(attemptErr)
-			node.MarkError(attemptErr)
-			node.SetStatus(ir.NodeFailed)
+			r.failNode(node, attemptErr)
 			return
 		}
 		cont.beforeExecution(node)
@@ -1027,9 +999,7 @@ ExecRepeat: // repeat execution
 			node.resetForAttempt(declaredStep)
 			ctx, err = r.setupRepeatEnv(spanCtx, plan, node, buildSession)
 			if err != nil {
-				r.setLastError(err)
-				node.MarkError(err)
-				node.SetStatus(ir.NodeFailed)
+				r.failNode(node, err)
 				return
 			}
 			r.prepareNodeForRepeat(ctx, node, progressCh, cont)
@@ -1207,6 +1177,19 @@ type nodeFailure struct {
 	err  error
 }
 
+// failNode marks node as failed with err, which is an error of the run too until
+// node runs again.
+func (r *Runner) failNode(node *Node, err error) {
+	r.setNodeError(node, err)
+	node.MarkError(err)
+}
+
+func (r *Runner) setNodeError(node *Node, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.nodeErrors = append(r.nodeErrors, nodeFailure{node, err})
+}
+
 // Called with r.mu held when a repeat or a step retry actually starts.
 func (r *Runner) forgetNodeError(node *Node) {
 	r.nodeErrors = slices.DeleteFunc(r.nodeErrors, func(f nodeFailure) bool { return f.node == node })
@@ -1335,7 +1318,7 @@ func (r *Runner) teardownNode(node *Node) error {
 
 func (r *Runner) teardownPreparedNode(node *Node) {
 	if err := r.teardownNode(node); err != nil {
-		r.setLastError(err)
+		r.setNodeError(node, err)
 		node.SetStatus(ir.NodeFailed)
 	}
 }
@@ -2284,8 +2267,7 @@ func (r *Runner) recoverNodePanic(ctx context.Context, node *Node, progressCh ch
 			tag.Error(err),
 			slog.String("stack", stack),
 		)
-		node.MarkError(err)
-		r.setLastError(err)
+		r.failNode(node, err)
 
 		// Update metrics for failed node
 		r.mu.Lock()
@@ -2429,9 +2411,7 @@ func isMaskedRead(err error) bool {
 func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) (bool, error) {
 	err, readErr := evalPreconditions(ctx, node, plan.routes(node), r.scriptedPrecondition(ctx, node))
 	if readErr != nil && !errors.Is(err, errConditionInterrupted) {
-		node.SetStatus(ir.NodeFailed)
-		node.MarkError(readErr)
-		r.setLastError(readErr)
+		r.failNode(node, readErr)
 		r.report(ctx, progressCh, node)
 		return false, nil
 	}
@@ -2485,6 +2465,8 @@ func (r *Runner) handleNodeExecutionError(ctx context.Context, plan *Plan, node 
 			)
 			// Ensure status is failed (in case earlier logic differed)
 			node.SetStatus(ir.NodeFailed)
+			r.setNodeError(node, execErr)
+			return false
 		} else if r.isTimeout(plan.StartAt()) {
 			// DAG-level timeout -> treat as aborted (global cancellation semantics)
 			logger.Info(ctx, "Step deadline exceeded (DAG-level timeout)",
@@ -2546,10 +2528,7 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 		node.SetStatus(ir.NodeSucceeded)
 		return
 	}
-	node.MarkError(execErr)
-	r.mu.Lock()
-	r.nodeErrors = append(r.nodeErrors, nodeFailure{node, execErr})
-	r.mu.Unlock()
+	r.failNode(node, execErr)
 }
 
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
@@ -2615,7 +2594,7 @@ func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error
 		node.SetStatus(ir.NodeSucceeded)
 		return false
 	}
-	r.setLastError(err)
+	r.setNodeError(node, err)
 	return false
 }
 

@@ -803,24 +803,18 @@ export function StepFacts({
       {hasActions && (
         <div className="flex flex-wrap gap-2">
           {gates.retry && (
-            // A disabled button shows no title of its own.
-            <span
-              className="inline-flex"
-              title={gates.reason && ts(gates.reason)}
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={gates.retryDisabled}
+              onClick={() => actions.retryStep(node.step.name)}
             >
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                disabled={gates.retryDisabled}
-                onClick={() => actions.retryStep(node.step.name)}
-              >
-                <RotateCcw aria-hidden="true" />
-                {failedNodes > 0
-                  ? ts('Retry failed nodes ({count})', { count: failedNodes })
-                  : ts('Retry step')}
-              </Button>
-            </span>
+              <RotateCcw aria-hidden="true" />
+              {failedNodes > 0
+                ? ts('Retry failed nodes ({count})', { count: failedNodes })
+                : ts('Retry step')}
+            </Button>
           )}
           {gates.setStatus && (
             <Button
@@ -832,6 +826,11 @@ export function StepFacts({
               <CircleDot aria-hidden="true" />
               {ts('Change status')}
             </Button>
+          )}
+          {gates.retry && gates.reason && (
+            <p className="basis-full text-xs text-muted-foreground">
+              {ts(gates.reason)}
+            </p>
           )}
         </div>
       )}
