@@ -1494,7 +1494,7 @@ func TestGetLatestReleaseSkipsOtherTags(t *testing.T) {
 
 			release, err := newTestGitHubClient(server.URL).GetLatestRelease(context.Background(), true)
 			if tt.want == "" {
-				require.ErrorContains(t, err, "no releases found")
+				require.ErrorContains(t, err, "no dagu release found")
 			} else {
 				require.NoError(t, err)
 				assert.Equal(t, tt.want, release.TagName)
