@@ -78,6 +78,10 @@ type Namespace struct {
 	// Name is the name of the namespace, which the record of a named
 	// sandbox keeps for people to read.
 	Name string `json:"name"`
+	// Remote is set for the namespace of a run that a coordinator gave to a
+	// worker. The registry of the host need not hold it, so a host that
+	// does not know it does not take it for a deleted one.
+	Remote bool `json:"remote,omitempty"`
 }
 
 // NamespaceOf returns the namespace of the sandboxes of the registered
