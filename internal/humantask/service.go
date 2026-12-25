@@ -113,9 +113,9 @@ type Result struct {
 	AlreadyCompleted      bool
 	Queued                bool
 	RemainingWaitingSteps int
-	// ResumeRequested reports that the run was waiting and ready to resume
-	// when this request checked it, whether this request queued the resume or
-	// a concurrent request queued it first.
+	// ResumeRequested reports that the run goes on: it took the completion
+	// while it was running, or it was waiting and ready to resume, whether this
+	// request queued the resume or a concurrent request queued it first.
 	ResumeRequested bool
 	// Running reports that the run took the completion while it was running, and
 	// goes on.

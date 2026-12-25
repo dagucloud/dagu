@@ -43,9 +43,9 @@ type PushBackResult struct {
 	// AlreadyPushedBack reports that identical feedback had already pushed
 	// the task back and the task has not opened again since.
 	AlreadyPushedBack bool
-	// ResumeRequested reports that the run was ready to resume after the
-	// push-back, whether this request queued the resume or a concurrent
-	// request queued it first.
+	// ResumeRequested reports that the run goes on: it took the push-back while
+	// it was running, or it was ready to resume after it, whether this request
+	// queued the resume or a concurrent request queued it first.
 	ResumeRequested bool
 	Queued          bool
 	// Running reports that the run took the push-back while it was running, and

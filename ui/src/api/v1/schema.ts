@@ -7236,7 +7236,7 @@ export interface components {
             /** @description Whether this request durably queued the DAG-run retry */
             queued: boolean;
             remainingWaitingSteps: number;
-            /** @description True when this request found the DAG-run waiting and ready to resume, whether it queued the resume or a concurrent request queued it first; false if the run keeps waiting or has already left waiting */
+            /** @description True when the DAG-run goes on with the completion. A running run does so at once, and queued is false. A waiting run was ready to resume, whether this request queued the resume or a concurrent request queued it first. False if the run keeps waiting, or if a repeated completion finds that it has left waiting */
             resumeRequested: boolean;
         };
         /** @description Result of pushing back one human task */
@@ -7252,7 +7252,7 @@ export interface components {
             alreadyPushedBack: boolean;
             /** @description Whether this request durably queued the DAG-run retry */
             queued: boolean;
-            /** @description True when the DAG-run was ready to resume after the push-back, whether this request queued the resume or a concurrent request queued it first; false if the run keeps waiting */
+            /** @description True when the DAG-run goes on with the push-back. A running run does so at once, and queued is false. A waiting run was ready to resume, whether this request queued the resume or a concurrent request queued it first. False if the run keeps waiting */
             resumeRequested: boolean;
         };
         /** @description Result of queueing a completed human-task retry */
