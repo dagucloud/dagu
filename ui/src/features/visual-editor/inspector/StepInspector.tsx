@@ -35,6 +35,8 @@ import {
 import { FlowSection } from './sections/Flow';
 import { GeneralSection } from './sections/General';
 import { ParametersSection } from './sections/Parameters';
+import { SandboxSection } from './sections/sandbox/SandboxSection';
+import { SANDBOX_KEY } from './sections/sandbox/stepSandbox';
 import { StepYamlSection } from './sections/StepYaml';
 
 const GENERAL_FIELDS = ['name', 'id', 'description'];
@@ -50,7 +52,13 @@ const FLOW_FIELDS = [
   'outputs',
 ];
 
-type SectionId = 'general' | 'action' | 'parameters' | 'flow' | AiSectionId;
+type SectionId =
+  | 'general'
+  | 'action'
+  | 'parameters'
+  | 'sandbox'
+  | 'flow'
+  | AiSectionId;
 
 /**
  * The section that shows a field path relative to the step, or null. A
@@ -67,13 +75,16 @@ export function sectionOfPath(
   const section = ai ? aiSectionOfPath(ai, path) : null;
   if (section) return section;
   if (head === 'with') return 'parameters';
+  if (head === SANDBOX_KEY) return 'sandbox';
   if (FLOW_FIELDS.includes(head)) return 'flow';
   return null;
 }
 
 /** The segment of the split form that holds a section. */
 export function segmentOfSection(section: SectionId): InspectorSegment {
-  return section === 'flow' ? 'settings' : 'parameters';
+  return section === 'sandbox' || section === 'flow'
+    ? 'settings'
+    : 'parameters';
 }
 
 /** A field path and its ancestors, nearest first: `with.a[0]`, `with.a`, `with`. */
@@ -348,6 +359,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
     parameters: hasAction
       ? countUnder(fieldIssues, ai ? ['with', OUTPUT_SCHEMA_KEY] : ['with'])
       : 0,
+    sandbox: countUnder(fieldIssues, [SANDBOX_KEY]),
     flow: countUnder(fieldIssues, FLOW_FIELDS),
   };
 
@@ -390,6 +402,20 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
         <ParametersSection {...parametersProps} />
       </Section>
     ));
+  const sandboxSection = (
+    <Section
+      title={<I18nText text="Where it runs" />}
+      count={counts.sandbox}
+      revealKey={revealKey('sandbox')}
+    >
+      <SandboxSection
+        {...common}
+        model={props.model}
+        catalog={props.catalog}
+        schema={props.schema}
+      />
+    </Section>
+  );
   const flowSection = (
     <Section
       title={<I18nText text="Flow" />}
@@ -405,7 +431,11 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       label: ts('Parameters'),
       count: counts.general + counts.action + counts.parameters,
     },
-    { id: 'settings', label: ts('Settings'), count: counts.flow },
+    {
+      id: 'settings',
+      label: ts('Settings'),
+      count: counts.sandbox + counts.flow,
+    },
   ];
 
   return (
@@ -518,6 +548,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
               {parametersSection}
             </div>
             <div data-segment="settings" hidden={view.segment !== 'settings'}>
+              {sandboxSection}
               {flowSection}
             </div>
           </>
@@ -526,6 +557,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
             {generalSection}
             {actionSection}
             {parametersSection}
+            {sandboxSection}
             {flowSection}
             <Section title={<I18nText text="YAML" />} defaultOpen={false}>
               <StepYamlSection
