@@ -339,31 +339,22 @@ function DAGStatus({
       ? '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/status'
       : '/dag-runs/{name}/{dagRunId}/steps/{stepName}/status';
 
-    const showFailure = (message?: string) =>
+    const { error } = await client.PATCH(endpoint, {
+      params: {
+        path: pathParams,
+        query: {
+          remoteNode,
+        },
+      },
+      body: {
+        status,
+      },
+    });
+    if (error) {
       showError(
-        message || 'Failed to update status',
+        error.message || 'Failed to update status',
         'Please try again or check the server connection.'
       );
-    try {
-      const { error } = await client.PATCH(endpoint, {
-        params: {
-          path: pathParams,
-          query: {
-            remoteNode,
-          },
-        },
-        body: {
-          status,
-        },
-      });
-      if (error) {
-        showFailure(error.message);
-        return;
-      }
-    } catch {
-      // No answer, as after a timeout: the server may have set the status.
-      showFailure();
-      dagContext.refresh();
       return;
     }
     applyDisplayNodeStatus(step.name, status);
