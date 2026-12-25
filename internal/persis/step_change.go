@@ -44,16 +44,20 @@ func (r *DAGRunRepository) ChangeStep(ctx context.Context, c StepChange) error {
 	// A caller that leaves must not hide whether the run took the command.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stepChangeTimeout)
 	defer cancel()
+	var refused *dagrun.RefusedError
 	for {
 		attempt, status, err := c.Find(ctx)
 		if err != nil {
+			if refused != nil && ctx.Err() != nil {
+				return refused
+			}
 			return err
 		}
 		cmd, err := c.Command(status)
 		if err != nil {
 			return err
 		}
-		refused := &dagrun.RefusedError{Reason: dagrun.RefusedQueued}
+		refused = &dagrun.RefusedError{Reason: dagrun.RefusedQueued}
 		switch status.Status { //nolint:exhaustive // Any other run is about to run or wait.
 		case ir.Waiting:
 			if done, err := c.Parked(status, cmd); done || err != nil {
