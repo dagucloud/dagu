@@ -112,8 +112,8 @@ func (b *shellBox) serve(conn net.Conn) {
 	}
 }
 
-// setupSandboxTerminalServer starts a server with the web terminal on, which
-// runs the shells of sandboxes on host.
+// setupSandboxTerminalServer starts a server as setupTerminalServer does,
+// whose web terminal also runs the shells of sandboxes on host.
 func setupSandboxTerminalServer(t *testing.T, host frontend.SandboxHost, opts ...test.HelperOption) (test.Server, string) {
 	t.Helper()
 	return setupTerminalServer(t, 1, append([]test.HelperOption{
@@ -252,6 +252,51 @@ func TestTerminal_NoSandboxHost(t *testing.T) {
 	server, token := setupTerminalServer(t, 1)
 
 	assert.Equal(t, http.StatusNotFound, refusedDialStatus(t, server, url.Values{"token": {token}, "sandbox": {"dev"}}))
+}
+
+// terminal.enabled governs only the shell of the host: an admin opens a
+// sandbox also while it is off, and an operator opens neither.
+func TestTerminal_HostShellSetting(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			host := &shellHost{opened: make(chan string, 1), box: newShellBox()}
+			server, admin := setupTerminalServer(t, 2,
+				test.WithServerOptions(frontend.WithSandboxHost(host), frontend.WithLicenseManager(license.NewTestManager(license.FeatureRBAC))),
+				test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Terminal.Enabled = enabled }))
+			operator := operatorToken(t, server, admin)
+
+			if enabled {
+				require.NoError(t, mustDialTerminalWith(t, server, url.Values{"token": {admin}}).CloseNow())
+			} else {
+				assert.Equal(t, http.StatusNotFound, refusedDialStatus(t, server, url.Values{"token": {admin}}))
+			}
+			require.NoError(t, mustDialTerminalWith(t, server, url.Values{"token": {admin}, "sandbox": {"dev"}}).CloseNow())
+			assert.Equal(t, "default/dev ", receive(t, host.opened))
+
+			assert.Equal(t, http.StatusForbidden, refusedDialStatus(t, server, url.Values{"token": {operator}}))
+			assert.Equal(t, http.StatusForbidden, refusedDialStatus(t, server, url.Values{"token": {operator}, "sandbox": {"dev"}}))
+		})
+	}
+}
+
+// operatorToken returns the token of an operator that the admin of server,
+// whose token is admin, adds.
+func operatorToken(t *testing.T, server test.Server, admin string) string {
+	t.Helper()
+	server.Client().Post("/api/v1/users", api.CreateUserRequest{
+		Username: "operator",
+		Password: "operatorpass",
+		Role:     api.UserRoleOperator,
+	}).WithBearerToken(admin).ExpectStatus(http.StatusCreated).Send(t)
+
+	resp := server.Client().Post("/api/v1/auth/login", api.LoginRequest{
+		Username: "operator",
+		Password: "operatorpass",
+	}).ExpectStatus(http.StatusOK).Send(t)
+	var result api.LoginResponse
+	resp.Unmarshal(t, &result)
+	require.NotEmpty(t, result.Token)
+	return result.Token
 }
 
 // A session that asks for a sandbox without a name gets no shell, and none

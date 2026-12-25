@@ -99,8 +99,8 @@ func TestTerminal_ServerShutdownDoesNotEmitTimeoutError(t *testing.T) {
 	}
 }
 
-// setupTerminalServer starts a server with the web terminal on, and opts
-// also applied, and returns the token of its admin.
+// setupTerminalServer starts a server whose web terminal runs a shell on its
+// host, with opts also applied, and returns the token of its admin.
 func setupTerminalServer(t *testing.T, maxSessions int, opts ...test.HelperOption) (test.Server, string) {
 	t.Helper()
 
@@ -151,8 +151,13 @@ func windowsTerminalShell(t *testing.T) string {
 
 func mustDialTerminal(t *testing.T, server test.Server, token string) *websocket.Conn {
 	t.Helper()
+	return mustDialTerminalWith(t, server, url.Values{"token": {token}})
+}
 
-	conn, resp, err := dialTerminal(server, token)
+func mustDialTerminalWith(t *testing.T, server test.Server, query url.Values) *websocket.Conn {
+	t.Helper()
+
+	conn, resp, err := dialTerminalWith(server, query)
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
