@@ -338,6 +338,21 @@ describe('SandboxesPage', () => {
     expect(screen.getByText('No sandboxes yet')).toBeVisible();
   });
 
+  // A check that answers without supported, as that of an older node,
+  // leaves it unknown for good, so the page stops waiting and offers nothing.
+  it('offers nothing on a remote node whose check does not tell', () => {
+    useQueryMock.mockImplementation((path: string) =>
+      path === '/sandboxes'
+        ? { data: { sandboxes: [] }, mutate: vi.fn() }
+        : { data: { missing: [] }, mutate: vi.fn() }
+    );
+    renderPage('edge-1');
+
+    expect(screen.queryByRole('status', { name: 'Loading...' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+    expect(screen.queryByText('No sandboxes yet')).toBeNull();
+  });
+
   it('says that tools and sign-ins go before it deletes a sandbox', async () => {
     const mutateList = answer([sandbox('dev')]);
     const DELETE = vi.fn().mockResolvedValue({});

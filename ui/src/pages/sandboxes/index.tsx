@@ -165,7 +165,10 @@ export default function SandboxesPage(): React.ReactElement {
     );
   } else if (
     !list.data ||
-    (sandboxes.length === 0 && supported === undefined && !check.error)
+    (sandboxes.length === 0 &&
+      supported === undefined &&
+      !check.data &&
+      !check.error)
   ) {
     content = <PageLoading />;
   } else if (sandboxes.length === 0) {
