@@ -2481,7 +2481,22 @@ func (l *ConfigLoader) explicitPaths(paths PathsConfig, def Definition) Explicit
 		QueueDir:        paths.QueueDir != "",
 		SuspendFlagsDir: paths.SuspendFlagsDir != "",
 		ProcDir:         paths.ProcDir != "",
+		EventStoreDir:   l.eventStoreDirSet(),
 	}
+}
+
+// eventStoreDirSet reports whether the configuration sets
+// paths.event_store_dir, or a deprecated name of it. A desktop profile does
+// not count: it records the folder even when nothing sets it.
+func (l *ConfigLoader) eventStoreDirSet() bool {
+	const key = "paths.event_store_dir"
+	if l.desktop != nil {
+		if _, recorded := l.desktop.paths[key]; recorded {
+			return false
+		}
+	}
+	_, legacy := l.legacySettings[key]
+	return legacy || l.setBySource(key)
 }
 
 // setBySource reports whether a flag, the environment, or a config file sets

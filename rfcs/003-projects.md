@@ -189,7 +189,8 @@ A namespace has a DAG directory and a state directory.
   `paths.webhooks_dir`, `paths.views_dir`, and `paths.event_store_dir`,
   only tell migration where v2 kept that data. v3.0 does not use them
   afterwards, and warns at startup when `paths.queue_dir`,
-  `paths.suspend_flags_dir`, or `paths.proc_dir` is set.
+  `paths.suspend_flags_dir`, `paths.proc_dir`, or `paths.event_store_dir` is
+  set.
 - Namespace names follow [Names](#names).
 - The server knows its namespaces only from the registry in
   `paths.data_dir` ([Identity and references](#identity-and-references)).
