@@ -164,10 +164,10 @@ Rules:
   since the question, as only the server that asked knows it. On the server's own
   host, an answer to it is refused with `409` also when the run waits. On a worker,
   the step of a run that waits takes the answer and fails.
-- That run can be on another host than the session, as when the root runs on the
-  server's host and the sub DAG-run ran on a worker. The answer is then refused with
-  `409` until the root waits too. The restart is taken, since it needs nothing of
-  the old session.
+- The run that takes the answer can be on another host than the session, as when the
+  root runs on the server's host and the sub DAG-run ran on a worker. The answer is
+  then refused with `409` until the root waits too. The restart is taken, since it
+  needs nothing of the old session.
 - A running run that cannot reach its OpenCode server refuses the answer and the
   restart with `409`. A run in a process of its own keeps the connection that it was
   started with. When Dagu has started another server since, it takes the restart only
