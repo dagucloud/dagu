@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -278,7 +279,7 @@ func TestAgent_ConnectionCheckInNamespace(t *testing.T) {
 	t.Parallel()
 
 	th := test.Setup(t)
-	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace("ops"))
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace(namespace.Namespace{Name: "ops"}))
 	dag := th.DAG(t, `
 labels:
   - workspace=sales
@@ -292,6 +293,43 @@ steps:
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
 	dagAgent.RunCheckErr(t, `connection not found: "work-google" in namespace "ops"`)
 	require.Equal(t, []string{"ops/work-google[gmail]"}, checker.checks)
+}
+
+// An s3 step cannot have AWS credentials of its own beside an aws identity
+// (Spec 116 §S3 Actions). Only the record of a connection tells that it is
+// one, so the run fails before its first step. The s3 block of the base config
+// counts as that of the DAG.
+func TestAgent_S3CredentialsBesideIdentityConnection(t *testing.T) {
+	t.Parallel()
+
+	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	store, err := stores.ConnectionStore()
+	require.NoError(t, err)
+	_, err = store.Create(t.Context(), &connection.Connection{
+		Workspace: "ops", Name: "backup-s3", Provider: connection.ProviderAWS, Grant: connection.GrantWorkloadIdentity,
+		Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: "arn:aws:iam::111122223333:role/backup"}},
+	})
+	require.NoError(t, err)
+
+	th := test.Setup(t)
+	require.NoError(t, os.WriteFile(th.Config.Paths.BaseConfig, []byte("s3: {profile: backup}\n"), 0o600))
+	dag := th.DAG(t, `
+labels:
+  - workspace=ops
+identity: backup-s3
+steps:
+  - name: local
+    run: echo started
+  - name: upload
+    action: s3.upload
+    with: {bucket: example, key: a, source: a}
+`)
+	checker := agent.NewStoreConnectionChecker(stores.ConnectionStore, stores.ConnectionLocks(), nil, nil)
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
+	dagAgent.RunCheckErr(t, `step "upload" gets an aws identity, so it cannot also have s3.profile`)
+	for _, node := range dagAgent.Status(th.Context).Nodes {
+		require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
+	}
 }
 
 // Two workspace labels name no workspace, so the run is not checked against

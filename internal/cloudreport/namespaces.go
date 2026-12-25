@@ -5,7 +5,6 @@ package cloudreport
 
 import (
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
-	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 )
 
@@ -37,6 +36,9 @@ type Namespace struct {
 	// it tells.
 	Queues QueueStore
 	Procs  ProcLister
+	// Services reads the namespace's service DAGs. A nil Services lists
+	// none of them.
+	Services ServiceDAGs
 }
 
 // reportedNamespace names the namespace of a run in a protocol 4 report.
@@ -55,9 +57,9 @@ type eventSource struct {
 	reader   eventstore.DAGRunReader
 	statuses RunStatuses
 	runs     RunFinder
-	// services reports that the server's service DAGs, which reports list
-	// as services, run in this store's namespace.
-	services bool
+	// services reads the service DAGs of the store's namespace, which
+	// reports list as services; nil lists none.
+	services ServiceDAGs
 }
 
 // sourcesOf returns the event stores of namespaces by namespace ID.
@@ -69,7 +71,7 @@ func sourcesOf(namespaces []Namespace) map[string]eventSource {
 			reader:    p.Events,
 			statuses:  p.Statuses,
 			runs:      p.Runs,
-			services:  p.Name == namespace.DefaultName,
+			services:  p.Services,
 		}
 	}
 	return sources

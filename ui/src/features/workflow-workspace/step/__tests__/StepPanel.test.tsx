@@ -98,6 +98,7 @@ function setup({
   details,
   step = 'build',
   allow = true,
+  retryReason,
   loadingId,
   openedAt,
   host,
@@ -105,6 +106,7 @@ function setup({
   details: ApiDAGRunDetails | null;
   step?: string;
   allow?: boolean;
+  retryReason?: string;
   loadingId?: string;
   openedAt?: { clientX: number; clientY: number };
   /** The row of the toolbars of the zone that holds the panel. */
@@ -145,7 +147,7 @@ function setup({
             openedAt={at}
             onClose={onClose}
             onStepCommand={onStepCommand}
-            gates={gates(allow)}
+            gates={{ ...gates(allow), retryDisabledReason: () => retryReason }}
             onOpenStep={onOpenStep}
           />
         </WorkspaceDataContext.Provider>
@@ -263,6 +265,20 @@ describe('StepPanel', () => {
     }
     fireEvent.click(screen.getByRole('button', { name: 'Open step' }));
     expect(onOpenStep).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps Retry visible but disabled after success during a run', () => {
+    const retryReason = 'Retry unavailable while the DAG run is running.';
+    const { onStepCommand } = setup({
+      details: run('r1', [node('build')], Status.Running),
+      allow: false,
+      retryReason,
+    });
+    const button = screen.getByRole('button', { name: 'Retry step' });
+    expect(button).toBeDisabled();
+    expect(screen.getByTitle(retryReason)).toBeVisible();
+    fireEvent.click(button);
+    expect(onStepCommand).not.toHaveBeenCalled();
   });
 
   it('offers no run action that the gates refuse', () => {

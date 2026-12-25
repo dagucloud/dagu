@@ -1289,6 +1289,7 @@ function DAGsContent() {
             dags={dagFiles}
             activity={activity}
             missedSlots={missedSlots}
+            onBackfillsStarted={refreshList}
             group={group}
             refreshFn={refreshFn}
             searchText={searchText}

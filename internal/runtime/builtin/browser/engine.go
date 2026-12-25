@@ -151,6 +151,9 @@ type launchOptions struct {
 	// DismissConfirm answers the confirm dialogs pages open with cancel in
 	// place of OK.
 	DismissConfirm bool
+	// Shared keeps the connection to the browser, once the engine detaches,
+	// for the next engine this process attaches to it.
+	Shared bool
 	// NoSandbox turns off the browser sandbox.
 	NoSandbox bool
 	Generate  generateFunc
@@ -276,6 +279,10 @@ type recordedAction struct {
 	// tree showed it before the action ran, so a replay acts only on that
 	// element. It is nil when the element was not identified.
 	Target *recordedTarget `json:"target,omitempty"`
+	// Still is set when the page did nothing after the act: no request, no
+	// load, and no change to its document. A replay that sees no request or
+	// load either goes on without waiting for the page to settle.
+	Still bool `json:"still,omitempty"`
 }
 
 // recordedTarget identifies the element an action acted on.

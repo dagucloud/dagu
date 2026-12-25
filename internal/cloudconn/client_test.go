@@ -4,8 +4,10 @@
 package cloudconn
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -16,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/license"
 )
 
@@ -44,6 +47,50 @@ func TestToken(t *testing.T) {
 	}, got)
 }
 
+// Dagu Cloud gets the public members of each key and never a private one, and
+// answers what it serves.
+func TestPublishIdentityKeys(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	set, err := identity.NewKeySet(now)
+	require.NoError(t, err)
+	set, err = set.AddNext(now)
+	require.NoError(t, err)
+
+	var got struct {
+		LicenseID string `json:"license_id"`
+		ServerID  string `json:"server_id"`
+		JWKS      struct {
+			Keys []map[string]string `json:"keys"`
+		} `json:"jwks"`
+		Proof string `json:"proof"`
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/api/v1/servers/identity/keys", r.URL.Path)
+		assert.Equal(t, "Bearer secret", r.Header.Get("Authorization"))
+		body := json.NewDecoder(r.Body)
+		body.DisallowUnknownFields()
+		require.NoError(t, body.Decode(&got))
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issuer": "https://console.example/oidc/servers/srv-1", "jwks": got.JWKS}))
+	}))
+	t.Cleanup(server.Close)
+
+	served, err := newTestClient(server.URL).PublishIdentityKeys(t.Context(), set.JWKS(now), "signed")
+	require.NoError(t, err)
+	assert.Equal(t, "signed", got.Proof)
+	assert.Equal(t, IdentityIssuer{Issuer: "https://console.example/oidc/servers/srv-1", JWKS: set.JWKS(now)}, served)
+	assert.Equal(t, "lic-1", got.LicenseID)
+	assert.Equal(t, "srv-1", got.ServerID)
+	require.Len(t, got.JWKS.Keys, 2)
+	for i, key := range got.JWKS.Keys {
+		assert.Equal(t, map[string]string{
+			"kty": "RSA", "use": "sig", "alg": "RS256", "e": "AQAB", "kid": set[i].ID,
+			"n": base64.RawURLEncoding.EncodeToString(set[i].Public.N.Bytes()),
+		}, key)
+	}
+}
+
 // A refusal keeps Dagu Cloud's code, message, and the page that fixes it,
 // and a server without Dagu Cloud asks nothing.
 func TestRefusal(t *testing.T) {
@@ -63,6 +110,49 @@ func TestRefusal(t *testing.T) {
 
 	_, err = New(nil).List(t.Context())
 	assert.ErrorIs(t, err, ErrNotConnected)
+}
+
+// Dagu Cloud names the keys that can sign the proof it asks for.
+func TestKeyProofRequired(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"code":"key_proof_required","message":"a proof is required","connect_url":"https://console.dagu.sh/servers/act-1/settings","key_ids":["kid-1","kid-2"]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	_, err := newTestClient(server.URL).PublishIdentityKeys(t.Context(), identity.JWKS{}, "")
+	require.Equal(t, &RefusalError{Status: http.StatusConflict, Code: CodeKeyProofRequired, Message: "a proof is required",
+		ConnectURL: "https://console.dagu.sh/servers/act-1/settings", KeyIDs: []string{"kid-1", "kid-2"}}, err)
+}
+
+// A redirect fails the request, since following it would send the license's
+// credentials to wherever it leads.
+func TestFollowsNoRedirect(t *testing.T) {
+	t.Parallel()
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		t.Errorf("credentials sent elsewhere: Authorization %q, body %s", r.Header.Get("Authorization"), body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(elsewhere.Close)
+	server := httptest.NewServer(http.RedirectHandler(elsewhere.URL, http.StatusPermanentRedirect))
+	t.Cleanup(server.Close)
+
+	for name, ask := range map[string]func() error{
+		"Account": func() error {
+			_, err := newTestClient(server.URL).List(t.Context())
+			return err
+		},
+		"License": func() error {
+			_, err := license.NewCloudClient(server.URL).Heartbeat(t.Context(), license.HeartbeatRequest{HeartbeatSecret: "secret"})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.ErrorContains(t, ask(), http.StatusText(http.StatusPermanentRedirect))
+		})
+	}
 }
 
 // The repositories are listed page by page with a token that only lists

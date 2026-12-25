@@ -19,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
@@ -613,6 +614,45 @@ func TestStaticConnectionRoundTrip(t *testing.T) {
 			assert.NotContains(t, string(rec.Data), marker)
 		}
 	}
+}
+
+// An identity connection keeps its settings in its record and has no token
+// state: it reads as connected, takes no write, and drops any state left
+// under its key.
+func TestIdentityConnectionRoundTrip(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newConnectionFixture(t)
+	old, err := f.store.Create(ctx, newTestConnection("ops", "backup-s3"))
+	require.NoError(t, err)
+	_, err = f.store.UpdateTokenState(ctx, old, setRefreshToken("old-refresh"))
+	require.NoError(t, err)
+	require.NoError(t, f.conns.Delete(ctx, "ops/backup-s3"))
+
+	conn, err := f.store.Create(ctx, &connection.Connection{
+		Workspace: "ops", Name: "backup-s3", Provider: connection.ProviderVault, Grant: connection.GrantWorkloadIdentity,
+		Identity: &ir.IdentityTarget{
+			Provider: ir.IdentityProviderVault,
+			Vault:    &ir.VaultIdentity{Address: "https://vault.example:8200", Role: "etl", Namespace: "admin"},
+			Scope:    ir.IdentityScopeNamespace, Audience: "vault",
+		},
+	})
+	require.NoError(t, err)
+	got, err := f.store.Get(ctx, conn.Key())
+	require.NoError(t, err)
+	assert.Equal(t, conn, got)
+
+	_, err = f.tokens.Get(ctx, "ops/backup-s3")
+	require.ErrorIs(t, err, persis.ErrNotFound)
+	state, err := f.store.TokenState(ctx, conn)
+	require.NoError(t, err)
+	assert.Equal(t, &connection.TokenState{ConnectionID: conn.ID, Status: connection.TokenStatusConnected}, state)
+	_, err = f.store.UpdateTokenState(ctx, conn, setRefreshToken("new-refresh"))
+	require.ErrorIs(t, err, connection.ErrNotFound)
+
+	require.NoError(t, f.store.Delete(ctx, conn.Key()))
+	_, err = f.store.Get(ctx, conn.Key())
+	assert.ErrorIs(t, err, connection.ErrNotFound)
 }
 
 func TestConnectionUpdateKeepsKey(t *testing.T) {

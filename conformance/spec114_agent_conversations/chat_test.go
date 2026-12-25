@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -82,9 +83,10 @@ func TestChatStep(t *testing.T) {
 	}, read.Messages)
 }
 
-// The approval gate of a chat step opens when its chat ends. A push-back runs
-// a turn with the step's prompt and the feedback in the same messages, and
-// the chat waits again.
+// The approval gate of a chat step opens when its chat ends. A message sent
+// while the gate waits opens the chat again. A push-back runs a turn with the
+// step's prompt and the feedback in the same messages, and the chat waits
+// again.
 func TestChatStepApproval(t *testing.T) {
 	t.Parallel()
 
@@ -108,21 +110,29 @@ func TestChatStepApproval(t *testing.T) {
 	}
 	step.post(t, "end-chat", nil).expect(t, http.StatusOK).decode(t, &ended)
 	require.False(t, ended.Resumed)
-	step.post(t, "messages", map[string]string{"message": "Too late."}).expect(t, http.StatusConflict)
-
-	step.post(t, "push-back", map[string]any{"inputs": map[string]string{"FEEDBACK": "cheaper"}}).expect(t, http.StatusOK)
+	step.post(t, "messages", map[string]string{"message": "One more thing."}).expect(t, http.StatusOK)
 	model.waitFor(t, 2)
 	dagu.WaitForStatus(env, runID, gatedFile, "Waiting")
-	second := model.received()[1]
-	require.Len(t, second, 4)
-	require.Equal(t, []chatMessage{user("Propose a plan."), assistant("reply 1"), user("Propose a plan.")}, second[:3])
-	require.Equal(t, "user", second[3].Role)
-	require.Contains(t, second[3].Content, "FEEDBACK: cheaper")
+	step.post(t, "approve", map[string]any{}).expect(t, http.StatusBadRequest)
+	step.post(t, "end-chat", nil).expect(t, http.StatusOK)
+
+	step.post(t, "push-back", map[string]any{"inputs": map[string]string{"FEEDBACK": "cheaper"}}).expect(t, http.StatusOK)
+	model.waitFor(t, 3)
+	dagu.WaitForStatus(env, runID, gatedFile, "Waiting")
+	third := model.received()[2]
+	require.Len(t, third, 6)
+	require.Equal(t, []chatMessage{
+		user("Propose a plan."), assistant("reply 1"),
+		user("One more thing."), assistant("reply 2"),
+		user("Propose a plan."),
+	}, third[:5])
+	require.Equal(t, "user", third[5].Role)
+	require.Contains(t, third[5].Content, "FEEDBACK: cheaper")
 
 	step.post(t, "end-chat", nil).expect(t, http.StatusOK)
 	step.post(t, "approve", map[string]any{}).expect(t, http.StatusOK)
 	dagu.WaitForStatus(env, runID, gatedFile, "Succeeded")
-	dagu.ExpectTextFileContent("after.txt", "reply 2\n")
+	dagu.ExpectTextFileContent("after.txt", "reply 3\n")
 }
 
 // A chat step of a sub DAG-run takes a message and an end through the
@@ -155,8 +165,9 @@ steps:
 	step := stepAPI{path: fmt.Sprintf("%s/dag-runs/%s/%s/sub-dag-runs/%s/steps/plan/", api.base, subDAG, runID, child)}
 
 	step.post(t, "messages", map[string]string{"message": "Take plan B."}).expect(t, http.StatusOK)
-	// The parent waits throughout, so the child's status tells when the
-	// turn, which the model's second request started, has ended.
+	// The model's second request started the turn, and the child waits again
+	// once it has ended. The end of the chat does not race the parent, which
+	// starts to wait a moment later.
 	model.waitFor(t, 2)
 	api.waitForSubRun(t, subDAG, runID, "waiting")
 	require.Equal(t, []chatMessage{user("Propose a plan."), assistant("reply 1"), user("Take plan B.")}, model.received()[1])
@@ -228,7 +239,6 @@ func TestChatCommandLibraryRun(t *testing.T) {
 		[]byte("queue: shared\n"+chatWorkflow("spec114_library_queued", model.url, "")), 0o600))
 	env := []string{
 		"DAGU_HOME=" + home,
-		"DAGU_EXPERIMENTAL_NAMESPACES=true",
 		"DAGU_ALT_DAGS_DIR=" + library,
 	}
 	chat := func(args ...string) *harness.Result {
@@ -267,7 +277,6 @@ func TestChatConfig(t *testing.T) {
 		{"chat_dag_level.yaml", "chat is not valid in a DAG-level llm block"},
 		{"chat_conversation.yaml", "conversation is not valid in a chat.completion step"},
 		{"chat_output_schema.yaml", "output_schema is not valid in a chat step"},
-		{"chat_worker_selector.yaml", "DAG with chat steps cannot be dispatched to workers"},
 	} {
 		t.Run(tc.fixture, func(t *testing.T) {
 			t.Parallel()
@@ -317,7 +326,8 @@ func user(content string) chatMessage      { return chatMessage{Role: "user", Co
 func assistant(content string) chatMessage { return chatMessage{Role: "assistant", Content: content} }
 
 // fakeModel is a local OpenAI-compatible endpoint. Its n-th request gets the
-// reply "reply n".
+// reply "reply n", or, when its last message is the user message
+// "ask:<question>", a call of ask_user with the question.
 type fakeModel struct {
 	url      string
 	mu       sync.Mutex
@@ -345,6 +355,14 @@ func newFakeModel(t *testing.T) *fakeModel {
 			<-hold
 		}
 		w.Header().Set("Content-Type", "application/json")
+		last := req.Messages[len(req.Messages)-1]
+		if question, ok := strings.CutPrefix(last.Content, "ask:"); ok && last.Role == "user" {
+			args, _ := json.Marshal(map[string]string{"question": question})
+			call, _ := json.Marshal(map[string]any{"id": fmt.Sprintf("call-%d", n), "type": "function",
+				"function": map[string]string{"name": "ask_user", "arguments": string(args)}})
+			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[%s]},"finish_reason":"tool_calls"}]}`, call)
+			return
+		}
 		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"role":"assistant","content":"reply %d"},"finish_reason":"stop"}]}`, n)
 	}))
 	t.Cleanup(func() {
@@ -405,11 +423,18 @@ func startServer(t *testing.T, dagu *harness.Runner, env []string) apiServer {
 	address := fmt.Sprintf("127.0.0.1:%d", port)
 	server := dagu.StartWithEnv(append(env, "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port)), "server")
 	t.Cleanup(server.Stop)
+	waitForAddress(t, server, address)
+	return apiServer{base: "http://" + address + "/api/v1"}
+}
+
+// waitForAddress waits until process listens on address.
+func waitForAddress(t *testing.T, process *harness.Process, address string) {
+	t.Helper()
 	deadline := time.Now().Add(harness.WaitTimeout(t))
 	for {
 		select {
-		case <-server.Done():
-			t.Fatalf("server exited during startup: %s", server.FailureOutput())
+		case <-process.Done():
+			t.Fatalf("server exited during startup: %s", process.FailureOutput())
 		default:
 		}
 		// The server answers once it has migrated the fresh home.
@@ -417,7 +442,7 @@ func startServer(t *testing.T, dagu *harness.Runner, env []string) apiServer {
 			body, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK && bytes.Contains(body, []byte(`"status":"healthy"`)) {
-				return apiServer{base: "http://" + address + "/api/v1"}
+				return
 			}
 		}
 		if time.Now().After(deadline) {

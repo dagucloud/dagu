@@ -1,0 +1,8 @@
+type: chain
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+steps:
+  - id: look
+    run: if [ -e /opt/installed ]; then echo found; else echo missing; fi
+  - id: install
+    run: mkdir -p /opt && touch /opt/installed

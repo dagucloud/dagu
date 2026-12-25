@@ -170,12 +170,12 @@ func (c *remoteClient) cancelAuthorization(ctx context.Context, owner connection
 	return c.do(ctx, http.MethodDelete, connectionPath(name, "/authorization"), nil, nil, query)
 }
 
-func (c *remoteClient) testConnection(ctx context.Context, owner connectionOwner, name string) ([]api.ConnectionProbe, error) {
+func (c *remoteClient) testConnection(ctx context.Context, owner connectionOwner, name string) (*api.ConnectionTestResponse, error) {
 	var out api.ConnectionTestResponse
-	if err := c.do(ctx, http.MethodPost, connectionPath(name, "/test"), nil, &out, owner.query()); err != nil {
+	if err := c.atLeast(completeTimeout).do(ctx, http.MethodPost, connectionPath(name, "/test"), nil, &out, owner.query()); err != nil {
 		return nil, err
 	}
-	return out.Services, nil
+	return &out, nil
 }
 
 // fetchConnectionToken fetches a new token for a client_credentials

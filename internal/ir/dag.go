@@ -96,6 +96,10 @@ type DAG struct {
 	// Can be overridden at the step level.
 	// Supports environment variable templates (e.g., ${MY_SHELL}).
 	Shell string `json:"shell,omitempty"`
+	// ShellDefaulted reports that no shell was chosen, so that Shell is the
+	// default shell of the host that loaded the DAG. A sandboxed step does
+	// not use that shell (Spec 117).
+	ShellDefaulted bool `json:"shellDefaulted,omitempty"`
 	// ShellArgs contains additional arguments to pass to the shell.
 	// These are populated when Shell is specified as a string with arguments
 	// (e.g., "bash -e") or as an array (e.g., ["bash", "-e"]).
@@ -142,6 +146,10 @@ type DAG struct {
 	// resolved them. Base-config entries come before it, and entries added for
 	// a run, such as dotenv values, come after it.
 	RootEnvSpan EnvSpan `json:"-"`
+	// Unplaced reports whether the load left the queue or worker selector as
+	// written. A DAG loaded so shows what the file says; a run needs the DAG
+	// loaded with its params.
+	Unplaced bool `json:"-"`
 	// RuntimeResolved reports whether dotenv resolution is complete for Env.
 	RuntimeResolved bool `json:"-"`
 	// PresolvedBuildEnv stores resolved DAG/base-config env entries needed to
@@ -175,11 +183,21 @@ type DAG struct {
 	// Note: This field is evaluated at build time and may contain secrets.
 	// It is excluded from JSON serialization to prevent secret leakage.
 	ParamsJSON string `json:"-"`
-	// DeferredParams names the params whose eval waits for the run: an eval
-	// that reads the run's dates or context, every eval after it, or every
-	// eval of a DAG the scheduler queued. A load without the run's values
-	// leaves them unset, and so the env built with it may lack them.
+	// DeferredParams names the params whose eval waits for the run, which
+	// evaluates them as it starts. They have no value until then, and so the
+	// env built with the DAG may lack them.
 	DeferredParams []string `json:"deferredParams,omitempty"`
+	// GivenParams holds the params that the DAG was loaded with, as the caller
+	// wrote them: without defaults, evals, or the names of positional values.
+	GivenParams []string `json:"-"`
+	// EvaluatedParams names the params whose eval the load ran. A load runs
+	// one before the run only for a queue or worker selector that reads params.
+	EvaluatedParams []string `json:"-"`
+	// AcceptedParams lists the named params that the DAG and its base config
+	// declare, sorted, when a run can pass no other name but those Dagu passes
+	// itself. It is nil when the DAG declares no named param or leaves the set
+	// of names open.
+	AcceptedParams []string `json:"-"`
 	// Steps contains the list of steps in the DAG.
 	Steps []Step `json:"steps,omitempty"`
 	// HandlerOn contains the steps to be executed on different events.
@@ -259,6 +277,18 @@ type DAG struct {
 	// BaseConfigWorkspace identifies the workspace supplying base configuration.
 	// An empty name selects global configuration; nil denotes unknown provenance.
 	BaseConfigWorkspace *string `json:"baseConfigWorkspace,omitempty"`
+	// IdentityWorkspace is the workspace of the DAG's workload identities
+	// while namespaces are off, or empty for a DAG without a workspace. It is
+	// that of the first document of the DAG's file, or, for an action, that of
+	// the DAG that runs it. Nil is unknown, and a run then gets no identity
+	// token.
+	IdentityWorkspace *string `json:"identityWorkspace,omitempty"`
+	// IdentityFile is the file that names the DAG in the subject of its
+	// workload identities when SourceFile does not hold it: the path in the
+	// DAG directory of a file that was loaded from where its links lead, or
+	// the file of the text that a backfill pinned. It changes nothing else of
+	// a run.
+	IdentityFile string `json:"identityFile,omitempty"`
 	// Container contains the container definition for the DAG.
 	Container *Container `json:"container,omitempty"`
 	// RunConfig contains configuration for controlling user interactions during DAG runs.
@@ -311,7 +341,7 @@ type DAG struct {
 	// agent DAG. In a DAG with step scope they resolve when the run starts,
 	// also on a worker (Spec 103).
 	RunStartSecrets []string `json:"runStartSecrets,omitempty"`
-	// Connections lists the connections that the DAG's steps and mail
+	// Connections lists the connections that the DAG, its steps, and its mail
 	// accounts name, each once. A run checks each before its first step,
 	// except those marked CheckAtUse.
 	Connections []ConnectionRef `json:"connections,omitempty"`
@@ -326,6 +356,12 @@ type DAG struct {
 	// which they do only under ai.require_connections (Spec 093 "Keys").
 	// Admission and the model relay accept it; no token request does.
 	InheritedConnections []ConnectionRef `json:"inheritedConnections,omitempty"`
+	// Identities are the workload identities of the DAG (Spec 116), which
+	// every step with InheritsIdentity gets. See IdentitiesOf.
+	Identities []Identity `json:"identities,omitempty"`
+	// Sandbox is the sandbox of the DAG (Spec 117), which every step with
+	// InheritsSandbox runs in.
+	Sandbox *Sandbox `json:"sandbox,omitempty"`
 	// Tools declares external CLI tools that must be installed before the DAG runs.
 	Tools *ToolConfig `json:"tools,omitempty"`
 }
@@ -469,6 +505,31 @@ func (d *DAG) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// LocalDAG returns a copy of the DAG named name that is defined in d's file. Its
+// SourceFile is d's when d has one: d may run from a copy of its file, and its
+// local DAGs were then loaded from that copy. Its IdentityWorkspace and
+// IdentityFile are d's.
+func (d *DAG) LocalDAG(name string) (*DAG, bool) {
+	if d == nil {
+		return nil, false
+	}
+	local, ok := d.LocalDAGs[name]
+	if !ok {
+		return nil, false
+	}
+	local = local.Clone()
+	local.SourceFile = cmp.Or(d.SourceFile, local.SourceFile)
+	local.IdentityWorkspace = d.IdentityWorkspace
+	local.IdentityFile = d.IdentityFile
+	return local, true
+}
+
+// SubjectFile returns the file that names the DAG in the subject of its
+// workload identities, or "" for a DAG of no file.
+func (d *DAG) SubjectFile() string {
+	return cmp.Or(d.IdentityFile, d.SourceFile)
+}
+
 // ChildFile returns the file that child, a DAG that d calls, was written in.
 // A DAG defined in d's file runs from a temporary copy, so its file is d's.
 // A nil d calls only DAGs of other files.
@@ -479,6 +540,16 @@ func (d *DAG) ChildFile(child *DAG) string {
 		}
 	}
 	return cmp.Or(child.SourceFile, child.Location)
+}
+
+// ChildDirs returns the directories, besides the DAG directory, where the DAGs
+// that d calls are looked up: that of d's own file. A DAG of no file has none.
+func (d *DAG) ChildDirs() []string {
+	file := cmp.Or(d.SourceFile, d.Location)
+	if file == "" {
+		return nil
+	}
+	return []string{filepath.Dir(file)}
 }
 
 // HasLabel checks if the DAG has a label matching the given filter.
@@ -558,18 +629,15 @@ func (d *DAG) HasApprovalSteps() bool {
 	return false
 }
 
-// HasChatSteps reports whether any step of the DAG is a chat step.
+// HasChatSteps reports whether Dagu keeps the conversation of any step of
+// the DAG.
 func (d *DAG) HasChatSteps() bool {
-	return slices.ContainsFunc(d.Steps, func(step Step) bool { return step.Chat })
+	return slices.ContainsFunc(d.Steps, Step.HoldsConversation)
 }
 
 // ErrWorkerSelectorApproval is returned when a worker selector is set on a DAG
 // with approval steps, which must run locally.
 var ErrWorkerSelectorApproval = errors.New("DAG with approval steps cannot be dispatched to workers")
-
-// ErrWorkerSelectorChat is returned when a worker selector is set on a DAG
-// with chat steps, which run on the server's host.
-var ErrWorkerSelectorChat = errors.New("DAG with chat steps cannot be dispatched to workers")
 
 // errWorkerSelectorNodeRequired is returned when a worker selector is set on
 // a node: required DAG, whose bound node decides where it runs.
@@ -594,7 +662,7 @@ func ValidateWorkerSelector(selector map[string]string) error {
 
 // ApplyWorkerSelector replaces the DAG's worker selector for one run, also
 // clearing worker_selector: local, under the same rule as the YAML key: a DAG
-// with approval or chat steps keeps running locally.
+// with approval steps keeps running locally.
 func (d *DAG) ApplyWorkerSelector(selector map[string]string) error {
 	if len(selector) == 0 {
 		return nil
@@ -604,9 +672,6 @@ func (d *DAG) ApplyWorkerSelector(selector map[string]string) error {
 	}
 	if d.HasApprovalSteps() {
 		return NewValidationError("worker_selector", selector, ErrWorkerSelectorApproval)
-	}
-	if d.HasChatSteps() {
-		return NewValidationError("worker_selector", selector, ErrWorkerSelectorChat)
 	}
 	if d.NodeRequired {
 		return NewValidationError("worker_selector", selector, errWorkerSelectorNodeRequired)
@@ -1069,6 +1134,10 @@ func (d *DAG) DisabledError() error {
 	}
 	return fmt.Errorf("%w: %s sets disabled: true", ErrDAGDisabled, d.Name)
 }
+
+// ErrDAGUnplaced refuses to record a run of a DAG whose queue or worker selector
+// is not resolved.
+var ErrDAGUnplaced = errors.New("the queue or worker_selector of the DAG is not resolved")
 
 // SuspendFlagName returns the filename stem used by the file-based suspend
 // flag system. This intentionally follows DAG file naming, not dag.Name.

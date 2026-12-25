@@ -38,6 +38,7 @@ var (
 func init() {
 	executor.RegisterExecutor(executorType, newExecutor, validateStep, registry.ExecutorCapabilities{
 		Command:    true,
+		Identity:   true,
 		PathInputs: []string{"source", "destination"},
 	})
 }
@@ -112,9 +113,14 @@ func newExecutor(ctx context.Context, step ir.Step) (executor.Executor, error) {
 	// the paths as written for outputs and error messages.
 	workDir := runtimepkg.GetEnv(ctx).WorkingDir
 
+	identity, err := stepWebIdentity(ctx, step)
+	if err != nil {
+		return nil, err
+	}
+
 	rCtx, cancel := context.WithCancel(ctx)
 
-	client, err := createClient(rCtx, cfg)
+	client, err := createClient(rCtx, cfg, identity)
 	if err != nil {
 		cancel()
 		return nil, err

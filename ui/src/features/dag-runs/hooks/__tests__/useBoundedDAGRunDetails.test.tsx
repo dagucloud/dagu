@@ -172,6 +172,48 @@ describe('useBoundedDAGRunDetails', () => {
     expect(fetchDAGRunDetailsMock).toHaveBeenCalledTimes(2);
   });
 
+  it('polls an ended child without SSE while its failure can be retried', async () => {
+    const failed = {
+      dagRunId: 'child',
+      attemptId: 'old',
+      status: Status.Failed,
+      nodes: [{ failureId: 'old' }],
+    };
+    const retried = {
+      dagRunId: 'child',
+      attemptId: 'new',
+      status: Status.Success,
+      nodes: [{}],
+    };
+    fetchDAGRunDetailsMock.mockResolvedValue(failed);
+    const { result } = renderHook(() =>
+      useBoundedDAGRunDetails({
+        target: createTarget({
+          parentName: 'root',
+          parentDAGRunId: 'root-id',
+          subDAGRunId: 'child',
+        }),
+        pollIntervalMs: 2000,
+      })
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(result.current.data).toEqual(failed);
+
+    fetchDAGRunDetailsMock.mockResolvedValue(retried);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(result.current.data).toEqual(retried);
+
+    const count = fetchDAGRunDetailsMock.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(fetchDAGRunDetailsMock).toHaveBeenCalledTimes(count);
+  });
+
   it('stops polling after a terminal fallback result', async () => {
     dagRunSSEState.current = {
       data: null,

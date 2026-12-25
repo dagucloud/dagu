@@ -585,6 +585,8 @@ examples are added; names stay.`,
 		ValidArgsFunction: completeExample,
 		Args:              cobra.MaximumNArgs(1),
 		RunE:              runExample,
+		// An example is the definition to start a new workflow from.
+		SuggestFor: []string{"init", "new"},
 	}
 	registerFlag(cmd, configFlag)
 	registerFlag(cmd, daguHomeFlag)

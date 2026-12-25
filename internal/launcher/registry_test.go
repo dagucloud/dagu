@@ -94,6 +94,40 @@ func TestProcessRegistrySkipsExitedProcesses(t *testing.T) {
 	}
 }
 
+// A process counts as running until its OnExit returns, so a supervisor that
+// waits for its runs also waits for their exit handling.
+func TestProcessRegistryWaitsForOnExit(t *testing.T) {
+	reg := launcher.NewProcessRegistry()
+	ctx := launcher.ContextWithProcessRegistry(t.Context(), reg)
+	exited := make(chan error, 1)
+	release := make(chan struct{})
+	spec := quickSpec()
+	spec.OnExit = func(err error) {
+		exited <- err
+		<-release
+	}
+	_, err := launcher.StartProcess(ctx, spec)
+	require.NoError(t, err)
+
+	select {
+	case err := <-exited:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("OnExit did not run after the process exited")
+	}
+	select {
+	case <-reg.Idle():
+		t.Fatal("the registry was idle while OnExit ran")
+	default:
+	}
+	close(release)
+	select {
+	case <-reg.Idle():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the registry stayed busy after OnExit returned")
+	}
+}
+
 func TestProcessesWithoutRegistryAreNotPropagated(t *testing.T) {
 	reg := launcher.NewProcessRegistry()
 

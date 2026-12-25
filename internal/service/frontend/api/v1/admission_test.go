@@ -57,6 +57,7 @@ func TestAdmissionClosed(t *testing.T) {
 		{path: "/api/v1/dag-runs", body: api.ExecuteDAGRunFromSpecJSONRequestBody{Spec: spec}},
 		{path: "/api/v1/dag-runs/enqueue", body: api.EnqueueDAGRunFromSpecJSONRequestBody{Spec: spec}},
 		{path: "/api/v1/dag-runs/held/run-1/retry", body: api.RetryDAGRunJSONRequestBody{DagRunId: "run-1"}},
+		{path: "/api/v1/dag-runs/held/run-1/attempts/a/retry", body: api.RetryAttemptJSONRequestBody{StepName: "main", FailureId: "one"}},
 		{path: "/api/v1/dag-runs/held/run-1/reschedule", body: api.RescheduleDAGRunJSONRequestBody{}},
 		{path: "/api/v1/dag-runs/held/run-1/edit-retry", body: api.EditRetryDAGRunJSONRequestBody{Spec: spec}},
 		{path: "/api/v1/webhooks/held", body: api.WebhookRequest{}, token: webhook.Token},

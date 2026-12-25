@@ -48,6 +48,10 @@ const (
 	// provider: agent.run.<cli> for a built-in CLI, and agent.run.harness
 	// for an entry of harnesses.
 	ConnectionConsumerAgentRun = "agent.run"
+	// ConnectionConsumerChat is a chat step, whose turns a worker reads and
+	// keeps through the coordinator (Spec 114, "Chat steps on workers"). A
+	// DAG uses it with or without a connection.
+	ConnectionConsumerChat = "chat"
 )
 
 // agentRunHarnessConsumer is the consumer of an agent.run step whose
@@ -69,13 +73,15 @@ var connectionStepConsumers = map[string]string{
 // and the consumer of each provider, and serves the MCP gateway through the
 // coordinator, to chat.completion steps and to each CLI that reaches it, so
 // it runs ConnectionConsumerMCPServers and the consumer of each such CLI.
+// It runs the turns of chat steps through the coordinator, so it runs
+// ConnectionConsumerChat.
 func SupportedConnectionConsumers() []string {
 	consumers := []string{
 		ConnectionConsumerAgentRun, agentRunHarnessConsumer, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
-		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers,
+		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers, ConnectionConsumerChat,
 	}
 	for _, cli := range agentcli.All() {
-		consumers = append(consumers, agentRunConsumer(agentcli.Provider{Name: cli.Name, CLI: cli}))
+		consumers = append(consumers, agentRunConsumer(cli.Name, agentcli.Provider{Name: cli.Name, CLI: cli}.Type()))
 		if cli.Model != nil {
 			consumers = append(consumers, modelAdapterConsumer(cli.Name))
 		}
@@ -87,12 +93,12 @@ func SupportedConnectionConsumers() []string {
 }
 
 // agentRunConsumer returns the worker consumer of an agent.run step whose
-// provider is p.
-func agentRunConsumer(p agentcli.Provider) string {
-	if p.Definition != nil {
+// provider selects agent.
+func agentRunConsumer(provider string, agent ir.AgentType) string {
+	if agent == ir.AgentCustom || agent == ir.AgentACP {
 		return agentRunHarnessConsumer
 	}
-	return ConnectionConsumerAgentRun + "." + p.Name
+	return ConnectionConsumerAgentRun + "." + provider
 }
 
 // IsAgentRunConsumer reports whether consumer is ConnectionConsumerAgentRun
@@ -194,7 +200,9 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
-// uses none but the consumers of its agent.run steps.
+// uses none but the consumers of its agent.run and chat steps, and that of the
+// key identity, which stands for a worker that can read the key. The snapshot
+// of a run uses the same consumers as the DAG that its YAML loads to.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -205,16 +213,15 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	var visit func(*ir.DAG)
 	visit = func(dag *ir.DAG) {
 		walkSteps(dag, func(step ir.Step, _ string) {
-			harnessUses := agentcli.ModelConnections(step, dag.Harnesses, dag.LLM, true)
-			if len(ChatConnections(step)) > 0 || len(harnessUses) > 0 {
+			if len(ChatConnections(step)) > 0 {
 				add(ConnectionConsumerModel)
 			}
-			for _, use := range harnessUses {
-				add(modelAdapterConsumer(use.Provider))
-			}
-			if step.AgentRun != nil {
+			if run := step.AgentRun; run != nil {
 				add(ConnectionConsumerAgentRun)
-				add(agentRunConsumer(agentcli.Resolve(step.AgentRun.Provider, dag.Harnesses)))
+				add(agentRunConsumer(run.Provider, run.Agent))
+				for _, entry := range run.Fallback {
+					add(agentRunConsumer(entry.Provider, entry.Agent))
+				}
 			}
 			if step.MCPServers() != nil {
 				add(ConnectionConsumerMCPServers)
@@ -239,19 +246,27 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 				add(consumer)
 			}
 		})
+		if dag.HasChatSteps() {
+			add(ConnectionConsumerChat)
+		}
+		if hasIdentityKey(dag) {
+			add(connection.ConsumerIdentity)
+		}
 		if slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Provider == secretref.ProviderConnection }) {
 			add(ConnectionConsumerSecret)
 		}
-		// A run's DAG snapshot has neither mail accounts nor smtp, so the
-		// fields count only when the YAML is loaded; the snapshot keeps
-		// the connections that only they name, marked CheckAtUse.
-		usesMail := slices.ContainsFunc(dag.Connections, func(ref ir.ConnectionRef) bool { return ref.CheckAtUse }) ||
-			(dag.SMTP != nil && dag.SMTP.Connection != "")
-		for _, account := range dag.MailAccounts {
-			usesMail = usesMail || (account != nil && account.Connection != "")
-		}
-		if usesMail {
-			add(ConnectionConsumerMail)
+		// A run's DAG snapshot has no harnesses, mail accounts, or smtp, so
+		// the CLIs on a model connection and mail come from the references,
+		// which the load made with them.
+		for _, ref := range slices.Concat(dag.Connections, dag.InheritedConnections) {
+			for _, name := range ref.Consumers {
+				if name == ConnectionConsumerMail {
+					add(ConnectionConsumerMail)
+				} else if _, isCLI := agentcli.Lookup(name); isCLI {
+					add(ConnectionConsumerModel)
+					add(modelAdapterConsumer(name))
+				}
+			}
 		}
 		for _, child := range dag.LocalDAGs {
 			if child != nil {
@@ -262,6 +277,18 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 	visit(dag)
 	slices.Sort(consumers)
 	return consumers
+}
+
+// hasIdentityKey reports whether dag, a step, a handler, or a secret has the
+// key identity. An opt-out and an identity that nothing uses count, since a
+// worker without workload identity cannot read the key.
+func hasIdentityKey(dag *ir.DAG) bool {
+	found := len(dag.Identities) > 0 ||
+		slices.ContainsFunc(dag.Secrets, func(sec secretref.Ref) bool { return sec.Identity != "" })
+	walkSteps(dag, func(step ir.Step, _ string) {
+		found = found || step.Identities != nil
+	})
+	return found
 }
 
 // mcpServerCLIs returns the provider of each attempt of step, fallback
@@ -280,13 +307,13 @@ func mcpServerCLIs(step ir.Step) []string {
 // collectConnections records the connections that steps name in
 // with.connection, including foreach bodies and handlers, that
 // chat.completion steps and the attempts of harness.run steps use as model
-// connections, each with its step's consumer, that secrets of
-// the connection provider name in key, and that mail accounts and smtp
-// name. The connections of mcp_servers join them as
-// declareMCPConnections states. Each connection is listed once, with the consumers that name it,
-// the servers that steps name beside it, and the origins of the literal
-// http.request URLs that receive its token. The CLIs of the attempts that
-// name no connection and can take llm.connection go to
+// connections, each with its step's consumer, that steps and secrets use as
+// identities, that secrets of the connection provider name in key, and that
+// mail accounts and smtp name. The connections of mcp_servers join them as
+// declareMCPConnections states. Each connection is listed once, with the
+// consumers that name it, the servers that steps name beside it, and the
+// origins of the literal http.request URLs that receive its token. The CLIs
+// of the attempts that name no connection and can take llm.connection go to
 // DAG.InheritedConnections apart.
 // Names and servers must be literals, so that a run checks them before any
 // value is evaluated and building a DAG reads no connection record. A
@@ -307,7 +334,17 @@ func (s *dagBuildState) collectConnections() {
 		}
 		return i
 	}
+	// The parsers of the key identity and of the secrets have checked the names.
+	addIdentities := func(identities []ir.Identity) {
+		for _, identity := range identities {
+			if identity.Connection != "" {
+				indexOf(identity.Connection, connection.ConsumerIdentity)
+			}
+		}
+	}
+	addIdentities(s.result.SecretIdentities())
 	walkSteps(s.result, func(step ir.Step, path string) {
+		addIdentities(s.result.IdentitiesOf(step))
 		// The llm parser has checked the names.
 		for _, use := range ChatConnections(step) {
 			indexOf(use.Name, connection.ChatCompletion.Name)

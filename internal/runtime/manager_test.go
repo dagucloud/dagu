@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	procctrl "github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -31,6 +32,22 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 )
+
+// TestManagerNamespaceID checks that a Manager bound to a namespace gives
+// its runs the namespace's ID, and none for the default namespace, whose
+// sandboxes stay the same while namespaces are on and off.
+func TestManagerNamespaceID(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{}
+	team := runtime.NewManager(nil, nil, cfg,
+		runtime.WithManagerNamespace(namespace.Namespace{ID: "7f3c2e10-9a4b-4c5d-8e6f-1a2b3c4d5e6f", Name: "team"}))
+	require.Equal(t, "team", team.Namespace())
+	require.Equal(t, "7f3c2e10-9a4b-4c5d-8e6f-1a2b3c4d5e6f", team.NamespaceID())
+	byDefault := runtime.NewManager(nil, nil, cfg,
+		runtime.WithManagerNamespace(namespace.Namespace{ID: "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d", Name: namespace.DefaultName}))
+	require.Equal(t, namespace.DefaultName, byDefault.Namespace())
+	require.Empty(t, byDefault.NamespaceID())
+}
 
 // TestManager exercises DAG run manager status and control behavior.
 func TestManager(t *testing.T) {
@@ -185,7 +202,7 @@ func TestManager(t *testing.T) {
 		ctx := th.Context
 		dagRunID := uuid.Must(uuid.NewV7()).String()
 		weather := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-			runtime.WithManagerNamespace("weather"))
+			runtime.WithManagerNamespace(namespace.Namespace{Name: "weather"}))
 		weatherStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
 		weatherStatus.Error = "weather"
 		stopSocket := startStatusSocketServer(t, ctx,
@@ -219,9 +236,9 @@ func TestManager(t *testing.T) {
 		dagRunID := uuid.Must(uuid.NewV7()).String()
 		for _, name := range []string{"weather", "default"} {
 			own := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-				runtime.WithManagerNamespace(name))
+				runtime.WithManagerNamespace(namespace.Namespace{Name: name}))
 			library := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-				runtime.WithManagerNamespace(name), runtime.WithManagerLibrary())
+				runtime.WithManagerNamespace(namespace.Namespace{Name: name}), runtime.WithManagerLibrary())
 			ref := ir.NewDAGRunRef(dag.Name, dagRunID)
 			require.NotEqual(t, own.SocketAddr(ref), library.SocketAddr(ref), name)
 
@@ -240,7 +257,7 @@ func TestManager(t *testing.T) {
 		// never falls back to the address of one, which another install's
 		// run may hold.
 		library := runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
-			runtime.WithManagerNamespace("default"), runtime.WithManagerLibrary())
+			runtime.WithManagerNamespace(namespace.Namespace{Name: "default"}), runtime.WithManagerLibrary())
 		legacyStatus := testNewStatus(dag.DAG, dagRunID, ir.Waiting, ir.NodeWaiting)
 		stopLegacy := startStatusSocketServer(t, ctx, sock.LegacyAddr(dag.Location, dagRunID), legacyStatus)
 		defer stopLegacy()
@@ -1798,4 +1815,66 @@ func writeServiceRun(t *testing.T, th test.Helper, dag *ir.DAG, runID string, cr
 	}))
 	require.NoError(t, attempt.Close(th.Context))
 	return attempt.ID()
+}
+
+// An attempt of a root or child DAG-run is alive while it is the run's
+// latest attempt and the run runs. A run whose status says running but
+// whose process is gone, past the startup grace, is not alive.
+func TestManagerAttemptAlive(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	rootDAG := th.DAG(t, "name: alive-root\nsteps:\n  - run: echo child\n")
+	childDAG := th.DAG(t, "name: alive-child\nsteps:\n  - run: echo ok\n")
+	// run records a running root and child DAG-run that no process holds,
+	// read by a Manager whose clock is the start of the runs plus after.
+	run := func(t *testing.T, after time.Duration) (mgr runtime.Manager, root, child ir.DAGRunRef, rootAttempt string, childAttempt dagrun.Attempt) {
+		t.Helper()
+		rootRunID, childRunID := uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()
+		start := time.Now().UTC()
+		mgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config,
+			runtime.WithManagerClock(func() time.Time { return start.Add(after) }))
+		status := testNewStatus(childDAG.DAG, childRunID, ir.Running, ir.NodeRunning)
+		status.WorkerID, status.StartedAt, status.CreatedAt = "local", stringutil.FormatTime(start), start.UnixMilli()
+		childAttempt = createRunningSubAttempt(t, th, rootDAG.DAG, childDAG.DAG, rootRunID, childRunID, status)
+		root, child = ir.NewDAGRunRef(rootDAG.Name, rootRunID), ir.NewDAGRunRef(childDAG.Name, childRunID)
+		attempt, err := th.DAGRunRepository.FindAttempt(th.Context, root)
+		require.NoError(t, err)
+		rootStatus, err := attempt.ReadStatus(th.Context)
+		require.NoError(t, err)
+		rootStatus.StartedAt, rootStatus.CreatedAt = status.StartedAt, status.CreatedAt
+		require.NoError(t, attempt.Open(th.Context))
+		require.NoError(t, attempt.Write(th.Context, *rootStatus))
+		require.NoError(t, attempt.Close(th.Context))
+		return mgr, root, child, attempt.ID(), childAttempt
+	}
+	alive := func(t *testing.T, mgr runtime.Manager, root, dagRun ir.DAGRunRef, attemptID string) bool {
+		t.Helper()
+		alive, err := mgr.AttemptAlive(th.Context, root, dagRun, attemptID)
+		require.NoError(t, err)
+		return alive
+	}
+
+	t.Run("Running", func(t *testing.T) {
+		t.Parallel()
+		// The startup grace keeps the runs running.
+		mgr, root, child, rootAttempt, childAttempt := run(t, 0)
+		require.True(t, alive(t, mgr, root, root, rootAttempt))
+		require.True(t, alive(t, mgr, root, child, childAttempt.ID()))
+		require.False(t, alive(t, mgr, root, child, "another-attempt"))
+
+		finished, err := childAttempt.ReadStatus(th.Context)
+		require.NoError(t, err)
+		finished.Status = ir.Succeeded
+		require.NoError(t, childAttempt.Open(th.Context))
+		require.NoError(t, childAttempt.Write(th.Context, *finished))
+		require.NoError(t, childAttempt.Close(th.Context))
+		require.False(t, alive(t, mgr, root, child, childAttempt.ID()))
+	})
+	t.Run("Crashed", func(t *testing.T) {
+		t.Parallel()
+		mgr, root, child, rootAttempt, childAttempt := run(t, time.Minute)
+		require.False(t, alive(t, mgr, root, root, rootAttempt))
+		require.False(t, alive(t, mgr, root, child, childAttempt.ID()))
+	})
 }

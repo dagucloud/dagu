@@ -294,6 +294,9 @@ type DAGRunRepositoryOptions struct {
 	// them the repository keeps no conversation.
 	Conversations          dagrun.ConversationStore
 	EphemeralConversations dagrun.ConversationStore
+	// ResumeWatches keeps the watches of manual actions whose runs are about
+	// to resume. Without it such a resume is not watched.
+	ResumeWatches dagrun.ResumeWatchStore
 	// SlotIndex records the runs of each schedule slot. Without it no slot
 	// is recorded.
 	SlotIndex SlotIndex
@@ -326,6 +329,12 @@ type DAGRunCreateAttemptOptions struct {
 	// Ephemeral creates the run in the ephemeral store, where no listing,
 	// retention pass or event reaches it. It applies only to a new root run.
 	Ephemeral bool
+}
+
+// newRoot reports whether the options create a new root run, rather than a
+// retry or a child run, which follow a root that already exists.
+func (o DAGRunCreateAttemptOptions) newRoot() bool {
+	return !o.Retry && o.RootDAGRun.Zero()
 }
 
 // DAGRunLatestAttemptOptions configures a latest-attempt lookup.

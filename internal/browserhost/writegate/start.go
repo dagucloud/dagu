@@ -205,10 +205,11 @@ func Events(ctx context.Context, handleURL string, after int64) ([]Event, error)
 	return events, nil
 }
 
-// SetPerson tells the gate at handleURL whether a person holds the browser,
-// whose writes it then sends.
-func SetPerson(ctx context.Context, handleURL string, on bool) error {
-	query := url.Values{personParam: {strconv.FormatBool(on)}}
+// SetPerson tells the gate at handleURL that a person holds the page target
+// named, whose writes it then sends; an empty target hands the browser back
+// to the gate's mode.
+func SetPerson(ctx context.Context, handleURL, target string) error {
+	query := url.Values{personParam: {target}}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, handleURL+"/"+personPath+"?"+query.Encode(), nil)
 	if err != nil {
 		return err

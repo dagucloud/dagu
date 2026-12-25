@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	frontendapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/skill"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -221,9 +222,12 @@ func (svc *Service) changeDAG(ctx context.Context, input changeInput) (*mcpsdk.C
 		"references": defaultReferenceURIs(),
 		"dagUri":     dagSpecURI(input.Name),
 	}
+	var warnings []map[string]any
 	if validation.Valid && validation.Dag != nil {
 		output["dag"] = validation.Dag
-		if warnings := profileScheduleWarnings(dag.Schedule, dag.StopSchedule, dag.RestartSchedule); len(warnings) > 0 {
+		warnings = append(specWarnings(input.Spec, validation.Issues),
+			profileScheduleWarnings(dag.Schedule, dag.StopSchedule, dag.RestartSchedule)...)
+		if len(warnings) > 0 {
 			output["warnings"] = warnings
 		}
 	}
@@ -232,7 +236,8 @@ func (svc *Service) changeDAG(ctx context.Context, input changeInput) (*mcpsdk.C
 		return resultWithLinks("DAG spec is not valid; no changes were applied.", linkForDAGSpec(input.Name)), output, nil
 	}
 	if input.Mode == changeModePreview {
-		return resultWithLinks("DAG spec is valid. Re-run with mode=apply to write it.", linkForDAGSpec(input.Name)), output, nil
+		text := withWarnings("DAG spec is valid. Re-run with mode=apply to write it.", warnings)
+		return resultWithLinks(text, linkForDAGSpec(input.Name)), output, nil
 	}
 
 	created, err := svc.upsertDAG(ctx, input.Name, input.Spec)
@@ -244,7 +249,47 @@ func (svc *Service) changeDAG(ctx context.Context, input changeInput) (*mcpsdk.C
 	output["updated"] = !created
 
 	text := withGitData(output, "DAG change applied.", svc.changeGitData(ctx, nil, dagSyncItem(input.Name)))
-	return resultWithLinks(text, linkForDAGSpec(input.Name)), output, nil
+	return resultWithLinks(withWarnings(text, warnings), linkForDAGSpec(input.Name)), output, nil
+}
+
+// specWarnings returns one warning for each distinct message among the issues
+// of a valid spec and the deprecated syntax it uses. The issues have no
+// runtime-only references, whose values exist only in a run.
+func specWarnings(source string, issues []daguapi.ValidationIssue) []map[string]any {
+	var warnings []map[string]any
+	seen := make(map[string]struct{})
+	add := func(code, message string) {
+		if _, ok := seen[message]; ok {
+			return
+		}
+		seen[message] = struct{}{}
+		warnings = append(warnings, map[string]any{"code": code, "message": message})
+	}
+	for _, issue := range issues {
+		code := string(issue.Source)
+		if issue.Reason != nil {
+			code = *issue.Reason
+		}
+		add(code, issue.Message)
+	}
+	for _, message := range spec.DeprecatedSyntaxWarnings([]byte(source)) {
+		add("deprecated_syntax", message)
+	}
+	return warnings
+}
+
+// withWarnings appends the messages of warnings to text, for clients that
+// show only the text of a result.
+func withWarnings(text string, warnings []map[string]any) string {
+	if len(warnings) == 0 {
+		return text
+	}
+	var b strings.Builder
+	b.WriteString(text + "\n\nWarnings:")
+	for _, warning := range warnings {
+		fmt.Fprintf(&b, "\n- %s", warning["message"])
+	}
+	return b.String()
 }
 
 func (svc *Service) changeDAGProfile(ctx context.Context, input changeInput) (*mcpsdk.CallToolResult, map[string]any, error) {

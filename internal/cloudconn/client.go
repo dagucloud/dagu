@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package cloudconn asks Dagu Cloud for the accounts it holds for this
-// server's workspace, and for their tokens (RFC 034, RFC 037).
+// server's workspace, and for their tokens (RFC 034, RFC 037), and gives it the
+// public keys of this server's identity tokens (RFC 043).
 package cloudconn
 
 import (
@@ -19,12 +20,14 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/license"
 )
 
 const (
 	listPath  = "/api/v1/servers/connections/list"
 	tokenPath = "/api/v1/servers/connections/token" //nolint:gosec // a URL path, not a credential
+	keysPath  = "/api/v1/servers/identity/keys"
 	// githubPagePath is Dagu Console's page that links GitHub accounts, and
 	// githubInstallPath the address that starts linking one.
 	githubPagePath    = "/settings/github"
@@ -52,6 +55,15 @@ const (
 	CodeScopeNotGranted = "scope_not_granted"
 	// CodeNeedsPlan: the workspace has neither a plan nor a trial.
 	CodeNeedsPlan = "needs_plan"
+	// CodeIssuerElsewhere: another workspace published keys for this server's
+	// ID first, so its identity issuer is that workspace's.
+	CodeIssuerElsewhere = "issuer_elsewhere"
+	// CodeKeyProofRequired: Dagu Cloud has other keys for this server than the
+	// ones sent, and replaces them only with a proof signed by one of them.
+	CodeKeyProofRequired = "key_proof_required"
+	// CodeClockSkew: that proof has expired or is not valid yet, since the clock
+	// of this server is wrong.
+	CodeClockSkew = "clock_skew"
 )
 
 // ErrNotConnected means this server is not connected to Dagu Cloud.
@@ -97,6 +109,12 @@ type Token struct {
 	AccountID   string   `json:"account_id"`
 }
 
+// IdentityIssuer is what Dagu Cloud serves for a server's identity tokens.
+type IdentityIssuer struct {
+	Issuer string        `json:"issuer"`
+	JWKS   identity.JWKS `json:"jwks"`
+}
+
 // RefusalError is Dagu Cloud's refusal of a request.
 type RefusalError struct {
 	Status  int
@@ -104,6 +122,9 @@ type RefusalError struct {
 	Message string
 	// ConnectURL is the Dagu Console page that fixes the refusal, if any.
 	ConnectURL string
+	// KeyIDs are the keys that can sign the proof that Dagu Cloud asks for with
+	// CodeKeyProofRequired.
+	KeyIDs []string
 }
 
 func (e *RefusalError) Error() string {
@@ -131,7 +152,7 @@ type Client struct {
 // New returns a client that reads the server's credentials from
 // credentials. A nil credentials means the server is never connected.
 func New(credentials func() (license.CloudCredentials, bool)) *Client {
-	return &Client{credentials: credentials, http: &http.Client{Timeout: requestTimeout}}
+	return &Client{credentials: credentials, http: license.NewHTTPClient(requestTimeout)}
 }
 
 // ForServer returns a client that reads the credentials which the server's
@@ -149,6 +170,13 @@ func ForServer(store license.ActivationStore, cloudURL string) (*Client, error) 
 func (c *Client) Connected() bool {
 	_, ok := c.creds()
 	return ok
+}
+
+// LicenseID returns the ID of the license that the server is connected to Dagu
+// Cloud with, or "" while it is not connected.
+func (c *Client) LicenseID() string {
+	creds, _ := c.creds()
+	return creds.LicenseID
 }
 
 // GitHubPage returns the URL of Dagu Console's page that links GitHub
@@ -216,6 +244,23 @@ func (c *Client) Token(ctx context.Context, req TokenRequest) (Token, error) {
 	return token, nil
 }
 
+// PublishIdentityKeys replaces the public keys that Dagu Cloud serves for this
+// server's identity tokens with keys, and returns what it serves from then on.
+// Unless it is empty, proof tells that keys are this server's, as
+// identity.KeySet.ProveUpload does. Dagu Cloud needs it to replace keys that it
+// has for the server, and refuses with CodeKeyProofRequired without it.
+func (c *Client) PublishIdentityKeys(ctx context.Context, keys identity.JWKS, proof string) (IdentityIssuer, error) {
+	body := map[string]any{"jwks": keys}
+	if proof != "" {
+		body["proof"] = proof
+	}
+	var served IdentityIssuer
+	if err := c.post(ctx, keysPath, body, &served); err != nil {
+		return IdentityIssuer{}, err
+	}
+	return served, nil
+}
+
 func (c *Client) creds() (license.CloudCredentials, bool) {
 	if c.credentials == nil {
 		return license.CloudCredentials{}, false
@@ -254,12 +299,13 @@ func (c *Client) post(ctx context.Context, path string, body map[string]any, out
 	if res.StatusCode != http.StatusOK {
 		refusal := &RefusalError{Status: res.StatusCode}
 		var fields struct {
-			Code       string `json:"code"`
-			Message    string `json:"message"`
-			ConnectURL string `json:"connect_url"`
+			Code       string   `json:"code"`
+			Message    string   `json:"message"`
+			ConnectURL string   `json:"connect_url"`
+			KeyIDs     []string `json:"key_ids"`
 		}
 		if json.Unmarshal(reply, &fields) == nil {
-			refusal.Code, refusal.Message, refusal.ConnectURL = fields.Code, fields.Message, fields.ConnectURL
+			refusal.Code, refusal.Message, refusal.ConnectURL, refusal.KeyIDs = fields.Code, fields.Message, fields.ConnectURL, fields.KeyIDs
 		}
 		return refusal
 	}

@@ -5,8 +5,12 @@ import { Ban, Check, RotateCcw } from 'lucide-react';
 import React, { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
+import {
+  getManualActionState,
+  talksWithPerson,
+} from '@/features/dag-runs/lib/manualActionState';
 import { RejectDAGRunDialog } from '@/features/dag-runs/components/common/RejectDAGRunDialog';
 import { useClient } from '@/hooks/api';
 import { components, Stream } from '../../../../api/v1/schema';
@@ -32,17 +36,32 @@ interface ApprovalTabProps {
   onChanged?: () => void;
 }
 
+/**
+ * Whether the step can run again from its approval. A chat step goes on in
+ * its chat instead, unless its approval has inputs or a step to rewind to.
+ */
+function takesRetry({ approval, ...step }: NodeData['step']): boolean {
+  if (!approval) return false;
+  return (
+    !talksWithPerson(step) ||
+    !!approval.rewindTo ||
+    (approval.input?.length ?? 0) > 0
+  );
+}
+
 function ApprovalCard({
   node,
   dagRun,
   dagName,
   bare,
+  canExecute,
   onAction,
 }: {
   node: NodeData;
   dagRun: DAGRunDetails;
   dagName: string;
   bare?: boolean;
+  canExecute: boolean;
   onAction: (node: NodeData, action: 'approve' | 'retry' | 'reject') => void;
 }) {
   const step = node.step;
@@ -77,15 +96,17 @@ function ApprovalCard({
             size="sm"
             variant="outline"
             className="text-destructive hover:text-destructive"
+            disabled={!canExecute}
             onClick={() => onAction(node, 'reject')}
           >
             <Ban className="h-4 w-4" />
             <I18nText text={'Reject'} />
           </Button>
-          {step.approval && (
+          {takesRetry(step) && (
             <Button
               size="sm"
               variant="default"
+              disabled={!canExecute}
               onClick={() => onAction(node, 'retry')}
             >
               <RotateCcw className="h-4 w-4" />
@@ -95,6 +116,7 @@ function ApprovalCard({
           <Button
             size="sm"
             variant="primary"
+            disabled={!canExecute}
             onClick={() => onAction(node, 'approve')}
           >
             <Check className="h-4 w-4" />
@@ -102,6 +124,14 @@ function ApprovalCard({
           </Button>
         </div>
       </div>
+
+      {!canExecute && (
+        <p className="text-xs text-muted-foreground">
+          <I18nText
+            text={'Execute permission is required to act on this approval.'}
+          />
+        </p>
+      )}
 
       {node.pushBackHistory && node.pushBackHistory.length > 0 && (
         <PushBackHistory history={node.pushBackHistory} />
@@ -135,6 +165,7 @@ export function ApprovalTab({
 }: ApprovalTabProps) {
   const client = useClient();
   const remoteNode = useRemoteNode();
+  const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
 
   const [reviewState, setReviewState] = useState<{
     node: NodeData;
@@ -173,7 +204,7 @@ export function ApprovalTab({
       },
       body: { inputs: Object.keys(inputs).length > 0 ? inputs : undefined },
     });
-    if (error) throw new Error(error.message || 'Failed to approve step');
+    if (error) throw new Error(error.message);
     onChanged?.();
   };
 
@@ -189,7 +220,7 @@ export function ApprovalTab({
       },
       body: { inputs: Object.keys(inputs).length > 0 ? inputs : undefined },
     });
-    if (error) throw new Error(error.message || 'Failed to retry step');
+    if (error) throw new Error(error.message);
     onChanged?.();
   };
 
@@ -210,6 +241,7 @@ export function ApprovalTab({
           dagRun={dagRun}
           dagName={dagName}
           bare={bare}
+          canExecute={canExecute}
           onAction={(n, action) =>
             action === 'reject'
               ? setRejectStep(n.step.name)

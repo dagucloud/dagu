@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -512,6 +513,316 @@ steps:
 		}
 	})
 
+	// A retry copies the file dependencies from the DAG's directory again, not
+	// from the copy of the first attempt. That attempt ran its step, or failed
+	// on its param, before it recorded a working directory.
+	t.Run("TakesFileDependenciesAnew", func(t *testing.T) {
+		t.Parallel()
+
+		for name, hasParam := range map[string]bool{"AfterStep": true, "BeforeStep": false} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				th := test.SetupCommand(t)
+				param := filepath.Join(t.TempDir(), "param")
+				dagFile := th.DAG(t, fmt.Sprintf(`params:
+  - name: STAMP
+    eval: '$(%s "%s")'
+steps:
+  - name: read
+    action: file.read
+    with:
+      path: input.txt
+    dependencies: input.txt
+    output: MESSAGE
+`, test.ForOS("cat", "type"), param))
+				input := filepath.Join(dagFile.WorkingDir, "input.txt")
+				require.NoError(t, os.WriteFile(input, []byte("old"), 0o600))
+				start := test.CmdTest{Args: []string{"start", "--run-id", "run-1", dagFile.Location}}
+				if hasParam {
+					require.NoError(t, os.WriteFile(param, []byte("1"), 0o600))
+					th.RunCommand(t, cmd.Start(), start)
+				} else {
+					require.Error(t, th.RunCommandWithError(t, cmd.Start(), start))
+					require.NoError(t, os.WriteFile(param, []byte("1"), 0o600))
+				}
+
+				require.NoError(t, os.WriteFile(input, []byte("new"), 0o600))
+				th.RunCommand(t, cmd.Retry(), test.CmdTest{
+					Args: []string{"retry", "--run-id", "run-1", "--step", "read", dagFile.Name},
+				})
+
+				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(th.Context)
+				require.NoError(t, err)
+				require.Equal(t, "new", test.StatusOutputValue(t, status, "MESSAGE"))
+			})
+		}
+	})
+
+	// A retry writes the current files over the run's directory. What the steps
+	// wrote there stays, next to a declared file and elsewhere, and so does a
+	// file that the DAG's directory no longer has.
+	t.Run("KeepsFilesOfSteps", func(t *testing.T) {
+		t.Parallel()
+
+		for name, retryArgs := range map[string][]string{"Whole": nil, "Step": {"--step", "flag", "--downstream"}} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				th := test.SetupCommand(t)
+				dagFile := th.DAG(t, `type: chain
+steps:
+  - id: beside
+    action: file.write
+    with: {path: data/beside.txt, content: beside}
+    dependencies: data
+  - id: elsewhere
+    action: file.write
+    with: {path: elsewhere.txt, content: elsewhere}
+  - id: flag
+    action: file.read
+    with: {path: data/flag.txt}
+  - id: read_beside
+    action: file.read
+    with: {path: data/beside.txt}
+    output: BESIDE
+  - id: read_elsewhere
+    action: file.read
+    with: {path: elsewhere.txt}
+    output: ELSEWHERE
+  - id: read_declared
+    action: file.read
+    with: {path: data/declared.txt}
+    output: DECLARED
+  - id: read_removed
+    action: file.read
+    with: {path: data/removed.txt}
+    output: REMOVED
+`)
+				data := filepath.Join(dagFile.WorkingDir, "data")
+				require.NoError(t, os.Mkdir(data, 0o750))
+				require.NoError(t, os.WriteFile(filepath.Join(data, "declared.txt"), []byte("old"), 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(data, "removed.txt"), []byte("removed"), 0o600))
+				require.Error(t, th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
+					Args: []string{"start", "--run-id", "run-1", dagFile.Location},
+				}))
+
+				require.NoError(t, os.WriteFile(filepath.Join(data, "flag.txt"), nil, 0o600))
+				require.NoError(t, os.WriteFile(filepath.Join(data, "declared.txt"), []byte("new"), 0o600))
+				require.NoError(t, os.Remove(filepath.Join(data, "removed.txt")))
+				th.RunCommand(t, cmd.Retry(), test.CmdTest{
+					Args: append(append([]string{"retry", "--run-id", "run-1"}, retryArgs...), dagFile.Name),
+				})
+
+				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(th.Context)
+				require.NoError(t, err)
+				for output, want := range map[string]string{
+					"BESIDE": "beside", "ELSEWHERE": "elsewhere", "DECLARED": "new", "REMOVED": "removed",
+				} {
+					require.Equal(t, want, test.StatusOutputValue(t, status, output))
+				}
+			})
+		}
+	})
+
+	// Each inline child keeps what its steps wrote, next to the current files
+	// of its parent. It reads its secret files from the current ones as well.
+	t.Run("KeepsFilesOfInlineChildren", func(t *testing.T) {
+		t.Parallel()
+
+		th := test.SetupCommand(t)
+		out := t.TempDir()
+		dagFile := th.DAG(t, fmt.Sprintf(`steps:
+  - id: call
+    parallel: [a, b]
+    action: dag.run
+    with: {dag: child, params: "NAME=${ITEM}"}
+---
+name: child
+type: chain
+params: {NAME: ""}
+secrets:
+  - {name: TOKEN, provider: file, key: data/token.txt}
+steps:
+  - id: write
+    action: file.write
+    with: {path: data/name.txt, content: '${params.NAME}'}
+    dependencies: data
+  - id: flag
+    action: file.read
+    with: {path: data/flag.txt}
+  - id: copy
+    action: file.copy
+    with: {source: data/name.txt, destination: '%[1]s/${params.NAME}.txt'}
+  - id: token
+    action: file.write
+    with: {path: '%[1]s/${params.NAME}.token', content: '${env.TOKEN}'}
+`, filepath.ToSlash(out)))
+		data := filepath.Join(dagFile.WorkingDir, "data")
+		require.NoError(t, os.Mkdir(data, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(data, "token.txt"), []byte("old"), 0o600))
+		require.Error(t, th.RunCommandWithError(t, cmd.Start(), test.CmdTest{
+			Args: []string{"start", "--run-id", "run-1", dagFile.Location},
+		}))
+
+		require.NoError(t, os.WriteFile(filepath.Join(data, "flag.txt"), nil, 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(data, "token.txt"), []byte("new"), 0o600))
+		th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id", "run-1", dagFile.Name}})
+
+		for file, want := range map[string]string{"a.txt": "a", "b.txt": "b", "a.token": "new", "b.token": "new"} {
+			got, err := os.ReadFile(filepath.Join(out, file))
+			require.NoError(t, err)
+			require.Equal(t, want, string(got))
+		}
+	})
+
+	// A run that goes on after a human task has the files that it waited with.
+	t.Run("ResumeKeepsFiles", func(t *testing.T) {
+		t.Parallel()
+
+		th := test.SetupCommand(t)
+		dagFile := th.DAG(t, `type: chain
+steps:
+  - id: review
+    action: human.task
+    with: {prompt: Ship it?}
+  - id: deploy
+    action: file.read
+    with: {path: deploy.txt}
+    dependencies: deploy.txt
+    output: DEPLOYED
+`)
+		deploy := filepath.Join(dagFile.WorkingDir, "deploy.txt")
+		require.NoError(t, os.WriteFile(deploy, []byte("reviewed"), 0o600))
+		th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", "run-1", dagFile.Location}})
+
+		require.NoError(t, os.WriteFile(deploy, []byte("edited"), 0o600))
+		th.RunCommand(t, cmd.HumanTask(), test.CmdTest{
+			Args: []string{"human-task", "complete", "--run-id", "run-1", "--step", "review", dagFile.Name},
+		})
+		th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id", "run-1", dagFile.Name}})
+
+		attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(th.Context)
+		require.NoError(t, err)
+		require.Equal(t, "reviewed", test.StatusOutputValue(t, status, "DEPLOYED"))
+	})
+
+	// A retry while a step waits leaves the files that the person reviews, for
+	// the whole run and for a step beside the one that waits.
+	t.Run("KeepsFilesWhileWaiting", func(t *testing.T) {
+		t.Parallel()
+
+		for name, retryArgs := range map[string][]string{"Whole": nil, "Step": {"--step", "beside"}} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				th := test.SetupCommand(t)
+				dagFile := th.DAG(t, `type: graph
+steps:
+  - id: review
+    action: file.read
+    with: {path: deploy.txt}
+    dependencies: deploy.txt
+    approval: {}
+  - id: beside
+    action: file.read
+    with: {path: deploy.txt}
+    output: BESIDE
+`)
+				deploy := filepath.Join(dagFile.WorkingDir, "deploy.txt")
+				require.NoError(t, os.WriteFile(deploy, []byte("reviewed"), 0o600))
+				th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", "run-1", dagFile.Location}})
+
+				require.NoError(t, os.WriteFile(deploy, []byte("edited"), 0o600))
+				th.RunCommand(t, cmd.Retry(), test.CmdTest{
+					Args: append(append([]string{"retry", "--run-id", "run-1"}, retryArgs...), dagFile.Name),
+				})
+
+				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(th.Context)
+				require.NoError(t, err)
+				require.Equal(t, ir.Waiting, status.Status)
+				require.Equal(t, "reviewed", test.StatusOutputValue(t, status, "BESIDE"))
+				got, err := os.ReadFile(filepath.Join(status.WorkingDir, "deploy.txt"))
+				require.NoError(t, err)
+				require.Equal(t, "reviewed", string(got))
+			})
+		}
+	})
+
+	// The work directory with the files that a person reviewed is gone, so the
+	// run does not go on with the current ones. A directory that a step emptied
+	// is still the one that was reviewed. A DAG that declares no file waited
+	// with none.
+	t.Run("ResumeNeedsWorkDir", func(t *testing.T) {
+		t.Parallel()
+
+		for _, tc := range []struct {
+			name         string
+			dependencies string
+			emptied      bool
+			refused      bool
+		}{
+			{name: "Deleted", dependencies: "dependencies: deploy.txt", refused: true},
+			{name: "Emptied", dependencies: "dependencies: deploy.txt", emptied: true},
+			{name: "NothingDeclared"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				th := test.SetupCommand(t)
+				dagFile := th.DAG(t, fmt.Sprintf(`type: chain
+steps:
+  - id: review
+    action: human.task
+    with: {prompt: Ship it?}
+    %s
+  - id: deploy
+    action: file.stat
+    with: {path: deploy.txt, missing_ok: true}
+`, tc.dependencies))
+				require.NoError(t, os.WriteFile(filepath.Join(dagFile.WorkingDir, "deploy.txt"), nil, 0o600))
+				th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", "run-1", dagFile.Location}})
+				latest := func() *ir.DAGRunStatus {
+					attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dagFile.Name, "run-1"))
+					require.NoError(t, err)
+					status, err := attempt.ReadStatus(th.Context)
+					require.NoError(t, err)
+					return status
+				}
+				workDir := latest().WorkingDir
+				require.NotEqual(t, dagFile.WorkingDir, workDir)
+				require.NoError(t, os.RemoveAll(workDir))
+				if tc.emptied {
+					require.NoError(t, os.Mkdir(workDir, 0o750))
+				}
+
+				th.RunCommand(t, cmd.HumanTask(), test.CmdTest{
+					Args: []string{"human-task", "complete", "--run-id", "run-1", "--step", "review", dagFile.Name},
+				})
+				retry := test.CmdTest{Args: []string{"retry", "--run-id", "run-1", dagFile.Name}}
+				if !tc.refused {
+					th.RunCommand(t, cmd.Retry(), retry)
+					require.Equal(t, ir.Succeeded, latest().Status)
+					require.NoFileExists(t, filepath.Join(workDir, "deploy.txt"))
+					return
+				}
+				for range 2 {
+					err := th.RunCommandWithError(t, cmd.Retry(), retry)
+					require.ErrorContains(t, err, "the files that the run waited with in "+workDir+" are gone")
+					require.False(t, latest().Status.IsTerminal())
+				}
+			})
+		}
+	})
+
 	t.Run("StepRetryBypassesPreconditions", func(t *testing.T) {
 		t.Parallel()
 
@@ -832,4 +1143,64 @@ func writeStatus(t *testing.T, ctx context.Context, attempt dagrun.Attempt, stat
 	require.NoError(t, attempt.Open(ctx))
 	require.NoError(t, attempt.Write(ctx, status))
 	require.NoError(t, attempt.Close(ctx))
+}
+
+// A retry that cannot take its process record runs nothing, so the run keeps
+// its steps, apart from those that the retry was to run again.
+func TestRetryCommand_KeepsRunWithoutProcessRecord(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that the test cannot write")
+	}
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want []ir.NodeStatus
+	}{
+		{name: "Run", want: []ir.NodeStatus{ir.NodeSucceeded, ir.NodeFailed, ir.NodeAborted}},
+		{name: "Step", args: []string{"--step=first"}, want: []ir.NodeStatus{ir.NodeNotStarted, ir.NodeFailed, ir.NodeAborted}},
+		{name: "Downstream", args: []string{"--step=first", "--downstream"}, want: []ir.NodeStatus{ir.NodeNotStarted, ir.NodeNotStarted, ir.NodeNotStarted}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := test.SetupCommand(t)
+			dag := th.DAG(t, `type: graph
+steps:
+  - id: first
+    run: exit 0
+  - id: second
+    depends: first
+    run: exit 1
+  - id: third
+    depends: second
+    run: exit 0
+`)
+			require.Error(t, th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=run-1", dag.Location}}))
+			before, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+
+			processes := filepath.Join(th.Config.Paths.ProcDir, dag.ProcGroup(), dag.Name)
+			require.NoError(t, os.MkdirAll(processes, 0o750))
+			require.NoError(t, os.Chmod(processes, 0o500))
+			t.Cleanup(func() { _ = os.Chmod(processes, 0o750) })
+			args := slices.Concat([]string{"retry", "--run-id=run-1"}, tt.args, []string{dag.Name})
+			err = th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{Args: args})
+			require.ErrorContains(t, err, "failed to acquire process handle")
+
+			status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+			require.NotEqual(t, before.AttemptID, status.AttemptID)
+			require.Equal(t, ir.Failed, status.Status)
+			require.Contains(t, status.Error, "permission denied")
+			require.Equal(t, ir.TriggerTypeRetry, status.TriggerType)
+			require.Equal(t, before.Log, status.Log)
+			var got []ir.NodeStatus
+			for _, node := range status.Nodes {
+				got = append(got, node.Status)
+			}
+			require.Equal(t, tt.want, got)
+		})
+	}
 }

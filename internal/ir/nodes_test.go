@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/stretchr/testify/require"
 )
 
@@ -86,4 +87,47 @@ func TestNodeStepChild_Handler(t *testing.T) {
 	require.Nil(t, child.Steps[0].Nodes)
 	require.Nil(t, child.HandlerOn.Success)
 	require.NotNil(t, parent.HandlerOn.Success.Nodes, "the parent keeps its handler")
+}
+
+// The child keeps the DAG's own identity and its secrets, and declares the
+// connections that the secrets use as identities alone, without what other
+// steps do with them.
+func TestNodeStepChild_Identity(t *testing.T) {
+	t.Parallel()
+
+	parent := &ir.DAG{
+		Name:       "deploy",
+		Identities: []ir.Identity{{Connection: "dag-aws"}},
+		Secrets: []secretref.Ref{
+			{Name: "DB_PASSWORD", Provider: "vault", Key: "kv/db/password", Identity: "secret-vault"},
+			{Name: "API_KEY", Provider: "vault", Key: "kv/api/key", Identity: "secret-vault"},
+			{Name: "BUCKET", Provider: "aws", Key: "bucket", Identity: secretref.IdentityNone},
+			{Name: "REGION", Provider: "aws", Key: "region"},
+		},
+		Connections: []ir.ConnectionRef{
+			{Name: "tracker", Consumers: []string{"http.request"}},
+			{Name: "dag-aws", Consumers: []string{"http.request", "identity"}, Origins: []string{"https://api.example.com"}},
+			{Name: "step-gcp", Consumers: []string{"identity"}},
+			{Name: "secret-vault", Consumers: []string{"identity"}},
+		},
+		Steps: []ir.Step{
+			{Name: "build", Identities: []ir.Identity{{Connection: "step-gcp"}}},
+			{Name: "clean", Nodes: &ir.NodeTargets{Selector: "web", MaxConcurrent: 1}},
+		},
+	}
+	child, err := parent.NodeStepChild("clean")
+	require.NoError(t, err)
+	require.Equal(t, []ir.ConnectionRef{
+		{Name: "secret-vault", Consumers: []string{"identity"}},
+		{Name: "dag-aws", Consumers: []string{"identity"}},
+	}, child.Connections)
+	require.True(t, child.UsesIdentity())
+	require.Empty(t, child.IdentitiesOf(child.Steps[0]))
+
+	// The step gets no identity, so without the secrets nothing uses one.
+	parent.Secrets = nil
+	child, err = parent.NodeStepChild("clean")
+	require.NoError(t, err)
+	require.Empty(t, child.Connections)
+	require.False(t, child.UsesIdentity())
 }

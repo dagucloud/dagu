@@ -248,7 +248,7 @@ func relayAttemptStatus(ctx context.Context, attempt dagrun.Attempt, denied stri
 // relayStepLive runs the identity check 3 for the step, by the rule of a
 // step secret.
 func relayStepLive(dag *ir.DAG, runStatus *ir.DAGRunStatus, stepName, denied string) error {
-	if final, ended := stepFinalStatus(dag, runStatus, stepName); ended {
+	if final, ended := attemptStepFinalStatus(dag, runStatus, stepName); ended {
 		return status.Errorf(codes.PermissionDenied, "%s: the step %q has the final status %s", denied, stepName, final)
 	}
 	return nil

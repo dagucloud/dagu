@@ -28,6 +28,75 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAttemptRetryErrorOwnership(t *testing.T) {
+	for _, runFailure := range []bool{false, true} {
+		steps := []ir.Step{{Name: "repeat"}, {Name: "hard"}, {Name: "retry"}, {Name: "active"}}
+		p, err := NewPlan(steps...)
+		require.NoError(t, err)
+		ctx := NewContext(t.Context(), &ir.DAG{Name: "errors", Steps: steps}, "run", "")
+		r := New(&Config{})
+		r.retryableFailures = map[string]string{"retry": "first"}
+		p.GetNodeByName("active").SetStatus(ir.NodeRunning)
+		hard := errors.New("independent failure")
+		want := hard
+		r.finalizeFailedNode(ctx, p.GetNodeByName("hard"), hard)
+		if runFailure {
+			want = errors.New("run failure")
+			r.setLastError(want)
+		}
+		// A failed execution about to repeat precedes the independent
+		// failure in plan order. Neither reset owns the independent error.
+		repeating := p.GetNodeByName("repeat")
+		r.finalizeFailedNode(ctx, repeating, errors.New("transient"))
+		r.finalizeFailedNode(ctx, p.GetNodeByName("retry"), errors.New("fixed"))
+		queued := make(map[*Node]*queuedStepRetry)
+		target := r.acceptStepRetry(ctx, p, retryAdmission{ctx: ctx, step: "retry", failure: "first"}, queued)
+		require.NotNil(t, target)
+		started, err := r.dispatchStepRetry(ctx, p, target, queued[target])
+		require.NoError(t, err)
+		require.True(t, started)
+		r.prepareNodeForRepeat(ctx, repeating, nil, nil)
+		for _, n := range []*Node{target, repeating, p.GetNodeByName("active")} {
+			n.SetStatus(ir.NodeSucceeded)
+		}
+		r.settleNodeErrors()
+		require.ErrorIs(t, r.lastError, want)
+		require.True(t, r.isError())
+	}
+}
+
+func TestAttemptRetrySnapshot(t *testing.T) {
+	steps := []ir.Step{{Name: "B"}, {Name: "C"}, {Name: "join", Depends: []string{"C", "B"}}, {Name: "other"}}
+	p, err := NewPlan(steps...)
+	require.NoError(t, err)
+	ctx := NewContext(t.Context(), &ir.DAG{Name: "snapshot", Steps: steps}, "run", "")
+	r := New(&Config{})
+	b, c := p.GetNodeByName("B"), p.GetNodeByName("C")
+	c.SetStatus(ir.NodeRunning)
+	p.GetNodeByName("other").SetStatus(ir.NodeRunning)
+	r.finalizeFailedNode(ctx, b, errors.New("first error"))
+	r.retryableFailures = map[string]string{"B": "one"}
+	first, ids := r.NodesWithFailures(p)
+	queued := make(map[*Node]*queuedStepRetry)
+	target := r.acceptStepRetry(ctx, p, retryAdmission{ctx: ctx, step: "B", failure: "one"}, queued)
+	require.Same(t, b, target)
+	started, err := r.dispatchStepRetry(ctx, p, target, queued[target])
+	require.NoError(t, err)
+	require.True(t, started)
+	r.finalizeFailedNode(ctx, b, errors.New("second error"))
+	r.retryableFailures["B"] = "two"
+	require.EqualError(t, first[0].State.Error, "first error")
+	require.Equal(t, "one", ids["B"])
+	second, ids := r.NodesWithFailures(p)
+	require.EqualError(t, second[0].State.Error, "second error")
+	require.Equal(t, "two", ids["B"])
+	c.SetStatus(ir.NodeSkipped)
+	r.processCompletedNode(ctx, p, c, func(*Node) { t.Fatal("join should be skipped") })
+	require.Equal(t, ir.NodeSkipped, p.GetNodeByName("join").Status())
+	_, ids = r.NodesWithFailures(p)
+	require.Empty(t, ids)
+}
+
 func TestExternalStepRetryEnabled(t *testing.T) {
 	t.Run("DisabledByDefault", func(t *testing.T) {
 		ctx := runctx.NewContext(context.Background(), &ir.DAG{Name: "test"}, "run-1", "test.log")
@@ -527,36 +596,50 @@ func TestRunner_StepRetryBlockedByFailedUpstreamFails(t *testing.T) {
 			map[string]NodeState{first.Name: wasAborted, second.Name: wasAborted},
 			first, second, third)
 
-		require.NoError(t, err)
-		assert.Equal(t, ir.Succeeded, runner.Status(ctx, plan))
+		require.ErrorContains(t, err, "steps not completed: second, third")
+		assert.Equal(t, ir.Aborted, runner.Status(ctx, plan))
 		assert.Equal(t, ir.NodeSucceeded, plan.GetNodeByName(first.Name).State().Status)
 		assert.Equal(t, ir.NodeAborted, plan.GetNodeByName(second.Name).State().Status)
 	})
 
-	t.Run("a canceled run leaves a step behind one failed outside the selection", func(t *testing.T) {
+	t.Run("a step stays failed outside the selection", func(t *testing.T) {
 		t.Parallel()
 		stranded, other := succeeds("stranded", failed.Name), succeeds("other")
 		runner, plan, ctx, err := retry(t, t.TempDir(), other.Name, false,
 			map[string]NodeState{failed.Name: wasFailed, other.Name: wasFailed},
 			failed, stranded, other)
 
-		require.NoError(t, err)
-		assert.Equal(t, ir.Succeeded, runner.Status(ctx, plan))
+		require.EqualError(t, err, `step "failed" failed`)
+		assert.Equal(t, ir.Failed, runner.Status(ctx, plan))
 		assert.Equal(t, ir.NodeSucceeded, plan.GetNodeByName(other.Name).State().Status)
 	})
 
-	t.Run("a step an earlier attempt blocked outside the selection changes nothing", func(t *testing.T) {
+	t.Run("a step an earlier attempt blocked stays aborted outside the selection", func(t *testing.T) {
 		t.Parallel()
 		blocked, other := succeeds("blocked", failed.Name), succeeds("other")
 		restored := NodeState{Status: ir.NodeAborted, Error: errors.New(ErrUpstreamFailed.Error())}
 		runner, plan, ctx, err := run(t, t.TempDir(), other.Name,
-			map[string]NodeState{failed.Name: wasFailed, blocked.Name: restored, other.Name: wasFailed},
+			map[string]NodeState{failed.Name: {Status: ir.NodeSucceeded}, blocked.Name: restored, other.Name: wasFailed},
 			failed, blocked, other)
 
-		require.NoError(t, err)
-		assert.Equal(t, ir.Succeeded, runner.Status(ctx, plan))
+		require.ErrorContains(t, err, "steps not completed: blocked")
+		assert.Equal(t, ir.Aborted, runner.Status(ctx, plan))
 		assert.Equal(t, ir.NodeSucceeded, plan.GetNodeByName(other.Name).State().Status)
 	})
+}
+
+// The agent of an agent DAG decides whether the work is done, so an action left
+// aborted does not end a run that the agent finished as aborted.
+func TestRunnerStatusAgentDAGKeepsAbortedAction(t *testing.T) {
+	t.Parallel()
+
+	node := func(name string, status ir.NodeStatus) *Node {
+		return NodeWithData(NodeData{Step: ir.Step{Name: name}, State: NodeState{Status: status}})
+	}
+	plan, err := NewPlanFromNodes(node(ir.AgentStepName, ir.NodeSucceeded), node("action", ir.NodeAborted))
+	require.NoError(t, err)
+
+	assert.Equal(t, ir.Succeeded, New(&Config{}).Status(context.Background(), plan))
 }
 
 // Descendants reached through inferred build edges are reset at run start,

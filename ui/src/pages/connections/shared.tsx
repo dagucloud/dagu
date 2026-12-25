@@ -64,6 +64,11 @@ export const PROVIDER_LABELS: Record<ConnectionProviderName, string> = {
   [ConnectionProviderName.mcp]: 'MCP server',
   [ConnectionProviderName.model]: 'Model API',
   [ConnectionProviderName.github]: 'GitHub',
+  [ConnectionProviderName.aws]: 'AWS',
+  [ConnectionProviderName.gcp]: 'Google Cloud',
+  [ConnectionProviderName.azure]: 'Microsoft Entra ID',
+  [ConnectionProviderName.vault]: 'HashiCorp Vault',
+  [ConnectionProviderName.oidc]: 'OpenID Connect',
 };
 
 const STATUS_BADGES: Record<

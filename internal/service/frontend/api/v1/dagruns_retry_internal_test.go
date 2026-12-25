@@ -6,39 +6,79 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/computerhost"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 type retryCoordinatorRecorder struct {
 	stubCoordinatorClient
 	dispatched  []*dispatch.DispatchTask
 	dispatchErr error
+	// onDispatch, when set, runs while a dispatch is under way.
+	onDispatch func()
 }
 
 var _ coordinator.Client = (*retryCoordinatorRecorder)(nil)
 
 func (c *retryCoordinatorRecorder) Dispatch(_ context.Context, req dispatch.DispatchRequest) error {
 	c.dispatched = append(c.dispatched, req.Task)
+	if c.onDispatch != nil {
+		c.onDispatch()
+	}
 	return c.dispatchErr
+}
+
+// A worker's run of a DAG file behind links has no other source for the entry
+// that names it.
+func TestDispatchStartSendsIdentityFile(t *testing.T) {
+	t.Parallel()
+	recorder := &retryCoordinatorRecorder{dispatchErr: errors.New("coordinator unavailable")}
+	a := &API{config: &config.Config{}, coordinatorCli: recorder}
+	dag := &ir.DAG{Name: "etl", SourceFile: "/dags/..data-v1/etl.yaml", IdentityFile: "/dags/etl.yaml"}
+	require.ErrorIs(t, a.dispatchStartToCoordinator(t.Context(), dag, startDAGRunOptions{dagRunID: "run-1"}, "", 0), recorder.dispatchErr)
+
+	require.Len(t, recorder.dispatched, 1)
+	wire, err := convert.DispatchTaskToProto(recorder.dispatched[0])
+	require.NoError(t, err)
+	task, err := convert.ProtoToDispatchTask(wire)
+	require.NoError(t, err)
+	assert.Equal(t, dag.SourceFile, task.SourceFile)
+	assert.Equal(t, dag.IdentityFile, task.IdentityFile)
 }
 
 func TestResumeManagedAttemptTargetsOwningWorker(t *testing.T) {
@@ -81,7 +121,7 @@ func TestResumeSubDAGRunDispatchesCheckpointWithRoot(t *testing.T) {
 		defaultExecMode:  config.ExecutionModeLocal,
 	}
 
-	require.NoError(t, a.resumeSubDAGRun(t.Context(), fixture.root, fixture.childID))
+	require.NoError(t, a.resumeSubDAGRunAlone(t.Context(), fixture.root, fixture.childID))
 	require.Len(t, recorder.dispatched, 1)
 	task := recorder.dispatched[0]
 	assert.Equal(t, fixture.childID, task.DAGRunID)
@@ -109,7 +149,7 @@ func TestResumeSubDAGRunDispatchFailureRollsBackChild(t *testing.T) {
 		defaultExecMode:  config.ExecutionModeLocal,
 	}
 
-	err := a.resumeSubDAGRun(t.Context(), fixture.root, fixture.childID)
+	err := a.resumeSubDAGRunAlone(t.Context(), fixture.root, fixture.childID)
 	require.ErrorIs(t, err, dispatchErr)
 	latest, readErr := fixture.childAttempt.ReadStatusUncached(t.Context())
 	require.NoError(t, readErr)
@@ -127,7 +167,7 @@ func TestResumeSubDAGRunLaunchFailureRollsBackChild(t *testing.T) {
 		subCmdBuilder:    launcher.NewSubCmdBuilder(cfg),
 	}
 
-	require.Error(t, a.resumeSubDAGRun(t.Context(), fixture.root, fixture.childID))
+	require.Error(t, a.resumeSubDAGRunAlone(t.Context(), fixture.root, fixture.childID))
 	latest, err := fixture.childAttempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, latest.Status)
@@ -147,7 +187,7 @@ func TestResumeSubDAGRunActiveChild(t *testing.T) {
 			repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
 			a := &API{dagRunRepository: repository}
 
-			err := a.resumeSubDAGRun(t.Context(), root, status.DAGRunID)
+			err := a.resumeSubDAGRunAlone(t.Context(), root, status.DAGRunID)
 			if statusCode == ir.Running {
 				require.ErrorContains(t, err, "not waiting for resume")
 			} else {
@@ -207,9 +247,9 @@ func newStoredChildResumeFixture(t *testing.T) storedChildResumeFixture {
 	return storedChildResumeFixture{repository: repository, root: root, childID: childID, childAttempt: childAttempt}
 }
 
-// A resolved child of a waiting root resumes through a step retry of the
-// root's call step, so a worker continues the child inside the root run.
-func TestResumeResolvedSubDAGRunDispatchesRootPath(t *testing.T) {
+// A child of a waiting root resumes through a step retry of the root's call
+// step, so a worker continues the child inside the root run.
+func TestResumeSubDAGRunDispatchesRootPath(t *testing.T) {
 	t.Parallel()
 	fixture := newStoredWaitingCallFixture(t)
 	recorder := &retryCoordinatorRecorder{}
@@ -220,7 +260,7 @@ func TestResumeResolvedSubDAGRunDispatchesRootPath(t *testing.T) {
 		defaultExecMode:  config.ExecutionModeLocal,
 	}
 
-	require.NoError(t, a.resumeResolvedSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
+	require.NoError(t, a.resumeSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
 	require.Len(t, recorder.dispatched, 1)
 	task := recorder.dispatched[0]
 	assert.Equal(t, fixture.root.ID, task.DAGRunID)
@@ -245,7 +285,7 @@ func TestResumeResolvedSubDAGRunDispatchesRootPath(t *testing.T) {
 // attempt's claim, as a sub-run in the root's process does. A sub-run
 // dispatched on its own has its own claim, even on the root's worker, so its
 // session does not pin the root.
-func TestResumeResolvedSubDAGRunTargetsSessionOwner(t *testing.T) {
+func TestResumeSubDAGRunTargetsSessionOwner(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name       string
@@ -276,7 +316,7 @@ func TestResumeResolvedSubDAGRunTargetsSessionOwner(t *testing.T) {
 				defaultExecMode:  config.ExecutionModeLocal,
 			}
 
-			require.NoError(t, a.resumeResolvedSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
+			require.NoError(t, a.resumeSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate"))
 			require.Len(t, recorder.dispatched, 1)
 			assert.Equal(t, "call-child", recorder.dispatched[0].Step)
 			assert.Equal(t, tt.want, recorder.dispatched[0].TargetWorkerID)
@@ -295,7 +335,7 @@ func rewriteStatus(t *testing.T, attempt dagrun.Attempt, edit func(*ir.DAGRunSta
 	require.NoError(t, attempt.Close(t.Context()))
 }
 
-func TestResumeResolvedSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
+func TestResumeSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
 	t.Parallel()
 	fixture := newStoredWaitingCallFixture(t)
 	dispatchErr := errors.New("coordinator unavailable")
@@ -306,7 +346,7 @@ func TestResumeResolvedSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
 		defaultExecMode:  config.ExecutionModeLocal,
 	}
 
-	err := a.resumeResolvedSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate")
+	err := a.resumeSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate")
 	require.ErrorIs(t, err, dispatchErr)
 	root, err := fixture.rootAttempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
@@ -315,6 +355,257 @@ func TestResumeResolvedSubDAGRunDispatchFailureRollsBackPath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, child.Status)
 	assert.False(t, child.Resume)
+}
+
+// A root that runs takes no child back along its path: the resume is refused
+// with nothing changed.
+func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
+	t.Parallel()
+	fixture := newStoredWaitingCallFixture(t)
+	rewriteStatus(t, fixture.rootAttempt, func(status *ir.DAGRunStatus) { status.Status = ir.Running })
+	recorder := &retryCoordinatorRecorder{}
+	a := &API{
+		dagRunRepository: fixture.repository,
+		config:           &config.Config{},
+		coordinatorCli:   recorder,
+		defaultExecMode:  config.ExecutionModeDistributed,
+	}
+
+	err := a.resumeSubDAGRun(t.Context(), fixture.root, fixture.root, fixture.childID, "gate")
+	require.ErrorIs(t, err, pathresume.ErrRootNotWaiting)
+	assert.Empty(t, recorder.dispatched)
+	child, err := fixture.childAttempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, ir.Waiting, child.Status)
+}
+
+// A session of a child resumes the root, which takes the outcome of the child.
+// It is refused while the root runs, or the root would wait for good, except
+// that a root about to wait on the child gets a moment to. A child whose root
+// has ended resumes alone. All of it holds for a child on a worker too.
+func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
+	t.Parallel()
+	const rootRun, childRun = "root-run", "child-run"
+	for name, tc := range map[string]struct {
+		root      ir.Status
+		workerID  string
+		childEnds time.Duration // How long ago the child started to wait.
+		rootWaits bool          // The root starts to wait during the restart.
+		resumed   string        // The DAG-run that resumes, or "" when refused.
+	}{
+		"RootRuns":              {root: ir.Running, childEnds: time.Hour},
+		"RootOfDispatchedChild": {root: ir.Running, childEnds: time.Hour, workerID: "worker-1"},
+		"RootIsResumed":         {root: ir.Queued},
+		"RootAboutToWait":       {root: ir.Running, workerID: "worker-1", rootWaits: true, resumed: rootRun},
+		"RootHasEnded":          {root: ir.Failed, resumed: childRun},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := newStoredWaitingCallFixture(t)
+			rewriteStatus(t, fixture.rootAttempt, func(status *ir.DAGRunStatus) { status.Status = tc.root })
+			rewriteStatus(t, fixture.childAttempt, func(status *ir.DAGRunStatus) {
+				status.FinishedAt = time.Now().Add(-tc.childEnds).Format(time.RFC3339Nano)
+				status.WorkerID = tc.workerID
+				status.Nodes[0].Status = ir.NodeWaiting
+				status.Nodes[0].AgentSession = &ir.AgentSession{
+					Provider: computerhost.AgentProvider, Generation: 1, State: ir.AgentSessionWaiting,
+				}
+			})
+			recorder := &retryCoordinatorRecorder{}
+			cfg := &config.Config{}
+			a := &API{
+				dagRunRepository: fixture.repository,
+				procRepository:   &manualStepProcRepository{},
+				dagRunMgr:        runtimepkg.NewManager(fixture.repository, nil, cfg),
+				config:           cfg,
+				coordinatorCli:   recorder,
+				defaultExecMode:  config.ExecutionModeDistributed,
+			}
+			var parked sync.WaitGroup
+			if tc.rootWaits {
+				parked.Go(func() {
+					time.Sleep(200 * time.Millisecond)
+					rewriteStatus(t, fixture.rootAttempt, func(status *ir.DAGRunStatus) { status.Status = ir.Waiting })
+				})
+			}
+
+			_, err := a.restartAgentSession(t.Context(), fixture.root, fixture.childID, "gate")
+			parked.Wait()
+
+			if tc.resumed == "" {
+				var apiErr *Error
+				require.ErrorAs(t, err, &apiErr)
+				assert.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+				assert.Empty(t, recorder.dispatched)
+				child, err := fixture.childAttempt.ReadStatusUncached(t.Context())
+				require.NoError(t, err)
+				assert.Equal(t, ir.Waiting, child.Status)
+				assert.Equal(t, ir.NodeWaiting, child.Nodes[0].Status)
+				assert.Equal(t, 1, child.Nodes[0].AgentSession.Generation)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, recorder.dispatched, 1)
+			assert.Equal(t, tc.resumed, recorder.dispatched[0].DAGRunID)
+		})
+	}
+}
+
+// An answer looks up the session of a step under the run that holds the step:
+// the root, a parallel child whose sibling runs the same step, or a child of
+// a child. A session that is gone refuses the answer and is marked unavailable
+// in that run alone. The session of a worker is not looked up on this host, and
+// is gone with the worker.
+func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
+	t.Parallel()
+	const step = "login"
+	root := ir.NewDAGRunRef("root", "root-1")
+	child, sibling, nested := ir.NewDAGRunRef("child", "child-1"), ir.NewDAGRunRef("child", "child-2"), ir.NewDAGRunRef("nested", "nested-1")
+	runs := []ir.DAGRunRef{root, child, sibling, nested}
+	call := func(children ...ir.DAGRunRef) *ir.Node {
+		node := &ir.Node{Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: children[0].Name}}, Status: ir.NodeWaiting}
+		for _, ref := range children {
+			node.SubRuns = append(node.SubRuns, ir.SubDAGRun{DAGRunID: ref.ID, DAGName: ref.Name})
+		}
+		return node
+	}
+	keepsNone := func(ir.DAGRunRef) bool { return false }
+	devtools := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"webSocketDebuggerUrl":"ws://127.0.0.1/devtools/browser/x"}`)
+	}))
+	t.Cleanup(devtools.Close)
+	keepSession := func(t *testing.T, dataDir, provider string, ref ir.DAGRunRef) {
+		t.Helper()
+		deadline := time.Now().Add(time.Hour)
+		if provider == browserhost.AgentProvider {
+			require.NoError(t, browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName)).Save(browserhost.Record{
+				ID: browserhost.RecordID(ref.ID, "", step), State: browserhost.StateDetached, Deadline: deadline, CDPURL: devtools.URL,
+			}))
+			return
+		}
+		require.NoError(t, computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName)).Save(computerhost.Record{
+			DAGRunID: ref.ID, StepName: step, Deadline: deadline,
+		}))
+	}
+
+	for _, provider := range []string{browserhost.AgentProvider, computerhost.AgentProvider} {
+		for name, answered := range map[string]ir.DAGRunRef{"Root": root, "ParallelChild": child, "NestedChild": nested} {
+			for _, tc := range []struct {
+				session string
+				owner   string
+				// keeps reports whether this host keeps the session of ref.
+				keeps       func(ref ir.DAGRunRef) bool
+				dispatchErr error
+				gone        bool
+			}{
+				{session: "Open", keeps: func(ref ir.DAGRunRef) bool { return ref == answered }},
+				{session: "Gone", keeps: func(ref ir.DAGRunRef) bool { return ref != answered }, gone: true},
+				{session: "OnWorker", owner: "worker-1", keeps: keepsNone},
+				{session: "OnLostWorker", owner: "worker-2", keeps: keepsNone, gone: true},
+				{session: "OnWorkerThatRefuses", owner: "worker-1", keeps: keepsNone, dispatchErr: grpcstatus.Error(codes.FailedPrecondition, "no worker"), gone: true},
+			} {
+				t.Run(provider+"/"+name+"/"+tc.session, func(t *testing.T) {
+					t.Parallel()
+					repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+					login := func() *ir.Node {
+						return &ir.Node{Step: ir.Step{Name: step}, Status: ir.NodeWaiting, AgentSession: &ir.AgentSession{
+							Provider: provider, OwnerWorkerID: tc.owner, Generation: 1, State: ir.AgentSessionWaiting,
+							Interactions: []ir.AgentInteraction{{
+								ID: "ask-1", Kind: ir.AgentInteractionQuestion, Status: ir.AgentInteractionPending,
+								Questions: []ir.AgentQuestion{{Question: "Code?", Custom: true}},
+							}},
+						}}
+					}
+					writeWaitingRun(t, repository, root, ir.DAGRunRef{}, login(), call(child, sibling))
+					writeWaitingRun(t, repository, child, root, login())
+					writeWaitingRun(t, repository, sibling, root, login(), call(nested))
+					writeWaitingRun(t, repository, nested, root, login())
+					nestedAttempt, err := repository.FindSubAttempt(t.Context(), root, nested.ID)
+					require.NoError(t, err)
+					rewriteStatus(t, nestedAttempt, func(status *ir.DAGRunStatus) { status.Parent = sibling })
+					cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
+					for _, ref := range runs {
+						if tc.keeps(ref) {
+							keepSession(t, cfg.Paths.DataDir, provider, ref)
+						}
+					}
+					heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(t.TempDir()))
+					require.NoError(t, heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+						WorkerID: "worker-1", LastHeartbeatAt: time.Now().UnixMilli(),
+					}))
+					recorder := &retryCoordinatorRecorder{dispatchErr: tc.dispatchErr}
+					a := &API{
+						dagRunRepository: repository, procRepository: &manualStepProcRepository{},
+						dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), config: cfg, coordinatorCli: recorder,
+						workerHeartbeatStore: heartbeats, defaultExecMode: config.ExecutionModeDistributed,
+					}
+					sessionOf := func(ref ir.DAGRunRef) *ir.AgentSession {
+						attempt, err := repository.FindAttempt(t.Context(), root)
+						if ref != root {
+							attempt, err = repository.FindSubAttempt(t.Context(), root, ref.ID)
+						}
+						require.NoError(t, err)
+						status, err := attempt.ReadStatusUncached(t.Context())
+						require.NoError(t, err)
+						node, err := status.NodeByName(step)
+						require.NoError(t, err)
+						return node.AgentSession
+					}
+					subRunID := ""
+					if answered != root {
+						subRunID = answered.ID
+					}
+
+					answers := [][]string{{"123456"}}
+					response, err := a.respondAgentInteraction(t.Context(), root, subRunID, step, "ask-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers})
+
+					if tc.gone {
+						require.Error(t, err)
+						assert.Equal(t, agentSessionActionConflict, classifyAgentSessionAction(err))
+						if tc.dispatchErr == nil {
+							assert.Empty(t, recorder.dispatched)
+						}
+						for _, ref := range runs {
+							want := ir.AgentSessionWaiting
+							if ref == answered {
+								want = ir.AgentSessionUnavailable
+							}
+							assert.Equal(t, want, sessionOf(ref).State, ref.ID)
+						}
+						return
+					}
+					require.NoError(t, err)
+					assert.True(t, response.Resumed)
+					assert.Equal(t, answers, sessionOf(answered).Interactions[0].Answers)
+					require.Len(t, recorder.dispatched, 1)
+					assert.Equal(t, root.ID, recorder.dispatched[0].DAGRunID)
+				})
+			}
+		}
+	}
+}
+
+// A second answer, as from an old browser tab, is refused once the step has
+// gone on, and leaves the session as it ended.
+func TestAgentAnswerAfterSessionEnded(t *testing.T) {
+	t.Parallel()
+	for name, step := range map[string]ir.NodeStatus{"StepSucceeded": ir.NodeSucceeded, "StepWaitsForApproval": ir.NodeWaiting} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newAgentResumeFixture(t, true, false)
+			sessions := computerhost.NewStore(filepath.Join(f.api.config.Paths.DataDir, computerhost.DataDirName))
+			require.NoError(t, sessions.Delete(f.subRunID, "agent"))
+			node := f.status.Nodes[0]
+			node.Status, node.AgentSession.State = step, ir.AgentSessionSucceeded
+
+			answers := [][]string{{"yes"}}
+			_, err := f.api.respondAgentInteraction(t.Context(), f.root, f.subRunID, "agent", "ask-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers})
+
+			require.Error(t, err)
+			assert.Equal(t, agentSessionActionConflict, classifyAgentSessionAction(err))
+			assert.Equal(t, ir.AgentSessionSucceeded, f.status.Nodes[0].AgentSession.State)
+		})
+	}
 }
 
 type storedWaitingCallFixture struct {
@@ -376,6 +667,87 @@ func (s *detachedAttemptStore) FindSubAttempt(context.Context, ir.DAGRunRef, str
 
 func (s *detachedAttemptStore) FindAttempt(context.Context, ir.DAGRunRef) (dagrun.Attempt, error) {
 	return s.attempt, nil
+}
+
+func TestAttemptRetryAudit(t *testing.T) {
+	for _, tc := range []struct {
+		result      string
+		reply, want int
+	}{
+		{"accepted", http.StatusAccepted, 0},
+		{"rejected", http.StatusConflict, http.StatusConflict},
+		{"unconfirmed", http.StatusAccepted, http.StatusBadGateway},
+		{"refused", 0, http.StatusConflict},
+	} {
+		t.Run(tc.result, func(t *testing.T) {
+			ctx := t.Context()
+			repo := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+			dag := &ir.DAG{Name: "retry", Steps: []ir.Step{{Name: "B"}}}
+			attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			status := ir.NewStatusBuilder(dag).Create("run", ir.Running, 0, time.Now(), ir.WithAttemptID(attempt.ID()))
+			require.NoError(t, attempt.Open(ctx))
+			require.NoError(t, attempt.Write(ctx, status))
+			require.NoError(t, attempt.Close(ctx))
+			cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
+			cfg.Paths.DataDir = t.TempDir()
+			mgr := runtimepkg.NewManager(repo, nil, cfg)
+			store := &restAuditStore{}
+			a := &API{dagRunMgr: mgr, dagRunRepository: repo, config: cfg, auditService: audit.New(store)}
+			client, disconnect := context.WithCancel(ctx)
+			defer disconnect()
+			addr := mgr.SocketAddr(status.DAGRun())
+			request := openapiv1.RetryAttemptRequestObject{
+				Name: "retry", DagRunId: "run", AttemptId: attempt.ID(),
+				Body: &openapiv1.RetryAttemptJSONRequestBody{StepName: "B", FailureId: "first"},
+			}
+			var calls atomic.Int32
+			wantCalls := 1
+			wantResult := tc.result
+			switch tc.result {
+			case "refused":
+				listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: addr, Net: "unix"})
+				require.NoError(t, err)
+				listener.SetUnlinkOnClose(false)
+				require.NoError(t, listener.Close())
+				t.Cleanup(func() { _ = fileutil.Remove(addr) })
+				_, err = os.Lstat(addr)
+				require.NoError(t, err)
+				wantCalls, wantResult = 0, "rejected"
+			default:
+				srv, err := sock.NewServer(addr, func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					assert.Equal(t, "/retry", r.URL.Path)
+					assert.Equal(t, http.MethodPost, r.Method)
+					disconnect()
+					if tc.result == "unconfirmed" {
+						// Truncate the owner's reply after the decision.
+						w.Header().Set("Content-Length", "100")
+					}
+					w.WriteHeader(tc.reply)
+				})
+				require.NoError(t, err)
+				listen := make(chan error, 1)
+				go func() { _ = srv.Serve(ctx, listen) }()
+				require.NoError(t, <-listen)
+				defer func() { require.NoError(t, srv.Shutdown(ctx)) }()
+			}
+			resp, err := a.RetryAttempt(client, request)
+			if tc.want == 0 {
+				require.NoError(t, err)
+				require.IsType(t, openapiv1.RetryAttempt202Response{}, resp)
+			} else {
+				var apiErr *Error
+				require.ErrorAs(t, err, &apiErr)
+				require.Equal(t, tc.want, apiErr.HTTPStatus)
+			}
+			require.EqualValues(t, wantCalls, calls.Load())
+			require.Len(t, store.entries, 1)
+			require.Equal(t, wantResult, store.entries[0].Result)
+			require.Contains(t, store.entries[0].Details, `"failure_id":"first"`)
+			require.Contains(t, store.entries[0].Details, attempt.ID())
+		})
+	}
 }
 
 func TestRetryDAGRun_DispatchesRetryToCoordinator(t *testing.T) {

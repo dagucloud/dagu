@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -83,9 +84,8 @@ func runRestart(ctx *Context, args []string) error {
 		}
 	} else {
 		attempt, err = ctx.Persistence.DAGRunRepository.LatestAttempt(ctx, name, persis.DAGRunLatestAttemptOptions{})
-		// A name the namespace lacks, with no runs, is another namespace's.
-		if _, elsewhere := errors.AsType[*dagElsewhereError](loadErr); elsewhere && errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
-			return loadErr
+		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+			return ctx.noLatestRunError(args[0], name)
 		}
 		if err != nil {
 			return fmt.Errorf("failed to find the latest execution history for DAG %s: %w", name, err)
@@ -242,12 +242,13 @@ func executeDAGWithRunID(
 	dagRunID string,
 	opts runOptions,
 	preparedAttempt dagrun.Attempt,
-) error {
+) (err error) {
 	logFile, err := ctx.OpenLogFile(dag, dagRunID)
 	if err != nil {
 		return fmt.Errorf("failed to initialize log file: %w", err)
 	}
 	defer func() {
+		ctx.runFailed(err, logFile)
 		_ = logFile.Close()
 	}()
 
@@ -263,14 +264,14 @@ func executeDAGWithRunID(
 	}
 
 	dr, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths: []string{filepath.Dir(dag.Location)},
+		SearchPaths: dag.ChildDirs(),
 	})
 	if err != nil {
 		return fmt.Errorf("failed to initialize DAG store: %w", err)
 	}
 
 	as := ctx.runtimeStores()
-	extraEnvs, err := prepareDAGTools(ctx, dag)
+	toolEnvs, err := prepareDAGTools(ctx, dag)
 	if err != nil {
 		return err
 	}
@@ -286,7 +287,7 @@ func executeDAGWithRunID(
 		dr,
 		agent.Options{
 			Dry:                      false,
-			ExtraEnvs:                extraEnvs,
+			ToolEnvs:                 toolEnvs,
 			AttemptID:                agentAttemptID("", preparedAttempt),
 			RunStateStore:            runState,
 			StateStore:               ctx.Persistence.StateStore,
@@ -300,6 +301,7 @@ func executeDAGWithRunID(
 			SecretStore:              as.SecretStore,
 			SecretReferenceResolver:  as.SecretResolver,
 			ConnectionChecker:        as.Connections,
+			IdentitySource:           as.identitySource("local", identity.Run{DAG: dag, ID: dagRunID}),
 			ProfileStore:             as.ProfileStore,
 			ProfileResolver:          as.ProfileResolver,
 			NodeSelector:             as.Nodes,

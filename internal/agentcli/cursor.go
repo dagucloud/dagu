@@ -14,5 +14,9 @@ func init() {
 			Prompt: Prompt{Mode: ir.HarnessPromptModeFlag, Flag: "-p"},
 		},
 		SkillAgent: &SkillAgent{ID: "cursor"},
+		Sandbox: &Sandbox{
+			Unattended: map[string]any{"force": true},
+			Permission: Refusal{"force", "yolo", "autoreview"},
+		},
 	})
 }

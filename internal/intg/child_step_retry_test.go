@@ -5,14 +5,22 @@ package intg_test
 
 import (
 	"fmt"
+	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -175,6 +183,481 @@ steps:
 
 	_, retriedSiblingAttempt := readChildRun(t, th, rootRef, sibling)
 	require.Equal(t, siblingAttempt, retriedSiblingAttempt, "sibling child DAG run was re-executed instead of reused")
+}
+
+func TestRetryParallelChildStep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t)
+	ctx := server.Context
+	for _, scenario := range []struct {
+		name           string
+		initial, final ir.Status
+		downstream     bool
+	}{
+		{"recover", ir.Failed, ir.Succeeded, true},
+		{"incomplete", ir.Failed, ir.Aborted, false},
+		{"partial", ir.PartiallySucceeded, ir.Succeeded, false},
+		{"independent", ir.Failed, ir.Failed, true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			dir := t.TempDir()
+			release := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600)) }
+			defer release("finish")
+			defer release("release")
+			extra, policy := "", ""
+			if scenario.initial == ir.PartiallySucceeded {
+				policy = "    continue_on:\n      failure: true\n"
+			}
+			if scenario.final == ir.Failed {
+				extra = "  - id: independent\n    run: '[ \"${params.ITEM}\" != fail ]'\n"
+			}
+			name := "retry-child-" + scenario.name
+			spec := fmt.Sprintf(`type: graph
+steps:
+  - id: fanout
+    action: dag.run
+    with:
+      dag: child
+    parallel:
+      max_concurrent: 1
+      items:
+        - ITEM: fail
+        - ITEM: hold
+  - id: hold
+    run: while [ ! -f %[1]s/finish ]; do sleep 0.05; done
+---
+name: child
+type: graph
+params:
+  - ITEM: pass
+steps:
+  - id: work
+    run: |
+      echo "${params.ITEM}" >> %[1]s/count
+      if [ "${params.ITEM}" = hold ]; then
+        while [ ! -f %[1]s/release ]; do sleep 0.05; done
+      fi
+      [ "${params.ITEM}" != fail ] || [ -f %[1]s/retry ]
+%[2]s  - id: downstream
+    depends: [work]
+    run: echo "${params.ITEM}" >> %[1]s/downstream
+%[3]s`, test.PosixQuote(dir), policy, extra)
+			server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).ExpectStatus(http.StatusCreated).Send(t)
+			var started api.ExecuteDAG200JSONResponse
+			server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+			root := ir.NewDAGRunRef(name, started.DagRunId)
+			status := func() *ir.DAGRunStatus {
+				a, err := server.DAGRunRepository.FindAttempt(ctx, root)
+				if err != nil {
+					return nil
+				}
+				st, _ := a.ReadStatus(ctx)
+				return st
+			}
+			require.Eventually(t, func() bool {
+				data, _ := os.ReadFile(filepath.Join(dir, "count"))
+				st := status()
+				return string(data) == "fail\nhold\n" && st != nil && len(st.Nodes[0].SubRuns) == 2
+			}, 15*time.Second, 50*time.Millisecond)
+			st := status()
+			target, sibling := st.Nodes[0].SubRuns[0].DAGRunID, st.Nodes[0].SubRuns[1].DAGRunID
+			state, original := readChildRun(t, server.Helper, root, target)
+			require.Equal(t, scenario.initial, state)
+			_, other := readChildRun(t, server.Helper, root, sibling)
+			release("retry")
+			submit := func(failure string, expected int) {
+				server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/attempts/%s/retry", root.Name, root.ID, st.AttemptID), map[string]any{
+					"stepName": "work", "failureId": failure, "child": map[string]any{"parentStep": "fanout", "subDAGRunId": target, "includeDownstream": scenario.downstream},
+				}).ExpectStatus(expected).Send(t)
+			}
+			submit("stale", http.StatusConflict)
+			submit(original, http.StatusAccepted)
+			submit(original, http.StatusConflict)
+			_, queued := readChildRun(t, server.Helper, root, target)
+			require.Equal(t, original, queued)
+			release("release")
+			require.Eventually(t, func() bool {
+				s := status()
+				return s != nil && s.Status == ir.Running && s.Nodes[0].Status != ir.NodeRunning
+			}, 15*time.Second, 50*time.Millisecond)
+			submit(original, http.StatusConflict)
+			release("finish")
+			require.Eventually(t, func() bool {
+				s := status()
+				return s != nil && s.Status == scenario.final
+			}, 15*time.Second, 50*time.Millisecond)
+			submit(original, http.StatusConflict)
+			final := status()
+			require.Equal(t, st.AttemptID, final.AttemptID)
+			state, latest := readChildRun(t, server.Helper, root, target)
+			require.Equal(t, scenario.final, state)
+			require.NotEqual(t, original, latest)
+			_, kept := readChildRun(t, server.Helper, root, sibling)
+			require.Equal(t, other, kept)
+			count, err := os.ReadFile(filepath.Join(dir, "count"))
+			require.NoError(t, err)
+			require.Equal(t, "fail\nhold\nfail\n", string(count))
+			downstream, err := os.ReadFile(filepath.Join(dir, "downstream"))
+			require.NoError(t, err)
+			if scenario.final == ir.Aborted {
+				require.Equal(t, ir.NodeAborted, final.Nodes[0].Status)
+				require.True(t, final.Incomplete)
+				require.Equal(t, "hold\n", string(downstream))
+			} else {
+				require.ElementsMatch(t, []string{"fail", "hold"}, strings.Fields(string(downstream)))
+			}
+			t.Logf("root=%s target=%s->%s sibling=%s starts=%v final=%v", st.AttemptID, original, latest, kept, strings.Fields(string(count)), state)
+		})
+	}
+}
+
+// A step retry inside a child run can leave later steps of that run aborted. The
+// calling step is then aborted, unless its own timeout stopped the child run:
+// that is a failure, as for any child run.
+func TestChildStepRetryLeavesLaterSteps(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for _, tc := range []struct {
+		name     string
+		work     string
+		want     ir.Status
+		wantCall ir.NodeStatus
+		wantErr  string
+	}{
+		{"Incomplete", "exit 0", ir.Aborted, ir.NodeAborted, "steps not completed: call"},
+		{"CallTimesOut", test.ForOS("sleep 30", "Start-Sleep 30"), ir.Failed, ir.NodeFailed, "step timed out"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			th := test.Setup(t)
+			marker := test.ShellPath(filepath.Join(t.TempDir(), "retry-marker"))
+			work := test.ForOS(
+				fmt.Sprintf("if [ ! -f %s ]; then exit 1; fi\n%s", test.PosixQuote(marker), tc.work),
+				fmt.Sprintf("if (-not (Test-Path %s)) { exit 1 }\n%s", test.PowerShellQuote(marker), tc.work),
+			)
+			dag := th.DAG(t, fmt.Sprintf(`steps:
+  - name: call
+    action: dag.run
+    with:
+      dag: child_later_steps
+    timeout_sec: 5
+---
+name: child_later_steps
+type: graph
+steps:
+  - name: work
+    run: |
+%s
+    with:
+      shell: %s
+  - name: later
+    run: "exit 0"
+    depends: [work]
+`, indentCommandBlock(work, 6), test.ForOS("sh", "powershell")))
+
+			first := dag.Agent()
+			first.RunError(t)
+			firstStatus := first.Status(th.Context)
+			rootRef := ir.NewDAGRunRef(dag.Name, firstStatus.DAGRunID)
+			path, _, err := th.DAGRunRepository.ResolveRetryPath(th.Context, rootRef, firstStatus.Nodes[0].SubRuns[0].DAGRunID, "work")
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(marker, []byte("ready"), 0o600))
+
+			retry := dag.Agent(test.WithAgentOptions(agent.Options{
+				RetryTarget: &firstStatus,
+				StepRetry:   path.RootStep(),
+				RetryPath:   path,
+			}))
+			require.ErrorContains(t, retry.Run(th.Context), tc.wantErr)
+			status := retry.Status(th.Context)
+			require.Equal(t, tc.want.String(), status.Status.String())
+			require.Equal(t, tc.wantCall.String(), status.Nodes[0].Status.String())
+			require.Equal(t, tc.want == ir.Aborted, status.Incomplete)
+		})
+	}
+}
+
+// A step that its upstream keeps from starting calls no child, so a step retry
+// leaves it none of the earlier ones.
+func TestStepRetryDropsChildRunsOfBlockedStep(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	th := test.Setup(t)
+	closed := filepath.Join(t.TempDir(), "closed")
+	dag := th.DAG(t, fmt.Sprintf(`shell: %s
+type: graph
+steps:
+  - name: build
+    run: exit 0
+  - name: check
+    depends: build
+    preconditions:
+      - %q
+    run: exit 0
+  - name: call
+    depends: check
+    action: dag.run
+    with:
+      dag: child
+---
+name: child
+steps:
+  - name: work
+    run: exit 0
+`, test.ForOS("sh", "powershell"), absent(closed)))
+	first := dag.Agent()
+	first.RunSuccess(t)
+	status := first.Status(th.Context)
+	require.Len(t, status.Nodes[2].SubRuns, 1)
+
+	require.NoError(t, os.WriteFile(closed, nil, 0o600))
+	retry := dag.Agent(test.WithAgentOptions(agent.Options{
+		RetryTarget: &status, StepRetry: "build", IncludeDownstream: true,
+	}))
+	retry.RunSuccess(t)
+	retried := retry.Status(th.Context)
+	require.Equal(t, ir.NodeSkipped, retried.Nodes[2].Status)
+	require.Empty(t, retried.Nodes[2].SubRuns)
+}
+
+// A step retry that waits for a person resumes in another process, which reads
+// the child runs from the store. A call that then calls no child lists none, so
+// the diagnosis reports its own error and not that of an earlier child.
+func TestResumedStepRetryDropsChildRuns(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	th := test.Command{Helper: server.Helper}
+	dir := t.TempDir()
+	items, closed := filepath.Join(dir, "items"), filepath.Join(dir, "closed")
+	require.NoError(t, os.WriteFile(items, []byte("one"), 0o600))
+	dag := th.DAG(t, fmt.Sprintf(`shell: %s
+type: graph
+steps:
+  - id: build
+    run: %q
+    output: ITEMS
+  - id: gate
+    depends: build
+    action: human.task
+    with:
+      prompt: go
+  - id: fanout
+    depends: gate
+    parallel: ${ITEMS}
+    action: dag.run
+    with:
+      dag: child
+      params: "ITEM=${ITEM}"
+  - id: skipped
+    depends: gate
+    preconditions:
+      - %q
+    action: dag.run
+    with:
+      dag: child
+---
+name: child
+params:
+  - ITEM: none
+steps:
+  - id: work
+    run: exit 1
+`, test.ForOS("sh", "powershell"), test.ForOS(
+		"cat "+test.PosixQuote(test.ShellPath(items)),
+		"Get-Content "+test.PowerShellQuote(items),
+	), absent(closed)))
+	resume := func() {
+		t.Helper()
+		th.RunCommand(t, cmd.HumanTask(), test.CmdTest{Args: []string{"human-task", "complete", "--run-id=run-1", "--step=gate", dag.Name}})
+		require.Error(t, th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=run-1", dag.Location}}))
+	}
+	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id=run-1", dag.Location}})
+	resume()
+
+	require.NoError(t, os.WriteFile(items, nil, 0o600))
+	require.NoError(t, os.WriteFile(closed, nil, 0o600))
+	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=run-1", "--step=build", "--downstream", dag.Location}})
+	resume()
+
+	status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	require.Equal(t, ir.NodeFailed, status.Nodes[2].Status)
+	assert.Empty(t, status.Nodes[2].SubRuns)
+	require.Equal(t, ir.NodeSkipped, status.Nodes[3].Status)
+	assert.Empty(t, status.Nodes[3].SubRuns)
+
+	client := mcp.NewClient(&mcp.Implementation{Name: "retry-test", Version: "1"}, nil)
+	session, err := client.Connect(server.Context, &mcp.StreamableClientTransport{
+		Endpoint:             fmt.Sprintf("http://127.0.0.1:%d/mcp", server.Config.Server.Port),
+		DisableStandaloneSSE: true,
+	}, nil)
+	require.NoError(t, err)
+	defer func() { _ = session.Close() }()
+	res, err := session.CallTool(server.Context, &mcp.CallToolParams{Name: "dagu_read", Arguments: map[string]any{
+		"target": "diagnose", "name": dag.Name, "dagRunId": "run-1",
+	}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%v", res.StructuredContent)
+	failures := res.StructuredContent.(map[string]any)["data"].(map[string]any)["failures"].([]any)
+	require.Len(t, failures, 1)
+	require.Contains(t, failures[0].(map[string]any)["error"], "at least one item")
+}
+
+// absent returns a precondition command that is met while path does not exist.
+func absent(path string) string {
+	return test.ForOS(
+		fmt.Sprintf("test ! -f %s", test.PosixQuote(test.ShellPath(path))),
+		fmt.Sprintf("if (Test-Path %s) { exit 1 }", test.PowerShellQuote(path)),
+	)
+}
+
+func TestMCPAttemptRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t)
+	ctx := server.Context
+	client := mcp.NewClient(&mcp.Implementation{Name: "retry-test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:             fmt.Sprintf("http://127.0.0.1:%d/mcp", server.Config.Server.Port),
+		DisableStandaloneSSE: true,
+	}, nil)
+	require.NoError(t, err)
+	defer func() { _ = session.Close() }()
+
+	dir := t.TempDir()
+	release := func(file string) { require.NoError(t, os.WriteFile(filepath.Join(dir, file), nil, 0600)) }
+	defer release("finish")
+	defer release("release")
+	const name = "mcp-retry"
+	spec := fmt.Sprintf(`type: graph
+steps:
+  - id: root_command
+    run: echo root >> %[1]s/count; test -f %[1]s/fixed
+  - id: fanout
+    action: dag.run
+    with:
+      dag: child
+    parallel:
+      max_concurrent: 1
+      items:
+        - ITEM: fail
+        - ITEM: hold
+  - id: hold
+    run: while [ ! -f %[1]s/finish ]; do sleep 0.05; done
+---
+name: child
+params:
+  - ITEM: pass
+steps:
+  - id: work
+    run: |
+      echo "${params.ITEM}" >> %[1]s/count
+      if [ "${params.ITEM}" = hold ]; then
+        while [ ! -f %[1]s/release ]; do sleep 0.05; done
+      fi
+      test -f %[1]s/fixed
+`, test.PosixQuote(dir))
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).ExpectStatus(http.StatusCreated).Send(t)
+
+	call := func(tool string, args map[string]any, code string) map[string]any {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: tool, Arguments: args})
+		require.NoError(t, err)
+		require.Equal(t, code != "", res.IsError, "%v", res.StructuredContent)
+		out := res.StructuredContent.(map[string]any)
+		if code != "" {
+			require.Equal(t, code, out["code"], "%v", out)
+		}
+		return out
+	}
+	id := call("dagu_execute", map[string]any{"action": "start", "name": name}, "")["dagRunId"]
+	read := func(child any) map[string]any {
+		args := map[string]any{"target": "run", "name": name, "dagRunId": id}
+		if child != nil {
+			args["subRunId"] = child
+		}
+		return call("dagu_read", args, "")["data"].(map[string]any)
+	}
+	wait := func(f func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for !f() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for run: %v", read(nil))
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}
+	wait(func() bool {
+		data, _ := os.ReadFile(filepath.Join(dir, "count"))
+		return strings.Contains(string(data), "hold") && read(nil)["steps"].([]any)[0].(map[string]any)["failureId"] != nil
+	})
+	failureOf := func(child any) any {
+		return read(child)["steps"].([]any)[0].(map[string]any)["failureId"]
+	}
+	root := read(nil)
+	steps := root["steps"].([]any)
+	command, parent := steps[0].(map[string]any), steps[1].(map[string]any)
+	children := parent["subRuns"].([]any)
+	target, sibling := children[0].(map[string]any)["dagRunId"], children[1].(map[string]any)["dagRunId"]
+	child, other := read(target), read(sibling)
+	require.NotEmpty(t, command["failureId"])
+	require.NotEmpty(t, failureOf(target))
+	release("fixed")
+	rootArgs := map[string]any{"action": "retry", "name": name, "dagRunId": id, "stepName": command["name"], "attemptId": root["attemptId"], "failureId": command["failureId"]}
+	childArgs := maps.Clone(rootArgs)
+	childArgs["stepName"], childArgs["failureId"] = "work", failureOf(target)
+	childArgs["parentStep"], childArgs["subDAGRunId"] = parent["name"], target
+	childArgs["includeDownstream"] = true
+	for _, args := range []map[string]any{rootArgs, childArgs} {
+		for _, field := range []string{"attemptId", "failureId"} {
+			stale := maps.Clone(args)
+			stale[field] = "stale"
+			call("dagu_execute", stale, "conflict")
+		}
+		result := call("dagu_execute", args, "")
+		require.Equal(t, true, result["accepted"])
+		t.Logf("accepted %v attempt=%v failure=%v child=%v", args["stepName"], result["attemptId"], args["failureId"], args["subDAGRunId"])
+		call("dagu_execute", args, "conflict")
+	}
+	require.Equal(t, child["attemptId"], read(target)["attemptId"])
+	release("release")
+	wait(func() bool {
+		return read(nil)["steps"].([]any)[1].(map[string]any)["status"] == float64(ir.NodeSucceeded)
+	})
+	call("dagu_execute", childArgs, "conflict")
+	require.Nil(t, failureOf(target))
+	release("finish")
+	wait(func() bool { return read(nil)["status"] == float64(ir.Succeeded) })
+	for _, args := range []map[string]any{rootArgs, childArgs} {
+		call("dagu_execute", args, "conflict")
+	}
+	require.Equal(t, root["attemptId"], read(nil)["attemptId"])
+	require.NotEqual(t, child["attemptId"], read(target)["attemptId"])
+	require.Equal(t, other["attemptId"], read(sibling)["attemptId"])
+	count, err := os.ReadFile(filepath.Join(dir, "count"))
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"root", "root", "fail", "fail", "hold"}, strings.Fields(string(count)))
+	t.Logf("run=%v child=%v sibling=%v succeeded starts=%v", id, read(target)["attemptId"], other["attemptId"], strings.Fields(string(count)))
+	ordinary := map[string]any{"action": "retry", "name": name, "dagRunId": id, "stepName": "root_command", "dryRun": true}
+	preview := call("dagu_execute", ordinary, "")
+	require.NotEmpty(t, preview["retryPlan"])
+	require.Equal(t, root["attemptId"], read(nil)["attemptId"])
+	delete(ordinary, "dryRun")
+	call("dagu_execute", ordinary, "")
+	wait(func() bool {
+		latest := read(nil)
+		return latest["attemptId"] != root["attemptId"] && latest["status"] == float64(ir.Succeeded)
+	})
+	after, err := os.ReadFile(filepath.Join(dir, "count"))
+	require.NoError(t, err)
+	require.Equal(t, string(count)+"root\n", string(after))
+	t.Logf("preview unchanged, explicit retry succeeded attempt=%v", read(nil)["attemptId"])
 }
 
 // readChildRun returns the status and latest attempt ID of a child DAG run.

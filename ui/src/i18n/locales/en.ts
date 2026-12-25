@@ -3,11 +3,15 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
+import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
+import { sandboxMessages } from '@/pages/sandboxes/messages';
+import { terminalMessages } from '@/features/terminal/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -321,6 +325,8 @@ export const baseEnglish = {
   Apply: 'Apply',
   Approval: 'Approval',
   Approve: 'Approve',
+  'Approve: {step}': 'Approve: {step}',
+  'Approving...': 'Approving...',
   'Approved by:': 'Approved by:',
   'Are you sure you want to': 'Are you sure you want to',
   'Are you sure you want to delete': 'Are you sure you want to delete',
@@ -495,6 +501,7 @@ export const baseEnglish = {
   'Copy message': 'Copy message',
   'Copy URL': 'Copy URL',
   'Copy value': 'Copy value',
+  'Copy value for {name}': 'Copy value for {name}',
   'Copy YAML': 'Copy YAML',
   'Correlation ID': 'Correlation ID',
   'CPU Usage': 'CPU Usage',
@@ -564,6 +571,7 @@ export const baseEnglish = {
   'DAGRun is queued for execution': 'DAGRun is queued for execution',
   'Execution was aborted': 'Execution was aborted',
   'Waiting for manual action': 'Waiting for manual action',
+  'Waiting for a worker': 'Waiting for a worker',
   'Execution was rejected': 'Execution was rejected',
   Workflow: 'Workflow',
   DAGs: 'DAGs',
@@ -669,8 +677,9 @@ export const baseEnglish = {
     'Double-click: Navigate to sub dagRun',
   Download: 'Download',
   'Download full log': 'Download full log',
-  'Downstream steps keep their current status.':
-    'Downstream steps keep their current status.',
+  'Could not request download': 'Could not request download',
+  'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.':
+    'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.',
   'Due now': 'Due now',
   Duration: 'Duration',
   'Duration:': 'Duration:',
@@ -715,6 +724,7 @@ export const baseEnglish = {
     'Enter a path for the new Wiki page. Use / for directories.',
   'Enter a search term and press Enter or click Search':
     'Enter a search term and press Enter or click Search',
+  'Enter {field}': 'Enter {field}',
   'Enter a custom run ID': 'Enter a custom run ID',
   'Enter your license or trial key to activate Dagu features. You can obtain a key from':
     'Enter your license or trial key to activate Dagu features. You can obtain a key from',
@@ -747,6 +757,8 @@ export const baseEnglish = {
   Examples: 'Examples',
   'Execute permission is required to answer or restart this session.':
     'Execute permission is required to answer or restart this session.',
+  'Execute permission is required to act on this approval.':
+    'Execute permission is required to act on this approval.',
   'Execute permission is required to complete this task.':
     'Execute permission is required to complete this task.',
   Execution: 'Execution',
@@ -770,6 +782,9 @@ export const baseEnglish = {
   failed: 'failed',
   Failed: 'Failed',
   'Failed audit entries': 'Failed audit entries',
+  'Failed to approve step': 'Failed to approve step',
+  'Failed to reject the run': 'Failed to reject the run',
+  'Failed to retry step': 'Failed to retry step',
   'Failed to load DAG run details': 'Failed to load DAG run details',
   'Failed to load DAG spec:': 'Failed to load DAG spec:',
   'Failed to load data': 'Failed to load data',
@@ -875,6 +890,12 @@ export const baseEnglish = {
   '{count} match shown': '{count} match shown',
   '{count} matches shown': '{count} matches shown',
   'Pulled {synced}, removed {deleted}': 'Pulled {synced}, removed {deleted}',
+  'Suspended, as renames of a suspended DAG: {names}':
+    'Suspended, as renames of a suspended DAG: {names}',
+  'Not suspended, since another DAG has the new name of a suspended DAG: {names}':
+    'Not suspended, since another DAG has the new name of a suspended DAG: {names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.',
   'Published {item}': 'Published {item}',
   'Published {count} item': 'Published {count} item',
   'Published {count} items': 'Published {count} items',
@@ -1341,6 +1362,7 @@ export const baseEnglish = {
   'Lifecycle handlers': 'Lifecycle handlers',
   'Copy run ID': 'Copy run ID',
   'Run ID copied to clipboard': 'Run ID copied to clipboard',
+  'Please fill in all required fields': 'Please fill in all required fields',
   'Please check the following errors:': 'Please check the following errors:',
   pollers: 'pollers',
   Port: 'Port',
@@ -1418,6 +1440,7 @@ export const baseEnglish = {
   rejected: 'rejected',
   Rejected: 'Rejected',
   'Rejected by:': 'Rejected by:',
+  'Rejecting...': 'Rejecting...',
   'Rejection reason (optional)': 'Rejection reason (optional)',
   'Relative path without .md extension. Use / for directories.':
     'Relative path without .md extension. Use / for directories.',
@@ -1877,6 +1900,8 @@ export const baseEnglish = {
   'Resize step details': 'Resize step details',
   'Maximize panel': 'Maximize panel',
   'Restore panel': 'Restore panel',
+  'Full screen': 'Full screen',
+  'Exit full screen': 'Exit full screen',
   'Resize sub-run view': 'Resize sub-run view',
   'Resize workflow view': 'Resize workflow view',
   'Cmd/Ctrl+Click for new tab': 'Cmd/Ctrl+Click for new tab',
@@ -1924,9 +1949,19 @@ export const baseEnglish = {
   'Retry loading more': 'Retry loading more',
   'Retry queue': 'Retry queue',
   'Retry request accepted': 'Retry request accepted',
+  'Blocked steps can start once their dependencies are satisfied.':
+    'Blocked steps can start once their dependencies are satisfied.',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.',
+  'Retry not confirmed. Check the run before trying again.':
+    'Retry not confirmed. Check the run before trying again.',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'This retry is no longer available. Close this dialog and check the run.',
+  'Step retry accepted': 'Step retry accepted',
   'Retry scope': 'Retry scope',
   'Retry selected': 'Retry selected',
   'Retry step': 'Retry step',
+  'Retry: {step}': 'Retry: {step}',
   'Retry this step?': 'Retry this step?',
   'Retry unavailable while the DAG run is running.':
     'Retry unavailable while the DAG run is running.',
@@ -2257,6 +2292,10 @@ export const baseEnglish = {
     'This scope uses the next configured parent route.',
   'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.':
     'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.',
+  'Runs this step again, then waits for approval again.':
+    'Runs this step again, then waits for approval again.',
+  'Runs {step} and every step that depends on it again, then waits for approval again.':
+    'Runs {step} and every step that depends on it again, then waits for approval again.',
   'This step and all downstream steps': 'This step and all downstream steps',
   'This step only': 'This step only',
   'This webhook currently accepts the existing token only. HMAC signing is off until you enable it.':
@@ -2651,7 +2690,7 @@ export const baseEnglish = {
   'Reschedule {count} Run': 'Reschedule {count} Run',
   'Reschedule {count} Runs': 'Reschedule {count} Runs',
   'Reset Password for {username}': 'Reset Password for {username}',
-  'Resolved during a run ({count})': 'Resolved during a run ({count})',
+  'May resolve during a run ({count})': 'May resolve during a run ({count})',
   'Retry {count} Run': 'Retry {count} Run',
   'Retry {count} Runs': 'Retry {count} Runs',
   'Reuse previous output for {step}': 'Reuse previous output for {step}',
@@ -2664,6 +2703,10 @@ export const baseEnglish = {
   'Step references its own output': 'Step references its own output',
   'Sibling Properties ({count})': 'Sibling Properties ({count})',
   'Step id does not exist': 'Step id does not exist',
+  'Step property does not exist': 'Step property does not exist',
+  'Param is not declared': 'Param is not declared',
+  'Step does not depend on the referenced step':
+    'Step does not depend on the referenced step',
   'Supporting files': 'Supporting files',
   'A2A publishing file': 'A2A publishing file',
   'A2A publishing files': 'A2A publishing files',
@@ -3002,8 +3045,8 @@ export const baseEnglish = {
   'Run status': 'Run status',
   'Error messages': 'Error messages',
   'Dagu sends no telemetry.': 'Dagu sends no telemetry.',
-  'Get an email when a workflow fails or this server goes down. Free for one server.':
-    'Get an email when a workflow fails or this server goes down. Free for one server.',
+  'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.':
+    'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.',
   'Remote MCP through Dagu Cloud': 'Remote MCP through Dagu Cloud',
   'Remote MCP': 'Remote MCP',
   'Remote MCP role': 'Remote MCP role',
@@ -3035,8 +3078,8 @@ export const baseEnglish = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     "Dagu Cloud emails alerts to the workspace's owners and admins.",
   'Dagu Cloud alerts': 'Dagu Cloud alerts',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
+    'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3228,12 +3271,35 @@ export const baseEnglish = {
   'Action required': 'Action required',
   'An agent is waiting for an answer.': 'An agent is waiting for an answer.',
   Send: 'Send',
-  'End chat': 'End chat',
-  'Write a message': 'Write a message',
-  'Waiting for the reply': 'Waiting for the reply',
   'Message to {step}': 'Message to {step}',
-  'The agent is answering.': 'The agent is answering.',
   'The chat has ended.': 'The chat has ended.',
+  'Continue to {step}': 'Continue to {step}',
+  Continue: 'Continue',
+  'Finish chat': 'Finish chat',
+  'Ask for a change': 'Ask for a change',
+  'Back to chat': 'Back to chat',
+  'Back to approval': 'Back to approval',
+  'You cannot come back to the chat after this.': 'You cannot come back to the chat after this.',
+  'The chat goes on with your message.': 'The chat goes on with your message.',
+  'Finish without answering': 'Finish without answering',
+  'The last reply is the result of this step.': 'The last reply is the result of this step.',
+  'The last reply becomes {output}.': 'The last reply becomes {output}.',
+  'You can send the next message after the reply.': 'You can send the next message after the reply.',
+  'The agent continues after your answer.': 'The agent continues after your answer.',
+  'Answer the question': 'Answer the question',
+  'Or ask for a change': 'Or ask for a change',
+  'Working on the reply': 'Working on the reply',
+  'Message saved. Waits for a worker': 'Message saved. Waits for a worker',
+  'Message saved. Waits for a worker with {selector}':
+    'Message saved. Waits for a worker with {selector}',
+  'Step prompt': 'Step prompt',
+  'System prompt': 'System prompt',
+  'Tool result': 'Tool result',
+  '{count} tokens': '{count} tokens',
+  '{step} continues the conversation': '{step} continues the conversation',
+  '{step} is waiting for your reply.': '{step} is waiting for your reply.',
+  'Chat: {step}': 'Chat: {step}',
+  Reply: 'Reply',
   'Failed to send the message': 'Failed to send the message',
   'Failed to end the chat': 'Failed to end the chat',
   'Execute permission is required to chat with this step.':
@@ -3290,7 +3356,7 @@ export const baseEnglish = {
   'Dagu Cloud': 'Dagu Cloud',
   'Notification channel': 'Notification channel',
   'Local MCP': 'Local MCP',
-  'Free for one server': 'Free for one server',
+  'Free for up to 3 servers': 'Free for up to 3 servers',
   'Paid plan or trial': 'Paid plan or trial',
   'Watches this server from outside: alerts when it goes down or a workflow fails.':
     'Watches this server from outside: alerts when it goes down or a workflow fails.',
@@ -3628,15 +3694,19 @@ export const english = {
   ...workspaceMessages.en,
   ...backfillMessages.en,
   ...addWorkerMessages.en,
+  ...workerScreenMessages.en,
   ...mcpClientMessages.en,
   ...nodeTestMessages.en,
   ...workerNodeMessages.en,
   ...workerAdminMessages.en,
   ...inventoryMessages.en,
   ...connectionMessages.en,
+  ...identityMessages.en,
   ...namespaceMessages.en,
   ...libraryMessages.en,
   ...skillMessages.en,
+  ...sandboxMessages.en,
+  ...terminalMessages.en,
   ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;

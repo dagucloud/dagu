@@ -299,6 +299,27 @@ func TestDAGRunUpdateEventIDIncludesRecordedAt(t *testing.T) {
 	assert.NotEqual(t, first, second)
 }
 
+// A retry that fails before it starts fails the attempt that it was queued on
+// again.
+func TestNewDAGRunEventIdentifiesFailedOccurrences(t *testing.T) {
+	t.Parallel()
+
+	status := &ir.DAGRunStatus{
+		Name:      "briefing",
+		DAGRunID:  "run-1",
+		AttemptID: "attempt-1",
+		Status:    ir.Failed,
+	}
+	first := NewDAGRunEvent(Source{Service: SourceServiceScheduler}, TypeDAGRunFailed, status, nil)
+
+	status.QueuedAt = "2026-04-23T01:02:03Z"
+	requeued := NewDAGRunEvent(Source{Service: SourceServiceScheduler}, TypeDAGRunFailed, status, nil)
+	repeated := NewDAGRunEvent(Source{Service: SourceServiceServer}, TypeDAGRunFailed, status, nil)
+
+	assert.NotEqual(t, first.ID, requeued.ID)
+	assert.Equal(t, requeued.ID, repeated.ID)
+}
+
 func TestNewDAGRunEventIdentifiesWaitingOccurrences(t *testing.T) {
 	t.Parallel()
 

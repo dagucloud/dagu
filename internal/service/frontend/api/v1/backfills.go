@@ -82,7 +82,7 @@ func (a *API) SubmitBackfill(ctx context.Context, request api.SubmitBackfillRequ
 	result, err := a.backfillService(store).Submit(ctx, backfill.SubmitRequest{
 		Plan:     planReq,
 		Options:  options,
-		DAGFile:  dag.Location,
+		DAGFile:  dag.SubjectFile(),
 		Actor:    triggerActorFromContext(ctx),
 		DryRun:   dryRun,
 		Revision: valueOf(body.Revision),

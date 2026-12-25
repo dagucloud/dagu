@@ -127,6 +127,16 @@ Rules:
   the caller's directory as named joined with the child's path below it,
   such as `workflows/etl/daily.yaml`; for a child elsewhere it is its
   absolute path.
+- A DAG name that finds no file in the DAGs directory is an invalid file:
+  `no workflow named <name> exists in <dags_dir>. Did you mean "<near>"? Run
+  "dagu ls" to list workflows`. `<near>` is an argument that finds the DAG
+  whose name, or whose file's name, is closest to `<name>` by the rule for an
+  unknown field below, and `, which defines <dag>` follows it when it is not
+  that name. The question is left out when no DAG is that close. For the name
+  of a DAG whose file has another name, the error names that file instead. A
+  path that finds no file is reported as a workflow file that does not exist.
+  `dagu start`, and every other command that loads the DAG it is given, fails
+  with the same text.
 - An error or warning whose text spans lines continues on lines indented by
   seven spaces, so they align with `<file>`, without blank lines.
 - Validation failures must not print command usage text.
@@ -172,8 +182,39 @@ Unknown fields:
   swap of two adjacent characters as one edit, when that distance is at
   most 2 and at most a third of the length of `<key>`. Of keys at the same
   distance, the first in lexicographic order is named. No hint follows when
-  no key is that close.
+  no key is that close, or `<key>` is longer than 255 bytes.
 - In a file of one document, an error does not name the document.
+
+Errors of a step:
+
+- An error of a step or a handler starts with `<location>: `, unless its text
+  names the step, as the error of an unknown `depends` does:
+  `Step "fetch": field 'with': with.method is required`.
+- A step in the body of a `foreach` follows the step that holds it:
+  `Step "each" foreach: Step "fetch": unknown action "http.reqest"`.
+
+Unknown names:
+
+- An unknown name gets the hint of the closest name, by the rule for the
+  closest field above. The hint follows the error after a period.
+- An `action` that names no action is reported as
+  `<location>: unknown action "<name>"`. The hint names a built-in or custom
+  action: `Step "fetch": unknown action "http.reqest". Did you mean "http.request"?`
+- A `type` that is the name of an action is reported as
+  `<location>: unknown type "<name>". Use action: <name>`.
+- A `provider` of `harness.run` that names no provider is reported as
+  `<location> with: unknown provider "<name>"`.
+- When `with` lacks a key that its action requires and has a key close to it,
+  the error is the unknown field error of that key, not the missing key:
+  `Step "fetch" with: unknown field "metod". Did you mean "method"?`
+- An error of a step that `depends`, `rewind_to`, or a route names and that
+  does not exist names the step or router with the reference. The hint names a
+  step, by name or id, that the field can reference: for `depends`, neither
+  the step itself nor one that depends on it.
+
+A validation error that ends with the value at fault, as in `(value: <value>)`,
+leaves out a value that is or holds a map, such as the `with` of a step, since
+its entries can be secrets.
 
 Color:
 
@@ -200,15 +241,21 @@ Color:
 
 Rules:
 
-- The entrypoint document must not define `name`. `dagu validate` rejects one.
-  Commands that run a DAG accept it and use it as the DAG name, so DAGs
-  written before this rule keep running.
+- The entrypoint document must not define `name`. Commands that run a DAG
+  accept it and use it as the DAG name.
 - Every later document must define `name`.
 - Later document names identify local sub-DAGs inside the same YAML file.
 - Later documents are not executed by `dagu start` unless an execution spec references them as sub-DAGs.
 - DAG document names must be unique inside one YAML file.
 - Every document must contain `steps`.
 - `steps` must be a non-empty sequence.
+- `dagu validate` rejects a file that breaks one of these rules. Loading
+  accepts an entrypoint document that defines `name`, an empty document, and
+  `steps` that are missing, empty, or a mapping, so DAGs written before these
+  rules keep running.
+- The REST API and the web editor save what loads. The MCP tool `dagu_change`
+  rejects what `dagu validate` rejects, except a rule that the stored DAG
+  breaks already ([Spec 022](022-mcp-change-tool.md)).
 
 ## Root fields
 

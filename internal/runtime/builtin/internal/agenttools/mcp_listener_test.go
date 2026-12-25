@@ -56,7 +56,8 @@ func TestMCPListenerDropsCLIInputs(t *testing.T) {
 }
 
 // The listener gives the CLI only the tools of the gateway: it lists the
-// offered tools and says that the list does not change, passes a call to the
+// offered tools, for the CLI alone to cache, and says that the list does not
+// change, passes a call to the
 // policy of the gateway, which refuses a write tool outside unattended and a
 // name that it does not offer, and refuses any request other than for tools.
 func TestMCPListenerTools(t *testing.T) {
@@ -75,6 +76,9 @@ func TestMCPListenerTools(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, tools.Tools, 2)
 	assert.Equal(t, "docs__search", tools.Tools[0].Name)
+	// Protocol 2026-07-28 requires cacheScope, and a client such as Claude
+	// Code rejects a list without a valid one.
+	assert.Equal(t, "private", tools.CacheScope)
 
 	text := func(result *mcpsdk.CallToolResult) string {
 		require.Len(t, result.Content, 1)

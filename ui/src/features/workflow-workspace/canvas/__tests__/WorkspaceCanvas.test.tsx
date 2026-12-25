@@ -40,6 +40,7 @@ import { useWorkspaceUrl } from '../../state/workspaceUrl';
 import { RIGHT_COLUMN_KEY } from '../useRightColumn';
 import { YAML_PANEL_OPEN_KEY } from '../useYamlPanelMemory';
 import { WorkspaceCanvas } from '../WorkspaceCanvas';
+import { ChatPanelProvider } from '../ChatPanelContext';
 import {
   useWorkspaceEditor,
   WorkspaceEditorProvider,
@@ -161,6 +162,10 @@ vi.mock('../../step/StepPanel', () => ({
       </aside>
     );
   },
+}));
+// The chat has its own tests: a field that holds a draft.
+vi.mock('@/features/dags/components/chat-history/ChatStepConversation', () => ({
+  ChatStepConversation: () => <input aria-label="chat draft" />,
 }));
 // The snapshot has its own tests: a stand-in with the Back button.
 vi.mock('../../executions/RunSnapshotCanvas', () => ({
@@ -464,12 +469,14 @@ function renderCanvas(url = '/dags/example.yaml') {
                 path={path}
                 element={
                   <WorkspaceEditorProvider>
-                    <LocationProbe />
-                    <EditorProbe />
-                    <WorkspaceCanvas
-                      fileName="example.yaml"
-                      dagData={dagData}
-                    />
+                    <ChatPanelProvider>
+                      <LocationProbe />
+                      <EditorProbe />
+                      <WorkspaceCanvas
+                        fileName="example.yaml"
+                        dagData={dagData}
+                      />
+                    </ChatPanelProvider>
                   </WorkspaceEditorProvider>
                 }
               />
@@ -941,6 +948,33 @@ describe('WorkspaceCanvas', () => {
       expect(location()).not.toHaveTextContent('ndv=');
       expect(props().ndv?.state).toBe('docked');
       expect(column()).toHaveAttribute('data-tab', 'yaml');
+    });
+
+    it('opens the chat of a clicked step that waits for a reply and keeps its draft', () => {
+      localStorage.setItem(RIGHT_COLUMN_KEY, 'yaml');
+      const node = {
+        step: { name: 'extract', chat: true },
+        status: NodeStatus.Waiting,
+      };
+      ws.run = {
+        ...(ws.run as WorkspaceRunValue),
+        details: { name: 'example', status: Status.Waiting, nodes: [node] },
+        nodeByStep: new Map([['extract', node]]),
+      };
+      renderCanvas();
+      act(() => props().onStepClick?.('extract', AT));
+      expect(column()).toHaveAttribute('data-tab', 'chat');
+
+      fireEvent.change(screen.getByLabelText('chat draft'), {
+        target: { value: 'half a reply' },
+      });
+      fireEvent.click(within(column()).getByRole('tab', { name: 'YAML' }));
+      expect(column()).toHaveAttribute('data-tab', 'yaml');
+      fireEvent.click(
+        within(column()).getByRole('tab', { name: 'Chat: extract' })
+      );
+      expect(column()).toHaveAttribute('data-tab', 'chat');
+      expect(screen.getByLabelText('chat draft')).toHaveValue('half a reply');
     });
 
     it('opens a link to the YAML panel in the YAML tab', () => {

@@ -69,6 +69,7 @@ import { StepForeach, isForeachStep } from './StepForeach';
 import { stepLogPageURL } from './StepLogPane';
 import type { StepRunTarget } from './StepRunView';
 import { StepOutputRows } from './StepOutputRows';
+import { StepSandbox } from './StepSandbox';
 import { StepSubRuns } from './StepSubRuns';
 import {
   allSubRunsOf,
@@ -765,6 +766,7 @@ export function StepFacts({
 
       <ErrorCards node={node} />
       <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
+      {node.sandbox && <StepSandbox node={node} sandbox={node.sandbox} />}
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />
@@ -801,18 +803,24 @@ export function StepFacts({
       {hasActions && (
         <div className="flex flex-wrap gap-2">
           {gates.retry && (
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              title={gates.reason}
-              onClick={() => actions.retryStep(node.step.name)}
+            // A disabled button shows no title of its own.
+            <span
+              className="inline-flex"
+              title={gates.reason && ts(gates.reason)}
             >
-              <RotateCcw aria-hidden="true" />
-              {failedNodes > 0
-                ? ts('Retry failed nodes ({count})', { count: failedNodes })
-                : ts('Retry step')}
-            </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                disabled={gates.retryDisabled}
+                onClick={() => actions.retryStep(node.step.name)}
+              >
+                <RotateCcw aria-hidden="true" />
+                {failedNodes > 0
+                  ? ts('Retry failed nodes ({count})', { count: failedNodes })
+                  : ts('Retry step')}
+              </Button>
+            </span>
           )}
           {gates.setStatus && (
             <Button

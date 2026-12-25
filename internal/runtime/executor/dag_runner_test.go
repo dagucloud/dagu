@@ -86,6 +86,32 @@ func TestNewSubDAGExecutor_LocalDAG(t *testing.T) {
 	assert.NoFileExists(t, executor.tempFile)
 }
 
+// A parent that runs from a copy of its file keeps the file as its source, but
+// its local DAGs were loaded from the copy. The child came from the file too.
+func TestNewSubDAGExecutor_LocalDAGSource(t *testing.T) {
+	t.Parallel()
+
+	for name, tt := range map[string]struct{ parent, want string }{
+		"File":   {"/dags/etl/daily.yaml", "/dags/etl/daily.yaml"},
+		"Inline": {"", "/tmp/copy/daily.yaml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := runctx.WithContext(t.Context(), runctx.Context{DAG: &ir.DAG{
+				Name:       "daily",
+				SourceFile: tt.parent,
+				LocalDAGs: map[string]*ir.DAG{
+					"child": {Name: "child", SourceFile: "/tmp/copy/daily.yaml", YamlData: []byte("name: child\nsteps:\n  - run: ls")},
+				},
+			}})
+			executor, err := NewSubDAGExecutor(ctx, "child")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = executor.Cleanup(ctx) })
+			assert.Equal(t, tt.want, executor.DAG.SourceFile)
+		})
+	}
+}
+
 func TestNewSubDAGExecutor_RegularDAG(t *testing.T) {
 	t.Parallel()
 

@@ -20,9 +20,8 @@ import (
 )
 
 const (
-	// pacEvalTimeout bounds loading the PAC script and each call to it,
-	// DNS lookups included.
-	pacEvalTimeout = 2 * time.Second
+	// pacLookupTimeout bounds each DNS lookup the PAC helpers make.
+	pacLookupTimeout = 2 * time.Second
 	// pacCacheTTL is how long the routes found for a URL are reused.
 	pacCacheTTL = time.Minute
 	// pacMaxCallStackSize bounds the script's recursion.
@@ -57,7 +56,9 @@ type pacEnv struct {
 	lookup     func(ctx context.Context, host string) ([]netip.Addr, error)
 	localAddrs func() []netip.Addr
 	now        func() time.Time
-	timeout    time.Duration
+	// lookupTimeout bounds each lookup; a name that does not resolve in
+	// time is unresolvable.
+	lookupTimeout time.Duration
 }
 
 func systemPACEnv() pacEnv {
@@ -65,9 +66,9 @@ func systemPACEnv() pacEnv {
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
-		localAddrs: localAddresses,
-		now:        time.Now,
-		timeout:    pacEvalTimeout,
+		localAddrs:    localAddresses,
+		now:           time.Now,
+		lookupTimeout: pacLookupTimeout,
 	}
 }
 
@@ -96,9 +97,10 @@ type pacResult struct {
 	skipped []string
 }
 
-// newPACEvaluator loads script. An empty script routes everything directly;
-// a script that fails to load returns an error.
-func newPACEvaluator(script string, env pacEnv) (*pacEvaluator, error) {
+// newPACEvaluator loads script, which runs until it ends or ctx does. An
+// empty script routes everything directly; a script that fails to load
+// returns an error.
+func newPACEvaluator(ctx context.Context, script string, env pacEnv) (*pacEvaluator, error) {
 	e := &pacEvaluator{env: env, cache: map[string]pacCacheEntry{}}
 	if strings.TrimSpace(script) == "" {
 		return e, nil
@@ -110,7 +112,7 @@ func newPACEvaluator(script string, env pacEnv) (*pacEvaluator, error) {
 			return nil, err
 		}
 	}
-	if _, err := e.guard(context.Background(), func() (goja.Value, error) { return e.vm.RunString(script) }); err != nil {
+	if _, err := e.guard(ctx, func() (goja.Value, error) { return e.vm.RunString(script) }); err != nil {
 		return nil, err
 	}
 	for _, name := range []string{"FindProxyForURLEx", "FindProxyForURL"} {
@@ -122,8 +124,9 @@ func newPACEvaluator(script string, env pacEnv) (*pacEvaluator, error) {
 	return nil, errNoFindProxy
 }
 
-// routes returns the routes for rawURL, whose host is host. A script that
-// fails routes directly.
+// routes returns the routes for rawURL, whose host is host. As in Chrome,
+// the script runs until it answers, however long the host takes, or until
+// ctx ends. A script that fails routes directly.
 func (e *pacEvaluator) routes(ctx context.Context, rawURL, host string) pacResult {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -172,14 +175,11 @@ func (e *pacEvaluator) evaluateLocked(ctx context.Context, rawURL, host string) 
 	return value.String(), nil
 }
 
-// guard runs fn on the script's runtime, interrupting it after the
-// evaluation timeout or when ctx ends.
+// guard runs fn on the script's runtime, interrupting it when ctx ends.
 func (e *pacEvaluator) guard(ctx context.Context, fn func() (goja.Value, error)) (goja.Value, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, e.env.timeout)
-	defer cancel()
 	e.ctx = ctx
 	done, stopped := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -347,7 +347,9 @@ func (e *pacEvaluator) resolve(host string) []netip.Addr {
 	if host == "" || e.ctx == nil {
 		return nil
 	}
-	addrs, err := e.env.lookup(e.ctx, host)
+	ctx, cancel := context.WithTimeout(e.ctx, e.env.lookupTimeout)
+	defer cancel()
+	addrs, err := e.env.lookup(ctx, host)
 	if err != nil {
 		return nil
 	}

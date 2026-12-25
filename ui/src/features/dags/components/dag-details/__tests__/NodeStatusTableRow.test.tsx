@@ -71,7 +71,12 @@ const dagRun = {
   startedAt: '',
   finishedAt: '',
   autoRetryCount: 0,
-} as components['schemas']['DAGRunDetails'];
+  nodes: [],
+  rootDAGRunName: 'example',
+  rootDAGRunId: 'run-1',
+  log: '',
+  artifactsAvailable: false,
+} satisfies components['schemas']['DAGRunDetails'];
 
 const mockedUseQuery = vi.mocked(
   useQuery as unknown as (
@@ -799,31 +804,40 @@ describe('NodeStatusTableRow', () => {
       <MemoryRouter>
         <ToastProvider>
           <AppBarContext.Provider value={appBarValue}>
-            <DAGContext.Provider
+            <DAGRunContext.Provider
               value={{
                 refresh,
                 name: 'child',
-                fileName: 'child.yaml',
+                dagRunId: 'child-run',
+                rootRun: { ...dagRun, status: Status.Failed },
               }}
             >
-              <table>
-                <tbody>
-                  <NodeStatusTableRow
-                    rownum={1}
-                    node={node}
-                    name="child.yaml"
-                    dagRun={{
-                      ...dagRun,
-                      name: 'child',
-                      dagRunId: 'child-run',
-                      rootDAGRunName: 'root',
-                      rootDAGRunId: 'root-run',
-                    }}
-                    view="desktop"
-                  />
-                </tbody>
-              </table>
-            </DAGContext.Provider>
+              <DAGContext.Provider
+                value={{
+                  refresh,
+                  name: 'child',
+                  fileName: 'child.yaml',
+                }}
+              >
+                <table>
+                  <tbody>
+                    <NodeStatusTableRow
+                      rownum={1}
+                      node={node}
+                      name="child.yaml"
+                      dagRun={{
+                        ...dagRun,
+                        name: 'child',
+                        dagRunId: 'child-run',
+                        rootDAGRunName: 'root',
+                        rootDAGRunId: 'root-run',
+                      }}
+                      view="desktop"
+                    />
+                  </tbody>
+                </table>
+              </DAGContext.Provider>
+            </DAGRunContext.Provider>
           </AppBarContext.Provider>
         </ToastProvider>
       </MemoryRouter>
@@ -1108,7 +1122,7 @@ describe('NodeStatusTableRow', () => {
                 refresh: vi.fn(),
                 name: 'child',
                 dagRunId: 'child-run',
-                rootStatus: Status.Running,
+                rootRun: { ...dagRun, status: Status.Running },
               }}
             >
               <DAGContext.Provider

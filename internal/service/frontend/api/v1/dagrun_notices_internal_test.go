@@ -54,6 +54,28 @@ func TestRunNoticesKeepChangesNewestFirst(t *testing.T) {
 	assert.Greater(t, read.Changes[1].ChangedAt, read.Changes[2].ChangedAt)
 }
 
+// A change to waiting names the step that waits; the later end of the run
+// names none.
+func TestRunNoticesNameTheWaitingStep(t *testing.T) {
+	t.Parallel()
+	notices := &runNotices{}
+	waiting := runEvent("deploy", "deploy-1", ir.Waiting, noticesStart)
+	waiting.Nodes = []eventstore.DAGRunNodeSnapshot{
+		{StepName: "build", Status: ir.NodeSucceeded},
+		{StepName: "approve-prod", Status: ir.NodeWaiting},
+	}
+
+	notices.record([]*eventstore.DAGRunStatusSnapshot{
+		waiting,
+		runEvent("deploy", "deploy-1", ir.Succeeded, noticesStart),
+	})
+
+	read := notices.read(everyone)
+	require.Len(t, read.Changes, 2)
+	assert.Nil(t, read.Changes[0].Run.WaitingStep)
+	assert.Equal(t, "approve-prod", valueOf(read.Changes[1].Run.WaitingStep))
+}
+
 // A change names the workspace of its DAG, from its workspace label, so a
 // client can tell the runs of a workspace apart; a DAG without one names
 // none.

@@ -4,11 +4,14 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -66,13 +69,17 @@ func WithLatestStatusAllHistory() ManagerOption {
 	}
 }
 
-// WithManagerNamespace binds the Manager to the runs of the named namespace: it
+// WithManagerNamespace binds the Manager to the runs of the namespace p: it
 // reaches their control sockets, starts each child process with --namespace,
-// and gives each run it executes the namespace's name.
-func WithManagerNamespace(name string) ManagerOption {
+// and gives each run it executes the namespace's name, and its ID unless p is
+// the default namespace.
+func WithManagerNamespace(p namespace.Namespace) ManagerOption {
 	return func(m *Manager) {
-		m.namespace = name
-		m.subCmdBuilder = m.subCmdBuilder.ForNamespace(name)
+		m.namespace = p.Name
+		if !strings.EqualFold(p.Name, namespace.DefaultName) {
+			m.namespaceID = p.ID
+		}
+		m.subCmdBuilder = m.subCmdBuilder.ForNamespace(p.Name)
 	}
 }
 
@@ -129,6 +136,8 @@ type Manager struct {
 	// namespace names the namespace whose runs the Manager handles. It is
 	// empty without WithManagerNamespace.
 	namespace string
+	// namespaceID is the ID of the namespace, or empty for the default one.
+	namespaceID string
 	// wikiDir is the wiki directory of the namespace, or empty when the runs
 	// use the configured one.
 	wikiDir string
@@ -144,6 +153,12 @@ type Manager struct {
 // or "" when it is bound to none.
 func (m Manager) Namespace() string {
 	return m.namespace
+}
+
+// NamespaceID returns the ID of the namespace whose runs the Manager handles,
+// or "" for the default namespace and when it is bound to none.
+func (m Manager) NamespaceID() string {
+	return m.namespaceID
 }
 
 // Library reports whether the Manager handles the runs of the library DAGs
@@ -599,6 +614,26 @@ func (m *Manager) FindSubDAGRunStatus(ctx context.Context, rootDAGRun ir.DAGRunR
 	return m.resolveRunningStatus(ctx, dag, attempt, status, false), nil
 }
 
+// AttemptAlive implements dagrun.AttemptLiveness: the attempt runs while it
+// is the latest attempt of its DAG-run and the run's status, with a stale
+// local run repaired, is running.
+func (m *Manager) AttemptAlive(ctx context.Context, root, dagRun ir.DAGRunRef, attemptID string) (bool, error) {
+	if m.dagRunRepository == nil {
+		return false, dagrun.ErrNoStatusData
+	}
+	var status *ir.DAGRunStatus
+	var err error
+	if dagRun == root {
+		status, err = m.GetSavedStatus(ctx, dagRun)
+	} else {
+		status, err = m.FindSubDAGRunStatus(ctx, root, dagRun.ID)
+	}
+	if err != nil {
+		return false, err
+	}
+	return status.AttemptID == attemptID && status.Status == ir.Running, nil
+}
+
 // currentStatus retrieves the current status of a running DAG by querying its
 // socket. The caller holds a stored Running status of this install, so an
 // address of an earlier version reaches a run that such a version started.
@@ -650,6 +685,18 @@ func (m *Manager) stopSocketCandidates(dagRun ir.DAGRunRef, dag *ir.DAG) []strin
 		return []string{own}
 	}
 	return m.dagSocketCandidates(dagRun, dag)
+}
+
+// RetryFailedStep sends the request to the process that runs req.Run on this
+// host. An error that is not sock.ErrRejected can follow an accepted retry
+// whose reply was lost, so the caller must not send the request again.
+func (m *Manager) RetryFailedStep(ctx context.Context, req StepRetryRequest) error {
+	body, err := json.Marshal(req)
+	if err != nil {
+		return err
+	}
+	_, err = sock.NewClient(m.SocketAddr(req.Run)).RequestContext(ctx, http.MethodPost, "/retry", bytes.NewReader(body))
+	return err
 }
 
 func isLocalWorkerID(workerID string) bool {

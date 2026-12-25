@@ -175,7 +175,7 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		QueueStore:         srv.QueueStore,
 		// The server's API serves the default namespace, as a dagu server's
 		// does.
-		DAGRunManager:        runtimepkg.NewManager(srv.DAGRunRepository, srv.ProcRepository, srv.Config, runtimepkg.WithManagerNamespace(namespace.DefaultName)),
+		DAGRunManager:        runtimepkg.NewManager(srv.DAGRunRepository, srv.ProcRepository, srv.Config, runtimepkg.WithManagerNamespace(namespace.Namespace{Name: namespace.DefaultName})),
 		CoordinatorClient:    cc,
 		ServiceRegistry:      srv.ServiceRegistry,
 		DAGRunLeaseStore:     srv.DAGRunLeaseStore,

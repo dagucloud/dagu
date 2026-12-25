@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/yamlutil"
 	"github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/parser"
 )
@@ -60,6 +61,7 @@ func idOf(name string) (string, bool) {
 // parse decodes one publishing file strictly: an unknown or duplicate key,
 // a wrong type, or a second document is an error.
 func parse(data []byte) (fields, error) {
+	data = yamlutil.TrimByteOrderMark(data)
 	var f fields
 	dec := yaml.NewDecoder(bytes.NewReader(data), yaml.Strict())
 	if err := dec.Decode(&f); err != nil && !errors.Is(err, io.EOF) {

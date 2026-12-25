@@ -5,8 +5,6 @@ package dagrun
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -152,7 +150,7 @@ func (dr DAGRun) CreateAttempt(_ context.Context, ts persis.TimeInUTC, cache *fi
 	attID := attemptID
 	if attID == "" {
 		var err error
-		attID, err = genAttemptID()
+		attID, err = dagrun.NewAttemptID()
 		if err != nil {
 			return nil, err
 		}
@@ -248,6 +246,12 @@ func (dr DAGRun) LatestAttempt(ctx context.Context, cache *fileutil.Cache[*ir.DA
 	if err != nil {
 		return nil, fmt.Errorf("failed to list run directories: %w", err)
 	}
+	return dr.latestAttemptIn(ctx, attDirs, cache)
+}
+
+// latestAttemptIn returns the newest visible attempt with a status among
+// attDirs, which lists the run's attempt directories newest first.
+func (dr DAGRun) latestAttemptIn(ctx context.Context, attDirs []string, cache *fileutil.Cache[*ir.DAGRunStatus]) (*Attempt, error) {
 	// Return the first valid run
 	for _, attDir := range attDirs {
 		if err := ctx.Err(); err != nil {
@@ -762,14 +766,4 @@ func formatAttemptTimestamp(t persis.TimeInUTC) string {
 	const format = "20060102_150405"
 	mill := t.UnixMilli()
 	return t.Format(format) + "_" + fmt.Sprintf("%03d", mill%1000) + "Z"
-}
-
-// genAttemptID generates unique run ID
-func genAttemptID() (string, error) {
-	// 3 bytes → 6 hex characters
-	b := make([]byte, 3)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("failed to read random bytes: %w", err)
-	}
-	return hex.EncodeToString(b), nil
 }

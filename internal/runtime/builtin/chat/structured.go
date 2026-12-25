@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agentstep"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -37,16 +38,24 @@ func validateStep(step ir.Step) error {
 }
 
 // validateToolNames checks that no tool of the step takes the name of a tool
-// that Dagu adds for a skill: load_skill and read_skill_file. The check of the
-// respond tool is in validateOutputSchema.
+// that Dagu adds: load_skill and read_skill_file for a skill, and ask_user.
+// The check of the respond tool is in validateOutputSchema.
 func validateToolNames(step ir.Step) error {
 	cfg := step.LLM
-	if cfg == nil || !cfg.HasSkills() {
+	if cfg == nil || !cfg.HasSkills() && !step.AskUser {
 		return nil
 	}
 	for i, entry := range cfg.ToolEntries {
 		path := agenttools.EntryPath(entry, i)
-		switch name := entry.ToolName(); name {
+		name := entry.ToolName()
+		if step.AskUser && name == agentloop.AskUserTool {
+			return ir.NewValidationError(path, entry.Name,
+				fmt.Errorf("the tool name %q is reserved for the question of ask_user", name))
+		}
+		if !cfg.HasSkills() {
+			continue
+		}
+		switch name {
 		case agenttools.LoadSkillToolName:
 			return ir.NewValidationError(path, entry.Name,
 				fmt.Errorf("the tool name %q is reserved for the tool that loads a skill", name))
@@ -138,17 +147,9 @@ type answerSchema struct {
 // newAnswerSchema prepares an output_schema for answers. It fails when the
 // schema cannot be resolved for validation.
 func newAnswerSchema(schema map[string]any) (*answerSchema, error) {
-	data, err := json.Marshal(schema)
+	resolved, err := agentstep.ResolveSchema(schema)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal output_schema: %w", err)
-	}
-	var parsed jsonschema.Schema
-	if err := json.Unmarshal(data, &parsed); err != nil {
-		return nil, fmt.Errorf("failed to parse output_schema: %w", err)
-	}
-	resolved, err := parsed.Resolve(&jsonschema.ResolveOptions{ValidateDefaults: true})
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve output_schema: %w", err)
+		return nil, err
 	}
 	properties, _ := schema["properties"].(map[string]any)
 	return &answerSchema{

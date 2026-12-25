@@ -102,6 +102,7 @@ type Scheduler struct {
 	dagRunRepository    *persis.DAGRunRepository
 	queueStore          queuedomain.QueueStore
 	procRepository      processRepository
+	workerCertificates  persis.WorkerCertificateStore
 	config              *config.Config
 	lease               atomic.Pointer[lockLease] // Renews dirLock while this instance is active
 	lockLost            atomic.Pointer[error]
@@ -216,7 +217,9 @@ type Dependencies struct {
 	DAGRunLeaseStore     dispatch.DAGRunLeaseStore
 	DispatchTaskStore    dispatch.DispatchTaskStore
 	WorkerHeartbeatStore dispatch.WorkerHeartbeatStore
-	WorkerStaleAfter     time.Duration
+	// WorkerCertificates tells the workers in removal. It may be nil.
+	WorkerCertificates persis.WorkerCertificateStore
+	WorkerStaleAfter   time.Duration
 	// LeaseStaleAfter overrides how long a distributed run lease counts toward
 	// queue concurrency after its last heartbeat. Zero keeps the default.
 	LeaseStaleAfter   time.Duration
@@ -360,6 +363,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.namespaceName(), sc.displayName)
 		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.namespaceID, scheduler.namespaceName())
 		scheduler.restartScanner.events = deps.EventService
+		scheduler.retryScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
 			scheduler.restartScanner.followed = scheduler.backfills.OpenDAGs
@@ -377,6 +381,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	scheduler.queueProcessor.dispatchAdmissionStore = dispatchAdmissionStoreFromTaskStore(deps.DispatchTaskStore)
 	scheduler.queueProcessor.dispatchScope = dispatch.NamespaceScope{ID: sc.namespaceID}
 	scheduler.queueProcessor.workerHeartbeatStore = deps.WorkerHeartbeatStore
+	scheduler.workerCertificates = deps.WorkerCertificates
 	if deps.WorkerStaleAfter != 0 {
 		scheduler.queueProcessor.workerStaleAfter = deps.WorkerStaleAfter
 	}
@@ -463,6 +468,9 @@ func newScheduler(
 	// Resolve IsSuspended once at construction time.
 	eventCh := er.Events()
 	isSuspended := newSuspensionChecker(pauseStore, dagRepository.IsSuspended)
+	suspensionSnapshot := newSuspensionSnapshot(pauseStore, func(ctx context.Context) (IsSuspendedFunc, error) {
+		return dagRepository.SuspensionSnapshot(ctx)
+	})
 	isDisabled := newDisabledChecker(sc.dagLoadOptions())
 	processor := NewQueueProcessor(
 		queueStore,
@@ -559,6 +567,7 @@ func newScheduler(
 			}
 			return 0
 		},
+		SuspensionSnapshot: suspensionSnapshot,
 	})
 
 	// The restart decision follows from the latest run, whatever its day. A
@@ -1106,6 +1115,10 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 
 	wg.Go(func() {
 		s.startRestartScanner(ctx)
+	})
+
+	wg.Go(func() {
+		s.startResumeWatcher(ctx)
 	})
 
 	wg.Go(func() {

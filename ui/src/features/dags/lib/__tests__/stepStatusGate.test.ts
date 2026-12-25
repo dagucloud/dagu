@@ -136,6 +136,63 @@ describe('canRetryStep', () => {
     }
   });
 
+  it('retries a failed child step only through its running parallel call', () => {
+    const run = {
+      dagRunId: 'child',
+      attemptId: 'old',
+      status: Status.Failed,
+      rootDAGRunId: 'run',
+    };
+    const root = (status: NodeStatus) =>
+      ({
+        dagRunId: 'run',
+        attemptId: 'a',
+        status: Status.Running,
+        nodes: [
+          {
+            status,
+            step: { name: 'fan', call: 'child', parallel: {} },
+            subRuns: [{ dagRunId: 'child' }],
+          },
+        ],
+      }) as components['schemas']['DAGRunDetails'];
+    const p = { runDags: true, rootRunning: true };
+    const failed = { ...node(NodeStatus.Failed), failureId: 'old' };
+    expect(
+      canRetryStep(run, failed, { ...p, root: root(NodeStatus.Running) })
+    ).toEqual({
+      ok: true,
+      disabled: false,
+      parallelChild: { rootAttemptId: 'a', parentStep: 'fan' },
+    });
+    expect(
+      canRetryStep(run, failed, { ...p, root: root(NodeStatus.Failed) })
+        .disabled
+    ).toBe(true);
+    expect(
+      canRetryStep(run, node(NodeStatus.Failed), {
+        ...p,
+        root: root(NodeStatus.Running),
+      }).disabled
+    ).toBe(true);
+  });
+
+  it('requires an attempt and a current offer for a running root', () => {
+    const run = { status: Status.Running, attemptId: 'first' };
+    const failed = { ...node(NodeStatus.Failed), failureId: 'one' };
+    const p = { runDags: true, rootRunning: false };
+    expect(canRetryStep(run, failed, p).disabled).toBe(false);
+    expect(
+      canRetryStep(run, { ...failed, failureId: undefined }, p).disabled
+    ).toBe(true);
+    expect(
+      canRetryStep(run, failed, { ...p, rootRunning: true }).disabled
+    ).toBe(true);
+    expect(
+      canRetryStep({ ...run, retryDisabled: true }, failed, p).disabled
+    ).toBe(true);
+  });
+
   it('disables the step retry of a run that cannot be retried', () => {
     const gate = canRetryStep(
       { status: Status.Failed, retryDisabled: true },

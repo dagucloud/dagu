@@ -441,8 +441,12 @@ func (h *Handler) recheckMCP(ctx context.Context, auth *mcpAuth) error {
 // or a handler that the status lacks or has not started, one that waits to
 // retry, or an action of an agent DAG, which its agent can run again. A
 // foreach body records its items on the worker alone, so a step of a body
-// runs while the foreach step that holds it runs.
+// runs while the foreach step that holds it runs. Any step can still start in
+// an attempt that no worker reported.
 func mcpStepState(dag *ir.DAG, runStatus *ir.DAGRunStatus, name string) (running, pending bool) {
+	if !reportedByWorker(runStatus) {
+		return false, true
+	}
 	pending = dag.IsAgent() && slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return s.Name == name })
 	found := false
 	nodes := append(slices.Clone(runStatus.Nodes),

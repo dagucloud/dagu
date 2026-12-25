@@ -342,3 +342,11 @@ func TestAPIGetWorkers_ReturnsCertificate(t *testing.T) {
 	assert.Nil(t, earlier.Removing)
 	assert.Nil(t, earlier.Environment)
 }
+
+func (*stubCoordinatorClient) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
+	return nil, nil
+}
+
+func (*stubCoordinatorClient) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
+	return nil
+}

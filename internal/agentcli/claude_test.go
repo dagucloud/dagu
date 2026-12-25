@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The environment of the deployment can carry a model route of the egress
+// The environment of the deployment can carry a model route of a
 // proxy, a credential, and variables that pick the model, effort, or what the
 // CLI loads. The step replaces or drops them (Spec 094, "Client settings";
 // Spec 093, "Adapters") and keeps the operator's telemetry settings.
@@ -138,10 +138,45 @@ func TestClaudeArgsSystem(t *testing.T) {
 	assert.Equal(t, " Be brief.\n\n", command.Args[i+1])
 }
 
-// harness.run passes the prompt to claude with -p and the script on stdin.
+// harness.run gives claude -p and the prompt, then the script, on stdin.
+// With stream-json input, claude reads the messages of stdin and ignores
+// the prompt argument (Claude Code 2.1.353), so the prompt follows -p and
+// the script is the stdin.
 func TestClaudeHarnessRun(t *testing.T) {
 	t.Parallel()
-	requireHarnessRun(t, "claude", nil, "claude", []string{"-p", "hello"}, "context")
+	requireHarnessRun(t, "claude", nil, "claude", []string{"-p"}, "hello\n\ncontext")
+	requireHarnessRun(t, "claude", map[string]any{"input_format": "text"}, "claude",
+		[]string{"-p", "--input-format", "text"}, "hello\n\ncontext")
+	requireHarnessRun(t, "claude", map[string]any{"input_format": "stream-json"}, "claude",
+		[]string{"-p", "hello", "--input-format", "stream-json"}, "context")
+	requireHarnessRun(t, "claude", map[string]any{"args": []string{"--input-format=stream-json"}}, "claude",
+		[]string{"-p", "hello", "--input-format=stream-json"}, "context")
+}
+
+// agent.run gives claude the prompt as its whole stdin, so a prompt that
+// starts with "-" or names a subcommand stays a prompt. Claude Code 2.1.353
+// takes both as the prompt there, and reads "- x" as an unknown option
+// after -p.
+func TestClaudePromptStdin(t *testing.T) {
+	t.Parallel()
+	for _, prompt := range []string{"- Postgres", "mcp"} {
+		command, err := claudeCommand(Input{Prompt: prompt})
+		require.NoError(t, err)
+		assert.Equal(t, prompt, string(command.Stdin))
+		assert.NotContains(t, command.Args, prompt)
+	}
+}
+
+// The args of an agent.run step come before the options that Dagu builds,
+// and its stdin follows the prompt after a blank line.
+func TestClaudeStepArgsAndStdin(t *testing.T) {
+	t.Parallel()
+	cli, ok := Lookup("claude")
+	require.True(t, ok)
+	command, err := cli.Agent.Command(Input{Prompt: "review", Stdin: "the diff", Args: []string{"--verbose", "-p"}})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--verbose", "-p", "-p"}, command.Args[:3])
+	assert.Equal(t, "review\n\nthe diff", string(command.Stdin))
 }
 
 // An attempt of no conversation keeps no session. A conversation starts

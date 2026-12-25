@@ -1,0 +1,774 @@
+# RFC 039: Sandboxed Steps
+
+- **Status:** Proposed
+- **Date:** 2026-12-23
+- **Builds on:** Spec 067 (`harness.run`), Spec 091 (`agent.run`), and Spec 094
+  (model gateway)
+- **Affected areas:** `spec` and `ir` (the key `sandbox`), `runtime` (steps in
+  a sandbox), `sandbox` (new: sandbox processes, the gVisor and macOS drivers,
+  init, images), `service/worker` and `service/coordinator` (routing),
+  `cmn/config` (host limits), `cmd` (`dagu sandbox`), `api/v1`, `ui`, `desktop`
+  (macOS helper), `specs`, `conformance`, and `docs`
+
+## Summary
+
+Let a step run in a sandbox, and let steps and DAGs share one.
+
+```yaml
+steps:
+  - id: fix
+    sandbox: { name: dev }
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests.
+```
+
+The agent works in the step's own working directory, as it does without a
+sandbox. It cannot touch the rest of the machine. The sandbox named `dev` keeps
+what is installed in it, so the next step, run, or DAG that names it finds its
+tools and caches in place.
+
+On Linux a sandbox is a gVisor sandbox. On a Mac it is a small Linux VM. The
+YAML is the same.
+
+The author decides which steps run in a sandbox and which one they share. Dagu
+does the rest: it starts the sandbox, shares the working directory, stops the
+sandbox when it is idle, and deletes it when nobody has used it for a while.
+
+## Problem statement
+
+A coding agent works best when it can run any command without asking. On the
+host it then runs with every right of the Dagu user: it can read keys, delete
+files outside the project, and change what is installed (Spec 103, Limits).
+
+`container` isolates a step today. It needs Docker, shares the host's kernel,
+and keeps the installed tools only if the author manages a container or an
+image. On a Mac it also needs Docker Desktop or a replacement.
+
+## Principles
+
+1. **The author decides.** Dagu does not require a sandbox, and does not judge
+   which steps should share one.
+2. **Adding the key is enough.** A step that works on the host works in a
+   sandbox with the same files, and needs no list of them.
+3. **Reuse is the point of a name.** What a step installs stays for the next.
+4. **Results live on the host**, in the working directory. What a sandbox holds
+   can be made again, but for what a person did in it, such as a sign-in. Dagu
+   deletes a sandbox to free space, never because a DAG asks for another image,
+   and never one in which a person opened a shell.
+5. **Fail closed.** Dagu never runs a sandboxed step outside a sandbox.
+
+## Goals
+
+1. An agent runs with full freedom inside a sandbox, and cannot reach the host
+   beyond the step's working directory.
+2. Steps and DAGs share a sandbox by name.
+3. A sandbox works on an ordinary Linux server, in Dagu's container image, and
+   on a Mac, with no Docker daemon and no hardware virtualization on Linux.
+4. An unattended host does not fill up.
+
+## Non-goals
+
+- Protecting a step on the host from files that a sandboxed step wrote.
+- Separating the steps that share a sandbox from each other.
+- Running code from strangers next to code that must stay secret from them.
+- macOS or Windows programs, GPUs, and containers or VMs inside a sandbox.
+- Windows hosts. A Windows server can send the DAG to a worker.
+- Isolation with containers. The key `container` does that.
+
+## Guarantees
+
+- **G1.** A process of a sandboxed step makes no system call to the host's
+  kernel itself. gVisor's kernel or the VM's kernel answers it.
+- **G2.** It sees no file of the host except the step's working directory and
+  the files that Dagu passes to the step.
+- **G3.** It gets only the environment that the DAG gives the step, and nothing
+  of the host's own. A key of a model connection stays on the host.
+- **G4.** It has no network of the host. Every connection goes through Dagu,
+  which refuses the host itself and cloud metadata addresses.
+
+## Example
+
+```yaml
+# fix-and-push.yaml
+type: chain
+working_dir: ~/src/shop
+secrets:
+  - name: SHOP_TOKEN
+    provider: env
+    key: SHOP_TOKEN
+steps:
+  - id: fix
+    sandbox: { name: dev }
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests and commit the fix.
+
+  - id: test
+    sandbox: dev
+    run: npm ci && npm test
+
+  - id: push
+    sandbox: true
+    secrets: [SHOP_TOKEN]
+    run: git push "https://x-access-token:$SHOP_TOKEN@github.com/acme/shop.git" HEAD
+```
+
+- `fix` and `test` run in the sandbox `dev`, on the files of `~/src/shop`.
+  Codex is signed in there, as [Agents](#agents) describes.
+- `push` runs in a new sandbox, which only this run uses. The agent can change the
+  hooks and the configuration in `.git`, which `git push` runs. On the host they
+  would run with the host's rights. Here they reach a token of this repository at
+  most, which no other step gets.
+- If `test` fails, retrying it does not run the agent again. The changed files
+  are in `~/src/shop`, as after any step.
+- Another DAG that names `dev` uses the same sandbox.
+
+A sandbox for the whole DAG, with one step left out, which reads no file of the
+working directory:
+
+```yaml
+sandbox: { name: dev, image: node:22 }
+steps:
+  - id: test
+    run: npm test
+  - id: report
+    sandbox: false
+    run: uptime
+```
+
+## Design
+
+### Overview
+
+```text
+ host                                             sandbox "dev"
+ -----------------------------------              ---------------------
+ DAG-run A - step fix  -+                         init
+ DAG-run A - step test -+--> sandbox process ---> |- command of fix
+ DAG-run B - step lint -+     |                   |- command of lint
+                              |                   '- virtual network
+ ~/src/shop  <----------------+---- shared ---->  ~/src/shop
+                              |- connections to the Internet
+                              '- model relay of each step
+```
+
+Dagu's runner stays on the host. Only the command of the step runs in the
+sandbox. Scheduling, retries, approvals, child DAGs, logs, and outputs therefore
+work as for any step.
+
+The first step that needs a sandbox starts a **sandbox process** for it. The
+process owns the sandbox, and later steps on that host connect to it. It ends
+with the sandbox. Dagu has no new service to run. When a run's process dies, its
+connection closes and the commands of that run end. When the sandbox process
+dies, the sandbox ends with it.
+
+The same init runs in gVisor and in the VM. It starts the commands and makes the
+virtual network. Only the way to start the sandbox, to share a folder, and to
+keep the disk differs.
+
+### The key `sandbox`
+
+`sandbox` is valid on a step and at the root of a DAG, as `container` is.
+
+| Form | Meaning |
+| --- | --- |
+| An object | The sandbox to use, with the keys below |
+| `true` | The same as an object without keys |
+| A name | The sandbox of that name, which another place in the same document describes with an object |
+| `false` | On a step only: run on the host although the root has `sandbox` |
+
+| Key | Required | Meaning |
+| --- | --- | --- |
+| `image` | No | An OCI image reference: the sandbox's file system. Without it, a named sandbox is used as it is, and a new one is made from `node:26`, which has the tools that agents use most |
+| `name` | No | The sandbox to share |
+| `exclude` | No | Folders of the working directory that are not shared. The sandbox has its own at that path. The default is `[node_modules, .venv]` |
+| `network` | No | The only destinations that the sandbox can reach. Without it, the Internet |
+| `cpus`, `memory`, `disk` | No | Limits of the sandbox. The defaults are 2, `4GiB`, and `20GiB` |
+
+The root key is the default of the steps that can run in a sandbox: commands,
+scripts, `harness.run`, and `agent.run`, in lifecycle handlers too. Other
+steps, such as `http.request` or `dag.run`, run on the host as before, and
+`sandbox` on one of them is an error. So is `sandbox` with `container` on the
+same step or root. Preconditions and command substitution run on the host. A
+child DAG does not inherit the sandbox of its caller.
+
+Every document that uses a name describes it, so a DAG still runs from its
+YAML alone. One document cannot describe a name twice in different ways.
+
+### Which sandbox a step gets
+
+- **With a name**, the sandbox of that name on the host that runs the step. All
+  DAGs of a namespace share its names. A namespace created again under the
+  name of a deleted one starts with none of its sandboxes.
+- **Without a name**, a sandbox of the DAG-run. Its steps with the same settings
+  share it, and it is deleted when the run ends.
+
+Many steps, also of different runs, DAGs, and working directories, can run in
+one sandbox at once. They share its files, its processes, and its memory. An
+author who wants them apart gives them different names.
+
+A sandbox runs with one set of settings at a time. When a step asks for a name
+with another `network` or limit, it starts after the steps in that sandbox have
+ended. The sandbox restarts and keeps its disk.
+
+A step that asks for a name with another `image` fails, and the error names both
+images. Two DAGs that chose one name by chance would otherwise delete each other's
+tools and sign-ins at every run. Either DAG can use another name, or a person can
+delete the sandbox.
+
+A tag that moves in the registry does not rebuild a sandbox. `dagu sandbox rm`
+does, at the next use.
+
+### Life of a named sandbox
+
+| State | When | Uses |
+| --- | --- | --- |
+| Running | A step uses it, and one minute longer | Memory and disk |
+| Stopped | It is idle | Disk |
+| Deleted | A person deletes it. If no person ever opened a shell in it, also when it was not used for `keep_unused`, or space is short | Nothing |
+
+A stop keeps the disk, not the processes. When a step ends, Dagu ends its
+processes as on the host. A process that detached itself lives until the sandbox
+stops. Starting again takes under a second in the [prototype](#prototype).
+
+After an upgrade of Dagu, a running sandbox ends when its steps have, and starts
+again with the new version.
+
+**Keeping the disk.** The VM on a Mac has a disk of its own. A VM that is
+killed comes back with its disk as after a power loss: ext4 recovers, and what
+the VM had not written to the disk yet is lost. gVisor holds what was written
+to the image's files only while it runs. So Dagu saves a sandbox before it
+stops or ends at its memory limit, and a named sandbox also once no step has
+used it for half a minute: the VM writes to its disk what it still holds in
+memory, and gVisor writes all that the sandbox ever wrote. The half minute
+spares steps that follow each other from a save. A step that comes during the
+save of an idle sandbox gets it at once, and its commands wait only while
+gVisor writes the save, which pauses the sandbox. A step that comes while the
+sandbox ends at its memory limit waits for the end, and starts it again. The
+end of a DAG run deletes its sandbox without a save. A gVisor sandbox that is
+killed comes back as it was last saved, and a VM as after a power loss, which
+can also keep changes made after the last save. The log of the next step says
+that it may lack changes. Either loses installed tools at most, because the
+results are in the working directory.
+
+### Files
+
+The sandbox sees the working directory itself, at the same path as on the host.
+Nothing is copied. A change on one side is there on the other at once, and
+retries, artifacts, and later steps see the files as they do today. Steps that
+use one directory at the same time affect each other as they do on the host.
+
+- **Several directories.** A sandbox that runs gets the directory of each new
+  step, and does not restart. A command sees the folders of its own step, while
+  it runs, and not those of another step.
+- **Excluded folders.** The sandbox has its own folder at that path, which it
+  keeps. The host's stays as it is. The defaults hold programs built for one
+  system, so a Mac and its Linux VM each keep theirs. Dagu makes an empty folder
+  on the host where there is none, since the sandbox's own needs a place.
+- **The step's own folders**, such as its artifact folder, and its output file
+  are shared too.
+- **Owners.** What a step writes belongs to the Dagu user on the host.
+- **Links.** The path of a working directory can pass through symbolic links of
+  the host, such as `/tmp` on a Mac. A program in a sandbox can make a link in a
+  shared folder, and a later step with that path would share whatever it leads to.
+  So Dagu keeps the list of the folders that it shared, and refuses a path through
+  a link that lies in one of them. Folders that are gone leave the list.
+
+Without `working_dir`, the step uses the working directory that Dagu gives it
+today. A working directory that is the home folder, or that holds the Dagu data
+directory, shares more than most authors intend, so `dagu validate` warns.
+
+### Environment, secrets, and users
+
+A step gets the image's environment, then the variables that the DAG gives it,
+such as `env`, `secrets`, params, and Dagu's own `DAG_RUN_*`. It gets no
+variable of the host, such as `PATH` or `HOME`.
+
+A secret that the DAG gives to a sandboxed step is in the sandbox while the step
+runs. Every process in it can read the secret, and a program can store it on the
+sandbox's disk. That is the author's choice. `dagu validate` does not refuse it.
+
+Commands run as root in the sandbox, whatever user the image names, so that they
+can install packages and write the working directory. That root has no right on
+the host: there it is the Dagu user, or the user of the VM. It has the
+capabilities of root in a container, which do not let it undo what keeps the
+folders of each step from the others. Dagu tells CLIs that
+refuse to work as root that they are in a sandbox. The entrypoint is ignored.
+`registry_auths` gives the login for a private registry, and stays on the host.
+
+### Agents
+
+`harness.run` and `agent.run` run the agent's CLI in the sandbox.
+
+- If the image has the CLI, the step uses that one.
+- Otherwise Dagu downloads the Linux build that the vendor publishes, at the
+  version that the adapter supports, and adds it to the sandbox read-only.
+- A CLI with no such build must be in the image or installed in the sandbox. The
+  step fails and says so.
+
+An agent reaches its model in one of these ways:
+
+- **A model connection** (Spec 093). The key stays on the host. The step's
+  model relay is reachable in the sandbox, only with the secret of that
+  attempt.
+- **An API key** in the step's `secrets` or `env`.
+- **The CLI's own sign-in**, for a `harness.run` step in a named sandbox. A
+  person runs the CLI with `dagu sandbox shell dev -- claude`, which adds its
+  build as for a step when the sandbox lacks it, and signs in once, also before
+  the first run. The terminal in the UI is a shell without a command: it adds
+  no build, and finds those that Dagu has. The sign-in stays on the sandbox's
+  disk, and every step in it can read it. Dagu then never deletes the sandbox
+  by itself, so that a DAG that runs once a month stays signed in. Dagu never
+  copies the host's sign-in into a sandbox.
+
+MCP servers and the tools that Dagu serves to an agent use the same way as the
+relay.
+
+### Network
+
+Without `network`, a sandbox reaches the Internet, so `npm install`, `pip`, and
+`git clone` work. Private addresses, such as `10.0.0.0/8` or `192.168.0.0/16`,
+are refused.
+
+With `network`, it reaches only what the list names. The default port is
+443, and another port must be written. A listed name can resolve to a private
+address. A wildcard, such as `*.github.io`, leads to public addresses only. An
+empty list allows nothing.
+
+```yaml
+network:
+  - registry.npmjs.org        # port 443
+  - deb.debian.org:80
+  - db.example.internal:5432
+```
+
+An author who wants a service of the host, such as a database for the tests, lists
+its port as `host.internal:5432`. The name leads to the loopback interface of the
+host, on listed ports only. The entry `"*"` stands for the Internet, so that a list
+can have both.
+
+But for `host.internal`, loopback, link-local, and unspecified addresses, every
+address of the host, and the metadata addresses of clouds are always refused. Dagu
+checks the address that it dials, each time.
+
+```text
+sandbox                                    host
+program --> virtual interface --> init --> sandbox process
+            registry.npmjs.org:443         allowed?
+                                           |- yes: resolve and connect
+                                           '- no: refuse and log
+```
+
+Init makes a virtual interface in the sandbox, and answers DNS itself with an
+address that stands for the name. When a program connects to it, init asks the
+host for the name and the port. A program needs no proxy setting, and any
+protocol over TCP works. There is no UDP but name lookups, and no ICMP, and the
+sandbox accepts no connection from outside. Init reaches the host over Unix
+sockets that the host hands to it in gVisor, so that no other socket of the host
+is reachable, and over vsock in the VM.
+
+- The step's log names each refused host and port. When several steps share
+  the sandbox, the line is in the log of each.
+- With `network`, a refused name is not looked up. A wildcard entry lets the
+  sandbox send data in the names below it.
+- A list limits the names and ports, not what a program sends to them.
+
+### What a sandbox is
+
+| Host | Sandbox | Needs |
+| --- | --- | --- |
+| Linux, x86-64 or ARM64 | gVisor | Unprivileged user namespaces |
+| macOS on Apple silicon | A Linux VM, with the Virtualization framework | Nothing to set up |
+
+Programs in a sandbox are Linux programs of the host's CPU architecture. A host
+that cannot start a sandbox fails the step before its command runs, and names
+the reason and the fix. It never runs the step on the host or in a container
+instead.
+
+**Linux.** gVisor is a kernel that runs as an ordinary program. It answers the
+system calls of the step, so an attacker must break gVisor and then what
+confines it. This is stronger than a container and weaker than a VM. It needs
+no root and no `/dev/kvm`, so it also runs on servers that are themselves VMs.
+A few Linux features are missing, and programs that use them fail in the
+sandbox.
+
+Where AppArmor restricts unprivileged user namespaces, as on Ubuntu 24.04, a
+profile must allow them for gVisor. A package that installs as root adds the
+profile. After any other install, `dagu sandbox check` prints it and the command
+that loads it.
+
+**macOS.** The VM has the image, a disk of its own, the shared folders, vsock,
+a clock, and a source of random numbers, without which its kernel cannot seed
+its own. It has no other device: no network card, no console, and no memory
+balloon, since the framework's balloon cannot return memory that the guest
+freed. Dagu builds the guest kernel from upstream Linux with only what the VM
+and the programs of a sandbox need.
+
+**Dagu in a container.** Docker's default profiles refuse the namespaces that
+gVisor needs. The container needs two options, and no privileged mode, device,
+or added capability:
+
+```sh
+docker run \
+  --security-opt seccomp=unconfined \
+  --security-opt apparmor=unconfined \
+  ghcr.io/dagucloud/dagu:latest
+```
+
+A host without AppArmor, such as Docker Desktop, does not need the second one.
+A host whose AppArmor restricts unprivileged user namespaces, as Ubuntu 24.04
+does, must also lift that restriction with the setting
+`kernel.apparmor_restrict_unprivileged_userns=0`. The options take a layer of
+protection from Dagu's own container, for the steps that run without a sandbox
+too. `dagu sandbox check` names the options and the setting when they are
+missing. The entrypoint of the image does not change.
+
+### Image
+
+The host pulls the image from its registry, without a container daemon, over
+HTTPS. Only a registry on the loopback interface may use HTTP. It takes the
+Linux image of the host's CPU architecture, and the step fails if the reference
+has none. Sandboxes of one digest share the unpacked image, which is read-only,
+and each keeps what it writes for itself.
+
+The host unpacks an image into one file in EROFS, a read-only file system of
+Linux. Writing the file needs no root, so the file keeps the owner and mode of
+each file of the image, and its links, hard links, and device files. gVisor
+mounts the file as the root of a sandbox, with an overlay above it for what the
+sandbox writes. The VM on a Mac mounts the same file as a disk. Extended
+attributes, such as file capabilities, are not kept, because gVisor cannot read
+a file that has them in EROFS.
+
+A test with runsc release-20261223.0 pulled `postgres:17-alpine` and ran it
+without root: PostgreSQL started as the image's `postgres` user. Linux mounted
+the same file, and each file of the image had the owner, mode, and size that
+Docker gives it. gVisor keeps the overlay in a host folder only when the flag
+`--overlay2=root:dir=<folder>` names the folder and the sandbox shares a folder
+with the host. Otherwise the sandbox fails to start. An overlay in memory needs
+neither.
+
+The other ways lose owners or need more:
+
+- Unpacking into a folder without root makes every file the Dagu user's.
+- Unpacking with mapped IDs needs subordinate IDs that root sets up.
+- gVisor refuses ext4 and squashfs as its root.
+- gVisor can load a tar of the files into its overlay, behind a flag, at every
+  start.
+
+An image is untrusted. The host checks each layer and the config against its
+digest, applies the layers in memory so that no path or link of a layer leads
+out of the image, bounds what a pull downloads, unpacks, and stores, and runs
+no program of the image outside a sandbox.
+
+### Disk space
+
+A host keeps images, the builds of CLIs that Dagu adds, and what each named
+sandbox wrote. A failed run leaves nothing behind but its files on the host,
+so the number of runs does not matter.
+
+- A sandbox that no step used for `keep_unused` is deleted, and so is an image
+  or a build of a CLI that no sandbox uses for that long.
+- A sandbox in which a person opened a shell stays until a person deletes it. Their
+  number grows with what people do, not with runs.
+- `max_disk` limits all of it together. Before Dagu adds an image, a build of a
+  CLI, or a sandbox that would pass it, it deletes unused images and builds
+  and then stopped sandboxes, those unused the longest first. If that is not
+  enough, the step fails and names the limit.
+- A sandbox that a step uses is never deleted, nor a build of a CLI that a
+  step or a shell uses.
+- Dagu cleans up when a sandbox process starts or ends. There is no scan while
+  sandboxes are not used.
+
+A running sandbox can still grow to its own `disk`, so `max_disk` can be passed
+until the next cleanup.
+
+### Host limits
+
+```yaml
+# Dagu configuration. Every key is optional.
+sandbox:
+  max_running: 4        # sandboxes at once on this host
+  max_memory: 8GiB      # for one sandbox
+  max_disk: 60GiB       # images, builds of CLIs, and sandboxes together
+  keep_unused: 336h
+  deny_network: ["*.internal"]
+```
+
+A step that asks for more memory than `max_memory` fails, with the key and the
+limit. `deny_network` wins over the DAG's list, and applies to the name and to
+each address that it resolves to. When `max_running` sandboxes run, a step
+that needs another stops an idle one, or waits.
+
+### Workers
+
+A step in a sandbox runs on the worker that runs its DAG-run. The working
+directory follows the rules that workers have today. Each host has its own
+sandbox of a name. The first use on another worker starts fresh, which costs
+time and loses no result. `worker_selector` keeps a DAG on one worker.
+
+A worker reports whether it can start a sandbox, and the coordinator sends a DAG
+that uses `sandbox` only to one that can. If no matching worker can, the run
+waits and shows the reason.
+
+### What Dagu ships
+
+| Host | Files beside `dagu` |
+| --- | --- |
+| Linux | gVisor and init |
+| macOS | A signed helper that starts VMs, the guest kernel, and init with `mke2fs` |
+
+gVisor adds tens of megabytes to a Linux package. macOS lets only a program with
+the virtualization entitlement start a VM. The helper has it, so `dagu` needs
+neither the entitlement nor cgo. macOS has no tool to format a Linux disk, so
+init formats the disk of a new sandbox at its first start, with an `mke2fs`
+that Dagu builds with the kernel.
+
+Every package of Dagu holds these files: the installer, Homebrew, the container
+image, and Dagu Desktop. `dagu` uses only the versions of its own release,
+checks their digests before it runs them, and never takes a `runsc` from
+`PATH`. A `dagu` binary that was installed or upgraded alone lacks them. A
+sandboxed step then fails, and `dagu sandbox check` says how to get them. Dagu
+releases an update when gVisor or the guest kernel fixes a flaw that a step can
+use.
+
+### CLI and UI
+
+```sh
+dagu sandbox check          # what this host can run, and how to fix the rest
+dagu sandbox ls             # sandboxes, their images, sizes, and last use
+dagu sandbox shell dev      # a shell in it, to look around or sign in
+dagu sandbox shell dev -- claude   # sign Claude Code in, also before a run
+dagu sandbox stop dev       # stop it and keep its files
+dagu sandbox rm dev         # delete it; the next use makes it again
+```
+
+`shell` makes the sandbox if there is none, so that a person can sign in before the
+first run. The commands need the rights of the Dagu user on that host.
+
+Most people use Dagu in a browser, often on a remote server. So the UI has a page
+Sandboxes with the same list and actions, and a page for each sandbox with its
+terminal, built on Dagu's web terminal and its rules: off by default, for
+administrators, with an audit log. A person makes a sandbox in the UI as `shell`
+does, and its terminal opens at once; a visit or a link opens none. The details of
+a step show its sandbox, the image digest, the refused destinations, and the limits
+that it reached. When an agent failed in a named sandbox, they lead to the page of
+that sandbox, to sign in.
+
+The UI does not edit sandboxes, since the DAG describes them, and draws no live
+graphs of their use. The pages read the folder of each named sandbox when they
+open, when the reader asks again, and after a terminal, a stop, or a deletion, and
+do not poll. Their sizes come from what the last save or cleanup measured. The
+commands and the API use the same package.
+
+The owner of a sandbox writes in its folder whether the sandbox runs and which
+steps use it. The list trusts that file only while the owner holds its lock, so
+that a killed owner leaves a stopped sandbox, and it starts no owner. A stop or a
+deletion asks the owner, which refuses while a step or a shell uses the sandbox or
+waits for it. The owner decides in the order of its requests, so a step that asks
+at the same moment either keeps the sandbox or comes after the deletion and makes
+a new one. A deletion of a sandbox without an owner holds the locks that a starting
+owner takes, and moves the folder out of the named ones at once before it removes
+the files. A process that waited for a lock then finds that the folder moved and
+makes a new one, and a removal that stops halfway leaves no part of a sandbox in
+its place.
+
+## What it does not protect
+
+- **The Internet.** Without `network`, an agent can send the working directory, and
+  the variables and secrets of its step, to any public address. Give a step only
+  the secrets that it needs.
+- **The working directory.** An agent can change or delete every file in it,
+  and `.git` too. Commit or push what must not be lost.
+- **What the host does with the results.** An agent can write a script, a
+  `Makefile`, or a git hook in the working directory. A host step that runs it
+  runs it with the host's rights. Run such steps in the sandbox too. The same
+  holds for `.env`: Dagu loads it from the working directory when a run starts,
+  so an agent that writes it sets variables, such as `PATH`, for the host steps
+  of the next run.
+- **What the working directory holds.** The agent can read `.env` there, and
+  can send it to the Internet. Keep secrets outside the directory, or use
+  `network` to limit where it can go.
+- **Steps that share a sandbox.** One can read and change what another left
+  there, a sign-in included. An agent that reads text from strangers should not
+  share a name with work that must stay private.
+- **A shared folder that a person moves.** Dagu knows the folders that it
+  shared by their place on the host. One that a person moves can leave the
+  list, and a link that a sandbox made in it is then followed. The same holds
+  for a folder on a disk that is mounted again at another path, or that another
+  disk replaced for a time.
+- **A copy of a link.** A link that a sandbox made is an ordinary link once
+  something on the host copies it, as `cp -a` or `git clone` does, to a folder
+  that Dagu did not share. Dagu follows it there. The list of shared folders is
+  also that of one data directory: a Dagu with another one does not know it.
+- **Flaws in the sandbox.** A bug in gVisor, in the VM software, or in the CPU
+  can break the boundary.
+
+## Failure behavior
+
+| Event | Result |
+| --- | --- |
+| The host cannot start a sandbox | The step fails before its command runs, with the reason and the fix |
+| The image cannot be pulled | The step fails. An image that the host already has needs no registry |
+| A destination is refused | The program's connection closes, and the step's log names it |
+| The sandbox runs out of disk | The command fails as on a full disk, and the log names the limit |
+| The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again, as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved. Its log says so |
+| What a sandbox saved is damaged | When Dagu finds it before the start, it starts the sandbox fresh from its image, and the log says so. Damage that only the start finds fails the step, and the files stay for a later start |
+| A stop or a timeout of a step | The processes of that step end after the usual grace period. The sandbox and its other steps go on |
+| The host restarts | Sandboxes are stopped. One that is killed instead comes back as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved |
+
+## Performance
+
+- **DAGs without `sandbox`.** No cost.
+- **Per step.** Nothing that grows with the size of the working directory.
+- **In the sandbox.** Starting many processes and working on many small files
+  is slower than on the host, several times in the worst case. In the
+  prototype, an install or a test run on gVisor took up to twice as long.
+  Excluded folders, such as `node_modules`, are faster than shared ones on a
+  Mac.
+- **Per sandbox.** One start after each idle time. On Linux, a save at each
+  stop, and for a named sandbox one after half a minute of idle time, each of
+  which grows with what was installed. The first use of an image also downloads
+  and unpacks it, which can take minutes on a slow network.
+- **Memory.** What the steps use, up to `memory` for each sandbox.
+  `max_running` bounds the total. A stopped sandbox holds none. On a Mac, a VM
+  holds the most that its steps used until it stops, because it returns no
+  memory that its guest freed. So an idle sandbox stops after one minute, and
+  the next step starts it again in under a second.
+- **Disk.** Bounded by `max_disk`, as [Disk space](#disk-space) states. It does
+  not grow with the number of runs.
+- **Stored per run.** The sandbox name and digest of each step, and the refused
+  destinations, up to a fixed number.
+- **When it stops.** The sandbox process and its timers end with the sandbox.
+- **Upgrade.** No index change and no migration.
+
+## Compatibility and rollout
+
+`sandbox` is a new key. An older binary must refuse a DAG that has it, not run
+the step on the host. The coordinator never sends such a run to a worker that
+does not report sandbox support. No existing DAG changes.
+
+Phases:
+
+1. Commands, scripts, and `harness.run`, on Linux and on macOS, with names,
+   shared folders, the network, the disk limits, and the page and the terminal in
+   the UI. An agent uses an API key or its own sign-in.
+2. Model connections, `agent.run`, and MCP servers.
+3. Workers, also in the UI.
+
+No release accepts the key before phase 1 is complete.
+
+### Prototype
+
+A [prototype](https://github.com/dagucloud/dagu/tree/prototype-rfc039-sandbox/prototype/sandbox)
+ran on Apple silicon, on x86-64 Ubuntu 22.04 and 24.04, and in Docker on both. It
+settled these points:
+
+- gVisor runs without root and without KVM, also in Dagu's image and in Docker
+  Desktop, with the settings that [What a sandbox is](#what-a-sandbox-is)
+  states.
+- One init and one virtual network serve gVisor and the VM. The network carries
+  programs that have no proxy support, and refuses what is not allowed.
+- Both share a folder with the host. The VM takes another one while it runs.
+- Steps of several runs use one sandbox at once. What they install is there
+  after it stopped.
+- gVisor's saved files keep their owners, which packages such as PostgreSQL
+  need.
+- The CLIs of Claude Code and Codex start in both. In the VM, Codex fixed a
+  small project through a model gateway, with a local model and with the key
+  only on the host.
+- Codex and Claude Code can start their own sign-in in the VM, with a code that
+  a person enters in a browser or pastes.
+
+gVisor saves its files when a sandbox stops and has them back at the next start,
+with owners and deletions. Without root, limits on CPU and disk hold.
+
+It did not test a completed sign-in, an agent's work in gVisor, a limit on memory
+in gVisor, or network disks.
+
+## Verification and acceptance criteria
+
+- A sandboxed step cannot read a host file outside its working directory, a
+  variable of the Dagu process, the control files of its sandbox, or the key of
+  a model connection.
+- A package that one DAG installs in a named sandbox is there for another DAG,
+  also after the sandbox stopped, and its files have the same owners.
+- Two steps of different DAGs and directories run in one sandbox at once, and
+  the second does not disturb the first.
+- A step changes, adds, and deletes files, and the host sees all three. The
+  files belong to the Dagu user.
+- On a Mac with macOS programs in `node_modules`, `npm ci` in the sandbox works
+  and the host's folder is unchanged.
+- Retrying a failed step does not run the steps before it.
+- `npm install` works with no `network` key. The host, a private address, and
+  `169.254.169.254` are refused, also through a name that resolves there.
+- With `network`, an unlisted host and another port of a listed one are
+  refused.
+- Many failing runs do not grow the disk use of the host's sandboxes.
+- With `max_disk` reached, a new image removes unused ones, no sandbox in use, and
+  none in which a person opened a shell.
+- Two DAGs that use one name with different images do not change each other's
+  sandbox.
+- A person signs a CLI in from the browser, in a sandbox that no step used before,
+  and a step then uses the sign-in.
+- After `kill -9` of the sandbox process, no process of the sandbox is left and
+  the next step works.
+- A Linux host without `/dev/kvm` runs a sandboxed step. One that refuses
+  unprivileged user namespaces fails it, and nothing of it ran on the host.
+- Dagu's image with the two options runs a sandboxed step.
+- The example of this RFC runs with the same YAML on Linux and macOS.
+
+Conformance tests for macOS need Apple silicon runners.
+
+## Alternatives considered
+
+- **The whole DAG-run in a sandbox.** An earlier draft of this RFC. It also
+  protected host steps from the agent's files, but every push or approval
+  needed a second DAG, each file and host had to be listed, and nothing stayed
+  for the next run.
+- **Firecracker on Linux.** The second draft. A VM is a stronger boundary, and
+  file work is faster in it. But it needs `/dev/kvm`, which many servers lack,
+  and has no shared folders. It fits hosts that run code from strangers, and
+  could come later as an option.
+- **Copying the working directory in and out.** Needed with Firecracker, and
+  tested. It is fast after the first copy. But there are then two copies of
+  each file, changes appear only at the end of a step, and edits on both sides
+  conflict.
+- **gVisor on a Mac.** It runs on Linux only.
+- **A new sandbox for every step or run.** Clean, but it installs everything
+  again each time. A sandbox without a name still does this per run.
+- **Containers.** `container` stays for authors who want one. It shares the
+  host's kernel and needs Docker.
+- **No network by default.** Safer for the files in the working directory, but
+  the first `npm install` fails, and most authors would open everything.
+
+## Consequences
+
+- Dagu ships gVisor, a guest kernel, and a macOS helper, and must release fixes
+  for each. Its packages grow by their size.
+- The boundary is a VM on a Mac and gVisor on Linux. A program can work in one
+  and fail in the other.
+- A shared sandbox keeps state between runs, so a run can depend on what an
+  earlier one installed. `dagu sandbox rm` shows whether it does.
+- Agents use the network and the working directory freely unless the author
+  limits them.
+
+## Open questions
+
+1. How gVisor's save of a file system, which its authors call experimental,
+   holds up. The other way keeps what a sandbox writes in a host folder. It
+   needs no save, but files there cannot have several owners, so some packages
+   do not install.
+2. How well Dagu can hold `memory` in gVisor without root. gVisor reports what a
+   sandbox uses but does not limit it, so Dagu must watch it and act.
+3. Whether Dagu can offer a narrower profile for Docker than turning two of its
+   protections off.
+4. Whether a sign-in in a sandbox keeps working over time, and whether vendors'
+   terms allow it.
+5. Whether `exclude` needs more defaults, such as `target` or `vendor`.
+6. How often the guest kernel for macOS is rebuilt. Dagu builds it from a
+   pinned release of a long-term line of Linux, with the configuration in
+   `internal/sandbox/vm/kernel`. A fix of that line that a step could use
+   needs a new release of Dagu.

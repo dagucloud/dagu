@@ -519,6 +519,10 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 	if cfg.Core.TZ != "" {
 		configData["tz"] = cfg.Core.TZ
 	}
+	if cfg.Identity.CloudURL != "" {
+		// No process that a test starts reaches the real Dagu Cloud.
+		configData["license"] = map[string]any{"cloud_url": cfg.Identity.CloudURL}
+	}
 
 	paths := map[string]any{
 		"dags_dir":             cfg.Paths.DAGsDir,
@@ -529,6 +533,7 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		"admin_logs_dir":       cfg.Paths.AdminLogsDir,
 		"event_store_dir":      cfg.Paths.EventStoreDir,
 		"base_config":          cfg.Paths.BaseConfig,
+		"calendars_dir":        cfg.Paths.CalendarsDir,
 		"dag_runs_dir":         cfg.Paths.DAGRunsDir,
 		"dag_run_work_dir":     cfg.Paths.DAGRunWorkDir,
 		"queue_dir":            cfg.Paths.QueueDir,

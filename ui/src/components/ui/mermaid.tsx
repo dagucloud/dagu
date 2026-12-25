@@ -44,7 +44,7 @@ function appFontFamily(): string {
 function initializeMermaid(): void {
   const dark = isDarkMode();
   mermaid.initialize({
-    securityLevel: 'loose',
+    securityLevel: 'strict',
     startOnLoad: false,
     maxTextSize: 99999999,
     theme: dark ? 'dark' : 'default',

@@ -130,7 +130,7 @@ func (r *DAGRepository) loadDetails(ctx context.Context, id string, definition D
 	loadOpts = append(loadOpts, spec.WithoutEval())
 	var dag *ir.DAG
 	if definition.SourcePath != "" {
-		loadOpts = append(loadOpts, spec.WithDefaultName(definition.ID))
+		loadOpts = append(loadOpts, spec.WithDefaultName(definition.ID), spec.WithEntryFile(definition.EntryPath))
 		dag, err = spec.LoadYAMLAt(ctx, definition.Source, definition.SourcePath, loadOpts...)
 	} else {
 		loadOpts = append(loadOpts, spec.WithName(definition.ID))
@@ -211,6 +211,30 @@ func (r *DAGRepository) SetSuspended(ctx context.Context, id string, suspended b
 
 func (r *DAGRepository) IsSuspended(ctx context.Context, id string) (bool, error) {
 	return r.store.IsSuspended(ctx, id)
+}
+
+// SuspensionSnapshot returns a check that answers IsSuspended from one read
+// of the suspensions.
+func (r *DAGRepository) SuspensionSnapshot(ctx context.Context) (func(ctx context.Context, id string) (bool, error), error) {
+	return r.store.SuspensionSnapshot(ctx)
+}
+
+// CarrySuspension suspends the DAG newID since the same time when the DAG
+// oldID is suspended, for a caller that renames the file itself.
+func (r *DAGRepository) CarrySuspension(ctx context.Context, oldID, newID string) error {
+	return r.store.CarrySuspension(ctx, oldID, newID)
+}
+
+// CarryData gives the DAG newID a copy of what is kept for the DAG oldID, for
+// a caller that renames the file itself. See [DAGData].
+func (r *DAGRepository) CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error) {
+	return r.store.CarryData(ctx, oldID, newID, keep, webhook)
+}
+
+// NamesInUse returns how other DAGs than the one whose file is at the path
+// except use the file name of each of ids. See [DAGDefinitionStore].
+func (r *DAGRepository) NamesInUse(ctx context.Context, ids []string, except string) (map[string]DAGNameUse, error) {
+	return r.store.NamesInUse(ctx, ids, except)
 }
 
 // SuspendedSince reports when the suspension of a DAG began, or false when

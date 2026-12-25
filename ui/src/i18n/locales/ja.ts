@@ -3,11 +3,15 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
+import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
+import { sandboxMessages } from '@/pages/sandboxes/messages';
+import { terminalMessages } from '@/features/terminal/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -259,7 +263,7 @@ export const baseJapanese = {
   '500 lines': '500行',
   '5000 lines': '5000行',
   'A view with this name already exists.': 'この名前のビューは既に存在します。',
-  aborted: '中断済み',
+  aborted: '中止',
   'Accepted Surfaces': '許可されたサーフェス',
   Action: 'アクション',
   Actions: 'アクション',
@@ -325,6 +329,8 @@ export const baseJapanese = {
   Apply: '適用',
   Approval: '承認',
   Approve: '承認',
+  'Approve: {step}': '承認: {step}',
+  'Approving...': '承認中...',
   'Approved by:': '承認者:',
   'Are you sure you want to': '実行してもよろしいですか?',
   'Are you sure you want to delete': '削除してもよろしいですか:',
@@ -503,6 +509,7 @@ export const baseJapanese = {
   'Copy message': 'メッセージをコピー',
   'Copy URL': 'URL をコピー',
   'Copy value': '値をコピー',
+  'Copy value for {name}': '{name} の値をコピー',
   'Copy YAML': 'YAML をコピー',
   'Correlation ID': '相関 ID',
   'CPU Usage': 'CPU 使用率',
@@ -574,7 +581,8 @@ export const baseJapanese = {
     'DAG 実行は実行待ちのキューに登録されています',
   'Execution was aborted': '実行は中止されました',
   'Waiting for manual action': '手動操作を待っています',
-  'Execution was rejected': '実行は拒否されました',
+  'Waiting for a worker': 'ワーカーを待っています',
+  'Execution was rejected': '実行は却下されました',
   Workflow: 'ワークフロー',
   DAGs: 'DAG',
   'Dagu runs workflows defined in YAML. Create one from scratch or start from the documentation examples.':
@@ -677,8 +685,9 @@ export const baseJapanese = {
   'Double-click: Navigate to sub dagRun': 'ダブルクリック：サブ dagRun に移動',
   Download: 'ダウンロード',
   'Download full log': '完全なログをダウンロード',
-  'Downstream steps keep their current status.':
-    '下流のステップは現在のステータスを保持します。',
+  'Could not request download': 'ダウンロードを要求できませんでした',
+  'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.':
+    '下流のステップは現在のステータスを保持します。その中に中止されたステップがある場合、実行は成功になりません。',
   'Due now': '現在期限切れ',
   Duration: '所要時間',
   'Duration:': '所要時間：',
@@ -724,6 +733,7 @@ export const baseJapanese = {
     '新しい Wiki ページのパスを入力してください。ディレクトリには / を使用します。',
   'Enter a search term and press Enter or click Search':
     '検索語を入力し、Enter キーを押すか、検索をクリックしてください',
+  'Enter {field}': '{field} を入力',
   'Enter a custom run ID': 'カスタム実行 ID を入力',
   'Enter your license or trial key to activate Dagu features. You can obtain a key from':
     'Dagu の機能を有効にするには、ライセンスキーまたはトライアルキーを入力してください。キーは以下から取得できます：',
@@ -756,6 +766,8 @@ export const baseJapanese = {
   Examples: '例',
   'Execute permission is required to answer or restart this session.':
     'このセッションに回答したり再起動したりするには、実行権限が必要です。',
+  'Execute permission is required to act on this approval.':
+    'この承認を処理するには、実行権限が必要です。',
   'Execute permission is required to complete this task.':
     'このタスクを完了するには、実行権限が必要です。',
   Execution: '実行',
@@ -779,6 +791,9 @@ export const baseJapanese = {
   failed: '失敗',
   Failed: '失敗',
   'Failed audit entries': '失敗した監査エントリ',
+  'Failed to approve step': 'ステップを承認できませんでした',
+  'Failed to reject the run': '実行を却下できませんでした',
+  'Failed to retry step': 'ステップを再試行できませんでした',
   'Failed to load DAG run details': 'DAG 実行の詳細を読み込めませんでした',
   'Failed to load DAG spec:': 'DAG 仕様の読み込みに失敗しました：',
   'Failed to load data': 'データの読み込みに失敗しました',
@@ -885,6 +900,12 @@ export const baseJapanese = {
   '{count} matches shown': '{count} 件の一致を表示',
   'Pulled {synced}, removed {deleted}':
     '{synced} 件を取得し、{deleted} 件を削除しました',
+  'Suspended, as renames of a suspended DAG: {names}':
+    '停止中の DAG の名前変更として停止しました: {names}',
+  'Not suspended, since another DAG has the new name of a suspended DAG: {names}':
+    '停止中の DAG の新しい名前を別の DAG が使っているため、停止していません: {names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Webhook は名前を変更した DAG の古い名前を指したままです: {names}。新しい Webhook を作成し、送信元に URL を伝えてください。',
   'Published {item}': '{item} を公開しました',
   'Published {count} item': '{count} 件を公開しました',
   'Published {count} items': '{count} 件を公開しました',
@@ -985,7 +1006,7 @@ export const baseJapanese = {
   'Loading logs...': 'ログを読み込み中...',
   'Loading messages...': 'メッセージを読み込み中...',
   'Loading more runs...': 'さらに実行を読み込み中...',
-  'Loading more queued items...': 'さらにキュー済みの項目を読み込み中...',
+  'Loading more queued items...': 'さらにキュー待ちの項目を読み込み中...',
   'Loading more workflows...': 'ワークフローをさらに読み込み中...',
   'Loading outputs...': '出力を読み込み中...',
   'Loading preview...': 'プレビューを読み込み中...',
@@ -1359,6 +1380,7 @@ export const baseJapanese = {
   'Lifecycle handlers': 'ライフサイクルハンドラー',
   'Copy run ID': '実行 ID をコピー',
   'Run ID copied to clipboard': '実行 ID をクリップボードにコピーしました',
+  'Please fill in all required fields': '必須項目をすべて入力してください',
   'Please check the following errors:': '以下のエラーを確認してください：',
   pollers: 'ポーラー',
   Port: 'ポート',
@@ -1395,13 +1417,13 @@ export const baseJapanese = {
   Publish: '公開',
   Queue: 'キュー',
   'Queue name is missing.': 'キュー名がありません。',
-  queued: 'キュー済み',
-  Queued: 'キュー済み',
-  'Queued ': 'キュー済み ',
-  'Queued (': 'キュー済み (',
+  queued: 'キュー待ち',
+  Queued: 'キュー待ち',
+  'Queued ': 'キュー待ち ',
+  'Queued (': 'キュー待ち (',
   'Queued At': 'キュー登録日時',
   'Queued for execution': '実行用にキューに登録されました',
-  'Queued:': 'キュー済み:',
+  'Queued:': 'キュー待ち:',
   'Queueing…': 'キューイング中…',
   Queues: 'キュー',
   Quick: 'クイック',
@@ -1430,13 +1452,14 @@ export const baseJapanese = {
   'Refreshing...': '更新中...',
   'Regenerate HMAC Secret': 'HMAC シークレットを再生成',
   'Regenerate token': 'トークンを再生成',
-  Reject: '拒否',
-  'Reject this run': 'この実行を拒否',
-  'Reject run': '実行を拒否',
-  rejected: '拒否済み',
-  Rejected: '拒否されました',
-  'Rejected by:': '拒否者:',
-  'Rejection reason (optional)': '拒否理由（任意）',
+  Reject: '却下',
+  'Reject this run': 'この実行を却下',
+  'Reject run': '実行を却下',
+  rejected: '却下',
+  Rejected: '却下',
+  'Rejected by:': '却下者:',
+  'Rejecting...': '却下中...',
+  'Rejection reason (optional)': '却下理由（任意）',
   'Relative path without .md extension. Use / for directories.':
     '.md 拡張子なしの相対パス。ディレクトリには / を使用します。',
   Reload: '再読み込み',
@@ -1898,6 +1921,8 @@ export const baseJapanese = {
   'Resize step details': 'ステップ詳細のサイズを変更',
   'Maximize panel': 'パネルを最大化',
   'Restore panel': 'パネルを元のサイズに戻す',
+  'Full screen': '全画面表示',
+  'Exit full screen': '全画面表示を終了',
   'Resize sub-run view': 'サブ実行ビューのサイズを変更',
   'Resize workflow view': 'ワークフロービューのサイズを変更',
   'Cmd/Ctrl+Click for new tab': 'Cmd/Ctrl+クリックで新しいタブを開く',
@@ -1945,9 +1970,19 @@ export const baseJapanese = {
   'Retry loading more': 'さらに読み込むのを再試行',
   'Retry queue': '再試行キュー',
   'Retry request accepted': '再試行リクエストが承認されました',
+  'Blocked steps can start once their dependencies are satisfied.':
+    '依存条件が満たされると、ブロックされたステップを開始できます。',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    '実行中は失敗したステップのみ再試行できます。前提条件は引き続き適用されます。外部への影響は取り消されません。',
+  'Retry not confirmed. Check the run before trying again.':
+    '再試行を確認できませんでした。もう一度試す前に実行を確認してください。',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'この再試行は利用できなくなりました。このダイアログを閉じて実行を確認してください。',
+  'Step retry accepted': 'ステップの再試行が受け付けられました',
   'Retry scope': '再試行範囲',
   'Retry selected': '選択項目を再試行',
   'Retry step': 'ステップを再試行',
+  'Retry: {step}': '再試行: {step}',
   'Retry this step?': 'このステップを再試行しますか？',
   'Retry unavailable while the DAG run is running.':
     'DAG 実行が実行中のため再試行できません。',
@@ -2283,6 +2318,10 @@ export const baseJapanese = {
     'このスコープは、次に設定された親ルートを使用します。',
   'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.':
     '新しい会話を開始し、元のプロンプトでこのステップを再試行します。以前の会話は、この DAG の実行が削除されるまで保持されます。ワークスペースで既に変更されたファイルは元に戻されません。',
+  'Runs this step again, then waits for approval again.':
+    'このステップをもう一度実行し、再び承認を待ちます。',
+  'Runs {step} and every step that depends on it again, then waits for approval again.':
+    '{step} と、それに依存するすべてのステップをもう一度実行し、再び承認を待ちます。',
   'This step and all downstream steps': 'このステップとすべての下流ステップ',
   'This step only': 'このステップのみ',
   'This webhook currently accepts the existing token only. HMAC signing is off until you enable it.':
@@ -2527,7 +2566,7 @@ export const baseJapanese = {
   Regenerate: '再生成',
   'Regenerate the token for "{name}"? The old token will immediately stop working.':
     '「{name}」のトークンを再生成しますか？古いトークンは直ちに使用できなくなります。',
-  'Rejected at {step}': 'ステップ {step} で拒否',
+  'Rejected at {step}': 'ステップ {step} で却下',
   'Remove {count} missing item from sync tracking? Files remain in the remote repository.':
     '同期管理から欠落アイテムを {count} 件削除しますか？ファイルはリモートリポジトリに残ります。',
   'Remove {count} missing items from sync tracking? Files remain in the remote repository.':
@@ -2678,7 +2717,7 @@ export const baseJapanese = {
   'Reschedule {count} Run': 'DAG 実行を {count} 件再スケジュール',
   'Reschedule {count} Runs': 'DAG 実行を {count} 件再スケジュール',
   'Reset Password for {username}': '{username} のパスワードをリセット',
-  'Resolved during a run ({count})': '実行時に解決（{count}）',
+  'May resolve during a run ({count})': '実行時に解決される可能性あり（{count}）',
   'Retry {count} Run': 'DAG 実行を {count} 件再試行',
   'Retry {count} Runs': 'DAG 実行を {count} 件再試行',
   'Reuse previous output for {step}': '{step} の前回の出力を再利用',
@@ -2691,6 +2730,10 @@ export const baseJapanese = {
   'Step references its own output': 'ステップが自身の出力を参照しています',
   'Sibling Properties ({count})': '同階層のプロパティ（{count}）',
   'Step id does not exist': 'ステップ ID が存在しません',
+  'Step property does not exist': 'ステップのプロパティが存在しません',
+  'Param is not declared': 'パラメータが宣言されていません',
+  'Step does not depend on the referenced step':
+    'ステップが参照先のステップに依存していません',
   'Supporting files': '補助ファイル',
   'A2A publishing file': 'A2A公開ファイル',
   'A2A publishing files': 'A2A公開ファイル',
@@ -2887,7 +2930,7 @@ export const baseJapanese = {
   'Restore dialog': 'ダイアログを元のサイズに戻す',
   'Maximize dialog': 'ダイアログを最大化',
   'Approved by': '承認者',
-  'Rejected by': '拒否者',
+  'Rejected by': '却下者',
   'Completed by': '完了者',
   Retries: '再試行回数',
   Completions: '完了回数',
@@ -3032,8 +3075,8 @@ export const baseJapanese = {
   'Run status': '実行状況',
   'Error messages': 'エラーメッセージ',
   'Dagu sends no telemetry.': 'Dagu はテレメトリを送信しません。',
-  'Get an email when a workflow fails or this server goes down. Free for one server.':
-    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。1 台まで無料です。',
+  'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.':
+    'ワークフローが失敗したときや、このサーバーが停止したときにメールで通知します。3 台まで無料です。',
   'Remote MCP through Dagu Cloud': 'Dagu Cloud 経由のリモート MCP',
   'Remote MCP': 'リモート MCP',
   'Remote MCP role': 'リモート MCP のロール',
@@ -3065,8 +3108,8 @@ export const baseJapanese = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud がワークスペースのオーナーと管理者にアラートをメールで送ります。',
   'Dagu Cloud alerts': 'Dagu Cloud のアラート',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。1 台まで無料です。',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
+    'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。3 台まで無料です。',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'このサーバーは Dagu Cloud に何も報告していないため、Dagu Cloud はアラートを送りません。',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3261,12 +3304,35 @@ export const baseJapanese = {
   'Action required': '対応が必要',
   'An agent is waiting for an answer.': 'エージェントが回答を待っています。',
   Send: '送信',
-  'End chat': 'チャットを終了',
-  'Write a message': 'メッセージを入力',
-  'Waiting for the reply': '返信を待っています',
   'Message to {step}': '{step} へのメッセージ',
-  'The agent is answering.': 'エージェントが応答しています。',
   'The chat has ended.': 'チャットは終了しました。',
+  'Continue to {step}': '{step} に進む',
+  Continue: '続行',
+  'Finish chat': 'チャットを終える',
+  'Ask for a change': '直したい点を書く',
+  'Back to chat': 'チャットに戻る',
+  'Back to approval': '承認に戻る',
+  'You cannot come back to the chat after this.': 'この後はチャットに戻れません。',
+  'The chat goes on with your message.': 'メッセージを送るとチャットが続きます。',
+  'Finish without answering': '回答せずに終える',
+  'The last reply is the result of this step.': '最後の返信がこのステップの結果になります。',
+  'The last reply becomes {output}.': '最後の返信が {output} になります。',
+  'You can send the next message after the reply.': '次のメッセージは返信の後に送信できます。',
+  'The agent continues after your answer.': '回答するとエージェントが続行します。',
+  'Answer the question': '質問に回答',
+  'Or ask for a change': 'または変更を依頼',
+  'Working on the reply': '返信を作成中',
+  'Message saved. Waits for a worker': 'メッセージを保存しました。ワーカーを待っています',
+  'Message saved. Waits for a worker with {selector}':
+    'メッセージを保存しました。{selector} のワーカーを待っています',
+  'Step prompt': 'ステップのプロンプト',
+  'System prompt': 'システムプロンプト',
+  'Tool result': 'ツールの結果',
+  '{count} tokens': '{count} トークン',
+  '{step} continues the conversation': '{step} が会話を続けます',
+  '{step} is waiting for your reply.': '{step} が返信を待っています。',
+  'Chat: {step}': 'チャット: {step}',
+  Reply: '返信',
   'Failed to send the message': 'メッセージを送信できませんでした',
   'Failed to end the chat': 'チャットを終了できませんでした',
   'Execute permission is required to chat with this step.':
@@ -3323,7 +3389,7 @@ export const baseJapanese = {
   'Dagu Cloud': 'Dagu Cloud',
   'Notification channel': '通知チャネル',
   'Local MCP': 'ローカル MCP',
-  'Free for one server': '1 台まで無料',
+  'Free for up to 3 servers': '3 台まで無料',
   'Paid plan or trial': '有料プランまたはトライアル',
   'Watches this server from outside: alerts when it goes down or a workflow fails.':
     'このサーバーを外部から監視し、停止したときやワークフローが失敗したときに通知します。',
@@ -3661,15 +3727,19 @@ export const japanese = {
   ...workspaceMessages.ja,
   ...backfillMessages.ja,
   ...addWorkerMessages.ja,
+  ...workerScreenMessages.ja,
   ...mcpClientMessages.ja,
   ...nodeTestMessages.ja,
   ...workerNodeMessages.ja,
   ...workerAdminMessages.ja,
   ...inventoryMessages.ja,
   ...connectionMessages.ja,
+  ...identityMessages.ja,
   ...namespaceMessages.ja,
   ...libraryMessages.ja,
   ...skillMessages.ja,
+  ...sandboxMessages.ja,
+  ...terminalMessages.ja,
   ...gitSyncMessages.ja,
   ...baseJapanese,
 } as const satisfies Record<StaticMessage, string>;

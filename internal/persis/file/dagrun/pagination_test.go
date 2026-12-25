@@ -517,4 +517,11 @@ func TestQueryStatusesUnderGlobCharacters(t *testing.T) {
 	page, err := store.QueryStatuses(ctx, persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Waiting}, Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
+
+	root := store.dataRoot(dag.Name)
+	require.False(t, root.IsEmpty())
+	now := time.Now()
+	runs := root.listDAGRunsInRange(ctx,
+		persis.NewUTC(now.Add(-24*time.Hour)), persis.NewUTC(now.Add(24*time.Hour)), nil)
+	require.Len(t, runs, 1)
 }

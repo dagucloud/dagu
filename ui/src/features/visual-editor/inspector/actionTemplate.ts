@@ -138,7 +138,7 @@ const STARTER: Record<string, Record<string, unknown>> = {
     dsn: 'postgres://localhost/db',
     import: { input_file: 'data.csv', table: 'my_table' },
   },
-  'postgres.query': { query: 'SELECT 1' },
+  'postgres.query': { dsn: 'postgres://localhost/db', query: 'SELECT 1' },
   // The routes need a target step: the add operation creates it.
   'router.route': { value: 'ok', routes: {} },
   'sftp.download': { source: 'a.txt', destination: 'b.txt' },
@@ -147,7 +147,7 @@ const STARTER: Record<string, Record<string, unknown>> = {
     dsn: 'file:data.db',
     import: { input_file: 'data.csv', table: 'my_table' },
   },
-  'sqlite.query': { query: 'SELECT 1' },
+  'sqlite.query': { dsn: 'file:data.db', query: 'SELECT 1' },
   'ssh.run': { command: 'echo "TODO"' },
   'state.delete': { key: 'TODO' },
   'state.diff': { key: 'TODO', value: 'TODO' },

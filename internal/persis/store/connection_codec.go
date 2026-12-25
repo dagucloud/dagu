@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // connectionCodec converts connection records to and from their stored
@@ -73,6 +74,7 @@ type connectionRecord struct {
 	Resource         string              `json:"resource,omitempty"`
 	AllowTokenExport bool                `json:"allow_token_export,omitempty"`
 	Model            *modelRecord        `json:"model,omitempty"`
+	Identity         *ir.IdentityTarget  `json:"identity,omitempty"`
 	Holder           connection.Holder   `json:"holder"`
 	CloudAccount     string              `json:"cloud_account,omitempty"`
 	CreatedAt        time.Time           `json:"created_at"`
@@ -316,6 +318,7 @@ func connectionToRecord(conn *connection.Connection) *connectionRecord {
 		BoundHosts:       conn.BoundHosts,
 		Resource:         conn.Resource,
 		AllowTokenExport: conn.AllowTokenExport,
+		Identity:         conn.Identity,
 		Holder:           conn.Holder,
 		CloudAccount:     conn.CloudAccount,
 		CreatedAt:        conn.CreatedAt,
@@ -379,6 +382,7 @@ func connectionFromRecord(rec *connectionRecord) *connection.Connection {
 		BoundHosts:       rec.BoundHosts,
 		Resource:         rec.Resource,
 		AllowTokenExport: rec.AllowTokenExport,
+		Identity:         rec.Identity,
 		Holder:           rec.Holder,
 		CloudAccount:     rec.CloudAccount,
 		CreatedAt:        rec.CreatedAt,

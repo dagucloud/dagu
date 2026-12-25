@@ -39,6 +39,11 @@ function shouldKeepPolling(run: DAGRunDetails | null): boolean {
   if (run?.status == null) {
     return true;
   }
+  // The running root can still retry a failure of this ended run, which then
+  // gets a new attempt.
+  if (run.nodes?.some((node) => node.failureId)) {
+    return true;
+  }
   return [
     Status.NotStarted,
     Status.Queued,

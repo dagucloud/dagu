@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -122,12 +123,30 @@ type OptionConflict struct {
 }
 
 // OptionConflicts returns the options of config, the with of a harness.run
-// chat step, that can select, fork, or turn off a session of the CLI: a
-// refused key, a value that starts with "-", which the CLI can read as an
-// option, and a refused option in args. The load checks the written
-// values, and a turn checks the values that references resolved to.
-func (c *Conversation) OptionConflicts(config map[string]any) []OptionConflict {
+// chat step whose CLI inv runs, that can select, fork, or turn off a
+// session of the CLI: a refused key, a value that starts with "-", which
+// the CLI can read as an option, and a refused option in args. It also
+// returns the option that makes the CLI ignore the prompt, which is the
+// message of each turn. The load checks the written values, and a turn
+// checks the values that references resolved to.
+func (c *Conversation) OptionConflicts(config map[string]any, inv Invocation) []OptionConflict {
 	var conflicts []OptionConflict
+	// A malformed args fails the load elsewhere.
+	args, _ := ir.HarnessArgs(config)
+	options := maps.Clone(config)
+	if args != nil {
+		options[ir.HarnessArgsKey] = args
+	}
+	if option := inv.PromptOf(Attempt{Options: options}).NotText; option != "" {
+		key := ir.HarnessArgsKey
+		for name := range config {
+			if optionKey(name) == optionKey(option) {
+				key = name
+			}
+		}
+		conflicts = append(conflicts, OptionConflict{Key: key, Err: fmt.Errorf(
+			"option_conflict: option %q makes the CLI read its stdin as other than the text of the prompt, which each turn of a conversation step takes", option)})
+	}
 	for _, key := range c.Refused.Keys(config) {
 		conflicts = append(conflicts, OptionConflict{Key: key, Err: ConversationOptionConflict(key)})
 	}
@@ -135,8 +154,6 @@ func (c *Conversation) OptionConflicts(config map[string]any) []OptionConflict {
 		conflicts = append(conflicts, OptionConflict{Key: key, Err: fmt.Errorf(
 			"option_conflict: a value of option %q starts with \"-\", which the CLI can read as an option that %s", key, conversationRefusedWhat)})
 	}
-	// A malformed args fails the load elsewhere.
-	args, _ := ir.HarnessArgs(config)
 	for _, option := range c.Refused.Args(args) {
 		conflicts = append(conflicts, OptionConflict{Key: ir.HarnessArgsKey, Err: ConversationArgConflict(option)})
 	}

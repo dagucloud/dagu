@@ -202,6 +202,17 @@ func (s *Server) CreateDAG(t *testing.T, name, spec string) {
 	})
 }
 
+// UpdateDAG saves spec as the DAG called name through the REST API, as the
+// web editor does.
+func (s *Server) UpdateDAG(t *testing.T, name, spec string) {
+	t.Helper()
+
+	var body api.UpdateDAGSpec200JSONResponse
+	s.server.Client().Put("/api/v1/dags/"+name+"/spec", api.UpdateDAGSpecJSONRequestBody{Spec: spec}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	require.Empty(t, body.Errors)
+}
+
 func (s *Server) StartDAG(t *testing.T, name string) string {
 	t.Helper()
 

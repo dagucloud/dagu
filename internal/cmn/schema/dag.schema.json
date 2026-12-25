@@ -381,6 +381,14 @@
       },
       "description": "List of external secret references resolved at runtime and exposed as environment variables. Each entry declares the target environment variable name, provider, key, and optional provider-specific options."
     },
+    "identity": {
+      "$ref": "#/definitions/identity",
+      "description": "Workload identities of the steps whose process Dagu starts: run, container.run, docker.run, and s3 actions. A step's own identity replaces it, identity: false on a step opts out, and harness.run and agent.run never inherit it. Replaces the identity of the base config."
+    },
+    "sandbox": {
+      "$ref": "#/definitions/sandbox",
+      "description": "Sandbox of every run and harness.run step that runs on this host, lifecycle handlers included. A run step of a DAG with ssh or node: required, a step with nodes, and a harness.run step whose provider and fallback entries are all remote agents run without it. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
+    },
     "tools": {
       "anyOf": [
         {
@@ -1586,6 +1594,159 @@
       "additionalProperties": true,
       "description": "Top-level inline JSON Schema for DAG params. This form is recognized only when `type` is `object` and `properties` is present."
     },
+    "sandbox": {
+      "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox, and true is an object without keys. A text is the literal name of one that an object in the same DAG describes.",
+      "oneOf": [
+        { "const": true },
+        { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Reference of the OCI image that holds the sandbox's files, such as node:22. Without it, a named sandbox is used with the image that it has, and a new sandbox is made from node:26. Value references resolve when the step starts."
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^([a-z0-9][a-z0-9-]{0,62}|.*\\$(\\{[^}]+\\}|[A-Za-z_]\\w*|[0-9]+).*)$",
+              "description": "Name under which steps, also of other DAGs in the namespace, share the sandbox and what they install in it. Without a name, only the steps of this DAG run share it. Value references resolve when the step starts, and the name must then have 1 to 63 lowercase letters, digits, and -, and start with a letter or a digit."
+            },
+            "exclude": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "default": ["node_modules", ".venv"],
+              "description": "Folders, relative to the working directory and without .., that are not shared with the host. The sandbox keeps its own at that path."
+            },
+            "network": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "description": "The only destinations that the sandbox reaches: a host name, a wildcard such as *.github.io, or an IP address, with an optional port, 443 by default. \"*\" is every public address on every port, and host.internal:PORT is the port of the loopback interface of the host, which needs its port. Without this key, every public address. An empty list means none."
+            },
+            "cpus": { "type": "integer", "minimum": 1, "maximum": 2147483647, "default": 2, "description": "CPUs that the sandbox can use." },
+            "memory": { "type": "string", "pattern": "^([1-9][0-9]*GiB|(6[4-9]|[7-9][0-9]|[1-9][0-9]{2,})MiB)$", "default": "4GiB", "description": "Memory that the sandbox can use, at least 64MiB." },
+            "disk": { "$ref": "#/definitions/sandboxSize", "default": "20GiB", "description": "Space for what the sandbox writes to its own files." }
+          }
+        }
+      ]
+    },
+    "sandboxSize": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*(MiB|GiB)$"
+    },
+    "identity": {
+      "oneOf": [
+        { "$ref": "#/definitions/connectionName" },
+        { "$ref": "#/definitions/identityTargets" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              { "$ref": "#/definitions/connectionName" },
+              { "$ref": "#/definitions/identityTargets" }
+            ]
+          }
+        }
+      ],
+      "description": "Workload identities: a map from provider to target, the name of an identity connection, or a list of either, at most one per provider. Values are literal."
+    },
+    "identityTargets": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "aws": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["role_arn"],
+              "properties": {
+                "role_arn": { "type": "string", "minLength": 1, "description": "ARN of the IAM role to assume." },
+                "region": { "type": "string", "description": "AWS region that tools use." },
+                "scope": { "$ref": "#/definitions/identityScope" },
+                "audience": { "type": "string", "description": "Audience of the token. Defaults to sts.amazonaws.com." }
+              }
+            }
+          ],
+          "examples": ["arn:aws:iam::111122223333:role/deploy"],
+          "description": "IAM role to assume: its ARN, or a map of settings."
+        },
+        "gcp": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["pool_provider"],
+              "properties": {
+                "pool_provider": { "type": "string", "minLength": 1, "description": "Resource name of the pool provider: projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>, with the number of the project." },
+                "service_account": { "type": "string", "description": "Email of the service account to impersonate. Defaults to the principal of the pool itself." },
+                "project": { "type": "string", "description": "ID of the project that tools work in." },
+                "scope": { "$ref": "#/definitions/identityScope" },
+                "audience": { "type": "string", "description": "Audience of the token. Defaults to https://iam.googleapis.com/ and the pool provider." }
+              }
+            }
+          ],
+          "description": "Google Cloud workload identity pool provider: its resource name, or a map of settings."
+        },
+        "azure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tenant_id", "client_id"],
+          "properties": {
+            "tenant_id": { "type": "string", "minLength": 1, "description": "ID or domain name of the Microsoft Entra ID tenant." },
+            "client_id": { "type": "string", "minLength": 1, "description": "Client ID of the app registration or the managed identity." },
+            "authority_host": { "type": "string", "description": "HTTPS URL of the sign-in endpoint of a national cloud. Defaults to the public cloud." },
+            "scope": {
+              "$ref": "#/definitions/identityScope",
+              "description": "How much of the server the subject of the token names. Defaults to namespace."
+            },
+            "audience": { "type": "string", "description": "Audience of the token. Defaults to api://AzureADTokenExchange." }
+          },
+          "description": "App registration or managed identity of Microsoft Entra ID."
+        },
+        "vault": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["address", "role", "audience"],
+          "properties": {
+            "address": { "type": "string", "minLength": 1, "description": "HTTPS URL of the Vault server." },
+            "role": { "type": "string", "minLength": 1, "description": "Role of the JWT auth method." },
+            "mount": { "type": "string", "description": "Path of the JWT auth method. Defaults to jwt." },
+            "vault_namespace": { "type": "string", "description": "Vault namespace of the auth method." },
+            "ca_cert": { "type": "string", "description": "Path of the CA certificate file that signed the certificate of the server." },
+            "scope": { "$ref": "#/definitions/identityScope" },
+            "audience": { "type": "string", "minLength": 1, "description": "Audience of the token, one of the bound_audiences of the role." }
+          },
+          "description": "Role of a HashiCorp Vault JWT auth method."
+        },
+        "oidc": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["audience"],
+              "properties": {
+                "scope": { "$ref": "#/definitions/identityScope" },
+                "audience": { "type": "string", "minLength": 1, "description": "Audience of the token." }
+              }
+            }
+          ],
+          "description": "Any other relying party of OpenID Connect tokens: the audience, or a map of settings."
+        }
+      },
+      "description": "Map from provider to target."
+    },
+    "identityScope": {
+      "type": "string",
+      "enum": ["dag", "namespace", "server"],
+      "description": "How much of the server the subject of the token names. Defaults to dag."
+    },
     "secretRef": {
       "type": "object",
       "required": ["name"],
@@ -1633,7 +1794,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Provider-specific configuration options. Values must be strings to support serialization."
+          "description": "Provider-specific configuration options. Values must be strings to support serialization. For aws, gcp, azure, and vault, identity names the identity connection that reads the secret, or is none for the credentials of the Dagu process. Without it, the DAG's identity of the same provider reads the secret."
         }
       },
       "description": "Reference to an external secret that Dagu resolves at runtime. The resolved value is injected as an environment variable and masked in logs/output."
@@ -1840,9 +2001,10 @@
             "properties": { "action": { "const": "agent.run" } },
             "required": ["action"]
           }
-        }
+        },
+        { "not": { "required": ["identity"] } }
       ],
-      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The action agent.run is not valid on it."
+      "description": "Executable foreach body step. Human tasks require a persistent, uniquely addressable workflow step. The action agent.run and the key identity are not valid on it."
     },
     "step": {
       "type": "object",
@@ -2020,7 +2182,7 @@
         "output_schema": {
           "type": "object",
           "additionalProperties": true,
-          "description": "Inline JSON Schema object used to validate stdout JSON before publishing step output. On a chat.completion step the model answers in this shape: the schema needs type: object and at least one property, and only the listed properties are published."
+          "description": "Inline JSON Schema object used to validate stdout JSON before publishing step output. On a chat.completion step the model answers in this shape: the schema needs type: object and at least one property, and only the listed properties are published. On a harness.run step the prompt also gives the agent the schema, and a reply that does not match gets at most one correction, unless an option makes the CLI print its own JSON, such as --output-format json."
         },
         "outputs": {
           "type": "array",
@@ -2525,6 +2687,20 @@
           },
           "description": "Names of the secrets block of the DAG that this step gets. When a step of the DAG has this key, each step gets only the secrets that its list names, and a step with no list gets none. A reference ${NAME} to a secret that the step does not get is a validation error. Not valid in defaults, on a foreach step, or on a step of foreach.steps."
         },
+        "identity": {
+          "oneOf": [
+            { "const": false },
+            { "$ref": "#/definitions/identity" }
+          ],
+          "description": "Workload identities whose credentials the process of this step gets, in place of those of the DAG, or false for none. Only a step whose process Dagu starts can name one: run, container.run, docker.run, harness.run, agent.run, and s3 actions, but not with nodes. Not valid in defaults or on a step of foreach.steps. In a DAG with an identity, a foreach step whose body has such a step needs false, since the body gets no identity."
+        },
+        "sandbox": {
+          "oneOf": [
+            { "const": false },
+            { "$ref": "#/definitions/sandbox" }
+          ],
+          "description": "Sandbox that the command of this step runs in, in place of the one of the DAG, or false to run it on the host. Only run and harness.run steps that run on this host can have one: not with container, nodes, a remote agent, chat, ask_user, conversation, mcp_servers, or a model connection, and not a run step of a DAG with ssh or node: required."
+        },
         "env": {
           "oneOf": [
             {
@@ -2673,6 +2849,17 @@
         {
           "if": {
             "anyOf": [
+              { "required": ["foreach"] },
+              { "required": ["nodes"] }
+            ]
+          },
+          "then": {
+            "properties": { "identity": { "const": false } }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
               { "required": ["parallel"] },
               { "required": ["foreach"] }
             ]
@@ -2774,6 +2961,7 @@
                 { "required": ["container"] },
                 { "required": ["fail_on"] },
                 { "required": ["foreach"] },
+                { "required": ["identity"] },
                 { "required": ["log_output"] },
                 { "required": ["mail_on_error"] },
                 { "required": ["output"] },
@@ -6049,7 +6237,7 @@
     "harnessKey": {
       "enum": [
         "prompt_files", "provider", "fallback", "skills", "mcp_servers", "managed", "acp_permission",
-        "connection", "model", "effort", "session", "session_config", "chat", "args"
+        "connection", "model", "effort", "session", "session_config", "chat", "ask_user", "conversation", "args"
       ],
       "description": "A key of harness.run that a config with args can hold. The inputs prompt and stdin are keys only of the with of a harness.run step; elsewhere they pass to the CLI as flags."
     },
@@ -6062,6 +6250,12 @@
       "description": "A harness attempt whose provider is a reference takes no connection. The other checks of connection, effort, and options depend on whether the provider is a built-in CLI, which a harnesses entry of the same name replaces, so dagu validate makes them."
     },
     "harnessSkills": {
+      "oneOf": [
+        { "type": "string", "description": "A variable reference, such as ${params.skills}, that resolves at run time to a JSON-encoded array of the same items." },
+        { "$ref": "#/definitions/harnessSkillList" }
+      ]
+    },
+    "harnessSkillList": {
       "type": "array",
       "items": {
         "oneOf": [
@@ -7500,11 +7694,44 @@
         "prompt": {
           "type": "string",
           "minLength": 1,
-          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret and the output of an agent.run step must not appear in it. The step needs a prompt."
+          "description": "Prompt template. Value references resolve when the step starts. No command substitution runs. A DAG secret and the output of an agent.run step must not appear in it. The step needs a prompt or prompt_files."
+        },
+        "prompt_files": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Ordered literal paths relative to the authored DAG directory, in place of prompt. Their texts, joined by two newlines, are the prompt template (Spec 067)."
+        },
+        "stdin": {
+          "type": "string",
+          "description": "Template of the text that the agent gets after the prompt, as harness.run gives with.stdin (Spec 067). A DAG secret must not appear in it."
         },
         "system": {
           "type": "string",
           "description": "System text that the CLI adds to its instructions. A DAG secret and the output of an agent.run step must not appear in it."
+        },
+        "args": { "$ref": "#/definitions/agentRunArgs" },
+        "fallback": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "provider": { "$ref": "#/definitions/agentRunActionConfig/properties/provider" },
+              "connection": { "$ref": "#/definitions/agentRunActionConfig/properties/connection" },
+              "model": { "$ref": "#/definitions/agentRunActionConfig/properties/model" },
+              "effort": { "$ref": "#/definitions/agentRunActionConfig/properties/effort" },
+              "args": { "$ref": "#/definitions/agentRunArgs" }
+            },
+            "required": ["provider"],
+            "allOf": [
+              {
+                "if": { "required": ["connection"] },
+                "then": { "required": ["model"] }
+              }
+            ]
+          },
+          "description": "Providers that run the step, in order, after an attempt that fails with auth_required, rate_limited or error. Each entry runs under the other keys of the step, which its provider must take. A chat or conversation step takes no fallback."
         },
         "provider": {
           "anyOf": [
@@ -7541,7 +7768,9 @@
         "max_tool_iterations": { "type": "integer", "minimum": 1, "description": "Limit of turns of the CLI. An attempt that reaches it before an answer fails. This differs from chat.completion, where reaching the limit does not fail the step." },
         "max_tool_calls": { "type": "integer", "minimum": 1, "default": 100, "description": "Limit of the calls of the tool bridge in one attempt." },
         "session": { "type": "string", "description": "ACP session to continue with session/load. Only an ACP agent takes it. Declare the output session_id to get the session ID." },
-        "chat": { "type": "boolean", "description": "Makes the step a chat step (RFC 040): it holds an agent conversation on the server's host, and each message sent to the waiting step runs a turn in it. The provider needs a conversation adapter (claude or codex). A chat step takes no session, fallback, or output_schema." },
+        "chat": { "type": "boolean", "description": "Makes the step a chat step (RFC 040): it holds an agent conversation, which Dagu keeps with the root DAG-run, and each message sent to the waiting step runs a turn in it. The provider needs a conversation adapter (claude or codex). A chat step takes no session, fallback, or output_schema." },
+        "ask_user": { "type": "boolean", "description": "Gives the agent the tool ask_user (RFC 040): a turn that asks waits for the person's answer, which is the next turn's prompt in the same conversation, and a turn that asks nothing ends the step. It takes what a chat step takes. Not valid beside chat." },
+        "conversation": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "Names a conversation of the root DAG-run that the step continues (RFC 040). Steps that name one conversation share it, also in child DAG-runs, use one provider, and are ordered by depends. The provider needs a conversation adapter (claude or codex). A step with a conversation takes no session or fallback." },
         "mcp_servers": {
           "$ref": "#/definitions/mcpServers",
           "description": "MCP servers that the CLI reaches through the MCP gateway of the step, each an mcp connection (Spec 095). The provider needs an MCP gateway (Spec 091 \"Capabilities\")."
@@ -7552,7 +7781,11 @@
           "description": "ACP session configuration options to set before the prompt, in order: each item maps an option ID that the agent advertises to one of its values. Only an ACP provider accepts it (Spec 067)."
         }
       },
-      "required": ["prompt", "provider"],
+      "required": ["provider"],
+      "oneOf": [
+        { "required": ["prompt"] },
+        { "required": ["prompt_files"] }
+      ],
       "allOf": [
         {
           "if": { "required": ["connection"] },
@@ -7561,15 +7794,20 @@
       ],
       "description": "Configuration for action: agent.run. The action runs the CLI agent of an agent provider (Spec 091). Each key has the same meaning for every agent provider, and a key that needs a capability that the provider lacks is a validation error."
     },
+    "agentRunArgs": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Options of the CLI, passed as written after any subcommand and before the options that Dagu builds. Dagu does not check them, so an option can grant what the other keys do not. A remote ACP agent takes none."
+    },
     "agentRunProviderRules": {
       "allOf": [
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*aider[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*amp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*claude[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
@@ -7577,7 +7815,7 @@
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cline[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*codex[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
@@ -7585,23 +7823,23 @@
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*copilot[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*cursor[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*deepseek[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*droid[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*gemini[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*goose[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
@@ -7609,30 +7847,30 @@
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kilo[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*kiro[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*omp[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "system": false, "dags": false, "max_tool_calls": false, "tools": false, "max_tool_iterations": false, "mcp_servers": false, "session_config": false, "session": false, "connection": false, "model": false, "effort": false } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*opencode[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*pi[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
-          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } }, "output_schema": false } }
+          "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "shell": false } } } } } } } }
         },
         {
           "if": { "properties": { "with": { "properties": { "provider": { "type": "string", "pattern": "^[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*qwen[\u0009-\u000d \u0085\u00a0\u1680\u2000-\u200a\u2028-\u2029\u202f\u205f\u3000]*$" } }, "required": ["provider"] } }, "required": ["with"] },
           "then": { "properties": { "with": { "properties": { "session_config": false, "session": false, "tools": { "properties": { "builtin": { "properties": { "search": false }, "dependencies": { "write": ["edit"], "edit": ["write"] } } } } } } } }
         }
       ],
-      "description": "The rules of an agent.run step whose provider names a built-in CLI, with the white space around it that the loader removes (Spec 091 \"Capabilities\"): the step has none of the keys that the CLI lacks, output_schema included, and only the built-in tools that the CLI turns on, with those that turn on only together and without a pair that it cannot turn on together. An entry of harnesses that takes the name of a built-in CLI lacks them too. make schema writes allOf from the definitions of the CLIs."
+      "description": "The rules of an agent.run step whose provider names a built-in CLI, with the white space around it that the loader removes (Spec 091 \"Capabilities\"): the step has none of the keys that the CLI lacks, and only the built-in tools that the CLI turns on, with those that turn on only together and without a pair that it cannot turn on together. An entry of harnesses that takes the name of a built-in CLI lacks them too. make schema writes allOf from the definitions of the CLIs."
     },
     "agentRunOutputSchema": {
       "allOf": [{ "$ref": "#/definitions/agentRunClosedSchema" }],
@@ -8250,7 +8488,16 @@
             },
             "chat": {
               "type": "boolean",
-              "description": "Makes the step a chat step (RFC 040): it holds an agent conversation on the server's host, and each message sent to the waiting step runs a turn in it. It never passes to the CLI. The provider needs a conversation adapter that runs a turn from arguments (claude). A chat step takes no session, fallback, or output_schema, and no option that the adapter refuses."
+              "description": "Makes the step a chat step (RFC 040): it holds an agent conversation, which Dagu keeps with the root DAG-run, and each message sent to the waiting step runs a turn in it. It never passes to the CLI. The provider needs a conversation adapter that runs a turn from arguments (claude). A chat step takes no session, fallback, or output_schema, and no option that the adapter refuses."
+            },
+            "ask_user": {
+              "type": "boolean",
+              "description": "Gives the agent the tool ask_user (RFC 040): a turn that asks waits for the person's answer, which is the next turn's prompt in the same conversation, and a turn that asks nothing ends the step. It never passes to the CLI, and it takes what a chat step takes. Not valid beside chat."
+            },
+            "conversation": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$",
+              "description": "Names a conversation of the root DAG-run that the step continues (RFC 040). It never passes to the CLI. Steps that name one conversation share it, also in child DAG-runs, use one provider, and are ordered by depends. The provider needs a conversation adapter that runs a turn from arguments (claude). A step with a conversation takes no session or fallback, and no option that the adapter refuses."
             }
           }
         }
@@ -8567,7 +8814,7 @@
         "headers": {
           "type": "object",
           "additionalProperties": { "type": "string" },
-          "description": "HTTP headers sent with every request, for example Authorization: Bearer ${SECRET}. With connection, Authorization is not allowed."
+          "description": "HTTP headers sent with every request, for example Authorization: Bearer ${SECRET}. With connection, Authorization and Host are not allowed."
         },
         "include_raw": {
           "type": "boolean",
@@ -9022,6 +9269,10 @@
           "type": "boolean",
           "description": "Makes the step a chat step: after each turn it waits for a person's message, and it succeeds with the outputs of its last turn when a person ends the chat. Not valid with output_schema or in a DAG-level llm block."
         },
+        "ask_user": {
+          "type": "boolean",
+          "description": "Gives the model the tool ask_user: a turn that asks waits for the person's answer, which is the next user message, and a turn that asks nothing ends the step. Not valid beside chat, with output_schema, or in a DAG-level llm block."
+        },
         "provider": {
           "$ref": "#/definitions/llmConfig/properties/provider"
         },
@@ -9231,6 +9482,11 @@
           "type": "string",
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
           "description": "Shared browser name. The steps of a run that give the same name use one browser in turn, each starting on the page the step before left, signed in as it left it; it closes when the run ends. They give the same headless, executable, viewport, proxy, profile, client_certificates, and write_gate."
+        },
+        "share_scope": {
+          "type": "string",
+          "enum": ["run", "lane"],
+          "description": "Who uses the browser share names: every step of the run in turn (run, the default), or the steps of one lane of a foreach (lane). A foreach runs max_concurrent items at a time, one in each lane, so with lane the items that run together each have a browser, and it stays open for the lane's next item. browser.max_open lowers how many run together. It cannot be combined with profile."
         },
         "write_gate": {
           "type": "string",
@@ -9641,10 +9897,11 @@
               "recorded": {
                 "type": "object",
                 "additionalProperties": false,
-                "description": "The pinned steps that clear the screen, keyed by system (windows or macos).",
+                "description": "The pinned steps that clear the screen, keyed by system (windows, macos, or linux).",
                 "properties": {
                   "windows": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } },
-                  "macos": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } }
+                  "macos": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } },
+                  "linux": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } }
                 }
               }
             }
@@ -9655,7 +9912,7 @@
           "description": "Model for this step. Replaces the DAG-level llm block entirely."
         }
       },
-      "description": "Configuration for action: computer.run. Operates the desktop of a macOS or Windows worker; extract operations publish their schema fields as step outputs."
+      "description": "Configuration for action: computer.run. Operates the desktop of a macOS, Windows, or Linux worker; extract operations publish their schema fields as step outputs."
     },
     "computerMode": {
       "type": "string",
@@ -9735,7 +9992,7 @@
               "description": "How long to keep looking before deciding, such as 30s. A statement is judged once by default; an exact when reads once, and an exact expect keeps looking until the operation timeout. A value takes none."
             }
           },
-          "description": "A statement the model judges, an exact check that reads the window's elements without a model call (macOS and 64-bit Windows), or a check on the step's data with value and equals or not_equals."
+          "description": "A statement the model judges, an exact check that reads the window's elements without a model call (macOS, 64-bit Windows, and Linux), or a check on the step's data with value and equals or not_equals."
         }
       ]
     },
@@ -9965,10 +10222,11 @@
                 "recorded": {
                   "type": "object",
                   "additionalProperties": false,
-                  "description": "Pinned steps, keyed by system (windows or macos). A device of that system runs them first, ahead of its own recording, so a learned act travels across devices.",
+                  "description": "Pinned steps, keyed by system (windows, macos, or linux). A device of that system runs them first, ahead of its own recording, so a learned act travels across devices.",
                   "properties": {
                     "windows": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } },
-                    "macos": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } }
+                    "macos": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } },
+                    "linux": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/computerPinnedStep" } }
                   }
                 }
               }
@@ -9999,10 +10257,11 @@
             "fields": {
               "type": "object",
               "additionalProperties": false,
-              "description": "Pinned field bindings, keyed by system (windows or macos) then by output name, so a device reads them with no model even if it never learned them. A scalar field is a selector; a table field is a container selector and columns.",
+              "description": "Pinned field bindings, keyed by system (windows, macos, or linux) then by output name, so a device reads them with no model even if it never learned them. A scalar field is a selector; a table field is a container selector and columns.",
               "properties": {
                 "windows": { "type": "object", "additionalProperties": { "$ref": "#/definitions/computerPinnedField" } },
-                "macos": { "type": "object", "additionalProperties": { "$ref": "#/definitions/computerPinnedField" } }
+                "macos": { "type": "object", "additionalProperties": { "$ref": "#/definitions/computerPinnedField" } },
+                "linux": { "type": "object", "additionalProperties": { "$ref": "#/definitions/computerPinnedField" } }
               }
             }
           },

@@ -101,6 +101,13 @@ export const backfillMessages = defineMessages({
       'Backfill running: {done} of {total} slots done',
     '1 missed slot': '1 missed slot',
     '{count} missed slots': '{count} missed slots',
+    'Backfill missed slots': 'Backfill missed slots',
+    'Backfill missed slots ({count})': 'Backfill missed slots ({count})',
+    'Starts one backfill for each selected workflow. It runs the slots without a run between the first and last missed slot, oldest first and one at a time, and stops after a failed slot.':
+      'Starts one backfill for each selected workflow. It runs the slots without a run between the first and last missed slot, oldest first and one at a time, and stops after a failed slot.',
+    'Nothing to run': 'Nothing to run',
+    'Backfill started': 'Backfill started',
+    'Backfill already running': 'Backfill already running',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} slots passed from {from} to {to} while {why}',
     '1 slot passed at {at} while {why}': '1 slot passed at {at} while {why}',
@@ -262,6 +269,13 @@ export const backfillMessages = defineMessages({
       '回填运行中：{total} 个时段中已完成 {done} 个',
     '1 missed slot': '错过 1 个时段',
     '{count} missed slots': '错过 {count} 个时段',
+    'Backfill missed slots': '回填错过的时段',
+    'Backfill missed slots ({count})': '回填错过的时段（{count}）',
+    'Starts one backfill for each selected workflow. It runs the slots without a run between the first and last missed slot, oldest first and one at a time, and stops after a failed slot.':
+      '为每个所选工作流启动一次回填。它会运行首个与最后一个错过时段之间没有运行的时段，从最早的开始，一次一个，并在某个时段失败后停止。',
+    'Nothing to run': '没有要运行的时段',
+    'Backfill started': '回填已启动',
+    'Backfill already running': '回填已在运行',
     '{count} slots passed from {from} to {to} while {why}':
       '{why}期间（{from} 至 {to}）错过了 {count} 个时段',
     '1 slot passed at {at} while {why}': '{why}期间错过了 {at} 的 1 个时段',
@@ -269,8 +283,7 @@ export const backfillMessages = defineMessages({
     'the scheduler was paused': '调度器暂停',
     'the scheduler was down': '调度器停止',
     'this DAG could not run': 'DAG 无法运行',
-    'The backfill notice was not dismissed.':
-      '未能忽略回填通知。',
+    'The backfill notice was not dismissed.': '未能忽略回填通知。',
     'The missed slots were not dismissed.': '未能忽略错过的时间槽。',
     'Please try again or check the server connection.':
       '请重试，或检查与服务器的连接。',
@@ -420,6 +433,14 @@ export const backfillMessages = defineMessages({
       'バックフィル実行中: {total} 件のスロットのうち {done} 件が完了',
     '1 missed slot': '見逃したスロット 1 件',
     '{count} missed slots': '見逃したスロット {count} 件',
+    'Backfill missed slots': '見逃したスロットをバックフィル',
+    'Backfill missed slots ({count})':
+      '見逃したスロットをバックフィル（{count}）',
+    'Starts one backfill for each selected workflow. It runs the slots without a run between the first and last missed slot, oldest first and one at a time, and stops after a failed slot.':
+      '選択したワークフローごとにバックフィルを 1 件開始します。最初と最後の見逃したスロットの間で実行のないスロットを、古い順に 1 件ずつ実行し、スロットが失敗すると停止します。',
+    'Nothing to run': '実行するスロットなし',
+    'Backfill started': 'バックフィルを開始しました',
+    'Backfill already running': 'バックフィルは既に実行中',
     '{count} slots passed from {from} to {to} while {why}':
       '{why}（{from}〜{to}）に {count} スロットが過ぎました',
     '1 slot passed at {at} while {why}':
@@ -589,6 +610,13 @@ export const backfillMessages = defineMessages({
       'Nachholen läuft: {done} von {total} Terminen erledigt',
     '1 missed slot': '1 verpasster Termin',
     '{count} missed slots': '{count} verpasste Termine',
+    'Backfill missed slots': 'Verpasste Termine nachholen',
+    'Backfill missed slots ({count})': 'Verpasste Termine nachholen ({count})',
+    'Starts one backfill for each selected workflow. It runs the slots without a run between the first and last missed slot, oldest first and one at a time, and stops after a failed slot.':
+      'Startet für jeden ausgewählten Ablauf ein Nachholen. Es führt die Termine ohne Lauf zwischen dem ersten und letzten verpassten Termin aus, den ältesten zuerst und einen nach dem anderen, und hält nach einem fehlgeschlagenen Termin an.',
+    'Nothing to run': 'Nichts auszuführen',
+    'Backfill started': 'Nachholen gestartet',
+    'Backfill already running': 'Nachholen läuft bereits',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} Termine verstrichen von {from} bis {to}, während {why}',
     '1 slot passed at {at} while {why}':
@@ -763,6 +791,14 @@ export const backfillMessages = defineMessages({
       'Rattrapage en cours – créneaux terminés\u00a0: {done} sur {total}',
     '1 missed slot': '1 créneau manqué',
     '{count} missed slots': '{count} créneaux manqués',
+    'Backfill missed slots': 'Rattraper les créneaux manqués',
+    'Backfill missed slots ({count})':
+      'Rattraper les créneaux manqués ({count})',
+    'Starts one backfill for each selected workflow. It runs the slots without a run between the first and last missed slot, oldest first and one at a time, and stops after a failed slot.':
+      'Démarre un rattrapage pour chaque workflow sélectionné. Il exécute les créneaux sans exécution entre le premier et le dernier créneau manqué, du plus ancien au plus récent et un à la fois, et s’arrête après un créneau en échec.',
+    'Nothing to run': 'Rien à exécuter',
+    'Backfill started': 'Rattrapage démarré',
+    'Backfill already running': 'Rattrapage déjà en cours',
     '{count} slots passed from {from} to {to} while {why}':
       '{count} créneaux sont passés du {from} au {to} pendant que {why}',
     '1 slot passed at {at} while {why}':

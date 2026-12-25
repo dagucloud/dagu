@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -25,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 type OutputCoordinator struct {
@@ -65,10 +67,14 @@ type OutputCoordinator struct {
 	// fail_on.output.
 	failOnOutput *outputMatcher
 
-	// tokenMasker masks the connection tokens the step uses in the output
-	// it captures, which becomes its outputs and run status. The run masks
-	// its own secrets there, but it never sees these tokens.
+	// tokenMasker masks the connection and identity tokens the step uses in
+	// the output it captures, which becomes its outputs and run status. The
+	// run masks its own secrets there, but it never sees these tokens.
 	tokenMasker *masking.Masker
+
+	// identityTokens feeds the tokens of the step's identities to
+	// tokenMasker and masker.
+	identityTokens identityTokenMask
 
 	// Masker for environment variable masking
 	masker *masking.Masker
@@ -113,16 +119,20 @@ func (oc *OutputCoordinator) setupMasker(ctx context.Context, data NodeData) err
 	// connection gets one in any case, so that it can mask tokens minted
 	// while it runs and Google token formats in its logs, and so does a step
 	// whose CLI uses a model connection, for its relay secret, and a step
-	// with mcp_servers, for the secret of its MCP gateway. So does a step
-	// of a run in which a step can fetch a registry secret while this one
-	// runs (Spec 103).
+	// with mcp_servers, for the secret of its MCP gateway, and a step with an
+	// identity, for its tokens. So does a step of a run in which a step can
+	// fetch a registry secret while this one runs (Spec 103).
+	hasIdentity := len(rCtx.DAG.IdentitiesOf(data.Step)) > 0
 	if len(secretEnvs) > 0 || stepConnection(ctx, data.Step) != "" || usesModelConnection(ctx, data.Step) ||
-		data.Step.MCPServers() != nil || rCtx.RunSecrets != nil {
+		data.Step.MCPServers() != nil || hasIdentity || rCtx.RunSecrets != nil {
 		oc.masker = masking.NewMasker(masking.SourcedEnvVars{
 			Secrets: secretEnvs,
 		})
 	} else {
 		oc.masker = nil
+	}
+	if hasIdentity {
+		oc.identityTokens.feed(oc.masker, oc.tokenMaskerLocked())
 	}
 	oc.stopSecretWatchLocked()
 	if rCtx.RunSecrets != nil {
@@ -175,8 +185,34 @@ func (oc *OutputCoordinator) maskCaptured(text string) string {
 	return oc.maskTokens(text)
 }
 
-// maskError returns err with the step's connection tokens masked in its
-// text, which the run status records. The result unwraps to err.
+// maskCapturedJSON is maskCaptured for a JSON document, which stays JSON.
+func (oc *OutputCoordinator) maskCapturedJSON(document string) string {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	if oc.tokenMasker == nil {
+		return document
+	}
+	return oc.tokenMasker.MaskJSON(document)
+}
+
+// captureMasker returns the masker of the step's connection and identity
+// tokens.
+func (oc *OutputCoordinator) captureMasker() *masking.Masker {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return oc.tokenMaskerLocked()
+}
+
+// logMasker returns the masker of the step's logs, or nil when they hold
+// nothing to mask.
+func (oc *OutputCoordinator) logMasker() *masking.Masker {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	return oc.masker
+}
+
+// maskError returns err with the step's connection and identity tokens masked
+// in its text, which the run status records. The result unwraps to err.
 func (oc *OutputCoordinator) maskError(err error) error {
 	if err == nil {
 		return nil
@@ -197,13 +233,24 @@ type maskedError struct {
 func (e *maskedError) Error() string { return e.text }
 func (e *maskedError) Unwrap() error { return e.err }
 
-// maskTokens masks the step's connection tokens in captured text. The
-// caller holds oc.mu.
+// maskTokens masks the step's connection and identity tokens in captured text.
+// The caller holds oc.mu.
 func (oc *OutputCoordinator) maskTokens(text string) string {
 	if oc.tokenMasker == nil {
 		return text
 	}
 	return oc.tokenMasker.MaskString(text)
+}
+
+// writeStderr appends text to the step's standard error log.
+func (oc *OutputCoordinator) writeStderr(text string) error {
+	oc.mu.Lock()
+	defer oc.mu.Unlock()
+	if oc.closed || oc.stderrWriter == nil {
+		return nil
+	}
+	_, err := io.WriteString(oc.stderrWriter, text)
+	return err
 }
 
 // maskChatMessages returns a copy of msgs with the step's secrets and
@@ -625,7 +672,7 @@ func (oc *OutputCoordinator) setupStdoutRedirect(ctx context.Context, data NodeD
 		return nil
 	}
 
-	file, err := oc.setupFile(ctx, data.Step.Name, data.Step.Stdout, data.Step.StdoutArtifact != "")
+	file, err := oc.setupFile(ctx, data.Step, data.Step.Stdout, data.Step.StdoutArtifact != "")
 	if err != nil {
 		return fmt.Errorf("failed to setup stdout file: %w", err)
 	}
@@ -644,7 +691,7 @@ func (oc *OutputCoordinator) setupStderrRedirect(ctx context.Context, data NodeD
 		return nil
 	}
 
-	file, err := oc.setupFile(ctx, data.Step.Name, data.Step.Stderr, data.Step.StderrArtifact != "")
+	file, err := oc.setupFile(ctx, data.Step, data.Step.Stderr, data.Step.StderrArtifact != "")
 	if err != nil {
 		return fmt.Errorf("failed to setup stderr file: %w", err)
 	}
@@ -810,7 +857,7 @@ func (oc *OutputCoordinator) setupLocalWriters(_ context.Context, data NodeData)
 	return nil
 }
 
-func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath string, artifact bool) (*os.File, error) {
+func (oc *OutputCoordinator) setupFile(ctx context.Context, step ir.Step, filePath string, artifact bool) (*os.File, error) {
 	absFilePath := filePath
 	if !filepath.IsAbs(absFilePath) {
 		dir := GetEnv(ctx).WorkingDir
@@ -818,32 +865,59 @@ func (oc *OutputCoordinator) setupFile(ctx context.Context, stepName, filePath s
 		absFilePath = filepath.Clean(absFilePath)
 	}
 	if rCtx, ok := LookupDAGContext(ctx); ok && !artifact {
-		moved, err := moveRedirect(rCtx.RedirectRoot, stepName, absFilePath)
+		moved, err := moveRedirect(rCtx.RedirectRoot, step.Name, absFilePath)
 		if err != nil {
 			return nil, err
 		}
 		absFilePath = moved
 	}
 
-	open := fileutil.OpenOrCreateFile
-	if artifact {
-		// Keep existing content until an attempt starts, and avoid append mode:
-		// Windows does not allow truncating an append-mode file.
-		open = fileutil.OpenOrCreateFileForRandomWrite
+	var folders *sandbox.Folders
+	if step.Sandboxed() {
+		shared := SandboxFolders(ctx)
+		folders = &shared
 	}
-	file, err := open(absFilePath)
+	file, err := openRedirect(absFilePath, artifact, folders)
 	// Artifact parents are created and validated when the path is resolved.
 	if !artifact && errors.Is(err, os.ErrNotExist) {
-		if err := createRedirectParent(filePath, absFilePath); err != nil {
+		if err := createRedirectParent(filePath, absFilePath, folders); err != nil {
 			return nil, err
 		}
-		file, err = open(absFilePath)
+		file, err = openRedirect(absFilePath, artifact, folders)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to open file %q: %w", absFilePath, err)
 	}
 
 	return file, nil
+}
+
+// redirectFileMode is the mode of a redirect file that a step creates, as
+// fileutil gives it.
+const redirectFileMode = 0o600
+
+// SandboxFolders returns the folders of this host that Dagu shared with a
+// sandbox, whose rule each path that Dagu opens for a sandboxed step
+// follows (Spec 117, "Files").
+func SandboxFolders(ctx context.Context) sandbox.Folders {
+	return sandbox.NewFolders(sandbox.HostDir(config.GetConfig(ctx).Paths.HostDataDir()))
+}
+
+// openRedirect opens the file at path for a redirect. The path of a
+// sandboxed step, for which folders is set, follows the rule of folders.
+func openRedirect(path string, artifact bool, folders *sandbox.Folders) (*os.File, error) {
+	switch {
+	case folders != nil && artifact:
+		return folders.OpenFile(path, os.O_CREATE|os.O_WRONLY, redirectFileMode)
+	case folders != nil:
+		return folders.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND|fileutil.SyncWritesFlag(), redirectFileMode)
+	case artifact:
+		// Keep existing content until an attempt starts, and avoid append mode:
+		// Windows does not allow truncating an append-mode file.
+		return fileutil.OpenOrCreateFileForRandomWrite(path)
+	default:
+		return fileutil.OpenOrCreateFile(path)
+	}
 }
 
 // moveRedirect returns where the redirect of the named step to path, an
@@ -876,7 +950,9 @@ func moveRedirect(root runctx.RedirectRoot, stepName, path string) (string, erro
 // createRedirectParent creates the missing parent directories of a plain
 // redirect path. A path that is unlikely to name a deliberate location fails
 // instead, so that a mistake cannot become a stray directory and a passing step.
-func createRedirectParent(raw, absPath string) error {
+// The path of a sandboxed step, for which folders is set, follows the rule
+// of folders.
+func createRedirectParent(raw, absPath string, folders *sandbox.Folders) error {
 	normalized := strings.ReplaceAll(raw, `\`, "/")
 	segments := strings.Split(normalized, "/")
 	last := segments[len(segments)-1]
@@ -896,7 +972,11 @@ func createRedirectParent(raw, absPath string) error {
 		return fmt.Errorf("cannot create parent directories for %q: %s", raw, reason)
 	}
 
-	if err := fileutil.MkdirAll(filepath.Dir(absPath), 0o750); err != nil {
+	mkdirAll := fileutil.MkdirAll
+	if folders != nil {
+		mkdirAll = folders.MkdirAll
+	}
+	if err := mkdirAll(filepath.Dir(absPath), 0o750); err != nil {
 		return fmt.Errorf("failed to create parent directories for %q: %w", absPath, err)
 	}
 	return nil

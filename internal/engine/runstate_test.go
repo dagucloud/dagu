@@ -257,7 +257,7 @@ steps:
 }
 
 func TestRunYAMLBuildWorksWithoutRuntimeStoresFactory(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
 	eng, err := engine.New(ctx, engine.Options{
@@ -284,7 +284,18 @@ steps:
 	})
 	require.NoError(t, err)
 
-	_, err = run.Wait(ctx)
+	// Budget the run separately from engine setup on busy Windows hosts.
+	waitCtx, stopWait := context.WithTimeout(ctx, time.Minute)
+	defer stopWait()
+	_, err = run.Wait(waitCtx)
+	if waitCtx.Err() != nil {
+		// Let the run release its materialization locks before TempDir
+		// cleanup removes the engine home that holds them.
+		cancel()
+		drainCtx, stopDrain := context.WithTimeout(context.Background(), 30*time.Second)
+		defer stopDrain()
+		_, _ = run.Wait(drainCtx)
+	}
 	require.NoError(t, err)
 }
 

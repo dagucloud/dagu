@@ -9,6 +9,7 @@ import (
 	"math"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,6 +53,12 @@ func init() {
 			BridgeMissed:  bridgeUnreached,
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
+		},
+		Sandbox: &Sandbox{
+			// droid exec reads but changes nothing without an option, and
+			// takes the option only without --auto.
+			Unattended: map[string]any{"skip-permissions-unsafe": true},
+			Permission: Refusal{"skippermissionsunsafe", "auto"},
 		},
 	})
 }
@@ -247,7 +254,7 @@ func checkDroidHost() error {
 // without asking anyone. It gets the system text as a file, and only the
 // tools of droidToolList.
 func droidCommand(in Input) (Command, error) {
-	args := []string{"exec", "--output-format", "stream-json", "--disable-builtin-skills", "--auto", "high"}
+	args := slices.Concat([]string{"exec"}, in.Args, []string{"--output-format", "stream-json", "--disable-builtin-skills", "--auto", "high"})
 	args = append(args, droidHarness.Flags(in.Attempt.Options)...)
 	args = append(args, "--only-tools", strings.Join(droidToolList(in), ","))
 	system, err := systemFile(in)

@@ -1219,6 +1219,7 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 	}
 	preview.HeadCommit, preview.RemoteCommit = head, remote
 
+	keepsDeletions := s.keepsLocalDeletions(state)
 	seen := map[string]struct{}{}
 	for _, repoPath := range paths {
 		if !s.underSyncPath(repoPath) {
@@ -1232,7 +1233,7 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 			continue
 		}
 		seen[repoItem.id] = struct{}{}
-		conflict, err := s.pullWouldConflict(state, repoItem, remote)
+		conflict, err := s.pullWouldConflict(state, repoItem, remote, keepsDeletions)
 		if err != nil {
 			return nil, err
 		}
@@ -1250,7 +1251,7 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 		if !ok {
 			continue
 		}
-		if _, dup := seen[repoItem.id]; dup || !s.missingLocally(state, repoItem) {
+		if _, dup := seen[repoItem.id]; dup || !s.missingLocally(state, repoItem, keepsDeletions) {
 			continue
 		}
 		seen[repoItem.id] = struct{}{}
@@ -1265,11 +1266,11 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 
 // missingLocally reports whether the item of repoItem has no local file
 // under any extension it may have and no pending deletion, so a pull
-// writes its file.
-func (s *serviceImpl) missingLocally(state *State, repoItem repoSyncItem) bool {
+// writes its file. keepsDeletions is as keepsLocalDeletions returns it.
+func (s *serviceImpl) missingLocally(state *State, repoItem repoSyncItem, keepsDeletions func(SyncItemKind) bool) bool {
 	extensions := []string{repoItem.extension}
 	if recorded := state.Items[repoItem.id]; recorded != nil {
-		if recorded.Status != StatusUntracked && s.keepsLocalDeletions(state) {
+		if recorded.Status != StatusUntracked && keepsDeletions(itemKind(state, repoItem.id)) {
 			// A pull keeps the deletion of a tracked file pending.
 			return false
 		}
@@ -1317,7 +1318,8 @@ func (s *serviceImpl) underSyncPath(repoPath string) bool {
 // conflict, as a pull decides it: a local edit that differs from the
 // remote's version, in content or execute bit, or that the remote deleted,
 // and a local deletion of an item the remote changed since its last sync.
-func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, remote string) (bool, error) {
+// keepsDeletions is as keepsLocalDeletions returns it.
+func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, remote string, keepsDeletions func(SyncItemKind) bool) (bool, error) {
 	item, err := s.readLocalItem(state, repoItem.id, readRevision)
 	if err != nil || item == nil {
 		return false, err
@@ -1329,7 +1331,7 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 	case StatusConflict:
 		return true, nil
 	case StatusMissing:
-		if !s.keepsLocalDeletions(state) {
+		if !keepsDeletions(item.kind) {
 			// A pull restores the file when it keeps no local deletion,
 			// and keeps the deletion otherwise.
 			return false, nil

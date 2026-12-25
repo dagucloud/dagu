@@ -259,10 +259,14 @@ func incidentPolicySetID(scope incident.PolicyScope, workspaceName, dagName stri
 	case incident.PolicyScopeWorkspace:
 		return "policies/workspaces/" + hashRecordID(workspaceName), nil
 	case incident.PolicyScopeDAG:
-		return "policies/dags/" + hashRecordID(dagName), nil
+		return incidentDAGPolicySetID(dagName), nil
 	default:
 		return "", fmt.Errorf("%w: invalid incident policy scope %q", incident.ErrInvalidPolicySet, scope)
 	}
+}
+
+func incidentDAGPolicySetID(dagName string) string {
+	return "policies/dags/" + hashRecordID(dagName)
 }
 
 func incidentStateID(providerID, dedupKey string) string {

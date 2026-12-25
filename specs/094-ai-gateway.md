@@ -99,8 +99,6 @@ This spec does not define:
 - the kinds and reasons of an `agent.run` attempt. See Spec 091.
 - what `agent.run` needs on a worker. See
   [Spec 091](091-agent-node.md#agentrun-on-a-worker).
-- the egress proxy and its key injection. See
-  [Spec 105](105-egress-proxy.md).
 
 ## Goal
 
@@ -145,15 +143,14 @@ relay: over the RPC on a worker, and in the process in a local run. Both
 get the same checks, limits, masking, and audit line.
 
 For a step on a worker, the gateway runs in the coordinator, not in the
-worker or in the egress proxy:
+worker:
 
 - The worker never holds the key (Spec 091), and a model connection never
   exports it (Spec 093). The MCP gateway of
   [Spec 095](095-mcp-servers.md#on-a-worker) keeps its credentials in the
   coordinator too.
 - The coordinator already checks the attempt, the lease, and the claim
-  token of a worker for connection tokens (Spec 107). An egress proxy sees
-  no run, step, or lease, and not every worker has a proxy.
+  token of a worker for connection tokens (Spec 107).
 
 The cost: the coordinator needs outbound access to each provider, carries
 the streams of every worker step ([Limits](#limits-and-timeouts)), and is a
@@ -185,7 +182,7 @@ single point of failure for their model requests.
 | Threat | Control | What remains |
 | --- | --- | --- |
 | The agent reads the key. | The key stays in the gateway. The agent holds only the relay secret. | None. |
-| The agent sends the key or data to another host. | The gateway sends a request only to a bound host of the step's connection, with an operation of its protocol. | Data goes to the provider. Tools that the provider runs, such as its MCP connector or web fetch, let a request make the provider call other hosts, outside the network limits of a deployment ([Spec 105](105-egress-proxy.md#deployment)). See [Open Items](#open-items). |
+| The agent sends the key or data to another host. | The gateway sends a request only to a bound host of the step's connection, with an operation of its protocol. | Data goes to the provider. Tools that the provider runs, such as its MCP connector or web fetch, let a request make the provider call other hosts, outside the network limits of a deployment. See [Open Items](#open-items). |
 | The agent uses the relay of another step or run. | Each relay has its own secret. The gateway checks the run, the step, and the connection. | None. |
 | The agent spends the quota of the key. | A run has a limit of open streams. A request has limits of bytes and time. | The agent can call each allowed operation while the attempt lasts, at the cost of the owner. |
 | The agent uses a model outside `allowed_models`. | The gateway reads the model of each request, and refuses a body that can select a model it cannot check: a body that is not a JSON object, repeats a key, or has a key that differs from `model`, `models`, or `fallbacks` only in letter case. | None. |
@@ -659,15 +656,10 @@ A request that the relay refuses itself, with `relay_unauthorized` or
 `host_not_allowed`, never reaches the gateway, so it gets no audit line,
 only the line of the step log.
 
-### The Egress Proxy
+### Outbound Proxies
 
-- A CLI with no adapter gets its key from the key injection of the egress
-  proxy (Spec 105), not from the gateway. A step with a model connection
-  needs no model route in the proxy.
-- The proxy keeps serving other traffic, such as the git clone and push of
-  a step of the author.
-- The gateway calls each provider directly. It reads no proxy variable of
-  the environment.
+The gateway calls each provider directly. It reads no proxy variable of the
+environment.
 
 ## Configuration
 

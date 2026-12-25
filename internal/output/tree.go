@@ -778,7 +778,11 @@ func (r *Renderer) renderFinalStatus(status *ir.DAGRunStatus) string {
 	if status.Status == ir.Running {
 		label = "Status"
 	}
-	return fmt.Sprintf("\n%s: %s\n", label, StatusText(status.Status))
+	result := fmt.Sprintf("\n%s: %s\n", label, StatusText(status.Status))
+	if status.Error != "" {
+		result += "Error: " + r.text(status.Error) + "\n"
+	}
+	return result
 }
 
 // renderSchedulerLog renders the DAG-level scheduler log path.

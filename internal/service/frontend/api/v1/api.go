@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/backfill"
 	"github.com/dagucloud/dagu/v2/internal/cloudaccess"
 	"github.com/dagucloud/dagu/v2/internal/cloudconn"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -34,6 +35,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
@@ -98,6 +101,7 @@ type API struct {
 	procRepository       processRepository
 	dagRunLeaseStore     dispatch.DAGRunLeaseStore
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
+	workerCertificates   persis.WorkerCertificateStore
 	remoteNodeResolver   *remotenode.Resolver
 	remoteNodeStore      remotenode.Store
 	logEncodingCharset   string
@@ -128,6 +132,10 @@ type API struct {
 	secretStore          secretpkg.Store
 	connectionStore      connection.Store
 	cloud                *cloudconn.Client
+	identity             *identity.Publisher
+	identityUploader     *cloudidentity.Uploader
+	identityProber       *probe.Prober
+	sandboxes            SandboxHost // nil while the server serves no sandboxes
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
@@ -313,7 +321,6 @@ type AuthService interface {
 	HasWebhookStore() bool
 	EnablePublicWebhook(ctx context.Context, dagName string) (*auth.Webhook, error)
 	DisablePublicWebhook(ctx context.Context, dagName string) (*auth.Webhook, error)
-	RenameWebhook(ctx context.Context, oldName, newName string) error
 	RegeneratePublicWebhookToken(ctx context.Context, dagName string) (*auth.Webhook, error)
 	ConfigurePublicWebhookSender(ctx context.Context, dagName string, input authservice.PublicWebhookSenderInput) (*authservice.PublicWebhookSenderResult, error)
 	// Setup
@@ -678,6 +685,14 @@ func WithSharedQueues(store queue.SharedQueues) APIOption {
 	}
 }
 
+// WithWorkerCertificateStore sets the records that tell which workers are in
+// removal, and so take no more runs.
+func WithWorkerCertificateStore(store persis.WorkerCertificateStore) APIOption {
+	return func(a *API) {
+		a.workerCertificates = store
+	}
+}
+
 // WithWorkerHeartbeatStore sets the shared worker heartbeat store used for
 // conservative distributed run auto-repair on single-run reads.
 func WithWorkerHeartbeatStore(store dispatch.WorkerHeartbeatStore) APIOption {
@@ -830,6 +845,9 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		if !a.config.ConnectionsEnabled {
 			r.Use(hideConnectionRoutes(mountedAPIPath))
 		}
+		if !a.sandboxesOn() {
+			r.Use(hideSandboxRoutes(mountedAPIPath))
+		}
 		r.Use(humanTaskInputMiddleware(mountedAPIPath))
 		r.Use(inventoryBodyMiddleware(mountedAPIPath))
 		if a.config.Server.StrictValidation {
@@ -873,10 +891,10 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 }
 
 // syncOperations wait for work that can pass the server's write deadline:
-// ExecuteDAGSync, and the reads of a model catalog, which
-// ai.models_timeout_sec may let run up to 300 seconds.
+// ExecuteDAGSync, the reads of a model catalog, which ai.models_timeout_sec may
+// let run up to 300 seconds, and the login of an identity's test.
 // TODO: Remove ExecuteDAGSync with the deprecated API.
-var syncOperations = []string{"ExecuteDAGSync", "ReloadConnectionModels", "TestConnection"}
+var syncOperations = []string{"ExecuteDAGSync", "ReloadConnectionModels", "TestConnection", "TestIdentity"}
 
 // resetSyncWriteDeadline lifts the write deadline of each operation of
 // syncOperations while its handler runs, since over HTTP/2 a passed deadline

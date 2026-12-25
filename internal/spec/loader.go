@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"dario.cat/mergo"
@@ -116,9 +118,9 @@ func WithoutEval() LoadOption {
 	}
 }
 
-// WithRunValues gives a param's eval the run's dates and context. Without
-// it, an eval that reads them waits for the run, and so does every eval
-// after it: see ir.DAG.DeferredParams.
+// WithRunValues makes the load evaluate every param's eval, with the run's
+// dates and context. Only the run itself loads its DAG so: see
+// ir.DAG.DeferredParams.
 func WithRunValues(dates []ir.DateValue, runContext cmnvalue.BuiltinContext) LoadOption {
 	return func(o *buildOpts) {
 		o.Flags |= buildFlagRunValues
@@ -127,20 +129,12 @@ func WithRunValues(dates []ir.DateValue, runContext cmnvalue.BuiltinContext) Loa
 	}
 }
 
-// DeferParamEvals makes every param's eval wait for the run, as one that
-// reads the run's values does, so the load runs no eval command.
-func DeferParamEvals() LoadOption {
-	return func(o *buildOpts) {
-		o.Flags |= buildFlagDeferParamEval
-	}
-}
-
-// DeferAllParamEvals makes every param's eval wait for the run, as
-// DeferParamEvals does, also when a map-form worker_selector or queue reads a
-// value. Those fields then stay as written, so the load runs no eval command.
+// DeferAllParamEvals makes every param's eval wait for the run, also when a
+// map-form worker_selector or queue reads a value. Those fields then stay as
+// written.
 func DeferAllParamEvals() LoadOption {
 	return func(o *buildOpts) {
-		o.Flags |= buildFlagDeferParamEval | buildFlagDeferAllParamEvals | buildFlagDeferWorkerSelector | buildFlagDeferQueue
+		o.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue
 	}
 }
 
@@ -276,6 +270,16 @@ func WithDefaultWorkingDir(defaultWorkingDir string) LoadOption {
 func WithSourceFile(sourceFile string) LoadOption {
 	return func(o *buildOpts) {
 		o.SourceFile = strings.TrimSpace(sourceFile)
+	}
+}
+
+// WithEntryFile sets the path that the loaded file has in its DAG directory,
+// for a file that is loaded from where its symbolic links lead. It names the
+// DAG in its workload identities while the links lead to the loaded file, and
+// changes nothing else.
+func WithEntryFile(entryFile string) LoadOption {
+	return func(o *buildOpts) {
+		o.EntryFile = entryFile
 	}
 }
 
@@ -661,6 +665,9 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 	}
 
 	ctx.skillLoads = &skillLoads{}
+	// The files of the local DAGs go to the worker with those of the first.
+	ctx.sendsFiles = fileBase != nil && sendsFiles(fileBase.source.values) ||
+		slices.ContainsFunc(docs, func(doc dagDocument) bool { return sendsFiles(doc.data) })
 	dags := make([]*ir.DAG, 0, len(docs))
 	for _, doc := range docs {
 		docBase := fileBase
@@ -686,6 +693,8 @@ func loadDAGsFromData(ctx buildContext, data []byte, filePath string, base *base
 	if err := validateUniqueNames(dags); err != nil {
 		return nil, err
 	}
+	setIdentityWorkspace(dags)
+	setIdentityFile(ctx, dags, filePath)
 	for _, dag := range dags {
 		dag.BuildWarnings = append(dag.BuildWarnings, ctx.skillLoads.warningList()...)
 	}
@@ -806,7 +815,7 @@ func readBaseFallback(files []string) (*baseConfigSource, string, error) {
 		if err != nil {
 			return nil, "", err
 		}
-		raw, err := yaml.Marshal(values)
+		raw, err := marshalDefinitionYAML(values)
 		if err != nil {
 			return nil, "", fmt.Errorf("failed to marshal merged base config: %w", err)
 		}
@@ -932,7 +941,7 @@ func labelsValueFromRaw(raw any) (types.LabelsValue, bool) {
 		return types.LabelsValue{}, false
 	}
 
-	data, err := yaml.Marshal(raw)
+	data, err := marshalDefinitionYAML(raw)
 	if err != nil {
 		return types.LabelsValue{}, false
 	}
@@ -963,7 +972,7 @@ func mergeBaseDefinitionData(base *baseDefinition, override *baseConfigSource) (
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode merged base config: %w", err)
 	}
-	mergedRaw, err := yaml.Marshal(mergedMap)
+	mergedRaw, err := marshalDefinitionYAML(mergedMap)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal merged base config: %w", err)
 	}
@@ -973,7 +982,18 @@ func mergeBaseDefinitionData(base *baseDefinition, override *baseConfigSource) (
 	}, nil
 }
 
+// mergeDefinitionMaps merges the raw base config override over base. Maps
+// merge key by key, but for the few keys whose values belong together.
 func mergeDefinitionMaps(base, override map[string]any) (map[string]any, error) {
+	merged, err := mergeDefinitionValues(base, override)
+	if err != nil {
+		return nil, err
+	}
+	replaceMergedIdentities(merged, override)
+	return merged, nil
+}
+
+func mergeDefinitionValues(base, override map[string]any) (map[string]any, error) {
 	merged := cloneMap(base)
 	if merged == nil {
 		merged = make(map[string]any, len(override))
@@ -1005,7 +1025,7 @@ func mergeDefinitionMaps(base, override map[string]any) (map[string]any, error) 
 			continue
 		}
 		if ok && baseIsMap && overrideIsMap {
-			mergedNested, err := mergeDefinitionMaps(baseMap, overrideMap)
+			mergedNested, err := mergeDefinitionValues(baseMap, overrideMap)
 			if err != nil {
 				return nil, err
 			}
@@ -1095,12 +1115,17 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 		return ctx, nil, err
 	}
 	ctx = ctx.WithCustomStepTypes(customStepTypes)
+	if ctx.index == 0 && placementReadsValues(ctx, spec, baseDef) {
+		opts := ctx.opts
+		opts.Flags |= buildFlagEvalPlacement
+		ctx = ctx.WithOpts(opts)
+	}
 
 	if baseDef == nil {
 		return ctx, new(ir.DAG), nil
 	}
 
-	baseDAG, baseDefaults, err := buildDocumentBase(ctx, baseDef, spec)
+	baseDAG, baseDefaults, err := buildDocumentBase(ctx, baseDef)
 	if err != nil {
 		return ctx, nil, err
 	}
@@ -1110,8 +1135,8 @@ func prepareDocumentContext(ctx buildContext, baseDef, spec *dag) (buildContext,
 }
 
 // buildDocumentBase builds the reusable base DAG and decoded defaults.
-func buildDocumentBase(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, *defaults, error) {
-	baseDAG, err := buildBaseDAG(ctx, baseDef, childSpec)
+func buildDocumentBase(ctx buildContext, baseDef *dag) (*ir.DAG, *defaults, error) {
+	baseDAG, err := buildBaseDAG(ctx, baseDef)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1132,11 +1157,11 @@ func documentYAML(index int, doc map[string]any, fullData []byte) ([]byte, error
 	if index == 0 {
 		return fullData, nil
 	}
-	return yaml.Marshal(doc)
+	return marshalDefinitionYAML(doc)
 }
 
 // buildBaseDAG builds a new base DAG from the base definition.
-func buildBaseDAG(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, error) {
+func buildBaseDAG(ctx buildContext, baseDef *dag) (*ir.DAG, error) {
 	if err := validateBaseRestartPolicy(baseDef); err != nil {
 		return nil, fmt.Errorf("failed to build base ir.DAG: %w", err)
 	}
@@ -1146,11 +1171,6 @@ func buildBaseDAG(ctx buildContext, baseDef, childSpec *dag) (*ir.DAG, error) {
 	buildOpts.ParametersList = nil
 	buildOpts.QueueOverride = ""
 	buildOpts.Flags |= buildFlagDeferWorkerSelector | buildFlagDeferQueue | buildFlagBaseDefinition
-	// Only this build gives the base config's params their values, so it
-	// evaluates them when the queue the DAG resolves reads a value.
-	if !buildOpts.Has(buildFlagDeferAllParamEvals) && queueReadsValues(ctx, childSpec.Queue, baseDef.Queue) {
-		buildOpts.Flags &^= buildFlagDeferParamEval
-	}
 
 	customStepTypes, err := buildCustomStepActionRegistry(stepTypesOf(baseDef), nil, actionsOf(baseDef), nil)
 	if err != nil {
@@ -1566,7 +1586,7 @@ func decodeViaYAML[T any](data any) (T, error) {
 		return result, nil
 	}
 	// Convert the data to YAML bytes
-	yamlBytes, err := yaml.Marshal(data)
+	yamlBytes, err := marshalDefinitionYAML(data)
 	if err != nil {
 		return result, fmt.Errorf("failed to marshal to YAML: %w", err)
 	}
@@ -1575,6 +1595,23 @@ func decodeViaYAML[T any](data any) (T, error) {
 		return result, fmt.Errorf("failed to unmarshal from YAML: %w", err)
 	}
 	return result, nil
+}
+
+// marshalDefinitionYAML encodes definition values that are decoded again later.
+// The default encoder writes some floats with an exponent and no decimal point
+// (1e-05), which the decoder reads back as a string, so floats are written in
+// decimal form.
+func marshalDefinitionYAML(value any) ([]byte, error) {
+	return yaml.MarshalWithOptions(value, yaml.CustomMarshaler(func(v float64) ([]byte, error) {
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return yaml.Marshal(v)
+		}
+		text := strconv.FormatFloat(v, 'f', -1, 64)
+		if !strings.Contains(text, ".") {
+			text += ".0" // keep it a float
+		}
+		return []byte(text), nil
+	}))
 }
 
 // merge merges the source ir.DAG into the destination DAG.

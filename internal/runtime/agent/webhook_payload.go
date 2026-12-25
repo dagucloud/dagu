@@ -11,6 +11,8 @@ import (
 	goruntime "runtime"
 	"slices"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 )
 
 const webhookPayloadParam = "WEBHOOK_PAYLOAD"
@@ -31,9 +33,9 @@ type stepPayload struct {
 
 // webhookPayload gives a webhook run's steps the body as a file, since one
 // environment variable holds only so much. When the body would not fit in a
-// variable, the steps' params and params JSON leave it out, since starting a
-// step with it would fail. A run without a webhook body gets its params as
-// they are.
+// variable, or the params JSON that carries it would not, the steps' params
+// and params JSON leave it out, since starting a step with it would fail. A
+// run without a webhook body gets its params as they are.
 func webhookPayload(params []string, paramsJSON string) (stepPayload, error) {
 	i := slices.IndexFunc(params, func(p string) bool { return strings.HasPrefix(p, webhookPayloadParam+"=") })
 	if i < 0 {
@@ -51,30 +53,68 @@ func webhookPayload(params []string, paramsJSON string) (stepPayload, error) {
 		return stepPayload{}, fmt.Errorf("failed to write webhook payload file: %w", err)
 	}
 	result := stepPayload{params: params, file: path, cleanup: cleanup}
-	if len(params[i]) >= maxEnvEntry() {
+	if len(params[i]) >= maxEnvEntry() || paramsJSONEnvEntryLen(paramsJSON) >= maxEnvEntry() {
 		result.params = slices.Delete(slices.Clone(params), i, i+1)
 		result.paramsJSON = withoutParam(paramsJSON, webhookPayloadParam)
 	}
 	return result, nil
 }
 
-// withoutParam returns params JSON without name, or nil when it is not an
-// object holding name.
+// paramsJSONEnvEntryLen is the length of the longer of the environment
+// entries the run context sets the params JSON under.
+func paramsJSONEnvEntryLen(paramsJSON string) int {
+	keyLen := max(len(runenv.EnvKeyDAGParamsJSON), len(runenv.EnvKeyDAGParamsJSONCompat))
+	return keyLen + len("=") + len(paramsJSON)
+}
+
+// withoutParam returns params JSON without name, or nil when name is in
+// neither the object it holds nor an object item of the array it holds.
 func withoutParam(paramsJSON, name string) *string {
-	var params map[string]json.RawMessage
-	if json.Unmarshal([]byte(paramsJSON), &params) != nil {
+	data, ok := withoutKey([]byte(paramsJSON), name)
+	if !ok {
+		data, ok = itemsWithoutKey([]byte(paramsJSON), name)
+	}
+	if !ok {
 		return nil
 	}
-	if _, ok := params[name]; !ok {
-		return nil
+	out := string(data)
+	return &out
+}
+
+// withoutKey returns the JSON object in data without key, and whether data
+// is an object holding key.
+func withoutKey(data []byte, key string) ([]byte, bool) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(data, &obj) != nil {
+		return nil, false
 	}
-	delete(params, name)
-	data, err := json.Marshal(params)
-	if err != nil {
-		return nil
+	if _, ok := obj[key]; !ok {
+		return nil, false
 	}
-	trimmed := string(data)
-	return &trimmed
+	delete(obj, key)
+	out, err := json.Marshal(obj)
+	return out, err == nil
+}
+
+// itemsWithoutKey returns the JSON array in data with key removed from its
+// object items, and whether any of them held key.
+func itemsWithoutKey(data []byte, key string) ([]byte, bool) {
+	var items []json.RawMessage
+	if json.Unmarshal(data, &items) != nil {
+		return nil, false
+	}
+	found := false
+	for i, item := range items {
+		if trimmed, ok := withoutKey(item, key); ok {
+			items[i] = trimmed
+			found = true
+		}
+	}
+	if !found {
+		return nil, false
+	}
+	out, err := json.Marshal(items)
+	return out, err == nil
 }
 
 // maxEnvEntry bounds one NAME=VALUE environment entry: Linux refuses to start

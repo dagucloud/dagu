@@ -184,13 +184,13 @@ func TestCheckIMAP(t *testing.T) {
 }
 
 // Mail takes a connection whose one token serves mail. An mcp
-// connection's token is for its MCP server, and a model connection has
-// none.
+// connection's token is for its MCP server, and a model or identity
+// connection has none.
 func TestAccepts(t *testing.T) {
 	t.Parallel()
 	assert.True(t, mailauth.Accepts(connection.ProviderGoogle))
 	assert.True(t, mailauth.Accepts(connection.ProviderOAuth2))
-	for _, provider := range []connection.Provider{connection.ProviderMCP, connection.ProviderModel} {
+	for _, provider := range []connection.Provider{connection.ProviderMCP, connection.ProviderModel, connection.ProviderAWS} {
 		assert.False(t, mailauth.Accepts(provider), provider)
 	}
 }

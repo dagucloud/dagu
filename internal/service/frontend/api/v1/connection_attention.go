@@ -173,6 +173,10 @@ func (a *API) readAttention(ctx context.Context) (map[string]workspaceAttention,
 			return nil, fmt.Errorf("failed to list connections: %w", err)
 		}
 		for _, conn := range conns {
+			// An identity connection signs in no account.
+			if conn.Provider.WorkloadIdentity() {
+				continue
+			}
 			state, err := a.connectionStore.TokenState(ctx, conn)
 			if errors.Is(err, connection.ErrCorrupt) {
 				logger.Warn(ctx, "Skipped an unreadable connection status",

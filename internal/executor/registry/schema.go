@@ -76,18 +76,46 @@ func unknownKeyHint(schema *jsonschema.Schema, config map[string]any) string {
 		return ""
 	}
 	var hints []string
-	for _, key := range slices.Sorted(maps.Keys(config)) {
-		if _, ok := schema.Properties[key]; ok {
-			continue
-		}
-		if near := closestKey(key, schema.Properties); near != "" {
-			hints = append(hints, fmt.Sprintf("%q instead of %q", near, key))
+	for _, key := range unknownKeys(schema, config) {
+		if key.Suggestion != "" {
+			hints = append(hints, fmt.Sprintf("%q instead of %q", key.Suggestion, key.Name))
 		}
 	}
 	if len(hints) == 0 {
 		return ""
 	}
 	return "did you mean " + strings.Join(hints, ", ") + "?"
+}
+
+// UnknownConfigKey is a top-level config key that a schema does not define.
+type UnknownConfigKey struct {
+	Name string
+	// Suggestion is a defined key that Name is likely a misspelling of, or
+	// "" when none is close enough.
+	Suggestion string
+}
+
+// UnknownConfigKeys returns the top-level keys of config that the schema
+// registered for an executor type does not define, sorted by name. It returns
+// nil if no schema is registered.
+func UnknownConfigKeys(executorType string, config map[string]any) []UnknownConfigKey {
+	executorSchemas.mu.RLock()
+	entry, ok := executorSchemas.entries[executorType]
+	executorSchemas.mu.RUnlock()
+	if !ok {
+		return nil
+	}
+	return unknownKeys(entry.schema, config)
+}
+
+func unknownKeys(schema *jsonschema.Schema, config map[string]any) []UnknownConfigKey {
+	var unknown []UnknownConfigKey
+	for _, key := range slices.Sorted(maps.Keys(config)) {
+		if _, ok := schema.Properties[key]; !ok {
+			unknown = append(unknown, UnknownConfigKey{Name: key, Suggestion: closestKey(key, schema.Properties)})
+		}
+	}
+	return unknown
 }
 
 // forbidsAdditionalProperties reports whether a schema rejects every key it

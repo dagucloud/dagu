@@ -1,0 +1,5 @@
+steps:
+  - id: a
+    sandbox: { image: node:22 }
+    action: harness.run
+    with: { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Fix it. }

@@ -152,8 +152,8 @@ func TestBinaryWithoutMarkerIgnoresSettings(t *testing.T) {
 func TestDesktopServiceProfileWithoutMarker(t *testing.T) {
 	t.Parallel()
 	// The binary must not reach the Desktop folder of the user.
-	require.NoError(t, requireTestTag(harness.Binary(t)))
-	install := newInstall(t, harness.CopyBinary(t, t.TempDir()))
+	require.NoError(t, harness.RequireTestHooks(harness.Binary(t)))
+	install := newInstall(t, copyBinary(t, t.TempDir()))
 	p := install.writeServerProfile(t)
 	home := t.TempDir()
 	writeFile(t, filepath.Join(home, ".dagu", "config.yaml"), "host: \"0.0.0.0\"\n")

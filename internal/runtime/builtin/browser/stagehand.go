@@ -92,16 +92,38 @@ const (
 	// phone.
 	headlessScreenWidth  = 1920
 	headlessScreenHeight = 1080
+	// stillChecks is how often stillSince asks the page while the time the
+	// answer took hides whether a change came before the action returned.
+	stillChecks = 5
 )
 
 // watchExpression counts the page's requests in flight, including reads of
 // their answers, and notes when its document last changed, once per document,
 // so the end of what an action starts on the page, such as a list the page
-// fetches and draws, can be told.
+// fetches and draws, can be told. It also keeps the clicks on download links,
+// whose requests the page cannot see, and %[2]d, the downloads begun before
+// them. An engine counts only the downloads it saw begin, so one with another
+// %[1]q starts both afresh. A link outside the document, as scripts create to
+// save a file, is listened to itself, since its events reach no other node.
 const watchExpression = `(() => {
-  if (window.__daguSettle) return true;
-  const s = window.__daguSettle = {pending: 0, changed: Date.now()};
-  const start = () => { s.pending++; s.changed = Date.now(); };
+  const watched = window.__daguSettle;
+  if (watched) watched.requests = 0;
+  if (watched && watched.engine === %[1]q) return true;
+  const downloads = {engine: %[1]q, begun: %[2]d, clicks: new Set()};
+  if (watched) return Object.assign(watched, downloads), true;
+  const s = window.__daguSettle = {pending: 0, requests: 0, changed: Date.now(), ...downloads};
+  const clicked = (event) => {
+    if (event.composedPath().some((node) => node.href && node.hasAttribute?.('download'))) s.clicks.add(event);
+  };
+  window.addEventListener('click', clicked, true);
+  for (const name of ['click', 'dispatchEvent']) {
+    const call = HTMLAnchorElement.prototype[name];
+    HTMLAnchorElement.prototype[name] = function (...args) {
+      if (!this.isConnected) this.addEventListener('click', clicked, {once: true});
+      return call.apply(this, args);
+    };
+  }
+  const start = () => { s.pending++; s.requests++; s.changed = Date.now(); };
   const done = () => { s.pending--; s.changed = Date.now(); };
   const fetch = window.fetch;
   if (fetch) window.fetch = function (...args) { start(); return fetch.apply(window, args).finally(done); };
@@ -123,6 +145,24 @@ const watchExpression = `(() => {
 // request in flight or a change to its document, or null when the document
 // was never watched, as one an action navigated to is not.
 var quietExpression = fmt.Sprintf(`(() => { const s = window.__daguSettle; return s ? s.pending <= 0 && Date.now() - s.changed >= %d : null; })()`, settleQuiet.Milliseconds())
+
+// idleExpression tells for how many milliseconds the document has not
+// changed, or null when a request began since watch, the document was never
+// watched, or it holds frames, whose changes are not seen.
+const idleExpression = `(() => { const s = window.__daguSettle; return s && s.pending <= 0 && s.requests === 0 && !document.querySelector('iframe, frame') ? Date.now() - s.changed : null; })()`
+
+// downloadsBegunExpression reports whether the browser has begun a download
+// for every click on a download link the page did not cancel, given %[2]d,
+// the downloads the engine %[1]q saw begin. An engine that has not watched
+// the page itself, as after a goto to a fragment, finds what another engine
+// kept there, and counts only the clicks of its own %[3]d milliseconds.
+const downloadsBegunExpression = `(() => {
+  const s = window.__daguSettle;
+  if (!s) return true;
+  const own = s.engine === %[1]q;
+  const clicks = [...s.clicks].filter((event) => !event.defaultPrevented && (own || performance.now() - event.timeStamp <= %[3]d));
+  return clicks.length <= %[2]d - (own ? s.begun : 0);
+})()`
 
 // shownDocumentsFunction declares shownDocuments, which returns a document
 // and the documents of the frames it shows, nested ones too, each with the
@@ -417,16 +457,18 @@ func (l stagehandLauncher) startOnPort(ctx context.Context, opts launchOptions, 
 }
 
 func (stagehandLauncher) Reattach(ctx context.Context, handle browserHandle, opts launchOptions) (engine, error) {
-	browser, err := stagehand.ConnectLocalBrowser(ctx, stagehand.LocalBrowserConnectOptions{
-		CDPURL:      handle.CDPURL,
-		ExtensionID: handle.ExtensionID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("reattach browser: %w", err)
-	}
-	eng, err := startEngine(ctx, browser, handle.CDPURL, opts)
-	if err != nil {
-		return nil, errors.Join(err, browser.Close(context.WithoutCancel(ctx)))
+	eng := startOnSharedConnection(ctx, handle, opts)
+	if eng == nil {
+		browser, err := stagehand.ConnectLocalBrowser(ctx, stagehand.LocalBrowserConnectOptions{
+			CDPURL:      handle.CDPURL,
+			ExtensionID: handle.ExtensionID,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("reattach browser: %w", err)
+		}
+		if eng, err = startEngine(ctx, browser, handle.CDPURL, opts); err != nil {
+			return nil, errors.Join(err, browser.Close(context.WithoutCancel(ctx)))
+		}
 	}
 	eng.handle.ExtensionID = handle.ExtensionID
 	eng.handle.ExtensionDir = handle.ExtensionDir
@@ -443,6 +485,24 @@ func (stagehandLauncher) Reattach(ctx context.Context, handle browserHandle, opt
 		return nil, errors.Join(err, eng.Close(context.WithoutCancel(ctx)))
 	}
 	return eng, nil
+}
+
+// startOnSharedConnection starts an engine on the connection kept to the
+// browser of handle. It returns nil when none is kept or the browser no
+// longer answers on it, as after its connection broke.
+func startOnSharedConnection(ctx context.Context, handle browserHandle, opts launchOptions) *stagehandEngine {
+	if !opts.Shared {
+		return nil
+	}
+	connection := sharedConnections.take(handle)
+	if connection == nil {
+		return nil
+	}
+	eng, err := startEngine(ctx, connection, handle.CDPURL, opts)
+	if err != nil {
+		return nil
+	}
+	return eng
 }
 
 // startCertProxy starts the proxy that presents opts.ClientCertificates for
@@ -578,11 +638,14 @@ func startEngine(ctx context.Context, browser *stagehand.Browser, cdpURL string,
 		return nil, fmt.Errorf("start browser runtime: %w", err)
 	}
 	eng := &stagehandEngine{
+		id:              rand.Text(),
+		attached:        time.Now(),
 		browser:         browser,
 		client:          client,
 		endCalls:        endCalls,
 		sink:            sink,
 		handle:          browserHandle{CDPURL: cdpURL},
+		shared:          opts.Shared,
 		pageCallTimeout: pageCallTimeout,
 		settleWait:      settleTimeout,
 		botCheckWait:    botCheckWait,
@@ -645,12 +708,18 @@ func createClient(ctx context.Context, options stagehand.CreateOptions) (*stageh
 
 // stagehandEngine is an engine backed by one Stagehand client.
 type stagehandEngine struct {
-	browser *stagehand.Browser
-	client  *stagehand.Stagehand
+	// id tells the engine from others that drove the same page.
+	id string
+	// attached is when the engine took over the browser.
+	attached time.Time
+	browser  *stagehand.Browser
+	client   *stagehand.Stagehand
 	// endCalls ends the model calls the runtime is waiting on.
 	endCalls context.CancelFunc
 	sink     *telemetrySink
 	handle   browserHandle
+	// shared keeps the connection when the engine detaches.
+	shared bool
 	// downloads saves downloads into the step's artifacts; nil when
 	// downloads are refused.
 	downloads *browserhost.DownloadWatcher
@@ -844,8 +913,10 @@ func (e *stagehandEngine) Act(ctx context.Context, instruction string, variables
 	if err != nil {
 		return actOutcome{}, err
 	}
+	returned, still := time.Now(), false
 	if result.Data.Success {
 		e.settle(ctx, limit)
+		still = e.stillSince(ctx, returned)
 	}
 	outcome := actOutcome{Message: result.Data.Message, Success: result.Data.Success}
 	for _, action := range result.Data.Actions {
@@ -853,6 +924,7 @@ func (e *stagehandEngine) Act(ctx context.Context, instruction string, variables
 			Selector:    action.Selector,
 			Description: action.Description,
 			Arguments:   action.Arguments,
+			Still:       still,
 		}
 		if action.Method != nil {
 			recorded.Method = *action.Method
@@ -943,7 +1015,13 @@ func (e *stagehandEngine) Replay(ctx context.Context, recorded recordedAction, v
 		return false, nil
 	}
 	if result.Data.Success {
-		e.settle(ctx, limit)
+		still := false
+		if recorded.Still {
+			_, _, still = e.idle(ctx)
+		}
+		if !still {
+			e.settle(ctx, limit)
+		}
 	}
 	return result.Data.Success, nil
 }
@@ -957,8 +1035,53 @@ func (e *stagehandEngine) watch(ctx context.Context) {
 		if err != nil {
 			return nil, err
 		}
-		return page.Evaluate(ctx, watchExpression)
+		return page.Evaluate(ctx, fmt.Sprintf(watchExpression, e.id, e.downloadsBegun()))
 	})
+}
+
+// stillSince reports whether the action watched last changed nothing on the
+// page after it returned: it sent no request, loaded no document, and left
+// the document as it was at returned.
+func (e *stagehandEngine) stillSince(ctx context.Context, returned time.Time) bool {
+	for range stillChecks {
+		earliest, latest, idle := e.idle(ctx)
+		if !idle || earliest.After(returned) {
+			return false
+		}
+		if !latest.After(returned) {
+			return true
+		}
+	}
+	return false
+}
+
+// idle reports whether the action watched last sent no request and began no
+// load, and the times between which the document last changed, as far apart
+// as the page took to answer. It reports false when that cannot be told, as
+// on a page with frames, whose documents are not watched, and behind a write
+// gate, which attributes the writes that follow an action to it.
+func (e *stagehandEngine) idle(ctx context.Context) (earliest, latest time.Time, idle bool) {
+	if e.handle.WriteGate != nil || e.loads == nil {
+		return time.Time{}, time.Time{}, false
+	}
+	ctx, cancel := waitContext(ctx, time.Now().Add(e.settleWait))
+	defer cancel()
+	asked := time.Now()
+	answer, err := e.evaluate(ctx, idleExpression)
+	if err != nil {
+		return time.Time{}, time.Time{}, false
+	}
+	answered := time.Now()
+	var ms *int64
+	if json.Unmarshal(answer, &ms) != nil || ms == nil {
+		return time.Time{}, time.Time{}, false
+	}
+	// The loads the browser reported before the answer are taken in first.
+	if e.loads.Sync(ctx) != nil || e.loads.BegunSince(e.acted) || len(e.heldWindows()) > 0 {
+		return time.Time{}, time.Time{}, false
+	}
+	unchanged := time.Duration(*ms) * time.Millisecond
+	return asked.Add(-unchanged), answered.Add(-unchanged), true
 }
 
 // settle waits for what an action started to finish before the next
@@ -1590,11 +1713,46 @@ func (e *stagehandEngine) Handle() browserHandle {
 	return e.handle
 }
 
+// A navigation replaces the watched document. Keep the full grace for
+// an unwatched page: a late observer cannot count requests already in flight.
+// Keep it for a clicked download link too: the browser tells of its request
+// only once the site answers.
+// The page is read only before end, as waitContext explains.
+func (e *stagehandEngine) downloadPageQuiet(ctx context.Context, end time.Time) bool {
+	if e.loads == nil || e.loads.Loading() || len(e.heldWindows()) != 0 || !time.Now().Before(end) {
+		return false
+	}
+	ctx, cancel := waitContext(ctx, end)
+	defer cancel()
+	page, err := e.page(ctx)
+	if err != nil {
+		return false
+	}
+	quiet, err := page.Evaluate(ctx, quietExpression)
+	if err != nil || string(quiet) != "true" {
+		return false
+	}
+	begun, err := page.Evaluate(ctx, fmt.Sprintf(downloadsBegunExpression, e.id, e.downloadsBegun(), time.Since(e.attached).Milliseconds()))
+	if err != nil {
+		return false
+	}
+	return string(begun) == "true" && e.loads.Sync(ctx) == nil && !e.loads.Loading()
+}
+
+// downloadsBegun returns how many downloads the browser has begun since the
+// engine attached.
+func (e *stagehandEngine) downloadsBegun() int {
+	if e.downloads == nil {
+		return 0
+	}
+	return e.downloads.Begun()
+}
+
 func (e *stagehandEngine) WaitForDownloads(ctx context.Context, grace, timeout time.Duration) ([]string, error) {
 	if e.downloads == nil {
 		return nil, nil
 	}
-	downloads, err := e.downloads.Wait(ctx, grace, timeout)
+	downloads, err := e.downloads.WaitUntilQuiet(ctx, grace, timeout, e.downloadPageQuiet)
 	names := make([]string, 0, len(downloads))
 	for _, download := range downloads {
 		names = append(names, download.Name)
@@ -1605,7 +1763,11 @@ func (e *stagehandEngine) WaitForDownloads(ctx context.Context, grace, timeout t
 // Detach leaves the browser running. Closing the SDK browser handle would
 // terminate it and delete the unpacked extension a later reattach needs.
 func (e *stagehandEngine) Detach(ctx context.Context) error {
-	return e.release(ctx)
+	err := e.release(ctx)
+	if e.shared && err == nil {
+		sharedConnections.put(e.handle, e.browser)
+	}
+	return err
 }
 
 // Close terminates the browser, and then the proxy that presented its
@@ -1933,7 +2095,9 @@ const fallbackPortPoll = 200 * time.Millisecond
 // no browser answers at 127.0.0.1, the launch then ends that browser and
 // returns errPortTaken as soon as the browser on launch.UserDataDir answers
 // at ::1. A browser that answers at 127.0.0.1 lets the SDK go on, and
-// confirmLaunched tells whose it is.
+// confirmLaunched tells whose it is. When that browser exits while the SDK
+// still waits on it, the SDK would wait out its start timeout on a closed
+// connection, so the launch then returns errPortTaken too.
 func launchLocal(ctx context.Context, launch *stagehand.LocalBrowserLaunchOptions) (*stagehand.Browser, error) {
 	port := strconv.Itoa(launch.Port)
 	primary := "http://" + net.JoinHostPort("127.0.0.1", port)
@@ -1955,7 +2119,7 @@ func launchLocal(ctx context.Context, launch *stagehand.LocalBrowserLaunchOption
 
 // watchFallbackPort cancels ctx with errPortTaken once the browser on
 // profileDir answers at fallback while no browser answers at primary. It
-// stops once one answers at primary.
+// watches until ctx ends, as the browser answering at primary can exit later.
 func watchFallbackPort(ctx context.Context, cancel context.CancelCauseFunc, primary, fallback, profileDir string) {
 	ticker := time.NewTicker(fallbackPortPoll)
 	defer ticker.Stop()
@@ -1970,8 +2134,8 @@ func watchFallbackPort(ctx context.Context, cancel context.CancelCauseFunc, prim
 		}
 		if _, err := browserhost.BrowserID(ctx, primary); err != nil {
 			cancel(errPortTaken)
+			return
 		}
-		return
 	}
 }
 

@@ -4,9 +4,7 @@
 package command
 
 import (
-	"context"
 	"fmt"
-	"os/exec"
 )
 
 // directShell executes commands directly without a shell wrapper.
@@ -31,7 +29,7 @@ func (s *directShell) Match(name string) bool {
 	return name == "direct"
 }
 
-func (s *directShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.Cmd, error) {
+func (s *directShell) Build(b *shellCommandBuilder) ([]string, error) {
 	// For direct shell, we need Command to be set (from array syntax)
 	// If only ShellCommandArgs is set (from string syntax), reject it
 	// because direct execution can't parse shell command strings
@@ -48,5 +46,5 @@ func (s *directShell) Build(ctx context.Context, b *shellCommandBuilder) (*exec.
 		args = append(args, b.Script)
 	}
 
-	return exec.CommandContext(ctx, b.Command, args...), nil // nolint: gosec
+	return argv(b.Command, args...), nil
 }

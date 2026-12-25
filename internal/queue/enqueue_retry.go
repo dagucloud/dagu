@@ -91,6 +91,8 @@ type EnqueueRetryOptions struct {
 	// the run. User retries wait briefly; automatic retries defer immediately.
 	// Nil skips the check.
 	Processes RunProcesses
+	// Conditions tell from the start what the queued DAG-run waits for.
+	Conditions []ir.DAGRunCondition
 }
 
 // Settle waits until the attempt that recorded a waiting status has
@@ -356,7 +358,11 @@ func prepareRetry(
 			now := time.Now()
 			latest.Status = ir.Queued
 			latest.QueuedAt = nextRetryQueuedAt(latest.QueuedAt, now)
-			latest.Conditions = nil
+			latest.Conditions = opts.Conditions
+			if latest.Incomplete {
+				latest.Incomplete = false
+				latest.Error = ""
+			}
 			// The queued attempt belongs to no process or worker until the next
 			// execution claims it; a stale owner would make it look abandoned.
 			latest.WorkerID = ""
@@ -443,6 +449,8 @@ func rollbackQueuedRetry(
 			latest.Status = original.Status
 			latest.QueuedAt = original.QueuedAt
 			latest.Conditions = original.Conditions
+			latest.Incomplete = original.Incomplete
+			latest.Error = original.Error
 			latest.WorkerID = original.WorkerID
 			latest.PID = original.PID
 			latest.PIDStartedAt = original.PIDStartedAt

@@ -227,6 +227,11 @@ function DAGRunActions({
   const { isWaiting, waitingApprovalNodes } = getManualActionState(dagRun);
   const waitingApprovalStepName = waitingApprovalNodes[0]?.step.name;
   const hasWaitingApprovals = Boolean(waitingApprovalStepName);
+  // The reject dialog goes away with its approval and must not open by itself
+  // for the next one.
+  React.useEffect(() => {
+    if (!hasWaitingApprovals) setIsRejectModal(false);
+  }, [hasWaitingApprovals]);
   const terminateDetails = getDAGRunTerminateActionDetails(dagRun, {
     isRootLevel,
     copy: {

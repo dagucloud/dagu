@@ -217,7 +217,9 @@ Rules:
 - Records that outlive a request refer to a namespace by ID: grants, audit
   entries, dispatch tasks, leases, and status reports.
 - `--namespace`, `DAGU_NAMESPACE`, the API's `namespace` parameter, and
-  `namespace_mappings` take a name and resolve it to an ID.
+  `namespace_mappings` take a name and resolve it to an ID. The commands and
+  endpoints of named sandboxes also take the ID of a namespace that no longer
+  exists ([Spec 117](117-sandbox.md)).
 - Namespace IDs never appear in the UI.
 
 ### Registry
@@ -547,6 +549,8 @@ Rules:
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
   and `dagu worker` serve every namespace and refuse `--namespace`.
+- `dagu sync` works on the default namespace's git sync only. When it
+  addresses another namespace, it fails and changes nothing.
 - `dagu ps` lists the runs in progress on the host: those of every namespace
   and of the library DAGs that run in each, with each run's namespace, and a
   library DAG's run marked as one. `--namespace` or `DAGU_NAMESPACE` narrows it
@@ -879,7 +883,7 @@ namespaces/day-ahead   day-ahead DAG ──dag.run──┘
 #### Library Definitions
 
 - Library DAGs are not listed among a namespace's DAGs and are not scheduled.
-  Validation warns when a library DAG has a `schedule`.
+  `dagu validate` and `dagu_change` warn when a library DAG has a `schedule`.
 - Every user can read library DAG definitions, through every namespace.
   Through the API, the request names a namespace the caller can see, since
   a namespace the caller cannot see gets `404` on every path.
@@ -1159,9 +1163,13 @@ Rules:
   a step's `dependencies` (Spec 035).
 - A worker's own `dags_dir` and `alt_dags_dir` serve only default-namespace
   tasks.
-- A v3.0 coordinator gives a worker older than v3.0 only default-namespace
-  tasks. A v3.0 worker does not connect to a coordinator older than v3.0.
-  Each says why in its log, and the workers page shows it.
+- A v3.0 coordinator gives a worker that does not serve namespaces only
+  default-namespace tasks; it logs why, and the workers page marks the
+  worker. A v3.0 worker takes no task from a coordinator that does not serve
+  namespaces; it logs why, and once it has its credential,
+  [`dagu worker --check`](108-peer-transport.md#dagu-worker---check)
+  reports it. Before v3.0, only v2.29 and later serve namespaces, and only
+  with the switch on.
 - The workers page names the namespace of each run a worker runs, and opens
   the run in that namespace. It leaves out the runs of the namespaces the
   caller cannot see.
@@ -2059,11 +2067,12 @@ delete of a namespace runs for more than 10 seconds.
 
 - The coordinator refuses a call without a namespace ID for a task of a
   namespace other than the default namespace.
-- A v3.0 coordinator gives a worker older than v3.0 no task of a namespace
-  other than the default namespace. Both log why, and the workers page shows
-  it.
-- A v3.0 worker does not connect to a coordinator older than v3.0, and logs
-  why.
+- A v3.0 coordinator gives a worker that does not serve namespaces no task
+  of a namespace other than the default namespace. The coordinator logs
+  why, and the workers page shows it.
+- A v3.0 worker takes no task from a coordinator that does not serve
+  namespaces. It logs why, and once it has its credential,
+  `dagu worker --check` reports it.
 
 ### Git Sync
 

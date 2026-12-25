@@ -3,11 +3,15 @@
 
 import { backfillMessages } from '@/features/backfills/messages';
 import { addWorkerMessages } from '@/features/workers/add-worker/messages';
+import { workerScreenMessages } from '@/features/workers/screens/messages';
+import { identityMessages } from '@/features/identities/messages';
 import { mcpClientMessages } from '@/features/mcp-clients/messages';
 import { workspaceMessages } from '@/features/workflow-workspace/messages';
 import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
+import { sandboxMessages } from '@/pages/sandboxes/messages';
+import { terminalMessages } from '@/features/terminal/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -331,6 +335,8 @@ export const baseGerman = {
   Apply: 'Anwenden',
   Approval: 'Freigabe',
   Approve: 'Freigeben',
+  'Approve: {step}': 'Freigeben: {step}',
+  'Approving...': 'Wird freigegeben …',
   'Approved by:': 'Freigegeben von:',
   'Are you sure you want to': 'Wirklich',
   'Are you sure you want to delete': 'Wirklich löschen:',
@@ -509,6 +515,7 @@ export const baseGerman = {
   'Copy message': 'Nachricht kopieren',
   'Copy URL': 'URL kopieren',
   'Copy value': 'Wert kopieren',
+  'Copy value for {name}': 'Wert von {name} kopieren',
   'Copy YAML': 'YAML kopieren',
   'Correlation ID': 'Korrelations-ID',
   'CPU Usage': 'CPU-Auslastung',
@@ -579,6 +586,7 @@ export const baseGerman = {
   'DAGRun is queued for execution': 'Lauf wartet auf Ausführung',
   'Execution was aborted': 'Ausführung wurde abgebrochen',
   'Waiting for manual action': 'Wartet auf manuelle Aktion',
+  'Waiting for a worker': 'Wartet auf einen Worker',
   'Execution was rejected': 'Ausführung wurde abgelehnt',
   Workflow: 'Ablauf',
   DAGs: 'DAGs',
@@ -684,8 +692,9 @@ export const baseGerman = {
   'Double-click: Navigate to sub dagRun': 'Doppelklick: zum Unterlauf',
   Download: 'Herunterladen',
   'Download full log': 'Ganzes Protokoll herunterladen',
-  'Downstream steps keep their current status.':
-    'Nachfolgende Schritte behalten ihren Status.',
+  'Could not request download': 'Der Download konnte nicht angefordert werden',
+  'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.':
+    'Nachfolgende Schritte behalten ihren Status. Ist einer davon abgebrochen, endet der Lauf nicht erfolgreich.',
   'Due now': 'Jetzt fällig',
   Duration: 'Dauer',
   'Duration:': 'Dauer:',
@@ -731,6 +740,7 @@ export const baseGerman = {
     'Pfad für die neue Wiki-Seite eingeben. / trennt Verzeichnisse.',
   'Enter a search term and press Enter or click Search':
     'Suchbegriff eingeben und Enter drücken oder Suche klicken',
+  'Enter {field}': '{field} eingeben',
   'Enter a custom run ID': 'Eigene Lauf-ID eingeben',
   'Enter your license or trial key to activate Dagu features. You can obtain a key from':
     'Lizenz- oder Testschlüssel eingeben, um Dagu-Funktionen freizuschalten. Einen Schlüssel gibt es bei',
@@ -763,6 +773,8 @@ export const baseGerman = {
   Examples: 'Beispiele',
   'Execute permission is required to answer or restart this session.':
     'Zum Antworten oder Neustarten dieser Sitzung ist Ausführungsrecht nötig.',
+  'Execute permission is required to act on this approval.':
+    'Zum Bearbeiten dieser Freigabe ist Ausführungsrecht nötig.',
   'Execute permission is required to complete this task.':
     'Zum Erledigen dieser Aufgabe ist Ausführungsrecht nötig.',
   Execution: 'Ausführung',
@@ -786,6 +798,9 @@ export const baseGerman = {
   failed: 'fehlgeschlagen',
   Failed: 'Fehlgeschlagen',
   'Failed audit entries': 'Fehlgeschlagene Prüfeinträge',
+  'Failed to approve step': 'Schritt konnte nicht freigegeben werden',
+  'Failed to reject the run': 'Lauf konnte nicht abgelehnt werden',
+  'Failed to retry step': 'Schritt konnte nicht wiederholt werden',
   'Failed to load DAG run details': 'Laufdetails konnten nicht geladen werden',
   'Failed to load DAG spec:': 'DAG-Definition konnte nicht geladen werden:',
   'Failed to load data': 'Daten konnten nicht geladen werden',
@@ -895,6 +910,12 @@ export const baseGerman = {
   '{count} match shown': '{count} Treffer angezeigt',
   '{count} matches shown': '{count} Treffer angezeigt',
   'Pulled {synced}, removed {deleted}': '{synced} geholt, {deleted} entfernt',
+  'Suspended, as renames of a suspended DAG: {names}':
+    'Als Umbenennung eines angehaltenen DAG angehalten: {names}',
+  'Not suspended, since another DAG has the new name of a suspended DAG: {names}':
+    'Nicht angehalten, da ein anderer DAG den neuen Namen eines angehaltenen DAG hat: {names}',
+  'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.':
+    'Webhooks zeigen noch auf die alten Namen umbenannter DAGs: {names}. Erstellen Sie neue und geben Sie den Absendern deren URLs.',
   'Published {item}': '{item} veröffentlicht',
   'Published {count} item': '{count} Eintrag veröffentlicht',
   'Published {count} items': '{count} Einträge veröffentlicht',
@@ -1374,6 +1395,7 @@ export const baseGerman = {
   'Lifecycle handlers': 'Lebenszyklus-Handler',
   'Copy run ID': 'Lauf-ID kopieren',
   'Run ID copied to clipboard': 'Lauf-ID kopiert',
+  'Please fill in all required fields': 'Bitte alle Pflichtfelder ausfüllen',
   'Please check the following errors:': 'Bitte folgende Fehler prüfen:',
   pollers: 'Abfrager',
   Port: 'Port',
@@ -1454,6 +1476,7 @@ export const baseGerman = {
   rejected: 'abgelehnt',
   Rejected: 'Abgelehnt',
   'Rejected by:': 'Abgelehnt von:',
+  'Rejecting...': 'Wird abgelehnt …',
   'Rejection reason (optional)': 'Ablehnungsgrund (optional)',
   'Relative path without .md extension. Use / for directories.':
     'Relativer Pfad ohne .md-Endung. / trennt Verzeichnisse.',
@@ -1906,6 +1929,8 @@ export const baseGerman = {
   'Resize step details': 'Größe der Schrittdetails ändern',
   'Maximize panel': 'Bereich maximieren',
   'Restore panel': 'Bereich wiederherstellen',
+  'Full screen': 'Vollbild',
+  'Exit full screen': 'Vollbild beenden',
   'Resize sub-run view': 'Größe der Unterlauf-Ansicht ändern',
   'Resize workflow view': 'Größe der Ablauf-Ansicht ändern',
   'Cmd/Ctrl+Click for new tab': 'Cmd/Strg+Klick für neuen Tab',
@@ -1953,9 +1978,19 @@ export const baseGerman = {
   'Retry loading more': 'Mehr laden erneut versuchen',
   'Retry queue': 'Warteschlange erneut versuchen',
   'Retry request accepted': 'Wiederholungsanfrage angenommen',
+  'Blocked steps can start once their dependencies are satisfied.':
+    'Blockierte Schritte können starten, sobald ihre Abhängigkeiten erfüllt sind.',
+  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
+    'Während des Laufs kann nur der fehlgeschlagene Schritt wiederholt werden. Vorbedingungen gelten weiterhin. Externe Auswirkungen werden nicht rückgängig gemacht.',
+  'Retry not confirmed. Check the run before trying again.':
+    'Wiederholung nicht bestätigt. Prüfen Sie den Lauf, bevor Sie es erneut versuchen.',
+  'This retry is no longer available. Close this dialog and check the run.':
+    'Diese Wiederholung ist nicht mehr verfügbar. Schließen Sie diesen Dialog und prüfen Sie den Lauf.',
+  'Step retry accepted': 'Wiederholung des Schritts angenommen',
   'Retry scope': 'Umfang der Wiederholung',
   'Retry selected': 'Gewählte wiederholen',
   'Retry step': 'Schritt wiederholen',
+  'Retry: {step}': 'Wiederholen: {step}',
   'Retry this step?': 'Diesen Schritt wiederholen?',
   'Retry unavailable while the DAG run is running.':
     'Wiederholen geht nicht, solange der Lauf läuft.',
@@ -2289,6 +2324,10 @@ export const baseGerman = {
     'Dieser Bereich nutzt den nächsten eingerichteten übergeordneten Weg.',
   'This starts a new conversation and retries this step with its original prompt. The previous conversation is retained until this DAG run is deleted. Files already changed in the workspace are not reverted.':
     'Das startet eine neue Unterhaltung und wiederholt diesen Schritt mit seinem ursprünglichen Prompt. Die vorherige Unterhaltung bleibt, bis dieser Lauf gelöscht wird. Bereits geänderte Dateien im Arbeitsbereich werden nicht zurückgesetzt.',
+  'Runs this step again, then waits for approval again.':
+    'Führt diesen Schritt erneut aus und wartet dann wieder auf Freigabe.',
+  'Runs {step} and every step that depends on it again, then waits for approval again.':
+    'Führt {step} und alle davon abhängigen Schritte erneut aus und wartet dann wieder auf Freigabe.',
   'This step and all downstream steps': 'Dieser Schritt und alle nachfolgenden',
   'This step only': 'Nur dieser Schritt',
   'This webhook currently accepts the existing token only. HMAC signing is off until you enable it.':
@@ -2687,7 +2726,7 @@ export const baseGerman = {
   'Reschedule {count} Run': '{count} Lauf neu einplanen',
   'Reschedule {count} Runs': '{count} Läufe neu einplanen',
   'Reset Password for {username}': 'Passwort zurücksetzen für {username}',
-  'Resolved during a run ({count})': 'Während eines Laufs aufgelöst ({count})',
+  'May resolve during a run ({count})': 'Wird möglicherweise während eines Laufs aufgelöst ({count})',
   'Retry {count} Run': '{count} Lauf wiederholen',
   'Retry {count} Runs': '{count} Läufe wiederholen',
   'Reuse previous output for {step}': 'Vorherige Ausgabe für {step} übernehmen',
@@ -2700,6 +2739,10 @@ export const baseGerman = {
   'Step references its own output': 'Schritt verweist auf seine eigene Ausgabe',
   'Sibling Properties ({count})': 'Benachbarte Eigenschaften ({count})',
   'Step id does not exist': 'Schritt-ID existiert nicht',
+  'Step property does not exist': 'Schritt-Eigenschaft existiert nicht',
+  'Param is not declared': 'Parameter ist nicht deklariert',
+  'Step does not depend on the referenced step':
+    'Schritt hängt nicht vom referenzierten Schritt ab',
   'Supporting files': 'Zusatzdateien',
   'A2A publishing file': 'A2A-Veröffentlichungsdatei',
   'A2A publishing files': 'A2A-Veröffentlichungsdateien',
@@ -3040,8 +3083,8 @@ export const baseGerman = {
   'Run status': 'Laufstatus',
   'Error messages': 'Fehlermeldungen',
   'Dagu sends no telemetry.': 'Dagu sendet keine Telemetrie.',
-  'Get an email when a workflow fails or this server goes down. Free for one server.':
-    'Erhalten Sie eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt. Kostenlos für einen Server.',
+  'Get an email when a workflow fails or this server goes down. Free for up to 3 servers.':
+    'Erhalten Sie eine E-Mail, wenn ein Workflow fehlschlägt oder dieser Server ausfällt. Kostenlos für bis zu 3 Server.',
   'Remote MCP through Dagu Cloud': 'Remote-MCP über Dagu Cloud',
   'Remote MCP': 'Remote-MCP',
   'Remote MCP role': 'Remote-MCP-Rolle',
@@ -3073,8 +3116,8 @@ export const baseGerman = {
   "Dagu Cloud emails alerts to the workspace's owners and admins.":
     'Dagu Cloud schickt Warnungen per E-Mail an Besitzer und Admins des Arbeitsbereichs.',
   'Dagu Cloud alerts': 'Dagu-Cloud-Warnungen',
-  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for one server.':
-    'Überwacht diesen Server von außen und benachrichtigt Sie, wenn er ausfällt oder ein Workflow fehlschlägt. Kostenlos für einen Server.',
+  'Watches this server from outside and alerts you when it goes down or a workflow fails. Free for up to 3 servers.':
+    'Überwacht diesen Server von außen und benachrichtigt Sie, wenn er ausfällt oder ein Workflow fehlschlägt. Kostenlos für bis zu 3 Server.',
   'This server reports nothing to Dagu Cloud, so Dagu Cloud sends no alerts.':
     'Dieser Server meldet nichts an Dagu Cloud, daher sendet Dagu Cloud keine Warnungen.',
   'Alerts when this server goes down. Report run status to also get failed workflows.':
@@ -3271,12 +3314,36 @@ export const baseGerman = {
   'Action required': 'Aktion nötig',
   'An agent is waiting for an answer.': 'Ein Agent wartet auf eine Antwort.',
   Send: 'Senden',
-  'End chat': 'Chat beenden',
-  'Write a message': 'Nachricht schreiben',
-  'Waiting for the reply': 'Warten auf die Antwort',
   'Message to {step}': 'Nachricht an {step}',
-  'The agent is answering.': 'Der Agent antwortet.',
   'The chat has ended.': 'Der Chat ist beendet.',
+  'Continue to {step}': 'Weiter zu {step}',
+  Continue: 'Weiter',
+  'Finish chat': 'Chat abschließen',
+  'Ask for a change': 'Änderung anfordern',
+  'Back to chat': 'Zurück zum Chat',
+  'Back to approval': 'Zurück zur Freigabe',
+  'You cannot come back to the chat after this.': 'Danach ist keine Rückkehr zum Chat möglich.',
+  'The chat goes on with your message.': 'Der Chat geht mit Ihrer Nachricht weiter.',
+  'Finish without answering': 'Ohne Antwort beenden',
+  'The last reply is the result of this step.': 'Die letzte Antwort ist das Ergebnis dieses Schritts.',
+  'The last reply becomes {output}.': 'Die letzte Antwort wird zu {output}.',
+  'You can send the next message after the reply.': 'Die nächste Nachricht kann nach der Antwort gesendet werden.',
+  'The agent continues after your answer.': 'Der Agent fährt nach Ihrer Antwort fort.',
+  'Answer the question': 'Frage beantworten',
+  'Or ask for a change': 'Oder eine Änderung anfordern',
+  'Working on the reply': 'Antwort wird erstellt',
+  'Message saved. Waits for a worker':
+    'Nachricht gespeichert. Wartet auf einen Worker',
+  'Message saved. Waits for a worker with {selector}':
+    'Nachricht gespeichert. Wartet auf einen Worker mit {selector}',
+  'Step prompt': 'Prompt des Schritts',
+  'System prompt': 'System-Prompt',
+  'Tool result': 'Tool-Ergebnis',
+  '{count} tokens': '{count} Tokens',
+  '{step} continues the conversation': '{step} setzt das Gespräch fort',
+  '{step} is waiting for your reply.': '{step} wartet auf Ihre Antwort.',
+  'Chat: {step}': 'Chat: {step}',
+  Reply: 'Antworten',
   'Failed to send the message': 'Die Nachricht konnte nicht gesendet werden',
   'Failed to end the chat': 'Der Chat konnte nicht beendet werden',
   'Execute permission is required to chat with this step.':
@@ -3335,7 +3402,7 @@ export const baseGerman = {
   'Dagu Cloud': 'Dagu Cloud',
   'Notification channel': 'Benachrichtigungskanal',
   'Local MCP': 'Lokales MCP',
-  'Free for one server': 'Kostenlos für einen Server',
+  'Free for up to 3 servers': 'Kostenlos für bis zu 3 Server',
   'Paid plan or trial': 'Bezahlter Plan oder Testphase',
   'Watches this server from outside: alerts when it goes down or a workflow fails.':
     'Überwacht diesen Server von außen: benachrichtigt, wenn er ausfällt oder ein Workflow fehlschlägt.',
@@ -3678,15 +3745,19 @@ export const german = {
   ...workspaceMessages.de,
   ...backfillMessages.de,
   ...addWorkerMessages.de,
+  ...workerScreenMessages.de,
   ...mcpClientMessages.de,
   ...nodeTestMessages.de,
   ...workerNodeMessages.de,
   ...workerAdminMessages.de,
   ...inventoryMessages.de,
   ...connectionMessages.de,
+  ...identityMessages.de,
   ...namespaceMessages.de,
   ...libraryMessages.de,
   ...skillMessages.de,
+  ...sandboxMessages.de,
+  ...terminalMessages.de,
   ...gitSyncMessages.de,
   ...baseGerman,
 } as const satisfies Record<StaticMessage, string>;

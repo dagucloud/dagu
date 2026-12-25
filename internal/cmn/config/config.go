@@ -4,6 +4,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -24,6 +25,7 @@ type Config struct {
 	Core            Core
 	OpenCode        OpenCodeConfig
 	Browser         BrowserConfig
+	Sandbox         SandboxConfig
 	AgentTools      AgentToolsConfig
 	AI              AIConfig
 	Server          Server
@@ -48,6 +50,7 @@ type Config struct {
 	Tunnel          TunnelConfig
 	License         LicenseConfig
 	Cloud           CloudConfig
+	Identity        IdentityConfig
 	Notices         []string
 	Warnings        []string
 	// Sources holds, by config key such as "coordinator.host", where Load
@@ -60,6 +63,9 @@ type Config struct {
 	// ConnectionsEnabled turns connections on. It comes from the
 	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
+	// SandboxEnabled turns sandboxed steps on. It comes from the undocumented
+	// experimental_sandbox key and is off by default.
+	SandboxEnabled bool
 	// Desktop is what a process in desktop mode reads from the Dagu Desktop
 	// settings, or nil outside desktop mode (Spec 110).
 	Desktop *DesktopMode
@@ -287,7 +293,8 @@ type CloudConfig struct {
 	// administrator chooses it; until then it is off.
 	RemoteAccess RemoteAccessLevel
 	// RemoteApprovals lets those calls approve, reject, or push back steps
-	// waiting for a person. Nil means it is not set, and an administrator
+	// waiting for a person, and send messages to waiting chat steps or end
+	// their chats. Nil means it is not set, and an administrator
 	// chooses it; until then they cannot.
 	RemoteApprovals *bool
 	// RunKey is a run key from Dagu Console. With it, a top-level run
@@ -822,9 +829,19 @@ type PathsConfig struct {
 	// AdminConfigFile is the legacy admin.yaml that Load merged over the
 	// config file, or empty.
 	AdminConfigFile string
+	// HostDir replaces DataDir for the records that HostDataDir describes
+	// while DataDir is temporary, or is empty.
+	HostDir string
 	// Explicit reports which paths the configuration sets rather than
 	// leaving to their defaults.
 	Explicit ExplicitPaths
+}
+
+// HostDataDir returns the directory for the records of what Dagu leaves
+// outside its own directories on this host, which a temporary DataDir must
+// not take with it.
+func (p PathsConfig) HostDataDir() string {
+	return cmp.Or(p.HostDir, p.DataDir)
 }
 
 // ExplicitPaths reports, for each path, whether config.yaml or the
@@ -974,8 +991,8 @@ type Coordinator struct {
 	// is held for one to register before the run fails. Default: 2m; 0 refuses
 	// such a dispatch at once.
 	WorkerWaitTimeout time.Duration
-	// RequireToken rejects calls that do not carry the peer token. When
-	// false, such calls are accepted with a warning.
+	// RequireToken rejects calls that carry neither the peer token, a worker
+	// certificate, nor a client certificate that Peer.ClientCaFile verified.
 	RequireToken bool
 	// RequireTLS refuses calls over h2c on a coordinator with a peer CA.
 	RequireTLS bool
@@ -991,6 +1008,9 @@ type Worker struct {
 	// ShutdownTimeout bounds how long a stopping worker drains running DAG
 	// runs before it cancels them. Default: 60s; 0 waits without a bound.
 	ShutdownTimeout time.Duration
+	// ShareScreen lets developers and admins watch the worker's screen.
+	// Default: false.
+	ShareScreen bool
 	// Invite is worker.invite, which lets the worker enroll for a worker
 	// certificate. It is a secret.
 	Invite       string

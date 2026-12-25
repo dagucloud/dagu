@@ -170,6 +170,11 @@ func (e *Executor) runActionDAG(ctx context.Context, bundle *actionBundle, m *ma
 	if err := validateActionDAG(dag); err != nil {
 		return err
 	}
+	// An action has the identities of the DAG that runs it.
+	dag.IdentityWorkspace = nil
+	if caller := runtime.GetDAGContext(ctx).DAG; caller != nil {
+		dag.IdentityWorkspace = caller.IdentityWorkspace
+	}
 	child, err := runtimeexec.NewSubDAGExecutorForDAG(ctx, dag)
 	if err != nil {
 		return err

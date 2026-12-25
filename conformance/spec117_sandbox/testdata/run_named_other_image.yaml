@@ -1,0 +1,5 @@
+working_dir: .
+sandbox: { name: conformance-tool, image: mirror.gcr.io/library/busybox:1.37 }
+steps:
+  - id: look
+    run: test ! -e /opt/tool && echo new

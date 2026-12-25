@@ -58,10 +58,10 @@ func RuntimeConfigVarsForTest(
 	selectedSecrets []string,
 	secretEnvs []string,
 ) map[string]string {
-	return runtimeConfigVars(dagEnv, resolvedProfileValues{
+	return runtimeConfigScope(nil, dagEnv, resolvedProfileValues{
 		defaultEnvs:     defaultEnvs,
 		defaultSecrets:  defaultSecrets,
 		selectedEnvs:    selectedEnvs,
 		selectedSecrets: selectedSecrets,
-	}, secretEnvs)
+	}, secretEnvs).ToMap()
 }

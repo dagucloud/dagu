@@ -4020,3 +4020,42 @@ func TestMetadataBaseValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadYAML_ExponentFloatsInDecimalForm(t *testing.T) {
+	t.Parallel()
+
+	const definition = `
+env:
+  - RATE: 0.00001
+  - BUDGET: 1000000.0
+labels:
+  rate: 0.00001
+  budget: 1000000.0
+params:
+  - LIMIT: 0.00001
+steps:
+  - name: step
+    env:
+      RATE: 0.00001
+    run: echo
+`
+	assertDecimal := func(t *testing.T, dag *ir.DAG) {
+		t.Helper()
+		assert.Contains(t, dag.Env, "RATE=0.00001")
+		assert.Contains(t, dag.Env, "BUDGET=1000000")
+		assert.ElementsMatch(t, []string{"rate=0.00001", "budget=1000000"}, dag.Labels.Strings())
+		assert.Equal(t, []string{"LIMIT=0.00001"}, dag.Params)
+		require.Len(t, dag.Steps, 1)
+		assert.Contains(t, dag.Steps[0].Env, "RATE=0.00001")
+	}
+
+	dag, err := spec.LoadYAML(t.Context(), []byte("name: main"+definition+"---\nname: child"+definition))
+	require.NoError(t, err)
+	assertDecimal(t, dag)
+
+	// The stored YAML of a later document is loaded again when it runs.
+	require.Contains(t, dag.LocalDAGs, "child")
+	child, err := spec.LoadYAML(t.Context(), dag.LocalDAGs["child"].YamlData)
+	require.NoError(t, err)
+	assertDecimal(t, child)
+}

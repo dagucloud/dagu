@@ -36,6 +36,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	"github.com/dagucloud/dagu/v2/internal/test/peercert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -742,4 +743,45 @@ func transportLines(lines []clientLogLine) []string {
 		}
 	}
 	return transport
+}
+
+// A client dials a coordinator on its host at its local address, and still
+// verifies its certificate against the advertised name. When nothing answers
+// there, it dials the advertised address.
+func TestClientLocalAddress(t *testing.T) {
+	t.Parallel()
+
+	certFile, keyFile := peercert.Write(t, t.TempDir(), peercert.Options{
+		Name: "server", DNSNames: []string{"coordinator.invalid", "localhost"},
+	})
+	creds, err := credentials.NewServerTLSFromFile(certFile, keyFile)
+	require.NoError(t, err)
+	coord := serveTestCoordinator(t, creds)
+	port := strconv.Itoa(coord.port)
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NoError(t, closed.Close())
+
+	for _, tt := range []struct{ name, advertised, local string }{
+		{"Local", "coordinator.invalid:" + port, coord.addr},
+		{"Fallback", "localhost:" + port, closed.Addr().String()},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			config := DefaultConfig()
+			config.Insecure = false
+			config.CAFile = certFile
+			config.LocalAddress = func(advertised string) string {
+				if advertised == tt.advertised {
+					return tt.local
+				}
+				return ""
+			}
+			member := hostInfo(tt.advertised, "")
+			cli := newTestClient(t, config, member)
+			client, err := cli.getOrCreateDiscoveredClient(member)
+			require.NoError(t, err)
+			assert.NoError(t, cli.isHealthy(t.Context(), client))
+		})
+	}
 }

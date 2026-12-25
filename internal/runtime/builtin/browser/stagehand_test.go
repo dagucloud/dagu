@@ -21,6 +21,7 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1554,6 +1555,32 @@ func TestStagehandReattachAfterProcessExit(t *testing.T) {
 	}, 10*time.Second, 200*time.Millisecond, "closing terminates the browser")
 }
 
+// The steps that share a browser use one connection to it, however many
+// they are, and the last one still closes it.
+func TestStagehandSharedStepsUseOneConnection(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	model := &shopModel{}
+	opts := launchOptions{Generate: model.generate, Shared: true}
+	eng := launchBrowser(t, opts)
+	handle, connection := eng.Handle(), eng.(*stagehandEngine).browser
+	for range 3 {
+		require.NoError(t, eng.Detach(t.Context()))
+		var err error
+		eng, err = stagehandLauncher{}.Reattach(t.Context(), handle, opts)
+		require.NoError(t, err)
+		assert.Same(t, connection, eng.(*stagehandEngine).browser)
+
+		require.NoError(t, eng.Goto(t.Context(), serveShop(t), time.Minute))
+		outcome, err := eng.Act(t.Context(), "Click the Submit button", nil, nil, time.Minute)
+		require.NoError(t, err)
+		assert.True(t, outcome.Success, outcome.Message)
+	}
+	require.NoError(t, eng.Close(t.Context()))
+	assert.Error(t, browserhost.Probe(t.Context(), handle.CDPURL))
+}
+
 // The runtime tries once to open its socket to the browser, and a host can
 // refuse that try, so one refusal must not fail the step. A browser that
 // keeps refusing fails the start, within a bound. Both run on one browser,
@@ -1768,6 +1795,215 @@ func TestStagehandWaitsForDownloads(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(downloads, "report.csv"))
 	require.NoError(t, err)
 	assert.Equal(t, reportBody, string(data))
+}
+
+// An act after which the page does nothing is recorded as one, and its
+// replay goes on at once. A page that sends a request or changes later is
+// waited for, on the act and on its replay.
+func TestStagehandReplaysStillActsAtOnce(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	for name, tc := range map[string]struct {
+		script string
+		still  bool
+	}{
+		"Nothing":     {script: "", still: true},
+		"Change":      {script: "this.textContent = 'Done'", still: true},
+		"LaterChange": {script: "setTimeout(() => document.body.append('Done'), 200)"},
+		"Request":     {script: "fetch('/slow')"},
+		"Frame":       {script: "document.body.append(document.createElement('iframe'))"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mux := http.NewServeMux()
+			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = fmt.Fprintf(w, `<!doctype html><html><body><button aria-label="Download report" onclick="%s">Go</button></body></html>`, tc.script)
+			})
+			mux.HandleFunc("/slow", func(http.ResponseWriter, *http.Request) { time.Sleep(100 * time.Millisecond) })
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+
+			eng := borrowBrowser(t, borrowOptions{Generate: func(_ context.Context, req generateRequest) (generateResponse, error) {
+				text := ""
+				for _, message := range req.Messages {
+					text += message.Text
+				}
+				match := regexp.MustCompile(`\[(\d+-\d+)\] button`).FindStringSubmatch(text)
+				if match == nil {
+					return generateResponse{}, fmt.Errorf("button not found in prompt:\n%s", text)
+				}
+				return generateResponse{JSON: json.RawMessage(fmt.Sprintf(`{"action":{"elementId":%q,"description":"button","method":"click","arguments":[]},"twoStep":false}`, match[1]))}, nil
+			}})
+			require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+			outcome, err := eng.Act(t.Context(), "Click the button", nil, nil, time.Minute)
+			require.NoError(t, err)
+			require.Len(t, outcome.Actions, 1)
+			assert.Equal(t, tc.still, outcome.Actions[0].Still)
+
+			began := time.Now()
+			replayed, err := eng.Replay(t.Context(), outcome.Actions[0], nil, time.Minute)
+			require.NoError(t, err)
+			assert.True(t, replayed)
+			if !tc.still {
+				assert.GreaterOrEqual(t, time.Since(began), settleQuiet)
+			}
+		})
+	}
+
+	// A page that does more than when the act was recorded is waited for.
+	t.Run("NoLongerStill", func(t *testing.T) {
+		t.Parallel()
+		mux := http.NewServeMux()
+		mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, `<!doctype html><html><body><button onclick="fetch('/slow')">Go</button></body></html>`)
+		})
+		mux.HandleFunc("/slow", func(http.ResponseWriter, *http.Request) { time.Sleep(100 * time.Millisecond) })
+		server := httptest.NewServer(mux)
+		t.Cleanup(server.Close)
+
+		eng := borrowBrowser(t, borrowOptions{})
+		require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+		began := time.Now()
+		replayed, err := eng.Replay(t.Context(), recordedAction{Selector: "xpath=/html/body/button[1]", Method: "click", Still: true}, nil, time.Minute)
+		require.NoError(t, err)
+		assert.True(t, replayed)
+		assert.GreaterOrEqual(t, time.Since(began), settleQuiet)
+	})
+}
+
+// A file behind a download link that the site is slow to answer is saved:
+// the browser tells of such a request only once the answer begins. A click
+// the page handles itself asks for no file, so the wait still ends early.
+func TestStagehandWaitsForSlowDownloadLinks(t *testing.T) {
+	t.Parallel()
+	chrometest.Require(t)
+
+	const answerDelay = 1500 * time.Millisecond
+	for name, tc := range map[string]struct {
+		body string
+		want []string
+	}{
+		"Link": {
+			body: `<a href="/report.csv" download>Download report</a>`,
+			want: []string{"report.csv"},
+		},
+		"ShadowLink": {
+			body: `<div id="host"></div><script>
+				document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = '<a href="/report.csv" download><b>Download report</b></a>';
+			</script>`,
+			want: []string{"report.csv"},
+		},
+		"ScriptedLink": {
+			body: `<a href="#" onclick="const a = document.createElement('a'); a.href = '/report.csv'; a.download = ''; a.click(); return false">Download report</a>`,
+			want: []string{"report.csv"},
+		},
+		"HandledLink": {
+			body: `<a href="/report.csv" download onclick="return false">Download report</a>`,
+			want: []string{},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mux := http.NewServeMux()
+			mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = io.WriteString(w, "<!doctype html><html><body>"+tc.body+"</body></html>")
+			})
+			mux.HandleFunc("/report.csv", func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(answerDelay)
+				w.Header().Set("Content-Type", "text/csv")
+				w.Header().Set("Content-Disposition", `attachment; filename="report.csv"`)
+				_, _ = io.WriteString(w, reportBody)
+			})
+			server := httptest.NewServer(mux)
+			t.Cleanup(server.Close)
+
+			eng := borrowBrowser(t, borrowOptions{DownloadsDir: t.TempDir(), Generate: reportModel})
+			require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+			outcome, err := eng.Act(t.Context(), "Click the Download report link", nil, nil, time.Minute)
+			require.NoError(t, err)
+			require.True(t, outcome.Success, outcome.Message)
+
+			// The final wait of a step, as settleDownloads makes it.
+			began := time.Now()
+			names, err := eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+			t.Logf("waited %s", time.Since(began))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, names)
+			if len(tc.want) == 0 {
+				assert.Less(t, time.Since(began), downloadGrace)
+			}
+		})
+	}
+}
+
+// A download one engine saw begin does not hold the wait of the next engine
+// on the same page, as the commands of a browser session take turns.
+func TestStagehandDownloadWaitAfterReattach(t *testing.T) {
+	t.Parallel()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, `<!doctype html><html><body><a href="/report.csv" download>Download report</a></body></html>`)
+	})
+	mux.HandleFunc("/report.csv", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, reportBody)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	lease := leaseBrowser(t)
+	opts := borrowOptions{DownloadsDir: t.TempDir(), Generate: reportModel}
+	eng := lease.attach(t, opts)
+	require.NoError(t, eng.Goto(t.Context(), server.URL, time.Minute))
+	outcome, err := eng.Act(t.Context(), "Click the Download report link", nil, nil, time.Minute)
+	require.NoError(t, err)
+	require.True(t, outcome.Success, outcome.Message)
+	names, err := eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, []string{"report.csv"}, names)
+	require.NoError(t, lease.detach(t.Context()))
+
+	for _, tc := range []struct {
+		name string
+		run  func(eng engine)
+	}{
+		{"Fragment", func(eng engine) {
+			require.NoError(t, eng.Goto(t.Context(), server.URL+"/#totals", time.Minute))
+		}},
+		// An action that starts nothing on the page.
+		{"Action", func(eng engine) { eng.(*stagehandEngine).watch(t.Context()) }},
+	} {
+		eng = lease.attach(t, opts)
+		tc.run(eng)
+		began := time.Now()
+		names, err = eng.WaitForDownloads(t.Context(), downloadGrace, time.Minute)
+		require.NoError(t, err, tc.name)
+		assert.Empty(t, names, tc.name)
+		assert.Less(t, time.Since(began), downloadGrace, tc.name)
+		require.NoError(t, lease.detach(t.Context()), tc.name)
+	}
+}
+
+// A download wait's quiet check asked as the wait ends leaves the browser
+// answering. A page read whose context ends as it is sent closes the
+// browser runtime's connection.
+func TestStagehandQuietCheckAtWaitEnd(t *testing.T) {
+	t.Parallel()
+
+	eng := borrowBrowser(t, borrowOptions{DownloadsDir: t.TempDir(), Generate: reportModel})
+	require.NoError(t, eng.Goto(t.Context(), serveReport(t), time.Minute))
+	// A read sent on an ended context closes the connection about half the
+	// time, so the check is asked repeatedly.
+	for range 10 {
+		eng.(*stagehandEngine).downloadPageQuiet(t.Context(), time.Now())
+	}
+	_, err := eng.CurrentURL(t.Context())
+	require.NoError(t, err)
 }
 
 // serveLoads serves a page that names its path, the report as a download,
@@ -2973,6 +3209,49 @@ func TestMarkPortTaken(t *testing.T) {
 	inUse := fmt.Errorf("launch browser: %w", syscall.EADDRINUSE)
 	assert.Same(t, inUse, markPortTaken(inUse, port), "already retried as in use")
 	assert.NoError(t, markPortTaken(nil, port))
+}
+
+// The browser that took a launch's debugging port, while the launch's own
+// browser serves the port at ::1, can exit while the launch still waits on
+// it, as another run's browser does when its run ends. The launch then gives
+// up the port at once, instead of waiting out the start timeout on a closed
+// connection.
+func TestWatchFallbackPortSeesTakerExit(t *testing.T) {
+	t.Parallel()
+	own, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skip("the host has no IPv6 loopback for the browser to move to")
+	}
+	port := strconv.Itoa(own.Addr().(*net.TCPAddr).Port)
+	held, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", port))
+	if err != nil {
+		_ = own.Close()
+		t.Skip("another process holds the port at 127.0.0.1")
+	}
+	profile := t.TempDir()
+	serveProfileBrowser(t, own, profile)
+	taker, takerProbes := serveProfileBrowser(t, held, t.TempDir())
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		watchFallbackPort(ctx, cancel, taker.URL, "http://"+net.JoinHostPort("::1", port), profile)
+	}()
+
+	// While the taker answers, the launch may still finish on it, and
+	// confirmLaunched then tells it is not the launch's own. The watch asks
+	// the taker only once it has seen the launch's browser at ::1.
+	require.Eventually(t, func() bool { return takerProbes.Load() > 0 }, 30*time.Second, 10*time.Millisecond)
+	require.NoError(t, context.Cause(ctx))
+	taker.Close()
+	select {
+	case <-watched:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the watch never saw the taker exit")
+	}
+	assert.ErrorIs(t, context.Cause(ctx), errPortTaken)
 }
 
 // A browser another process starts on the launch's debugging port after the

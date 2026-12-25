@@ -86,9 +86,28 @@ func TestEnd(t *testing.T) {
 	}
 }
 
-// A message to a chat step of a sub DAG-run resumes the sub DAG-run, and
-// ending its chat resumes it with the runs that wait on it. Both are audited
-// as actions on a sub DAG-run.
+// A message sent while the approval gate of an ended chat waits resumes the
+// run for the turn that answers it.
+func TestSendAtGate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(&ir.ApprovalConfig{}))
+	target := chatstep.Target{Root: rootRef, Step: planStep}
+	_, err := f.service.End(t.Context(), target, alice)
+	require.NoError(t, err)
+
+	result, err := f.service.Send(t.Context(), target, "One more change.", alice)
+	require.NoError(t, err)
+
+	assert.True(t, result.Resumed)
+	node := f.node(t, rootRef, ir.DAGRunRef{})
+	assert.Equal(t, ir.NodeNotStarted, node.Status)
+	assert.False(t, node.Chat.Ended())
+}
+
+// A message to a chat step of a sub DAG-run and the end of its chat resume
+// the sub DAG-run as one of its root, and are audited as actions on a sub
+// DAG-run.
 func TestSubDAGRun(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -106,13 +125,58 @@ func TestSubDAGRun(t *testing.T) {
 	assert.Equal(t, ir.NodeSucceeded, f.node(t, childRef, rootRef).Status)
 
 	assert.Equal(t, []string{
-		"sub " + rootRef.String() + " child-1",
-		"resolved " + rootRef.String() + " " + rootRef.String() + " child-1 plan",
+		"sub " + rootRef.String() + " " + rootRef.String() + " child-1 plan",
+		"sub " + rootRef.String() + " " + rootRef.String() + " child-1 plan",
 	}, f.resumer.calls)
 	require.Len(t, f.audits, 2)
 	assert.Equal(t, "sub_"+chatstep.AuditMessage, f.audits[0].action)
 	assert.Equal(t, "child-1", f.audits[0].details["sub_dag_run_id"])
 	assert.Equal(t, "sub_"+chatstep.AuditEnd, f.audits[1].action)
+}
+
+// The root runs the turn of a sub DAG-run and starts to wait a moment after
+// it. A message sent in between waits for the root, and one sent while the
+// root is busy with something else is refused at once.
+func TestSubDAGRunBeforeRootWaits(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ago     time.Duration
+		refusal string
+	}{
+		"turn just ended":   {},
+		"turn ended before": {ago: time.Hour, refusal: "Another step of this run is still working. Try again when it finishes."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			root := f.writeRun(t, rootRef, ir.DAGRunRef{}, []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeWaiting}})
+			root.Status = ir.Running
+			f.write(t, rootRef, ir.DAGRunRef{}, root)
+			child := f.writeRun(t, childRef, rootRef, chatNodes(nil))
+			child.FinishedAt = time.Now().Add(-tc.ago).UTC().Format(time.RFC3339Nano)
+			f.write(t, childRef, rootRef, child)
+			// The service first reads the root while it runs.
+			reads := 0
+			f.service.Authorize = func(context.Context, *ir.DAGRunStatus) error {
+				if reads++; reads == 2 && tc.refusal == "" {
+					root.Status = ir.Waiting
+					f.write(t, rootRef, ir.DAGRunRef{}, root)
+				}
+				return nil
+			}
+
+			_, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}, "Take plan B.", alice)
+
+			if tc.refusal != "" {
+				require.ErrorIs(t, err, chatstep.ErrConflict)
+				assert.EqualError(t, err, tc.refusal)
+				assert.Empty(t, f.resumer.calls)
+				return
+			}
+			require.NoError(t, err)
+			assert.Len(t, f.resumer.calls, 1)
+		})
+	}
 }
 
 // dag.enqueue stores its child as a DAG-run of its own, which a step of the
@@ -137,7 +201,7 @@ func TestEnqueuedSubDAGRun(t *testing.T) {
 	assert.True(t, result.Resumed)
 	assert.Equal(t, ir.NodeSucceeded, f.node(t, childRef, ir.DAGRunRef{}).Status)
 	assert.Equal(t, []string{
-		"resolved " + rootRef.String() + " " + childRef.String() + " child-1 plan",
+		"sub " + rootRef.String() + " " + childRef.String() + " child-1 plan",
 	}, f.resumer.calls)
 	conversation, err := f.service.Conversation(t.Context(), target)
 	require.NoError(t, err)
@@ -150,7 +214,8 @@ func TestRefused(t *testing.T) {
 	t.Parallel()
 	running := chatNodes(nil)
 	running[0].Status = ir.NodeRunning
-	ended := chatNodes(&ir.ApprovalConfig{})
+	ended := chatNodes(nil)
+	ended[0].Status = ir.NodeSucceeded
 	ended[0].Chat = &ir.NodeChat{EndedAt: "2026-12-20T00:00:00Z"}
 	for _, tc := range []struct {
 		name    string
@@ -264,8 +329,8 @@ func TestAgentConversation(t *testing.T) {
 	nodes := chatNodes(nil)
 	nodes[0].Step.ExecutorConfig.Type = "harness"
 	status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
-	f.keepTurn(t, status, "Propose a plan.", "", "Plan A.")
-	f.keepTurn(t, status, "Take plan B.", "alice", "Plan B.")
+	f.keepTurn(t, status, nodes[0].Step, "Propose a plan.", "", "Plan A.")
+	f.keepTurn(t, status, nodes[0].Step, "Take plan B.", "alice", "Plan B.")
 
 	conversation, err := f.service.Conversation(t.Context(), chatstep.Target{Root: rootRef, Step: planStep})
 	require.NoError(t, err)
@@ -276,6 +341,68 @@ func TestAgentConversation(t *testing.T) {
 		{Role: ir.LLMRoleUser, Content: "Take plan B.", Metadata: &ir.LLMMessageMetadata{Step: planStep, SentBy: "alice"}},
 		{Role: ir.LLMRoleAssistant, Content: "Plan B.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
 	}, conversation.Messages)
+}
+
+// The conversation of a step that names one is the kept turns of every step
+// that continued it.
+func TestNamedConversation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	nodes := chatNodes(nil)
+	for _, node := range nodes {
+		node.Step.ExecutorConfig.Type, node.Step.Conversation = "harness", "main"
+	}
+	status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
+	f.keepTurn(t, status, nodes[0].Step, "Propose a plan.", "", "Plan A.")
+	f.keepTurn(t, status, nodes[1].Step, "Implement it.", "", "Done.")
+
+	conversation, err := f.service.Conversation(t.Context(), chatstep.Target{Root: rootRef, Step: nextStep})
+	require.NoError(t, err)
+
+	assert.False(t, conversation.Waiting)
+	assert.Equal(t, []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleUser, Content: "Implement it.", Metadata: &ir.LLMMessageMetadata{Step: nextStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Done.", Metadata: &ir.LLMMessageMetadata{Step: nextStep}},
+	}, conversation.Messages)
+}
+
+// A turn of a shared conversation that another DAG-run ran is read only
+// when that run is visible, which is asked once per run.
+func TestNamedConversationVisibility(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	named := func() []*ir.Node {
+		nodes := chatNodes(nil)
+		for _, node := range nodes {
+			node.Step.ExecutorConfig.Type, node.Step.Conversation = "harness", "main"
+		}
+		return nodes
+	}
+	root := f.writeRun(t, rootRef, ir.DAGRunRef{}, named())
+	child := f.writeRun(t, childRef, rootRef, named())
+	f.keepTurn(t, root, root.Nodes[0].Step, "Propose a plan.", "", "Plan A.")
+	f.keepTurn(t, child, child.Nodes[0].Step, "Review it.", "", "Looks good.")
+	f.keepTurn(t, root, root.Nodes[1].Step, "Implement it.", "", "Done.")
+	attempt, err := f.repo.FindAttempt(t.Context(), rootRef)
+	require.NoError(t, err)
+	var asked []ir.DAGRunRef
+	hideChild := func(_ context.Context, dagRun ir.DAGRunRef) (bool, error) {
+		asked = append(asked, dagRun)
+		return dagRun != childRef, nil
+	}
+
+	messages, err := chatstep.StepMessages(t.Context(), f.repo.Conversations(), rootRef, root.Nodes[1], attempt, hideChild)
+	require.NoError(t, err)
+
+	assert.Equal(t, []ir.LLMMessage{
+		{Role: ir.LLMRoleUser, Content: "Propose a plan.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Plan A.", Metadata: &ir.LLMMessageMetadata{Step: planStep}},
+		{Role: ir.LLMRoleUser, Content: "Implement it.", Metadata: &ir.LLMMessageMetadata{Step: nextStep}},
+		{Role: ir.LLMRoleAssistant, Content: "Done.", Metadata: &ir.LLMMessageMetadata{Step: nextStep}},
+	}, messages)
+	assert.Equal(t, []ir.DAGRunRef{childRef}, asked)
 }
 
 type fixture struct {
@@ -329,13 +456,17 @@ func (f *fixture) writeRun(t *testing.T, ref, root ir.DAGRunRef, nodes []*ir.Nod
 	return status
 }
 
-// keepTurn keeps a turn of the agent conversation of plan in the DAG-run of
+// keepTurn keeps a turn of the agent conversation of step in the DAG-run of
 // status, as a turn of an agent CLI keeps it.
-func (f *fixture) keepTurn(t *testing.T, status *ir.DAGRunStatus, prompt, sender, reply string) {
+func (f *fixture) keepTurn(t *testing.T, status *ir.DAGRunStatus, step ir.Step, prompt, sender, reply string) {
 	t.Helper()
-	conversation, err := f.repo.Conversations().Open(t.Context(), status.DAGRun(), dagrun.StepConversation(status.DAGRun(), planStep))
+	root := status.Root
+	if root.Zero() {
+		root = status.DAGRun()
+	}
+	conversation, err := f.repo.Conversations().Open(t.Context(), root, dagrun.StepConversation(status.DAGRun(), step))
 	require.NoError(t, err)
-	head, err := conversation.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: status.DAGRun(), AttemptID: status.AttemptID, Step: planStep})
+	head, err := conversation.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: status.DAGRun(), AttemptID: status.AttemptID, Step: step.Name})
 	require.NoError(t, err)
 	_, err = conversation.KeepTurn(t.Context(), dagrun.KeepTurnRequest{
 		TurnID: head.Active.ID,
@@ -400,21 +531,15 @@ type fakeResumer struct {
 	undo chatstep.Undo
 }
 
-func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRunStatus, undo chatstep.Undo) error {
+func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRunStatus, action chatstep.TakenAction) error {
 	r.calls = append(r.calls, "run "+ref.String())
-	r.undo = undo
+	r.undo = action.Undo
 	return r.err
 }
 
-func (r *fakeResumer) ResumeSubRun(_ context.Context, root, _ ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
-	r.calls = append(r.calls, "sub "+root.String()+" "+subDAGRunID)
-	r.undo = undo
-	return r.err
-}
-
-func (r *fakeResumer) ResumeResolvedSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo chatstep.Undo) error {
-	r.calls = append(r.calls, "resolved "+root.String()+" "+storageRoot.String()+" "+subDAGRunID+" "+stepName)
-	r.undo = undo
+func (r *fakeResumer) ResumeSubRun(_ context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
+	r.calls = append(r.calls, "sub "+root.String()+" "+storageRoot.String()+" "+subDAGRunID+" "+stepName)
+	r.undo = action.Undo
 	return r.err
 }
 

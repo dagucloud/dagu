@@ -96,6 +96,9 @@ type NodeState struct {
 	// ExitCode is the exit code that the command exited with.
 	// It only makes sense when the node is a command executor.
 	ExitCode int
+	// ContinueOnMatched records whether the failed step matched the exit_code
+	// or output conditions of its continue_on. It is nil until that is decided.
+	ContinueOnMatched *bool
 	// Parallel contains the evaluated parallel execution state for the node.
 	// This is populated when a step has parallel configuration and tracks
 	// all the items that need to be executed in parallel.
@@ -140,6 +143,9 @@ type NodeState struct {
 	ModelUsage *ir.StepModelUsage
 	// Connection is the connection the step's latest attempt used.
 	Connection *ir.NodeConnection
+	// Identities are the workload identities of the step's latest attempt
+	// that got a token.
+	Identities []ir.NodeIdentity
 	// ConnectionCause names the connections that caused the failure of the
 	// sub-DAG runs of the step's latest attempt.
 	ConnectionCause []string
@@ -151,6 +157,8 @@ type NodeState struct {
 	// MCPRefused counts the calls of the latest attempt that the MCP gateway
 	// did not send to a server.
 	MCPRefused int
+	// Sandbox is the sandbox of the step's latest attempt.
+	Sandbox *ir.NodeSandbox
 	// ApprovalInputs stores key-value parameters provided during approval.
 	// These are available as environment variables in subsequent steps.
 	ApprovalInputs map[string]string
@@ -241,6 +249,7 @@ func (d *Data) ResetError() {
 	d.inner.State.Error = nil
 	d.inner.State.Unsettled = false
 	d.inner.State.ExitCode = 0
+	d.inner.State.ContinueOnMatched = nil
 }
 
 func (d *Data) SetExecutorConfig(cfg ir.ExecutorConfig) {
@@ -362,6 +371,15 @@ func (d *Data) AddSubRunsRepeated(subRun ...SubDAGRun) {
 	defer d.mu.Unlock()
 
 	d.inner.State.SubRunsRepeated = append(d.inner.State.SubRunsRepeated, subRun...)
+}
+
+// clearSubRuns drops the sub DAG runs of the node, the repeated ones included.
+func (d *Data) clearSubRuns() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.SubRuns = nil
+	d.inner.State.SubRunsRepeated = nil
 }
 
 func (d *Data) Setup(ctx context.Context, logFile string, startedAt time.Time) error {
@@ -906,6 +924,16 @@ func (d *Data) GetExitCode() int {
 	return d.inner.State.ExitCode
 }
 
+// cacheContinueOnDecision records decision for the current attempt and returns
+// it.
+func (d *Data) cacheContinueOnDecision(decision bool) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State.ContinueOnMatched = &decision
+	return decision
+}
+
 func (d *Data) SetExitCode(exitCode int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -970,6 +998,14 @@ func (d *Data) finishChatTurn() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.Chat = nil
+}
+
+// endConversation records that the agent of an ask_user step ended its
+// conversation at at, with a turn that asked nothing.
+func (d *Data) endConversation(at time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Chat = &ir.NodeChat{EndedAt: stringutil.FormatTime(at)}
 }
 
 func (d *Data) MarkError(err error) {
@@ -1062,12 +1098,26 @@ func (d *Data) SetConnection(conn *ir.NodeConnection) {
 	d.inner.State.Connection = conn.Clone()
 }
 
+// setIdentities records the workload identities that the step's attempt uses.
+func (d *Data) setIdentities(identities []ir.NodeIdentity) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Identities = slices.Clone(identities)
+}
+
 // SetConnectionCause records the connections that caused the failure of
 // the sub-DAG runs of the step's attempt.
 func (d *Data) SetConnectionCause(names []string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.ConnectionCause = slices.Clone(names)
+}
+
+// SetSandbox records the sandbox of the step's attempt.
+func (d *Data) SetSandbox(sb *ir.NodeSandbox) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Sandbox = sb.Clone()
 }
 
 // SetMCPUse records how the step's attempt used the MCP gateway.

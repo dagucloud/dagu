@@ -87,7 +87,10 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { AppBarContext } from '../../../../contexts/AppBarContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { useCanManageWebhooks } from '@/contexts/AuthContext';
+import {
+  useCanManageWebhooks,
+  useWorkspaceExecuteCheck,
+} from '@/contexts/AuthContext';
 import { buildDAGPageURL } from '@/features/dag-runs/lib/dagRunUrls';
 import { PeekLink } from '@/features/peek/PeekLink';
 import {
@@ -110,6 +113,7 @@ import {
 } from '../../../../lib/workspace';
 import { useServiceDAGs } from '@/features/service-dags/hooks/useServiceDAGs';
 import { ViewSelector } from '@/features/views/ViewSelector';
+import { BackfillDAGsButton } from '@/features/backfills/components/BackfillDAGsButton';
 import { DAGBackfillChip } from '@/features/backfills/components/DAGBackfillChip';
 import { DAGMissedSlotsChip } from '@/features/backfills/components/DAGMissedSlotsChip';
 import { I18nText } from '@/i18n/I18nText';
@@ -566,6 +570,8 @@ type Props = {
   activity?: ReadonlyMap<string, components['schemas']['DAGListActivity']>;
   /** The slots that the listed workflows missed, by file name. */
   missedSlots?: ReadonlyMap<string, components['schemas']['MissedSlots']>;
+  /** Called after the list started backfills of missed slots. */
+  onBackfillsStarted?: () => void;
   /** Current group filter */
   group: string;
   /** Function to refresh the data */
@@ -1346,6 +1352,7 @@ function DAGTable({
   dags = [],
   activity,
   missedSlots,
+  onBackfillsStarted,
   group = '', // Keep group prop if needed for external filtering/logic
   refreshFn,
   searchText,
@@ -1395,6 +1402,7 @@ function DAGTable({
   // The webhook cells read webhooks only for a user who may manage them, on
   // the local server. For anyone else the column would hold only dashes.
   const canManageWebhooks = useCanManageWebhooks();
+  const canExecuteIn = useWorkspaceExecuteCheck();
   const remoteNode = useRemoteNode();
   const showWebhooks = canManageWebhooks && remoteNode === 'local';
   const columns = useMemo(() => {
@@ -1866,6 +1874,15 @@ function DAGTable({
       deleteSelection.has(dag.fileName)
   );
 
+  const dagsToBackfill = dags.flatMap((dag) => {
+    const missed = missedSlots?.get(dag.fileName);
+    return missed &&
+      filteredDAGFileNames.has(dag.fileName) &&
+      canExecuteIn(dag.dag.workspace)
+      ? [{ fileName: dag.fileName, name: dag.dag.name, missed }]
+      : [];
+  });
+
   const panelWidth = useContext(PanelWidthContext);
 
   const useCardView = panelWidth !== null && panelWidth < CARD_VIEW_THRESHOLD;
@@ -1997,6 +2014,11 @@ function DAGTable({
               />
             </I18nProps>
           </label>
+
+          <BackfillDAGsButton
+            dags={dagsToBackfill}
+            onStarted={() => onBackfillsStarted?.()}
+          />
 
           {canDeleteDAGs && selectedDAGsForDelete.length > 0 && (
             <Button

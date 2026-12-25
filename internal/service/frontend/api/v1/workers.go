@@ -102,6 +102,9 @@ func (a *API) GetWorkers(ctx context.Context, _ api.GetWorkersRequestObject) (ap
 		if w.DefaultNamespaceOnly {
 			worker.DefaultNamespaceOnly = &w.DefaultNamespaceOnly
 		}
+		if w.SharesScreen {
+			worker.SharesScreen = &w.SharesScreen
+		}
 		if environment, ok := hostEnvironments[w.Environment]; ok {
 			worker.Environment = &environment
 		}

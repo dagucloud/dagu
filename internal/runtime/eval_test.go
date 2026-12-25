@@ -441,6 +441,27 @@ func TestGenerateSubDAGRunIDForTarget(t *testing.T) {
 	assert.NotEqual(t, idA, idB)
 }
 
+// A step outside a foreach body keeps the ID that stored runs hold, also in a
+// child run that starts in process with the context of a foreach body step.
+func TestSubDAGRunIDOutsideForeach(t *testing.T) {
+	t.Parallel()
+
+	childRunID := func(ctx context.Context) string {
+		ctx = runtime.NewContext(ctx, &ir.DAG{Name: "child"}, "child-run", "")
+		ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "call"}))
+		return runtime.GenerateSubDAGRunIDForTarget(ctx, "grandchild", "ITEM=01", false)
+	}
+
+	parent := runtime.NewContext(context.Background(), &ir.DAG{Name: "parent"}, "parent-run", "")
+	env := runtime.NewEnv(parent, ir.Step{Name: "call"})
+	env.ForeachItemKey = `"each"["a"]`
+	inForeach := runtime.WithEnv(parent, env)
+
+	const want = "Dskzyn3S5ZwNK8LB4QijG1jCPbo449xhZFNWPiLKYWbF"
+	assert.Equal(t, want, childRunID(context.Background()))
+	assert.Equal(t, want, childRunID(inForeach))
+}
+
 func TestEvalObjectWithComplexNestedStructures(t *testing.T) {
 	t.Parallel()
 

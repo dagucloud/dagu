@@ -1634,7 +1634,7 @@ func TestMove_PushDisabled_Rejected(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgPushOff)
 
-	err := impl.Move(context.Background(), "old", "new", "", false)
+	_, err := impl.Move(context.Background(), "old", "new", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrPushDisabled)
 }
@@ -1647,7 +1647,7 @@ func TestMove_UntrackedSource_Rejected(t *testing.T) {
 		"my-dag": {Status: StatusUntracked, ModifiedAt: &now},
 	}}))
 
-	err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
 	require.Error(t, err)
 	var validationErr *ValidationError
 	assert.ErrorAs(t, err, &validationErr)
@@ -1659,7 +1659,7 @@ func TestMove_NotFound(t *testing.T) {
 	impl, _ := newTestService(t, testCfgReadWrite)
 	require.NoError(t, impl.stateManager.Save(&State{Version: 1, Items: map[string]*SyncItemState{}}))
 
-	err := impl.Move(context.Background(), "nonexistent", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "nonexistent", "new-dag", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrDAGNotFound)
 }
@@ -1668,11 +1668,11 @@ func TestMove_NonCanonicalID_Rejected(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadWrite)
 
-	err := impl.Move(context.Background(), "a/./b", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "a/./b", "new-dag", "", false)
 	require.Error(t, err)
 	assert.True(t, IsInvalidDAGID(err))
 
-	err = impl.Move(context.Background(), "my-dag", "a/../b", "", false)
+	_, err = impl.Move(context.Background(), "my-dag", "a/../b", "", false)
 	require.Error(t, err)
 	assert.True(t, IsInvalidDAGID(err))
 }
@@ -1681,7 +1681,7 @@ func TestMove_RequiresMatchingItemKinds(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadWrite)
 
-	err := impl.Move(context.Background(), "workflow", "wiki/workflow", "", false)
+	_, err := impl.Move(context.Background(), "workflow", "wiki/workflow", "", false)
 	require.Error(t, err)
 	var validationErr *ValidationError
 	require.ErrorAs(t, err, &validationErr)
@@ -1690,7 +1690,7 @@ func TestMove_RequiresMatchingItemKinds(t *testing.T) {
 	require.NoError(t, impl.stateManager.Save(&State{Version: 1, Items: map[string]*SyncItemState{
 		"task": {Kind: SyncItemKindDAG, Status: StatusSynced},
 	}}))
-	err = impl.Move(context.Background(), "task", "wiki/.attachments/page/task", "", false)
+	_, err = impl.Move(context.Background(), "task", "wiki/.attachments/page/task", "", false)
 	require.ErrorAs(t, err, &validationErr)
 	assert.Equal(t, "newItemId", validationErr.Field)
 
@@ -1698,11 +1698,11 @@ func TestMove_RequiresMatchingItemKinds(t *testing.T) {
 		"calendars/jp": {Kind: SyncItemKindCalendar, Status: StatusSynced},
 	}}))
 	for _, newID := range []string{"jp", "calendars/nested/jp"} {
-		err = impl.Move(context.Background(), "calendars/jp", newID, "", false)
+		_, err = impl.Move(context.Background(), "calendars/jp", newID, "", false)
 		require.ErrorAs(t, err, &validationErr, newID)
 		assert.Equal(t, "newItemId", validationErr.Field)
 	}
-	err = impl.Move(context.Background(), "task", "calendars/task", "", false)
+	_, err = impl.Move(context.Background(), "task", "calendars/task", "", false)
 	require.ErrorAs(t, err, &validationErr)
 }
 
@@ -1720,7 +1720,7 @@ func TestMove_ConflictSource_WithoutForce_Rejected(t *testing.T) {
 		},
 	}}))
 
-	err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
 	require.Error(t, err)
 	var conflictErr *ConflictError
 	assert.ErrorAs(t, err, &conflictErr)
@@ -1735,7 +1735,7 @@ func TestMove_DestinationAlreadyTracked_Rejected(t *testing.T) {
 		"new-dag": {Status: StatusSynced, ModifiedAt: &now},
 	}}))
 
-	err := impl.Move(context.Background(), "old-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "old-dag", "new-dag", "", false)
 	require.Error(t, err)
 	var validationErr *ValidationError
 	assert.ErrorAs(t, err, &validationErr)
@@ -1751,7 +1751,7 @@ func TestMove_SourceNoFileAndNoDestFile_Rejected(t *testing.T) {
 	}}))
 
 	// Neither old file nor new file exists on disk
-	err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "my-dag", "new-dag", "", false)
 	require.Error(t, err)
 	var validationErr *ValidationError
 	assert.ErrorAs(t, err, &validationErr)
@@ -1771,7 +1771,7 @@ func TestMove_DestinationUntracked_Allowed(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "new-dag.yaml"), []byte("content"), 0600))
 
 	// This will fail at gitClient.Open() because there's no real repo, but it should pass all validations
-	err := impl.Move(context.Background(), "old-dag", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "old-dag", "new-dag", "", false)
 	// We expect an error from git operations (no actual repo), not from validation
 	require.Error(t, err)
 	// Should NOT be a validation error or DAGNotFound — those are pre-git checks
@@ -1784,11 +1784,11 @@ func TestMove_InvalidDAGID_Rejected(t *testing.T) {
 	t.Parallel()
 	impl, _ := newTestService(t, testCfgReadWrite)
 
-	err := impl.Move(context.Background(), "../etc/passwd", "new-dag", "", false)
+	_, err := impl.Move(context.Background(), "../etc/passwd", "new-dag", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrInvalidDAGID)
 
-	err = impl.Move(context.Background(), "old-dag", "../etc/shadow", "", false)
+	_, err = impl.Move(context.Background(), "old-dag", "../etc/shadow", "", false)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrInvalidDAGID)
 }

@@ -148,38 +148,56 @@ func TestReadPeerTokenRejectsNonPrintable(t *testing.T) {
 	require.Error(t, err)
 }
 
-// Only a client certificate that chains to the CA given to
-// AcceptWorkerCertificates counts as the peer token, so a client certificate
-// from peer.client_ca_file on a coordinator with own certificates does not.
-func TestPeerTokenAuthWorkerCertificate(t *testing.T) {
+// A coordinator that does not require the token warns of a token from another
+// coordinator, which shows a wrong setup, and not of a call without one.
+func TestPeerTokenAuthWarnsOfOtherToken(t *testing.T) {
 	t.Parallel()
 
-	const method = "/coordinator.v1.CoordinatorService/Poll"
+	auth := NewPeerTokenAuth("token", false, false)
+	lines := captureClientLogs(t, func(ctx context.Context) {
+		assert.NoError(t, auth.authorize(ctx, coordinatorv1.CoordinatorService_Poll_FullMethodName))
+		withOther := metadata.NewIncomingContext(ctx, metadata.Pairs(peerTokenMetadataKey, "other"))
+		assert.NoError(t, auth.authorize(withOther, coordinatorv1.CoordinatorService_Poll_FullMethodName))
+	})
+	require.Len(t, lines, 1)
+	assert.Equal(t, "Coordinator accepted a call with another coordinator's peer token", lines[0].Msg)
+}
+
+// A client certificate counts as the peer token when the peer CA signed it, or
+// on a coordinator without a peer CA, when peer.client_ca_file verified it.
+// The latter ends with the certificate, also on an open connection.
+// Administration calls take neither.
+func TestPeerTokenAuthClientCertificate(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	peerCA, err := LoadOrCreatePeerCA(filepath.Join(dir, "peer", "ca.pem"))
 	require.NoError(t, err)
 	otherCA, err := LoadOrCreatePeerCA(filepath.Join(dir, "other", "ca.pem"))
 	require.NoError(t, err)
-	leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "certificate-id"}, NotAfter: time.Now().Add(time.Hour)}
-	ctx := workerCertificateContext(leaf, peerCA)
+	valid, expired := time.Now().Add(time.Hour), time.Now().Add(-time.Second)
 
 	for _, tc := range []struct {
-		name     string
-		accept   *PeerCA
-		wantCode codes.Code
+		name               string
+		peerCA             *PeerCA
+		notAfter           time.Time
+		want               codes.Code
+		wantAdministration codes.Code
 	}{
-		{name: "peer CA", accept: peerCA, wantCode: codes.OK},
-		{name: "another CA", accept: otherCA, wantCode: codes.Unauthenticated},
-		{name: "none accepted", wantCode: codes.Unauthenticated},
+		{name: "peer CA", peerCA: peerCA, notAfter: valid, want: codes.OK, wantAdministration: codes.PermissionDenied},
+		{name: "another peer CA", peerCA: otherCA, notAfter: valid, want: codes.Unauthenticated, wantAdministration: codes.Unauthenticated},
+		{name: "own certificates", notAfter: valid, want: codes.OK, wantAdministration: codes.Unauthenticated},
+		{name: "own certificates, expired", notAfter: expired, want: codes.Unauthenticated, wantAdministration: codes.Unauthenticated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "certificate-id"}, NotAfter: tc.notAfter}
+			ctx := workerCertificateContext(leaf, peerCA)
 			auth := NewPeerTokenAuth("token", true, true)
-			if tc.accept != nil {
-				h := NewHandler(HandlerConfig{PeerCA: tc.accept})
-				h.removals.load(nil)
-				auth.AcceptWorkerCertificates(h)
-			}
-			assert.Equal(t, tc.wantCode, status.Code(auth.authorize(ctx, method)))
+			h := NewHandler(HandlerConfig{PeerCA: tc.peerCA})
+			h.removals.load(nil)
+			auth.AcceptWorkerCertificates(h)
+			assert.Equal(t, tc.want, status.Code(auth.authorize(ctx, coordinatorv1.CoordinatorService_Poll_FullMethodName)))
+			assert.Equal(t, tc.wantAdministration, status.Code(auth.authorize(ctx, coordinatorv1.CoordinatorService_CreateInvite_FullMethodName)))
 		})
 	}
 }

@@ -49,7 +49,7 @@ import (
 
 var _ TaskHandler = (*remoteTaskHandler)(nil)
 
-func TestSanitizeTaskLoadError(t *testing.T) {
+func TestFailedStartMessage(t *testing.T) {
 	t.Parallel()
 
 	t.Run("worker temp path is removed", func(t *testing.T) {
@@ -59,7 +59,7 @@ func TestSanitizeTaskLoadError(t *testing.T) {
 		assert.Equal(
 			t,
 			`failed to load DAG "child-dag": parameter validation failed: region is required`,
-			sanitizeTaskLoadError("child-dag", err),
+			failedStartMessage("child-dag", err),
 		)
 	})
 
@@ -67,7 +67,7 @@ func TestSanitizeTaskLoadError(t *testing.T) {
 		t.Parallel()
 
 		err := fmt.Errorf("plain error")
-		assert.Equal(t, "plain error", sanitizeTaskLoadError("child-dag", err))
+		assert.Equal(t, "plain error", failedStartMessage("child-dag", err))
 	})
 }
 
@@ -2017,6 +2017,7 @@ steps:
 		Target:                     "rollout",
 		ParentDagRunName:           "rollout",
 		DagRunId:                   "run-1",
+		Definition:                 string(definition),
 		TargetWorkerId:             "tokyo-gw",
 		BoundNode:                  "tokyo-gw",
 		NodeStep:                   "deploy",
@@ -2062,23 +2063,29 @@ func TestLoadDAGRefusesLostNodeStep(t *testing.T) {
 	}
 }
 
+// The workspace of an inline child holds the file of its parent. The child
+// takes the params of the task, which the parent does not know.
 func TestLoadDAGSelectsInlineTargetFromWorkspace(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "input.txt"), []byte("input"), 0o600))
+	const child = `name: child
+params:
+  - name: REGION
+    default: tokyo
+steps:
+  - name: child-step
+    run: cat input.txt
+    dependencies: input.txt
+`
 	definition := []byte(`name: root
 labels: [workspace=ops]
 steps:
   - name: root-step
     run: echo root
 ---
-name: child
-steps:
-  - name: child-step
-    run: cat input.txt
-    dependencies: input.txt
-`)
+` + child)
 	desc, archive, err := workspacebundle.PackDirectory(root, workspacebundle.PackOptions{
 		DAGPath:  "dag.yaml",
 		DAGData:  definition,
@@ -2090,9 +2097,13 @@ steps:
 		data:                        archive,
 	}
 	handler := &remoteTaskHandler{coordinatorClient: client, config: &config.Config{}}
+	baseWorkspace := "ops"
 	task := &coordinatorv1.Task{
 		Target:                     "child",
 		DagRunId:                   "run-1",
+		Definition:                 child,
+		Params:                     "REGION=osaka",
+		BaseConfigWorkspace:        &baseWorkspace,
 		WorkspaceBundleDigest:      desc.Digest,
 		WorkspaceBundleSize:        desc.Size,
 		WorkspaceBundleDagPath:     desc.DAGPath,
@@ -2106,15 +2117,16 @@ steps:
 	require.NotNil(t, loaded.workspaceSeed)
 	require.Len(t, loaded.dag.Steps, 1)
 	assert.Equal(t, "child-step", loaded.dag.Steps[0].Name)
+	assert.Equal(t, []string{"REGION=osaka"}, loaded.dag.Params)
 	baseDir := t.TempDir()
 	require.NoError(t, os.Mkdir(filepath.Join(baseDir, "ops"), 0750))
 	require.NoError(t, os.WriteFile(filepath.Join(baseDir, "ops", "base.yaml"), []byte("smtp:\n  host: ops.example\n"), 0600))
-	child, err := spec.RefreshBaseSMTP(loaded.dag, spec.WithWorkspaceBaseConfigDir(baseDir))
+	refreshed, err := spec.RefreshBaseSMTP(loaded.dag, spec.WithWorkspaceBaseConfigDir(baseDir))
 	require.NoError(t, err)
-	child, err = spec.RebuildFromYAML(context.Background(), child)
+	refreshed, err = spec.RebuildFromYAML(context.Background(), refreshed)
 	require.NoError(t, err)
-	require.NotNil(t, child.SMTP)
-	assert.Equal(t, "ops.example", child.SMTP.Host)
+	require.NotNil(t, refreshed.SMTP)
+	assert.Equal(t, "ops.example", refreshed.SMTP.Host)
 }
 
 func TestLoadDAG_CleanupErrorLogged(t *testing.T) {
@@ -2887,6 +2899,80 @@ steps:
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "tools dir is required")
 	require.True(t, terminalStatusSeen)
+}
+
+// The status of a run that fails before its first step records the params as
+// the status of any other run does, whichever part of the setup fails.
+func TestTaskInitFailureRecordsParams(t *testing.T) {
+	t.Parallel()
+
+	const definition = `
+params:
+  - name: DIR
+    default: /srv
+  - name: LIMIT
+    default: "10"
+steps:
+  - run: echo
+`
+	tools := fmt.Sprintf(`
+tools:
+  registry: {type: local, path: %q}
+  packages:
+    - {package: example/tool, version: v1.0.0, commands: [tool]}
+`, filepath.Join(t.TempDir(), "missing.yaml"))
+
+	// A file where the worker keeps its run logs fails the setup.
+	logs := filepath.Join(os.TempDir(), "dagu", "worker-logs")
+	require.NoError(t, os.MkdirAll(logs, 0o750))
+	blocked, err := os.CreateTemp(logs, "init-failure-*")
+	require.NoError(t, err)
+	require.NoError(t, blocked.Close())
+	t.Cleanup(func() { _ = os.Remove(blocked.Name()) })
+
+	previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{Status: ir.Failed, ParamsList: []string{"DIR=/tmp/a b", "LIMIT=5"}})
+	require.NoError(t, err)
+
+	for name, tc := range map[string]struct {
+		workerID   string
+		definition string
+		wantErr    string
+	}{
+		"Tool":         {workerID: "worker-1", definition: definition + tools, wantErr: "prepare DAG tools"},
+		"LogDirectory": {workerID: filepath.Base(blocked.Name()), definition: definition, wantErr: "failed to create log directory"},
+	} {
+		for operation, task := range map[string]*coordinatorv1.Task{
+			"Start": {Operation: coordinatorv1.Operation_OPERATION_START, Params: `DIR="/tmp/a b" LIMIT=5`},
+			"Retry": {Operation: coordinatorv1.Operation_OPERATION_RETRY, PreviousStatus: previous},
+		} {
+			t.Run(name+"/"+operation, func(t *testing.T) {
+				task.Target, task.Definition = "init-failure-params", tc.definition
+				task.DagRunId, task.RootDagRunId, task.AttemptId = "run-1", "run-1", "attempt-1"
+
+				client := newMockRemoteCoordinatorClient()
+				client.StreamLogsFunc = func(context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error) {
+					return newMockStreamLogsClient(), nil
+				}
+				var failed *ir.DAGRunStatus
+				client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
+					var err error
+					failed, err = convert.ProtoToDAGRunStatus(req.Status)
+					return &coordinatorv1.ReportStatusResponse{Accepted: true}, err
+				}
+				handler := &remoteTaskHandler{
+					workerID:          tc.workerID,
+					coordinatorClient: client,
+					config:            &config.Config{Paths: config.PathsConfig{ToolsDir: t.TempDir()}},
+				}
+
+				require.ErrorContains(t, handler.Handle(context.Background(), task), tc.wantErr)
+				require.NotNil(t, failed)
+				require.Equal(t, ir.Failed, failed.Status)
+				require.Equal(t, "DIR=/tmp/a b LIMIT=5", failed.Params)
+				require.Equal(t, []string{"DIR=/tmp/a b", "LIMIT=5"}, failed.ParamsList)
+			})
+		}
+	}
 }
 
 func TestExecuteDAGRun_FinalSchedulerLogStreamsBeforeTerminalStatus(t *testing.T) {
@@ -3872,4 +3958,12 @@ func TestNamespaceDirReadsLegacyDir(t *testing.T) {
 
 	require.NoError(t, os.Mkdir(filepath.Join(root, "@project-weather-id"), 0o750))
 	assert.Equal(t, filepath.Join(root, "@project-weather-id", "@library"), handler.namespaceDir(root))
+}
+
+func (*mockRemoteCoordinatorClient) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
+	return nil, nil
+}
+
+func (*mockRemoteCoordinatorClient) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
+	return nil
 }

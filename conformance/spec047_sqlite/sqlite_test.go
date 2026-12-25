@@ -70,3 +70,12 @@ func TestSQLiteRelativeWorkingDir(t *testing.T) {
 	dagu.ExpectFileContains("work/out/users.jsonl", "Alice")
 	dagu.ExpectNoFile("app.db")
 }
+
+// A step without a DSN only warns, since a DAG may never reach it.
+func TestSQLiteMissingDSNWarning(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).Run("validate", "missing_dsn.yaml")
+	result.ExpectExitCode(0)
+	result.ExpectStderrContains("with has no dsn, so the step fails when it runs")
+}

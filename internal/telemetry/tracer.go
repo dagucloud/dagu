@@ -40,19 +40,12 @@ type Tracer struct {
 }
 
 // NewTracer creates a new OpenTelemetry tracer for a DAG.
-// The vars parameter is used to evaluate environment variables and secrets in the OTel config.
-func NewTracer(ctx context.Context, dag *ir.DAG, vars map[string]string) (*Tracer, error) {
+// The OTel config reads its environment variables and secrets from scope.
+func NewTracer(ctx context.Context, dag *ir.DAG, scope *cmnvalue.EnvScope) (*Tracer, error) {
 	if dag.OTel == nil || !dag.OTel.Enabled {
 		return &Tracer{tracer: otel.Tracer(TracerName)}, nil
 	}
 
-	scope := cmnvalue.GetEnvScope(ctx)
-	if len(vars) > 0 {
-		if scope == nil {
-			scope = cmnvalue.NewEnvScope(nil, false)
-		}
-		scope = scope.WithEntries(vars, cmnvalue.EnvSourceStepEnv)
-	}
 	resolver := cmnvalue.NewResolver(cmnvalue.StaticScope{}, cmnvalue.RuntimeScope{Env: scope})
 	cfgAny, err := resolver.Object(ctx, *dag.OTel, cmnvalue.HostConfigObjectField("otel"))
 	if err != nil {

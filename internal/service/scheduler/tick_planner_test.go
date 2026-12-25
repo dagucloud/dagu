@@ -767,6 +767,74 @@ func TestTickPlanner_PlanSuspendedDAGSkipped(t *testing.T) {
 	assert.Len(t, runs, 0)
 }
 
+// A tick decides the suspension of every DAG from one read, except a DAG
+// with a stop or restart due: those runs start with no check of their own,
+// so the DAG is checked as they are planned.
+func TestTickPlanner_PlanReadsSuspensionOnce(t *testing.T) {
+	t.Parallel()
+
+	hourly := mustParseSchedule(t, "0 * * * *")
+	reads := 0
+	var checked []string
+	tp := NewTickPlanner(TickPlannerConfig{
+		IsSuspended: func(_ context.Context, name string) (bool, error) {
+			checked = append(checked, name)
+			return name == "restart", nil
+		},
+		SuspensionSnapshot: func(context.Context) (IsSuspendedFunc, error) {
+			reads++
+			return func(_ context.Context, name string) (bool, error) { return name == "suspended", nil }, nil
+		},
+		Clock:    func() time.Time { return time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC) },
+		Location: time.UTC,
+		Events:   make(chan DAGChangeEvent, 1),
+	})
+	require.NoError(t, tp.Init(t.Context(), testDAGEntries(
+		&ir.DAG{Name: "start", Schedule: []ir.Schedule{hourly}},
+		&ir.DAG{Name: "suspended", Schedule: []ir.Schedule{hourly}},
+		&ir.DAG{Name: "restart", RestartSchedule: []ir.Schedule{hourly}},
+	)))
+	checked = nil
+
+	runs := tp.Plan(t.Context(), time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC))
+
+	require.Len(t, runs, 1)
+	assert.Equal(t, "start", runs[0].DAG.Name)
+	assert.Equal(t, 1, reads)
+	assert.Equal(t, []string{"restart"}, checked)
+}
+
+// A tick whose read of the suspensions fails checks each DAG on its own: a
+// DAG whose check fails starts nothing, and the others start.
+func TestTickPlanner_PlanSuspensionReadFailure(t *testing.T) {
+	t.Parallel()
+
+	hourly := mustParseSchedule(t, "0 * * * *")
+	tp := NewTickPlanner(TickPlannerConfig{
+		IsSuspended: func(_ context.Context, name string) (bool, error) {
+			if name == "unreadable" {
+				return false, errors.New("read suspend flag")
+			}
+			return false, nil
+		},
+		SuspensionSnapshot: func(context.Context) (IsSuspendedFunc, error) {
+			return nil, errors.New("read suspend flags")
+		},
+		Clock:    func() time.Time { return time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC) },
+		Location: time.UTC,
+		Events:   make(chan DAGChangeEvent, 1),
+	})
+	require.NoError(t, tp.Init(t.Context(), testDAGEntries(
+		&ir.DAG{Name: "readable", Schedule: []ir.Schedule{hourly}},
+		&ir.DAG{Name: "unreadable", Schedule: []ir.Schedule{hourly}},
+	)))
+
+	runs := tp.Plan(t.Context(), time.Date(2026, 2, 7, 12, 0, 0, 0, time.UTC))
+
+	require.Len(t, runs, 1)
+	assert.Equal(t, "readable", runs[0].DAG.Name)
+}
+
 func TestTickPlanner_PlanSuspendedCatchupDropsBufferAndAdvancesWatermark(t *testing.T) {
 	t.Parallel()
 

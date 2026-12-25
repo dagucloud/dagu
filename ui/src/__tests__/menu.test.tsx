@@ -641,6 +641,36 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
+  // The page shows this server's workers, whose screens show the runs of
+  // every namespace, so while this server serves namespaces it lets only
+  // admins watch them, whatever the selected node serves.
+  it.each([
+    { localOn: false, nodeOn: false, admin: false, shown: true },
+    { localOn: true, nodeOn: true, admin: false, shown: false },
+    { localOn: true, nodeOn: false, admin: false, shown: false },
+    { localOn: true, nodeOn: true, admin: true, shown: true },
+  ])(
+    'links Screens with local namespaces $localOn, node $nodeOn, admin $admin: $shown',
+    ({ localOn, nodeOn, admin, shown }) => {
+      useIsAdminMock.mockReturnValue(admin);
+
+      renderMenu('/cockpit', { namespacesEnabled: localOn }, {}, true, false, {
+        enabled: nodeOn,
+        namespace: 'default',
+        namespaces: [],
+        loaded: true,
+        error: null,
+        selectNamespace: vi.fn(),
+        refresh: vi.fn(),
+      });
+      toggleGroup('Monitor');
+
+      const link = screen.queryByRole('link', { name: 'Screens' });
+      if (shown) expect(link).toHaveAttribute('href', '/screens');
+      else expect(link).not.toBeInTheDocument();
+    }
+  );
+
   // A manager of a namespace manages the API keys limited to the namespaces
   // they manage, without the admin-only Administration page.
   it.each([
