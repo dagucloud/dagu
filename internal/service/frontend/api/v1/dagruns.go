@@ -4032,8 +4032,8 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 		}
 	}
 
-	// Get saved status to check if it's a distributed DAG
-	savedStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
+	// Not looked up again: a retry can start a newer attempt in between.
+	savedStatus, err := attempt.ReadStatus(ctx)
 	if err != nil {
 		return nil, &Error{
 			HTTPStatus: http.StatusNotFound,
@@ -4041,6 +4041,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			Message:    fmt.Sprintf("DAG status not found for %s", request.Name),
 		}
 	}
+	savedStatus = a.dagRunMgr.ResolveRootStatus(ctx, attempt, savedStatus)
 	if err := a.requireDAGRunStatusExecute(ctx, savedStatus); err != nil {
 		return nil, err
 	}

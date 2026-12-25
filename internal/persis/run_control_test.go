@@ -51,15 +51,19 @@ func TestDoorOrders(t *testing.T) {
 						_, submitErr = p.repository().SubmitCommand(ctx, p.attempt(), cmd, noRing)
 					})
 					owner := s.start(func(p *party) { runAndPark(ctx, p, parked) })
-					s.afterCrash = map[*party]func(*party){owner: func(p *party) {
+					repair := func(p *party) {
 						_, _, _ = runtime.RepairStaleLocalRun(ctx, p.attempt(), nil)
-					}}
+					}
+					s.afterCrash = map[*party]func(*party){owner: repair}
 					s.finish(choose)
 
 					saved := len(s.log) > 0 || len(s.status.Answers) > 0
 					require.True(t, saved || submitter.crashed, "the stop was lost")
 					if lockFails || submitter.crashed {
-						// The next change of the run finds a stop that the park missed.
+						// Once the lock is free again, the next repair or change of
+						// the run finds a stop that the park missed.
+						s.lockFails = false
+						s.next(repair)
 						s.next(func(p *party) { queueAgain(ctx, p) })
 					}
 					if !submitter.crashed {
@@ -276,10 +280,7 @@ func (s *sharedRun) finish(choose func(int) int) {
 		p.resume()
 		if follow := s.afterCrash[p]; follow != nil {
 			s.start(follow)
-			if !s.lockFails {
-				// Only the lock keeps two repairs apart.
-				s.start(follow)
-			}
+			s.start(follow)
 		}
 	}
 }
