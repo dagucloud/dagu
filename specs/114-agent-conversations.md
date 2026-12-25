@@ -156,8 +156,8 @@ Rules:
 - A run that runs on a worker takes none of these until it waits.
 - An answer to a coding agent, and a restart of the session of a waiting step,
   are taken and refused as a message is, also while the run or its root runs. A
-  second answer to the same question is refused with `400`. A sub DAG-run whose
-  root has ended still takes both, and resumes alone.
+  second answer to the same question is refused with `400`, also once the run has
+  ended. A sub DAG-run whose root has ended still takes both, and resumes alone.
 - A running run keeps the connection to the OpenCode server that it was started
   with. When Dagu has started another server since, it refuses the answer and the
   restart with `409` until it waits.
