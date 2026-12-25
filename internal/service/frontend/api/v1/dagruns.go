@@ -4399,11 +4399,6 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 				return
 			}
 			logger.Error(ctx, "Manual resume process exited before claiming the run", tag.RunID(runID), tag.Error(exitErr))
-			if action.Undo != nil {
-				if err := action.Undo(context.WithoutCancel(ctx)); err != nil {
-					logger.Error(ctx, "Failed to undo the action of an unclaimed resume", tag.Error(err))
-				}
-			}
 		}
 	}
 	// The watch stays until the retry exits or a scheduler sees its claim.

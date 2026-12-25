@@ -303,9 +303,10 @@ bounds the files of one conversation.
 ### Turns
 
 1. **Start.** A compare-and-swap on `head.json` makes the turn the active
-   one. A turn that finds another turn active fails, naming the
-   conversation, unless that turn's attempt no longer runs, in which case it
-   replaces that turn. An ACP turn marks `head.json` before it writes
+   one. A turn that finds a turn of another DAG-run active tries again about
+   once per second until that turn ends, its own step is stopped, or its
+   `timeout_sec` passes. When that turn's attempt no longer runs, it replaces
+   that turn. An ACP turn marks `head.json` before it writes
    `session/prompt`, and a stale turn with that mark is never replaced: the
    conversation is non-continuable (see [ACP agents](#acp-agents)). The mark
    is cleared only when the turn is kept, or when Dagu can establish that no
@@ -524,7 +525,7 @@ lists its waiting chat steps, as it lists waiting human tasks.
 | A turn's CLI fails | The turn is kept. The step fails, and its retry policy applies |
 | An ACP turn completes but Dagu cannot commit it | The conversation cannot be continued. A later turn or retry fails |
 | A turn times out, is stopped, or loses its host | The turn keeps nothing. The step fails, and its retry policy applies. For ACP, a retry fails unless Dagu can establish that it never sent `session/prompt` |
-| A turn that starts while another turn of the conversation runs | The turn fails, naming the conversation |
+| A turn that starts while another turn of the conversation runs | The turn waits for it. A step that times out meanwhile fails, naming the conversation |
 | The host cannot send the turn's files | The turn keeps nothing, and the step fails |
 | A turn would make the conversation larger than `conversations.max_size` | The turn keeps nothing and fails, naming the limit |
 | A file-backed provider writes no conversation file | The turn fails, since the conversation cannot continue |

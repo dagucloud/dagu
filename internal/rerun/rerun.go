@@ -280,7 +280,7 @@ func continues(cmd dagrun.Command, status *ir.DAGRunStatus) bool {
 	switch {
 	case status.Status != ir.Waiting:
 		return false
-	case cmd.Settles() && cmd.Decision.Outcome == dagrun.OutcomePushedBack:
+	case cmd.Delivers(), cmd.Settles() && cmd.Decision.Outcome == dagrun.OutcomePushedBack:
 		return true
 	case cmd.SetsHold():
 		node, err := status.NodeByName(cmd.Target.Step)
@@ -331,7 +331,7 @@ func WaitingChild(ctx context.Context, runs *persis.DAGRunRepository, root persi
 	return child, nil // any other reason can pass
 }
 
-// ChangeChild applies cmd, which decides, holds, or releases a step, to the waiting
+// ChangeChild applies cmd, which changes a step that waits or is held, to the waiting
 // child run that holds it. The write that saves the change also saves the answer
 // and, when the run continues, makes it the checkpoint of its next attempt. read
 // returns the latest status of a child run, and swap changes that unless the run

@@ -26,6 +26,9 @@ const (
 	// OutcomePushedBack runs the rewind target of a gate or a human task again,
 	// and every step after it.
 	OutcomePushedBack Outcome = "pushed_back"
+	// OutcomeChatEnded ends the chat of a chat step. The step succeeds, or waits
+	// for its approval.
+	OutcomeChatEnded Outcome = "chat_ended"
 )
 
 // Decision is what a person decides about a step that waits for them.
@@ -52,8 +55,9 @@ func refuseDecision(format string, args ...any) error {
 	return DecisionRefusal(fmt.Sprintf(format, args...))
 }
 
-// Decide applies the decision of c to its step in status and returns the steps
-// that it changed. A DecisionRefusal, or any other error, changes nothing.
+// Decide applies the decision or the message of c to its step in status and
+// returns the steps that it changed. A DecisionRefusal, or any other error,
+// changes nothing.
 func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 	node := nodeByStepName(status.Nodes, c.Target.Step)
 	if node == nil {
@@ -61,6 +65,9 @@ func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 	}
 	if node.Status == ir.NodeWaiting && node.ApprovalIteration != c.Target.Iteration {
 		return nil, refuseDecision("step %s has changed since", c.Target.Step)
+	}
+	if c.Delivers() {
+		return []*ir.Node{node}, SendChatMessage(node, *c.Message)
 	}
 	if err := c.Decision.check(node); err != nil {
 		return nil, err
@@ -79,14 +86,17 @@ func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 		node.Status = ir.NodeSucceeded
 	case OutcomePushedBack:
 		return c.pushBack(status, node)
+	case OutcomeChatEnded:
+		return []*ir.Node{node}, EndChat(node, by, byID, c.At)
 	}
 	return []*ir.Node{node}, nil
 }
 
 // SameExecution reports whether a and b, read at different times and maybe from
-// different attempts, are the same execution of a step.
+// different attempts, are the same execution of a step. Two turns of a chat can
+// start in the same second, but each has its own log.
 func SameExecution(a, b *ir.Node) bool {
-	return a.StartedAt == b.StartedAt && a.ApprovalIteration == b.ApprovalIteration
+	return a.StartedAt == b.StartedAt && a.Stdout == b.Stdout && a.ApprovalIteration == b.ApprovalIteration
 }
 
 // Preview returns status as Decide would leave it, or its error.
@@ -104,6 +114,8 @@ func (c Command) Preview(status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
 func (d Decision) check(node *ir.Node) error {
 	name, task := node.Step.Name, node.Step.HumanTask != nil
 	switch {
+	case d.Outcome == OutcomeChatEnded:
+		return checkChatEnd(node)
 	case node.Status != ir.NodeWaiting:
 		return refuseDecision("step %s is not waiting for approval (status: %s)", name, node.Status)
 	case task && (d.Outcome == OutcomeApproved || d.Outcome == OutcomeRejected):

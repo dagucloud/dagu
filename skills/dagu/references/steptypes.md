@@ -212,7 +212,7 @@ Approvals remain saved if resume admission fails. The approval endpoint returns 
 
 A chat step's gate opens when its chat ends; see Chat Steps, ask_user, And Conversations.
 
-Child approvals and agent interaction responses resume by the same rule. While the root runs another step, a child run that waits takes a decision at once, unless a call above it repeats or has `nodes`, an agent or a handler called it, or the root is on a worker. It goes on when the decision lets a step start, and keeps waiting otherwise. A chat message or an agent answer is taken only once the root waits too.
+Child approvals and agent interaction responses resume by the same rule. While the root runs another step, a child run that waits takes a decision, a chat message, and the end of a chat at once, unless a call above it repeats or has `nodes`, an agent or a handler called it, or the root is on a worker. It goes on when that lets a step start, and keeps waiting otherwise. An agent answer is taken only once the root waits too.
 
 ## human.task
 
@@ -1834,9 +1834,9 @@ steps:
 Turns and waiting:
 
 - The first turn runs on the step's prompt. A successful turn leaves the step `waiting`; its reply is the step's stdout and its outputs are the turn's. Dependents do not start. Once no other step runs, the run waits as for an approval gate and its process exits: no process and no worker slot while it waits.
-- A person sends a message (UI **Chat** tab, `POST …/steps/{step}/messages` with `{"message": "..."}`, or `dagu chat send`). It is stored, the run resumes, and the message is the next turn's prompt as written: no `${...}` evaluation, no `with.stdin`, no skills list. Up to 65,536 bytes.
+- A person sends a message (UI **Chat** tab, `POST …/steps/{step}/messages` with `{"message": "..."}`, or `dagu chat send`). It is stored, the run resumes, and the message is the next turn's prompt as written: no `${...}` evaluation, no `with.stdin`, no skills list. Up to 65,536 bytes. A run that still runs other steps takes the message and the end of the chat at once, and the turn runs beside them; a run on a worker and an agent DAG take both only once they wait.
 - Ending the chat (`POST …/end-chat`, `dagu chat end`, **End chat**) succeeds the step with its last turn's outputs, or, with `approval:`, leaves it waiting for its approval. Stopping the run ends the wait; a retry of the run continues the conversation.
-- `POST` answers `409` while the step does not wait for a message (run not `waiting`, a turn pending or running, the chat ended), `400` for a step that is not a chat step or an empty or oversized message, and `404` for a missing run or step. Both `POST`s need permission to run the DAG and are audited.
+- `POST` answers `409` while the step does not wait for a message (a turn pending or running, the chat or the run ended) or the run cannot take it now, `400` for a step that is not a chat step or an empty or oversized message, and `404` for a missing run or step. Both `POST`s need permission to run the DAG and are audited.
 - `timeout_sec` limits each turn. A failed turn fails the step and `retry_policy` applies; a retry answers the same message.
 - A chat step cannot be in `handler_on` or `foreach.steps`, and cannot set `repeat_policy` or `output_schema`. `chat` is invalid in the DAG-level `llm` block and `harness:` defaults, and in a `fallback` entry.
 
@@ -1856,7 +1856,7 @@ Agent chat steps:
 
 - The name is 1 to 64 letters, digits, `_`, `.`, or `-`, with no reference. A sub DAG-run that names it continues the root's. Two root runs never share one. A chat step without it has a conversation of its own.
 - Without `chat` or `ask_user`, the step runs one turn from the last kept turn; `output_schema` and `repeat_policy` stay valid. A retry repeats the prompt from the last kept turn, so make such a step safe to repeat.
-- The steps of one conversation use one provider (`agent.run` and `harness.run` may mix) and must be ordered by `depends` or output references, so no two can run at once. Both are validation errors. A turn that meets an active turn of another DAG-run fails, naming the conversation.
+- The steps of one conversation use one provider (`agent.run` and `harness.run` may mix) and must be ordered by `depends` or output references, so no two can run at once. Both are validation errors. A turn that meets an active turn of another DAG-run waits for it, in no promised order; the wait counts toward `timeout_sec`, and a step that times out then names the conversation.
 - A sub DAG-run continues it only in the root run's workspace. `conversation` is invalid in `chat.completion`, DAG-level `harness:` defaults, a `fallback` entry, `handler_on`, and `foreach.steps`, and takes every provider rule of an agent chat step.
 
 Workers: a DAG-run with a chat, ask_user, or conversation step, of `chat.completion` too, goes only to a worker that reports chat support; otherwise it waits with `NoMatchingWorker` or fails with `no worker runs chat steps: upgrade the matching workers`. The conversation stays on the coordinator's host, and each turn on a worker downloads it and uploads what it appended. Each turn may run on a different worker.

@@ -116,35 +116,31 @@ func isAnswered(ctx context.Context, attempt dagrun.Attempt, cmd dagrun.Command)
 	return err == nil && dagrun.Answered(status.Answers, cmd)
 }
 
-// StepDecision is a decision of a person about a step that waits for them.
-type StepDecision struct {
-	dagrun.Decision
-	Step  string
-	Actor string
-	At    time.Time
-}
+// StepCommand returns the command that decides the execution of a step that target
+// names, or that gives it a message.
+type StepCommand func(target dagrun.Target) (dagrun.Command, error)
 
-// DecideStep applies d as ChangeStep does with c, which needs no Command, and
-// returns the status that d leaves. It decides only the execution of the step that
-// waits at the first look. The error is a dagrun.DecisionRefusal when the step
-// cannot be decided.
-func (r *DAGRunRepository) DecideStep(ctx context.Context, d StepDecision, c StepChange) (decided *ir.DAGRunStatus, err error) {
+// DecideStep applies the command of newCommand to step as ChangeStep does with c,
+// which needs no Command, and returns the status that the command leaves. It changes
+// only the execution of the step that waits at the first look. The error is a
+// dagrun.DecisionRefusal when the run cannot take the command now, or tells why the
+// step cannot.
+func (r *DAGRunRepository) DecideStep(ctx context.Context, step string, newCommand StepCommand, c StepChange) (decided *ir.DAGRunStatus, err error) {
 	var first *ir.Node
 	c.Command = func(run StepRun) (dagrun.Command, error) {
 		status := run.Status
-		node, err := status.NodeByName(d.Step)
+		node, err := status.NodeByName(step)
 		if err != nil {
 			return dagrun.Command{}, err
 		}
 		if first == nil {
 			first = node
 		} else if !dagrun.SameExecution(node, first) {
-			return dagrun.Command{}, dagrun.DecisionRefusal(fmt.Sprintf("step %s has changed since", d.Step))
+			return dagrun.Command{}, dagrun.DecisionRefusal(fmt.Sprintf("step %s has changed since", step))
 		}
-		target := dagrun.Target{
-			Path: run.Path, Step: d.Step, Failure: ir.FailureID(status.AttemptID, node.Epoch), Iteration: node.ApprovalIteration,
-		}
-		cmd, err := dagrun.NewDecisionCommand(target, d.Decision, d.Actor, d.At)
+		cmd, err := newCommand(dagrun.Target{
+			Path: run.Path, Step: step, Failure: ir.FailureID(status.AttemptID, node.Epoch), Iteration: node.ApprovalIteration,
+		})
 		if err != nil {
 			return dagrun.Command{}, err
 		}
@@ -154,7 +150,7 @@ func (r *DAGRunRepository) DecideStep(ctx context.Context, d StepDecision, c Ste
 	}
 	err = r.ChangeStep(ctx, c)
 	if refused, ok := errors.AsType[*dagrun.RefusedError](err); ok {
-		err = decisionRefusal(d.Step, refused)
+		err = decisionRefusal(step, refused)
 	}
 	return decided, err
 }
@@ -164,9 +160,9 @@ func decisionRefusal(step string, refused *dagrun.RefusedError) error {
 	case dagrun.RefusedQueued:
 		if refused.Blocker != "" {
 			return dagrun.DecisionRefusal(fmt.Sprintf(
-				"step %s, which calls the run, waits to run again, such as for a free slot; decide the step once it has started", refused.Blocker))
+				"step %s, which calls the run, waits to run again, such as for a free slot; try again once it has started", refused.Blocker))
 		}
-		return dagrun.DecisionRefusal("the run is queued; decide the step once the run runs or waits again")
+		return dagrun.DecisionRefusal("the run is queued; try again once it runs or waits")
 	case dagrun.RefusedStopping:
 		return dagrun.DecisionRefusal("the run was told to stop")
 	case dagrun.RefusedUnsupported:
@@ -174,13 +170,13 @@ func decisionRefusal(step string, refused *dagrun.RefusedError) error {
 			return dagrun.ErrCommandUnsupported
 		}
 		return dagrun.DecisionRefusal(fmt.Sprintf(
-			"step %s cannot be pushed back while the run is running, because step %s is a build step; push it back once the run waits", step, refused.Blocker))
+			"step %s cannot run again while the run is running, because step %s is a build step; try again once the run waits", step, refused.Blocker))
 	}
 	return dagrun.DecisionRefusal("the run is changing; try again in a moment")
 }
 
-// TakesDecisions reports whether a step of a run with status can be decided, now
-// or once the run has left its queue.
+// TakesDecisions reports whether a step of a run with status can be decided, or
+// take a message, now or once the run has left its queue.
 func TakesDecisions(status *ir.DAGRunStatus) bool {
 	switch status.Status {
 	case ir.Waiting, ir.Queued, ir.NotStarted:

@@ -281,7 +281,7 @@ model reports with `chat`: a chat or `ask_user` step
 
 | Action | Effect |
 | --- | --- |
-| `send_message` | Stores `message` and resumes the run. The step's next turn answers it. It also opens again a chat that has ended while its approval gate waits. |
+| `send_message` | Stores `message`, which the step's next turn answers. A waiting run resumes for it; a running run runs the turn beside its other steps. It also opens again a chat that has ended while its approval gate waits. |
 | `end_chat` | Ends a chat that waits for a message or an answer. The step succeeds with the outputs of its last turn, or waits for its approval when it has a gate. |
 
 Rules:
@@ -331,7 +331,10 @@ Rules:
 - Wait applies after the requested action succeeds and only when a run is
   identified by `name` and a DAG-run ID.
 - The call returns when the run reaches a terminal state, stops at a waiting
-  checkpoint, or the timeout elapses, whichever comes first.
+  checkpoint, or the timeout elapses, whichever comes first. After
+  `send_message`, it also returns when the turn that answers the message has
+  ended, since the run may go on with other steps for long. The output then
+  has `completed=false`, and `run` as at a waiting checkpoint.
 - A waiting checkpoint is a run whose attempt has finished with at least one
   step waiting on manual action. A run that reports the waiting status with no such step resumes on
   its own, and the wait continues.

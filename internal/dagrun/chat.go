@@ -34,14 +34,14 @@ func ChatWaiting(node *ir.Node) bool {
 	return node != nil && node.Step.TalksWithPerson() && node.Status == ir.NodeWaiting && !node.Chat.Ended()
 }
 
-// CheckChatEnd reports why the chat of node cannot end now.
-func CheckChatEnd(node *ir.Node) error {
+// checkChatEnd reports why the chat of node cannot end now.
+func checkChatEnd(node *ir.Node) error {
 	return checkChatAction(node, ChatWaiting(node))
 }
 
-// CheckChatSend reports why node cannot take a message now. A step whose
+// checkChatSend reports why node cannot take a message now. A step whose
 // chat has ended takes one while it waits for its approval.
-func CheckChatSend(node *ir.Node) error {
+func checkChatSend(node *ir.Node) error {
 	return checkChatAction(node, node.Status == ir.NodeWaiting)
 }
 
@@ -62,9 +62,9 @@ func checkChatAction(node *ir.Node, ready bool) error {
 	return nil
 }
 
-// CheckChatMessage reports an error when content cannot be sent to a chat
+// checkChatMessage reports an error when content cannot be sent to a chat
 // step.
-func CheckChatMessage(content string) error {
+func checkChatMessage(content string) error {
 	if strings.TrimSpace(content) == "" {
 		return fmt.Errorf("%w: the message is empty", ErrInvalidChatMessage)
 	}
@@ -80,10 +80,10 @@ func CheckChatMessage(content string) error {
 // step keeps its push-back state and what it spent on models. A chat that
 // ended opens again.
 func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
-	if err := CheckChatSend(node); err != nil {
+	if err := checkChatSend(node); err != nil {
 		return err
 	}
-	if err := CheckChatMessage(message.Content); err != nil {
+	if err := checkChatMessage(message.Content); err != nil {
 		return err
 	}
 	next := ir.NewNodeFromStep(node.Step)
@@ -101,7 +101,7 @@ func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
 // byID. The step succeeds with the outputs of its last turn, or, when it has
 // an approval gate, waits for its approval.
 func EndChat(node *ir.Node, by, byID string, at time.Time) error {
-	if err := CheckChatEnd(node); err != nil {
+	if err := checkChatEnd(node); err != nil {
 		return err
 	}
 	endedAt := stringutil.FormatTime(at)
