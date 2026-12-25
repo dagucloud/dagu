@@ -473,7 +473,7 @@ func (c *testCase) completeHumanTask(status *ir.DAGRunStatus, node *ir.Node, rev
 // accepts its resume, as the approve endpoint does for a DAG outside a queue.
 func (c *testCase) settleApproval(dag *ir.DAG, status *ir.DAGRunStatus, node *ir.Node, review *stepmock.Review) error {
 	by, byID := localOSSubject(user.Current)
-	decision := dagrun.Decision{Outcome: dagrun.OutcomeApproved, ActorID: byID}
+	decision := dagrun.Decision{Outcome: dagrun.OutcomeApproved, Iteration: node.ApprovalIteration, ActorID: byID}
 	reject := review != nil && review.Reject
 	if reject {
 		decision.Outcome = dagrun.OutcomeRejected

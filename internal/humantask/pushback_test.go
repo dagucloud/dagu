@@ -149,6 +149,21 @@ func TestPushBackRejectsStaleExpectedIteration(t *testing.T) {
 	assert.Empty(t, fixture.queue.enqueued)
 }
 
+// A queued resume on a worker keeps the attempt, so the store can hold a later
+// review of the same attempt when the push-back of an earlier one gets there.
+func TestPushBackMeetsReopenedTask(t *testing.T) {
+	fixture := newPushBackFixture(t)
+	fixture.backend.beforeCompareAndSwap = func() {
+		fixture.node(t, "Review").ApprovalIteration = 1
+	}
+
+	_, err := fixture.pushBackReview(t, map[string]any{"feedback": "add tests"}, new(0))
+	assert.Equal(t, ErrorConflict, KindOf(err))
+	assert.ErrorContains(t, err, `human task step "review" is at push-back iteration 1, not 0`)
+	assert.Equal(t, ir.NodeWaiting, fixture.node(t, "Review").Status)
+	assert.Empty(t, fixture.queue.enqueued)
+}
+
 // A push-back from another task can reset this task. Its iteration must still
 // move forward, so a page kept open from its earlier review stays stale.
 func TestPushBackKeepsStalePagesStaleAcrossTasks(t *testing.T) {
