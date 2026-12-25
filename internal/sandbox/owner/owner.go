@@ -91,11 +91,13 @@ type ownerConfig struct {
 
 // record is what settings.json holds: how the files of the sandbox were
 // made, and the name of its namespace, which the list of the named
-// sandboxes shows for a namespace other than the default one.
+// sandboxes shows for a namespace other than the default one, and whether
+// that is Namespace.Remote.
 type record struct {
-	Settings  settings      `json:"settings"`
-	Digest    digest.Digest `json:"digest"`
-	Namespace string        `json:"namespace,omitempty"`
+	Settings        settings      `json:"settings"`
+	Digest          digest.Digest `json:"digest"`
+	Namespace       string        `json:"namespace,omitempty"`
+	RemoteNamespace bool          `json:"remoteNamespace,omitempty"`
 }
 
 // owner runs one sandbox. One goroutine, the loop, runs each event in turn,
@@ -659,9 +661,9 @@ func (o *owner) makeFrom(l *lease, want settings, img image.Image) error {
 	return nil
 }
 
-// writeRecord writes r, with the name of the namespace of the sandbox.
+// writeRecord writes r, with the namespace of the sandbox.
 func (o *owner) writeRecord(r record) error {
-	r.Namespace = o.cfg.Namespace.Name
+	r.Namespace, r.RemoteNamespace = o.cfg.Namespace.Name, o.cfg.Namespace.Remote
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err

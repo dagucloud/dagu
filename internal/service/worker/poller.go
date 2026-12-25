@@ -40,6 +40,9 @@ type Poller struct {
 	// namespaces is set for a worker with namespaces on: it claims the tasks
 	// of every namespace, from coordinators that serve every namespace.
 	namespaces bool
+	// sandboxes is done once the host of the worker can start a sandbox:
+	// the poller then claims the tasks with a sandboxed step too.
+	sandboxes context.Context
 }
 
 // NewPoller creates a new poller instance
@@ -50,6 +53,7 @@ func NewPoller(workerID string, coordinatorCli coordinator.Client, handler TaskH
 		handler:        handler,
 		index:          index,
 		labels:         labels,
+		sandboxes:      context.Background(),
 	}
 }
 
@@ -207,10 +211,15 @@ func isRetryableTaskClaimAckError(err error) bool {
 	return code == codes.Unavailable || code == codes.DeadlineExceeded
 }
 
-// connectionConsumers returns the connection consumers that a worker runs. The
-// coordinator gives a worker no run that needs another.
-func connectionConsumers() []string {
-	return append(spec.SupportedConnectionConsumers(), connection.ConsumerIdentity)
+// connectionConsumers returns the connection consumers that a worker runs,
+// with sandboxed steps when sandboxes is set. The coordinator gives a worker
+// no run that needs another.
+func connectionConsumers(sandboxes bool) []string {
+	consumers := append(spec.SupportedConnectionConsumers(), connection.ConsumerIdentity)
+	if sandboxes {
+		consumers = append(consumers, spec.ConnectionConsumerSandbox)
+	}
+	return consumers
 }
 
 // pollForTask polls the coordinator for a task with retry on failure
@@ -220,6 +229,7 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 	// Get current coordinator client state before polling
 	beforeMetrics := p.coordinatorCli.Metrics()
 
+	sandboxes := p.sandboxes.Err() != nil
 	req := &coordinatorv1.PollRequest{
 		WorkerId: p.workerID,
 		PollerId: pollerID,
@@ -227,17 +237,30 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		// The remote task handler asks the coordinator for connection
 		// tokens, for each consumer the DAG loader recognizes.
 		ConnectionTokens:    true,
-		ConnectionConsumers: connectionConsumers(),
+		ConnectionConsumers: connectionConsumers(sandboxes),
 		Namespaces:          p.namespaces,
+	}
+	pollCtx := ctx
+	if !sandboxes {
+		// The coordinator matches the consumers of a poll while it waits,
+		// so a poll without sandboxes ends once the host can start them,
+		// and the next one claims the tasks with sandboxed steps too.
+		var cancel context.CancelFunc
+		pollCtx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(p.sandboxes, cancel)()
 	}
 
 	// Use coordinator client's Poll method which handles retries and failover
 	// The poll retries until it succeeds or the poller stops, so its
 	// failures are logged here, and a stop, which cancels a poll under way
 	// in each poller, logs nothing.
-	task, err := p.coordinatorCli.Poll(backoff.WithRetryFailureLogLevel(ctx, slog.LevelDebug), policy, req)
+	task, err := p.coordinatorCli.Poll(backoff.WithRetryFailureLogLevel(pollCtx, slog.LevelDebug), policy, req)
 	if err != nil && (ctx.Err() != nil || p.removed()) {
 		return nil, err
+	}
+	if err != nil && pollCtx.Err() != nil {
+		return nil, nil
 	}
 	if err != nil {
 		// Get updated metrics after failure

@@ -609,6 +609,8 @@ func TestDispatchNamesWhatWorkersLack(t *testing.T) {
 
 		noMatch = "no worker matched the selector {type: cpu} within 1m0s; "
 		refused = "no workers match the required selector: "
+
+		lacksSandbox = `no matching worker can run a sandbox; "dagu sandbox check" on the host of a worker tells what it lacks`
 	)
 	lacksIdentity := [3]string{
 		"No healthy matching worker supports identities. Upgrade the matching workers.",
@@ -639,6 +641,13 @@ func TestDispatchNamesWhatWorkersLack(t *testing.T) {
 			ir.NoAgentRunWorkerReadyMessage,
 			"no worker runs agent.run: upgrade the matching workers",
 			"no worker runs agent.run: upgrade the matching workers",
+		}},
+		// As a worker whose host cannot start a sandbox, or of an older
+		// release.
+		"Sandbox": {"steps:\n  - name: build\n    sandbox: true\n    run: make\n", spec.SupportedConnectionConsumers(), [3]string{
+			ir.NoSandboxWorkerReadyMessage,
+			lacksSandbox,
+			lacksSandbox,
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

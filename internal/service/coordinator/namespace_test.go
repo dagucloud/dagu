@@ -60,10 +60,13 @@ func TestHandlerKeepsNamespaceRunsApart(t *testing.T) {
 		DispatchTaskStore:    newTestDispatchTaskStore(baseDir),
 		DAGRunLeaseStore:     leaseStore,
 		WorkerHeartbeatStore: heartbeatStore,
-		Namespaces:           stubNamespaces{scope: weather, stores: &NamespaceStores{DAGRunRepository: weatherRuns.repository}},
+		Namespaces:           stubNamespaces{scope: weather, stores: &NamespaceStores{Name: "weather", DAGRunRepository: weatherRuns.repository}},
 	})
 	t.Cleanup(func() { h.Close(context.Background()) })
 
+	// The worker gets the name of the run's namespace from the coordinator's
+	// registry, whatever the dispatcher sent.
+	names := map[dispatch.NamespaceScope]string{{}: "", weather: "weather"}
 	claimed := map[dispatch.NamespaceScope]*coordinatorv1.Task{}
 	for scope, runs := range map[dispatch.NamespaceScope]*mockDAGRunStore{{}: defaults, weather: weatherRuns} {
 		// Each namespace queued its run as its own attempt.
@@ -71,16 +74,18 @@ func TestHandlerKeepsNamespaceRunsApart(t *testing.T) {
 			Name: "forecast", DAGRunID: "run-1", AttemptID: "queued-" + scope.ID, Status: ir.Queued,
 		}).SetDAG(&ir.DAG{Name: "forecast"})
 		_, err := h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: &coordinatorv1.Task{
-			Operation:  coordinatorv1.Operation_OPERATION_START,
-			DagRunId:   "run-1",
-			Target:     "forecast",
-			Definition: "steps:\n  - name: wait\n    run: sleep 2\n",
-			Namespace:  convert.NamespaceScopeToProto(scope),
+			Operation:     coordinatorv1.Operation_OPERATION_START,
+			DagRunId:      "run-1",
+			Target:        "forecast",
+			Definition:    "steps:\n  - name: wait\n    run: sleep 2\n",
+			Namespace:     convert.NamespaceScopeToProto(scope),
+			NamespaceName: "other",
 		}})
 		require.NoError(t, err)
 		polled, err := h.Poll(ctx, &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1", Namespaces: true})
 		require.NoError(t, err)
 		require.Equal(t, scope, convert.ProtoToNamespaceScope(polled.Task.GetNamespace()))
+		assert.Equal(t, names[scope], polled.Task.NamespaceName)
 		ack, err := h.AckTaskClaim(ctx, &coordinatorv1.AckTaskClaimRequest{
 			WorkerId: "worker-1", ClaimToken: polled.Task.ClaimToken, AttemptKey: polled.Task.AttemptKey,
 		})

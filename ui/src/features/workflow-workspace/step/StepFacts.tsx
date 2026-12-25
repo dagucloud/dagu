@@ -766,7 +766,13 @@ export function StepFacts({
 
       <ErrorCards node={node} />
       <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
-      {node.sandbox && <StepSandbox node={node} sandbox={node.sandbox} />}
+      {node.sandbox && (
+        <StepSandbox
+          node={node}
+          sandbox={node.sandbox}
+          workerId={holder.workerId}
+        />
+      )}
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />
