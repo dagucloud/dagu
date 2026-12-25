@@ -76,24 +76,32 @@ export const STEP_HOLD_EFFECTS: Record<StepHoldAction, string> = {
   release: 'The step can start again.',
 };
 
-/**
- * Whether a person can change a step of the run while the run is live: not one
- * on a worker, and not an agent DAG.
- */
-export function changesLiveSteps(
-  run: Partial<Run> & Pick<Run, 'status'>
-): boolean {
+type LiveRun = Partial<Run> & Pick<Run, 'status'>;
+
+/** Whether the run is live, and not one of an agent DAG. */
+function hasLiveSteps(run: LiveRun): boolean {
   return (
     (run.status === Status.Running || run.status === Status.Waiting) &&
-    (!run.workerId || run.workerId === 'local') &&
     !run.nodes?.some((n) => n.step.name === AGENT_RUN_STEP)
   );
 }
 
+function onWorker(run: LiveRun): boolean {
+  return !!run.workerId && run.workerId !== 'local';
+}
+
+/**
+ * Whether a person can decide a step of the run while the run is live: not one
+ * on a worker, and not an agent DAG.
+ */
+export function changesLiveSteps(run: LiveRun): boolean {
+  return hasLiveSteps(run) && !onWorker(run);
+}
+
 /**
  * What a person can do with a step that has not started. Undefined for any other
- * step, a handler, and a step of a run that is on a worker, of an agent DAG, or
- * not live.
+ * step, a handler, and a step of a child run that is on a worker, of an agent
+ * DAG, or of a run that is not live.
  */
 export function stepHoldAction(
   run: (Partial<Run> & Pick<Run, 'status'>) | null,
@@ -103,7 +111,10 @@ export function stepHoldAction(
   if (
     !p.runDags ||
     !run ||
-    !changesLiveSteps(run) ||
+    !hasLiveSteps(run) ||
+    (onWorker(run) &&
+      !!run.rootDAGRunId &&
+      run.rootDAGRunId !== run.dagRunId) ||
     !run.nodes?.some((n) => n.step.name === node.step.name)
   ) {
     return undefined;
