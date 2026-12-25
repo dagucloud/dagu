@@ -671,11 +671,11 @@ func (s *detachedAttemptStore) FindAttempt(context.Context, ir.DAGRunRef) (dagru
 func TestRetryInRunOfOlderVersion(t *testing.T) {
 	ctx := t.Context()
 	repo := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
-	dag := &ir.DAG{Name: "retry", Steps: []ir.Step{{Name: "B"}}}
+	dag := &ir.DAG{Name: "retry", Steps: []ir.Step{{Name: "B"}, {Name: "C"}}}
 	attempt, err := repo.CreateAttempt(ctx, dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 	status := ir.NewStatusBuilder(dag).Create("run", ir.Running, 0, time.Now(), ir.WithAttemptID(attempt.ID()))
-	status.Nodes[0].Status = ir.NodeFailed
+	status.Nodes[0].Status, status.Nodes[1].Status = ir.NodeFailed, ir.NodeRunning
 	require.NoError(t, attempt.Open(ctx))
 	require.NoError(t, attempt.Write(ctx, status))
 	require.NoError(t, attempt.Close(ctx))
@@ -1072,7 +1072,9 @@ func TestRetryDAGRun_TargetsPersistedChildStepFromRoot(t *testing.T) {
 	require.NoError(t, childAttempt.Close(ctx))
 
 	coordinatorCli := &retryCoordinatorRecorder{}
+	audits := &restAuditStore{}
 	apiServer := &API{
+		auditService:     audit.New(audits),
 		dagRunRepository: repository,
 		config: &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{
 			config.PermissionRunDAGs: true,
@@ -1107,6 +1109,8 @@ func TestRetryDAGRun_TargetsPersistedChildStepFromRoot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, childStep.Name, path.Step)
 	require.Equal(t, subRunID, path.Hops[0].RunID)
+	require.Len(t, audits.entries, 1)
+	require.Contains(t, audits.entries[0].Details, `"sub_dag_run_id":"child-target"`)
 }
 
 func TestRetryDAGRun_RejectsIncludeDownstreamWithoutStep(t *testing.T) {

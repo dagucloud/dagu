@@ -3690,7 +3690,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 		if err := a.enqueueRetry(ctx, prevStatus, dag); err != nil {
 			return retryDAGRunResult{}, err
 		}
-		a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, false, false)
+		a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, subDAGRunID, includeDownstream, false, false)
 		return retryDAGRunResult{queued: true, runID: retryDagRunID}, nil
 	}
 
@@ -3776,7 +3776,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 			return retryDAGRunResult{}, fmt.Errorf("error dispatching retry to coordinator: %w", err)
 		}
 
-		a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, bypassPreconditions, true)
+		a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, subDAGRunID, includeDownstream, bypassPreconditions, true)
 		return retryDAGRunResult{runID: retryDagRunID}, nil
 	}
 
@@ -3809,7 +3809,7 @@ func (a *API) retryDAGRun(ctx context.Context, dagName, dagRunID string, opts re
 	// by the start endpoint to confirm the subprocess launched successfully.
 	a.waitForRetryStarted(ctx, dag, retryDagRunID)
 
-	a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, includeDownstream, bypassPreconditions, false)
+	a.logRetryAudit(ctx, dagName, sourceDagRunID, auditStepName, subDAGRunID, includeDownstream, bypassPreconditions, false)
 	return retryDAGRunResult{runID: retryDagRunID}, nil
 }
 
@@ -3832,7 +3832,7 @@ func (a *API) retryInRunningRun(ctx context.Context, dagName, dagRunID string, o
 		return a.retryDAGRun(ctx, dagName, dagRunID, opts)
 	}
 	if err == nil || errors.Is(err, rerun.ErrPending) {
-		a.logRetryAudit(context.WithoutCancel(ctx), dagName, dagRunID, opts.stepName, opts.includeDownstream, opts.bypassPreconditions, false)
+		a.logRetryAudit(context.WithoutCancel(ctx), dagName, dagRunID, opts.stepName, opts.subDAGRunID, opts.includeDownstream, opts.bypassPreconditions, false)
 	}
 	return retryDAGRunResult{runID: dagRunID}, stepRetryError(err)
 }
@@ -3888,7 +3888,7 @@ func (a *API) enqueueRetry(ctx context.Context, status *ir.DAGRunStatus, dag *ir
 	return nil
 }
 
-func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName string, includeDownstream, bypassPreconditions, distributed bool) {
+func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName, subDAGRunID string, includeDownstream, bypassPreconditions, distributed bool) {
 	detailsMap := map[string]any{
 		"dag_name":    dagName,
 		"dag_run_id":  dagRunID,
@@ -3896,6 +3896,9 @@ func (a *API) logRetryAudit(ctx context.Context, dagName, dagRunID, stepName str
 	}
 	if stepName != "" {
 		detailsMap["step_name"] = stepName
+	}
+	if subDAGRunID != "" {
+		detailsMap["sub_dag_run_id"] = subDAGRunID
 	}
 	if includeDownstream {
 		detailsMap["include_downstream"] = true
