@@ -16,8 +16,8 @@ import (
 )
 
 // A set tells what the run or a step should be. That is a level: sending it again
-// changes nothing. A rerun and a settle name the execution that they are about, so
-// that sending them again changes nothing either.
+// changes nothing. The others name the execution that they are about, so that
+// sending them again changes nothing either.
 const (
 	commandSet   = "set"
 	desiredStop  = "stop"
@@ -26,6 +26,8 @@ const (
 	commandRerun = "rerun"
 	// commandSettle decides a step that waits for a person.
 	commandSettle = "settle"
+	// commandDeliver gives a message to a chat step that waits for one.
+	commandDeliver = "deliver"
 )
 
 // Reasons of a refused command.
@@ -91,9 +93,10 @@ type Command struct {
 	Desired string `json:"desired,omitempty"`
 	Target  Target `json:"target,omitzero"`
 	RerunOptions
-	Decision *Decision `json:"decision,omitempty"`
-	Actor    string    `json:"actor,omitempty"`
-	At       time.Time `json:"at"`
+	Decision *Decision       `json:"decision,omitempty"`
+	Message  *ir.ChatMessage `json:"message,omitempty"`
+	Actor    string          `json:"actor,omitempty"`
+	At       time.Time       `json:"at"`
 }
 
 // Target names the step that a command is about.
@@ -104,7 +107,7 @@ type Target struct {
 	Path []RetryHop `json:"path,omitempty"`
 	Step string     `json:"step"`
 	// Failure is the ir.FailureID of the failure to retry, or of the execution
-	// that waits for the decision.
+	// that waits for the decision or the message.
 	Failure string `json:"failure,omitempty"`
 }
 
@@ -155,6 +158,11 @@ func NewDecisionCommand(target Target, decision Decision, actor string, at time.
 	return newCommand(Command{Op: commandSettle, Target: target, Decision: &decision, Actor: actor, At: at})
 }
 
+// NewMessageCommand returns a command that gives message to a waiting chat step.
+func NewMessageCommand(target Target, message ir.ChatMessage, at time.Time) (Command, error) {
+	return newCommand(Command{Op: commandDeliver, Target: target, Message: &message, Actor: message.By, At: at})
+}
+
 func newCommand(cmd Command) (Command, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -184,9 +192,14 @@ func (c Command) Settles() bool {
 	return c.Op == commandSettle && c.Decision != nil
 }
 
+// Delivers reports whether the command gives a message to a chat step.
+func (c Command) Delivers() bool {
+	return c.Op == commandDeliver && c.Message != nil
+}
+
 // ChangesWaiting reports whether the command can change a step of a run that waits.
 func (c Command) ChangesWaiting() bool {
-	return c.SetsHold() || c.Settles()
+	return c.SetsHold() || c.Settles() || c.Delivers()
 }
 
 // Hold returns the hold that c, which sets it, leaves on a step that has the hold
@@ -258,7 +271,7 @@ func AnswerCommands(status *ir.DAGRunStatus, commands []Command, now time.Time) 
 		switch {
 		case Answered(status.Answers, cmd):
 			continue
-		case cmd.Reruns() || cmd.SetsHold() || cmd.Settles():
+		case cmd.Reruns() || cmd.ChangesWaiting():
 			answer = RefuseParked(cmd, status.Status)
 		case !cmd.Stops():
 			answer.Verdict, answer.Reason = ir.CommandRefused, RefusedUnsupported

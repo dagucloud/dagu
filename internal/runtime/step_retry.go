@@ -354,7 +354,7 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 		refusal, blocker = dagrun.RefusedStopping, ""
 	case !inChild && cmd.SetsHold() && node != nil && !plan.IsAgent():
 		return nil, r.answerHold(ctx, plan, node, cmd, enqueue)
-	case !inChild && cmd.Settles() && node != nil && !plan.IsAgent():
+	case !inChild && (cmd.Settles() || cmd.Delivers()) && node != nil && !plan.IsAgent():
 		return nil, r.answerDecision(ctx, plan, node, cmd, progressCh, enqueue)
 	case !cmd.Reruns() && (!inChild || !cmd.ChangesWaiting()):
 		refusal = dagrun.RefusedUnsupported

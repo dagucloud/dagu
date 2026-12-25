@@ -29,14 +29,20 @@ const (
 // error is a dagrun.DecisionRefusal when the gate cannot be decided.
 func (s *Service) Decide(ctx context.Context, target Target, decision dagrun.Decision, by Actor) (Result, error) {
 	decision.ActorID = by.ID
-	act := decisionAction(decision)
+	at := s.now()
+	return s.decide(ctx, target, decisionAction(decision), func(target dagrun.Target) (dagrun.Command, error) {
+		return dagrun.NewDecisionCommand(target, decision, by.Name, at)
+	})
+}
+
+// decide applies the command of newCommand, which act describes, to the step of
+// target with the owner of its run.
+func (s *Service) decide(ctx context.Context, target Target, act action, newCommand persis.StepCommand) (Result, error) {
 	var run ownedRun
 	var parked *Result
-	decided, err := s.DAGRunRepository.DecideStep(ctx, persis.StepDecision{
-		Decision: decision, Step: target.Step, Actor: by.Name, At: s.now(),
-	}, persis.StepChange{
+	decided, err := s.DAGRunRepository.DecideStep(ctx, target.Step, newCommand, persis.StepChange{
 		Find: func(ctx context.Context) (_ persis.StepRun, err error) {
-			run, err = s.findDecidable(ctx, target, decision.Outcome)
+			run, err = s.findDecidable(ctx, target, act)
 			return run.StepRun, err
 		},
 		Ring: s.Owner.RingRun,
@@ -66,9 +72,9 @@ func (s *Service) Decide(ctx context.Context, target Target, decision dagrun.Dec
 		s.audit(ctx, target, act, false)
 		return Result{}, ErrPending
 	case errors.Is(err, dagrun.ErrCommandUnsupported) && run.Owner != nil:
-		return Result{}, notWaiting("root dag-run", ir.Running)
+		return Result{}, act.notWaiting(rootRun, ir.Running)
 	case errors.Is(err, dagrun.ErrCommandUnsupported):
-		return Result{}, notWaiting(runKind(target), ir.Running)
+		return Result{}, act.notWaiting(runKind(target), ir.Running)
 	case err != nil:
 		return Result{}, err
 	case parked != nil:
@@ -79,10 +85,10 @@ func (s *Service) Decide(ctx context.Context, target Target, decision dagrun.Dec
 		return Result{}, err
 	}
 	act.noteDecision(node)
-	// A child run that waits goes on only when the decision ends it or lets a step run.
+	// A child run that waits goes on only when the action ends it or lets a step run.
 	resumed := run.Owner == nil || act.ends || act.resume(decided, node)
 	s.audit(ctx, target, act, resumed)
-	return Result{Resumed: resumed, Iteration: node.ApprovalIteration}, nil
+	return Result{Resumed: resumed, Running: true, Iteration: node.ApprovalIteration}, nil
 }
 
 // noteDecision adds to the audit record what the decision left on node.
@@ -93,9 +99,9 @@ func (a action) noteDecision(node *ir.Node) {
 }
 
 // checkCarried returns nil when another action has resumed the DAG-run of target
-// together with the decision about waiting, the step before it, although its own
-// resume failed with err. It returns an ErrConflict when the run went on without
-// the decision, and err when it has not gone on.
+// together with the action on waiting, the step before it, although its own resume
+// failed with err. It returns an ErrConflict when the run went on without the
+// action, and err when it has not gone on.
 func (s *Service) checkCarried(ctx context.Context, target Target, attemptID string, waiting *ir.Node, err error) error {
 	attempt, _, findErr := s.findAttempt(ctx, target)
 	if findErr != nil {
@@ -110,7 +116,7 @@ func (s *Service) checkCarried(ctx context.Context, target Target, attemptID str
 		return err
 	}
 	if node.Status == ir.NodeWaiting && dagrun.SameExecution(node, waiting) {
-		return fmt.Errorf("%w: the DAG-run went on without the decision", ErrConflict)
+		return fmt.Errorf("%w: the DAG-run went on without the action", ErrConflict)
 	}
 	return nil
 }
@@ -121,10 +127,10 @@ func decisionAction(decision dagrun.Decision) action {
 	act := action{
 		audit:     AuditApprove,
 		details:   map[string]any{},
+		awaits:    "approval",
 		decides:   true,
 		keeps:     true,
 		whenReady: true,
-		check:     func(*ir.Node) error { return nil },
 		resume:    func(status *ir.DAGRunStatus, _ *ir.Node) bool { return rerun.CanContinue(status) },
 	}
 	switch decision.Outcome { //nolint:exhaustive // Human tasks are completed by their own service.
@@ -136,35 +142,44 @@ func decisionAction(decision dagrun.Decision) action {
 		}
 	case dagrun.OutcomePushedBack:
 		act.audit = AuditPushBack
-		act.keeps, act.whenReady = false, false
+		act.keeps, act.whenReady, act.needsRoot = false, false, true
 		act.resume = func(*ir.DAGRunStatus, *ir.Node) bool { return true }
 	}
 	return act
 }
 
 // findDecidable returns the DAG-run of target with its settled status, and checks
-// that a step of it can be decided.
-func (s *Service) findDecidable(ctx context.Context, target Target, outcome dagrun.Outcome) (ownedRun, error) {
-	run, err := s.findOwned(ctx, target, outcome == dagrun.OutcomePushedBack)
+// that its step can take act.
+func (s *Service) findDecidable(ctx context.Context, target Target, act action) (ownedRun, error) {
+	run, err := s.findOwned(ctx, target, act.needsRoot)
 	if err != nil {
 		return run, err
 	}
 	if !persis.TakesDecisions(run.Status) {
-		return run, notWaiting(runKind(target), run.Status.Status)
+		return run, act.notWaiting(runKind(target), run.Status.Status)
 	}
-	if !slices.ContainsFunc(run.Status.Nodes, func(node *ir.Node) bool { return node.Step.Name == target.Step }) {
+	i := slices.IndexFunc(run.Status.Nodes, func(node *ir.Node) bool { return node.Step.Name == target.Step })
+	if i < 0 {
 		return run, fmt.Errorf("%w: step %s in DAG-run %s", ErrStepNotFound, target.Step, run.Status.DAGRunID)
 	}
+	if act.check != nil {
+		if err := act.check(ctx, run, run.Status.Nodes[i]); err != nil {
+			return run, err
+		}
+	}
 	if run, err = s.withOwner(ctx, run); err == nil && run.Owner != nil && run.Owner.Status.Status.IsTerminal() {
-		return run, notWaiting("root dag-run", run.Owner.Status.Status)
+		return run, act.notWaiting(rootRun, run.Owner.Status.Status)
 	}
 	return run, err
 }
 
-// notWaiting refuses a decision about a run that cannot take it.
-func notWaiting(run string, status ir.Status) error {
-	return dagrun.DecisionRefusal(fmt.Sprintf("%s is not waiting for approval (status: %s)", run, status))
+// notWaiting refuses the action on a run that cannot take it.
+func (a action) notWaiting(run string, status ir.Status) error {
+	return dagrun.DecisionRefusal(fmt.Sprintf("%s is not waiting for %s (status: %s)", run, a.awaits, status))
 }
+
+// rootRun names the root DAG-run of a sub DAG-run in a refusal.
+const rootRun = "root dag-run"
 
 func runKind(target Target) string {
 	if target.SubDAGRunID != "" {

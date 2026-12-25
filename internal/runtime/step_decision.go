@@ -13,7 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// changedNode is a step that a decision changes.
+// changedNode is a step that a decision or a message changes.
 type changedNode struct {
 	*Node
 	previous NodeState
@@ -25,8 +25,8 @@ func (c changedNode) rewound() bool {
 	return c.next.Status == ir.NodeNotStarted
 }
 
-// answerDecision settles the waiting node as cmd asks, answers cmd, and queues the
-// steps that can start then.
+// answerDecision settles the waiting node as cmd asks, or gives it the message of
+// cmd, answers cmd, and queues the steps that can start then.
 func (r *Runner) answerDecision(ctx context.Context, plan *Plan, node *Node, cmd dagrun.Command, progressCh chan ProgressUpdate, enqueue func(*Node)) error {
 	if node.Status() != ir.NodeWaiting || cmd.Target.Failure != ir.FailureID(r.attemptID, node.State().Epoch) {
 		return r.saveAnswer(ctx, cmd, dagrun.RefusedStale, "")

@@ -73,7 +73,8 @@ func chatSendCommand() *cobra.Command {
 		Long: `Send a message to a waiting chat step. The DAG-run resumes in the
 foreground, and the command prints the reply once the step waits again.
 A DAG-run whose queue is configured, or that runs on a worker, is left to
-the scheduler instead.`,
+the scheduler instead. A DAG-run that is running takes the message itself,
+and the command does not wait for the reply.`,
 		Args: cobra.ExactArgs(2),
 	}, chatFlags, func(ctx *Context, args []string) error {
 		return runChatSend(ctx, args, defaultChatDeps())
@@ -143,7 +144,7 @@ func runChatSend(ctx *Context, args []string, deps chatDeps) error {
 		return err
 	}
 	out := ctx.Command.OutOrStdout()
-	if outcome := resumer.outcome(); outcome != "" {
+	if outcome := chatOutcome(result, resumer); outcome != "" {
 		if _, err := fmt.Fprintf(out, "Sent the message to step %s; %s.\n", target.Step, outcome); err != nil {
 			return err
 		}
@@ -189,7 +190,7 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 		_, err = fmt.Fprintln(out, chatState(target.Step, conversation))
 		return errors.Join(runErr, err)
 	}
-	outcome := resumer.outcome()
+	outcome := chatOutcome(result, resumer)
 	switch {
 	case outcome != "":
 	case result.Resumed:
@@ -201,6 +202,14 @@ func runChatEnd(ctx *Context, args []string, deps chatDeps) error {
 		return err
 	}
 	return printWorkerWait(out, result.WorkerWait)
+}
+
+// chatOutcome tells who goes on with the DAG-run in place of the command, or "".
+func chatOutcome(result chatstep.Result, resumer *localChatResumer) string {
+	if result.Running {
+		return "the running DAG-run goes on"
+	}
+	return resumer.outcome()
 }
 
 func readChatTarget(ctx *Context, args []string) (chatstep.Target, error) {

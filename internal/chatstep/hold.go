@@ -12,6 +12,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/rerun"
 )
@@ -39,6 +40,7 @@ const (
 
 // runOwner reaches the process of a running DAG-run.
 type runOwner interface {
+	dagrun.AttemptLiveness
 	RingRun(ctx context.Context, dagRun ir.DAGRunRef) error
 	ResolveRootStatus(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus
 }
@@ -127,6 +129,16 @@ func (s *Service) findOwned(ctx context.Context, target Target, needsRoot bool) 
 	}
 	if run.storageRoot == run.Status.DAGRun() {
 		run.Status = s.Owner.ResolveRootStatus(ctx, run.Attempt, run.Status)
+		if needsRoot && run.storageRoot != target.Root {
+			// dag.enqueue started the run, which the root only lists.
+			status, err := s.readStatus(ctx, target.Root)
+			if err != nil {
+				return run, fmt.Errorf("read root DAG-run status: %w", err)
+			}
+			if err := s.authorize(ctx, status); err != nil {
+				return run, err
+			}
+		}
 	} else {
 		attempt, err := s.DAGRunRepository.FindAttempt(ctx, target.Root)
 		if err != nil {
@@ -150,7 +162,8 @@ func (s *Service) findOwned(ctx context.Context, target Target, needsRoot bool) 
 }
 
 // withOwner adds the owner of run, a sub DAG-run that waits below a root that does
-// not: a running run above it, or else the root.
+// not: a running run above it, or else the root. A root that cannot change run may be
+// about to wait, as it does a moment after run, and then run needs no owner.
 func (s *Service) withOwner(ctx context.Context, run ownedRun) (ownedRun, error) {
 	if run.root == nil || run.Status.Status != ir.Waiting || run.root.Status.Status == ir.Waiting {
 		return run, nil
@@ -159,8 +172,14 @@ func (s *Service) withOwner(ctx context.Context, run ownedRun) (ownedRun, error)
 		run.Owner = run.root
 		return run, nil
 	}
-	var err error
-	run.StepRun, err = rerun.WaitingChild(ctx, s.DAGRunRepository, *run.root, run.Status.DAGRunID)
+	owned, err := rerun.WaitingChild(ctx, s.DAGRunRepository, *run.root, run.Status.DAGRunID)
+	if _, unreachable := errors.AsType[rerun.Refusal](err); unreachable {
+		root, awaitErr := pathresume.AwaitRoot(ctx, s.DAGRunRepository, run.storageRoot, run.root.Status, run.Status, s.settleTimeout(), s.pollInterval())
+		if awaitErr == nil && root.Status == ir.Waiting {
+			return run, nil
+		}
+	}
+	run.StepRun = owned
 	return run, err
 }
 
@@ -196,7 +215,6 @@ func (s *Service) findHoldable(ctx context.Context, target Target) (ownedRun, er
 func holdAction(cmd dagrun.Command, held bool) action {
 	act := action{
 		audit: AuditRelease,
-		check: func(*ir.Node) error { return nil },
 		apply: func(_ *ir.DAGRunStatus, node *ir.Node) error {
 			if refusal := cmd.ApplyHold(node); refusal != "" {
 				return errHoldStarted
