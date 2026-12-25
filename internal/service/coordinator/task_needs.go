@@ -34,9 +34,10 @@ func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
 
 // runConnectionConsumers returns the connection consumers that a run of dag
 // uses, or of its command step with nodes nodeStep when one is named. Such a
-// run has no agent.run or chat step, so it needs no worker that runs
-// either. The consumer of the key identity stays, whichever step has the key,
-// since the worker loads the whole definition.
+// run has no agent.run or chat step, and a sandboxed one only when that step
+// is, so it needs no worker that runs what it lacks. The consumer of the key
+// identity stays, whichever step has the key, since the worker loads the
+// whole definition.
 func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
 	consumers := spec.ConnectionConsumers(dag)
 	if nodeStep == "" {
@@ -48,7 +49,8 @@ func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
 	}
 	return slices.DeleteFunc(consumers, func(consumer string) bool {
 		return spec.IsAgentRunConsumer(consumer) && !child.HasAgentRunStep() ||
-			consumer == spec.ConnectionConsumerChat && !child.HasChatSteps()
+			consumer == spec.ConnectionConsumerChat && !child.HasChatSteps() ||
+			consumer == spec.ConnectionConsumerSandbox && !child.HasSandboxedStep()
 	})
 }
 
@@ -58,7 +60,7 @@ func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
 func loadNeedsDAG(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error) {
 	opts := []spec.LoadOption{
 		spec.WithName(task.Target), spec.WithoutEval(), spec.WithoutSchemaFetch(), spec.SkipSkillRead(),
-		spec.WithQueue(task.QueueName), spec.DeferQueue(),
+		spec.WithQueue(task.QueueName), spec.DeferQueue(), spec.AcceptSandbox(),
 	}
 	if task.BaseConfig != "" {
 		opts = append(opts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
@@ -67,11 +69,12 @@ func loadNeedsDAG(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error
 }
 
 // apply records the needs on task, where a claim reads them. The consumers
-// of agent.run and of chat steps alone need no connection token.
+// of agent.run, of chat steps, and of sandboxed steps alone need no
+// connection token.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers
 	task.NeedsConnectionTokens = slices.ContainsFunc(n.connectionConsumers, func(consumer string) bool {
-		return !spec.IsAgentRunConsumer(consumer) && consumer != spec.ConnectionConsumerChat
+		return !spec.IsAgentRunConsumer(consumer) && consumer != spec.ConnectionConsumerChat && consumer != spec.ConnectionConsumerSandbox
 	})
 }
 

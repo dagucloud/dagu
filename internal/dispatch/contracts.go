@@ -133,6 +133,9 @@ type DispatchTask struct {
 	// Namespace is the namespace whose run the task starts or retries. Its
 	// key keeps its old name, which stored tasks and older releases use.
 	Namespace NamespaceScope `json:"Project,omitzero"`
+	// NamespaceName is the name of Namespace, which the coordinator sets
+	// for the worker's sandboxes of the run.
+	NamespaceName string `json:",omitempty"`
 }
 
 // NamespaceScope addresses the runs of one namespace: those of its own DAGs, or

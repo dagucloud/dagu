@@ -56,8 +56,8 @@ type Info struct {
 // List returns the named sandboxes of every namespace on the host, by the
 // folder of their namespace and by name. Each has the name of its
 // namespace: default for the default namespace, and for another the name
-// that the sandbox keeps. It reads the folders of the named sandboxes
-// alone, and asks no owner.
+// that the sandbox keeps, with whether it is Namespace.Remote. It reads the
+// folders of the named sandboxes alone, and asks no owner.
 func List(ctx context.Context, host Host) ([]Info, error) {
 	root := filepath.Join(host.Dir, namedDir)
 	folders, err := readDirs(root)
@@ -127,7 +127,7 @@ func readInfo(dir string) (Info, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return Info{}, fmt.Errorf("read %s: %w", settingsFile, err)
 	}
-	info := Info{Namespace: Namespace{Name: r.Namespace}, State: StateStopped, Image: r.Settings.Image, Digest: r.Digest}
+	info := Info{Namespace: Namespace{Name: r.Namespace, Remote: r.RemoteNamespace}, State: StateStopped, Image: r.Settings.Image, Digest: r.Digest}
 	if info.Kept, err = present(filepath.Join(dir, keptFile)); err != nil {
 		return Info{}, err
 	}

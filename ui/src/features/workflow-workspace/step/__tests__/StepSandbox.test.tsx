@@ -30,14 +30,15 @@ type NodeSandbox = components['schemas']['NodeSandbox'];
 
 const harness = { executorConfig: { type: 'harness', config: {} } };
 
-// Renders the step of a run of remoteNode, while the app bar selects
-// appBarNode.
+// Renders the step of a run of remoteNode on the worker workerId, while the
+// app bar selects appBarNode.
 function renderSandbox(
   sandbox: NodeSandbox,
   status = NodeStatus.Success,
   step: Record<string, unknown> = {},
   remoteNode = 'local',
-  appBarNode = remoteNode
+  appBarNode = remoteNode,
+  workerId = 'local'
 ) {
   render(
     <MemoryRouter>
@@ -45,7 +46,11 @@ function renderSandbox(
         value={{ selectedRemoteNode: appBarNode } as never}
       >
         <RemoteNodeProvider remoteNode={remoteNode}>
-          <StepSandbox node={node('fix', status, { step })} sandbox={sandbox} />
+          <StepSandbox
+            node={node('fix', status, { step })}
+            sandbox={sandbox}
+            workerId={workerId}
+          />
         </RemoteNodeProvider>
       </AppBarContext.Provider>
     </MemoryRouter>
@@ -120,6 +125,27 @@ describe('StepSandbox', () => {
     );
 
     expect(screen.queryByRole('link')).toBeNull();
+    expect(
+      screen.getByText(
+        'dagu sandbox shell --namespace payments --image node:26 dev'
+      )
+    ).toBeVisible();
+  });
+
+  // The sandbox of a run on a worker is on the host of the worker, which the
+  // web terminal does not reach.
+  it('gives the command of the shell and the worker for a run on a worker', () => {
+    renderSandbox(
+      { name: 'dev', image: 'node:26' },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'local',
+      'gpu-1'
+    );
+
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByText('gpu-1')).toBeVisible();
     expect(
       screen.getByText(
         'dagu sandbox shell --namespace payments --image node:26 dev'
