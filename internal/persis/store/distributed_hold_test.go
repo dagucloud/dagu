@@ -6,6 +6,7 @@ package store_test
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -30,28 +31,33 @@ func heldTask(runID string, holdUntil time.Time) *dispatch.DispatchTask {
 }
 
 // A pending task outlives the reservation TTL, held or not: it waits until a
-// matching worker claims it or the coordinator drops it.
+// matching worker claims it or the coordinator drops it. The TTL also ends
+// claims, so the clock is a fake one: no time passes between the two claims,
+// however slow the host, and the first cannot return to the queue.
 func TestDispatchTaskStore_PendingOutlivesReservationTTL(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
-	s := heldStore(t, 30*time.Millisecond)
+	synctest.Test(t, func(t *testing.T) {
+		const ttl = time.Minute
+		ctx := t.Context()
+		s := heldStore(t, ttl)
 
-	require.NoError(t, s.Enqueue(ctx, heldTask("held", time.Now().Add(time.Hour))))
-	require.NoError(t, s.Enqueue(ctx, heldTask("plain", time.Time{})))
-	time.Sleep(60 * time.Millisecond)
+		require.NoError(t, s.Enqueue(ctx, heldTask("held", time.Now().Add(time.Hour))))
+		require.NoError(t, s.Enqueue(ctx, heldTask("plain", time.Time{})))
+		time.Sleep(2 * ttl)
 
-	outstanding, err := s.HasOutstandingAttempt(ctx, "key-plain", time.Minute)
-	require.NoError(t, err)
-	assert.True(t, outstanding)
-
-	var claimedRuns []string
-	for range 2 {
-		claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}})
+		outstanding, err := s.HasOutstandingAttempt(ctx, "key-plain", time.Minute)
 		require.NoError(t, err)
-		require.NotNil(t, claimed)
-		claimedRuns = append(claimedRuns, claimed.Task.DAGRunID)
-	}
-	assert.ElementsMatch(t, []string{"held", "plain"}, claimedRuns)
+		assert.True(t, outstanding)
+
+		var claimedRuns []string
+		for range 2 {
+			claimed, err := s.ClaimNext(ctx, dispatch.DispatchTaskClaim{WorkerID: "w", PollerID: "p", Labels: map[string]string{"type": "cpu"}})
+			require.NoError(t, err)
+			require.NotNil(t, claimed)
+			claimedRuns = append(claimedRuns, claimed.Task.DAGRunID)
+		}
+		assert.ElementsMatch(t, []string{"held", "plain"}, claimedRuns)
+	})
 }
 
 // ListStalePending lists the unheld tasks enqueued before the cutoff and
