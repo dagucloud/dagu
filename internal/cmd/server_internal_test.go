@@ -90,6 +90,34 @@ func TestStartupBanner(t *testing.T) {
 
 // The banner on a terminal and the log line elsewhere offer the same
 // free monitoring page, and only to a server that could still connect.
+// The tunnel banner says which shells open through the tunnel: none without
+// built-in authentication, the host's only with both of its settings on, and
+// those of sandboxes otherwise.
+func TestTunnelTerminal(t *testing.T) {
+	tests := []struct {
+		name          string
+		mode          config.AuthMode
+		hostShell     bool
+		allowTerminal bool
+		want          string
+	}{
+		{name: "NoBuiltinAuth", mode: config.AuthModeBasic, hostShell: true, allowTerminal: true, want: "Disabled"},
+		{name: "Defaults", mode: config.AuthModeBuiltin, want: "Sandboxes only"},
+		{name: "HostShellNotThroughTunnel", mode: config.AuthModeBuiltin, hostShell: true, want: "Sandboxes only"},
+		{name: "AllowTerminalWithoutHostShell", mode: config.AuthModeBuiltin, allowTerminal: true, want: "Sandboxes only"},
+		{name: "HostShellThroughTunnel", mode: config.AuthModeBuiltin, hostShell: true, allowTerminal: true, want: "Host shell and sandboxes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Server.Auth.Mode = tt.mode
+			cfg.Server.Terminal.Enabled = tt.hostShell
+			cfg.Tunnel.AllowTerminal = tt.allowTerminal
+			assert.Equal(t, tt.want, tunnelTerminal(cfg))
+		})
+	}
+}
+
 func TestMonitoringOffer(t *testing.T) {
 	const url = "http://localhost:8080/dagu"
 	link, ok := monitoringOffer(url, &license.Status{Community: true})

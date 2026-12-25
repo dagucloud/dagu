@@ -5,22 +5,28 @@ package frontend_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"tailscale.com/ipn"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
@@ -146,6 +152,75 @@ func TestTunnel_ServerLoginLimit(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "another client of the tunnel signs in")
 }
 
+// Through the tunnel, the web terminal opens no shell on the host without
+// tunnel.allow_terminal, under any path that reaches it, and still opens a
+// shell in a sandbox. The pages say so. A client on TCP opens the host's.
+func TestTunnel_Terminal(t *testing.T) {
+	t.Parallel()
+	server, tunnelAddr := startTunnelServer(t, func(cfg *config.Config) {
+		useBuiltinAuth(cfg)
+		cfg.Server.Terminal.Enabled = true
+		cfg.Server.Terminal.MaxSessions = 5
+	}, frontend.WithSandboxHost(noSandboxHost{}))
+	token := adminToken(t, server)
+	through := visitor(t, tunnelAddr, "203.0.113.7:4567")
+	host := url.Values{"token": {token}}
+
+	assert.Equal(t, http.StatusSwitchingProtocols, dialTerminal(t, nil, tcpHost(server), "/api/v1/terminal/ws", host), "TCP opens the shell of the host")
+
+	for _, path := range []string{
+		"/api/v1/terminal/ws",
+		"/api/v1/terminal/ws/",
+		"//api/v1/terminal/ws",
+		"/api/v1//terminal/ws",
+		"/api/v1/terminal/./ws",
+		"/api/v1/terminal/%77s",
+		"/API/v1/terminal/ws",
+	} {
+		status := dialTerminal(t, through, tunnelAddr, path, host)
+		assert.NotEqual(t, http.StatusSwitchingProtocols, status, "the tunnel opened the shell of the host at %s", path)
+	}
+	for _, odd := range []struct{ param, value string }{
+		{param: "Sandbox", value: "box"},
+		{param: "sandbox ", value: "box"},
+		{param: "sandbox", value: ""},
+	} {
+		query := url.Values{"token": {token}, odd.param: {odd.value}}
+		status := dialTerminal(t, through, tunnelAddr, "/api/v1/terminal/ws", query)
+		assert.NotEqual(t, http.StatusSwitchingProtocols, status, "the tunnel opened the shell of the host with %q=%q", odd.param, odd.value)
+	}
+
+	sandbox := url.Values{"token": {token}, "sandbox": {"box"}}
+	assert.Equal(t, http.StatusSwitchingProtocols, dialTerminal(t, through, tunnelAddr, "/api/v1/terminal/ws", sandbox), "the tunnel opens a shell in a sandbox")
+
+	page := visit(t, through, http.MethodGet, "http://"+tunnelAddr+"/", nil, "")
+	body := readBody(t, page)
+	assert.Contains(t, body, `terminalEnabled: "false" === "true"`)
+	assert.Contains(t, body, `tunnelBlocksTerminal: "true" === "true"`)
+	page = visit(t, http.DefaultClient, http.MethodGet, tcpURL(server)+"/", nil, "")
+	body = readBody(t, page)
+	assert.Contains(t, body, `terminalEnabled: "true" === "true"`)
+	assert.Contains(t, body, `tunnelBlocksTerminal: "false" === "true"`)
+}
+
+// tunnel.allow_terminal opens the shell of the host through the tunnel.
+func TestTunnel_AllowTerminal(t *testing.T) {
+	t.Parallel()
+	server, tunnelAddr := startTunnelServer(t, func(cfg *config.Config) {
+		useBuiltinAuth(cfg)
+		cfg.Server.Terminal.Enabled = true
+		cfg.Server.Terminal.MaxSessions = 5
+		cfg.Tunnel.AllowTerminal = true
+	})
+	token := adminToken(t, server)
+	through := visitor(t, tunnelAddr, "203.0.113.7:4567")
+
+	status := dialTerminal(t, through, tunnelAddr, "/api/v1/terminal/ws", url.Values{"token": {token}})
+	assert.Equal(t, http.StatusSwitchingProtocols, status)
+	page := visit(t, through, http.MethodGet, "http://"+tunnelAddr+"/", nil, "")
+	assert.Contains(t, readBody(t, page), `terminalEnabled: "true" === "true"`)
+}
+
 const (
 	adminPassword = "adminpass"
 	rightPassword = `{"username":"admin","password":"` + adminPassword + `"}`
@@ -184,6 +259,20 @@ func setupAdmin(t *testing.T, server test.Server) {
 	}).ExpectStatus(http.StatusOK).Send(t)
 }
 
+// adminToken creates the admin of server and returns its token.
+func adminToken(t *testing.T, server test.Server) string {
+	t.Helper()
+	setupAdmin(t, server)
+	resp := server.Client().Post("/api/v1/auth/login", api.LoginRequest{
+		Username: "admin",
+		Password: adminPassword,
+	}).ExpectStatus(http.StatusOK).Send(t)
+	var result api.LoginResponse
+	resp.Unmarshal(t, &result)
+	require.NotEmpty(t, result.Token)
+	return result.Token
+}
+
 func tcpHost(server test.Server) string {
 	return net.JoinHostPort(server.Config.Server.Host, fmt.Sprint(server.Config.Server.Port))
 }
@@ -208,6 +297,29 @@ func visit(t *testing.T, client *http.Client, method, target string, header http
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp
+}
+
+func readBody(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	data, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return string(data)
+}
+
+// dialTerminal opens the web terminal at addr and path with query, through
+// client or, when nil, directly, and returns the status of the handshake.
+func dialTerminal(t *testing.T, client *http.Client, addr, path string, query url.Values) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(ctx, "ws://"+addr+path+"?"+query.Encode(), &websocket.DialOptions{HTTPClient: client})
+	if conn != nil {
+		_ = conn.CloseNow()
+		return resp.StatusCode
+	}
+	require.NotNil(t, resp, "%v", err)
+	_ = resp.Body.Close()
+	return resp.StatusCode
 }
 
 // visitor returns a client of the tunnel at addr from the visitor at from, an
@@ -277,3 +389,17 @@ func readLine(conn net.Conn) (string, error) {
 type addresslessConn struct{ net.Conn }
 
 func (addresslessConn) RemoteAddr() net.Addr { return &net.UnixAddr{Name: "relay", Net: "unix"} }
+
+// noSandboxHost serves sandboxes but opens none: the terminal of a sandbox
+// gets past its handshake and ends.
+type noSandboxHost struct{}
+
+func (noSandboxHost) OpenShell(context.Context, namespace.Namespace, string, string, io.Writer) (terminal.Sandbox, error) {
+	return nil, errors.New("no sandbox opens in this test")
+}
+func (noSandboxHost) ID() (string, error)                                   { return "host", nil }
+func (noSandboxHost) List(context.Context) ([]owner.Info, error)            { return nil, nil }
+func (noSandboxHost) Stop(context.Context, owner.Namespace, string) error   { return nil }
+func (noSandboxHost) Delete(context.Context, owner.Namespace, string) error { return nil }
+func (noSandboxHost) Check(context.Context) error                           { return nil }
+func (noSandboxHost) Unsupported() error                                    { return nil }

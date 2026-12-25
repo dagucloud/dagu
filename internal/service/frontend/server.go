@@ -1730,15 +1730,31 @@ func (srv *Server) setupRoutes(ctx context.Context, r *chi.Mux) error {
 	srv.setupAssetRoutes(r, basePath)
 	srv.setupOIDCRoutes(r, basePath)
 
-	indexHandler := srv.useTemplate(ctx, "index.gohtml", "index")
+	indexHandler := srv.useTemplate(ctx, "index.gohtml", "index", &srv.funcsConfig)
+	tunnelIndexHandler := srv.useTemplate(ctx, "index.gohtml", "index", srv.tunnelPageConfig())
 	r.Route("/", func(r chi.Router) {
-		r.Get("/*", func(w http.ResponseWriter, _ *http.Request) {
+		r.Get("/*", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Cache-Control", "no-cache, no-store, must-revalidate")
+			if _, ok := auth.TunnelClient(r.Context()); ok {
+				tunnelIndexHandler(w, nil)
+				return
+			}
 			indexHandler(w, nil)
 		})
 	})
 
 	return nil
+}
+
+// tunnelPageConfig returns what a page shows to a client of the tunnel: the
+// shell of the host stays closed there unless tunnel.allow_terminal.
+func (srv *Server) tunnelPageConfig() *funcsConfig {
+	cfg := srv.funcsConfig
+	if cfg.TerminalEnabled && !srv.config.Tunnel.AllowTerminal {
+		cfg.TerminalEnabled = false
+		cfg.TunnelBlocksTerminal = true
+	}
+	return &cfg
 }
 
 // HealthPath returns the path of the health endpoint that a server with cfg
@@ -1953,7 +1969,7 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 	if srv.licenseManager != nil {
 		auditChecker = srv.licenseManager.Checker()
 	}
-	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell, srv.sandboxShells())
+	termHandler := terminal.NewHandler(srv.authService, srv.auditService, auditChecker, srv.terminalManager, shell, srv.config.Tunnel.AllowTerminal, srv.sandboxShells())
 	wsPath := path.Join(apiV1BasePath, "terminal/ws")
 	r.With(auth.SocketUserMiddleware(srv.socketUser)).Get(wsPath, termHandler.ServeHTTP)
 	logger.Info(ctx, "Terminal WebSocket route configured", slog.String("path", wsPath), slog.Bool("hostShell", shell != ""))

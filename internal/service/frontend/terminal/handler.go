@@ -27,6 +27,7 @@ type Handler struct {
 	licenseChecker license.Checker
 	manager        *Manager
 	shell          string         // empty when no session runs a shell on the host
+	shellInTunnel  bool           // whether a session through the tunnel runs shell
 	sandboxes      *SandboxShells // nil when no session runs in a sandbox
 }
 
@@ -44,15 +45,17 @@ const (
 // socket user acts as the user that frontendauth.SocketUserMiddleware puts in
 // its context. A connection that names a sandbox runs its shell there, and
 // another runs shell on the host. The handler answers the first without
-// sandboxes, and the second while shell is empty, as a path it does not
-// serve.
-func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string, sandboxes *SandboxShells) *Handler {
+// sandboxes, and the second while shell is empty or, for a connection that
+// came through the tunnel of the server, while shellInTunnel is false, as a
+// path it does not serve.
+func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string, shellInTunnel bool, sandboxes *SandboxShells) *Handler {
 	return &Handler{
 		authService:    authSvc,
 		auditService:   auditSvc,
 		licenseChecker: licenseChecker,
 		manager:        manager,
 		shell:          shell,
+		shellInTunnel:  shellInTunnel,
 		sandboxes:      sandboxes,
 	}
 }
@@ -169,7 +172,7 @@ var (
 	// name, which never gets a shell of the host instead.
 	errNoSandboxName = errors.New("the sandbox has no name")
 	// errNoHostShell is the error of a request for a shell of the host of a
-	// handler without one.
+	// handler without one, or without one through the tunnel.
 	errNoHostShell = errors.New("the terminal runs no shell on the host")
 )
 
@@ -184,11 +187,13 @@ func (e *sandboxHostError) Error() string {
 func (e *sandboxHostError) Unwrap() error { return e.err }
 
 // sandboxTarget returns the sandbox that the request names, or nil for a
-// shell of the host, which a handler without one refuses.
+// shell of the host, which a handler without one refuses, as it refuses one
+// through the tunnel unless shellInTunnel.
 func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxTarget, error) {
 	query := r.URL.Query()
 	if !query.Has(sandboxParam) {
-		if h.shell == "" {
+		_, inTunnel := frontendauth.TunnelClient(ctx)
+		if h.shell == "" || inTunnel && !h.shellInTunnel {
 			return nil, errNoHostShell
 		}
 		return nil, nil

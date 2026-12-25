@@ -919,11 +919,6 @@ func logTunnelStatus(ctx *Context, svc *tunnel.Service) {
 		authStatus = fmt.Sprintf("Unknown (%s)", ctx.Config.Server.Auth.Mode)
 	}
 
-	terminalStatus := "Disabled"
-	if ctx.Config.Tunnel.AllowTerminal && ctx.Config.Server.Terminal.Enabled {
-		terminalStatus = "Enabled"
-	}
-
 	// Print a prominent banner for tunnel status
 	fmt.Printf("\n"+
 		"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"+
@@ -938,6 +933,21 @@ func logTunnelStatus(ctx *Context, svc *tunnel.Service) {
 		info.Provider, info.Mode,
 		info.PublicURL,
 		authStatus,
-		terminalStatus,
+		tunnelTerminal(ctx.Config),
 	)
+}
+
+// tunnelTerminal says which shells an admin opens in the web terminal through
+// the tunnel. The terminal needs built-in authentication; a shell in a
+// sandbox needs no other setting, and the shell of the host needs both
+// terminal.enabled and tunnel.allow_terminal.
+func tunnelTerminal(cfg *config.Config) string {
+	switch {
+	case cfg.Server.Auth.Mode != config.AuthModeBuiltin:
+		return "Disabled"
+	case cfg.Server.Terminal.Enabled && cfg.Tunnel.AllowTerminal:
+		return "Host shell and sandboxes"
+	default:
+		return "Sandboxes only"
+	}
 }
