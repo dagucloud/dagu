@@ -743,6 +743,8 @@ commands of the same name:
 - The REST API has what the page Sandboxes shows, and stop and delete, with the
   same rights. A request names the host of a worker by its ID, and the host of
   the server without one.
+- The MCP tools read the same ([Spec 021](021-mcp-read-tool.md)) and stop and
+  delete with the same rights ([Spec 036](036-mcp-execute-tool.md)).
 
 The sandboxes of the hosts of workers:
 
