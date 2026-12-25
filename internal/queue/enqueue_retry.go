@@ -394,8 +394,9 @@ func prepareRetry(
 }
 
 // QueueCheckpoint makes status the queued checkpoint of a run, which its next
-// attempt retries, or resumes.
+// attempt retries, or resumes. The status keeps the outcome that this replaces.
 func QueueCheckpoint(status *ir.DAGRunStatus, resume bool) {
+	status.KeepRetriedOutcome()
 	status.Status = ir.Queued
 	status.QueuedAt = nextRetryQueuedAt(status.QueuedAt, time.Now())
 	status.Conditions = nil
@@ -453,6 +454,7 @@ func rollbackQueuedRetry(
 				}
 			}
 			latest.Status = original.Status
+			latest.Retried = original.Retried
 			latest.QueuedAt = original.QueuedAt
 			latest.Conditions = original.Conditions
 			latest.Incomplete = original.Incomplete

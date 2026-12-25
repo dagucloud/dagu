@@ -1655,9 +1655,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 	inheritSSHAuth(effective, base, current)
 	effective.Unplaced = false // The load of current resolves what it inherits.
-	// The shell of current, chosen or default, replaces that of base, and the
-	// merge keeps a true of base over a false of current.
-	effective.ShellDefaulted = current.ShellDefaulted
+	inheritShell(effective, base, current, currentSpec)
 	effective.Params = mergeInheritedParams(base.Params, current.Params)
 	effective.AcceptedParams = current.AcceptedParams
 	applyHistoryRetentionOverride(effective, currentSpec.HistRetentionDays != nil, currentSpec.HistRetentionRuns != nil)
@@ -1696,6 +1694,25 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 	}
 
 	return effective, nil
+}
+
+// inheritShell sets the shell of effective, the merge of base and current. The
+// default shell of the host, which a DAG without a shell gets, does not replace
+// a shell that base chooses. The arguments that base gives its shell do not
+// apply to a shell that current chooses, even if that is the default one.
+func inheritShell(effective, base, current *ir.DAG, currentSpec *dag) {
+	if !currentSpec.Shell.IsZero() {
+		effective.Shell = current.Shell
+		effective.ShellDefaulted = current.ShellDefaulted
+		if !base.ShellDefaulted {
+			effective.ShellArgs = current.ShellArgs
+		}
+		return
+	}
+	effective.ShellDefaulted = base.ShellDefaulted
+	if !base.ShellDefaulted {
+		effective.Shell = base.Shell
+	}
 }
 
 // smtpSignsInWithToken reports whether cfg signs in with an OAuth token, so
@@ -2832,11 +2849,7 @@ func parseDAGRetryInterval(v any) (time.Duration, string, error) {
 	if v == nil {
 		return 60 * time.Second, "", nil
 	}
-	interval, intervalStr, err := parseConcreteDAGRetryInt("retry_policy.interval_sec", v, false)
-	if err != nil {
-		return 0, "", err
-	}
-	return time.Second * time.Duration(interval), intervalStr, nil
+	return parseDAGRetrySeconds("retry_policy.interval_sec", v)
 }
 
 func parseDAGRetryBackoff(v any) (float64, error) {
@@ -2851,11 +2864,22 @@ func parseDAGRetryMaxInterval(v any) (time.Duration, error) {
 	if v == nil {
 		return time.Hour, nil
 	}
-	seconds, _, err := parseConcreteDAGRetryInt("retry_policy.max_interval_sec", v, false)
+	maxInterval, _, err := parseDAGRetrySeconds("retry_policy.max_interval_sec", v)
+	return maxInterval, err
+}
+
+// parseDAGRetrySeconds parses a DAG retry policy field given in positive
+// seconds. The string it returns is the field's value when given as a string.
+func parseDAGRetrySeconds(fieldName string, v any) (time.Duration, string, error) {
+	seconds, raw, err := parseConcreteDAGRetryInt(fieldName, v, false)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
-	return time.Second * time.Duration(seconds), nil
+	d, err := ir.DurationFromSeconds(int64(seconds))
+	if err != nil {
+		return 0, "", ir.NewValidationError(fieldName, v, err)
+	}
+	return d, raw, nil
 }
 
 func parseDAGRetryLimit(v any) (int, error) {

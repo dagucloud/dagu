@@ -26,7 +26,7 @@ const (
 // and everything else the way the system PAC script, %[3]s, does. With a
 // guard, %[4]s, the other https: URLs go to the guard first; the system's
 // route follows it, so the browser falls back to that route once the guard
-// stops accepting connections.
+// stops and resets its connections.
 //
 // The system script is the body of a function, so the functions it
 // declares stay out of the global scope, and a script that throws while

@@ -42,10 +42,10 @@ const (
 )
 
 // checkSandboxEnabled returns an error for the key sandbox of the DAG or step
-// that location names when the configuration leaves sandboxes off. The key then
-// reads as one that does not exist.
+// that location names when the configuration leaves sandboxes off and the load
+// does not accept the key. The key then reads as one that does not exist.
 func checkSandboxEnabled(ctx buildContext, location string) error {
-	if ctx.ctx != nil && config.GetConfig(ctx.ctx).SandboxEnabled {
+	if ctx.opts.Has(buildFlagAcceptSandbox) || ctx.ctx != nil && config.GetConfig(ctx.ctx).SandboxEnabled {
 		return nil
 	}
 	return &ir.ValidationError{Field: sandboxKey, Err: fmt.Errorf("%s: unknown field %q", location, sandboxKey), Located: true}

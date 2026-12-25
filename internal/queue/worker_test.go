@@ -136,6 +136,7 @@ func TestShortfallNamesWhatWorkersLack(t *testing.T) {
 		identity    = connection.ConsumerIdentity
 		agentRun    = spec.ConnectionConsumerAgentRun
 		chat        = spec.ConnectionConsumerChat
+		sandbox     = spec.ConnectionConsumerSandbox
 	)
 	type consumers = []string
 	now := time.Now()
@@ -148,6 +149,7 @@ func TestShortfallNamesWhatWorkersLack(t *testing.T) {
 		"Identity":    {consumers{identity}, []consumers{nil}, queue.NoIdentityWorker},
 		"AgentRun":    {consumers{agentRun, agentRun + ".codex"}, []consumers{nil}, queue.NoAgentRunWorker},
 		"Chat":        {consumers{chat}, []consumers{nil}, queue.NoChatWorker},
+		"Sandbox":     {consumers{sandbox}, []consumers{nil}, queue.NoSandboxWorker},
 
 		"ConnectionsAndIdentity": {consumers{identity, connections}, []consumers{nil}, queue.NoConnectionWorker},
 		"ConnectionsAndAgentRun": {consumers{agentRun, connections}, []consumers{nil}, queue.NoConnectionWorker},
@@ -155,10 +157,13 @@ func TestShortfallNamesWhatWorkersLack(t *testing.T) {
 		"IdentityAndAgentRun":    {consumers{agentRun, identity}, []consumers{nil}, queue.NoIdentityWorker},
 		"IdentityAndChat":        {consumers{chat, identity}, []consumers{nil}, queue.NoIdentityWorker},
 		"AgentRunAndChat":        {consumers{chat, agentRun}, []consumers{nil}, queue.NoAgentRunWorker},
+		"ChatAndSandbox":         {consumers{chat, sandbox}, []consumers{nil}, queue.NoChatWorker},
 
 		"OnlyIdentityOfPair": {consumers{connections, identity}, []consumers{{connections}}, queue.NoIdentityWorker},
 		"ClosestWorker":      {consumers{connections, identity, chat}, []consumers{nil, {connections, identity}, {connections, chat}}, queue.NoChatWorker},
 		"OneRunsAll":         {consumers{identity, chat}, []consumers{nil, {identity, chat}}, queue.NoShortfall},
+		"OnlySandboxLacking": {consumers{chat, sandbox}, []consumers{nil, {chat}}, queue.NoSandboxWorker},
+		"OneRunsSandboxes":   {consumers{sandbox}, []consumers{nil, {sandbox}}, queue.NoShortfall},
 		"NoNeeds":            {nil, []consumers{nil}, queue.NoShortfall},
 	} {
 		var records []dispatch.WorkerHeartbeatRecord
@@ -167,6 +172,22 @@ func TestShortfallNamesWhatWorkersLack(t *testing.T) {
 		}
 		assert.Equal(t, tc.want, queue.WorkerNeed{Consumers: tc.needs}.Shortfall(records, now, time.Minute), name)
 	}
+}
+
+// A coordinator refuses a run with a sandboxed step that no matching worker
+// can run, and the run waits under the condition that says how to find what
+// the hosts of the workers lack.
+func TestRefusedShortfallOfSandboxRefusal(t *testing.T) {
+	t.Parallel()
+
+	refusal := errors.New(`no workers match the required selector: no matching worker can run a sandbox; "dagu sandbox check" on the host of a worker tells what it lacks`)
+	shortfall := queue.RefusedShortfall(refusal)
+	require.Equal(t, queue.NoSandboxWorker, shortfall)
+	conditions := shortfall.Conditions(map[string]string{"gpu": "true"}, time.Now())
+	require.Len(t, conditions, 2)
+	assert.Equal(t, ir.NoSandboxWorkerRunnableMessage, conditions[0].Message)
+	assert.Equal(t, ir.NoSandboxWorkerReadyMessage, conditions[1].Message)
+	assert.Equal(t, map[string]string{"gpu": "true"}, conditions[1].WorkerSelector)
 }
 
 // heartbeatsFunc is a store with the heartbeat of one worker.

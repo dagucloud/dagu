@@ -52,6 +52,11 @@ const (
 	// keeps through the coordinator (Spec 114, "Chat steps on workers"). A
 	// DAG uses it with or without a connection.
 	ConnectionConsumerChat = "chat"
+	// ConnectionConsumerSandbox is a sandboxed step (Spec 117, "Workers"). A
+	// worker runs it only while the check of its host found that it starts
+	// sandboxes, so SupportedConnectionConsumers leaves it out. A DAG uses
+	// it with or without a connection.
+	ConnectionConsumerSandbox = "sandbox"
 )
 
 // agentRunHarnessConsumer is the consumer of an agent.run step whose
@@ -200,9 +205,10 @@ func ChatConnections(step ir.Step) []ChatModelConnection {
 
 // ConnectionConsumers returns the connection consumers that dag and its
 // local DAGs use, sorted and each once. A DAG that declares no connection
-// uses none but the consumers of its agent.run and chat steps, and that of the
-// key identity, which stands for a worker that can read the key. The snapshot
-// of a run uses the same consumers as the DAG that its YAML loads to.
+// uses none but the consumers of its agent.run, chat, and sandboxed steps,
+// and that of the key identity, which stands for a worker that can read the
+// key. The snapshot of a run uses the same consumers as the DAG that its
+// YAML loads to.
 func ConnectionConsumers(dag *ir.DAG) []string {
 	var consumers []string
 	add := func(consumer string) {
@@ -248,6 +254,9 @@ func ConnectionConsumers(dag *ir.DAG) []string {
 		})
 		if dag.HasChatSteps() {
 			add(ConnectionConsumerChat)
+		}
+		if dag.HasSandboxedStep() {
+			add(ConnectionConsumerSandbox)
 		}
 		if hasIdentityKey(dag) {
 			add(connection.ConsumerIdentity)
