@@ -204,9 +204,32 @@ func TestRetryScannerDropsEventOlderThanLatestAttempt(t *testing.T) {
 	assert.Empty(t, h.scanner.awaiting)
 }
 
-// A run leaves the list once it is removed, once it used up its retries, and
-// once the retry window passed. A run whose failed status cannot be read yet
-// stays until the status can.
+// The event of a run with no automatic retry left, as one of a DAG without
+// a retry policy, or one that used up its retries, lists no run, so the
+// scan reads none.
+func TestRetryScannerSkipsEventWithNoRetryLeft(t *testing.T) {
+	t.Parallel()
+
+	h := newRetryListHarness(t)
+	require.NoError(t, h.scanner.scan(h.ctx))
+	noPolicy := h.writeFailedRun("no-policy-run", h.now.Add(-2*time.Minute))
+	noPolicy.AutoRetryLimit = 0
+	h.writeAttempt(noPolicy, false)
+	exhausted := h.writeFailedRun("exhausted-run", h.now.Add(-2*time.Minute))
+	exhausted.AutoRetryCount = exhausted.AutoRetryLimit
+	h.writeAttempt(exhausted, false)
+	h.events.add(noPolicy)
+	h.events.add(exhausted)
+
+	h.advance(retryScanInterval)
+	require.NoError(t, h.scanner.scan(h.ctx))
+	assert.Empty(t, h.scanner.awaiting)
+	assert.Zero(t, h.store.reads)
+}
+
+// A run leaves the list once it is removed, and once the retry window
+// passed. A run whose failed status cannot be read yet stays until the
+// status can.
 func TestRetryScannerForgetsRuns(t *testing.T) {
 	t.Parallel()
 
@@ -221,22 +244,6 @@ func TestRetryScannerForgetsRuns(t *testing.T) {
 		require.NoError(t, h.repository.RemoveDAGRun(h.ctx, status.DAGRun(), persis.DAGRunRemoveOptions{}))
 		h.advance(time.Minute)
 		require.NoError(t, h.scanner.scan(h.ctx))
-		assert.Empty(t, h.scanner.awaiting)
-	})
-
-	t.Run("retries used up", func(t *testing.T) {
-		t.Parallel()
-
-		h := newRetryListHarness(t)
-		require.NoError(t, h.scanner.scan(h.ctx))
-		status := h.writeFailedRun("failed-run", h.now.Add(-2*time.Minute))
-		status.AutoRetryCount = h.dag.RetryPolicy.Limit
-		h.writeAttempt(status, false)
-		h.events.add(status)
-
-		h.advance(retryScanInterval)
-		require.NoError(t, h.scanner.scan(h.ctx))
-		h.queue.AssertNotCalled(t, "Enqueue", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		assert.Empty(t, h.scanner.awaiting)
 	})
 
@@ -430,10 +437,11 @@ func BenchmarkRetryListHeap(b *testing.B) {
 		events := &retryEvents{}
 		for i := range retryListLimit {
 			events.add(&ir.DAGRunStatus{
-				Name:      fmt.Sprintf("nightly-warehouse-%06d", i%2000),
-				DAGRunID:  fmt.Sprintf("0190a8e2-7c1b-7d3e-9f40-%012d", i),
-				AttemptID: fmt.Sprintf("0190a8e2-7c1b-7d3e-9f41-%012d", i),
-				Status:    ir.Failed,
+				Name:           fmt.Sprintf("nightly-warehouse-%06d", i%2000),
+				DAGRunID:       fmt.Sprintf("0190a8e2-7c1b-7d3e-9f40-%012d", i),
+				AttemptID:      fmt.Sprintf("0190a8e2-7c1b-7d3e-9f41-%012d", i),
+				Status:         ir.Failed,
+				AutoRetryLimit: 3,
 			})
 		}
 		scanner := &RetryScanner{events: events, awaiting: make(map[ir.DAGRunRef]retryEntry), cursor: retryEventCursor(0), listLimit: retryListLimit}

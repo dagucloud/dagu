@@ -339,9 +339,10 @@ func (s *RetryScanner) stopFollowing(ctx context.Context, now time.Time, reason 
 	logger.Warn(ctx, "Retry scanner lists every retry candidate at every scan", attrs...)
 }
 
-// readEvents lists each top-level run that an event recorded since the last
-// read says failed, due at once: the event does not tell when its retry is
-// due. The run's failed status is unseen until a read finds it.
+// readEvents lists each top-level run with retries left that an event
+// recorded since the last read says failed, due at once: the event does not
+// tell when its retry is due. The run's failed status is unseen until a
+// read finds it.
 func (s *RetryScanner) readEvents(ctx context.Context, now time.Time) error {
 	events, cursor, err := s.events.ReadDAGRunEvents(ctx, s.cursor)
 	if err != nil {
@@ -352,7 +353,8 @@ func (s *RetryScanner) readEvents(ctx context.Context, now time.Time) error {
 		if event.Status != ir.Failed.String() || event.DAGName == "" || event.DAGRunID == "" {
 			continue
 		}
-		if snapshot, err := eventstore.DAGRunSnapshotFromEvent(event); err == nil && !snapshot.Parent.DAGRunRef().Zero() {
+		if snapshot, err := eventstore.DAGRunSnapshotFromEvent(event); err == nil &&
+			(!snapshot.Parent.DAGRunRef().Zero() || snapshot.AutoRetryCount >= snapshot.AutoRetryLimit) {
 			continue
 		}
 		ref := ir.NewDAGRunRef(event.DAGName, event.DAGRunID)
