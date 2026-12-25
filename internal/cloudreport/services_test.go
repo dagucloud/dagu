@@ -440,7 +440,11 @@ func TestKeptMarksHoldWhatTheReportCut(t *testing.T) {
 	marks := map[string]serviceMark{
 		"cut": {EventAt: after, Hour: after}, "quiet": {EventAt: after, Hour: after}, "sent": {EventAt: after, Hour: after},
 	}
-	entries := []serviceDAGEntry{{Workflow: "quiet"}, {Workflow: "sent", Events: []serviceEvent{{Type: "failed", At: formatTime(after)}}}}
+	inDefault := reportedNamespace{Name: namespace.DefaultName}
+	entries := []serviceDAGEntry{
+		{Namespace: inDefault, Workflow: "quiet"},
+		{Namespace: inDefault, Workflow: "sent", Events: []serviceEvent{{Type: "failed", At: formatTime(after)}}},
+	}
 
 	kept := keptMarks(entries, marks, accepted)
 

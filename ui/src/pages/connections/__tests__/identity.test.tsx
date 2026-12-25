@@ -99,6 +99,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 function identityConnection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'warehouse',
+    namespace: 'ops',
     provider: ConnectionProviderName.aws,
     app: '',
     grant: ConnectionGrant.workload_identity,

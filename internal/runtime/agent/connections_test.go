@@ -306,10 +306,9 @@ func TestAgent_S3CredentialsBesideIdentityConnection(t *testing.T) {
 	require.NoError(t, err)
 
 	th := test.Setup(t)
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace(namespace.Namespace{Name: "ops"}))
 	require.NoError(t, os.WriteFile(th.Config.Paths.BaseConfig, []byte("s3: {profile: backup}\n"), 0o600))
 	dag := th.DAG(t, `
-labels:
-  - workspace=ops
 identity: backup-s3
 steps:
   - name: local
