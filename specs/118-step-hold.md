@@ -55,7 +55,10 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
   held or not. Both keep the hold.
 - `overlap_policy` treats the run as any other waiting run.
 - A run with a step on hold continues only on a worker that can hold steps, which one of an older
-  version cannot. Until one matches, the run stays queued, and its conditions say so.
+  version cannot. Until one matches, the run stays queued, and its conditions say so. This does not
+  look at the child runs in the process of the run: when only a step of such a child run is on hold,
+  a worker that cannot continue child runs in its process fails the run, and a retry on a newer
+  worker keeps the hold.
 
 ### Retry
 
