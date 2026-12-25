@@ -589,8 +589,8 @@ with its own configuration, as this spec says for the host of the server.
   sandboxes, and the server asks no worker for its sandboxes. The
   `experimental_sandbox` of a worker decides whether the server can manage
   the sandboxes of the worker's host: a worker without it, on a system that
-  runs no sandbox, or of an older release reports no host, and the UI shows
-  nothing of the sandboxes of its host. A coordinator passes the requests of
+  runs no sandbox, in a container, or of an older release reports no host, and
+  the UI shows nothing of the sandboxes of its host. A coordinator passes the requests of
   the server whatever its own `experimental_sandbox`.
 
 ### Configuration
