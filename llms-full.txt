@@ -439,7 +439,7 @@ Pass the values a child needs in `with.params`. With `default_execution_mode: lo
 
 ## Approval Gates
 
-An `approval:` gate pauses a step after its execution until an operator approves, rejects, or pushes it back. It can be decided while other steps of the run still run, and the run goes on with what the decision allows. A waiting run resumes as soon as a step can start, while other steps keep waiting. A resume never runs failed, aborted, or rejected steps of other branches again: the run ends `failed` if a branch failed, and only a retry runs that branch again. Steps with build inputs do not by themselves trigger a resume while other manual steps wait. A push-back during a run is refused while a step that it would run again is still running, or for a build step. A run on a worker and an agent DAG take decisions only once they wait, and a queued run refuses them until it runs or waits. Rejecting ends a waiting run at once; in a running run, the other branches finish first.
+An `approval:` gate pauses a step after its execution until an operator approves, rejects, or pushes it back. It can be decided while other steps of the run still run, and the run goes on with what the decision allows. A waiting run resumes as soon as a step can start, while other steps keep waiting. A resume never runs failed, aborted, or rejected steps of other branches again: the run ends `failed` if a branch failed, and only a retry runs that branch again. Steps with build inputs do not by themselves trigger a resume while other manual steps wait. A push-back during a run is refused while a step that it would run again is still running, or for a build step. A run on a worker and an agent DAG take decisions only once they wait, and a queued run refuses them until it runs or waits. Rejecting ends a waiting run at once; in a running run, the other branches finish first. No `retry_policy` runs a rejected child run again; only a person can retry it.
 
 Root approvals, push-backs, agent interaction responses, and agent-session restarts resume directly unless the run belongs to an enabled global queue. Global queues require a running scheduler. For queued local managed OpenCode sessions, use `dagu start-all` so the server and scheduler share the session host. Standalone API servers resume unqueued local runs using their own session host; distributed runs retain their owning worker. The API's `resumed: true` indicates an accepted resume, not that execution has started.
 
@@ -447,7 +447,7 @@ Approvals remain saved if resume admission fails. The approval endpoint returns 
 
 A chat step's gate opens when its chat ends; see Chat Steps, ask_user, And Conversations.
 
-Child approvals and agent interaction responses resume by the same rule. While the root runs another step, a child run that waits takes a decision, a chat message, and the end of a chat at once and goes on, unless a call above it repeats or has `nodes`, an agent or a handler called it, or the root is on a worker. An agent answer is taken only once the root waits too.
+Child approvals and agent interaction responses resume by the same rule. While the root runs another step, a child run that waits takes a decision, a chat message, and the end of a chat at once, unless a call above it repeats or has `nodes`, an agent or a handler called it, or the root is on a worker. It goes on when that lets a step start, and keeps waiting otherwise. An agent answer is taken only once the root waits too.
 
 ## human.task
 

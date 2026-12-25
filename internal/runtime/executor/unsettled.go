@@ -5,18 +5,18 @@ package executor
 
 import "errors"
 
-// unsettledError is the failure of an attempt that may have changed
-// something it could not confirm.
+// unsettledError is a failure that Unsettled marked.
 type unsettledError struct{ err error }
 
 func (e unsettledError) Error() string { return e.err.Error() }
 
 func (e unsettledError) Unwrap() error { return e.err }
 
-// Unsettled marks err as the failure of an attempt that may have changed
-// something outside Dagu without learning whether it did, so that running
-// the step again could make the change twice. A step that fails with it is
-// not retried, whatever its retry policy.
+// Unsettled marks err as a failure that only a person may follow with another
+// attempt: the failed one may have changed something outside Dagu without
+// learning whether it did, so that running the step again could make the change
+// twice, or a person rejected the child run of the step. A step that fails with
+// it is not retried, whatever its retry policy.
 func Unsettled(err error) error {
 	return unsettledError{err: err}
 }

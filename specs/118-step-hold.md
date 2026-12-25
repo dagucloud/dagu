@@ -48,7 +48,8 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
   foreground, or leaves it to the scheduler when the queue of the DAG is configured.
 - The step that called a child run waits while a step of that child run is on hold.
 - A step of a child run that waits is held and released at once, also while the root run runs another
-  step. A release continues the child run and the steps that called it, and nothing else.
+  step. A release that lets a step start continues the child run and the steps that called it, and
+  nothing else. After any other release, the child run keeps waiting.
 - When the run ends all the same, as after a stop, a step that was `on_hold` is `aborted`. A step
   that an earlier step keeps from running is `aborted` or `skipped`, held or not. Both keep the
   hold.

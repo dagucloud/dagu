@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/chatstep"
@@ -442,24 +443,16 @@ func TestDecideMeetsPark(t *testing.T) {
 func TestDecideInChildOfStoppedRoot(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	root := f.writeRun(t, rootRef, ir.DAGRunRef{}, []*ir.Node{{
-		Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: childRef.Name}}, Status: ir.NodeWaiting,
-		SubRuns: []ir.SubDAGRun{{DAGRunID: childRef.ID}},
-	}, {Step: ir.Step{Name: "other"}, Status: ir.NodeRunning}})
-	root.Status = ir.Running
-	f.write(t, rootRef, ir.DAGRunRef{}, root)
-	child := f.writeRun(t, childRef, rootRef, gateNodes())
-	child.Parent = rootRef
-	f.write(t, childRef, rootRef, child)
+	root, child := f.writeWaitingChild(t, gateNodes())
 	f.service.Owner = parkingOwner(func() {
 		attempt := f.attempt(t, rootRef, ir.DAGRunRef{})
-		commands, err := attempt.(interface{ ControlLog() dagrun.ControlLog }).ControlLog().Commands()
-		require.NoError(t, err)
+		commands := commandsOf(t, attempt)
 		require.Len(t, commands, 1)
-		require.Equal(t, []dagrun.RetryHop{{Step: "call", RunID: childRef.ID}}, commands[0].Target.Path)
-		_, err = commands[0].Decide(child)
+		cmd := commands[0]
+		require.Equal(t, []dagrun.RetryHop{{Step: "call", RunID: childRef.ID}}, cmd.Target.Path)
+		_, err := cmd.Decide(child)
 		require.NoError(t, err)
-		child.Answers = []ir.CommandAnswer{{ID: commands[0].ID, Verdict: ir.CommandApplied}}
+		child.Answers = []ir.CommandAnswer{{ID: cmd.ID, Verdict: ir.CommandApplied}}
 		f.write(t, childRef, rootRef, child)
 		root.Status = ir.Aborted
 		require.NoError(t, attempt.Open(t.Context()))
@@ -475,6 +468,60 @@ func TestDecideInChildOfStoppedRoot(t *testing.T) {
 	assert.Equal(t, ir.NodeSucceeded, f.node(t, childRef, rootRef).Status)
 	assert.Empty(t, f.resumer.calls)
 	assert.Len(t, f.audits, 1)
+}
+
+// Two people approve the two gates before a step of a waiting child run at once.
+// The answer to the approval that the root applies last says that the run goes on,
+// although the other gate still waited when it was sent.
+func TestDecideTogetherInChild(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	nodes := gateNodes()
+	nodes[1].Step.Depends = append(nodes[1].Step.Depends, nodes[2].Step.Name)
+	root, child := f.writeWaitingChild(t, nodes)
+	f.service.Owner = parkingOwner(func() {
+		cmd := commandsOf(t, f.attempt(t, rootRef, ir.DAGRunRef{}))[0]
+		child.Nodes[2].Status = ir.NodeSucceeded
+		_, err := cmd.Decide(child)
+		require.NoError(t, err)
+		queue.QueueCheckpoint(child, true)
+		f.write(t, childRef, rootRef, child)
+		root.Answers = []ir.CommandAnswer{{ID: cmd.ID, Verdict: ir.CommandApplied}}
+		f.write(t, rootRef, ir.DAGRunRef{}, root)
+	})
+
+	result, err := f.service.Decide(t.Context(), chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep},
+		dagrun.Decision{Outcome: dagrun.OutcomeApproved}, alice)
+	require.NoError(t, err)
+
+	assert.True(t, result.Resumed)
+	require.Len(t, f.audits, 1)
+	assert.Equal(t, true, f.audits[0].details["resumed"])
+}
+
+// The step that calls a waiting child run can itself wait for a slot, for as long as
+// other steps take. The refusal names that step instead of a queue.
+func TestRefusedWhileCallWaits(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t)
+		root, _ := f.writeWaitingChild(t, gateNodes())
+		f.service.Owner = parkingOwner(func() {
+			commands := commandsOf(t, f.attempt(t, rootRef, ir.DAGRunRef{}))
+			root.Answers = []ir.CommandAnswer{{
+				ID: commands[len(commands)-1].ID, Verdict: ir.CommandRefused, Reason: dagrun.RefusedQueued, Blocker: "call",
+			}}
+			f.write(t, rootRef, ir.DAGRunRef{}, root)
+		})
+		target := chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}
+
+		_, err := f.service.Decide(t.Context(), target, dagrun.Decision{Outcome: dagrun.OutcomeApproved}, alice)
+		require.EqualError(t, err, "step call, which calls the run, waits to run again, such as for a free slot; try again once it has started")
+		target.Step = nextStep
+		_, err = f.service.SetHold(t.Context(), target, true, alice)
+		require.EqualError(t, err, `Step "call", which calls the run, waits to run again, such as for a free slot. Try again once it has started.`)
+		assert.Empty(t, f.audits)
+	})
 }
 
 // Two people act on two steps at once, and the resume of one takes both.
@@ -704,6 +751,31 @@ func (f *fixture) writeRun(t *testing.T, ref, root ir.DAGRunRef, nodes []*ir.Nod
 	}
 	writeStatus(t, attempt, status)
 	return status
+}
+
+// writeWaitingChild records the waiting sub DAG-run childRef with nodes, below the
+// step call of the running DAG-run rootRef.
+func (f *fixture) writeWaitingChild(t *testing.T, nodes []*ir.Node) (root, child *ir.DAGRunStatus) {
+	t.Helper()
+	root = f.writeRun(t, rootRef, ir.DAGRunRef{}, []*ir.Node{{
+		Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: childRef.Name}}, Status: ir.NodeWaiting,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: childRef.ID}},
+	}, {Step: ir.Step{Name: "other"}, Status: ir.NodeRunning}})
+	root.Status = ir.Running
+	f.write(t, rootRef, ir.DAGRunRef{}, root)
+	child = f.writeRun(t, childRef, rootRef, nodes)
+	child.Parent = rootRef
+	f.write(t, childRef, rootRef, child)
+	return root, child
+}
+
+// commandsOf returns the commands that the DAG-run of attempt was sent.
+func commandsOf(t *testing.T, attempt dagrun.Attempt) []dagrun.Command {
+	t.Helper()
+	commands, err := attempt.(interface{ ControlLog() dagrun.ControlLog }).ControlLog().Commands()
+	require.NoError(t, err)
+	require.NotEmpty(t, commands)
+	return commands
 }
 
 // writeParkingRun records a running DAG-run rootRef with nodes, which parks when a

@@ -960,7 +960,8 @@ func (st *DAGRunStatus) handlerNodes() []handlerNode {
 
 // HasUnsettledFailure reports whether any failed or aborted node in the run
 // recorded an unsettled failure. Automatic DAG-level retries skip such runs so
-// an unconfirmed action is not repeated without a person checking first.
+// an unconfirmed action or a rejected child run is not repeated unless a person
+// asks for it.
 func (st *DAGRunStatus) HasUnsettledFailure() bool {
 	if st == nil {
 		return false

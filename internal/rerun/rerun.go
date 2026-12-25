@@ -274,9 +274,9 @@ func CanContinue(run *ir.DAGRunStatus) bool {
 	return err == nil && plan.CanStart(context.Background())
 }
 
-// Continues reports whether a waiting run goes on after cmd, which left it with
+// continues reports whether a waiting run goes on after cmd, which left it with
 // status. It does not once cmd has rejected a step, which ends the run.
-func Continues(cmd dagrun.Command, status *ir.DAGRunStatus) bool {
+func continues(cmd dagrun.Command, status *ir.DAGRunStatus) bool {
 	switch {
 	case status.Status != ir.Waiting:
 		return false
@@ -355,7 +355,7 @@ func ChangeChild(
 			return &dagrun.RefusedError{Reason: reason}
 		}
 		latest.Answers = dagrun.AddAnswer(latest.Answers, ir.CommandAnswer{ID: cmd.ID, Verdict: ir.CommandApplied})
-		if Continues(cmd, latest) {
+		if continues(cmd, latest) {
 			queue.QueueCheckpoint(latest, true)
 		}
 		goesOn = latest.Status != ir.Waiting

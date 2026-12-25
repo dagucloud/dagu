@@ -2218,7 +2218,8 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 		shouldRetry = false
 	}
 	// An attempt that may have changed something it could not confirm is
-	// never retried: a new attempt could make the change twice.
+	// never retried: a new attempt could make the change twice. Nor is one
+	// whose child run a person rejected.
 	if executor.IsUnsettled(execErr) || node.State().Unsettled {
 		shouldRetry = false
 	}

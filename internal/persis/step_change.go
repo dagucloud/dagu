@@ -156,6 +156,10 @@ func (r *DAGRunRepository) DecideStep(ctx context.Context, step string, newComma
 func decisionRefusal(step string, refused *dagrun.RefusedError) error {
 	switch refused.Reason {
 	case dagrun.RefusedQueued:
+		if refused.Blocker != "" {
+			return dagrun.DecisionRefusal(fmt.Sprintf(
+				"step %s, which calls the run, waits to run again, such as for a free slot; try again once it has started", refused.Blocker))
+		}
 		return dagrun.DecisionRefusal("the run is queued; try again once it runs or waits")
 	case dagrun.RefusedStopping:
 		return dagrun.DecisionRefusal("the run was told to stop")

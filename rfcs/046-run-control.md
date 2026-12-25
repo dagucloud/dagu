@@ -457,8 +457,10 @@ Each step ships alone and removes the code that it replaces.
        of its next attempt. The owner then saves its own answer and runs the call
        again for that child. If it cannot save its answer, the sender finds the
        one in the child.
-     - A rejection ends the child, and the call takes the result. A change that
-       lets no step start leaves the child waiting, and nothing runs.
+     - A rejection ends the child, and the call takes the result. No
+       `retry_policy` follows it, at any level: only a person runs the child
+       again. A change that lets no step start leaves the child waiting, and
+       nothing runs.
      - A stop before the call has its slot keeps the change. A retry of the root
        run goes on from it.
      - A call that repeats or has `nodes`, a child of an agent or a handler, and
