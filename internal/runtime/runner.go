@@ -103,6 +103,7 @@ type Runner struct {
 	checkAttemptStop func(context.Context) (bool, error)
 	saveStatus       func(context.Context) error
 	childRefusal     func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
+	decide           func(cmd dagrun.Command, nodes []NodeData) (map[string]NodeState, error)
 	commands         chan commandRequest
 	callChecks       map[string]*callCheck // by command ID
 
@@ -180,6 +181,7 @@ func New(cfg *Config) *Runner {
 		checkAttemptStop:     cfg.CheckAttemptStop,
 		saveStatus:           cfg.SaveStatus,
 		childRefusal:         cfg.ChildRefusal,
+		decide:               cfg.Decide,
 		commands:             make(chan commandRequest),
 		callChecks:           make(map[string]*callCheck),
 	}
@@ -243,6 +245,9 @@ type Config struct {
 	// this run.
 	SaveStatus   func(context.Context) error
 	ChildRefusal func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
+	// Decide returns the next states, by step name, of the steps that the decision
+	// of cmd changes. It must not change nodes. Commands need it too.
+	Decide func(cmd dagrun.Command, nodes []NodeData) (map[string]NodeState, error)
 }
 
 // Run runs the plan of steps.
@@ -605,8 +610,9 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			retry := queued[node]
 			delete(queued, node)
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
-			// Double check status - must be NotStarted to proceed
-			if node.State().Status != ir.NodeNotStarted {
+			// Double check status - must be NotStarted to proceed. A decision can
+			// also run a step before it again.
+			if node.State().Status != ir.NodeNotStarted || retry == nil && !graph.state[node.id].ready {
 				continue
 			}
 
@@ -695,7 +701,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			}
 
 		case req := <-r.commands:
-			node, err := r.answerCommand(ctx, plan, req.cmd, queued, enqueue)
+			node, err := r.answerCommand(ctx, plan, req.cmd, queued, progressCh, enqueue)
 			if node != nil {
 				readyCh <- node
 			}
@@ -2019,7 +2025,9 @@ func nodeOutcome(ctx context.Context, node *Node) stepOutcome {
 		return outcomeAborted
 	case ir.NodeRejected:
 		return outcomeRejected
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
+	case ir.NodeWaiting:
+		return outcomeWaiting
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeOnHold:
 		return outcomeNone
 	}
 	return outcomeNone

@@ -8,38 +8,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
+	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/chatstep"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
-var (
-	errManualStepNotApproval = errors.New("manual step is not an approval")
-	errManualStepHumanTask   = errors.New("human-task state requires the human-task completion API")
-	errManualStepChat        = errors.New("chat step waits for a message; end its chat before its approval")
-)
+var errManualStepHumanTask = errors.New("human-task state requires the human-task completion API")
 
 const manualStepRollbackTimeout = 10 * time.Second
-
-type manualStatusMutationError struct {
-	cause error
-}
-
-func (e *manualStatusMutationError) Error() string {
-	return e.cause.Error()
-}
-
-func (e *manualStatusMutationError) Unwrap() error {
-	return e.cause
-}
-
-func isManualStatusMutationError(err error) bool {
-	var mutationErr *manualStatusMutationError
-	return errors.As(err, &mutationErr)
-}
 
 func manualActionSubject(ctx context.Context) (name, id string) {
 	user, ok := auth.UserFromContext(ctx)
@@ -66,18 +49,12 @@ func (a *API) compareAndSwapManualStatus(
 	if mutationRef != targetRef {
 		options.RootDAGRun = mutationRef
 	}
-	wrappedMutate := func(latest *ir.DAGRunStatus) error {
-		if err := mutate(latest); err != nil {
-			return &manualStatusMutationError{cause: err}
-		}
-		return nil
-	}
 	return a.dagRunRepository.CompareAndSwapLatestAttemptStatus(
 		a.withEventContext(ctx),
 		targetRef,
 		status.AttemptID,
 		status.Status,
-		wrappedMutate,
+		mutate,
 		options,
 	)
 }
@@ -118,16 +95,27 @@ func (a *API) rollbackPushBack(
 	return nil
 }
 
-func requireApprovalNode(node *ir.Node, stepName string) error {
-	if node == nil || node.Step.HumanTask != nil {
-		return fmt.Errorf("%w: step %s is a human task", errManualStepHumanTask, stepName)
+// decideStep decides the approval gate of a step of a DAG-run, or of its sub
+// DAG-run subDAGRunID when that is set.
+func (a *API) decideStep(ctx context.Context, name, dagRunID, subDAGRunID, stepName string, decision dagrun.Decision) (chatstep.Result, error) {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return chatstep.Result{}, err
 	}
-	if node.Step.Approval == nil {
-		return fmt.Errorf("%w: step %s does not have approval configuration", errManualStepNotApproval, stepName)
+	target := chatstep.Target{Root: ir.NewDAGRunRef(name, dagRunID), SubDAGRunID: subDAGRunID, Step: stepName}
+	result, err := a.chatStepService(ctx).Decide(a.withEventContext(ctx), target, decision, chatActor(ctx))
+	_, refused := errors.AsType[dagrun.DecisionRefusal](err)
+	runText, stepText := fmt.Sprintf("dag-run ID %s not found for DAG %s", dagRunID, name), "DAG "+name
+	if subDAGRunID != "" {
+		runText, stepText = fmt.Sprintf("sub DAG-run ID %s not found", subDAGRunID), "sub DAG-run "+subDAGRunID
 	}
-	// The approval gate of a chat step opens when its chat ends.
-	if dagrun.ChatWaiting(node) {
-		return fmt.Errorf("%w: step %s", errManualStepChat, stepName)
+	switch {
+	case refused:
+		return result, badRequest("%s", err.Error())
+	case errors.Is(err, chatstep.ErrRunNotFound):
+		return result, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: runText}
+	case errors.Is(err, chatstep.ErrStepNotFound):
+		return result, &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound,
+			Message: fmt.Sprintf("step %s not found in %s", stepName, stepText)}
 	}
-	return nil
+	return result, chatActionError(err)
 }

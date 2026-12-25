@@ -5,17 +5,13 @@ package humantask
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -47,11 +43,14 @@ type PushBackResult struct {
 	// AlreadyPushedBack reports that identical feedback had already pushed
 	// the task back and the task has not opened again since.
 	AlreadyPushedBack bool
-	// ResumeRequested reports that the run was ready to resume after the
-	// push-back, whether this request queued the resume or a concurrent
-	// request queued it first.
+	// ResumeRequested reports that the run goes on: it took the push-back while
+	// it was running, or it was ready to resume after it, whether this request
+	// queued the resume or a concurrent request queued it first.
 	ResumeRequested bool
 	Queued          bool
+	// Running reports that the run took the push-back while it was running, and
+	// goes on.
+	Running bool
 }
 
 // PushBackQueueError reports a stored push-back whose DAG-run could not be
@@ -102,71 +101,32 @@ func (s *Service) PushBack(ctx context.Context, request PushBackRequest) (PushBa
 	if config == nil {
 		return PushBackResult{}, errorf(ErrorInvalid, "human task step %q does not declare with.push_back", request.StepID)
 	}
-	feedback, allowed, err := preparePushBack(target.dag, node, config, request.Input)
+	feedback, err := preparePushBack(target.dag, node, config, request.Input)
 	if err != nil {
 		return PushBackResult{}, err
 	}
-	if nodeCompleted(node) {
-		return PushBackResult{}, errorf(ErrorConflict, "human task step %q was already completed", request.StepID)
+	decision := dagrun.Decision{Outcome: dagrun.OutcomePushedBack, Inputs: feedback, ActorID: request.ByID}
+	updated, running, err := s.decide(ctx, target, decision, request.By, func(node *ir.Node) error {
+		switch {
+		case nodeCompleted(node):
+			return errorf(ErrorConflict, "human task step %q was already completed", request.StepID)
+		case ownPushBackPending(node):
+			return errAlreadyDecided
+		case node.Status != ir.NodeWaiting:
+			return nil
+		}
+		return checkExpectedIteration(request, node.ApprovalIteration)
+	})
+	repeated := errors.Is(err, errAlreadyDecided)
+	if err != nil && !repeated {
+		return PushBackResult{}, err
 	}
-	if ownPushBackPending(node) {
+	target = target.withStatus(updated)
+	if node, err = findNodeByID(updated.Nodes, request.StepID); err != nil {
+		return PushBackResult{}, err
+	}
+	if repeated {
 		return s.repeatPushBack(ctx, target, node, config, feedback, request)
-	}
-	if target.status.Status != ir.Waiting {
-		return PushBackResult{}, errorf(
-			ErrorConflict,
-			"DAG-run %s is not waiting (status: %s)",
-			target.ref,
-			target.status.Status,
-		)
-	}
-
-	at := s.Now().UTC().Format(time.RFC3339)
-	var iteration int
-	updated, swapped, err := s.DAGRunRepository.CompareAndSwapLatestAttemptStatus(
-		ctx,
-		target.ref,
-		target.status.AttemptID,
-		ir.Waiting,
-		func(latest *ir.DAGRunStatus) error {
-			latestNode, err := findNodeByID(latest.Nodes, request.StepID)
-			if err != nil {
-				return err
-			}
-			if nodeCompleted(latestNode) {
-				return errorf(ErrorConflict, "human task step %q was already completed", request.StepID)
-			}
-			if latestNode.Status != ir.NodeWaiting {
-				return errorf(
-					ErrorConflict,
-					"human task step %q is not waiting (status: %s)",
-					request.StepID,
-					latestNode.Status,
-				)
-			}
-			if err := checkExpectedIteration(request, latestNode.ApprovalIteration); err != nil {
-				return err
-			}
-			iteration, err = dagrun.ApplyPushBack(latest, latestNode, dagrun.PushBack{
-				TargetName:    config.RewindTo,
-				AllowedInputs: allowed,
-				Inputs:        feedback,
-				By:            request.By,
-				ByID:          request.ByID,
-				At:            at,
-			})
-			return err
-		}, persis.DAGRunCompareAndSwapOptions{},
-	)
-	if err != nil {
-		return PushBackResult{}, classifyMutationError("failed to push back human task", err)
-	}
-	if !swapped {
-		return PushBackResult{}, errorf(
-			ErrorConflict,
-			"DAG-run changed while pushing back human task %q; inspect its current status and retry",
-			request.StepID,
-		)
 	}
 
 	result := PushBackResult{
@@ -174,14 +134,19 @@ func (s *Service) PushBack(ctx context.Context, request PushBackRequest) (PushBa
 		DAGRunID:  updated.DAGRunID,
 		StepID:    request.StepID,
 		RewindTo:  config.RewindTo,
-		Iteration: iteration,
+		Iteration: node.ApprovalIteration,
 	}
-	return s.enqueuePushBackResume(ctx, target.withStatus(updated), result)
+	if running {
+		result.Running, result.ResumeRequested = true, true
+		return result, nil
+	}
+	return s.enqueuePushBackResume(ctx, target, result)
 }
 
 // repeatPushBack answers a push-back request for a task whose own push-back
-// has not run yet. Identical feedback only retries the queue, like a repeated
-// completion; different feedback conflicts with the stored push-back.
+// has not run yet. Identical feedback changes nothing, and queues a waiting run
+// that its queue does not have, like a repeated completion; different feedback
+// conflicts with the stored push-back.
 func (s *Service) repeatPushBack(
 	ctx context.Context,
 	target *target,
@@ -213,6 +178,10 @@ func (s *Service) repeatPushBack(
 		RewindTo:          config.RewindTo,
 		Iteration:         node.ApprovalIteration,
 		AlreadyPushedBack: true,
+	}
+	if target.status.Status == ir.Running {
+		result.Running, result.ResumeRequested = true, true
+		return result, nil
 	}
 	return s.enqueuePushBackResume(ctx, target, result)
 }
@@ -252,8 +221,7 @@ func ownPushBackPending(node *ir.Node) bool {
 // enqueuePushBackResume queues the resume a stored push-back needs. A queue
 // failure leaves the push-back stored and the resume pending.
 func (s *Service) enqueuePushBackResume(ctx context.Context, target *target, result PushBackResult) (PushBackResult, error) {
-	if !s.resumeAdmissionUnpublished(ctx, target.dag, target.status) &&
-		(target.status.Status != ir.Waiting || !pushBackResumeReady(target.status.Nodes)) {
+	if !s.resumeReady(ctx, target) {
 		return result, nil
 	}
 	result.ResumeRequested = true
@@ -325,45 +293,23 @@ func (s *Service) readLatestStatus(ctx context.Context, ref ir.DAGRunRef) (*ir.D
 	return latest, nil
 }
 
-// preparePushBack validates feedback against the push-back form and returns
-// the feedback values with the declared feedback property names.
+// preparePushBack validates feedback against the push-back form and returns the
+// feedback values.
 func preparePushBack(
 	dag *ir.DAG,
 	node *ir.Node,
 	config *ir.HumanTaskPushBackConfig,
 	input Input,
-) (map[string]string, []string, error) {
+) (map[string]string, error) {
 	result, err := spec.ValidateHumanTaskInputs(config.Form, input.Values, input.CoerceStrings)
 	if err != nil {
-		return nil, nil, errorf(ErrorInvalid, "invalid feedback for human task step %q: %v", node.Step.ID, err)
+		return nil, errorf(ErrorInvalid, "invalid feedback for human task step %q: %v", node.Step.ID, err)
 	}
 	if _, err := marshalOutputs(dag, result); err != nil {
-		return nil, nil, errorf(ErrorInvalid, "human task step %q: %v", node.Step.ID, err)
+		return nil, errorf(ErrorInvalid, "human task step %q: %v", node.Step.ID, err)
 	}
 	if err := dagrun.ValidatePushBackInputsSize(result.Outputs); err != nil {
-		return nil, nil, errorf(ErrorInvalid, "human task step %q: %v", node.Step.ID, err)
+		return nil, errorf(ErrorInvalid, "human task step %q: %v", node.Step.ID, err)
 	}
-	allowed, err := formPropertyNames(config.Form)
-	if err != nil {
-		return nil, nil, errorf(ErrorInternal, "human task step %q: %v", node.Step.ID, err)
-	}
-	return result.Outputs, allowed, nil
-}
-
-func formPropertyNames(form json.RawMessage) ([]string, error) {
-	if len(form) == 0 {
-		return nil, nil
-	}
-	var schema struct {
-		Properties map[string]json.RawMessage `json:"properties"`
-	}
-	if err := json.Unmarshal(form, &schema); err != nil {
-		return nil, fmt.Errorf("parse stored push-back form: %w", err)
-	}
-	names := make([]string, 0, len(schema.Properties))
-	for name := range schema.Properties {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names, nil
+	return result.Outputs, nil
 }

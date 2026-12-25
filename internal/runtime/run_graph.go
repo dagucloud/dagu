@@ -19,8 +19,10 @@ type stepOutcome int
 
 const (
 	// outcomeNone is the outcome of a step that has not ended, which includes
-	// one that waits for a person or for a retry.
+	// one that waits for a retry.
 	outcomeNone stepOutcome = iota
+	// outcomeWaiting is that of a step that ran and now waits for a person.
+	outcomeWaiting
 	// outcomePassed lets the steps after it run. The step succeeded, or the run
 	// continues past it because of continue_on, a retry, or the node list.
 	outcomePassed
@@ -81,6 +83,11 @@ func (s stepState) decided() bool {
 	return s.started || s.kept || s.ready || s.held || s.blockedBy != outcomeNone
 }
 
+// ended reports whether the step has ended, however it did.
+func (s stepState) ended() bool {
+	return s.outcome != outcomeNone && s.outcome != outcomeWaiting
+}
+
 // newRunGraph returns the graph of steps, where state holds the started and the
 // kept ones.
 func newRunGraph(steps map[int]graphStep, state map[int]stepState) *runGraph {
@@ -109,6 +116,15 @@ func newRunGraph(steps map[int]graphStep, state map[int]stepState) *runGraph {
 func (g *runGraph) hold(id int, held bool) {
 	g.held[id] = held
 	g.decideAll([]int{id})
+}
+
+// rewind makes steps that have ended, or wait, as if they had never started. The
+// steps after them have to be among them.
+func (g *runGraph) rewind(ids []int) {
+	for _, id := range ids {
+		g.state[id] = stepState{}
+	}
+	g.decideAll(g.order)
 }
 
 // requeue records that an ended step waits to run again. The steps that its end
@@ -180,7 +196,7 @@ func (g *runGraph) decide(id int) stepState {
 		case outcomePassed:
 		case outcomeNotRouted:
 			routing = true
-		case outcomeNone:
+		case outcomeNone, outcomeWaiting:
 			return stepState{}
 		case outcomeSkipped:
 			return step.skipped(outcome, nil)

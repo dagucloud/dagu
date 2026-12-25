@@ -1322,70 +1322,6 @@ steps:
 	})
 }
 
-// Approving one waiting step resumes the branches it unblocks even while a
-// step on an independent branch still waits for approval.
-func TestApproveDAGRunStepResumesIndependentBranch(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-
-	dagSpec := `type: graph
-steps:
-  - id: gate_a
-    run: "exit 0"
-    approval:
-      prompt: "Approve A"
-  - id: gate_b
-    run: "exit 0"
-    approval:
-      prompt: "Approve B"
-  - id: after_a
-    depends: [gate_a]
-    run: "exit 0"
-  - id: after_b
-    depends: [gate_b]
-    run: "exit 0"`
-
-	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "approval_independent_branches",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/approval_independent_branches/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-
-	waitForStoredDAGRunStatus(t, server, "approval_independent_branches", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "gate_a", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "gate_b", ir.NodeWaiting)
-	})
-
-	approveResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/approval_independent_branches/%s/steps/gate_a/approve", startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var approveBody api.ApproveDAGRunStep200JSONResponse
-	approveResp.Unmarshal(t, &approveBody)
-	require.True(t, approveBody.Resumed)
-
-	// The unblocked branch runs to completion while gate_b still waits.
-	waitForStoredDAGRunStatus(t, server, "approval_independent_branches", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "after_a", ir.NodeSucceeded) &&
-			hasNodeWithStatus(status, "gate_b", ir.NodeWaiting)
-	})
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/approval_independent_branches/%s/steps/gate_b/approve", startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-
-	waitForStoredDAGRunStatus(t, server, "approval_independent_branches", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
-}
-
 func TestCompleteHumanTask(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -1709,171 +1645,34 @@ steps:
 	})
 }
 
-// A push-back cannot resume while a failed step would re-run and another step
-// waits, so it stays stored. Approving the last waiting step must then queue
-// the resume like a human-task checkpoint instead of starting dagu retry.
-func TestApproveQueuesPendingHumanTaskPushBack(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.Queues = config.Queues{Enabled: true, Config: []config.QueueConfig{{Name: "human_task_push_back_approval", MaxActiveRuns: 1}}}
-	}))
-
-	dagSpec := `type: graph
-steps:
-  - id: lint
-    run: "exit 1"
-    continue_on:
-      failure: true
-  - id: gate
-    run: "exit 0"
-    approval:
-      prompt: "Approve"
-  - id: implement
-    run: "exit 0"
-  - id: review
-    depends: implement
-    action: human.task
-    with:
-      prompt: "Review"
-      push_back:
-        rewind_to: implement`
-
-	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
-		Name: "human_task_push_back_approval",
-		Spec: &dagSpec,
-	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/human_task_push_back_approval/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-
-	waitForStoredDAGRunStatus(t, server, "human_task_push_back_approval", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "lint", ir.NodeFailed) &&
-			hasNodeWithStatus(status, "gate", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "review", ir.NodeWaiting)
-	})
-
-	pushBackResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/human_task_push_back_approval/%s/human-tasks/review/push-back", startBody.DagRunId),
-		map[string]any{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var pushBackBody api.PushBackHumanTask200JSONResponse
-	pushBackResp.Unmarshal(t, &pushBackBody)
-	require.False(t, pushBackBody.ResumeRequested)
-
-	approveResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/human_task_push_back_approval/%s/steps/gate/approve", startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var approveBody api.ApproveDAGRunStep200JSONResponse
-	approveResp.Unmarshal(t, &approveBody)
-	require.True(t, approveBody.Resumed)
-
-	queued := waitForStoredDAGRunStatus(t, server, "human_task_push_back_approval", startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Queued
-	})
-	implement := requireNodeByName(t, queued, "implement")
-	require.Equal(t, ir.NodeNotStarted, implement.Status)
-	require.Equal(t, 1, implement.ApprovalIteration)
-}
-
-func TestManualStepActionsRejectWhileDAGRunIsRunning(t *testing.T) {
+// Only a decision settles a step that waits for one.
+func TestUpdateDAGRunStepStatusRejectsWaitingStep(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
-	startResumeQueue(t, server)
-	release := newHoldFile(t)
 
-	dagName := "approval_running_dag"
-	dagSpec := fmt.Sprintf(`type: graph
-steps:
+	dagName := "approval_status_update"
+	dagSpec := `steps:
   - name: wait-step
     run: "exit 0"
     approval:
-      prompt: "Please approve"
-  - name: long-step
-    run: |
-%s`, indentCommandBlock(holdUntilFileExistsCommand(release), 6))
-
-	_ = server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
+      prompt: "Please approve"`
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{
 		Name: dagName,
 		Spec: &dagSpec,
 	}).ExpectStatus(http.StatusCreated).Send(t)
-
-	startResp := server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{}).
-		ExpectStatus(http.StatusOK).Send(t)
-
 	var startBody api.ExecuteDAG200JSONResponse
-	startResp.Unmarshal(t, &startBody)
-	require.NotEmpty(t, startBody.DagRunId)
-
-	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Running &&
-			hasNodeWithStatus(status, "wait-step", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "long-step", ir.NodeRunning)
-	})
-
-	resp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/approve", dagName, startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var body api.ApproveDAGRunStep400JSONResponse
-	resp.Unmarshal(t, &body)
-	require.Contains(t, body.Message, "dag-run is not waiting for approval")
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/reject", dagName, startBody.DagRunId),
-		api.RejectStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/push-back", dagName, startBody.DagRunId),
-		api.PushBackStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	runningStatus := waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Running &&
-			hasNodeWithStatus(status, "wait-step", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "long-step", ir.NodeRunning)
-	})
-	waitStep := requireNodeByName(t, runningStatus, "wait-step")
-	require.Empty(t, waitStep.ApprovedAt)
-	require.Empty(t, waitStep.ApprovedBy)
-	require.Empty(t, waitStep.RejectedBy)
-	require.Empty(t, waitStep.RejectionReason)
-	require.Zero(t, waitStep.ApprovalIteration)
-	require.Empty(t, waitStep.PushBackHistory)
-
-	releaseHoldFile(t, release)
-	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "wait-step", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "long-step", ir.NodeSucceeded)
-	})
+	server.Client().Post("/api/v1/dags/"+dagName+"/start", api.ExecuteDAGJSONRequestBody{}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &startBody)
+	waiting := func(status *ir.DAGRunStatus) bool {
+		return status.Status == ir.Waiting && hasNodeWithStatus(status, "wait-step", ir.NodeWaiting)
+	}
+	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, waiting)
 
 	server.Client().Patch(
 		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/status", dagName, startBody.DagRunId),
 		api.UpdateDAGRunStepStatusJSONRequestBody{Status: api.NodeStatusSuccess},
 	).ExpectStatus(http.StatusBadRequest).Send(t)
-	waitingStatus := waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting && hasNodeWithStatus(status, "wait-step", ir.NodeWaiting)
-	})
-	require.Equal(t, ir.NodeWaiting, requireNodeByName(t, waitingStatus, "wait-step").Status)
-
-	approveResp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/steps/wait-step/approve", dagName, startBody.DagRunId),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusOK).Send(t)
-
-	var approveBody api.ApproveDAGRunStep200JSONResponse
-	approveResp.Unmarshal(t, &approveBody)
-	require.True(t, approveBody.Resumed)
-
-	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Succeeded
-	})
+	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, waiting)
 }
 
 func TestManualSubDAGStepActionsRejectWhileRootDAGRunIsRunning(t *testing.T) {
@@ -1997,12 +1796,12 @@ steps:
 
 	var approveBody api.ApproveSubDAGRunStep200JSONResponse
 	approveResp.Unmarshal(t, &approveBody)
-	require.False(t, approveBody.Resumed)
+	require.True(t, approveBody.Resumed)
 
-	// Child approvals remain waiting until every manual gate is resolved.
+	// The steps after the approved one run while the other branch still waits.
 	waitForStoredSubDAGRunStatus(t, server, rootRef, subDAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting && hasNodeWithStatus(status, "child-wait", ir.NodeSucceeded) &&
-			hasNodeWithStatus(status, "other-wait", ir.NodeWaiting) && hasNodeWithStatus(status, "after-child", ir.NodeNotStarted)
+		return status.Status == ir.Waiting && hasNodeWithStatus(status, "after-child", ir.NodeSucceeded) &&
+			hasNodeWithStatus(status, "other-wait", ir.NodeWaiting)
 	})
 	approveResp = server.Client().Post(
 		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/other-wait/approve", dagName, startBody.DagRunId, subDAGRunID),

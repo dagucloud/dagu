@@ -18,8 +18,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A checkpoint resume must preserve a partial ancestor and completed manual
-// gates through the real API and a subprocess built from the current source.
+// Each resume of a checkpoint must preserve a partial ancestor and completed
+// manual gates through the real API and a subprocess built from the current
+// source.
 func TestChildResumePartial(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
@@ -116,12 +117,13 @@ steps:
 		return body
 	}
 
-	require.False(t, approve("gate").Resumed)
+	// The steps after gate go on while other waits.
+	require.True(t, approve("gate").Resumed)
 	waitForStoredSubDAGRunStatus(t, server, rootRef, subDAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
 		return status.Status == ir.Waiting && hasNodeWithStatus(status, "each", ir.NodePartiallySucceeded) &&
 			hasNodeWithStatus(status, "gate", ir.NodeSucceeded) &&
 			hasNodeWithStatus(status, "other", ir.NodeWaiting) &&
-			hasNodeWithStatus(status, "after", ir.NodeNotStarted)
+			hasNodeWithStatus(status, "after", ir.NodeSucceeded)
 	})
 	require.Equal(t, "run\n", readChildResumeMarker(t, filepath.Join(markerDir, "foreach-a.out")))
 	require.Equal(t, "run\n", readChildResumeMarker(t, filepath.Join(markerDir, "foreach-b.out")))

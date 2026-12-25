@@ -154,12 +154,10 @@ type PushBack struct {
 // its own previous stdout. The new iteration exceeds the iteration of the
 // source and of every reset step, and is returned.
 func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, error) {
-	target := nodeByStepName(status.Nodes, pb.TargetName)
-	if target == nil {
+	rewound := rewoundNodes(status.Nodes, pb.TargetName)
+	if len(rewound) == 0 {
 		return 0, fmt.Errorf("push-back target step %s does not exist", pb.TargetName)
 	}
-
-	rewound := append([]*ir.Node{target}, dependentNodes(status.Nodes, pb.TargetName)...)
 	iteration := source.ApprovalIteration
 	for _, node := range rewound {
 		iteration = max(iteration, node.ApprovalIteration)
@@ -188,16 +186,45 @@ func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, 
 			// Reset again before it ran again: its last stdout is still current.
 			previousStdout = node.PushBackPreviousStdout
 		}
-		// What the rewound attempt spent on models stays: the run spent it.
-		modelUsage, hold := node.ModelUsage, node.Hold
-		*node = *ir.NewNodeFromStep(node.Step)
-		node.ModelUsage, node.Hold = modelUsage, hold
+		resetNode(node)
 		node.ApprovalIteration = iteration
 		node.PushBackInputs = maps.Clone(inputs)
 		node.PushBackHistory = ClonePushBackHistory(history)
 		node.PushBackPreviousStdout = previousStdout
 	}
 	return iteration, nil
+}
+
+// rewoundNodes returns the steps that a push-back to stepName resets, or none when
+// that step does not exist.
+func rewoundNodes(nodes []*ir.Node, stepName string) []*ir.Node {
+	target := nodeByStepName(nodes, stepName)
+	if target == nil {
+		return nil
+	}
+	return append([]*ir.Node{target}, dependentNodes(nodes, stepName)...)
+}
+
+// ReopenBlocked resets the steps after stepName that its end kept from running,
+// so that they follow when it runs again.
+func ReopenBlocked(status *ir.DAGRunStatus, stepName string) {
+	for _, node := range dependentNodes(status.Nodes, stepName) {
+		if node.Status == ir.NodeAborted {
+			resetNode(node)
+		}
+	}
+}
+
+// resetNode resets node for another execution. The run still spent what it spent
+// on models, a person still has to release a held step, and the latest feedback
+// still applies.
+func resetNode(node *ir.Node) {
+	previous := *node
+	*node = *ir.NewNodeFromStep(node.Step)
+	node.ModelUsage, node.Hold = previous.ModelUsage, previous.Hold
+	node.ApprovalIteration = previous.ApprovalIteration
+	node.PushBackInputs, node.PushBackHistory = previous.PushBackInputs, previous.PushBackHistory
+	node.PushBackPreviousStdout = previous.PushBackPreviousStdout
 }
 
 // RevertPushBack restores in latest every step that differs between original,

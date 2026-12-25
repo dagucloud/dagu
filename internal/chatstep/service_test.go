@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -278,19 +279,7 @@ func TestHoldMeetsPark(t *testing.T) {
 			f := newFixture(t)
 			nodes := chatNodes(nil)
 			nodes[0].Status, nodes[0].Hold = ir.NodeOnHold, &ir.StepHold{By: "bob", At: "2026-12-20T00:00:00Z"}
-			status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
-			status.Status = ir.Running
-			f.write(t, rootRef, ir.DAGRunRef{}, status)
-			f.service.Owner = parkingOwner(func() {
-				attempt, err := persis.NewRunStateStore(f.repo, f.attempt(t, rootRef, ir.DAGRunRef{})).
-					BeginAttempt(t.Context(), runstate.BeginAttemptRequest{RunID: rootRef.ID})
-				require.NoError(t, err)
-				require.NoError(t, attempt.Open(t.Context()))
-				parked := *status
-				parked.Status = ir.Waiting
-				require.NoError(t, attempt.RecordStatus(t.Context(), parked))
-				require.NoError(t, attempt.Close(t.Context()))
-			})
+			f.writeParkingRun(t, nodes)
 			step := planStep
 			if held {
 				step = nextStep
@@ -321,6 +310,84 @@ func TestHoldMeetsPark(t *testing.T) {
 			assert.Equal(t, chatstep.AuditRelease, f.audits[0].action)
 		})
 	}
+}
+
+// gateNodes returns two waiting approval gates, plan and other, with the step next
+// after plan.
+func gateNodes() []*ir.Node {
+	nodes := chatNodes(&ir.ApprovalConfig{})
+	nodes[0].Step.Chat = false
+	other := ir.Step{Name: "other", Approval: &ir.ApprovalConfig{}}
+	return append(nodes, &ir.Node{Step: other, Status: ir.NodeWaiting})
+}
+
+// A decision that meets the end of a run is refused by the run and applied to the
+// parked one, once.
+func TestDecideMeetsPark(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []dagrun.Outcome{dagrun.OutcomeApproved, dagrun.OutcomeRejected, dagrun.OutcomePushedBack} {
+		t.Run(string(outcome), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.writeParkingRun(t, gateNodes())
+			target := chatstep.Target{Root: rootRef, Step: planStep}
+
+			result, err := f.service.Decide(t.Context(), target, dagrun.Decision{Outcome: outcome}, alice)
+			require.NoError(t, err)
+
+			stored, err := f.attempt(t, rootRef, ir.DAGRunRef{}).ReadStatus(t.Context())
+			require.NoError(t, err)
+			require.Len(t, stored.Answers, 1)
+			assert.Equal(t, dagrun.RefusedWaiting, stored.Answers[0].Reason)
+			require.Len(t, f.audits, 1)
+			_, err = f.service.Decide(t.Context(), target, dagrun.Decision{Outcome: outcome}, alice)
+			require.ErrorContains(t, err, "is not waiting for approval")
+			require.Len(t, f.audits, 1)
+
+			details := map[string]any{"dag_name": rootRef.Name, "dag_run_id": rootRef.ID, "step_name": planStep, "resumed": true}
+			switch outcome { //nolint:exhaustive // The others are decided above.
+			case dagrun.OutcomeApproved:
+				assert.Equal(t, ir.NodeSucceeded, stored.Nodes[0].Status)
+				assert.Equal(t, audited{action: chatstep.AuditApprove, details: details}, f.audits[0])
+			case dagrun.OutcomeRejected:
+				delete(details, "resumed")
+				assert.Equal(t, ir.Rejected, stored.Status)
+				assert.False(t, result.Resumed)
+				assert.Empty(t, f.resumer.calls)
+				assert.Equal(t, audited{action: chatstep.AuditReject, details: details}, f.audits[0])
+				return
+			case dagrun.OutcomePushedBack:
+				details["approval_iteration"] = 1
+				assert.Equal(t, ir.NodeNotStarted, stored.Nodes[0].Status)
+				assert.Equal(t, 1, result.Iteration)
+				assert.Equal(t, audited{action: chatstep.AuditPushBack, details: details}, f.audits[0])
+			}
+			assert.True(t, result.Resumed)
+			assert.Equal(t, []string{"run " + rootRef.String()}, f.resumer.calls)
+		})
+	}
+}
+
+// Two people decide two gates at once, and the resume of one takes both.
+func TestDecideCarried(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	status := f.writeRun(t, rootRef, ir.DAGRunRef{}, gateNodes())
+	f.resumer.err = queue.ErrRetryStaleLatest
+	f.resumer.before = func() {
+		latest, err := f.attempt(t, rootRef, ir.DAGRunRef{}).ReadStatus(t.Context())
+		require.NoError(t, err)
+		latest.Status = ir.Running
+		f.write(t, rootRef, ir.DAGRunRef{}, latest)
+	}
+
+	result, err := f.service.Decide(t.Context(), chatstep.Target{Root: rootRef, Step: planStep},
+		dagrun.Decision{Outcome: dagrun.OutcomeApproved}, alice)
+	require.NoError(t, err)
+	assert.True(t, result.Resumed)
+	assert.NoError(t, result.ResumeError)
+	assert.Equal(t, ir.NodeWaiting, status.Nodes[2].Status)
+	assert.Equal(t, ir.NodeSucceeded, f.node(t, rootRef, ir.DAGRunRef{}).Status)
 }
 
 // A run that cannot be resumed gets its step back as it was, waiting for a
@@ -488,6 +555,7 @@ func newFixture(t *testing.T) *fixture {
 		DAGRunRepository: f.repo,
 		ProcRepository:   deadProcesses{},
 		Resumer:          f.resumer,
+		Owner:            parkingOwner(func() {}),
 		Audit: func(_ context.Context, action string, details map[string]any) {
 			f.audits = append(f.audits, audited{action: action, details: details})
 		},
@@ -512,6 +580,25 @@ func (f *fixture) writeRun(t *testing.T, ref, root ir.DAGRunRef, nodes []*ir.Nod
 	}
 	writeStatus(t, attempt, status)
 	return status
+}
+
+// writeParkingRun records a running DAG-run rootRef with nodes, which parks when a
+// command arrives.
+func (f *fixture) writeParkingRun(t *testing.T, nodes []*ir.Node) {
+	t.Helper()
+	status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
+	status.Status = ir.Running
+	f.write(t, rootRef, ir.DAGRunRef{}, status)
+	f.service.Owner = parkingOwner(func() {
+		attempt, err := persis.NewRunStateStore(f.repo, f.attempt(t, rootRef, ir.DAGRunRef{})).
+			BeginAttempt(t.Context(), runstate.BeginAttemptRequest{RunID: rootRef.ID})
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(t.Context()))
+		parked := *status
+		parked.Status = ir.Waiting
+		require.NoError(t, attempt.RecordStatus(t.Context(), parked))
+		require.NoError(t, attempt.Close(t.Context()))
+	})
 }
 
 // keepTurn keeps a turn of the agent conversation of step in the DAG-run of
@@ -587,11 +674,16 @@ type fakeResumer struct {
 	err   error
 	// undo is the undo of the last resume.
 	undo chatstep.Undo
+	// before, when set, is called before a resume returns err.
+	before func()
 }
 
 func (r *fakeResumer) ResumeRun(_ context.Context, ref ir.DAGRunRef, _ *ir.DAGRunStatus, action chatstep.TakenAction) error {
 	r.calls = append(r.calls, "run "+ref.String())
 	r.undo = action.Undo
+	if r.before != nil {
+		r.before()
+	}
 	return r.err
 }
 

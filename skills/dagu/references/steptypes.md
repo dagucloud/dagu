@@ -204,7 +204,7 @@ Pass the values a child needs in `with.params`. With `default_execution_mode: lo
 
 ## Approval Gates
 
-An `approval:` gate pauses a step after its execution until an operator approves, rejects, or pushes it back. In a root run, approving a gate resumes ready dependent steps while independent manual steps remain waiting, provided no failed, aborted, rejected, or retrying step would be re-run. Steps with build inputs do not by themselves trigger a resume while other manual steps wait.
+An `approval:` gate pauses a step after its execution until an operator approves, rejects, or pushes it back. It can be decided while other steps of the run still run, and the run goes on with what the decision allows. A waiting run resumes as soon as a step can start, while other steps keep waiting. A resume never runs failed, aborted, or rejected steps of other branches again: the run ends `failed` if a branch failed, and only a retry runs that branch again. Steps with build inputs do not by themselves trigger a resume while other manual steps wait. A push-back during a run is refused while a step that it would run again is still running, or for a build step. A run on a worker and an agent DAG take decisions only once they wait, and a queued run refuses them until it runs or waits. Rejecting ends a waiting run at once; in a running run, the other branches finish first.
 
 Root approvals, push-backs, agent interaction responses, and agent-session restarts resume directly unless the run belongs to an enabled global queue. Global queues require a running scheduler. For queued local managed OpenCode sessions, use `dagu start-all` so the server and scheduler share the session host. Standalone API servers resume unqueued local runs using their own session host; distributed runs retain their owning worker. The API's `resumed: true` indicates an accepted resume, not that execution has started.
 
@@ -212,7 +212,7 @@ Approvals remain saved if resume admission fails. The approval endpoint returns 
 
 A chat step's gate opens when its chat ends; see Chat Steps, ask_user, And Conversations.
 
-Child approvals and agent interaction responses resume only after every waiting step in the child is resolved. Independent branch resumption is supported only for root runs.
+Child approvals and agent interaction responses resume by the same rule. A child run that waits while its root still runs takes a decision only once the root waits too.
 
 ## human.task
 
@@ -287,7 +287,7 @@ dagu human-task complete --run-id=<run-id> --step=review --input window=morning 
 
 Use `--inputs-json` instead of repeated `--input` flags when input types must be preserved exactly.
 
-Completing a human task resumes the run when it unblocks a step or no other step is waiting. A distributed run is re-queued, so its scheduler must be running.
+A task can be completed or pushed back while other steps of the run still run, with the limits of an approval gate for a run on a worker, an agent DAG, and a queued run. Completing a human task in a waiting run resumes it when a step can start or no other step is waiting. A distributed run is re-queued, so its scheduler must be running.
 
 Add `with.push_back` when the reviewer may request changes instead of completing:
 
@@ -316,7 +316,7 @@ steps:
 
 - `rewind_to` is required and must name a step the task depends on directly or transitively, by `id` or `name`. It cannot be the task itself.
 - `form` is optional and follows the `with.form` rules, but `additionalProperties` must stay `false`. Feedback properties never become step outputs.
-- A push-back resets `rewind_to` and every step that depends on it directly or transitively, including the task and, in `type: build` DAGs, steps that consume its output paths. The run is queued again when no other step is waiting, or when the rewind target can run, declares no build inputs, and no step is failed, aborted, rejected, or retrying. Otherwise it keeps waiting until those steps are resolved.
+- A push-back resets `rewind_to` and every step that depends on it directly or transitively, including the task and, in `type: build` DAGs, steps that consume its output paths. A running run goes on at once. A waiting run is queued again when a step can start or no other step is waiting, and otherwise keeps waiting. Failed steps of other branches do not matter.
 - Rewound steps receive `DAG_PUSHBACK`, `DAG_PUSHBACK_ITERATION`, `${context.pushback.iteration}`, and one environment variable per feedback property, even approval steps whose `approval.input` does not list it. `harness.run` and `chat.completion` also get the feedback in their prompt.
 - Feedback is limited to 16 KiB as JSON because it is passed as environment variables. `DAG_PUSHBACK` keeps the most recent history entries that fit in 30 KiB.
 - The task then opens again with its prompt re-resolved. It can be completed or pushed back again.

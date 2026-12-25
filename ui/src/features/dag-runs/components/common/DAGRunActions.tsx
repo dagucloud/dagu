@@ -224,7 +224,8 @@ function DAGRunActions({
     };
   }, [client, dagRun?.dagRunId, isRetryModal, name, remoteNode]);
 
-  const { isWaiting, waitingApprovalNodes } = getManualActionState(dagRun);
+  const { isWaiting, takesDecisions, waitingApprovalNodes } =
+    getManualActionState(dagRun);
   const waitingApprovalStepName = waitingApprovalNodes[0]?.step.name;
   const hasWaitingApprovals = Boolean(waitingApprovalStepName);
   // The reject dialog goes away with its approval and must not open by itself
@@ -299,7 +300,7 @@ function DAGRunActions({
   // Determine which buttons should be enabled based on current status and root level
   const buttonState = {
     terminate: terminateAction !== 'none',
-    reject: isRootLevel && isWaiting && hasWaitingApprovals,
+    reject: isRootLevel && takesDecisions && hasWaitingApprovals,
     retry: retryEligible && !dagRun?.retryDisabled && !dagDisabled,
     dequeue: isRootLevel && dagRun?.status === Status.Queued,
   };
@@ -323,7 +324,7 @@ function DAGRunActions({
         className={`flex items-center ${displayMode === 'full' ? 'space-x-2' : 'space-x-1'}`}
       >
         {/* Reject Button */}
-        {isWaiting &&
+        {takesDecisions &&
           hasWaitingApprovals &&
           !(hideUnavailable && !buttonState.reject) && (
             <Tooltip>

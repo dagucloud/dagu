@@ -6,7 +6,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -559,15 +558,6 @@ func (a *API) launchEditRetryDAGRun(ctx context.Context, plan *editRetryPlan) (q
 		targetNodes: plan.sourceStatus.TargetNodes,
 		nodeList:    plan.sourceStatus.NodeList,
 	})
-}
-
-func cloneStringMap(src map[string]string) map[string]string {
-	if len(src) == 0 {
-		return nil
-	}
-	dst := make(map[string]string, len(src))
-	maps.Copy(dst, src)
-	return dst
 }
 
 func editRetryPreviewSteps(dag *ir.DAG) []api.Step {

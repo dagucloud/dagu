@@ -203,7 +203,7 @@ func TestConcurrentAdmissionRecovery(t *testing.T) {
 		wg.Go(func() {
 			service := &Service{
 				DAGRunRepository: testutil.NewFileDAGRunRepository(history, persis.DAGRunRepositoryOptions{}),
-				QueueStore:       store.NewQueueStore(file.NewCollection(queueDir)), ProcRepository: serviceProcRepository{},
+				QueueStore:       store.NewQueueStore(file.NewCollection(queueDir)), ProcRepository: serviceProcRepository{}, Owner: serviceOwner{},
 			}
 			var result Result
 			var err error
@@ -313,6 +313,7 @@ func TestAdmissionProcessExit(t *testing.T) {
 		service := &Service{
 			DAGRunRepository: testutil.NewFileDAGRunRepository(filepath.Join(root, "history"), persis.DAGRunRepositoryOptions{}),
 			QueueStore:       store.NewQueueStore(&exitingQueueCollection{Collection: file.NewCollection(filepath.Join(root, "queue"))}),
+			Owner:            serviceOwner{},
 		}
 		_, err := service.Complete(t.Context(), CompleteRequest{
 			DAGName: "deploy", DAGRunID: "run-1", StepID: "review", Input: Input{Values: map[string]any{}},
@@ -592,6 +593,13 @@ func TestCompleteResumesUnblockedBranch(t *testing.T) {
 			waitingHumanTaskNode("Other"),
 			stepNode("after", ir.NodeNotStarted, "Review", "ok", "side"),
 		)},
+		// Only a retry runs a step again that has ended.
+		{name: "failed step elsewhere", nodes: []*ir.Node{
+			waitingHumanTaskNode("Other"),
+			stepNode("lint", ir.NodeFailed),
+			stepNode("deploy", ir.NodeAborted, "lint"),
+			stepNode("after", ir.NodeNotStarted, "Review"),
+		}},
 		// mid is not routed once Review completes, which lets join run.
 		{name: "joins picked route after a step not routed", nodes: append(routedBranches(),
 			waitingHumanTaskNode("Other"),
@@ -628,9 +636,10 @@ func TestCompleteKeepsWaitingWhenNoStepIsReady(t *testing.T) {
 		}},
 		// Build inputs can add producer edges that the stored status does not record.
 		{name: "build inputs", nodes: []*ir.Node{waitingHumanTaskNode("Other"), buildConsumer}},
-		// Agent DAG steps declare no dependencies.
-		{name: "no dependencies", nodes: []*ir.Node{
+		// The steps of an agent DAG declare no dependencies.
+		{name: "agent DAG", nodes: []*ir.Node{
 			waitingHumanTaskNode("Other"),
+			stepNode(ir.AgentStepName, ir.NodeNotStarted),
 			stepNode("next", ir.NodeNotStarted),
 		}},
 		// The resumed attempt would only mark the step skipped.
@@ -644,16 +653,10 @@ func TestCompleteKeepsWaitingWhenNoStepIsReady(t *testing.T) {
 			waitingHumanTaskNode("Other"),
 			stepNode("after", ir.NodeNotStarted, "Review", "side"),
 		)},
-		// Every resume re-runs failed steps, so they run once after the last task.
-		{name: "failed step elsewhere", nodes: []*ir.Node{
+		{name: "after a failed step", nodes: []*ir.Node{
 			waitingHumanTaskNode("Other"),
 			stepNode("lint", ir.NodeFailed),
-			stepNode("after", ir.NodeNotStarted, "Review"),
-		}},
-		{name: "aborted step elsewhere", nodes: []*ir.Node{
-			waitingHumanTaskNode("Other"),
-			stepNode("lint", ir.NodeAborted),
-			stepNode("after", ir.NodeNotStarted, "Review"),
+			stepNode("after", ir.NodeNotStarted, "Review", "lint"),
 		}},
 	}
 	for _, tt := range tests {
@@ -739,51 +742,6 @@ func TestResumePendingUntilUnblockedStepRuns(t *testing.T) {
 	_, err = fixture.service.Resume(t.Context(), fixture.dag.Name, fixture.status.DAGRunID)
 	require.Error(t, err)
 	assert.Equal(t, ErrorConflict, KindOf(err))
-}
-
-// Approving a step resumes the branches it unblocks even while another manual
-// step keeps waiting, unless the resume would re-run a retryable step.
-func TestUnblockedNodeReady(t *testing.T) {
-	tests := []struct {
-		name  string
-		nodes []*ir.Node
-		want  bool
-	}{
-		{name: "approved gate unblocks dependent", want: true, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-			stepNode("after", ir.NodeNotStarted, "gate"),
-		}},
-		{name: "dependent still blocked", want: false, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-			stepNode("after", ir.NodeNotStarted, "Approval"),
-		}},
-		{name: "nothing to run", want: false, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-		}},
-		// Every resume re-runs failed steps, so they run once after the last
-		// manual step resolves instead of once per approval.
-		{name: "failed step elsewhere", want: false, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-			stepNode("lint", ir.NodeFailed),
-			stepNode("after", ir.NodeNotStarted, "gate"),
-		}},
-		{name: "partially succeeded step elsewhere", want: true, nodes: []*ir.Node{
-			{Step: ir.Step{ID: "gate", Name: "gate", Approval: &ir.ApprovalConfig{}}, Status: ir.NodeSucceeded},
-			waitingApprovalNode(),
-			stepNode("lint", ir.NodePartiallySucceeded),
-			stepNode("after", ir.NodeNotStarted, "gate"),
-		}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, UnblockedNodeReady(&ir.DAGRunStatus{Status: ir.Waiting, Nodes: tt.nodes}))
-		})
-	}
-	assert.False(t, UnblockedNodeReady(nil))
 }
 
 func TestCompleteEnqueuesRemoteResume(t *testing.T) {
@@ -941,6 +899,7 @@ func newServiceFixture(t *testing.T, form json.RawMessage) *serviceFixture {
 			DAGRunRepository: persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{}),
 			QueueStore:       queue,
 			ProcRepository:   serviceProcRepository{},
+			Owner:            serviceOwner{},
 			Now:              func() time.Time { return now },
 		},
 	}
@@ -1109,4 +1068,13 @@ func (s *serviceQueueStore) Enqueue(_ context.Context, _ string, _ queue.QueuePr
 	}
 	s.enqueued = append(s.enqueued, ref)
 	return nil
+}
+
+// serviceOwner is the owner of runs that no process runs.
+type serviceOwner struct{}
+
+func (serviceOwner) RingRun(context.Context, ir.DAGRunRef) error { return nil }
+
+func (serviceOwner) ResolveRootStatus(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus {
+	return status
 }

@@ -6,12 +6,14 @@ package chatstep
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 )
 
 // Audit actions of SetHold, with the prefix "sub_" for a sub DAG-run.
@@ -20,13 +22,8 @@ const (
 	AuditRelease = "dag_step_release"
 )
 
-// holdAnswerTimeout is how long SetHold waits for the answer of a running
-// DAG-run. It covers a lost bell, after which the run looks at its control log
-// every five seconds.
-const holdAnswerTimeout = 7 * time.Second
-
 // ErrPending reports that a running DAG-run has not answered in time. It can
-// still hold or release the step.
+// still hold, release, or decide the step.
 var ErrPending = errors.New("the run has not answered yet and may still do this, so check it before trying again")
 
 const (
@@ -51,78 +48,92 @@ type runOwner interface {
 // itself. A waiting one is changed in the store, and resumes when a release lets
 // a step run.
 func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Actor) (Result, error) {
-	// A caller that leaves must not hide whether the run took the command.
-	answerCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), holdAnswerTimeout)
-	defer cancel()
-	for {
-		cmd, err := dagrun.NewHoldCommand(target.Step, held, by.Name, s.now())
-		if err != nil {
-			return Result{}, err
-		}
-		act := holdAction(cmd, held)
-		attempt, status, err := s.findHoldable(ctx, target)
-		if err != nil {
-			return Result{}, err
-		}
-		if status.Status == ir.Waiting {
-			return s.apply(ctx, target, act)
-		}
-		answer, err := s.DAGRunRepository.SubmitStepCommand(answerCtx, attempt, cmd, func() error {
-			return s.Owner.RingRun(answerCtx, status.DAGRun())
-		})
-		switch {
-		case errors.Is(err, dagrun.ErrStepsEnded):
-			// A run that waits next still runs its on_wait handler.
-		case errors.Is(err, dagrun.ErrCommandPending):
-			s.audit(ctx, target, act, false)
-			return Result{}, ErrPending
-		case errors.Is(err, dagrun.ErrCommandUnsupported) || answer.Reason == dagrun.RefusedUnsupported:
-			return Result{}, errHoldOldOwner
-		case err != nil:
-			return Result{}, err
-		case answer.Verdict == ir.CommandApplied:
-			s.audit(ctx, target, act, false)
-			return Result{}, nil
-		case answer.Reason == dagrun.RefusedStarted:
-			return Result{}, errHoldStarted
-		case answer.Reason == dagrun.RefusedStopping:
-			return Result{}, errHoldStopping
-		}
-		// The run waits or has ended, or is about to.
-		select {
-		case <-time.After(s.pollInterval()):
-		case <-answerCtx.Done():
-			return Result{}, errHoldFinishing
-		}
+	var parked *Result
+	err := s.DAGRunRepository.ChangeStep(ctx, persis.StepChange{
+		Find: func(ctx context.Context) (dagrun.Attempt, *ir.DAGRunStatus, error) {
+			return s.findHoldable(ctx, target)
+		},
+		Command: func(*ir.DAGRunStatus) (dagrun.Command, error) {
+			return dagrun.NewHoldCommand(target.Step, held, by.Name, s.now())
+		},
+		Ring: s.Owner.RingRun,
+		Parked: func(_ *ir.DAGRunStatus, cmd dagrun.Command) (bool, error) {
+			result, err := s.apply(ctx, target, holdAction(cmd, held))
+			parked = &result
+			return true, err
+		},
+	})
+	act := holdAction(dagrun.Command{}, held)
+	refused, isRefused := errors.AsType[*dagrun.RefusedError](err)
+	switch {
+	case parked != nil:
+		return *parked, err
+	case errors.Is(err, dagrun.ErrCommandPending):
+		s.audit(ctx, target, act, false)
+		return Result{}, ErrPending
+	case errors.Is(err, dagrun.ErrCommandUnsupported):
+		return Result{}, errHoldOldOwner
+	case isRefused:
+		return Result{}, holdRefusal(refused.Reason)
+	case err != nil:
+		return Result{}, err
 	}
+	s.audit(ctx, target, act, false)
+	return Result{}, nil
+}
+
+func holdRefusal(reason string) error {
+	switch reason {
+	case dagrun.RefusedUnsupported:
+		return errHoldOldOwner
+	case dagrun.RefusedStarted:
+		return errHoldStarted
+	case dagrun.RefusedStopping:
+		return errHoldStopping
+	}
+	return errHoldFinishing
+}
+
+// ownedRun is the DAG-run of a target.
+type ownedRun struct {
+	attempt dagrun.Attempt
+	status  *ir.DAGRunStatus
+	// storageRoot is the DAG-run whose storage holds it (see findAttempt), and root
+	// the status of that when it is another one.
+	storageRoot ir.DAGRunRef
+	root        *ir.DAGRunStatus
+}
+
+// findOwned returns the DAG-run of target in its latest attempt, and checks that
+// the caller may act on it, and on its root if needsRoot is set.
+func (s *Service) findOwned(ctx context.Context, target Target, needsRoot bool) (run ownedRun, err error) {
+	if run.attempt, run.storageRoot, err = s.findAttempt(ctx, target); err != nil {
+		return run, err
+	}
+	if run.status, err = run.attempt.ReadStatusUncached(ctx); err != nil {
+		return run, fmt.Errorf("read DAG-run status: %w", err)
+	}
+	if err := s.authorize(ctx, run.status); err != nil {
+		return run, err
+	}
+	if run.storageRoot == run.status.DAGRun() {
+		run.status = s.Owner.ResolveRootStatus(ctx, run.attempt, run.status)
+		return run, nil
+	}
+	if run.root, err = s.readStatus(ctx, target.Root); err == nil && needsRoot {
+		err = s.authorize(ctx, run.root)
+	}
+	return run, err
 }
 
 // findHoldable returns the latest attempt of the running or waiting DAG-run of
-// target and its status, and checks that the caller may act on it and that its
-// steps can be held.
+// target and its status, and checks that its steps can be held.
 func (s *Service) findHoldable(ctx context.Context, target Target) (dagrun.Attempt, *ir.DAGRunStatus, error) {
-	attempt, storageRoot, err := s.findAttempt(ctx, target)
+	run, err := s.findOwned(ctx, target, true)
 	if err != nil {
 		return nil, nil, err
 	}
-	status, err := attempt.ReadStatusUncached(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := s.authorize(ctx, status); err != nil {
-		return nil, nil, err
-	}
-	if storageRoot == status.DAGRun() {
-		status = s.Owner.ResolveRootStatus(ctx, attempt, status)
-	} else {
-		root, err := s.readStatus(ctx, target.Root)
-		if err != nil {
-			return nil, nil, err
-		}
-		if err := s.authorize(ctx, root); err != nil {
-			return nil, nil, err
-		}
-	}
+	status := run.status
 	node, err := findNode(status, target.Step)
 	switch {
 	case err != nil:
@@ -136,7 +147,7 @@ func (s *Service) findHoldable(ctx context.Context, target Target) (dagrun.Attem
 	case slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Step.Name == ir.AgentStepName }):
 		return nil, nil, errHoldAgent
 	}
-	return attempt, status, nil
+	return run.attempt, status, nil
 }
 
 // holdAction returns the action of cmd, which holds or releases a step, on a
@@ -145,7 +156,7 @@ func holdAction(cmd dagrun.Command, held bool) action {
 	act := action{
 		audit: AuditRelease,
 		check: func(*ir.Node) error { return nil },
-		apply: func(node *ir.Node) error {
+		apply: func(_ *ir.DAGRunStatus, node *ir.Node) error {
 			hold, refusal := cmd.Hold(node.Hold, node.Status != ir.NodeNotStarted)
 			if refusal != "" {
 				return errHoldStarted
@@ -157,8 +168,8 @@ func holdAction(cmd dagrun.Command, held bool) action {
 			return nil
 		},
 		whenReady: true,
-		resume: func(target Target, status *ir.DAGRunStatus, _ *ir.Node) bool {
-			return !held && canContinue(target, status)
+		resume: func(status *ir.DAGRunStatus, _ *ir.Node) bool {
+			return !held && rerun.CanContinue(status)
 		},
 	}
 	if held {

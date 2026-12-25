@@ -189,7 +189,7 @@ Every operation of today is one of them:
 | Retry a step, live or finished | `rerun` |
 | Approve, complete a task, set a status, end a chat | `settle` |
 | Reject | `settle` as rejected |
-| Push back | `rerun` with input, including later steps |
+| Push back | `settle` as pushed back, which runs the rewind target and later steps again |
 | Chat message, answer to an agent | `deliver` |
 | **New:** hold and release a step | `set hold`, `set run` on the step |
 | **Later:** hold and release a run | `set hold`, `set run` |
@@ -222,6 +222,10 @@ The server sets `actor` and `at`. The others differ only in their own fields:
 {"op": "settle", "target": {"step": "gate", "epoch": 1}, "outcome": "succeeded", "outputs": {"ticket": "OPS-12"}}
 {"op": "deliver", "target": {"step": "chat", "epoch": 1}, "message": "Use staging"}
 ```
+
+A person's decision is one `settle` command for all four outcomes: approved,
+rejected, completed, and pushed back. Its target names the waiting execution as
+`<attempt>.<epoch>`, like a failure, so no field is added.
 
 The answer is `applied`, `refused`, or `pending`:
 
@@ -423,13 +427,32 @@ Each step ships alone and removes the code that it replaces.
    - It needed one thing more, the status `on_hold`. With the field alone, each
      place that handles a waiting step had to tell an approval from a hold.
    - A release of a parked run takes the path of the end of a chat: the lock of
-     the DAG, a resume, and the undo of a resume that fails. So it continues a
-     run by the rules of an approval, until step 5 replaces both.
+     the DAG, a resume, and the undo of a resume that fails.
    - A step of a waiting child run cannot be held or released while its root run
-     runs another step, as for a chat today.
+     runs another step, until step 5 lifts that.
    - [Spec 118](../specs/118-step-hold.md) defines the behavior.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
-   approval during a running branch, and #2839. Removes the outside writers.
+   approval during a running branch, and #2839. Removes the outside writers. It
+   ships in three parts:
+   - **Decisions in a root run, and in a child run that runs or whose root is
+     parked.** One function decides a step, for the owner of a running run and
+     for whoever holds the lock of a parked one.
+     - A resume never runs a failed, aborted, or rejected step again, whatever
+       caused it. A decision continues only what it allows. Only a retry runs a
+       failed step again.
+     - A push back is refused, with the name of the step, while a step that it
+       would run again has not ended. It does not stop that step. During a run it
+       is also refused for a build step.
+     - A decision about a queued run waits for the run for up to seven seconds,
+       and is then refused. It is never stored where a new attempt could miss it.
+     - A rejection ends a parked run at once and runs no handler, as before. In a
+       running run, the other branches finish, and then `on_failure` and
+       `on_exit` run.
+     - Agent DAGs and runs on a worker take decisions only when they wait.
+   - **Child runs that wait while their root runs.** Decisions, holds, and
+     releases.
+   - **Deliver.** Chat messages, the end of a chat, agent answers, the restart
+     of a session, and a status set by hand.
 6. **Workers.** Until then, a run on a worker gets what it has today, and other
    commands to it are refused with a reason.
 

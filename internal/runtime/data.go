@@ -455,6 +455,13 @@ func (d *Data) State() NodeState {
 	return d.inner.State
 }
 
+func (d *Data) setState(state NodeState) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	d.inner.State = state
+}
+
 func (d *Data) Status() ir.NodeStatus {
 	d.mu.RLock()
 	defer d.mu.RUnlock()

@@ -419,6 +419,7 @@ nothing to stderr:
 | --- | --- |
 | New completion; another node remains waiting and no step is unblocked | `Completed human task <step>; DAG-run remains waiting.` |
 | New completion; resume accepted | `Completed human task <step>; DAG-run queued for resume.` |
+| New completion of a task in a running run | `Completed human task <step>; the running DAG-run goes on.` |
 | New completion; a concurrent request already queued resume | `Completed human task <step>; DAG-run was already queued for resume.` |
 | Identical repeat; no resume is needed | `Human task <step> was already completed.` |
 | Identical repeat; the run still needs resume | `Human task <step> was already completed; DAG-run queued for resume.` |
@@ -462,34 +463,41 @@ Rules:
 - Downstream steps execute at most once because of duplicate or concurrent
   completion commands.
 - An identical repeat after the run leaves `waiting` never starts another
-  resume. It can finish publishing the same interrupted admission as
+  resume, and changes nothing in a running run. It can finish publishing the same interrupted admission as
   described below.
 
 ### Resume And Multiple Waiting Nodes
 
-After completion:
+A task can be completed while the run is running and other steps still run. The
+running run then goes on with the steps that the completion lets start, and no
+resume is requested.
 
-- If the completion unblocks a step, Dagu requests resume automatically, even
-  while other nodes remain `waiting`. A step is unblocked when:
-  - it has not started and declares no build inputs
-  - every dependency succeeded, partially succeeded, or was skipped in a way
-    that lets dependents continue
-  - at least one dependency is a completed human task
-- A completion never unblocks a step while any node in the run is failed,
-  aborted, rejected, or retrying. Every resume re-runs those nodes, so they run
-  again once, at the resume requested after no node remains `waiting`.
+After completion in a `waiting` run:
+
+- If a step can start, Dagu requests resume automatically, even while other
+  nodes remain `waiting`. A step can start when:
+  - it has not started, is not held ([Spec 118](118-step-hold.md)), and declares
+    no build inputs
+  - every dependency succeeded, partially succeeded, or was skipped or failed
+    in a way that lets dependents continue
 - Otherwise, if any node remains `waiting`, the run remains `waiting` and no
   resume is requested by that completion.
 - If no node remains `waiting`, Dagu requests resume automatically.
+- Resume continues only what the completion allows. A failed, aborted, or
+  rejected node of another branch does not run again, and gives the run its
+  final status. Only a retry runs it again.
 - Resume keeps the same DAG-run ID and uses the stored DAG snapshot.
 - Completed nodes, including human-task outputs, remain completed.
 - Downstream nodes become eligible according to their dependencies.
 - Tasks that remain open stay `waiting` with their stored prompt and artifact
   paths. The resumed run returns to a `waiting` checkpoint after no ordinary
   node remains ready or running.
-- While a resumed attempt is queued or running, completing another open task
-  fails with the run-not-waiting diagnostic. It succeeds once the run reaches
-  its next waiting checkpoint.
+- While a resumed attempt is queued, completing another open task waits up to
+  seven seconds for the attempt to start, and then fails and changes nothing. A
+  completion is never stored on a queued run.
+- A task of a run that is running on a distributed worker, or that runs an agent
+  DAG, can be completed only once the run is `waiting`. Before that, completion
+  fails with the run-not-waiting diagnostic.
 - A resumed attempt checks DAG-level preconditions again (Spec 023) and runs
   `handler_on.init` again. Each return to a waiting checkpoint runs
   `handler_on.wait` again; `DAG_WAITING_STEPS` lists every step still waiting,
@@ -596,7 +604,9 @@ Rules:
 - The recorded feedback values, encoded as one JSON object, must fit within
   16 KiB (16384 bytes), because every rewound step receives them as
   environment variables.
-- A new push-back requires the run to be `waiting` and the task to be open.
+- A new push-back requires the task to be open, and a run that takes a
+  completion: one that is `waiting`, or one that is running, unless it runs on a
+  distributed worker or runs an agent DAG.
 - A task without `with.push_back` rejects push-back.
 - `--expected-iteration` must be a non-negative integer. When it differs from
   the task's push-back iteration, the command fails with a conflict and changes
@@ -650,6 +660,7 @@ nothing to stderr. `<target>` is the name of the rewind target.
 | --- | --- |
 | Resume accepted | `Pushed back human task <step> to <target>; DAG-run queued for resume.` |
 | A concurrent request already queued resume | `Pushed back human task <step> to <target>; DAG-run was already queued for resume.` |
+| The run is running | `Pushed back human task <step> to <target>; the running DAG-run goes on.` |
 | No resume requested | `Pushed back human task <step> to <target>; DAG-run remains waiting.` |
 | Identical repeat; the run still needs resume | `Human task <step> was already pushed back to <target>; DAG-run queued for resume.` |
 | Identical repeat; no resume is needed | `Human task <step> was already pushed back to <target>.` |
@@ -660,15 +671,13 @@ usage text.
 
 ### Push-Back Resume
 
-After a push-back, Dagu requests resume when:
+A running run applies a push-back itself and runs the reset steps at once. It
+refuses a push-back, and changes nothing, while a step that would be reset is
+still running, and names that step. It also refuses one that would reset a build
+step.
 
-- no node remains `waiting`, or
-- the rewind target declares no build inputs, every dependency of the rewind
-  target succeeded, partially succeeded, or was skipped in a way that lets
-  dependents continue, and no node in the run is failed, aborted, rejected, or
-  retrying
-
-Otherwise the run remains `waiting` and the reset steps run at the next resume.
+After a push-back in a `waiting` run, Dagu requests resume when no node remains
+`waiting`, or when a step can start, by the rules of a completion. Otherwise the run remains `waiting` and the reset steps run at the next resume.
 Open tasks outside the reset steps keep their stored prompt and artifact paths.
 
 A push-back is durable before resume is requested. If queueing the resume
@@ -784,7 +793,8 @@ Completion diagnostics must contain the listed information:
 | Missing run | requested DAG name and run ID |
 | Unreadable run snapshot | `DAG` or `status`, plus the read failure |
 | Invalid or missing step | requested step ID and `human task` |
-| Run not waiting | run ID and `not waiting` |
+| Run that takes no completion now | run ID and `not waiting` |
+| Queued run | requested step ID and `queued` |
 | Invalid flag combination | `--input` and `--inputs-json` |
 | Invalid `key=value` syntax | `--input` and `key=value` |
 | Duplicate input property | property name and `duplicate` |
@@ -824,7 +834,8 @@ push-back.
 - A human task has no executor process to signal or clean up.
 - Step retry, repeat, timeout, and signal fields are invalid.
 - An open task does not expire automatically.
-- A terminal or non-waiting run rejects a new completion or push-back.
+- A terminal or queued run rejects a new completion or push-back, and so does a
+  running run on a distributed worker or of an agent DAG.
 - Concurrent terminal-state, completion, and push-back operations cannot
   partially overwrite each other.
 - `dagu stop --run-id=<id> <dag>` on a `waiting` root run ends it `aborted`

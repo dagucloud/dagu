@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Package chatstep sends a person's messages to waiting chat steps, ends
-// their chats, and reads their conversations (RFC 040). It also holds and
-// releases steps (RFC 046). The HTTP API and the CLI act through it.
+// their chats, and reads their conversations (RFC 040). It also holds, releases,
+// and decides steps (RFC 046). The HTTP API and the CLI act through it.
 package chatstep
 
 import (
@@ -18,11 +18,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 )
 
 // Audit actions of chat steps. A step of a sub DAG-run records them with the
@@ -68,7 +68,7 @@ type Service struct {
 	// ProcRepository tells whether the process of a local attempt still
 	// finalizes the status that an action reads.
 	ProcRepository processRepository
-	// Owner reaches a running DAG-run. Only SetHold needs it.
+	// Owner reaches a running DAG-run. Only SetHold and Decide need it.
 	Owner runOwner
 	// Resumer resumes a DAG-run after an action.
 	Resumer Resumer
@@ -107,12 +107,16 @@ type Resumer interface {
 type TakenAction struct {
 	// Undo restores the chat step as it was before the action, unless the
 	// step changed since, and removes Watch. A resumer calls it when the
-	// retry it started exits before it claims the DAG-run.
+	// retry it started exits before it claims the DAG-run. It is nil for a
+	// decision, which then stays stored for the watch.
 	Undo Undo
 	// Watch guards the action until a retry claims the DAG-run. A resumer
 	// that starts such a retry keeps it, and removes it once the retry exits
 	// after it claimed the DAG-run.
 	Watch *dagrun.WatchedResume
+	// Ended reports that the action ended a sub DAG-run, so that its ancestors
+	// only take its result.
+	Ended bool
 }
 
 // Undo restores a chat step as it was before an action, unless the step
@@ -144,6 +148,11 @@ type Result struct {
 	Resumed bool
 	// WorkerWait tells why no worker can take the DAG-run yet, or is nil.
 	WorkerWait *ir.DAGRunCondition
+	// Iteration is how often the step was pushed back.
+	Iteration int
+	// ResumeError tells why the DAG-run did not resume, although it could with
+	// the action, which stays stored. It is nil otherwise.
+	ResumeError error
 }
 
 // Conversation is the state and the messages of a chat step.
@@ -166,14 +175,21 @@ type action struct {
 	details map[string]any
 	// check reports why the action cannot apply to node.
 	check func(node *ir.Node) error
-	// apply changes node, a step of the latest status.
-	apply func(node *ir.Node) error
+	// apply changes node, a step of the latest status, or more of status.
+	apply func(status *ir.DAGRunStatus, node *ir.Node) error
 	// whenReady reports that the run resumes only when the action lets it go
 	// on, as resume decides; otherwise the action always resumes it.
 	whenReady bool
 	// resume reports whether the run resumes once the action applied to
 	// node in status.
-	resume func(target Target, status *ir.DAGRunStatus, node *ir.Node) bool
+	resume func(status *ir.DAGRunStatus, node *ir.Node) bool
+	// decides reports a decision, which stays stored once a retry took it, and
+	// which another action that resumes the run at the same moment can carry.
+	decides bool
+	// keeps reports that the action stays stored when the resume fails.
+	keeps bool
+	// ends reports that the action ends the run.
+	ends bool
 }
 
 // Send stores message from by as the message that the next turn of the
@@ -189,10 +205,10 @@ func (s *Service) Send(ctx context.Context, target Target, message string, by Ac
 			}
 			return dagrun.CheckChatMessage(message)
 		},
-		apply: func(node *ir.Node) error {
+		apply: func(_ *ir.DAGRunStatus, node *ir.Node) error {
 			return dagrun.SendChatMessage(node, chatMessage)
 		},
-		resume: func(Target, *ir.DAGRunStatus, *ir.Node) bool { return true },
+		resume: func(*ir.DAGRunStatus, *ir.Node) bool { return true },
 	})
 }
 
@@ -203,23 +219,13 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 		audit:     AuditEnd,
 		check:     dagrun.CheckChatEnd,
 		whenReady: true,
-		apply: func(node *ir.Node) error {
+		apply: func(_ *ir.DAGRunStatus, node *ir.Node) error {
 			return dagrun.EndChat(node, by.Name, by.ID, s.now())
 		},
-		resume: func(target Target, status *ir.DAGRunStatus, node *ir.Node) bool {
-			return node.Status == ir.NodeSucceeded && canContinue(target, status)
+		resume: func(status *ir.DAGRunStatus, node *ir.Node) bool {
+			return node.Status == ir.NodeSucceeded && rerun.CanContinue(status)
 		},
 	})
-}
-
-// canContinue reports whether the DAG-run of target can go on from its waiting
-// status now that an action is stored.
-func canContinue(target Target, status *ir.DAGRunStatus) bool {
-	// A sub DAG-run resumes only after every manual step is resolved.
-	if target.SubDAGRunID != "" {
-		return !hasWaitingNodes(status.Nodes)
-	}
-	return humantask.ApprovalResumeReady(status)
 }
 
 // Conversation reads the conversation of the step of target, a step whose
@@ -254,20 +260,26 @@ func (s *Service) Conversation(ctx context.Context, target Target) (*Conversatio
 	}, nil
 }
 
-// apply applies act to the chat step of target in the run's latest status,
-// resumes the run when act needs it, and audits it. A resume that fails
-// restores the step and fails the action. The watch placed before the action
-// is stored lets a scheduler resume the run when this process dies in between.
+// apply applies act to the step of target, whose run has to wait.
 func (s *Service) apply(ctx context.Context, target Target, act action) (Result, error) {
 	status, storageRoot, err := s.loadWaitingRun(ctx, target)
 	if err != nil {
 		return Result{}, err
 	}
-	node, err := findNode(status, target.Step)
+	return s.applyTo(ctx, target, storageRoot, status, act)
+}
+
+// applyTo applies act to the step of target in the latest status of its run,
+// which waits with status, resumes the run when act needs it, and audits it. A
+// resume that fails restores the step and fails the action, unless act keeps it.
+// The watch placed before the action is stored lets a scheduler resume the run
+// when this process dies in between.
+func (s *Service) applyTo(ctx context.Context, target Target, storageRoot ir.DAGRunRef, status *ir.DAGRunStatus, act action) (Result, error) {
+	waiting, err := findNode(status, target.Step)
 	if err != nil {
 		return Result{}, err
 	}
-	if err := act.check(node); err != nil {
+	if err := act.check(waiting); err != nil {
 		return Result{}, err
 	}
 
@@ -285,7 +297,7 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 		if original, err = cloneStatus(latest); err != nil {
 			return fmt.Errorf("serialize status for chat rollback: %w", err)
 		}
-		return act.apply(node)
+		return act.apply(latest, node)
 	})
 	if err != nil {
 		return Result{}, err
@@ -294,11 +306,12 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 		return Result{}, fmt.Errorf("%w: DAG-run state changed before the action could be applied", ErrConflict)
 	}
 
-	node, err = findNode(updated, target.Step)
+	node, err := findNode(updated, target.Step)
 	if err != nil {
 		return Result{}, err
 	}
-	resumed := act.resume(target, updated, node)
+	result := Result{Iteration: node.ApprovalIteration}
+	resumed := act.resume(updated, node)
 	if resumed {
 		undo := func(ctx context.Context) error {
 			if err := s.rollback(ctx, storageRoot, updated, original); err != nil {
@@ -307,7 +320,24 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 			watch.Remove(ctx)
 			return nil
 		}
-		if err := s.resume(ctx, target, storageRoot, updated, TakenAction{Undo: undo, Watch: watch}); err != nil {
+		taken := TakenAction{Undo: undo, Watch: watch, Ended: act.ends}
+		if act.decides {
+			taken.Undo = nil
+		}
+		err := s.resume(ctx, target, storageRoot, updated, taken)
+		if act.decides && !act.ends && errors.Is(err, queue.ErrRetryStaleLatest) {
+			if err = s.checkCarried(ctx, target, updated.AttemptID, waiting, err); errors.Is(err, ErrConflict) {
+				return Result{}, err
+			}
+		}
+		if err != nil && act.keeps {
+			logger.Error(ctx, "Failed to resume DAG-run after the action", tag.Error(err))
+			watch.Keep()
+			s.audit(ctx, target, act, false)
+			result.ResumeError = err
+			return result, nil
+		}
+		if err != nil {
 			logger.Error(ctx, "Failed to resume DAG-run after the action, rolling back", tag.Error(err))
 			if rollbackErr := undo(ctx); rollbackErr != nil {
 				// The action stays stored, so its watch stays too.
@@ -323,7 +353,7 @@ func (s *Service) apply(ctx context.Context, target Target, act action) (Result,
 		)
 	}
 	s.audit(ctx, target, act, resumed)
-	result := Result{Resumed: resumed}
+	result.Resumed = resumed
 	if resumed {
 		result.WorkerWait = s.workerWait(ctx, target)
 	}
@@ -549,7 +579,9 @@ func (s *Service) audit(ctx context.Context, target Target, act action, resumed 
 		"dag_name":   target.Root.Name,
 		"dag_run_id": target.Root.ID,
 		"step_name":  target.Step,
-		"resumed":    resumed,
+	}
+	if !act.ends {
+		details["resumed"] = resumed
 	}
 	maps.Copy(details, act.details)
 	name := act.audit
@@ -587,15 +619,6 @@ func findNode(status *ir.DAGRunStatus, step string) (*ir.Node, error) {
 		return nil, fmt.Errorf("%w: step %s in DAG-run %s", ErrStepNotFound, step, status.DAGRunID)
 	}
 	return node, nil
-}
-
-func hasWaitingNodes(nodes []*ir.Node) bool {
-	for _, node := range nodes {
-		if node.Status.IsWaiting() {
-			return true
-		}
-	}
-	return false
 }
 
 func cloneStatus(status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {

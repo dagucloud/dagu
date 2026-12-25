@@ -131,6 +131,25 @@ func TestApplyPushBackExtendsSourceHistory(t *testing.T) {
 	}, implement.PushBackHistory)
 }
 
+// Runs stored before v2.6.2 have the last push-back of a step but no history.
+func TestApplyPushBackSeedsHistory(t *testing.T) {
+	t.Parallel()
+
+	status := pushBackStatus()
+	source := status.Nodes[3]
+	source.ApprovalIteration = 1
+	source.PushBackInputs = map[string]string{"feedback": "add tests"}
+
+	_, err := dagrun.ApplyPushBack(status, source, dagrun.PushBack{
+		TargetName: "implement", Inputs: map[string]string{"feedback": "rename it"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []ir.PushBackEntry{
+		{Iteration: 1, Inputs: map[string]string{"feedback": "add tests"}},
+		{Iteration: 2, Inputs: map[string]string{"feedback": "rename it"}, Step: "review", HumanTask: true},
+	}, status.Nodes[1].PushBackHistory)
+}
+
 // Each entry was scoped by the step that recorded it, so a later push-back
 // from another step must keep it intact. Only legacy entries, which do not
 // name their step, are filtered with the new source's allowlist.
@@ -157,6 +176,42 @@ func TestApplyPushBackKeepsEntriesRecordedByOtherSteps(t *testing.T) {
 	assert.Nil(t, history[0].Inputs)
 	assert.Equal(t, map[string]string{"FEEDBACK": "tighten"}, history[1].Inputs)
 	assert.Equal(t, map[string]string{"feedback": "add tests"}, history[2].Inputs)
+}
+
+// Only the steps that the end of the step blocked run again with it.
+func TestReopenBlocked(t *testing.T) {
+	t.Parallel()
+
+	hold := &ir.StepHold{By: "operator"}
+	pushedBack := ir.Node{
+		Step: ir.Step{Name: "review", Depends: []string{"session"}}, ApprovalIteration: 1,
+		PushBackInputs:         map[string]string{"FEEDBACK": "shorter"},
+		PushBackHistory:        []ir.PushBackEntry{{Iteration: 1, Step: "gate"}},
+		PushBackPreviousStdout: "/logs/review.out",
+	}
+	review := pushedBack
+	review.Status, review.Error = ir.NodeAborted, "upstream failed"
+	status := &ir.DAGRunStatus{Nodes: []*ir.Node{
+		{Step: ir.Step{Name: "session"}, Status: ir.NodeFailed},
+		&review,
+		{Step: ir.Step{Name: "publish", Depends: []string{"review"}}, Status: ir.NodeAborted, Hold: hold},
+		{Step: ir.Step{Name: "report", Depends: []string{"session"}}, Status: ir.NodeSucceeded},
+		{Step: ir.Step{Name: "other"}, Status: ir.NodeAborted},
+	}}
+
+	dagrun.ReopenBlocked(status, "session")
+
+	var got []ir.NodeStatus
+	for _, node := range status.Nodes {
+		got = append(got, node.Status)
+	}
+	assert.Equal(t, []ir.NodeStatus{ir.NodeFailed, ir.NodeNotStarted, ir.NodeNotStarted, ir.NodeSucceeded, ir.NodeAborted}, got)
+	assert.Equal(t, hold, status.Nodes[2].Hold)
+	assert.Equal(t, pushedBack.PushBackInputs, review.PushBackInputs)
+	assert.Equal(t, pushedBack.PushBackHistory, review.PushBackHistory)
+	assert.Equal(t, pushedBack.PushBackPreviousStdout, review.PushBackPreviousStdout)
+	assert.Equal(t, 1, review.ApprovalIteration)
+	assert.Empty(t, review.Error)
 }
 
 // Human-task feedback holds only declared properties, so a step's approval

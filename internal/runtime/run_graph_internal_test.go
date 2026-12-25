@@ -271,6 +271,18 @@ func (r *graphRun) hold(id int, held bool, want *graphRun) {
 	}
 }
 
+// rewind checks that a push back to the ended step id leaves g as if that step and
+// the ones after it had never started.
+func (r *graphRun) rewind(g *runGraph, id int) {
+	after := append([]int{id}, r.after[id]...)
+	if slices.ContainsFunc(after, func(next int) bool { return g.state[next].started && !g.state[next].ended() }) {
+		return
+	}
+	rewound := copyGraph(g)
+	rewound.rewind(after)
+	r.check(rewound.state[id].ready && r.reached[startReady(rewound)] != nil, rewound, "the rewind to %d left a trace", id)
+}
+
 // The laws of the graph hold in every state that a run of a small graph can
 // reach, with every way for each step to end, in every order:
 //
@@ -279,6 +291,8 @@ func (r *graphRun) hold(id int, held bool, want *graphRun) {
 //   - A failed step can run again until a step after it starts.
 //   - A failed step that runs again leaves the run as if it had never failed, and
 //     one that cannot start again leaves it as if nobody had asked.
+//   - A step that is rewound, with the steps after it, can start, and leaves the
+//     run as if none of them had started.
 //   - A step on hold does not start, and neither do the steps after it. Once
 //     released, it leaves the run as if nobody had held it.
 //
@@ -310,6 +324,9 @@ func TestRunGraphLaws(t *testing.T) {
 		}
 		for _, g := range r.reached {
 			for id := range graphSteps {
+				if g.state[id].started {
+					r.rewind(g, id)
+				}
 				if state := g.state[id]; !state.started || state.outcome != outcomeFailed {
 					continue
 				}

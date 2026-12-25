@@ -175,14 +175,14 @@ function HumanTaskCard({
   node,
   dagRun,
   canExecute,
-  runWaiting,
+  takesDecisions,
   bare,
   onChanged,
 }: {
   node: HumanTaskNode;
   dagRun: DAGRunDetails;
   canExecute: boolean;
-  runWaiting: boolean;
+  takesDecisions: boolean;
   bare?: boolean;
   onChanged: () => void;
 }) {
@@ -194,13 +194,13 @@ function HumanTaskCard({
   const [feedbackData, setFeedbackData] = React.useState<FormData>({});
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  // A completion rejected while the run was executing no longer applies once
-  // the run is waiting again.
+  // A completion refused while the run took no decisions no longer applies once
+  // it does.
   React.useEffect(() => {
-    if (runWaiting) {
+    if (takesDecisions) {
       setError(null);
     }
-  }, [runWaiting]);
+  }, [takesDecisions]);
   const task = node.step.humanTask!;
   const iteration = node.approvalIteration ?? 0;
   const pushBack = task.pushBack;
@@ -221,7 +221,7 @@ function HumanTaskCard({
   const hasFeedbackForm =
     !!feedbackSchema && Object.keys(feedbackSchema).length > 0;
   const actionsDisabled =
-    !canExecute || !runWaiting || submitting || !node.step.id;
+    !canExecute || !takesDecisions || submitting || !node.step.id;
   const uiSchema = useTaskFormUiSchema(schema);
   const feedbackUiSchema = useTaskFormUiSchema(feedbackSchema);
   const stepKey = node.step.id ?? node.step.name;
@@ -594,7 +594,7 @@ export function HumanTasksTab({
   bare,
 }: HumanTasksTabProps) {
   const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
-  const { isWaiting, waitingHumanTaskNodes } = getManualActionState(dagRun);
+  const { takesDecisions, waitingHumanTaskNodes } = getManualActionState(dagRun);
   const waitingTasks =
     stepName === undefined
       ? waitingHumanTaskNodes
@@ -616,7 +616,7 @@ export function HumanTasksTab({
         <HumanTaskResumeAlert dagRun={dagRun} onChanged={onChanged} />
       )}
 
-      {!isWaiting && waitingTasks.length > 0 && (
+      {!takesDecisions && waitingTasks.length > 0 && (
         <Alert variant="info">
           <Info className="h-4 w-4" />
           <AlertDescription>
@@ -635,7 +635,7 @@ export function HumanTasksTab({
           node={node}
           dagRun={dagRun}
           canExecute={canExecute}
-          runWaiting={isWaiting}
+          takesDecisions={takesDecisions}
           bare={bare}
           onChanged={onChanged}
         />

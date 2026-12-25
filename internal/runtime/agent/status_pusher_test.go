@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -193,6 +194,32 @@ func TestRecordCurrentStatusWithheldWhileTerminalDelayed(t *testing.T) {
 	a.dag.MailOn = nil
 	_, err = a.recordCurrentStatus(t.Context(), nil)
 	require.NoError(t, err)
+	require.Equal(t, 1, pusher.count())
+}
+
+// An answer to a command is saved at once, also when the run is about to wait or
+// end, and never after the last status of the run.
+func TestRecordAnswer(t *testing.T) {
+	step := ir.Step{Name: "gate"}
+	plan, err := runtime.NewPlan(step)
+	require.NoError(t, err)
+	plan.Nodes()[0].SetStatus(ir.NodeWaiting)
+	pusher := &recordingStatusPusher{}
+	a := &Agent{
+		dag:          &ir.DAG{Name: "gated", Steps: []ir.Step{step}},
+		dagRunID:     "run-1",
+		rootDAGRun:   ir.NewDAGRunRef("gated", "run-1"),
+		plan:         plan,
+		runner:       runtime.New(&runtime.Config{}),
+		statusPusher: pusher,
+	}
+
+	require.NoError(t, a.recordAnswer(t.Context(), nil))
+	require.Equal(t, 1, pusher.count())
+	require.Equal(t, ir.Running, pusher.statuses[0].Status)
+
+	plan.Finish()
+	require.ErrorIs(t, a.recordAnswer(t.Context(), nil), dagrun.ErrStepsEnded)
 	require.Equal(t, 1, pusher.count())
 }
 

@@ -267,32 +267,8 @@ func stepDecisionResult(resp any) error {
 		*daguapi.CompleteHumanTask200JSONResponse, daguapi.CompleteHumanTask200JSONResponse,
 		*daguapi.PushBackHumanTask200JSONResponse, daguapi.PushBackHumanTask200JSONResponse:
 		return nil
-	case *daguapi.ApproveDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.ApproveDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
 	case *daguapi.ApproveDAGRunStep503JSONResponse:
 		return stepDecisionError(http.StatusServiceUnavailable, daguapi.Error(*r))
-	case *daguapi.ApproveSubDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.ApproveSubDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
-	case *daguapi.RejectDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.RejectDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
-	case *daguapi.RejectSubDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.RejectSubDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
-	case *daguapi.PushBackDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.PushBackDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
-	case *daguapi.PushBackSubDAGRunStep400JSONResponse:
-		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
-	case *daguapi.PushBackSubDAGRunStep404JSONResponse:
-		return stepDecisionError(http.StatusNotFound, daguapi.Error(*r))
 	case *daguapi.CompleteHumanTask400JSONResponse:
 		return stepDecisionError(http.StatusBadRequest, daguapi.Error(*r))
 	case *daguapi.CompleteHumanTask404JSONResponse:

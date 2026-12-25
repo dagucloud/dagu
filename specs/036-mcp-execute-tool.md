@@ -241,15 +241,18 @@ Rules:
   message names the step's current status.
 - A decision requires the same authorization as the equivalent REST operation;
   a caller without it fails with `unauthorized` and changes nothing.
-- A decision that leaves the run ready to continue resumes it exactly as the
-  equivalent REST operation does.
+- A decision about a step of a running run is applied by that run, which goes
+  on. A decision that leaves a waiting run ready to continue resumes it exactly
+  as the equivalent REST operation does.
+- A decision that the run cannot take now, as when it is queued, fails and
+  changes nothing.
 
 Approval gates:
 
 | Action | Effect |
 | --- | --- |
 | `approve` | The step succeeds. `inputs` supplies approval input values, each a string. |
-| `reject` | The step and the run are rejected, recording `reason` when given. |
+| `reject` | The step and the run are rejected, recording `reason` when given. In a running run, steps that do not depend on it finish first. |
 | `push_back` | The step is pushed back for re-execution with `inputs` as feedback values, each a string. |
 
 - A non-string `inputs` value fails with `invalid_tool_input` and changes

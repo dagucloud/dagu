@@ -140,8 +140,7 @@ func chatActor(ctx context.Context) chatstep.Actor {
 	return chatstep.Actor{Name: name, ID: id}
 }
 
-// apiChatResumer resumes a DAG-run after a chat action as the approval
-// gate's actions resume it.
+// apiChatResumer resumes a DAG-run after an action on a step that waits.
 type apiChatResumer struct {
 	a *API
 }
@@ -151,7 +150,12 @@ func (r apiChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status 
 }
 
 func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
-	return r.a.resumeSubDAGRun(withTakenAction(ctx, action), root, storageRoot, subDAGRunID, stepName)
+	ctx = withTakenAction(ctx, action)
+	if action.Ended {
+		_, err := r.a.resumeSubDAGRunAncestors(ctx, root, subDAGRunID, stepName, dagrun.RetryLeafReuse)
+		return err
+	}
+	return r.a.resumeSubDAGRun(ctx, root, storageRoot, subDAGRunID, stepName)
 }
 
 // chatActionError maps an error of a chat action to its response: 404 for a

@@ -149,6 +149,21 @@ func TestPushBackRejectsStaleExpectedIteration(t *testing.T) {
 	assert.Empty(t, fixture.queue.enqueued)
 }
 
+// A queued resume on a worker keeps the attempt, so the store can hold a later
+// review of the same attempt when the push-back of an earlier one gets there.
+func TestPushBackMeetsReopenedTask(t *testing.T) {
+	fixture := newPushBackFixture(t)
+	fixture.backend.beforeCompareAndSwap = func() {
+		fixture.node(t, "Review").ApprovalIteration = 1
+	}
+
+	_, err := fixture.pushBackReview(t, map[string]any{"feedback": "add tests"}, new(0))
+	assert.Equal(t, ErrorConflict, KindOf(err))
+	assert.ErrorContains(t, err, `human task step "review" is at push-back iteration 1, not 0`)
+	assert.Equal(t, ir.NodeWaiting, fixture.node(t, "Review").Status)
+	assert.Empty(t, fixture.queue.enqueued)
+}
+
 // A push-back from another task can reset this task. Its iteration must still
 // move forward, so a page kept open from its earlier review stays stale.
 func TestPushBackKeepsStalePagesStaleAcrossTasks(t *testing.T) {
@@ -399,15 +414,6 @@ func TestPushBackResumeGate(t *testing.T) {
 					stepNode("lint", ir.NodeFailed, "setup"),
 				)
 			},
-		},
-		{
-			name: "partially succeeded step elsewhere while another task waits",
-			mutate: func(_ *testing.T, f *serviceFixture) {
-				f.status.Nodes = append(f.status.Nodes,
-					waitingHumanTaskNode("Other"),
-					stepNode("lint", ir.NodePartiallySucceeded, "setup"),
-				)
-			},
 			queued: true,
 		},
 		{
@@ -416,20 +422,6 @@ func TestPushBackResumeGate(t *testing.T) {
 				f.status.Nodes = append(f.status.Nodes, waitingHumanTaskNode("Other"))
 				f.node(t, "implement").Step.Inputs = []ir.StepInputDeclaration{{Name: "src", Path: "src"}}
 			},
-		},
-		{
-			name: "failed step elsewhere and nothing else waits",
-			mutate: func(_ *testing.T, f *serviceFixture) {
-				f.status.Nodes = append(f.status.Nodes, stepNode("lint", ir.NodeFailed, "setup"))
-			},
-			queued: true,
-		},
-		{
-			name: "partially succeeded step elsewhere and nothing else waits",
-			mutate: func(_ *testing.T, f *serviceFixture) {
-				f.status.Nodes = append(f.status.Nodes, stepNode("lint", ir.NodePartiallySucceeded, "setup"))
-			},
-			queued: true,
 		},
 	}
 	for _, tt := range tests {
@@ -475,7 +467,7 @@ func TestPushBackStaysStoredWhenEnqueueFails(t *testing.T) {
 	assert.Equal(t, ir.Waiting, fixture.status.Status)
 	assert.Equal(t, ir.NodeNotStarted, fixture.node(t, "implement").Status)
 	assert.True(t, ResumePending(fixture.status))
-	assert.True(t, PushBackPending(fixture.status))
+	assert.True(t, hasPendingPushBack(fixture.status.Nodes))
 
 	resumed, err := fixture.service.Resume(t.Context(), fixture.dag.Name, fixture.status.DAGRunID)
 	require.NoError(t, err)
@@ -505,6 +497,13 @@ func TestPushBackIdenticalRepeatRetriesQueue(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.AlreadyPushedBack)
 	assert.False(t, result.ResumeRequested)
+	assert.False(t, result.Queued)
+
+	fixture.status.Status = ir.Running
+	result, err = fixture.pushBackReview(t, feedback, nil)
+	require.NoError(t, err)
+	assert.True(t, result.AlreadyPushedBack)
+	assert.True(t, result.ResumeRequested)
 	assert.False(t, result.Queued)
 	assert.Len(t, fixture.queue.enqueued, 1)
 }

@@ -145,6 +145,7 @@ func newLocalHumanTaskService(ctx *Context, deps humanTaskCompleteDeps) humantas
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
 		QueueStore:       ctx.Persistence.QueueStore,
 		ProcRepository:   ctx.Persistence.ProcRepository,
+		Owner:            &ctx.DAGRunMgr,
 		Now:              deps.now,
 	}
 }
@@ -170,6 +171,10 @@ func runHumanTaskCompleteWith(ctx *Context, args []string, deps humanTaskComplet
 		if _, ok := errors.AsType[*humantask.ResumeError](err); ok {
 			return fmt.Errorf("%w; %s", err, humanTaskRetryHint(err, "completion command"))
 		}
+		return err
+	}
+	if result.Running {
+		_, err := fmt.Fprintf(ctx.Command.OutOrStdout(), "Completed human task %s; the running DAG-run goes on.\n", stepID)
 		return err
 	}
 	if !result.ResumeRequested {
@@ -240,6 +245,8 @@ func runHumanTaskPushBackWith(ctx *Context, args []string, deps humanTaskComplet
 	}
 	message := fmt.Sprintf("Pushed back human task %s to %s", command.stepID, result.RewindTo)
 	switch {
+	case result.Running:
+		_, err = fmt.Fprintf(out, "%s; the running DAG-run goes on.\n", message)
 	case !result.ResumeRequested:
 		_, err = fmt.Fprintf(out, "%s; DAG-run remains waiting.\n", message)
 	case !result.Queued:

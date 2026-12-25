@@ -1,7 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package rerun retries failed steps of a run that is still running.
+// Package rerun retries failed steps of a run that is still running, and tells
+// what a stored run could run next.
 package rerun
 
 import (
@@ -253,6 +254,18 @@ func (c chain) refusals(ctx context.Context) map[string]Refusal {
 // name. A failed step without an entry can be retried.
 func Refusals(ctx context.Context, run *ir.DAGRunStatus) map[string]Refusal {
 	return chain{runs: []persis.RetryPathRun{{Status: run}}}.refusals(ctx)
+}
+
+// CanContinue reports whether a run that waits has something to do: no step waits
+// for a person or is on hold anymore, or a step can start while others wait. A step
+// with build inputs, or of an agent DAG, does not count as long as another step
+// waits.
+func CanContinue(run *ir.DAGRunStatus) bool {
+	if !slices.ContainsFunc(run.Nodes, func(node *ir.Node) bool { return node != nil && node.Status.IsWaiting() }) {
+		return true
+	}
+	plan, err := viewOf(run).plan()
+	return err == nil && plan.CanStart(context.Background())
 }
 
 // ChildRefusals returns why failed steps of the ended run child cannot be retried
