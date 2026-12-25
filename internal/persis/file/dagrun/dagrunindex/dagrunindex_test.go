@@ -5,14 +5,18 @@ package dagrunindex
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
@@ -857,4 +861,41 @@ func TestTryLoadForDay_RewritesIndexWhenAnotherRunFinishes(t *testing.T) {
 	idx, err = readIndex(filepath.Join(dayDir, IndexFileName))
 	require.NoError(t, err)
 	assert.Len(t, idx.Entries, 11, "a newly finished run is added to the index")
+}
+
+// Calls of a batch that waited for a load whose caller ended share one new
+// load.
+func TestTryLoadForDay_SharesTheLoadAfterItsCallerEnds(t *testing.T) {
+	dayDir := t.TempDir()
+	createDayDir(t, dayDir, MinRunsForIndex, ir.Succeeded)
+	dirs := readDayDir(t, dayDir)
+	synctest.Test(t, func(t *testing.T) {
+		batch := persis.WithDAGRunListReadBatch(t.Context(), persis.NewDAGRunListReadBatch())
+		// The loading call reads until it ends.
+		loader, end := context.WithCancel(WithReadEach(batch, func(ctx context.Context, _ int, _ func(int) error) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}))
+		// A load by a waiting call takes a second, for the others to join it.
+		var loads atomic.Int32
+		waiting := WithReadEach(batch, func(ctx context.Context, n int, read func(int) error) error {
+			loads.Add(1)
+			time.Sleep(time.Second)
+			return readOneByOne(ctx, n, read)
+		})
+		go func() { _, _, _ = TryLoadForDay(loader, dayDir, dirs) }()
+		synctest.Wait()
+		for range 3 {
+			go func() {
+				entries, _, err := TryLoadForDay(waiting, dayDir, dirs)
+				assert.NoError(t, err)
+				assert.Len(t, entries, MinRunsForIndex)
+			}()
+		}
+		synctest.Wait()
+		end()
+		synctest.Wait()
+		require.Equal(t, int32(1), loads.Load())
+		time.Sleep(2 * time.Second)
+	})
 }
