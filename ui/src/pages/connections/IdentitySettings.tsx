@@ -38,7 +38,6 @@ export function IdentitySettings({
               identity={connection.name}
               provider={connection.provider}
               scope={scope}
-              workspace={connection.workspace}
               remoteNode={LOCAL_NODE}
             />
           </section>

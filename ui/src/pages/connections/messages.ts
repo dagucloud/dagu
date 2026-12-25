@@ -6,11 +6,8 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of the Connections pages. */
 export const connectionMessages = defineMessages({
   en: {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.',
     Account: 'Account',
     'Loading connections…': 'Loading connections…',
-    'No connections in this workspace.': 'No connections in this workspace.',
     'No connections in this namespace.': 'No connections in this namespace.',
     'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
       'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.',
@@ -21,8 +18,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': 'The service lists no tools.',
     'Read only': 'Read only',
     'Connection not found': 'Connection not found',
-    'No connection {name} in workspace {workspace}.':
-      'No connection {name} in workspace {workspace}.',
     'No connection {name} in this namespace.':
       'No connection {name} in this namespace.',
     'Back to connections': 'Back to connections',
@@ -86,8 +81,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': 'Signed in as',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'This is not {account}, the account the connection holds now. Confirming replaces it.',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      'Other connections in this workspace already hold this account through the same client: {names}.',
+    'Other connections in this namespace already hold this account through the same client: {names}.':
+      'Other connections in this namespace already hold this account through the same client: {names}.',
     'The sign-in ends {date}.': 'The sign-in ends {date}.',
     'Service checks': 'Service checks',
     'Needs reconnect': 'Needs reconnect',
@@ -97,8 +92,8 @@ export const connectionMessages = defineMessages({
       'Steps call Google’s REST APIs with http.request, such as the Gmail API to read and send mail.',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.',
-    'This workspace already has a connection named {name}.':
-      'This workspace already has a connection named {name}.',
+    'This namespace already has a connection named {name}.':
+      'This namespace already has a connection named {name}.',
     'Open it': 'Open it',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.',
@@ -108,8 +103,6 @@ export const connectionMessages = defineMessages({
       'The app was registered, but this server cannot sign in with it.',
     'Could not create the connection.': 'Could not create the connection.',
     'Connect Google Workspace': 'Connect Google Workspace',
-    'The connection belongs to workspace {workspace}.':
-      'The connection belongs to workspace {workspace}.',
     'The connection belongs to namespace {namespace}.':
       'The connection belongs to namespace {namespace}.',
     'Create and sign in': 'Create and sign in',
@@ -313,8 +306,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': 'Add again with DCR',
     'MCP server': 'MCP server',
     'Notification connection': 'Notification connection',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.',
+    'Email notifications sign in through this connection. It belongs to no namespace, and no DAG can name it.':
+      'Email notifications sign in through this connection. It belongs to no namespace, and no DAG can name it.',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.',
     'No oauth2 app yet. An admin adds one on the Connections page.':
@@ -400,8 +393,8 @@ export const connectionMessages = defineMessages({
     'Pick the protocol that reads the models URL.':
       'Pick the protocol that reads the models URL.',
     'Shared key': 'Shared key',
-    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
-      'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.',
+    'One key that several namespaces use: each one you share it with gets a connection of this name.':
+      'One key that several namespaces use: each one you share it with gets a connection of this name.',
     'Shared key {name}': 'Shared key {name}',
     'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
       'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.',
@@ -411,8 +404,6 @@ export const connectionMessages = defineMessages({
       'All namespaces, and each namespace created later',
     'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
       'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.',
-    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
-      'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.',
     'Shared keys': 'Shared keys',
     'Model API keys of this server that an admin shares. Only admins see them.':
       'Model API keys of this server that an admin shares. Only admins see them.',
@@ -427,16 +418,12 @@ export const connectionMessages = defineMessages({
     'Delete shared key': 'Delete shared key',
     'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
       'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.',
-    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
-      'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.',
     'Could not create the shared key.': 'Could not create the shared key.',
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
       'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.',
     'Create and share': 'Create and share',
     'A namespace already has a connection on this key, so Share picks namespaces one by one.':
       'A namespace already has a connection on this key, so Share picks namespaces one by one.',
-    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
-      'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.',
     'Each namespace created later': 'Each namespace created later',
     'Sign in': 'Sign in',
     'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
@@ -482,11 +469,8 @@ export const connectionMessages = defineMessages({
       'Optional. Leave it empty to keep the URL of {host}.',
   },
   'zh-CN': {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      '此工作区的 DAG 按名称使用的账号。Dagu 保存并刷新其令牌。',
     Account: '账号',
     'Loading connections…': '正在加载连接…',
-    'No connections in this workspace.': '此工作区没有连接。',
     'No connections in this namespace.': '此命名空间没有连接。',
     'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
       '此命名空间的 DAG 按名称使用的账号。Dagu 保存并刷新其令牌。',
@@ -496,8 +480,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': '该服务未列出任何工具。',
     'Read only': '只读',
     'Connection not found': '未找到连接',
-    'No connection {name} in workspace {workspace}.':
-      '工作区 {workspace} 中没有连接 {name}。',
     'No connection {name} in this namespace.': '此命名空间中没有连接 {name}。',
     'Back to connections': '返回连接',
     "Couldn't load the connection.": '无法加载连接。',
@@ -558,8 +540,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': '登录账号',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       '这不是该连接当前持有的账号 {account}。确认后将替换它。',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      '此工作区中已有其他连接通过同一客户端持有此账号：{names}。',
+    'Other connections in this namespace already hold this account through the same client: {names}.':
+      '此命名空间中已有其他连接通过同一客户端持有此账号：{names}。',
     'The sign-in ends {date}.': '登录于 {date} 到期。',
     'Service checks': '服务检查',
     'Needs reconnect': '需要重新连接',
@@ -569,8 +551,8 @@ export const connectionMessages = defineMessages({
       '步骤通过 http.request 调用 Google 的 REST API，例如用 Gmail API 读取和发送邮件。',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       '只能使用小写字母、数字和连字符，并以字母或数字开头。',
-    'This workspace already has a connection named {name}.':
-      '此工作区已有名为 {name} 的连接。',
+    'This namespace already has a connection named {name}.':
+      '此命名空间已有名为 {name} 的连接。',
     'Open it': '打开',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       '此服务器没有公开 URL，无法通过 Web 客户端登录。请改为创建桌面应用客户端并上传其 JSON。',
@@ -580,8 +562,6 @@ export const connectionMessages = defineMessages({
       '应用已注册，但此服务器无法通过它登录。',
     'Could not create the connection.': '无法创建连接。',
     'Connect Google Workspace': '连接 Google Workspace',
-    'The connection belongs to workspace {workspace}.':
-      '该连接属于工作区 {workspace}。',
     'The connection belongs to namespace {namespace}.':
       '该连接属于命名空间 {namespace}。',
     'Create and sign in': '创建并登录',
@@ -778,8 +758,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': '使用 DCR 重新添加',
     'MCP server': 'MCP 服务器',
     'Notification connection': '通知连接',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      '邮件通知通过此连接登录。它不属于任何工作区，DAG 也无法引用它。',
+    'Email notifications sign in through this connection. It belongs to no namespace, and no DAG can name it.':
+      '邮件通知通过此连接登录。它不属于任何命名空间，DAG 也无法引用它。',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       '尚无通知连接。请在 oauth2 应用上创建一个，其绑定主机需包含 SMTP 主机。',
     'No oauth2 app yet. An admin adds one on the Connections page.':
@@ -862,8 +842,8 @@ export const connectionMessages = defineMessages({
     'Pick the protocol that reads the models URL.':
       '请选择读取模型列表 URL 的协议。',
     'Shared key': '共享密钥',
-    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
-      '供多个命名空间或工作区使用的一个密钥：共享到的每一处都会获得一个同名连接。',
+    'One key that several namespaces use: each one you share it with gets a connection of this name.':
+      '供多个命名空间使用的一个密钥：共享到的每个命名空间都会获得一个同名连接。',
     'Shared key {name}': '共享密钥 {name}',
     'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
       '移除 {name}？引用它的 DAG 将在启动时失败。共享密钥 {key} 及其其他连接保持不变。',
@@ -873,8 +853,6 @@ export const connectionMessages = defineMessages({
       '所有命名空间，以及之后创建的每个命名空间',
     'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
       '每个命名空间都会获得一个与密钥同名的连接。已有同名连接的命名空间会拒绝共享。',
-    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
-      '每个工作区都会获得一个与密钥同名的连接。已有同名连接的工作区会拒绝共享。',
     'Shared keys': '共享密钥',
     'Model API keys of this server that an admin shares. Only admins see them.':
       '管理员共享的本服务器模型 API 密钥。仅管理员可见。',
@@ -888,16 +866,12 @@ export const connectionMessages = defineMessages({
     'Delete shared key': '删除共享密钥',
     'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
       '删除 {name}？只要有命名空间中的连接使用它，Dagu 就会拒绝；请先移除这些连接。',
-    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
-      '删除 {name}？只要有工作区中的连接使用它，Dagu 就会拒绝；请先移除这些连接。',
     'Could not create the shared key.': '无法创建共享密钥。',
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
       'Dagu 已创建共享密钥 {name}。请选择共享范围，或关闭后从“共享密钥”中再共享。',
     'Create and share': '创建并共享',
     'A namespace already has a connection on this key, so Share picks namespaces one by one.':
       '已有命名空间在此密钥上有连接，因此只能逐个选择命名空间共享。',
-    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
-      '含大写字母的工作区不能拥有连接，因为 DAG 的工作区标签会转为小写。',
     'Each namespace created later': '之后创建的每个命名空间',
     'Sign in': '登录',
     'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
@@ -943,12 +917,8 @@ export const connectionMessages = defineMessages({
       '可选。留空则保留 {host} 的 URL。',
   },
   ja: {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      'このワークスペースの DAG が名前で使うアカウントです。トークンは Dagu が保管し、更新します。',
     Account: 'アカウント',
     'Loading connections…': '接続を読み込んでいます…',
-    'No connections in this workspace.':
-      'このワークスペースに接続はありません。',
     'No connections in this namespace.': 'この名前空間に接続はありません。',
     'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
       'この名前空間の DAG が名前で使うアカウントです。トークンは Dagu が保管し、更新します。',
@@ -959,8 +929,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': 'このサービスにはツールがありません。',
     'Read only': '読み取り専用',
     'Connection not found': '接続が見つかりません',
-    'No connection {name} in workspace {workspace}.':
-      'ワークスペース {workspace} に接続 {name} はありません。',
     'No connection {name} in this namespace.':
       'この名前空間に接続 {name} はありません。',
     'Back to connections': '接続一覧に戻る',
@@ -1023,8 +991,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': 'サインインしたアカウント',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'これは接続が現在使っているアカウント {account} ではありません。確認すると置き換わります。',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      'このワークスペースの他の接続が、同じクライアントでこのアカウントを使っています: {names}。',
+    'Other connections in this namespace already hold this account through the same client: {names}.':
+      'この名前空間の他の接続が、同じクライアントでこのアカウントを使っています: {names}。',
     'The sign-in ends {date}.': 'サインインは {date} に期限切れになります。',
     'Service checks': 'サービスのチェック',
     'Needs reconnect': '再接続が必要',
@@ -1034,8 +1002,8 @@ export const connectionMessages = defineMessages({
       'ステップは http.request で Google の REST API を呼び出します。たとえば Gmail API でメールを読み書きします。',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       '小文字・数字・ハイフンだけを使い、英字か数字で始めてください。',
-    'This workspace already has a connection named {name}.':
-      'このワークスペースには {name} という接続がすでにあります。',
+    'This namespace already has a connection named {name}.':
+      'この名前空間には {name} という接続がすでにあります。',
     'Open it': '開く',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       'このサーバーには公開 URL がないため、ウェブクライアントではサインインできません。代わりにデスクトップ アプリのクライアントを作成し、その JSON をアップロードしてください。',
@@ -1045,8 +1013,6 @@ export const connectionMessages = defineMessages({
       'アプリは登録されましたが、このサーバーはそのアプリでサインインできません。',
     'Could not create the connection.': '接続を作成できませんでした。',
     'Connect Google Workspace': 'Google Workspace を接続',
-    'The connection belongs to workspace {workspace}.':
-      'この接続はワークスペース {workspace} に属します。',
     'The connection belongs to namespace {namespace}.':
       'この接続は名前空間 {namespace} に属します。',
     'Create and sign in': '作成してサインイン',
@@ -1254,8 +1220,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': 'DCR で再追加',
     'MCP server': 'MCP サーバー',
     'Notification connection': '通知の接続',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      'メール通知はこの接続でサインインします。どのワークスペースにも属さず、DAG から名前で指定することはできません。',
+    'Email notifications sign in through this connection. It belongs to no namespace, and no DAG can name it.':
+      'メール通知はこの接続でサインインします。どの名前空間にも属さず、DAG から名前で指定することはできません。',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       '通知の接続はまだありません。SMTP ホストをバインド先ホストに含む oauth2 アプリで作成してください。',
     'No oauth2 app yet. An admin adds one on the Connections page.':
@@ -1341,8 +1307,8 @@ export const connectionMessages = defineMessages({
     'Pick the protocol that reads the models URL.':
       'モデル一覧 URL を読み取るプロトコルを選んでください。',
     'Shared key': '共有キー',
-    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
-      '複数の名前空間やワークスペースで使う 1 つのキーです。共有先ごとに同じ名前の接続ができます。',
+    'One key that several namespaces use: each one you share it with gets a connection of this name.':
+      '複数の名前空間で使う 1 つのキーです。共有先ごとに同じ名前の接続ができます。',
     'Shared key {name}': '共有キー {name}',
     'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
       '{name} を削除しますか？この接続を指定する DAG は開始時に失敗します。共有キー {key} とその他の接続は残ります。',
@@ -1352,8 +1318,6 @@ export const connectionMessages = defineMessages({
       'すべての名前空間（今後作成されるものを含む）',
     'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
       '各名前空間にキーと同じ名前の接続ができます。その名前の接続を持つ名前空間は共有を拒否します。',
-    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
-      '各ワークスペースにキーと同じ名前の接続ができます。その名前の接続を持つワークスペースは共有を拒否します。',
     'Shared keys': '共有キー',
     'Model API keys of this server that an admin shares. Only admins see them.':
       '管理者が共有する、このサーバーのモデル API キーです。管理者にのみ表示されます。',
@@ -1368,16 +1332,12 @@ export const connectionMessages = defineMessages({
     'Delete shared key': '共有キーを削除',
     'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
       '{name} を削除しますか？名前空間にこのキーの接続がある間は拒否されます。先にそれらの接続を削除してください。',
-    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
-      '{name} を削除しますか？ワークスペースにこのキーの接続がある間は拒否されます。先にそれらの接続を削除してください。',
     'Could not create the shared key.': '共有キーを作成できませんでした。',
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
       '共有キー {name} を作成しました。共有先を選ぶか、閉じて後で「共有キー」から共有してください。',
     'Create and share': '作成して共有',
     'A namespace already has a connection on this key, so Share picks namespaces one by one.':
       'このキーの接続を持つ名前空間があるため、共有先は名前空間を個別に選びます。',
-    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
-      '大文字を含むワークスペースは接続を持てません。DAG のワークスペースラベルは小文字になるためです。',
     'Each namespace created later': '今後作成される各名前空間',
     'Sign in': 'サインイン',
     'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
@@ -1424,12 +1384,8 @@ export const connectionMessages = defineMessages({
       '任意。空欄のままにすると {host} の URL を維持します。',
   },
   de: {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      'Konten, die DAGs in diesem Arbeitsbereich per Namen nutzen. Dagu speichert und erneuert ihre Tokens.',
     Account: 'Konto',
     'Loading connections…': 'Verbindungen werden geladen…',
-    'No connections in this workspace.':
-      'Keine Verbindungen in diesem Arbeitsbereich.',
     'No connections in this namespace.':
       'Keine Verbindungen in diesem Namespace.',
     'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
@@ -1441,8 +1397,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': 'Der Dienst bietet keine Tools an.',
     'Read only': 'Nur lesen',
     'Connection not found': 'Verbindung nicht gefunden',
-    'No connection {name} in workspace {workspace}.':
-      'Keine Verbindung {name} im Arbeitsbereich {workspace}.',
     'No connection {name} in this namespace.':
       'Keine Verbindung {name} in diesem Namespace.',
     'Back to connections': 'Zurück zu den Verbindungen',
@@ -1508,8 +1462,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': 'Angemeldet als',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'Dies ist nicht {account}, das Konto der Verbindung. Bestätigen ersetzt es.',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      'Andere Verbindungen in diesem Arbeitsbereich nutzen dieses Konto bereits über denselben Client: {names}.',
+    'Other connections in this namespace already hold this account through the same client: {names}.':
+      'Andere Verbindungen in diesem Namespace nutzen dieses Konto bereits über denselben Client: {names}.',
     'The sign-in ends {date}.': 'Die Anmeldung endet am {date}.',
     'Service checks': 'Dienstprüfungen',
     'Needs reconnect': 'Neu verbinden nötig',
@@ -1519,8 +1473,8 @@ export const connectionMessages = defineMessages({
       'Schritte rufen die REST-APIs von Google mit http.request auf, etwa die Gmail-API, um E-Mails zu lesen und zu senden.',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       'Verwenden Sie nur Kleinbuchstaben, Ziffern und Bindestriche, und beginnen Sie mit einem Buchstaben oder einer Ziffer.',
-    'This workspace already has a connection named {name}.':
-      'Dieser Arbeitsbereich hat bereits eine Verbindung namens {name}.',
+    'This namespace already has a connection named {name}.':
+      'Dieser Namespace hat bereits eine Verbindung namens {name}.',
     'Open it': 'Öffnen',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       'Dieser Server hat keine öffentliche URL und kann sich daher nicht über einen Web-Client anmelden. Erstellen Sie stattdessen einen Desktop-App-Client und laden Sie dessen JSON hoch.',
@@ -1531,8 +1485,6 @@ export const connectionMessages = defineMessages({
     'Could not create the connection.':
       'Die Verbindung konnte nicht erstellt werden.',
     'Connect Google Workspace': 'Google Workspace verbinden',
-    'The connection belongs to workspace {workspace}.':
-      'Die Verbindung gehört zum Arbeitsbereich {workspace}.',
     'The connection belongs to namespace {namespace}.':
       'Die Verbindung gehört zum Namespace {namespace}.',
     'Create and sign in': 'Erstellen und anmelden',
@@ -1741,8 +1693,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': 'Mit DCR erneut hinzufügen',
     'MCP server': 'MCP-Server',
     'Notification connection': 'Benachrichtigungsverbindung',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      'E-Mail-Benachrichtigungen melden sich über diese Verbindung an. Sie gehört zu keinem Workspace, und kein DAG kann sie benennen.',
+    'Email notifications sign in through this connection. It belongs to no namespace, and no DAG can name it.':
+      'E-Mail-Benachrichtigungen melden sich über diese Verbindung an. Sie gehört zu keinem Namespace, und kein DAG kann sie benennen.',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       'Noch keine Benachrichtigungsverbindung. Erstellen Sie eine mit einer oauth2-App, deren gebundene Hosts den SMTP-Host enthalten.',
     'No oauth2 app yet. An admin adds one on the Connections page.':
@@ -1830,8 +1782,8 @@ export const connectionMessages = defineMessages({
     'Pick the protocol that reads the models URL.':
       'Wählen Sie das Protokoll, das die Modell-URL liest.',
     'Shared key': 'Geteilter Schlüssel',
-    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
-      'Ein Schlüssel für mehrere Namespaces oder Arbeitsbereiche: Jeder, mit dem Sie ihn teilen, erhält eine Verbindung dieses Namens.',
+    'One key that several namespaces use: each one you share it with gets a connection of this name.':
+      'Ein Schlüssel für mehrere Namespaces: Jeder, mit dem Sie ihn teilen, erhält eine Verbindung dieses Namens.',
     'Shared key {name}': 'Geteilter Schlüssel {name}',
     'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
       '{name} entfernen? DAGs, die die Verbindung nennen, schlagen beim Start fehl. Der geteilte Schlüssel {key} und seine anderen Verbindungen bleiben.',
@@ -1841,8 +1793,6 @@ export const connectionMessages = defineMessages({
       'Alle Namespaces, auch später erstellte',
     'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
       'Jeder Namespace erhält eine Verbindung mit dem Namen des Schlüssels. Ein Namespace, der bereits eine Verbindung dieses Namens hat, lehnt das Teilen ab.',
-    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
-      'Jeder Arbeitsbereich erhält eine Verbindung mit dem Namen des Schlüssels. Ein Arbeitsbereich, der bereits eine Verbindung dieses Namens hat, lehnt das Teilen ab.',
     'Shared keys': 'Geteilte Schlüssel',
     'Model API keys of this server that an admin shares. Only admins see them.':
       'Modell-API-Schlüssel dieses Servers, die ein Admin teilt. Nur Admins sehen sie.',
@@ -1858,8 +1808,6 @@ export const connectionMessages = defineMessages({
     'Delete shared key': 'Geteilten Schlüssel löschen',
     'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
       '{name} löschen? Dagu lehnt ab, solange ein Namespace eine Verbindung darauf hat; entfernen Sie diese Verbindungen zuerst.',
-    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
-      '{name} löschen? Dagu lehnt ab, solange ein Arbeitsbereich eine Verbindung darauf hat; entfernen Sie diese Verbindungen zuerst.',
     'Could not create the shared key.':
       'Der geteilte Schlüssel konnte nicht erstellt werden.',
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
@@ -1867,8 +1815,6 @@ export const connectionMessages = defineMessages({
     'Create and share': 'Erstellen und teilen',
     'A namespace already has a connection on this key, so Share picks namespaces one by one.':
       'Ein Namespace hat bereits eine Verbindung auf diesem Schlüssel, daher wählt Teilen Namespaces einzeln.',
-    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
-      'Ein Arbeitsbereich mit Großbuchstaben kann keine Verbindungen haben, da DAG-Arbeitsbereichslabels kleingeschrieben werden.',
     'Each namespace created later': 'Jeder später erstellte Namespace',
     'Sign in': 'Anmelden',
     'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':
@@ -1915,12 +1861,8 @@ export const connectionMessages = defineMessages({
       'Optional. Leer lassen, um die URL von {host} zu behalten.',
   },
   fr: {
-    'Accounts that DAGs in this workspace use by name. Dagu keeps and refreshes their tokens.':
-      'Comptes que les DAG de cet espace de travail utilisent par leur nom. Dagu conserve et renouvelle leurs jetons.',
     Account: 'Compte',
     'Loading connections…': 'Chargement des connexions…',
-    'No connections in this workspace.':
-      'Aucune connexion dans cet espace de travail.',
     'No connections in this namespace.':
       'Aucune connexion dans cet espace de noms.',
     'Accounts that DAGs in this namespace use by name. Dagu keeps and refreshes their tokens.':
@@ -1932,8 +1874,6 @@ export const connectionMessages = defineMessages({
     'The service lists no tools.': 'Le service ne liste aucun outil.',
     'Read only': 'Lecture seule',
     'Connection not found': 'Connexion introuvable',
-    'No connection {name} in workspace {workspace}.':
-      'Aucune connexion {name} dans l’espace de travail {workspace}.',
     'No connection {name} in this namespace.':
       'Aucune connexion {name} dans cet espace de noms.',
     'Back to connections': 'Retour aux connexions',
@@ -1999,8 +1939,8 @@ export const connectionMessages = defineMessages({
     'Signed in as': 'Connecté en tant que',
     'This is not {account}, the account the connection holds now. Confirming replaces it.':
       'Ce n’est pas {account}, le compte actuel de la connexion. Confirmer le remplace.',
-    'Other connections in this workspace already hold this account through the same client: {names}.':
-      'D’autres connexions de cet espace de travail utilisent déjà ce compte avec le même client\u00a0: {names}.',
+    'Other connections in this namespace already hold this account through the same client: {names}.':
+      'D’autres connexions de cet espace de noms utilisent déjà ce compte avec le même client\u00a0: {names}.',
     'The sign-in ends {date}.': 'L’accès prend fin le {date}.',
     'Service checks': 'Vérifications des services',
     'Needs reconnect': 'À reconnecter',
@@ -2010,8 +1950,8 @@ export const connectionMessages = defineMessages({
       'Les étapes appellent les API REST de Google avec http.request, par exemple l’API Gmail pour lire et envoyer des e-mails.',
     'Use only lowercase letters, digits, and hyphens, and start with a letter or digit.':
       'Utilisez uniquement des lettres minuscules, des chiffres et des tirets, en commençant par une lettre ou un chiffre.',
-    'This workspace already has a connection named {name}.':
-      'Cet espace de travail a déjà une connexion nommée {name}.',
+    'This namespace already has a connection named {name}.':
+      'Cet espace de noms a déjà une connexion nommée {name}.',
     'Open it': 'L’ouvrir',
     'This server has no public URL, so it cannot sign in through a web client. Create a Desktop app client and upload its JSON instead.':
       'Ce serveur n’a pas d’URL publique et ne peut donc pas se connecter avec un client web. Créez plutôt un client Application de bureau et téléversez son JSON.',
@@ -2021,8 +1961,6 @@ export const connectionMessages = defineMessages({
       'L’application a été enregistrée, mais ce serveur ne peut pas se connecter avec elle.',
     'Could not create the connection.': 'Impossible de créer la connexion.',
     'Connect Google Workspace': 'Connecter Google Workspace',
-    'The connection belongs to workspace {workspace}.':
-      'La connexion appartient à l’espace de travail {workspace}.',
     'The connection belongs to namespace {namespace}.':
       'La connexion appartient à l’espace de noms {namespace}.',
     'Create and sign in': 'Créer et se connecter',
@@ -2233,8 +2171,8 @@ export const connectionMessages = defineMessages({
     'Add again with DCR': 'Ajouter à nouveau avec DCR',
     'MCP server': 'Serveur MCP',
     'Notification connection': 'Connexion des notifications',
-    'Email notifications sign in through this connection. It belongs to no workspace, and no DAG can name it.':
-      'Les notifications par e-mail se connectent par cette connexion. Elle n’appartient à aucun espace de travail, et aucun DAG ne peut la nommer.',
+    'Email notifications sign in through this connection. It belongs to no namespace, and no DAG can name it.':
+      'Les notifications par e-mail se connectent par cette connexion. Elle n’appartient à aucun espace de noms, et aucun DAG ne peut la nommer.',
     'No notification connection yet. Create one on an oauth2 app whose bound hosts include the SMTP host.':
       'Pas encore de connexion des notifications. Créez-en une sur une application oauth2 dont les hôtes liés comprennent l’hôte SMTP.',
     'No oauth2 app yet. An admin adds one on the Connections page.':
@@ -2323,8 +2261,8 @@ export const connectionMessages = defineMessages({
     'Pick the protocol that reads the models URL.':
       'Choisissez le protocole qui lit l’URL des modèles.',
     'Shared key': 'Clé partagée',
-    'One key that several namespaces or workspaces use: each one you share it with gets a connection of this name.':
-      'Une clé pour plusieurs espaces de noms ou espaces de travail\u00a0: chacun avec qui vous la partagez reçoit une connexion de ce nom.',
+    'One key that several namespaces use: each one you share it with gets a connection of this name.':
+      'Une clé pour plusieurs espaces de noms\u00a0: chacun avec qui vous la partagez reçoit une connexion de ce nom.',
     'Shared key {name}': 'Clé partagée {name}',
     'Remove {name}? DAGs that name it fail when they start. The shared key {key} and its other connections stay.':
       'Supprimer {name}\u00a0? Les DAG qui la nomment échouent au démarrage. La clé partagée {key} et ses autres connexions restent.',
@@ -2334,8 +2272,6 @@ export const connectionMessages = defineMessages({
       'Tous les espaces de noms, y compris ceux créés plus tard',
     'Each namespace gets a connection of the key’s name. A namespace that has a connection of that name refuses the share.':
       'Chaque espace de noms reçoit une connexion du nom de la clé. Un espace de noms qui a déjà une connexion de ce nom refuse le partage.',
-    'Each workspace gets a connection of the key’s name. A workspace that has a connection of that name refuses the share.':
-      'Chaque espace de travail reçoit une connexion du nom de la clé. Un espace de travail qui a déjà une connexion de ce nom refuse le partage.',
     'Shared keys': 'Clés partagées',
     'Model API keys of this server that an admin shares. Only admins see them.':
       'Clés d’API de modèle de ce serveur qu’un administrateur partage. Seuls les administrateurs les voient.',
@@ -2351,16 +2287,12 @@ export const connectionMessages = defineMessages({
     'Delete shared key': 'Supprimer la clé partagée',
     'Delete {name}? Dagu refuses while a namespace has a connection on it; remove those connections first.':
       'Supprimer {name}\u00a0? Dagu refuse tant qu’un espace de noms a une connexion dessus\u00a0; supprimez d’abord ces connexions.',
-    'Delete {name}? Dagu refuses while a workspace has a connection on it; remove those connections first.':
-      'Supprimer {name}\u00a0? Dagu refuse tant qu’un espace de travail a une connexion dessus\u00a0; supprimez d’abord ces connexions.',
     'Could not create the shared key.': 'Impossible de créer la clé partagée.',
     'Dagu created the shared key {name}. Pick where to share it, or close and share it later from Shared keys.':
       'Dagu a créé la clé partagée {name}. Choisissez avec qui la partager, ou fermez et partagez-la plus tard depuis Clés partagées.',
     'Create and share': 'Créer et partager',
     'A namespace already has a connection on this key, so Share picks namespaces one by one.':
       'Un espace de noms a déjà une connexion sur cette clé, le partage choisit donc les espaces de noms un par un.',
-    'A workspace with uppercase letters cannot hold connections, since DAG workspace labels are lowercased.':
-      'Un espace de travail avec des majuscules ne peut pas avoir de connexions, car les libellés d’espace de travail des DAG sont en minuscules.',
     'Each namespace created later': 'Chaque espace de noms créé plus tard',
     'Sign in': 'Se connecter',
     'Sign in with OAuth, for a server that follows the MCP specification for sign-in.':

@@ -20,7 +20,9 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError }),
 }));
-vi.mock('@/contexts/NamespaceContext', () => ({ useRequestNamespace: () => 'ops' }));
+vi.mock('@/contexts/NamespaceContext', () => ({
+  useRequestNamespace: () => 'ops',
+}));
 vi.mock('swr', async (importOriginal) => ({
   ...(await importOriginal<typeof import('swr')>()),
   useSWRConfig: () => ({ mutate }),
@@ -28,7 +30,7 @@ vi.mock('swr', async (importOriginal) => ({
 const canExecute = vi.fn();
 const refresh = vi.fn();
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: (workspace: string) => canExecute(workspace),
+  useCanExecute: () => canExecute(),
 }));
 
 preloadStaticCatalogs();
@@ -37,7 +39,6 @@ function renderChip(status: BackfillStatus, failed = 0) {
   return render(
     <MemoryRouter>
       <DAGBackfillChip
-        workspace="ops"
         refresh={refresh}
         backfill={{ id: 'bf123456', status, slots: 28, done: 12, failed }}
       />
@@ -68,7 +69,10 @@ describe('DAGBackfillChip', () => {
     fireEvent.click(button);
     expect(button).toBeDisabled();
     expect(post).toHaveBeenCalledWith('/backfills/{backfillId}/dismissal', {
-      params: { path: { backfillId: 'bf123456' }, query: { remoteNode: 'local' } },
+      params: {
+        path: { backfillId: 'bf123456' },
+        query: { remoteNode: 'local' },
+      },
     });
     await waitFor(() => expect(screen.queryByRole('link')).toBeNull());
     expect(refresh).toHaveBeenCalledOnce();
@@ -80,15 +84,17 @@ describe('DAGBackfillChip', () => {
     const button = screen.getByRole('button', { name: 'Dismiss' });
     fireEvent.click(button);
     await waitFor(() => expect(button).toBeEnabled());
-    expect(screen.getByRole('link')).toHaveTextContent('Backfill failed: 3 slots');
+    expect(screen.getByRole('link')).toHaveTextContent(
+      'Backfill failed: 3 slots'
+    );
     expect(showError).toHaveBeenCalledWith('still open', expect.any(String));
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it('omits Dismiss without execute permission in this workspace', () => {
+  it('omits Dismiss without execute permission', () => {
     canExecute.mockReturnValue(false);
     renderChip(BackfillStatus.failed, 3);
-    expect(canExecute).toHaveBeenCalledWith('ops');
+    expect(canExecute).toHaveBeenCalled();
     expect(screen.getByRole('link')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
   });

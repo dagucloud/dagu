@@ -44,8 +44,9 @@ var identityFields = map[string]identityField{
 	"audience":        {"audience", func(i *api.ConnectionIdentity) **string { return &i.Audience }},
 }
 
-// createIdentity creates the identity connection that body describes in ws.
-func (a *API) createIdentity(ctx context.Context, ws string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
+// createIdentity creates the identity connection that body describes in
+// namespace.
+func (a *API) createIdentity(ctx context.Context, namespace string, body *api.CreateConnectionRequest) (api.CreateConnectionResponseObject, error) {
 	provider := connection.Provider(valueOf(body.Provider))
 	if body.App != nil || body.Resource != nil || body.Client != nil || body.Token != nil || body.Headers != nil || hasModelFields(body) {
 		return nil, badConnectionRequest("An identity connection takes no app, resource, client, token, headers, or model settings")
@@ -58,8 +59,8 @@ func (a *API) createIdentity(ctx context.Context, ws string, body *api.CreateCon
 	if body.Grant != nil {
 		grant = connection.Grant(*body.Grant)
 	}
-	created, err := a.storeInWorkspace(ctx, ws, &connection.Connection{
-		Workspace: ws,
+	created, err := a.storeConnection(ctx, &connection.Connection{
+		Namespace: namespace,
 		Name:      body.Name,
 		Provider:  provider,
 		Grant:     grant,

@@ -155,7 +155,6 @@ export const github: EditorConnectionHint = connectionHint({
 export function ready(list: EditorConnectionHint[]): EditorConnections {
   return {
     state: 'ready',
-    workspace: 'ops',
     list,
     refresh: vi.fn(async () => undefined),
     readTools: vi.fn(),

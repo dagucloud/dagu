@@ -101,7 +101,7 @@ func TestSyncToolPublishesWikiFolderRename(t *testing.T) {
 	require.False(t, pulled.IsError, structuredJSON(t, pulled))
 
 	renamed := callTool(t, ctx, session, toolChange, changeInput{
-		Type: changeTypeRenameWikiPage, Workspace: defaultWikiWorkspace, Path: "guides", NewPath: "handbook", Mode: changeModeApply,
+		Type: changeTypeRenameWikiPage, Path: "guides", NewPath: "handbook", Mode: changeModeApply,
 	})
 	require.False(t, renamed.IsError, structuredJSON(t, renamed))
 	items := gitItems(t, renamed)

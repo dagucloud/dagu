@@ -411,8 +411,8 @@ fn runs_menu(
     let submenu = Submenu::new(app, format!("{label} ({})", runs.len()), true)?;
     for run in runs.iter().take(MAX_LISTED_RUNS) {
         let text = match &run.step {
-            Some(step) => format!("{} — {step}", run.name),
-            None => run.name.clone(),
+            Some(step) => format!("{} — {step}", run.label),
+            None => run.label.clone(),
         };
         // A menu reads & as the mark of a mnemonic, and && as an &.
         let text = text.replace('&', "&&");
@@ -440,6 +440,7 @@ fn runs_menu(
 /// Returns the ID of the item that opens run.
 fn run_item(run: &Run) -> String {
     let target = Target::Run {
+        namespace: run.namespace.clone(),
         name: run.name.clone(),
         dag_run_id: run.dag_run_id.clone(),
     };
@@ -982,7 +983,9 @@ mod tests {
     #[test]
     fn a_run_item_opens_its_run() {
         let run = Run {
+            namespace: "ops".to_owned(),
             name: "etl-daily".to_owned(),
+            label: "etl-daily (Operations)".to_owned(),
             dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
             step: Some("load".to_owned()),
         };
@@ -990,6 +993,7 @@ mod tests {
         assert_eq!(
             item_target(&run_item(&run)),
             Some(Target::Run {
+                namespace: "ops".to_owned(),
                 name: "etl-daily".to_owned(),
                 dag_run_id: "019b1f6e-8a2c-7d41".to_owned(),
             })

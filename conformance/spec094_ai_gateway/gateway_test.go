@@ -96,7 +96,7 @@ func modelHome(t *testing.T, name string, endpoints map[connection.Protocol]conn
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: namespace.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints), AllowedModels: allowedModels},
 	})
 	require.NoError(t, err)

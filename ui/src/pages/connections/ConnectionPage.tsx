@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { useNamespaceLabel, useNamespaces } from '@/contexts/NamespaceContext';
+import { useNamespaceLabel } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -33,12 +33,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import React, { useContext, useEffect, useState } from 'react';
-import {
-  useLocation,
-  useNavigate,
-  useParams,
-  useSearchParams,
-} from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
 import { IdentitySettings } from './IdentitySettings';
@@ -55,16 +50,14 @@ import { RotateCredentialsDialog, StaticSettings } from './StaticMCP';
 import {
   type Connection,
   type ConnectionPageState,
+  CONNECTIONS_PATH,
   ConnectionStatusBadge,
-  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   PROVIDER_LABELS,
   RemoteNodeNotice,
   SignInEnds,
   connectRoute,
-  connectionsPath,
   useConnectionAccess,
-  useConnectionWorkspace,
   useFetchToken,
 } from './shared';
 
@@ -92,14 +85,11 @@ export default function ConnectionPage(): React.ReactElement {
 
 function ConnectionDetails(): React.ReactElement {
   const { name = '' } = useParams();
-  const [searchParams] = useSearchParams();
-  const { enabled: namespacesEnabled } = useNamespaces();
-  const workspace = useConnectionWorkspace(searchParams.get('workspace'));
   const { ts } = useI18n();
   const { data, error, isLoading, mutate } = useQuery('/connections/{name}', {
     params: {
       path: { name },
-      query: { workspace, remoteNode: LOCAL_NODE },
+      query: { remoteNode: LOCAL_NODE },
     },
   });
 
@@ -109,16 +99,9 @@ function ConnectionDetails(): React.ReactElement {
       return (
         <NotFoundState
           title={ts('Connection not found')}
-          description={
-            namespacesEnabled
-              ? ts('No connection {name} in this namespace.', { name })
-              : ts('No connection {name} in workspace {workspace}.', {
-                  name,
-                  workspace,
-                })
-          }
+          description={ts('No connection {name} in this namespace.', { name })}
           action={{
-            to: connectionsPath(workspace),
+            to: CONNECTIONS_PATH,
             label: ts('Back to connections'),
           }}
         />
@@ -137,7 +120,7 @@ function ConnectionDetails(): React.ReactElement {
     <ConnectionView
       // Another connection's page starts afresh, so no dialog, field, or
       // result of the last one carries over.
-      key={`${data.workspace}/${data.name}`}
+      key={`${data.namespace}/${data.name}`}
       connection={data}
       onChanged={() => void mutate()}
       // A failed read keeps the last data, so a removed connection is
@@ -159,8 +142,7 @@ function ConnectionView({
   const client = useClient();
   const navigate = useNavigate();
   const { ts } = useI18n();
-  const { canTest, canManage } = useConnectionAccess(connection.workspace);
-  const { enabled: namespacesEnabled } = useNamespaces();
+  const { canTest, canManage } = useConnectionAccess();
   const namespaceLabel = useNamespaceLabel();
   const location = useLocation();
   // The wizard opens a new connection's page to sign in at once.
@@ -186,7 +168,7 @@ function ConnectionView({
   const [reconnects, setReconnects] = useState(0);
   const params = {
     path: { name: connection.name },
-    query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
+    query: { remoteNode: LOCAL_NODE },
   };
   const connected = connection.status === ConnectionStatus.connected;
   const route = connectRoute(connection);
@@ -290,7 +272,7 @@ function ConnectionView({
       );
       return;
     }
-    navigate(connectionsPath(connection.workspace));
+    navigate(CONNECTIONS_PATH);
   }
 
   return (
@@ -421,15 +403,7 @@ function ConnectionView({
               )}
             </Detail>
           )}
-          {namespacesEnabled ? (
-            <Detail label={ts('Namespace')}>{namespaceLabel}</Detail>
-          ) : (
-            <Detail label={ts('Workspace')}>
-              {connection.workspace === GLOBAL_WORKSPACE
-                ? ts('Global')
-                : connection.workspace}
-            </Detail>
-          )}
+          <Detail label={ts('Namespace')}>{namespaceLabel}</Detail>
           {connection.refreshedAt && (
             <Detail label={ts('Last refreshed')}>
               {dayjs(connection.refreshedAt).format('MMM D, YYYY HH:mm')}
@@ -516,11 +490,7 @@ function ConnectionView({
       {canTest && connected && !isModel && !isIdentity && (
         <section className="card-obsidian p-3">
           <h2 className="mb-2 text-sm font-semibold">{ts('Tools')}</h2>
-          <ConnectionTools
-            key={reconnects}
-            name={connection.name}
-            workspace={connection.workspace}
-          />
+          <ConnectionTools key={reconnects} name={connection.name} />
         </section>
       )}
 
@@ -536,7 +506,7 @@ function ConnectionView({
           onReplaced={onChanged}
           onRemoved={() => {
             onGone();
-            navigate(connectionsPath(connection.workspace));
+            navigate(CONNECTIONS_PATH);
           }}
         />
       )}

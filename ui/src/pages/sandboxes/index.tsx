@@ -67,7 +67,8 @@ export default function SandboxesPage(): React.ReactElement {
   const appBar = React.useContext(AppBarContext);
   const remoteNode = useScopedRemoteNode();
   const createSandbox = useCreateSandbox();
-  const { enabled: namespacesOn, namespace: selected } = useNamespaces();
+  const { namespace: selected } = useNamespaces();
+  const namespacesListed = selected !== '';
   const isAdmin = useIsAdmin();
   const rights = useSandboxRights();
   const [pending, setPending] = React.useState<PendingAction | null>(null);
@@ -107,7 +108,7 @@ export default function SandboxesPage(): React.ReactElement {
           <TableHeader>
             <TableRow>
               <TableHead>{ts('Name')}</TableHead>
-              {namespacesOn && <TableHead>{ts('Namespace')}</TableHead>}
+              {namespacesListed && <TableHead>{ts('Namespace')}</TableHead>}
               <TableHead className="w-[90px]">{ts('State')}</TableHead>
               <TableHead>{ts('Image')}</TableHead>
               <TableHead className="w-[80px] text-right">
@@ -125,7 +126,7 @@ export default function SandboxesPage(): React.ReactElement {
               <SandboxRow
                 key={`${sandbox.deletedNamespaceId ?? sandbox.namespace}/${sandbox.name}`}
                 sandbox={sandbox}
-                namespacesOn={namespacesOn}
+                namespacesListed={namespacesListed}
                 remoteNode={remoteNode}
                 rights={rights(sandbox)}
                 onStop={() => setPending({ kind: 'stop', sandbox })}
@@ -187,7 +188,7 @@ export default function SandboxesPage(): React.ReactElement {
         <NewSandboxDialog
           initial={{
             name: '',
-            namespace: namespacesOn ? selected : '',
+            namespace: namespacesListed ? selected : '',
             image: '',
           }}
           remoteNode={remoteNode}
@@ -201,14 +202,14 @@ export default function SandboxesPage(): React.ReactElement {
 
 function SandboxRow({
   sandbox,
-  namespacesOn,
+  namespacesListed,
   remoteNode,
   rights,
   onStop,
   onDelete,
 }: {
   sandbox: Sandbox;
-  namespacesOn: boolean;
+  namespacesListed: boolean;
   remoteNode: string;
   rights: SandboxRights;
   onStop: () => void;
@@ -225,7 +226,7 @@ function SandboxRow({
             aria-hidden="true"
           />
           <Link
-            to={sandboxPath(targetOf(sandbox, remoteNode, namespacesOn))}
+            to={sandboxPath(targetOf(sandbox, remoteNode, namespacesListed))}
             className="break-words font-mono font-medium text-primary hover:underline"
           >
             {sandbox.name}
@@ -233,7 +234,7 @@ function SandboxRow({
           {sandbox.kept && <KeptBadge />}
         </div>
       </TableCell>
-      {namespacesOn && (
+      {namespacesListed && (
         <TableCell className="whitespace-normal break-words text-muted-foreground">
           <div className="flex flex-wrap items-center gap-1.5">
             {sandbox.namespace}
@@ -258,7 +259,7 @@ function SandboxRow({
       <TableCell className="whitespace-normal">
         <SandboxUses
           sandbox={sandbox}
-          namespacesOn={namespacesOn}
+          namespacesListed={namespacesListed}
           remoteNode={remoteNode}
         />
       </TableCell>

@@ -14,20 +14,14 @@ import { CommandBlock } from '@/components/SetupSteps';
 import { AutocompleteInput } from '@/components/ui/autocomplete-input';
 import { Label } from '@/components/ui/label';
 import { TabStrip, tabStripTabId } from '@/components/ui/tab-strip';
-import {
-  useCanExecuteForWorkspace,
-  useCanWriteForWorkspace,
-  useIsAdmin,
-} from '@/contexts/AuthContext';
-import { useNamespaces } from '@/contexts/NamespaceContext';
+import { useCanExecute, useCanWrite, useIsAdmin } from '@/contexts/AuthContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useI18n } from '@/i18n/I18nProvider';
-import { workspaceTargetQueryForWorkspace } from '@/lib/workspace';
 import {
   CopyableValue,
-  GLOBAL_WORKSPACE,
   LOCAL_NODE,
   PROVIDER_LABELS,
 } from '@/pages/connections/shared';
@@ -67,7 +61,6 @@ export function IdentitySetup({
   provider,
   scope,
   dag,
-  workspace,
   remoteNode,
 }: {
   /** The name of the identity: a connection's, or that among the DAG's. */
@@ -77,12 +70,9 @@ export function IdentitySetup({
   scope?: ConnectionIdentityScope;
   /** The file name of the DAG whose tokens the setup is for. */
   dag?: string;
-  /** The workspace whose connections the identity is of. */
-  workspace: string;
   remoteNode: string;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const { enabled: namespacesEnabled } = useNamespaces();
   const [picked, setPicked] = useState<DAGFile | null>(null);
   // Kept here, so the next answer shows in the form that was picked.
   const [form, setForm] = useState<Form>('cli');
@@ -93,17 +83,14 @@ export function IdentitySetup({
   const request: IdentityRequest = { identity, ...(file ? { dag: file } : {}) };
   const query: IdentityQuery = {
     remoteNode,
-    // While namespaces are on, the page's namespace owns its connections.
-    ...(namespacesEnabled ? {} : { workspace }),
     ...(picked?.library ? { library: 'true' } : {}),
   };
   const { setup, error, retry } = useIdentitySetup(
     ready ? request : null,
     query
   );
-  const owner = workspace === GLOBAL_WORKSPACE ? '' : workspace;
-  const canWrite = useCanWriteForWorkspace(owner);
-  const canRun = useCanExecuteForWorkspace(owner);
+  const canWrite = useCanWrite();
+  const canRun = useCanExecute();
   const isAdmin = useIsAdmin();
   // The server tests only identities of its own, and a library DAG's as one
   // that changes it, which only an admin does.
@@ -115,13 +102,7 @@ export function IdentitySetup({
 
   return (
     <div className="space-y-3 text-sm">
-      {picksDAG && (
-        <DAGPicker
-          onPick={setPicked}
-          workspace={workspace}
-          remoteNode={remoteNode}
-        />
-      )}
+      {picksDAG && <DAGPicker onPick={setPicked} remoteNode={remoteNode} />}
       {!provider && setup && (
         <p>
           <span className="text-muted-foreground">{ts('Provider')}</span>{' '}
@@ -163,15 +144,13 @@ export function IdentitySetup({
  */
 function DAGPicker({
   onPick,
-  workspace,
   remoteNode,
 }: {
   onPick: (dag: DAGFile | null) => void;
-  workspace: string;
   remoteNode: string;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const { enabled: namespacesEnabled } = useNamespaces();
+  const namespace = useRequestNamespace();
   const id = useId();
   const [text, setText] = useState('');
   const typed = text.trim();
@@ -181,23 +160,12 @@ function DAGPicker({
     perPage: DAG_SUGGESTIONS,
     ...(name ? { name } : {}),
   };
-  const { data: own } = useQuery('/dags', {
-    params: {
-      query: {
-        ...query,
-        ...(namespacesEnabled
-          ? {}
-          : workspaceTargetQueryForWorkspace(
-              workspace === GLOBAL_WORKSPACE ? '' : workspace
-            )),
-      },
-    },
-  });
+  const { data: own } = useQuery('/dags', { params: { query } });
   // The DAGs of a namespace also run those of the library, which a server
   // without one answers with an error.
   const { data: shared } = useQuery(
     '/dags',
-    whenEnabled(namespacesEnabled, {
+    whenEnabled(namespace !== '', {
       params: { query: { ...query, library: 'true' } },
     }),
     { shouldRetryOnError: false, onError: () => undefined }

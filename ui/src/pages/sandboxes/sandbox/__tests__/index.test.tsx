@@ -247,7 +247,6 @@ function recordShownTexts(): () => string {
 }
 
 const namespacesOn = {
-  enabled: true,
   namespace: 'default',
   namespaces: ['default', 'team'].map(
     (name) =>
@@ -346,7 +345,6 @@ function renderApp(
   function App() {
     const [selected, setSelected] = React.useState(node);
     const namespaces = useNamespaceState({
-      enabled: true,
       remoteNode: selected,
       canFetch: true,
     });

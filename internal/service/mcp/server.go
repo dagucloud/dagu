@@ -227,11 +227,10 @@ type changeInput struct {
 	NewName   string `json:"newName,omitempty" jsonschema:"Destination DAG name for rename_dag."`
 	Spec      string `json:"spec,omitempty" jsonschema:"DAG YAML specification for upsert_dag."`
 	Profile   string `json:"profile,omitempty" jsonschema:"Runtime profile name for set_dag_profile."`
-	Workspace string `json:"workspace,omitempty" jsonschema:"Wiki workspace for Wiki changes: default or a named workspace."`
 	Path      string `json:"path,omitempty" jsonschema:"Wiki page or directory path for Wiki changes, or the path of a file of a skill for upsert_skill_file and delete_skill_file."`
 	Content   string `json:"content,omitempty" jsonschema:"Markdown content for upsert_wiki_page, SKILL.md for upsert_skill, or the text of a skill file for upsert_skill_file."`
 	NewPath   string `json:"newPath,omitempty" jsonschema:"Destination Wiki page or directory path for rename_wiki_page."`
-	Namespace string `json:"namespace,omitempty" jsonschema:"Namespace of the change while namespaces are on. Defaults to default."`
+	Namespace string `json:"namespace,omitempty" jsonschema:"Namespace of the change. Defaults to default."`
 	// space is the part of the wiki a Wiki change addresses.
 	space wikiSpace
 }
@@ -307,23 +306,19 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 	}
 }
 
-// changeToolDescription describes the change tool. With namespaces, a Wiki
-// change addresses a namespace's wiki, which no workspace narrows.
+// changeToolDescription describes the change tool.
 func changeToolDescription(namespaces bool) string {
-	if namespaces {
-		return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
-			namespacesToolDescription(namespaces, toolChange)
-	}
-	return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Wiki changes are workspace-aware. Use mode=preview before mode=apply unless the user explicitly asked to write immediately."
+	return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
+		namespacesToolDescription(namespaces, toolChange)
 }
 
 // readToolDescription describes the read tool, naming connections only
 // while they are on.
 func readToolDescription(connections bool) string {
 	if connections {
-		return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
+		return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, connections, and Dagu MCP reference resources."
 	}
-	return "Read DAG specs and default profiles, workspace-aware Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, and Dagu MCP reference resources."
+	return "Read DAG specs and default profiles, Wiki pages, DAG-run details, including what a waiting chat step said and asks, failure diagnosis (target=diagnose), logs, list views, node inventories, the state of a Dagu upgrade, and Dagu MCP reference resources."
 }
 
 func registerResources(server *mcpsdk.Server, svc *Service) {
@@ -380,10 +375,9 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 		MIMEType:    resourceMIMEYAML,
 	}, svc.readResource)
 
+	registerWikiResources(server, svc)
 	if svc.namespacesEnabled() {
 		registerNamespaceResources(server, svc)
-	} else {
-		registerWorkspaceWikiResources(server, svc)
 	}
 
 	server.AddResource(&mcpsdk.Resource{
@@ -397,9 +391,9 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 	registerRunResources(server, svc)
 }
 
-// registerNamespaceResources registers the resources whose URIs name a
+// registerWikiResources registers the wiki resources, whose URIs name a
 // namespace.
-func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
+func registerWikiResources(server *mcpsdk.Server, svc *Service) {
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceWikiCollectionURI,
 		Name:        "wiki",
@@ -441,7 +435,11 @@ func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
 		Description: "Wiki pages of one namespace. query is a URL query string accepted by dagu_read target=wiki.",
 		MIMEType:    resourceMIMEJSON,
 	}, svc.readResource)
+}
 
+// registerNamespaceResources registers the DAG and run resources whose URIs
+// name a namespace.
+func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
 	// Reserved expansion matches the query, so a DAG or run URI that names
 	// its namespace with ?namespace= reaches the handler.
 	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
@@ -458,34 +456,6 @@ func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
 		Title:       "DAG-run resource of a namespace",
 		Description: "Any DAG-run resource URI, such as dagu://runs/{name}/{dagRunId}, with ?namespace=<name> for a namespace other than default, and library=true for a run of a library DAG.",
 		MIMEType:    resourceMIMEJSON,
-	}, svc.readResource)
-}
-
-// registerWorkspaceWikiResources registers the wiki resources whose URIs
-// name a workspace, while calls name no namespace.
-func registerWorkspaceWikiResources(server *mcpsdk.Server, svc *Service) {
-	server.AddResource(&mcpsdk.Resource{
-		URI:         readResourceWikiCollectionURI,
-		Name:        "wiki",
-		Title:       "Wiki",
-		Description: "Wiki pages visible across accessible workspaces.",
-		MIMEType:    resourceMIMEJSON,
-	}, svc.readResource)
-
-	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{workspace}",
-		Name:        "workspace_wiki",
-		Title:       "Workspace Wiki",
-		Description: "Wiki page tree for default or one named workspace.",
-		MIMEType:    resourceMIMEJSON,
-	}, svc.readResource)
-
-	server.AddResourceTemplate(&mcpsdk.ResourceTemplate{
-		URITemplate: "dagu://wiki/{workspace}/{path}",
-		Name:        "wiki_page",
-		Title:       "Wiki page",
-		Description: "Current Markdown content for a Wiki page in default or one named workspace. Nested paths are encoded as one URI segment.",
-		MIMEType:    resourceMIMEText,
 	}, svc.readResource)
 }
 
@@ -588,13 +558,9 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 }
 
 // registerPrompts registers the prompts. With namespaces, each takes the
-// namespace it addresses, and the Wiki prompts take no workspace.
+// namespace it addresses.
 func registerPrompts(server *mcpsdk.Server, namespaces bool) {
 	namespace := &mcpsdk.PromptArgument{Name: fieldNamespace, Description: "Namespace name. Defaults to default."}
-	space := &mcpsdk.PromptArgument{Name: "workspace", Description: "default or a workspace name.", Required: true}
-	if namespaces {
-		space = namespace
-	}
 	withNamespace := func(args ...*mcpsdk.PromptArgument) []*mcpsdk.PromptArgument {
 		if namespaces {
 			return append(args, namespace)
@@ -626,7 +592,7 @@ func registerPrompts(server *mcpsdk.Server, namespaces bool) {
 		),
 	}, handler(promptEditDAG))
 
-	wikiDescription := "Draft, preview, and create a workspace-aware Wiki page."
+	wikiDescription := "Draft, preview, and create a Wiki page."
 	if namespaces {
 		wikiDescription = "Draft, preview, and create a Wiki page of a namespace."
 	}
@@ -634,22 +600,20 @@ func registerPrompts(server *mcpsdk.Server, namespaces bool) {
 		Name:        "dagu_create_wiki_page",
 		Title:       "Create a Dagu Wiki page",
 		Description: wikiDescription,
-		Arguments: []*mcpsdk.PromptArgument{
-			space,
-			{Name: "path", Description: "Wiki page path without .md.", Required: true},
-			{Name: "goal", Description: "What the Wiki page should contain.", Required: true},
-		},
+		Arguments: withNamespace(
+			&mcpsdk.PromptArgument{Name: "path", Description: "Wiki page path without .md.", Required: true},
+			&mcpsdk.PromptArgument{Name: "goal", Description: "What the Wiki page should contain.", Required: true},
+		),
 	}, handler(promptCreateWikiPage))
 
 	server.AddPrompt(&mcpsdk.Prompt{
 		Name:        "dagu_edit_wiki_page",
 		Title:       "Edit a Dagu Wiki page",
 		Description: "Read an existing Wiki page, make a scoped edit, preview, then apply.",
-		Arguments: []*mcpsdk.PromptArgument{
-			space,
-			{Name: "path", Description: "Wiki page path without .md.", Required: true},
-			{Name: "change", Description: "Requested change.", Required: true},
-		},
+		Arguments: withNamespace(
+			&mcpsdk.PromptArgument{Name: "path", Description: "Wiki page path without .md.", Required: true},
+			&mcpsdk.PromptArgument{Name: "change", Description: "Requested change.", Required: true},
+		),
 	}, handler(promptEditWikiPage))
 
 	server.AddPrompt(&mcpsdk.Prompt{
@@ -697,12 +661,8 @@ func (svc *Service) getDAGSpec(ctx context.Context, name string) (map[string]any
 }
 
 func (svc *Service) searchDAGs(ctx context.Context, input readInput) (map[string]any, error) {
-	workspace, cursor, limit := input.Workspace, input.Cursor, input.Limit
+	cursor, limit := input.Cursor, input.Limit
 	params := daguapi.SearchDAGFeedParams{Q: input.Search}
-	if workspace != "" {
-		value := daguapi.Workspace(workspace)
-		params.Workspace = &value
-	}
 	if cursor != "" {
 		value := daguapi.SearchCursor(cursor)
 		params.Cursor = &value
@@ -737,9 +697,6 @@ func (svc *Service) searchDAGs(ctx context.Context, input readInput) (map[string
 			"uri":            dagSpecURI(name),
 			"matches":        item.Matches,
 			"hasMoreMatches": item.HasMoreMatches,
-		}
-		if item.Workspace != nil && *item.Workspace != "" {
-			entry["workspace"] = *item.Workspace
 		}
 		if item.Namespace != nil && *item.Namespace != "" {
 			entry[fieldNamespace] = *item.Namespace
@@ -1164,7 +1121,7 @@ func (svc *Service) readResourceText(ctx context.Context, rawURI string) (string
 			return "", "", err
 		}
 		if input.Target == readTargetWikiPage {
-			page, err := svc.getWikiPage(ctx, input.space, input.Path)
+			page, err := svc.getWikiPage(ctx, input.Path)
 			if err != nil {
 				return "", "", err
 			}

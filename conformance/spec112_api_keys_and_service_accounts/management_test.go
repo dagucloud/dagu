@@ -86,8 +86,8 @@ func TestManageServiceAccounts(t *testing.T) {
 	requireStatus(http.StatusUnauthorized, http.MethodGet, "/api/v1/dag-runs", secret, "")
 	requireStatus(http.StatusNotFound, http.MethodGet, ciPath, in.admin, "")
 
-	manager, _ := in.createKey(t, `{"name":"payments-manager","role":"viewer",`+
-		`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":"payments","role":"manager"}],`+
+	manager, _ := in.createKey(t, `{"name":"payments-manager",`+
+		`"namespaceGrants":[{"namespace":"payments","role":"manager"}],`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"service_account"}`)
 	requireStatus(http.StatusNotFound, http.MethodGet, deployPath, manager, "")
 	requireStatus(http.StatusNotFound, http.MethodPatch, deployPath, manager, `{"disabled":true}`)

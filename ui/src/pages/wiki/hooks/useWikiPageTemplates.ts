@@ -3,7 +3,6 @@
 
 import { useClient, useQuery } from '@/hooks/api';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { workspaceWikiQueryForWorkspace } from '@/lib/workspace';
 import { useContext, useMemo } from 'react';
 import {
   BUILT_IN_WIKI_PAGE_TEMPLATES,
@@ -13,66 +12,40 @@ import {
 
 /**
  * Templates offered in the create dialog: built-ins plus user Wiki pages under
- * `_templates/` at the root scope and in the target workspace. User template
- * content is fetched on demand via resolveTemplateContent.
+ * `_templates/`. User template content is fetched on demand via
+ * resolveTemplateContent.
  */
-export function useWikiPageTemplates(
-  enabled: boolean,
-  workspace: string | null
-) {
+export function useWikiPageTemplates(enabled: boolean) {
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
 
-  const rootQuery = useMemo(() => workspaceWikiQueryForWorkspace(null), []);
-  const workspaceQuery = useMemo(
-    () => workspaceWikiQueryForWorkspace(workspace),
-    [workspace]
-  );
-
-  const listParams = (query: Record<string, unknown>) => ({
-    params: {
-      query: {
-        remoteNode,
-        prefix: WIKI_TEMPLATES_PREFIX,
-        flat: true,
-        perPage: 100,
-        ...query,
-      },
-    },
-  });
-
-  const { data: rootData } = useQuery(
+  const { data } = useQuery(
     '/wiki',
-    enabled ? listParams(rootQuery) : null
-  );
-  const { data: workspaceData } = useQuery(
-    '/wiki',
-    enabled && workspace ? listParams(workspaceQuery) : null
+    enabled
+      ? {
+          params: {
+            query: {
+              remoteNode,
+              prefix: WIKI_TEMPLATES_PREFIX,
+              flat: true,
+              perPage: 100,
+            },
+          },
+        }
+      : null
   );
 
   const templates = useMemo<WikiPageTemplate[]>(() => {
-    const userTemplates: WikiPageTemplate[] = [];
-    const seen = new Set<string>();
-    const add = (items: typeof rootData, ws: string | null) => {
-      items?.items?.forEach((item) => {
-        const key = `${item.workspace ?? ws ?? ''}:${item.id}`;
-        if (seen.has(key)) return;
-        seen.add(key);
-        userTemplates.push({
-          id: `user:${key}`,
-          name: item.title,
-          description: item.description,
-          content: '',
-          path: item.id,
-          workspace: item.workspace ?? ws ?? null,
-          builtIn: false,
-        });
-      });
-    };
-    add(rootData, null);
-    add(workspaceData, workspace);
+    const userTemplates = (data?.items ?? []).map((item) => ({
+      id: `user:${item.id}`,
+      name: item.title,
+      description: item.description,
+      content: '',
+      path: item.id,
+      builtIn: false,
+    }));
     return [...BUILT_IN_WIKI_PAGE_TEMPLATES, ...userTemplates];
-  }, [rootData, workspaceData, workspace]);
+  }, [data]);
 
   return templates;
 }
@@ -90,7 +63,6 @@ export function useResolveTemplateContent() {
         query: {
           remoteNode,
           path: template.path,
-          ...workspaceWikiQueryForWorkspace(template.workspace ?? null),
         },
       },
     });

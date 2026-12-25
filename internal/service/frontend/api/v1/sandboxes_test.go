@@ -269,9 +269,8 @@ func TestSandboxes_Workspaces(t *testing.T) {
 	assert.Equal(t, []string{"a", "b", "c", "gone"}, runsOf(&auth.User{Role: auth.RoleViewer, WorkspaceAccess: auth.AllWorkspaceAccess()}))
 }
 
-// While namespaces are on, the list shows the sandboxes of the namespaces
-// whose DAGs the caller can see, by namespace and name, the host check
-// needs one such namespace, and a stop needs the right to run the DAGs of
+// The list shows the sandboxes of the namespaces whose DAGs the caller can
+// see, by namespace and name, and a stop needs the right to run the DAGs of
 // the namespace that it names. The sandboxes of a namespace that no longer
 // exists, here one deleted before payments was created again under its
 // name, take the role of a caller in every namespace and are hidden from
@@ -321,14 +320,6 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	assert.Equal(t, all, names(listedSandboxes(t, server, admin)))
 	assert.Equal(t, all, names(listedSandboxes(t, server, everyOperator)))
 	assert.Equal(t, []string{"payments/dev"}, names(listedSandboxes(t, server, viewer)))
-	// Access to a workspace alone reaches no namespace.
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
-		WithBearerToken(admin).ExpectStatus(http.StatusCreated).Send(t)
-	nobodyRequest := newCreateAPIKeyRequest("ops-only", api.UserRoleViewer)
-	nobodyRequest.WorkspaceAccess = &api.WorkspaceAccess{Grants: []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleViewer}}}
-	nobody := createAPIKey(t, server, admin, nobodyRequest).Key
-	assert.Empty(t, listedSandboxes(t, server, nobody))
-	server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(nobody).ExpectStatus(http.StatusForbidden).Send(t)
 	server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t)
 
 	server.Client().Post("/api/v1/sandboxes/payments/dev/stop", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)

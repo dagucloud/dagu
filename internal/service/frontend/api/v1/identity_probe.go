@@ -25,7 +25,7 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
-	id, err := a.namedIdentity(ctx, request.Params.Workspace, request.Body)
+	id, err := a.namedIdentity(ctx, request.Body)
 	if err != nil {
 		return nil, err
 	}

@@ -20,7 +20,7 @@ export const GAP_TO_PARAM = 'gapTo';
 
 /**
  * Whether an SWR key reads the missed slots of fileName on remoteNode, in
- * namespace ('' while namespaces are off).
+ * namespace ('' when requests name none).
  */
 const readsMissedSlotsOf =
   (fileName: string, remoteNode: string, namespace: string) =>

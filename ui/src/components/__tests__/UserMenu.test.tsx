@@ -27,7 +27,6 @@ function renderMenu(authProvider: UserAuthProvider) {
       id: 'user-id',
       username: 'test-user',
       role: UserRole.viewer,
-      workspaceAccess: { all: true, grants: [] },
       authProvider,
       createdAt: '2026-07-20T00:00:00Z',
       updatedAt: '2026-07-20T00:00:00Z',

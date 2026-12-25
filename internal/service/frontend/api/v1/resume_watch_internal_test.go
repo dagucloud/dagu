@@ -197,7 +197,7 @@ func newGateFixture(t *testing.T, sub bool) *gateFixture {
 // unless root is zero.
 func writeWaitingRun(t *testing.T, repository *persis.DAGRunRepository, ref, root ir.DAGRunRef, nodes ...*ir.Node) {
 	t.Helper()
-	dag := &ir.DAG{Name: ref.Name, BaseConfigWorkspace: new("")}
+	dag := &ir.DAG{Name: ref.Name}
 	for _, node := range nodes {
 		dag.Steps = append(dag.Steps, node.Step)
 	}

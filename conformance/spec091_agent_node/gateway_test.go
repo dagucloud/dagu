@@ -66,7 +66,7 @@ func addDocs(t *testing.T, p *project, deletes *atomic.Int32) {
 	store, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(p.home, "data")}}).ConnectionStore()
 	require.NoError(t, err)
 	docs, err := store.Create(ctx, &connection.Connection{
-		Workspace: namespacepkg.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: srv.URL,
+		Namespace: namespacepkg.DefaultName, Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: srv.URL,
 	})
 	require.NoError(t, err)
 	_, err = store.UpdateTokenState(ctx, docs, func(st *connection.TokenState) error {

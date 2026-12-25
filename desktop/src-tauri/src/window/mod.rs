@@ -89,9 +89,6 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
-/// The namespace whose runs the app follows (crate::runs). A link names it,
-/// so that the UI opens the run there whichever namespace the user chose.
-const RUN_NAMESPACE: &str = "default";
 /// The node whose runs the app follows. A run link names it, so that the UI
 /// reads the run there whichever node the user chose.
 const RUN_NODE: &str = "local";
@@ -299,22 +296,26 @@ pub(crate) fn show(app: &AppHandle) {
     }
 }
 
-/// Shows the page of the run dag_run_id of the DAG name in the window of
-/// Dagu, at the step that needs the user.
-pub(crate) fn show_run(app: &AppHandle, name: &str, dag_run_id: &str) {
+/// Shows the page of the run dag_run_id of the DAG name of the namespace in
+/// the window of Dagu, at the step that needs the user. The link names the
+/// namespace, so that the UI opens the run there whichever namespace the user
+/// chose.
+pub(crate) fn show_run(app: &AppHandle, namespace: &str, name: &str, dag_run_id: &str) {
     let page = format!(
-        "/dag-runs/{}/{}?namespace={RUN_NAMESPACE}&remoteNode={RUN_NODE}&focus={RUN_FOCUS}",
+        "/dag-runs/{}/{}?namespace={}&remoteNode={RUN_NODE}&focus={RUN_FOCUS}",
         utf8_percent_encode(name, PATH_SEGMENT),
-        utf8_percent_encode(dag_run_id, PATH_SEGMENT)
+        utf8_percent_encode(dag_run_id, PATH_SEGMENT),
+        utf8_percent_encode(namespace, NON_ALPHANUMERIC)
     );
     show_page(app, &page);
 }
 
-/// Shows the activity of Dagu, which lists the runs that need the user.
+/// Shows the activity of Dagu, which lists the runs that need the user, in
+/// the namespace that the user last chose.
 pub(crate) fn show_activity(app: &AppHandle) {
     // The overview at / opens the tab the user last chose, which may not
     // list runs.
-    show_page(app, &format!("/dashboard?namespace={RUN_NAMESPACE}"));
+    show_page(app, "/dashboard");
 }
 
 /// Shows page, a path under the base path of the server, in the window of

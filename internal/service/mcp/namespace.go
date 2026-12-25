@@ -358,10 +358,6 @@ var readNamespaceFields = map[string]any{
 		"type":        "boolean",
 		"description": "true reads the library DAGs that run in namespace, and their runs there, apart from the namespace's own DAGs of the same names. For dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item.",
 	},
-	readFieldWorkspace: map[string]any{
-		"type":        "string",
-		"description": "Not used while namespaces are on: Wiki, DAG search, and connection targets take namespace instead.",
-	},
 }
 
 // watchNamespaceFields are the watch tool's schema changes while calls name
@@ -380,7 +376,6 @@ var changeNamespaceFields = map[string]any{
 		"type":        "string",
 		"description": namespaceFieldDescription + " Every change type takes it.",
 	},
-	changeFieldWorkspace: nil,
 	changeFieldType: map[string]any{
 		"type":        "string",
 		"enum":        []string{changeTypeUpsertDAG, changeTypeRenameDAG, changeTypeDeleteDAG, changeTypeSetDAGProfile, changeTypeClearDAGProfile, changeTypeUpsertWikiPage, changeTypeRenameWikiPage, changeTypeDeleteWikiPage, changeTypeUpsertSkill, changeTypeDeleteSkill, changeTypeUpsertSkillFile, changeTypeDeleteSkillFile},
@@ -443,16 +438,16 @@ func namespacesToolDescription(namespaces bool, tool string) string {
 	}
 	switch tool {
 	case toolRead:
-		return " Namespaces are on: DAGs, runs, Wiki pages, and skills belong to a namespace. Pass namespace to read one; it defaults to default. " +
+		return " DAGs, runs, Wiki pages, and skills belong to a namespace. Pass namespace to read one; it defaults to default. " +
 			"dag_search and wiki_search without namespace search every namespace you can see. Wiki URIs are dagu://wiki/{namespace}/{path}, and DAG and run URIs take ?namespace=<name>."
 	case toolChange:
-		return " Namespaces are on: each change addresses the DAGs, Wiki, or skills of namespace, which defaults to default."
+		return " Each change addresses the DAGs, Wiki, or skills of namespace, which defaults to default."
 	case toolWatch:
-		return " Namespaces are on: DAGs and runs belong to a namespace. Pass namespace to watch one; it defaults to default. DAG and run URIs take ?namespace=<name>."
+		return " DAGs and runs belong to a namespace. Pass namespace to watch one; it defaults to default. DAG and run URIs take ?namespace=<name>."
 	case toolSync:
-		return " Namespaces are on: each call addresses the git sync of namespace, which defaults to default."
+		return " Each call addresses the git sync of namespace, which defaults to default."
 	default:
-		return " Namespaces are on: each action addresses the DAGs and runs of namespace, which defaults to default."
+		return " Each action addresses the DAGs and runs of namespace, which defaults to default."
 	}
 }
 
@@ -472,12 +467,13 @@ const namespacesReferenceText = `
 
 Namespaces:
 
-Namespaces are on. DAGs, runs, Wiki pages, and skills belong to a namespace, and the fields below override what this reference says about workspace for them.
+DAGs, runs, Wiki pages, and skills belong to a namespace.
 
 - namespace: a namespace name, matched without regard to case. Defaults to default. A namespace you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade; dagu_sync for every action.
 - library: true addresses the library DAGs that run in namespace, and their runs there, apart from the namespace's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
 - dag_search and wiki_search without namespace search every namespace you can see, a few at a time, in namespace name order; each result names its namespace. With namespace, they search that namespace alone. A cursor continues only the search that made it.
-- workspace does not apply to Wiki targets, Wiki changes, dag_search, connections, or connection. A namespace owns its connections. A page of a v2 workspace in the default namespace is addressed by its path, such as ops/runbook.
+- No target takes workspace: name the namespace instead. A namespace owns its connections. A page of a v2 workspace in the default namespace is addressed by its path, such as ops/runbook.
+
 - Wiki URIs are dagu://wiki/{namespace} and dagu://wiki/{namespace}/{path}; dagu://wiki lists the default namespace's Wiki. DAG and run URIs name their namespace with ?namespace=<name>, and library=true for library DAGs. Every URI a result returns carries them, so it reads back the same namespace.
 - A DAG the namespace lacks is not found, and the error names the namespaces you can see that have a DAG of that name.
 `

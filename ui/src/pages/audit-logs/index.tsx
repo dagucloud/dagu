@@ -87,7 +87,6 @@ type StructuredFilterValues = {
   surface: string;
   result: string;
   action: string;
-  workspace: string;
   credentialId: string;
   correlationId: string;
   resourceId: string;
@@ -100,7 +99,6 @@ function getStructuredFilterSignature(filters: StructuredFilterValues) {
     filters.surface,
     filters.result,
     filters.action,
-    filters.workspace,
     filters.credentialId,
     filters.correlationId,
     filters.resourceId,
@@ -167,17 +165,12 @@ export default function AuditLogsPage() {
   const [surface, setSurface] = useState('all');
   const [result, setResult] = useState('all');
   const [action, setAction] = useState('');
-  const [workspace, setWorkspace] = useState('');
   const [credentialId, setCredentialId] = useState('');
   const [correlationId, setCorrelationId] = useState('');
   const [resourceId, setResourceId] = useState('');
   const [mcpTool, setMcpTool] = useState('');
   const [offset, setOffset] = useState(0);
   const debouncedAction = useDebouncedText(action, TEXT_FILTER_DEBOUNCE_MS);
-  const debouncedWorkspace = useDebouncedText(
-    workspace,
-    TEXT_FILTER_DEBOUNCE_MS
-  );
   const debouncedCredentialId = useDebouncedText(
     credentialId,
     TEXT_FILTER_DEBOUNCE_MS
@@ -223,7 +216,6 @@ export default function AuditLogsPage() {
     surface,
     result,
     action: debouncedAction,
-    workspace: debouncedWorkspace,
     credentialId: debouncedCredentialId,
     correlationId: debouncedCorrelationId,
     resourceId: debouncedResourceId,
@@ -366,7 +358,6 @@ export default function AuditLogsPage() {
         surface,
         result,
         action: debouncedAction,
-        workspace: debouncedWorkspace,
         credentialId: debouncedCredentialId,
         correlationId: debouncedCorrelationId,
         resourceId: debouncedResourceId,
@@ -404,8 +395,6 @@ export default function AuditLogsPage() {
         if (result && result !== 'all') params.set('result', result);
         if (debouncedAction.trim())
           params.set('action', debouncedAction.trim());
-        if (debouncedWorkspace.trim())
-          params.set('workspace', debouncedWorkspace.trim());
         if (debouncedCredentialId.trim())
           params.set('credentialId', debouncedCredentialId.trim());
         if (debouncedCorrelationId.trim())
@@ -452,7 +441,6 @@ export default function AuditLogsPage() {
       surface,
       result,
       debouncedAction,
-      debouncedWorkspace,
       debouncedCredentialId,
       debouncedCorrelationId,
       debouncedResourceId,
@@ -539,7 +527,6 @@ export default function AuditLogsPage() {
       filter === 'failed' ? 'failed' : filter === 'denied' ? 'denied' : 'all'
     );
     setAction('');
-    setWorkspace('');
     setCredentialId('');
     setCorrelationId('');
     setResourceId('');
@@ -638,7 +625,6 @@ export default function AuditLogsPage() {
       quickFilterValue !== 'failed' &&
       quickFilterValue !== 'denied',
     action.trim() !== '',
-    workspace.trim() !== '',
     credentialId.trim() !== '',
     correlationId.trim() !== '',
     resourceId.trim() !== '',
@@ -981,15 +967,6 @@ export default function AuditLogsPage() {
                   onChange={(e) => setAction(e.target.value)}
                   placeholder="Action"
                   aria-label="Action"
-                  className="h-8 w-full"
-                />
-              </I18nProps>
-              <I18nProps>
-                <Input
-                  value={workspace}
-                  onChange={(e) => setWorkspace(e.target.value)}
-                  placeholder="Workspace"
-                  aria-label="Workspace"
                   className="h-8 w-full"
                 />
               </I18nProps>

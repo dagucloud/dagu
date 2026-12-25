@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { components } from '@/api/v1/schema';
 import { useClient, useQuery } from '@/hooks/api';
 import { useDAGRunActivitySSE } from '@/hooks/useDAGRunActivitySSE';
 import { usePageVisible } from '@/hooks/usePageVisible';
@@ -30,10 +29,6 @@ export type ActivityWindow =
  * service DAG list shows it instead.
  */
 const SERVICE_DAG_RUNS = { excludeServiceDAGRuns: true } as const;
-
-type WorkspaceQuery = {
-  workspace?: components['parameters']['Workspace'];
-};
 
 export type DAGRunActivityState = {
   /** The first page, which a live window keeps current. */
@@ -93,7 +88,6 @@ function isMissingEndpointError(error: unknown): boolean {
  */
 export function useDAGRunActivity(
   window: ActivityWindow,
-  workspaceQuery: WorkspaceQuery,
   remoteNode: string
 ): DAGRunActivityState {
   const visible = usePageVisible();
@@ -102,7 +96,7 @@ export function useDAGRunActivity(
   const unavailable = failedNode === remoteNode;
 
   const sse = useDAGRunActivitySSE(
-    { hours: LIVE_WINDOW_HOURS, ...SERVICE_DAG_RUNS, ...workspaceQuery },
+    { hours: LIVE_WINDOW_HOURS, ...SERVICE_DAG_RUNS },
     live && visible && !unavailable,
     remoteNode
   );
@@ -115,7 +109,7 @@ export function useDAGRunActivity(
     '/dag-run-activity',
     {
       params: {
-        query: { ...query, ...SERVICE_DAG_RUNS, ...workspaceQuery, remoteNode },
+        query: { ...query, ...SERVICE_DAG_RUNS, remoteNode },
       },
     },
     {
@@ -140,7 +134,7 @@ export function useDAGRunActivity(
   }, [mutate]);
 
   const client = useClient();
-  const pagesKey = JSON.stringify([window, workspaceQuery, remoteNode]);
+  const pagesKey = JSON.stringify([window, remoteNode]);
   const [loadedPages, setLoadedPages] = useState<LoadedPages | null>(null);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
@@ -155,7 +149,7 @@ export function useDAGRunActivity(
     setLoadMoreError(null);
   }, []);
 
-  // A new window, workspace, or node starts again from its first page.
+  // A new window or node starts again from its first page.
   useEffect(() => resume, [pagesKey, resume]);
 
   const loadMore = useCallback(async (): Promise<void> => {
@@ -186,7 +180,6 @@ export function useDAGRunActivity(
             toDate: base.to,
             cursor: base.cursor,
             ...SERVICE_DAG_RUNS,
-            ...workspaceQuery,
             remoteNode,
           },
         },
@@ -216,15 +209,7 @@ export function useDAGRunActivity(
         setIsLoadingMore(false);
       }
     }
-  }, [
-    client,
-    data,
-    isLoadingMore,
-    pages,
-    pagesKey,
-    remoteNode,
-    workspaceQuery,
-  ]);
+  }, [client, data, isLoadingMore, pages, pagesKey, remoteNode]);
 
   const runs = useMemo(
     () => (pages ? appendUnique(pages.head, pages.older) : (data?.runs ?? [])),

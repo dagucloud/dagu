@@ -28,7 +28,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 var (
@@ -481,7 +480,7 @@ func (r *Runner) taskOptions(
 		options = append(options, executor.WithPassedEnv(req.PassedEnv))
 	}
 	if baseConfig := subWorkflowBaseConfig(req); len(baseConfig) > 0 {
-		options = append(options, executor.WithBaseConfig(string(baseConfig), subWorkflowBaseWorkspace(req)))
+		options = append(options, executor.WithBaseConfig(string(baseConfig)))
 	}
 	if req.DAG.SourceFile != "" {
 		options = append(options, executor.WithSourceFile(req.DAG.SourceFile, req.DAG.IdentityFile))
@@ -511,15 +510,6 @@ func (r *Runner) taskOptions(
 
 	options = append(options, extra...)
 	return options, nil
-}
-
-func subWorkflowBaseWorkspace(req executor.SubWorkflowRequest) *string {
-	// Provenance follows inherited base content; legacy children may have content without provenance.
-	if req.ParentDAG != nil && (req.DAG.BaseConfigWorkspace == nil ||
-		(len(req.DAG.BaseConfigData) == 0 && req.Workspace == nil)) {
-		return req.ParentDAG.BaseConfigWorkspace
-	}
-	return req.DAG.BaseConfigWorkspace
 }
 
 // childSkills returns the skills that a load of the child's definition takes.
@@ -755,11 +745,6 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 	}
 	if failed := lastFailedNode(status); failed != nil {
 		result.FailedStep = failed.Step.Name
-	}
-	if ws, state := workspace.WorkspaceLabelFromLabels(ir.NewLabels(status.Labels)); state == workspace.WorkspaceLabelInvalid {
-		result.ConnectionCause = nil
-	} else {
-		result.CauseWorkspace = ws
 	}
 	return result
 }

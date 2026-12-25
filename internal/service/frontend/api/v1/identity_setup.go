@@ -30,7 +30,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/pagination"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // inlineSubjectNote warns of a sub that names a DAG by its name alone.
@@ -54,7 +53,7 @@ var errCannotSign = errors.New("the server cannot sign identity tokens. An admin
 // GetIdentitySetup returns what the provider of an identity must trust, and
 // the documents that make it do so.
 func (a *API) GetIdentitySetup(ctx context.Context, request api.GetIdentitySetupRequestObject) (api.GetIdentitySetupResponseObject, error) {
-	id, err := a.namedIdentity(ctx, request.Params.Workspace, request.Body)
+	id, err := a.namedIdentity(ctx, request.Body)
 	if err != nil {
 		return nil, err
 	}
@@ -94,10 +93,7 @@ type namedIdentity struct {
 // identityOwner is what the subject of an identity token names besides the
 // server.
 type identityOwner struct {
-	// workspace is the workspace whose connections the owner uses, as a
-	// request names it.
-	workspace *string
-	// namespace is what the subject names, or empty for the default one.
+	// namespace is the namespace whose connections the owner uses.
 	namespace string
 	// dag is zero for an owner that is no DAG.
 	dag identity.DAGRef
@@ -105,7 +101,7 @@ type identityOwner struct {
 
 // namedIdentity returns the identity that body names, with its defaults, once
 // the caller may see it and its DAG.
-func (a *API) namedIdentity(ctx context.Context, rawWorkspace *string, body *api.IdentityRequest) (namedIdentity, error) {
+func (a *API) namedIdentity(ctx context.Context, body *api.IdentityRequest) (namedIdentity, error) {
 	if body == nil {
 		return namedIdentity{}, ErrInvalidRequestBody
 	}
@@ -117,17 +113,17 @@ func (a *API) namedIdentity(ctx context.Context, rawWorkspace *string, body *api
 		if name == "" {
 			return namedIdentity{}, badConnectionRequest("Name a DAG, or an identity connection as identity")
 		}
-		ws, err := a.connectionOwner(ctx, rawWorkspace, auth.Role.IsSet)
+		namespace, err := a.connectionOwner(ctx, auth.Role.IsSet)
 		if err != nil {
 			return namedIdentity{}, err
 		}
-		owner = identityOwner{workspace: rawWorkspace, namespace: a.identityNamespace(ws)}
+		owner = identityOwner{namespace: namespace}
 	} else {
 		var err error
 		if definition, err = a.identityDAG(ctx, dagFile); err != nil {
 			return namedIdentity{}, err
 		}
-		if owner, err = a.identityOwnerOf(ctx, rawWorkspace, dagFile, definition); err != nil {
+		if owner, err = a.identityOwnerOf(ctx, definition); err != nil {
 			return namedIdentity{}, err
 		}
 		if named, err = pickIdentity(dagFile, definition, name); err != nil {
@@ -138,7 +134,7 @@ func (a *API) namedIdentity(ctx context.Context, rawWorkspace *string, body *api
 	id := namedIdentity{identityOwner: owner, name: named.Connection, definition: definition}
 	target := named.Target
 	if target == nil {
-		conn, err := a.identityConnection(ctx, owner.workspace, named.Connection, dagFile)
+		conn, err := a.identityConnection(ctx, named.Connection, dagFile)
 		if err != nil {
 			return namedIdentity{}, err
 		}
@@ -212,37 +208,18 @@ func (a *API) noDAGFile(ctx context.Context, name string) error {
 	return missing
 }
 
-// identityOwnerOf returns the owner that dag, the DAG of file, is. It refuses a
-// rawWorkspace that is not the DAG's.
-func (a *API) identityOwnerOf(ctx context.Context, rawWorkspace *string, file string, dag *ir.DAG) (identityOwner, error) {
-	owner := identityOwner{workspace: rawWorkspace, namespace: a.connectionNamespace(), dag: identity.DAGFile{
+// identityOwnerOf returns the owner that dag is.
+func (a *API) identityOwnerOf(ctx context.Context, dag *ir.DAG) (identityOwner, error) {
+	namespace, err := a.connectionOwner(ctx, auth.Role.IsSet)
+	if err != nil {
+		return identityOwner{}, err
+	}
+	return identityOwner{namespace: namespace, dag: identity.DAGFile{
 		Path:       dag.SubjectFile(),
 		Name:       dag.Name,
 		DAGsDir:    a.config.Paths.DAGsDir,
 		LibraryDir: a.config.Paths.AltDAGsDir,
-	}.Ref()}
-	if owner.namespace != "" {
-		// Its connections take no workspace.
-		_, err := a.connectionOwner(ctx, rawWorkspace, auth.Role.IsSet)
-		return owner, err
-	}
-
-	workspaceName := dagWorkspaceName(dag)
-	if workspaceName == invalidWorkspaceLabelName {
-		return identityOwner{}, badConnectionRequest(fmt.Sprintf("The workspace labels of the DAG %s name no single valid workspace", file))
-	}
-	if rawWorkspace != nil {
-		given, err := parseConnectionWorkspace(rawWorkspace)
-		if err != nil {
-			return identityOwner{}, err
-		}
-		if given != secretpkg.NormalizeWorkspace(workspaceName) {
-			return identityOwner{}, badConnectionRequest(fmt.Sprintf(
-				"The DAG %s is not of the workspace %s", file, connectionWorkspaceToAPI(given)))
-		}
-	}
-	owner.workspace, owner.namespace = &workspaceName, workspaceName
-	return owner, nil
+	}.Ref()}, nil
 }
 
 // pickIdentity returns the identity of dag, the DAG of file, that name stands
@@ -330,13 +307,13 @@ func shortIdentityName(id ir.Identity) string {
 	return id.Target.Name()
 }
 
-// identityConnection returns the identity connection name of workspace. dagFile
-// is the DAG that uses it, or empty.
-func (a *API) identityConnection(ctx context.Context, workspace *string, name, dagFile string) (*connection.Connection, error) {
+// identityConnection returns the identity connection name. dagFile is the DAG
+// that uses it, or empty.
+func (a *API) identityConnection(ctx context.Context, name, dagFile string) (*connection.Connection, error) {
 	if !a.ConnectionsEnabled() {
 		return nil, errConnectionsUnavailable
 	}
-	conn, err := a.getConnection(ctx, name, workspace, auth.Role.IsSet)
+	conn, err := a.getConnection(ctx, name, auth.Role.IsSet)
 	if errors.Is(err, errConnectionNotFound) {
 		message := fmt.Sprintf("There is no connection %s. 'dagu connection add' adds one", name)
 		if dagFile != "" {
@@ -379,15 +356,6 @@ func (a *API) listedDAGName(ctx context.Context, name string) (string, error) {
 	return listed, nil
 }
 
-// identityNamespace returns the namespace that the subject of a DAG names
-// whose connections belong to ws, or empty for the default one.
-func (a *API) identityNamespace(ws string) string {
-	if a.connectionNamespace() == "" && ws == secretpkg.GlobalWorkspace {
-		return ""
-	}
-	return ws
-}
-
 // identitySubject returns the sub of the tokens for id.
 func (a *API) identitySubject(id namedIdentity) (string, error) {
 	if id.dag != (identity.DAGRef{}) {
@@ -424,7 +392,7 @@ func (a *API) setUpIdentity(ctx context.Context, id namedIdentity, resp *api.Get
 	holdsKeys, keys := setup.HoldsKeys(id.target.Provider), status.Keys
 	if len(keys) == 0 {
 		// Without a key, only a setup that holds the keys cannot be made.
-		if keys, err = a.createIdentityKey(ctx, id.workspace); err != nil && (holdsKeys || !errors.Is(err, errNoIdentityKey)) {
+		if keys, err = a.createIdentityKey(ctx); err != nil && (holdsKeys || !errors.Is(err, errNoIdentityKey)) {
 			return err
 		}
 	}
@@ -470,9 +438,9 @@ func (a *API) cannotSign(ctx context.Context, cause error) error {
 }
 
 // createIdentityKey creates the server's first key for a caller who may create
-// connections of workspace, and fails with errNoIdentityKey for another one.
-func (a *API) createIdentityKey(ctx context.Context, workspace *string) (identity.KeySet, error) {
-	_, err := a.connectionOwner(ctx, workspace, auth.Role.CanManageAudit)
+// connections, and fails with errNoIdentityKey for another one.
+func (a *API) createIdentityKey(ctx context.Context) (identity.KeySet, error) {
+	_, err := a.connectionOwner(ctx, auth.Role.CanManageAudit)
 	if err == nil {
 		err = a.requireExternalConnectionsWrite(ctx)
 	}
@@ -497,7 +465,7 @@ func (a *API) setIdentityClaims(ctx context.Context, resp *api.Connection, conn 
 	if !conn.Provider.WorkloadIdentity() {
 		return
 	}
-	prefix, err := a.identity.Subject(ir.IdentityScopeNamespace, a.identityNamespace(conn.Workspace), identity.DAGRef{})
+	prefix, err := a.identity.Subject(ir.IdentityScopeNamespace, conn.Namespace, identity.DAGRef{})
 	if err != nil {
 		logger.Warn(ctx, "A connection's identity has no subject", tag.Name(conn.Name), tag.Error(err))
 		return

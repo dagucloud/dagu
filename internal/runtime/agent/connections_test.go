@@ -39,25 +39,24 @@ type missingConnections struct {
 	checks []string
 }
 
-func (c *missingConnections) CheckConnection(_ context.Context, workspace string, ref ir.ConnectionRef) error {
+func (c *missingConnections) CheckConnection(_ context.Context, namespace string, ref ir.ConnectionRef) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.checks = append(c.checks, fmt.Sprintf("%s/%s%v", workspace, ref.Name, ref.Servers))
+	c.checks = append(c.checks, fmt.Sprintf("%s/%s%v", namespace, ref.Name, ref.Servers))
 	return fmt.Errorf("connection %q not found", ref.Name)
 }
 
 func (c *missingConnections) Connections(string) runtime.Connections { return nil }
 
 // Every declared connection, those of mcp_servers included, is checked in
-// the run's workspace, and a failed check fails the run before its first
+// the run's namespace, and a failed check fails the run before its first
 // step, naming each connection.
 func TestAgent_ConnectionCheckFailsBeforeAnyStep(t *testing.T) {
 	t.Parallel()
 
 	th := test.Setup(t)
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace(namespace.Namespace{Name: "ops"}))
 	dag := th.DAG(t, `
-labels:
-  - workspace=ops
 steps:
   - name: local
     run: echo started
@@ -135,7 +134,7 @@ func TestAgent_InheritedConnectionUnusable(t *testing.T) {
 	require.NoError(t, err)
 	ctx := context.Background()
 	_, err = store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},
@@ -148,7 +147,7 @@ func TestAgent_InheritedConnectionUnusable(t *testing.T) {
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2,
+		Namespace: "ops", Name: "work", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -162,9 +161,8 @@ func TestAgent_InheritedConnectionUnusable(t *testing.T) {
 			th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) {
 				cfg.AI.RequireConnections = true
 			}))
+			th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace(namespace.Namespace{Name: "ops"}))
 			dag := th.DAG(t, fmt.Sprintf(`
-labels:
-  - workspace=ops
 llm: {connection: %s, model: gpt-5}
 steps:
   - name: local
@@ -192,7 +190,6 @@ func TestAgent_InheritedConnectionWithoutPolicy(t *testing.T) {
 
 	th := test.Setup(t)
 	dag := th.DAG(t, `
-labels: [workspace=ops]
 llm: {connection: ops-mail, model: gpt-5}
 mail_accounts:
   ops@example.com:
@@ -225,12 +222,10 @@ func TestAgent_MailConnectionCheckedAtUse(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		labels  string
 		checker agent.ConnectionChecker
 		wantErr string
 	}{
-		{name: "SwitchOff", labels: "[workspace=ops]", checker: agent.NewDisabledConnectionChecker(), wantErr: "connections are not enabled"},
-		{name: "NoWorkspace", labels: "[workspace=ops, workspace=sales]", checker: &missingConnections{}, wantErr: "the DAG's workspace labels name no single valid workspace"},
+		{name: "SwitchOff", checker: agent.NewDisabledConnectionChecker(), wantErr: "connections are not enabled"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -238,7 +233,6 @@ func TestAgent_MailConnectionCheckedAtUse(t *testing.T) {
 
 			th := test.Setup(t)
 			dag := th.DAG(t, `
-labels: `+tt.labels+`
 mail_accounts:
   ops@example.com:
     imap: {host: imap.example.com}
@@ -306,16 +300,15 @@ func TestAgent_S3CredentialsBesideIdentityConnection(t *testing.T) {
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	_, err = store.Create(t.Context(), &connection.Connection{
-		Workspace: "ops", Name: "backup-s3", Provider: connection.ProviderAWS, Grant: connection.GrantWorkloadIdentity,
+		Namespace: "ops", Name: "backup-s3", Provider: connection.ProviderAWS, Grant: connection.GrantWorkloadIdentity,
 		Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: "arn:aws:iam::111122223333:role/backup"}},
 	})
 	require.NoError(t, err)
 
 	th := test.Setup(t)
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace(namespace.Namespace{Name: "ops"}))
 	require.NoError(t, os.WriteFile(th.Config.Paths.BaseConfig, []byte("s3: {profile: backup}\n"), 0o600))
 	dag := th.DAG(t, `
-labels:
-  - workspace=ops
 identity: backup-s3
 steps:
   - name: local
@@ -330,27 +323,6 @@ steps:
 	for _, node := range dagAgent.Status(th.Context).Nodes {
 		require.Equal(t, ir.NodeNotStarted, node.Status, "step %q ran", node.Step.Name)
 	}
-}
-
-// Two workspace labels name no workspace, so the run is not checked against
-// the .global connections, which serve only DAGs without the label.
-func TestAgent_ConnectionCheckRejectsInvalidWorkspaceLabel(t *testing.T) {
-	t.Parallel()
-
-	th := test.Setup(t)
-	dag := th.DAG(t, `
-labels:
-  - workspace=ops
-  - workspace=sales
-steps:
-  - name: unread
-    action: mcp.call
-    with: {connection: work-google, server: gmail, tool: search_threads}
-`)
-	checker := &missingConnections{}
-	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{ConnectionChecker: checker}))
-	dagAgent.RunCheckErr(t, `connection "work-google": the DAG's workspace labels name no single valid workspace`)
-	require.Empty(t, checker.checks)
 }
 
 // namespaceStores returns the server stores of a new data directory in which
@@ -382,7 +354,7 @@ func TestStoreConnections(t *testing.T) {
 	})
 	require.NoError(t, err)
 	stored, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderOAuth2,
+		Namespace: "ops", Name: "work", Provider: connection.ProviderOAuth2,
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -435,7 +407,7 @@ func TestRefusedConnectionGetsNoToken(t *testing.T) {
 	})
 	require.NoError(t, err)
 	stored, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "work", Provider: connection.ProviderMCP, Resource: "https://mcp.example.com/mcp",
+		Namespace: "ops", Name: "work", Provider: connection.ProviderMCP, Resource: "https://mcp.example.com/mcp",
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -479,7 +451,7 @@ func TestMCPGatewayPending(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -510,7 +482,7 @@ func TestMCPGatewayCheckRefreshesNothing(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: "https://docs.example.com/mcp",
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
@@ -552,7 +524,7 @@ func TestMCPGatewayCallReconnected(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: srv.URL + "/mcp",
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Resource: srv.URL + "/mcp",
 		App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)

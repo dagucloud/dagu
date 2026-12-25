@@ -77,7 +77,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/view"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
-	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/getkin/kin-openapi/routers"
@@ -136,7 +135,6 @@ type API struct {
 	identityUploader     *cloudidentity.Uploader
 	identityProber       *probe.Prober
 	sandboxes            SandboxHost // nil while the server serves no sandboxes
-	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
 	staticMCP            *toolcatalog.StaticMCPLister // opens Try it calls of static mcp connections
@@ -184,22 +182,20 @@ type API struct {
 	selfUpgrader         SelfUpgrader
 	dagMutationNotifier  func(fileName string)
 	wikiMutationNotifier func()
-	baseConfigProvider   dagsettings.BaseConfigProvider
 	oidcRoleMapping      func() config.OIDCRoleMapping
 	openCodeHost         *opencodehost.Host
 	// admission refuses the requests that would admit a run while it is
 	// closed; nil admits them.
-	admission            *intake.Gate
-	workspaceDeprecation deprecation.Sources
-	serviceDAGFailures   failureStreaks
-	serviceDAGReads      serviceDAGDirectoryReads
-	activities           activityCache
-	activityReads        singleflight.Group
-	runChanges           runChanges
-	runNotices           runNotices
-	restartBackoffStore  schedulerstate.RestartBackoffStore
-	periodStore          schedulerstate.PeriodStore
-	process              serverProcess // What health reports of the server process
+	admission           *intake.Gate
+	serviceDAGFailures  failureStreaks
+	serviceDAGReads     serviceDAGDirectoryReads
+	activities          activityCache
+	activityReads       singleflight.Group
+	runChanges          runChanges
+	runNotices          runNotices
+	restartBackoffStore schedulerstate.RestartBackoffStore
+	periodStore         schedulerstate.PeriodStore
+	process             serverProcess // What health reports of the server process
 	// socketUser gives the user that a request on the local socket without
 	// a credential acts as, or is nil.
 	socketUser frontendauth.SocketUser
@@ -401,12 +397,6 @@ func WithCalendarStore(store persis.CalendarStore) APIOption {
 	}
 }
 
-func WithWorkspaceBaseConfigProvider(provider dagsettings.BaseConfigProvider) APIOption {
-	return func(a *API) {
-		a.baseConfigProvider = provider
-	}
-}
-
 // WithSecretStore returns an APIOption that sets the secret registry store.
 func WithSecretStore(store secretpkg.Store) APIOption {
 	return func(a *API) {
@@ -432,16 +422,6 @@ func WithConnections(store connection.Store, engine *connect.Engine, catalog *to
 func WithModelCatalog(catalog *modelcatalog.Reader) APIOption {
 	return func(a *API) {
 		a.modelCatalog = catalog
-	}
-}
-
-// WithStoredConnections returns an APIOption that sets what opens the
-// connections stored by an earlier run while the API has no connection
-// store. Workspace deletes and renames check them. open returns nil when
-// none are stored.
-func WithStoredConnections(open func() (connection.Store, error)) APIOption {
-	return func(a *API) {
-		a.storedConnections = open
 	}
 }
 
@@ -573,14 +553,6 @@ func WithArtifactRepository(ar *persis.ArtifactRepository) APIOption {
 func WithWorkspaceStore(s workspace.Store) APIOption {
 	return func(a *API) {
 		a.workspaceStore = s
-	}
-}
-
-// WithWorkspaceDeprecation sets where the workspace settings that v3.0 stops
-// applying are read from.
-func WithWorkspaceDeprecation(src deprecation.Sources) APIOption {
-	return func(a *API) {
-		a.workspaceDeprecation = src
 	}
 }
 
@@ -761,7 +733,6 @@ func New(
 	for _, opt := range opts {
 		opt(a)
 	}
-	a.requireValidBaseConfigWiring()
 
 	a.SetGitSyncMode(cfg.GitSync.Enabled, cfg.GitSync.PushEnabled)
 
@@ -772,12 +743,6 @@ func New(
 // serves: their files are read-only while git sync is on with push off.
 func (a *API) SetGitSyncMode(enabled, pushEnabled bool) {
 	a.dagWritesDisabled.Store(enabled && !pushEnabled)
-}
-
-func (a *API) requireValidBaseConfigWiring() {
-	if a.baseConfigStore != nil && a.baseConfigProvider == nil {
-		panic("api: workspace base config provider must be configured when base config store is configured")
-	}
 }
 
 // runDirs returns the log and artifact directories of the runs that the API
@@ -862,6 +827,7 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(withRemoteNode(a.remoteNodeResolver, mountedAPIPath, a.redactRemoteResponse))
 		// A remote node checks the body of a request that it serves.
 		r.Use(closedBodyMiddleware(swagger, mountedAPIPath))
+		r.Use(refuseWorkspaceAccess(mountedAPIPath))
 		r.Use(WebhookRequestContextMiddleware(a.webhookMaxPayloadSize()))
 
 		// The last middleware runs first, so the external check runs before
@@ -1635,8 +1601,6 @@ func mergeAuditSourceDetails(details map[string]any, source *audit.SourceContext
 	if _, named := details["service_account_id"]; !named {
 		put("service_account_id", source.ServiceAccountID)
 	}
-	put("requested_workspace", source.RequestedWorkspace)
-	put("resolved_workspace", source.ResolvedWorkspace)
 	put("subject_type", source.SubjectType)
 	put("subject_id", source.SubjectID)
 	put("subject_name", source.SubjectName)
@@ -1675,9 +1639,6 @@ func applyAuditDetailsToEntry(entry *audit.Entry, details map[string]any) {
 		entry.ResourceID = value
 	}
 	if value := get("workspace"); value != "" {
-		entry.Workspace = value
-	}
-	if value := get("resolved_workspace"); value != "" && entry.Workspace == "" {
 		entry.Workspace = value
 	}
 	if value := get("credential_id"); value != "" {

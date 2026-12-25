@@ -103,7 +103,7 @@ export function useModelCatalog(
   const { ts } = useI18n();
   const params = {
     path: { name: connection.name },
-    query: { workspace: connection.workspace, remoteNode: LOCAL_NODE },
+    query: { remoteNode: LOCAL_NODE },
   };
   const { data, error, mutate } = useQuery(
     '/connections/{name}/models',
@@ -360,7 +360,7 @@ export function RotateKeyDialog({
           : await client.PATCH('/connections/{name}', {
               params: {
                 path: { name: owner.name },
-                query: { workspace: owner.workspace, remoteNode: LOCAL_NODE },
+                query: { remoteNode: LOCAL_NODE },
               },
               body: { key },
             });

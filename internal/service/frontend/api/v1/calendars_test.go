@@ -163,7 +163,7 @@ func TestCalendarUsage(t *testing.T) {
 	assert.Equal(t, []string{"broken", "wrapper"}, details.IncludedBy)
 	assert.Equal(t, []api.CalendarUser{
 		{FileName: "direct", Name: "direct"},
-		{FileName: "hidden", Name: "hidden", Workspace: new("secret")},
+		{FileName: "hidden", Name: "hidden"},
 		{FileName: "nested", Name: "nested", Via: new("wrapper")},
 	}, details.UsedBy)
 

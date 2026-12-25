@@ -213,7 +213,7 @@ func newCallbackConnection(t *testing.T, connections connection.Store, callback 
 	})
 	require.NoError(t, err)
 	conn, err := connections.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName,
+		Namespace: namespace.DefaultName,
 		Name:      "work",
 		Provider:  connection.ProviderOAuth2,
 		App:       app.ID,

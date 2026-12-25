@@ -2207,14 +2207,12 @@ type runLinks struct {
 	namespace string
 	// displayName is the display name of namespace.
 	displayName string
-	// namespaces reports that a connection's owner is its namespace.
-	namespaces bool
 }
 
 // runLinks returns the links of the service's runs, which name their
 // namespace.
 func (s *Service) runLinks() runLinks {
-	links := runLinks{publicURL: s.publicURL(), namespaces: true}
+	links := runLinks{publicURL: s.publicURL()}
 	if s.namespace != "" {
 		links.namespace = s.namespace
 		links.displayName = s.namespace

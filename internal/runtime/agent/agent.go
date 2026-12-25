@@ -121,7 +121,7 @@ type Agent struct {
 	// materializationStore coordinates build file materializations.
 	materializationStore build.MaterializationStore
 
-	// secretStore resolves workspace-local team-managed secret references.
+	// secretStore holds the secrets of the run's namespace.
 	secretStore secretpkg.Store
 
 	// profileStore resolves runtime profiles selected for DAG execution.
@@ -676,7 +676,7 @@ func New(
 		conversations:            opts.Conversations,
 		materializationStore:     opts.MaterializationStore,
 		secretStore:              opts.SecretStore,
-		secretReferenceResolver:  secretReferenceResolverForDAG(dag, opts),
+		secretReferenceResolver:  secretReferenceResolverFor(opts),
 		connectionChecker:        opts.ConnectionChecker,
 		identitySource:           identitySourceOf(opts),
 		secretValues:             opts.SecretValues,
@@ -746,7 +746,7 @@ func New(
 	return a
 }
 
-func secretReferenceResolverForDAG(dag *ir.DAG, opts Options) providers.ReferenceResolver {
+func secretReferenceResolverFor(opts Options) providers.ReferenceResolver {
 	if opts.SecretValues != nil {
 		return secretValuesResolver(opts.SecretValues)
 	}
@@ -756,7 +756,7 @@ func secretReferenceResolverForDAG(dag *ir.DAG, opts Options) providers.Referenc
 	if opts.SecretStore == nil {
 		return nil
 	}
-	return secretpkg.NewReferenceResolver(opts.SecretStore, workspaceNameFromDAG(dag))
+	return secretpkg.NewNamespaceReferenceResolver(opts.SecretStore)
 }
 
 // secretValuesResolver resolves each secret ref to the value given for it.
@@ -773,17 +773,6 @@ func (v secretValuesResolver) ResolveReference(_ context.Context, ref secretref.
 func (v secretValuesResolver) CheckReferenceAccessibility(ctx context.Context, ref secretref.Ref) error {
 	_, err := v.ResolveReference(ctx, ref)
 	return err
-}
-
-func workspaceNameFromDAG(dag *ir.DAG) string {
-	if dag == nil {
-		return ""
-	}
-	name, ok := workspace.WorkspaceNameFromLabels(dag.Labels)
-	if !ok {
-		return ""
-	}
-	return name
 }
 
 // Run setups the runner and runs the DAG.
@@ -3021,9 +3010,11 @@ func (a *Agent) resolveProfile(ctx context.Context) (resolvedProfileValues, erro
 		return values, fmt.Errorf("profile store is not configured")
 	}
 	if resolver == nil {
-		resolver = profilepkg.NewResolver(a.profileStore, a.secretStore)
+		resolver = profilepkg.NewNamespaceResolver(a.profileStore, a.secretStore)
 	}
 
+	// A coordinator checks a worker's request against the DAG's workspace
+	// label; a namespace resolver ignores the workspace.
 	workspaceName, _ := workspace.WorkspaceNameFromLabels(a.dag.Labels)
 	resolved, err := resolver.ResolveRuntime(ctx, profilepkg.RuntimeRequest{
 		ProfileName: a.profileName,

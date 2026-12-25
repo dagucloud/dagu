@@ -929,7 +929,6 @@ steps:
 			th.NamespacePaths.LogDir,
 			th.NamespacePaths.ArtifactDir,
 			th.Config.Paths.BaseConfig,
-			"",
 			th.Config.Paths.DAGsDir,
 			metadataOnly.FileName(),
 			metadataOnly,

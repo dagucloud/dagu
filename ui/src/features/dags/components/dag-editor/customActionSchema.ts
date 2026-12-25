@@ -729,7 +729,7 @@ const BUILT_SCHEMAS_KEPT = 8;
 /**
  * The schema of the editor: the base schema with the legacy definitions, the
  * custom actions, the harnesses and the calendar names of the document, and
- * the connections of its workspace. The base schema is a dereferenced one. The
+ * the connections of its namespace. The base schema is a dereferenced one. The
  * same inputs give the same schema object, which the caller must not change.
  */
 export function buildAugmentedDAGSchema(

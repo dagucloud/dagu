@@ -96,8 +96,7 @@ export const identityMessages = defineMessages({
     'One DAG': 'One DAG',
     'Each DAG needs its own setup.': 'Each DAG needs its own setup.',
     'One namespace': 'One namespace',
-    'Trusts every DAG in the namespace, or in the workspace if namespaces are off.':
-      'Trusts every DAG in the namespace, or in the workspace if namespaces are off.',
+    'Trusts every DAG in the namespace.': 'Trusts every DAG in the namespace.',
     'The whole server': 'The whole server',
     'Trusts every DAG on this server.': 'Trusts every DAG on this server.',
   },
@@ -187,8 +186,7 @@ export const identityMessages = defineMessages({
     'One DAG': '单个 DAG',
     'Each DAG needs its own setup.': '每个 DAG 都需要单独设置。',
     'One namespace': '单个命名空间',
-    'Trusts every DAG in the namespace, or in the workspace if namespaces are off.':
-      '信任该命名空间中的所有 DAG；未启用命名空间时为该工作区。',
+    'Trusts every DAG in the namespace.': '信任该命名空间中的所有 DAG。',
     'The whole server': '整个服务器',
     'Trusts every DAG on this server.': '信任此服务器上的所有 DAG。',
   },
@@ -284,8 +282,8 @@ export const identityMessages = defineMessages({
     'One DAG': '一つの DAG',
     'Each DAG needs its own setup.': 'DAG ごとにセットアップが必要です。',
     'One namespace': '一つの名前空間',
-    'Trusts every DAG in the namespace, or in the workspace if namespaces are off.':
-      '名前空間のすべての DAG を信頼します。名前空間が無効の場合はワークスペースが対象です。',
+    'Trusts every DAG in the namespace.':
+      '名前空間のすべての DAG を信頼します。',
     'The whole server': 'サーバー全体',
     'Trusts every DAG on this server.':
       'このサーバーのすべての DAG を信頼します。',
@@ -385,8 +383,7 @@ export const identityMessages = defineMessages({
     'Each DAG needs its own setup.':
       'Jeder DAG braucht eine eigene Einrichtung.',
     'One namespace': 'Ein Namespace',
-    'Trusts every DAG in the namespace, or in the workspace if namespaces are off.':
-      'Vertraut jedem DAG im Namespace oder, wenn Namespaces aus sind, im Workspace.',
+    'Trusts every DAG in the namespace.': 'Vertraut jedem DAG im Namespace.',
     'The whole server': 'Der ganze Server',
     'Trusts every DAG on this server.': 'Vertraut jedem DAG auf diesem Server.',
   },
@@ -484,8 +481,8 @@ export const identityMessages = defineMessages({
     'Each DAG needs its own setup.':
       'Chaque DAG demande sa propre configuration.',
     'One namespace': 'Un espace de noms',
-    'Trusts every DAG in the namespace, or in the workspace if namespaces are off.':
-      'Fait confiance à tous les DAG de l’espace de noms, ou de l’espace de travail si les espaces de noms sont désactivés.',
+    'Trusts every DAG in the namespace.':
+      'Fait confiance à tous les DAG de l’espace de noms.',
     'The whole server': 'Tout le serveur',
     'Trusts every DAG on this server.':
       'Fait confiance à tous les DAG de ce serveur.',

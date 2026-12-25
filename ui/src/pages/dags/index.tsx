@@ -14,11 +14,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { AppBarContext } from '../../contexts/AppBarContext';
-import {
-  useCanManageViews,
-  useCanWriteForWorkspace,
-  useWorkspaceWriteCheck,
-} from '../../contexts/AuthContext';
+import { useCanManageViews, useCanWrite } from '../../contexts/AuthContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
 import { useUserPreferences } from '../../contexts/UserPreference';
 import DAGErrors from '../../features/dags/components/dag-editor/DAGErrors';
@@ -34,13 +30,6 @@ import {
   type WorkflowFilterSet,
   type WorkflowFilterView,
 } from '../../features/dags/components/dag-list/workflowViews';
-import {
-  defaultViewOfScope,
-  savedScopeOf,
-  viewMatchesScope,
-  viewScopeForSelection,
-  type ViewScope,
-} from '../../features/views/viewScope';
 import { buildDAGPageURL } from '../../features/dag-runs/lib/dagRunUrls';
 import { useDAGListMissedSlots } from '../../features/backfills/hooks/useDAGListMissedSlots';
 import { useDAGListActivity } from '../../features/dags/hooks/useDAGListActivity';
@@ -53,11 +42,7 @@ import {
   sseFallbackOptions,
   useSSECacheSync,
 } from '../../hooks/useSSECacheSync';
-import {
-  withoutWorkspaceLabels,
-  workspaceSelectionKey,
-  workspaceSelectionQuery,
-} from '../../lib/workspace';
+import { withoutWorkspaceLabels } from '../../lib/workspace';
 import { useViews, type View, type ViewSpec } from '@/hooks/useViews';
 import { I18nText } from '@/i18n/I18nText';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -280,32 +265,12 @@ function DAGsContent() {
   const client = useClient();
   const { showError } = useErrorModal();
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceSelection = appBarContext.workspaceSelection;
-  const workspaceQuery = React.useMemo(
-    () => workspaceSelectionQuery(workspaceSelection),
-    [workspaceSelection]
-  );
-  const workspaceKey = workspaceSelectionKey(workspaceSelection);
-  const searchStateScope = JSON.stringify({
-    remoteNode,
-    workspace: workspaceKey,
-  });
+  const searchStateScope = JSON.stringify({ remoteNode });
   const { preferences } = useUserPreferences();
-  const workflowViewScope = React.useMemo(
-    () => viewScopeForSelection(workspaceSelection),
-    [workspaceSelection]
-  );
-  const canManageWorkflowViews = useCanManageViews(workflowViewScope.workspace);
+  const canManageWorkflowViews = useCanManageViews();
   // Saved views are kept for the whole server; workflows, per namespace.
-  const canDeleteDAGs = useCanWriteForWorkspace(workflowViewScope.workspace);
-  const canWriteWorkspace = useWorkspaceWriteCheck();
-  // The server authorizes a pin or an edit against the workflow's own
-  // workspace.
-  const canWriteDAG = React.useCallback(
-    (dag: components['schemas']['DAGFile']) =>
-      canWriteWorkspace(dag.dag.workspace),
-    [canWriteWorkspace]
-  );
+  const canDeleteDAGs = useCanWrite();
+  const canWriteDAG = React.useCallback(() => canDeleteDAGs, [canDeleteDAGs]);
   const {
     views: sharedWorkflowViews,
     isLoading: workflowViewsLoading,
@@ -313,20 +278,12 @@ function DAGsContent() {
     updateView,
     deleteView,
   } = useViews(ViewSpecType.workflow);
-  const scopedWorkflowViews = React.useMemo(
-    () =>
-      sharedWorkflowViews.filter((view) =>
-        viewMatchesScope(view, workflowViewScope)
-      ),
-    [sharedWorkflowViews, workflowViewScope]
-  );
   const workflowViews = React.useMemo(
-    () => scopedWorkflowViews.map(workflowFilterViewFromView),
-    [scopedWorkflowViews]
+    () => sharedWorkflowViews.map(workflowFilterViewFromView),
+    [sharedWorkflowViews]
   );
-  const defaultWorkflowViewId = defaultViewOfScope(
-    scopedWorkflowViews,
-    workflowViewScope
+  const defaultWorkflowViewId = sharedWorkflowViews.find(
+    (view) => view.isDefault
   )?.id;
   const [olderDAGFiles, setOlderDAGFiles] = React.useState<
     components['schemas']['DAGFile'][]
@@ -622,9 +579,8 @@ function DAGsContent() {
       active: requestFilters.activeOnly || undefined,
       sort: workflowSortFieldQuery(requestFilters.sortField),
       order: workflowSortOrderQuery(requestFilters.sortOrder),
-      ...workspaceQuery,
     }),
-    [remoteNode, preferences.pageLimit, requestFilters, workspaceQuery]
+    [remoteNode, preferences.pageLimit, requestFilters]
   );
   const queryKey = React.useMemo(
     () => getDAGListQueryKey(queryParams),
@@ -694,13 +650,10 @@ function DAGsContent() {
       name: string,
       filters: DAGDefinitionsFilters,
       isDefault: boolean,
-      pinned: boolean,
-      scope: ViewScope
+      pinned: boolean
     ): ViewSpec => ({
       name,
       type: ViewSpecType.workflow,
-      workspace: scope.workspace,
-      workspaceScope: scope.workspaceScope,
       labels: [...filters.searchLabels],
       dagName: filters.searchText,
       activeOnly: filters.activeOnly,
@@ -909,13 +862,7 @@ function DAGsContent() {
     setWorkflowViewError(null);
     try {
       const view = await createView(
-        buildWorkflowViewSpec(
-          name,
-          filters,
-          makeDefault,
-          pinned,
-          workflowViewScope
-        )
+        buildWorkflowViewSpec(name, filters, makeDefault, pinned)
       );
       applyFilters(workflowFilterViewFromView(view).filters, view.id, true);
     } catch (error) {
@@ -927,7 +874,7 @@ function DAGsContent() {
   };
 
   const handleUpdateWorkflowView = async (): Promise<void> => {
-    const view = scopedWorkflowViews.find(
+    const view = sharedWorkflowViews.find(
       (item) => item.id === activeWorkflowViewId
     );
     if (!view) {
@@ -942,8 +889,7 @@ function DAGsContent() {
           view.name,
           filters,
           view.isDefault ?? false,
-          view.pinned ?? false,
-          savedScopeOf(view)
+          view.pinned ?? false
         )
       );
       applyFilters(
@@ -964,7 +910,7 @@ function DAGsContent() {
   const handleSetDefaultWorkflowView = async (
     viewId: string | undefined
   ): Promise<void> => {
-    const target = scopedWorkflowViews.find(
+    const target = sharedWorkflowViews.find(
       (view) => view.id === (viewId ?? defaultWorkflowViewId)
     );
     if (!target) {
@@ -978,8 +924,7 @@ function DAGsContent() {
           target.name,
           workflowFilterViewFromView(target).filters,
           viewId !== undefined,
-          target.pinned ?? false,
-          savedScopeOf(target)
+          target.pinned ?? false
         )
       );
     } catch (error) {
@@ -996,7 +941,7 @@ function DAGsContent() {
     viewId: string,
     pinned: boolean
   ): Promise<void> => {
-    const target = scopedWorkflowViews.find((view) => view.id === viewId);
+    const target = sharedWorkflowViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }
@@ -1008,8 +953,7 @@ function DAGsContent() {
           target.name,
           workflowFilterViewFromView(target).filters,
           target.isDefault ?? false,
-          pinned,
-          savedScopeOf(target)
+          pinned
         )
       );
     } catch (error) {
@@ -1026,7 +970,7 @@ function DAGsContent() {
     viewId: string,
     name: string
   ): Promise<void> => {
-    const target = scopedWorkflowViews.find((view) => view.id === viewId);
+    const target = sharedWorkflowViews.find((view) => view.id === viewId);
     if (!target) {
       return;
     }
@@ -1039,8 +983,7 @@ function DAGsContent() {
           name,
           workflowFilterViewFromView(target).filters,
           target.isDefault ?? false,
-          target.pinned ?? false,
-          savedScopeOf(target)
+          target.pinned ?? false
         )
       );
     } catch (error) {

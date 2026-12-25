@@ -38,7 +38,7 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{
 		ResumeWatches: store.NewResumeWatchStore(file.NewCollection(t.TempDir())),
 	})
-	dag := &ir.DAG{Name: "chat", BaseConfigWorkspace: new(""), Steps: []ir.Step{{Name: "plan", Chat: true}}}
+	dag := &ir.DAG{Name: "chat", Steps: []ir.Step{{Name: "plan", Chat: true}}}
 	attempt, err := repository.CreateAttempt(t.Context(), dag, time.Now(), "run", persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 	status := ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run", AttemptID: attempt.ID(), Status: ir.Waiting, FinishedAt: time.Now().Format(time.RFC3339),
@@ -272,7 +272,7 @@ func newWorkerChatFixture(t *testing.T, scheduler, repeats bool) *workerChatFixt
 	}
 	nodes := map[ir.DAGRunRef][]*ir.Node{workerChatRoot: {plan, call}, workerChatChild: {plan}}
 	for _, ref := range []ir.DAGRunRef{workerChatRoot, workerChatChild} {
-		dag := &ir.DAG{Name: ref.Name, BaseConfigWorkspace: new(""), WorkerSelector: map[string]string{"gpu": "true"}}
+		dag := &ir.DAG{Name: ref.Name, WorkerSelector: map[string]string{"gpu": "true"}}
 		for _, node := range nodes[ref] {
 			dag.Steps = append(dag.Steps, node.Step)
 		}

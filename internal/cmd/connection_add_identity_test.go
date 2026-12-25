@@ -20,7 +20,7 @@ const testRoleARN = "arn:aws:iam::111122223333:role/dagu-backup"
 
 func testIdentityConnection() api.Connection {
 	return api.Connection{
-		Name: "aws-prod", Workspace: "ops", Provider: api.ConnectionProviderNameAws, Grant: api.ConnectionGrantWorkloadIdentity,
+		Name: "aws-prod", Namespace: "ops", Provider: api.ConnectionProviderNameAws, Grant: api.ConnectionGrantWorkloadIdentity,
 		Status: api.ConnectionStatusConnected, Identity: &api.ConnectionIdentity{RoleArn: new(testRoleARN), Region: new("us-east-1")},
 		Services: []api.ConnectionService{}, Scopes: []string{}, BoundHosts: []string{}, GrantedScopes: []string{},
 	}
@@ -91,7 +91,7 @@ func TestConnectionAddIdentity(t *testing.T) {
 				Services: []api.ConnectionServiceRequest{}, Identity: &tt.want,
 			}, body)
 			assert.Contains(t, out.String(), "Added identity connection target.")
-			assert.Contains(t, out.String(), "dagu identity setup <dag> --workspace ops")
+			assert.Contains(t, out.String(), "dagu identity setup <dag> --namespace ops")
 			for i := 1; i < len(tt.args); i += 2 {
 				assert.Contains(t, out.String(), tt.args[i])
 			}
@@ -143,13 +143,13 @@ func TestConnectionViewIdentity(t *testing.T) {
 	c, out := testConnectionCLI(client, strings.NewReader(""), nil)
 	require.NoError(t, c.show(t.Context(), "aws-prod"))
 	assert.Equal(t, `Name:       aws-prod
-Workspace:  ops
+Namespace:  ops
 Provider:   aws
 Role ARN:   arn:aws:iam::111122223333:role/dagu-backup
 Region:     us-east-1
 Scope:      namespace
 `, out.String())
-	assert.Equal(t, []string{"GET /connections/aws-prod?workspace=ops"}, fake.sent())
+	assert.Equal(t, []string{"GET /connections/aws-prod?namespace=ops&project=ops"}, fake.sent())
 
 	c, out = testConnectionCLI(client, strings.NewReader(""), nil)
 	require.NoError(t, c.list(t.Context()))
@@ -178,7 +178,7 @@ func TestConnectionChangeIdentity(t *testing.T) {
 	} {
 		err := change(t.Context())
 		require.ErrorContains(t, err, "is an identity connection, which has no account and no key", name)
-		require.ErrorContains(t, err, "dagu identity test <dag> --identity aws-prod --workspace ops", name)
+		require.ErrorContains(t, err, "dagu identity test <dag> --identity aws-prod --namespace ops", name)
 	}
 	assert.NotContains(t, strings.Join(fake.sent(), "\n"), "/oauth-apps")
 

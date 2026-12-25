@@ -73,7 +73,6 @@ function Where() {
 // Renders the list on a page of the default namespace.
 function renderInNamespace(workers: Worker[]) {
   const namespaces = {
-    enabled: true,
     loaded: true,
     namespace: 'default',
     namespaces: [],

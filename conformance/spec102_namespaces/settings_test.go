@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/stretchr/testify/require"
 )
 
@@ -41,9 +42,9 @@ steps:
 `
 
 // TestRunUsesNamespaceSettings proves Spec 102 "Settings". The default
-// namespace and workspace ops hold a secret and a profile default of the same
-// names with different values. A run of a DAG whose label names ops reads
-// the namespace's values, and its output masks the secret.
+// namespace holds a secret and a profile default. A run of a DAG whose label
+// names workspace ops reads the namespace's values, and its output masks the
+// secret.
 func TestRunUsesNamespaceSettings(t *testing.T) {
 	t.Parallel()
 
@@ -57,14 +58,11 @@ func TestRunUsesNamespaceSettings(t *testing.T) {
 	result.ExpectExitCode(0)
 	require.Contains(t, result.Stdout(), "token *******")
 	require.Contains(t, result.Stdout(), "tier namespace")
-	for _, value := range []string{"namespace-token", "workspace-token"} {
-		require.NotContains(t, result.Stdout()+result.Stderr(), value)
-	}
+	require.NotContains(t, result.Stdout()+result.Stderr(), "namespace-token")
 }
 
-// seedSettings gives the default namespace and workspace ops the secret
-// api/token and the profile default TIER through the API of a server that
-// runs with env.
+// seedSettings gives the default namespace the secret api/token and the
+// profile default TIER through the API of a server that runs with env.
 func seedSettings(t *testing.T, dagu *harness.Runner, env []string) {
 	t.Helper()
 	port := harness.FreePort(t)
@@ -75,16 +73,8 @@ func seedSettings(t *testing.T, dagu *harness.Runner, env []string) {
 		return strings.Contains(body, `"status":"healthy"`)
 	})
 
-	send(t, http.MethodPost, base+"/workspaces", `{"name":"ops"}`)
-	for _, scope := range []string{"namespace", "workspace"} {
-		workspace, defaults := "", "_global"
-		if scope == "workspace" {
-			workspace, defaults = "ops", "_workspaces/ops"
-		}
-		send(t, http.MethodPost, base+"/secrets", fmt.Sprintf(
-			`{"workspace":%q,"ref":"api/token","providerType":"dagu-managed","value":"%s-token"}`, workspace, scope))
-		send(t, http.MethodPut, base+"/profiles/"+defaults+"/variables/TIER", fmt.Sprintf(`{"value":%q}`, scope))
-	}
+	send(t, http.MethodPost, base+"/secrets", `{"ref":"api/token","providerType":"dagu-managed","value":"namespace-token"}`)
+	send(t, http.MethodPut, base+"/profiles/_defaults/variables/TIER", `{"value":"namespace"}`)
 }
 
 // send makes a request with a JSON body and requires a 2xx answer that
@@ -245,12 +235,84 @@ func TestChannelsAreServerWide(t *testing.T) {
 			require.NotContains(t, body+settings, hidden)
 		}
 
-		code, body = authorized(t, http.MethodPut, base+"/notification-routes/global?namespace=weather", manager, fmt.Sprintf(
-			`{"enabled":true,"inheritGlobal":false,"routes":[{"channelId":%q,"enabled":true,"events":["dag.run.failed"]}]}`,
+		code, body = authorized(t, http.MethodPut, base+"/notification-routes/namespace?namespace=weather", manager, fmt.Sprintf(
+			`{"enabled":true,"routes":[{"channelId":%q,"enabled":true,"events":["dag.run.failed"]}]}`,
 			created.ID))
 		require.Equal(t, http.StatusOK, code, body)
-		code, body = authorized(t, http.MethodGet, base+"/notification-routes/global", admin, "")
+		code, body = authorized(t, http.MethodGet, base+"/notification-routes/namespace", admin, "")
 		require.Equal(t, http.StatusOK, code, body)
 		require.NotContains(t, body, created.ID, "the default namespace's routes changed")
 	})
+}
+
+// TestV2SettingsPathsAreGone proves Spec 102 "API": the workspace paths and
+// the v2 paths of the routes, policies, and profile defaults answer 404,
+// and the namespace's paths serve. Incident policies need a license, so their
+// path answers 403 on this install.
+func TestV2SettingsPathsAreGone(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv(env, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	defer server.Stop()
+	base := fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)
+	waitForHealth(t, server, base, func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+
+	for _, path := range []string{
+		"/workspaces",
+		"/workspaces/ops",
+		"/settings/workspaces/ops/base-config",
+		"/notification-routes/global",
+		"/notification-routes/workspaces/ops",
+		"/incident-policies/global",
+		"/incident-policies/workspaces/ops",
+		"/profiles/_global",
+		"/profiles/_workspaces/ops",
+	} {
+		code, body := authorized(t, http.MethodGet, base+path, "", "")
+		require.Equal(t, http.StatusNotFound, code, "%s: %s", path, body)
+	}
+	code, body := authorized(t, http.MethodPut, base+"/profiles/_global/variables/TIER", "", `{"value":"v2"}`)
+	require.Equal(t, http.StatusNotFound, code, body)
+	for path, want := range map[string]int{
+		"/notification-routes/namespace": http.StatusOK,
+		"/incident-policies/namespace":   http.StatusForbidden,
+		"/profiles/_defaults":            http.StatusOK,
+	} {
+		code, body := authorized(t, http.MethodGet, base+path, "", "")
+		require.Equal(t, want, code, "%s: %s", path, body)
+	}
+}
+
+// TestPagesShowNoWorkspaces proves that a page of the web UI, the
+// anonymous login page included, shows none of the v2 workspaces that a
+// migrated install keeps on disk.
+func TestPagesShowNoWorkspaces(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	home := filepath.Join(t.TempDir(), "dagu")
+	v2 := newV2Install(t, home)
+	v2.workspace(t, "billing")
+	workspaces, err := persisfile.NewServerStores(v2.cfg).WorkspaceStore()
+	require.NoError(t, err)
+	billing, err := workspaces.GetByName(t.Context(), "billing")
+	require.NoError(t, err)
+
+	port := harness.FreePort(t)
+	server := dagu.StartWithEnv([]string{"DAGU_HOME=" + home}, "server", "--host=127.0.0.1", fmt.Sprintf("--port=%d", port))
+	defer server.Stop()
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	waitForHealth(t, server, base+"/api/v1", func(body string) bool {
+		return strings.Contains(body, `"status":"healthy"`)
+	})
+
+	code, body := authorized(t, http.MethodGet, base+"/login", "", "")
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, "apiURL", "the login page carries the UI's configuration")
+	require.NotContains(t, body, billing.ID)
 }

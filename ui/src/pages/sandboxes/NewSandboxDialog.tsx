@@ -64,7 +64,8 @@ export function NewSandboxDialog({
 }): React.ReactElement {
   const { ts } = useI18n();
   const client = useClient();
-  const { enabled: namespacesOn, namespaces } = useNamespaces();
+  const { namespaces, namespace: selected } = useNamespaces();
+  const namespacesListed = selected !== '';
   const [name, setName] = React.useState(initial.name);
   const [image, setImage] = React.useState(initial.image);
   const [namespace, setNamespace] = React.useState(initial.namespace);
@@ -81,7 +82,7 @@ export function NewSandboxDialog({
   const target: SandboxTarget = {
     remoteNode,
     name,
-    namespace: namespacesOn ? namespace : '',
+    namespace: namespacesListed ? namespace : '',
     deletedNamespaceId: '',
   };
   const invalid = !isSandboxName(name);
@@ -196,7 +197,7 @@ export function NewSandboxDialog({
               )}
             </p>
           </div>
-          {namespacesOn && (
+          {namespacesListed && (
             <div className="space-y-1.5">
               <Label>{ts('Namespace')}</Label>
               <Select value={namespace} onValueChange={setNamespace}>

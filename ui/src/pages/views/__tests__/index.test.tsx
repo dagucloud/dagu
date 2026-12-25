@@ -13,7 +13,6 @@ vi.mock('@/hooks/useViews', () => ({ useViews: vi.fn() }));
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => true,
-  useCanWriteForWorkspace: () => true,
   useCanManageViews: () => true,
 }));
 

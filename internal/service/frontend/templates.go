@@ -18,14 +18,12 @@ import (
 	"sync"
 	"text/template"
 
-	apiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
-	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 //go:embed templates/* assets/*
@@ -165,7 +163,6 @@ type funcsConfig struct {
 	GitSyncEnabled        func() bool
 	ConnectionsEnabled    bool
 	SandboxEnabled        bool
-	WorkspaceStore        workspacepkg.Store
 
 	SetupRequiredChecker SetupRequiredChecker
 	UpdateChecker        UpdateChecker
@@ -197,41 +194,6 @@ func defaultFunctions(cfg *funcsConfig) template.FuncMap {
 		"authMode":              func() string { return string(cfg.AuthMode) },
 		"oidcButtonLabel":       func() string { return cfg.OIDCButtonLabel },
 		"proxyButtonLabel":      func() string { return cfg.ProxyButtonLabel },
-		"initialWorkspacesJSON": func() string {
-			if cfg.WorkspaceStore == nil {
-				return "[]"
-			}
-			workspaces, err := cfg.WorkspaceStore.List(context.Background())
-			if err != nil {
-				return "[]"
-			}
-			response := make([]apiv1.WorkspaceResponse, 0, len(workspaces))
-			for _, ws := range workspaces {
-				if ws == nil {
-					continue
-				}
-				item := apiv1.WorkspaceResponse{
-					Id:   ws.ID,
-					Name: ws.Name,
-				}
-				if ws.Description != "" {
-					item.Description = &ws.Description
-				}
-				if !ws.CreatedAt.IsZero() {
-					item.CreatedAt = &ws.CreatedAt
-				}
-				if !ws.UpdatedAt.IsZero() {
-					item.UpdatedAt = &ws.UpdatedAt
-				}
-				response = append(response, item)
-			}
-			data, err := json.Marshal(response)
-			if err != nil {
-				return "[]"
-			}
-			return string(data)
-		},
-
 		// Permission functions
 		"permissionsWriteDags": func() string { return boolStr(cfg.Permissions[config.PermissionWriteDAGs]) },
 		"permissionsRunDags":   func() string { return boolStr(cfg.Permissions[config.PermissionRunDAGs]) },

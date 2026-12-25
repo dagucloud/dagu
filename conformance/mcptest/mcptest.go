@@ -143,7 +143,7 @@ func (s *Server) CreateAPIKey(t *testing.T, name string, surfaces ...api.CreateA
 	token := s.adminToken(t)
 	resp := s.server.Client().Post("/api/v1/api-keys", api.CreateAPIKeyRequest{
 		Name:             name,
-		Role:             api.UserRoleViewer,
+		Role:             new(api.UserRoleViewer),
 		AllowedSurfaces:  surfaces,
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount,
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)

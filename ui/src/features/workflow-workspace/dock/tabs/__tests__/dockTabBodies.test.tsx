@@ -178,7 +178,6 @@ function Workspace({ children }: { children: ReactNode }) {
       fileName={FILE_NAME}
       dagData={server.dag}
       refreshDag={h.refreshDag}
-      workspaceName={null}
     >
       <WorkspaceRunHosts>
         <DockProvider>

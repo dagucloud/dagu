@@ -29,7 +29,7 @@ export type CacheEntries = Readonly<Record<string, CacheEntry>>;
 /** The remote node and the workflow file that own a set of entries. */
 export interface CacheScope {
   remoteNode: string;
-  /** The namespace of the workflow; absent while namespaces are off. */
+  /** The namespace of the workflow; absent when requests name none. */
   namespace?: string;
   fileName: string;
 }

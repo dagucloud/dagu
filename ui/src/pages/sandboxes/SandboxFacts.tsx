@@ -61,11 +61,11 @@ export function DeletedNamespaceBadge(): React.ReactElement {
 /** The steps that use the sandbox now, each linked to its run. */
 export function SandboxUses({
   sandbox,
-  namespacesOn,
+  namespacesListed,
   remoteNode,
 }: {
   sandbox: Sandbox;
-  namespacesOn: boolean;
+  namespacesListed: boolean;
   remoteNode: string;
 }): React.ReactElement {
   if (sandbox.uses.length === 0) {
@@ -84,7 +84,7 @@ export function SandboxUses({
                 remoteNode,
                 step: use.stepName,
               }),
-              namespacesOn ? sandbox.namespace : ''
+              namespacesListed ? sandbox.namespace : ''
             )}
           >
             {use.dagName} / {use.stepName}

@@ -36,7 +36,7 @@ func identityTargets() map[connection.Provider]*ir.IdentityTarget {
 // identityConnection returns a valid identity connection of provider.
 func identityConnection(provider connection.Provider) *connection.Connection {
 	return &connection.Connection{
-		Workspace: "ops", Name: "backup-s3", Provider: provider, Grant: connection.GrantWorkloadIdentity,
+		Namespace: "ops", Name: "backup-s3", Provider: provider, Grant: connection.GrantWorkloadIdentity,
 		Identity: identityTargets()[provider], Holder: connection.HolderLocal,
 	}
 }
@@ -95,7 +95,7 @@ func TestIdentityFieldsOfOthers(t *testing.T) {
 	t.Parallel()
 	google := func() *connection.Connection {
 		return &connection.Connection{
-			Workspace: "ops", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
+			Namespace: "ops", Name: "mail", Provider: connection.ProviderGoogle, App: "app-1",
 			Grant: connection.GrantAuthorizationCode, Holder: connection.HolderLocal,
 		}
 	}
@@ -124,12 +124,12 @@ func TestAdmitIdentityConnection(t *testing.T) {
 	identity, err := store.Create(ctx, identityConnection(connection.ProviderAWS))
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: "ops", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},

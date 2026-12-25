@@ -173,7 +173,7 @@ func (f *identityFixture) linkDAG(t *testing.T, name, target string) string {
 func (f *identityFixture) connect(t *testing.T, name string, target ir.IdentityTarget) {
 	t.Helper()
 	_, err := f.conns.Create(f.ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: name, Provider: connection.Provider(target.Provider),
+		Namespace: namespace.DefaultName, Name: name, Provider: connection.Provider(target.Provider),
 		Grant: connection.GrantWorkloadIdentity, Identity: &target,
 	})
 	require.NoError(t, err)

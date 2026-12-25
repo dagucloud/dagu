@@ -55,7 +55,7 @@ func TestEditorConnectionIssues(t *testing.T) {
 			Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example.com"},
 		},
 	} {
-		conn.Workspace = namespace.DefaultName
+		conn.Namespace = namespace.DefaultName
 		_, err := store.Create(server.Context, conn)
 		require.NoError(t, err)
 	}
@@ -278,7 +278,7 @@ func modelConnectionServer(t *testing.T, opts ...test.HelperOption) test.Server 
 			Scopes: []string{"read"}, BoundHosts: []string{"api.example.com"},
 		},
 	} {
-		conn.Workspace = namespace.DefaultName
+		conn.Namespace = namespace.DefaultName
 		_, err := store.Create(server.Context, conn)
 		require.NoError(t, err)
 	}
@@ -424,7 +424,7 @@ func addGeminiConnection(t *testing.T, server test.Server) {
 	store, err := persisfile.NewServerStores(server.Config).ConnectionStore()
 	require.NoError(t, err)
 	_, err = store.Create(server.Context, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "gemini-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: namespace.DefaultName, Name: "gemini-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "google-gemini", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolGeminiGenerateContent: {Origin: "https://generativelanguage.googleapis.com", Auth: connection.AuthXGoogAPIKey},
 		}},

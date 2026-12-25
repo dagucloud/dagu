@@ -6,7 +6,10 @@ package dagu_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
@@ -402,7 +406,7 @@ func TestEngineRunResolvesV2Connections(t *testing.T) {
 	}{
 		{name: "Global", connection: "shared"},
 		{name: "Workspace", label: "labels: [workspace=ops]\n", connection: "work"},
-		{name: "NoFallback", label: "labels: [workspace=ops]\n", connection: "shared", wantErr: `connection not found: "shared"`},
+		{name: "NoFallback", label: "labels: [workspace=ops]\n", connection: "shared", wantErr: `connection not found: "shared" in workspace "ops"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
@@ -456,17 +460,7 @@ func seedEngineConnection(t *testing.T, dataDir, workspace, name string) {
 	ctx := context.Background()
 	cfg := &config.Config{}
 	cfg.Paths.DataDir = dataDir
-	backend := file.NewBackend(cfg.Paths)
-	enc, err := file.NewServerStores(cfg).Encryptor()
-	require.NoError(t, err)
-	store, err := file.NewConnectionStore(
-		backend.Collection(persis.CollectionOAuthApps),
-		backend.Collection(persis.CollectionConnections),
-		backend.Collection(persis.CollectionConnectionTokens),
-		backend.Collection(persis.CollectionConnectionCatalogs),
-		backend.Lock(persis.CollectionConnections),
-		enc,
-	)
+	store, err := file.V2ConnectionStore(cfg, workspace)
 	require.NoError(t, err)
 	app, err := store.CreateApp(ctx, &connection.App{
 		Name: "google-" + name, Provider: connection.ProviderGoogle, Kind: connection.AppKindBYO,
@@ -474,10 +468,62 @@ func seedEngineConnection(t *testing.T, dataDir, workspace, name string) {
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Workspace: workspace, Name: name, Provider: connection.ProviderGoogle, App: app.ID,
+		Namespace: namespace.DefaultName, Name: name, Provider: connection.ProviderGoogle, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)
+}
+
+// An embedded run sends the requests of a step that names a model
+// connection through the gateway of its run, to the connection's model API.
+func TestEngineRunModelConnection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}]}`)
+	}))
+	defer model.Close()
+	home := t.TempDir()
+	dataDir := filepath.Join(home, "data")
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	store, err := file.V2ConnectionStore(cfg, secret.GlobalWorkspace)
+	require.NoError(t, err)
+	endpoints := map[connection.Protocol]connection.ModelEndpoint{
+		connection.ProtocolOpenAIChat: {BaseURL: model.URL, Auth: connection.AuthBearer},
+	}
+	conn, err := store.Create(ctx, &connection.Connection{
+		Namespace: namespace.DefaultName, Name: "llm", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
+	})
+	require.NoError(t, err)
+	_, err = store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
+		st.Status = connection.TokenStatusConnected
+		st.ModelCredential = &connection.ModelCredential{Key: "sk-test", Endpoints: endpoints}
+		return nil
+	})
+	require.NoError(t, err)
+	configFile := filepath.Join(home, "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte("experimental_connections: true\n"), 0o600))
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir, ConfigFile: configFile})
+	require.NoError(t, err, "New()")
+	defer func() {
+		require.NoError(t, engine.Close(context.Background()))
+	}()
+
+	run, err := engine.RunYAML(ctx, []byte(`
+name: embedded-model
+steps:
+  - name: ask
+    action: chat.completion
+    with: {connection: llm, model: local-model, stream: false, prompt: Hi.}
+`))
+	require.NoError(t, err, "RunYAML()")
+	status, err := run.Wait(ctx)
+	require.NoError(t, err, "Wait()")
+	require.Equal(t, "succeeded", status.Status)
 }
 
 // An embedded run reads the secret and profile default of the engine's own

@@ -61,7 +61,7 @@ func TestConnectionCLI(t *testing.T) {
 	add.ExpectStderrNotContains(cliClientSecret)
 
 	ctx := context.Background()
-	conn, err := store.Get(ctx, connection.Key{Workspace: namespace.DefaultName, Name: "work"})
+	conn, err := store.Get(ctx, connection.Key{Namespace: namespace.DefaultName, Name: "work"})
 	require.NoError(t, err)
 	state, err := store.TokenState(ctx, conn)
 	require.NoError(t, err)
@@ -183,7 +183,7 @@ func TestModelConnectionCLI(t *testing.T) {
 	require.Contains(t, rotate.Stdout(), "Replaced the key of connection local-llm.")
 
 	ctx := context.Background()
-	conn, err := store.Get(ctx, connection.Key{Workspace: namespace.DefaultName, Name: "local-llm"})
+	conn, err := store.Get(ctx, connection.Key{Namespace: namespace.DefaultName, Name: "local-llm"})
 	require.NoError(t, err)
 	state, err := store.TokenState(ctx, conn)
 	require.NoError(t, err)

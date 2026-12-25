@@ -88,8 +88,7 @@ var answeredFirst = []string{
 	"DownloadSkills", "EnableSecret", "EndSubDAGRunStepChat", "GetIdentitySetup", "PushBackSubDAGRunStep",
 	"RejectSubDAGRunStep", "RespondSubDAGRunStepAgentInteraction", "RestartSubDAGRunStepAgentSession",
 	"ResumeBackfill", "SendSubDAGRunStepMessage", "TestIdentity", "UpdateSecret", "UpdateSubDAGRunStepStatus",
-	"UpdateView",
-	"UpdateWorkspaceBaseConfig", "WriteSecretVersion",
+	"UpdateView", "WriteSecretVersion",
 	// They need a body that requestBody does not make.
 	"CreateConnection", "DownloadDAGRunStepLogsForm", "DownloadSubDAGRunStepLogsForm", "ImportInventories",
 	"PreviewCalendar", "PutSkillFile",

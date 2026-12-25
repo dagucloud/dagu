@@ -90,11 +90,12 @@ export default function SandboxPage(): React.ReactElement {
   const { name = '' } = useParams();
   const [searchParams] = useSearchParams();
   const remoteNode = useScopedRemoteNode();
-  const { enabled: namespacesOn, namespace: selected } = useNamespaces();
+  const { namespace: selected } = useNamespaces();
+  const namespacesListed = selected !== '';
   const deletedNamespaceId = searchParams.get(DELETED_NAMESPACE_PARAM) ?? '';
   const linked = linkedNamespace(searchParams)?.trim() ?? '';
   const namespace =
-    namespacesOn && !deletedNamespaceId ? linked || selected : '';
+    namespacesListed && !deletedNamespaceId ? linked || selected : '';
   // A terminal and its session belong to one sandbox of one node: the page
   // of another starts afresh.
   return (
@@ -115,7 +116,7 @@ function SandboxView({
   const appBar = React.useContext(AppBarContext);
   const location = useLocation();
   const navigate = useNavigate();
-  const { enabled: namespacesOn } = useNamespaces();
+  const namespacesListed = useNamespaces().namespace !== '';
   const rightsOf = useSandboxRights();
   const createSandbox = useCreateSandbox();
   const access = useShellAccess(remoteNode, target.namespace);
@@ -350,7 +351,7 @@ function SandboxView({
         {sandbox && (
           <SandboxDetails
             sandbox={sandbox}
-            namespacesOn={namespacesOn}
+            namespacesListed={namespacesListed}
             remoteNode={remoteNode}
           />
         )}
@@ -402,18 +403,18 @@ function sameSandbox(a: SandboxTarget, b: SandboxTarget): boolean {
 /** The facts of a sandbox, and the steps that use it now. */
 function SandboxDetails({
   sandbox,
-  namespacesOn,
+  namespacesListed,
   remoteNode,
 }: {
   sandbox: Sandbox;
-  namespacesOn: boolean;
+  namespacesListed: boolean;
   remoteNode: string;
 }): React.ReactElement {
   const { ts } = useI18n();
   return (
     <section className="card-obsidian p-3">
       <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
-        {namespacesOn && (
+        {namespacesListed && (
           <Detail label={ts('Namespace')}>
             <span className="inline-flex flex-wrap items-center gap-1.5">
               {sandbox.namespace}
@@ -438,7 +439,7 @@ function SandboxDetails({
         <Detail label={ts('Used by')}>
           <SandboxUses
             sandbox={sandbox}
-            namespacesOn={namespacesOn}
+            namespacesListed={namespacesListed}
             remoteNode={remoteNode}
           />
         </Detail>

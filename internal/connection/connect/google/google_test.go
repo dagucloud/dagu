@@ -351,7 +351,7 @@ func TestRemoveKeepsProjectGrant(t *testing.T) {
 			})
 			require.NoError(t, err)
 			other, err := f.store.Create(ctx, &connection.Connection{
-				Workspace: "ops",
+				Namespace: "ops",
 				Name:      "work-agent",
 				Provider:  connection.ProviderGoogle,
 				App:       app.ID,
@@ -424,7 +424,7 @@ func newFixture(t *testing.T, agent bool, services ...connection.Service) *fixtu
 	})
 	require.NoError(t, err)
 	conn, err := s.Create(ctx, &connection.Connection{
-		Workspace: "ops",
+		Namespace: "ops",
 		Name:      "work",
 		Provider:  connection.ProviderGoogle,
 		App:       app.ID,

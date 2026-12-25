@@ -112,7 +112,7 @@ vi.mock('../../data/useWorkspacePermissions', () => ({
 // The human task card checks execute permission through the auth context.
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 vi.mock('../../dock/DockContext', () => ({
   useDock: () => ({ openStep: dock.openStep }),
@@ -229,7 +229,6 @@ function renderView(
             value={{
               fileName: 'example.yaml',
               dagData: { dag: { name: 'example' } } as DAGPageData,
-              workspaceName: null,
               remoteNode: 'edge',
               run: runValue(d),
               refresh: vi.fn(),
@@ -290,7 +289,6 @@ beforeEach(() => {
     canWrite: true,
     canRunDags: true,
     canExecute: true,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,

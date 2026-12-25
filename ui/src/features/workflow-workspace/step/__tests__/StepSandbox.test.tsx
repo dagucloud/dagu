@@ -21,7 +21,6 @@ vi.mock('@/contexts/ConfigContext', () => ({
 vi.mock('@/contexts/NamespaceContext', () => ({
   useRequestNamespace: () => 'payments',
   useNamespaces: () => ({
-    enabled: true,
     namespaces: [{ name: 'payments' }],
   }),
 }));

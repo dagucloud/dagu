@@ -60,7 +60,7 @@ func checkSyncGitHubAccounts(t *testing.T, namespaces bool, owner string) {
 		return resp.(apigen.ConnectSyncGitHubAccount200JSONResponse).Connection
 	}
 	assert.Equal(t, "github-acme", connect(false))
-	conn, err := store.Get(ctx, connection.Key{Workspace: owner, Name: "github-acme"})
+	conn, err := store.Get(ctx, connection.Key{Namespace: owner, Name: "github-acme"})
 	require.NoError(t, err)
 	assert.Equal(t, connection.HolderCloud, conn.Holder)
 	assert.Equal(t, "42", conn.CloudAccount)
@@ -109,7 +109,7 @@ func checkSyncConfigConnection(t *testing.T, namespaces bool, owner string) {
 	a, store := newGitHubSyncAPI(t, namespaces)
 	ctx := asSyncUser(auth.RoleAdmin)
 	_, err := store.Create(ctx, &connection.Connection{
-		Workspace: owner, Name: "github-acme", Provider: connection.ProviderGitHub,
+		Namespace: owner, Name: "github-acme", Provider: connection.ProviderGitHub,
 		Holder: connection.HolderCloud, CloudAccount: "42",
 		Services: []connection.Service{{Name: githubReposService, Access: connection.AccessRead}},
 	})
@@ -157,7 +157,7 @@ func TestUpdateGitHubConnectionAccess(t *testing.T) {
 	a, store := newGitHubSyncAPI(t, true)
 	ctx := asSyncUser(auth.RoleAdmin)
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "github-acme", Provider: connection.ProviderGitHub,
+		Namespace: namespace.DefaultName, Name: "github-acme", Provider: connection.ProviderGitHub,
 		Holder: connection.HolderCloud, CloudAccount: "42",
 		Services: []connection.Service{{Name: githubReposService, Access: connection.AccessRead}},
 	})
@@ -187,7 +187,7 @@ func TestSyncGitHubConnectionName(t *testing.T) {
 	a, store := newGitHubSyncAPI(t, true)
 	ctx := asSyncUser(auth.RoleAdmin)
 	_, err := store.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "github-acme", Provider: connection.ProviderMCP,
+		Namespace: namespace.DefaultName, Name: "github-acme", Provider: connection.ProviderMCP,
 		Grant: connection.GrantStatic, Resource: "https://mcp.example.com",
 	})
 	require.NoError(t, err)

@@ -51,7 +51,7 @@ func TestAudit_RequiresManagerOrAbove(t *testing.T) {
 		server.Client().Post("/api/v1/users", api.CreateUserRequest{
 			Username: u.username,
 			Password: u.password,
-			Role:     u.role,
+			Role:     new(u.role),
 		}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
 	}
 
@@ -154,25 +154,26 @@ func TestCommunityMode_ManageAdminUsers(t *testing.T) {
 	server.Client().Post("/api/v1/users", api.CreateUserRequest{
 		Username: "alice",
 		Password: "password123",
-		Role:     api.UserRoleAdmin,
+		Role:     new(api.UserRoleAdmin),
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &created)
 	userPath := "/api/v1/users/" + created.User.Id
 
+	opsViewer := &api.NamespaceGrants{{Namespace: "ops", Role: api.UserRoleViewer}}
 	for _, request := range []api.CreateUserRequest{
-		{Username: "bob", Password: "password123", Role: api.UserRoleViewer},
-		{Username: "bob", Password: "password123", Role: api.UserRoleAdmin, WorkspaceAccess: &api.WorkspaceAccess{
-			Grants: []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleViewer}},
-		}},
+		{Username: "bob", Password: "password123", Role: new(api.UserRoleViewer)},
+		{Username: "bob", Password: "password123"},
+		{Username: "bob", Password: "password123", Role: new(api.UserRoleAdmin), NamespaceGrants: opsViewer},
 	} {
 		server.Client().Post("/api/v1/users", request).
 			WithBearerToken(adminToken).ExpectStatus(http.StatusForbidden).Send(t)
 	}
-	// Access that is not admin everywhere, including a widening that keeps
-	// the role, is refused.
+	// Access that is not admin everywhere, including a grant that keeps the
+	// role, is refused.
 	operator := api.UserRoleOperator
 	for _, request := range []api.UpdateUserRequest{
 		{Role: &operator},
-		{WorkspaceAccess: &api.WorkspaceAccess{All: true}},
+		{ClearRole: new(true)},
+		{NamespaceGrants: opsViewer},
 	} {
 		server.Client().Patch(userPath, request).
 			WithBearerToken(adminToken).ExpectStatus(http.StatusForbidden).Send(t)

@@ -89,8 +89,8 @@ vi.mock('@/hooks/api', async () => {
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { role: UserRole.manager } }),
   useIsAdmin: () => mocks.isAdmin,
-  useCanWriteForWorkspace: () => true,
-  useCanExecuteForWorkspace: () => true,
+  useCanWrite: () => true,
+  useCanExecute: () => true,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ authMode: 'builtin' }),
@@ -99,7 +99,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
 function identityConnection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'warehouse',
-    workspace: 'ops',
+    namespace: 'ops',
     provider: ConnectionProviderName.aws,
     app: '',
     grant: ConnectionGrant.workload_identity,
@@ -146,7 +146,6 @@ function renderAt(path: string) {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaces: [{ id: 'w1', name: 'ops' }],
           } as never
         }
       >
@@ -174,22 +173,16 @@ async function fill(
 function renderSetup(
   provider: ConnectionProviderName,
   scope: ConnectionIdentityScope,
-  {
-    namespaces = false,
-    onError,
-  }: { namespaces?: boolean; onError?: () => void } = {}
+  { namespace = '', onError }: { namespace?: string; onError?: () => void } = {}
 ) {
   return render(
     <SWRConfig value={{ provider: () => new Map(), onError }}>
-      <NamespaceContext.Provider
-        value={{ enabled: namespaces, namespace: '' } as never}
-      >
+      <NamespaceContext.Provider value={{ namespace } as never}>
         <MemoryRouter>
           <IdentitySetup
             identity="warehouse"
             provider={provider}
             scope={scope}
-            workspace="ops"
             remoteNode="local"
           />
         </MemoryRouter>
@@ -239,7 +232,7 @@ describe('identity connection wizard', () => {
   it('asks for the settings that the server lists, and opens the page', async () => {
     const user = userEvent.setup();
     mocks.routes['POST /connections'] = () => identityConnection();
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
     await user.click(
       await screen.findByRole('button', { name: 'New connection' })
     );
@@ -288,7 +281,7 @@ describe('identity connection wizard', () => {
         },
       ],
     });
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
     await user.click(
       await screen.findByRole('button', { name: 'New connection' })
     );
@@ -311,7 +304,7 @@ describe('identity connection wizard', () => {
 describe('identity connection page', () => {
   it('shows the setup of the DAG that the person picks', async () => {
     const user = userEvent.setup();
-    renderAt('/connections/warehouse?workspace=ops');
+    renderAt('/connections/warehouse');
     expect(await screen.findByText(TRUST_BOUNDARY)).toBeVisible();
     expect(screen.queryByText('Account')).toBeNull();
     // Nothing has shown yet that the provider trusts the identity.
@@ -346,7 +339,7 @@ describe('identity connection page', () => {
       notes: ['The key is new.'],
     };
     mocks.routes['POST /identity/test'] = () => test;
-    renderAt('/connections/warehouse?workspace=ops');
+    renderAt('/connections/warehouse');
     await user.type(
       await screen.findByLabelText('DAG to trust'),
       'daily{Enter}'
@@ -410,7 +403,7 @@ describe('identity connection page', () => {
       hasKey = true;
       return { ok: false, error: 'AccessDenied', trust: '', notes: [] };
     };
-    renderAt('/connections/warehouse?workspace=ops');
+    renderAt('/connections/warehouse');
     expect(await screen.findByText(/has no signing key yet/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Test' }));
     expect(await screen.findByText(/^script for/)).toBeVisible();
@@ -424,7 +417,7 @@ describe('identity connection page', () => {
     async (name) => {
       mocks.routes['GET /connections/{name}'] = () =>
         identityConnection({ name });
-      renderAt(`/connections/${name}?workspace=ops`);
+      renderAt(`/connections/${name}`);
       const heading = await screen.findByRole('heading', {
         name: 'Use it in a DAG',
       });
@@ -448,7 +441,7 @@ describe('identity connection page', () => {
       cli: undefined,
       error: 'the server has no issuer',
     });
-    renderAt('/connections/warehouse?workspace=ops');
+    renderAt('/connections/warehouse');
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'the server has no issuer'
     );
@@ -459,7 +452,7 @@ describe('identity connection page', () => {
 
   it('asks for no setup while a name is typed', async () => {
     const user = userEvent.setup();
-    renderAt('/connections/warehouse?workspace=ops');
+    renderAt('/connections/warehouse');
     const field = await screen.findByLabelText('DAG to trust');
     await user.type(field, 'dai');
     await typingSettles();
@@ -477,7 +470,7 @@ describe('identity connection page', () => {
   // The list holds only the first names that match.
   it('takes a name that Enter confirms', async () => {
     const user = userEvent.setup();
-    renderAt('/connections/warehouse?workspace=ops');
+    renderAt('/connections/warehouse');
     await user.type(await screen.findByLabelText('DAG to trust'), 'etl{Enter}');
     expect(await screen.findByText(`${NAMESPACE}:dag:etl`)).toBeVisible();
   });
@@ -502,7 +495,7 @@ describe('identity connection page', () => {
       };
     };
     renderSetup(ConnectionProviderName.aws, ConnectionIdentityScope.dag, {
-      namespaces: true,
+      namespace: 'ops',
     });
     await user.click(screen.getByLabelText('DAG to trust'));
     expect(await screen.findByText('daily')).toBeVisible();
@@ -602,7 +595,7 @@ describe('identity connection page', () => {
   it('shows no setup without a usable server ID', async () => {
     mocks.routes['GET /connections/{name}'] = () =>
       identityConnection({ issuer: undefined, subjectPrefix: undefined });
-    renderAt('/connections/warehouse?workspace=ops');
+    renderAt('/connections/warehouse');
     expect(await screen.findByText(ROLE)).toBeVisible();
     await waitFor(() =>
       expect(screen.queryByText('Trust this server')).toBeNull()

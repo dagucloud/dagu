@@ -57,12 +57,12 @@ func connections(t *testing.T) ([]string, connection.Store) {
 	agentApp, stdApp := newApp("google-agent", true), newApp("google-std", false)
 	gmail := []connection.Service{{Name: "gmail", Access: connection.AccessRead}}
 	for _, conn := range []connection.Connection{
-		{Workspace: opsNamespace, Name: "work-google", App: agentApp, Services: gmail},
-		{Workspace: opsNamespace, Name: "ops-mail", App: stdApp, Services: []connection.Service{
+		{Namespace: opsNamespace, Name: "work-google", App: agentApp, Services: gmail},
+		{Namespace: opsNamespace, Name: "ops-mail", App: stdApp, Services: []connection.Service{
 			{Name: "gmail", Access: connection.AccessWrite},
 			{Name: "mailbox", Access: connection.AccessWrite},
 		}},
-		{Workspace: namespace.DefaultName, Name: "shared-google", App: agentApp, Services: gmail},
+		{Namespace: namespace.DefaultName, Name: "shared-google", App: agentApp, Services: gmail},
 	} {
 		conn.Provider = connection.ProviderGoogle
 		conn.Grant = connection.GrantAuthorizationCode
@@ -76,7 +76,7 @@ func connections(t *testing.T) ([]string, connection.Store) {
 	})
 	require.NoError(t, err)
 	_, err = store.Create(ctx, &connection.Connection{
-		Workspace: opsNamespace, Name: "tracker", Provider: connection.ProviderMCP, App: mcpApp.ID,
+		Namespace: opsNamespace, Name: "tracker", Provider: connection.ProviderMCP, App: mcpApp.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: "https://mcp.example.com/mcp",
 	})
 	require.NoError(t, err)
@@ -254,7 +254,7 @@ func TestRestartChecksConnections(t *testing.T) {
 	defer proc.Stop()
 	waitForFile(t, dagu, proc, "marks.txt")
 
-	require.NoError(t, store.Delete(context.Background(), connection.Key{Workspace: opsNamespace, Name: "work-google"}))
+	require.NoError(t, store.Delete(context.Background(), connection.Key{Namespace: opsNamespace, Name: "work-google"}))
 	restart := dagu.RunWithEnv(env, inOps("restart", "restart")...)
 	restart.ExpectStderrContains(`connection not found: "work-google" in namespace "ops"`)
 

@@ -60,9 +60,6 @@ type parallelExecutor struct {
 
 	// nodes is set for a step with nodes, which runs one child per node.
 	nodes *nodeDispatch
-
-	// workspace decides which child run causes the step takes.
-	workspace causeWorkspace
 }
 
 type scheduledAttempt struct {
@@ -111,7 +108,6 @@ func newParallelExecutor(
 		runDone:       make(chan struct{}),
 		children:      make(map[string]*executor.SubDAGExecutor),
 		cancel:        make(chan struct{}),
-		workspace:     runCauseWorkspace(ctx),
 	}, nil
 }
 
@@ -545,7 +541,7 @@ func (e *parallelExecutor) ConnectionCause() []string {
 		if result.Status.IsSuccess() || result.Status == ir.Waiting {
 			continue
 		}
-		cause := e.workspace.of(result)
+		cause := result.ConnectionCause
 		if len(cause) == 0 {
 			return nil
 		}

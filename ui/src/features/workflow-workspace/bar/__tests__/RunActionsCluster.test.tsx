@@ -47,10 +47,9 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({ permissions: { runDags: h.runDags } }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => h.canWrite,
-  useCanExecute: () => true,
+  useCanWrite: () => h.canWrite,
   // It checks runDags as the app's hook does.
-  useCanExecuteForWorkspace: () => h.runDags,
+  useCanExecute: () => h.runDags,
   useIsAdmin: () => false,
   useCanManageProfiles: () => false,
   useCanManageWebhooks: () => false,
@@ -188,7 +187,6 @@ function DataProvider({
       value={{
         fileName: FILE,
         dagData: { dag } as unknown as DAGPageData,
-        workspaceName: null,
         remoteNode: 'local',
         run,
         refresh: vi.fn(async () => undefined),
@@ -209,7 +207,7 @@ function tree(run: WorkspaceRunValue, url: string) {
   const cluster = (
     <DataProvider run={run}>
       <Where />
-      <RunActionsCluster fileName={FILE} dag={dag} workspaceName={null} />
+      <RunActionsCluster fileName={FILE} dag={dag} />
     </DataProvider>
   );
   return (

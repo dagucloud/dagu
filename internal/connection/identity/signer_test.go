@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/identitytest"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command" // Lets a step have a command.
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -51,12 +52,13 @@ func newSigner(t *testing.T) *signerFixture {
 	root := t.TempDir()
 	f := &signerFixture{store: &identitytest.KeyStore{}, connections: map[connection.Key]ir.IdentityTarget{}, runs: map[string]*ir.DAG{}}
 	f.Signer = identity.Signer{
+		Namespace:  namespace.DefaultName,
 		DAGsDir:    filepath.Join(root, "dags"),
 		LibraryDir: filepath.Join(root, "library"),
 		Minter:     func() *identity.Minter { return identity.NewMinter(f.store, connectedServer()) },
 		Connection: func(_ context.Context, key connection.Key) (*connection.Connection, error) {
 			if target, ok := f.connections[key]; ok {
-				return &connection.Connection{Workspace: key.Workspace, Name: key.Name, Identity: &target}, nil
+				return &connection.Connection{Namespace: key.Namespace, Name: key.Name, Identity: &target}, nil
 			}
 			return nil, connection.ErrNotFound
 		},
@@ -118,7 +120,7 @@ func TestSignerSubject(t *testing.T) {
 		"NameOfAnother":  {inDAGs("other.yaml"), named, "namespace:default:dag:other"},
 		"OtherDirectory": {filepath.Join(filepath.Dir(f.DAGsDir), "work", "deploy-prod.yaml"), named, "namespace:default:inline:deploy-prod"},
 		"WorkingDir":     {"", "working_dir: " + f.DAGsDir + "\n" + named, "namespace:default:inline:deploy-prod"},
-		"Workspace":      {inDAGs("daily.yaml"), "labels: {workspace: ops}\n" + oidcStep, "namespace:ops:dag:daily"},
+		"Workspace":      {inDAGs("daily.yaml"), "labels: {workspace: ops}\n" + oidcStep, "namespace:default:dag:daily"},
 		"NamespaceScope": {inDAGs("daily.yaml"), strings.Replace(oidcStep, "inventory}", "{audience: inventory, scope: namespace}}", 1), "namespace:default"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -151,59 +153,14 @@ func TestSignerLinks(t *testing.T) {
 	assert.Equal(t, "namespace:default:inline:deploy-prod", f.subject(t, load(t, filepath.Join(link, "deploy-prod.yaml"), oidcStep, spec.WithName("deploy-prod"))))
 }
 
-// The workspace of a file is that of its first DAG. A DAG that is defined later
-// in the file has it too, and none when its own label names another.
-func TestSignerFileWorkspace(t *testing.T) {
+// The namespace of the signer is that of its subjects, whatever the DAG's
+// labels name.
+func TestSignerNamespace(t *testing.T) {
 	t.Parallel()
 
 	f := newSigner(t)
-	for name, tt := range map[string]struct{ file, child, want string }{
-		"Inherited":   {"labels: {workspace: ops}\n", "", "namespace:ops:dag:daily"},
-		"Same":        {"labels: {workspace: ops}\n", "labels: {workspace: ops}\n", "namespace:ops:dag:daily"},
-		"Other":       {"labels: {workspace: ops}\n", "labels: {workspace: payments}\n", ""},
-		"NoWorkspace": {"", "labels: {workspace: payments}\n", ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			file := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), tt.file+oidcStep+"---\nname: child\n"+tt.child+oidcStep)
-			child, ok := file.LocalDAG("child")
-			require.True(t, ok)
-			if tt.want == "" {
-				require.ErrorContains(t, f.admit(t, child), "workspace=payments")
-				return
-			}
-			assert.Equal(t, tt.want, f.subject(t, child))
-		})
-	}
-}
-
-// A label that the start of a run adds chooses no workspace, and a record that
-// names none gets no token.
-func TestSignerRunLabel(t *testing.T) {
-	t.Parallel()
-
-	f := newSigner(t)
-	refused := func(dag *ir.DAG, want string) {
-		t.Helper()
-		require.ErrorContains(t, f.admit(t, dag), want)
-		_, err := f.token(t, identity.Run{DAG: dag, ID: "run-1", AttemptID: "attempt-1"}, identity.TokenRequest{Provider: "oidc", Step: "call"})
-		require.ErrorContains(t, err, want)
-	}
-	path := filepath.Join(f.DAGsDir, "daily.yaml")
-	payments := ir.NewLabels([]string{"workspace=payments"})
-	for _, yaml := range []string{oidcStep, "labels: {workspace: ops}\n" + oidcStep} {
-		dag := load(t, path, yaml)
-		dag.Labels = append(dag.Labels, payments...)
-		refused(dag, "workspace")
-	}
-	refused(load(t, path, "labels: [workspace=ops, workspace=payments]\n"+oidcStep), "no single valid workspace")
-	dag := load(t, path, oidcStep)
-	dag.IdentityWorkspace = nil
-	refused(dag, "start a new run")
-
-	// In a namespace, neither chooses anything.
 	f.Namespace = "ops"
-	dag.Labels = payments
+	dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), "labels: {workspace: payments}\n"+oidcStep)
 	assert.Equal(t, "namespace:ops:dag:daily", f.subject(t, dag))
 }
 
@@ -211,7 +168,7 @@ func TestSignerClaims(t *testing.T) {
 	t.Parallel()
 
 	f := newSigner(t)
-	f.connections[connection.Key{Workspace: ".global", Name: "warehouse"}] = awsTarget()
+	f.connections[connection.Key{Namespace: namespace.DefaultName, Name: "warehouse"}] = awsTarget()
 	dag := load(t, filepath.Join(f.DAGsDir, "etl", "daily.yaml"), "identity: warehouse\nsteps:\n  - id: call\n    run: ./call.sh\n")
 	f.runs["library-root"] = load(t, filepath.Join(f.LibraryDir, "nightly.yaml"), oidcStep)
 	f.runs["inline-root"] = load(t, "", "name: deploy-prod\n"+oidcStep)
@@ -254,7 +211,7 @@ func TestSignerRequests(t *testing.T) {
 
 	f := newSigner(t)
 	for _, name := range []string{"dag-aws", "step-aws", "secret-aws", "other-aws"} {
-		f.connections[connection.Key{Workspace: ".global", Name: name}] = awsTarget()
+		f.connections[connection.Key{Namespace: namespace.DefaultName, Name: name}] = awsTarget()
 	}
 	dag := load(t, filepath.Join(f.DAGsDir, "daily.yaml"), `
 identity: [dag-aws, {oidc: inventory}]
@@ -341,7 +298,7 @@ func TestSignerAdmit(t *testing.T) {
 			t.Parallel()
 			f := newSigner(t)
 			for _, connName := range []string{"aws-a", "aws-b"} {
-				f.connections[connection.Key{Workspace: ".global", Name: connName}] = awsTarget()
+				f.connections[connection.Key{Namespace: namespace.DefaultName, Name: connName}] = awsTarget()
 			}
 			err := f.admit(t, load(t, filepath.Join(f.DAGsDir, tt.file), tt.yaml, spec.WithName("daily")))
 			if tt.want == "" {

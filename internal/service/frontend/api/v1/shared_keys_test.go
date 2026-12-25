@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 func (f *connectionsFixture) createSharedKey(ctx context.Context, body *apigen.CreateOAuthAppRequest) (apigen.OAuthApp, error) {
@@ -43,8 +42,8 @@ func (f *connectionsFixture) share(ctx context.Context, appID string, namespaces
 	return resp.(apigen.ShareOAuthApp200JSONResponse).Namespaces, nil
 }
 
-func (f *connectionsFixture) getConnection(ctx context.Context, ws, name string) (apigen.Connection, error) {
-	resp, err := f.api.GetConnection(ctx, apigen.GetConnectionRequestObject{Name: name, Params: apigen.GetConnectionParams{Workspace: &ws}})
+func (f *connectionsFixture) getConnection(ctx context.Context, name string) (apigen.Connection, error) {
+	resp, err := f.api.GetConnection(ctx, apigen.GetConnectionRequestObject{Name: name})
 	if err := expectResponse[apigen.GetConnection200JSONResponse](resp, err); err != nil {
 		return apigen.Connection{}, err
 	}
@@ -62,7 +61,6 @@ func TestShareSharedKey(t *testing.T) {
 	f := newConnectionsFixture(t)
 	admin := f.admin()
 	registerNamespace(t, f.dataDir, "dev")
-	require.NoError(t, f.workspaces.Create(t.Context(), workspace.NewWorkspace("dev", "")))
 
 	_, err := f.createSharedKey(opsManager(), &apigen.CreateOAuthAppRequest{Name: "openai-team", Preset: new("openai"), Key: new(testModelKey)})
 	requireForbidden(t, err)
@@ -80,7 +78,7 @@ func TestShareSharedKey(t *testing.T) {
 	shared, err := f.share(admin, app.Id, "ops", "default")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ops", "default"}, shared)
-	conn, err := f.getConnection(opsManager(), "ops", "openai-team")
+	conn, err := f.getConnection(opsManager(), "openai-team")
 	require.NoError(t, err)
 	assert.Equal(t, app.Id, conn.App)
 	assert.Equal(t, "openai-team", valueOf(conn.SharedKey))
@@ -103,18 +101,21 @@ func TestShareSharedKey(t *testing.T) {
 	_, err = f.share(admin, app.Id, "dev", "absent")
 	requireStatus(t, http.StatusBadRequest, err)
 
-	_, err = f.api.CreateConnection(admin, apigen.CreateConnectionRequestObject{
-		Params: apigen.CreateConnectionParams{Workspace: new("dev")},
-		Body:   &apigen.CreateConnectionRequest{Name: "openai-team", Provider: new(apigen.CreateConnectionRequestProviderModel), Preset: new("openai"), Key: new(testModelKey2)},
+	_, err = f.store.Create(t.Context(), &connection.Connection{
+		Namespace: "dev", Name: "openai-team", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Model: &connection.ModelSettings{Preset: "openai", Protocols: map[connection.Protocol]connection.ModelProtocol{
+			connection.ProtocolOpenAIResponses: {Origin: "https://api.openai.com", Auth: connection.AuthBearer},
+		}},
 	})
 	require.NoError(t, err)
 	_, err = f.share(admin, app.Id, "ops", "dev")
 	requireStatus(t, http.StatusConflict, err)
 	assert.ErrorContains(t, err, "dev")
 
-	_, err = f.getConnection(admin, "dev", "openai-team")
+	kept, err := f.store.Get(t.Context(), connection.Key{Namespace: "dev", Name: "openai-team"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"oauth_app_create", "oauth_app_share", "connection_create"}, auditActions(f.audit))
+	assert.Empty(t, kept.App, "a refused share keeps the namespace's connection")
+	assert.Equal(t, []string{"oauth_app_create", "oauth_app_share"}, auditActions(f.audit))
 	for _, payload := range []string{mustJSON(t, []any{app, conn}), mustJSON(t, f.audit.entries)} {
 		assert.NotContains(t, payload, testModelKey)
 	}
@@ -157,7 +158,7 @@ func TestSharedKeyConnectionRefusals(t *testing.T) {
 	requireStatus(t, http.StatusBadRequest, err)
 	assert.ErrorContains(t, err, "shared key")
 	_, err = f.api.CreateConnection(manager, apigen.CreateConnectionRequestObject{
-		Params: apigen.CreateConnectionParams{Workspace: new("ops")}, Body: &apigen.CreateConnectionRequest{Name: "mine", App: &app.Id},
+		Body: &apigen.CreateConnectionRequest{Name: "mine", App: &app.Id},
 	})
 	requireStatus(t, http.StatusBadRequest, err)
 	assert.ErrorContains(t, err, "shared key")
@@ -183,7 +184,7 @@ func TestSharedKeyConnectionRefusals(t *testing.T) {
 
 	_, err = f.api.DeleteOAuthApp(admin, apigen.DeleteOAuthAppRequestObject{AppId: app.Id})
 	requireStatus(t, http.StatusConflict, err)
-	_, err = f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "anthropic-team", Params: apigen.DeleteConnectionParams{Workspace: new("ops")}})
+	_, err = f.api.DeleteConnection(manager, apigen.DeleteConnectionRequestObject{Name: "anthropic-team"})
 	require.NoError(t, err)
 	_, err = f.api.DeleteOAuthApp(admin, apigen.DeleteOAuthAppRequestObject{AppId: app.Id})
 	require.NoError(t, err)
@@ -219,7 +220,7 @@ func TestSharedKeyRotation(t *testing.T) {
 	reloaded, err := f.reloadModels(developer, "local-team")
 	require.NoError(t, err)
 	assert.Equal(t, []apigen.CatalogModel{{Id: "llama-4", Efforts: []apigen.CatalogModelEfforts{}}}, reloaded.Models)
-	tested, err := f.api.TestConnection(developer, apigen.TestConnectionRequestObject{Name: "local-team", Params: apigen.TestConnectionParams{Workspace: new("ops")}})
+	tested, err := f.api.TestConnection(developer, apigen.TestConnectionRequestObject{Name: "local-team"})
 	require.NoError(t, err)
 	assert.Equal(t, []apigen.ConnectionProbe{{Service: "", Ok: true}}, tested.(apigen.TestConnection200JSONResponse).Services)
 
@@ -228,7 +229,7 @@ func TestSharedKeyRotation(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	conn, err := f.getConnection(developer, "ops", "local-team")
+	conn, err := f.getConnection(developer, "local-team")
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ConnectionStatusNeedsReconnect, conn.Status)
 	assert.Contains(t, valueOf(conn.StatusReason), "401")
@@ -241,7 +242,7 @@ func TestSharedKeyRotation(t *testing.T) {
 	resp, err := f.api.UpdateOAuthApp(admin, apigen.UpdateOAuthAppRequestObject{AppId: app.Id, Body: &apigen.UpdateOAuthAppRequest{Key: new(testModelKey2)}})
 	require.NoError(t, err)
 	assert.Equal(t, apigen.OAuthAppStatusOk, resp.(apigen.UpdateOAuthApp200JSONResponse).Status)
-	conn, err = f.getConnection(developer, "ops", "local-team")
+	conn, err = f.getConnection(developer, "local-team")
 	require.NoError(t, err)
 	assert.Equal(t, apigen.ConnectionStatusConnected, conn.Status)
 	reloaded, err = f.reloadModels(developer, "local-team")
@@ -302,10 +303,10 @@ func TestSharedKeyInNamespaces(t *testing.T) {
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &conn)
 		return conn.Status
 	}
-	catalog := func(name string) apigen.ModelCatalog {
+	catalog := func(namespace, name string) apigen.ModelCatalog {
 		t.Helper()
 		var models apigen.ModelCatalog
-		server.Client().Get("/api/v1/connections/"+name+"/models?namespace=infra").WithBearerToken(token).
+		server.Client().Get("/api/v1/connections/"+name+"/models?namespace="+namespace).WithBearerToken(token).
 			ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &models)
 		return models
 	}
@@ -328,6 +329,7 @@ func TestSharedKeyInNamespaces(t *testing.T) {
 	post("/api/v1/connections/local-team/models/reload?namespace=infra", nil, http.StatusOK, &reloaded)
 	require.Len(t, reloaded.Models, 1)
 	assert.Equal(t, "llama-4", reloaded.Models[0].Id)
+	assert.Equal(t, reloaded.Models, catalog("default", "local-team").Models, "the other namespace reads the key's one catalog")
 	var choices apigen.ModelChoiceListResponse
 	server.Client().Get(modelChoicesPath("infra", "report", "chat.completion")).WithBearerToken(token).
 		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &choices)
@@ -345,7 +347,7 @@ func TestSharedKeyInNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	callGateway := func() int {
 		t.Helper()
-		conn, err := store.Get(server.Context, connection.Key{Workspace: "infra", Name: "local-team"})
+		conn, err := store.Get(server.Context, connection.Key{Namespace: "infra", Name: "local-team"})
 		require.NoError(t, err)
 		body := `{"model":"llama-4"}`
 		sink := &statusSink{}
@@ -374,7 +376,7 @@ func TestSharedKeyInNamespaces(t *testing.T) {
 	// read, and for the one of the key created below, keeps them from
 	// writing after the test ends.
 	require.Eventually(t, func() bool {
-		refreshed := catalog("local-team").RefreshedAt
+		refreshed := catalog("infra", "local-team").RefreshedAt
 		return refreshed != nil && refreshed.After(rotatedAt)
 	}, 5*time.Second, 20*time.Millisecond)
 
@@ -394,5 +396,5 @@ func TestSharedKeyInNamespaces(t *testing.T) {
 
 	server.Client().Delete("/api/v1/oauth-apps/" + app.Id).WithBearerToken(token).ExpectStatus(http.StatusConflict).Send(t)
 	// The provider refuses the key of everyone.
-	require.Eventually(t, func() bool { return catalog("everyone").Error != nil }, 5*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool { return catalog("infra", "everyone").Error != nil }, 5*time.Second, 20*time.Millisecond)
 }

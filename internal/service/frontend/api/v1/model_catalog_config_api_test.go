@@ -47,7 +47,7 @@ func TestModelCatalogConfiguration(t *testing.T) {
 		connection.ProtocolOpenAIChat: {BaseURL: provider.URL + "/v1", Auth: connection.AuthBearer},
 	}
 	conn, err := store.Create(server.Context, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "local", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: namespace.DefaultName, Name: "local", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "vllm", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)

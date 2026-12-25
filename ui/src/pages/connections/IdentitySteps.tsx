@@ -30,7 +30,6 @@ type IdentityField = components['schemas']['ConnectionIdentityField'];
  * then shows how to make the provider trust this server.
  */
 export function IdentityConnectionStep({
-  workspace,
   name,
   nameValid,
   taken,
@@ -39,7 +38,6 @@ export function IdentityConnectionStep({
   draft,
   onDraft,
 }: {
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -64,7 +62,6 @@ export function IdentityConnectionStep({
     <div className="space-y-3">
       <p>{ts('No secret is stored. Set up trust on the next page.')}</p>
       <NameField
-        workspace={workspace}
         name={name}
         nameValid={nameValid}
         taken={taken}

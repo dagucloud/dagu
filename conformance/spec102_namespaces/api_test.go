@@ -366,16 +366,15 @@ func TestManagerCreatesNamespaceKey(t *testing.T) {
 	in := newNamespacesInstall(t)
 	server, base, admin := startAuthNamespacesServer(t, in)
 	defer server.Stop()
-	const noWorkspace = `{"all":false,"grants":[]}`
-	code, body := post(t, base+"/api-keys", admin, apiKeyBody("manager", noWorkspace,
+	code, body := post(t, base+"/api-keys", admin, apiKeyBody("manager",
 		`[{"namespace":"intraday","role":"manager"},{"namespace":"day-ahead","role":"viewer"}]`))
 	require.Equal(t, http.StatusCreated, code, body)
 	manager := createdKey(t, body)
 
 	for name, request := range map[string]string{
-		"server-wide": apiKeyBody("server-wide", `{"all":true,"grants":[]}`, `[]`),
-		"day-ahead":   apiKeyBody("day-ahead", noWorkspace, `[{"namespace":"day-ahead","role":"viewer"}]`),
-		"both": apiKeyBody("both", noWorkspace,
+		"server-wide": `{"name":"server-wide","role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account"}`,
+		"day-ahead":   apiKeyBody("day-ahead", `[{"namespace":"day-ahead","role":"viewer"}]`),
+		"both": apiKeyBody("both",
 			`[{"namespace":"intraday","role":"viewer"},{"namespace":"day-ahead","role":"viewer"}]`),
 	} {
 		code, body := post(t, base+"/api-keys", manager, request)
@@ -383,7 +382,7 @@ func TestManagerCreatesNamespaceKey(t *testing.T) {
 		require.Contains(t, body, "Only an admin can manage", name)
 	}
 
-	code, body = post(t, base+"/api-keys", manager, apiKeyBody("intraday-ci", noWorkspace,
+	code, body = post(t, base+"/api-keys", manager, apiKeyBody("intraday-ci",
 		`[{"namespace":"intraday","role":"developer"}]`))
 	require.Equal(t, http.StatusCreated, code, body)
 	key := createdKey(t, body)
@@ -395,10 +394,10 @@ func TestManagerCreatesNamespaceKey(t *testing.T) {
 }
 
 // apiKeyBody returns a request to create a service-account API key named
-// name with the JSON workspaceAccess and namespaceGrants.
-func apiKeyBody(name, workspaceAccess, namespaceGrants string) string {
-	return fmt.Sprintf(`{"name":%q,"role":"viewer","allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
-		`"workspaceAccess":%s,"namespaceGrants":%s}`, name, workspaceAccess, namespaceGrants)
+// name with no server-wide role and the JSON namespaceGrants.
+func apiKeyBody(name, namespaceGrants string) string {
+	return fmt.Sprintf(`{"name":%q,"allowedSurfaces":["rest_api"],"attributionClass":"service_account",`+
+		`"namespaceGrants":%s}`, name, namespaceGrants)
 }
 
 // createdKey returns the key that an API key create answered with.

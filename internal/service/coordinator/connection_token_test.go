@@ -90,7 +90,7 @@ func newConnectionRun(t *testing.T) connectionRun {
 	require.NoError(t, err)
 	for _, conn := range []*connection.Connection{
 		{
-			Workspace: namespace.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
+			Namespace: namespace.DefaultName, Name: "work", Provider: connection.ProviderOAuth2, App: app.ID,
 			Grant:            connection.GrantAuthorizationCode,
 			Services:         []connection.Service{{Name: "mail", Access: connection.AccessRead}},
 			BoundHosts:       []string{"api.example.com"},
@@ -309,7 +309,7 @@ func TestResolveConnectionTokenIdentity(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
 	_, err := run.conns.Create(context.Background(), &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "backup-s3", Provider: connection.ProviderAWS, Grant: connection.GrantWorkloadIdentity,
+		Namespace: namespace.DefaultName, Name: "backup-s3", Provider: connection.ProviderAWS, Grant: connection.GrantWorkloadIdentity,
 		Identity: &ir.IdentityTarget{
 			Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: "arn:aws:iam::111122223333:role/dagu-backup"},
 		},
@@ -383,12 +383,12 @@ func TestResolveConnectionTokenInheritedMixed(t *testing.T) {
 func (r connectionRun) modelWork(t *testing.T) connection.Key {
 	t.Helper()
 	ctx := context.Background()
-	key := connection.Key{Workspace: namespace.DefaultName, Name: "work"}
+	key := connection.Key{Namespace: namespace.DefaultName, Name: "work"}
 	if err := r.conns.Delete(ctx, key); !errors.Is(err, connection.ErrNotFound) {
 		require.NoError(t, err)
 	}
 	conn, err := r.conns.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: namespace.DefaultName, Name: "work", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},
@@ -412,10 +412,10 @@ func TestResolveConnectionTokenStatic(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
 	ctx := context.Background()
-	key := connection.Key{Workspace: namespace.DefaultName, Name: "work"}
+	key := connection.Key{Namespace: namespace.DefaultName, Name: "work"}
 	require.NoError(t, run.conns.Delete(ctx, key))
 	conn, err := run.conns.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "work", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
+		Namespace: namespace.DefaultName, Name: "work", Provider: connection.ProviderMCP, Grant: connection.GrantStatic,
 		Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
@@ -452,7 +452,7 @@ func TestResolveConnectionTokenGatewayOnly(t *testing.T) {
 	})
 	require.NoError(t, err)
 	conn, err := run.conns.Create(ctx, &connection.Connection{
-		Workspace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
+		Namespace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderMCP, App: app.ID,
 		Grant: connection.GrantAuthorizationCode, Resource: "https://docs.example.com/mcp/path-secret",
 	})
 	require.NoError(t, err)
@@ -497,7 +497,7 @@ func TestResolveConnectionTokenNeedsAttention(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			run := newConnectionRun(t)
-			conn, err := run.conns.Get(context.Background(), connection.Key{Workspace: namespace.DefaultName, Name: "work"})
+			conn, err := run.conns.Get(context.Background(), connection.Key{Namespace: namespace.DefaultName, Name: "work"})
 			require.NoError(t, err)
 			_, err = run.conns.UpdateTokenState(context.Background(), conn, func(st *connection.TokenState) error {
 				st.Status = tt.status
@@ -659,7 +659,7 @@ func TestResolveConnectionTokenNamespaceRun(t *testing.T) {
 	conns, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 	_, err = conns.Create(ctx, &connection.Connection{
-		Workspace: "weather", Name: "work", Provider: connection.ProviderOAuth2, App: "app-1",
+		Namespace: "weather", Name: "work", Provider: connection.ProviderOAuth2, App: "app-1",
 		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "mail", Access: connection.AccessRead}},
 	})
 	require.NoError(t, err)

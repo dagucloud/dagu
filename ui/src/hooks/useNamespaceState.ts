@@ -17,7 +17,8 @@ import { useClient } from './api';
 
 type Listing = {
   remoteNode: string;
-  enabled: boolean;
+  /** Whether the node lists its namespaces for the user. */
+  listed: boolean;
   namespaces: Namespace[];
   error: Error | null;
 };
@@ -25,8 +26,6 @@ type Listing = {
 const NO_NAMESPACES: Namespace[] = [];
 
 type Options = {
-  /** Whether the server that serves the page has namespaces on. */
-  enabled: boolean;
   remoteNode: string;
   /** Whether the user is signed in, so the list can be read. */
   canFetch: boolean;
@@ -45,25 +44,22 @@ function initialNamespace(): string {
 
 /**
  * Reads the namespaces the user can see on the selected node and keeps the
- * selected one. A node that answers that namespaces are off turns them off
- * for the page, which then works with workspaces.
+ * selected one. On a node that lists no namespaces for the user, requests
+ * name none.
  */
 export function useNamespaceState({
-  enabled,
   remoteNode,
   canFetch,
 }: Options): NamespaceContextValue {
   const client = useClient();
-  const [namespace, setNamespace] = React.useState(() =>
-    enabled ? initialNamespace() : ''
-  );
+  const [namespace, setNamespace] = React.useState(initialNamespace);
   // The namespace selected last, for a link to a namespace the user cannot see.
-  const [stored] = React.useState(() => (enabled ? getStoredNamespace() : ''));
+  const [stored] = React.useState(getStoredNamespace);
   const [listing, setListing] = React.useState<Listing | null>(null);
   const [generation, setGeneration] = React.useState(0);
 
   React.useEffect(() => {
-    if (!enabled || !canFetch) return;
+    if (!canFetch) return;
     let cancelled = false;
     const load = async () => {
       try {
@@ -71,15 +67,16 @@ export function useNamespaceState({
           params: { query: { remoteNode } },
         });
         if (cancelled) return;
-        // Only a local admin may list a remote node's namespaces. For anyone
-        // else the page works there as without namespaces: requests name none,
-        // which addresses the node's default namespace, and the server-wide
-        // role decides, as the server checks it for a remote node.
+        // Only a local admin may list a remote node's namespaces, and a node
+        // of an earlier version may list none. Requests there name no
+        // namespace, which addresses the node's default namespace, and the
+        // server-wide role decides, as the server checks it for a remote
+        // node.
         const status = response.response.status;
         if (status === 404 || (status === 403 && remoteNode !== 'local')) {
           setListing({
             remoteNode,
-            enabled: false,
+            listed: false,
             namespaces: [],
             error: null,
           });
@@ -92,7 +89,7 @@ export function useNamespaceState({
         }
         setListing({
           remoteNode,
-          enabled: true,
+          listed: true,
           namespaces: selectableNamespaces(namespacesOf(response.data)),
           error: null,
         });
@@ -101,7 +98,7 @@ export function useNamespaceState({
         // A failed reload keeps the namespaces read before for the node.
         setListing((previous) => ({
           remoteNode,
-          enabled: true,
+          listed: true,
           namespaces:
             previous?.remoteNode === remoteNode ? previous.namespaces : [],
           error:
@@ -115,7 +112,7 @@ export function useNamespaceState({
     return () => {
       cancelled = true;
     };
-  }, [canFetch, client, enabled, generation, remoteNode]);
+  }, [canFetch, client, generation, remoteNode]);
 
   // A sign-out drops the list, so the next user never sees it or its roles.
   if (!canFetch && listing !== null) setListing(null);
@@ -138,17 +135,16 @@ export function useNamespaceState({
     setGeneration((value) => value + 1);
   }, []);
 
-  const on = enabled && (current?.enabled ?? true);
+  const listed = current?.listed ?? true;
   return React.useMemo(
     () => ({
-      enabled: on,
       namespaces,
       loaded: !!current && !current.error,
       error: current?.error ?? null,
-      namespace: on ? selected : '',
+      namespace: listed ? selected : '',
       selectNamespace,
       refresh,
     }),
-    [current, on, namespaces, refresh, selectNamespace, selected]
+    [current, listed, namespaces, refresh, selectNamespace, selected]
   );
 }

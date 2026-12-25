@@ -70,7 +70,7 @@ describe('NamespaceLinkGate', () => {
     render(
       <MemoryRouter initialEntries={['/dags/forecast?namespace=weather']}>
         <NamespaceContext.Provider
-          value={{ ...namespacesOn, namespaces: [], namespace: '' }}
+          value={{ ...namespacesOn, namespaces: [], namespace: 'weather' }}
         >
           <NamespaceLinkGate>
             <p>resource of the selected namespace</p>
@@ -97,5 +97,21 @@ describe('NamespaceLinkGate', () => {
     expect(
       screen.getByText('resource of the selected namespace')
     ).toBeVisible();
+  });
+
+  // The requests there name no namespace, which addresses the default one.
+  it('shows the resource on a node that lists no namespaces', () => {
+    render(
+      <MemoryRouter initialEntries={['/dags/forecast?namespace=default']}>
+        <NamespaceContext.Provider
+          value={{ ...namespacesOn, namespaces: [], namespace: '' }}
+        >
+          <NamespaceLinkGate>
+            <p>resource of the default namespace</p>
+          </NamespaceLinkGate>
+        </NamespaceContext.Provider>
+      </MemoryRouter>
+    );
+    expect(screen.getByText('resource of the default namespace')).toBeVisible();
   });
 });

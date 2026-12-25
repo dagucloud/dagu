@@ -881,7 +881,6 @@ func loadInProcessDAG(
 		dag.WorkingDir = req.DAG.WorkingDir
 	}
 	dag.SourceFile = req.DAG.SourceFile
-	dag.IdentityWorkspace = req.DAG.IdentityWorkspace
 	spec.KeepIdentityFile(dag, req.DAG)
 	// A DAG of the parent's file runs from a copy that writes the other DAGs
 	// anew, and the coordinator knows them by the text of the file.
@@ -891,10 +890,6 @@ func loadInProcessDAG(
 				local.YamlData = original.YamlData
 			}
 		}
-	}
-	if baseWorkspace := subWorkflowBaseWorkspace(req); baseWorkspace != nil ||
-		(dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
-		dag.BaseConfigWorkspace = baseWorkspace
 	}
 	return dag, workspace, nil
 }

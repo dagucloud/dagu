@@ -50,7 +50,7 @@ func newOIDCWorkspaceSyncConfig() *config.Config {
 	}}
 }
 
-func TestOIDCWorkspaceAccessSyncEnabled(t *testing.T) {
+func TestOIDCNamespaceAccessSyncEnabled(t *testing.T) {
 	t.Parallel()
 
 	configuredPolicy := newOIDCWorkspaceSyncConfig()
@@ -86,12 +86,12 @@ func TestOIDCWorkspaceAccessSyncEnabled(t *testing.T) {
 			t.Parallel()
 			a := &API{config: tt.config, licenseManager: tt.licenseManager}
 			mapping := a.currentOIDCMapping()
-			assert.Equal(t, tt.want, a.oidcWorkspaceSync(mapping))
+			assert.Equal(t, tt.want, a.oidcNamespaceAccessSync(mapping))
 		})
 	}
 }
 
-func TestListUsersReportsOIDCWorkspaceAccessSyncState(t *testing.T) {
+func TestListUsersReportsOIDCNamespaceAccessSyncState(t *testing.T) {
 	t.Parallel()
 
 	a := &API{config: newOIDCWorkspaceSyncConfig(), authService: listUsersAuthService{}}
@@ -101,10 +101,10 @@ func TestListUsersReportsOIDCWorkspaceAccessSyncState(t *testing.T) {
 	require.NoError(t, err)
 	response, ok := result.(generatedapi.ListUsers200JSONResponse)
 	require.True(t, ok)
-	require.NotNil(t, response.OidcWorkspaceAccessSyncEnabled)
-	assert.True(t, *response.OidcWorkspaceAccessSyncEnabled)
+	require.NotNil(t, response.OidcNamespaceAccessSyncEnabled)
+	assert.True(t, *response.OidcNamespaceAccessSyncEnabled)
 	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedRoleProviders)
-	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedWorkspaceAccessProviders)
+	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedNamespaceAccessProviders)
 }
 
 func TestListUsersReportsCurrentOIDCPolicy(t *testing.T) {
@@ -127,10 +127,10 @@ func TestListUsersReportsCurrentOIDCPolicy(t *testing.T) {
 	require.NoError(t, err)
 	response, ok := result.(generatedapi.ListUsers200JSONResponse)
 	require.True(t, ok)
-	require.NotNil(t, response.OidcWorkspaceAccessSyncEnabled)
-	assert.True(t, *response.OidcWorkspaceAccessSyncEnabled)
+	require.NotNil(t, response.OidcNamespaceAccessSyncEnabled)
+	assert.True(t, *response.OidcNamespaceAccessSyncEnabled)
 	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedRoleProviders)
-	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedWorkspaceAccessProviders)
+	assert.Equal(t, []generatedapi.UserAuthProvider{generatedapi.UserAuthProviderOidc}, response.ManagedNamespaceAccessProviders)
 }
 
 func TestListUsersReportsOIDCRoleOnlySyncAsManaged(t *testing.T) {
@@ -180,10 +180,10 @@ func TestListUsersReportsOIDCRoleOnlySyncAsManaged(t *testing.T) {
 			require.NoError(t, err)
 			response, ok := result.(generatedapi.ListUsers200JSONResponse)
 			require.True(t, ok)
-			require.NotNil(t, response.OidcWorkspaceAccessSyncEnabled)
-			assert.False(t, *response.OidcWorkspaceAccessSyncEnabled)
+			require.NotNil(t, response.OidcNamespaceAccessSyncEnabled)
+			assert.False(t, *response.OidcNamespaceAccessSyncEnabled)
 			assert.Equal(t, tt.want, response.ManagedRoleProviders)
-			assert.Empty(t, response.ManagedWorkspaceAccessProviders)
+			assert.Empty(t, response.ManagedNamespaceAccessProviders)
 		})
 	}
 }

@@ -41,14 +41,6 @@ import {
   useSSECacheSync,
 } from '../../../hooks/useSSECacheSync';
 import { useSubDAGRunSSE } from '../../../hooks/useSubDAGRunSSE';
-import {
-  hasWorkspaceLabel,
-  sanitizeWorkspaceName,
-  sanitizeWorkspaceSelection,
-  WorkspaceKind,
-  workspaceNameFromLabels,
-} from '../../../lib/workspace';
-import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { LoadErrorState, NotFoundState } from '@/components/PageStates';
@@ -149,19 +141,6 @@ function DAGDetails() {
   const remoteNode = queryRemoteNode || appBarRemoteNode || 'local';
   const preserveRemoteNode =
     searchParams.has('remoteNode') || remoteNode !== 'local';
-  // While namespaces are on, a workspace label is an ordinary label: the
-  // workflow belongs to the namespace, and no workspace narrows the page.
-  const { enabled: namespacesOn } = useNamespaces();
-  const queryWorkspace = namespacesOn
-    ? ''
-    : sanitizeWorkspaceName(searchParams.get('workspace') ?? '');
-  const appWorkspaceSelection = appBarContext.workspaceSelection;
-  const workspaceSelection = useMemo(() => {
-    if (queryWorkspace) {
-      return { kind: WorkspaceKind.workspace, workspace: queryWorkspace };
-    }
-    return sanitizeWorkspaceSelection(appWorkspaceSelection);
-  }, [appWorkspaceSelection, queryWorkspace]);
   const scopedQuery = useMemo(
     () => ({
       remoteNode,
@@ -169,14 +148,6 @@ function DAGDetails() {
     [remoteNode]
   );
   const fileName = params.fileName || '';
-  const location = useLocation();
-  // The same page without the workspace of the URL.
-  const allWorkspacesTo = useMemo(() => {
-    const query = new URLSearchParams(location.search);
-    query.delete('workspace');
-    const search = query.toString();
-    return `${location.pathname}${search ? `?${search}` : ''}`;
-  }, [location.pathname, location.search]);
 
   const dagSSE = useDAGSSE(fileName, !!fileName, remoteNode);
   const { setTitle } = appBarContext;
@@ -189,13 +160,10 @@ function DAGDetails() {
       if (preserveRemoteNode) {
         nextSearchParams.set('remoteNode', remoteNode);
       }
-      if (queryWorkspace) {
-        nextSearchParams.set('workspace', queryWorkspace);
-      }
       const query = nextSearchParams.toString();
       return query ? `${pathname}?${query}` : pathname;
     },
-    [preserveRemoteNode, queryWorkspace, remoteNode]
+    [preserveRemoteNode, remoteNode]
   );
 
   // Fetch DAG details — SWR is the single source of truth, refreshed by live invalidations
@@ -278,41 +246,13 @@ function DAGDetails() {
     dagData?.dag?.name ?? null
   );
 
-  const dagLabels = [
-    ...(dagData?.dag?.labels ?? []),
-    ...(dagData?.dag?.tags ?? []),
-  ];
-  const dagWorkspaceName = namespacesOn
-    ? ''
-    : workspaceNameFromLabels(dagLabels);
-  const dagHasWorkspaceLabel = !namespacesOn && hasWorkspaceLabel(dagLabels);
-  // The same page in the workspace of the workflow.
-  const ownWorkspaceTo = useMemo(() => {
-    const query = new URLSearchParams(location.search);
-    query.set('workspace', dagWorkspaceName);
-    return `${location.pathname}?${query.toString()}`;
-  }, [dagWorkspaceName, location.pathname, location.search]);
-  // A link to a run opens it in any workspace, as the run page did: the
-  // links of notifications and incidents name no workspace.
-  const dagMatchesWorkspace =
-    !!linkedRunId ||
-    workspaceSelection.kind === WorkspaceKind.all ||
-    (workspaceSelection.kind === WorkspaceKind.default &&
-      !dagHasWorkspaceLabel) ||
-    (workspaceSelection.kind === WorkspaceKind.workspace &&
-      dagWorkspaceName === workspaceSelection.workspace);
-
   // Use dagRunName from URL if available, otherwise use the name from dagData
   const dagRunName = queriedDAGRunName || dagData?.dag?.name || '';
   const effectiveDAGRunId = dagRunId;
   // The workspace selects its run itself; these reads serve the pop-out logs.
   const runReads = popout;
   const dagRunQueryEnabled = Boolean(
-    runReads &&
-      dagRunName &&
-      effectiveDAGRunId &&
-      !subDAGRunId &&
-      dagMatchesWorkspace
+    runReads && dagRunName && effectiveDAGRunId && !subDAGRunId
   );
 
   // Fetch specific DAG-run data if dagRunId is provided
@@ -343,7 +283,7 @@ function DAGDetails() {
 
   // Fetch sub DAG-run data if needed
   const subDAGRunQueryEnabled = Boolean(
-    runReads && subDAGRunId && dagRunId && dagRunName && dagMatchesWorkspace
+    runReads && subDAGRunId && dagRunId && dagRunName
   );
   const subDAGRunSSE = useSubDAGRunSSE(
     dagRunName,
@@ -424,11 +364,8 @@ function DAGDetails() {
   const redirecting =
     legacy === 'pending' ||
     (resolvingRunFile && shownFile.current !== fileName);
-  const showBody =
-    !!dagData?.dag && dagMatchesWorkspace && !redirecting && !ownRun;
+  const showBody = !!dagData?.dag && !redirecting && !ownRun;
   if (showBody) shownFile.current = fileName;
-  const workspaceMismatch =
-    !!dagData?.dag && !dagMatchesWorkspace && !redirecting && !ownRun;
   // A run without its workflow file shows in the workspace too, from the
   // definition that it stored.
   const standalonePage = useMemo(
@@ -464,7 +401,6 @@ function DAGDetails() {
                 tab={params.tab}
                 dagData={standalonePage}
                 refreshDag={mutateLinkedRun}
-                workspaceName={null}
                 legacyHistoryIdx={null}
                 standaloneRun={ownRun}
               />
@@ -478,11 +414,7 @@ function DAGDetails() {
                   <NotFoundState
                     title={ts('Run not found')}
                     description={
-                      namespacesOn ? (
-                        <NotInNamespace fileName={fileName} error={dagError} />
-                      ) : (
-                        ts('This run may have been deleted.')
-                      )
+                      <NotInNamespace fileName={fileName} error={dagError} />
                     }
                     action={{
                       to: buildUrl(
@@ -503,14 +435,7 @@ function DAGDetails() {
                   <NotFoundState
                     title={ts('Workflow not found')}
                     description={
-                      namespacesOn ? (
-                        <NotInNamespace fileName={fileName} error={dagError} />
-                      ) : (
-                        <I18nTemplate
-                          text="No workflow named {name} exists. It may have been renamed or deleted."
-                          values={{ name: <code>{fileName}</code> }}
-                        />
-                      )
+                      <NotInNamespace fileName={fileName} error={dagError} />
                     }
                     action={{
                       to: buildUrl('/dags'),
@@ -551,51 +476,8 @@ function DAGDetails() {
                 tab={legacyHistoryIdx === null ? params.tab : 'executions'}
                 dagData={dagData}
                 refreshDag={mutateDag}
-                workspaceName={dagWorkspaceName || null}
                 legacyHistoryIdx={legacyHistoryIdx}
               />
-            )}
-            {workspaceMismatch && (
-              <div className="space-y-3 p-6 text-sm text-muted-foreground">
-                <p>
-                  <I18nText
-                    text={'This workflow is not in the selected workspace.'}
-                  />
-                </p>
-                <div className="flex flex-wrap gap-4">
-                  <Link
-                    className="underline hover:text-foreground"
-                    to={buildUrl('/dags')}
-                  >
-                    {ts('Back to Workflows')}
-                  </Link>
-                  {queryWorkspace && (
-                    <Link
-                      className="underline hover:text-foreground"
-                      to={allWorkspacesTo}
-                      // Without ?workspace the selection of the app bar
-                      // applies, and it can hide the workflow too.
-                      onClick={() =>
-                        appBarContext.selectWorkspace?.({
-                          kind: WorkspaceKind.all,
-                        })
-                      }
-                    >
-                      {ts('Show in all workspaces')}
-                    </Link>
-                  )}
-                  {dagWorkspaceName && (
-                    <Link
-                      className="underline hover:text-foreground"
-                      to={ownWorkspaceTo}
-                    >
-                      {ts('Show in workspace {name}', {
-                        name: dagWorkspaceName,
-                      })}
-                    </Link>
-                  )}
-                </div>
-              </div>
             )}
           </div>
         </DAGContext.Provider>

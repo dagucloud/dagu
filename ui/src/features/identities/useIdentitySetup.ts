@@ -15,7 +15,6 @@ export type IdentitySetupResponse = components['schemas']['IdentitySetup'];
 /** Where the DAG and the connections of an IdentityRequest are. */
 export type IdentityQuery = {
   remoteNode: string;
-  workspace?: string;
   library?: 'true';
 };
 

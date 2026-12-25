@@ -615,10 +615,6 @@ func (h *remoteTaskHandler) loadTaskDAG(ctx context.Context, task *coordinatorv1
 		return nil, fmt.Errorf("failed to load DAG from %s: %w", tempFile, err)
 	}
 	dag.SourceFile = task.SourceFile
-	// An unlabeled legacy child still needs its parent's provenance; named workspaces are already known.
-	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
-		dag.BaseConfigWorkspace = task.BaseConfigWorkspace
-	}
 
 	return &loadedTaskDAG{dag: dag, cleanup: cleanupFunc}, nil
 }
@@ -670,9 +666,6 @@ func (h *remoteTaskHandler) loadWorkspaceDAG(ctx context.Context, task *coordina
 		return nil, fmt.Errorf("failed to load DAG from workspace: %w", explainMissingSchema(err, workspace.desc))
 	}
 	dag.SourceFile = task.SourceFile
-	if task.BaseConfigWorkspace != nil || (dag.BaseConfigWorkspace != nil && *dag.BaseConfigWorkspace == "") {
-		dag.BaseConfigWorkspace = task.BaseConfigWorkspace
-	}
 
 	logger.Info(ctx, "Materialized task workspace",
 		tag.Target(task.Target),

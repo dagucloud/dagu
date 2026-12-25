@@ -5,7 +5,7 @@ import { Ban, Check, RotateCcw } from 'lucide-react';
 import React, { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import {
   getManualActionState,
@@ -165,7 +165,7 @@ export function ApprovalTab({
 }: ApprovalTabProps) {
   const client = useClient();
   const remoteNode = useRemoteNode();
-  const canExecute = useCanExecuteForWorkspace(dagRun.workspace);
+  const canExecute = useCanExecute();
 
   const [reviewState, setReviewState] = useState<{
     node: NodeData;

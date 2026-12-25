@@ -11,7 +11,6 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
@@ -45,9 +44,6 @@ type SyncItemRef struct {
 	// attachments an asset reference names, or the skill name followed,
 	// for one file of it, by the file's path.
 	Name string
-	// Workspace is the Wiki workspace of a page, as the Wiki API takes it,
-	// while namespaces are off.
-	Workspace string
 	// Tree selects every item under Name.
 	Tree bool
 }
@@ -70,23 +66,7 @@ func (a *API) SyncItemsData(ctx context.Context, refs []SyncItemRef) ([]gitsync.
 	}
 	selectors := make([]gitsync.ItemSelector, 0, len(refs))
 	for _, ref := range refs {
-		name := ref.Name
-		if ref.Kind == gitsync.SyncItemKindWikiPage || ref.Kind == gitsync.SyncItemKindWikiPageAsset {
-			workspace := ""
-			if ref.Workspace != "" {
-				param := api.Workspace(ref.Workspace)
-				var err error
-				if workspace, err = wikiTargetWorkspaceForParam(&param); err != nil {
-					return nil, err
-				}
-			}
-			scoped, err := scopedWikiPagePath(workspace, ref.Name)
-			if err != nil {
-				return nil, err
-			}
-			name = scoped
-		}
-		selectors = append(selectors, gitsync.ItemSelector{Kind: ref.Kind, Path: path.Clean(name), Tree: ref.Tree})
+		selectors = append(selectors, gitsync.ItemSelector{Kind: ref.Kind, Path: path.Clean(ref.Name), Tree: ref.Tree})
 	}
 	return a.syncService.Items(ctx, selectors)
 }

@@ -140,14 +140,14 @@ func (a *API) launchSeededDAGRun(ctx context.Context, run seededRun) (queued boo
 // dispatchSeededRun sends a seeded run to the coordinator as a retry of its
 // queued attempt, to worker when the run is bound to a worker node.
 func (a *API) dispatchSeededRun(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, labels, worker string) error {
-	dag, err := a.refreshBaseSMTP(ctx, dag, status)
+	dag, err := a.refreshBaseSMTP(dag)
 	if err != nil {
 		return err
 	}
 	opts := []executor.TaskOption{
 		executor.WithWorkerSelector(dag.WorkerSelector),
 		executor.WithPreviousStatus(status),
-		executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig), dag.BaseConfigWorkspace),
+		executor.WithBaseConfig(executor.ResolveBaseConfig(dag.BaseConfigData, a.config.Paths.BaseConfig)),
 		executor.WithSkills(ir.SkillEntries(dag)),
 	}
 	if dag.SourceFile != "" {

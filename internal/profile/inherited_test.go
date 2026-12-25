@@ -14,7 +14,7 @@ import (
 
 func TestInheritedRefNamesAndSecretRefs(t *testing.T) {
 	globalRef := profile.GlobalInheritedRef()
-	assert.Equal(t, "_global", globalRef.PublicName())
+	assert.Equal(t, "_defaults", globalRef.PublicName())
 	assert.Equal(t, "_global", globalRef.StorageName())
 	assert.Equal(t, "runtime-profile-defaults/global/key-4150495f544f4b454e", globalRef.SecretRef("API_TOKEN"))
 

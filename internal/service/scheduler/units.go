@@ -49,15 +49,14 @@ const missingCheckInterval = time.Minute
 type scope struct {
 	// namespace names the namespace, or is "" for the default namespace, which
 	// child processes address unless told otherwise.
-	namespace              string
-	namespaceID            string // The namespace's ID, or "" for the default namespace
-	dagsDir                string
-	logDir                 string
-	artifactDir            string
-	baseConfig             string
-	baseConfigFallback     []string // The base config while baseConfig does not exist
-	workspaceBaseConfigDir string
-	slotSeed               string
+	namespace          string
+	namespaceID        string // The namespace's ID, or "" for the default namespace
+	dagsDir            string
+	logDir             string
+	artifactDir        string
+	baseConfig         string
+	baseConfigFallback []string // The base config while baseConfig does not exist
+	slotSeed           string
 	// displayName reads the namespace's display name as the registry holds
 	// it now, or is nil.
 	displayName func() string
@@ -96,7 +95,6 @@ func (sc scope) dagLoadOptions() []spec.LoadOption {
 	opts := []spec.LoadOption{
 		spec.WithoutEval(),
 		spec.WithDAGsDir(sc.dagsDir),
-		spec.WithWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
 	}
 	if sc.baseConfig != "" {
 		opts = append(opts, spec.WithBaseConfig(sc.baseConfig))

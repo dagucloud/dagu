@@ -229,7 +229,7 @@ export function sharedKeyRequest(
 
 /**
  * Where Share attaches a shared key: every namespace, now and later, or the
- * named namespaces, which are workspaces while namespaces are off.
+ * named namespaces.
  */
 export type ShareTarget = { all: boolean; namespaces: string[] };
 

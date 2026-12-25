@@ -59,8 +59,6 @@ export type LicenseStatus = {
   consoleUrl?: string;
 };
 
-export type WorkspaceResponse = components['schemas']['WorkspaceResponse'];
-
 export type Config = {
   apiURL: string;
   basePath: string;
@@ -71,7 +69,6 @@ export type Config = {
   version: string;
   maxDashboardPageLimit: number;
   remoteNodes: string;
-  initialWorkspaces: WorkspaceResponse[];
   authMode: AuthMode;
   setupRequired: boolean;
   oidcEnabled: boolean;
@@ -82,8 +79,6 @@ export type Config = {
   gitSyncEnabled: boolean;
   /** Whether the server's experimental_connections switch is on. */
   connectionsEnabled?: boolean;
-  /** Whether the server's experimental_namespaces switch is on. */
-  namespacesEnabled?: boolean;
   /** Whether the server serves the sandboxes of its host (experimental_sandbox). */
   sandboxEnabled?: boolean;
   updateAvailable: boolean;

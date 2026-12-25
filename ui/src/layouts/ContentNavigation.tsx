@@ -10,7 +10,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useNamespaces } from '@/contexts/NamespaceContext';
 import { linkedNamespace, namespaceLink } from '@/lib/namespace';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -120,7 +119,6 @@ export function getBreadcrumbItems(
   t: Translate = (key) => translate('en', key),
   search = '',
   connectionsEnabled = false,
-  namespacesEnabled = false,
   isAdmin = true,
   sandboxEnabled = false
 ): BreadcrumbItemData[] {
@@ -173,15 +171,6 @@ export function getBreadcrumbItems(
   if (
     (segments[0] === 'connections' && !connectionsEnabled) ||
     (segments[0] === 'sandboxes' && !sandboxEnabled)
-  ) {
-    items.push({ label: t('navigation.pageNotFound'), to: normalized });
-    return items;
-  }
-
-  // While namespaces are off, their pages do not exist.
-  if (
-    (segments[0] === 'namespaces' || segments[0] === 'library') &&
-    !namespacesEnabled
   ) {
     items.push({ label: t('navigation.pageNotFound'), to: normalized });
     return items;
@@ -240,19 +229,11 @@ export function getBreadcrumbItems(
   }
 
   if (segments[0] === 'connections') {
-    // A connection's name is unique only in its workspace.
-    const workspace = new URLSearchParams(search).get('workspace');
-    const query = workspace
-      ? `?workspace=${encodeURIComponent(workspace)}`
-      : '';
-    items.push({
-      label: t('navigation.connections'),
-      to: `/connections${query}`,
-    });
+    items.push({ label: t('navigation.connections'), to: '/connections' });
     if (segments[1]) {
       items.push({
         label: decodePathSegment(segments[1]),
-        to: `/connections/${segments[1]}${query}`,
+        to: `/connections/${segments[1]}`,
       });
     }
     return items;
@@ -451,14 +432,12 @@ export function ContentNavigation({
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
   const sandboxEnabled = useConfig().sandboxEnabled === true;
-  const { enabled: namespacesEnabled } = useNamespaces();
   const isAdmin = useIsAdmin();
   const items = getBreadcrumbItems(
     pathname,
     t,
     search,
     connectionsEnabled,
-    namespacesEnabled,
     isAdmin,
     sandboxEnabled
   );

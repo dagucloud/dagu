@@ -148,7 +148,7 @@ func newProjectWith(t *testing.T, host string, status int, clis ...string) *proj
 		}
 		endpoints := map[connection.Protocol]connection.ModelEndpoint{endpoint: {BaseURL: stub.URL, Auth: auth}}
 		conn, err := store.Create(ctx, &connection.Connection{
-			Workspace: namespacepkg.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+			Namespace: namespacepkg.DefaultName, Name: name, Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 			Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 		})
 		require.NoError(t, err)

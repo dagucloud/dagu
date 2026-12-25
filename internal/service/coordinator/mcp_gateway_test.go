@@ -203,7 +203,7 @@ func newMCPRun(t *testing.T, opts mcpRunOptions) *mcpRun {
 	var docs *connection.Connection
 	for name, resource := range map[string]string{"docs": "https://docs.example.com", "local": "https://localhost:8443"} {
 		conn, err := conns.Create(ctx, &connection.Connection{
-			Workspace: namespace.DefaultName, Name: name, Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: resource,
+			Namespace: namespace.DefaultName, Name: name, Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: resource,
 		})
 		require.NoError(t, err)
 		if name == "docs" {
@@ -413,7 +413,7 @@ func TestMCPGatewayNamespaceRun(t *testing.T) {
 	conns, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 	docs, err := conns.Create(ctx, &connection.Connection{
-		Workspace: "weather", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: "https://docs.example.com",
+		Namespace: "weather", Name: "docs", Provider: connection.ProviderMCP, Grant: connection.GrantStatic, Resource: "https://docs.example.com",
 	})
 	require.NoError(t, err)
 
@@ -625,7 +625,7 @@ func TestMCPGatewayConnectionChanged(t *testing.T) {
 			require.NoError(t, r.conns.Delete(ctx, r.docs.Key()))
 			if replace {
 				_, err := r.conns.Create(ctx, &connection.Connection{
-					Workspace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+					Namespace: namespace.DefaultName, Name: "docs", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 					Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 						connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 					}},

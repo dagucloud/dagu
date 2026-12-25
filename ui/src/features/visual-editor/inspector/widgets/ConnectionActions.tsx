@@ -110,7 +110,7 @@ export function useConnectionActions({
 }): ConnectionActions {
   const { ts } = useI18n();
   const fetchToken = useFetchToken();
-  const { workspace, list, refresh } = connections;
+  const { list, refresh } = connections;
   const [flow, setFlow] = useState<Flow | null>(null);
   const [added, setAdded] = useState<Added | null>(null);
   const [reads, setReads] = useState(0);
@@ -245,7 +245,6 @@ export function useConnectionActions({
       <>
         {flow?.step === 'add' && (
           <NewConnectionDialog
-            workspace={workspace}
             existing={list.map((connection) => connection.name)}
             offers={(provider) => connectionFits(use, provider)}
             // Only mcp_servers takes a static mcp connection, and no

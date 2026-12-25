@@ -81,7 +81,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	workspacepkg "github.com/dagucloud/dagu/v2/internal/workspace"
-	"github.com/dagucloud/dagu/v2/internal/workspace/deprecation"
 )
 
 const (
@@ -190,26 +189,25 @@ type Server struct {
 	newNotificationLease func() chatbridge.Lease
 	syncService          gitsync.Service
 	// namespaceSyncs runs the namespaces' git syncs.
-	namespaceSyncs       *namespaceSyncs
-	listener             net.Listener
-	onReady              func(url string)
-	onStopped            func()
-	appStream            *sse.AppStreamService
-	sseMultiplexer       *sse.Multiplexer
-	terminalManager      *terminal.Manager
-	metricsRegistry      *prometheus.Registry
-	tunnelAPIOpts        []apiv1.APIOption
-	tunnelService        *tunnel.Service
-	dagRepository        *persis.DAGRepository
-	dagRunRepository     *persis.DAGRunRepository
-	ephemeralCleanup     ephemeralCleanupConfig
-	licenseManager       *license.Manager
-	remoteNodeResolver   *remotenode.Resolver
-	upgradeStore         upgrade.CacheStore
-	restartRequested     <-chan struct{} // Closes once an upgrade needs a restart
-	routeRegistrars      []RouteRegistrar
-	workspaceDeprecation deprecation.Sources
-	sandboxHost          SandboxHost // nil when the server serves no sandboxes
+	namespaceSyncs     *namespaceSyncs
+	listener           net.Listener
+	onReady            func(url string)
+	onStopped          func()
+	appStream          *sse.AppStreamService
+	sseMultiplexer     *sse.Multiplexer
+	terminalManager    *terminal.Manager
+	metricsRegistry    *prometheus.Registry
+	tunnelAPIOpts      []apiv1.APIOption
+	tunnelService      *tunnel.Service
+	dagRepository      *persis.DAGRepository
+	dagRunRepository   *persis.DAGRunRepository
+	ephemeralCleanup   ephemeralCleanupConfig
+	licenseManager     *license.Manager
+	remoteNodeResolver *remotenode.Resolver
+	upgradeStore       upgrade.CacheStore
+	restartRequested   <-chan struct{} // Closes once an upgrade needs a restart
+	routeRegistrars    []RouteRegistrar
+	sandboxHost        SandboxHost // nil when the server serves no sandboxes
 
 	// notificationMonitorsDisabled leaves DAG-run notification and incident
 	// delivery to another service in the same process.
@@ -551,9 +549,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		return nil, err
 	}
 	apiOpts = append(apiOpts, apiv1.WithRunDirs(defaultPaths.LogDir, defaultPaths.ArtifactDir))
-	if stores.WorkspaceBaseConfig != nil {
-		apiOpts = append(apiOpts, apiv1.WithWorkspaceBaseConfigProvider(stores.WorkspaceBaseConfig))
-	}
 	if stores.PublicWebhooks != nil {
 		apiOpts = append(apiOpts, apiv1.WithPublicWebhookStore(stores.PublicWebhooks))
 	}
@@ -816,9 +811,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			apiv1.WithConnectionStatusRecorder(stores.RecordConnectionStatus),
 		)
 	}
-	if stores.StoredConnections != nil {
-		apiOpts = append(apiOpts, apiv1.WithStoredConnections(stores.StoredConnections))
-	}
 	if stores.Profile != nil {
 		apiOpts = append(apiOpts, apiv1.WithProfileStore(stores.Profile))
 	}
@@ -913,9 +905,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	apiOpts = append(apiOpts, apiv1.WithSelfUpgrader(upgrader))
 	updateInfoChecker := newUpdateChecker(ctx, upgradeStore, upgrader.available)
 
-	workspaceDeprecation := workspaceDeprecationSources(cfg, dr, stores, authSvc)
-	apiOpts = append(apiOpts, apiv1.WithWorkspaceDeprecation(workspaceDeprecation))
-
 	// Note: SSO/OIDC gating is applied after opts are processed (see below)
 
 	srv := &Server{
@@ -943,7 +932,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		remoteNodeResolver:   remoteNodeResolver,
 		upgradeStore:         upgradeStore,
 		restartRequested:     restartRequested,
-		workspaceDeprecation: workspaceDeprecation,
 		funcsConfig: funcsConfig{
 			NavbarColor:           cfg.UI.NavbarColor,
 			NavbarTitle:           cfg.UI.NavbarTitle,
@@ -963,7 +951,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        gitSyncOn.Load,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
-			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
 		},
@@ -1502,7 +1489,6 @@ func (srv *Server) Serve(ctx context.Context) error {
 	if srv.onReady != nil {
 		srv.onReady(webURL)
 	}
-	srv.warnWorkspaceDeprecation(ctx)
 	return srv.setupGracefulShutdown(ctx, serveErr)
 }
 

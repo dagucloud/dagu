@@ -1554,7 +1554,6 @@ func (s *dagBuildState) validateResult() {
 		}
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 		s.errs = append(s.errs, validateCLIMCPSecrets(s.result)...)
-		s.errs = append(s.errs, validateWorkspaceNodes(s.result)...)
 	}
 
 	if s.result.RestartPolicy.Enabled() && s.result.RestartWait < time.Second {

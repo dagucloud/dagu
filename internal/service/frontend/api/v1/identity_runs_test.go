@@ -73,13 +73,12 @@ func TestIdentityOfRequestedSpec(t *testing.T) {
 	assert.Equal(t, inline, subject("edit"))
 }
 
-// A run that is made from the record of another keeps the workspace of the file
-// that the record is of, which the text in the record does not tell.
+// A run that is made from the record of another keeps the file that the record
+// is of, which the text in the record does not tell.
 func TestIdentityOfRescheduledRun(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t, test.WithConfigMutator(withIdentity(t)))
 	server.CreateDAGFile(t, server.Config.Paths.DAGsDir, "daily", []byte(`
-labels: {workspace: ops}
 steps:
   - {id: queue, action: dag.enqueue, with: {dag: child}}
 ---
@@ -106,7 +105,7 @@ steps:
 			Source(identity.Run{DAG: dag, ID: newRunID, AttemptID: attempt.ID()}).
 			Token(t.Context(), identity.TokenRequest{Provider: "oidc", Step: "call"})
 		require.NoError(t, err)
-		assert.Contains(t, token.Subject, ":namespace:ops:dag:daily", newRunID)
+		assert.Contains(t, token.Subject, ":namespace:default:dag:daily", newRunID)
 		return dag
 	}
 	dag := reschedule(queued, "run-2")

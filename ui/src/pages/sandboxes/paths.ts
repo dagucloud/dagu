@@ -24,7 +24,7 @@ export type SandboxTarget = {
   /** The node on whose host the sandbox is. */
   remoteNode: string;
   name: string;
-  /** The namespace that exists; empty while namespaces are off. */
+  /** The namespace that exists; empty on a node that lists none. */
   namespace: string;
   /** The ID of the namespace when it no longer exists; empty otherwise. */
   deletedNamespaceId: string;
@@ -58,12 +58,12 @@ export function sandboxPath(target: SandboxTarget): string {
 export function targetOf(
   sandbox: Sandbox,
   remoteNode: string,
-  namespacesOn: boolean
+  namespacesListed: boolean
 ): SandboxTarget {
   return {
     remoteNode,
     name: sandbox.name,
-    namespace: namespacesOn ? sandbox.namespace : '',
+    namespace: namespacesListed ? sandbox.namespace : '',
     deletedNamespaceId: sandbox.deletedNamespaceId ?? '',
   };
 }

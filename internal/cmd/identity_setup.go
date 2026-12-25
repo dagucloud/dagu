@@ -41,7 +41,7 @@ var (
 			identityFormKeys + ", a script that only sends the server's keys to Google Cloud or Vault",
 	}
 	// identityRequestFlags are the flags that newIdentityCall reads.
-	identityRequestFlags = []commandLineFlag{identityNameFlag, identityLibraryFlag, connectionWorkspaceFlag}
+	identityRequestFlags = []commandLineFlag{identityNameFlag, identityLibraryFlag}
 )
 
 func identitySetupCommand() *cobra.Command {

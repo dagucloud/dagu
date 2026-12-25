@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
 	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
@@ -732,6 +733,7 @@ func TestExternalIdentityKey(t *testing.T) {
 		Licensed: func(context.Context) (bool, error) { return true, nil },
 	}))
 	env.api.config.ConnectionsEnabled = true
+	env.api.dagRunMgr = runtime.NewManager(nil, nil, env.api.config, runtime.WithManagerNamespace(namespace.Namespace{Name: namespace.DefaultName}))
 	env.api.connectEngine = &connect.Engine{}
 	env.api.connectionStore = oneConnection{conn: &connection.Connection{
 		Name: "warehouse", Provider: connection.ProviderVault, Grant: connection.GrantWorkloadIdentity,

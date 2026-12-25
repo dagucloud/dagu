@@ -11,7 +11,6 @@ import (
 	"maps"
 	"os"
 	"reflect"
-	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
@@ -47,17 +46,15 @@ var (
 	errCalledFileInvalid = errors.New("the file of a called DAG cannot be loaded")
 )
 
-// recordOrigin sets the files and the identity workspace that the record of the
-// run of task holds for dag, its definition. latest is the latest attempt of a
-// root run, or nil without one. Those of a DAG that uses an identity are what
-// the coordinator's own records hold: that of an earlier attempt of the run, or
-// for a child run that of its call. Only a root run without a record, which the
-// server starts, takes them from the task, and the file must hold the
-// definition alone: any other text can be a part of a file that has another
-// workspace. It fails when the records do not show the call of a child run.
+// recordOrigin sets the files that the record of the run of task holds for dag,
+// its definition. latest is the latest attempt of a root run, or nil without
+// one. Those of a DAG that uses an identity are what the coordinator's own
+// records hold: that of an earlier attempt of the run, or for a child run that
+// of its call. Only a root run without a record, which the server starts, takes
+// them from the task, and the file must hold the definition. It fails when the
+// records do not show the call of a child run.
 func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, dag *ir.DAG, latest dagrun.Attempt) error {
-	defined := dag.IdentityWorkspace
-	dag.SourceFile, dag.IdentityFile, dag.IdentityWorkspace = task.SourceFile, "", nil
+	dag.SourceFile, dag.IdentityFile = task.SourceFile, ""
 	if task.SourceFile != "" {
 		dag.IdentityFile = task.IdentityFile
 	}
@@ -75,13 +72,6 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 			}
 		}
 		return nil
-	}
-	// A run gets no token when a label given at its start names another
-	// workspace, so the record holds those too.
-	for _, label := range ir.NewLabels(splitTaskLabels(task.Labels)) {
-		if !slices.Contains(dag.Labels, label) {
-			dag.Labels = append(dag.Labels, label)
-		}
 	}
 	if child {
 		var err error
@@ -104,19 +94,17 @@ func (h *Handler) recordOrigin(ctx context.Context, task *coordinatorv1.Task, da
 		}
 	}
 	if known != nil {
-		dag.SourceFile, dag.IdentityFile, dag.IdentityWorkspace = known.SourceFile, known.IdentityFile, known.IdentityWorkspace
+		dag.SourceFile, dag.IdentityFile = known.SourceFile, known.IdentityFile
 		return nil
 	}
 	holds, err := fileHolds(dag.SourceFile, []byte(task.Definition))
 	if holds && dag.IdentityFile != "" {
 		holds, err = fileHolds(dag.IdentityFile, []byte(task.Definition))
 	}
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
-	case holds || task.SourceFile == "":
-		dag.IdentityWorkspace = defined
-	default:
+	}
+	if !holds {
 		dag.SourceFile, dag.IdentityFile = "", ""
 	}
 	return nil
@@ -165,8 +153,7 @@ func untraced(err error) error {
 // calledByTask returns the DAG that the call of task, a child run, finds. For a
 // caller on a worker, the records must show every call that leads to the run.
 // A caller on the server's host may compute the name. A DAG that its call does
-// not find, such as that of an action, then counts as inline and has the
-// workspace of the caller.
+// not find, such as that of an action, then counts as inline.
 func (h *Handler) calledByTask(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error) {
 	path, root := taskCallPath(task), taskRoot(task)
 	if len(path.Calls) == 0 {
@@ -192,7 +179,7 @@ func (h *Handler) calledByTask(ctx context.Context, task *coordinatorv1.Task) (*
 			if err == nil && fits(known) {
 				return known, nil
 			}
-			return &ir.DAG{IdentityWorkspace: caller.IdentityWorkspace}, nil
+			return &ir.DAG{}, nil
 		}
 	}
 	held, _, err := h.recordedRun(ctx, path.From, root)

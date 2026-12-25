@@ -11,7 +11,6 @@ import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
-import { defaultWorkspaceSelection } from '@/lib/workspace';
 
 import HomePage from '..';
 import { preloadStaticCatalogs } from '@/test/catalogs';
@@ -67,12 +66,6 @@ function renderHome(configOverride: Partial<Config> = {}): void {
                 setRemoteNodes: vi.fn(),
                 selectedRemoteNode: 'local',
                 selectRemoteNode: vi.fn(),
-                workspaces: [],
-                workspaceError: null,
-                workspaceSelection: defaultWorkspaceSelection(),
-                selectWorkspace: vi.fn(),
-                createWorkspace: vi.fn(),
-                deleteWorkspace: vi.fn(),
               }}
             >
               <HomePage />

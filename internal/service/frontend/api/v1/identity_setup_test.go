@@ -364,8 +364,7 @@ func TestIdentitySetupSendsKeys(t *testing.T) {
 	require.NoError(t, err)
 	setup := func(ctx context.Context) api.GetIdentitySetup200JSONResponse {
 		resp, err := f.api.GetIdentitySetup(ctx, api.GetIdentitySetupRequestObject{
-			Params: api.GetIdentitySetupParams{Workspace: new("ops")},
-			Body:   new(named("target")),
+			Body: new(named("target")),
 		})
 		require.NoError(t, err)
 		return resp.(api.GetIdentitySetup200JSONResponse)
@@ -451,18 +450,6 @@ func TestIdentitySetupNamesListedFile(t *testing.T) {
 		setup := admin.setup(t, of(dag))
 		assert.True(t, strings.HasSuffix(*setup.Subject, subject), "%s: %s", dag, *setup.Subject)
 	}
-}
-
-// The key belongs to the server, so a DAG whose label names a workspace that
-// has no record gets the same setup before the key exists as after.
-func TestIdentitySetupWithoutWorkspaceRecord(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t, withIdentity(t))
-	admin := setupClient{server: server, token: getAdminToken(t, server)}
-	writeDAG(t, server.Config.Paths.DAGsDir, "of-data.yaml", "labels: [workspace=data]\n"+vaultDAG)
-	setup := admin.setup(t, of("of-data"))
-	assert.Nil(t, setup.Error)
-	assert.Contains(t, *setup.Cli, "BEGIN PUBLIC KEY")
 }
 
 // Why a key store fails names files of the server. Only an admin reads it, as
@@ -582,11 +569,6 @@ func TestIdentitySetupInNamespace(t *testing.T) {
 	assert.Equal(t, &namespace, created.SubjectPrefix)
 	setup := weather.setup(t, of("readings"))
 	assert.Equal(t, new(namespace+":dag:etl/readings"), setup.Subject)
-
-	// A namespace has no workspaces, also where the request names no connection.
-	inWorkspace := weather
-	inWorkspace.query += "&workspace=lab"
-	assert.Contains(t, inWorkspace.do(t, of("readings"), http.StatusBadRequest).Body, "takes no workspace")
 
 	other := weather
 	other.query = "?namespace=default"

@@ -32,7 +32,7 @@ import { useSimpleToast } from '@/components/ui/simple-toast';
 import { Spinner } from '@/components/ui/spinner';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWriteGitSync, useIsAdmin } from '@/contexts/AuthContext';
-import { useNamespaces } from '@/contexts/NamespaceContext';
+import { useNamespaceLabel, useNamespaces } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -223,22 +223,20 @@ export default function GitSyncPage() {
 
   // Admins change the git sync settings here, unless git_sync in
   // config.yaml sets the default namespace's.
-  const { enabled: namespacesOn, namespace, namespaces } = useNamespaces();
-  const namespaceLabel =
-    namespaces.find((p) => p.name === namespace)?.displayName || namespace;
+  const { namespace } = useNamespaces();
+  const namespaceLabel = useNamespaceLabel();
 
   const status = statusData as SyncStatusResponse | undefined;
   const config = useMemo(() => {
     const response = configData as SyncConfigResponse | undefined;
     // A remote node older than source keeps a change of the default
     // namespace's settings only until it restarts, so they stay read-only.
-    const defaultNamespace =
-      !namespacesOn || namespace === DEFAULT_NAMESPACE_NAME;
+    const defaultNamespace = !namespace || namespace === DEFAULT_NAMESPACE_NAME;
     if (!response || response.source || !defaultNamespace) {
       return response;
     }
     return { ...response, source: SyncConfigResponseSource.config };
-  }, [configData, namespacesOn, namespace]);
+  }, [configData, namespace]);
   const settingsFromConfig = config?.source === SyncConfigResponseSource.config;
   const pushEnabled = !!config?.pushEnabled;
   const canPublish = canWrite && pushEnabled;
@@ -728,13 +726,9 @@ export default function GitSyncPage() {
         <EmptyState
           headingLevel={1}
           icon={<GitBranch />}
-          title={
-            namespacesOn
-              ? ts('Git sync is off for {namespace}', {
-                  namespace: namespaceLabel,
-                })
-              : ts('Git sync is off')
-          }
+          title={ts('Git sync is off for {namespace}', {
+            namespace: namespaceLabel,
+          })}
           description={
             settingsFromConfig ? (
               <I18nTemplate

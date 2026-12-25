@@ -15,7 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -45,19 +44,11 @@ func writeBaseConfig(t *testing.T, yaml string) string {
 	return path
 }
 
-// baseLayers returns, for each way to load two layers of base config, the
-// options that load lower and upper. A DAG needs the label workspace=ops.
-func baseLayers(t *testing.T, lower, upper string) map[string][]spec.LoadOption {
+// baseLayers returns the options that load two layers of base config, lower and
+// upper.
+func baseLayers(t *testing.T, lower, upper string) []spec.LoadOption {
 	t.Helper()
-	workspaces := t.TempDir()
-	require.NoError(t, os.Mkdir(filepath.Join(workspaces, "ops"), 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(workspaces, "ops", workspace.BaseConfigFileName), []byte(upper), 0o600))
-	return map[string][]spec.LoadOption{
-		"two base configs": {spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, upper))},
-		"base config and workspace base config": {
-			spec.WithBaseConfig(writeBaseConfig(t, lower)), spec.WithWorkspaceBaseConfigDir(workspaces),
-		},
-	}
+	return []spec.LoadOption{spec.WithBaseConfigFallback(writeBaseConfig(t, lower), writeBaseConfig(t, upper))}
 }
 
 // namesOf returns, for each identity that step gets, the name of its
@@ -345,16 +336,11 @@ handler_on:
 	}
 }
 
-// A DAG without an identity stores only its workspace, which an action that it
-// runs takes.
+// A DAG without an identity stores nothing of identities.
 func TestIdentityAbsent(t *testing.T) {
 	t.Parallel()
 
 	dag := loadIdentityDAG(t, "steps:\n  - run: ls\n")
-	require.NotNil(t, dag.IdentityWorkspace)
-	assert.Empty(t, *dag.IdentityWorkspace)
-	dag.IdentityWorkspace = nil
-
 	data, err := json.Marshal(dag)
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "dentit")
@@ -496,13 +482,11 @@ func TestIdentityHandlerLayers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			dag := "labels: [workspace=ops]\nidentity: dag-level\nsteps:\n  - run: ls\n"
+			dag := "identity: dag-level\nsteps:\n  - run: ls\n"
 			lower, upper := "handler_on:\n  exit: "+tc.lower+"\n", "handler_on:\n  exit: "+tc.upper+"\n"
-			for name, opts := range baseLayers(t, lower, upper) {
-				got := loadIdentityDAG(t, dag, opts...)
-				assert.ElementsMatch(t, tc.want, namesOf(got, *got.HandlerOn.Exit), name)
-			}
-			got := loadIdentityDAG(t, dag+upper, spec.WithBaseConfig(writeBaseConfig(t, lower)))
+			got := loadIdentityDAG(t, dag, baseLayers(t, lower, upper)...)
+			assert.ElementsMatch(t, tc.want, namesOf(got, *got.HandlerOn.Exit), "two base configs")
+			got = loadIdentityDAG(t, dag+upper, spec.WithBaseConfig(writeBaseConfig(t, lower)))
 			assert.ElementsMatch(t, tc.want, namesOf(got, *got.HandlerOn.Exit), "base config and DAG")
 		})
 	}
@@ -585,14 +569,12 @@ func TestIdentityBaseLayers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			dag := "labels: [workspace=ops]\n" + tc.dag
+			dag := "" + tc.dag
 			if !strings.HasPrefix(tc.name, "DAG ") {
 				dag = "identity: dag-level\n" + dag
 			}
-			for name, opts := range baseLayers(t, tc.lower, tc.upper) {
-				got := loadIdentityDAG(t, dag, opts...)
-				assert.ElementsMatch(t, tc.want, namesOf(got, tc.step(got)), name)
-			}
+			got := loadIdentityDAG(t, dag, baseLayers(t, tc.lower, tc.upper)...)
+			assert.ElementsMatch(t, tc.want, namesOf(got, tc.step(got)))
 		})
 	}
 }
@@ -605,7 +587,7 @@ func TestIdentityKeyCase(t *testing.T) {
 	t.Parallel()
 
 	const (
-		dagKeys   = "labels: [workspace=ops]\nidentity: dag-level\n"
+		dagKeys   = "identity: dag-level\n"
 		dagStep   = "steps:\n  - run: ls\n"
 		handler   = "handler_on:\n  exit: {identity: lower, command: ./a.sh}\n"
 		optOut    = "handler_on:\n  exit: {identity: false, command: ./a.sh}\n"
@@ -636,16 +618,14 @@ func TestIdentityKeyCase(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			for name, opts := range baseLayers(t, tc.lower, tc.upper) {
-				got := loadIdentityDAG(t, dagKeys+tc.dag, opts...)
-				step := got.Steps[0]
-				if got.HandlerOn.Exit != nil {
-					step = *got.HandlerOn.Exit
-				}
-				require.Len(t, step.Commands, 1, name)
-				assert.Equal(t, tc.command, step.Commands[0].CmdWithArgs, name)
-				assert.ElementsMatch(t, tc.want, namesOf(got, step), name)
+			got := loadIdentityDAG(t, dagKeys+tc.dag, baseLayers(t, tc.lower, tc.upper)...)
+			step := got.Steps[0]
+			if got.HandlerOn.Exit != nil {
+				step = *got.HandlerOn.Exit
 			}
+			require.Len(t, step.Commands, 1)
+			assert.Equal(t, tc.command, step.Commands[0].CmdWithArgs)
+			assert.ElementsMatch(t, tc.want, namesOf(got, step))
 		})
 	}
 
@@ -658,13 +638,11 @@ func TestIdentityKeyCase(t *testing.T) {
 	}
 
 	// The prompt of a legacy harness step is under config.
-	for name, opts := range baseLayers(t,
+	got := loadIdentityDAG(t, dagKeys+dagStep, baseLayers(t,
 		"handler_on:\n  exit: {identity: lower, type: harness, Config: {provider: claude, prompt_files: [a.md]}}\n",
-		"handler_on:\n  exit: {Config: {prompt_files: [b.md]}}\n") {
-		got := loadIdentityDAG(t, dagKeys+dagStep, opts...)
-		assert.Equal(t, []string{"b.md"}, got.HandlerOn.Exit.HarnessPromptFiles, name)
-		assert.Empty(t, namesOf(got, *got.HandlerOn.Exit), name)
-	}
+		"handler_on:\n  exit: {Config: {prompt_files: [b.md]}}\n")...)
+	assert.Equal(t, []string{"b.md"}, got.HandlerOn.Exit.HarnessPromptFiles)
+	assert.Empty(t, namesOf(got, *got.HandlerOn.Exit))
 }
 
 // An opt-out asks for nothing, so it is valid on a step that cannot have an

@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/license"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 )
@@ -73,10 +74,10 @@ func (s *NamespaceStores) IdentitySigner() *identity.Signer {
 }
 
 // IdentitySigner returns the signer of the identity tokens of the runs in
-// runs, whose DAGs are in the configured DAG directory, while namespaces are
-// off.
+// runs, which are of the default namespace and whose DAGs are in the configured
+// DAG directory.
 func (s *ServerStores) IdentitySigner(runs *persis.DAGRunRepository) *identity.Signer {
-	return s.identitySigner("", s.cfg.Paths.DAGsDir, runs)
+	return s.identitySigner(namespace.DefaultName, s.cfg.Paths.DAGsDir, runs)
 }
 
 func (s *ServerStores) identitySigner(namespaceName, dagsDir string, runs *persis.DAGRunRepository) *identity.Signer {

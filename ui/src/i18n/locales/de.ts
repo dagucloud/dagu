@@ -85,8 +85,6 @@ export const baseGerman = {
     'Dieser Server führt keine lokalen Befehle aus. Für diesen Kanal permissions.write_dags und permissions.run_dags einschalten.',
   'Set the rules of the selected namespace.':
     'Regeln des ausgewählten Namespaces festlegen.',
-  'Set Global defaults and workspace overrides.':
-    'Globale Vorgaben und Abweichungen für Arbeitsbereiche festlegen.',
   'Manage Slack, email, webhook, Telegram, and local command destinations.':
     'Ziele für Slack, E-Mail, Webhook, Telegram und lokale Befehle verwalten.',
   'Channel actions for {channel}': 'Kanalaktionen für {channel}',
@@ -119,10 +117,6 @@ export const baseGerman = {
   'Global defaults': 'Globale Vorgaben',
   'Used unless a workflow has its own rules.':
     'Gilt, sofern der Ablauf keine eigenen Regeln hat.',
-  'Used unless a workspace or workflow has its own rules.':
-    'Gilt, sofern Arbeitsbereich oder Ablauf keine eigenen Regeln haben.',
-  'Workspace rules apply unless a workflow has its own rules.':
-    'Regeln des Arbeitsbereichs gelten, sofern ein Ablauf keine eigenen hat.',
   'Add rule': 'Regel hinzufügen',
   'Choose a destination for this rule.': 'Ziel für diese Regel wählen.',
   'Every channel already has a rule. Edit an existing rule or create another channel.':
@@ -145,14 +139,6 @@ export const baseGerman = {
   'Delivery failed': 'Zustellung fehlgeschlagen',
   'Failed to send test notification':
     'Testbenachrichtigung konnte nicht gesendet werden',
-  'Inheriting Global rules': 'Erbt globale Regeln',
-  'Workspace override': 'Abweichung für Arbeitsbereich',
-  'Configure workspace rules to choose different events or destinations.':
-    'Regeln des Arbeitsbereichs einrichten, um andere Ereignisse oder Ziele zu wählen.',
-  'These rules replace Global defaults for this workspace.':
-    'Diese Regeln ersetzen die globalen Vorgaben für diesen Arbeitsbereich.',
-  'Configure workspace': 'Arbeitsbereich einrichten',
-  'Use Global rules': 'Globale Regeln verwenden',
   'Notification rules': 'Benachrichtigungsregeln',
   '{count} rule': '{count} Regel',
   '{count} rules': '{count} Regeln',
@@ -170,9 +156,6 @@ export const baseGerman = {
   'Rules take effect after saving.': 'Regeln gelten nach dem Speichern.',
   'Namespace rules saved': 'Regeln des Namespaces gespeichert',
   'Global rules saved': 'Globale Regeln gespeichert',
-  'Workspace rules saved': 'Regeln des Arbeitsbereichs gespeichert',
-  'Workspace now inherits Global rules':
-    'Arbeitsbereich erbt jetzt die globalen Regeln',
   'Failed to resume the scheduler': 'Scheduler konnte nicht fortgesetzt werden',
   'Failed to update the scheduler pause state':
     'Pausenzustand des Schedulers konnte nicht geändert werden',
@@ -238,8 +221,6 @@ export const baseGerman = {
     '. Passwort zurücksetzen ist für alle Admins möglich.',
   '. Please': '. Bitte',
   '· Run': '· Ausführen',
-  '” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Abläufe sind nicht betroffen.',
   '(empty message)': '(leere Nachricht)',
   '(empty)': '(leer)',
   '(estimated)': '(geschätzt)',
@@ -316,7 +297,6 @@ export const baseGerman = {
   'Backfill runs': 'Nachhol-Läufe',
   'All workflows': 'Alle Abläufe',
   'All workflows are displayed.': 'Alle Abläufe werden angezeigt.',
-  'All workspaces': 'Alle Arbeitsbereiche',
   'Allow callers to select an approved profile with':
     'Aufrufern erlauben, ein freigegebenes Profil zu wählen mit',
   'Allow for this Dagu session': 'Für diese Dagu-Sitzung erlauben',
@@ -349,7 +329,6 @@ export const baseGerman = {
   'Artifacts will appear here after a run writes files into {directory}.':
     'Artefakte erscheinen hier, sobald ein Lauf Dateien nach {directory} schreibt.',
   Asc: 'Aufst.',
-  'at sign-in.': 'bei der Anmeldung.',
   'Attach logs': 'Protokolle anhängen',
   Attempt: 'Versuch',
   'Attempt ID': 'Versuchs-ID',
@@ -373,7 +352,6 @@ export const baseGerman = {
   'Back to queues': 'Zurück zu den Warteschlangen',
   Backlinks: 'Rückverweise',
   Base: 'Basis',
-  'Base config scope': 'Bereich der Grundkonfiguration',
   'Base Configuration': 'Grundkonfiguration',
   'Basic Auth': 'Basic Auth',
   'Batch action': 'Sammelaktion',
@@ -501,8 +479,6 @@ export const baseGerman = {
   Connections: 'Verbindungen',
   'Connections are configured once, then selected by namespace or workflow incident routing.':
     'Verbindungen werden einmal eingerichtet und dann von der Störungsweiterleitung des Namespaces oder Ablaufs gewählt.',
-  'Connections are configured once, then selected by Global, workspace, or workflow incident routing.':
-    'Verbindungen werden einmal eingerichtet und dann von der globalen, Arbeitsbereichs- oder Ablauf-Störungsweiterleitung gewählt.',
   'console.dagu.sh': 'console.dagu.sh',
   'Continue scanning': 'Weiter durchsuchen',
   'Coordinator Service': 'Coordinator-Dienst',
@@ -524,8 +500,6 @@ export const baseGerman = {
     'Vor dem Hinzufügen von Benachrichtigungswegen einen Kanal anlegen.',
   'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then namespace.':
     'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Namespace.',
-  'Create a workflow override only when this workflow needs different events or destinations. The effective order is workflow, then workspace, then Global.':
-    'Eine Abweichung für den Ablauf nur anlegen, wenn er andere Ereignisse oder Ziele braucht. Reihenfolge: Ablauf, dann Arbeitsbereich, dann Global.',
   'Create an incoming-webhook Workflow in Teams, select its destination, save it, and copy the generated URL. Dagu sends the compatible MessageCard format automatically.':
     'In Teams einen Workflow für eingehende Webhooks anlegen, Ziel wählen, speichern und die erzeugte URL kopieren. Dagu sendet automatisch das passende MessageCard-Format.',
   'Create and test notification channels before using them in routes.':
@@ -561,8 +535,7 @@ export const baseGerman = {
   'Workflow name': 'Ablaufname',
   'DAG name filter': 'Filter DAG-Name',
   'DAG Name Override (optional)': 'Abweichender DAG-Name (optional)',
-  'DAG not found in this workspace.':
-    'DAG in diesem Arbeitsbereich nicht gefunden.',
+  'DAG not found in this namespace.': 'DAG in diesem Namespace nicht gefunden.',
   'Workflow notifications': 'Ablauf-Benachrichtigungen',
   'Workflow override': 'Ablauf-Abweichung',
   'DAG Properties': 'DAG-Eigenschaften',
@@ -592,8 +565,6 @@ export const baseGerman = {
   DAGs: 'DAGs',
   'Dagu runs workflows defined in YAML. Create one from scratch or start from the documentation examples.':
     'Dagu führt in YAML definierte Abläufe aus. Leg einen neu an oder starte mit den Beispielen aus der Doku.',
-  'Dagu uses the most specific configured scope: workflow, then workspace, then Global.':
-    'Dagu nimmt den genauesten eingerichteten Bereich: Ablauf, dann Arbeitsbereich, dann Global.',
   'Dagu v': 'Dagu v',
   'DAGU-XXXX-XXXX-XXXX-XXXX': 'DAGU-XXXX-XXXX-XXXX-XXXX',
   Data: 'Daten',
@@ -603,15 +574,13 @@ export const baseGerman = {
   'Deactivate License': 'Lizenz deaktivieren',
   'Deactivating...': 'Wird deaktiviert …',
   Default: 'Standard',
-  'Default for every workflow unless a workspace or workflow is configured.':
-    'Standard für jeden Ablauf, sofern kein Arbeitsbereich oder Ablauf eingerichtet ist.',
   'Default Layer': 'Standardebene',
   'Default only': 'Nur Standard',
   'Default profile': 'Standardprofil',
+  'Namespace defaults': 'Namespace-Vorgaben',
+  Namespace: 'Namespace',
   'Default route for workflows without workflow overrides.':
     'Standardweg für Abläufe ohne eigene Abweichung.',
-  'Default route for workflows without workspace or workflow overrides.':
-    'Standardweg für Abläufe ohne Abweichung für Arbeitsbereich oder Ablauf.',
   'Default sender': 'Standardabsender',
   'Define at least one step to view the graph':
     'Mindestens einen Schritt definieren, um den Graphen zu sehen',
@@ -715,8 +684,6 @@ export const baseGerman = {
   'Effective Inherited Routes': 'Wirksame geerbte Wege',
   'Effective order is workflow, then namespace.':
     'Reihenfolge: Ablauf, dann Namespace.',
-  'Effective order is workflow, workspace, then Global.':
-    'Reihenfolge: Ablauf, Arbeitsbereich, dann Global.',
   'Eligible steps execute and replace their materializations only after success.':
     'Infrage kommende Schritte laufen und ersetzen ihre Ergebnisse erst nach Erfolg.',
   'Email body template': 'Vorlage E-Mail-Text',
@@ -868,8 +835,6 @@ export const baseGerman = {
     'Der Geheimnis-Verweis gehört zum Namespace {namespace}.',
   'Global defaults inherited by all workflows':
     'Globale Vorgaben, die alle Abläufe erben',
-  'Global rules apply by default. Workspace and workflow settings override them only when configured.':
-    'Globale Regeln gelten standardmäßig. Einstellungen für Arbeitsbereich und Ablauf ersetzen sie nur, wenn eingerichtet.',
   Go: 'Los',
   'Google OAuth client ID': 'Google-OAuth-Client-ID',
   'Google refresh token': 'Google-Refresh-Token',
@@ -1053,8 +1018,6 @@ export const baseGerman = {
   'Manage channels': 'Kanäle verwalten',
   'Manage connections to remote Dagu instances':
     'Verbindungen zu entfernten Dagu-Instanzen verwalten',
-  'Manage environment profiles and individual secret references used by runs.':
-    'Umgebungsprofile und einzelne Geheimnis-Verweise der Läufe verwalten.',
   'Manage rules': 'Regeln verwalten',
   'Manage user accounts and their roles': 'Benutzerkonten und Rollen verwalten',
   'Manage views…': 'Ansichten verwalten…',
@@ -1169,7 +1132,6 @@ export const baseGerman = {
   'No matches': 'Keine Treffer',
   'No matching Wiki pages': 'Keine passenden Wiki-Seiten',
   'No messages recorded': 'Keine Nachrichten aufgezeichnet',
-  'No named workspace grants': 'Keine Freigaben für benannte Arbeitsbereiche',
   'No new incidents from this scope.':
     'Keine neuen Störungen aus diesem Bereich.',
   'No outputs available': 'Keine Ausgaben vorhanden',
@@ -1181,7 +1143,6 @@ export const baseGerman = {
   'No profile': 'Kein Profil',
   'No profiles found.': 'Keine Profile gefunden.',
   'No namespace roles': 'Keine Namespace-Rollen',
-  'No workspace roles': 'Keine Arbeitsbereichsrollen',
   'No queued items in this queue.':
     'Keine wartenden Einträge in dieser Warteschlange.',
   'No remote nodes configured': 'Keine entfernten Knoten eingerichtet',
@@ -1280,7 +1241,6 @@ export const baseGerman = {
   'Plaintext calls in the last 10 minutes':
     'Klartext-Aufrufe der letzten 10 Minuten',
   '{count} on an older version': '{count} mit älterer Version',
-  'No workspaces available': 'Keine Arbeitsbereiche vorhanden',
   'Node.js': 'Node.js',
   None: 'Keine',
   'Not available': 'Nicht verfügbar',
@@ -1349,8 +1309,6 @@ export const baseGerman = {
   Outline: 'Gliederung',
   'Output:': 'Ausgabe:',
   Outputs: 'Ausgaben',
-  'Override Global with workspace-specific rules.':
-    'Global durch Regeln für den Arbeitsbereich ersetzen.',
   'Override off': 'Abweichung aus',
   'Override on': 'Abweichung an',
   Overview: 'Übersicht',
@@ -1585,8 +1543,6 @@ export const baseGerman = {
     '{name} wurde hinzugefügt, steht aber noch nicht in der Liste.',
   '{name} was added but is not connected yet.':
     '{name} wurde hinzugefügt, ist aber noch nicht verbunden.',
-  'Only a manager of this workspace adds or reconnects connections.':
-    'Nur ein Manager dieses Arbeitsbereichs fügt Verbindungen hinzu oder verbindet sie neu.',
   'Only a manager of this namespace adds or reconnects connections.':
     'Nur ein Manager dieses Namespaces fügt Verbindungen hinzu oder verbindet sie neu.',
   "Couldn't load the connections.":
@@ -1899,8 +1855,6 @@ export const baseGerman = {
     'Lizenz von diesem Rechner entfernen und zum Community-Modus zurückkehren.',
   'Remove this workflow override and inherit the namespace notification rules?':
     'Diese Abweichung für den Ablauf entfernen und die Benachrichtigungsregeln des Namespaces erben?',
-  'Remove this workflow override and inherit workspace or Global notification rules?':
-    'Diese Abweichung für den Ablauf entfernen und Benachrichtigungsregeln von Arbeitsbereich oder Global erben?',
   Rename: 'Umbenennen',
   'Rename Wiki page': 'Wiki-Seite umbenennen',
   'Rename workflow': 'Ablauf umbenennen',
@@ -2003,7 +1957,6 @@ export const baseGerman = {
   'Revoke API Key': 'API-Schlüssel widerrufen',
   'Right-click: Update node status': 'Rechtsklick: Knotenstatus ändern',
   Role: 'Rolle',
-  'Role and workspace access are': 'Rolle und Zugriff auf Arbeitsbereiche sind',
   root: 'Wurzel',
   'root:': 'Wurzel:',
   'Root:': 'Wurzel:',
@@ -2049,12 +2002,12 @@ export const baseGerman = {
   'Save routing': 'Weiterleitung speichern',
   'Save source DAG': 'Quell-DAG speichern',
   'Save Source DAG:': 'Quell-DAG speichern:',
-  'Save the current name and label filters, plus the sort order, for this remote and workspace.':
-    'Aktuelle Filter für Name und Label sowie die Sortierung für diesen Knoten und Arbeitsbereich speichern.',
-  'Save the current DAG name, file name, and date filters for this remote and workspace.':
-    'Aktuelle Filter für DAG-Name, Dateiname und Datum für diesen Knoten und Arbeitsbereich speichern.',
-  'Save the current name, run ID, status, label, and date filters for this remote and workspace.':
-    'Aktuelle Filter für Name, Lauf-ID, Status, Label und Datum für diesen Knoten und Arbeitsbereich speichern.',
+  'Save the current name and label filters, plus the sort order, for this remote and namespace.':
+    'Aktuelle Filter für Name und Label sowie die Sortierung für diesen Knoten und diesen Namespace speichern.',
+  'Save the current DAG name, file name, and date filters for this remote and namespace.':
+    'Aktuelle Filter für DAG-Name, Dateiname und Datum für diesen Knoten und diesen Namespace speichern.',
+  'Save the current name, run ID, status, label, and date filters for this remote and namespace.':
+    'Aktuelle Filter für Name, Lauf-ID, Status, Label und Datum für diesen Knoten und diesen Namespace speichern.',
   'Save view': 'Ansicht speichern',
   'Save artifact view': 'Artefakt-Ansicht speichern',
   'Save run view': 'Lauf-Ansicht speichern',
@@ -2083,15 +2036,12 @@ export const baseGerman = {
   'Searching...': 'Suche läuft …',
   Secret: 'Geheimnis',
   'Secret not configured': 'Geheimnis nicht eingerichtet',
-  'Secret scope': 'Geltungsbereich des Geheimnisses',
   Select: 'Wählen',
   'Select a file to preview it.': 'Datei für die Vorschau wählen.',
   'Select a revision to compare.': 'Version zum Vergleichen wählen.',
   'Select a tab to continue editing.': 'Tab wählen, um weiter zu bearbeiten.',
   'Select a Wiki page to start editing.':
     'Wiki-Seite wählen, um sie zu bearbeiten.',
-  'Select a workspace to configure this.':
-    'Zum Einrichten einen Arbeitsbereich wählen.',
   'Select all loaded': 'Alle geladenen wählen',
   'Select all loaded queue items': 'Alle geladenen wartenden Einträge wählen',
   'Select all loaded workflows': 'Alle geladenen Abläufe wählen',
@@ -2102,14 +2052,11 @@ export const baseGerman = {
     'Vor dem Speichern mindestens ein Ereignis wählen.',
   'Select channel': 'Kanal wählen',
   'Select connection': 'Verbindung wählen',
-  'Select one workspace in the sidebar.':
-    'In der Seitenleiste einen Arbeitsbereich wählen.',
   'Select period': 'Zeitraum wählen',
   'Select role': 'Rolle wählen',
   'Select template...': 'Vorlage wählen …',
   selected: 'gewählt',
   'selected DAG run': 'gewählter Lauf',
-  'Selected workspaces': 'Gewählte Arbeitsbereiche',
   'Send Incidents To': 'Störungen senden an',
   'Send notifications when this workflow is':
     'Benachrichtigen, wenn dieser Ablauf',
@@ -2175,8 +2122,8 @@ export const baseGerman = {
   'Standard Output Log': 'Standardausgabe',
   'Star and add to the sidebar for everyone':
     'Mit Stern versehen und für alle in die Seitenleiste aufnehmen',
-  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.':
-    'Gemeinsame Verknüpfungen in der Seitenleiste markieren, gemeinsamen Standard wählen oder gespeicherte Ansichten für diesen Knoten und Arbeitsbereich entfernen.',
+  'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and namespace.':
+    'Gemeinsame Verknüpfungen in der Seitenleiste markieren, gemeinsamen Standard wählen oder gespeicherte Ansichten für diesen Knoten und diesen Namespace entfernen.',
   Start: 'Starten',
   'Start a clean OpenCode session?': 'Saubere OpenCode-Sitzung starten?',
   'Start a workflow from the ': 'Einen Ablauf starten aus ',
@@ -2295,14 +2242,12 @@ export const baseGerman = {
   'This DAG inherits': 'Dieser DAG erbt',
   'This workflow inherits rules by default. Configure a workflow override only when it needs different events or destinations.':
     'Dieser Ablauf erbt standardmäßig Regeln. Eine Abweichung nur einrichten, wenn er andere Ereignisse oder Ziele braucht.',
-  'This workflow is not in the selected workspace.':
-    'Dieser Ablauf ist nicht im gewählten Arbeitsbereich.',
   'This workflow override has no destinations. Inherited rules are not used while the override exists.':
     'Diese Ablauf-Abweichung hat keine Ziele. Solange sie besteht, gelten geerbte Regeln nicht.',
+  "This workflow override replaces the namespace's rules for future runs. Send test verifies delivery now.":
+    'Diese Ablauf-Abweichung ersetzt die Regeln des Namespaces für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This workflow override replaces the namespace rules for future runs. Send test verifies delivery now.':
     'Diese Ablauf-Abweichung ersetzt die Regeln des Namespaces für künftige Läufe. Test senden prüft die Zustellung jetzt.',
-  'This workflow override replaces workspace and Global rules for future runs. Send test verifies delivery now.':
-    'Diese Ablauf-Abweichung ersetzt die Regeln von Arbeitsbereich und Global für künftige Läufe. Test senden prüft die Zustellung jetzt.',
   'This DAG uses': 'Dieser DAG verwendet',
   'This feature requires an active Dagu license or trial. Visit the':
     'Diese Funktion braucht eine aktive Dagu-Lizenz oder Testphase. Siehe',
@@ -2336,9 +2281,6 @@ export const baseGerman = {
     'Das deaktiviert die Lizenz auf diesem Rechner und schaltet in den Community-Modus. Lizenzierte Funktionen (Prüfung, RBAC, SSO) sind sofort abgeschaltet.',
   'This will re-execute': 'Erneut ausgeführt wird:',
   'This will remove': 'Entfernt wird:',
-  'This workspace': 'Dieser Arbeitsbereich',
-  'This workspace currently inherits Global rules. Workspace routes are ignored until Configure Workspace is selected.':
-    'Dieser Arbeitsbereich erbt derzeit die globalen Regeln. Wege des Arbeitsbereichs werden ignoriert, bis Arbeitsbereich einrichten gewählt ist.',
   Timeline: 'Zeitleiste',
   Timestamp: 'Zeitstempel',
   Timing: 'Zeitverhalten',
@@ -2389,7 +2331,6 @@ export const baseGerman = {
   'Update available: v': 'Update verfügbar: v',
   'Update status': 'Status ändern',
   Updated: 'Aktualisiert',
-  'updated by': 'aktualisiert von',
   Uptime: 'Laufzeit',
   Usage: 'Nutzung',
   Use: 'Verwenden',
@@ -2401,8 +2342,6 @@ export const baseGerman = {
     'Für jeden gewählten Lauf die aktuelle Definition aus der ursprünglichen DAG-Datei verwenden.',
   'Use the current spec from the original DAG file instead of the stored YAML snapshot.':
     'Aktuelle Definition aus der ursprünglichen DAG-Datei statt der gespeicherten YAML-Kopie verwenden.',
-  'Use the Global rules for this workspace.':
-    'Für diesen Arbeitsbereich die globalen Regeln verwenden.',
   'Use your webhook HMAC secret as':
     'Dein Webhook-HMAC-Geheimnis verwenden als',
   'Used for CI/CD pipeline': 'Für CI/CD-Pipeline verwendet',
@@ -2470,12 +2409,7 @@ export const baseGerman = {
   Workflows: 'Abläufe',
   'Workflows page': 'Seite Abläufe',
   Workspace: 'Arbeitsbereich',
-  'Workspace access': 'Zugriff auf Arbeitsbereiche',
-  'Workspace Access': 'Zugriff auf Arbeitsbereiche',
-  'Workspace access is': 'Zugriff auf Arbeitsbereiche ist',
-  'Workspace default profile': 'Standardprofil des Arbeitsbereichs',
-  'Workspace not currently available': 'Arbeitsbereich derzeit nicht verfügbar',
-  'Workspace:': 'Arbeitsbereich:',
+  'Namespace access': 'Zugriff auf Namespaces',
   Wrap: 'Umbrechen',
   YAML: 'YAML',
   Year: 'Jahr',
@@ -2644,8 +2578,6 @@ export const baseGerman = {
   '{count} issues': '{count} Probleme',
   '{count} run': '{count} Lauf',
   '{count} runs': '{count} Läufe',
-  '{count} route': '{count} Weg',
-  '{count} routes': '{count} Wege',
   '{count} selectable': '{count} wählbar',
   '{count} workflow': '{count} Ablauf',
   '{count} workflows': '{count} Abläufe',
@@ -2653,11 +2585,7 @@ export const baseGerman = {
   '{settled} of {total} tasks settled':
     '{settled} von {total} Aufgaben erledigt',
   '{title} column': 'Spalte {title}',
-  '{workspace} overrides layered on top of global defaults':
-    'Abweichungen von {workspace} über den globalen Vorgaben',
   '{namespace} namespace': 'Namespace {namespace}',
-  '{workspace} workspace': 'Arbeitsbereich {workspace}',
-  '{workspace} override': 'Abweichung {workspace}',
   'Actions for {name}': 'Aktionen für {name}',
   'after {steps}': 'nach {steps}',
   Attachments: 'Anhänge',
@@ -2710,7 +2638,6 @@ export const baseGerman = {
   Operator: 'Operator',
   operator: 'Operator',
   'Output name is not declared': 'Ausgabename ist nicht deklariert',
-  'Overrides Global for {workspace}.': 'Ersetzt Global für {workspace}.',
   'Producing step is not a dependency':
     'Erzeugender Schritt ist keine Abhängigkeit',
   'Read-only access': 'Nur-Lese-Zugriff',
@@ -2761,16 +2688,16 @@ export const baseGerman = {
   'View artifacts for {name} {runId}': 'Artefakte von {name} {runId} ansehen',
   'View {label}': '{label} ansehen',
   'Wiki pages': 'Wiki-Seiten',
-  'Workspace access managed by {provider}':
-    'Zugriff auf Arbeitsbereiche verwaltet von {provider}',
+  'Namespace access managed by {provider}':
+    'Zugriff auf Namespaces verwaltet von {provider}',
   'You have unsaved changes in {page}. Discard changes?':
     '{page} hat ungespeicherte Änderungen. Verwerfen?',
-  '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.':
-    '„{name}“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Abläufe sind nicht betroffen.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.':
-    '„{name}“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Artefakte sind nicht betroffen.',
-  '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.':
-    '„{name}“ wird für alle mit Zugriff auf diesen Arbeitsbereich entfernt. Läufe sind nicht betroffen.',
+  '“{name}” will be removed for everyone with access to this namespace. Workflows are not affected.':
+    '„{name}“ wird für alle mit Zugriff auf diesen Namespace entfernt. Abläufe sind nicht betroffen.',
+  '“{name}” will be removed for everyone with access to this namespace. Artifacts are not affected.':
+    '„{name}“ wird für alle mit Zugriff auf diesen Namespace entfernt. Artefakte sind nicht betroffen.',
+  '“{name}” will be removed for everyone with access to this namespace. Runs are not affected.':
+    '„{name}“ wird für alle mit Zugriff auf diesen Namespace entfernt. Läufe sind nicht betroffen.',
   attachment: 'Anhang',
   calendar: 'Kalender',
   calendars: 'Kalender',
@@ -2807,8 +2734,8 @@ export const baseGerman = {
   "{header} is accepted only for profiles approved in this webhook's profile-selection policy.":
     '{header} wird nur für Profile angenommen, die in der Profilwahl dieses Webhooks freigegeben sind.',
   'DAG not found: {name}': 'DAG nicht gefunden: {name}',
-  'Requires operator access in this workspace':
-    'Braucht Operator-Zugriff in diesem Arbeitsbereich',
+  'Requires operator access in this namespace':
+    'Erfordert Operator-Zugriff in diesem Namespace',
   'Name copied': 'Name kopiert',
   'Copy name: {name}': 'Namen kopieren: {name}',
   'URL configured ({preview})': 'URL eingerichtet ({preview})',
@@ -2853,7 +2780,6 @@ export const baseGerman = {
   'its folder': 'seinen Ordner',
   'This workflow uses {source} routing unless you set a workflow override.':
     'Dieser Ablauf nutzt die Weiterleitung {source}, außer du richtest eine Abweichung ein.',
-  'workspace {name}': 'Arbeitsbereich {name}',
   'This will re-execute {step}. Are you sure?':
     '{step} wird erneut ausgeführt. Sicher?',
   'Supports tokens such as {dag}, {status}, {error}, and {link}.':
@@ -2901,7 +2827,6 @@ export const baseGerman = {
   'Partial Success': 'Teilweise erfolgreich',
   '{namespace} namespace rules': 'Regeln des Namespaces {namespace}',
   'Global rules': 'Globale Regeln',
-  '{workspace} workspace rules': 'Regeln des Arbeitsbereichs {workspace}',
   'No events': 'Keine Ereignisse',
   'Same as workflow events': 'Wie Ablauf-Ereignisse',
   'Custom events': 'Eigene Ereignisse',
@@ -2915,12 +2840,6 @@ export const baseGerman = {
   'Open run {dagRunId}': 'Lauf {dagRunId} öffnen',
   'Copy link to this run': 'Link zu diesem Lauf kopieren',
   'Show in workflow': 'Im Ablauf anzeigen',
-  'This workspace currently inherits Global rules.':
-    'Dieser Arbeitsbereich erbt derzeit die globalen Regeln.',
-  'Overrides Global for workflows in this workspace.':
-    'Ersetzt Global für Abläufe in diesem Arbeitsbereich.',
-  'Default for every workflow unless workspace or workflow settings are configured.':
-    'Standard für jeden Ablauf, sofern keine Einstellungen für Arbeitsbereich oder Ablauf bestehen.',
   'Failed to stop DAG run': 'Lauf konnte nicht gestoppt werden',
   'Failed to cancel DAG run': 'Lauf konnte nicht abgebrochen werden',
   'The DAG run may have already completed or the worker is unavailable.':
@@ -3461,20 +3380,11 @@ export const baseGerman = {
     'Die höchste Rolle, die ein Dagu-Cloud-Benutzer auf diesem Server bekommt. Dagu Cloud kann weniger gewähren, nie mehr.',
   'Calls never reach the terminal, users, API keys, the license, or these settings. Each carries a short-lived assertion that Dagu Cloud signs for that call alone. Turning remote MCP off closes the connection and ends the calls in flight.':
     'Aufrufe erreichen nie Terminal, Benutzer, API-Schlüssel, Lizenz oder diese Einstellungen. Jeder trägt eine kurzlebige Bestätigung, die Dagu Cloud nur für diesen Aufruf signiert. Remote-MCP ausschalten schließt die Verbindung und beendet laufende Aufrufe.',
-  'Workspaces are removed in v3.0': 'Arbeitsbereiche entfallen in v3.0',
-  'These workspace settings will stop applying, and users and API keys limited to workspaces will become viewers.':
-    'Diese Einstellungen des Arbeitsbereichs gelten dann nicht mehr; auf Arbeitsbereiche beschränkte Benutzer und API-Schlüssel werden zu Betrachtern.',
-  'Have feedback? Comment on the GitHub issue.':
-    'Rückmeldung? Im GitHub-Issue kommentieren.',
   'Remote nodes are under review.': 'Entfernte Knoten werden überprüft.',
   'Tell us how you use them.': 'Erzählen Sie uns, wie Sie sie nutzen.',
   'Base config': 'Grundkonfiguration',
-  'Profile entry': 'Profileintrag',
   'Notification route': 'Benachrichtigungsweg',
-  'Incident policy': 'Störungsrichtlinie',
-  'Config key': 'Konfigurationsschlüssel',
   'API key': 'API-Schlüssel',
-  'Wiki directory': 'Wiki-Verzeichnis',
   'Update available: v{current} → {latest} {guideLink}':
     'Update verfügbar: v{current} → {latest} {guideLink}',
   'Update available: v{current} → {latest} {guideLink} · Update the container image to {latest}':
@@ -3686,8 +3596,8 @@ export const baseGerman = {
     'Ein Dienstkonto hat höchstens 10 Schlüssel. Löschen Sie einen seiner Schlüssel, um einen weiteren anzulegen.',
   'An API key with this name already exists.':
     'Ein API-Schlüssel mit diesem Namen existiert bereits.',
-  'Only an admin can give a service account a server-wide role, a workspace grant, or a grant on a namespace you do not manage.':
-    'Nur ein Admin kann einem Dienstkonto eine serverweite Rolle, eine Arbeitsbereichsberechtigung oder eine Berechtigung für einen Namespace geben, den Sie nicht verwalten.',
+  'Only an admin can give a service account a server-wide role, or a grant on a namespace you do not manage.':
+    'Nur ein Admin kann einem Dienstkonto eine serverweite Rolle oder eine Berechtigung für einen Namespace geben, den Sie nicht verwalten.',
   'The request failed.': 'Die Anfrage ist fehlgeschlagen.',
   'Edit service account': 'Dienstkonto bearbeiten',
   'Create service account': 'Dienstkonto anlegen',
@@ -3714,7 +3624,6 @@ export const baseGerman = {
     'Den Schlüssel „{name}“ löschen? Alles, was ihn verwendet, verliert sofort den Zugriff. Das Konto und seine anderen Schlüssel bleiben.',
   'Select at least one accepted surface':
     'Wählen Sie mindestens einen zugelassenen Bereich',
-  'Select at least one workspace': 'Wählen Sie mindestens einen Arbeitsbereich',
   'Rotate API Key': 'API-Schlüssel wechseln',
   'Creates a key with the surfaces of "{name}": {surfaces}. Both keys work until the old one expires.':
     'Erstellt einen Schlüssel mit den Schnittstellen von „{name}“: {surfaces}. Beide Schlüssel funktionieren, bis der alte abläuft.',

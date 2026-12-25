@@ -966,12 +966,8 @@ func skillSyncItem(name, rel string, tree bool) frontendapi.SyncItemRef {
 
 // syncItem names the Wiki page at path of s, or with tree every page
 // under it.
-func (s wikiSpace) syncItem(path string, tree bool) frontendapi.SyncItemRef {
-	ref := frontendapi.SyncItemRef{Kind: gitsync.SyncItemKindWikiPage, Name: path, Tree: tree}
-	if !s.namespace {
-		ref.Workspace = s.name
-	}
-	return ref
+func (wikiSpace) syncItem(path string, tree bool) frontendapi.SyncItemRef {
+	return frontendapi.SyncItemRef{Kind: gitsync.SyncItemKindWikiPage, Name: path, Tree: tree}
 }
 
 // syncItems names the Wiki page or folder at path of s with the

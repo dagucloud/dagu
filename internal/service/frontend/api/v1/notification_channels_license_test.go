@@ -190,7 +190,7 @@ func TestDAGNotifications_HideChannelErrors(t *testing.T) {
 			AllowPrivateNetwork: new(true),
 		},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
-	server.Client().Put("/api/v1/notification-routes/global", api.NotificationRouteSetInput{
+	server.Client().Put("/api/v1/notification-routes/namespace", api.NotificationRouteSetInput{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{{ChannelId: channel.Id, Enabled: true}},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
@@ -439,15 +439,15 @@ func TestNotificationRoutes_AvailableWithoutLicense(t *testing.T) {
 	t.Parallel()
 
 	server := test.SetupServer(t)
-	resp := server.Client().Get("/api/v1/notification-routes/global").
+	resp := server.Client().Get("/api/v1/notification-routes/namespace").
 		ExpectStatus(http.StatusOK).Send(t)
 
 	var result api.NotificationRouteSet
 	resp.Unmarshal(t, &result)
-	assert.Equal(t, api.NotificationRouteScopeGlobal, result.Scope)
+	assert.True(t, result.Enabled)
 }
 
-func TestNotificationRoutes_GlobalAndWorkspaceRouteSets(t *testing.T) {
+func TestNotificationRoutes_NamespaceRouteSet(t *testing.T) {
 	t.Parallel()
 
 	server := test.SetupServer(t)
@@ -463,9 +463,8 @@ func TestNotificationRoutes_GlobalAndWorkspaceRouteSets(t *testing.T) {
 	var channel api.NotificationChannel
 	channelResp.Unmarshal(t, &channel)
 
-	globalResp := server.Client().Put("/api/v1/notification-routes/global", api.NotificationRouteSetInput{
-		Enabled:       true,
-		InheritGlobal: true,
+	globalResp := server.Client().Put("/api/v1/notification-routes/namespace", api.NotificationRouteSetInput{
+		Enabled: true,
 		Routes: []api.NotificationRouteInput{{
 			Id:        new("global-route"),
 			ChannelId: channel.Id,
@@ -478,39 +477,21 @@ func TestNotificationRoutes_GlobalAndWorkspaceRouteSets(t *testing.T) {
 	}).ExpectStatus(http.StatusOK).Send(t)
 	var globalRoutes api.NotificationRouteSet
 	globalResp.Unmarshal(t, &globalRoutes)
-	assert.Equal(t, api.NotificationRouteScopeGlobal, globalRoutes.Scope)
-	assert.True(t, globalRoutes.InheritGlobal)
+	// The namespace's routes have no scope and nothing to inherit.
+	var globalJSON map[string]any
+	globalResp.Unmarshal(t, &globalJSON)
+	assert.NotContains(t, globalJSON, "scope")
+	assert.NotContains(t, globalJSON, "inheritGlobal")
 	require.Len(t, globalRoutes.Routes, 1)
 	assert.Equal(t, "global-route", globalRoutes.Routes[0].Id)
 	require.NotNil(t, globalRoutes.Routes[0].Events)
 	assert.Contains(t, *globalRoutes.Routes[0].Events, api.NotificationRouteEventTypeDagRunPartiallySucceeded)
 
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{
-		Name: "ops",
-	}).ExpectStatus(http.StatusCreated).Send(t)
-	workspaceResp := server.Client().Put("/api/v1/notification-routes/workspaces/ops", api.NotificationRouteSetInput{
-		Enabled:       true,
-		InheritGlobal: false,
-		Routes: []api.NotificationRouteInput{{
-			Id:        new("ops-route"),
-			ChannelId: channel.Id,
-			Enabled:   true,
-			Events:    &[]api.NotificationRouteEventType{api.NotificationRouteEventTypeDagRunWaiting},
-		}},
-	}).ExpectStatus(http.StatusOK).Send(t)
-	var workspaceRoutes api.NotificationRouteSet
-	workspaceResp.Unmarshal(t, &workspaceRoutes)
-	assert.Equal(t, api.NotificationRouteScopeWorkspace, workspaceRoutes.Scope)
-	assert.Equal(t, "ops", testValue(workspaceRoutes.Workspace))
-	assert.False(t, workspaceRoutes.InheritGlobal)
-	require.Len(t, workspaceRoutes.Routes, 1)
-	assert.Equal(t, "ops-route", workspaceRoutes.Routes[0].Id)
-
 	listResp := server.Client().Get("/api/v1/notification-routes").
 		ExpectStatus(http.StatusOK).Send(t)
 	var list api.NotificationRouteSetListResponse
 	listResp.Unmarshal(t, &list)
-	require.Len(t, list.RouteSets, 2)
+	require.Len(t, list.RouteSets, 1)
 }
 
 func TestNotificationSettings_SMTPTransportIsNotReusableChannelLicensed(t *testing.T) {

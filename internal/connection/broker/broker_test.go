@@ -257,7 +257,7 @@ func TestModelConnectionHasNoToken(t *testing.T) {
 	})
 	ctx := context.Background()
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},
@@ -290,7 +290,7 @@ func TestIdentityConnectionHasNoToken(t *testing.T) {
 		grantToken(w, "at-2", "rt-1")
 	})
 	conn, err := f.store.Create(context.Background(), &connection.Connection{
-		Workspace: "ops", Name: "vendor-api", Provider: connection.ProviderOIDC, Grant: connection.GrantWorkloadIdentity,
+		Namespace: "ops", Name: "vendor-api", Provider: connection.ProviderOIDC, Grant: connection.GrantWorkloadIdentity,
 		Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example"},
 	})
 	require.NoError(t, err)
@@ -1174,7 +1174,7 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 	})
 	require.NoError(t, err)
 	f.conn, err = f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops",
+		Namespace: "ops",
 		Name:      "work",
 		Provider:  connection.ProviderOAuth2,
 		App:       app.ID,
@@ -1209,7 +1209,7 @@ func (f *fixture) modelConnection(t *testing.T, grant connection.Grant, key stri
 		preset = "vllm"
 	}
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
+		Namespace: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
 		Model: &connection.ModelSettings{Preset: preset, Protocols: connection.ModelProtocols(anthropicEndpoints)},
 	})
 	require.NoError(t, err)
@@ -1233,7 +1233,7 @@ func (f *fixture) sharedKeyConnection(t *testing.T, key string) (*connection.App
 		ModelCredential: &connection.ModelCredential{Key: key, Endpoints: anthropicEndpoints},
 	})
 	require.NoError(t, err)
-	conn := &connection.Connection{Workspace: "ops", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+	conn := &connection.Connection{Namespace: "ops", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
 	conn.UseSharedKey(app)
 	conn, err = f.store.Create(ctx, conn)
 	require.NoError(t, err)
@@ -1299,7 +1299,7 @@ func (f *fixture) otherConnection(t *testing.T, endpoint *tokenEndpoint) *connec
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
+		Namespace: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {
