@@ -20,8 +20,8 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 )
 
-// workerDAG is a DAG of the namespace team whose step runs on the worker of
-// TestSandboxOnWorker, in the named sandbox tools, the command %q.
+// workerDAG is a DAG whose step runs on the worker of TestSandboxOnWorker,
+// in the named sandbox tools, the command %q.
 const workerDAG = `worker_selector:
   spec117: "true"
 sandbox: { name: tools, image: ` + alpine + ` }
@@ -34,9 +34,10 @@ steps:
 // steps on a worker that shares no files with the server, in the named
 // sandbox of the namespace's ID on the worker's host, also with
 // experimental_sandbox off on the coordinator. A later run uses the same
-// sandbox. The commands on the worker's host reach it by the name of the
-// namespace, which the worker's registry does not hold (Spec 117,
-// "Workers").
+// sandbox, and a run of the default namespace a sandbox of the same name
+// of its own. The commands on the worker's host reach the sandbox by the
+// name of the namespace, which the worker's registry does not hold
+// (Spec 117, "Workers").
 func TestSandboxOnWorker(t *testing.T) {
 	t.Parallel()
 
@@ -49,25 +50,32 @@ func TestSandboxOnWorker(t *testing.T) {
 	}
 	workerEnv := startSandboxWorker(t, server)
 
-	for _, name := range []string{"install", "use"} {
-		result := server.dagu.RunWithEnv(server.env, "start", "--namespace", "team", name)
+	look := filepath.Join(t.TempDir(), "look.yaml")
+	require.NoError(t, os.WriteFile(look, fmt.Appendf(nil, workerDAG, "cat /opt/tool 2>/dev/null || echo none"), 0o600))
+	// stdout runs a DAG to its end and returns the output of its one step.
+	stdout := func(dag ...string) string {
+		t.Helper()
+		result := server.dagu.RunWithEnv(server.env, append([]string{"start"}, dag...)...)
 		require.Equal(t, 0, result.ExitCode(), "stdout:\n%s\nstderr:\n%s", result.Stdout(), result.Stderr())
+		status := server.dagu.RunWithEnv(server.env, append([]string{"status", "--format", "json"}, dag...)...)
+		status.ExpectExitCode(0)
+		var run struct {
+			Steps []struct{ Status, Stdout string }
+		}
+		require.NoError(t, json.Unmarshal([]byte(status.Stdout()), &run))
+		require.Len(t, run.Steps, 1)
+		require.Equal(t, "succeeded", run.Steps[0].Status)
+		return readLog(t, run.Steps[0].Stdout)
 	}
-	status := server.dagu.RunWithEnv(server.env, "status", "--namespace", "team", "--format", "json", "use")
-	status.ExpectExitCode(0)
-	var run struct {
-		Steps []struct{ Status, Stdout string }
-	}
-	require.NoError(t, json.Unmarshal([]byte(status.Stdout()), &run))
-	require.Len(t, run.Steps, 1)
-	require.Equal(t, "succeeded", run.Steps[0].Status)
-	require.Equal(t, "tool-v1\n", readLog(t, run.Steps[0].Stdout))
+	stdout("--namespace", "team", "install")
+	require.Equal(t, "tool-v1\n", stdout("--namespace", "team", "use"))
+	require.Equal(t, "none\n", stdout(look))
 
 	ls := server.dagu.RunWithEnv(workerEnv, "sandbox", "ls", "--json")
 	ls.ExpectExitCode(0)
 	var sandboxes []struct{ Namespace, DeletedNamespaceID, Name string }
 	require.NoError(t, json.Unmarshal([]byte(ls.Stdout()), &sandboxes))
-	require.Equal(t, []struct{ Namespace, DeletedNamespaceID, Name string }{{"team", "", "tools"}}, sandboxes)
+	require.Equal(t, []struct{ Namespace, DeletedNamespaceID, Name string }{{"default", "", "tools"}, {"team", "", "tools"}}, sandboxes)
 	shell := server.dagu.RunWithEnv(workerEnv, "sandbox", "shell", "--namespace", "team", "tools", "--", "cat", "/opt/tool")
 	shell.ExpectExitCode(0)
 	shell.ExpectStdout("tool-v1\n")
