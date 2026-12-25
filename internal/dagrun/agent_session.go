@@ -52,9 +52,9 @@ func AgentProviderLabel(provider string) string {
 	return provider
 }
 
-// AgentWaiting reports whether the managed agent session of node waits for input. A
+// agentWaiting reports whether the managed agent session of node waits for input. A
 // finished session whose step waits for its approval does not.
-func AgentWaiting(node *ir.Node) bool {
+func agentWaiting(node *ir.Node) bool {
 	return node.Status == ir.NodeWaiting && node.AgentSession != nil && node.AgentSession.State == ir.AgentSessionWaiting
 }
 
@@ -62,7 +62,7 @@ func AgentWaiting(node *ir.Node) bool {
 // The step runs again to go on with it. An error changes nothing, and does not hold
 // the answer.
 func AnswerAgent(node *ir.Node, answer AgentAnswer, by string, at time.Time) error {
-	if !AgentWaiting(node) {
+	if !agentWaiting(node) {
 		return errAgentNotWaiting
 	}
 	session := ir.CloneAgentSession(node.AgentSession)
@@ -181,7 +181,7 @@ func RestartAgentSession(node *ir.Node, at time.Time) error {
 // MarkAgentUnavailable records on node, whose agent session waits for input, that
 // nothing can resume the session anymore, because of message.
 func MarkAgentUnavailable(node *ir.Node, message string, at time.Time) error {
-	if !AgentWaiting(node) {
+	if !agentWaiting(node) {
 		return errAgentNotWaiting
 	}
 	node.AgentSession.State = ir.AgentSessionUnavailable
