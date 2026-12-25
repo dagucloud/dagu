@@ -3804,6 +3804,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			}
 			return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: commandsUnanswered, Commands: commands}, nil
 		}
+		// An older worker answers none of them, and their senders may have given up.
+		dagrun.AnswerCommands(dagRunStatus, open, time.Now())
+		answered = append(answered, open...)
 	}
 
 	h.keepWaitingBundle(ctx, dagRunStatus, activeLease)
@@ -5550,7 +5553,9 @@ func (h *Handler) markRunFailed(ctx context.Context, dagName, dagRunID, reason s
 	}
 
 	storeCtx = h.eventContext(storeCtx)
-	if err := attempt.Write(storeCtx, *dagRunStatus); err != nil {
+	unlock, _ := persis.LockRun(storeCtx, attempt)
+	defer unlock()
+	if err := persis.ParkAttempt(storeCtx, attempt, dagRunStatus); err != nil {
 		logger.Error(ctx, "Failed to write failed status for zombie cleanup",
 			tag.DAG(dagName), tag.RunID(dagRunID), tag.Error(err))
 		return

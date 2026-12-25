@@ -132,7 +132,8 @@ type DAGRunCompareAndSwapStatusRequest struct {
 	Mutate             func(*ir.DAGRunStatus) error
 	// Answer, when set, gets the commands that the owner of a parked run left
 	// unanswered, before Mutate. When it returns true, the store writes the
-	// status without calling Mutate and reports no swap.
+	// status without calling Mutate and reports no swap. For a running run that
+	// Mutate parks, it gets the commands after Mutate.
 	Answer func(*ir.DAGRunStatus, []dagrun.Command) bool
 }
 
