@@ -30,6 +30,22 @@ import (
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
+// damageCommand makes the saved command id below baseDir unreadable until repair is called.
+func damageCommand(t *testing.T, baseDir, id string) (repair func()) {
+	t.Helper()
+	var file string
+	require.NoError(t, filepath.WalkDir(baseDir, func(path string, _ fs.DirEntry, err error) error {
+		if strings.Contains(filepath.Base(path), id) {
+			file = path
+		}
+		return err
+	}))
+	command, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(file, []byte("{"), 0600))
+	return func() { require.NoError(t, os.WriteFile(file, command, 0600)) }
+}
+
 // directClient reports statuses to a handler without a connection.
 type directClient struct {
 	coordinator.Client
@@ -100,18 +116,9 @@ func TestRunCommands(t *testing.T) {
 		assert.Len(t, heartbeat(dagrun.WorkerCommandOps()), 1)
 	}
 	// A log that cannot be read is read again without a ring.
-	var file string
-	require.NoError(t, filepath.WalkDir(baseDir, func(path string, _ fs.DirEntry, err error) error {
-		if strings.Contains(filepath.Base(path), cmd.ID) {
-			file = path
-		}
-		return err
-	}))
-	command, err := os.ReadFile(file)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(file, []byte("{"), 0600))
+	repair := damageCommand(t, baseDir, cmd.ID)
 	assert.Empty(t, heartbeat(dagrun.WorkerCommandOps()))
-	require.NoError(t, os.WriteFile(file, command, 0600))
+	repair()
 	assert.Len(t, heartbeat(dagrun.WorkerCommandOps()), 1)
 	assert.Equal(t, coordinatorv1.CommandSupport_COMMAND_SUPPORT_TAKEN, ring(cmd.Op))
 
@@ -232,6 +239,10 @@ func TestChangeChildRun(t *testing.T) {
 	resp, err := change(func(req *coordinatorv1.ChangeChildRunRequest) { req.CommandId = "withdrawn" })
 	require.NoError(t, err)
 	assert.Equal(t, dagrun.RefusedStale, resp.Refusal)
+	repair := damageCommand(t, baseDir, commandID)
+	_, err = change(nil)
+	assert.Equal(t, codes.Unavailable, status.Code(err), "a command that cannot be read is not withdrawn: %v", err)
+	repair()
 	resp, err = change(func(req *coordinatorv1.ChangeChildRunRequest) { req.CheckOnly = true })
 	require.NoError(t, err)
 	assert.Empty(t, resp.Refusal)
