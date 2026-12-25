@@ -75,7 +75,8 @@ func WithRerun(ctx context.Context, cmd dagrun.Command) context.Context {
 	run := runctx.GetContext(ctx)
 	run.RetryPath = cmd.RetryPath()
 	run.IncludeDownstream = cmd.IncludeDownstream
-	run.BypassPreconditions = cmd.BypassPreconditions
+	// The calls down to a child run that waits have met their preconditions before.
+	run.BypassPreconditions = cmd.BypassPreconditions || !cmd.Reruns()
 	return runctx.WithContext(ctx, run)
 }
 
