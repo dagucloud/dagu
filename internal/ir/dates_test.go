@@ -17,6 +17,8 @@ func TestResolveDates(t *testing.T) {
 
 	tokyo := mustZone(t, "Asia/Tokyo")
 	newYork := mustZone(t, "America/New_York")
+	berlin := mustZone(t, "Europe/Berlin")
+	lordHowe := mustZone(t, "Australia/Lord_Howe")
 	weekdays, _ := ir.BuiltinCalendar(ir.CalendarWeekdays)
 	withHoliday := *weekdays
 	withHoliday.Name = "jp"
@@ -145,6 +147,47 @@ func TestResolveDates(t *testing.T) {
 			want: []ir.DateValue{
 				{Name: "day_before", Value: "2026-03-08 01:30:00"},
 				{Name: "hours_before", Value: "2026-03-08 00:30:00"},
+			},
+		},
+		{
+			name: "an hour starts within the second pass of a repeated hour",
+			specs: []ir.DateSpec{
+				{Name: "hour", Shift: []string{"-1h", "hour_start"}, Format: "rfc3339"},
+				{Name: "hours", Each: "1h", Shift: []string{"hour_start"}, Format: "rfc3339"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2026, 11, 1, 7, 30, 0, 0, time.UTC).In(newYork),
+				Window:      ir.ScheduleWindow{Start: time.Date(2026, 11, 1, 4, 30, 0, 0, time.UTC), Timezone: "America/New_York"},
+			},
+			want: []ir.DateValue{
+				{Name: "hour", Value: "2026-11-01T01:00:00-05:00"},
+				{Name: "hours", List: true, Values: []string{"2026-11-01T00:00:00-04:00", "2026-11-01T01:00:00-04:00", "2026-11-01T01:00:00-05:00"}},
+			},
+		},
+		{
+			name: "an hour starts within the first pass of a repeated hour",
+			specs: []ir.DateSpec{
+				{Name: "hour", Shift: []string{"hour_start"}, Format: "rfc3339"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC).In(berlin),
+				Window:      ir.ScheduleWindow{Timezone: "Europe/Berlin"},
+			},
+			want: []ir.DateValue{
+				{Name: "hour", Value: "2026-10-25T02:00:00+02:00"},
+			},
+		},
+		{
+			name: "an hour that a half-hour change extends keeps its start",
+			specs: []ir.DateSpec{
+				{Name: "hour", Shift: []string{"hour_start"}, Format: "rfc3339"},
+			},
+			dc: ir.DateContext{
+				ScheduledAt: time.Date(2026, 4, 4, 15, 15, 0, 0, time.UTC).In(lordHowe),
+				Window:      ir.ScheduleWindow{Timezone: "Australia/Lord_Howe"},
+			},
+			want: []ir.DateValue{
+				{Name: "hour", Value: "2026-04-05T01:00:00+11:00"},
 			},
 		},
 		{
