@@ -8,21 +8,12 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"slices"
-	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
 )
-
-// forwardingHeaders, and any header that starts with forwardingPrefix, pass
-// on what a proxy knows of the client of a request. Keys are in canonical
-// form.
-var forwardingHeaders = []string{"Forwarded", "X-Real-Ip", "True-Client-Ip"}
-
-const forwardingPrefix = "X-Forwarded-"
 
 // tunnelEndpoint is what the server uses of its tunnel.
 type tunnelEndpoint interface {
@@ -80,7 +71,7 @@ func asTunnelClient(next http.Handler) http.Handler {
 		r = r.WithContext(r.Context()) // a shallow copy
 		r.Header = r.Header.Clone()
 		for key := range r.Header {
-			if strings.HasPrefix(key, forwardingPrefix) || slices.Contains(forwardingHeaders, key) {
+			if auth.IsForwardingHeader(key) {
 				delete(r.Header, key)
 			}
 		}
