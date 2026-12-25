@@ -658,11 +658,18 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// Recover from panics and signal progress for status updates
 				defer r.recoverNodePanic(ctx, n, progressCh)
 
+				// The next write can be as far away as the end of a running step.
+				// Until then a retry of the step would count as still queued.
+				failSetup := func(ctx context.Context, err error) {
+					r.failNode(n, preferMaskedRead(ctx, n, err))
+					r.report(ctx, progressCh, n)
+				}
+
 				// Anything evaluated during Prepare must see the node's real pre-execution env.
 				var err error
 				ctx, err = r.setupVariables(ctx, plan, n)
 				if err != nil {
-					r.failNode(n, preferMaskedRead(ctx, n, err))
+					failSetup(ctx, err)
 					return
 				}
 				if n.Step().HumanTask != nil {
@@ -672,13 +679,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				}
 				if !r.dry {
 					if err := validateBuildRuntimeRedirectAliases(ctx, plan, n); err != nil {
-						r.failNode(n, preferMaskedRead(ctx, n, err))
+						failSetup(ctx, err)
 						return
 					}
 				}
 
 				if err := r.prepareNode(ctx, n); err != nil {
-					r.failNode(n, preferMaskedRead(ctx, n, err))
+					failSetup(ctx, err)
 					return
 				}
 
