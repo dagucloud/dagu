@@ -36,17 +36,31 @@ func (s *Service) Query(ctx context.Context, filter QueryFilter) (*QueryResult, 
 	return s.store.Query(ctx, filter)
 }
 
+// TerminalSandbox is the named sandbox that a terminal runs its shell in.
+type TerminalSandbox struct {
+	Namespace string
+	Name      string
+	// Image is what the sandbox is made from if there is none, or empty.
+	Image string
+	// Host is the ID of the host of a worker that has the sandbox, and
+	// Worker the worker that answers for it. Both are empty for the host of
+	// the server.
+	Host   string
+	Worker string
+}
+
 // LogTerminalConnectionStart logs the start of a terminal connection: to a
-// shell of the host, or, when sandbox is set, to one in that sandbox of
-// namespace, which is made from image if there is none and image is set.
-func (s *Service) LogTerminalConnectionStart(ctx context.Context, userID, username, connectionID, ipAddress, namespace, sandbox, image string) error {
+// shell of the host, or, when sandbox is set, to one in that sandbox.
+func (s *Service) LogTerminalConnectionStart(ctx context.Context, userID, username, connectionID, ipAddress string, sandbox *TerminalSandbox) error {
 	fields := map[string]string{"connection_id": connectionID}
-	if sandbox != "" {
-		fields["namespace"] = namespace
-		fields["sandbox"] = sandbox
-	}
-	if image != "" {
-		fields["image"] = image
+	if sandbox != nil {
+		fields["namespace"] = sandbox.Namespace
+		fields["sandbox"] = sandbox.Name
+		for key, value := range map[string]string{"image": sandbox.Image, "host": sandbox.Host, "worker": sandbox.Worker} {
+			if value != "" {
+				fields[key] = value
+			}
+		}
 	}
 	details, _ := json.Marshal(fields)
 	entry := NewEntry(CategoryTerminal, "connection_start", userID, username).

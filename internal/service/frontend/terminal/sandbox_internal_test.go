@@ -72,11 +72,15 @@ type unreadBox struct {
 	full    chan struct{} // closed once the shell got its whole input window
 }
 
-func (b *unreadBox) Shell(ctx context.Context, vars []string, _ ...string) (*guest.Cmd, error) {
+func (b *unreadBox) StartShell(ctx context.Context, vars []string, size guest.TerminalSize, stdin io.Reader, stdout io.Writer) (Shell, error) {
 	host, init := net.Pipe()
 	go b.serve(init)
 	cmd := guest.Command(ctx, host, "/bin/sh")
 	cmd.Dir, cmd.Env = "/root", vars
+	cmd.Terminal, cmd.Stdin, cmd.Stdout = &size, stdin, stdout
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
 	return cmd, nil
 }
 

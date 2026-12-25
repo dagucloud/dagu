@@ -43,6 +43,7 @@ func (h *shellHost) OpenShell(_ context.Context, ns namespace.Namespace, name, i
 	return h.box, nil
 }
 
+func (h *shellHost) ID() (string, error)                                   { return "host", nil }
 func (h *shellHost) List(context.Context) ([]owner.Info, error)            { return nil, nil }
 func (h *shellHost) Stop(context.Context, owner.Namespace, string) error   { return nil }
 func (h *shellHost) Delete(context.Context, owner.Namespace, string) error { return nil }
@@ -58,11 +59,15 @@ func newShellBox() *shellBox {
 	return &shellBox{started: make(chan wire.Start, 1), resized: make(chan wire.Resize, 1), closed: make(chan struct{})}
 }
 
-func (b *shellBox) Shell(ctx context.Context, vars []string, _ ...string) (*guest.Cmd, error) {
+func (b *shellBox) StartShell(ctx context.Context, vars []string, size guest.TerminalSize, stdin io.Reader, stdout io.Writer) (terminalpkg.Shell, error) {
 	host, init := net.Pipe()
 	go b.serve(init)
 	cmd := guest.Command(ctx, host, "/bin/sh")
 	cmd.Dir, cmd.Env = "/root", vars
+	cmd.Terminal, cmd.Stdin, cmd.Stdout = &size, stdin, stdout
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
 	return cmd, nil
 }
 
