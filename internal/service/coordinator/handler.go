@@ -781,6 +781,9 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if err != nil {
 		return nil, err
 	}
+	// The worker, which knows no namespace by name, gives the name to its
+	// sandboxes of the run.
+	req.Task.NamespaceName = h.stores(ctx).Name
 	admissionToken := strings.TrimSpace(req.AdmissionReservationToken)
 
 	// Validate task.Definition is provided - required for distributed execution

@@ -953,6 +953,7 @@ type Task struct {
 	xxx_hidden_Calls                      *[]*DAGCall            `protobuf:"bytes,58,rep,name=calls,proto3"`
 	xxx_hidden_CalledFrom                 string                 `protobuf:"bytes,59,opt,name=called_from,json=calledFrom,proto3"`
 	xxx_hidden_IdentityFile               string                 `protobuf:"bytes,60,opt,name=identity_file,json=identityFile,proto3"`
+	xxx_hidden_NamespaceName              string                 `protobuf:"bytes,61,opt,name=namespace_name,json=namespaceName,proto3"`
 	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
 	XXX_presence                          [2]uint32
 	unknownFields                         protoimpl.UnknownFields
@@ -1395,6 +1396,13 @@ func (x *Task) GetIdentityFile() string {
 	return ""
 }
 
+func (x *Task) GetNamespaceName() string {
+	if x != nil {
+		return x.xxx_hidden_NamespaceName
+	}
+	return ""
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.xxx_hidden_Operation = v
 }
@@ -1545,7 +1553,7 @@ func (x *Task) SetIncludeDownstream(v bool) {
 
 func (x *Task) SetBaseConfigWorkspace(v string) {
 	x.xxx_hidden_BaseConfigWorkspace = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 58)
+	protoimpl.X.SetPresent(&(x.XXX_presence[1]), 37, 59)
 }
 
 func (x *Task) SetBypassPreconditions(v bool) {
@@ -1626,6 +1634,10 @@ func (x *Task) SetCalledFrom(v string) {
 
 func (x *Task) SetIdentityFile(v string) {
 	x.xxx_hidden_IdentityFile = v
+}
+
+func (x *Task) SetNamespaceName(v string) {
+	x.xxx_hidden_NamespaceName = v
 }
 
 func (x *Task) HasPreviousStatus() bool {
@@ -1777,6 +1789,10 @@ type Task_builder struct {
 	// Path of source_file in its DAG directory when links on it lead to
 	// source_file, or empty. It names the DAG in the subject of identity tokens.
 	IdentityFile string
+	// Name of the namespace that namespace addresses, set by a coordinator on
+	// each task that it hands to a worker. The worker's sandboxes of the run take it,
+	// and it runs no sandboxed step of another namespace's task without it.
+	NamespaceName string
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1821,7 +1837,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_TargetWorkerId = b.TargetWorkerId
 	x.xxx_hidden_IncludeDownstream = b.IncludeDownstream
 	if b.BaseConfigWorkspace != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 58)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[1]), 37, 59)
 		x.xxx_hidden_BaseConfigWorkspace = b.BaseConfigWorkspace
 	}
 	x.xxx_hidden_BypassPreconditions = b.BypassPreconditions
@@ -1844,6 +1860,7 @@ func (b0 Task_builder) Build() *Task {
 	x.xxx_hidden_Calls = &b.Calls
 	x.xxx_hidden_CalledFrom = b.CalledFrom
 	x.xxx_hidden_IdentityFile = b.IdentityFile
+	x.xxx_hidden_NamespaceName = b.NamespaceName
 	return m0
 }
 
@@ -16230,7 +16247,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xf1\x13\n" +
+	"\x10DispatchResponse\"\x98\x14\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -16306,7 +16323,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x05calls\x18: \x03(\v2\x17.coordinator.v1.DAGCallR\x05calls\x12\x1f\n" +
 	"\vcalled_from\x18; \x01(\tR\n" +
 	"calledFrom\x12#\n" +
-	"\ridentity_file\x18< \x01(\tR\fidentityFile\x1aA\n" +
+	"\ridentity_file\x18< \x01(\tR\fidentityFile\x12%\n" +
+	"\x0enamespace_name\x18= \x01(\tR\rnamespaceName\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +

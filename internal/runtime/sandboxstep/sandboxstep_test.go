@@ -150,6 +150,59 @@ func TestSignInCommand(t *testing.T) {
 	assert.Empty(t, (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}).SignInCommand("claude"))
 }
 
+// A run on a worker has the sign-in shell of its sandbox on the host of
+// the worker.
+func TestWorker(t *testing.T) {
+	assert.Equal(t, "gpu-1", (&Sandbox{run: runtime.Context{WorkerID: "gpu-1"}}).Worker())
+	assert.Empty(t, (&Sandbox{run: runtime.Context{WorkerID: "local"}}).Worker())
+}
+
+// The sandboxes of a run on this host are in the namespace of the run. Those
+// of a run on a worker are in the namespace that the worker gives, and a run
+// on a worker without one has none: the namespace of the worker's own runs,
+// the default one, is not that of the run.
+func TestNamespaceOf(t *testing.T) {
+	const id = "0b6f8f53-6f0e-4c34-9d43-8d5b1c1c6b6e"
+	dag := &ir.DAG{Name: "build"}
+	ops := owner.Namespace{ID: id, Name: "ops"}
+	onWorker := runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithWorkerID("gpu-1"))
+	for name, tc := range map[string]struct {
+		ctx  context.Context
+		want owner.Namespace
+		err  error
+	}{
+		"this host": {
+			ctx:  runtime.NewContext(context.Background(), dag, "run-1", "", runtime.WithNamespace("ops"), runtime.WithNamespaceID(id)),
+			want: ops,
+		},
+		"namespaces off": {
+			ctx:  runtime.NewContext(context.Background(), dag, "run-1", ""),
+			want: owner.Namespace{Name: namespace.DefaultName},
+		},
+		"worker": {
+			ctx:  WithNamespace(onWorker, id, "ops"),
+			want: owner.Namespace{ID: id, Name: "ops", Remote: true},
+		},
+		"worker, default namespace": {
+			ctx:  WithNamespace(onWorker, "", ""),
+			want: owner.Namespace{Name: namespace.DefaultName},
+		},
+		// As from a coordinator of an older release.
+		"worker, namespace without a name": {
+			ctx: WithNamespace(onWorker, id, ""),
+			err: errNoNamespace,
+		},
+		"worker without a namespace": {
+			ctx: onWorker,
+			err: errNoNamespace,
+		},
+	} {
+		got, err := namespaceOf(tc.ctx)
+		require.ErrorIs(t, err, tc.err, name)
+		assert.Equal(t, tc.want, got, name)
+	}
+}
+
 // The log names each refused destination once, and at most
 // runtime.MaxSandboxRefusals of them.
 func TestLogRefusal(t *testing.T) {

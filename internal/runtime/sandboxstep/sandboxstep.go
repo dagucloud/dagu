@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -45,7 +46,12 @@ const (
 	excludedDirMode = 0o750
 )
 
-var errOff = errors.New("sandboxed steps need experimental_sandbox in the configuration of this host")
+var (
+	errOff = errors.New("sandboxed steps need experimental_sandbox in the configuration of this host")
+	// errNoNamespace fails a sandboxed step of a run on a worker whose
+	// coordinator named no namespace of the run, as one of an older release.
+	errNoNamespace = errors.New("the coordinator did not name the namespace of this run on a worker, so its sandboxed steps do not run: upgrade the coordinator")
+)
 
 // Sandbox is the sandbox of one attempt of a step.
 type Sandbox struct {
@@ -99,10 +105,13 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
+	ns, err := namespaceOf(ctx)
+	if err != nil {
+		return nil, err
+	}
 	rCtx := runtime.GetDAGContext(ctx)
 	run := ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID)
 	host := HostOf(cfg)
-	ns := namespaceOf(rCtx)
 	box, err := owner.Open(ctx, host, owner.Request{
 		Namespace: ns,
 		Run:       run,
@@ -164,7 +173,7 @@ func (s *Sandbox) Command(ctx context.Context, extra []owner.Share, args []strin
 
 // SignInCommand returns the command that runs the agent CLI binary in the
 // sandbox, where a person can sign it in, or "" for a sandbox of the run,
-// which ends with the run.
+// which ends with the run. The command runs on the host of Worker.
 func (s *Sandbox) SignInCommand(binary string) string {
 	switch {
 	case s.name == "":
@@ -174,6 +183,15 @@ func (s *Sandbox) SignInCommand(binary string) string {
 	default:
 		return "dagu sandbox shell --namespace " + s.namespace.Name + " " + s.name + " -- " + binary
 	}
+}
+
+// Worker returns the worker on whose host the sandbox runs, or "" for a run
+// on the host of the server.
+func (s *Sandbox) Worker() string {
+	if dispatch.IsRemoteWorkerID(s.run.WorkerID) {
+		return s.run.WorkerID
+	}
+	return ""
 }
 
 // AgentCLI returns the program by which a command of the step runs the
@@ -476,11 +494,33 @@ func WithDAG(ctx context.Context, sb ir.Sandbox, err error) context.Context {
 // EndRun deletes the sandboxes without a name of the DAG run of ctx, and
 // waits until they are gone.
 func EndRun(ctx context.Context) error {
+	ns, err := namespaceOf(ctx)
+	if err != nil {
+		// A run without a namespace for its sandboxes opened none.
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, endRunTimeout)
 	defer cancel()
 	rCtx := runtime.GetDAGContext(ctx)
-	return owner.EndRun(ctx, HostOf(config.GetConfig(ctx)), namespaceOf(rCtx),
+	return owner.EndRun(ctx, HostOf(config.GetConfig(ctx)), ns,
 		ir.NewDAGRunRef(rCtx.DAG.Name, rCtx.DAGRunID), rCtx.AttemptID)
+}
+
+// namespaceKey carries the namespace of the sandboxes of a run on a worker.
+type namespaceKey struct{}
+
+// WithNamespace returns ctx whose run on a worker, and the child runs that it
+// runs in the process of the worker, have their sandboxes in the namespace
+// with the ID id, empty for the default one, and the name name. A worker
+// knows no namespace of the server, so the coordinator names it. The ID alone
+// decides which sandboxes those are; another namespace without a name has
+// none.
+func WithNamespace(ctx context.Context, id, name string) context.Context {
+	ns := owner.Namespace{ID: id, Name: name, Remote: true}
+	if id == "" {
+		ns = owner.Namespace{Name: namespace.DefaultName}
+	}
+	return context.WithValue(ctx, namespaceKey{}, ns)
 }
 
 // stepSandbox returns the sandbox of step, with its references resolved.
@@ -509,10 +549,20 @@ func HostOf(cfg *config.Config) owner.Host {
 	}
 }
 
-// namespaceOf returns the namespace of the sandboxes of a run. With
-// namespaces off, every run is in the default one.
-func namespaceOf(rCtx runtime.Context) owner.Namespace {
-	return owner.Namespace{ID: rCtx.NamespaceID, Name: cmp.Or(rCtx.Namespace, namespace.DefaultName)}
+// namespaceOf returns the namespace of the sandboxes of the run of ctx: the
+// one of WithNamespace, or else that of the run on this host, the default one
+// with namespaces off. A run on a worker without one has no sandbox, since
+// the namespace of the worker's own runs is not that of the run.
+func namespaceOf(ctx context.Context) (owner.Namespace, error) {
+	ns, given := ctx.Value(namespaceKey{}).(owner.Namespace)
+	rCtx := runtime.GetDAGContext(ctx)
+	switch {
+	case given && ns.Name == "", !given && dispatch.IsRemoteWorkerID(rCtx.WorkerID):
+		return owner.Namespace{}, errNoNamespace
+	case given:
+		return ns, nil
+	}
+	return owner.Namespace{ID: rCtx.NamespaceID, Name: cmp.Or(rCtx.Namespace, namespace.DefaultName)}, nil
 }
 
 // loginFor returns the login for the registry of ref, which docker steps use
