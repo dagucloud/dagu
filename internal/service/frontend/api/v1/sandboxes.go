@@ -104,6 +104,14 @@ var (
 	ErrSandboxAnswerLost = errors.New("lost the answer of the worker")
 )
 
+// errNoSandboxes answers a caller inside the process, which no route
+// refuses, while the API serves no sandbox.
+var errNoSandboxes = &Error{
+	HTTPStatus: http.StatusNotFound,
+	Code:       api.ErrorCodeNotFound,
+	Message:    "This server does not manage sandboxes",
+}
+
 // WithSandboxHost sets the host of the server, whose sandboxes the API
 // serves. Without it, the API answers no sandbox endpoint.
 func WithSandboxHost(host ServerSandboxHost) APIOption {
@@ -216,6 +224,9 @@ func (a *API) ListSandboxHosts(ctx context.Context, _ api.ListSandboxHostsReques
 	if err := a.requireSandboxViewer(ctx); err != nil {
 		return nil, err
 	}
+	if !a.sandboxesOn() {
+		return nil, errNoSandboxes
+	}
 	serverID, err := a.sandboxes.ID()
 	if err != nil {
 		return nil, err
@@ -249,6 +260,8 @@ func (a *API) ListSandboxHosts(ctx context.Context, _ api.ListSandboxHostsReques
 // that answers for it, or the host of the server and "" when id is nil.
 func (a *API) sandboxHost(ctx context.Context, id *string) (SandboxHost, string, error) {
 	switch {
+	case !a.sandboxesOn():
+		return nil, "", errNoSandboxes
 	case id == nil:
 		return a.sandboxes, "", nil
 	case a.workerSandboxes == nil:

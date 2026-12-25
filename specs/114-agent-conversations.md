@@ -176,9 +176,7 @@ Rules:
 - A human task of the root that waits does not hold a sub DAG-run back, and
   keeps waiting.
 - A sub DAG-run that `dag.enqueue` started is a run of its own and resumes
-  alone. So does one whose root waits, but not on it, and one that a
-  repeating step called: a step that repeats cannot take back a run that it
-  called, and the root stays `waiting`.
+  alone. So does one whose root waits, but not on it.
 
 ### Turns of `chat.completion`
 

@@ -325,6 +325,8 @@ func executeAuditMetadata(input executeInput) toolAuditMetadata {
 	switch action {
 	case executeActionAddWorker:
 		return addWorkerAuditMetadata(input)
+	case executeActionStopSandbox, executeActionDeleteSandbox:
+		return sandboxAuditMetadata(input)
 	case executeActionUpgrade:
 		return toolAuditMetadata{Action: action, ResourceType: "system", Attributes: map[string]any{"action": action}}
 	}
