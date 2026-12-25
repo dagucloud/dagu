@@ -74,7 +74,7 @@ func TestWorkersCheck(t *testing.T) {
 				workers := &queue.Workers{Heartbeats: heartbeats, Certificates: certificates, OtherNamespace: tc.otherNamespace}
 				dag := &ir.DAG{Name: "child", WorkerSelector: gpu, Steps: []ir.Step{{Name: "plan", Chat: true}}}
 
-				err = workers.Check(t.Context(), workers.Need(dag))
+				err = workers.Check(t.Context(), workers.Need(dag, nil))
 
 				if tc.up {
 					require.NoError(t, err)
@@ -100,7 +100,7 @@ func TestNamespaceRunNeedsNamespaceWorker(t *testing.T) {
 		WorkerID: "gpu-1", Labels: map[string]string{"gpu": "true"}, LastHeartbeatAt: now.UnixMilli(),
 	}
 	shortfall := func(otherNamespace bool) queue.WorkerShortfall {
-		return queue.NewWorkerNeed(dag, "", otherNamespace).Shortfall([]dispatch.WorkerHeartbeatRecord{older}, now, time.Minute)
+		return queue.NewWorkerNeed(dag, nil, "", otherNamespace).Shortfall([]dispatch.WorkerHeartbeatRecord{older}, now, time.Minute)
 	}
 
 	assert.Equal(t, queue.NoNamespaceWorker, shortfall(true))

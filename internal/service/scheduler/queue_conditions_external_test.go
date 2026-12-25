@@ -597,6 +597,32 @@ func TestQueueProcessorAgentRunWaitsForAgentRunWorker(t *testing.T) {
 	require.Equal(t, int32(1), dispatcher.callCount.Load())
 }
 
+// A run with a held step waits while only a worker of an earlier release, which
+// would run that step, is ready. It keeps no slot, so the run behind it starts.
+func TestQueueProcessorHeldRunWaitsForHoldWorker(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &queueConditionDispatcher{}
+	heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
+	f := newQueueConditionFixtureWithDispatcher(t, config.ExecutionModeDistributed, nil, dispatcher,
+		scheduler.WithWorkerHeartbeatStore(heartbeats))
+	f.enqueueRun("held-run", nil)
+	f.updateStatus("held-run", func(status *ir.DAGRunStatus) { status.Nodes[0].Hold = &ir.StepHold{By: "alice"} })
+	f.enqueueRun("next-run", nil)
+	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(), ConnectionTokens: true,
+		ConnectionConsumers: slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+			return consumer == spec.ConnectionConsumerHold
+		}),
+	}))
+
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	require.Equal(t, []string{"next-run"}, dispatcher.dispatchedRunIDs())
+	conditions := f.readStatus("held-run").Conditions
+	require.NotEmpty(t, conditions)
+	require.Contains(t, conditions[0].Message, "one of its steps is on hold")
+}
+
 func TestQueueProcessorWaitsForFreshWorkerBeforeDispatch(t *testing.T) {
 	t.Parallel()
 

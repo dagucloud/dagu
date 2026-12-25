@@ -40,8 +40,8 @@ func (n fixedNodes) Named(_ context.Context, names []string) ([]inventory.Resolv
 }
 
 // enqueueBound queues run-1 of a node: required DAG bound to gw-1, recorded
-// as started bound to the worker node boundWorker.
-func (f *queueFixture) enqueueBound(boundWorker string) {
+// as started bound to the worker node boundWorker, with a held step if held is set.
+func (f *queueFixture) enqueueBound(boundWorker string, held bool) {
 	f.t.Helper()
 	f.dag.NodeRequired = true
 	run, err := f.dagRunRepository.CreateAttempt(f.ctx, f.dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
@@ -51,6 +51,9 @@ func (f *queueFixture) enqueueBound(boundWorker string) {
 	st.Status, st.DAGRunID, st.AttemptID = ir.Queued, "run-1", run.ID()
 	st.TargetNodes = []string{"gw-1"}
 	st.BoundWorker = boundWorker
+	if held {
+		st.Nodes[0].Hold = &ir.StepHold{By: "alice"}
+	}
 	require.NoError(f.t, run.Write(f.ctx, st))
 	require.NoError(f.t, run.Close(f.ctx))
 	require.NoError(f.t, f.queueStore.Enqueue(f.ctx, f.dag.Name, queuedomain.QueuePriorityHigh, ir.NewDAGRunRef(f.dag.Name, "run-1")))
@@ -75,7 +78,7 @@ func TestQueueProcessor_DispatchesWorkerBoundRunToItsWorker(t *testing.T) {
 	dispatcher := &mockDispatcher{}
 	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeLocal, "")
 	f.processor.dagExecutor.nodes = fixedNodes{{Name: "gw-1", Kind: inventory.NodeKindWorker}}
-	f.enqueueBound("gw-1")
+	f.enqueueBound("gw-1", false)
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
@@ -93,7 +96,7 @@ func TestQueueProcessor_FailsWorkerBoundRunWithoutCoordinator(t *testing.T) {
 		simulateQueue(1, false)
 	f.processor.dagExecutor = NewDAGExecutor(nil, nil, config.ExecutionModeLocal, "")
 	f.processor.dagExecutor.nodes = fixedNodes{{Name: "gw-1", Kind: inventory.NodeKindWorker}}
-	f.enqueueBound("gw-1")
+	f.enqueueBound("gw-1", false)
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
@@ -114,7 +117,7 @@ func TestQueueProcessor_FailsWorkerBoundRunWhenNodeChanged(t *testing.T) {
 	dispatcher := &mockDispatcher{}
 	f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeLocal, "")
 	f.processor.dagExecutor.nodes = fixedNodes{{Name: "gw-1", Host: "10.0.0.5"}}
-	f.enqueueBound("gw-1")
+	f.enqueueBound("gw-1", false)
 
 	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
@@ -145,7 +148,7 @@ func TestQueueProcessor_FailsWorkerBoundRunOfUnfitWorker(t *testing.T) {
 			dispatcher := &mockDispatcher{errFunc: func(int32) error { return refused }}
 			f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeLocal, "")
 			f.processor.dagExecutor.nodes = fixedNodes{{Name: "gw-1", Kind: inventory.NodeKindWorker}}
-			f.enqueueBound("gw-1")
+			f.enqueueBound("gw-1", false)
 
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 
@@ -159,37 +162,44 @@ func TestQueueProcessor_FailsWorkerBoundRunOfUnfitWorker(t *testing.T) {
 	}
 }
 
-// The run of a worker that is up and lacks support for identities fails. It
-// stays queued when the worker fell silent, by its clock or the scheduler's,
+// The run of a worker that is up and lacks support for identities, or for the
+// held step of the run, fails. It stays queued when the worker fell silent, by its clock or the scheduler's,
 // and when the worker came back with that support after the refusal.
 func TestQueueProcessor_KeepsWorkerBoundRunWhileWorkerRestarts(t *testing.T) {
-	refused := status.Error(codes.FailedPrecondition,
-		`worker node "gw-1": no workers match the required selector: the DAG uses an identity, which no matching worker supports; upgrade the matching workers`)
+	const (
+		noIdentity = `worker node "gw-1": no workers match the required selector: the DAG uses an identity, which no matching worker supports; upgrade the matching workers`
+		noHold     = `worker node "gw-1": no matching worker can hold steps, and a step of the run is on hold: upgrade the matching workers`
+	)
 	for name, tc := range map[string]struct {
+		refusal      string
 		heartbeatAge time.Duration
 		consumers    []string
 		want         ir.Status
 	}{
-		"Up":       {0, nil, ir.Failed},
-		"Silent":   {10 * time.Second, nil, ir.Queued},
-		"Ahead":    {-10 * time.Second, nil, ir.Queued},
-		"Upgraded": {0, []string{connection.ConsumerIdentity}, ir.Queued},
+		"Up":       {noIdentity, 0, nil, ir.Failed},
+		"UpHeld":   {noHold, 0, nil, ir.Failed},
+		"Silent":   {noIdentity, 10 * time.Second, nil, ir.Queued},
+		"Ahead":    {noIdentity, -10 * time.Second, nil, ir.Queued},
+		"Upgraded": {noIdentity, 0, []string{connection.ConsumerIdentity}, ir.Queued},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newQueueFixture(t).withDAG("deploy-one", 1).
 				withProcessor(config.Queues{}).
 				simulateQueue(1, false)
-			f.dag.Identities = []ir.Identity{{Connection: "aws"}}
+			held := tc.refusal == noHold
+			if !held {
+				f.dag.Identities = []ir.Identity{{Connection: "aws"}}
+			}
 			heartbeats := store.NewWorkerHeartbeatStore(file.NewCollection(filepath.Join(t.TempDir(), "heartbeats")))
 			require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
 				WorkerID: "gw-1", ConnectionConsumers: tc.consumers,
 				LastHeartbeatAt: time.Now().Add(-tc.heartbeatAge).UnixMilli(),
 			}))
 			WithWorkerHeartbeatStore(heartbeats)(f.processor)
-			dispatcher := &mockDispatcher{errFunc: func(int32) error { return refused }}
+			dispatcher := &mockDispatcher{errFunc: func(int32) error { return status.Error(codes.FailedPrecondition, tc.refusal) }}
 			f.processor.dagExecutor = NewDAGExecutor(dispatcher, nil, config.ExecutionModeLocal, "")
 			f.processor.dagExecutor.nodes = fixedNodes{{Name: "gw-1", Kind: inventory.NodeKindWorker}}
-			f.enqueueBound("gw-1")
+			f.enqueueBound("gw-1", held)
 
 			f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
 

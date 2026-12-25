@@ -3096,15 +3096,18 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 				tag.AttemptKey(task.AttemptKey), tag.Error(err))
 			continue
 		}
-		reason, err := h.refreshRunningTaskLease(taskCtx, req.WorkerId, task, observedAt)
+		leased, reason, err := h.refreshRunningTaskLease(taskCtx, req.WorkerId, task, observedAt)
 		if err != nil {
 			return nil, err
 		}
 		if reason != "" {
 			cancelledRuns = h.appendCancelledRun(ctx, cancelledRuns, req.WorkerId, task, reason)
-			continue
 		}
-		commands = append(commands, h.runCommands(taskCtx, task, req.CommandOps)...)
+		// A lease may be missing for a while before the worker must cancel, and
+		// until it is found nothing tells that the run is that of the worker.
+		if leased {
+			commands = append(commands, h.runCommands(taskCtx, task, req.CommandOps)...)
+		}
 	}
 
 	cancelledRuns = appendCancelledRuns(cancelledRuns, h.getCancelledRunsForWorker(ctx, req.WorkerId, &coordinatorv1.WorkerStats{
@@ -3114,43 +3117,43 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 }
 
 // refreshRunningTaskLease refreshes the lease of a task that workerID runs.
-// It returns why the worker must cancel the task, or "" when the task may
-// keep running.
+// It returns whether workerID holds that lease, and why the worker must cancel
+// the task, or "" when the task may keep running.
 func (h *Handler) refreshRunningTaskLease(
 	ctx context.Context,
 	workerID string,
 	task *coordinatorv1.RunningTask,
 	observedAt time.Time,
-) (string, error) {
+) (leased bool, cancelReason string, err error) {
 	identity, err := runningTaskIdentity(workerID, task)
 	if err != nil {
-		return cancelReasonIncompleteTask, nil
+		return false, cancelReasonIncompleteTask, nil
 	}
 	lease, err := h.dagRunLeaseStore.Get(ctx, identity.claimKey)
 	if isLeaseMissing(err) {
-		return h.cancelIfStillMissing(ctx, &h.missingLeases, task, cancelReasonLeaseMissing), nil
+		return false, h.cancelIfStillMissing(ctx, &h.missingLeases, task, cancelReasonLeaseMissing), nil
 	}
 	if err != nil {
-		return "", status.Error(codes.Internal, "failed to load distributed run lease: "+err.Error())
+		return false, "", status.Error(codes.Internal, "failed to load distributed run lease: "+err.Error())
 	}
 	if err := h.validateAttemptLease(ctx, lease, identity); err != nil {
 		if status.Code(err) == codes.FailedPrecondition {
-			return cancelReasonLeaseMismatch, nil
+			return false, cancelReasonLeaseMismatch, nil
 		}
 		if status.Code(err) == codes.PermissionDenied {
 			// None of the task's calls can reach its run, so the worker stops it.
-			return cancelReasonOtherNamespace, nil
+			return false, cancelReasonOtherNamespace, nil
 		}
-		return "", err
+		return false, "", err
 	}
 	if err := h.refreshRunLeaseAndRepair(ctx, workerID, task, observedAt); err != nil {
 		if isLeaseMissing(err) {
-			return h.cancelIfStillMissing(ctx, &h.missingLeases, task, cancelReasonLeaseMissing), nil
+			return false, h.cancelIfStillMissing(ctx, &h.missingLeases, task, cancelReasonLeaseMissing), nil
 		}
-		return "", status.Error(codes.Internal, "failed to refresh run lease: "+err.Error())
+		return false, "", status.Error(codes.Internal, "failed to refresh run lease: "+err.Error())
 	}
 	h.missingLeases.clear(task.AttemptKey)
-	return "", nil
+	return true, "", nil
 }
 
 func isLeaseMissing(err error) bool {

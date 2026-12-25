@@ -251,7 +251,7 @@ func readChatTarget(ctx *Context, args []string) (chatstep.Target, error) {
 // the runs of this host, and the resumer of the run that dagArg addresses.
 func newLocalChatService(ctx *Context, dagArg string, deps chatDeps) (*chatstep.Service, *localChatResumer) {
 	resumer := newLocalChatResumer(ctx, dagArg, deps.run)
-	manager := ctx.DAGRunMgr.WithWorkerBell(ctx.ringWorker)
+	manager := ctx.DAGRunMgr.WithWorkerBell(ctx.workerBell())
 	service := &chatstep.Service{
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
 		ProcRepository:   ctx.Persistence.ProcRepository,
