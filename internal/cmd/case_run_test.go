@@ -637,10 +637,12 @@ func TestCasePaths(t *testing.T) {
 
 	// The inputs of a run, and the tools directory, where declared tools
 	// install as in a real run. Explicit only says which paths were set; the
-	// paths it names are moved.
+	// paths it names are moved. EventStoreApart only tells a server whether
+	// it may reuse run lists.
 	kept := []string{
 		"DAGsDir", "NamespacesDir", "AltDAGsDir", "BaseConfig", "CalendarsDir", "A2ADir", "WikiDir", "WikiDirLegacy",
 		"Executable", "ToolsDir", "ConfigFileUsed", "ConfigFilesUsed", "DefaultConfigFile", "AdminConfigFile", "HostDir", "Explicit",
+		"EventStoreApart",
 	}
 
 	configured := filepath.Join(t.TempDir(), "configured")
