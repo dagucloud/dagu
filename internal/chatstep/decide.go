@@ -157,6 +157,15 @@ func (s *Service) findDecidable(ctx context.Context, target Target, act action) 
 	if err != nil {
 		return run, err
 	}
+	if act.check != nil {
+		node, err := findNode(run.Status, target.Step)
+		if err != nil {
+			return run, err
+		}
+		if err := act.check(*node); err != nil {
+			return run, err
+		}
+	}
 	if !persis.TakesDecisions(run.Status) {
 		return run, act.notWaiting(runKind(target), run.Status.Status)
 	}

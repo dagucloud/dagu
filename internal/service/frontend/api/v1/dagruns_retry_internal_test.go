@@ -600,21 +600,24 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 }
 
 // A second answer, as from an old browser tab, is refused once the step has
-// gone on, and leaves the session as it ended.
+// gone on, also when its run has ended since, and leaves the session as it ended.
 func TestAgentAnswerAfterSessionEnded(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
+		run   ir.Status
 		step  ir.NodeStatus
 		class agentSessionActionClass
 	}{
-		"StepSucceeded":        {ir.NodeSucceeded, agentSessionActionBadRequest},
-		"StepWaitsForApproval": {ir.NodeWaiting, agentSessionActionConflict},
+		"StepSucceeded":        {ir.Waiting, ir.NodeSucceeded, agentSessionActionBadRequest},
+		"RunSucceeded":         {ir.Succeeded, ir.NodeSucceeded, agentSessionActionBadRequest},
+		"StepWaitsForApproval": {ir.Waiting, ir.NodeWaiting, agentSessionActionConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newAgentResumeFixture(t, true, false)
 			sessions := computerhost.NewStore(filepath.Join(f.api.config.Paths.DataDir, computerhost.DataDirName))
 			require.NoError(t, sessions.Delete(f.subRunID, "agent"))
+			f.status.Status = tc.run
 			node := f.status.Nodes[0]
 			node.Status, node.AgentSession.State = tc.step, ir.AgentSessionSucceeded
 
