@@ -19,6 +19,7 @@ Use dagu_execute for start, enqueue, retry, and stop. retry and stop are actions
 When a run waits for a person, dagu_execute action=approve, reject, or push_back decides the waiting step that dagu_read target=run lists; action=send_message or end_chat answers a step whose chat waits.
 To add a worker on another host, an admin uses dagu_execute action=add_worker, first without address; dagu://reference/execute-tool gives the steps.
 To upgrade Dagu, an admin reads dagu_read target=upgrade, then calls dagu_execute action=upgrade.
+To see the named sandboxes that steps run in, and whether a host can run one, read dagu_read target=sandboxes; dagu_execute action=stop_sandbox or delete_sandbox acts on one.
 MCP Apps hosts can render run-related dagu_read and dagu_execute results in Dagu's interactive run inspector.
 When git sync is on, a dagu_change apply returns the git items it changed; dagu_sync action=publish commits them, and dagu_read target=sync lists what is not synced.
 To follow a run, call dagu_watch with the run and the version of its last result as since: it returns when the run or one of its steps changes, as when a child run that a step calls ends or waits for a person. To wait for a run's end, pass wait=true to dagu_execute, or subscribe to the returned dagu://runs/... resource to receive a resource update notification when the run reaches a terminal state or stops at a waiting checkpoint.
@@ -214,9 +215,9 @@ Authoring rules:
 
 The server intentionally exposes five tools.
 
-- dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, failure diagnosis, logs, list views, the state of a Dagu upgrade, node inventories, connections, and reference resources.
+- dagu_read: read DAGs, DAG specs, DAG default profiles, Wiki pages, skills, DAG-runs, failure diagnosis, logs, list views, the state of a Dagu upgrade, node inventories, named sandboxes, connections, and reference resources.
 - dagu_change: preview or apply DAG YAML, DAG default profile, workspace-aware Wiki, and skill changes.
-- dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, answer or end a waiting chat, add a worker on another host, or upgrade Dagu.
+- dagu_execute: start, enqueue, retry, or stop a DAG-run, approve, reject, or push back a step that waits for a person, answer or end a waiting chat, add a worker on another host, upgrade Dagu, or stop or delete a named sandbox.
 - dagu_watch: wait until a DAG-run, a child run, a DAG, or a DAG's YAML changes, instead of polling dagu_read.
 - dagu_sync: publish changes to the git sync repository in one commit, pull the branch, or discard local changes.
 
@@ -224,7 +225,7 @@ Detailed tool references:
 
 - dagu://reference/read-tool: dagu_read inputs, targets, URI mode, query parameters, outputs, and errors.
 - dagu://reference/change-tool: dagu_change preview and apply contract for DAG YAML, DAG profiles, Wiki, and skill changes.
-- dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, send_message, end_chat, add_worker, and upgrade contract.
+- dagu://reference/execute-tool: dagu_execute start, enqueue, retry, stop, approve, reject, push_back, send_message, end_chat, add_worker, upgrade, stop_sandbox, and delete_sandbox contract.
 - dagu://reference/watch-tool: dagu_watch inputs, versions, waiting, outputs, and errors.
 - dagu://reference/sync-tool: dagu_sync revisions, publish, pull, discard, conflicts, and errors.
 - dagu://reference/apps: interactive run inspector behavior for MCP Apps hosts.
@@ -262,8 +263,8 @@ Addressing:
 
 Fields:
 
-- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, upgrade, nodes, node, inventories, connections, and connection.
-- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, diagnose, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, upgrade, nodes, inventories, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
+- target: required in target mode. Values are references, reference, dags, dag, dag_spec, dag_profile, dag_search, wiki, wiki_page, wiki_search, workbook, skills, skill, skill_file, sync, sync_item, runs, run, diagnose, run_logs, step_log, foreach_items, foreach_item, upgrade, nodes, node, inventories, sandboxes, connections, and connection.
+- name: DAG name, node name, connection name, or reference topic name. Required for dag, dag_spec, dag_profile, run, diagnose, run_logs, step_log, foreach_items, foreach_item, node, and connection. Optional for reference; defaults to authoring. Forbidden for references, dags, runs, upgrade, nodes, inventories, sandboxes, and connections. For skill and skill_file, the skill name, which they require; skills takes none.
 - dagRunId: required for run, diagnose, run_logs, step_log, foreach_items, and foreach_item. Forbidden for other targets.
 - subRunId: optional child DAG-run ID for run, run_logs, step_log, foreach_items, and foreach_item. The name and dagRunId fields identify its root run.
 - stepName: required for step_log, foreach_items, and foreach_item. Forbidden for other targets.
@@ -308,6 +309,7 @@ Targets:
 - nodes lists nodes in name order, one page at a time: inventory nodes, with each inventory's defaults applied, have kind ssh, name, inventory, host, port, user, auth, labels, timeout, disabled, and the other connection settings; workers that set worker.id have kind worker, name, host, labels, online, and lastSeenAt. auth holds key paths and secret names, never secret values.
 - node reads one node by name, compared without case.
 - inventories lists every inventory with its id, name, description, nodeCount, and version.
+- sandboxes lists the hosts that keep named sandboxes, this server's first, then those of workers: name, id (absent for this server), connected, workers, canRun, missing (what the host lacks to run a sandbox, each with a fix when there is one), sandboxes, and error. A host with error did not answer in full; without sandboxes, they are unknown, not none. Each sandbox has name, namespace, state, image, digest, size, lastUsed, kept (a person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself), and uses (the steps that run in it now). Sandboxes without a name belong to one run and are not listed. The read covers every namespace you can see, and starts a probe on a host to learn whether it can run a sandbox, so do not poll it. workersError says that the hosts of some workers are missing.
 - connections lists the connections of one workspace in name order, one page at a time, as the Connections page does: name, workspace, provider, account, services with their access and missingScopes, boundHosts, resource, status, and statusReason, with pagination. A with.url beside with.connection must be on the hosts of the services, boundHosts, or resource. It needs viewer or above in the workspace and returns no tools.
 - connection reads one connection with the same fields, plus tools: for each MCP service, the tools of its last saved catalog with their input schemas, and listedAt. Dagu never lists a server for this read, so a service not listed yet carries an error instead. Tools need developer or above in the workspace; a viewer gets toolsOmitted instead. Neither target returns a token, client secret, or key.
 
@@ -403,13 +405,13 @@ Errors:
 			description: "Detailed dagu_execute input, output, and error reference.",
 			text: `# dagu_execute reference
 
-Purpose: control DAG execution through start, enqueue, retry, and stop actions, decide steps that wait for a person through approve, reject, and push_back, talk with a waiting chat step through send_message and end_chat, add a worker on another host through add_worker, and upgrade Dagu through upgrade.
+Purpose: control DAG execution through start, enqueue, retry, and stop actions, decide steps that wait for a person through approve, reject, and push_back, talk with a waiting chat step through send_message and end_chat, add a worker on another host through add_worker, upgrade Dagu through upgrade, and stop or delete a named sandbox through stop_sandbox and delete_sandbox.
 
 Fields:
 
-- action: required. Values are start, enqueue, retry, stop, approve, reject, push_back, send_message, end_chat, add_worker, and upgrade.
+- action: required. Values are start, enqueue, retry, stop, approve, reject, push_back, send_message, end_chat, add_worker, upgrade, stop_sandbox, and delete_sandbox.
 - targetType: dag, inline_spec, or run. Defaults to run for retry, stop, approve, reject, push_back, send_message, and end_chat, inline_spec when spec is present, otherwise dag.
-- name: DAG name. Required for every action except add_worker and upgrade, including inline runs.
+- name: DAG name, or the sandbox name for stop_sandbox and delete_sandbox. Required for every action except add_worker and upgrade, including inline runs.
 - spec: inline DAG YAML for start or enqueue with targetType=inline_spec; otherwise invalid.
 - dagRunId: DAG-run identifier. Required for retry, stop, approve, reject, push_back, send_message, and end_chat. Optional override for start and enqueue.
 - params: run parameters for start and enqueue, as a JSON object or a JSON-encoded string.
@@ -432,6 +434,7 @@ Fields:
 - wait: when true, wait for the identified run to reach a terminal state or a waiting checkpoint before returning. Requires a name that identifies the run.
 - waitTimeoutSeconds: maximum seconds to wait, from 1 to 300. Defaults to 60.
 - address, reusable, expiresIn: for add_worker only. address is the host:port workers dial: one IP address without a zone or one DNS name, and not 0.0.0.0, [::], a loopback or link-local address, localhost, or a container ID. reusable makes an invite any number of workers join with; expiresIn is a Go duration such as 24h.
+- host: for stop_sandbox and delete_sandbox only, the id of the worker host that has the sandbox, from dagu_read target=sandboxes. Omit it for the host of this server.
 
 Action behavior:
 
@@ -448,26 +451,28 @@ Action behavior:
   2. Ask the user for the address workers dial. addressOptions.initial is the address of the last invite or coordinator.advertise; addressOptions.suggestions are the coordinators' own addresses. In a container there are none, and addressOptions.note says to ask for the address of the machine that runs it. Never fill in a host name the result does not give.
   3. Call it with address, reusable, and labels. Once every coordinator is ready, it creates the invite and returns inviteId, invite, kind, expiresAt when the invite expires, and commands: linux and docker, and kubernetes (a manifest) for a reusable invite only, since a new pod has no certificate. The container commands use the image of this server's release; a development build has no published image, so commands has only linux and imageUnavailable says why. While a coordinator is not ready, it creates nothing and returns step 1 again.
 - upgrade is admin only and takes no other field. Ask the user before calling it. It upgrades Dagu to the latest stable release, as Update now in the web UI does, when this is a binary install run by its installer's service with allow_web_upgrade on. Read dagu_read target=upgrade first: it shows currentVersion and latestVersion, and unavailableReason when the install cannot upgrade itself. Dagu exits once the new binary is installed and its service restarts it, which ends the MCP session. Runs in progress keep running, unless restartStopsRuns is true: then tell the user that the restart ends them before upgrading; https://docs.dagu.sh/server-admin/upgrades#keep-runs-across-restarts shows how to keep them. Follow the upgrade with dagu_read target=upgrade. Reads fail while Dagu restarts, and the restart may come before a read shows state restarting: read again once Dagu answers, and compare currentVersion with the version before the upgrade. A failed upgrade has state failed and error; the previous binary stays in place unless error says restoring it failed, which needs repair on the host.
+- stop_sandbox and delete_sandbox take only name and host. Read dagu_read target=sandboxes first: the same name on two hosts is two sandboxes. stop_sandbox keeps the files, and the next step that names the sandbox starts it again; it needs the right to run DAGs. delete_sandbox is admin only and deletes the files, installed tools and sign-ins included, and the next step makes the sandbox anew from its image: ask the user before calling it. Both are refused with conflict while a step or a shell uses the sandbox. On the host of a worker, resource_unavailable says whether nothing ran or the answer was lost; when it was lost, read the sandboxes again before trying once more.
 - The docker command mounts the volume dagu-worker. For a second worker on the same host, change the volume name, since two workers cannot share one.
 - Only the add_worker result that creates the invite contains it. Show it to the user once; no later read returns it. A worker that joins with it lists its inviteId.
 - With wait=true, the call returns once the run reaches a terminal state, stops at a waiting checkpoint, the turn that answers a send_message has ended, or the timeout elapses. A run stopped at a checkpoint has completed=false and reports each waiting step under run.steps as humanTask, approval, or chat; resolve them to resume the run. A step with status on_hold waits for a user to release it, in the UI or with dagu release. For send_message and end_chat with subDAGRunId, the wait follows that child run, and run holds it: the root run keeps waiting through the turns of its chat. On timeout the run keeps executing and the output has completed=false.
 
 Output:
 
-- For retry while the root is running, accepted=true means the running owner accepted the request, not that the step succeeded. Read the run for the outcome. Other successful actions except add_worker and upgrade begin with Dagu execute action completed. Run actions return action, targetType, dagName, dagRunId, and references.
+- For retry while the root is running, accepted=true means the running owner accepted the request, not that the step succeeded. Read the run for the outcome. Other successful actions except add_worker, upgrade, stop_sandbox, and delete_sandbox begin with Dagu execute action completed. Run actions return action, targetType, dagName, dagRunId, and references.
 - When a run is identified, output includes runUri and logsUri. Without wait, execution calls also include subscribe guidance.
 - A targeted retry returns stepName and subDAGRunId when provided. A preview also returns dryRun=true and retryPlan in root-to-target order. Each entry has dagName, dagRunId, attemptId, rerunSteps (steps reset for execution), preservedSteps (existing step results or state carried forward), pendingSteps (unstarted steps that may still run when ready), and reusedSubDAGRunIds (parallel siblings reused at that invocation). The plan reflects persisted state. A preview returns conflict when a child definition has changed or cannot be verified, including an external definition resolved on a distributed worker. Runtime conditions and changes since the preview can affect execution. Build DAGs with includeDownstream require runtime path resolution and cannot be previewed with that option.
 - approve, reject, push_back, send_message, and end_chat output also has stepName, subDAGRunId when given, and, without wait, the run status and statusLabel observed after the action. For send_message and end_chat with subDAGRunId, that status is the child run's, and subRunUri addresses it: follow it with dagu_watch or dagu_read uri, not with a subscription to runUri.
 - With wait=true, output has completed plus the last observed status and statusLabel, and a completed run includes the run detail summary under run with per-step statuses, errors, and the run's outputs.
 - add_worker output has action, ready, coordinators, addressOptions, and references, and once it creates the invite also inviteId, invite, kind, expiresAt when the invite expires, commands, and imageUnavailable on a development build.
 - upgrade output has action, references, and upgrade, the same object as dagu_read target=upgrade returns, as it is when the call returns: usually state downloading, or failed when the release could not be found.
+- stop_sandbox and delete_sandbox output has action, name, host when given, and references.
 
 Errors:
 
 - invalid_tool_input for missing fields, unknown action, unsupported targetType, or malformed input, when reject targets a human task, or when inputs do not fit the waiting step.
-- unauthorized when the caller cannot perform the requested execution operation, such as add_worker or upgrade by a non-admin.
+- unauthorized when the caller cannot perform the requested execution operation, such as add_worker, upgrade, or delete_sandbox by a non-admin.
 - resource_not_found when the named DAG, DAG-run, or step does not exist. A misspelled stored-DAG name carries close existing names under details.didYouMean.
-- conflict when every coordinator runs an earlier Dagu release without worker invites or refuses to create one, when a singleton run is already running or queued, when a DAG with a restart_policy has an active run, when the step to decide is not waiting for a person, when a step whose chat does not wait gets send_message or end_chat, or when attemptId differs from the run's current attempt, which details.attemptId reports. upgrade returns conflict when this install cannot upgrade itself, with the reason in message, or while an upgrade runs.
+- conflict when every coordinator runs an earlier Dagu release without worker invites or refuses to create one, when a singleton run is already running or queued, when a DAG with a restart_policy has an active run, when the step to decide is not waiting for a person, when a step whose chat does not wait gets send_message or end_chat, or when attemptId differs from the run's current attempt, which details.attemptId reports. upgrade returns conflict when this install cannot upgrade itself, with the reason in message, or while an upgrade runs. stop_sandbox and delete_sandbox return conflict while a step or a shell uses the sandbox.
 - resource_unavailable when no coordinator is running or reachable, or the server lacks the peer token, for add_worker; resource_unavailable or internal_error for other runtime failures.
 - An add_worker error carries reason, a stable name such as no_coordinator, older_coordinator, coordinator_refused, coordinator_conflict, or retry_later, when the REST API gives one; after retry_later, call again shortly. Branch on reason, not message.`,
 		},
