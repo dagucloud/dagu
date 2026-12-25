@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/cmn/buildenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/mailer/oauthconfig"
+	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -1573,6 +1575,9 @@ func (s *dagBuildState) validateResult() {
 	s.errs = append(s.errs, validateAgentRunSteps(s.result)...)
 }
 
+// capturePresolvedBuildEnv keeps the resolved env entries for a rebuild. They
+// are stored with a run, so an entry that holds the value of an env secret is
+// left out. A rebuild reads its variable again, as the secret does.
 func (s *dagBuildState) capturePresolvedBuildEnv() {
 	if s.ctx.opts.Has(buildFlagNoEval) {
 		return
@@ -1580,6 +1585,13 @@ func (s *dagBuildState) capturePresolvedBuildEnv() {
 	if len(s.ctx.envScope.buildEnv) > 0 {
 		s.result.PresolvedBuildEnv = maps.Clone(s.ctx.envScope.buildEnv)
 	}
+	if len(s.result.PresolvedBuildEnv) == 0 {
+		return
+	}
+	// A secret reads the env of the DAG before that of the process.
+	scope := s.ctx.envScope.scope.WithEntries(buildenv.ToMap(s.result.Env), cmnvalue.EnvSourceDAGEnv)
+	secrets := masking.NewValueMasker(slices.Collect(maps.Values(s.envSecretMasks(scope))))
+	maps.DeleteFunc(s.result.PresolvedBuildEnv, func(_, value string) bool { return secrets.Matches(value) })
 }
 
 func (s *dagBuildState) keepGivenParams() {
