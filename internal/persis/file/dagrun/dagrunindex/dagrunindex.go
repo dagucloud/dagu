@@ -146,6 +146,12 @@ func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry)
 	}
 
 	value, err, _ := dayLoadGroup.Do(dayLoadKey(batchID, dayDir, runDirs), func() (any, error) {
+		// The runs that the index does not name are read once for the live
+		// lists of the batch as well.
+		day := UpdateForDay(ctx, dayDir, dagRunDirs)
+		if entries, ok := day.checkedEntries(runDirs); ok {
+			return dayLoadResult{entries: entries, fromIndex: day.fromIndex}, nil
+		}
 		return load()
 	})
 	if err != nil {
@@ -174,9 +180,12 @@ func dayLoadKey(batchID uint64, dayDir string, runDirs []os.DirEntry) string {
 type DayEntries struct {
 	dayDir string
 	// indexed are the entries of the index, checked against disk when looked
-	// up, and read are those of the runs read from disk.
+	// up, and read are those of the runs read from disk, nil when they could
+	// not be read.
 	indexed map[string]Entry
 	read    map[string]Entry
+	// fromIndex reports whether the index holds the finished runs.
+	fromIndex bool
 }
 
 // dayUpdateGroup shares an UpdateForDay among the calls of a list-read batch.
@@ -198,7 +207,7 @@ func UpdateForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry) 
 	})
 
 	update := func() *DayEntries {
-		day := &DayEntries{dayDir: dayDir, indexed: make(map[string]Entry), read: make(map[string]Entry)}
+		day := &DayEntries{dayDir: dayDir, indexed: make(map[string]Entry)}
 		if idx, err := readIndex(filepath.Join(dayDir, IndexFileName)); err == nil {
 			listed := make(map[string]struct{}, len(runDirs))
 			for _, runDir := range runDirs {
@@ -215,11 +224,13 @@ func UpdateForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry) 
 		// The other entries of the index are kept unchecked, as every use of
 		// an index entry checks it against disk. Counted as the whole index,
 		// they get the index written only once a run finished since.
-		entries, _, err := rebuildForDay(dayDir, runDirs, day.indexed, len(day.indexed))
+		entries, fromIndex, err := rebuildForDay(dayDir, runDirs, day.indexed, len(day.indexed))
 		if err != nil {
 			// The runs not in the index then list from their status files.
 			return day
 		}
+		day.read = make(map[string]Entry)
+		day.fromIndex = fromIndex
 		for _, entry := range entries {
 			if _, ok := day.indexed[entry.DagRunDir]; !ok {
 				day.read[entry.DagRunDir] = entry
@@ -246,6 +257,26 @@ func (d *DayEntries) Lookup(runDir string) (Entry, bool) {
 	}
 	entry, ok := d.indexed[runDir]
 	return entry, ok && entryMatchesDisk(d.dayDir, entry)
+}
+
+// checkedEntries returns the entries of the runs runDirs, or false when the
+// runs could not be read or an entry of the index no longer matches disk.
+func (d *DayEntries) checkedEntries(runDirs []os.DirEntry) ([]Entry, bool) {
+	if d.read == nil {
+		return nil, false
+	}
+	entries := make([]Entry, 0, len(runDirs))
+	for _, runDir := range runDirs {
+		if entry, ok := d.read[runDir.Name()]; ok {
+			entries = append(entries, entry)
+		} else if entry, ok := d.indexed[runDir.Name()]; ok {
+			if !entryMatchesDisk(d.dayDir, entry) {
+				return nil, false
+			}
+			entries = append(entries, entry)
+		}
+	}
+	return entries, true
 }
 
 // awaitsAutoRetry reports whether the run of entry failed with automatic
