@@ -82,6 +82,14 @@ type Client interface {
 	// time, until ctx ends or no coordinator is left to send them.
 	WatchScreens(ctx context.Context, req *coordinatorv1.WatchScreensRequest, show func(*coordinatorv1.ScreenFrame) error) error
 
+	// CallSandbox makes a call of the server to the named sandboxes of the
+	// host of a worker, and returns its stream once the worker took it.
+	CallSandbox(ctx context.Context, call *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error)
+
+	// AnswerSandboxTo opens the stream of the worker to the coordinator
+	// that holds the call of ticket.
+	AnswerSandboxTo(ctx context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error)
+
 	// StreamLogs returns a log streaming client for sending logs to the coordinator
 	StreamLogs(ctx context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error)
 
@@ -1446,6 +1454,9 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	}
 	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
 		worker.Environment = other.Environment
+	}
+	if worker.SandboxHost == nil {
+		worker.SandboxHost = other.SandboxHost
 	}
 	// Only a coordinator with namespaces on reports it.
 	worker.DefaultNamespaceOnly = worker.DefaultNamespaceOnly || other.DefaultNamespaceOnly

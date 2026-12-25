@@ -278,6 +278,22 @@ func MachineSampleToProto(sample *dispatch.MachineSample) *coordinatorv1.Machine
 	return out
 }
 
+// ProtoToSandboxHost converts a worker's sandbox host to the domain shape.
+func ProtoToSandboxHost(host *coordinatorv1.SandboxHost) *dispatch.SandboxHost {
+	if host == nil {
+		return nil
+	}
+	return &dispatch.SandboxHost{ID: host.Id, Name: host.Name, Ready: host.Ready}
+}
+
+// SandboxHostToProto converts a worker's sandbox host to the wire shape.
+func SandboxHostToProto(host *dispatch.SandboxHost) *coordinatorv1.SandboxHost {
+	if host == nil {
+		return nil
+	}
+	return &coordinatorv1.SandboxHost{Id: host.ID, Name: host.Name, Ready: host.Ready}
+}
+
 // ProtoToMachineSample converts a worker's machine sample to the domain
 // shape.
 func ProtoToMachineSample(sample *coordinatorv1.MachineSample) *dispatch.MachineSample {

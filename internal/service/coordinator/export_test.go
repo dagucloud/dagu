@@ -110,6 +110,12 @@ func SetSkillFilesTimeoutForTest(files runctx.SkillFiles, timeout time.Duration)
 	files.(*skillFiles).timeout = timeout
 }
 
+// SetSandboxCallWaitForTest sets how long a sandbox call of h waits for its
+// worker.
+func SetSandboxCallWaitForTest(h *Handler, wait time.Duration) {
+	h.sandboxCallWait = wait
+}
+
 // SetRelayOpenTimeoutForTest sets how long a model relay stream may take to
 // send its open message.
 func SetRelayOpenTimeoutForTest(h *Handler, timeout time.Duration) {

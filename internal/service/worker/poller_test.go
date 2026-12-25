@@ -554,3 +554,11 @@ func (*mockCoordinatorCli) SendScreenTo(context.Context, *coordinatorv1.ScreenWa
 func (*mockCoordinatorCli) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
 	return nil
 }
+
+func (*mockCoordinatorCli) CallSandbox(context.Context, *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
+	return nil, nil
+}
+
+func (*mockCoordinatorCli) AnswerSandboxTo(context.Context, *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error) {
+	return nil, nil
+}
