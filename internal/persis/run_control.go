@@ -116,7 +116,8 @@ func (r *DAGRunRepository) SubmitStepCommand(
 			return ir.CommandAnswer{}, ringErr
 		}
 		awaitUnlock(ctx, log)
-		status, err := attempt.ReadStatusUncached(ctx)
+		// The answer can be there when ctx ends.
+		status, err := attempt.ReadStatusUncached(context.WithoutCancel(ctx))
 		if err == nil {
 			for _, answer := range status.Answers {
 				if answer.ID == cmd.ID {
