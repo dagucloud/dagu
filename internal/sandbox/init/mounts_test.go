@@ -87,6 +87,11 @@ func TestSharesRefuse(t *testing.T) {
 		})
 		assert.Error(t, err, "%+v", share)
 	}
+	_, err := s.enter([]wire.Share{{Name: "1", Path: work}}, dir, []string{"elsewhere"}, func() error {
+		t.Error("the command with an excluded path in no share started")
+		return errors.New("started")
+	})
+	assert.ErrorContains(t, err, "lies in no share")
 	assert.NoDirExists(t, work)
 	assert.NoDirExists(t, filepath.Join(dir, "elsewhere", "work"), "a folder was made through a link")
 }
@@ -97,8 +102,9 @@ func TestBindExcludedRefuses(t *testing.T) {
 	dir, keep := tempDir(t), tempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "file"), nil, 0o600))
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(dir, "link")))
+	root := rootDir(t)
 	for _, entry := range []string{"file", "link"} {
-		assert.ErrorContains(t, bindExcluded(keep, dir, []string{entry}), "is a file or a symbolic link", entry)
+		assert.ErrorContains(t, bindExcluded(root, keep, dir, []string{entry}), "is a file or a symbolic link", entry)
 	}
 	kept, err := os.ReadDir(keep)
 	require.NoError(t, err)
@@ -213,8 +219,21 @@ func hiddenShares(t *testing.T, root string) (*shares, func(name string) string)
 	require.NoError(t, unix.Mount("tmpfs", root, "tmpfs", 0, ""))
 	s := newShares(root, filepath.Join(filepath.Dir(root), "keep"))
 	require.NoError(t, s.hide())
-	t.Cleanup(func() { closeFD(s.fd) })
+	t.Cleanup(func() {
+		for _, fd := range []int{s.stage, s.fd, s.slots} {
+			closeFD(fd)
+		}
+	})
 	return s, func(name string) string { return filepath.Join(fdPath(s.fd), name) }
+}
+
+// rootDir returns the root folder as O_PATH.
+func rootDir(t *testing.T) int {
+	t.Helper()
+	fd, err := openDir("/", false)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeFD(fd) })
+	return fd
 }
 
 // mountCount returns how many mounts the namespace of the calling thread
@@ -256,10 +275,11 @@ func TestShares(t *testing.T) {
 	// A file in a folder of its own, as the VM on a Mac shares a file.
 	require.NoError(t, os.Mkdir(host("file1"), 0o755))
 	require.NoError(t, os.WriteFile(host("file1/file"), nil, 0o600))
-	// The same folder under another name, and a folder below it.
+	// The same folder under another name, and a folder below it. Init finds
+	// the shares on the stage.
 	for name, source := range map[string]string{"same": "1", "below": "1/out"} {
 		require.NoError(t, os.Mkdir(host(name), 0o755))
-		require.NoError(t, unix.Mount(host(source), host(name), "", unix.MS_BIND, ""))
+		require.NoError(t, s.onStage(func() error { return unix.Mount(host(source), host(name), "", unix.MS_BIND, "") }))
 	}
 	require.NoError(t, os.Mkdir(host("other"), 0o755))
 	require.NoError(t, os.WriteFile(host("other/secret"), nil, 0o600))
@@ -488,7 +508,7 @@ func TestSharesRemoved(t *testing.T) {
 			require.NoError(t, os.WriteFile(removed, nil, 0o600))
 			require.NoError(t, os.WriteFile(host(name), nil, 0o600))
 		}
-		require.NoError(t, unix.Mount(removed, host(name), "", unix.MS_BIND, ""))
+		require.NoError(t, s.onStage(func() error { return unix.Mount(removed, host(name), "", unix.MS_BIND, "") }))
 		require.NoError(t, os.Remove(removed))
 		_, err := s.enter([]wire.Share{{Name: name, Path: filepath.Join(sandbox, "work", name)}}, "", nil, func() error {
 			t.Error("the command started")
@@ -506,9 +526,9 @@ func TestBindExcluded(t *testing.T) {
 	if !inPrivateMounts(t) {
 		return
 	}
-	root := fileSystem(t)
-	keep := filepath.Join(root, "keep")
-	work, other := filepath.Join(root, "work"), filepath.Join(root, "other")
+	dir := fileSystem(t)
+	keep, root := filepath.Join(dir, "keep"), rootDir(t)
+	work, other := filepath.Join(dir, "work"), filepath.Join(dir, "other")
 	for _, dir := range []string{work, other} {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "node_modules"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "node_modules", "host"), nil, 0o600))
@@ -517,17 +537,17 @@ func TestBindExcluded(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = host.Close() }()
 
-	require.NoError(t, bindExcluded(keep, work, []string{"node_modules"}))
+	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
 	assert.NoFileExists(t, filepath.Join(work, "node_modules", "host"))
 	require.NoError(t, os.WriteFile(filepath.Join(work, "node_modules", "left"), nil, 0o600))
 	names, err := host.Readdirnames(-1)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"host"}, names, "the host's folder changed")
 
-	require.NoError(t, bindExcluded(keep, other, []string{"node_modules"}))
+	require.NoError(t, bindExcluded(root, keep, other, []string{"node_modules"}))
 	assert.NoFileExists(t, filepath.Join(other, "node_modules", "left"))
 
 	require.NoError(t, unix.Unmount(filepath.Join(work, "node_modules"), 0))
-	require.NoError(t, bindExcluded(keep, work, []string{"node_modules"}))
+	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
 	assert.FileExists(t, filepath.Join(work, "node_modules", "left"))
 }
