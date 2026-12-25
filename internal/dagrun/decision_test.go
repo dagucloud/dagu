@@ -139,7 +139,7 @@ func TestDecideRefusals(t *testing.T) {
 		{"HumanTask", dagrun.OutcomeApproved, ir.Node{Step: ir.Step{HumanTask: task}}, nil, "requires the human-task completion API"},
 		{"NoHumanTask", dagrun.OutcomeCompleted, ir.Node{Step: ir.Step{Approval: &ir.ApprovalConfig{}}}, nil, "is not a human task"},
 		{"NoGate", dagrun.OutcomeRejected, ir.Node{}, nil, "does not have approval configuration"},
-		{"OnHold", dagrun.OutcomeRejected, ir.Node{Step: ir.Step{Approval: &ir.ApprovalConfig{}}, Hold: &ir.StepHold{}}, nil, "is on hold"},
+		{"OnHold", dagrun.OutcomeRejected, ir.Node{Status: ir.NodeOnHold, Step: ir.Step{Approval: &ir.ApprovalConfig{}}}, nil, "is not waiting for approval (status: on_hold)"},
 		{"Chat", dagrun.OutcomeApproved, ir.Node{Step: ir.Step{Approval: &ir.ApprovalConfig{}, Chat: true}}, nil, "end its chat"},
 		{"NoPushBack", dagrun.OutcomePushedBack, ir.Node{Step: ir.Step{HumanTask: task}}, nil, "does not declare with.push_back"},
 		{"InputSize", dagrun.OutcomePushedBack, ir.Node{Step: ir.Step{Approval: &ir.ApprovalConfig{}}},

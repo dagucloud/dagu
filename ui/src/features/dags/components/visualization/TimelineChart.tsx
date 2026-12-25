@@ -149,6 +149,10 @@ const statusColors: Record<NodeStatus, { bg: string; border: string }> = {
     bg: 'var(--status-warning)',
     border: 'var(--status-warning)',
   },
+  [NodeStatus.OnHold]: {
+    bg: 'var(--status-hold)',
+    border: 'var(--status-hold)',
+  },
   [NodeStatus.Rejected]: {
     bg: 'var(--status-error)',
     border: 'var(--status-error)',

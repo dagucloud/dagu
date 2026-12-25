@@ -577,7 +577,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual
-// action. A run keeps the waiting status for a moment after its last human task
+// action or is on hold. A run keeps the waiting status for a moment after its last human task
 // is answered, until the retry that resumes it is queued, and over that window
 // no step is waiting and the run resumes without an operator. In a run that
 // waits for a worker, a waiting step that calls a sub DAG-run does not count: it
@@ -585,7 +585,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 func hasWaitingStep(run daguapi.DAGRunDetails, forWorker bool) bool {
 	return slices.ContainsFunc(run.Nodes, func(node daguapi.Node) bool {
 		calls := node.SubRuns != nil && len(*node.SubRuns) > 0
-		return node.Status == daguapi.NodeStatusWaiting && (!forWorker || !calls)
+		return ir.NodeStatus(node.Status).IsWaiting() && (!forWorker || !calls)
 	})
 }
 

@@ -2356,7 +2356,7 @@ func (h *Handler) waitAgain(
 	}
 	// The action took a step out of waiting. A step that does not wait tells
 	// the scheduler that the resume is still owed.
-	step := slices.IndexFunc(acted.Nodes, func(node *ir.Node) bool { return node != nil && node.Status != ir.NodeWaiting })
+	step := slices.IndexFunc(acted.Nodes, func(node *ir.Node) bool { return node != nil && !node.Status.IsWaiting() })
 	if step < 0 {
 		return nil, nil
 	}
@@ -5296,7 +5296,7 @@ func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time)
 			continue
 		}
 		switch node.Status {
-		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
+		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
 			failed := *node
 			failed.Status = ir.NodeFailed
 			failed.FinishedAt = finishedAt

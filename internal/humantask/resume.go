@@ -223,9 +223,6 @@ func findNodeByID(nodes []*ir.Node, stepID string) (*ir.Node, error) {
 	if found.Step.HumanTask == nil {
 		return nil, errorf(ErrorNotFound, "step %q is not a human task", stepID)
 	}
-	if found.Hold != nil {
-		return nil, errorf(ErrorConflict, "human task step %q is on hold; release it first", stepID)
-	}
 	return found, nil
 }
 
@@ -247,7 +244,7 @@ func hasWaitingNodes(nodes []*ir.Node) bool {
 func countWaitingNodes(nodes []*ir.Node) int {
 	count := 0
 	for _, node := range nodes {
-		if node != nil && node.Status == ir.NodeWaiting {
+		if node != nil && node.Status.IsWaiting() {
 			count++
 		}
 	}
@@ -279,7 +276,7 @@ func hasCompletedHumanTask(nodes []*ir.Node) bool {
 
 func hasWaitingHumanTask(nodes []*ir.Node) bool {
 	for _, node := range nodes {
-		if node != nil && node.Status == ir.NodeWaiting && node.Step.HumanTask != nil && node.Hold == nil {
+		if node != nil && node.Status == ir.NodeWaiting && node.Step.HumanTask != nil {
 			return true
 		}
 	}

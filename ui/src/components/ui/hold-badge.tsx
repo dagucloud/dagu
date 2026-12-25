@@ -16,7 +16,7 @@ export function HoldBadge({
   const { ts } = useI18n();
   if (!node.hold) return null;
   return (
-    <Badge variant="info" size="sm" title={holdText(node, ts)}>
+    <Badge variant="hold" size="sm" title={holdText(node, ts)}>
       <Hand aria-hidden="true" />
       {holdText({ status: node.status }, ts)}
     </Badge>

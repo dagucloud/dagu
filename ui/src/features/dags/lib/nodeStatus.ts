@@ -29,6 +29,8 @@ function nodeStatusLabel(status: NodeStatus): NodeStatusLabel {
       return NodeStatusLabel.rejected;
     case NodeStatus.Retrying:
       return NodeStatusLabel.retrying;
+    case NodeStatus.OnHold:
+      return NodeStatusLabel.on_hold;
   }
   const exhaustive: never = status;
   return exhaustive;

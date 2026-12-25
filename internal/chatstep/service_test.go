@@ -278,7 +278,7 @@ func TestHoldMeetsPark(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			nodes := chatNodes(nil)
-			nodes[0].Hold = &ir.StepHold{By: "bob", At: "2026-12-20T00:00:00Z"}
+			nodes[0].Status, nodes[0].Hold = ir.NodeOnHold, &ir.StepHold{By: "bob", At: "2026-12-20T00:00:00Z"}
 			f.writeParkingRun(t, nodes)
 			step := planStep
 			if held {
@@ -297,7 +297,7 @@ func TestHoldMeetsPark(t *testing.T) {
 			assert.Equal(t, !held, result.Resumed)
 			require.Len(t, f.audits, 1)
 			if held {
-				assert.Equal(t, ir.NodeWaiting, plan.Status)
+				assert.Equal(t, ir.NodeOnHold, plan.Status)
 				assert.Equal(t, "bob", plan.Hold.By)
 				assert.Equal(t, "alice", next.Hold.By)
 				assert.Empty(t, f.resumer.calls)

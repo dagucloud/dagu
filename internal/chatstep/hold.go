@@ -161,7 +161,7 @@ func holdAction(cmd dagrun.Command, held bool) action {
 			if refusal != "" {
 				return errHoldStarted
 			}
-			if node.Hold != nil && hold == nil && node.Status == ir.NodeWaiting {
+			if hold == nil && node.Status == ir.NodeOnHold {
 				node.Status = ir.NodeNotStarted
 			}
 			node.Hold = hold

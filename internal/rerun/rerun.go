@@ -257,10 +257,11 @@ func Refusals(ctx context.Context, run *ir.DAGRunStatus) map[string]Refusal {
 }
 
 // CanContinue reports whether a run that waits has something to do: no step waits
-// for a person anymore, or a step can start while others wait. A step with build
-// inputs, or of an agent DAG, does not count as long as another step waits.
+// for a person or is on hold anymore, or a step can start while others wait. A step
+// with build inputs, or of an agent DAG, does not count as long as another step
+// waits.
 func CanContinue(run *ir.DAGRunStatus) bool {
-	if !slices.ContainsFunc(run.Nodes, func(node *ir.Node) bool { return node != nil && node.Status == ir.NodeWaiting }) {
+	if !slices.ContainsFunc(run.Nodes, func(node *ir.Node) bool { return node != nil && node.Status.IsWaiting() }) {
 		return true
 	}
 	plan, err := viewOf(run).plan()

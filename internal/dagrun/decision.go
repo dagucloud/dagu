@@ -109,8 +109,6 @@ func (d Decision) check(node *ir.Node) error {
 		return refuseDecision("step %s is not a human task", name)
 	case !task && node.Step.Approval == nil:
 		return refuseDecision("manual step is not an approval: step %s does not have approval configuration", name)
-	case node.Hold != nil:
-		return refuseDecision("step is on hold; release it first: step %s", name)
 	case ChatWaiting(node):
 		// The approval gate of a chat step opens when its chat ends.
 		return refuseDecision("chat step waits for a message; end its chat before its approval: step %s", name)

@@ -191,7 +191,7 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 		// Rejected nodes should not allow dependents to continue
 		return false
 
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
 		// Unexpected state
 		logger.Error(ctx, "Unexpected node status",
 			tag.Status(s.String()),
@@ -1544,7 +1544,7 @@ func (n *Node) Cancel() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	status := n.Status()
-	if status == ir.NodeRunning || status == ir.NodeWaiting {
+	if status == ir.NodeRunning || status.IsWaiting() {
 		n.SetStatus(ir.NodeAborted)
 	}
 }
@@ -1623,8 +1623,8 @@ func (n *Node) showBlocked(state stepState) {
 	switch state.blockedBy {
 	case outcomeNone, outcomeWaiting, outcomePassed:
 		if state.held {
-			n.SetStatus(ir.NodeWaiting)
-		} else if !state.started && n.Status() == ir.NodeWaiting {
+			n.SetStatus(ir.NodeOnHold)
+		} else if n.Status() == ir.NodeOnHold {
 			n.SetStatus(ir.NodeNotStarted)
 		}
 		return

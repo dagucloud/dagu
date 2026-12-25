@@ -55,6 +55,7 @@ const NODE_STATUS_CONFIG: NodeStatusConfig[] = [
   { key: NodeStatusLabel.skipped, colorClass: 'bg-[var(--status-neutral)]' },
   { key: NodeStatusLabel.aborted, colorClass: 'bg-[var(--status-aborted)]' },
   { key: NodeStatusLabel.waiting, colorClass: 'bg-[var(--status-warning)]' },
+  { key: NodeStatusLabel.on_hold, colorClass: 'bg-[var(--status-hold)]' },
   { key: NodeStatusLabel.rejected, colorClass: 'bg-[var(--status-error)]' },
 ];
 

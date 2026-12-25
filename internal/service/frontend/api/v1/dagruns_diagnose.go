@@ -230,7 +230,7 @@ func ranUnsuccessfully(node *ir.Node) bool {
 		return false
 	}
 	switch node.Status {
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting,
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold,
 		ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded:
 		return false
 	case ir.NodeFailed, ir.NodeRejected:

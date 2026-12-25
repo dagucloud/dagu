@@ -28,7 +28,7 @@ func (a *Agent) keepsFiles() bool {
 	}
 	return target.Status == ir.Waiting || (target.Status == ir.Queued && target.Resume) ||
 		slices.ContainsFunc(target.Nodes, func(node *ir.Node) bool {
-			return node != nil && node.Status == ir.NodeWaiting
+			return node != nil && node.Status.IsWaiting()
 		})
 }
 

@@ -18882,7 +18882,10 @@ components:
           description: "Error of the failed step or the run, shortened; set on attention runs"
         waitingStep:
           type: string
-          description: "First step that waits, on a waiting run; absent when no step does, as while a resume is pending"
+          description: "First step that waits for a person, or else the first on hold, on a waiting run; absent when there is none, as while a resume is pending"
+        onHold:
+          type: boolean
+          description: "True when waitingStep is on hold: the run waits for no answer, but for a user to release the step"
         queue:
           type: string
           description: "Queue the run runs or waits in; set on active runs"
@@ -22507,7 +22510,7 @@ components:
 
     NodeStatus:
       type: integer
-      enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+      enum: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       x-enum-varnames:
         - "NotStarted"
         - "Running"
@@ -22519,6 +22522,7 @@ components:
         - "Waiting"
         - "Rejected"
         - "Retrying"
+        - "OnHold"
       description: |
         Numeric status code indicating current node state:
         0: "Not started"
@@ -22531,12 +22535,15 @@ components:
         7: "Waiting for manual action"
         8: "Rejected"
         9: "Retrying"
+        10: "On hold until a user releases it"
 
     UpdateStepStatusRequest:
       type: object
       properties:
         status:
-          $ref: "#/components/schemas/NodeStatus"
+          allOf:
+            - $ref: "#/components/schemas/NodeStatus"
+          description: "Status to give the step. 10 (on hold) is refused: the hold endpoint holds a step."
         outputs:
           type: object
           description: |
@@ -22566,6 +22573,7 @@ components:
         - "waiting"
         - "rejected"
         - "retrying"
+        - "on_hold"
 
     SchedulerStatusResponse:
       type: object
@@ -24330,7 +24338,7 @@ components:
         hold:
           allOf:
             - $ref: "#/components/schemas/StepHold"
-          description: "Set while a user holds the step. A step that waits with it is on hold. One that has not started will be, once the DAG-run reaches it."
+          description: "Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry."
         doneCount:
           type: integer
           description: "Number of successful completions for repeating steps"

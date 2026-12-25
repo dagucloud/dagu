@@ -49,25 +49,26 @@ export function getManualActionState(dagRun?: DAGRun): ManualActionState {
     };
   }
 
-  // A step on hold has not started to wait for its task, approval, or chat.
-  const waits = (node: DAGRunNode) =>
-    node.status === NodeStatus.Waiting && !node.hold;
   // A chat step's approval gate opens once its chat ends.
   const waitingChatNodes = dagRun.nodes.filter(
-    (node) => waits(node) && talksWithPerson(node.step) && !node.chat?.endedAt
+    (node) =>
+      node.status === NodeStatus.Waiting &&
+      talksWithPerson(node.step) &&
+      !node.chat?.endedAt
   );
   const waitingApprovalNodes = dagRun.nodes.filter(
     (node) =>
-      waits(node) &&
+      node.status === NodeStatus.Waiting &&
       node.step.approval !== undefined &&
       !waitingChatNodes.includes(node)
   );
   const waitingHumanTaskNodes = dagRun.nodes.filter(
-    (node) => waits(node) && node.step.humanTask !== undefined
+    (node) =>
+      node.status === NodeStatus.Waiting && node.step.humanTask !== undefined
   );
   const waitingSubRunNodes = dagRun.nodes.filter(
     (node) =>
-      waits(node) &&
+      node.status === NodeStatus.Waiting &&
       node.step.approval === undefined &&
       node.step.humanTask === undefined &&
       !talksWithPerson(node.step) &&

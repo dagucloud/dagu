@@ -545,7 +545,7 @@ func resumeOwed(status *ir.DAGRunStatus, watch dagrun.ResumeWatch) bool {
 		return false
 	}
 	node, err := status.NodeByName(watch.Step)
-	return err == nil && node.Status != ir.NodeWaiting && (!watch.WhenReady || rerun.CanContinue(status))
+	return err == nil && !node.Status.IsWaiting() && (!watch.WhenReady || rerun.CanContinue(status))
 }
 
 // ignoreStale drops the error of a run that changed since it was read, which

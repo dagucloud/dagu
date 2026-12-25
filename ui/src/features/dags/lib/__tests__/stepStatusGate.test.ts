@@ -203,7 +203,7 @@ describe('stepHoldAction', () => {
     expect(of(next)).toBe('hold');
     expect(of(next, { status: Status.Waiting })).toBe('hold');
     expect(of({ ...next, hold })).toBe('release');
-    expect(of({ ...node(NodeStatus.Waiting), hold })).toBe('release');
+    expect(of({ ...node(NodeStatus.OnHold), hold })).toBe('release');
   });
 
   it('offers nothing where the server refuses', () => {

@@ -9,6 +9,7 @@ export type StatusTone =
   | 'error'
   | 'running'
   | 'warning'
+  | 'hold'
   | 'aborted'
   | 'neutral';
 
@@ -48,6 +49,8 @@ export function statusTone(
     case NodeStatus.PartialSuccess:
     case NodeStatus.Waiting:
       return 'warning';
+    case NodeStatus.OnHold:
+      return 'hold';
     case Status.Aborted:
     case NodeStatus.Aborted:
       return 'aborted';
@@ -85,6 +88,15 @@ const TONE_CLASSES: Record<StatusTone, ToneClasses> = {
     ring: 'ring-[var(--status-warning)]',
     stroke: 'stroke-[var(--status-warning)]',
     bg: 'bg-[var(--status-warning)]/10',
+  },
+  // Yellow text has no contrast on a light surface, so the text has its own
+  // token, and a light tint would look white.
+  hold: {
+    dot: 'bg-[var(--status-hold)]',
+    text: 'text-[var(--status-hold-text)]',
+    ring: 'ring-[var(--status-hold)]',
+    stroke: 'stroke-[var(--status-hold)]',
+    bg: 'bg-[var(--status-hold)]/25',
   },
   aborted: {
     dot: 'bg-[var(--status-aborted)]',
@@ -139,6 +151,7 @@ export const GRAPH_TONE_COLORS: Record<
     error: '#c8382f',
     running: '#5d4fe0',
     warning: '#9a5d0b',
+    hold: '#eec200',
     aborted: '#a8208a',
     neutral: '#80808b',
   },
@@ -147,6 +160,7 @@ export const GRAPH_TONE_COLORS: Record<
     error: '#ef5350',
     running: '#a89ff8',
     warning: '#d9a03c',
+    hold: '#ffe83d',
     aborted: '#e57ac8',
     neutral: '#8a8d99',
   },

@@ -101,6 +101,7 @@ const GRAPH_STATUS_TONES: Record<string, StatusTone> = {
   skipped: 'neutral',
   partial: 'warning',
   waiting: 'warning',
+  hold: 'hold',
   rejected: 'error',
 };
 
@@ -116,6 +117,8 @@ function graphStatusStrokes(isDarkMode: boolean): [string, string][] {
 // Statuses that keep the plain card fill instead of a tint.
 const GRAPH_UNTINTED_CLASSES = new Set(['none', 'skipped']);
 const GRAPH_STATUS_TINT = 0.1;
+// A tenth of yellow looks white.
+const GRAPH_HOLD_TINT = 0.2;
 const GRAPH_NODE_STROKE_WIDTH = '2px';
 const GRAPH_NODE_CORNER_RADIUS = '6';
 
@@ -459,7 +462,11 @@ function Graph({
     graphStatusStrokes(isDarkMode).forEach(([className, stroke]) => {
       const fill = GRAPH_UNTINTED_CLASSES.has(className)
         ? nodeFill
-        : mixHexColors(stroke, nodeFill, GRAPH_STATUS_TINT);
+        : mixHexColors(
+            stroke,
+            nodeFill,
+            className === 'hold' ? GRAPH_HOLD_TINT : GRAPH_STATUS_TINT
+          );
       dat.push(
         `classDef ${className} color:${nodeColor},fill:${fill},stroke:${stroke},stroke-width:${GRAPH_NODE_STROKE_WIDTH}`
       );
@@ -931,6 +938,8 @@ function fallbackStatusBorderClassName(status: NodeStatus): string {
     case NodeStatus.Waiting:
     case NodeStatus.PartialSuccess:
       return 'border-l-4 border-l-warning';
+    case NodeStatus.OnHold:
+      return 'border-l-4 border-l-[var(--status-hold)]';
     case NodeStatus.Failed:
     case NodeStatus.Rejected:
       return 'border-l-4 border-l-destructive';
@@ -951,6 +960,8 @@ function fallbackStatusDotClassName(status: NodeStatus): string {
     case NodeStatus.Waiting:
     case NodeStatus.PartialSuccess:
       return 'bg-warning';
+    case NodeStatus.OnHold:
+      return 'bg-[var(--status-hold)]';
     case NodeStatus.Failed:
     case NodeStatus.Rejected:
       return 'bg-destructive';
@@ -974,5 +985,6 @@ const graphStatusMap: Record<NodeStatus, string> = {
   [NodeStatus.Skipped]: ':::skipped',
   [NodeStatus.PartialSuccess]: ':::partial',
   [NodeStatus.Waiting]: ':::waiting',
+  [NodeStatus.OnHold]: ':::hold',
   [NodeStatus.Rejected]: ':::rejected',
 };

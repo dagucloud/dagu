@@ -445,7 +445,7 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 
 		if handlerNode != nil {
 			// Set DAG_WAITING_STEPS environment variable
-			waitingSteps := strings.Join(plan.StepNames(ir.NodeWaiting), ",")
+			waitingSteps := strings.Join(plan.StepNames(ir.NodeWaiting, ir.NodeOnHold), ",")
 
 			logger.Info(handlerCtx, "Executing onWait handler",
 				slog.String("waitingSteps", waitingSteps),
@@ -2016,7 +2016,7 @@ func nodeOutcome(ctx context.Context, node *Node) stepOutcome {
 		return outcomeRejected
 	case ir.NodeWaiting:
 		return outcomeWaiting
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeOnHold:
 		return outcomeNone
 	}
 	return outcomeNone
@@ -2329,7 +2329,7 @@ func (r *Runner) countEnd(status ir.NodeStatus, n int) {
 		r.metrics.skippedNodes += n
 	case ir.NodeAborted:
 		r.metrics.canceledNodes += n
-	case ir.NodeWaiting, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
+	case ir.NodeWaiting, ir.NodeOnHold, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
 		// Waiting nodes are counted when they complete after manual input.
 		// NotStarted/Running should not happen at this point.
 	}
