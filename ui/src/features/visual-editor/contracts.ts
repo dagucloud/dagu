@@ -105,6 +105,8 @@ export interface DagDocModel {
   hasLLM: boolean;
   /** The DAG-level keys that model steps inherit, when document 0 has any. */
   modelDefaults?: ModelDefaults;
+  /** The DAG-level `sandbox` as a plain value, when document 0 has the key. */
+  sandbox?: unknown;
   stepsForm: StepsForm;
   steps: StepView[];
   handlers: StepView[];
