@@ -899,3 +899,56 @@ func TestTryLoadForDay_SharesTheLoadAfterItsCallerEnds(t *testing.T) {
 		time.Sleep(2 * time.Second)
 	})
 }
+
+// A load that the end of its call stops saves the finished runs it read
+// beside those the index held, so each later load reads only the rest, and
+// the day ends with the entries of a load that never stopped. A run read by a
+// stopped load is then changed behind the index, so a later load that read it
+// again would list the change.
+func TestTryLoadForDay_ContinuesAStoppedLoad(t *testing.T) {
+	dayDir := t.TempDir()
+	createDayDir(t, dayDir, 20, ir.Succeeded)
+	dirs := readDayDir(t, dayDir)
+	want, _, err := TryLoadForDay(t.Context(), dayDir, dirs)
+	require.NoError(t, err)
+	DeleteIndex(dayDir)
+
+	// stoppedLoad reads the runs at indexes, in that order, and then ends
+	// its call.
+	stoppedLoad := func(indexes ...int) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		ctx = WithReadEach(ctx, func(ctx context.Context, _ int, read func(int) error) error {
+			for _, i := range indexes {
+				if err := read(i); err != nil {
+					return err
+				}
+			}
+			stop()
+			return ctx.Err()
+		})
+		_, _, err := TryLoadForDay(ctx, dayDir, dirs)
+		require.ErrorIs(t, err, context.Canceled)
+		for _, i := range indexes {
+			matches, err := filepath.Glob(filepath.Join(dayDir, dirs[i].Name(), "*", "status.jsonl"))
+			require.NoError(t, err)
+			require.Len(t, matches, 1)
+			info, err := os.Stat(matches[0])
+			require.NoError(t, err)
+			data, err := os.ReadFile(matches[0])
+			require.NoError(t, err)
+			// Same size and time, so the index still matches the run.
+			require.NoError(t, os.WriteFile(matches[0], bytes.ReplaceAll(data, []byte("env=prod"), []byte("env=read")), 0600))
+			require.NoError(t, os.Chtimes(matches[0], info.ModTime(), info.ModTime()))
+		}
+	}
+	// The oldest twelve, enough for an index, then five newer runs read
+	// before the load reaches those that the index holds.
+	stoppedLoad(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
+	stoppedLoad(19, 18, 17, 16, 15)
+
+	got, fromIndex, err := TryLoadForDay(t.Context(), dayDir, dirs)
+	require.NoError(t, err)
+	require.True(t, fromIndex)
+	require.Equal(t, want, got)
+}

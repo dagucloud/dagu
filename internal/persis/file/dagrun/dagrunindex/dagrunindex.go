@@ -136,7 +136,8 @@ type Entry struct {
 //   - (entries, false, nil) if entries were computed but no index was written (active runs or <10 runs)
 //   - (nil, false, nil) if the day has fewer than MinRunsForIndex runs
 //   - (nil, false, err) on unexpected I/O errors during rebuild, or when the
-//     ReadEach stops as ctx ends
+//     ReadEach stops as ctx ends, after the finished runs read so far are
+//     saved to the index
 func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry) ([]Entry, bool, error) {
 	runDirs := filterDAGRunDirs(dagRunDirs)
 	if len(runDirs) < MinRunsForIndex {
@@ -216,7 +217,8 @@ func RebuildForDay(dayDir string, dagRunDirs []os.DirEntry) ([]Entry, bool, erro
 // already validated against disk and reading status only for the runs those do
 // not cover, through readEach. Passing a nil cache scans everything.
 // indexedCount is how many entries the on-disk index holds, so an unchanged
-// terminal subset can be detected and the rewrite skipped.
+// terminal subset can be detected and the rewrite skipped. When ctx ends the
+// reads, it saves the finished runs read so far and returns the error of ctx.
 func rebuildForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry, cached map[string]Entry, indexedCount int, readEach ReadEach) ([]Entry, bool, error) {
 	runDirs := filterDAGRunDirs(dagRunDirs)
 	if len(runDirs) == 0 {
@@ -224,12 +226,17 @@ func rebuildForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry,
 	}
 
 	// Each run fills its own entry, so runs read at once keep their order. A
-	// run with no readable status leaves its entry empty.
+	// run with no readable status leaves its entry empty. Entries reused from
+	// the index are set first, so reads that stop midway still keep them.
 	entries := make([]Entry, len(runDirs))
-	err := readEach(ctx, len(runDirs), func(i int) error {
-		rd := runDirs[i]
+	for i, rd := range runDirs {
 		if cachedEntry, ok := cached[rd.Name()]; ok {
 			entries[i] = cachedEntry
+		}
+	}
+	err := readEach(ctx, len(runDirs), func(i int) error {
+		rd := runDirs[i]
+		if _, ok := cached[rd.Name()]; ok {
 			return nil
 		}
 
@@ -302,7 +309,8 @@ func rebuildForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry,
 		}
 		return nil
 	})
-	if err != nil {
+	stopped := err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err())
+	if err != nil && !stopped {
 		return nil, false, err
 	}
 	entries = slices.DeleteFunc(entries, func(entry Entry) bool { return entry.DagRunDir == "" })
@@ -318,6 +326,14 @@ func rebuildForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry,
 		} else if !entry.Status.IsActive() {
 			terminal = append(terminal, entry)
 		}
+	}
+	if stopped {
+		// One write and no more reads, so the call still ends at once. The
+		// next load reuses these entries and reads only the rest.
+		if len(terminal) > reused && len(terminal) >= MinRunsForIndex {
+			_ = writeIndex(dayDir, terminal)
+		}
+		return nil, false, err
 	}
 
 	// Persist the terminal subset. A day that still has active runs keeps an
