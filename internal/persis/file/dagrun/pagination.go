@@ -156,8 +156,9 @@ func (store *Store) listStatusesOrdered(
 
 // pageStatus returns the status that a page lists for an item, or nil when
 // its whole status cannot be read. An item beyond the page keeps a summary
-// it has, since no page lists it. A status read only because its run reached
-// the page stays out of cache, so the list keeps nothing between calls.
+// it has, since no page lists it. An item with no summary is read around the
+// cache, so a small page keeps nothing between calls. A whole status that
+// replaces a summary goes through the cache.
 func (store *Store) pageStatus(ctx context.Context, item dagRunListItem, beyondPage bool, cache *fileutil.Cache[*ir.DAGRunStatus]) *ir.DAGRunStatus {
 	if item.whole == nil || (beyondPage && item.Status != nil) {
 		return item.Status
