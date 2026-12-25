@@ -54,7 +54,7 @@ const TERMINAL_THEMES: Record<ResolvedTheme, ITheme> = {
 };
 
 /** How a session ended. */
-type Ending =
+export type TerminalEnding =
   /** The socket never opened: the server refused it, or did not answer. */
   | 'refused'
   /** The person closed the terminal. */
@@ -67,7 +67,7 @@ type Ending =
 type Session =
   | { state: 'connecting' | 'connected' }
   /** error is the last error that the server sent, such as a shell that did not start. */
-  | { state: 'ended'; ending: Ending; error: string | null };
+  | { state: 'ended'; ending: TerminalEnding; error: string | null };
 
 /**
  * A shell of the web terminal of this server, in the page. It connects
@@ -90,8 +90,8 @@ export function WebTerminal({
   onReopen: () => void;
   /** Called on each output of the session. */
   onOutput?: () => void;
-  /** Called once when the session ends. */
-  onEnd?: () => void;
+  /** Called once when the session ends, with how it ended. */
+  onEnd?: (ending: TerminalEnding) => void;
   className?: string;
 }): React.ReactElement {
   const { ts } = useI18n();
@@ -189,12 +189,12 @@ export function WebTerminal({
       }
     };
     socket.onclose = (event) => {
-      let ending: Ending = 'lost';
+      let ending: TerminalEnding = 'lost';
       if (closedRef.current) ending = 'closed';
       else if (!opened) ending = 'refused';
       else if (event.code === NORMAL_CLOSURE) ending = 'exited';
       setSession({ state: 'ended', ending, error });
-      onEndRef.current?.();
+      onEndRef.current?.(ending);
     };
 
     return () => {
@@ -274,7 +274,7 @@ function SessionStatus({ session }: { session: Session }): React.ReactElement {
       </Badge>
     );
   }
-  const endings: Record<Ending, string> = {
+  const endings: Record<TerminalEnding, string> = {
     refused: ts("Couldn't connect to the terminal."),
     closed: ts('You closed the terminal.'),
     exited: ts('The shell ended.'),

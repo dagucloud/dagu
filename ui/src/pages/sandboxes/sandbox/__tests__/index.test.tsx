@@ -188,7 +188,9 @@ function renderPage(
         value={{ setTitle: vi.fn(), selectedRemoteNode: remoteNode } as never}
       >
         {namespaces ? (
-          <NamespaceContext.Provider value={namespaces as NamespaceContextValue}>
+          <NamespaceContext.Provider
+            value={namespaces as NamespaceContextValue}
+          >
             {routes}
           </NamespaceContext.Provider>
         ) : (
@@ -248,10 +250,14 @@ describe('SandboxPage', () => {
     // A look at the page never starts or keeps the sandbox.
     expect(sockets).toEqual([]);
     expect(
-      screen.getByText('Dagu then keeps this sandbox until a person deletes it.')
+      screen.getByText(
+        'Dagu then keeps this sandbox until a person deletes it.'
+      )
     ).toBeVisible();
 
-    await userEvent.click(screen.getByRole('button', { name: 'Open terminal' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open terminal' })
+    );
     expect(socketQuery(sockets[0])).toBe(
       '?sandbox=dev&namespace=team&image=ubuntu%3A24.04'
     );
@@ -278,9 +284,7 @@ describe('SandboxPage', () => {
         data: JSON.stringify({ type: 'output', data: stringToBase64('$ ') }),
       });
     });
-    server.set([
-      sandbox('dev', { state: SandboxState.running, kept: true }),
-    ]);
+    server.set([sandbox('dev', { state: SandboxState.running, kept: true })]);
     act(() => vi.advanceTimersByTime(500));
 
     expect(server.mutate).toHaveBeenCalledTimes(1);
@@ -325,7 +329,7 @@ describe('SandboxPage', () => {
 
   // The server refuses a stop or a deletion while a shell is open in the
   // sandbox.
-  it('stops the sandbox once its terminal is closed', async () => {
+  it('stops the sandbox once the person closed its terminal', async () => {
     const server = answer([
       sandbox('dev', { state: SandboxState.running, kept: true }),
     ]);
@@ -334,13 +338,19 @@ describe('SandboxPage', () => {
     const sockets = recordSockets();
     renderPage('/sandboxes/dev');
 
-    await userEvent.click(screen.getByRole('button', { name: 'Open terminal' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open terminal' })
+    );
     expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
     expect(
       screen.getByText('Close the terminal to stop or delete the sandbox.')
     ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Close', exact: true })
+    );
     act(() => sockets[0]!.onclose?.({ code: 1000 }));
     expect(server.mutate).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Open terminal' })).toBeVisible();
 
     await userEvent.click(screen.getByRole('button', { name: 'Stop' }));
     await userEvent.click(

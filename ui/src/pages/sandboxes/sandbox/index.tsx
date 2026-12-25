@@ -29,7 +29,10 @@ import RelativeTime from '@/components/ui/relative-time';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
-import { WebTerminal } from '@/features/terminal/WebTerminal';
+import {
+  type TerminalEnding,
+  WebTerminal,
+} from '@/features/terminal/WebTerminal';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
@@ -167,11 +170,18 @@ function SandboxView({
     window.clearTimeout(settle.current);
     settle.current = window.setTimeout(() => void reload(), OUTPUT_SETTLE_MS);
   }, [shown, reload]);
-  const onEnd = React.useCallback(() => {
-    window.clearTimeout(settle.current);
-    setSession((current) => current && { ...current, ended: true });
-    void reload();
-  }, [reload]);
+  const onEnd = React.useCallback(
+    (ending: TerminalEnding) => {
+      window.clearTimeout(settle.current);
+      // A terminal that the person closed goes; one that ended otherwise
+      // stays with its output, which says why.
+      setSession((current) =>
+        ending === 'closed' ? null : current && { ...current, ended: true }
+      );
+      void reload();
+    },
+    [reload]
+  );
 
   const openTerminal = (image: string) =>
     setSession((current) => ({
@@ -466,7 +476,7 @@ function TerminalSection({
   onOpen: () => void;
   onRetry: () => void;
   onOutput: () => void;
-  onEnd: () => void;
+  onEnd: (ending: TerminalEnding) => void;
 }): React.ReactElement | null {
   const { ts } = useI18n();
   if (shell === null) return null;
