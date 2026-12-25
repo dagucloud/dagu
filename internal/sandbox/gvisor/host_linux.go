@@ -6,7 +6,6 @@
 package gvisor
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -106,50 +105,23 @@ func checkSettings(exe string) []sandbox.Need {
 			Fix:  sysctlFix("user.max_user_namespaces", "15000"),
 		})
 	}
-	profile := currentProfile()
-	container := inContainer()
-	if container && strings.HasPrefix(profile, "docker-default") {
+	if sysctl("kernel/apparmor_restrict_unprivileged_userns") == "1" && currentProfile() == "unconfined" {
 		missing = append(missing, sandbox.Need{
-			What: "The AppArmor profile docker-default of the container refuses mounts.",
-			Fix:  "Run the container with: --security-opt apparmor=unconfined",
+			What: "AppArmor restricts unprivileged user namespaces, as on Ubuntu 23.10 and later.",
+			Fix:  appArmorFix(exe),
 		})
-	}
-	if sysctl("kernel/apparmor_restrict_unprivileged_userns") == "1" && profile == "unconfined" {
-		if container {
-			// The fix runs on the host, which does not know the paths of the
-			// programs in the container that a profile names.
-			missing = append(missing, sandbox.Need{
-				What: "AppArmor on the host of the container restricts unprivileged user namespaces, as on Ubuntu 23.10 and later.",
-				Fix:  "# On the host:\n" + sysctlFix("kernel.apparmor_restrict_unprivileged_userns", "0"),
-			})
-		} else {
-			missing = append(missing, sandbox.Need{
-				What: "AppArmor restricts unprivileged user namespaces, as on Ubuntu 23.10 and later.",
-				Fix:  appArmorFix(exe),
-			})
-		}
 	}
 	return missing
 }
 
 // probe runs runsc in a user and a mount namespace that this process makes,
 // as an owner does, since a policy that the settings do not show can refuse
-// that. In a container, a seccomp filter is the likely cause of a refusal;
-// a filter that allows the namespaces is no need. Otherwise a refusal is
-// named unless a need that Check found explains it.
+// that. A refusal is named unless a need that Check found explains it.
 func probe(p Programs, explained bool) []sandbox.Need {
 	cmd := exec.Command(p.Runsc(), "--version") //nolint:gosec // runsc of this release, verified
 	cmd.SysProcAttr = OwnerAttr()
 	out, err := cmd.CombinedOutput()
-	switch {
-	case err == nil:
-		return nil
-	case inContainer() && seccompFiltered():
-		return []sandbox.Need{{
-			What: "The seccomp profile of the container refuses user namespaces.",
-			Fix:  "Run the container with: --security-opt seccomp=unconfined",
-		}}
-	case explained:
+	if err == nil || explained {
 		return nil
 	}
 	return []sandbox.Need{{
@@ -198,31 +170,4 @@ func currentProfile() string {
 		return ""
 	}
 	return strings.TrimSpace(strings.TrimRight(string(data), "\x00"))
-}
-
-// inContainer reports whether this process runs in a Docker or a Podman
-// container.
-func inContainer() bool {
-	for _, marker := range []string{"/.dockerenv", "/run/.containerenv"} {
-		if _, err := os.Stat(marker); err == nil {
-			return true
-		}
-	}
-	return false
-}
-
-// seccompFiltered reports whether a seccomp filter applies to this process.
-func seccompFiltered() bool {
-	f, err := os.Open("/proc/self/status")
-	if err != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		if value, ok := strings.CutPrefix(scanner.Text(), "Seccomp:"); ok {
-			return strings.TrimSpace(value) == "2"
-		}
-	}
-	return false
 }

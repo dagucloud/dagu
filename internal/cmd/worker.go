@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/service/worker"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	"github.com/spf13/cobra"
 )
 
@@ -197,9 +198,10 @@ func runWorker(ctx *Context, _ []string) error {
 	w.SetMachine(machine)
 	w.SetHealthServer(health)
 	// With sandboxes on, the worker runs sandboxed steps once its host can
-	// start a sandbox. Sandboxes run on Linux and macOS alone, so a worker on
-	// another system takes no such run and says nothing of it.
-	if ctx.Config.SandboxEnabled && (goruntime.GOOS == "linux" || goruntime.GOOS == "darwin") {
+	// start a sandbox. Sandboxes run on Linux and macOS alone, and not in a
+	// container, so a worker elsewhere takes no such run and says nothing of
+	// it.
+	if ctx.Config.SandboxEnabled && (goruntime.GOOS == "linux" || goruntime.GOOS == "darwin") && !upgrade.RunningInContainer() {
 		host := sandboxstep.HostOf(ctx.Config)
 		w.SetSandboxCheck(func() error { return owner.Check(host) })
 		// The server manages the named sandboxes of this host through the

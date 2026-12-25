@@ -44,9 +44,6 @@ lets `dagu` make them: the error of a sandboxed step names the profile that does
 
 Not implemented yet:
 
-- The rule of [Hosts](#hosts) that a Dagu in a container runs no sandbox: one still
-  runs where its container allows user namespaces, and the container images still
-  hold the sandbox programs.
 - The usage of the models of a `harness.run` step in a sandbox: Dagu reads
   none, as for a step in a container.
 - The options of [Agents](#agents) with which a CLI works without asking, for
@@ -527,6 +524,10 @@ the host or in a container instead.
 
 Hardware virtualization is not needed on Linux.
 
+Dagu runs in a container when `KUBERNETES_SERVICE_HOST` is set, or `/.dockerenv`
+or `/run/.containerenv` exists, as for the environment that a worker reports in
+[Spec 108](108-peer-transport.md#environment). The error there names only that.
+
 Dagu uses only the sandbox programs of its own release. If they are missing or are
 not the ones of the release, a step or a shell fails and says so before Dagu pulls
 an image or makes a sandbox. When the cause is that an upgrade replaced `dagu`
@@ -557,10 +558,10 @@ with its own configuration, as this spec says for the host of the server.
 - A worker checks its host as it starts. While the host cannot start a
   sandbox, the worker checks it again each minute, takes every other run, and
   takes runs with sandboxed steps from the first check that passes. It logs
-  once what the host lacks. A worker without the switch, or on a system that
-  runs no sandbox, checks nothing and logs nothing of it. A worker of the
-  embedded engine checks nothing either, and takes no DAG run with a sandboxed
-  step.
+  once what the host lacks. A worker without the switch, on a system that
+  runs no sandbox, or in a container, checks nothing and logs nothing of it. A
+  worker of the embedded engine checks nothing either, and takes no DAG run
+  with a sandboxed step.
 - While no matching worker can run a sandbox, such a run waits, or fails, as
   for any other thing that its matching workers lack. Its reason says that no
   matching worker can run a sandbox, and that `dagu sandbox check` on the host
