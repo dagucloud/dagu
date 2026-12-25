@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	// The mcp.call and http.request steps of the definitions above declare
 	// connections.
@@ -1218,6 +1219,59 @@ func TestUndeliveredResumeFailsUnfinishedSteps(t *testing.T) {
 		require.Error(t, err)
 		assertFailed(t, f.status(t, "run-resumed"))
 	})
+}
+
+// When a retry of a step in an ended sub DAG-run gets no worker in time, or loses it,
+// the step can be retried again while the root runs. The step after it has never run, so
+// it has not used the result, and it is not offered for a retry itself.
+func TestRetryAfterLostRetry(t *testing.T) {
+	t.Parallel()
+
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	for name, end := range map[string]func(f *holdFixture){
+		"NoWorkerInTime": func(f *holdFixture) {
+			f.h.expireHeldDispatches(context.Background(), time.Now().Add(2*holdWait))
+		},
+		"WorkerLost": func(f *holdFixture) {
+			f.h.markRunFailed(context.Background(), "child", "child-run", "worker lost")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newHoldFixture(t, holdWait)
+			work, verify := ir.Step{Name: "work"}, ir.Step{Name: "verify", Depends: []string{"work"}}
+			f.dispatchRetry(t, rootRef, &ir.DAGRunStatus{
+				Name: "child", DAGRunID: "child-run", AttemptID: "first", Root: rootRef, Parent: rootRef, Status: ir.Failed,
+				Nodes: []*ir.Node{{Step: work, Status: ir.NodeFailed}, {Step: verify, Status: ir.NodeAborted}},
+			}, func(task *coordinatorv1.Task) {
+				task.Definition = "steps:\n  - name: work\n    run: make\n  - name: verify\n    run: make check\n    depends: work\n"
+				task.Step, task.LiveRetry = "work", true
+			})
+
+			end(f)
+
+			attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, "child-run")
+			require.NoError(t, err)
+			child, err := attempt.ReadStatus(t.Context())
+			require.NoError(t, err)
+			require.Equal(t, ir.Failed, child.Status)
+			refusals, err := rerun.ChildRefusals(t.Context(), f.runs.repository, &ir.DAGRunStatus{
+				Name: rootRef.Name, DAGRunID: rootRef.ID, Status: ir.Running,
+				Nodes: []*ir.Node{
+					{Step: ir.Step{Name: "build"}, Status: ir.NodeRunning},
+					{
+						Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: "child"}}, Status: ir.NodeFailed,
+						SubRuns: []ir.SubDAGRun{{DAGRunID: child.DAGRunID, DAGName: child.Name}},
+					},
+				},
+			}, child)
+			require.NoError(t, err)
+			assert.Empty(t, refusals)
+			require.Len(t, child.Nodes, 2)
+			assert.Equal(t, ir.NodeFailed, child.Nodes[0].Status)
+			assert.Equal(t, ir.NodeAborted, child.Nodes[1].Status)
+		})
+	}
 }
 
 // Cancelling a held run aborts it and drops the task.

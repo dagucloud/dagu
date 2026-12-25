@@ -2618,6 +2618,11 @@ func TestHandler_Heartbeat(t *testing.T) {
 					Status: ir.NodeFailed,
 					Error:  reason,
 				},
+				{
+					Step:   ir.Step{Name: "blocked-step", Depends: []string{"long-step"}},
+					Status: ir.NodeAborted,
+					Error:  "upstream failed",
+				},
 			},
 		})
 
@@ -2649,7 +2654,7 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, ir.Running, status.Status)
 		assert.Empty(t, status.Error)
 		assert.Empty(t, status.FinishedAt)
-		require.Len(t, status.Nodes, 3)
+		require.Len(t, status.Nodes, 4)
 		assert.Equal(t, ir.NodeRunning, status.Nodes[0].Status)
 		assert.Equal(t, "2026-04-20T00:00:00Z", status.Nodes[0].StartedAt)
 		assert.Empty(t, status.Nodes[0].FinishedAt)
@@ -2659,6 +2664,8 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, "-", status.Nodes[2].StartedAt)
 		assert.Equal(t, "-", status.Nodes[2].FinishedAt)
 		assert.Empty(t, status.Nodes[2].Error)
+		assert.Equal(t, ir.NodeNotStarted, status.Nodes[3].Status)
+		assert.Empty(t, status.Nodes[3].Error)
 
 		record, err := activeStore.Get(ctx, "attempt-key-1")
 		require.NoError(t, err)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -96,22 +97,38 @@ func markActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt t
 	status.FinishedAt = finishedAtFormatted
 	status.Error = reason
 
-	for _, node := range status.Nodes {
-		if node == nil {
-			continue
-		}
-		switch node.Status {
-		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
-			node.Status = ir.NodeFailed
-			node.FinishedAt = finishedAtFormatted
-			node.Error = reason
-		case ir.NodeOnHold:
-			// The step never started, so it did not fail.
-			node.Status = ir.NodeAborted
-		case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
-			// Leave terminal nodes unchanged when failing the enclosing run.
+	status.Nodes = FailUnfinishedSteps(status.Nodes, reason, finishedAtFormatted)
+}
+
+// FailUnfinishedSteps returns nodes, the steps of a run that something else than the
+// run itself ends, with none unfinished. The steps that ran or were next fail for reason.
+// A step after one that has not succeeded never ran, and is aborted as after any
+// failure: a retry of the step before it runs it too. So is a step on hold, which keeps
+// its hold. Nodes that change are replaced, since other readers may share them.
+func FailUnfinishedSteps(nodes []*ir.Node, reason, finishedAt string) []*ir.Node {
+	passed := make(map[string]bool, len(nodes))
+	for _, node := range nodes {
+		if node != nil {
+			passed[node.Step.Name] = node.Status.IsSuccess() || node.Status == ir.NodeSkipped
 		}
 	}
+	ended := slices.Clone(nodes)
+	for i, node := range nodes {
+		if node == nil || node.Status.IsDone() {
+			continue
+		}
+		end := *node
+		switch {
+		case node.Status == ir.NodeOnHold:
+			end.Status = ir.NodeAborted
+		case node.Status == ir.NodeNotStarted && slices.ContainsFunc(node.Step.Depends, func(name string) bool { return !passed[name] }):
+			end.Status, end.Error = ir.NodeAborted, ErrUpstreamFailed.Error()
+		default:
+			end.Status, end.Error, end.FinishedAt = ir.NodeFailed, reason, finishedAt
+		}
+		ended[i] = &end
+	}
+	return ended
 }
 
 func parkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {

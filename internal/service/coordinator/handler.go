@@ -3327,10 +3327,15 @@ func restoreStaleLeaseFailure(status *ir.DAGRunStatus, lease *dispatch.DAGRunLea
 	status.AttemptID = lease.AttemptID
 	status.AttemptKey = lease.AttemptKey
 	for _, node := range status.Nodes {
-		if node == nil || node.Status != ir.NodeFailed || node.Error != reason {
+		if node == nil {
 			continue
 		}
-		if node.StartedAt != "" && node.StartedAt != "-" {
+		started := node.StartedAt != "" && node.StartedAt != "-"
+		blocked := node.Status == ir.NodeAborted && !started && node.Error == runtime.ErrUpstreamFailed.Error()
+		if !blocked && (node.Status != ir.NodeFailed || node.Error != reason) {
+			continue
+		}
+		if started {
 			node.Status = ir.NodeRunning
 			node.FinishedAt = ""
 		} else {
@@ -5405,10 +5410,9 @@ func withdrawAutoRetry(runStatus *ir.DAGRunStatus) {
 	runStatus.AutoRetryLimit = 0
 }
 
-// failUnfinishedRun ends runStatus as failed for reason. Its unfinished steps
-// fail with it, so a retry runs them again, and the others keep their results.
-// A step on hold never started: it is aborted and keeps its hold. The function
-// replaces the steps that it changes, since other readers may share them.
+// failUnfinishedRun ends runStatus as failed for reason. Its unfinished steps end
+// with it, as runtime.FailUnfinishedSteps tells, so a retry runs them again, and the
+// others keep their results.
 func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time) {
 	finishedAt := stringutil.FormatTime(now)
 	if runStatus.Status == ir.Queued {
@@ -5418,25 +5422,7 @@ func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time)
 	runStatus.Status = ir.Failed
 	runStatus.FinishedAt = finishedAt
 	runStatus.Error = reason
-	runStatus.Nodes = slices.Clone(runStatus.Nodes)
-	for i, node := range runStatus.Nodes {
-		if node == nil {
-			continue
-		}
-		switch node.Status {
-		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
-			failed := *node
-			failed.Status = ir.NodeFailed
-			failed.FinishedAt = finishedAt
-			failed.Error = reason
-			runStatus.Nodes[i] = &failed
-		case ir.NodeOnHold:
-			aborted := *node
-			aborted.Status = ir.NodeAborted
-			runStatus.Nodes[i] = &aborted
-		case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
-		}
-	}
+	runStatus.Nodes = runtime.FailUnfinishedSteps(runStatus.Nodes, reason, finishedAt)
 }
 
 func (h *Handler) failCurrentRemoteAttempt(

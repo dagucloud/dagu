@@ -25,8 +25,9 @@ import (
 
 const childRunDenied = "change of the child run denied"
 
-// ChildRunClient changes the child runs that wait below a DAG run on a worker. An
-// error from the coordinator keeps its gRPC status.
+// ChildRunClient changes the child runs that wait below a DAG run on a worker, and
+// checks whether a step of an ended one can be retried. An error from the coordinator
+// keeps its gRPC status.
 type ChildRunClient interface {
 	// ChangeChildRun sends req to owner, or to any coordinator when owner is empty.
 	ChangeChildRun(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.ChangeChildRunRequest) (*coordinatorv1.ChangeChildRunResponse, error)

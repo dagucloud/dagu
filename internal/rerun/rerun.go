@@ -166,7 +166,7 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 			return err
 		case answer.Verdict == ir.CommandApplied:
 			return nil
-		case answer.Reason == dagrun.RefusedUnsupported && target.InChild() && dispatch.IsRemoteWorkerID(owner.Status.WorkerID):
+		case answer.Reason == dagrun.RefusedUnsupported && !callQueued && target.InChild() && dispatch.IsRemoteWorkerID(owner.Status.WorkerID):
 			return refusedOldWorker // The checks above leave no other reason for it.
 		case answer.Reason != dagrun.RefusedEnded:
 			return refusal(answer.Reason, answer.Blocker)
