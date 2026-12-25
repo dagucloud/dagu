@@ -102,8 +102,9 @@ steps:
 					if err != nil {
 						return false
 					}
-					node = requireNodeByID(t, *stored, step)
-					return want(node)
+					// A child run has no steps in its status until its worker reports.
+					node, err = stored.NodeByName(step)
+					return err == nil && want(node)
 				}, distrTestTimeout(20*time.Second), 50*time.Millisecond, step)
 				return node
 			}
