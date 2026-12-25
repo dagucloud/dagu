@@ -4,12 +4,14 @@
 package intg_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -185,6 +187,9 @@ steps:
 	require.Equal(t, siblingAttempt, retriedSiblingAttempt, "sibling child DAG run was re-executed instead of reused")
 }
 
+// A failed step of an ended child run is retried while the parallel step that
+// called it still runs. A used result is refused, and a call whose preconditions
+// are not met anymore keeps the failure, both as for a call that has ended.
 func TestRetryParallelChildStep(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -193,24 +198,25 @@ func TestRetryParallelChildStep(t *testing.T) {
 	ctx := server.Context
 	for _, scenario := range []struct {
 		name           string
-		initial, final ir.Status
-		downstream     bool
+		initial, final ir.Status // final is unset when the retry does not run.
 	}{
-		{"recover", ir.Failed, ir.Succeeded, true},
-		{"incomplete", ir.Failed, ir.Aborted, false},
-		{"partial", ir.PartiallySucceeded, ir.Succeeded, false},
-		{"independent", ir.Failed, ir.Failed, true},
+		{"recover", ir.Failed, ir.Succeeded},
+		{"used", ir.PartiallySucceeded, ir.NotStarted},
+		{"gated", ir.Failed, ir.NotStarted},
+		{"independent", ir.Failed, ir.Failed},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			dir := t.TempDir()
 			release := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600)) }
 			defer release("finish")
 			defer release("release")
-			extra, policy := "", ""
-			if scenario.initial == ir.PartiallySucceeded {
+			extra, policy, gate := "", "", ""
+			switch scenario.name {
+			case "used":
 				policy = "    continue_on:\n      failure: true\n"
-			}
-			if scenario.final == ir.Failed {
+			case "gated":
+				gate = fmt.Sprintf("    preconditions: test ! -f %s/retry\n", test.PosixQuote(dir))
+			case "independent":
 				extra = "  - id: independent\n    run: '[ \"${params.ITEM}\" != fail ]'\n"
 			}
 			name := "retry-child-" + scenario.name
@@ -225,7 +231,7 @@ steps:
       items:
         - ITEM: fail
         - ITEM: hold
-  - id: hold
+%[4]s  - id: hold
     run: while [ ! -f %[1]s/finish ]; do sleep 0.05; done
 ---
 name: child
@@ -243,7 +249,7 @@ steps:
 %[2]s  - id: downstream
     depends: [work]
     run: echo "${params.ITEM}" >> %[1]s/downstream
-%[3]s`, test.PosixQuote(dir), policy, extra)
+%[3]s`, test.PosixQuote(dir), policy, extra, gate)
 			server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).ExpectStatus(http.StatusCreated).Send(t)
 			var started api.ExecuteDAG200JSONResponse
 			server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
@@ -269,10 +275,14 @@ steps:
 			release("retry")
 			submit := func(failure string, expected int) {
 				server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", root.Name, root.ID), map[string]any{
-					"dagRunId": root.ID, "stepName": "work", "failureId": ir.FailureID(failure, 0), "subDAGRunId": target, "includeDownstream": scenario.downstream,
+					"dagRunId": root.ID, "stepName": "work", "failureId": ir.FailureID(failure, 0), "subDAGRunId": target,
 				}).ExpectStatus(expected).Send(t)
 			}
 			submit("stale", http.StatusConflict)
+			if scenario.name == "used" {
+				submit(original, http.StatusConflict)
+				return
+			}
 			submit(original, http.StatusOK)
 			submit(original, http.StatusConflict)
 			_, queued := readChildRun(t, server.Helper, root, target)
@@ -282,6 +292,12 @@ steps:
 				s := status()
 				return s != nil && s.Status == ir.Running && s.Nodes[0].Status != ir.NodeRunning
 			}, 15*time.Second, 50*time.Millisecond)
+			if scenario.name == "gated" {
+				require.Equal(t, ir.NodeFailed, status().Nodes[0].Status)
+				_, latest := readChildRun(t, server.Helper, root, target)
+				require.Equal(t, original, latest)
+				return
+			}
 			submit(original, http.StatusConflict)
 			release("finish")
 			require.Eventually(t, func() bool {
@@ -301,13 +317,7 @@ steps:
 			require.Equal(t, "fail\nhold\nfail\n", string(count))
 			downstream, err := os.ReadFile(filepath.Join(dir, "downstream"))
 			require.NoError(t, err)
-			if scenario.final == ir.Aborted {
-				require.Equal(t, ir.NodeAborted, final.Nodes[0].Status)
-				require.True(t, final.Incomplete)
-				require.Equal(t, "hold\n", string(downstream))
-			} else {
-				require.ElementsMatch(t, []string{"fail", "hold"}, strings.Fields(string(downstream)))
-			}
+			require.ElementsMatch(t, []string{"fail", "hold"}, strings.Fields(string(downstream)))
 			t.Logf("root=%s target=%s->%s sibling=%s starts=%v final=%v", st.AttemptID, original, latest, kept, strings.Fields(string(count)), state)
 		})
 	}
@@ -416,6 +426,271 @@ steps:
 	require.Eventually(t, func() bool {
 		return read("")["optional"].RetryRefusal == nil
 	}, 15*time.Second, 50*time.Millisecond)
+}
+
+// liveRun is a run that a test starts and watches through the API.
+type liveRun struct {
+	server test.Server
+	name   string
+	id     string
+}
+
+func startLiveRun(t *testing.T, server test.Server, name, spec string) liveRun {
+	t.Helper()
+	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).ExpectStatus(http.StatusCreated).Send(t)
+	var started api.ExecuteDAG200JSONResponse
+	server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
+	return liveRun{server: server, name: name, id: started.DagRunId}
+}
+
+func (r liveRun) url() string { return "/api/v1/dag-runs/" + r.name + "/" + r.id }
+
+// child returns the ID of the child run that a chain of calls leads to. Each
+// call but the last must have one child run.
+func (r liveRun) child(t *testing.T, index int, calls ...string) string {
+	t.Helper()
+	runID := ""
+	for i, call := range calls {
+		_, nodes := r.read(t, runID)
+		n := 0
+		if i == len(calls)-1 {
+			n = index
+		}
+		require.NotNil(t, nodes[call].SubRuns)
+		runID = (*nodes[call].SubRuns)[n].DagRunId
+	}
+	return runID
+}
+
+// read returns the root run, or a child run of it, and its steps by name.
+func (r liveRun) read(t *testing.T, childRunID string) (api.DAGRunDetails, map[string]api.Node) {
+	t.Helper()
+	url := r.url()
+	if childRunID != "" {
+		url += "/sub-dag-runs/" + childRunID
+	}
+	var body struct {
+		DagRunDetails api.DAGRunDetails `json:"dagRunDetails"`
+	}
+	nodes := make(map[string]api.Node)
+	if response := r.server.Client().Get(url).Send(t); response.Response.StatusCode() == http.StatusOK {
+		response.Unmarshal(t, &body)
+		for _, node := range body.DagRunDetails.Nodes {
+			nodes[node.Step.Name] = node
+		}
+	}
+	return body.DagRunDetails, nodes
+}
+
+// await waits until the named steps of the root run have a status.
+func (r liveRun) await(t *testing.T, status ir.NodeStatus, steps ...string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		_, nodes := r.read(t, "")
+		return !slices.ContainsFunc(steps, func(step string) bool { return nodes[step].Status != api.NodeStatus(status) })
+	}, 20*time.Second, 50*time.Millisecond)
+}
+
+func (r liveRun) awaitEnd(t *testing.T, want ir.Status) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		run, _ := r.read(t, "")
+		return run.Status == api.Status(want)
+	}, 20*time.Second, 50*time.Millisecond)
+}
+
+// retry asks for a retry of the step work of a child run and returns the reply.
+func (r liveRun) retry(t *testing.T, childRunID string, bypass bool, want int) string {
+	t.Helper()
+	step := "work"
+	return r.server.Client().Post(r.url()+"/retry", api.RetryDAGRunJSONRequestBody{
+		DagRunId: r.id, StepName: &step, SubDAGRunId: &childRunID, BypassPreconditions: &bypass,
+	}).ExpectStatus(want).Send(t).Body
+}
+
+// A step of a child run whose call has ended runs again while another branch of
+// the root runs. Only that child run and the steps that its failure blocked
+// follow, at every depth, and the run ends like one that never failed.
+func TestRetryFinishedCall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	th := test.Command{Helper: server.Helper}
+	dir := t.TempDir()
+	touch := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600)) }
+	defer touch("finish")
+	run := startLiveRun(t, server, "retry-finished", fmt.Sprintf(`type: graph
+handler_on:
+  success:
+    run: echo success >> %[1]s/runs
+  failure:
+    run: echo failure >> %[1]s/runs
+steps:
+  - id: group
+    action: dag.run
+    with:
+      dag: leaf
+    parallel:
+      max_concurrent: 1
+      items:
+        - ITEM: bad
+        - ITEM: good
+        - ITEM: worse
+    output: GROUP
+  - id: after_group
+    depends: group
+    run: printf '%%s' "$GROUP" > %[1]s/group
+  - id: single
+    action: dag.run
+    with:
+      dag: middle
+  - id: after_single
+    depends: single
+    run: echo after_single >> %[1]s/runs
+  - id: gated
+    preconditions: test ! -f %[1]s/closed
+    action: dag.run
+    with:
+      dag: leaf
+      params: ITEM=gated
+  - id: hold
+    run: while [ ! -f %[1]s/finish ]; do sleep 0.05; done
+---
+name: middle
+type: graph
+steps:
+  - id: inner
+    action: dag.run
+    with:
+      dag: leaf
+      params: ITEM=deep
+  - id: after_inner
+    depends: inner
+    run: echo after_inner >> %[1]s/runs
+---
+name: leaf
+type: graph
+params:
+  - ITEM: none
+steps:
+  - id: before
+    run: echo "before ${params.ITEM}" >> %[1]s/runs
+  - id: work
+    depends: before
+    run: echo "work ${params.ITEM}" >> %[1]s/runs; [ "${params.ITEM}" = good ] || test -f %[1]s/fixed
+  - id: after
+    depends: work
+    run: echo "after ${params.ITEM}" >> %[1]s/runs
+`, test.PosixQuote(dir)))
+	run.await(t, ir.NodeFailed, "group", "single", "gated")
+	root, steps := run.read(t, "")
+	bad, good, worse := run.child(t, 0, "group"), run.child(t, 1, "group"), run.child(t, 2, "group")
+	gated, deep := run.child(t, 0, "gated"), run.child(t, 0, "single", "inner")
+	kept, _ := run.read(t, good)
+	touch("fixed")
+
+	// The new execution of a call checks its preconditions, and one that does not
+	// pass them leaves the failure as it was.
+	touch("closed")
+	failed, children := run.read(t, gated)
+	require.Nil(t, children["work"].RetryRefusal)
+	run.retry(t, gated, false, http.StatusOK)
+	require.Eventually(t, func() bool {
+		_, now := run.read(t, "")
+		return now["gated"].FailureId != nil && *now["gated"].FailureId != *steps["gated"].FailureId
+	}, 20*time.Second, 50*time.Millisecond)
+	unchanged, _ := run.read(t, gated)
+	require.Equal(t, failed.AttemptId, unchanged.AttemptId)
+
+	run.retry(t, gated, true, http.StatusOK)
+	run.retry(t, bad, false, http.StatusOK)
+	run.retry(t, worse, false, http.StatusOK)
+	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=" + run.id, "--sub-run-id=" + deep, "--step=work", run.name}})
+	run.await(t, ir.NodeSucceeded, "gated", "group", "after_group", "single", "after_single")
+	run.awaitEnd(t, ir.Running)
+	touch("finish")
+	run.awaitEnd(t, ir.Succeeded)
+
+	ended, _ := run.read(t, "")
+	require.Equal(t, root.AttemptId, ended.AttemptId)
+	reused, _ := run.read(t, good)
+	require.Equal(t, kept.AttemptId, reused.AttemptId)
+	var output struct {
+		Summary struct{ Total, Succeeded, Failed int }
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "group"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &output), "%s", data)
+	require.Equal(t, 3, output.Summary.Total)
+	require.Equal(t, 3, output.Summary.Succeeded)
+	runs, err := os.ReadFile(filepath.Join(dir, "runs"))
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{
+		"before bad", "work bad", "work bad", "after bad",
+		"before good", "work good", "after good",
+		"before worse", "work worse", "work worse", "after worse",
+		"before deep", "work deep", "work deep", "after deep", "after_inner", "after_single",
+		"before gated", "work gated", "work gated", "after gated",
+		"success",
+	}, strings.Split(strings.TrimSpace(string(runs)), "\n"))
+}
+
+// A call whose result a later step used is not retried. A stop ends a retried
+// child run, and no step after the call starts.
+func TestStopRetriedCall(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t)
+	dir := t.TempDir()
+	touch := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600)) }
+	run := startLiveRun(t, server, "stop-retried", fmt.Sprintf(`type: graph
+steps:
+  - id: optional
+    continue_on: failed
+    action: dag.run
+    with:
+      dag: leaf
+  - id: report
+    depends: optional
+    run: exit 0
+  - id: call
+    action: dag.run
+    with:
+      dag: leaf
+      params: ITEM=call
+  - id: blocked
+    depends: call
+    run: touch %[1]s/blocked
+  - id: hold
+    run: sleep 60
+---
+name: leaf
+params:
+  - ITEM: none
+steps:
+  - id: work
+    run: test -f %[1]s/fixed && sleep 60
+`, test.PosixQuote(dir)))
+	run.await(t, ir.NodeFailed, "optional", "call")
+	run.await(t, ir.NodeSucceeded, "report")
+	optional, call := run.child(t, 0, "optional"), run.child(t, 0, "call")
+	_, steps := run.read(t, optional)
+	require.Equal(t, `Later step "report" already used this result.`, *steps["work"].RetryRefusal)
+	require.Contains(t, run.retry(t, optional, false, http.StatusConflict), "already used this result")
+
+	touch("fixed")
+	run.retry(t, call, false, http.StatusOK)
+	require.Eventually(t, func() bool {
+		_, steps := run.read(t, call)
+		return steps["work"].Status == api.NodeStatus(ir.NodeRunning)
+	}, 20*time.Second, 50*time.Millisecond)
+	server.Client().Post(run.url()+"/stop", nil).ExpectStatus(http.StatusOK).Send(t)
+	run.awaitEnd(t, ir.Aborted)
+	child, _ := run.read(t, call)
+	require.Equal(t, api.Status(ir.Aborted), child.Status)
+	require.NoFileExists(t, filepath.Join(dir, "blocked"))
 }
 
 // A step retry inside a child run can leave later steps of that run aborted. The
