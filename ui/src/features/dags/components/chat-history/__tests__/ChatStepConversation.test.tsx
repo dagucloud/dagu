@@ -156,14 +156,19 @@ describe('ChatStepConversation', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
-  it('takes a message while another branch of the run runs', () => {
+  it('takes a message while another branch of the run runs', async () => {
+    api.POST.mockResolvedValue({ data: { resumed: true } });
     renderConversation(
       chatRun(chatNode(NodeStatus.Waiting), { status: Status.Running })
     );
 
-    expect(
-      screen.getByRole('textbox', { name: 'Message to plan' })
-    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Finish chat' })).toBeEnabled();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message to plan' }), {
+      target: { value: 'Take plan B.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => expect(api.POST).toHaveBeenCalledTimes(1));
   });
 
   it('keeps what is written while a message is sent', async () => {
