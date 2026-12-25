@@ -163,14 +163,15 @@ func TestSandboxFailsClosed(t *testing.T) {
 }
 
 // A Dagu in a container runs no sandbox, whatever the container allows, and
-// on every system: dagu sandbox check says only that, each sandboxed step
-// fails with it, and no command of a step runs. Kubernetes sets
-// KUBERNETES_SERVICE_HOST in each container of a pod.
+// on every system: dagu sandbox offers only check, which says only that,
+// each sandboxed step fails with it, and no command of a step runs.
+// Kubernetes sets KUBERNETES_SERVICE_HOST in each container of a pod.
 func TestSandboxInContainer(t *testing.T) {
 	t.Parallel()
 
 	const pod = "KUBERNETES_SERVICE_HOST=10.96.0.1"
 	dagu := harness.NewRunner(t)
+	require.Equal(t, []string{"check"}, offeredCommands(t, dagu.RunWithEnv([]string{pod}, "sandbox", "--help")))
 	check := dagu.RunWithEnv([]string{pod}, "sandbox", "check")
 	check.ExpectExitCode(1)
 	check.ExpectStderr("Error: " + inContainer + "\n")
@@ -246,24 +247,31 @@ func TestSandboxDryRun(t *testing.T) {
 
 // dagu sandbox offers check on every host, and the commands that manage
 // sandboxes only on the platforms where sandboxes run: Linux on x86-64 or
-// ARM64, and macOS with the ARM64 build.
+// ARM64, and macOS with the ARM64 build, outside a container.
 func TestSandboxHelp(t *testing.T) {
 	t.Parallel()
 
-	result := harness.NewRunner(t).Run("sandbox", "--help")
-	result.ExpectExitCode(0)
-	_, list, found := strings.Cut(result.Stdout(), "Available Commands:\n")
-	require.True(t, found, result.Stdout())
+	want := []string{"check"}
+	if slices.Contains([]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, goruntime.GOOS+"/"+goruntime.GOARCH) && !upgrade.RunningInContainer() {
+		want = append(want, "ls", "rm", "shell", "stop")
+	}
+	require.Equal(t, want, offeredCommands(t, harness.NewRunner(t).Run("sandbox", "--help")))
+}
+
+// offeredCommands returns the commands that help, the result of dagu
+// sandbox --help, lists.
+func offeredCommands(t *testing.T, help *harness.Result) []string {
+	t.Helper()
+
+	help.ExpectExitCode(0)
+	_, list, found := strings.Cut(help.Stdout(), "Available Commands:\n")
+	require.True(t, found, help.Stdout())
 	list, _, _ = strings.Cut(list, "\n\n")
 	var offered []string
 	for line := range strings.Lines(list) {
 		offered = append(offered, strings.Fields(line)[0])
 	}
-	want := []string{"check"}
-	if slices.Contains([]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, goruntime.GOOS+"/"+goruntime.GOARCH) {
-		want = append(want, "ls", "rm", "shell", "stop")
-	}
-	require.Equal(t, want, offered)
+	return offered
 }
 
 // A host without named sandboxes lists none, and a stop or a deletion of
