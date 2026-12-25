@@ -126,16 +126,15 @@ func (r *DAGRunRepository) SubmitRerun(
 				return dagrun.RefuseParked(cmd, status.Status), nil
 			}
 		}
-		select {
-		case <-time.After(ringInterval):
-			continue
-		case <-ctx.Done():
-		}
 		if errors.Is(ringErr, dagrun.ErrStepsEnded) {
 			withdraw()
 			return ir.CommandAnswer{}, ringErr
 		}
-		return ir.CommandAnswer{}, dagrun.ErrCommandPending
+		select {
+		case <-time.After(ringInterval):
+		case <-ctx.Done():
+			return ir.CommandAnswer{}, dagrun.ErrCommandPending
+		}
 	}
 }
 

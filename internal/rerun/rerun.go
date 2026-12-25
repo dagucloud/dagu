@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
@@ -42,7 +43,7 @@ const (
 
 	refusedNotFailed  = Refusal("Only a failed step can be retried while its run is running.")
 	refusedChildEnded = Refusal("The child run has ended, so its steps can be retried once the root run ends.")
-	refusedEnding     = Refusal("The run is ending, so the step can be retried in a moment.")
+	refusedStepsEnded = Refusal("All steps of the run have ended, so they cannot be retried until the run itself ends.")
 	refusedOldOwner   = Refusal("An older version of Dagu started the run, so its steps can be retried once it ends.")
 	refusedRemote     = Refusal("The run is on a worker, so its steps can be retried once it ends.")
 )
@@ -122,7 +123,7 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 		case errors.Is(err, dagrun.ErrCommandUnsupported):
 			return refusedOldOwner
 		case errors.Is(err, dagrun.ErrStepsEnded):
-			return refusedEnding
+			return refusedStepsEnded
 		case errors.Is(err, dagrun.ErrCommandPending):
 			return ErrPending
 		case err != nil:
@@ -191,6 +192,8 @@ func Refusals(ctx context.Context, run, caller *ir.DAGRunStatus) map[string]Refu
 			}
 		case node.RetryQueued:
 			text = refusal(dagrun.RefusedQueued, "")
+		case !slices.ContainsFunc(run.Nodes, func(n *ir.Node) bool { return n.RetryQueued || !n.Status.IsDone() }):
+			text = refusedStepsEnded // only its handlers can still run
 		default:
 			if plan == nil && planErr == nil {
 				plan, planErr = planOf(run)

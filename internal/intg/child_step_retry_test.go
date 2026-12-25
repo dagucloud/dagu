@@ -324,6 +324,7 @@ func TestRetryWhileRunning(t *testing.T) {
 	th := test.Command{Helper: server.Helper}
 	dir := t.TempDir()
 	touch := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600)) }
+	defer touch("handled")
 	defer touch("release")
 	branches := fmt.Sprintf(`type: graph
 steps:
@@ -342,7 +343,8 @@ steps:
     run: echo report >> %[1]s/$DAG_NAME
 `, test.PosixQuote(dir))
 	const name = "retry-running"
-	spec := branches + "  - id: call\n    action: dag.run\n    with:\n      dag: retry-running-child\n---\nname: retry-running-child\n" + branches
+	handler := fmt.Sprintf("handler_on:\n  exit:\n    run: while [ ! -f %s/handled ]; do sleep 0.05; done\n", test.PosixQuote(dir))
+	spec := handler + branches + "  - id: call\n    action: dag.run\n    with:\n      dag: retry-running-child\n---\nname: retry-running-child\n" + branches
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{Name: name, Spec: &spec}).ExpectStatus(http.StatusCreated).Send(t)
 	var started api.ExecuteDAG200JSONResponse
 	server.Client().Post("/api/v1/dags/"+name+"/start", api.ExecuteDAGJSONRequestBody{}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &started)
@@ -401,6 +403,18 @@ steps:
 	touch("release")
 	require.Eventually(t, func() bool {
 		return read("")["call"].Status == api.NodeStatus(ir.NodePartiallySucceeded)
+	}, 15*time.Second, 50*time.Millisecond)
+
+	// Only the exit handler still runs.
+	const ended = "All steps of the run have ended, so they cannot be retried until the run itself ends."
+	require.Eventually(t, func() bool {
+		reason := read("")["optional"].RetryRefusal
+		return reason != nil && *reason == ended
+	}, 15*time.Second, 50*time.Millisecond)
+	require.EqualError(t, command("optional"), ended)
+	touch("handled")
+	require.Eventually(t, func() bool {
+		return read("")["optional"].RetryRefusal == nil
 	}, 15*time.Second, 50*time.Millisecond)
 }
 
