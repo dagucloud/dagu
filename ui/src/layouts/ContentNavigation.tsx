@@ -220,6 +220,19 @@ export function getBreadcrumbItems(
     return items;
   }
 
+  if (segments[0] === 'sandboxes') {
+    // The list holds the sandboxes of every namespace. The query of a
+    // sandbox's page names its namespace.
+    items.push({ label: t('navigation.sandboxes'), to: '/sandboxes' });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/sandboxes/${segments[1]}${search}`,
+      });
+    }
+    return items;
+  }
+
   if (segments[0] === 'connections') {
     // A connection's name is unique only in its workspace.
     const workspace = new URLSearchParams(search).get('workspace');

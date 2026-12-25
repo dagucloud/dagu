@@ -1,22 +1,19 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { SquareTerminal } from 'lucide-react';
+import { Box } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { NodeStatus, SandboxLimit, type components } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { useIsAdmin } from '@/contexts/AuthContext';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isHarnessStep } from '@/lib/harness-step';
-import {
-  TerminalUnavailableHint,
-  useTerminalBlock,
-} from '@/pages/sandboxes/TerminalUnavailable';
-import { sandboxTerminalLink } from '@/pages/sandboxes/terminal';
+import { useShellAccess } from '@/pages/sandboxes/access';
+import { sandboxPath } from '@/pages/sandboxes/paths';
+import { ShellCommand, shellCommand } from '@/pages/sandboxes/ShellCommand';
 import type { ApiNode } from '../contracts';
 
 type NodeSandbox = components['schemas']['NodeSandbox'];
@@ -30,7 +27,7 @@ const DIGEST_SHOWN = 12;
  * The sandbox of the latest attempt of a step: its name, its image and the
  * digest of that, each limit that it reached, and the destinations that it
  * refused. A `harness.run` step that failed in a named sandbox offers an
- * admin the terminal of that sandbox, where its CLI can be signed in.
+ * admin the page of that sandbox, whose terminal signs its CLI in.
  */
 export function StepSandbox({
   node,
@@ -78,7 +75,7 @@ export function StepSandbox({
       {sandbox.name &&
         isHarnessStep(node.step) &&
         node.status === NodeStatus.Failed && (
-          <SandboxTerminal name={sandbox.name} />
+          <SandboxSignIn name={sandbox.name} />
         )}
     </section>
   );
@@ -126,30 +123,33 @@ function RefusedList({ refused }: { refused: string[] }) {
 }
 
 /**
- * Opens the terminal of the sandbox, or says why it cannot open: the web
- * terminal is off, or the run is on a remote node, while the terminal opens
- * on this server.
+ * Links to the page of the sandbox, whose terminal signs the CLI in. A run
+ * of a remote node has its sandbox on the host of that node, where the
+ * command of the shell opens it instead.
  */
-function SandboxTerminal({ name }: { name: string }) {
+function SandboxSignIn({ name }: { name: string }) {
   const { ts } = useI18n();
-  const isAdmin = useIsAdmin();
   const remoteNode = useRemoteNode();
-  const block = useTerminalBlock(remoteNode);
   const namespace = useRequestNamespace();
-  if (!isAdmin) return null;
-  if (block) {
+  const shell = useShellAccess(remoteNode, namespace);
+  if (shell === null) return null;
+  if (shell === 'remote') {
     return (
-      <p className="pt-1">
-        <TerminalUnavailableHint block={block} remoteNode={remoteNode} />
-      </p>
+      <div className="pt-1">
+        <ShellCommand
+          block={shell}
+          remoteNode={remoteNode}
+          command={shellCommand(name, namespace)}
+        />
+      </div>
     );
   }
   return (
     <div className="pt-1">
       <Button asChild variant="outline" size="xs">
-        <Link {...sandboxTerminalLink({ name, namespace })}>
-          <SquareTerminal aria-hidden="true" />
-          {ts('Open the sandbox terminal to sign in')}
+        <Link to={sandboxPath({ name, namespace, deletedNamespaceId: '' })}>
+          <Box aria-hidden="true" />
+          {ts('Open the sandbox to sign in')}
         </Link>
       </Button>
     </div>

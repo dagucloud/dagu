@@ -3,7 +3,7 @@
 
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SandboxState, UserRole, type components } from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
@@ -79,15 +79,35 @@ function renderPage(
     </AppBarContext.Provider>
   );
   render(
-    <MemoryRouter>
-      {namespaces ? (
-        <NamespaceContext.Provider value={namespaces as NamespaceContextValue}>
-          {page}
-        </NamespaceContext.Provider>
-      ) : (
-        page
-      )}
+    <MemoryRouter initialEntries={['/sandboxes']}>
+      <Routes>
+        <Route
+          path="/sandboxes"
+          element={
+            namespaces ? (
+              <NamespaceContext.Provider
+                value={namespaces as NamespaceContextValue}
+              >
+                {page}
+              </NamespaceContext.Provider>
+            ) : (
+              page
+            )
+          }
+        />
+        <Route path="/sandboxes/:name" element={<LocationProbe />} />
+      </Routes>
     </MemoryRouter>
+  );
+}
+
+// Stands in for the page of a sandbox, with where the list led.
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <output aria-label="location">
+      {location.pathname + location.search} {JSON.stringify(location.state)}
+    </output>
   );
 }
 
@@ -129,6 +149,10 @@ describe('SandboxesPage', () => {
       params: { query: { remoteNode: 'local' } },
     });
     const row = screen.getByText('dev').closest('tr') as HTMLElement;
+    expect(within(row).getByRole('link', { name: 'dev' })).toHaveAttribute(
+      'href',
+      '/sandboxes/dev'
+    );
     expect(within(row).getByText('Running')).toBeVisible();
     expect(within(row).getByText('Kept')).toBeVisible();
     expect(within(row).getByText('ubuntu:24.04')).toBeVisible();
@@ -206,7 +230,7 @@ describe('SandboxesPage', () => {
   // page and its dialog tell them from those of a namespace created again
   // under the same name, and the request names the deleted namespace by its
   // ID.
-  it('stops a sandbox of a deleted namespace by its ID, and opens no terminal in it', async () => {
+  it('links and stops a sandbox of a deleted namespace by its ID', async () => {
     const deletedNamespaceId = '0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d';
     answer([
       sandbox('dev', { namespace: 'team', state: SandboxState.running }),
@@ -233,7 +257,15 @@ describe('SandboxesPage', () => {
 
     const [, created, deleted] = screen.getAllByRole('row');
     expect(within(created!).queryByText('Deleted')).toBeNull();
+    expect(within(created!).getByRole('link', { name: 'dev' })).toHaveAttribute(
+      'href',
+      '/sandboxes/dev?namespace=team'
+    );
     within(deleted!).getByText('Deleted');
+    expect(within(deleted!).getByRole('link', { name: 'dev' })).toHaveAttribute(
+      'href',
+      `/sandboxes/dev?deletedNamespace=${deletedNamespaceId}`
+    );
     await userEvent.click(
       within(deleted!).getByRole('button', { name: 'Actions for dev' })
     );
@@ -283,41 +315,63 @@ describe('SandboxesPage', () => {
     expect(
       screen.getAllByRole('menuitem').map((item) => item.textContent)
     ).toEqual(['Stop']);
-    expect(screen.queryByRole('button', { name: 'Open terminal' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
   });
 
-  it('opens the terminal of a sandbox for an admin', async () => {
+  // The page of the sandbox makes it and opens its terminal: the list only
+  // leads there with what the dialog asked for.
+  it('leads from the dialog to the page of the new sandbox', async () => {
     answer([sandbox('dev')]);
     renderPage();
 
-    await openActions('dev');
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'build');
+    await userEvent.type(within(dialog).getByLabelText('Image'), 'alpine:3');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Create' })
+    );
+
+    expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
+      '/sandboxes/build {"createSandbox":{"image":"alpine:3"}}'
+    );
+  });
+
+  it('links to the sandbox of a name that exists instead of making one', async () => {
+    answer([sandbox('dev')]);
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'dev');
+
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'A sandbox of this name exists.'
+    );
     expect(
-      screen.getByRole('menuitem', { name: 'Open terminal' })
-    ).toHaveAttribute('href', '/terminal?sandbox=dev');
-  });
-
-  it('says why a sandbox of a remote node opens no terminal here', async () => {
-    answer([sandbox('dev')]);
-    renderPage('edge-1');
-
-    await openActions('dev');
-    const items = screen.getAllByRole('menuitem');
-    expect(items[0]).toHaveTextContent(
-      'The terminal opens on this server, not on edge-1. Open the UI of edge-1 for a terminal in its sandboxes.'
+      within(dialog).getByRole('button', { name: 'Create' })
+    ).toBeDisabled();
+    await userEvent.click(
+      within(dialog).getByRole('link', { name: 'Open its page' })
     );
-    expect(items[0]).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
+      '/sandboxes/dev null'
+    );
   });
 
-  it('says how to turn the web terminal on while it is off', async () => {
+  it('gives the command that makes the sandbox while the web terminal is off', async () => {
     session.terminalEnabled = false;
-    answer([sandbox('dev')]);
+    answer([]);
     renderPage();
 
-    await openActions('dev');
-    const items = screen.getAllByRole('menuitem');
-    expect(items[0]).toHaveTextContent(
-      'The web terminal is off. Set DAGU_TERMINAL_ENABLED=true on the server to open terminals.'
-    );
-    expect(items[0]).toHaveAttribute('aria-disabled', 'true');
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'build');
+    await userEvent.type(within(dialog).getByLabelText('Image'), 'alpine:3');
+
+    expect(
+      within(dialog).getByText('dagu sandbox shell --image alpine:3 build')
+    ).toBeVisible();
+    expect(within(dialog).queryByRole('button', { name: 'Create' })).toBeNull();
   });
 });

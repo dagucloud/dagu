@@ -10,15 +10,19 @@ import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { node } from '../../data/__tests__/fixtures';
 import { StepSandbox } from '../StepSandbox';
 
-const session = vi.hoisted(() => ({ admin: true, terminalEnabled: true }));
+const session = vi.hoisted(() => ({ admin: true }));
 vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => session.admin,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
-  useConfig: () => ({ terminalEnabled: session.terminalEnabled }),
+  useConfig: () => ({ terminalEnabled: true }),
 }));
 vi.mock('@/contexts/NamespaceContext', () => ({
   useRequestNamespace: () => 'payments',
+  useNamespaces: () => ({
+    enabled: true,
+    namespaces: [{ name: 'payments' }],
+  }),
 }));
 
 type NodeSandbox = components['schemas']['NodeSandbox'];
@@ -43,7 +47,6 @@ function renderSandbox(
 describe('StepSandbox', () => {
   beforeEach(() => {
     session.admin = true;
-    session.terminalEnabled = true;
   });
 
   it('shows the sandbox, its image and digest, and the limits it reached', () => {
@@ -79,35 +82,24 @@ describe('StepSandbox', () => {
     expect(screen.getByText('10.0.0.6:443')).toBeVisible();
   });
 
-  it('offers an admin the terminal of the sandbox of a failed harness step', () => {
+  it('links an admin to the sandbox of a failed harness step', () => {
     renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness);
 
     expect(
-      screen.getByRole('link', { name: 'Open the sandbox terminal to sign in' })
-    ).toHaveAttribute('href', '/terminal?sandbox=dev&namespace=payments');
+      screen.getByRole('link', { name: 'Open the sandbox to sign in' })
+    ).toHaveAttribute('href', '/sandboxes/dev?namespace=payments');
   });
 
-  it('says how to turn the web terminal on for a failed harness step', () => {
-    session.terminalEnabled = false;
-    renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness);
-
-    expect(
-      screen.getByText('DAGU_TERMINAL_ENABLED=true').parentElement
-    ).toHaveTextContent(
-      'The web terminal is off. Set DAGU_TERMINAL_ENABLED=true on the server to open terminals.'
-    );
-  });
-
-  it('says that the terminal opens only on this server for a run of a remote node', () => {
+  it('gives the command of the shell for a run of a remote node', () => {
     renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness, 'edge-1');
 
     expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.getAllByText('edge-1')[0]?.parentElement).toHaveTextContent(
-      'The terminal opens on this server, not on edge-1. Open the UI of edge-1 for a terminal in its sandboxes.'
-    );
+    expect(
+      screen.getByText('dagu sandbox shell --namespace payments dev')
+    ).toBeVisible();
   });
 
-  it('offers no terminal for a step that succeeded, ran no harness, or to another user', () => {
+  it('offers no sandbox for a step that succeeded, ran no harness, or to another user', () => {
     renderSandbox({ name: 'dev' }, NodeStatus.Success, harness);
     renderSandbox({ name: 'dev' }, NodeStatus.Failed);
     session.admin = false;
@@ -115,6 +107,5 @@ describe('StepSandbox', () => {
 
     expect(screen.getAllByRole('region', { name: 'Sandbox' })).toHaveLength(3);
     expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.queryByText(/The web terminal is off/)).toBeNull();
   });
 });

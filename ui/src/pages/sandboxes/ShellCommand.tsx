@@ -1,0 +1,65 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import React from 'react';
+import { I18nTemplate } from '@/i18n/I18nTemplate';
+import { useI18n } from '@/i18n/I18nProvider';
+import type { TerminalBlock } from './access';
+import { CopyableBlock } from './CopyableBlock';
+
+/**
+ * The command that opens a shell in the sandbox name of namespace, and
+ * makes it from image if there is none. namespace is empty while
+ * namespaces are off, and image for the default one.
+ */
+export function shellCommand(
+  name: string,
+  namespace: string,
+  image = ''
+): string {
+  const flags = [
+    namespace && `--namespace ${namespace}`,
+    image && `--image ${image}`,
+  ].filter(Boolean);
+  return ['dagu sandbox shell', ...flags, name].join(' ');
+}
+
+/**
+ * Says why the web terminal cannot open the shell, and gives the command
+ * that opens it on the host of the sandbox instead.
+ */
+export function ShellCommand({
+  block,
+  remoteNode,
+  command,
+}: {
+  block: TerminalBlock;
+  remoteNode: string;
+  command: string;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  const setting = <code className="text-xs">DAGU_TERMINAL_ENABLED=true</code>;
+  return (
+    <div className="space-y-1.5 text-sm">
+      <p className="text-muted-foreground">
+        {block === 'remote' ? (
+          <I18nTemplate
+            text="The web terminal opens shells on this server, not on {node}. On the host of {node}, run:"
+            values={{ node: <code className="text-xs">{remoteNode}</code> }}
+          />
+        ) : (
+          ts('The web terminal is off. On the host of this server, run:')
+        )}
+      </p>
+      <CopyableBlock text={command} label={ts('Copy the command')} />
+      {block === 'off' && (
+        <p className="text-xs text-muted-foreground">
+          <I18nTemplate
+            text="Set {setting} on the server to open the shell here."
+            values={{ setting }}
+          />
+        </p>
+      )}
+    </div>
+  );
+}
