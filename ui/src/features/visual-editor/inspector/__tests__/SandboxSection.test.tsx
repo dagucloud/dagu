@@ -9,7 +9,7 @@ import {
   ValidationIssueSource,
 } from '@/api/v1/schema';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
-import type { DagEditOp, ValidationIssue } from '../../contracts';
+import type { ApiStep, DagEditOp, ValidationIssue } from '../../contracts';
 import { parseDagDocLenient, resolveStepNames } from '../../doc';
 import { useEditSession, type EditSession } from '../../useEditSession';
 import { SandboxSection } from '../sections/sandbox/SandboxSection';
@@ -46,6 +46,8 @@ interface Options {
   readOnly?: boolean;
   fieldIssues?: Record<string, ValidationIssue[]>;
   sandboxSupported?: boolean;
+  /** The step as the server built it, with the base configs of the DAG. */
+  serverStep?: ApiStep;
 }
 
 /**
@@ -75,6 +77,7 @@ function setup(text: string, options: Options = {}) {
         onEdit={onEdit}
         fieldIssues={options.fieldIssues ?? {}}
         candidates={[]}
+        serverStep={options.serverStep}
       />
     );
   }
@@ -319,7 +322,8 @@ describe.skipIf(!realSchema)('Where it runs', () => {
         '  - name: build',
         '    run: make',
         '',
-      ].join('\n')
+      ].join('\n'),
+      { serverStep: { name: 'build', dagSandboxDefault: true } }
     );
 
     expect(
@@ -335,6 +339,18 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     expect(text()).toContain('    run: make\n    sandbox: false\n');
     choose(whereItRuns(), "In the workflow's sandbox (work)");
     expect(text()).not.toContain('sandbox: false');
+  });
+
+  // A base config can run the step on another host, which only the server
+  // reads.
+  it('names the sandbox of the DAG only once the server built the step', () => {
+    setup(dagOf(['run: make'], ['sandbox: { name: work }']));
+
+    expect(labels(whereItRuns())).toEqual([
+      'As the workflow decides',
+      'In a sandbox that the step describes',
+      'On the host',
+    ]);
   });
 
   it('says why a step cannot have a sandbox', () => {
@@ -473,8 +489,9 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     expect(text()).toBe(dagOf(step));
   });
 
-  // Under a sandbox of the DAG, none of these says that it runs there.
-  it.each([
+  // Under a sandbox of the DAG, none of these says that it runs there. The
+  // last rows take their host from a base config, as the server built them.
+  it.each<[string, string[], string[], string, ApiStep?]>([
     [
       'redis.hset',
       ['action: redis.hset'],
@@ -506,6 +523,12 @@ describe.skipIf(!realSchema)('Where it runs', () => {
       "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.",
     ],
     [
+      'a run step of a DAG with redis',
+      ['run: GET key'],
+      ['redis: { host: cache }'],
+      "The workflow's redis makes this command a Redis command, so it cannot run in a sandbox.",
+    ],
+    [
       'a run step of a DAG bound to a node',
       ['run: make'],
       ['node: required'],
@@ -520,8 +543,40 @@ describe.skipIf(!realSchema)('Where it runs', () => {
       ],
       'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.',
     ],
-  ])('refuses %s as the server does', (_, step, top, reason) => {
-    setup(dagOf(step, ['sandbox: { name: work }', ...top]));
+    [
+      'a harness.run step whose DAG names a remote agent as fallback',
+      ['action: harness.run', 'with: { prompt: hi }'],
+      [
+        'harness: { provider: claude, fallback: [{ provider: remote }] }',
+        'harnesses:',
+        '  remote: { protocol: acp, transport: websocket, url: wss://agent.example.com, cwd: /work }',
+      ],
+      'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.',
+    ],
+    [
+      'a run step under the ssh of a base config',
+      ['run: make'],
+      [],
+      "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.",
+      {
+        name: 'build',
+        executorConfig: { type: 'ssh' },
+        dagSandboxDefault: false,
+      },
+    ],
+    [
+      'a harness.run step of a remote agent of a base config',
+      ['action: harness.run', 'with: { provider: remote, prompt: hi }'],
+      [],
+      'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.',
+      {
+        name: 'build',
+        executorConfig: { type: 'harness' },
+        dagSandboxDefault: false,
+      },
+    ],
+  ])('refuses %s as the server does', (_, step, top, reason, serverStep) => {
+    setup(dagOf(step, ['sandbox: { name: work }', ...top]), { serverStep });
 
     expect(screen.getByText(reason)).toBeVisible();
     expect(

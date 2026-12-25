@@ -9,6 +9,7 @@ import { I18nText } from '@/i18n/I18nText';
 import { useHostSupported } from '@/pages/sandboxes/access';
 import { isSandboxName } from '@/pages/sandboxes/paths';
 import type {
+  ApiStep,
   DagDocModel,
   DagEditOp,
   JSONSchema,
@@ -39,6 +40,7 @@ import {
   settingEdit,
   workflowSandboxes,
   type SandboxChoice,
+  type SandboxFit,
   type StepSandbox,
   type WorkflowSandboxes,
 } from './stepSandbox';
@@ -114,6 +116,8 @@ function settingDefaults(schema: JSONSchema): Record<string, unknown> {
 export interface SandboxSectionProps extends SectionProps {
   model: DagDocModel;
   schema: JSONSchema;
+  /** The step as the server last built the DAG, with its base configs. */
+  serverStep?: ApiStep;
 }
 
 /**
@@ -153,7 +157,7 @@ export function SandboxSection(props: SandboxSectionProps): ReactElement {
       if (op && !locked) onEdit(op);
     },
   };
-  const fit = sandboxFit(value, dag, builtins);
+  const fit = sandboxFit(value, dag, builtins, props.serverStep);
 
   return (
     <div className="space-y-3">
@@ -165,7 +169,7 @@ export function SandboxSection(props: SandboxSectionProps): ReactElement {
       {fit.kind === 'refused' ? (
         <RefusedSandbox {...parts} reason={fit.reason} />
       ) : (
-        <OwnSandbox {...parts} known={fit.kind === 'fits'} />
+        <OwnSandbox {...parts} fit={fit.kind} />
       )}
     </div>
   );
@@ -237,11 +241,13 @@ function RefusedSandbox({
 
 /**
  * A step that can have a sandbox: where it runs, and the sandbox of its
- * own. Where its custom action decides (known is false), the form does not
- * tell where it runs without the key.
+ * own. Without the key, the form names the sandbox of the DAG only where
+ * the step fits, not where its custom action or the server has yet to say.
  */
-function OwnSandbox(props: PartProps & { known: boolean }): ReactElement {
-  const { step, sandbox, workflow, locked, edit, fieldIssues, known } = props;
+function OwnSandbox(
+  props: PartProps & { fit: Exclude<SandboxFit['kind'], 'refused'> }
+): ReactElement {
+  const { step, sandbox, workflow, locked, edit, fieldIssues, fit } = props;
   const { ts } = useI18n();
   const [listOpen, setListOpen] = useState(false);
   const name = sandboxName(sandbox);
@@ -253,7 +259,7 @@ function OwnSandbox(props: PartProps & { known: boolean }): ReactElement {
   const choice = shownChoice(sandbox);
   const dag = workflow.dag;
   let options: { value: ShownChoice; label: string }[];
-  if (!known) {
+  if (fit === 'unknown') {
     options = [
       { value: 'absent', label: ts('As its action decides') },
       { value: 'own', label: ts('In a sandbox') },
@@ -263,9 +269,12 @@ function OwnSandbox(props: PartProps & { known: boolean }): ReactElement {
     options = [
       {
         value: 'absent',
-        label: dag.name
-          ? ts("In the workflow's sandbox ({name})", { name: dag.name })
-          : ts("In the workflow's sandbox"),
+        label:
+          fit === 'unchecked'
+            ? ts('As the workflow decides')
+            : dag.name
+              ? ts("In the workflow's sandbox ({name})", { name: dag.name })
+              : ts("In the workflow's sandbox"),
       },
       // An unnamed object equal to that of the DAG shares its sandbox.
       { value: 'own', label: ts('In a sandbox that the step describes') },
@@ -285,7 +294,7 @@ function OwnSandbox(props: PartProps & { known: boolean }): ReactElement {
     options.push({ value: 'other', label: ts('Another value') });
   }
   const inSandbox =
-    choice === 'own' || (choice === 'absent' && known && dag !== null);
+    choice === 'own' || (choice === 'absent' && fit === 'fits' && dag !== null);
   const shown = [
     ...(choice === 'own' ? ['name'] : []),
     ...(describes ? SETTINGS : []),

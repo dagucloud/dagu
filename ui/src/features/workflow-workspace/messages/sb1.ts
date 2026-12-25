@@ -54,6 +54,7 @@ export default defineMessages({
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.',
     'As its action decides': 'As its action decides',
+    'As the workflow decides': 'As the workflow decides',
     'Without a sandbox': 'Without a sandbox',
     'A step with a container cannot run in a sandbox.':
       'A step with a container cannot run in a sandbox.',
@@ -69,6 +70,8 @@ export default defineMessages({
       'This command runs on the node that the run is bound to, so it cannot run in a sandbox.',
     'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
       'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.',
+    'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.':
+      'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.',
     'Settings of the workflow': 'Settings of the workflow',
     'Settings of the step {step}': 'Settings of the step {step}',
     'The defaults ({folders})': 'The defaults ({folders})',
@@ -124,6 +127,7 @@ export default defineMessages({
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       '此沙箱通过锚点、别名或合并键共享 YAML。请在 YAML 中编辑。',
     'As its action decides': '由其动作决定',
+    'As the workflow decides': '由工作流决定',
     'Without a sandbox': '不使用沙箱',
     'A step with a container cannot run in a sandbox.':
       '带有 container 的步骤不能在沙箱中运行。',
@@ -139,6 +143,8 @@ export default defineMessages({
       '此命令在运行所绑定的节点上运行，因此不能在沙箱中运行。',
     'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
       '它的提供方或某个 fallback 条目是远程代理，在另一台主机上运行，因此不能在沙箱中运行。',
+    'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.':
+      '工作流的某个基础配置会在另一台主机上运行此步骤，因此它不能在沙箱中运行。',
     'Settings of the workflow': '工作流的设置',
     'Settings of the step {step}': '步骤 {step} 的设置',
     'The defaults ({folders})': '默认值（{folders}）',
@@ -196,6 +202,7 @@ export default defineMessages({
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       'このサンドボックスはアンカー、エイリアス、マージキーで YAML を共有しています。YAML で編集してください。',
     'As its action decides': 'アクションの定義に従う',
+    'As the workflow decides': 'ワークフローの設定に従う',
     'Without a sandbox': 'サンドボックスなし',
     'A step with a container cannot run in a sandbox.':
       'container を持つステップはサンドボックスで実行できません。',
@@ -211,6 +218,8 @@ export default defineMessages({
       'このコマンドは実行が紐づくノードで実行されるため、サンドボックスで実行できません。',
     'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
       'プロバイダーまたは fallback のエントリがリモートエージェントで、別のホストで実行されるため、サンドボックスで実行できません。',
+    'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.':
+      'ワークフローのベース設定がこのステップを別のホストで実行するため、サンドボックスで実行できません。',
     'Settings of the workflow': 'ワークフローの設定',
     'Settings of the step {step}': 'ステップ {step} の設定',
     'The defaults ({folders})': '既定値（{folders}）',
@@ -268,6 +277,7 @@ export default defineMessages({
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       'Diese Sandbox teilt YAML über einen Anker, einen Alias oder einen Merge-Schlüssel. Bearbeiten Sie sie in YAML.',
     'As its action decides': 'Wie seine Aktion es festlegt',
+    'As the workflow decides': 'Wie der Workflow es festlegt',
     'Without a sandbox': 'Ohne Sandbox',
     'A step with a container cannot run in a sandbox.':
       'Ein Schritt mit einem Container kann nicht in einer Sandbox laufen.',
@@ -283,6 +293,8 @@ export default defineMessages({
       'Dieser Befehl läuft auf dem Knoten, an den der Lauf gebunden ist, daher kann er nicht in einer Sandbox laufen.',
     'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
       'Sein Anbieter oder ein Fallback-Eintrag ist ein entfernter Agent, der auf einem anderen Host läuft, daher kann er nicht in einer Sandbox laufen.',
+    'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.':
+      'Eine Basiskonfiguration des Workflows führt diesen Schritt auf einem anderen Host aus, daher kann er nicht in einer Sandbox laufen.',
     'Settings of the workflow': 'Einstellungen des Workflows',
     'Settings of the step {step}': 'Einstellungen des Schritts {step}',
     'The defaults ({folders})': 'Die Standardwerte ({folders})',
@@ -340,6 +352,7 @@ export default defineMessages({
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       'Ce bac à sable partage du YAML par une ancre, un alias ou une clé de fusion. Modifiez-le dans le YAML.',
     'As its action decides': 'Selon son action',
+    'As the workflow decides': 'Selon le workflow',
     'Without a sandbox': 'Sans bac à sable',
     'A step with a container cannot run in a sandbox.':
       'Une étape avec un conteneur ne peut pas s’exécuter dans un bac à sable.',
@@ -355,6 +368,8 @@ export default defineMessages({
       'Cette commande s’exécute sur le nœud auquel l’exécution est liée, elle ne peut donc pas s’exécuter dans un bac à sable.',
     'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
       'Son fournisseur ou une entrée de fallback est un agent distant, qui s’exécute sur un autre hôte, l’étape ne peut donc pas s’exécuter dans un bac à sable.',
+    'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.':
+      'Une configuration de base du workflow exécute cette étape sur un autre hôte, elle ne peut donc pas s’exécuter dans un bac à sable.',
     'Settings of the workflow': 'Réglages du workflow',
     'Settings of the step {step}': 'Réglages de l’étape {step}',
     'The defaults ({folders})': 'Les valeurs par défaut ({folders})',

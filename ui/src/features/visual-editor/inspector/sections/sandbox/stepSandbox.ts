@@ -3,6 +3,7 @@
 
 import { isSandboxName } from '@/pages/sandboxes/paths';
 import type {
+  ApiStep,
   DagDocModel,
   DagEditOp,
   JSONSchema,
@@ -174,7 +175,7 @@ export function readBuiltinNames(schema: JSONSchema): BuiltinNames {
 
 /**
  * Whether a step can run in a sandbox, by the rules of Spec 117, "Which
- * Steps Run in a Sandbox", that the document of the DAG decides:
+ * Steps Run in a Sandbox":
  *
  * - fits: a run or harness.run step on the host that runs the DAG; the
  *   sandbox of the DAG is its default.
@@ -182,17 +183,22 @@ export function readBuiltinNames(schema: JSONSchema): BuiltinNames {
  *   sandbox of the DAG or fails with it; reason says why.
  * - unknown: a step of a custom action or of a legacy definition, whose
  *   expansion decides.
+ * - unchecked: a step that the document allows, but that the server has
+ *   not built: a base config, which only the server reads, can run it on
+ *   another host.
  *
  * The validation of the DAG reports what this leaves out: the rules of the
- * agents of a harness.run step, and the keys that a base config sets.
+ * agents of a harness.run step.
  */
 export type SandboxFit =
   | { kind: 'fits' }
   | { kind: 'refused'; reason: string }
-  | { kind: 'unknown' };
+  | { kind: 'unknown' }
+  | { kind: 'unchecked' };
 
 const FITS: SandboxFit = { kind: 'fits' };
 const UNKNOWN: SandboxFit = { kind: 'unknown' };
+const UNCHECKED: SandboxFit = { kind: 'unchecked' };
 
 const refused = (reason: string): SandboxFit => ({ kind: 'refused', reason });
 
@@ -211,6 +217,8 @@ const REASON = {
     'This command runs on the node that the run is bound to, so it cannot run in a sandbox.',
   remoteAgent:
     'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.',
+  baseConfig:
+    'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.',
 } as const;
 
 /** The value of the key node of a DAG that binds its runs to a node. */
@@ -219,12 +227,14 @@ const REMOTE_TRANSPORTS = ['websocket', 'http'];
 
 /**
  * The step and dag are plain values as the loader reads them, with their
- * merge keys applied.
+ * merge keys applied. built is the step as the server last built the DAG,
+ * with its base configs, which only the server reads.
  */
 export function sandboxFit(
   step: Record<string, unknown>,
   dag: Record<string, unknown>,
-  builtins: BuiltinNames
+  builtins: BuiltinNames,
+  built: ApiStep | undefined
 ): SandboxFit {
   if (isSet(step.container)) return refused(REASON.container);
   if (isSet(dag.container)) return refused(REASON.dagContainer);
@@ -232,15 +242,27 @@ export function sandboxFit(
   const runs = whatStepRuns(step, builtins);
   if (runs === 'custom') return UNKNOWN;
   if (runs === 'other') return refused(REASON.action);
-  if (runs === 'harness') {
-    return reachesRemoteAgent(step, dag) ? refused(REASON.remoteAgent) : FITS;
+  if (runs === 'harness' && reachesRemoteAgent(step, dag)) {
+    return refused(REASON.remoteAgent);
   }
-  // A transport of the DAG takes a command step that names no type.
+  // A transport of the DAG or of a base config takes a command step that
+  // names no type, and gives the built step its type.
   if (runs === 'inferredCommand') {
-    if (isSet(dag.ssh)) return refused(REASON.ssh);
-    if (isSet(dag.redis)) return refused(REASON.redis);
+    const type = built?.executorConfig?.type;
+    if (isSet(dag.ssh) || type === 'ssh') return refused(REASON.ssh);
+    if (isSet(dag.redis) || type === 'redis') return refused(REASON.redis);
   }
-  return dag.node === BOUND_NODE ? refused(REASON.boundNode) : FITS;
+  if (runs !== 'harness' && dag.node === BOUND_NODE) {
+    return refused(REASON.boundNode);
+  }
+  switch (built?.dagSandboxDefault) {
+    case true:
+      return FITS;
+    case false:
+      return refused(REASON.baseConfig);
+    default:
+      return UNCHECKED;
+  }
 }
 
 const EXEC_ACTION = 'exec';
