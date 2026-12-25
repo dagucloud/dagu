@@ -36,16 +36,6 @@ type File struct {
 
 // gvisorFiles are the files of the gVisor release that Dagu runs, by CPU
 // architecture. Runsc runs the ones in gvisor-bin.
-//
-// The runsc and gvisor_sentry of this release are built with Go 1.27.4,
-// which has five flaws that Go 1.27.5 fixes. They ship in the packages for
-// Linux, where no scan reports them, and do not reach Dagu:
-// CVE-2026-97044, CVE-2026-97048, CVE-2026-97049 and CVE-2026-97053 are in
-// net/http and mime/multipart, which the binaries do not link, and
-// CVE-2026-97050 is in encoding/json, which reads only files that Dagu and
-// gVisor write there. Dagu ships the binaries of a release as they are and
-// cannot rebuild them. Pin a release built with Go 1.27.5 or later by
-// 2027-01-31, and drop this note.
 var gvisorFiles = map[string][]File{
 	"amd64": {
 		{runscFile, "8b14e570917b88971fdb6a9b1b3d421c21a699d78d2dcba1098e2dec00b9fe45"},
