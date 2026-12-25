@@ -51,7 +51,8 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
 
 ### Retry
 
-Only a person removes a hold: with a release, or with a retry of that very step, which runs it.
+Only a person removes a hold: with a release, or with a retry of that very step. The retry asks for
+the step to run, so the hold ends even when a failed step before it still keeps it from running.
 
 - Every other retry keeps the hold, automatic or manual, of the run or of an earlier step. The run
   stops at the step again. A push back keeps it too.
