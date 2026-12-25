@@ -585,18 +585,18 @@ describe('SandboxesPage', () => {
 
   // The hosts of the workers that a coordinator holds are missing while it
   // does not answer, and the page says so.
-  it('says why the hosts of some workers are missing, and reads them again', async () => {
+  it('says that the hosts of some workers are missing, and reads them again', async () => {
     const mutate = answerHosts(
       [SERVER_HOST, host('gpu-1')],
       { server: [], 'gpu-1': [] },
       [],
-      'coordinator coord-2 did not answer'
+      'a coordinator did not list its workers'
     );
     renderPage();
 
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent(
-      'The hosts of some workers are missing: coordinator coord-2 did not answer'
+      'The hosts of some workers are missing: a coordinator did not list its workers'
     );
     mutate.mockClear();
     await userEvent.click(

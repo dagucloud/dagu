@@ -516,12 +516,12 @@ func TestSandboxes_Workers(t *testing.T) {
 }
 
 // While the workers of some coordinators cannot be read, the hosts list
-// those of the others, and say why the rest are missing.
+// those of the others, and say that the rest are missing.
 func TestSandboxes_WorkersUnread(t *testing.T) {
 	t.Parallel()
 	workers := fakeWorkerSandboxes{
 		hosts:  []localapi.WorkerSandboxHost{{ID: "gpu", Name: "gpu-1", Ready: true, Connected: true, Workers: []string{"gpu-1"}}},
-		unread: errors.New("coordinator coord-2 did not answer"),
+		unread: errors.New("a coordinator did not list its workers"),
 	}
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(sandboxesOn),
@@ -533,5 +533,5 @@ func TestSandboxes_WorkersUnread(t *testing.T) {
 	require.Len(t, hosts.Hosts, 2)
 	assert.True(t, hosts.Hosts[0].Server)
 	assert.Equal(t, "gpu", hosts.Hosts[1].Id)
-	assert.Equal(t, new("coordinator coord-2 did not answer"), hosts.WorkersError)
+	assert.Equal(t, new("a coordinator did not list its workers"), hosts.WorkersError)
 }

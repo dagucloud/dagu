@@ -2935,7 +2935,7 @@ export interface paths {
         };
         /**
          * List the hosts of named sandboxes
-         * @description Lists the hosts whose named sandboxes the server manages: its own first, then each host of the workers that manage the named sandboxes of their host, once for each folder of sandboxes that they share. A worker that shares the folder of the server is on the host of the server. It reads what the coordinators know of the workers, and asks no worker. While no coordinator runs, it lists the host of the server alone; when the workers of some coordinators cannot be read, it lists the hosts of the others, and workersError says why. Any caller who can see the DAGs of a namespace.
+         * @description Lists the hosts whose named sandboxes the server manages: its own first, then each host of the workers that manage the named sandboxes of their host, once for each folder of sandboxes that they share. A worker that shares the folder of the server is on the host of the server. It reads what the coordinators know of the workers, and asks no worker. While no coordinator runs, it lists the host of the server alone; when the workers of some coordinators cannot be read, it lists the hosts of the others, and sets workersError. Any caller who can see the DAGs of a namespace.
          */
         get: operations["listSandboxHosts"];
         put?: never;
@@ -10007,7 +10007,7 @@ export interface components {
         };
         SandboxHostsResponse: {
             hosts: components["schemas"]["SandboxHost"][];
-            /** @description Why the workers of some coordinators could not be read, whose hosts the list then leaves out */
+            /** @description Set when some coordinators did not list their workers, whose hosts the list then leaves out. It names no coordinator and no cause; the log of the server has them */
             workersError?: string;
         };
         /** @description A host whose named sandboxes the server manages */

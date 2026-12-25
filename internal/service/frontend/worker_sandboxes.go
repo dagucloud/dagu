@@ -17,6 +17,8 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc/status"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
@@ -38,8 +40,7 @@ var _ apiv1.WorkerSandboxes = workerSandboxes{}
 
 // Hosts returns the hosts of the workers that report one, by name: none
 // while no coordinator runs. When some coordinators do not list their
-// workers, it returns the hosts of the others, with an error that says
-// why.
+// workers, it returns the hosts of the others, with errWorkersUnread.
 func (w workerSandboxes) Hosts(ctx context.Context) ([]apiv1.WorkerSandboxHost, error) {
 	workers, err := w.workers(ctx)
 	var hosts []apiv1.WorkerSandboxHost
@@ -103,13 +104,23 @@ func (w workerSandboxes) host(ctx context.Context, id string) (*workerSandboxHos
 	return nil, fmt.Errorf("%w: %s", apiv1.ErrSandboxHostOffline, name)
 }
 
+// errWorkersUnread is the error of a read of the workers that some
+// coordinators did not answer. The sandbox pages show it to anyone who
+// sees a namespace, so it leaves out the reason, which can name the
+// addresses of coordinators. The log of the server has the reason.
+var errWorkersUnread = errors.New("a coordinator did not list its workers")
+
 // workers returns the workers, ordered by ID, that the coordinators list:
 // none while no coordinator runs. When some coordinators do not list
-// theirs, it returns those of the others, with an error that says why.
+// theirs, it returns those of the others, with errWorkersUnread.
 func (w workerSandboxes) workers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error) {
 	workers, err := w.coordinator.GetWorkers(ctx)
-	if errors.Is(err, coordinator.ErrNoCoordinators) {
+	switch {
+	case errors.Is(err, coordinator.ErrNoCoordinators):
 		return nil, nil
+	case err != nil:
+		logger.Warn(ctx, "Failed to read the workers of the coordinators", tag.Error(err))
+		err = errWorkersUnread
 	}
 	slices.SortFunc(workers, func(x, y *coordinatorv1.WorkerInfo) int { return cmp.Compare(x.GetWorkerId(), y.GetWorkerId()) })
 	return workers, err

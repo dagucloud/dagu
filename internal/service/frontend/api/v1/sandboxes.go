@@ -59,7 +59,8 @@ type WorkerSandboxes interface {
 	// Hosts returns the hosts of the workers that manage the named
 	// sandboxes of their host, one for each folder of sandboxes. When the
 	// workers of some coordinators cannot be read, it returns the hosts of
-	// the others, with an error that says why.
+	// the others, with an error whose text the API shows to any caller who
+	// sees a namespace.
 	Hosts(ctx context.Context) ([]WorkerSandboxHost, error)
 	// Host returns the named sandboxes of the host whose folder has the ID
 	// id, with the worker that answers for it. It returns an error that

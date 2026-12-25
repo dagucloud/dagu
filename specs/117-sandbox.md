@@ -759,13 +759,13 @@ The sandboxes of the hosts of workers:
   directory, as on a shared volume, are one host, and a request goes to a
   connected worker of any of them.
 - The page Sandboxes shows the sandboxes of each host apart. Those of the
-  server show at once, those of a worker when the worker answers. A worker
-  that does not take a request within 5 seconds, and a host without a
-  connected worker, are said so, and delay and hide no other host. While no
-  worker manages the sandboxes of its host, and while no coordinator runs,
-  the page looks as for the server alone. While the workers of a coordinator
-  cannot be read, the page shows the other hosts and says why some are
-  missing.
+  server show at once, those of a worker when the worker answers. The page
+  says so for a worker that does not take a request within 5 seconds and
+  for a host without a connected worker, and neither delays nor hides
+  another host. While no worker manages the sandboxes of its host, and while
+  no coordinator runs, the page looks as for the server alone. While the
+  workers of a coordinator cannot be read, the page shows the other hosts
+  and says that some are missing; the log of the server says why.
 - A person makes a sandbox on the host of the server or of a connected worker
   that can run one, and the page of a sandbox and the confirmation of its
   deletion name its host. The same name on two hosts names two sandboxes.

@@ -97,7 +97,9 @@ func TestWorkerSandboxes(t *testing.T) {
 
 	// While no coordinator runs, no worker reports a host. A coordinator
 	// that does not list its workers leaves out theirs alone, and a host
-	// that the others do not report may be one of its.
+	// that the others do not report may be one of its. The error names
+	// neither the coordinator nor why it failed, since any viewer of a
+	// namespace reads it.
 	hosts, err = frontend.WorkerSandboxesForTest((&testCoordinator{}).client(t)).Hosts(ctx)
 	require.NoError(t, err)
 	assert.Empty(t, hosts)
@@ -105,7 +107,7 @@ func TestWorkerSandboxes(t *testing.T) {
 		members: append(slices.Clone(coord.members), closedCoordinator(t)),
 	}).client(t))
 	hosts, err = partial.Hosts(ctx)
-	require.ErrorIs(t, err, coordinator.ErrPartialWorkers)
+	require.EqualError(t, err, "a coordinator did not list its workers")
 	assert.Len(t, hosts, 1)
 	_, _, err = partial.Host(ctx, "host-a")
 	require.NoError(t, err)
