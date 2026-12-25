@@ -209,13 +209,14 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 }
 
 // unsettledFailure marks err as unsettled when one of the child runs has an
-// unsettled failure: running the step again would run that child again.
+// unsettled failure, or was rejected by a person: running the step again would run
+// that child again.
 func unsettledFailure(err error, results ...*ir.RunStatus) error {
 	if err == nil || executor.IsUnsettled(err) {
 		return err
 	}
 	for _, result := range results {
-		if result != nil && result.Unsettled {
+		if result != nil && (result.Unsettled || result.Status == ir.Rejected) {
 			return executor.Unsettled(err)
 		}
 	}

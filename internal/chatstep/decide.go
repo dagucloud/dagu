@@ -11,7 +11,6 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/rerun"
 )
@@ -36,9 +35,9 @@ func (s *Service) Decide(ctx context.Context, target Target, decision dagrun.Dec
 	decided, err := s.DAGRunRepository.DecideStep(ctx, persis.StepDecision{
 		Decision: decision, Step: target.Step, Actor: by.Name, At: s.now(),
 	}, persis.StepChange{
-		Find: func(ctx context.Context) (_ dagrun.Attempt, _ *ir.DAGRunStatus, err error) {
+		Find: func(ctx context.Context) (_ persis.StepRun, err error) {
 			run, err = s.findDecidable(ctx, target, decision.Outcome)
-			return run.attempt, run.status, err
+			return run.StepRun, err
 		},
 		Ring: s.Owner.RingRun,
 		Parked: func(status *ir.DAGRunStatus, cmd dagrun.Command) (bool, error) {
@@ -59,10 +58,15 @@ func (s *Service) Decide(ctx context.Context, target Target, decision dagrun.Dec
 			return true, err
 		},
 	})
+	unreachable, isUnreachable := errors.AsType[rerun.Refusal](err)
 	switch {
+	case isUnreachable:
+		return Result{}, dagrun.DecisionRefusal(unreachable)
 	case errors.Is(err, dagrun.ErrCommandPending):
 		s.audit(ctx, target, act, false)
 		return Result{}, ErrPending
+	case errors.Is(err, dagrun.ErrCommandUnsupported) && run.Owner != nil:
+		return Result{}, notWaiting("root dag-run", ir.Running)
 	case errors.Is(err, dagrun.ErrCommandUnsupported):
 		return Result{}, notWaiting(runKind(target), ir.Running)
 	case err != nil:
@@ -75,8 +79,9 @@ func (s *Service) Decide(ctx context.Context, target Target, decision dagrun.Dec
 		return Result{}, err
 	}
 	act.noteDecision(node)
-	s.audit(ctx, target, act, true)
-	return Result{Resumed: true, Iteration: node.ApprovalIteration}, nil
+	resumed := run.Owner == nil || childGoesOn(ctx, run)
+	s.audit(ctx, target, act, resumed)
+	return Result{Resumed: resumed, Iteration: node.ApprovalIteration}, nil
 }
 
 // noteDecision adds to the audit record what the decision left on node.
@@ -143,27 +148,16 @@ func (s *Service) findDecidable(ctx context.Context, target Target, outcome dagr
 	if err != nil {
 		return run, err
 	}
-	if run.status, err = s.waitSettled(ctx, run.attempt, run.status); err != nil {
-		return run, fmt.Errorf("error waiting for DAG-run to settle: %w", err)
+	if !persis.TakesDecisions(run.Status) {
+		return run, notWaiting(runKind(target), run.Status.Status)
 	}
-	if !persis.TakesDecisions(run.status) {
-		return run, notWaiting(runKind(target), run.status.Status)
+	if !slices.ContainsFunc(run.Status.Nodes, func(node *ir.Node) bool { return node.Step.Name == target.Step }) {
+		return run, fmt.Errorf("%w: step %s in DAG-run %s", ErrStepNotFound, target.Step, run.Status.DAGRunID)
 	}
-	if !slices.ContainsFunc(run.status.Nodes, func(node *ir.Node) bool { return node.Step.Name == target.Step }) {
-		return run, fmt.Errorf("%w: step %s in DAG-run %s", ErrStepNotFound, target.Step, run.status.DAGRunID)
+	if run, err = s.withOwner(ctx, run); err == nil && run.Owner != nil && run.Owner.Status.Status.IsTerminal() {
+		return run, notWaiting("root dag-run", run.Owner.Status.Status)
 	}
-	if run.root == nil || run.status.Status != ir.Waiting {
-		return run, nil
-	}
-	// The waiting child run continues with its root.
-	root, err := pathresume.AwaitRoot(ctx, s.DAGRunRepository, target.Root, run.root, run.status, s.settleTimeout(), s.pollInterval())
-	if err != nil {
-		return run, fmt.Errorf("error waiting for root DAG-run to settle: %w", err)
-	}
-	if root.Status != ir.Waiting {
-		return run, notWaiting("root dag-run", root.Status)
-	}
-	return run, nil
+	return run, err
 }
 
 // notWaiting refuses a decision about a run that cannot take it.

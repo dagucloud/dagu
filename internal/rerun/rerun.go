@@ -1,8 +1,8 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package rerun retries failed steps of a run that is still running, and tells
-// what a stored run could run next.
+// Package rerun retries failed steps of a run that is still running, continues
+// child runs that wait below one, and tells what a stored run could run next.
 package rerun
 
 import (
@@ -13,10 +13,13 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 )
@@ -53,6 +56,9 @@ const (
 	refusedStepsEnded = Refusal("All steps of the run have ended, so they cannot be retried until the run itself ends.")
 	refusedOldOwner   = Refusal("An older version of Dagu started the run, so its steps can be retried once it ends.")
 	refusedRemote     = Refusal("The run is on a worker, so its steps can be retried once it ends.")
+
+	refusedCall       = Refusal("While the root run is running, only a plain or parallel call can continue a child run that waits. Try again once the root run waits too.")
+	refusedRemoteCall = Refusal("The root run is on a worker, so a child run that waits can continue only once the root run waits too.")
 )
 
 // refusal returns the text for a reason of a refused command, with the step that
@@ -239,7 +245,7 @@ func (c chain) refusals(ctx context.Context) map[string]Refusal {
 		target := c.target(node)
 		text := views[0].refusal(ctx, target)
 		if text == "" {
-			if reason, blocker := childRefusal(ctx, target, views[1:]); reason != "" {
+			if reason, blocker := childRefusal(ctx, target, views[1:], true); reason != "" {
 				text = refusal(reason, blocker)
 			}
 		}
@@ -268,6 +274,128 @@ func CanContinue(run *ir.DAGRunStatus) bool {
 	return err == nil && plan.CanStart(context.Background())
 }
 
+// continues reports whether a waiting run goes on after cmd, which left it with
+// status. It does not once cmd has rejected a step, which ends the run.
+func continues(cmd dagrun.Command, status *ir.DAGRunStatus) bool {
+	switch {
+	case status.Status != ir.Waiting:
+		return false
+	case cmd.Settles() && cmd.Decision.Outcome == dagrun.OutcomePushedBack:
+		return true
+	case cmd.SetsHold():
+		node, err := status.NodeByName(cmd.Target.Step)
+		return err == nil && node.Hold == nil && CanContinue(status)
+	}
+	return CanContinue(status)
+}
+
+// WaitingChild returns the child run childRunID of root, which is running, with the
+// innermost running run above it, which has to continue it when it waits. The error
+// is a Refusal when that run cannot.
+func WaitingChild(ctx context.Context, runs *persis.DAGRunRepository, root persis.RetryPathRun, childRunID string) (persis.StepRun, error) {
+	c, err := findChild(ctx, runs, root, childRunID)
+	if errors.Is(err, refusedNoPath) {
+		return persis.StepRun{}, refusedCall
+	}
+	if err != nil {
+		return persis.StepRun{}, err
+	}
+	child := persis.StepRun{RetryPathRun: c.runs[len(c.runs)-1]}
+	if child.Status.Status != ir.Waiting {
+		return child, nil
+	}
+	owner := c.runs[c.owner()]
+	child.Owner, child.Path = &owner, c.calls[c.owner():]
+	if dispatch.IsRemoteWorkerID(owner.Status.WorkerID) {
+		return child, refusedRemoteCall
+	}
+	var views []*runView
+	for _, run := range c.runs[c.owner():] {
+		views = append(views, viewOf(run.Status))
+	}
+	target := dagrun.Target{Path: child.Path}
+	plan, err := views[0].plan()
+	if err != nil {
+		return child, nil // the run decides
+	}
+	reason, blocker := plan.RerunRefusal(ctx, target)
+	if reason == "" {
+		reason, blocker = childRefusal(ctx, target, views[1:], false)
+	}
+	switch reason {
+	case dagrun.RefusedUnsupported:
+		return child, refusedCall
+	case dagrun.RefusedConsumed:
+		return child, refusal(reason, blocker)
+	}
+	return child, nil // any other reason can pass
+}
+
+// ChangeChild applies cmd, which decides, holds, or releases a step, to the waiting
+// child run that holds it. The write that saves the change also saves the answer
+// and, when the run continues, makes it the checkpoint of its next attempt. read
+// returns the latest status of a child run, and swap changes that unless the run
+// has moved on since. goesOn reports that the calls above the child run have to
+// take it again: it continues, or cmd ended it. Applying cmd again changes nothing.
+func ChangeChild(
+	ctx context.Context, cmd dagrun.Command,
+	read func(runID string) (*ir.DAGRunStatus, error),
+	swap func(status *ir.DAGRunStatus, mutate func(*ir.DAGRunStatus) error) (swapped bool, err error),
+) (goesOn bool, reason string, err error) {
+	runID := cmd.Target.Path[len(cmd.Target.Path)-1].RunID
+	child, err := read(runID)
+	if err != nil {
+		return false, "", fmt.Errorf("read child DAG-run: %w", err)
+	}
+	if dagrun.Answered(child.Answers, cmd) {
+		return child.Status != ir.Waiting, "", nil
+	}
+	swapped, err := swap(child, func(latest *ir.DAGRunStatus) error {
+		if reason = change(ctx, cmd, latest); reason != "" {
+			return &dagrun.RefusedError{Reason: reason}
+		}
+		latest.Answers = dagrun.AddAnswer(latest.Answers, ir.CommandAnswer{ID: cmd.ID, Verdict: ir.CommandApplied})
+		if continues(cmd, latest) {
+			queue.QueueCheckpoint(latest, true)
+		}
+		goesOn = latest.Status != ir.Waiting
+		return nil
+	})
+	switch {
+	case reason != "":
+		return false, reason, nil
+	case err != nil:
+		// A write can fail after the child run holds it, as when only the sync fails.
+		if latest, readErr := read(runID); readErr == nil && dagrun.Answered(latest.Answers, cmd) {
+			return latest.Status != ir.Waiting, "", nil
+		}
+		return false, "", fmt.Errorf("change child DAG-run: %w", err)
+	case !swapped:
+		return false, dagrun.RefusedStale, nil
+	}
+	return goesOn, "", nil
+}
+
+// change applies cmd to its step in the status of a run that waits, or returns why
+// it does not.
+func change(ctx context.Context, cmd dagrun.Command, status *ir.DAGRunStatus) (reason string) {
+	node, err := status.NodeByName(cmd.Target.Step)
+	switch {
+	case err != nil:
+		return dagrun.RefusedStale
+	case cmd.SetsHold():
+		return cmd.ApplyHold(node)
+	case cmd.Target.Failure != ir.FailureID(status.AttemptID, node.Epoch):
+		return dagrun.RefusedStale
+	}
+	if _, err := cmd.Decide(status); err != nil {
+		// The sender reads the reason from the status.
+		logger.Info(ctx, "Step of a child DAG-run not decided", tag.Step(cmd.Target.Step), tag.Error(err))
+		return dagrun.RefusedStale
+	}
+	return ""
+}
+
 // ChildRefusals returns why failed steps of the ended run child cannot be retried
 // while root is running, as Refusals does for a running run.
 func ChildRefusals(ctx context.Context, runs *persis.DAGRunRepository, root, child *ir.DAGRunStatus) (map[string]Refusal, error) {
@@ -288,9 +416,10 @@ func ChildRefusals(ctx context.Context, runs *persis.DAGRunRepository, root, chi
 	return refusals, nil
 }
 
-// ChildRefusal tells why the ended child runs that lead to the step of cmd keep
-// it from running again, with the step that is in the way if one is. read returns
-// the status of a child run. The reason is empty when the step can.
+// ChildRefusal tells why the child runs that lead to the step of cmd keep it from
+// running again, or from changing the run that waits there, with the step that is
+// in the way if one is. read returns the status of a child run. The reason is empty
+// when nothing does.
 func ChildRefusal(
 	ctx context.Context, cmd dagrun.Command, read func(runID string) (*ir.DAGRunStatus, error),
 ) (reason, blocker string, err error) {
@@ -303,8 +432,12 @@ func ChildRefusal(
 		}
 		views = append(views, viewOf(run))
 	}
-	reason, blocker = childRefusal(ctx, target, views)
-	if reason != "" || cmd.BypassPreconditions {
+	if !cmd.Reruns() && dagrun.Answered(views[len(views)-1].Answers, cmd) {
+		return "", "", nil
+	}
+	reason, blocker = childRefusal(ctx, target, views, cmd.Reruns())
+	// The calls down to a run that waits have started already.
+	if reason != "" || cmd.BypassPreconditions || !cmd.Reruns() {
 		return reason, blocker, nil
 	}
 	for i, call := range target.Path[1:] {
@@ -316,18 +449,30 @@ func ChildRefusal(
 }
 
 // childRefusal tells the same for runs, which target.Path names, without the
-// preconditions of the calls in them.
-func childRefusal(ctx context.Context, target dagrun.Target, runs []*runView) (reason, blocker string) {
+// preconditions of the calls in them. When reruns is false, it does so for a change
+// of the last run, whose own steps it does not look at.
+func childRefusal(ctx context.Context, target dagrun.Target, runs []*runView, reruns bool) (reason, blocker string) {
 	for i, run := range runs {
 		inRun := dagrun.Target{Path: target.Path[i+1:], Step: target.Step}
 		node, err := run.NodeByName(inRun.OwnStep())
+		waits, ended := run.Status == ir.Waiting, run.Status.IsTerminal()
 		switch {
-		case run.Status == ir.Waiting:
+		case waits && reruns:
 			return dagrun.RefusedWaiting, ""
 		case run.Status == ir.Queued:
 			return dagrun.RefusedQueued, ""
-		case !run.Status.IsTerminal() || run.RetryDisabled || run.Ephemeral || dispatch.IsRemoteWorkerID(run.WorkerID):
+		case !waits && !ended:
 			return dagrun.RefusedEnded, ""
+		case dispatch.IsRemoteWorkerID(run.WorkerID) || ended && (run.RetryDisabled || run.Ephemeral):
+			if reruns {
+				return dagrun.RefusedEnded, ""
+			}
+			return dagrun.RefusedUnsupported, ""
+		case !reruns && !inRun.InChild():
+			if !waits {
+				return dagrun.RefusedStale, ""
+			}
+			return "", ""
 		case err != nil || !inRun.InChild() && run.FailureID(node) != target.Failure:
 			return dagrun.RefusedStale, ""
 		case inRun.InChild() && !runtime.RetriesChildSteps(node.Step),

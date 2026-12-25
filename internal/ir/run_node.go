@@ -117,8 +117,9 @@ type Node struct {
 	SkippedByRetry bool      `json:"skippedByRetry,omitempty"`
 	Error          string    `json:"error,omitempty"`
 	// Unsettled records that the node failed after an attempt that may have
-	// changed something outside Dagu without confirming it, so automatic
-	// retries skip the run while manual retries remain available.
+	// changed something outside Dagu without confirming it, or because a person
+	// rejected its child run, so automatic retries skip the run while manual
+	// retries remain available.
 	Unsettled        bool                 `json:"unsettled,omitempty"`
 	StatusDetails    []NodeStatusDetail   `json:"statusDetails,omitempty"`
 	Build            *BuildExecution      `json:"build,omitempty"`

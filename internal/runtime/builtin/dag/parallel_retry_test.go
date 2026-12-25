@@ -24,6 +24,7 @@ const (
 	originalAttempt = "original"
 	retriedStep     = "work"
 	fanoutStep      = "fanout"
+	longStep        = "long"
 )
 
 // The retried child waits for the only slot, runs once with the requested
@@ -49,7 +50,7 @@ func TestParallelRetryAfterLastSibling(t *testing.T) {
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 
 		require.Error(t, <-f.done)
-		_, err := f.retry(originalAttempt)
+		_, err := f.retry(t, originalAttempt)
 		require.ErrorIs(t, err, dagrun.ErrStepsEnded)
 		require.Equal(t, ir.Failed, f.status())
 	})
@@ -197,6 +198,68 @@ func TestParallelRetryLostResult(t *testing.T) {
 	})
 }
 
+// A retry whose answer was not saved waits for its slot when the command comes
+// again. It then runs once that answer is saved.
+func TestParallelRetryAnsweredLater(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := startFanout(t)
+		f.failTarget(t)
+
+		cmd := f.rerunCommand(t, originalAttempt)
+		f.saveFails = true
+		_, err := f.answer(cmd)
+		require.ErrorIs(t, err, syscall.EIO)
+		f.saveFails = false
+		refusal, err := f.answer(cmd)
+		require.NoError(t, err)
+		require.Empty(t, refusal)
+		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
+
+		f.requireRetryRuns(t)
+	})
+}
+
+// A child run that waits has saved a decision before the run saves its answer. It
+// goes on also when that fails, whether its call still runs a sibling or has ended.
+func TestDecideChildWhenSaveFails(t *testing.T) {
+	for name, callEnded := range map[string]bool{"CallRuns": false, "CallEnded": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := startFanout(t, ir.Step{
+					Name: longStep, SubDAG: &ir.SubDAG{Name: longStep}, ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeDAG},
+				})
+				f.children.results <- ir.RunStatus{Status: ir.Waiting, AttemptID: originalAttempt}
+				synctest.Wait()
+				if callEnded {
+					f.children.results <- ir.RunStatus{Status: ir.Succeeded}
+					synctest.Wait()
+				}
+				f.requireStarted(t, f.target, f.sibling)
+
+				cmd, err := dagrun.NewDecisionCommand(f.targetStep(originalAttempt), dagrun.Decision{Outcome: dagrun.OutcomeApproved}, "", time.Now())
+				require.NoError(t, err)
+				f.saveFails = true
+				_, err = f.answer(cmd)
+				require.ErrorIs(t, err, syscall.EIO)
+				if !callEnded {
+					f.saveFails = false
+					refusal, err := f.answer(cmd)
+					require.NoError(t, err)
+					require.Empty(t, refusal)
+					f.children.results <- ir.RunStatus{Status: ir.Succeeded}
+				}
+
+				synctest.Wait()
+				f.requireStarted(t, f.target, f.sibling, f.target)
+				f.children.results <- ir.RunStatus{Status: ir.Succeeded}
+				close(f.children.release)
+				require.NoError(t, <-f.done)
+				require.Equal(t, ir.Succeeded, f.status())
+			})
+		})
+	}
+}
+
 const siblingBackoff = time.Second
 
 // runningFanout is a root run whose parallel step calls two children, target
@@ -212,11 +275,13 @@ type runningFanout struct {
 	stopRecorded bool
 	// beforeRead runs before the run reads the latest attempt of the target.
 	beforeRead func()
+	// saveFails makes the run fail to save its answers.
+	saveFails bool
 }
 
-// startFanout starts the run and returns once target runs. It must be called
-// in a synctest bubble.
-func startFanout(t *testing.T) *runningFanout {
+// startFanout starts the run, with others beside its parallel step, and returns
+// once target runs. It must be called in a synctest bubble.
+func startFanout(t *testing.T, others ...ir.Step) *runningFanout {
 	t.Helper()
 	child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - name: work\n    run: echo child\n")}
 	fanout := ir.Step{
@@ -229,13 +294,17 @@ func startFanout(t *testing.T) *runningFanout {
 		},
 	}
 	dir := t.TempDir()
-	root := &ir.DAG{Name: "root", WorkingDir: dir, Steps: []ir.Step{fanout}, LocalDAGs: map[string]*ir.DAG{child.Name: child}}
+	long := &ir.DAG{Name: longStep, YamlData: []byte("name: long\nsteps:\n  - run: echo long\n")}
+	root := &ir.DAG{
+		Name: "root", WorkingDir: dir, Steps: append([]ir.Step{fanout}, others...),
+		LocalDAGs: map[string]*ir.DAG{child.Name: child, long.Name: long},
+	}
 	plan, err := runtime.NewPlan(root.Steps...)
 	require.NoError(t, err)
 
 	f := &runningFanout{
 		plan:     plan,
-		children: &heldChildren{results: make(chan ir.RunStatus), loseResult: make(chan struct{})},
+		children: &heldChildren{results: make(chan ir.RunStatus), loseResult: make(chan struct{}), release: make(chan struct{})},
 		done:     make(chan error, 1),
 	}
 	f.beforeRead = func() {}
@@ -249,7 +318,13 @@ func startFanout(t *testing.T) *runningFanout {
 			}
 			return f.stopRecorded, nil
 		},
-		SaveStatus: func(context.Context) error { return nil },
+		SaveStatus: func(context.Context) error {
+			if f.saveFails {
+				return syscall.EIO
+			}
+			return nil
+		},
+		ChangeChild: func(context.Context, dagrun.Command) (goesOn bool, reason string, err error) { return true, "", nil },
 		ChildRefusal: func(_ context.Context, cmd dagrun.Command) (reason, blocker string, err error) {
 			f.beforeRead()
 			if cmd.Target.Failure != ir.FailureID(f.children.snapshot().attempt, 0) {
@@ -292,17 +367,29 @@ func (f *runningFanout) backOffSibling() {
 // retry asks the run to retry the failure of an attempt of the target, and
 // returns the reason of a refusal. It returns an error when the run does not
 // know yet.
-func (f *runningFanout) retry(attemptID string) (string, error) {
-	cmd, err := dagrun.NewRerunCommand(
-		dagrun.Target{
-			Path: []dagrun.RetryHop{{Step: fanoutStep, RunID: f.target}},
-			Step: retriedStep, Failure: ir.FailureID(attemptID, 0),
-		},
-		dagrun.RerunOptions{IncludeDownstream: true, BypassPreconditions: true}, "", time.Now(),
-	)
-	if err != nil {
-		return "", err
+func (f *runningFanout) retry(t *testing.T, attemptID string) (string, error) {
+	t.Helper()
+	return f.answer(f.rerunCommand(t, attemptID))
+}
+
+func (f *runningFanout) rerunCommand(t *testing.T, attemptID string) dagrun.Command {
+	t.Helper()
+	cmd, err := dagrun.NewRerunCommand(f.targetStep(attemptID),
+		dagrun.RerunOptions{IncludeDownstream: true, BypassPreconditions: true}, "", time.Now())
+	require.NoError(t, err)
+	return cmd
+}
+
+// targetStep names the step of the target as an attempt left it.
+func (f *runningFanout) targetStep(attemptID string) dagrun.Target {
+	return dagrun.Target{
+		Path: []dagrun.RetryHop{{Step: fanoutStep, RunID: f.target}},
+		Step: retriedStep, Failure: ir.FailureID(attemptID, 0),
 	}
+}
+
+// answer delivers cmd to the run and returns the reason of a refusal.
+func (f *runningFanout) answer(cmd dagrun.Command) (string, error) {
 	if err := f.runner.AnswerCommand(f.ctx, f.plan, cmd); err != nil {
 		return "", err
 	}
@@ -312,14 +399,14 @@ func (f *runningFanout) retry(attemptID string) (string, error) {
 
 func (f *runningFanout) requireAccepted(t *testing.T) {
 	t.Helper()
-	refusal, err := f.retry(originalAttempt)
+	refusal, err := f.retry(t, originalAttempt)
 	require.NoError(t, err)
 	require.Empty(t, refusal)
 }
 
 func (f *runningFanout) requireRefused(t *testing.T, want, attemptID string) {
 	t.Helper()
-	refusal, err := f.retry(attemptID)
+	refusal, err := f.retry(t, attemptID)
 	require.NoError(t, err)
 	require.Equal(t, want, refusal)
 }
@@ -353,6 +440,8 @@ type heldChildren struct {
 	retryRecorder
 	results    chan ir.RunStatus
 	loseResult chan struct{}
+	// release ends the child run of the step longStep, which is not recorded.
+	release chan struct{}
 	// refuse makes a retry fail before it creates an attempt.
 	refuse atomic.Bool
 
@@ -387,6 +476,17 @@ func (r *heldChildren) setAttempt(id string) {
 }
 
 func (r *heldChildren) Run(ctx context.Context, req executor.SubWorkflowRequest) (*ir.RunStatus, error) {
+	if req.Reuse {
+		return &ir.RunStatus{Status: ir.Succeeded, DAGRunID: req.RunID}, nil
+	}
+	if req.DAG.Name == longStep {
+		select {
+		case <-r.release:
+			return &ir.RunStatus{Status: ir.Succeeded, DAGRunID: req.RunID}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	r.update(func(s *childrenState) {
 		s.started = append(s.started, req.RunID)
 		s.active++

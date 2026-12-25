@@ -90,7 +90,8 @@ type NodeState struct {
 	// Error is the error that the executor encountered.
 	Error error
 	// Unsettled records that Error came from an attempt that may have changed
-	// something outside Dagu without confirming it.
+	// something outside Dagu without confirming it, or whose child run a person
+	// rejected.
 	Unsettled bool
 	// PreconditionResults records the latest precondition evaluation.
 	PreconditionResults []ir.ConditionResult

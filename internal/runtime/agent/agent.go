@@ -2947,9 +2947,17 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 	if attempt != nil {
 		cfg.AttemptID = a.dagRunAttemptID
 		cfg.SaveStatus = func(ctx context.Context) error { return a.recordAnswer(ctx, attempt) }
-		cfg.ChildRefusal = func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error) {
-			return rerun.ChildRefusal(ctx, cmd, func(runID string) (*ir.DAGRunStatus, error) {
+		readChild := func(ctx context.Context) func(runID string) (*ir.DAGRunStatus, error) {
+			return func(runID string) (*ir.DAGRunStatus, error) {
 				return a.dagRunMgr.FindSubDAGRunStatus(ctx, a.rootDAGRun, runID)
+			}
+		}
+		cfg.ChildRefusal = func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error) {
+			return rerun.ChildRefusal(ctx, cmd, readChild(ctx))
+		}
+		cfg.ChangeChild = func(ctx context.Context, cmd dagrun.Command) (goesOn bool, reason string, err error) {
+			return rerun.ChangeChild(ctx, cmd, readChild(ctx), func(status *ir.DAGRunStatus, mutate func(*ir.DAGRunStatus) error) (bool, error) {
+				return a.dagRunMgr.ChangeSubDAGRun(ctx, a.rootDAGRun, status, mutate)
 			})
 		}
 		cfg.Decide = transform.Decide

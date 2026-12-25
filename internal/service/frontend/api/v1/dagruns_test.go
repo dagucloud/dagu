@@ -1675,7 +1675,9 @@ func TestUpdateDAGRunStepStatusRejectsWaitingStep(t *testing.T) {
 	waitForStoredDAGRunStatus(t, server, dagName, startBody.DagRunId, 10*time.Second, waiting)
 }
 
-func TestManualSubDAGStepActionsRejectWhileRootDAGRunIsRunning(t *testing.T) {
+// Once the root run waits too, a step of its waiting child run is approved, but its
+// status is not set by hand.
+func TestManualSubDAGStepActionsOfWaitingRoot(t *testing.T) {
 	t.Parallel()
 	server := test.SetupServer(t)
 	release := newHoldFile(t)
@@ -1738,37 +1740,6 @@ steps:
 			hasNodeWithStatus(status, "child-wait", ir.NodeWaiting) &&
 			hasNodeWithStatus(status, "other-wait", ir.NodeWaiting)
 	})
-
-	resp := server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/child-wait/approve", dagName, startBody.DagRunId, subDAGRunID),
-		api.ApproveStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	var body api.ApproveSubDAGRunStep400JSONResponse
-	resp.Unmarshal(t, &body)
-	require.Contains(t, body.Message, "root dag-run is not waiting for approval")
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/child-wait/reject", dagName, startBody.DagRunId, subDAGRunID),
-		api.RejectStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	server.Client().Post(
-		fmt.Sprintf("/api/v1/dag-runs/%s/%s/sub-dag-runs/%s/steps/child-wait/push-back", dagName, startBody.DagRunId, subDAGRunID),
-		api.PushBackStepRequest{},
-	).ExpectStatus(http.StatusBadRequest).Send(t)
-
-	childStatus := waitForStoredSubDAGRunStatus(t, server, rootRef, subDAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {
-		return status.Status == ir.Waiting &&
-			hasNodeWithStatus(status, "child-wait", ir.NodeWaiting)
-	})
-	childWait := requireNodeByName(t, childStatus, "child-wait")
-	require.Empty(t, childWait.ApprovedAt)
-	require.Empty(t, childWait.ApprovedBy)
-	require.Empty(t, childWait.RejectedBy)
-	require.Empty(t, childWait.RejectionReason)
-	require.Zero(t, childWait.ApprovalIteration)
-	require.Empty(t, childWait.PushBackHistory)
 
 	releaseHoldFile(t, release)
 	waitForStoredDAGRunStatus(t, server, dagName, rootStatus.DAGRunID, 10*time.Second, func(status *ir.DAGRunStatus) bool {

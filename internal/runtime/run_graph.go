@@ -83,9 +83,9 @@ func (s stepState) decided() bool {
 	return s.started || s.kept || s.ready || s.held || s.blockedBy != outcomeNone
 }
 
-// ended reports whether the step has ended, however it did.
+// ended reports whether the step has ended, however it did, or waits for a person.
 func (s stepState) ended() bool {
-	return s.outcome != outcomeNone && s.outcome != outcomeWaiting
+	return s.outcome != outcomeNone
 }
 
 // newRunGraph returns the graph of steps, where state holds the started and the

@@ -506,11 +506,18 @@ func (r liveRun) read(t *testing.T, childRunID string) (api.DAGRunDetails, map[s
 // shows its end shortly before its finish time. One that never started has none.
 func (r liveRun) await(t *testing.T, status ir.NodeStatus, steps ...string) {
 	t.Helper()
+	r.awaitIn(t, "", status, steps...)
+}
+
+// awaitIn does the same for a child run, whose stored status can lack the finish
+// time until something else happens in it.
+func (r liveRun) awaitIn(t *testing.T, childRunID string, status ir.NodeStatus, steps ...string) {
+	t.Helper()
 	require.Eventually(t, func() bool {
-		_, nodes := r.read(t, "")
+		_, nodes := r.read(t, childRunID)
 		return !slices.ContainsFunc(steps, func(step string) bool {
 			node := nodes[step]
-			unsettled := status.IsDone() && node.StartedAt != "" && node.FinishedAt == ""
+			unsettled := childRunID == "" && status.IsDone() && node.StartedAt != "" && node.FinishedAt == ""
 			return node.Status != api.NodeStatus(status) || unsettled
 		})
 	}, 20*time.Second, 50*time.Millisecond)

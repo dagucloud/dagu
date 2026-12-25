@@ -319,8 +319,8 @@ steps:
 	dir.requireRan(t, "draft-", "draft-shorter", "publish", "deploy")
 }
 
-// A child run that runs takes a decision itself. One that waits takes it once
-// its root waits too.
+// A child run that runs takes a decision itself. A decision that meets the end of
+// the child, and of its root, continues both.
 func TestDecideInChildRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -354,21 +354,346 @@ steps:
     approval: {}
 `, test.PosixQuote(string(dir))))
 	child := run.awaitChild(t, "call", "long")
-	awaitChildStep := func(step string, want ir.NodeStatus) {
-		t.Helper()
-		require.Eventually(t, func() bool {
-			_, steps := run.read(t, child)
-			return steps[step].Status == api.NodeStatus(want)
-		}, 20*time.Second, 50*time.Millisecond)
-	}
-	awaitChildStep("one", ir.NodeWaiting)
+	run.awaitIn(t, child, ir.NodeWaiting, "one")
 	run.requireDecided(t, child, "one", "approve", nil)
-	awaitChildStep("after_one", ir.NodeSucceeded)
-	awaitChildStep("long", ir.NodeRunning)
+	run.awaitIn(t, child, ir.NodeSucceeded, "after_one")
+	run.awaitIn(t, child, ir.NodeRunning, "long")
 
 	dir.touch(t, "go")
-	awaitChildStep("long", ir.NodeSucceeded)
+	run.awaitIn(t, child, ir.NodeSucceeded, "long")
 	run.requireDecided(t, child, "two", "approve", nil)
 	run.awaitEnd(t, ir.Succeeded)
 	dir.requireRan(t, "after_one", "after_call")
+}
+
+// A child run that waits goes on with a decision while its root runs another
+// step, and so do the steps after the calls above it: below a call in another
+// child run, beside children that still run, and after a sibling was rejected. A
+// decision that lets nothing run leaves the child waiting.
+func TestDecideWaitingChildRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	dir := decisionDir(t.TempDir())
+	defer dir.touch(t, "long")
+	defer dir.touch(t, "busy")
+	run := startLiveRun(t, server, "decide-waiting-child", fmt.Sprintf(`type: graph
+steps:
+  - id: long
+    run: while [ ! -f %[1]s/long ]; do sleep 0.05; done
+  - id: nested
+    action: dag.run
+    with:
+      dag: decide-middle
+  - id: after_nested
+    depends: nested
+    run: echo after_nested >> %[1]s/runs
+  - id: group
+    action: dag.run
+    with:
+      dag: decide-item
+    parallel:
+      items: [ITEM=busy, ITEM=a, ITEM=b]
+  - id: after_group
+    depends: group
+    run: echo after_group >> %[1]s/runs
+  - id: pair
+    action: dag.run
+    with:
+      dag: decide-item
+    parallel:
+      items: [ITEM=c, ITEM=d]
+  - id: repeated
+    action: dag.run
+    with:
+      dag: decide-item
+      params: ITEM=e
+    repeat_policy:
+      repeat: while
+      limit: 2
+---
+name: decide-middle
+type: graph
+steps:
+  - id: inner
+    preconditions: test ! -f %[1]s/closed
+    action: dag.run
+    with:
+      dag: decide-item
+      params: ITEM=deep
+  - id: after_inner
+    depends: inner
+    run: echo after_inner >> %[1]s/runs
+---
+name: decide-item
+type: graph
+params:
+  - ITEM: none
+steps:
+  - id: work
+    run: |
+      echo "work-${params.ITEM}" >> %[1]s/runs
+      while [ "${params.ITEM}" = busy ] && [ ! -f %[1]s/busy ]; do sleep 0.05; done
+  - id: one
+    depends: work
+    preconditions: test "${params.ITEM}" != busy
+    continue_on: skipped
+    run: "true"
+    approval:
+      rewind_to: work
+  - id: two
+    preconditions: test "${params.ITEM}" != busy
+    continue_on: skipped
+    run: "true"
+    approval: {}
+  - id: after
+    depends: [one, two]
+    run: echo "after-${params.ITEM}" >> %[1]s/runs
+`, test.PosixQuote(string(dir))))
+	run.await(t, ir.NodeWaiting, "nested", "pair", "repeated")
+	run.await(t, ir.NodeRunning, "long", "group")
+	deep := run.child(t, 0, "nested", "inner")
+	a, b := run.child(t, 1, "group"), run.child(t, 2, "group")
+	c, d := run.child(t, 0, "pair"), run.child(t, 1, "pair")
+	for _, child := range []string{deep, a, b, c, d} {
+		run.awaitIn(t, child, ir.NodeWaiting, "one", "two")
+	}
+	approveAll := func(child string) {
+		t.Helper()
+		code, body := run.decide(t, child, "one", "approve", nil)
+		require.Equal(t, http.StatusOK, code, body)
+		require.Contains(t, body, `"resumed":false`)
+		run.requireDecided(t, child, "two", "approve", nil)
+	}
+
+	// The call in the child run has met its preconditions before.
+	dir.touch(t, "closed")
+	run.requireDecided(t, deep, "one", "push-back", nil)
+	require.Eventually(t, func() bool {
+		child, steps := run.read(t, deep)
+		return child.Status == api.Status(ir.Waiting) && *steps["one"].ApprovalIteration == 1
+	}, 20*time.Second, 50*time.Millisecond)
+	approveAll(deep)
+	run.await(t, ir.NodeSucceeded, "nested", "after_nested")
+
+	approveAll(a)
+	run.awaitIn(t, a, ir.NodeSucceeded, "after")
+	run.requireDecided(t, b, "one", "reject", nil)
+	code, body := run.decide(t, b, "two", "approve", nil)
+	require.Equal(t, http.StatusBadRequest, code, body)
+	run.await(t, ir.NodeRunning, "group", "long")
+
+	run.requireDecided(t, c, "one", "reject", nil)
+	run.await(t, ir.NodeFailed, "pair")
+	approveAll(d)
+	run.awaitIn(t, d, ir.NodeSucceeded, "after")
+
+	repeated := run.child(t, 0, "repeated")
+	code, body = run.decide(t, repeated, "one", "approve", nil)
+	require.Equal(t, http.StatusBadRequest, code)
+	require.Contains(t, body, "only a plain or parallel call can continue a child run that waits")
+
+	dir.touch(t, "busy")
+	run.await(t, ir.NodeFailed, "group", "pair")
+	run.await(t, ir.NodeRunning, "long")
+	dir.requireRan(t, "work-busy", "work-a", "work-b", "work-c", "work-d", "work-e", "work-e", "work-deep", "work-deep",
+		"after-busy", "after-a", "after-d", "after-deep", "after_inner", "after_nested")
+}
+
+// The first decision resumes a root run that waits. The next one, in a sibling,
+// meets the call while it starts again, and waits for it instead of being refused.
+func TestDecideSiblingsOfWaitingRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	dir := decisionDir(t.TempDir())
+	run := startLiveRun(t, server, "decide-siblings", fmt.Sprintf(`type: graph
+steps:
+  - id: pair
+    preconditions: test ! -f %[1]s/slow || sleep 1
+    action: dag.run
+    with:
+      dag: decide-siblings-leaf
+    parallel:
+      items: [ITEM=a, ITEM=b]
+---
+name: decide-siblings-leaf
+type: graph
+params:
+  - ITEM: none
+steps:
+  - id: gate
+    run: "true"
+    approval: {}
+  - id: after
+    depends: gate
+    run: echo "after-${params.ITEM}" >> %[1]s/runs
+`, test.PosixQuote(string(dir))))
+	run.awaitEnd(t, ir.Waiting)
+	a, b := run.child(t, 0, "pair"), run.child(t, 1, "pair")
+
+	dir.touch(t, "slow")
+	run.requireDecided(t, a, "gate", "approve", nil)
+	run.await(t, ir.NodeRunning, "pair")
+	run.requireDecided(t, b, "gate", "approve", nil)
+	run.awaitEnd(t, ir.Succeeded)
+	dir.requireRan(t, "after-a", "after-b")
+}
+
+// No retry_policy runs a rejected child run again, whether the root runs or waits:
+// not that of its call, nor of a call further up, nor of the root run. A failed
+// child still runs again, and so does a rejected one when a person retries the run.
+func TestRejectionIsNotRetried(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	for _, parked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("parked=%t", parked), func(t *testing.T) {
+			server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+			dir := decisionDir(t.TempDir())
+			defer dir.touch(t, "go")
+			if parked {
+				dir.touch(t, "go")
+			}
+			run := startLiveRun(t, server, "reject-retried", fmt.Sprintf(`type: graph
+retry_policy: {limit: 1, interval_sec: 1}
+handler_on:
+  failure:
+    run: echo failure >> %[1]s/runs
+steps:
+  - id: long
+    run: while [ ! -f %[1]s/go ]; do sleep 0.05; done
+  - id: plain
+    action: dag.run
+    with: {dag: reject-item, params: ITEM=plain}
+    retry_policy: {limit: 2, interval_sec: 0}
+  - id: group
+    action: dag.run
+    with: {dag: reject-item}
+    parallel:
+      items: [ITEM=group]
+    retry_policy: {limit: 2, interval_sec: 0}
+  - id: nested
+    action: dag.run
+    with: {dag: reject-middle}
+    retry_policy: {limit: 2, interval_sec: 0}
+  - id: running
+    action: dag.run
+    with: {dag: reject-item, params: ITEM=running}
+    retry_policy: {limit: 2, interval_sec: 0}
+  - id: failing
+    action: dag.run
+    with: {dag: reject-failing}
+    retry_policy: {limit: 2, interval_sec: 0}
+---
+name: reject-middle
+steps:
+  - id: inner
+    action: dag.run
+    with: {dag: reject-item, params: ITEM=nested}
+    retry_policy: {limit: 2, interval_sec: 0}
+---
+name: reject-item
+type: graph
+params:
+  - ITEM: none
+steps:
+  - id: gate
+    run: echo "${params.ITEM}" >> %[1]s/runs
+    approval: {}
+  - id: beside
+    run: while [ "${params.ITEM}" = running ] && [ ! -f %[1]s/go ]; do sleep 0.05; done
+---
+name: reject-failing
+steps:
+  - id: work
+    run: |
+      echo failing >> %[1]s/runs
+      [ "$(grep -c failing %[1]s/runs)" = 2 ]
+`, test.PosixQuote(string(dir))))
+			calls := []string{"plain", "group", "nested", "running"}
+			run.await(t, ir.NodeWaiting, "plain", "group", "nested")
+			run.await(t, ir.NodeSucceeded, "failing")
+			if parked {
+				run.awaitEnd(t, ir.Waiting)
+			}
+			children := []string{
+				run.child(t, 0, "plain"), run.child(t, 0, "group"), run.child(t, 0, "nested", "inner"), run.child(t, 0, "running"),
+			}
+			for _, child := range children {
+				run.awaitIn(t, child, ir.NodeWaiting, "gate")
+				run.requireDecided(t, child, "gate", "reject", nil)
+			}
+			run.await(t, ir.NodeFailed, "plain", "group", "nested")
+			dir.touch(t, "go")
+			run.awaitEnd(t, ir.Failed)
+			_, steps := run.read(t, "")
+			for _, call := range calls {
+				require.Equal(t, api.NodeStatus(ir.NodeFailed), steps[call].Status, call)
+				require.Zero(t, steps[call].RetryCount, call)
+			}
+			require.Eventually(t, func() bool {
+				data, _ := os.ReadFile(filepath.Join(string(dir), "runs"))
+				return strings.Contains(string(data), "failure")
+			}, 10*time.Second, 50*time.Millisecond, "the root run waits for an automatic retry")
+			ran := append(calls, "failing", "failing", "failure")
+			dir.requireRan(t, ran...)
+
+			if parked {
+				server.Client().Post(run.url()+"/retry", api.RetryDAGRunJSONRequestBody{DagRunId: run.id}).ExpectStatus(http.StatusOK).Send(t)
+				run.awaitEnd(t, ir.Waiting)
+				dir.requireRan(t, append(ran, calls...)...)
+			}
+		})
+	}
+}
+
+// A stop reaches a call whose child run was told to go on before the call gets a
+// slot. The decision is kept, and a retry of the root run goes on from it.
+func TestStopKeepsDecisionInChildRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	dir := decisionDir(t.TempDir())
+	defer dir.touch(t, "go")
+	run := startLiveRun(t, server, "stop-decided-child", fmt.Sprintf(`type: graph
+max_active_steps: 1
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: stop-decided-leaf
+  - id: long
+    run: while [ ! -f %[1]s/go ]; do sleep 0.05; done
+  - id: after_call
+    depends: call
+    run: echo after_call >> %[1]s/runs
+---
+name: stop-decided-leaf
+type: graph
+steps:
+  - id: gate
+    run: echo gate >> %[1]s/runs
+    approval: {}
+  - id: after_gate
+    depends: gate
+    run: echo after_gate >> %[1]s/runs
+`, test.PosixQuote(string(dir))))
+	run.await(t, ir.NodeWaiting, "call")
+	run.await(t, ir.NodeRunning, "long")
+	child := run.child(t, 0, "call")
+	run.requireDecided(t, child, "gate", "approve", nil)
+	dir.requireRan(t, "gate")
+
+	server.Client().Post(run.url()+"/stop", nil).ExpectStatus(http.StatusOK).Send(t)
+	run.awaitEnd(t, ir.Aborted)
+	dir.requireRan(t, "gate")
+
+	dir.touch(t, "go")
+	server.Client().Post(run.url()+"/retry", api.RetryDAGRunJSONRequestBody{DagRunId: run.id}).ExpectStatus(http.StatusOK).Send(t)
+	run.awaitEnd(t, ir.Succeeded)
+	dir.requireRan(t, "gate", "after_gate", "after_call")
 }

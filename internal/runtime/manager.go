@@ -568,6 +568,16 @@ func (m *Manager) FindSubDAGRunStatus(ctx context.Context, rootDAGRun ir.DAGRunR
 	return m.resolveRunningStatus(ctx, dag, attempt, status, false), nil
 }
 
+// ChangeSubDAGRun applies mutate to status, the latest one of a sub dag-run of
+// root. It returns false when the sub dag-run has another attempt or status by now.
+func (m *Manager) ChangeSubDAGRun(
+	ctx context.Context, root ir.DAGRunRef, status *ir.DAGRunStatus, mutate func(*ir.DAGRunStatus) error,
+) (bool, error) {
+	_, swapped, err := m.dagRunRepository.CompareAndSwapLatestAttemptStatus(
+		ctx, status.DAGRun(), status.AttemptID, status.Status, mutate, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root})
+	return swapped, err
+}
+
 // AttemptAlive implements dagrun.AttemptLiveness: the attempt runs while it
 // is the latest attempt of its DAG-run and the run's status, with a stale
 // local run repaired, is running.

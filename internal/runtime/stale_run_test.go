@@ -11,6 +11,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/transform"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -73,6 +74,35 @@ func TestRepairStaleLocalRunDoesNotMutateReadStatusSnapshot(t *testing.T) {
 	require.Equal(t, staleLocalRunErrorText(), written.Nodes[0].Error)
 
 	attempt.AssertExpectations(t)
+}
+
+// A call whose waiting child run was told to go on is stored as waiting until it
+// gets a slot. When the process dies before that, a retry of the run starts the call
+// again, so that the child run goes on.
+func TestRetryAfterCrashStartsQueuedCall(t *testing.T) {
+	t.Parallel()
+
+	dag := &ir.DAG{Name: "root", Steps: []ir.Step{
+		{Name: "call", SubDAG: &ir.SubDAG{Name: "child"}},
+		{Name: "after", Depends: []string{"call"}},
+	}}
+	attempt := &testutil.MockAttempt{Status: &ir.DAGRunStatus{Name: dag.Name, DAGRunID: "run-1", Status: ir.Running, Nodes: []*ir.Node{
+		{Step: dag.Steps[0], Status: ir.NodeWaiting, RetryQueued: true, SubRuns: []ir.SubDAGRun{{DAGRunID: "child-1"}}},
+		{Step: dag.Steps[1], Status: ir.NodeNotStarted},
+	}}}
+	attempt.On("Open", mock.Anything).Return(nil)
+	attempt.On("Write", mock.Anything, mock.Anything).Return(nil)
+	attempt.On("Close", mock.Anything).Return(nil)
+
+	repaired, _, err := runtime.RepairStaleLocalRun(t.Context(), attempt, dag)
+	require.NoError(t, err)
+	nodes, err := transform.RetryNodes(dag, repaired.Nodes)
+	require.NoError(t, err)
+	plan, err := runtime.CreateRetryPlan(t.Context(), dag, nodes...)
+	require.NoError(t, err)
+
+	require.True(t, plan.CanStart(t.Context()))
+	require.Equal(t, ir.NodeNotStarted, plan.GetNodeByName("call").Status())
 }
 
 func staleLocalRunErrorText() string {

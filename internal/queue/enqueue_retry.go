@@ -355,24 +355,8 @@ func prepareRetry(
 			}
 			snapshot := *latest
 			originalStatus = &snapshot
-			now := time.Now()
-			latest.KeepRetriedOutcome()
-			latest.Status = ir.Queued
-			latest.QueuedAt = nextRetryQueuedAt(latest.QueuedAt, now)
+			QueueCheckpoint(latest, opts.Resume)
 			latest.Conditions = opts.Conditions
-			if latest.Incomplete {
-				latest.Incomplete = false
-				latest.Error = ""
-			}
-			// The queued attempt belongs to no process or worker until the next
-			// execution claims it; a stale owner would make it look abandoned.
-			latest.WorkerID = ""
-			latest.PID = 0
-			latest.PIDStartedAt = 0
-			latest.LeaseAt = 0
-			latest.TriggerType = ir.TriggerTypeRetry
-			latest.Resume = opts.Resume
-			latest.ResumeAdmission = nil
 			if recoverable {
 				latest.ResumeAdmission = &ir.ResumeAdmission{ID: uuid.NewString()}
 			}
@@ -407,6 +391,28 @@ func prepareRetry(
 	}
 	return &RetryAdmission{Status: updatedStatus, repository: dagRunRepository, root: opts.RootDAGRun,
 		original: *originalStatus, queued: *updatedStatus}, nil
+}
+
+// QueueCheckpoint makes status the queued checkpoint of a run, which its next
+// attempt retries, or resumes. The status keeps the outcome that this replaces.
+func QueueCheckpoint(status *ir.DAGRunStatus, resume bool) {
+	status.KeepRetriedOutcome()
+	status.Status = ir.Queued
+	status.QueuedAt = nextRetryQueuedAt(status.QueuedAt, time.Now())
+	status.Conditions = nil
+	if status.Incomplete {
+		status.Incomplete = false
+		status.Error = ""
+	}
+	// The queued attempt belongs to no process or worker until the next
+	// execution claims it; a stale owner would make it look abandoned.
+	status.WorkerID = ""
+	status.PID = 0
+	status.PIDStartedAt = 0
+	status.LeaseAt = 0
+	status.TriggerType = ir.TriggerTypeRetry
+	status.Resume = resume
+	status.ResumeAdmission = nil
 }
 
 func nextRetryQueuedAt(previous string, now time.Time) string {

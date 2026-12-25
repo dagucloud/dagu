@@ -428,8 +428,8 @@ Each step ships alone and removes the code that it replaces.
      place that handles a waiting step had to tell an approval from a hold.
    - A release of a parked run takes the path of the end of a chat: the lock of
      the DAG, a resume, and the undo of a resume that fails.
-   - A step of a waiting child run cannot be held or released while its root run
-     runs another step, until step 5 lifts that.
+   - Holds and releases in a waiting child run whose root runs another step came
+     with step 5.
    - [Spec 118](../specs/118-step-hold.md) defines the behavior.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
    approval during a running branch, and #2839. Removes the outside writers. It
@@ -451,6 +451,20 @@ Each step ships alone and removes the code that it replaces.
      - Agent DAGs and runs on a worker take decisions only when they wait.
    - **Child runs that wait while their root runs.** Decisions, holds, and
      releases.
+     - The innermost running run above the child owns the change. It gets the
+       command with the path to the child, as for a retry in a finished call.
+     - One write to the child saves the effect, the answer, and the checkpoint
+       of its next attempt. The owner then saves its own answer and runs the call
+       again for that child. If it cannot save its answer, the sender finds the
+       one in the child.
+     - A rejection ends the child, and the call takes the result. No
+       `retry_policy` follows it, at any level: only a person runs the child
+       again. A change that lets no step start leaves the child waiting, and
+       nothing runs.
+     - A stop before the call has its slot keeps the change. A retry of the root
+       run goes on from it.
+     - A call that repeats or has `nodes`, a child of an agent or a handler, and
+       an owner on a worker are refused until the root waits too.
    - **Deliver.** Chat messages, the end of a chat, agent answers, the restart
      of a session, and a status set by hand.
 6. **Workers.** Until then, a run on a worker gets what it has today, and other

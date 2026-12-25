@@ -103,6 +103,7 @@ type Runner struct {
 	checkAttemptStop func(context.Context) (bool, error)
 	saveStatus       func(context.Context) error
 	childRefusal     func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
+	changeChild      func(ctx context.Context, cmd dagrun.Command) (goesOn bool, reason string, err error)
 	decide           func(cmd dagrun.Command, nodes []NodeData) (map[string]NodeState, error)
 	commands         chan commandRequest
 	callChecks       map[string]*callCheck // by command ID
@@ -181,6 +182,7 @@ func New(cfg *Config) *Runner {
 		checkAttemptStop:     cfg.CheckAttemptStop,
 		saveStatus:           cfg.SaveStatus,
 		childRefusal:         cfg.ChildRefusal,
+		changeChild:          cfg.ChangeChild,
 		decide:               cfg.Decide,
 		commands:             make(chan commandRequest),
 		callChecks:           make(map[string]*callCheck),
@@ -240,11 +242,15 @@ type Config struct {
 	// CheckAttemptStop observes this attempt's durable stop and initiates cleanup.
 	CheckAttemptStop func(context.Context) (bool, error)
 	// SaveStatus saves the current status of the run. Only a runner that gets
-	// commands needs it, and ChildRefusal, which tells why the ended child runs
-	// above the step of cmd keep it from running again, as RerunRefusal does for
-	// this run.
+	// commands needs it, and ChildRefusal, which tells why the child runs above the
+	// step of cmd keep it from running again, or from changing the run that waits
+	// there, as RerunRefusal does for this run.
 	SaveStatus   func(context.Context) error
 	ChildRefusal func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
+	// ChangeChild applies cmd to the waiting child run that holds its step and saves
+	// the answer with it, or tells why it does not. goesOn reports that the call has
+	// to run again to take the child run. Commands need it too.
+	ChangeChild func(ctx context.Context, cmd dagrun.Command) (goesOn bool, reason string, err error)
 	// Decide returns the next states, by step name, of the steps that the decision
 	// of cmd changes. It must not change nodes. Commands need it too.
 	Decide func(cmd dagrun.Command, nodes []NodeData) (map[string]NodeState, error)
@@ -2223,7 +2229,8 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 		shouldRetry = false
 	}
 	// An attempt that may have changed something it could not confirm is
-	// never retried: a new attempt could make the change twice.
+	// never retried: a new attempt could make the change twice. Nor is one
+	// whose child run a person rejected.
 	if executor.IsUnsettled(execErr) || node.State().Unsettled {
 		shouldRetry = false
 	}
