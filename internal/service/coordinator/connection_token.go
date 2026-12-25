@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -51,11 +52,8 @@ type ConnectionTokenClient interface {
 }
 
 func (cli *clientImpl) ResolveConnectionToken(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.ResolveConnectionTokenRequest) (*coordinatorv1.ResolveConnectionTokenResponse, error) {
-	if !emptyCoordinatorOwner(owner) && !completeCoordinatorOwner(owner) {
-		return nil, fmt.Errorf("connection token owner coordinator endpoint is incomplete")
-	}
 	var resp *coordinatorv1.ResolveConnectionTokenResponse
-	call := func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
+	err := cli.callOwnerOrAny(ctx, owner, "connection token", func(ctx context.Context, member serviceregistry.HostInfo, client *client) error {
 		var err error
 		resp, err = client.client.ResolveConnectionToken(ctx, req)
 		if err != nil {
@@ -65,20 +63,27 @@ func (cli *clientImpl) ResolveConnectionToken(ctx context.Context, owner service
 			return fmt.Errorf("coordinator %s returned empty connection token response", member.ID)
 		}
 		return nil
-	}
-	var err error
-	if completeCoordinatorOwner(owner) {
-		err = cli.callOwner(ctx, owner, false, call)
-	} else {
-		var members []serviceregistry.HostInfo
-		if members, err = cli.getCoordinatorMembers(ctx); err == nil {
-			err = cli.attemptCall(ctx, members, call)
-		}
-	}
+	})
 	if err != nil {
 		return nil, err
 	}
 	return resp, nil
+}
+
+// callOwnerOrAny runs call on owner, or on any coordinator when owner is
+// empty. what names what the call asks for.
+func (cli *clientImpl) callOwnerOrAny(ctx context.Context, owner serviceregistry.HostInfo, what string, call func(context.Context, serviceregistry.HostInfo, *client) error) error {
+	if completeCoordinatorOwner(owner) {
+		return cli.callOwner(ctx, owner, false, call)
+	}
+	if !emptyCoordinatorOwner(owner) {
+		return fmt.Errorf("%s owner coordinator endpoint is incomplete", what)
+	}
+	members, err := cli.getCoordinatorMembers(ctx)
+	if err != nil {
+		return err
+	}
+	return cli.attemptCall(ctx, members, call)
 }
 
 // ResolveConnectionToken answers a connection that the DAG of an attempt
@@ -138,13 +143,13 @@ func (h *Handler) ResolveConnectionToken(ctx context.Context, req *coordinatorv1
 		}
 		return &coordinatorv1.ResolveConnectionTokenResponse{Binding: gatewayBinding(conn)}, nil
 	}
+	if err := conn.Provider.NoToken(); err != nil && !req.GetCheckOnly() {
+		return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", ref.Name, err)
+	}
 	// A model connection's key stays with the coordinator, so no worker
-	// gets a token or a binding of one. A check that admission passed, for
-	// model steps alone, answers its provider.
+	// gets a binding of one. A check that admission passed, for model steps
+	// alone, answers its provider.
 	if conn.Provider.HoldsModelKey() {
-		if !req.GetCheckOnly() {
-			return nil, status.Errorf(codes.PermissionDenied, "connection %q: %v", ref.Name, connection.ErrModelConnection)
-		}
 		if err := conn.AdmitOnWorker(); err != nil {
 			return nil, connectionRPCError(err, codes.InvalidArgument)
 		}
@@ -364,6 +369,9 @@ func connectionBinding(conn *connection.Connection) *coordinatorv1.ConnectionBin
 	}
 	for _, svc := range conn.Services {
 		binding.Services = append(binding.Services, &coordinatorv1.ConnectionService{Name: svc.Name, Access: string(svc.Access)})
+	}
+	if conn.Identity != nil {
+		binding.Identity = convert.IdentityTargetToProto(conn.Identity.WithDefaults())
 	}
 	return binding
 }

@@ -129,16 +129,19 @@ dismisses the error.
 - While Dagu runs, the tray menu lists the runs that need the user in
   every namespace the desktop user can see, each list with its count in
   the tooltip: Waiting for Approval, and Failed Runs with the latest run
-  of each DAG whose latest run in the last 24 hours failed. While there
-  is more than one namespace, each run names its namespace by its
-  display name. Clicking a run opens its page in the window, in its
-  namespace. Show All in Dagu under a list opens the dashboard of the
-  namespace that the window last showed.
+  of each DAG whose latest run in the last 24 hours failed. A run is
+  listed with the step that waits or failed, when known. While there is
+  more than one namespace, each run names its namespace by its display
+  name. Clicking a run opens it in the window, in its namespace, as its
+  notification does. Show All in Dagu under a list opens the dashboard of
+  the namespace that the window last showed.
 - A notification tells of each run, in every namespace the desktop user
   can see, that fails, waits for an approval, is rejected, is aborted,
   partially succeeds or succeeds, and clicking it opens the run in its
-  namespace. A notification names the namespace of its run while there
-  is more than one. Settings → Notifications has a switch for each of
+  namespace at what needs the user, as the run is then: the step that
+  waits with its actions, or the step that failed with its log. A
+  notification names the namespace of its run while there is more than
+  one. Settings → Notifications has a switch for each of
   these statuses, all on at first. More than three new runs of one
   status share one notification, which opens Dagu. The first
   notification, or Turn On in the welcome panel or Settings →
@@ -568,12 +571,12 @@ token to a server it has not identified through the OS.
   adapter. The app's core forwards each request over the verified socket;
   nothing listens on the network for the window, so no other process can
   take its origin.
-- **Streams:** server-sent events, the terminal and node test results,
-  the one streamed response to a request with a body, go through an
-  adapter over Tauri IPC that relays the socket stream. The core sends
-  such a request only to the node test routes, and reads the next chunk
-  from the socket only when the page asks for one, so it reads at most a
-  chunk ahead of a slow page. Downloads also leave the custom protocol:
+- **Streams:** server-sent events, the terminal, and the streamed
+  responses to requests with a body, node test results and the screens of
+  workers, go through an adapter over Tauri IPC that relays the socket
+  stream. The core sends such a request only to the routes that stream,
+  and reads the next chunk from the socket only when the page asks for
+  one, so it reads at most a chunk ahead of a slow page. Downloads also leave the custom protocol:
   for a download route, such as the step-log archive, the core sends the
   `GET` and streams the response to the file the user picks in a native
   dialog; a file that the page builds, such as a graph export, reaches the

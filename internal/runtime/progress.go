@@ -13,6 +13,9 @@ package runtime
 // releases nobody.
 type ProgressUpdate struct {
 	Node *Node
+	// Restored snapshots a previously reported failure without sending
+	// another step notification for a command that did not run again.
+	Restored bool
 
 	ack chan error
 }

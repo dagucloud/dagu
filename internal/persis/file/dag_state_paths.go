@@ -165,7 +165,7 @@ func DAGRunPaths(
 	dest func(labels []string) (config.NamespacePaths, bool),
 ) ([]DAGStatePath, error) {
 	runsRoot := filepath.Join(from.DAGRunsDir, filedagrun.DAGDirName(from.DAGRunsDir, name))
-	runDirs, err := filepath.Glob(filepath.Join(runsRoot, "dag-runs", "*", "*", "*", filedagrun.DAGRunDirPrefix+"*"))
+	runDirs, err := fileutil.GlobIn(runsRoot, "dag-runs/*/*/*/"+filedagrun.DAGRunDirPrefix+"*")
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func webhookIDOf(ctx context.Context, dir, name string) (string, error) {
 // sidecar moves.
 func datedArtifactPaths(fromDir, toDir, name string) ([]DAGStatePath, error) {
 	segment := artifactpath.DAGNameSegment(name)
-	days, err := filepath.Glob(filepath.Join(fromDir, "[0-9][0-9][0-9][0-9]", "[0-9][0-9]", "[0-9][0-9]"))
+	days, err := fileutil.GlobIn(fromDir, "[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]")
 	if err != nil {
 		return nil, err
 	}

@@ -4,25 +4,30 @@
 package agent_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
 
+	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/crypto"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/sock"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
@@ -33,7 +38,9 @@ import (
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
+	"github.com/dagucloud/dagu/v2/internal/proc"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
+	rt "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
@@ -449,6 +456,25 @@ func (s startupSocketServer) Serve(ctx context.Context, listen chan error) error
 
 func (startupSocketServer) Shutdown(context.Context) error { return nil }
 
+type unreadableCancelAttempt struct{ dagrun.Attempt }
+
+func (unreadableCancelAttempt) IsAborting(context.Context) (bool, error) {
+	return false, os.ErrPermission
+}
+
+func TestStartupWithoutCancelRead(t *testing.T) {
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: echo started\n")
+	const id = "ordinary-start"
+	attempt, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+	a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
+		RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, unreadableCancelAttempt{attempt}),
+	}))
+	require.NoError(t, a.Run(th.Context))
+	dag.AssertLatestStatus(t, ir.Succeeded)
+}
+
 // Startup termination cannot wait for a provider that ignores cancellation.
 func TestStopStartup(t *testing.T) {
 	t.Parallel()
@@ -570,6 +596,88 @@ func TestStopStartupDuplicate(t *testing.T) {
 	dag.AssertLatestStatus(t, ir.Succeeded)
 }
 
+// A retry stopped in its startup ran no step, so its status keeps the steps and
+// the working directory of the run, and the next retry runs only what is left.
+func TestStopStartupKeepsRetriedSteps(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - id: first\n    run: exit 0\n  - id: second\n    run: exit 1\n    depends: first\n")
+	run := dag.Agent()
+	run.RunError(t)
+	failed := run.Status(th.Context)
+
+	retry := dag.Agent(test.WithDAGRunID(failed.DAGRunID), test.WithAgentOptions(agent.Options{RetryTarget: &failed}))
+	retry.Signal(th.Context, os.Interrupt)
+	require.NoError(t, retry.Run(th.Context))
+
+	dag.AssertLatestStatus(t, ir.Aborted)
+	stopped, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	require.Len(t, stopped.Nodes, 2)
+	require.Equal(t, ir.NodeSucceeded, stopped.Nodes[0].Status)
+	require.Equal(t, ir.NodeFailed, stopped.Nodes[1].Status)
+	require.Equal(t, failed.Nodes[0].StartedAt, stopped.Nodes[0].StartedAt)
+	require.Equal(t, failed.WorkingDir, stopped.WorkingDir)
+}
+
+// The log of a retry holds the warning that came with its checkpoint, and not
+// why the run waited for a worker before.
+func TestRetryLogsCheckpointWarning(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - run: exit 1\n")
+	run := dag.Agent()
+	run.RunError(t)
+	failed := run.Status(th.Context)
+	failed.Conditions = []ir.DAGRunCondition{
+		ir.NewDAGRunCondition(ir.DAGRunConditionRunnable, ir.DAGRunConditionStatusTrue, "Test", "files may differ", time.Now()),
+		ir.NewDAGRunCondition(ir.DAGRunConditionRunnable, ir.DAGRunConditionStatusFalse, "Test", "no worker yet", time.Now()),
+	}
+
+	var log bytes.Buffer
+	retry := dag.Agent(test.WithDAGRunID(failed.DAGRunID), test.WithAgentOptions(agent.Options{RetryTarget: &failed}))
+	require.Error(t, retry.Run(logger.WithLogger(th.Context, logger.NewLogger(logger.WithWriter(&log), logger.WithQuiet()))))
+
+	require.Contains(t, log.String(), "files may differ")
+	require.NotContains(t, log.String(), "no worker yet")
+}
+
+// A step retry stopped in its startup still owes the steps that it was to run
+// again, whatever the run recorded for them.
+func TestStopStartupOfStepRetry(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	dag := th.DAG(t, "steps:\n  - id: build\n    run: exit 0\n  - id: deploy\n    run: exit 0\n    depends: build\n  - id: notify\n    run: exit 0\n    depends: deploy\n")
+	for name, downstream := range map[string]bool{"Step": false, "Downstream": true} {
+		t.Run(name, func(t *testing.T) {
+			run := dag.Agent()
+			run.RunSuccess(t)
+			succeeded := run.Status(th.Context)
+
+			retry := dag.Agent(test.WithDAGRunID(succeeded.DAGRunID), test.WithAgentOptions(agent.Options{
+				RetryTarget: &succeeded, StepRetry: "deploy", IncludeDownstream: downstream,
+			}))
+			retry.Signal(th.Context, os.Interrupt)
+			require.NoError(t, retry.Run(th.Context))
+
+			stopped, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+			require.NoError(t, err)
+			require.Equal(t, ir.Aborted, stopped.Status)
+			require.Len(t, stopped.Nodes, 3)
+			require.Equal(t, ir.NodeSucceeded, stopped.Nodes[0].Status)
+			require.Equal(t, ir.NodeNotStarted, stopped.Nodes[1].Status)
+			wantNotify := ir.NodeSucceeded
+			if downstream {
+				wantNotify = ir.NodeNotStarted
+			}
+			require.Equal(t, wantNotify, stopped.Nodes[2].Status)
+		})
+	}
+}
+
 type rejectedAttempt struct{}
 
 func (rejectedAttempt) Error() string                 { return "attempt rejected" }
@@ -591,6 +699,51 @@ func (p *rejectingStatusPusher) Push(_ context.Context, status ir.DAGRunStatus) 
 		err = rejectedAttempt{}
 	})
 	return err
+}
+
+// runStatusPusher keeps the run statuses that an agent pushes.
+type runStatusPusher struct {
+	mu       sync.Mutex
+	statuses []ir.Status
+}
+
+func (p *runStatusPusher) Push(_ context.Context, status ir.DAGRunStatus) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.statuses = append(p.statuses, status.Status)
+	return nil
+}
+
+// The coordinator takes a run that reports waiting for one whose process
+// ended. A resumed run reports it only when it ends, also when a step waits
+// from the start.
+func TestResumedRunReportsWaitingLast(t *testing.T) {
+	t.Parallel()
+	th := test.Setup(t)
+	dag := th.DAG(t, `type: graph
+steps:
+  - id: first
+    run: exit 0
+    approval: {}
+  - id: second
+    run: exit 0
+    approval: {}
+  - id: next
+    run: exit 0
+    depends: [first]
+`)
+	run := dag.Agent()
+	require.NoError(t, run.Run(run.Context))
+	waiting := run.Status(th.Context)
+	require.Equal(t, ir.Waiting, waiting.Status)
+	waiting.Nodes[0].Status = ir.NodeSucceeded
+
+	pusher := &runStatusPusher{}
+	resumed := dag.Agent(test.WithAgentOptions(agent.Options{RetryTarget: &waiting, StatusPusher: pusher}))
+	require.NoError(t, resumed.Run(resumed.Context))
+
+	require.Greater(t, len(pusher.statuses), 1)
+	require.Equal(t, len(pusher.statuses)-1, slices.Index(pusher.statuses, ir.Waiting), "%v", pusher.statuses)
 }
 
 // Rejection must not block the consumer that drains runner progress and handlers.
@@ -1061,6 +1214,29 @@ func TestAgent_Run(t *testing.T) {
 		require.NoError(t, err)
 		dag.AssertLatestStatus(t, ir.Waiting)
 	})
+	// Sandboxes do not run on workers yet, so a worker fails such a run
+	// before its first step.
+	t.Run("SandboxedStepRejectedOnRemoteWorker", func(t *testing.T) {
+		t.Parallel()
+		th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.SandboxEnabled = true }))
+		dag := th.DAG(t, `type: chain
+steps:
+  - id: host
+    run: echo host
+  - id: boxed
+    sandbox: { image: alpine }
+    run: echo boxed
+`)
+		dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{WorkerID: "worker-1"}))
+
+		err := dagAgent.Run(th.Context)
+		require.ErrorContains(t, err, "a worker does not run a DAG run with a sandboxed step yet")
+		status := dagAgent.Status(th.Context)
+		require.Equal(t, ir.Failed, status.Status)
+		for _, node := range status.Nodes {
+			require.Equal(t, ir.NodeNotStarted, node.Status, node.Step.Name)
+		}
+	})
 	t.Run("HumanTaskRejectedInSubDAG", func(t *testing.T) {
 		t.Parallel()
 		th := test.Setup(t)
@@ -1089,6 +1265,21 @@ func TestAgent_Run(t *testing.T) {
 		// Create a history file by running a DAG
 		dagAgent.RunSuccess(t)
 		dag.AssertDAGRunCount(t, 1)
+
+		// Retention keeps a run whose status file mtime is not before the
+		// cutoff. With runs milliseconds apart, coarse Windows timestamps can
+		// put the first run's mtime at the cutoff, so age it by an hour.
+		past := time.Now().Add(-time.Hour)
+		err := filepath.WalkDir(th.Config.Paths.DAGRunsDir, func(path string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if !d.IsDir() {
+				return os.Chtimes(path, past, past)
+			}
+			return nil
+		})
+		require.NoError(t, err)
 
 		// Set the retention days to 0 (delete all history files except the latest one)
 		dag.HistRetentionDays = 0
@@ -1342,50 +1533,6 @@ steps:
 
 		dagAgent.RunSuccess(t)
 		dag.AssertLatestStatus(t, ir.Succeeded)
-	})
-	t.Run("UnsupportedSocketTransportCanStopWithAbortFlag", func(t *testing.T) {
-		t.Parallel()
-		th := test.Setup(t)
-		runDir := t.TempDir()
-		startedFile := filepath.Join(runDir, "started")
-		releaseFile := filepath.Join(runDir, "release")
-		dagRunID := "test-dag-run-no-socket-stop"
-		t.Cleanup(func() {
-			_ = os.WriteFile(releaseFile, []byte("cleanup"), 0600)
-		})
-		dag := th.DAG(t, fmt.Sprintf(`steps:
-  - run: %q
-`, signalFileThenWaitScript(startedFile, releaseFile, 50*time.Millisecond)))
-		dagAgent := dag.Agent(
-			test.WithDAGRunID(dagRunID),
-			test.WithAgentOptions(agent.Options{
-				SocketServerFactory: fakeSocketServerFactory(
-					fmt.Errorf("%w: synthetic unsupported transport", sock.ErrUnsupported),
-				),
-			}),
-		)
-		agent.SetCancelRequestPollForTest(dagAgent.Agent, 50*time.Millisecond)
-		runErr := make(chan error, 1)
-		go func() {
-			runErr <- dagAgent.Run(th.Context)
-		}()
-
-		waitForTestFile(t, startedFile, 2*time.Minute)
-		runRef := ir.NewDAGRunRef(dag.Name, dagRunID)
-		require.Eventually(t, func() bool {
-			_, err := th.DAGRunRepository.FindAttempt(th.Context, runRef)
-			return err == nil
-		}, agentRunStartTimeout(), 100*time.Millisecond, "DAG run should be registered before stop")
-
-		require.NoError(t, th.DAGRunMgr.Stop(th.Context, dag.DAG, dagRunID))
-
-		select {
-		case err := <-runErr:
-			require.NoError(t, err)
-		case <-time.After(30 * time.Second):
-			require.FailNow(t, "timed out waiting for DAG run to stop via abort flag")
-		}
-		dag.AssertLatestStatus(t, ir.Aborted)
 	})
 	t.Run("SocketStartupFailureRemainsFatal", func(t *testing.T) {
 		t.Parallel()
@@ -1780,6 +1927,328 @@ func TestAgent_DryRun(t *testing.T) {
 	})
 }
 
+// A retry goes to the control log of the run, and the socket is only the bell:
+// a run whose socket is lost finds the retry at its next look. A stop wins, also
+// when only the store holds it, over a retry that has not started.
+func TestRerunThroughDoor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t)
+	for _, mode := range []string{"after-stop", "queued-stop", "lost-bell", "recover"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(server.Context)
+			defer cancel()
+			dir := t.TempDir()
+			limit := 2
+			if mode == "queued-stop" {
+				limit = 1 // C takes the only slot when B fails.
+			}
+			dag := server.DAG(t, fmt.Sprintf(`name: retry-%s
+type: graph
+working_dir: %q
+max_active_steps: %d
+steps:
+  - name: B
+    run: |
+      echo B >> count
+      test -f fixed || exit 1
+  - name: C
+    run: |
+      touch started
+      while [ ! -f release ]; do sleep 0.05; done
+`, mode, dir, limit))
+			ref := ir.NewDAGRunRef(dag.Name, mode)
+			factory := func(addr string, handler sock.HTTPHandlerFunc) (agent.SocketServer, error) {
+				return sock.NewServer(addr, func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/stop" || (mode == "lost-bell" && r.URL.Path == rt.CommandsPath) {
+						http.Error(w, "unavailable", http.StatusServiceUnavailable)
+						return
+					}
+					handler(w, r)
+				})
+			}
+			a := dag.Agent(test.WithDAGRunID(mode), test.WithAgentOptions(agent.Options{SocketServerFactory: factory}))
+			poll := time.Hour // Only the bell makes the run look at its log.
+			if mode == "lost-bell" {
+				poll = 50 * time.Millisecond
+			}
+			agent.SetCancelRequestPollForTest(a.Agent, poll)
+			done := make(chan error, 1)
+			go func() { done <- a.Run(ctx) }()
+			waitForTestFile(t, filepath.Join(dir, "started"), agentRunStartTimeout())
+			attempt, err := server.DAGRunRepository.FindAttempt(ctx, ref)
+			require.NoError(t, err)
+			handle, err := server.ProcRepository.Acquire(ctx, dag.ProcGroup(), proc.ProcMeta{
+				StartedAt: time.Now().Unix(), Name: ref.Name, DAGRunID: ref.ID, AttemptID: attempt.ID(),
+				RootName: ref.Name, RootDAGRunID: ref.ID,
+			})
+			require.NoError(t, err)
+			defer func() { _ = handle.Stop(ctx) }()
+			saved := func() *ir.DAGRunStatus {
+				status, err := attempt.ReadStatus(ctx)
+				require.NoError(t, err)
+				return status
+			}
+			require.Eventually(t, func() bool {
+				nodes := saved().Nodes
+				return nodes[0].Status == ir.NodeFailed && nodes[1].Status == ir.NodeRunning
+			}, agentRunStartTimeout(), 10*time.Millisecond)
+
+			touch := func(name string) {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600))
+			}
+			touch("fixed")
+			step, failure := "B", saved().FailureID(saved().Nodes[0])
+			retry := func(want int) string {
+				return server.Client().Post("/api/v1/dag-runs/"+ref.Name+"/"+ref.ID+"/retry",
+					api.RetryDAGRunJSONRequestBody{DagRunId: ref.ID, StepName: &step, FailureId: &failure},
+				).ExpectStatus(want).Send(t).Body
+			}
+			stop := func() { require.NoError(t, server.DAGRunMgr.Stop(ctx, dag.DAG, ref.ID)) }
+
+			want, runs := ir.Succeeded, "B\nB\n"
+			switch mode {
+			case "after-stop":
+				stop()
+				// The bell brings the stop first. C can end before the answer.
+				require.Regexp(t, "The run is stopping|All steps of the run have ended", retry(http.StatusConflict))
+				want, runs = ir.Aborted, "B\n"
+			case "queued-stop":
+				retry(http.StatusOK)
+				require.True(t, saved().Nodes[0].RetryQueued)
+				require.Contains(t, retry(http.StatusConflict), "The step already waits to run again.")
+				stop()
+				touch("release")
+				want, runs = ir.Aborted, "B\n"
+			case "lost-bell", "recover":
+				if mode == "recover" {
+					// The current definition decides whether anything may run.
+					source, err := os.ReadFile(dag.SourceFile)
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(dag.SourceFile, append([]byte("disabled: true\n"), source...), 0600))
+					retry(http.StatusConflict)
+					require.NoError(t, os.WriteFile(dag.SourceFile, source, 0600))
+				}
+				retry(http.StatusOK)
+				require.Eventually(t, func() bool {
+					nodes := saved().Nodes
+					return nodes[0].Status == ir.NodeSucceeded && nodes[1].Status == ir.NodeRunning
+				}, agentRunStartTimeout(), 10*time.Millisecond)
+				require.Contains(t, retry(http.StatusConflict), "This failure was already retried.")
+				touch("release")
+			}
+			select {
+			case runErr := <-done:
+				require.Equal(t, want == ir.Succeeded, runErr == nil, "%v", runErr)
+			case <-time.After(agentRunStartTimeout()):
+				t.Fatal("run did not end")
+			}
+			final := saved()
+			require.Equal(t, attempt.ID(), final.AttemptID)
+			require.Equal(t, want, final.Status)
+			if want == ir.Aborted {
+				require.Equal(t, ir.NodeFailed, final.Nodes[0].Status)
+				require.Contains(t, final.Nodes[0].Error, "exit status 1")
+			}
+			count, err := os.ReadFile(filepath.Join(dir, "count"))
+			require.NoError(t, err)
+			require.Equal(t, runs, string(count))
+		})
+	}
+}
+
+// A run finds a stop on its own when nothing reaches its socket: a command,
+// and the abort flag that older versions leave.
+func TestStopWithoutSocket(t *testing.T) {
+	t.Parallel()
+
+	command, err := dagrun.NewStopCommand(time.Now())
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name    string
+		stop    func(context.Context, *persis.DAGRunRepository, dagrun.Attempt) error
+		answers []ir.CommandAnswer
+	}{
+		{
+			name: "Command",
+			stop: func(ctx context.Context, repository *persis.DAGRunRepository, attempt dagrun.Attempt) error {
+				_, err := repository.SubmitCommand(ctx, attempt, command, func() error { return nil })
+				return err
+			},
+			answers: []ir.CommandAnswer{{ID: command.ID, Verdict: ir.CommandApplied}},
+		},
+		{
+			name: "AbortFlag",
+			stop: func(ctx context.Context, _ *persis.DAGRunRepository, attempt dagrun.Attempt) error {
+				return attempt.Abort(ctx)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := test.Setup(t)
+			runDir := t.TempDir()
+			startedFile := filepath.Join(runDir, "started")
+			releaseFile := filepath.Join(runDir, "release")
+			dagRunID := "test-dag-run-no-socket-stop"
+			t.Cleanup(func() {
+				_ = os.WriteFile(releaseFile, []byte("cleanup"), 0600)
+			})
+			dag := th.DAG(t, fmt.Sprintf(`steps:
+  - run: %q
+`, signalFileThenWaitScript(startedFile, releaseFile, 50*time.Millisecond)))
+			dagAgent := dag.Agent(
+				test.WithDAGRunID(dagRunID),
+				test.WithAgentOptions(agent.Options{
+					SocketServerFactory: fakeSocketServerFactory(
+						fmt.Errorf("%w: synthetic unsupported transport", sock.ErrUnsupported),
+					),
+				}),
+			)
+			agent.SetCancelRequestPollForTest(dagAgent.Agent, 50*time.Millisecond)
+			runErr := make(chan error, 1)
+			go func() {
+				runErr <- dagAgent.Run(th.Context)
+			}()
+
+			waitForTestFile(t, startedFile, 2*time.Minute)
+			attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef(dag.Name, dagRunID))
+			require.NoError(t, err)
+			require.NoError(t, tc.stop(th.Context, th.DAGRunRepository, attempt))
+
+			select {
+			case err := <-runErr:
+				require.NoError(t, err)
+			case <-time.After(30 * time.Second):
+				require.FailNow(t, "timed out waiting for the DAG run to stop")
+			}
+			status, err := attempt.ReadStatus(th.Context)
+			require.NoError(t, err)
+			require.Equal(t, ir.Aborted, status.Status)
+			require.Equal(t, tc.answers, status.Answers)
+		})
+	}
+}
+
+// stalledAttempt never finishes a write that stalls picks before release is
+// closed, as on a stalled disk.
+type stalledAttempt struct {
+	dagrun.Attempt
+	stalls  func(ir.DAGRunStatus) bool
+	stalled chan struct{}
+	release chan struct{}
+}
+
+func (a stalledAttempt) ControlLog() dagrun.ControlLog {
+	return a.Attempt.(interface{ ControlLog() dagrun.ControlLog }).ControlLog()
+}
+
+func (a stalledAttempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
+	if a.stalls(status) {
+		select {
+		case <-a.release:
+		default:
+			close(a.stalled)
+			<-a.release
+		}
+	}
+	return a.Attempt.Write(ctx, status)
+}
+
+// A stop reaches the steps while a write of the status is stalled, through the
+// socket and through the abort flag, also when that write saves the answer to a
+// command.
+func TestStopDuringStalledWrite(t *testing.T) {
+	abort := func(t *testing.T, a *test.Agent, attempt dagrun.Attempt) {
+		require.NoError(t, attempt.Abort(a.Context))
+	}
+	for _, tc := range []struct {
+		name      string
+		answering bool
+		stop      func(*testing.T, *test.Agent, dagrun.Attempt)
+	}{
+		{
+			name: "Socket",
+			stop: func(t *testing.T, a *test.Agent, _ dagrun.Attempt) {
+				replied := make(chan struct{})
+				go func() {
+					defer close(replied)
+					a.HandleHTTP(a.Context)(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/stop", nil))
+				}()
+				select {
+				case <-replied:
+				case <-time.After(10 * time.Second):
+					t.Error("the stop request got no reply")
+				}
+			},
+		},
+		{name: "AbortFlag", stop: abort},
+		{name: "AbortFlagDuringAnswer", answering: true, stop: abort},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := test.Setup(t)
+			longType, started := registerContextBoundExecutor(t)
+			shortType := longType + "-short"
+			runtimeexec.RegisterExecutor(shortType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return &gatedExecutor{running: make(chan struct{}), gate: started}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(shortType) })
+			dag := th.DAG(t, "steps:\n  - run: echo replaced\n")
+			dag.Type = ir.TypeGraph
+			dag.Steps = []ir.Step{
+				{Name: "long", ExecutorConfig: ir.ExecutorConfig{Type: longType}},
+				{Name: "short", ExecutorConfig: ir.ExecutorConfig{Type: shortType}},
+			}
+
+			const id = "stalled-write"
+			created, err := th.DAGRunRepository.CreateAttempt(th.Context, dag.DAG, time.Now(), id, persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			shortEnded := func(status ir.DAGRunStatus) bool {
+				short, err := status.NodeByName("short")
+				return err == nil && short.Status == ir.NodeSucceeded
+			}
+			attempt := stalledAttempt{Attempt: created, stalls: shortEnded, stalled: make(chan struct{}), release: make(chan struct{})}
+			if tc.answering {
+				attempt.stalls = func(status ir.DAGRunStatus) bool { return len(status.Answers) > 0 }
+			}
+			a := dag.Agent(test.WithDAGRunID(id), test.WithAgentOptions(agent.Options{
+				RunStateStore: persis.NewRunStateStore(th.DAGRunRepository, attempt),
+			}))
+			agent.SetCancelRequestPollForTest(a.Agent, 10*time.Millisecond)
+			done := make(chan error, 1)
+			go func() { done <- a.Run(th.Context) }()
+			release := sync.OnceFunc(func() { close(attempt.release) })
+			defer release()
+
+			if tc.answering {
+				require.Eventually(t, func() bool {
+					status, err := attempt.ReadStatus(th.Context)
+					return err == nil && shortEnded(*status)
+				}, agentRunStartTimeout(), 10*time.Millisecond)
+				command, err := dagrun.NewRerunCommand(dagrun.Target{Step: "short", Failure: "none"}, dagrun.RerunOptions{}, "", time.Now())
+				require.NoError(t, err)
+				require.NoError(t, attempt.ControlLog().Append(command))
+			}
+			select {
+			case <-attempt.stalled:
+			case err := <-done:
+				require.FailNow(t, "the run ended early", "%v", err)
+			}
+			tc.stop(t, a, attempt)
+			require.Eventually(t, func() bool {
+				status := a.Status(th.Context)
+				long, err := status.NodeByName("long")
+				return err == nil && long.Status == ir.NodeAborted
+			}, 10*time.Second, 10*time.Millisecond, "the stop did not reach the step")
+
+			release()
+			require.NoError(t, <-done)
+			dag.AssertLatestStatus(t, ir.Aborted)
+		})
+	}
+}
+
 func TestAgent_Retry(t *testing.T) {
 	t.Parallel()
 
@@ -1924,8 +2393,9 @@ steps:
 			RetryTarget: &dagRunStatus,
 			StepRetry:   "5",
 		}))
+		// Step 9 is not retried, so its failure still fails the run.
 		err := dagAgent.Run(context.Background())
-		require.NoError(t, err)
+		require.ErrorContains(t, err, `step "9" failed`)
 
 		// Only node 5 is retried, downstream steps remain untouched
 		retried := map[string]struct{}{"5": {}}

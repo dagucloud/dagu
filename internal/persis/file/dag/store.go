@@ -59,6 +59,7 @@ type Options struct {
 	legacyFlagsBaseDir    string
 	indexDir              string
 	specLockDir           string
+	dagData               persis.DAGData
 	dagRecords            persis.Collection
 	namespace             *namespaceScope
 	confineSymlinks       bool
@@ -132,9 +133,15 @@ func WithFlagsBaseDir(dir string) Option {
 	}
 }
 
+// WithDAGData moves the data of a DAG when the DAG is renamed.
+func WithDAGData(data persis.DAGData) Option {
+	return func(o *Options) {
+		o.dagData = data
+	}
+}
+
 // WithDAGRecords sets the scheduler state collection whose record of a DAG,
-// the periods its slots could not run, moves with the DAG on a rename and
-// goes with it on a delete.
+// the periods its slots could not run, goes with the DAG on a delete.
 func WithDAGRecords(col persis.Collection) Option {
 	return func(o *Options) {
 		o.dagRecords = col
@@ -242,6 +249,7 @@ func NewStore(baseDir string, opts ...Option) *Store {
 		changeMarker:          NewChangeMarker(ChangeMarkerPath(options.indexDir, baseDir)),
 		flagsBaseDir:          options.FlagsBaseDir,
 		legacyFlagsBaseDir:    options.legacyFlagsBaseDir,
+		dagData:               options.dagData,
 		dagRecords:            options.dagRecords,
 		fileCache:             options.FileCache,
 		searchPaths:           searchPaths,
@@ -267,7 +275,8 @@ type Store struct {
 	changeMarker          *ChangeMarker // Signals DAG definition changes to other hosts
 	flagsBaseDir          string        // Base directory for flag store
 	legacyFlagsBaseDir    string
-	dagRecords            persis.Collection        // Optional records that move and go with a DAG
+	dagData               persis.DAGData           // Optional data that moves with a DAG
+	dagRecords            persis.Collection        // Optional records that go with a DAG
 	fileCache             *fileutil.Cache[*ir.DAG] // Optional cache for DAG objects
 	searchPaths           []string                 // Additional search paths for DAG files
 	baseConfigPath        string                   // Optional base config file applied when loading DAGs
@@ -636,6 +645,25 @@ func describeCalendarsState(dir string) string {
 	return strings.Join(states, ",")
 }
 
+// describeCalendarsStamps describes the calendar files in dir by size and
+// modification time, without reading them.
+func describeCalendarsStamps(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "error:" + err.Error()
+	}
+	states := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".yaml") {
+			states = append(states, entry.Name()+":"+describeBaseConfigState(filepath.Join(dir, entry.Name())))
+		}
+	}
+	return strings.Join(states, ",")
+}
+
 func describeBaseConfigStateSet(basePath string) string {
 	if basePath == "" {
 		return ""
@@ -736,6 +764,7 @@ func (store *Store) metadata(ctx context.Context, name, baseState string) (*ir.D
 	}
 	loadOpts := store.defaultLoadOptions(
 		spec.WithDefaultName(fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))),
+		spec.WithEntryFile(resolved.EntryPath),
 		spec.OnlyMetadata(),
 		spec.WithoutEval(),
 		spec.SkipSchemaValidation(),
@@ -966,7 +995,7 @@ func (store *Store) Create(ctx context.Context, name string, spec []byte) error 
 		return err
 	}
 	defer unlock()
-	if fileExists(filePath) || store.recursive && store.stemExists(name, "") {
+	if fileExists(filePath) || store.recursive && store.stemExists(name) {
 		return persis.ErrDAGAlreadyExists
 	}
 	if err := fileutil.WriteFileAtomic(filePath, spec, defaultPerm); err != nil {
@@ -1135,72 +1164,103 @@ func (store *Store) Rename(ctx context.Context, oldID, newID string) error {
 		return err
 	}
 	resolved, unlock, err := store.locateLocked(ctx, oldID, store.lockSpecsIfAvailable, func(located ResolvedFile) (string, error) {
-		newFilePath, _ := store.renameTarget(located, newID)
-		return specLockPath(newFilePath)
+		return specLockPath(store.renameTarget(located, newID))
 	})
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	newFilePath, exceptPath := store.renameTarget(resolved, newID)
-	if fileExists(newFilePath) || store.recursive && store.stemExists(newID, exceptPath) {
-		return persis.ErrDAGAlreadyExists
-	}
-	if err := fileutil.Rename(resolved.EntryPath, newFilePath); err != nil {
+	newFilePath := store.renameTarget(resolved, newID)
+	oldName := fileutil.TrimYAMLFileExtension(filepath.Base(resolved.EntryPath))
+	newName := fileutil.TrimYAMLFileExtension(filepath.Base(newFilePath))
+	uses, err := store.NamesInUse(ctx, []string{newName}, resolved.EntryPath)
+	if err != nil {
 		return err
 	}
-	store.moveDAGRecord(ctx, oldID, newID)
+	if uses[newName] != persis.DAGNameFree || fileExists(newFilePath) {
+		return persis.ErrDAGAlreadyExists
+	}
+	rename := func() error {
+		// The flag comes first, so that a suspended DAG is never seen active
+		// under its new name.
+		return store.withSuspensionOf(ctx, oldName, newName, func() error {
+			return fileutil.Rename(resolved.EntryPath, newFilePath)
+		})
+	}
+	if store.dagData != nil && oldName != newName {
+		err = store.dagData.Rename(ctx, oldName, newName, rename)
+	} else {
+		err = rename()
+	}
+	if err != nil {
+		return err
+	}
 	store.invalidateIndex()
 	store.changeMarker.Bump(ctx)
 	return nil
 }
 
 // renameTarget returns the path that a rename to newID moves the located
-// file to, and the file's path below the base directory, which a lookup of
-// newID among the store's DAGs leaves out, or "" when it is not below it.
-func (store *Store) renameTarget(located ResolvedFile, newID string) (newFilePath, exceptPath string) {
+// file to.
+func (store *Store) renameTarget(located ResolvedFile, newID string) string {
 	if store.recursive {
-		if relPath, ok := relativeToBase(store.baseDir, located.EntryPath); ok {
-			return fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(located.EntryPath), filepath.Base(newID))), relPath
+		if _, ok := relativeToBase(store.baseDir, located.EntryPath); ok {
+			return fileutil.EnsureYAMLExtension(filepath.Join(filepath.Dir(located.EntryPath), filepath.Base(newID)))
 		}
 	}
-	return store.generateFilePath(newID), ""
+	return store.generateFilePath(newID)
 }
 
-// moveDAGRecord moves a renamed DAG's record to its new name, replacing one
-// a deleted DAG of that name left. A write to the old record while it moves
-// is moved too. A failure is logged and leaves the rename made.
-func (store *Store) moveDAGRecord(ctx context.Context, oldID, newID string) {
-	from, to := persis.SchedulerDAGRecordID(oldID), persis.SchedulerDAGRecordID(newID)
-	if store.dagRecords == nil || from == to {
-		return
+// CarryData gives the DAG newID a copy of the data of the DAG oldID, as the
+// store's DAGData does.
+func (store *Store) CarryData(ctx context.Context, oldID, newID string, keep, webhook bool) (drop func(context.Context) (webhookLeft bool), err error) {
+	if store.dagData == nil {
+		return func(context.Context) bool { return false }, nil
 	}
-	err := func() error {
-		for {
-			rec, err := store.dagRecords.Get(ctx, from)
-			if errors.Is(err, persis.ErrNotFound) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if err := store.dagRecords.Put(ctx, &persis.Record{ID: to, Data: rec.Data, CreatedAt: rec.CreatedAt, UpdatedAt: rec.UpdatedAt}); err != nil {
-				return err
-			}
-			// The old record is removed only as it was read; one changed
-			// since is read and moved again.
-			err = store.dagRecords.CompareAndDelete(ctx, rec)
-			if errors.Is(err, persis.ErrNotFound) {
-				return nil
-			}
-			if !errors.Is(err, persis.ErrConflict) {
-				return err
-			}
-		}
-	}()
+	return store.dagData.Carry(ctx, oldID, newID, keep, webhook)
+}
+
+// NamesInUse implements [persis.DAGDefinitionStore].
+func (store *Store) NamesInUse(ctx context.Context, ids []string, except string) (map[string]persis.DAGNameUse, error) {
+	// The saved index may lack a file that was made since.
+	scan, err := Discover(store.baseDir, store.discoveryOptions(store.recursive))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("failed to discover DAGs: %w", err)
+	}
+	recorded, err := store.recordedInPlace(ctx)
 	if err != nil {
-		logger.Warn(ctx, "Failed to move the record of a renamed DAG", tag.Error(err), tag.Name(oldID))
+		return nil, err
 	}
+	inPlace, _ := store.filesInPlace(recorded)
+	here := make(map[string]bool, len(scan.Files))
+	for _, file := range slices.Concat(scan.Files, inPlace) {
+		entryPath := filepath.Join(store.baseDir, filepath.FromSlash(file.RelPath))
+		if !sameEntry(entryPath, except) {
+			here[fileutil.TrimYAMLFileExtension(filepath.Base(entryPath))] = true
+		}
+	}
+	uses := make(map[string]persis.DAGNameUse, len(ids))
+	for _, id := range ids {
+		name := path.Base(id)
+		if here[name] {
+			uses[id] = persis.DAGNameTaken
+			continue
+		}
+		// A search path or the library can have the name. A file at id hides
+		// that DAG, unless DAGs are not read from the folder of id.
+		found, err := store.locateDAG(context.WithValue(ctx, savedIndexLookupKey{}, true), name)
+		switch {
+		case err == nil && sameEntry(found.EntryPath, except):
+			uses[id] = persis.DAGNameFree
+		case err == nil && (store.recursive || name == id):
+			uses[id] = persis.DAGNameHiding
+		case err == nil || errors.Is(err, persis.ErrDAGBlocked):
+			uses[id] = persis.DAGNameTaken
+		case !errors.Is(err, os.ErrNotExist) && !errors.Is(err, persis.ErrDAGNotFound):
+			return nil, fmt.Errorf("failed to look up DAG %s: %w", name, err)
+		}
+	}
+	return uses, nil
 }
 
 // removeDAGRecord removes a deleted DAG's record. A failure is logged and
@@ -1369,7 +1429,7 @@ func externalSymlinkLookupError(nameOrPath string, confined bool) error {
 	)
 }
 
-func (store *Store) stemExists(name, exceptPath string) bool {
+func (store *Store) stemExists(name string) bool {
 	scan, err := Discover(store.baseDir, store.discoveryOptions(true))
 	if err != nil {
 		return false
@@ -1377,9 +1437,6 @@ func (store *Store) stemExists(name, exceptPath string) bool {
 	base := filepath.Base(filepath.FromSlash(name))
 	target := fileutil.TrimYAMLFileExtension(base)
 	for _, file := range scan.Files {
-		if exceptPath != "" && file.RelPath == exceptPath {
-			continue
-		}
 		fileBase := filepath.Base(filepath.FromSlash(file.RelPath))
 		if fileutil.TrimYAMLFileExtension(fileBase) == target {
 			return true

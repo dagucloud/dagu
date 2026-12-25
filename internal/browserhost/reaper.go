@@ -54,7 +54,13 @@ func Sweep(ctx context.Context, store *Store, now time.Time, resumable Resumable
 		if !abandoned(ctx, record, now, resumable) {
 			continue
 		}
-		errs = append(errs, Release(ctx, store, record))
+		// A step saves its record before its process exits, so a record
+		// judged abandoned because its step was gone may predate that save.
+		current, err := store.Load(record.ID)
+		if err != nil || !abandoned(ctx, current, now, resumable) {
+			continue
+		}
+		errs = append(errs, Release(ctx, store, current))
 	}
 	return errors.Join(errs...)
 }
@@ -150,6 +156,11 @@ func sweepSessions(ctx context.Context, store *Store, now time.Time) error {
 func RetireAbandoned(ctx context.Context, store *Store, id string, now time.Time) (bool, error) {
 	// A session in use is left without taking its lock, which a command
 	// starting meanwhile would find held.
+	if record, err := store.Load(id); err != nil || !sessionAbandoned(record, now) {
+		return false, nil
+	}
+	// A command saves the session before its process exits, so a record
+	// judged abandoned because its command was gone may predate that save.
 	if record, err := store.Load(id); err != nil || !sessionAbandoned(record, now) {
 		return false, nil
 	}

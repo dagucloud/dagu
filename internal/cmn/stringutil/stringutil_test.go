@@ -703,6 +703,21 @@ func TestParseSeparatedValues(t *testing.T) {
 			expected: []string{`"unclosed`, `quote`, `item`},
 			wantErr:  false,
 		},
+		{
+			name:     "QuotedStringsCommaSeparated",
+			input:    `"New York", "Los Angeles","San Diego"`,
+			expected: []string{"New York", "Los Angeles", "San Diego"},
+		},
+		{
+			name:     "QuotedStringsOtherDelimiters",
+			input:    `"item one"; "item two" | "item three"`,
+			expected: []string{"item one", "item two", "item three"},
+		},
+		{
+			name:     "UnquotedItemBeforeCommaAndQuotedItem",
+			input:    `plain, "item two"`,
+			expected: []string{"plain", "item two"},
+		},
 
 		// Space-separated tests
 		{

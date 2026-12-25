@@ -671,6 +671,7 @@ export interface InputRunPicker {
 export interface StepCommandGates {
   canRunStep: boolean;
   canRetry(step: string): boolean;
+  retryDisabledReason?(step: string): string | undefined;
   canSetStatus(step: string): boolean;
   hasSubRuns(step: string): boolean;
 }

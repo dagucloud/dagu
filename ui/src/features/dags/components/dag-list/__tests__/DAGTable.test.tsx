@@ -80,12 +80,15 @@ vi.mock('@/features/dags/components/common', async (importOriginal) => ({
   DAGPagination: () => null,
 }));
 
-const auth = vi.hoisted(() => ({ canManageWebhooks: false }));
+const auth = vi.hoisted(() => ({
+  canManageWebhooks: false,
+  canExecute: true,
+}));
 
 vi.mock('@/contexts/AuthContext', () => ({
   useCanWrite: () => true,
   useCanManageWebhooks: () => auth.canManageWebhooks,
-  useCanExecute: () => true,
+  useCanExecute: () => auth.canExecute,
 }));
 
 // Reads the locale from stored preferences, as the app does.
@@ -1125,6 +1128,24 @@ describe('DAGTable', () => {
         '/dags/late.yaml?remoteNode=local'
       );
     }
+  });
+
+  it('offers to backfill the marked workflows to a user who may run them', () => {
+    const at = '2026-11-01T11:00:00Z';
+    const missed = { slots: 3, first: at, last: at, reasons: [], until: at };
+    const dags = [workflow({ name: 'late' }), workflow({ name: 'fine' })];
+    const missedSlots = new Map([['late.yaml', missed]]);
+    const { unmount } = renderTable('', { dags, missedSlots });
+    expect(
+      screen.getByRole('button', { name: 'Backfill missed slots (1)' })
+    ).toBeVisible();
+    unmount();
+
+    auth.canExecute = false;
+    renderTable('', { dags, missedSlots });
+    expect(
+      screen.queryByRole('button', { name: /Backfill missed slots/ })
+    ).not.toBeInTheDocument();
   });
 
   it('opens the workflow page when a row is clicked', () => {

@@ -18,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/rundates"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -248,7 +249,7 @@ func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunSta
 	dag.Params = runtimeParams
 	resolvedEnv, err := runtimeenv.Resolve(ctx, dag)
 	dag.Env = resolvedEnv.Env
-	dag.RuntimeResolved = true
+	dag.RuntimeResolved = resolvedEnv.Complete
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
 	}
@@ -269,8 +270,11 @@ func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunSta
 	return restored, nil
 }
 
+// applyPersistedRunWorkingDir makes dag run in the directory that the run of
+// status recorded. For a DAG with file dependencies, that is the run's copy of
+// the files, so dag keeps its own directory, from which a retry copies them.
 func applyPersistedRunWorkingDir(dag *ir.DAG, status *ir.DAGRunStatus) {
-	if dag == nil || status == nil || status.WorkingDir == "" {
+	if dag == nil || status == nil || status.WorkingDir == "" || executor.HasDAGFileDependencies(dag) {
 		return
 	}
 	dag.WorkingDir = status.WorkingDir
@@ -304,7 +308,13 @@ func (c *Context) loadDAGArg(arg string, opts ...spec.LoadOption) (*ir.DAG, erro
 	if err != nil {
 		return nil, err
 	}
-	return spec.Load(c, target, append(c.namespaceLoadOptions(), opts...)...)
+	dag, err := spec.Load(c, target, append(c.namespaceLoadOptions(), opts...)...)
+	if err != nil {
+		if missing := c.dagNotFound(target); missing != nil {
+			return nil, missing
+		}
+	}
+	return dag, err
 }
 
 // localOSSubject returns the local OS account running the command as an actor

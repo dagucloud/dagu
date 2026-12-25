@@ -31,6 +31,9 @@ type ReferenceField struct {
 	// owns the field, including fields of foreach body steps. It is -1 for
 	// DAG-level and handler fields.
 	topLevelStepIndex int
+	// commandCheck marks the text of a condition that is checked by running it
+	// as a command.
+	commandCheck bool
 	// fixedToolInput marks a text of a fixed input of a DAG tool, which the
 	// child run gets as a param.
 	fixedToolInput bool
@@ -89,6 +92,7 @@ func (w *referenceFieldWalker) walkDAG(dag *ir.DAG) {
 	w.add(root.withPathValue("queue", dag.Queue).withField(cmnvalue.WorkflowField("queue")))
 	w.walkConditions("preconditions", dag.Preconditions, root)
 	w.walkContainer("container", dag.Container, root)
+	w.walkSandbox(sandboxKey, dag.Sandbox, root)
 	w.walkSSH("ssh", dag.SSH, root)
 
 	for i := range dag.Steps {
@@ -147,9 +151,7 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	w.walkRetryPolicy(path+".retry_policy", step.RetryPolicy, base)
 	w.walkRepeatPolicy(path+".repeat_policy", step.RepeatPolicy, base)
 	if step.RepeatPolicy.Condition != nil {
-		fieldPath := path + ".repeat_policy.condition"
-		w.add(base.withPathValue(fieldPath, step.RepeatPolicy.Condition.Condition).
-			withField(cmnvalue.ConditionValueField(fieldPath)))
+		w.addConditionText(path+".repeat_policy.condition", step.RepeatPolicy.Condition, base)
 		w.addNumericExpected(path+".repeat_policy.expected", step.RepeatPolicy.Condition.Expected, base)
 	}
 	w.walkSubDAG(path+".child_dag", step.SubDAG, base)
@@ -169,6 +171,7 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 	}
 	w.walkStructuredOutput(path+".output", step.StructuredOutput, base)
 	w.walkContainer(path+".container", step.Container, base)
+	w.walkSandbox(path+"."+sandboxKey, step.Sandbox, base)
 	w.walkLLM(path+".llm", step.LLM, base)
 	w.walkMessages(path+".messages", step.Messages, base)
 	w.walkAgentRun(path, step.AgentRun, base)
@@ -178,8 +181,9 @@ func (w *referenceFieldWalker) walkStep(path string, step ir.Step) {
 }
 
 // walkAgentRun adds the fields of an agent.run step that no other walker
-// reaches: the prompt, the system text, the fixed inputs of the DAG tools,
-// and the url and header values of its inline mcp_servers entries.
+// reaches: the prompt, the stdin, the system text, the args of the step and
+// of each entry of its fallback, the fixed inputs of the DAG tools, and the
+// url and header values of its inline mcp_servers entries.
 func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, base ReferenceField) {
 	if agent == nil {
 		return
@@ -190,10 +194,25 @@ func (w *referenceFieldWalker) walkAgentRun(path string, agent *ir.AgentRun, bas
 	base.agentText = true
 	promptPath := path + ".with.prompt"
 	w.add(base.withPathValue(promptPath, agent.Prompt).withField(cmnvalue.WorkflowField(promptPath)))
+	stdinPath := path + ".with.stdin"
+	w.add(base.withPathValue(stdinPath, agent.Stdin).withField(cmnvalue.WorkflowField(stdinPath)))
 	systemPath := path + ".with.system"
 	w.add(base.withPathValue(systemPath, agent.System).withField(cmnvalue.WorkflowField(systemPath)))
+	w.walkAgentRunArgs(path+".with", agent.Args, base)
+	for i, entry := range agent.Fallback {
+		w.walkAgentRunArgs(fmt.Sprintf("%s.with.fallback[%d]", path, i), entry.Args, base)
+	}
 	if agent.CLI != nil {
 		w.walkToolEntries(path+".with.dags", agent.CLI.Tools, base)
+	}
+}
+
+// walkAgentRunArgs adds each of args, the args of an agent.run attempt at
+// path, which the step resolves when it starts.
+func (w *referenceFieldWalker) walkAgentRunArgs(path string, args []string, base ReferenceField) {
+	for i, arg := range args {
+		argPath := fmt.Sprintf("%s.args[%d]", path, i)
+		w.add(base.withPathValue(argPath, arg).withField(cmnvalue.WorkflowField(argPath)))
 	}
 }
 
@@ -327,9 +346,7 @@ func (w *referenceFieldWalker) walkConditions(path string, conditions []*ir.Cond
 		if condition == nil {
 			continue
 		}
-		fieldPath := fmt.Sprintf("%s[%d].condition", path, i)
-		w.add(base.withPathValue(fieldPath, condition.Condition).
-			withField(cmnvalue.ConditionValueField(fieldPath)))
+		w.addConditionText(fmt.Sprintf("%s[%d].condition", path, i), condition, base)
 		evalPath := fmt.Sprintf("%s[%d].eval", path, i)
 		w.add(base.withPathValue(evalPath, condition.Eval).withField(cmnvalue.ConditionEvalField(evalPath)))
 		w.addNumericExpected(fmt.Sprintf("%s[%d].expected", path, i), condition.Expected, base)
@@ -337,6 +354,12 @@ func (w *referenceFieldWalker) walkConditions(path string, conditions []*ir.Cond
 			w.addNumericExpected(fmt.Sprintf("%s[%d].expected_any[%d]", path, i, j), expected, base)
 		}
 	}
+}
+
+func (w *referenceFieldWalker) addConditionText(fieldPath string, condition *ir.Condition, base ReferenceField) {
+	field := base.withPathValue(fieldPath, condition.Condition).withField(cmnvalue.ConditionValueField(fieldPath))
+	field.commandCheck = condition.RunsCommand()
+	w.add(field)
 }
 
 // walkRouter adds the value of a router step and the numeric patterns of its
@@ -453,6 +476,15 @@ func (w *referenceFieldWalker) walkContainer(path string, container *ir.Containe
 		fieldPath := fmt.Sprintf("%s.shell[%d]", path, i)
 		w.add(base.withPathValue(fieldPath, value).withField(cmnvalue.ShellCommandField(fieldPath, cmnvalue.CommandContext{Target: cmnvalue.CommandTargetDocker, ShellConfigured: true})))
 	}
+}
+
+// walkSandbox emits the keys of a sandbox that can hold references.
+func (w *referenceFieldWalker) walkSandbox(path string, sandbox *ir.Sandbox, base ReferenceField) {
+	if sandbox == nil {
+		return
+	}
+	w.add(base.withPathValue(path+".image", sandbox.Image).withField(cmnvalue.WorkflowField(path + ".image")))
+	w.add(base.withPathValue(path+".name", sandbox.Name).withField(cmnvalue.WorkflowField(path + ".name")))
 }
 
 // walkSSH emits the DAG-level SSH fields that resolve with the steps[].with

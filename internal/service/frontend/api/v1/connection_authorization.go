@@ -61,6 +61,9 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 
 // startAuthorization starts a connect or reconnect of conn.
 func (a *API) startAuthorization(ctx context.Context, conn *connection.Connection, body api.StartConnectionAuthorizationRequest) (api.ConnectionAuthorizationStart, error) {
+	if err := requireSignIn(conn); err != nil {
+		return api.ConnectionAuthorizationStart{}, err
+	}
 	// An empty mode would choose like an omitted one, also when request
 	// validation is off.
 	if body.Mode != nil && *body.Mode == "" {
@@ -188,6 +191,9 @@ func (a *API) confirmAuthorization(ctx context.Context, conn *connection.Connect
 	if body == nil {
 		return api.Connection{}, badConnectionRequest("Request body is required")
 	}
+	if err := requireSignIn(conn); err != nil {
+		return api.Connection{}, err
+	}
 	if err := a.connectEngine.Confirm(ctx, conn, body.Session, connectUser(ctx)); err != nil {
 		return api.Connection{}, connectError(err)
 	}
@@ -220,6 +226,9 @@ func (a *API) CancelConnectionAuthorization(ctx context.Context, request api.Can
 // cancelAuthorization fails conn's session that session names, unless it
 // has ended.
 func (a *API) cancelAuthorization(ctx context.Context, conn *connection.Connection, session string) error {
+	if err := requireSignIn(conn); err != nil {
+		return err
+	}
 	if err := a.connectEngine.Cancel(ctx, conn, session); err != nil {
 		return connectError(err)
 	}

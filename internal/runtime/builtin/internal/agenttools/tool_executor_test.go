@@ -15,6 +15,7 @@ import (
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	_ "github.com/dagucloud/dagu/v2/internal/runtime/builtin/command"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -181,6 +182,42 @@ func TestExecuteToolCallsRefusesUndeclaredArg(t *testing.T) {
 		assert.Equal(t, "good", results[1].Result.ToolCallID)
 		assert.NotContains(t, results[1].Result.Error, "has no input")
 	}
+}
+
+// A tool DAG's worker selector takes the params of the call, a computed one
+// included, and the child run gets the value that placed it.
+func TestExecuteToolCallsResolvesWorkerSelector(t *testing.T) {
+	t.Parallel()
+	parent, err := spec.LoadYAML(context.Background(), []byte(`
+name: parent
+steps:
+  - run: echo parent
+---
+name: tool
+params:
+  - name: region
+    default: none
+  - name: zone
+    eval: ${params.region}-1
+worker_selector:
+  zone: ${params.zone}
+steps:
+  - run: echo tool
+`))
+	require.NoError(t, err)
+	runs := &childRuns{}
+	ctx := runctx.NewContext(executor.WithSubWorkflowRunner(t.Context(), runs), parent, "run-1", "/tmp/log", runctx.WithRootDAGRun(ir.NewDAGRunRef("parent", "run-1")))
+	registry, err := newRegistryOfDAGs(ctx, []string{"tool"})
+	require.NoError(t, err)
+
+	results := NewToolExecutor(registry, t.TempDir()).ExecuteToolCalls(ctx, []llmpkg.ToolCall{
+		{ID: "call", Function: llmpkg.ToolCallFunction{Name: "tool", Arguments: `{"region":"eu"}`}},
+	})
+	require.Len(t, results, 1)
+	require.Empty(t, results[0].Result.Error)
+	require.Len(t, runs.recorded(), 1)
+	assert.Equal(t, map[string]string{"zone": "eu-1"}, runs.recorded()[0].selector)
+	assert.JSONEq(t, `{"region":"eu","zone":"eu-1"}`, runs.recorded()[0].params)
 }
 
 // Each form of params gives the model a schema. Arguments that follow it are

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -61,6 +62,15 @@ func runRepositoryOf(defaults *persis.DAGRunRepository, namespaces *file.Namespa
 	}
 }
 
+// findRecordedRun returns the latest attempt of the run a browser's record
+// names. A sub DAG-run is found under its root.
+func findRecordedRun(ctx context.Context, repository *persis.DAGRunRepository, record browserhost.Record) (dagrun.Attempt, error) {
+	if record.RootDAGRunID == "" || record.RootDAGRunID == record.DAGRunID {
+		return repository.FindAttempt(ctx, ir.NewDAGRunRef(record.DAGName, record.DAGRunID))
+	}
+	return repository.FindSubAttempt(ctx, ir.NewDAGRunRef(record.RootDAGName, record.RootDAGRunID), record.DAGRunID)
+}
+
 // browserStepResumable keeps a browser while its step has not finished. It
 // reads the run in the namespace and scope the browser's record names. A run whose
 // status this process cannot read keeps its browser until the ask deadline.
@@ -73,7 +83,7 @@ func browserStepResumable(runs func(name string, library bool) *persis.DAGRunRep
 		if repository == nil {
 			return true
 		}
-		attempt, err := repository.FindAttempt(ctx, ir.NewDAGRunRef(record.DAGName, record.DAGRunID))
+		attempt, err := findRecordedRun(ctx, repository, record)
 		if err != nil {
 			return true
 		}

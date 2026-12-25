@@ -49,6 +49,8 @@ docker-compose*.yml
 deploy/
 # The dev image bundles its Chromium seccomp profile.
 !deploy/docker/browser/seccomp-chromium.json
+# The desktop image starts through it.
+!deploy/docker/desktop/dagu-desktop.sh
 
 # Kubernetes
 *.yaml

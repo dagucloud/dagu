@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -192,7 +193,10 @@ func TestUploadIntoHoldingSecretIsRejected(t *testing.T) {
 func TestResolveUploadFiles(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
+	root := t.TempDir()
+	// Glob characters in the working directory are part of its name.
+	dir := filepath.Join(root, "data[1]")
+	shared := writeFiles(t, root, "shared/c.pdf")[0]
 	paths := writeFiles(t, dir, "invoices/b.pdf", "invoices/a.pdf", "invoices/notes.txt", "receipt.png")
 	b, a, notes, receipt := paths[0], paths[1], paths[2], paths[3]
 	attachments, err := json.Marshal([]map[string]any{
@@ -217,6 +221,8 @@ func TestResolveUploadFiles(t *testing.T) {
 		{name: "relative to the working directory", entries: []string{"receipt.png"}, want: []string{receipt}},
 		{name: "absolute", entries: []string{receipt}, want: []string{receipt}},
 		{name: "glob, sorted", entries: []string{"invoices/*.pdf"}, want: []string{a, b}},
+		{name: "glob above the working directory", entries: []string{"../shared/*.pdf"}, want: []string{shared}},
+		{name: "glob with parent elements after a wildcard", entries: []string{"invoices/*/../../*.png"}, want: []string{receipt}},
 		{name: "one per line", entries: []string{receipt + "\n\n" + notes + "\n"}, want: []string{receipt, notes}},
 		{name: "JSON list of paths", entries: []string{`["receipt.png","invoices/b.pdf"]`}, want: []string{receipt, b}},
 		{name: "JSON list of attachments", entries: []string{string(attachments)}, want: []string{a, receipt}},
@@ -272,7 +278,8 @@ func TestResolveUploadFilesRefuses(t *testing.T) {
 }
 
 func TestResolveUploadFilesFromHome(t *testing.T) {
-	home := t.TempDir()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	paths := writeFiles(t, home, "Downloads/invoice.pdf")
@@ -282,6 +289,30 @@ func TestResolveUploadFilesFromHome(t *testing.T) {
 	require.Len(t, files, 1)
 	assert.Equal(t, paths[0], files[0].Path)
 	assert.Equal(t, int64(len("Downloads/invoice.pdf")), files[0].Size)
+
+	// Parent elements after a wildcard climb from the home directory.
+	shared := writeFiles(t, root, "shared/report.pdf")
+	files, err = resolveUploadFiles([]string{"~/*/../../shared/*.pdf"}, t.TempDir())
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, shared[0], files[0].Path)
+}
+
+// A backslash in a pattern escapes the character after it, as filepath.Match
+// reads it, in the elements before the first wildcard too.
+func TestResolveUploadFilesBackslashEscapes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a backslash separates path elements on Windows")
+	}
+	t.Parallel()
+
+	dir := t.TempDir()
+	paths := writeFiles(t, dir, `back\slash/a.pdf`)
+
+	files, err := resolveUploadFiles([]string{`back\\slash/*.pdf`}, dir)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	assert.Equal(t, paths[0], files[0].Path)
 }
 
 func TestUploadMIMEType(t *testing.T) {

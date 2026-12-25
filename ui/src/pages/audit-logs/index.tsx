@@ -51,6 +51,7 @@ const CATEGORIES = [
   { value: 'mcp', label: 'MCP' },
   { value: 'secret', label: 'Secret' },
   { value: 'connection', label: 'Connection' },
+  { value: 'sandbox', label: 'Sandbox' },
   { value: 'workspace', label: 'Workspace' },
   { value: 'system', label: 'System' },
 ];
@@ -143,11 +144,12 @@ function useDebouncedText(value: string, delayMs: number) {
 export default function AuditLogsPage() {
   const { ts } = useI18n();
   const config = useConfig();
-  // While connections are off, the filter does not offer them.
-  const categories =
-    config.connectionsEnabled === true
-      ? CATEGORIES
-      : CATEGORIES.filter((item) => item.value !== 'connection');
+  // While connections or sandboxes are off, the filter does not offer them.
+  const categories = CATEGORIES.filter(
+    (item) =>
+      (item.value !== 'connection' || config.connectionsEnabled === true) &&
+      (item.value !== 'sandbox' || config.sandboxEnabled === true)
+  );
   const canViewAuditLogs = useCanViewAuditLogs();
   const appBarContext = useContext(AppBarContext);
   const [entries, setEntries] = useState<AuditEntry[]>([]);

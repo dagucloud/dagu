@@ -6,6 +6,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -49,6 +50,8 @@ Example:
   dagu status --run-id=abc123 --sub-run-id=def456 my_dag  # Shows status of a sub DAG-run
 `,
 			Args: cobra.ExactArgs(1),
+			// The status tree shows the end of each step's output.
+			SuggestFor: []string{"log", "logs"},
 		}, statusFlags, runStatus,
 	)
 }
@@ -95,6 +98,9 @@ func runStatus(ctx *Context, args []string) error {
 	}
 
 	attempt, err := extractAttemptForStatus(ctx, name, dagRunID, subDAGRunID)
+	if dagRunID == "" && errors.Is(err, dagrun.ErrDAGRunIDNotFound) {
+		return ctx.noLatestRunError(args[0], name)
+	}
 	if err != nil {
 		return fmt.Errorf("failed to extract attempt: %w", err)
 	}

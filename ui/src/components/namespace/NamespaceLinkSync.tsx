@@ -3,6 +3,7 @@
 
 import React from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useRemoteNodeLinkPending } from '@/components/RemoteNodeLinkGate';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -24,6 +25,9 @@ export function NamespaceLinkSync(): null {
   const [searchParams] = useSearchParams();
   const linked = linkedNamespace(searchParams)?.trim() ?? '';
   const { namespace, loaded, namespaces, selectNamespace } = useNamespaces();
+  // The namespaces read for the selected node are not yet those of the node
+  // that the link names.
+  const nodePending = useRemoteNodeLinkPending();
   const location = useLocation();
   const navigate = useNavigate();
   const { showToast } = useSimpleToast();
@@ -37,7 +41,9 @@ export function NamespaceLinkSync(): null {
       return;
     }
     // A node that lists no namespaces for the user has none to select.
-    if (!namespace || !loaded || handled.current === linked) return;
+    if (!namespace || !loaded || nodePending || handled.current === linked) {
+      return;
+    }
     handled.current = linked;
     const match = findNamespace(namespaces, linked);
     if (match) {
@@ -48,13 +54,23 @@ export function NamespaceLinkSync(): null {
     showToast(t('common.namespaceNotFound', { namespace: linked }), {
       variant: 'error',
     });
-  }, [linked, loaded, namespace, namespaces, selectNamespace, showToast, t]);
+  }, [
+    linked,
+    loaded,
+    namespace,
+    namespaces,
+    nodePending,
+    selectNamespace,
+    showToast,
+    t,
+  ]);
 
   // A link's namespace decides, also one the user cannot see: naming another
   // namespace in its place would point the address at a resource of the same
   // name there.
   const unnamed =
     loaded &&
+    !nodePending &&
     !!namespace &&
     !linked &&
     showsNamespaceResource(location.pathname, location.search);

@@ -1,0 +1,110 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package owner
+
+import (
+	"context"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+)
+
+// kind is what differs between the kinds of sandboxes: gVisor on Linux,
+// and a virtual machine on macOS. Everything else of an owner is the same
+// for each kind.
+type kind interface {
+	// check returns what this host lacks to start a sandbox, and how to add
+	// it, or nil.
+	check() error
+	// ownerCmd returns the command that runs an owner, of the build of this
+	// process, in a process of its own that outlives this one.
+	ownerCmd() *exec.Cmd
+	// build returns the identity of the build of this process.
+	build() (string, error)
+	// verify checks that the programs that run sandboxes are those of the
+	// release of this process, and returns their stamp, which changes when
+	// one of them does. It does not read programs that still have the
+	// stamp known, or the one of the last check of this process.
+	verify(known string) (string, error)
+	// start starts a sandbox with the files that it kept in its folder. It
+	// verifies the programs first, since an upgrade can replace them while
+	// an owner of the release before runs.
+	start(ctx context.Context, cfg machineConfig) (machine, error)
+}
+
+// machineConfig describes a sandbox to start.
+type machineConfig struct {
+	// Dir is the folder that keeps the files of the sandbox.
+	Dir string
+	// RootFS is the EROFS file of its image.
+	RootFS string
+	CPUs   int
+	Memory int64
+	Disk   int64
+	// Log gets what the programs that run the sandbox print.
+	Log io.Writer
+	// Programs is the stamp of the programs as the dagu that asked for the
+	// sandbox verified them.
+	Programs string
+	// OnLimit is called when the sandbox reaches its memory limit, before
+	// Dagu kills a process or the sandbox for it. No call comes once the
+	// sandbox ended.
+	OnLimit func(limit)
+}
+
+// limit tells that a sandbox reached its memory limit.
+type limit struct {
+	// Group is the process group in the sandbox of the process that Dagu
+	// kills, or 0.
+	Group int
+	// Ended is true when Dagu ends the sandbox, in one call of OnLimit at
+	// most.
+	Ended bool
+	Text  string
+}
+
+// machine is a running sandbox. Its methods can be called at the same time.
+type machine interface {
+	// Accept returns the next stream that init opened to the host. It fails
+	// once the sandbox ends. When it cannot give init the stream, the
+	// sandbox ends, and Err tells why.
+	Accept() (net.Conn, error)
+	// Share makes the folder or file of the host that file holds, opened
+	// at path under the rule of sandbox.Folders, appear in wire.ShareRoot
+	// until release is called or the sandbox stops, for the sandbox to see
+	// at path. A program of the sandbox can change no file of a share that
+	// is read-only. Release is called once.
+	Share(path string, file *os.File, readOnly bool) (share wire.Share, release func(), err error)
+	// Save keeps what the sandbox wrote to its files, and leaves it running.
+	// The sandbox may pause until Save returns.
+	Save(ctx context.Context) error
+	// Stop saves, and ends the sandbox also when the save fails. It returns
+	// the error of the save. Save and Stop of a sandbox that ended succeed
+	// only if it ended with a save.
+	Stop(ctx context.Context) error
+	// Kill ends the sandbox without a save, and returns once it ended.
+	Kill()
+	// Done is closed when the sandbox ended, and Err then tells why. Err is
+	// nil when the sandbox ended with a save of its files.
+	Done() <-chan struct{}
+	Err() error
+	// Restored tells whether the sandbox started with the files that it
+	// kept, which hold those of its last save, and not with those of its
+	// image.
+	Restored() bool
+	// Discarded tells how the kept files were not as they were saved, for
+	// which the sandbox deleted them and started from its image, or is nil.
+	Discarded() error
+	// Scratch returns the bytes that the files of the sandbox take on the
+	// disk of the host beyond those that a walk of its folder finds.
+	Scratch() int64
+	// FullDisk returns what the log of a step says when the sandbox uses
+	// nearly all of its disk, where a write fails as on a full disk, or did
+	// at a measure since since, and whether it does or did.
+	FullDisk(since time.Time) (string, bool)
+}

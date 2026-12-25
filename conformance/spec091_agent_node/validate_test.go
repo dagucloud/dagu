@@ -37,7 +37,7 @@ func TestValidateRejects(t *testing.T) {
 		{"invalid_mcp_servers.yaml", []string{`with.mcp_servers': the provider "my-cli" lacks an MCP gateway, which mcp_servers needs`}},
 		{"invalid_mcp_servers_inline.yaml", []string{`with.mcp_servers[0].name': the name "dagu" belongs to the tool bridge`}},
 		{"invalid_tools_list.yaml", []string{"field 'with.tools': the list form of tools is valid on chat.completion only, and it is deprecated; an agent.run step lists its DAG tools in the key dags"}},
-		{"invalid_unknown_key.yaml", []string{`with.api_tokn: unknown field "api_tokn"`}},
+		{"invalid_unknown_key.yaml", []string{`Step "review" with: unknown field "api_tokn".`}},
 		{"invalid_no_prompt.yaml", []string{"field 'with.prompt': agent.run needs a prompt"}},
 		// Every error of the step is printed.
 		{"invalid_limits.yaml", []string{

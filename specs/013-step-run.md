@@ -21,6 +21,8 @@ command-form `run` entry.
 It also defines selected-step runs: a start request that runs only some steps,
 with explicit input values and, optionally, no trace in the history.
 
+It also defines how failed steps decide the status of the DAG-run.
+
 This spec does not define:
 
 - The `action: exec` direct argv execution contract.
@@ -337,7 +339,7 @@ Shell selection order is:
 - The response has `carried`, `missing`, and `profile`, the runtime profile the run would use, resolved as the start resolves it; it is empty for none. `carried` lists, in the order of the DAG, each skipped step that would carry outputs from a run, and each entry of `outputsFromRuns` whose run cannot give the step. An item has the fields of an item of `details.refusedSteps`, with `status` `unchanged`, `changed`, or `unavailable`, and `startedAt` and `finishedAt`, the times of the step in that run when it has them. `message` is absent for `unchanged`.
 - `missing` lists, in the order of the DAG, the steps that a selected step depends on and that take outputs from nowhere.
 - A request that the start would reject for another reason, such as an unknown step or a selected step named in `outputsFromRuns`, is rejected the same way. A run named by `outputsFromRunId` that does not exist is rejected with HTTP 404.
-- The preview evaluates the parameters as the start does, including command substitution, and needs the permission of the start.
+- The preview resolves the parameters as the start does, with the [Computed Parameters](#computed-parameters) of the runs it names, and needs the permission of the start.
 
 #### Changed Steps
 
@@ -356,9 +358,17 @@ A step changed since a run when one of these differs between that run and the ne
 - `settings` leaves out `params`, which count as resolved. Of the handlers, only `handler_on.init` counts, since it runs before the steps; the other handlers run after them.
 - `settings` also leaves out the keys that describe, schedule, notify, retain, or limit runs, which cannot change what a step that succeeded gave: `group`, `description`, `labels`, `tags`, `disabled`, `schedule`, `skip_if_successful`, `catchup_window`, `overlap_policy`, `webhook`, `watch`, `smtp`, `mail_accounts`, `mail_on`, `error_mail`, `info_mail`, `wait_mail`, `hist_retention_days`, `hist_retention_runs`, `slot_retention_days`, `log_dir`, `otel`, `queue`, `max_active_runs`, `max_active_steps`, `timeout_sec`, `delay_sec`, `restart_wait_sec`, `restart_policy`, `retry_policy`, and `max_clean_up_time_sec`.
 - The base config counts the same way: its handlers other than init and the keys above do not count.
-- The reason names every change in the order of the table, joined as a sentence and followed by `changed since that run`, such as `the step and the parameters (MAX) changed since that run`. The noun of `params` names, in parentheses, the parameters whose values changed: in the order of the new run, then the ones that only that run had, with a positional parameter named `$1`, `$2`, and so on. It names none when that run kept no list of its parameters.
+- The reason names every change in the order of the table, joined as a sentence and followed by `changed since that run`, such as `the step and the parameters (MAX) changed since that run`. The noun of `params` names, in parentheses, the parameters whose values changed: in the order of the new run, then the ones that only that run had, then the ones that the new run has yet to compute, with a positional parameter named `$1`, `$2`, and so on. It names none when that run kept no list of its parameters.
 - A step gives the change `carried` when, in that run, it or a step it depends on took outputs of a changed step with consent, as `changes` of [Reused Inputs](#reused-inputs) records. Its outputs there came from what the step did before, although the definitions now match. The reason is `in that run it or a step it depends on took outputs of a changed step`.
 - A run that keeps no definition that can be compared gives the change `unknown`, with the reason `what that run ran cannot be compared`.
+
+#### Computed Parameters
+
+A run that carries steps takes the value of a parameter with `eval` (Spec 003) from the runs that it names, when the caller gives none, all of those runs recorded the same value, and since then neither the definition of the parameter nor the value of a parameter before it changed.
+
+- An `eval` that references the `dates` or `context` namespace is for its own run. Its value is never taken.
+- A parameter that takes no value has none until the run starts and computes it, so it counts as changed, and the reason names it.
+- A run that carries nothing computes every parameter anew.
 
 #### Reusing Unchanged Steps
 
@@ -368,7 +378,7 @@ A step changed since a run when one of these differs between that run and the ne
 
 - Every other step runs, and so does every step after a step that runs, so it reads what that step does now. Every step that gives the same `browser.share` as a step that runs runs too, since each starts on the page the step before it left.
 
-- When no step can be reused, or no step changed, every step runs and nothing is carried.
+- When no step can be reused, or no step changed, every step runs and nothing is carried. If parameters changed since that run, `dagu start` prints `reusing no step from run Y: the parameters (MAX) changed since that run` on standard error, with their names, and the server logs the reason.
 
 - `reuseFrom` cannot be sent with `steps`, `outputsFromRunId`, `outputsFromRuns`, `outputs`, or `outputsSources`; the server rejects such a request with HTTP 400. A run that does not exist for the DAG is rejected with HTTP 404, and a run that is not finished with HTTP 400.
 
@@ -479,6 +489,34 @@ An ephemeral run can be the `outputsFromRunId` source of another request while i
 - A step must not reach a terminal state while its command or script process is still running.
 
 - Outputs from an aborted or timed-out command or script attempt must not be published.
+
+### Failed Steps And Run Status
+
+These rules hold for a step of any kind.
+
+- A run that ends with a failed step is never `succeeded`.
+
+- The run is `partially_succeeded` when `continue_on` covers each failed step and at least one step succeeded. Otherwise the run is `failed`.
+
+- A failed step that `continue_on.mark_success` turns into `succeeded` does not count as failed. Some failures, such as a timeout, are never turned: the step stays `failed`, and when it is the only failed step, the run is `failed`.
+
+- A resume or a retry can run some steps and keep the others, as `dagu retry --step` does, and as an action on a sub DAG-run does in its root. A kept step that failed counts as if it had failed in the new attempt. It is not run again.
+
+- Whether `continue_on` covers a failure is decided when the step fails and is stored with the step. A kept step does not decide it again, so its dependents and the run status do not depend on its log.
+
+- A run that waits, or that was rejected or aborted, has that status instead.
+
+- An `aborted` step has not done its work. When such a step is left and the run would otherwise be `succeeded` or `partially_succeeded`, the run is `aborted`, or `failed` when the timeout of the DAG cut the step off. A DAG-level `retry_policy` does not retry the `aborted` run.
+
+- That run is incomplete when neither a stop nor a timeout ended it, but a retry kept the `aborted` step. Its error names the steps left `aborted`, and says that a retry of the run, or a step retry with `--downstream`, runs them. A CLI command that waits for the run exits with a non-zero code. A later retry that leaves no `aborted` step ends the run by the other rules.
+
+- The step that called an incomplete sub DAG-run is `aborted` too, not `failed`, so the retry policies of the step and of the root DAG-run start nothing. When the step has several sub DAG-runs, one that failed still fails the step, and one that waits keeps the step waiting. A sub DAG-run that a stop or a timeout ended is not incomplete, and ends the step as it does without a retry.
+
+- The run of an agent DAG does not follow the rule for `aborted` steps. Its agent decides whether the work is done (Spec 032).
+
+- The status selects the handler: `handler_on.failure` runs for `failed`, `handler_on.success` for `succeeded` and `partially_succeeded`, and `handler_on.abort` for `aborted`.
+
+- While a DAG-level `retry_policy` will still retry a failed root DAG-run, `handler_on.failure` waits. It runs once no automatic retry follows: after the last attempt fails, or when a failure is unsettled (Spec 074).
 
 ### Validation Errors
 

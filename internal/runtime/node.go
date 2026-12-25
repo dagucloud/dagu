@@ -37,6 +37,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	dagutools "github.com/dagucloud/dagu/v2/internal/tools"
 	"github.com/goccy/go-yaml"
 	"github.com/google/jsonschema-go/jsonschema"
@@ -54,9 +55,13 @@ type Node struct {
 	done         atomic.Bool
 	retryPolicy  RetryPolicy
 	cmdEvaluated atomic.Bool
-	// continueOnDecision caches ShouldContinue's answer for the current attempt,
-	// because matching continue_on.output reads the step's log. Guarded by mu.
-	continueOnDecision *bool
+	// continueOnStart excludes diagnostic history kept across step retries.
+	continueOnStart int64
+	// retryPending keeps the completed failure visible until dispatch.
+	// Guarded by the plan lock.
+	retryPending bool
+	// retryLog keeps the original log files for a step retry.
+	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.
 	// Step-retry plans set it when the retry asks to bypass preconditions.
 	bypassPreconditions bool
@@ -82,6 +87,9 @@ type Node struct {
 	// readsRepeatCheck reports whether the executor of the latest execution
 	// reads a failed check, so that only such a step keeps the check's output.
 	readsRepeatCheck atomic.Bool
+	// askedQuestion reports whether the latest turn of an ask_user step put
+	// a question to the person.
+	askedQuestion atomic.Bool
 }
 
 func NewNode(step ir.Step, state NodeState) *Node {
@@ -90,8 +98,14 @@ func NewNode(step ir.Step, state NodeState) *Node {
 
 func NodeWithData(data NodeData) *Node { return &Node{Data: newSafeData(data)} }
 
+// NodeData returns a snapshot of the node for the run's records. A resolved
+// field of its step can hold a token of the step's identities, which is masked.
 func (n *Node) NodeData() NodeData {
-	return n.Data.Data()
+	data := n.Data.Data()
+	if len(data.State.Identities) > 0 {
+		data.Step = ir.MaskStep(data.Step, n.outputs.maskCaptured)
+	}
+	return data
 }
 
 // recordChatMessages stores the step's transcript, which the run persists and
@@ -184,16 +198,20 @@ func (n *Node) ShouldContinue(ctx context.Context) bool {
 
 	}
 
-	if n.continueOnDecision != nil {
-		return *n.continueOnDecision
+	if len(continueOn.ExitCode) == 0 && len(continueOn.Output) == 0 {
+		return false
+	}
+
+	if matched := n.State().ContinueOnMatched; matched != nil {
+		return *matched
 	}
 
 	if n.MatchExitCode(continueOn.ExitCode) {
 		return n.cacheContinueOnDecision(true)
 	}
 
-	if len(continueOn.Output) > 0 {
-		ok, err := n.LogContainsPattern(ctx, continueOn.Output)
+	if len(continueOn.Output) > 0 && n.continueOnStart >= 0 {
+		ok, err := n.logContainsPattern(ctx, continueOn.Output, n.continueOnStart)
 		if err != nil {
 			logger.Error(ctx, "Failed to check log for pattern", tag.Error(err))
 			// Not cached: a failed read says nothing about the log, and the next
@@ -246,13 +264,6 @@ func (n *Node) failOnError(cmd executor.Executor, exitCode int) error {
 		return fmt.Errorf("%w: output matched fail_on.output", errFailOn)
 	}
 	return nil
-}
-
-// cacheContinueOnDecision records decision for the current attempt and returns
-// it. The caller holds mu.
-func (n *Node) cacheContinueOnDecision(decision bool) bool {
-	n.continueOnDecision = &decision
-	return decision
 }
 
 func (n *Node) Execute(ctx context.Context, onSetup ...func()) error {
@@ -438,6 +449,25 @@ func (n *Node) SetError(err error) {
 // the step's connection tokens masked in the error's text.
 func (n *Node) MarkError(err error) {
 	n.Data.MarkError(n.outputs.maskError(err))
+}
+
+// setVariable records an output of the step. Like the three setters below, it
+// masks the step's connection and identity tokens, whatever the source of the
+// output is.
+func (n *Node) setVariable(key, value string) {
+	n.Data.setVariable(key, n.outputs.maskCaptured(value))
+}
+
+func (n *Node) setOutputValue(value string) {
+	n.Data.setOutputValue(n.outputs.maskCaptured(value))
+}
+
+func (n *Node) setOutputsValue(document string) {
+	n.Data.setOutputsValue(n.outputs.maskCapturedJSON(document))
+}
+
+func (n *Node) setStepOutputsValue(document string) {
+	n.Data.setStepOutputsValue(n.outputs.maskCapturedJSON(document))
 }
 
 // captureOutput captures and stores the command output to a variable if configured.
@@ -792,7 +822,7 @@ func (n *Node) readStructuredOutputSource(ctx context.Context, key string, entry
 		}
 		path = filepath.Clean(path)
 
-		data, err := readStructuredOutputFile(path, maxOutputSize(ctx))
+		data, err := readStructuredOutputFile(ctx, path, n.Step().Sandboxed(), maxOutputSize(ctx))
 		if err != nil {
 			return "", fmt.Errorf("%s: failed to read file %q: %w", key, path, err)
 		}
@@ -848,9 +878,8 @@ func decodeStructuredOutputValue(ctx context.Context, key, raw, selectPath, deco
 	return selected, nil
 }
 
-func readStructuredOutputFile(path string, limit int64) (string, error) {
-	// #nosec G304 -- file source paths come from the loaded workflow spec and are intentionally user-configurable.
-	file, err := os.Open(path)
+func readStructuredOutputFile(ctx context.Context, path string, sandboxed bool, limit int64) (string, error) {
+	file, err := openStepFile(ctx, path, sandboxed)
 	if err != nil {
 		return "", err
 	}
@@ -951,23 +980,32 @@ func (n *Node) determineNodeStatus(cmd executor.Executor) error {
 	return nil
 }
 
-func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (context.Context, executor.Executor, error) {
+// beginExecution clears what an earlier execution of the node left.
+func (n *Node) beginExecution() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 
-	// A new attempt decides again.
-	n.continueOnDecision = nil
-	// Its command has not run yet, so a forced stop stops it.
+	// Its command has not run yet, so a forced stop stops it. Until it has
+	// one, a stop ends its context, not the command of the last attempt.
 	n.cmdReturned = false
+	n.cmd = nil
 
-	// Reset the state
+	// Reset the state. A new attempt also decides again on continue_on.
 	n.ResetError()
+	n.clearOutputValue()
+	n.clearOutputsValue()
+	n.clearStepOutputsValue()
 
 	// Reset the done flag
 	n.done.Store(false)
 
 	// The execution's output starts where the step's logs end now.
 	n.setExecutionStart(n.outputs.logSizes())
+}
+
+func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (context.Context, executor.Executor, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 
 	var err error
 	ctx, err = n.setupStepOutputFile(ctx)
@@ -1112,9 +1150,6 @@ func replacementExecutor(ctx context.Context, override ExecutorOverride, step ir
 }
 
 func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error) {
-	n.clearOutputValue()
-	n.clearOutputsValue()
-	n.clearStepOutputsValue()
 	n.setStepOutputFile("")
 
 	logDir := filepath.Dir(n.GetStdout())
@@ -1129,7 +1164,7 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 		fileutil.SafeName(n.Name()),
 		n.GetRetryCount(),
 	)
-	file, err := os.CreateTemp(logDir, pattern)
+	file, err := createStepOutputFile(logDir, pattern, n.Step().Sandboxed())
 	if err != nil {
 		return ctx, fmt.Errorf("failed to create step output file: %w", err)
 	}
@@ -1141,7 +1176,30 @@ func (n *Node) setupStepOutputFile(ctx context.Context) (context.Context, error)
 
 	env := GetEnv(ctx)
 	env.Scope = env.Scope.WithEntry(runenv.EnvKeyDAGUOutputFile, path, cmnvalue.EnvSourceStepEnv)
+	env.OutputFile = path
 	return WithEnv(ctx, env), nil
+}
+
+// sandboxOutputFile is the name of the output file of a sandboxed step in
+// its folder.
+const sandboxOutputFile = "output"
+
+// createStepOutputFile creates the output file of a step in dir, with a name
+// of pattern. A sandbox shares folders rather than files, so the file of a
+// sandboxed step is alone in a folder of that name.
+func createStepOutputFile(dir, pattern string, sandboxed bool) (*os.File, error) {
+	if !sandboxed {
+		return os.CreateTemp(dir, pattern)
+	}
+	folder, err := os.MkdirTemp(dir, pattern)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(filepath.Join(folder, sandboxOutputFile), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // in a folder that MkdirTemp made
+	if err != nil {
+		return nil, errors.Join(err, fileutil.RemoveAll(folder))
+	}
+	return file, nil
 }
 
 func (n *Node) cleanupStepOutputFile() error {
@@ -1150,6 +1208,11 @@ func (n *Node) cleanupStepOutputFile() error {
 		return nil
 	}
 	n.setStepOutputFile("")
+	if n.Step().Sandboxed() {
+		// A program of the sandbox can have added files and symbolic links
+		// to the folder.
+		return sandbox.RemoveAll(filepath.Dir(path))
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -1295,15 +1358,31 @@ func resolveStepCommandArgs(ctx context.Context, step ir.Step) (ir.Step, error) 
 		if step.ExecutorConfig.Type != "harness" || len(step.Commands) > 0 {
 			return ir.Step{}, fmt.Errorf("with.prompt_files requires a harness step without an inline prompt")
 		}
-		prompt, err := loadHarnessPromptFiles(ctx, step.HarnessPromptFiles)
+		var folders *sandbox.Folders
+		if step.Sandboxed() {
+			shared := SandboxFolders(ctx)
+			folders = &shared
+		}
+		prompt, err := loadHarnessPromptFiles(ctx, step.HarnessPromptFiles, folders)
 		if err != nil {
 			return ir.Step{}, err
 		}
 		field := cmnvalue.ShellCommandField("with.prompt_files", registry.CommandResolution(ctx, step))
+		if step.AgentRun != nil {
+			field = cmnvalue.WorkflowField("with.prompt_files")
+		}
 		if err := validateHarnessPromptDependencies(ctx, GetEnv(ctx), field, prompt); err != nil {
 			return ir.Step{}, err
 		}
-		step.Commands = []ir.CommandEntry{{CmdWithArgs: prompt}}
+		if step.AgentRun != nil {
+			// The prompt of an agent.run step is a template that its
+			// executor resolves, with no command substitution.
+			run := *step.AgentRun
+			run.Prompt = prompt
+			step.AgentRun = &run
+		} else {
+			step.Commands = []ir.CommandEntry{{CmdWithArgs: prompt}}
+		}
 		step.HarnessPromptFiles = nil
 	}
 	// Explicit jq arguments keep filter source literal; config values resolve separately.
@@ -1500,11 +1579,20 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 	}
 
 	logFile := filepath.Join(logDir, logFilename)
+	retrying := n.retryLog != ""
+	if retrying {
+		logFile = n.retryLog
+		n.retryLog = ""
+	}
 	if err := n.Setup(ctx, logFile, startedAt); err != nil {
 		return fmt.Errorf("failed to setup node data: %w", err)
 	}
 	if err := n.outputs.setup(outputCtx, n.NodeData()); err != nil {
 		return fmt.Errorf("failed to setup outputs: %w", err)
+	}
+	n.continueOnStart = 0
+	if retrying {
+		n.continueOnStart, _ = n.outputs.logSizes()
 	}
 	if err := n.setupRetryPolicy(ctx); err != nil {
 		return fmt.Errorf("failed to setup retry policy: %w", err)
@@ -1513,6 +1601,57 @@ func (n *Node) Prepare(ctx context.Context, logDir string, dagRunID string) erro
 		return fmt.Errorf("failed to setup repeat policy: %w", err)
 	}
 	return nil
+}
+
+// keepChildRuns records the child runs of previous, the state of the node in an
+// earlier attempt, until the node starts or ends without starting. Repeated ones
+// alone are not kept, since dropEarlierChildRuns could not tell them from those
+// of an agent action that runs again.
+func (n *Node) keepChildRuns(previous NodeState) {
+	if len(previous.SubRuns) == 0 {
+		return
+	}
+	n.SetSubRuns(previous.SubRuns)
+	n.AddSubRunsRepeated(previous.SubRunsRepeated...)
+}
+
+// showBlocked shows in the status of the node why the run graph keeps it from
+// starting. The graph does not read it back.
+func (n *Node) showBlocked(state stepState) {
+	switch state.blockedBy {
+	case outcomeNone, outcomePassed:
+		return
+	case outcomeFailed:
+		n.SetStatus(ir.NodeAborted)
+		n.SetError(ErrUpstreamFailed)
+	case outcomeAborted:
+		n.SetStatus(ir.NodeAborted)
+		n.SetError(ErrUpstreamAborted)
+	case outcomeRejected:
+		n.SetStatus(ir.NodeAborted)
+		n.SetError(ErrUpstreamRejected)
+	case outcomeSkipped:
+		n.SetStatus(ir.NodeSkipped)
+		n.SetError(ErrUpstreamSkipped)
+	case outcomeNotRouted:
+		n.markNotRouted(state.notRoutedBy)
+	}
+	n.dropEarlierChildRuns()
+}
+
+// start marks the node as running, without the child runs of an earlier attempt.
+func (n *Node) start() {
+	n.dropEarlierChildRuns()
+	n.SetStatus(ir.NodeRunning)
+}
+
+// dropEarlierChildRuns drops the child runs of an earlier attempt. A node
+// records child runs only after it gets a start time, so child runs on a node
+// without one are from an earlier attempt, also after a reload from the store.
+func (n *Node) dropEarlierChildRuns() {
+	if state := n.State(); state.StartedAt.IsZero() && len(state.SubRuns) > 0 {
+		n.clearSubRuns()
+	}
 }
 
 // ResetForRerun returns the node to its declared definition so it can execute
@@ -1556,6 +1695,10 @@ func (n *Node) Teardown() error {
 // Returns false if no log file exists or no pattern is found.
 // Returns error if there are issues reading the file or invalid regex pattern.
 func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool, error) {
+	return n.logContainsPattern(ctx, patterns, 0)
+}
+
+func (n *Node) logContainsPattern(ctx context.Context, patterns []string, start int64) (bool, error) {
 	if len(patterns) == 0 {
 		return false, nil
 	}
@@ -1577,6 +1720,12 @@ func (n *Node) LogContainsPattern(ctx context.Context, patterns []string) (bool,
 	defer func() {
 		_ = file.Close()
 	}()
+
+	if start > 0 {
+		if _, err := file.Seek(start, io.SeekStart); err != nil {
+			return false, fmt.Errorf("seek to step retry output: %w", err)
+		}
+	}
 
 	// Get maxOutputSize from DAG configuration
 	var maxOutputSize = defaultMaxOutputSizeBytes
@@ -1644,7 +1793,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 
 	// Single sub DAG execution (non-parallel)
 	if parallel == nil {
-		params, err := resolveRuntimeString(ctx, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
+		params, identity, err := resolveSubDAGParams(ctx, GetEnv(ctx).Scope, subDAG.Params, cmnvalue.SubDAGParamsField("sub_dag.params"))
 		if err != nil {
 			return nil, fmt.Errorf("failed to eval sub dag params: %w", err)
 		}
@@ -1661,7 +1810,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		if err != nil {
 			return nil, err
 		}
-		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, params, repeated)
+		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, identity, repeated)
 		return []executor.RunParams{{
 			RunID:          dagRunID,
 			Params:         params,
@@ -1774,15 +1923,13 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		}
 
 		// Merge the item param with the step's params if they exist
-		finalParams := param
+		finalParams, identity := param, param
 		parallelItem := ""
 		if subDAG.Params != "" {
-			params := subDAG.Params
-			evaluatedStepParams, err := resolveWithEnvScope(ctx, env, scope, params, cmnvalue.ParallelSubDAGField("parallel.sub_dag.params"))
+			finalParams, identity, err = resolveSubDAGParams(ctx, scope, subDAG.Params, cmnvalue.ParallelSubDAGField("parallel.sub_dag.params"))
 			if err != nil {
 				return nil, fmt.Errorf("failed to eval step params: %w", err)
 			}
-			finalParams = evaluatedStepParams
 			parallelItem = param
 		}
 
@@ -1794,9 +1941,9 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		// Items that resolve to the same child run but carry different item
 		// values are separate runs, so give them separate ids before asking
 		// whether anything actually coalesces.
-		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, finalParams, repeated)
+		dagRunID := GenerateSubDAGRunIDForTarget(ctx, dagName, identity, repeated)
 		if idx, ok := indexByID[dagRunID]; ok && runParams[idx].ParallelItem != parallelItem {
-			dagRunID = GenerateSubDAGRunIDForTarget(ctx, dagName, finalParams+"\x00"+parallelItem, repeated)
+			dagRunID = GenerateSubDAGRunIDForTarget(ctx, dagName, identity+"\x00"+parallelItem, repeated)
 		}
 		if idx, ok := indexByID[dagRunID]; ok &&
 			!maps.Equal(runParams[idx].WorkerSelector, workerSelector) {

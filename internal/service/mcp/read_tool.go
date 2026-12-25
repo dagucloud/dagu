@@ -385,16 +385,7 @@ func (svc *Service) readToolImpl(ctx context.Context, input readInput) (*mcpsdk.
 			addr := runAddress{name: input.Name, dagRunID: input.DAGRunID, subRunID: input.SubRunID}
 			result, err = svc.apiIn(ctx).GetDAGRunDetailsWithOutputsData(ctx, input.Name, input.DAGRunID, input.SubRunID)
 			if err == nil {
-				var run daguapi.DAGRunDetails
-				var details map[string]any
-				run, err = dagRunDetailsFromResponse(result.Details)
-				if err == nil {
-					details, err = normalizeRunDetails(result.Details, addr)
-				}
-				if err == nil {
-					maps.Copy(details, runOutputFields(result, run))
-					data = details
-				}
+				data, err = svc.runDetails(ctx, result, addr, "")
 			}
 		}
 	case readTargetDiagnose:
@@ -2240,12 +2231,23 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 	if node.RetryCount > 0 {
 		entry["retryCount"] = node.RetryCount
 	}
+	if node.FailureId != nil && *node.FailureId != "" {
+		entry["failureId"] = *node.FailureId
+	}
+	if node.RetryRefusal != nil {
+		entry["retryRefusal"] = *node.RetryRefusal
+	}
 	// Only a waiting step is still holding the run for an operator.
 	if node.Status == daguapi.NodeStatusWaiting {
 		if node.Step.HumanTask != nil {
 			entry["humanTask"] = humanTaskEntry(*node.Step.HumanTask)
 		}
-		if node.Step.Approval != nil {
+		waitsFor := chatWaitsFor(node)
+		if waitsFor != "" {
+			entry["chat"] = map[string]any{"waitingFor": waitsFor}
+		}
+		// The gate of a chat step opens once its chat has ended.
+		if node.Step.Approval != nil && (waitsFor == "" || waitsFor == chatWaitsForApproval) {
 			entry["approval"] = approvalEntry(*node.Step.Approval)
 		}
 	}

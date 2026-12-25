@@ -299,6 +299,7 @@ func TestLoad_Env(t *testing.T) {
 		},
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		Sandbox:    defaultSandbox,
 		AgentTools: defaultAgentTools(t),
 		AI:         defaultAI(),
 		Server: Server{
@@ -1280,6 +1281,7 @@ scheduler:
 		},
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
+		Sandbox:    defaultSandbox,
 		AgentTools: defaultAgentTools(t),
 		AI:         defaultAI(),
 		Server: Server{
@@ -1587,6 +1589,76 @@ paths:
 	})
 }
 
+// defaultSandbox is the block sandbox of a file without one.
+var defaultSandbox = SandboxConfig{MaxRunning: 4, MaxMemory: 8 << 30, MaxDisk: 60 << 30, KeepUnused: 336 * time.Hour}
+
+func TestLoad_Sandbox(t *testing.T) {
+	t.Run("Defaults", func(t *testing.T) {
+		assert.Equal(t, defaultSandbox, loadFromYAML(t, "# empty").Sandbox)
+	})
+
+	t.Run("Config", func(t *testing.T) {
+		cfg := loadFromYAML(t, "sandbox:\n  max_running: 2\n  max_memory: 512MiB\n  max_disk: 100GiB\n  keep_unused: 24h\n  deny_network: ['*.internal', '10.0.0.1:22']\n")
+		assert.Equal(t, SandboxConfig{MaxRunning: 2, MaxMemory: 512 << 20, MaxDisk: 100 << 30, KeepUnused: 24 * time.Hour, DenyNetwork: []string{"*.internal", "10.0.0.1:22"}}, cfg.Sandbox)
+	})
+
+	t.Run("Environment", func(t *testing.T) {
+		cfg := loadWithEnv(t, "# empty", map[string]string{
+			"DAGU_SANDBOX_MAX_RUNNING":  "8",
+			"DAGU_SANDBOX_MAX_MEMORY":   "2GiB",
+			"DAGU_SANDBOX_MAX_DISK":     "10GiB",
+			"DAGU_SANDBOX_KEEP_UNUSED":  "1h30m",
+			"DAGU_SANDBOX_DENY_NETWORK": "*.internal,metadata.example",
+		})
+		assert.Equal(t, SandboxConfig{MaxRunning: 8, MaxMemory: 2 << 30, MaxDisk: 10 << 30, KeepUnused: 90 * time.Minute, DenyNetwork: []string{"*.internal", "metadata.example"}}, cfg.Sandbox)
+	})
+
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"Size":        {"sandbox:\n  max_disk: 60GB\n", "sandbox.max_disk must be a whole number with MiB or GiB"},
+		"Destination": {"sandbox:\n  deny_network: ['bad host']\n", `sandbox.deny_network entry "bad host"`},
+		"Running":     {"sandbox:\n  max_running: 0\n", "sandbox.max_running must be at least 1, got 0"},
+		"Duration":    {"sandbox:\n  keep_unused: 2w\n", "sandbox.keep_unused must be a positive duration, such as 336h, got 2w"},
+	} {
+		t.Run("Refuses"+name, func(t *testing.T) {
+			configFile := filepath.Join(t.TempDir(), "config.yaml")
+			require.NoError(t, os.WriteFile(configFile, []byte(tc.yaml), 0o600))
+			require.ErrorContains(t, testLoadWithError(t, WithConfigFile(configFile)), tc.want)
+		})
+	}
+}
+
+// Every process of a server signs with one issuer, so each reads the settings
+// that give it.
+func TestLoad_IssuerSettingsForEveryService(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configFile, []byte(`
+license:
+  key: DAGU-KEY
+  cloud_url: https://console.example.com
+`), 0600))
+	for service := range serviceRequirements {
+		cfg := testLoad(t, WithConfigFile(configFile), WithService(service))
+		assert.Equal(t, "https://console.example.com", cfg.Identity.CloudURL, "service %v", service)
+		assert.Equal(t, "DAGU-KEY", cfg.Identity.LicenseKey, "service %v", service)
+	}
+}
+
+// A service that serves no link and holds no license starts with URLs that it
+// does not use, also when no issuer can follow from one.
+func TestLoad_UnusedIssuerURLs(t *testing.T) {
+	for content, services := range map[string][]Service{
+		"public_url: dagu.example.com\n":                      {ServiceWorker, ServiceCoordinator, ServiceAgent},
+		"license:\n  cloud_url: http://console.example.com\n": {ServiceScheduler, ServiceWorker, ServiceCoordinator},
+	} {
+		configFile := filepath.Join(t.TempDir(), "config.yaml")
+		require.NoError(t, os.WriteFile(configFile, []byte(content), 0600))
+		for _, service := range services {
+			assert.NoError(t, testLoadWithError(t, WithConfigFile(configFile), WithService(service)), "service %v: %s", service, content)
+		}
+		assert.Error(t, testLoadWithError(t, WithConfigFile(configFile), WithService(ServiceServer)), content)
+	}
+}
+
 func TestLoad_ConnectionsSwitch(t *testing.T) {
 	t.Run("OnByDefault", func(t *testing.T) {
 		assert.True(t, loadFromYAML(t, "# empty").ConnectionsEnabled)
@@ -1617,6 +1689,7 @@ paths:
   dag_run_work_dir: "/custom/dag-run-work"
   queue_dir: "/custom/queue"
   proc_dir: "/custom/proc"
+  event_store_dir: "/custom/events"
 `)
 		assert.Equal(t, ExplicitPaths{
 			ArtifactDir:   true,
@@ -1624,6 +1697,7 @@ paths:
 			DAGRunWorkDir: true,
 			QueueDir:      true,
 			ProcDir:       true,
+			EventStoreDir: true,
 		}, cfg.Paths.Explicit)
 	})
 
@@ -1632,13 +1706,29 @@ paths:
 log_dir: "/legacy/logs"
 artifact_dir: "/legacy/artifacts"
 suspend_flags_dir: "/legacy/suspend"
+event_store_dir: "/legacy/events"
 `)
-		assert.Equal(t, ExplicitPaths{LogDir: true, ArtifactDir: true, SuspendFlagsDir: true}, cfg.Paths.Explicit)
+		assert.Equal(t, ExplicitPaths{LogDir: true, ArtifactDir: true, SuspendFlagsDir: true, EventStoreDir: true}, cfg.Paths.Explicit)
 	})
 
 	t.Run("Environment", func(t *testing.T) {
 		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_LOG_DIR": "/env/logs"})
 		assert.Equal(t, ExplicitPaths{LogDir: true}, cfg.Paths.Explicit)
+	})
+
+	t.Run("EmptyEventStoreDir", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+paths:
+  event_store_dir: ""
+`)
+		assert.Equal(t, ExplicitPaths{}, cfg.Paths.Explicit)
+	})
+
+	t.Run("EventStoreEnvironment", func(t *testing.T) {
+		for _, name := range []string{"DAGU_EVENT_STORE_DIR", "DAGU__EVENT_STORE_DIR"} {
+			cfg := loadWithEnv(t, "# empty", map[string]string{name: "/env/events"})
+			assert.Equal(t, ExplicitPaths{EventStoreDir: true}, cfg.Paths.Explicit, name)
+		}
 	})
 }
 

@@ -20,6 +20,7 @@ import (
 type RepeatMode struct {
 	isSet  bool
 	isBool bool   // true if the original YAML value was a boolean
+	isOff  bool   // true if the original YAML value was a boolean false
 	mode   string // "while", "until", or ""
 }
 
@@ -38,6 +39,7 @@ func (r *RepeatMode) UnmarshalYAML(data []byte) error {
 			r.mode = "while"
 		}
 		// false leaves isSet=false (unset)
+		r.isOff = !v
 		return nil
 
 	case string:
@@ -71,6 +73,10 @@ func (r RepeatMode) String() string { return r.mode }
 // This is used for backward compatibility validation (bool true skips
 // the condition requirement check).
 func (r RepeatMode) IsBool() bool { return r.isBool }
+
+// IsOff returns true if the original YAML value was a boolean false, which
+// turns repeating off on purpose.
+func (r RepeatMode) IsOff() bool { return r.isOff }
 
 // RepeatModeFromString creates a RepeatMode from a string value ("while" or "until").
 func RepeatModeFromString(s string) RepeatMode {

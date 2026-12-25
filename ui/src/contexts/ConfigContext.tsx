@@ -79,6 +79,8 @@ export type Config = {
   gitSyncEnabled: boolean;
   /** Whether the server's experimental_connections switch is on. */
   connectionsEnabled?: boolean;
+  /** Whether the server serves the sandboxes of its host (experimental_sandbox). */
+  sandboxEnabled?: boolean;
   updateAvailable: boolean;
   latestVersion: string;
   upgradeCommand: string;

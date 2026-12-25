@@ -9,14 +9,11 @@
 package spec110_desktop_mode
 
 import (
-	"debug/buildinfo"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +24,6 @@ import (
 )
 
 const (
-	testTag              = "dagu_desktop_test"
 	markerName           = "desktop-profile"
 	settingsFileName     = "settings.json"
 	desktopFolderEnv     = "DAGU_TEST_DESKTOP_FOLDER"
@@ -89,6 +85,17 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// copyBinary places the Dagu binary in dir, a temporary folder of t, and
+// returns its path. Windows can hold the binary for a moment after its
+// process exits, and t.TempDir fails the test when it cannot remove it, so
+// the binary is removed first, with retries.
+func copyBinary(t *testing.T, dir string) string {
+	t.Helper()
+	binary := harness.CopyBinary(t, dir)
+	t.Cleanup(func() { _ = fileutil.Remove(binary) })
+	return binary
+}
+
 // newDesktopInstall returns an install of the shared desktop binary with a
 // new Desktop folder.
 func newDesktopInstall(t *testing.T) *desktopInstall {
@@ -96,7 +103,7 @@ func newDesktopInstall(t *testing.T) *desktopInstall {
 	shared.once.Do(func() {
 		// A binary without the hook would read the Desktop folder of the
 		// user, so it never runs next to the marker.
-		if err := requireTestTag(harness.Binary(t)); err != nil {
+		if err := harness.RequireTestHooks(harness.Binary(t)); err != nil {
 			shared.failure = err.Error()
 			return
 		}
@@ -113,21 +120,6 @@ func newDesktopInstall(t *testing.T) *desktopInstall {
 		t.Fatal(shared.failure)
 	}
 	return newInstall(t, shared.binary)
-}
-
-// requireTestTag fails unless binary was built with the dagu_desktop_test
-// tag, which makes it take its Desktop folder from DAGU_TEST_DESKTOP_FOLDER.
-func requireTestTag(binary string) error {
-	info, err := buildinfo.ReadFile(binary)
-	if err != nil {
-		return fmt.Errorf("reading the build of DAGU_BIN: %w", err)
-	}
-	for _, setting := range info.Settings {
-		if setting.Key == "-tags" && slices.Contains(strings.Split(setting.Value, ","), testTag) {
-			return nil
-		}
-	}
-	return errors.New("DAGU_BIN was built without -tags " + testTag + ", so it would read your own Desktop folder")
 }
 
 // newInstall returns an install that runs binary with a new Desktop folder,

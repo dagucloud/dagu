@@ -407,3 +407,11 @@ func (c *secretTestStreamArtifactsClient) CloseSend() error             { return
 func (c *secretTestStreamArtifactsClient) Context() context.Context     { return c.ctx }
 func (c *secretTestStreamArtifactsClient) SendMsg(any) error            { return nil }
 func (c *secretTestStreamArtifactsClient) RecvMsg(any) error            { return nil }
+
+func (*secretResolvingRemoteCoordinatorClient) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
+	return nil, nil
+}
+
+func (*secretResolvingRemoteCoordinatorClient) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
+	return nil
+}

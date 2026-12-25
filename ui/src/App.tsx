@@ -37,6 +37,7 @@ import {
 } from './contexts/NamespaceContext';
 import { NamespaceLinkGate } from './components/namespace/NamespaceLinkGate';
 import { NamespaceLinkSync } from './components/namespace/NamespaceLinkSync';
+import { RemoteNodeLinkGate } from './components/RemoteNodeLinkGate';
 import {
   AuthProvider,
   useCanAccessGitSync,
@@ -139,12 +140,15 @@ const LibraryPage = React.lazy(() => import('./pages/library'));
 const LibraryDAGPage = React.lazy(() => import('./pages/library/dag'));
 const SkillsPage = React.lazy(() => import('./pages/skills'));
 const SkillPage = React.lazy(() => import('./pages/skills/skill'));
+const SandboxesPage = React.lazy(() => import('./pages/sandboxes'));
+const SandboxPage = React.lazy(() => import('./pages/sandboxes/sandbox'));
 const Queues = React.lazy(() => import('./pages/queues'));
 const QueueDetailsPage = React.lazy(() => import('./pages/queues/queue'));
 const BackfillPage = React.lazy(() => import('./pages/backfills/backfill'));
 const Search = React.lazy(() => import('./pages/search'));
 const SettingsPage = React.lazy(() => import('./pages/settings'));
 const SystemStatus = React.lazy(() => import('./pages/system-status'));
+const WorkerScreens = React.lazy(() => import('./pages/worker-screens'));
 const TerminalPage = React.lazy(() => import('./pages/terminal'));
 const UsersPage = React.lazy(() => import('./pages/users'));
 const WebhooksPage = React.lazy(() => import('./pages/webhooks'));
@@ -362,6 +366,20 @@ function DeveloperElement({
   );
 }
 
+/**
+ * Guards the worker screens page. It shows this server's workers, whose
+ * screens show the runs of every namespace, so only admins open it.
+ */
+function WorkerScreensElement({
+  children,
+}: {
+  children: React.ReactElement;
+}): React.ReactElement {
+  return (
+    <ProtectedRoute requiredRole={UserRole.admin}>{children}</ProtectedRoute>
+  );
+}
+
 function LicensedRoute({
   feature,
   children,
@@ -513,7 +531,9 @@ function LazyRoutes({
     <LazyRouteErrorBoundary>
       <React.Suspense fallback={<RouteFallback />}>
         <div className="contents" inert={overlay?.isOpen || undefined}>
-          <NamespaceLinkGate location={shown}>{routes}</NamespaceLinkGate>
+          <RemoteNodeLinkGate>
+            <NamespaceLinkGate location={shown}>{routes}</NamespaceLinkGate>
+          </RemoteNodeLinkGate>
         </div>
       </React.Suspense>
     </LazyRouteErrorBoundary>
@@ -1019,6 +1039,18 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                             path="/skills"
                                             element={<SkillsPage />}
                                           />
+                                          {config.sandboxEnabled && (
+                                            <Route
+                                              path="/sandboxes"
+                                              element={<SandboxesPage />}
+                                            />
+                                          )}
+                                          {config.sandboxEnabled && (
+                                            <Route
+                                              path="/sandboxes/:name"
+                                              element={<SandboxPage />}
+                                            />
+                                          )}
                                           <Route
                                             path="/skills/:name"
                                             element={<SkillPage />}
@@ -1037,6 +1069,14 @@ function AppInner({ config: initialConfig }: Props): React.ReactElement {
                                               <DeveloperElement>
                                                 <SystemStatus />
                                               </DeveloperElement>
+                                            }
+                                          />
+                                          <Route
+                                            path="/screens"
+                                            element={
+                                              <WorkerScreensElement>
+                                                <WorkerScreens />
+                                              </WorkerScreensElement>
                                             }
                                           />
                                           <Route

@@ -101,7 +101,8 @@ func TestLocalClaude(t *testing.T) {
 	require.Len(t, secret, 43, "the relay secret, not a key of the environment")
 	require.Empty(t, cli["CLAUDE_CODE_OAUTH_TOKEN"])
 	require.Equal(t, "0", cli["config_entries"], "the config directory holds no login and no settings")
-	require.Equal(t, "-p Review the change. --model claude-sonnet-4-6 --setting-sources user", cli["args"])
+	require.Equal(t, "-p --model claude-sonnet-4-6 --setting-sources user", cli["args"])
+	require.Equal(t, "Review the change.", cli["stdin"])
 	require.NoDirExists(t, cli["CLAUDE_CONFIG_DIR"], "the config directory ends with the attempt")
 
 	home := strings.TrimPrefix(env[0], "DAGU_HOME=")

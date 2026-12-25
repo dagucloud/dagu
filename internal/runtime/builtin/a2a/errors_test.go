@@ -8,9 +8,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/a2aproject/a2a-go/v2/a2a"
@@ -216,23 +219,30 @@ func TestCancelDuringDiscovery(t *testing.T) {
 // A body that stalls after the headers is bounded by the step deadline.
 func TestDeadlineDuringStalledBody(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	f.rpc = func(w http.ResponseWriter, r *http.Request, _ string, _ obj) bool {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{"task":`))
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-		return true
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
+	synctest.Test(t, func(t *testing.T) {
+		// The in-memory HTTPS network lets discovery and the send finish writing
+		// the partial response before the test clock advances to the deadline.
+		f := &fixture{needAuth: true, card: func(origin string) any { return v1Card(origin + rpcPath) }}
+		f.srv = httptest.NewTestServer(t, http.HandlerFunc(f.serve))
+		var flushed atomic.Bool
+		f.rpc = func(w http.ResponseWriter, r *http.Request, _ string, _ obj) bool {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","result":{"task":`))
+			w.(http.Flusher).Flush()
+			flushed.Store(true)
+			<-r.Context().Done()
+			return true
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		defer cancel()
+		out, err := run(ctx, t, f, opSend, sendWith(obj{"agent_url": "https://example.com" + cardBase}))
 
-	out, err := run(ctx, t, f, opSend, sendWith(nil))
-
-	require.Error(t, err)
-	body := errBody(t, out)
-	assert.Equal(t, kindTimeout, body["kind"])
-	assert.Contains(t, body["message"], "Outcome unknown")
+		require.True(t, flushed.Load(), "the send response must stall after its headers")
+		require.Error(t, err)
+		body := errBody(t, out)
+		assert.Equal(t, kindTimeout, body["kind"])
+		assert.Contains(t, body["message"], "Outcome unknown")
+	})
 }
 
 // Credentials echoed by the agent are masked in results and errors, short

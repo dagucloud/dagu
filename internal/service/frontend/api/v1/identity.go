@@ -1,0 +1,142 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
+)
+
+// WithWorkloadIdentity sets what shows and rotates the server's identity keys.
+// Every API that serves identities needs it.
+func WithWorkloadIdentity(publisher *identity.Publisher) APIOption {
+	return func(a *API) {
+		a.identity = publisher
+	}
+}
+
+// WithCloudIdentity sets what sends the server's identity keys to Dagu Cloud.
+// Without it, or with nil, the API sends none, and does not tell how they stand
+// there.
+func WithCloudIdentity(uploader *cloudidentity.Uploader) APIOption {
+	return func(a *API) {
+		a.identityUploader = uploader
+	}
+}
+
+// WithIdentityProber sets what tests identities. Every API that serves
+// identities needs it.
+func WithIdentityProber(prober *probe.Prober) APIOption {
+	return func(a *API) {
+		a.identityProber = prober
+	}
+}
+
+// GetIdentity returns the server's issuer and published keys.
+func (a *API) GetIdentity(ctx context.Context, _ api.GetIdentityRequestObject) (api.GetIdentityResponseObject, error) {
+	if err := a.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	return api.GetIdentity200JSONResponse(a.identityStatus(ctx, a.identity.Status(ctx))), nil
+}
+
+// RotateIdentityKeys adds a next key, activates it, or replaces every key.
+func (a *API) RotateIdentityKeys(ctx context.Context, request api.RotateIdentityKeysRequestObject) (api.RotateIdentityKeysResponseObject, error) {
+	if err := a.requireAdmin(ctx); err != nil {
+		return nil, err
+	}
+	if request.Body == nil {
+		return nil, ErrInvalidRequestBody
+	}
+	if !request.Body.Step.Valid() {
+		return nil, &Error{Code: api.ErrorCodeBadRequest, Message: "step must be add, activate, or replace", HTTPStatus: http.StatusBadRequest}
+	}
+	step := identity.RotationStep(request.Body.Step)
+	if step == identity.ActivateNextKey && a.identityUploader != nil {
+		err := a.identityUploader.CheckActivation(ctx)
+		if errors.Is(err, identity.ErrRotationRefused) {
+			return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	keys, err := a.identity.Rotate(ctx, step)
+	if errors.Is(err, identity.ErrNoKeySet) || errors.Is(err, identity.ErrRotationRefused) || errors.Is(err, identity.ErrNoIssuer) {
+		return nil, &Error{Code: api.ErrorCodeConflict, Message: err.Error(), HTTPStatus: http.StatusConflict}
+	}
+	if a.identityUploader != nil {
+		// A rotation that failed may have stored its keys all the same, and
+		// Dagu Cloud must not go on serving a key that leaked.
+		a.identityUploader.KeysChanged()
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Another rotation may have followed this one already.
+	current := a.identity.Status(ctx)
+	current.Keys = keys
+	status := a.identityStatus(ctx, current)
+	a.logAudit(ctx, audit.CategorySystem, "identity_rotate", map[string]any{
+		"step": step,
+		"keys": status.Keys,
+	})
+	return api.RotateIdentityKeys200JSONResponse(status), nil
+}
+
+// identityStatus returns current for the API, with the state of the keys at
+// Dagu Cloud.
+func (a *API) identityStatus(ctx context.Context, current identity.Status) api.IdentityStatus {
+	status := toIdentityStatus(current)
+	if a.identityUploader == nil {
+		return status
+	}
+	upload := a.identityUploader.Status(ctx)
+	// The error of a server that signs no token says why its keys are not there
+	// either.
+	if current.Err == nil && len(current.Keys) > 0 {
+		status.CloudUpload = &api.IdentityCloudUpload{Error: ptrOf(upload.Error)}
+		if !upload.AcknowledgedAt.IsZero() {
+			status.CloudUpload.AcknowledgedAt = &upload.AcknowledgedAt
+		}
+	}
+	for i, key := range status.Keys {
+		if key.State == api.IdentityKeyStateNext {
+			status.Keys[i].ActivatableAt = ptrOf(upload.NextActivatableAt)
+		}
+	}
+	return status
+}
+
+func toIdentityStatus(status identity.Status) api.IdentityStatus {
+	resp := api.IdentityStatus{
+		ServerId:      status.ServerID,
+		Issuer:        ptrOf(status.Issuer),
+		Keys:          make([]api.IdentityKey, len(status.Keys)),
+		TrustBoundary: setup.TrustBoundary,
+	}
+	if status.Err != nil {
+		resp.Error = new(status.Err.Error())
+	}
+	for i, key := range status.Keys {
+		resp.Keys[i] = api.IdentityKey{
+			Kid:       key.ID,
+			State:     api.IdentityKeyState(key.State),
+			CreatedAt: key.CreatedAt,
+		}
+		if key.State == identity.KeyRetired {
+			resp.Keys[i].RetiredAt = &key.RetiredAt
+		}
+	}
+	return resp
+}

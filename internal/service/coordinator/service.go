@@ -86,6 +86,12 @@ func (srv *Service) Addr() string {
 	return srv.hostPort
 }
 
+// AdvertisedAddr returns the address the coordinator registers for clients.
+func (srv *Service) AdvertisedAddr() string {
+	_, port, _ := net.SplitHostPort(srv.hostPort)
+	return net.JoinHostPort(srv.configuredHost, port)
+}
+
 // ServeBuiltinTLS makes the registry entry report built-in TLS with ca.
 // Whenever the entry is refreshed, the certificate of ca is written to
 // publishedCAFile when the file is missing. After failed, a write at start

@@ -60,9 +60,16 @@ func newReaperFixture(t *testing.T) reaperFixture {
 // in the given state.
 func writeRun(t *testing.T, repository *persis.DAGRunRepository, status ir.Status, step ir.NodeStatus) {
 	t.Helper()
+	writeRunUnder(t, repository, ir.DAGRunRef{}, status, step)
+}
+
+// writeRunUnder records run-1 as writeRun does, as a child run of root unless
+// root is zero.
+func writeRunUnder(t *testing.T, repository *persis.DAGRunRepository, root ir.DAGRunRef, status ir.Status, step ir.NodeStatus) {
+	t.Helper()
 	ctx := t.Context()
 	dag := &ir.DAG{Name: "portal"}
-	attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx))
 	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
@@ -76,9 +83,17 @@ func writeRun(t *testing.T, repository *persis.DAGRunRepository, status ir.Statu
 // whether one sweep kept it.
 func (f reaperFixture) sweep(t *testing.T, library bool) bool {
 	t.Helper()
+	return f.sweepUnder(t, ir.DAGRunRef{}, library)
+}
+
+// sweepUnder sweeps as sweep does, with run-1 a child run of root unless root
+// is zero.
+func (f reaperFixture) sweepUnder(t *testing.T, root ir.DAGRunRef, library bool) bool {
+	t.Helper()
 	now := time.Now()
 	record := browserhost.Record{
 		ID: "detached", DAGName: "portal", DAGRunID: "run-1", StepName: "sign-in", Namespace: "ops", Library: library,
+		RootDAGName: root.Name, RootDAGRunID: root.ID,
 		Profile: "portal", State: browserhost.StateDetached, Deadline: now.Add(time.Hour),
 	}
 	require.NoError(t, f.store.Save(record))
@@ -115,4 +130,26 @@ func TestBrowserReaperReadsLibraryRuns(t *testing.T) {
 		writeRun(t, f.ops.DAGRunRepository, ir.Succeeded, ir.NodeSucceeded)
 		require.True(t, f.sweep(t, true), "a finished namespace run closed the waiting library run's browser")
 	})
+}
+
+// The browser of a child run closes once the child run is stopped, which it
+// is with its root, and stays open while the child run waits.
+func TestBrowserReaperReadsChildRuns(t *testing.T) {
+	root := ir.NewDAGRunRef("month-end", "root-1")
+	for name, tc := range map[string]struct {
+		status ir.Status
+		step   ir.NodeStatus
+		kept   bool
+	}{
+		"Stopped": {status: ir.Aborted, step: ir.NodeAborted},
+		"Waiting": {status: ir.Waiting, step: ir.NodeWaiting, kept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newReaperFixture(t)
+			_, err := f.ops.DAGRunRepository.CreateAttempt(t.Context(), &ir.DAG{Name: root.Name}, time.Now(), root.ID, persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			writeRunUnder(t, f.ops.DAGRunRepository, root, tc.status, tc.step)
+			require.Equal(t, tc.kept, f.sweepUnder(t, root, false))
+		})
+	}
 }

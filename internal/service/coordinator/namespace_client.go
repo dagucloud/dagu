@@ -27,7 +27,18 @@ type namespaceCaller interface {
 	getDAG(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, name string) (string, error)
 }
 
-var _ namespaceCaller = (*clientImpl)(nil)
+var (
+	_ namespaceCaller   = (*clientImpl)(nil)
+	_ RetryStatusClient = (*clientImpl)(nil)
+)
+
+// RetryStatusClient reads the status that a retry of a DAG-run starts from.
+type RetryStatusClient interface {
+	// GetRetryStatus is Client.GetDAGRunStatus for a sub DAG-run of root, with
+	// the messages of its chat and ask_user steps in the status. The worker
+	// attempt run, whose task had claimToken, must belong to root.
+	GetRetryStatus(ctx context.Context, run WorkerAttempt, claimToken, dagName, dagRunID string, root ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error)
+}
 
 // InNamespace returns a client whose calls for runs address the runs that
 // scope addresses: the tasks it dispatches, the statuses, logs, and

@@ -52,6 +52,7 @@ import {
   useQueueSelection,
 } from '@/features/queues/hooks/useQueueSelection';
 import { otherNamespace } from '@/features/queues/lib/otherNamespace';
+import { namespaceOf } from '@/lib/namespace';
 import { useQuery } from '@/hooks/api';
 import Title from '@/components/ui/title';
 import { I18nText } from '@/i18n/I18nText';
@@ -535,7 +536,7 @@ function QueueDetailsPage() {
                       toggleSelection({
                         name: dagRun.name,
                         dagRunId: dagRun.dagRunId,
-                        namespace: dagRun.namespace,
+                        namespace: namespaceOf(dagRun),
                       })
                     }
                     showQueuedAt

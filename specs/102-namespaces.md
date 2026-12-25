@@ -124,12 +124,12 @@ A namespace's DAG directory is the directory that holds its DAG files. See
 [Layout](#layout).
 
 A namespace's state directory is `<data_dir>/namespaces/<name>/`. Its state
-directories are that directory and each `.namespaces/<name>/` and
-`.namespaces/<name>.library/` directory under a
+directories are that directory and each `namespaces/<name>/` and
+`namespaces/<name>.library/` directory under a
 [path set apart](#paths-set-apart).
 
 A namespace's library directories are `library/` in its state directory and
-each `.namespaces/<name>.library/` directory under a path set apart. They hold
+each `namespaces/<name>.library/` directory under a path set apart. They hold
 the runs of the library DAGs that run in the namespace. See
 [Runs of Library DAGs](#runs-of-library-dags).
 
@@ -217,7 +217,9 @@ Rules:
 - Records that outlive a request refer to a namespace by ID: grants, audit
   entries, dispatch tasks, leases, and status reports.
 - `--namespace`, `DAGU_NAMESPACE`, the API's `namespace` parameter, and
-  `namespace_mappings` take a name and resolve it to an ID.
+  `namespace_mappings` take a name and resolve it to an ID. The commands and
+  endpoints of named sandboxes also take the ID of a namespace that no longer
+  exists ([Spec 117](117-sandbox.md)).
 - Namespace IDs never appear in the UI.
 
 ### Registry
@@ -328,12 +330,12 @@ $DAGU_HOME/
 - When `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir`, or
   `paths.dag_run_work_dir` is set, by `config.yaml`, the environment, or a
   flag, each namespace's logs, artifacts, runs, or run work directories live
-  under that path in `.namespaces/<name>/`, instead of in the state directory.
+  under that path in `namespaces/<name>/`, instead of in the state directory.
 - The logs, artifacts, runs, or run work directories of the library DAGs
   that run in the namespace live under that path in
-  `.namespaces/<name>.library/`. A namespace name has no `.`, so no namespace
+  `namespaces/<name>.library/`. A namespace name has no `.`, so no namespace
   has that directory.
-- Each such `.namespaces/<name>/` and `.namespaces/<name>.library/` directory
+- Each such `namespaces/<name>/` and `namespaces/<name>.library/` directory
   is one of the namespace's state directories and records the namespace's ID
   and name.
 
@@ -375,7 +377,8 @@ start, and says which paths overlap, when:
 
 - a DAG root is `<data_dir>` or contains it;
 - a DAG root is, contains, or lies inside a state root;
-- two DAG roots are the same directory.
+- two DAG roots are the same directory;
+- a [path set apart](#paths-set-apart) is `<data_dir>`.
 
 Any other directory inside `<data_dir>` may hold a DAG root.
 
@@ -393,8 +396,10 @@ The v3.0 Helm chart sets it.
 `paths.dag_state_dir`, `paths.webhooks_dir`, `paths.views_dir`, and
 `paths.event_store_dir` place stores that belong to a namespace. They tell
 migration where v2 kept that data, and the server does not use them.
-When `paths.queue_dir`, `paths.suspend_flags_dir`, or `paths.proc_dir` is
-set, the server logs a warning at startup.
+When `paths.queue_dir`, `paths.suspend_flags_dir`, `paths.proc_dir`, or
+`paths.event_store_dir` is set, the server logs a warning at startup. A Dagu
+Desktop profile records `paths.event_store_dir` even when nothing sets it, so
+the profile's value causes no warning.
 
 #### File Systems
 
@@ -547,6 +552,8 @@ Rules:
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
   and `dagu worker` serve every namespace and refuse `--namespace`.
+- `dagu sync` works on the default namespace's git sync only. When it
+  addresses another namespace, it fails and changes nothing.
 - `dagu ps` lists the runs in progress on the host: those of every namespace
   and of the library DAGs that run in each, with each run's namespace, and a
   library DAG's run marked as one. `--namespace` or `DAGU_NAMESPACE` narrows it
@@ -879,7 +886,7 @@ namespaces/day-ahead   day-ahead DAG ──dag.run──┘
 #### Library Definitions
 
 - Library DAGs are not listed among a namespace's DAGs and are not scheduled.
-  Validation warns when a library DAG has a `schedule`.
+  `dagu validate` and `dagu_change` warn when a library DAG has a `schedule`.
 - Every user can read library DAG definitions, through every namespace.
   Through the API, the request names a namespace the caller can see, since
   a namespace the caller cannot see gets `404` on every path.
@@ -1020,7 +1027,7 @@ Rules:
 - A DAG directory renamed outside Dagu is not a namespace until an admin
   creates a namespace of its new name. The old namespace is missing.
 - An unattached state directory, one in `<data_dir>/namespaces/` or in the
-  `.namespaces/` folder of a path set apart that records a namespace the
+  `namespaces/` folder of a path set apart that records a namespace the
   registry lacks, is listed for admins to restore or delete.
   It is never attached to a namespace by its name.
 - A restore registers the namespace again under the ID its state directories
@@ -1159,9 +1166,13 @@ Rules:
   a step's `dependencies` (Spec 035).
 - A worker's own `dags_dir` and `alt_dags_dir` serve only default-namespace
   tasks.
-- A v3.0 coordinator gives a worker older than v3.0 only default-namespace
-  tasks. A v3.0 worker does not connect to a coordinator older than v3.0.
-  Each says why in its log, and the workers page shows it.
+- A v3.0 coordinator gives a worker that does not serve namespaces only
+  default-namespace tasks; it logs why, and the workers page marks the
+  worker. A v3.0 worker takes no task from a coordinator that does not serve
+  namespaces; it logs why, and once it has its credential,
+  [`dagu worker --check`](108-peer-transport.md#dagu-worker---check)
+  reports it. Before v3.0, only v2.29 and later serve namespaces, and only
+  with the switch on.
 - The workers page names the namespace of each run a worker runs, and opens
   the run in that namespace. It leaves out the runs of the namespaces the
   caller cannot see.
@@ -1460,7 +1471,7 @@ from the same kind of source are an error.
   `<data_dir>/projects.json`, `<data_dir>/projects/`, each `project.json`
   in it, `<data_dir>/projects-removing/`, and `.projects/` under each path
   set apart become `namespaces.json`, `namespaces/`, `namespace.json`,
-  `namespaces-removing/`, and `.namespaces/`. The DAG directories of
+  `namespaces-removing/`, and `namespaces/`. The DAG directories of
   namespaces stay where they are.
 - A worker keeps using the `@project-<id>` directory of a namespace's runs
   that a release with projects made, until it is renamed `@namespace-<id>`.
@@ -1609,8 +1620,11 @@ Rules:
   The state stays where the link leads, and the namespace's stores reach it
   through the link. When such a directory also holds state that stays, as
   the log directory holds the admin logs, the namespace's state moves within
-  the link's target into `.namespaces/default/`, and the namespace's directory
+  the link's target into `namespaces/default/`, and the namespace's directory
   is a link to it.
+- In a [path set apart](#paths-set-apart), a DAG named `namespaces` shares
+  its v2 folder with the namespaces' directories. What the DAG keeps there
+  moves into `namespaces/default/namespaces/`, and the directories stay.
 - Server-wide state that v2 keeps beside namespace state stays where it is:
   the admin logs in the log directory, and the notification channels,
   incident providers, and the scheduler's lock, pause flag, and restart
@@ -2059,11 +2073,12 @@ delete of a namespace runs for more than 10 seconds.
 
 - The coordinator refuses a call without a namespace ID for a task of a
   namespace other than the default namespace.
-- A v3.0 coordinator gives a worker older than v3.0 no task of a namespace
-  other than the default namespace. Both log why, and the workers page shows
-  it.
-- A v3.0 worker does not connect to a coordinator older than v3.0, and logs
-  why.
+- A v3.0 coordinator gives a worker that does not serve namespaces no task
+  of a namespace other than the default namespace. The coordinator logs
+  why, and the workers page shows it.
+- A v3.0 worker takes no task from a coordinator that does not serve
+  namespaces. It logs why, and once it has its credential,
+  `dagu worker --check` reports it.
 
 ### Git Sync
 
@@ -2125,9 +2140,9 @@ The error names the conflict and how to fix it.
   start and names the paths.
 - When `<namespaces_dir>` and `<dags_dir>` are on different file systems, the
   server logs a warning.
-- When `paths.queue_dir`, `paths.suspend_flags_dir`, or `paths.proc_dir`
-  is set, the server logs a warning. It uses no path that only migration
-  reads. See
+- When `paths.queue_dir`, `paths.suspend_flags_dir`, `paths.proc_dir`, or
+  `paths.event_store_dir` is set, the server logs a warning. It uses no path
+  that only migration reads. See
   [Paths That Only Migration Reads](#paths-that-only-migration-reads).
 
 ### Migration
@@ -2169,13 +2184,13 @@ The state directories are `/srv/dagu/data/namespaces/default/`,
 name. Nothing is written under `/srv/dagu/namespaces/`.
 
 With `paths.log_dir: /var/log/dagu`, the logs of `intraday` are under
-`/var/log/dagu/.namespaces/intraday/`, and that directory records the ID and
+`/var/log/dagu/namespaces/intraday/`, and that directory records the ID and
 name of `intraday`.
 
 The library DAGs that run in `intraday` keep their runs in
 `/srv/dagu/data/namespaces/intraday/library/`, and, with
 `paths.log_dir: /var/log/dagu`, their logs in
-`/var/log/dagu/.namespaces/intraday.library/`.
+`/var/log/dagu/namespaces/intraday.library/`.
 
 `forecast` runs with `/srv/dagu/namespaces/intraday/base.yaml`, then
 `forecast.yaml`. `auction` runs with no base config. `cleanup` runs with

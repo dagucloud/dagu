@@ -137,7 +137,7 @@ func New(dispatcher dispatch.Dispatcher, defaultMode config.ExecutionMode, opts 
 
 // ShouldRun reports whether req should use the distributed child workflow path.
 func (r *Runner) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) bool {
-	if r == nil || r.dispatcher == nil || req.DAG == nil {
+	if r == nil || r.dispatcher == nil || req.DAG == nil || req.RetryPath.LocalOnly {
 		return false
 	}
 	if req.RunID == "" || req.RootDAGRun.Zero() {
@@ -147,7 +147,7 @@ func (r *Runner) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) b
 	if req.TargetWorkerID != "" {
 		return true
 	}
-	if req.DAG.ForceLocal || req.DAG.HasChatSteps() {
+	if req.DAG.ForceLocal {
 		return false
 	}
 	// A run bound to an SSH node runs on the host that runs its parent.
@@ -273,15 +273,25 @@ func (r *Runner) validate(req executor.SubWorkflowRequest) error {
 	return nil
 }
 
+// uploadWorkspace gives the coordinator the workspace that a task of the child
+// refers to. A nil workspace has nothing to upload.
+func (r *Runner) uploadWorkspace(ctx context.Context, workspace *executor.SubWorkflowWorkspace) error {
+	if workspace == nil {
+		return nil
+	}
+	client, ok := r.dispatcher.(workspacebundle.Client)
+	if !ok {
+		return fmt.Errorf("dispatcher does not support workspace bundles")
+	}
+	if err := client.PutWorkspaceBundle(ctx, workspace.Descriptor, workspace.Archive); err != nil {
+		return fmt.Errorf("upload workspace bundle: %w", err)
+	}
+	return nil
+}
+
 func (r *Runner) dispatchStart(ctx context.Context, req executor.SubWorkflowRequest) error {
-	if req.Workspace != nil {
-		client, ok := r.dispatcher.(workspacebundle.Client)
-		if !ok {
-			return fmt.Errorf("dispatcher does not support workspace bundles")
-		}
-		if err := client.PutWorkspaceBundle(ctx, req.Workspace.Descriptor, req.Workspace.Archive); err != nil {
-			return fmt.Errorf("upload workspace bundle: %w", err)
-		}
+	if err := r.uploadWorkspace(ctx, req.Workspace); err != nil {
+		return err
 	}
 
 	task, err := r.buildStartTask(req)
@@ -319,6 +329,10 @@ func (r *Runner) dispatchRetryWithStatus(
 	includeDownstream bool,
 	bypassPreconditions bool,
 ) error {
+	if err := r.uploadWorkspace(ctx, req.Workspace); err != nil {
+		return err
+	}
+
 	task, err := r.buildRetryTask(req, stepName, previousStatus, includeDownstream, bypassPreconditions)
 	if err != nil {
 		return fmt.Errorf("failed to build retry coordinator task: %w", err)
@@ -367,6 +381,11 @@ func (r *Runner) buildRetryTask(
 	bypassPreconditions bool,
 ) (*dispatch.DispatchTask, error) {
 	extra := []executor.TaskOption{executor.WithPreviousStatus(previousStatus)}
+	// The agent sessions that the retry resumes live on the worker that
+	// started them.
+	if owner := ir.RetryAgentOwnerWorkerID(previousStatus, stepName, includeDownstream); owner != "" && req.TargetWorkerID == "" {
+		extra = append(extra, executor.WithTargetWorkerID(owner))
+	}
 	if stepName != "" {
 		extra = append(extra, executor.WithStep(stepName))
 	}
@@ -439,6 +458,7 @@ func (r *Runner) taskOptions(
 	options := []executor.TaskOption{
 		executor.WithRootDagRun(req.RootDAGRun),
 		executor.WithParentDagRun(req.ParentDAGRun),
+		executor.WithCallPath(req.CallPath),
 		executor.WithWorkerSelector(cloneMap(req.WorkerSelector)),
 		executor.WithSkills(childSkills(req)),
 	}
@@ -463,7 +483,7 @@ func (r *Runner) taskOptions(
 		options = append(options, executor.WithBaseConfig(string(baseConfig)))
 	}
 	if req.DAG.SourceFile != "" {
-		options = append(options, executor.WithSourceFile(req.DAG.SourceFile))
+		options = append(options, executor.WithSourceFile(req.DAG.SourceFile, req.DAG.IdentityFile))
 	}
 	if req.ExternalStepRetry {
 		options = append(options, executor.WithExternalStepRetry(true))
@@ -596,6 +616,14 @@ func (r *Runner) waitCompletion(ctx context.Context, req executor.SubWorkflowReq
 				return result, nil
 			}
 
+			// A child that waits for a person may wait for days, so the
+			// parent waits as well, with no process to follow it. The action
+			// that ends the wait resumes the parent, which continues the child.
+			if result.Status == ir.Waiting {
+				logger.Info(waitCtx, "Distributed child workflow waits for a person", tag.SubDAG(result.Name))
+				return result, nil
+			}
+
 			if result.Status.IsActive() || result.Status == ir.NotStarted {
 				logger.Debug(waitCtx, "Child workflow run not completed yet")
 				continue
@@ -706,6 +734,7 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		OutputValues:       outputValuesFromNodes(nodes),
 		Status:             status.Status,
 		PreconditionNotMet: preconditionNotMet(status),
+		Incomplete:         status.Status == ir.Aborted && status.Incomplete,
 		PendingStepRetries: ir.PendingStepRetriesFromStatus(status),
 		ModelUsage:         status.ModelUsageTotal(),
 		ConnectionCause:    status.ConnectionCause(),
@@ -734,8 +763,12 @@ func stepProgress(status *ir.DAGRunStatus) *ir.StepProgress {
 
 // childFailure returns the error of a failed child run: the error of the step
 // that failed last, which is what a child run in the parent's process returns,
-// so the parent step gets the same exit code either way.
+// so the parent step gets the same exit code either way. An incomplete child run
+// returns its own error for the same reason.
 func childFailure(status *ir.DAGRunStatus, runID string) error {
+	if status.Status == ir.Aborted && status.Incomplete {
+		return errors.New(status.Error)
+	}
 	if status.Status != ir.Failed {
 		return nil
 	}

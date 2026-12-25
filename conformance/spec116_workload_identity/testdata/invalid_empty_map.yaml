@@ -1,0 +1,4 @@
+steps:
+  - id: load
+    identity: {}
+    run: ./load.sh

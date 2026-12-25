@@ -369,7 +369,7 @@ func TestPreviewDirsSetApart(t *testing.T) {
 
 	require.NotEmpty(t, report.Namespaces)
 	billing := report.Namespaces[0]
-	apart := func(root string) string { return filepath.Join(root, ".namespaces", "billing") }
+	apart := func(root string) string { return filepath.Join(root, "namespaces", "billing") }
 	assert.Equal(t, filepath.Join(in.cfg.Paths.DataDir, "namespaces", "billing"), billing.StateDir)
 	assert.Equal(t, apart(in.cfg.Paths.DAGRunsDir), billing.RunsDir)
 	assert.Equal(t, apart(in.cfg.Paths.LogDir), billing.LogDir)

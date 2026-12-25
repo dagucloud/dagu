@@ -546,3 +546,11 @@ func (m *mockCoordinatorCli) SetHeartbeatFunc(f func(ctx context.Context, req *c
 	defer m.mu.Unlock()
 	m.HeartbeatFunc = f
 }
+
+func (*mockCoordinatorCli) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
+	return nil, nil
+}
+
+func (*mockCoordinatorCli) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
+	return nil
+}

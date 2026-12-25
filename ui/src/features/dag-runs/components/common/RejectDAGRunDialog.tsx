@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Ban, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -15,6 +15,7 @@ import { useErrorModal } from '@/components/ui/error-modal';
 import { useSimpleToast } from '@/components/ui/simple-toast';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useClient } from '@/hooks/api';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 
@@ -27,6 +28,10 @@ type Props = {
   /** The sub-run that holds the step, when the step is not in the root run. */
   subDAGRunId?: string;
   stepName: string;
+  /**
+   * Called after the rejection, or once the dialog closes after a failed one:
+   * the run may have moved on.
+   */
   onSettled: () => void;
 };
 
@@ -43,21 +48,39 @@ export function RejectDAGRunDialog({
   const remoteNode = useRemoteNode();
   const { showError } = useErrorModal();
   const { showToast } = useSimpleToast();
+  const { ts } = useI18n();
   const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen) {
-      setReason('');
-    }
-    onOpenChange(nextOpen);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const close = () => {
+    setReason('');
+    setError(null);
+    onOpenChange(false);
+  };
+
+  const cancel = () => {
+    if (submitting) return;
+    close();
+    if (error) onSettled();
   };
 
   const reject = async () => {
-    const rejectionReason = reason || undefined;
-    handleOpenChange(false);
+    // The button still takes clicks while the dialog fades out.
+    if (submitting || !open) return;
+    setSubmitting(true);
+    setError(null);
     try {
-      const body = { reason: rejectionReason };
-      const { error } = subDAGRunId
+      const body = { reason: reason || undefined };
+      const { error: refusal } = subDAGRunId
         ? await client.POST(
             '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/reject',
             {
@@ -79,31 +102,31 @@ export function RejectDAGRunDialog({
             }
           );
 
-      if (error) {
-        showError(
-          'Failed to reject DAG run',
-          error.message || `Failed to reject: ${stepName}`
-        );
-      } else {
-        showToast('DAG run rejected');
-      }
-    } catch (error) {
-      showError(
-        'Failed to reject DAG run',
-        error instanceof Error ? error.message : 'Network request failed'
-      );
-    } finally {
+      if (refusal) throw new Error(refusal.message);
+      showToast('DAG run rejected');
+      close();
       onSettled();
+    } catch (e) {
+      const failure = ts('Failed to reject the run');
+      const detail = e instanceof Error ? e.message : '';
+      if (mounted.current) {
+        setError(detail || failure);
+      } else {
+        // The host takes the dialog away once no step waits for approval.
+        showError(failure, detail);
+      }
+    } finally {
+      setSubmitting(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => !next && cancel()}>
       <DialogContent className="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle><I18nText text={"Reject run"} /></DialogTitle>
         </DialogHeader>
-        <div className="py-2">
+        <div className="py-2 space-y-3">
           <label htmlFor="rejection-reason" className="sr-only">
             <I18nText text={"Rejection reason (optional)"} />
           </label>
@@ -115,17 +138,32 @@ export function RejectDAGRunDialog({
             value={reason}
             onChange={(event) => setReason(event.target.value)}
           /></I18nProps>
+          {error && (
+            <div
+              role="alert"
+              className="text-sm text-error bg-error-muted p-2 rounded"
+            >
+              {error}
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => handleOpenChange(false)}
+            onClick={cancel}
+            disabled={submitting}
           >
             <X className="h-4 w-4" /> <I18nText text={"Cancel"} />
           </Button>
-          <Button variant="default" size="sm" onClick={() => void reject()}>
-            <Ban className="h-4 w-4" /> <I18nText text={"Reject"} />
+          <Button
+            variant="default"
+            size="sm"
+            onClick={() => void reject()}
+            disabled={submitting}
+          >
+            <Ban className="h-4 w-4" />{' '}
+            <I18nText text={submitting ? 'Rejecting...' : 'Reject'} />
           </Button>
         </DialogFooter>
       </DialogContent>

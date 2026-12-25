@@ -88,9 +88,30 @@ func (e *StepExecutor) execute(ctx context.Context, node *Node, onSetup []func()
 	defer func() { node.SetConnection(connectionRecord()) }()
 	ctx, mcpRecord := watchMCP(ctx, node.Step())
 	defer func() { node.SetMCPUse(mcpRecord()) }()
+	ctx, sandboxRecord := watchSandbox(ctx, node.Step())
+	defer func() { node.SetSandbox(sandboxRecord()) }()
 
 	if err := preRunAbortErr(ctx, node); err != nil {
 		return recordPreRunAbort(ctx, node, err, stepTimeout, attemptStarted)
+	}
+
+	node.beginExecution()
+	stepEnv := GetEnv(ctx)
+	stepEnv.logMasker = node.outputs.logMasker()
+	ctx = WithEnv(ctx, stepEnv)
+
+	// The step's fields and its executor use the credentials, so the step gets
+	// them first. The close runs last, once the process has ended.
+	node.setIdentities(nil)
+	ctx, identities, err := startIdentities(ctx, node, e.override)
+	defer func() { identities.close(ctx, retErr) }()
+	if err != nil {
+		if abortErr := preRunAbortErr(ctx, node); abortErr != nil {
+			return recordPreRunAbort(ctx, node, abortErr, stepTimeout, attemptStarted)
+		}
+		err = wrapStepSetupError(err)
+		node.SetError(err)
+		return err
 	}
 
 	// Registered before setupExecutor, which creates the output file, so
@@ -384,6 +405,8 @@ func (e *StepExecutor) captureExecutorSideChannels(cmd executor.Executor, node *
 	if skillProvider, ok := cmd.(executor.SkillDefinitionProvider); ok {
 		node.SetSkillDefinitions(skillProvider.GetSkillDefinitions())
 	}
+	asker, ok := cmd.(executor.QuestionAsker)
+	node.askedQuestion.Store(ok && asker.AskedQuestion())
 }
 
 // captureExecutorOutputs publishes the outputs the executor reports. It

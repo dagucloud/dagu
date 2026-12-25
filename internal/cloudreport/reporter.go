@@ -238,7 +238,7 @@ func newReporter(
 		credentials: credentials,
 		registry:    registry,
 		monitoring:  monitoring,
-		client:      &http.Client{Timeout: requestTimeout},
+		client:      license.NewHTTPClient(requestTimeout),
 		startedAt:   processStartedAt,
 		after:       time.After,
 		random:      rand.Float64,

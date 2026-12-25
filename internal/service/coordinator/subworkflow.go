@@ -7,6 +7,7 @@ import (
 	"context"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -55,12 +56,22 @@ type SubWorkflowRunnerConfig struct {
 	DAGRunLogDir       string
 	DAGRunArtifactDir  string
 
+	// LocalAddress is Config.LocalAddress for the dispatcher that the factory
+	// opens.
+	LocalAddress func(advertised string) string
+	// NewIdentitySource, when set, makes the source of each child run's
+	// identity tokens.
+	NewIdentitySource func(identity.Run) identity.Source
 	// Nodes, when set, gives each child run the nodes of its DAG in place of
 	// its parent's.
 	Nodes func(*ir.DAG) (runtime.NodeSelector, runtime.TrustedHostKeys)
 	// StateStoreFor, when set, finds each child DAG's state store from the
 	// DAG's file, in place of StateStore.
 	StateStoreFor func(ctx context.Context, path string) (dagrun.StateStore, error)
+	// ChildStatus, when set, reads the status that a child run in this
+	// process continues from, in place of this process's stores. It returns
+	// dagrun.ErrDAGRunIDNotFound for a child that has not run.
+	ChildStatus func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)
 	// EnqueueStoresFor, when set, finds from a DAG's file the stores and
 	// directories that record a run of it that dag.enqueue admits, in place
 	// of DAGRunRepository, QueueStore, and the DAG-run directories.
@@ -91,10 +102,12 @@ func NewSubWorkflowRunnerFactory(cfg SubWorkflowRunnerConfig) func(context.Conte
 				subflow.WithLocalQueueStore(cfg.QueueStore),
 				subflow.WithLocalStateStore(cfg.StateStore),
 				subflow.WithLocalStateStoreFor(cfg.StateStoreFor),
+				subflow.WithLocalChildStatus(cfg.ChildStatus),
 				subflow.WithLocalEnqueueStoresFor(cfg.EnqueueStoresFor),
 				subflow.WithLocalSecretStore(cfg.SecretStore),
 				subflow.WithLocalSecretResolver(cfg.SecretResolver),
 				subflow.WithLocalConnectionChecker(cfg.ConnectionChecker),
+				subflow.WithLocalNewIdentitySource(cfg.NewIdentitySource),
 				subflow.WithLocalNodes(cfg.Nodes),
 				subflow.WithLocalProfileStore(cfg.ProfileStore),
 				subflow.WithLocalProfileResolver(cfg.ProfileResolver),
@@ -123,7 +136,7 @@ func newDistributedRunner(cfg SubWorkflowRunnerConfig) (runtimeexec.SubWorkflowR
 	var runnerOpts []subflow.Option
 	if dispatcher == nil {
 		var err error
-		dispatcher, err = NewRuntimeDispatcher(cfg.ServiceRegistry, cfg.PeerConfig, cfg.WorkspaceBundleDir)
+		dispatcher, err = NewRuntimeDispatcher(cfg.ServiceRegistry, cfg.PeerConfig, cfg.WorkspaceBundleDir, cfg.LocalAddress)
 		if err != nil {
 			return nil, err
 		}

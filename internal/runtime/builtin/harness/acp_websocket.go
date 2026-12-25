@@ -18,6 +18,7 @@ import (
 	acp "github.com/coder/acp-go-sdk"
 	"github.com/coder/websocket"
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/cmn/netutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"golang.org/x/net/http/httpguts"
@@ -129,7 +130,7 @@ func dialACPWebSocket(ctx context.Context, def *ir.HarnessDefinition, client *ht
 	dialCtx, cancel := context.WithTimeout(ctx, acpRequestTimeout)
 	defer cancel()
 	socket, response, err := websocket.Dial(dialCtx, def.URL, &websocket.DialOptions{
-		HTTPClient: client, HTTPHeader: headers, Subprotocols: protocols,
+		HTTPClient: client, HTTPHeader: headers, Host: netutil.HostHeader(def.Headers), Subprotocols: protocols,
 	})
 	if response != nil && response.Body != nil {
 		_ = response.Body.Close()

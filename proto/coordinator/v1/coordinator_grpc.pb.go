@@ -48,6 +48,8 @@ const (
 	CoordinatorService_ResolveRuntimeProfile_FullMethodName       = "/coordinator.v1.CoordinatorService/ResolveRuntimeProfile"
 	CoordinatorService_ResolveNodes_FullMethodName                = "/coordinator.v1.CoordinatorService/ResolveNodes"
 	CoordinatorService_ResolveConnectionToken_FullMethodName      = "/coordinator.v1.CoordinatorService/ResolveConnectionToken"
+	CoordinatorService_AdmitIdentities_FullMethodName             = "/coordinator.v1.CoordinatorService/AdmitIdentities"
+	CoordinatorService_MintIdentityToken_FullMethodName           = "/coordinator.v1.CoordinatorService/MintIdentityToken"
 	CoordinatorService_RelayModelRequest_FullMethodName           = "/coordinator.v1.CoordinatorService/RelayModelRequest"
 	CoordinatorService_GetJoinReadiness_FullMethodName            = "/coordinator.v1.CoordinatorService/GetJoinReadiness"
 	CoordinatorService_CreateInvite_FullMethodName                = "/coordinator.v1.CoordinatorService/CreateInvite"
@@ -59,6 +61,10 @@ const (
 	CoordinatorService_FetchSkillFiles_FullMethodName             = "/coordinator.v1.CoordinatorService/FetchSkillFiles"
 	CoordinatorService_ListMCPTools_FullMethodName                = "/coordinator.v1.CoordinatorService/ListMCPTools"
 	CoordinatorService_CallMCPTool_FullMethodName                 = "/coordinator.v1.CoordinatorService/CallMCPTool"
+	CoordinatorService_FetchConversation_FullMethodName           = "/coordinator.v1.CoordinatorService/FetchConversation"
+	CoordinatorService_KeepConversationTurn_FullMethodName        = "/coordinator.v1.CoordinatorService/KeepConversationTurn"
+	CoordinatorService_SendScreen_FullMethodName                  = "/coordinator.v1.CoordinatorService/SendScreen"
+	CoordinatorService_WatchScreens_FullMethodName                = "/coordinator.v1.CoordinatorService/WatchScreens"
 )
 
 // CoordinatorServiceClient is the client API for CoordinatorService service.
@@ -134,6 +140,14 @@ type CoordinatorServiceClient interface {
 	// check_only the binding alone. Used by workers that cannot read the
 	// coordinator's connection store.
 	ResolveConnectionToken(ctx context.Context, in *ResolveConnectionTokenRequest, opts ...grpc.CallOption) (*ResolveConnectionTokenResponse, error)
+	// AdmitIdentities fails when a run on a worker cannot get a token of an
+	// identity that its DAG uses (Spec 116). It comes before the run's first
+	// secret and step, and readies the server's keys for the verifiers.
+	AdmitIdentities(ctx context.Context, in *AdmitIdentitiesRequest, opts ...grpc.CallOption) (*AdmitIdentitiesResponse, error)
+	// MintIdentityToken answers a new token of an identity that the DAG of a
+	// run on a worker names (Spec 116), with the identity's settings. Every
+	// claim comes from the coordinator's records of the run.
+	MintIdentityToken(ctx context.Context, in *MintIdentityTokenRequest, opts ...grpc.CallOption) (*MintIdentityTokenResponse, error)
 	// RelayModelRequest carries one HTTP request that a step on a worker
 	// sends to a model connection, and its answer (Spec 094). The coordinator
 	// adds the connection's key. No message carries a key.
@@ -176,6 +190,21 @@ type CoordinatorServiceClient interface {
 	// server and answers the result, with every stored value removed, or
 	// only checks the connection. No message carries a credential.
 	CallMCPTool(ctx context.Context, in *CallMCPToolRequest, opts ...grpc.CallOption) (*CallMCPToolResponse, error)
+	// FetchConversation starts a turn of a conversation of the root DAG-run
+	// of the caller's attempt, or reads the conversation at its head (RFC 040
+	// "Turns"). With files, the chunks hold the files of the head before the
+	// head.
+	FetchConversation(ctx context.Context, in *FetchConversationRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ConversationChunk], error)
+	// KeepConversationTurn keeps the active turn of a conversation of the
+	// root DAG-run of the caller's attempt, with the bytes that the turn
+	// wrote and its record, or releases the turn and keeps nothing.
+	KeepConversationTurn(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[KeepConversationTurnChunk, KeepConversationTurnResponse], error)
+	// SendScreen carries a worker's screen while someone watches it. The
+	// coordinator ends the call when the watchers leave or want another width.
+	SendScreen(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ScreenFrame, SendScreenResponse], error)
+	// WatchScreens streams the screens of workers that share theirs, for the
+	// server. A slow reader gets the latest of each screen, not every frame.
+	WatchScreens(ctx context.Context, in *WatchScreensRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ScreenFrame], error)
 }
 
 type coordinatorServiceClient struct {
@@ -464,6 +493,26 @@ func (c *coordinatorServiceClient) ResolveConnectionToken(ctx context.Context, i
 	return out, nil
 }
 
+func (c *coordinatorServiceClient) AdmitIdentities(ctx context.Context, in *AdmitIdentitiesRequest, opts ...grpc.CallOption) (*AdmitIdentitiesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AdmitIdentitiesResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_AdmitIdentities_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) MintIdentityToken(ctx context.Context, in *MintIdentityTokenRequest, opts ...grpc.CallOption) (*MintIdentityTokenResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MintIdentityTokenResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_MintIdentityToken_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *coordinatorServiceClient) RelayModelRequest(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[RelayClientMessage, RelayServerMessage], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[4], CoordinatorService_RelayModelRequest_FullMethodName, cOpts...)
@@ -586,6 +635,70 @@ func (c *coordinatorServiceClient) CallMCPTool(ctx context.Context, in *CallMCPT
 	return out, nil
 }
 
+func (c *coordinatorServiceClient) FetchConversation(ctx context.Context, in *FetchConversationRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ConversationChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[6], CoordinatorService_FetchConversation_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[FetchConversationRequest, ConversationChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_FetchConversationClient = grpc.ServerStreamingClient[ConversationChunk]
+
+func (c *coordinatorServiceClient) KeepConversationTurn(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[KeepConversationTurnChunk, KeepConversationTurnResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[7], CoordinatorService_KeepConversationTurn_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[KeepConversationTurnChunk, KeepConversationTurnResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_KeepConversationTurnClient = grpc.ClientStreamingClient[KeepConversationTurnChunk, KeepConversationTurnResponse]
+
+func (c *coordinatorServiceClient) SendScreen(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ScreenFrame, SendScreenResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[8], CoordinatorService_SendScreen_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ScreenFrame, SendScreenResponse]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_SendScreenClient = grpc.ClientStreamingClient[ScreenFrame, SendScreenResponse]
+
+func (c *coordinatorServiceClient) WatchScreens(ctx context.Context, in *WatchScreensRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ScreenFrame], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[9], CoordinatorService_WatchScreens_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchScreensRequest, ScreenFrame]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_WatchScreensClient = grpc.ServerStreamingClient[ScreenFrame]
+
 // CoordinatorServiceServer is the server API for CoordinatorService service.
 // All implementations must embed UnimplementedCoordinatorServiceServer
 // for forward compatibility.
@@ -659,6 +772,14 @@ type CoordinatorServiceServer interface {
 	// check_only the binding alone. Used by workers that cannot read the
 	// coordinator's connection store.
 	ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error)
+	// AdmitIdentities fails when a run on a worker cannot get a token of an
+	// identity that its DAG uses (Spec 116). It comes before the run's first
+	// secret and step, and readies the server's keys for the verifiers.
+	AdmitIdentities(context.Context, *AdmitIdentitiesRequest) (*AdmitIdentitiesResponse, error)
+	// MintIdentityToken answers a new token of an identity that the DAG of a
+	// run on a worker names (Spec 116), with the identity's settings. Every
+	// claim comes from the coordinator's records of the run.
+	MintIdentityToken(context.Context, *MintIdentityTokenRequest) (*MintIdentityTokenResponse, error)
 	// RelayModelRequest carries one HTTP request that a step on a worker
 	// sends to a model connection, and its answer (Spec 094). The coordinator
 	// adds the connection's key. No message carries a key.
@@ -701,6 +822,21 @@ type CoordinatorServiceServer interface {
 	// server and answers the result, with every stored value removed, or
 	// only checks the connection. No message carries a credential.
 	CallMCPTool(context.Context, *CallMCPToolRequest) (*CallMCPToolResponse, error)
+	// FetchConversation starts a turn of a conversation of the root DAG-run
+	// of the caller's attempt, or reads the conversation at its head (RFC 040
+	// "Turns"). With files, the chunks hold the files of the head before the
+	// head.
+	FetchConversation(*FetchConversationRequest, grpc.ServerStreamingServer[ConversationChunk]) error
+	// KeepConversationTurn keeps the active turn of a conversation of the
+	// root DAG-run of the caller's attempt, with the bytes that the turn
+	// wrote and its record, or releases the turn and keeps nothing.
+	KeepConversationTurn(grpc.ClientStreamingServer[KeepConversationTurnChunk, KeepConversationTurnResponse]) error
+	// SendScreen carries a worker's screen while someone watches it. The
+	// coordinator ends the call when the watchers leave or want another width.
+	SendScreen(grpc.ClientStreamingServer[ScreenFrame, SendScreenResponse]) error
+	// WatchScreens streams the screens of workers that share theirs, for the
+	// server. A slow reader gets the latest of each screen, not every frame.
+	WatchScreens(*WatchScreensRequest, grpc.ServerStreamingServer[ScreenFrame]) error
 	mustEmbedUnimplementedCoordinatorServiceServer()
 }
 
@@ -789,6 +925,12 @@ func (UnimplementedCoordinatorServiceServer) ResolveNodes(context.Context, *Reso
 func (UnimplementedCoordinatorServiceServer) ResolveConnectionToken(context.Context, *ResolveConnectionTokenRequest) (*ResolveConnectionTokenResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ResolveConnectionToken not implemented")
 }
+func (UnimplementedCoordinatorServiceServer) AdmitIdentities(context.Context, *AdmitIdentitiesRequest) (*AdmitIdentitiesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method AdmitIdentities not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) MintIdentityToken(context.Context, *MintIdentityTokenRequest) (*MintIdentityTokenResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method MintIdentityToken not implemented")
+}
 func (UnimplementedCoordinatorServiceServer) RelayModelRequest(grpc.BidiStreamingServer[RelayClientMessage, RelayServerMessage]) error {
 	return status.Errorf(codes.Unimplemented, "method RelayModelRequest not implemented")
 }
@@ -821,6 +963,18 @@ func (UnimplementedCoordinatorServiceServer) ListMCPTools(context.Context, *List
 }
 func (UnimplementedCoordinatorServiceServer) CallMCPTool(context.Context, *CallMCPToolRequest) (*CallMCPToolResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CallMCPTool not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) FetchConversation(*FetchConversationRequest, grpc.ServerStreamingServer[ConversationChunk]) error {
+	return status.Errorf(codes.Unimplemented, "method FetchConversation not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) KeepConversationTurn(grpc.ClientStreamingServer[KeepConversationTurnChunk, KeepConversationTurnResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method KeepConversationTurn not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) SendScreen(grpc.ClientStreamingServer[ScreenFrame, SendScreenResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method SendScreen not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) WatchScreens(*WatchScreensRequest, grpc.ServerStreamingServer[ScreenFrame]) error {
+	return status.Errorf(codes.Unimplemented, "method WatchScreens not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) mustEmbedUnimplementedCoordinatorServiceServer() {}
 func (UnimplementedCoordinatorServiceServer) testEmbeddedByValue()                            {}
@@ -1271,6 +1425,42 @@ func _CoordinatorService_ResolveConnectionToken_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CoordinatorService_AdmitIdentities_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AdmitIdentitiesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).AdmitIdentities(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_AdmitIdentities_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).AdmitIdentities(ctx, req.(*AdmitIdentitiesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_MintIdentityToken_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MintIdentityTokenRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).MintIdentityToken(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_MintIdentityToken_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).MintIdentityToken(ctx, req.(*MintIdentityTokenRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _CoordinatorService_RelayModelRequest_Handler(srv interface{}, stream grpc.ServerStream) error {
 	return srv.(CoordinatorServiceServer).RelayModelRequest(&grpc.GenericServerStream[RelayClientMessage, RelayServerMessage]{ServerStream: stream})
 }
@@ -1451,6 +1641,42 @@ func _CoordinatorService_CallMCPTool_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CoordinatorService_FetchConversation_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(FetchConversationRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(CoordinatorServiceServer).FetchConversation(m, &grpc.GenericServerStream[FetchConversationRequest, ConversationChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_FetchConversationServer = grpc.ServerStreamingServer[ConversationChunk]
+
+func _CoordinatorService_KeepConversationTurn_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).KeepConversationTurn(&grpc.GenericServerStream[KeepConversationTurnChunk, KeepConversationTurnResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_KeepConversationTurnServer = grpc.ClientStreamingServer[KeepConversationTurnChunk, KeepConversationTurnResponse]
+
+func _CoordinatorService_SendScreen_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).SendScreen(&grpc.GenericServerStream[ScreenFrame, SendScreenResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_SendScreenServer = grpc.ClientStreamingServer[ScreenFrame, SendScreenResponse]
+
+func _CoordinatorService_WatchScreens_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchScreensRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(CoordinatorServiceServer).WatchScreens(m, &grpc.GenericServerStream[WatchScreensRequest, ScreenFrame]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_WatchScreensServer = grpc.ServerStreamingServer[ScreenFrame]
+
 // CoordinatorService_ServiceDesc is the grpc.ServiceDesc for CoordinatorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1547,6 +1773,14 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _CoordinatorService_ResolveConnectionToken_Handler,
 		},
 		{
+			MethodName: "AdmitIdentities",
+			Handler:    _CoordinatorService_AdmitIdentities_Handler,
+		},
+		{
+			MethodName: "MintIdentityToken",
+			Handler:    _CoordinatorService_MintIdentityToken_Handler,
+		},
+		{
 			MethodName: "GetJoinReadiness",
 			Handler:    _CoordinatorService_GetJoinReadiness_Handler,
 		},
@@ -1613,6 +1847,26 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "FetchSkillFiles",
 			Handler:       _CoordinatorService_FetchSkillFiles_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "FetchConversation",
+			Handler:       _CoordinatorService_FetchConversation_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "KeepConversationTurn",
+			Handler:       _CoordinatorService_KeepConversationTurn_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "SendScreen",
+			Handler:       _CoordinatorService_SendScreen_Handler,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "WatchScreens",
+			Handler:       _CoordinatorService_WatchScreens_Handler,
 			ServerStreams: true,
 		},
 	},

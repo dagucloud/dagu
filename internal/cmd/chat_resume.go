@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/chatstep"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -17,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimeenvtransport "github.com/dagucloud/dagu/v2/internal/runtimeenv/transport"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
 // Bounds of the wait for a root DAG-run to finalize its status before a
@@ -30,9 +33,10 @@ const (
 // except that it runs the retry in the foreground: a resume only admits the
 // retry, and launch runs it to its end once the action is recorded. A root
 // DAG-run whose queue is configured, or that the rules place on a worker, is
-// queued instead, and the queue places it. A retry that must run on a worker
-// and cannot be queued is refused, which undoes the action. So is a library
-// DAG's run that would be queued: no scheduler reads the library's queues.
+// queued instead, and the queue places it. The queue cannot carry a sub DAG-run
+// or a retry along a path, so the scheduler resumes one that runs on a worker.
+// A resume that no scheduler would take, as in a library, is refused, which
+// undoes the action.
 type localChatResumer struct {
 	ctx     *Context
 	builder *launcher.SubCmdBuilder
@@ -43,18 +47,20 @@ type localChatResumer struct {
 	libraryDAG string
 	// queued reports that the resume queued the DAG-run.
 	queued bool
+	// scheduled reports that the resume is left to the scheduler.
+	scheduled bool
 	// pending is the admitted retry that launch runs, if any.
 	pending *pendingRetry
 }
 
-// pendingRetry is an admitted retry of the DAG-run of opts. undo undoes the
-// chat action when the retry exits before it claims the DAG-run.
+// pendingRetry is an admitted retry of the DAG-run of opts, which takes the
+// chat action over.
 type pendingRetry struct {
 	dag       *ir.DAG
 	status    *ir.DAGRunStatus
 	opts      launcher.RetryOptions
 	admission interface{ Rollback(context.Context) error }
-	undo      chatstep.Undo
+	action    chatstep.TakenAction
 }
 
 // newLocalChatResumer returns the resumer of the command that addresses its
@@ -71,7 +77,7 @@ func newLocalChatResumer(ctx *Context, dagArg string, run func(context.Context, 
 	return resumer
 }
 
-func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, undo chatstep.Undo) error {
+func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, action chatstep.TakenAction) error {
 	repo := r.ctx.Persistence.DAGRunRepository
 	attempt, err := repo.FindAttempt(ctx, ref)
 	if err != nil {
@@ -92,9 +98,10 @@ func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, stat
 	}
 	pending := queue.ResumeAdmissionPending(status) && r.ctx.Persistence.QueueStore != nil
 	if remote || pending || r.ctx.Config.FindQueueConfig(group) != nil {
-		if err := r.ctx.checkLibraryEnqueue(); err != nil {
+		if err := r.requireScheduler(ctx); err != nil {
 			return err
 		}
+		opts.Conditions = r.resumer().QueuedConditions(ctx, dag, status)
 		r.queued, err = queue.EnqueueRetry(ctx, repo, r.ctx.Persistence.QueueStore, dag, status, opts)
 		return err
 	}
@@ -102,11 +109,13 @@ func (r *localChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, stat
 	if err != nil || admission == nil {
 		return err
 	}
-	r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: ref.ID}, admission: admission, undo: undo}
+	action.Watch.Keep()
+	r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: ref.ID}, admission: admission, action: action}
 	return nil
 }
 
-func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID string, undo chatstep.Undo) error {
+// resumeSubRunAlone resumes the sub DAG-run without the runs that called it.
+func (r *localChatResumer) resumeSubRunAlone(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID string, action chatstep.TakenAction) error {
 	attempt, err := r.findSubAttempt(ctx, root, storageRoot, subDAGRunID)
 	if err != nil {
 		return err
@@ -117,14 +126,11 @@ func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot i
 	}
 	// A sub DAG-run enqueued as a DAG-run of its own resumes as one.
 	if storageRoot != root {
-		return r.ResumeRun(ctx, storageRoot, status, undo)
+		return r.ResumeRun(ctx, storageRoot, status, action)
 	}
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil {
 		return fmt.Errorf("read sub-DAG: %w", err)
-	}
-	if err := r.refuseWorker(dag, status); err != nil {
-		return err
 	}
 	if status.Status == ir.Queued {
 		return nil
@@ -132,72 +138,164 @@ func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot i
 	if status.Status == ir.Running {
 		return fmt.Errorf("sub DAG-run is not waiting for resume (status: %s)", status.Status)
 	}
-	admission, err := queue.PrepareRetry(ctx, r.ctx.Persistence.DAGRunRepository, dag, status, queue.EnqueueRetryOptions{
-		Processes: r.ctx.Persistence.ProcRepository, Resume: true, RootDAGRun: storageRoot,
+	err = r.resumer().ResumeAlone(ctx, storageRoot, dag, status, func(ctx context.Context, admission *queue.RetryAdmission) error {
+		if err := r.refuseWorker(ctx, dag, status, ir.RetryAgentOwnerWorkerID(status, "", false)); err != nil {
+			return err
+		}
+		action.Watch.Keep()
+		r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: subDAGRunID}, admission: admission, action: action}
+		return nil
 	})
-	if err != nil || admission == nil {
-		return err
-	}
-	r.pending = &pendingRetry{dag: dag, status: admission.Status, opts: launcher.RetryOptions{DAGRunID: subDAGRunID}, admission: admission, undo: undo}
-	return nil
+	return r.leaveToScheduler(ctx, err, action)
 }
 
-// ResumeResolvedSubRun resumes the root DAG-run through the call steps that
-// wait on the sub DAG-run, so that every ancestor takes its outcome. A sub
-// DAG-run that no waiting root calls that way resumes alone.
-func (r *localChatResumer) ResumeResolvedSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, undo chatstep.Undo) error {
+// ResumeSubRun resumes the root DAG-run through the call steps that wait on
+// the sub DAG-run, so that every ancestor takes its outcome. A sub DAG-run
+// that the waiting root does not call that way resumes alone.
+func (r *localChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
 	if storageRoot == root {
-		processes := r.ctx.Persistence.ProcRepository
-		resumer := pathresume.Resumer{
-			Repository: r.ctx.Persistence.DAGRunRepository,
-			Processes:  processes,
-			Settle: func(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
-				return queue.Settle(ctx, processes, attempt, status, chatSettleTimeout, chatSettlePoll)
-			},
-		}
-		resumed, err := resumer.Resume(ctx, root, subDAGRunID, stepName, dagrun.RetryLeafResume, func(_ context.Context, plan *pathresume.Plan) error {
-			// The queue cannot carry a retry along a path.
-			if err := r.refuseWorker(plan.RootDAG, plan.Status); err != nil {
+		resumed, err := r.resumer().Resume(ctx, root, subDAGRunID, stepName, dagrun.RetryLeafResume, func(ctx context.Context, plan *pathresume.Plan) error {
+			if err := r.refuseWorker(ctx, plan.RootDAG, plan.Status, plan.Owner); err != nil {
 				return err
 			}
+			action.Watch.Keep()
 			r.pending = &pendingRetry{
 				dag:       plan.RootDAG,
 				status:    plan.Status,
 				opts:      launcher.RetryOptions{DAGRunID: root.ID, Step: plan.Path.RootStep(), RetryPath: plan.Path},
 				admission: plan,
-				undo:      undo,
+				action:    action,
 			}
 			return nil
 		})
 		if err != nil || resumed {
-			return err
+			return r.leaveToScheduler(ctx, err, action)
 		}
 	}
-	return r.ResumeSubRun(ctx, root, storageRoot, subDAGRunID, undo)
+	return r.resumeSubRunAlone(ctx, root, storageRoot, subDAGRunID, action)
+}
+
+// outcome tells who resumes the DAG-run in place of the command, or "".
+func (r *localChatResumer) outcome() string {
+	switch {
+	case r.queued:
+		return "DAG-run queued for resume"
+	case r.scheduled:
+		return "the scheduler resumes the DAG-run"
+	}
+	return ""
+}
+
+func (r *localChatResumer) resumer() pathresume.Resumer {
+	processes := r.ctx.Persistence.ProcRepository
+	resumer := pathresume.Resumer{
+		Repository: r.ctx.Persistence.DAGRunRepository,
+		Processes:  processes,
+		Settle: func(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+			return queue.Settle(ctx, processes, attempt, status, chatSettleTimeout, chatSettlePoll)
+		},
+		AnyWorker: r.goesToAnyWorker,
+	}
+	if store := r.ctx.Persistence.WorkerHeartbeatStore; store != nil {
+		resumer.Workers = &queue.Workers{
+			Heartbeats: store, Certificates: r.ctx.workerCertificateStore(),
+			OtherNamespace: r.ctx.dispatchNamespace() != (dispatch.NamespaceScope{}),
+		}
+	}
+	return resumer
 }
 
 // placedOnWorker reports whether the rules place a retry of the DAG-run of
 // status on a worker instead of this host, as the server places its resumes.
 func (r *localChatResumer) placedOnWorker(dag *ir.DAG, status *ir.DAGRunStatus) (bool, error) {
-	coordinator := r.ctx.coordinatorEnabled()
-	if dispatch.ShouldDispatchToCoordinator(dag, coordinator, r.ctx.Config.DefaultExecMode) {
+	if dispatch.ShouldDispatchToCoordinator(dag, r.ctx.coordinatorEnabled(), r.ctx.Config.DefaultExecMode) {
 		return true, nil
 	}
-	if !status.Parent.Zero() {
-		return false, nil
-	}
-	worker, err := readBoundWorker(r.ctx, dag, status.TargetNodes, coordinator, status.BoundWorker)
+	worker, err := r.boundWorker(dag, status)
 	return worker != "", err
 }
 
-// refuseWorker refuses a retry of the DAG-run of status that runs on a worker.
-func (r *localChatResumer) refuseWorker(dag *ir.DAG, status *ir.DAGRunStatus) error {
+// goesToAnyWorker reports whether the rules place a retry of the DAG-run of
+// status on whichever worker dag selects.
+func (r *localChatResumer) goesToAnyWorker(_ context.Context, dag *ir.DAG, status *ir.DAGRunStatus) (bool, error) {
+	if !dispatch.ShouldDispatchToCoordinator(dag, r.ctx.coordinatorEnabled(), r.ctx.Config.DefaultExecMode) {
+		return false, nil
+	}
+	worker, err := r.boundWorker(dag, status)
+	return worker == "", err
+}
+
+// boundWorker returns the worker of the node that the DAG-run of status is
+// bound to, or "".
+func (r *localChatResumer) boundWorker(dag *ir.DAG, status *ir.DAGRunStatus) (string, error) {
+	if !status.Parent.Zero() {
+		return "", nil
+	}
+	return readBoundWorker(r.ctx, dag, status.TargetNodes, r.ctx.coordinatorEnabled(), status.BoundWorker)
+}
+
+// errOnWorker refuses to run a retry in the foreground that any worker which
+// its DAG selects can run.
+var errOnWorker = errors.New("the DAG-run runs on a worker")
+
+// refuseWorker refuses a retry of the DAG-run of status that runs on a worker:
+// with errOnWorker, unless only one worker can run it. owner is the worker
+// that holds the agent sessions of the DAG-run, or "".
+func (r *localChatResumer) refuseWorker(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, owner string) error {
 	remote, err := r.placedOnWorker(dag, status)
+	if err != nil || !remote {
+		return err
+	}
+	anyWorker, err := r.goesToAnyWorker(ctx, dag, status)
 	if err != nil {
 		return err
 	}
-	if remote {
-		return fmt.Errorf("DAG-run %s runs on a worker, which dagu chat cannot resume; use the server's API or UI", status.DAGRunID)
+	if anyWorker && owner == "" {
+		return errOnWorker
+	}
+	return fmt.Errorf("DAG-run %s runs on one worker, on which dagu chat cannot resume it; use the server's API or UI", status.DAGRunID)
+}
+
+// leaveToScheduler leaves the resume of action to the scheduler when err, the
+// error of the resume, tells that it runs on a worker. Any other err is
+// returned.
+func (r *localChatResumer) leaveToScheduler(ctx context.Context, err error, action chatstep.TakenAction) error {
+	wait, waits := errors.AsType[*pathresume.WorkerWait](err)
+	if !waits && !errors.Is(err, errOnWorker) {
+		return err
+	}
+	if err := r.requireScheduler(ctx); err != nil {
+		return err
+	}
+	if err := action.Watch.HandOver(ctx); err != nil {
+		return err
+	}
+	r.scheduled = true
+	if waits {
+		// The scheduler records the wait too when it looks at the resume.
+		if err := wait.Record(ctx, r.ctx.Persistence.DAGRunRepository); err != nil {
+			logger.Warn(ctx, "Failed to record that a resumed run waits for a worker", tag.Error(err))
+		}
+	}
+	return nil
+}
+
+// requireScheduler refuses to leave a DAG-run to the scheduler when none would
+// take it. A scheduler that cannot be looked up may run.
+func (r *localChatResumer) requireScheduler(ctx context.Context) error {
+	if err := r.ctx.checkLibraryEnqueue(); err != nil {
+		return err
+	}
+	registry := r.ctx.Persistence.ServiceRegistry
+	if registry == nil {
+		return nil
+	}
+	running, known, err := serviceregistry.Running(ctx, registry, serviceregistry.ServiceNameScheduler)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read scheduler instances", tag.Error(err))
+	}
+	if known && !running {
+		return queue.ErrNoScheduler
 	}
 	return nil
 }
@@ -246,6 +344,7 @@ func (r *localChatResumer) launch(ctx context.Context) (runErr, err error) {
 			opts.Root = pending.status.Root
 		}
 		if err = r.run(ctx, r.builder.Retry(prepared, opts)); err == nil {
+			pending.action.Watch.Remove(ctx)
 			return nil, nil
 		}
 	}
@@ -254,11 +353,12 @@ func (r *localChatResumer) launch(ctx context.Context) (runErr, err error) {
 	ctx = context.WithoutCancel(ctx)
 	rollbackErr := pending.admission.Rollback(ctx)
 	if errors.Is(rollbackErr, queue.ErrRetryStaleLatest) {
+		pending.action.Watch.Remove(ctx)
 		return fmt.Errorf("the resumed DAG-run failed: %w", err), nil
 	}
 	err = fmt.Errorf("resume DAG-run: %w", err)
 	if rollbackErr != nil {
 		return nil, errors.Join(err, rollbackErr)
 	}
-	return nil, errors.Join(err, pending.undo(ctx))
+	return nil, errors.Join(err, pending.action.Undo(ctx))
 }

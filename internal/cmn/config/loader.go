@@ -587,6 +587,14 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 		return nil, err
 	}
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
+	cfg.SandboxEnabled = l.v.GetBool(sandboxSwitchKey)
+	if err := l.loadSandboxConfig(&cfg); err != nil {
+		return nil, err
+	}
+	if def.License != nil {
+		cfg.Identity.CloudURL = strings.TrimSpace(def.License.CloudURL)
+		cfg.Identity.LicenseKey = def.License.Key
+	}
 	if err := l.loadSecretFiles(&def); err != nil {
 		return nil, err
 	}
@@ -1945,6 +1953,7 @@ func (l *ConfigLoader) loadWorkerConfig(cfg *Config, def Definition) {
 		cfg.Worker.ID = def.Worker.ID
 		cfg.Worker.MaxActiveRuns = def.Worker.MaxActiveRuns
 		cfg.Worker.HealthPort = def.Worker.HealthPort
+		cfg.Worker.ShareScreen = def.Worker.ShareScreen
 
 		if def.Worker.Labels != nil {
 			cfg.Worker.Labels = ParseWorkerLabels(def.Worker.Labels)
@@ -2453,7 +2462,23 @@ func (l *ConfigLoader) explicitPaths(paths PathsConfig, def Definition) Explicit
 		QueueDir:        paths.QueueDir != "",
 		SuspendFlagsDir: paths.SuspendFlagsDir != "",
 		ProcDir:         paths.ProcDir != "",
+		EventStoreDir:   l.eventStoreDirSet(),
 	}
+}
+
+// eventStoreDirSet reports whether the configuration sets
+// paths.event_store_dir, or a deprecated name of it, to a value that is not
+// empty. A desktop profile does not count: it records the folder even when
+// nothing sets it.
+func (l *ConfigLoader) eventStoreDirSet() bool {
+	const key = "paths.event_store_dir"
+	if l.desktop != nil {
+		if _, recorded := l.desktop.paths[key]; recorded {
+			return false
+		}
+	}
+	_, legacy := l.legacySettings[key]
+	return legacy || (l.setBySource(key) && l.v.GetString(key) != "")
 }
 
 // setBySource reports whether a flag, the environment, or a config file sets
@@ -2824,6 +2849,12 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	// Browser steps
 	l.v.SetDefault("browser.sandbox", true)
 
+	// Sandboxed steps
+	l.v.SetDefault("sandbox.max_running", defaultSandboxMaxRunning)
+	l.v.SetDefault("sandbox.max_memory", defaultSandboxMaxMemory)
+	l.v.SetDefault("sandbox.max_disk", defaultSandboxMaxDisk)
+	l.v.SetDefault("sandbox.keep_unused", defaultSandboxKeepUnused)
+
 	// Scheduler
 	l.v.SetDefault("scheduler.lock_stale_threshold", "30s")
 	l.v.SetDefault("scheduler.lock_retry_interval", "5s")
@@ -2928,6 +2959,11 @@ var envBindings = []envBinding{
 	{key: "browser.guard_client_certificates", env: "BROWSER_GUARD_CLIENT_CERTIFICATES"},
 	{key: "browser.write_gate", env: "BROWSER_WRITE_GATE"},
 	{key: "browser.write_policy", env: "BROWSER_WRITE_POLICY", isPath: true},
+	{key: "sandbox.max_running", env: "SANDBOX_MAX_RUNNING"},
+	{key: "sandbox.max_memory", env: "SANDBOX_MAX_MEMORY"},
+	{key: "sandbox.max_disk", env: "SANDBOX_MAX_DISK"},
+	{key: "sandbox.keep_unused", env: "SANDBOX_KEEP_UNUSED"},
+	{key: "sandbox.deny_network", env: "SANDBOX_DENY_NETWORK"},
 
 	// Secrets
 	{key: "secrets.vault.address", env: "SECRETS_VAULT_ADDRESS"},
@@ -3085,6 +3121,7 @@ var envBindings = []envBinding{
 	{key: "worker.coordinators", env: "WORKER_COORDINATORS"},
 	{key: "worker.health_port", env: "WORKER_HEALTH_PORT"},
 	{key: "worker.shutdown_timeout", env: "WORKER_SHUTDOWN_TIMEOUT"},
+	{key: "worker.share_screen", env: "WORKER_SHARE_SCREEN"},
 	{key: "worker.invite", env: "WORKER_INVITE", secret: true},
 
 	// Peer

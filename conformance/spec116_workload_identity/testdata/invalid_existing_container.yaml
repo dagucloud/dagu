@@ -1,0 +1,6 @@
+steps:
+  - id: inside
+    identity: backup-s3
+    container:
+      exec: app
+    run: ./load.sh

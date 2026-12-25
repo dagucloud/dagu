@@ -1,0 +1,4 @@
+steps:
+  - id: a
+    sandbox: dev
+    run: ls

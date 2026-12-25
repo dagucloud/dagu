@@ -6,6 +6,7 @@ import {
   Bell,
   Blocks,
   BookOpen,
+  Box,
   ClipboardList,
   FileCode2,
   CalendarDays,
@@ -20,6 +21,7 @@ import {
   Layers,
   Library,
   Monitor,
+  MonitorPlay,
   Network,
   Package,
   Plug,
@@ -159,6 +161,13 @@ export function useNavigationSections(): {
           text: t('navigation.skills'),
           icon: <FileText size={16} />,
         },
+        // The server serves the sandboxes of its own host.
+        config.sandboxEnabled === true &&
+          remoteNode === 'local' && {
+            to: '/sandboxes',
+            text: t('navigation.sandboxes'),
+            icon: <Box size={16} />,
+          },
         canAccessGitSync && {
           to: '/git-sync',
           text: t('navigation.gitSync'),
@@ -175,6 +184,13 @@ export function useNavigationSections(): {
           to: '/system-status',
           text: t('navigation.systemStatus'),
           icon: <Activity size={16} />,
+        },
+        // The page shows this server's workers, whose screens show the runs
+        // of every namespace.
+        isAdmin && {
+          to: '/screens',
+          text: t('navigation.screens'),
+          icon: <MonitorPlay size={16} />,
         },
         canViewEventLogs &&
           withSubpages(

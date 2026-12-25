@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,6 +14,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -47,6 +49,10 @@ func TestEditorConnectionIssues(t *testing.T) {
 		{
 			Name: "tracker", Provider: connection.ProviderMCP, App: "app", Grant: connection.GrantAuthorizationCode,
 			Resource: "https://mcp.example.com/mcp",
+		},
+		{
+			Name: "vendor-api", Provider: connection.ProviderOIDC, Grant: connection.GrantWorkloadIdentity,
+			Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example.com"},
 		},
 	} {
 		conn.Namespace = namespace.DefaultName
@@ -96,6 +102,36 @@ func TestEditorConnectionIssues(t *testing.T) {
 			spec:      "smtp:\n  host: mcp.example.com\n  username: ops@example.com\n  connection: tracker\nsteps:\n  - run: echo ok\n",
 			fieldPath: "smtp.connection",
 			message:   `smtp: connection "tracker" is an mcp connection, whose token is only for its MCP server; use an oauth2 connection`,
+		},
+		{
+			name:      "IdentityInMailAccount",
+			spec:      "mail_accounts:\n  ops@example.com:\n    imap: {host: imap.example.com}\n    connection: vendor-api\nsteps:\n  - run: echo ok\n",
+			fieldPath: `mail_accounts["ops@example.com"].connection`,
+			message:   `mail account "ops@example.com": connection "vendor-api": an identity connection serves only identity`,
+		},
+		{
+			name:      "MissingInIdentity",
+			spec:      "identity: absent\nsteps:\n  - run: echo ok\n",
+			fieldPath: "identity",
+			message:   `identity: connection "absent" is not in namespace "default"; a run fails before its first step`,
+		},
+		{
+			name:      "MissingInStepIdentities",
+			spec:      "steps:\n  - name: load\n    identity: [vendor-api, absent]\n    run: echo ok\n",
+			fieldPath: "steps[0].identity[1]",
+			message:   `step "load": connection "absent" is not in namespace "default"; a run fails before its first step`,
+		},
+		{
+			name:      "ProviderInStepIdentity",
+			spec:      "steps:\n  - name: load\n    identity: api\n    run: echo ok\n",
+			fieldPath: "steps[0].identity",
+			message:   `step "load": connection "api": identity takes only an identity connection, not one of the provider oauth2`,
+		},
+		{
+			name:      "MissingInSecretIdentity",
+			spec:      "secrets:\n  - name: TOKEN\n    provider: aws\n    key: etl/token\n    options: {identity: absent}\nsteps:\n  - run: echo ok\n",
+			fieldPath: "secrets[0].options.identity",
+			message:   `secret "TOKEN": connection "absent" is not in namespace "default"; a run fails before its first step`,
 		},
 		{
 			// The spec lowercases the address, but the path names the key
@@ -190,6 +226,24 @@ func TestEditorRequireConnections(t *testing.T) {
 	require.Len(t, issues, 1)
 	assert.Equal(t, api.ValidationIssueSeverityWarning, issues[0].Severity)
 	assert.Contains(t, issues[0].Message, `step "review": field 'with.connection': connection_required`)
+}
+
+// dagu_change refuses the steps on which the editor warns, as dagu validate
+// does.
+func TestMCPChangeRequireConnections(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t, test.WithConfigMutator(func(c *config.Config) { c.AI.RequireConnections = true }))
+	output, failed := callMCP(t, connectMCP(t, server, ""), "dagu_change", map[string]any{
+		"mode": "apply", "name": "review",
+		"spec": "steps:\n  - id: review\n    action: harness.run\n    with: {provider: claude, prompt: Review.}\n",
+	})
+	require.False(t, failed, output)
+	assert.Equal(t, false, output["valid"])
+	assert.Equal(t, false, output["applied"])
+	errs, _ := output["errors"].([]any)
+	require.Len(t, errs, 1)
+	assert.Contains(t, errs[0], `step "review": field 'with.connection': connection_required`)
+	assert.NoFileExists(t, filepath.Join(server.Config.Paths.DAGsDir, "review.yaml"))
 }
 
 // The editor checks the model connections of a chat.completion step as a run

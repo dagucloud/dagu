@@ -4,17 +4,28 @@
 package intg_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -617,4 +628,191 @@ steps:
 	require.Contains(t, runLog, "Failed to execute dag-run")
 	require.Contains(t, runLog, "postgres://app:*******@db")
 	require.NotContains(t, runLog, secretValue)
+}
+
+// A secret can hold text that looks like a reference. DAG-level and step
+// fields get it unchanged, so a login succeeds and its text stays masked.
+func TestSecretHoldsDollarSign(t *testing.T) {
+	const password = "pa$SUFFIX"
+	server := harness.StartSSHServer(t, harness.SSHServerOptions{User: "deploy", Password: password})
+	var authorization atomic.Value
+	collector := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		authorization.Store(r.Header.Get("Authorization"))
+	}))
+	t.Cleanup(collector.Close)
+	th := test.SetupCommand(t)
+	th.CreateDAGFile(t, "dollar_secret.yaml", `
+env:
+  - SUFFIX: expanded
+secrets:
+  - name: PASSWORD
+    provider: file
+    key: '`+th.TempFile(t, "dollar-secret.txt", []byte(password))+`'
+ssh:
+  user: deploy
+  host: 127.0.0.1
+  port: "`+server.Port+`"
+  password: ${PASSWORD}
+  strict_host_key: false
+otel:
+  enabled: true
+  endpoint: `+collector.URL+`/v1/traces
+  headers:
+    Authorization: Bearer ${PASSWORD}
+steps:
+  - action: log.write
+    with:
+      message: password ${PASSWORD}
+  - action: ssh.run
+    with:
+      command: "true"
+`)
+	err := th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", "dollar_secret"}})
+	assert.NoError(t, err)
+	assert.Len(t, server.Commands(), 1)
+	assert.Equal(t, "Bearer "+password, authorization.Load())
+
+	logs := readLogs(t, th.Config.Paths.LogDir)
+	assert.Contains(t, logs, "password *******")
+	assert.NotContains(t, logs, "paexpanded")
+}
+
+// The DAG's env copies a secret unchanged, whether a profile gives the secret
+// to every run or the load reads the process variable of an env secret.
+func TestCopiedSecretHoldsDollarSign(t *testing.T) {
+	const password = "pa$SUFFIX"
+	t.Setenv("HOST_PASSWORD", password)
+	t.Setenv("OTHER_PASSWORD", "other")
+	resolver := defaultProfile{
+		Variables: map[string]string{"SUFFIX": "expanded"},
+		Secrets:   map[string]string{"PASSWORD": password},
+		Entries: []profile.ResolvedEntry{
+			{Key: "SUFFIX", Kind: profile.EntryKindVariable},
+			{Key: "PASSWORD", Kind: profile.EntryKindSecret},
+		},
+	}
+	tests := map[string]struct {
+		copied  string
+		secrets string
+	}{
+		"DefaultProfile": {copied: "PASSWORD", secrets: `[]`},
+		// The DAG env resolves before the DAG's secrets, so it copies the default.
+		"HiddenDefaultProfile": {copied: "PASSWORD", secrets: `[{name: PASSWORD, provider: env, key: OTHER_PASSWORD}]`},
+		"ProcessVariable":      {copied: "HOST_PASSWORD", secrets: `[{name: HOST_PASSWORD, provider: env, key: HOST_PASSWORD}]`},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			th := test.Setup(t)
+			dag := th.DAG(t, `
+env:
+  - SUFFIX: expanded
+  - COPY: ${`+tt.copied+`}
+  - NESTED: again ${COPY}
+secrets: `+tt.secrets+`
+steps:
+  - action: log.write
+    with:
+      message: copy ${COPY} ${NESTED}
+`)
+			dag.Agent(test.WithAgentOptions(agent.Options{ProfileResolver: resolver})).RunSuccess(t)
+
+			logs := readLogs(t, th.Config.Paths.LogDir)
+			require.Contains(t, logs, "copy ******* again *******")
+			require.NotContains(t, logs, "paexpanded")
+		})
+	}
+}
+
+// The status of a run holds a secret that a step passes to a child only masked.
+// A retry gives the child the real value, and finds the child again by its ID.
+func TestSecretMaskedInChildParams(t *testing.T) {
+	const value = "s3cret-value"
+	for name, tc := range map[string]struct {
+		step     string
+		children int
+		newRuns  bool // A repeated call starts a new child run each time.
+	}{
+		"Call":     {children: 1},
+		"Parallel": {step: "parallel: {items: ['${DB_PW}', plain], max_concurrent: 1}", children: 2},
+		"Repeat":   {step: "repeat_policy: {repeat: while, exit_code: [1], limit: 2, interval_sec: 0}", children: 2, newRuns: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			th := test.SetupCommand(t)
+			t.Setenv("DB_PW", value)
+			seen := filepath.Join(t.TempDir(), "seen")
+			child := test.ForOS(
+				fmt.Sprintf("echo \"$PW\" >> %s\nexit 1", test.PosixQuote(test.ShellPath(seen))),
+				fmt.Sprintf("Add-Content -Path %s -Value $env:PW\nexit 1", test.PowerShellQuote(seen)),
+			)
+			th.CreateDAGFile(t, "pass_secret.yaml", fmt.Sprintf(`secrets: [{name: DB_PW, provider: env, key: DB_PW}]
+steps:
+  - name: call
+    action: dag.run
+    with: {dag: child, params: {PW: "${DB_PW}"}}
+    %s
+---
+name: child
+params: [{name: PW, default: ""}]
+steps:
+  - name: show
+    run: |
+%s
+    with:
+      shell: %s
+`, tc.step, indentTestScript(child, 6), test.ForOS("sh", "powershell")))
+
+			dagRunID := uuid.Must(uuid.NewV7()).String()
+			childIDs := func() []string {
+				attempt, err := th.DAGRunRepository.FindAttempt(th.Context, ir.NewDAGRunRef("pass_secret", dagRunID))
+				require.NoError(t, err)
+				status, err := attempt.ReadStatus(th.Context)
+				require.NoError(t, err)
+				stored, err := json.Marshal(status)
+				require.NoError(t, err)
+				require.NotContains(t, string(stored), value)
+
+				runs := slices.Concat(status.Nodes[0].SubRunsRepeated, status.Nodes[0].SubRuns)
+				ids := make([]string, len(runs))
+				for i, run := range runs {
+					require.Contains(t, run.Params, "*******")
+					ids[i] = run.DAGRunID
+				}
+				return ids
+			}
+
+			require.Error(t, th.RunCommandWithError(t, cmd.Start(), test.CmdTest{Args: []string{"start", "--run-id", dagRunID, "pass_secret"}}))
+			started := childIDs()
+			require.Len(t, started, tc.children)
+			require.Error(t, th.RunCommandWithError(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id", dagRunID, "pass_secret"}}))
+			if retried := childIDs(); !tc.newRuns {
+				require.Equal(t, started, retried)
+			}
+
+			data, err := os.ReadFile(seen)
+			require.NoError(t, err)
+			require.Equal(t, slices.Repeat([]string{value}, 2*tc.children), strings.Fields(string(data)))
+		})
+	}
+}
+
+// defaultProfile gives every run its values.
+type defaultProfile profile.Resolved
+
+func (p defaultProfile) ResolveRuntime(context.Context, profile.RuntimeRequest) (*profile.RuntimeResolved, error) {
+	return &profile.RuntimeResolved{Defaults: (*profile.Resolved)(&p)}, nil
+}
+
+// readLogs returns the text of every log file of the runs.
+func readLogs(t *testing.T, logDir string) string {
+	t.Helper()
+	var logs strings.Builder
+	require.NoError(t, filepath.WalkDir(logDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		logs.Write(data)
+		return err
+	}))
+	return logs.String()
 }

@@ -136,9 +136,11 @@ type conversation struct {
 type headRecord struct {
 	Turns int `json:"turns"`
 	// TurnsSize is the length of turns.jsonl that the kept turns fill.
-	TurnsSize int64              `json:"turnsSize"`
-	Active    *dagrun.ActiveTurn `json:"active,omitempty"`
-	Files     []fileRecord       `json:"files,omitempty"`
+	TurnsSize int64 `json:"turnsSize"`
+	// LastTurnID is the ID of the last kept turn.
+	LastTurnID string             `json:"lastTurnId,omitempty"`
+	Active     *dagrun.ActiveTurn `json:"active,omitempty"`
+	Files      []fileRecord       `json:"files,omitempty"`
 }
 
 // fileRecord is a file of the conversation at the head.
@@ -277,6 +279,9 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 		return dagrun.ConversationHead{}, err
 	}
 	if !head.isActive(req.TurnID) {
+		if req.TurnID != "" && head.LastTurnID == req.TurnID {
+			return head.public(), nil
+		}
 		return dagrun.ConversationHead{}, c.notActive(req.TurnID)
 	}
 
@@ -297,6 +302,7 @@ func (c *conversation) KeepTurn(ctx context.Context, req dagrun.KeepTurnRequest)
 
 	next := head
 	next.Turns = w.number
+	next.LastTurnID = head.Active.ID
 	next.Active = nil
 	next.Files, err = w.write(head.Files, req.Files)
 	if err == nil {
@@ -752,7 +758,7 @@ func (h headRecord) activeID() string {
 }
 
 func (h headRecord) public() dagrun.ConversationHead {
-	head := dagrun.ConversationHead{Turns: h.Turns, Active: h.Active}
+	head := dagrun.ConversationHead{Turns: h.Turns, LastTurnID: h.LastTurnID, Active: h.Active}
 	for _, rec := range h.Files {
 		head.Files = append(head.Files, rec.public())
 	}

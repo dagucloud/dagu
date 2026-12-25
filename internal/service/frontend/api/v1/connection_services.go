@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -42,9 +43,10 @@ func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionP
 	resp.Providers = []api.ConnectionProvider{}
 	for _, provider := range connection.Providers() {
 		p := toConnectionProvider(provider, a.connectEngine.Guide(provider))
-		// A model connection holds a key and signs in no one, so every
-		// server with connections creates one.
-		p.Available = new(provider.HoldsModelKey() || slices.Contains(available, provider))
+		// A model connection holds a key, and an identity connection its
+		// settings. Neither signs anyone in, so every server with
+		// connections creates one.
+		p.Available = new(provider.HoldsModelKey() || provider.WorkloadIdentity() || slices.Contains(available, provider))
 		resp.Providers = append(resp.Providers, p)
 	}
 	return resp, nil
@@ -91,7 +93,8 @@ func (a *API) StoredConnectionTools(ctx context.Context, name string) ([]api.Con
 
 // TestConnection probes each of a connection's services with its live
 // token, or a static mcp connection's server with its stored credential. A
-// model connection reads its models instead.
+// model connection reads its models instead. An identity connection is refused,
+// since TestIdentity tests it.
 func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequestObject) (api.TestConnectionResponseObject, error) {
 	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanWrite)
 	if err != nil {
@@ -99,6 +102,10 @@ func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequ
 	}
 	if conn.Provider.HoldsModelKey() {
 		return a.testModelConnection(ctx, conn)
+	}
+	if conn.Provider.WorkloadIdentity() {
+		return nil, badConnectionRequest(fmt.Sprintf(
+			"Connection %q is an identity connection. Test it for a DAG with 'dagu identity test <dag> --identity %s'", conn.Name, conn.Name))
 	}
 	probes, err := a.connectEngine.Test(ctx, conn)
 	if err != nil {
@@ -184,6 +191,9 @@ func toConnectionProvider(provider connection.Provider, guide connect.Guide) api
 	}
 	if provider.HoldsModelKey() {
 		resp.ModelPresets = new(toModelPresets(connection.ModelPresets()))
+	}
+	if provider.WorkloadIdentity() {
+		resp.IdentityFields = new(toIdentityFields(provider))
 	}
 	return resp
 }

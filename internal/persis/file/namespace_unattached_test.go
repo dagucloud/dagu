@@ -58,7 +58,7 @@ func TestDeleteUnattached(t *testing.T) {
 	record := namespacerecord.Record{ID: "an-older-id", Name: "intraday"}
 	f.cfg.Paths.Explicit.LogDir = true
 	inData := filepath.Join(f.cfg.Paths.DataDir, "namespaces", "intraday")
-	setApart := filepath.Join(f.cfg.Paths.LogDir, ".namespaces", "intraday")
+	setApart := filepath.Join(f.cfg.Paths.LogDir, "namespaces", "intraday")
 	for _, dir := range []string{inData, setApart} {
 		require.NoError(t, namespacerecord.Write(dir, record))
 		writeFile(t, filepath.Join(dir, "run.log"))
@@ -87,7 +87,7 @@ func TestDeleteUnattached(t *testing.T) {
 	require.NoError(t, os.MkdirAll(defaults.LogDir, 0o750))
 	defaultLogs, err := filepath.EvalSymlinks(defaults.LogDir)
 	require.NoError(t, err)
-	linked := filepath.Join(defaultLogs, ".namespaces", "weather")
+	linked := filepath.Join(defaultLogs, "namespaces", "weather")
 	writeFile(t, filepath.Join(linked, "run.log"))
 	weather, err := f.cfg.NamespacePaths("weather")
 	require.NoError(t, err)

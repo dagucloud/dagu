@@ -1,0 +1,11 @@
+identity:
+  aws: arn:aws:iam::111122223333:role/dagu-backup
+steps:
+  - id: upload
+    action: s3.upload
+    with:
+      bucket: example-backups
+      key: app.dump
+      source: app.dump
+      access_key_id: ${KEY_ID}
+      secret_access_key: ${KEY}

@@ -62,6 +62,10 @@ type GetLatestStatusFunc func(ctx context.Context, dag *ir.DAG) (ir.DAGRunStatus
 // IsSuspendedFunc checks whether a DAG is currently suspended.
 type IsSuspendedFunc func(ctx context.Context, dagName string) (bool, error)
 
+// SuspensionSnapshotFunc reads the suspensions once and returns a check that
+// answers as an IsSuspendedFunc would at that read.
+type SuspensionSnapshotFunc func(ctx context.Context) (IsSuspendedFunc, error)
+
 // StopFunc stops a running DAG.
 type StopFunc func(ctx context.Context, dag *ir.DAG) error
 
@@ -105,6 +109,9 @@ type TickPlannerConfig struct {
 	Events          <-chan DAGChangeEvent
 	ProfileResolver DAGProfileResolver
 
+	// SuspensionSnapshot decides the suspension of every DAG of a tick from
+	// one read. Nil checks each DAG with IsSuspended.
+	SuspensionSnapshot SuspensionSnapshotFunc
 	// QueuesEnabled indicates whether the queue subsystem is active.
 	// When false, catchup buffers are not populated.
 	QueuesEnabled bool
@@ -833,6 +840,7 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 	tp.entryMu.Lock()
 	defer tp.entryMu.Unlock()
 
+	tickSuspended := tp.tickSuspension(ctx)
 	var candidates []PlannedRun
 
 	for _, snapshot := range snapshots {
@@ -842,8 +850,14 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 			continue
 		}
 		// Suspension is keyed by the persisted definition identity. A
-		// suspension or a pause holds every schedule of the DAG.
-		suspended, err := isFlagSuspended(ctx, tp.cfg.IsSuspended, suspendFlagName(nil, entry.DAG, entry.DefinitionID))
+		// suspension or a pause holds every schedule of the DAG. Stop and
+		// restart runs start with no check of their own, so a DAG with one
+		// due is checked now.
+		isSuspended := tickSuspended
+		if active, ok := activeByDAG[dagName]; ok && anyScheduleDue(now.In(tp.cfg.Location), active.stop, active.restart) {
+			isSuspended = tp.cfg.IsSuspended
+		}
+		suspended, err := isFlagSuspended(ctx, isSuspended, suspendFlagName(nil, entry.DAG, entry.DefinitionID))
 		if err != nil {
 			logger.Error(ctx, "Failed to check DAG suspension; skipping this cycle",
 				tag.DAG(dagName), tag.Error(err))
@@ -1039,6 +1053,33 @@ func (tp *TickPlanner) Plan(ctx context.Context, now time.Time) []PlannedRun {
 
 	tp.lastPlanResult = candidates
 	return candidates
+}
+
+// tickSuspension returns the check that decides the suspension of the DAGs
+// of one tick: one read of them all, or the check of each DAG when that read
+// fails.
+func (tp *TickPlanner) tickSuspension(ctx context.Context) IsSuspendedFunc {
+	if tp.cfg.SuspensionSnapshot == nil {
+		return tp.cfg.IsSuspended
+	}
+	isSuspended, err := tp.cfg.SuspensionSnapshot(ctx)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read the suspension of all DAGs; checking each DAG", tag.Error(err))
+		return tp.cfg.IsSuspended
+	}
+	return isSuspended
+}
+
+// anyScheduleDue reports whether a schedule of lists is due at evalTime.
+func anyScheduleDue(evalTime time.Time, lists ...[]ir.Schedule) bool {
+	for _, schedules := range lists {
+		for _, schedule := range schedules {
+			if _, due := scheduleDueAt(schedule, evalTime); due {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dueStops returns a stop run for each schedule in stops that is due at

@@ -67,9 +67,8 @@ var (
 		usage:         "Let the operation send the write of this signature, in a session whose write gate records; repeat for more",
 	}
 	sessionPersonFlag = commandLineFlag{
-		name:   "person",
-		isBool: true,
-		usage:  "A person holds the browser: send the writes they make, still reporting each",
+		name:  "person",
+		usage: "Page target a person holds: send the writes that page makes, still reporting each",
 	}
 	sessionGuardFlag = commandLineFlag{
 		name:   "guard",
@@ -210,14 +209,19 @@ Examples:
 
 func browserSessionGateCommand() *cobra.Command {
 	return NewCommand(&cobra.Command{
-		Use:   "gate (--person | --guard) <session ID>",
+		Use:   "gate (--person <page target> | --guard) <session ID>",
 		Short: "Tell a session's write gate who holds the browser",
-		Long: `Tell the session's write gate that a person holds the browser, with --person,
-or hands it back, with --guard. While a person holds it, the gate sends the
-writes the page makes and still reports each with the next command.
+		Long: `Tell the session's write gate that a person holds the browser, with --person
+naming the page target they hold, or hands it back, with --guard. While a
+person holds a page, the gate sends the writes that page makes and still
+reports each with the next command; writes its frames, other pages and
+service workers make stay held.
+
+The page target is the id the session's cdp_url lists for the page under
+/json/list.
 
 Examples:
-  dagu browser session gate --person ab2cd3ef4g
+  dagu browser session gate --person 6B4E2A9C7D1F ab2cd3ef4g
   dagu browser session gate --guard ab2cd3ef4g
 `,
 		Args: cobra.ExactArgs(1),
@@ -226,9 +230,9 @@ Examples:
 
 func runBrowserSessionGate(ctx *Context, args []string) error {
 	flags := ctx.Command.Flags()
-	person, _ := flags.GetBool(sessionPersonFlag.name)
+	person, _ := flags.GetString(sessionPersonFlag.name)
 	guard, _ := flags.GetBool(sessionGuardFlag.name)
-	if person == guard {
+	if (person != "") == guard {
 		return writeSessionError(ctx, invalidSessionInput("give one of --person or --guard"))
 	}
 	result, err := browser.NewSessions().Gate(ctx, browser.GateRequest{ID: args[0], Person: person})

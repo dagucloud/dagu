@@ -938,6 +938,22 @@ func (s *Sessions) Do(ctx context.Context, req DoRequest) (DoResult, error) {
 	return result, nil
 }
 
+// cutSessionTree keeps at most maxSessionTreeChars runes. len counts bytes,
+// so a byte slice can split a character and drop text that still fits.
+func cutSessionTree(tree string) (string, bool) {
+	if len(tree) <= maxSessionTreeChars {
+		return tree, false
+	}
+	n := 0
+	for i := range tree {
+		if n == maxSessionTreeChars {
+			return tree[:i], true
+		}
+		n++
+	}
+	return tree, false
+}
+
 // Describe reports what a session's page shows, without asking a model.
 func (s *Sessions) Describe(ctx context.Context, req DescribeRequest) (DescribeResult, error) {
 	if req.Screenshot != "" && !agentstep.ScreenshotNamePattern.MatchString(req.Screenshot) {
@@ -972,12 +988,12 @@ func (s *Sessions) Describe(ctx context.Context, req DescribeRequest) (DescribeR
 	}
 	result.URL, result.Title = masker.MaskString(snap.URL), masker.MaskString(snap.Title)
 	if req.Tree {
-		tree := snap.Tree
-		if len(tree) > maxSessionTreeChars {
-			tree = tree[:maxSessionTreeChars]
+		// Masking before the cut hides a secret that the cut would split.
+		tree, cut := cutSessionTree(masker.MaskString(snap.Tree))
+		if cut {
 			warnings = append(warnings, fmt.Sprintf("the tree is cut at %d characters", maxSessionTreeChars))
 		}
-		result.Tree = masker.MaskString(tree)
+		result.Tree = tree
 	} else {
 		text, truncated, matches := renderOutline(snap, outlineOptions{Find: req.Find, MaxChars: cmp.Or(req.MaxChars, DefaultDescribeChars)})
 		result.Outline, result.OutlineTruncated = masker.MaskString(text), truncated
@@ -1010,24 +1026,25 @@ func (s *Sessions) Describe(ctx context.Context, req DescribeRequest) (DescribeR
 // GateRequest tells a session's write gate who holds the browser.
 type GateRequest struct {
 	ID string
-	// Person reports that a person holds the browser, whose writes the
-	// gate sends; false hands it back to the gate's mode.
-	Person bool
+	// Person names the page target a person holds, whose writes the gate
+	// sends; empty hands the browser back to the gate's mode.
+	Person string
 }
 
 // GateResult reports a session's write gate.
 type GateResult struct {
 	ID        string `json:"id"`
 	WriteGate string `json:"write_gate"`
-	// Person reports that the gate sends the browser's writes, which a
-	// person makes.
+	// Person reports that a person holds a page, whose writes the gate
+	// sends.
 	Person       bool      `json:"person"`
 	IdleDeadline time.Time `json:"idle_deadline"`
 }
 
-// Gate tells the session's write gate whether a person holds the browser.
-// The gate then sends every write, still reporting each; it never stops
-// deciding, since a request it does not pause is never seen.
+// Gate tells the session's write gate who holds the browser: the person
+// holding the page target named, whose writes the gate then sends. The gate
+// still decides and reports every write, since a request it does not pause
+// is never seen.
 func (s *Sessions) Gate(ctx context.Context, req GateRequest) (GateResult, error) {
 	use, err := s.use(ctx, req.ID)
 	if err != nil {
@@ -1045,12 +1062,13 @@ func (s *Sessions) Gate(ctx context.Context, req GateRequest) (GateResult, error
 		return GateResult{}, err
 	}
 	state := use.state
-	state.Person = req.Person
+	person := req.Person != ""
+	state.Person = person
 	deadline := s.now().Add(state.idleTimeout())
 	if err := use.park(ctx, state, deadline); err != nil {
 		return GateResult{}, err
 	}
-	return GateResult{ID: req.ID, WriteGate: state.WriteGate, Person: req.Person, IdleDeadline: deadline}, nil
+	return GateResult{ID: req.ID, WriteGate: state.WriteGate, Person: person, IdleDeadline: deadline}, nil
 }
 
 // CloseRequest closes a session.

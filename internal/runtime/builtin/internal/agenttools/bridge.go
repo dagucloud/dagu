@@ -20,6 +20,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	llmpkg "github.com/dagucloud/dagu/v2/internal/llm"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -53,7 +54,8 @@ type BridgeOptions struct {
 	MaxToolCalls int
 	// Secrets are the values that a result and the arguments of a call must
 	// not hold, such as the secrets of the run and the secrets of the relay
-	// and of the MCP gateway of the attempt. The bridge adds its own secret.
+	// and of the MCP gateway of the attempt. The bridge adds its own secret
+	// and the tokens of the step's identities.
 	Secrets []string
 	// DAGRunID and Step name what the secret is bound to, for the log.
 	DAGRunID string
@@ -138,6 +140,7 @@ func StartBridge(ctx context.Context, opts BridgeOptions) (*Bridge, error) {
 		serving:        1,
 		log:            opts.Calls,
 	}
+	runtime.GetEnv(ctx).Identity.MaskTokens(b.masker)
 	b.turn = sync.NewCond(&b.mu)
 	b.server = mcpsdk.NewServer(&mcpsdk.Implementation{Name: agentcli.BridgeServer, Version: "v1"}, nil)
 	b.server.AddReceivingMiddleware(b.routeCalls)

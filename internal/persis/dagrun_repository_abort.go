@@ -8,57 +8,27 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
-	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// AbortWaitingRun ends a waiting root DAG-run at stoppedAt without starting an
-// attempt. Its waiting steps end aborted, as do the waiting sub-DAG-runs those
-// steps wait on. It fails with dagrun.ErrWaitingAbortStateChanged, changing
-// nothing, when the run has left the waiting checkpoint that status describes.
-func (r *DAGRunRepository) AbortWaitingRun(ctx context.Context, status *ir.DAGRunStatus, stoppedAt time.Time) error {
-	if status == nil || status.Status != ir.Waiting {
-		return dagrun.ErrWaitingAbortStateChanged
-	}
-	if !status.Parent.Zero() {
-		return dagrun.ErrWaitingAbortNotRoot
-	}
-	root := status.DAGRun()
-	finishedAt := stringutil.FormatTime(stoppedAt)
+// abortWaitingSubRuns ends the waiting sub-DAG-runs of a root that a stop ended
+// while it waited, deepest first. They end after the root: a sub-DAG-run of a
+// root that is no longer waiting cannot resume, so a failure to end one does
+// not undo the stop. A sub-DAG-run that left its checkpoint meanwhile is left
+// to the action that moved it.
+func (r *DAGRunRepository) abortWaitingSubRuns(ctx context.Context, status *ir.DAGRunStatus) {
 	abort := func(latest *ir.DAGRunStatus) error {
-		dagrun.AbortWaiting(latest, finishedAt)
+		dagrun.AbortWaiting(latest, status.FinishedAt)
 		return nil
 	}
-
-	latest, swapped, err := r.CompareAndSwapLatestAttemptStatus(
-		ctx, root, status.AttemptID, ir.Waiting, abort, DAGRunCompareAndSwapOptions{},
-	)
-	if err != nil {
-		return fmt.Errorf("stop waiting dag-run %s: %w", root, err)
-	}
-	if !swapped {
-		if latest == nil {
-			return dagrun.ErrWaitingAbortStateChanged
-		}
-		return fmt.Errorf("%w (status: %s)", dagrun.ErrWaitingAbortStateChanged, latest.Status)
-	}
-
-	// Sub-DAG-runs end after the root: a sub-DAG-run of a root that is no
-	// longer waiting cannot resume, so a failure to end one does not undo the
-	// stop.
-	r.abortWaitingSubRuns(ctx, root, latest, abort, map[string]struct{}{})
-	return nil
+	r.abortWaitingSubRunsOf(ctx, status.DAGRun(), status, abort, map[string]struct{}{})
 }
 
-// abortWaitingSubRuns ends the waiting sub-DAG-runs of the waiting steps of
-// parent, deepest first. A sub-DAG-run that left its checkpoint meanwhile is
-// left to the action that moved it.
-func (r *DAGRunRepository) abortWaitingSubRuns(
+func (r *DAGRunRepository) abortWaitingSubRunsOf(
 	ctx context.Context,
 	root ir.DAGRunRef,
 	parent *ir.DAGRunStatus,
@@ -106,7 +76,7 @@ func (r *DAGRunRepository) abortWaitingSubRun(
 	if status.Status != ir.Waiting {
 		return nil
 	}
-	r.abortWaitingSubRuns(ctx, root, status, abort, seen)
+	r.abortWaitingSubRunsOf(ctx, root, status, abort, seen)
 	if _, _, err := r.CompareAndSwapLatestAttemptStatus(
 		ctx, status.DAGRun(), status.AttemptID, ir.Waiting, abort,
 		DAGRunCompareAndSwapOptions{RootDAGRun: root},

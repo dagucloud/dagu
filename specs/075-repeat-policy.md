@@ -72,6 +72,17 @@ Rules:
 - Without `limit`, an `until` step whose condition stays not met repeats until
   the run is aborted or times out.
 
+### Policy That Never Repeats
+
+Rules:
+
+- A policy with settings but no `repeat`, `condition`, or `exit_code` never
+  repeats the step. `dagu validate` accepts it with a warning that names the
+  step and the missing keys.
+- Such a policy with `repeat: false` gives no warning, since it asks for no
+  repetition. An empty policy gives none either, since it clears the one of
+  `defaults`.
+
 ### Repeat Condition Checking
 
 Rules:
@@ -185,4 +196,5 @@ the failed run's output.
 ## Conformance
 
 `conformance/spec075_repeat_policy/` checks the status effects of the repeat
-decision and the failed check output a harness step gets.
+decision, the failed check output a harness step gets, and the warning about
+a policy that never repeats.

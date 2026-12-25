@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -54,6 +55,12 @@ func init() {
 			BridgeMissed:  bridgeUnreached,
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
+		},
+		Sandbox: &Sandbox{
+			Unattended:  map[string]any{"yolo": true},
+			Permission:  Refusal{"yolo", "approvalmode", "allowedtools"},
+			NotSignedIn: "Please set an Auth method",
+			KeyEnv:      "GEMINI_API_KEY",
 		},
 	})
 }
@@ -275,7 +282,7 @@ func geminiCommand(in Input) (Command, error) {
 		}
 	}
 	return Command{
-		Args: []string{"--output-format", "stream-json", "--" + geminiSkipTrustFlag, "--model", in.Model},
+		Args: append(slices.Clone(in.Args), "--output-format", "stream-json", "--"+geminiSkipTrustFlag, "--model", in.Model),
 		Env: []string{
 			geminiHomeEnv + "=" + filepath.Join(in.ConfigDir, geminiAgentHome),
 			// No .env file replaces the system prompt of the CLI.

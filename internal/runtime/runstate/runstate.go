@@ -7,6 +7,7 @@ package runstate
 import (
 	"context"
 
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
@@ -35,7 +36,11 @@ type Attempt interface {
 	ReadStatus(ctx context.Context) (*ir.DAGRunStatus, error)
 	ReadOutputs(ctx context.Context) (*ir.DAGRunOutputs, error)
 	RequestCancel(ctx context.Context) error
-	CancelRequested(ctx context.Context) (bool, error)
+	// Commands reports whether the run has to stop, and returns the other
+	// commands in its control log.
+	Commands(ctx context.Context) (stop bool, commands []dagrun.Command, err error)
+	// RemoveCommands deletes commands whose answers are saved.
+	RemoveCommands(ctx context.Context, commands []dagrun.Command) error
 	ReadStepMessages(ctx context.Context, stepName string) ([]ir.LLMMessage, error)
 	WriteStepMessages(ctx context.Context, stepName string, messages []ir.LLMMessage) error
 	MaterializeWorkDir(ctx context.Context) (string, error)

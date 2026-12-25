@@ -1,0 +1,4 @@
+steps:
+  - id: load
+    identity: [{oidc: "https://a.example.com"}, {oidc: "https://b.example.com"}]
+    run: ./load.sh

@@ -265,7 +265,7 @@ func carriedSteps(dag *ir.DAG, profile string, reused []ir.ReusedInput, sel Step
 		}
 		if current == nil {
 			var err error
-			if current, err = newFingerprint(dag, strings.Join(dag.Params, " "), profile); err != nil {
+			if current, err = newRunFingerprint(dag, profile); err != nil {
 				return nil, err
 			}
 		}
@@ -295,7 +295,7 @@ func carriedSteps(dag *ir.DAG, profile string, reused []ir.ReusedInput, sel Step
 		}
 		// A run that kept no list of its parameters cannot name them.
 		if slices.Contains(changes, ir.StepChangeParams) && (len(run.ParamsList) > 0 || run.Params == "") {
-			step.ChangedParams = changedParams(dag.Params, run.ParamsList)
+			step.ChangedParams = changedParams(dag, run.ParamsList)
 		}
 		carried = append(carried, step)
 	}

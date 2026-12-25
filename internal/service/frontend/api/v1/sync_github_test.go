@@ -240,7 +240,7 @@ func newGitHubSyncAPI(t *testing.T, namespaces bool) (*API, connection.Store) {
 	a.connectEngine = engine
 	var opts []runtime.ManagerOption
 	if namespaces {
-		opts = append(opts, runtime.WithManagerNamespace(namespace.DefaultName))
+		opts = append(opts, runtime.WithManagerNamespace(namespace.Namespace{Name: namespace.DefaultName}))
 	}
 	a.dagRunMgr = runtime.NewManager(nil, nil, cfg, opts...)
 	a.cloud = cloudconn.New(func() (license.CloudCredentials, bool) {

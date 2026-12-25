@@ -42,6 +42,9 @@ func (c *connectionCLI) rotate(ctx context.Context, name string, fromStdin bool)
 	if err != nil {
 		return err
 	}
+	if conn.Grant == api.ConnectionGrantWorkloadIdentity {
+		return c.identityHasNoAccount(conn)
+	}
 	if conn.Provider != api.ConnectionProviderNameModel {
 		return fmt.Errorf("connection %s is a %s connection, which holds no API key; sign its account in again with '%s'",
 			conn.Name, conn.Provider, c.command("reconnect", conn.Name))

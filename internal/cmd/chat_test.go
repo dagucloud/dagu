@@ -11,14 +11,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/chatstep"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	fileproc "github.com/dagucloud/dagu/v2/internal/persis/file/proc"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -49,6 +54,7 @@ func TestChatSend(t *testing.T) {
 	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes())
 	f.writeMessages(t, chatTestRoot, ir.DAGRunRef{}, "reply 1")
 	f.onRun = func(launcher.CmdSpec) {
+		assert.Len(t, f.watches(t), 1, "a watch guards the message until the retry exits")
 		node := f.node(t, chatTestRoot, ir.DAGRunRef{})
 		require.NotNil(t, node.Chat.PendingMessage())
 		assert.Equal(t, "Take plan B.", node.Chat.PendingMessage().Content)
@@ -58,13 +64,42 @@ func TestChatSend(t *testing.T) {
 
 	require.NoError(t, runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Take plan B."}, f.deps()))
 
+	assert.Empty(t, f.watches(t))
 	require.Len(t, f.specs, 1)
 	assert.Contains(t, f.specs[0].Args, "--run-id=run-1")
 	assert.Equal(t, "assistant:\nreply 2\n\nStep plan waits for a message.\n", f.output.String())
 }
 
-// A message to a chat step of a sub DAG-run resumes the sub DAG-run.
-// Ending its chat resumes the root through the step that called it.
+// send prints the reply of a turn of an ask_user step that asked nothing,
+// which ended the conversation.
+func TestChatSendAskUserEnds(t *testing.T) {
+	t.Parallel()
+	f := newChatFixture(t)
+	nodes := func() []*ir.Node {
+		nodes := chatTestNodes()
+		nodes[0].Step.Chat, nodes[0].Step.AskUser = false, true
+		return nodes
+	}
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, nodes())
+	f.writeMessages(t, chatTestRoot, ir.DAGRunRef{}, "Which database?")
+	f.onRun = func(launcher.CmdSpec) {
+		f.runTurn(t, chatTestRoot, ir.DAGRunRef{}, "Postgres.", "Done.")
+		attempt := f.attempt(t, chatTestRoot, ir.DAGRunRef{})
+		status, err := attempt.ReadStatusUncached(t.Context())
+		require.NoError(t, err)
+		status.Status = ir.Succeeded
+		status.Nodes = nodes()
+		status.Nodes[0].Status = ir.NodeSucceeded
+		status.Nodes[0].Chat = &ir.NodeChat{EndedAt: "2026-12-20T00:00:00Z"}
+		writeChatStatus(t, attempt, *status)
+	}
+
+	require.NoError(t, runChatSend(f.context(t, chatSendCommand(), ""), []string{"deploy", "Postgres."}, f.deps()))
+	assert.Equal(t, "assistant:\nDone.\n\nThe chat of step plan has ended.\n", f.output.String())
+}
+
+// A message to a chat step of a sub DAG-run, and the end of its chat, resume
+// the root through the step that called it.
 func TestChatSubDAGRun(t *testing.T) {
 	t.Parallel()
 	f := newChatFixture(t)
@@ -78,13 +113,19 @@ func TestChatSubDAGRun(t *testing.T) {
 	f.writeMessages(t, chatTestChild, chatTestRoot, "reply 1")
 	f.onRun = func(launcher.CmdSpec) {
 		f.runTurn(t, chatTestChild, chatTestRoot, "Take plan B.", "reply 2")
+		attempt := f.attempt(t, chatTestRoot, ir.DAGRunRef{})
+		root, err := attempt.ReadStatusUncached(t.Context())
+		require.NoError(t, err)
+		root.Status = ir.Waiting
+		writeChatStatus(t, attempt, *root)
 	}
 
 	ctx := f.context(t, chatSendCommand(), chatTestChild.ID)
 	require.NoError(t, runChatSend(ctx, []string{"deploy", "Take plan B."}, f.deps()))
 	require.Len(t, f.specs, 1)
-	assert.Contains(t, f.specs[0].Args, "--run-id=child-1")
-	assert.Contains(t, f.specs[0].Args, "--root="+chatTestRoot.String())
+	assert.Contains(t, f.specs[0].Args, "--run-id=run-1")
+	assert.Contains(t, f.specs[0].Args, "--step=call")
+	assert.Contains(t, f.output.String(), "assistant:\nreply 2\n")
 
 	f.onRun = nil
 	f.output.Reset()
@@ -96,9 +137,64 @@ func TestChatSubDAGRun(t *testing.T) {
 	assert.Equal(t, ir.NodeSucceeded, f.node(t, chatTestChild, chatTestRoot).Status)
 }
 
-// A root that the rules place on a worker cannot resume in the foreground,
-// so ending the chat of its sub DAG-run is refused and leaves the chat open.
+// A root that the rules place on a worker cannot resume in the foreground, so
+// the end of the chat of its sub DAG-run leaves the resume to the scheduler.
+// The command says which worker the DAG-run waits for when none is up, and is
+// refused, with the chat left open, when no scheduler runs.
 func TestChatSubDAGRunOnWorker(t *testing.T) {
+	t.Parallel()
+	const left = "Ended the chat of step plan; the scheduler resumes the DAG-run.\n"
+	for _, tc := range []struct {
+		name        string
+		worker      bool
+		noScheduler bool
+		want        string
+	}{
+		{name: "WorkerUp", worker: true, want: left},
+		{name: "NoWorker", want: left + "The DAG-run waits for a worker with {gpu: true}. No healthy worker matches the required worker selector.\n"},
+		{name: "NoScheduler", noScheduler: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newChatFixture(t)
+			gpu := map[string]string{"gpu": "true"}
+			call := &ir.Node{
+				Step:    ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: chatTestChild.Name}},
+				Status:  ir.NodeWaiting,
+				SubRuns: []ir.SubDAGRun{{DAGRunID: chatTestChild.ID, DAGName: chatTestChild.Name}},
+			}
+			f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, []*ir.Node{call}, func(dag *ir.DAG) { dag.WorkerSelector = gpu })
+			f.writeRun(t, chatTestChild, chatTestRoot, chatTestNodes())
+			ctx := f.context(t, chatEndCommand(), chatTestChild.ID)
+			f.withWorkers(t, ctx, !tc.noScheduler)
+			if tc.worker {
+				require.NoError(t, ctx.Persistence.WorkerHeartbeatStore.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+					WorkerID: "gpu-1", Labels: gpu, LastHeartbeatAt: time.Now().UnixMilli(),
+				}))
+			}
+
+			err := runChatEnd(ctx, []string{"deploy"}, f.deps())
+
+			assert.Empty(t, f.specs)
+			if tc.noScheduler {
+				require.ErrorIs(t, err, queue.ErrNoScheduler)
+				assert.False(t, f.node(t, chatTestChild, chatTestRoot).Chat.Ended())
+				assert.Empty(t, f.watches(t))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, f.output.String())
+			assert.True(t, f.node(t, chatTestChild, chatTestRoot).Chat.Ended())
+			watches := f.watches(t)
+			require.Len(t, watches, 1)
+			assert.False(t, watches[0].Due.After(time.Now()), "the scheduler resumes the DAG-run at once")
+		})
+	}
+}
+
+// A sub DAG-run on a worker of its own needs a worker to resume. While none is
+// up, its root is not run, and the scheduler resumes both later.
+func TestChatSubDAGRunWithoutWorker(t *testing.T) {
 	t.Parallel()
 	f := newChatFixture(t)
 	call := &ir.Node{
@@ -106,18 +202,24 @@ func TestChatSubDAGRunOnWorker(t *testing.T) {
 		Status:  ir.NodeWaiting,
 		SubRuns: []ir.SubDAGRun{{DAGRunID: chatTestChild.ID, DAGName: chatTestChild.Name}},
 	}
-	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, []*ir.Node{call}, func(dag *ir.DAG) {
-		dag.WorkerSelector = map[string]string{"gpu": "true"}
-	})
+	f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, []*ir.Node{call})
 	f.writeRun(t, chatTestChild, chatTestRoot, chatTestNodes())
-	ctx := f.context(t, chatEndCommand(), chatTestChild.ID)
-	ctx.Config.Coordinator.Enabled = true
+	attempt := f.attempt(t, chatTestChild, chatTestRoot)
+	status, err := attempt.ReadStatusUncached(t.Context())
+	require.NoError(t, err)
+	status.ClaimKey = "child-claim"
+	writeChatStatus(t, attempt, *status)
+	ctx := f.context(t, chatSendCommand(), chatTestChild.ID)
+	f.withWorkers(t, ctx, true)
 
-	err := runChatEnd(ctx, []string{"deploy"}, f.deps())
+	require.NoError(t, runChatSend(ctx, []string{"deploy", "Take plan B."}, f.deps()))
 
-	require.ErrorContains(t, err, "runs on a worker")
 	assert.Empty(t, f.specs)
-	assert.False(t, f.node(t, chatTestChild, chatTestRoot).Chat.Ended())
+	assert.Equal(t, "Sent the message to step plan; the scheduler resumes the DAG-run.\nThe DAG-run waits for a worker. No healthy distributed worker is available.\n", f.output.String())
+	assert.NotNil(t, f.node(t, chatTestChild, chatTestRoot).Chat.PendingMessage())
+	watches := f.watches(t)
+	require.Len(t, watches, 1)
+	assert.False(t, watches[0].Due.After(time.Now()))
 }
 
 // dag.enqueue stores its child as a DAG-run of its own. Ending the chat of
@@ -189,6 +291,7 @@ func TestChatSendRetryFails(t *testing.T) {
 	status, err := f.attempt(t, chatTestRoot, ir.DAGRunRef{}).ReadStatus(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, ir.Waiting, status.Status)
+	assert.Empty(t, f.watches(t), "no resume is owed for an undone message")
 }
 
 // A turn that claims the run and fails is not undone: send and end print the
@@ -235,7 +338,8 @@ func TestChatTurnFails(t *testing.T) {
 	}
 }
 
-// A root DAG-run whose queue is configured is queued for resume, not run.
+// A root DAG-run whose queue is configured is queued for resume, not run. A
+// second message is refused until the first has its reply.
 func TestChatSendQueued(t *testing.T) {
 	t.Parallel()
 	f := newChatFixture(t)
@@ -250,7 +354,47 @@ func TestChatSendQueued(t *testing.T) {
 	assert.Empty(t, f.specs)
 	assert.Equal(t, []ir.DAGRunRef{chatTestRoot}, queueStore.enqueued)
 	assert.Equal(t, "Sent the message to step plan; DAG-run queued for resume.\n", f.output.String())
-	require.NotNil(t, f.node(t, chatTestRoot, ir.DAGRunRef{}).Chat.PendingMessage())
+
+	require.ErrorIs(t, runChatSend(ctx, []string{"deploy", "Take plan C."}, f.deps()), chatstep.ErrConflict)
+	message := f.node(t, chatTestRoot, ir.DAGRunRef{}).Chat.PendingMessage()
+	require.NotNil(t, message)
+	assert.Equal(t, "Take plan B.", message.Content)
+}
+
+// A root DAG-run that runs on a worker is queued under the condition that says
+// which worker is missing. Without a scheduler the message is undone.
+func TestChatSendWaitsForWorker(t *testing.T) {
+	t.Parallel()
+	for name, scheduler := range map[string]bool{"Scheduler": true, "NoScheduler": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newChatFixture(t)
+			f.writeRun(t, chatTestRoot, ir.DAGRunRef{}, chatTestNodes(), func(dag *ir.DAG) {
+				dag.WorkerSelector = map[string]string{"gpu": "true"}
+			})
+			ctx := f.context(t, chatSendCommand(), "")
+			f.withWorkers(t, ctx, scheduler)
+			ctx.Persistence.QueueStore = &chatQueueStore{}
+
+			err := runChatSend(ctx, []string{"deploy", "Take plan B."}, f.deps())
+
+			node := f.node(t, chatTestRoot, ir.DAGRunRef{})
+			if !scheduler {
+				require.ErrorIs(t, err, queue.ErrNoScheduler)
+				assert.Equal(t, ir.NodeWaiting, node.Status)
+				assert.Nil(t, node.Chat.PendingMessage())
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, node.Chat.PendingMessage())
+			assert.Contains(t, f.output.String(), "The DAG-run waits for a worker with {gpu: true}.")
+
+			f.output.Reset()
+			show := f.context(t, chatShowCommand(), "")
+			require.NoError(t, runChatShow(show, []string{"deploy"}))
+			assert.Contains(t, f.output.String(), "The DAG-run waits for a worker with {gpu: true}.")
+		})
+	}
 }
 
 type chatQueueStore struct {
@@ -261,6 +405,15 @@ type chatQueueStore struct {
 func (s *chatQueueStore) Enqueue(_ context.Context, _ string, _ queue.QueuePriority, ref ir.DAGRunRef) error {
 	s.enqueued = append(s.enqueued, ref)
 	return nil
+}
+
+type chatServiceRegistry struct {
+	serviceregistry.ServiceRegistry
+	members []serviceregistry.HostInfo
+}
+
+func (r chatServiceRegistry) GetServiceMembers(context.Context, serviceregistry.ServiceName) ([]serviceregistry.HostInfo, error) {
+	return r.members, nil
 }
 
 type chatFixture struct {
@@ -276,7 +429,9 @@ type chatFixture struct {
 func newChatFixture(t *testing.T) *chatFixture {
 	t.Helper()
 	return &chatFixture{
-		repo:   persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{}),
+		repo: persis.NewDAGRunRepository(filedagrun.NewStore(t.TempDir()), nil, persis.DAGRunRepositoryOptions{
+			ResumeWatches: store.NewResumeWatchStore(file.NewCollection(t.TempDir())),
+		}),
 		procs:  persis.NewProcRepository(fileproc.New(t.TempDir())),
 		output: &bytes.Buffer{},
 	}
@@ -296,6 +451,28 @@ func (f *chatFixture) context(t *testing.T, command *cobra.Command, subRunID str
 		Config:      &config.Config{},
 		Persistence: Persistence{DAGRunRepository: f.repo, ProcRepository: f.procs},
 	}
+}
+
+// withWorkers lets ctx place DAG-runs on workers, none of which is up yet, and
+// tells it whether a scheduler runs.
+func (f *chatFixture) withWorkers(t *testing.T, ctx *Context, scheduler bool) {
+	t.Helper()
+	ctx.Config.Coordinator.Enabled = true
+	ctx.Config.Paths.DataDir = t.TempDir()
+	ctx.serverStores = file.NewServerStores(ctx.Config)
+	ctx.Persistence.WorkerHeartbeatStore = store.NewWorkerHeartbeatStore(file.NewCollection(t.TempDir()))
+	registry := chatServiceRegistry{}
+	if scheduler {
+		registry.members = []serviceregistry.HostInfo{{Status: serviceregistry.ServiceStatusActive}}
+	}
+	ctx.Persistence.ServiceRegistry = registry
+}
+
+func (f *chatFixture) watches(t *testing.T) []dagrun.ResumeWatch {
+	t.Helper()
+	watches, err := f.repo.ResumeWatches().List(t.Context())
+	require.NoError(t, err)
+	return watches
 }
 
 func (f *chatFixture) deps() chatDeps {

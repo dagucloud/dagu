@@ -151,7 +151,7 @@ func (a *API) dispatchSeededRun(ctx context.Context, dag *ir.DAG, status *ir.DAG
 		executor.WithSkills(ir.SkillEntries(dag)),
 	}
 	if dag.SourceFile != "" {
-		opts = append(opts, executor.WithSourceFile(dag.SourceFile))
+		opts = append(opts, executor.WithSourceFile(dag.SourceFile, dag.IdentityFile))
 	}
 	if labels != "" {
 		opts = append(opts, executor.WithLabels(labels))

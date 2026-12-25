@@ -92,8 +92,9 @@ const PATH_SEGMENT: &AsciiSet = &NON_ALPHANUMERIC
 /// The node whose runs the app follows. A run link names it, so that the UI
 /// reads the run there whichever node the user chose.
 const RUN_NODE: &str = "local";
-/// The tab of a run page that shows its approval.
-const APPROVAL_TAB: &str = "approval";
+/// What a run link asks the UI to show: the step that waits or failed, as
+/// the run is when the link opens.
+const RUN_FOCUS: &str = "attention";
 
 /// Goes to the page __PATH__ as a link of the UI does, without a reload that
 /// would lose unsaved edits. React Router reads the entry it finds on
@@ -296,25 +297,16 @@ pub(crate) fn show(app: &AppHandle) {
 }
 
 /// Shows the page of the run dag_run_id of the DAG name of the namespace in
-/// the window of Dagu, at its approval with approval. The link names the
+/// the window of Dagu, at the step that needs the user. The link names the
 /// namespace, so that the UI opens the run there whichever namespace the user
 /// chose.
-pub(crate) fn show_run(
-    app: &AppHandle,
-    namespace: &str,
-    name: &str,
-    dag_run_id: &str,
-    approval: bool,
-) {
-    let mut page = format!(
-        "/dag-runs/{}/{}?namespace={}&remoteNode={RUN_NODE}",
+pub(crate) fn show_run(app: &AppHandle, namespace: &str, name: &str, dag_run_id: &str) {
+    let page = format!(
+        "/dag-runs/{}/{}?namespace={}&remoteNode={RUN_NODE}&focus={RUN_FOCUS}",
         utf8_percent_encode(name, PATH_SEGMENT),
         utf8_percent_encode(dag_run_id, PATH_SEGMENT),
         utf8_percent_encode(namespace, NON_ALPHANUMERIC)
     );
-    if approval {
-        page.push_str(&format!("&tab={APPROVAL_TAB}"));
-    }
     show_page(app, &page);
 }
 

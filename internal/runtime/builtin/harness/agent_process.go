@@ -4,6 +4,7 @@
 package harness
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,10 +13,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
 )
 
 // systemVarPrefix is the prefix of the variables that the CLI of an agent
@@ -27,7 +28,7 @@ const systemVarPrefix = "DAGU_"
 // argument or a variable of the final command, or one of files that Dagu
 // wrote for the CLI, holds one of secrets; the error names the variable or
 // the file, never the value.
-func startAgentProcess(cmd *exec.Cmd, stepName string, secrets []string, files []attemptFile) (*cmdutil.ManagedProcess, error) {
+func startAgentProcess(ctx context.Context, cmd *exec.Cmd, stepName string, secrets []string, files []attemptFile) (*stepprocess.Host, error) {
 	cmd.Env = filterEnv(cmd.Env)
 	masker := masking.NewValueMasker(secrets)
 	// An argument and a file are checked as the CLI reads them: an encoding,
@@ -47,7 +48,7 @@ func startAgentProcess(cmd *exec.Cmd, stepName string, secrets []string, files [
 			return nil, fmt.Errorf("agent step %q: the variable %s that the process needs holds the value of a secret of the run; the process does not start", stepName, key)
 		}
 	}
-	return cmdutil.StartManagedProcess(cmd)
+	return stepprocess.StartHost(ctx, cmd)
 }
 
 // filterEnv returns the variables without those whose names start with DAGU_,

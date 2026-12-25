@@ -1,0 +1,72 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { UserRole, type components } from '@/api/v1/schema';
+import { useAuth, useIsAdmin } from '@/contexts/AuthContext';
+import { useConfig } from '@/contexts/ConfigContext';
+import { useNamespaces } from '@/contexts/NamespaceContext';
+import { findNamespace } from '@/lib/namespace';
+import { roleAtLeast } from '@/lib/roles';
+
+type Sandbox = components['schemas']['Sandbox'];
+
+/** What the user may do with the sandboxes of a namespace. */
+export type SandboxRights = { stop: boolean; delete: boolean };
+
+/**
+ * Returns what the user may do with each sandbox, as the server decides:
+ * stop with the right to run the DAGs of its namespace, delete as its admin.
+ * The sandboxes of a namespace that no longer exists, which only a user who
+ * sees every namespace sees, take the role of the user in every namespace.
+ */
+export function useSandboxRights(): (sandbox: Sandbox) => SandboxRights {
+  const config = useConfig();
+  const { user } = useAuth();
+  const { namespaces } = useNamespaces();
+  return (sandbox) => {
+    if (config.authMode !== 'builtin') {
+      return { stop: config.permissions.runDags, delete: true };
+    }
+    const existing = sandbox.deletedNamespaceId
+      ? undefined
+      : findNamespace(namespaces, sandbox.namespace);
+    const role = existing?.role ?? user?.role;
+    return {
+      stop: config.permissions.runDags && roleAtLeast(role, UserRole.operator),
+      delete: roleAtLeast(role, UserRole.admin),
+    };
+  };
+}
+
+/**
+ * Why the web terminal cannot open a shell in a sandbox of a node: it is
+ * off, or the node is remote, while the terminal opens on this server.
+ */
+export type TerminalBlock = 'off' | 'remote';
+
+/**
+ * How the user can get a shell in a sandbox: null when they may not, as
+ * only an admin may, in a namespace that exists; 'open' when the web
+ * terminal opens it; else why it cannot, and the user runs the command of
+ * the shell on the host.
+ */
+export type ShellAccess = null | 'open' | TerminalBlock;
+
+/**
+ * Returns the access to a shell in the sandboxes of namespace on
+ * remoteNode, also in one that does not exist yet, which the shell makes.
+ * namespace is empty on a node that lists none, and for a namespace that no
+ * longer exists, where no shell opens.
+ */
+export function useShellAccess(
+  remoteNode: string,
+  namespace: string
+): ShellAccess {
+  const isAdmin = useIsAdmin();
+  const { terminalEnabled } = useConfig();
+  const { namespaces, namespace: selected } = useNamespaces();
+  if (!isAdmin) return null;
+  if (selected && !findNamespace(namespaces, namespace)) return null;
+  if (remoteNode !== 'local') return 'remote';
+  return terminalEnabled ? 'open' : 'off';
+}

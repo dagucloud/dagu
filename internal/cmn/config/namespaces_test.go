@@ -96,10 +96,10 @@ func TestNamespacePaths(t *testing.T) {
 			DAGRunWorkDir: true,
 		}
 		state := filepath.Join(cfg.Paths.DataDir, "namespaces", "weather")
-		logs := filepath.Join(cfg.Paths.LogDir, ".namespaces", "weather")
-		artifacts := filepath.Join(cfg.Paths.ArtifactDir, ".namespaces", "weather")
-		runs := filepath.Join(cfg.Paths.DAGRunsDir, ".namespaces", "weather")
-		work := filepath.Join(cfg.Paths.DAGRunWorkDir, ".namespaces", "weather")
+		logs := filepath.Join(cfg.Paths.LogDir, "namespaces", "weather")
+		artifacts := filepath.Join(cfg.Paths.ArtifactDir, "namespaces", "weather")
+		runs := filepath.Join(cfg.Paths.DAGRunsDir, "namespaces", "weather")
+		work := filepath.Join(cfg.Paths.DAGRunWorkDir, "namespaces", "weather")
 
 		paths, err := cfg.NamespacePaths("weather")
 		require.NoError(t, err)
@@ -137,8 +137,8 @@ func TestNamespacePaths(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{
 			filepath.Join(cfg.Paths.DataDir, "namespaces", "weather"),
-			filepath.Join(cfg.Paths.LogDir, ".namespaces", "weather"),
-			filepath.Join(cfg.Paths.LogDir, ".namespaces", "weather.library"),
+			filepath.Join(cfg.Paths.LogDir, "namespaces", "weather"),
+			filepath.Join(cfg.Paths.LogDir, "namespaces", "weather.library"),
 		}, paths.RecordDirs)
 	})
 
@@ -183,7 +183,7 @@ func TestDiscoverySkipRoots(t *testing.T) {
 func TestNamespaceWarnings(t *testing.T) {
 	t.Parallel()
 
-	v2Paths := config.ExplicitPaths{QueueDir: true, SuspendFlagsDir: true, ProcDir: true}
+	v2Paths := config.ExplicitPaths{QueueDir: true, SuspendFlagsDir: true, ProcDir: true, EventStoreDir: true}
 
 	t.Run("SameFileSystem", func(t *testing.T) {
 		t.Parallel()
@@ -196,10 +196,11 @@ func TestNamespaceWarnings(t *testing.T) {
 		cfg.Paths.Explicit = v2Paths
 
 		warnings := cfg.NamespaceWarnings()
-		require.Len(t, warnings, 3)
+		require.Len(t, warnings, 4)
 		assert.Contains(t, warnings[0], "paths.queue_dir")
 		assert.Contains(t, warnings[1], "paths.suspend_flags_dir")
 		assert.Contains(t, warnings[2], "paths.proc_dir")
+		assert.Contains(t, warnings[3], "paths.event_store_dir")
 	})
 
 	t.Run("DifferentFileSystems", func(t *testing.T) {
@@ -258,8 +259,8 @@ func TestLibraryPaths(t *testing.T) {
 		require.NoError(t, err)
 		library := filepath.Join(cfg.Paths.DataDir, "namespaces", "weather", "library")
 		assert.Equal(t, filepath.Join(cfg.Paths.NamespacesDir, "weather"), paths.DAGsDir)
-		assert.Equal(t, filepath.Join(cfg.Paths.LogDir, ".namespaces", "weather.library"), paths.LogDir)
-		assert.Equal(t, filepath.Join(cfg.Paths.DAGRunsDir, ".namespaces", "weather.library"), paths.DAGRunsDir)
+		assert.Equal(t, filepath.Join(cfg.Paths.LogDir, "namespaces", "weather.library"), paths.LogDir)
+		assert.Equal(t, filepath.Join(cfg.Paths.DAGRunsDir, "namespaces", "weather.library"), paths.DAGRunsDir)
 		assert.Equal(t, filepath.Join(library, "artifacts"), paths.ArtifactDir)
 		assert.Empty(t, paths.RecordDirs)
 	})

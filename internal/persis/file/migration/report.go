@@ -311,7 +311,7 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		}
 	}
 	add(attentionPathOverlap, "Paths that stop v3.0 from starting",
-		"Set each DAG directory to a directory of its own, outside paths.data_dir and the state directories, before the upgrade.",
+		"Set the first path of each item to a directory of its own, outside paths.data_dir and the state directories, before the upgrade.",
 		cfg.PathOverlaps())
 	add(runs.Kind, runs.Title, runs.Action, runs.Items)
 	add(attentionRenamed, "Workspaces whose names change",

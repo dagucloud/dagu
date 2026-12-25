@@ -88,7 +88,7 @@ type auditAnswer struct {
 
 func newAuditSender(secrets audit.SecretSource) *auditSender {
 	return &auditSender{
-		client:       &http.Client{Timeout: requestTimeout},
+		client:       license.NewHTTPClient(requestTimeout),
 		masker:       audit.NewMasker(secrets),
 		requestBytes: auditRequestBytes,
 	}

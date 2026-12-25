@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
 	"github.com/stretchr/testify/require"
 )
 
@@ -170,7 +171,7 @@ func TestCommandExecutor_StopBeforeStart(t *testing.T) {
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		err := exec.Run(ctx)
-		require.ErrorIs(t, err, errStoppedBeforeStart)
+		require.ErrorIs(t, err, stepprocess.ErrStoppedBeforeStart)
 		require.NoError(t, ctx.Err(), "the command ran instead of honouring the stop")
 	})
 
@@ -188,7 +189,7 @@ func TestCommandExecutor_StopBeforeStart(t *testing.T) {
 		require.NoError(t, exec.Kill(syscall.SIGTERM))
 
 		err = exec.Run(ctx)
-		require.ErrorIs(t, err, errStoppedBeforeStart)
+		require.ErrorIs(t, err, stepprocess.ErrStoppedBeforeStart)
 		require.NoFileExists(t, marker)
 	})
 
@@ -232,7 +233,7 @@ func TestCommandExecutor_StopBeforeStart(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = fifo.Close() }()
 
-		require.ErrorIs(t, <-runErr, errStoppedBeforeStart)
+		require.ErrorIs(t, <-runErr, stepprocess.ErrStoppedBeforeStart)
 		require.NoFileExists(t, marker)
 	})
 

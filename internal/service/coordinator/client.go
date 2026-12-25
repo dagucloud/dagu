@@ -74,6 +74,14 @@ type Client interface {
 	// ReportStatusTo sends a status update to a specific owner coordinator.
 	ReportStatusTo(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error)
 
+	// SendScreenTo opens a stream of the worker's screen to the coordinator
+	// that asked for it.
+	SendScreenTo(ctx context.Context, watch *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error)
+
+	// WatchScreens calls show with the screens of workers, one call at a
+	// time, until ctx ends or no coordinator is left to send them.
+	WatchScreens(ctx context.Context, req *coordinatorv1.WatchScreensRequest, show func(*coordinatorv1.ScreenFrame) error) error
+
 	// StreamLogs returns a log streaming client for sending logs to the coordinator
 	StreamLogs(ctx context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error)
 
@@ -1136,8 +1144,16 @@ func (cli *clientImpl) createClient(address string) (*client, error) {
 	link, linkOpts := cli.transport.newLink(address)
 	dialOpts = append(dialOpts, linkOpts...)
 
+	target := address
+	if local := cli.localAddress(address); local != "" {
+		// The target still names the advertised address, which TLS verifies,
+		// but is not resolved here: this host may not resolve it.
+		target = "passthrough:///" + address
+		dialOpts = append(dialOpts, grpc.WithContextDialer(localDialer(local)))
+	}
+
 	// Create gRPC connection
-	conn, err := grpc.NewClient(address, dialOpts...)
+	conn, err := grpc.NewClient(target, dialOpts...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create coordinator client for %s: %w", address, err)
 	}
@@ -1150,6 +1166,33 @@ func (cli *clientImpl) createClient(address string) (*client, error) {
 		client:       coordinatorv1.NewCoordinatorServiceClient(conn),
 		healthClient: grpc_health_v1.NewHealthClient(conn),
 	}, nil
+}
+
+// localAddress returns the address to dial in place of address, or "" to
+// dial address itself.
+func (cli *clientImpl) localAddress(address string) string {
+	if cli.config.LocalAddress == nil {
+		return ""
+	}
+	return cli.config.LocalAddress(address)
+}
+
+// localDialTimeout bounds the dial of a local address, so that one that
+// never answers leaves time for the advertised address.
+const localDialTimeout = 5 * time.Second
+
+// localDialer returns a dialer that connects to local, and to the requested
+// address when local does not answer: a run outlives the coordinator on its
+// host, and another one may serve the advertised address.
+func localDialer(local string) func(context.Context, string) (net.Conn, error) {
+	dialer := net.Dialer{Timeout: localDialTimeout}
+	return func(ctx context.Context, address string) (net.Conn, error) {
+		if conn, err := dialer.DialContext(ctx, "tcp", local); err == nil {
+			return conn, nil
+		}
+		conn, _, err := dialCoordinator(ctx, address)
+		return conn, err
+	}
 }
 
 // Cleanup cleans up all connections
@@ -1697,9 +1740,24 @@ func (cli *clientImpl) GetDAGRunStatus(ctx context.Context, dagName, dagRunID st
 	return cli.getDAGRunStatus(ctx, dispatch.NamespaceScope{}, nil, dagName, dagRunID, rootRef)
 }
 
+func (cli *clientImpl) GetRetryStatus(ctx context.Context, run WorkerAttempt, claimToken, dagName, dagRunID string, root ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+	return cli.readDAGRunStatus(ctx, run.Namespace, &coordinatorv1.GetDAGRunStatusRequest{
+		DagName:          dagName,
+		DagRunId:         dagRunID,
+		Caller:           &coordinatorv1.CallerAttempt{WorkerId: run.WorkerID, AttemptKey: run.AttemptKey, AttemptId: run.AttemptID, ClaimToken: claimToken},
+		WithChatMessages: true,
+	}, &root)
+}
+
 // getDAGRunStatus retrieves the status of a DAG run of the runs scope
 // addresses, for the attempt caller names.
 func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.NamespaceScope, caller *coordinatorv1.CallerAttempt, dagName, dagRunID string, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
+	return cli.readDAGRunStatus(ctx, scope, &coordinatorv1.GetDAGRunStatusRequest{DagName: dagName, DagRunId: dagRunID, Caller: caller}, rootRef)
+}
+
+// readDAGRunStatus sends req for a DAG run of the runs scope addresses, a sub
+// DAG run of rootRef when one is given.
+func (cli *clientImpl) readDAGRunStatus(ctx context.Context, scope dispatch.NamespaceScope, req *coordinatorv1.GetDAGRunStatusRequest, rootRef *ir.DAGRunRef) (*dispatch.DAGRunStatusResult, error) {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", dispatch.ErrCoordinatorUnavailable, err)
@@ -1708,12 +1766,7 @@ func (cli *clientImpl) getDAGRunStatus(ctx context.Context, scope dispatch.Names
 		return nil, err
 	}
 
-	req := &coordinatorv1.GetDAGRunStatusRequest{
-		DagName:   dagName,
-		DagRunId:  dagRunID,
-		Namespace: convert.NamespaceScopeToProto(scope),
-		Caller:    caller,
-	}
+	req.Namespace = convert.NamespaceScopeToProto(scope)
 
 	// Include root reference for sub-DAG queries
 	if rootRef != nil {

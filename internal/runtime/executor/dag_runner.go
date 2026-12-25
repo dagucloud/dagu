@@ -66,6 +66,9 @@ type SubDAGExecutor struct {
 
 	// nodeStep names the parent's command step the child runs alone.
 	nodeStep string
+
+	// callName is the name that the DAG was looked up by, or empty.
+	callName string
 }
 
 // WorkspaceSeed contains workspace contents shared across a DAG-run hierarchy.
@@ -80,32 +83,28 @@ func NewSubDAGExecutor(ctx context.Context, childName string) (*SubDAGExecutor, 
 	rCtx := runctx.GetContext(ctx)
 
 	// First, check if it's a local DAG in the parent
-	if rCtx.DAG != nil && rCtx.DAG.LocalDAGs != nil {
-		if localDAG, ok := rCtx.DAG.LocalDAGs[childName]; ok {
-			// Collect extra docs from other local DAGs
-			var extraDocs [][]byte
-			for _, otherDAG := range rCtx.DAG.LocalDAGs {
-				if otherDAG.Name != childName {
-					extraDocs = append(extraDocs, otherDAG.YamlData)
-				}
+	if dag, ok := rCtx.DAG.LocalDAG(childName); ok {
+		// Collect extra docs from other local DAGs
+		var extraDocs [][]byte
+		for _, otherDAG := range rCtx.DAG.LocalDAGs {
+			if otherDAG.Name != childName {
+				extraDocs = append(extraDocs, otherDAG.YamlData)
 			}
-
-			// Create a temporary file for the local DAG
-			tempFile, err := fileutil.CreateTempDAGFile("local-dags", childName, localDAG.YamlData, extraDocs...)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create temp file for local DAG: %w", err)
-			}
-
-			// Clone the DAG and set the location to the temporary file
-			dag := localDAG.Clone()
-			dag.Location = tempFile
-
-			executor := newSubDAGExecutor(ctx, rCtx, dag, tempFile)
-			if seed, ok := workspaceSeedFromContext(ctx); ok {
-				executor.SetWorkspaceSeed(seed)
-			}
-			return executor, nil
 		}
+
+		// Create a temporary file for the local DAG
+		tempFile, err := fileutil.CreateTempDAGFile("local-dags", childName, dag.YamlData, extraDocs...)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create temp file for local DAG: %w", err)
+		}
+		dag.Location = tempFile
+
+		executor := newSubDAGExecutor(ctx, rCtx, dag, tempFile)
+		executor.callName = childName
+		if seed, ok := workspaceSeedFromContext(ctx); ok {
+			executor.SetWorkspaceSeed(seed)
+		}
+		return executor, nil
 	}
 
 	// Load the named DAG when no inline definition matched.
@@ -120,7 +119,9 @@ func NewSubDAGExecutor(ctx context.Context, childName string) (*SubDAGExecutor, 
 		return nil, fmt.Errorf("sub-DAG %q resolved to nil (hint: parent DAG may have been dispatched to a worker without local DAG cache — consider setting worker_selector: local on the parent DAG): %w", childName, persis.ErrDAGNotFound)
 	}
 
-	return newSubDAGExecutor(ctx, rCtx, dag, ""), nil
+	executor := newSubDAGExecutor(ctx, rCtx, dag, "")
+	executor.callName = childName
+	return executor, nil
 }
 
 // NewSubDAGExecutorForDAG creates a SubDAGExecutor for an already-loaded DAG.
@@ -158,6 +159,13 @@ func newSubDAGExecutor(ctx context.Context, rCtx runctx.Context, dag *ir.DAG, te
 		dagCtx:            rCtx,
 		killed:            make(chan struct{}),
 	}
+}
+
+func (e *SubDAGExecutor) call() ir.DAGCall {
+	if e.nodeStep != "" {
+		return ir.DAGCall{NodeStep: e.nodeStep}
+	}
+	return ir.NewDAGCall(e.callName, e.DAG)
 }
 
 func (e *SubDAGExecutor) SetExternalStepRetry(enabled bool) {
@@ -365,6 +373,7 @@ func (e *SubDAGExecutor) subWorkflowRequest(ctx context.Context, runParams RunPa
 		Node:              runParams.Node,
 		TargetWorkerID:    runParams.TargetWorkerID,
 		NodeStep:          e.nodeStep,
+		CallPath:          rCtx.CallPath.Extend(parent.ID, e.call()),
 		TargetNodes:       rCtx.TargetNodes,
 		ConfirmRecord:     runParams.ConfirmRecord,
 	}

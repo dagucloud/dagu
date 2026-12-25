@@ -16,7 +16,7 @@ type ShellCommandBuilderForTest struct {
 	UserSpecifiedShell bool
 }
 
-func BuildShellCommandForTest(ctx context.Context, b ShellCommandBuilderForTest) ([]string, error) {
+func BuildShellCommandForTest(b ShellCommandBuilderForTest) ([]string, error) {
 	builder := &shellCommandBuilder{
 		Dir:                b.Dir,
 		Command:            b.Command,
@@ -27,11 +27,7 @@ func BuildShellCommandForTest(ctx context.Context, b ShellCommandBuilderForTest)
 		Script:             b.Script,
 		UserSpecifiedShell: b.UserSpecifiedShell,
 	}
-	cmd, err := builder.Build(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return cmd.Args, nil
+	return builder.Build()
 }
 
 func ParseScriptShebangForTest(script string) (string, []string, error) {

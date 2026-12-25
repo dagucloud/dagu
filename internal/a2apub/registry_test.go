@@ -65,7 +65,8 @@ func problemIDs(res Result) []string {
 func TestRegistryValid(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "incident-diagnostics.yaml", "dag: incident\ntags: [ops, diag]\ntext_param: PROMPT\n")
-	write(t, dir, "old.yaml", "dag: other\nname: Old\ndescription: D\nretired: true\n")
+	// Windows editors may start a file with a byte order mark.
+	write(t, dir, "old.yaml", "\ufeffdag: other\nname: Old\ndescription: D\nretired: true\n")
 	write(t, dir, "README.md", "ignored")
 
 	res, err := New(dir, fakeResolver, nil).Load(t.Context())

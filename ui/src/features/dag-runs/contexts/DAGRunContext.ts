@@ -1,11 +1,11 @@
 import { createContext } from 'react';
-import { Status } from '@/api/v1/schema';
+import type { components } from '@/api/v1/schema';
 
 interface DAGRunContextType {
   refresh: () => void;
   name: string;
   dagRunId: string;
-  rootStatus?: Status;
+  rootRun?: components['schemas']['DAGRunDetails'];
 }
 
 export const DAGRunContext = createContext<DAGRunContextType>({
