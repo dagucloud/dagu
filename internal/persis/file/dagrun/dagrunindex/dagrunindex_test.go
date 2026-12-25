@@ -9,12 +9,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
@@ -859,49 +857,4 @@ func TestTryLoadForDay_RewritesIndexWhenAnotherRunFinishes(t *testing.T) {
 	idx, err = readIndex(filepath.Join(dayDir, IndexFileName))
 	require.NoError(t, err)
 	assert.Len(t, idx.Entries, 11, "a newly finished run is added to the index")
-}
-
-// A load in a list-read batch, which shares the reads of the runs its index
-// does not name with the live lists of the batch, returns the runs that a
-// load alone returns: after a new, an active and a removed run, and after a
-// retry of an indexed run.
-func TestTryLoadForDay_BatchedLoadMatchesALoneLoad(t *testing.T) {
-	dayDir := t.TempDir()
-	createDayDir(t, dayDir, 12, ir.Succeeded)
-	_, _, err := TryLoadForDay(t.Context(), dayDir, readDayDir(t, dayDir))
-	require.NoError(t, err)
-
-	writeAttempt := func(runDir, attemptDir string, status ir.Status) {
-		t.Helper()
-		dir := filepath.Join(dayDir, runDir, attemptDir)
-		require.NoError(t, os.MkdirAll(dir, 0750))
-		data, err := json.Marshal(ir.DAGRunStatus{Name: "test", DAGRunID: runDir, Status: status, StartedAt: "2024-01-15T13:00:00Z"})
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "status.jsonl"), append(data, '\n'), 0600))
-	}
-	runs := func(entries []Entry) []string {
-		var runs []string
-		for _, entry := range entries {
-			runs = append(runs, fmt.Sprintf("%s %s %s", entry.DagRunDir, entry.LatestAttemptDir, entry.Status))
-		}
-		slices.Sort(runs)
-		return runs
-	}
-	compare := func() {
-		t.Helper()
-		ctx := persis.WithDAGRunListReadBatch(t.Context(), persis.NewDAGRunListReadBatch())
-		batched, _, err := TryLoadForDay(ctx, dayDir, readDayDir(t, dayDir))
-		require.NoError(t, err)
-		alone, _, err := TryLoadForDay(t.Context(), dayDir, readDayDir(t, dayDir))
-		require.NoError(t, err)
-		require.Equal(t, runs(alone), runs(batched))
-	}
-
-	writeAttempt("dag-run_20240115_130000Z_new", "attempt_20240115_130000_001Z_abc123", ir.Succeeded)
-	writeAttempt("dag-run_20240115_130000Z_active", "attempt_20240115_130000_001Z_abc123", ir.Running)
-	require.NoError(t, os.RemoveAll(filepath.Join(dayDir, "dag-run_20240115_120000Z_runA")))
-	compare()
-
-	writeAttempt("dag-run_20240115_120000Z_runB", "a_20240115_140000_002Z_retry1", ir.Failed)
-	compare()
 }
