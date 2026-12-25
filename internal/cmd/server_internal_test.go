@@ -88,8 +88,6 @@ func TestStartupBanner(t *testing.T) {
 	}
 }
 
-// The banner on a terminal and the log line elsewhere offer the same
-// free monitoring page, and only to a server that could still connect.
 // The tunnel banner says which shells open through the tunnel: none without
 // built-in authentication, the host's only with both of its settings on, and
 // those of sandboxes otherwise.
@@ -118,6 +116,8 @@ func TestTunnelTerminal(t *testing.T) {
 	}
 }
 
+// The banner on a terminal and the log line elsewhere offer the same
+// free monitoring page, and only to a server that could still connect.
 func TestMonitoringOffer(t *testing.T) {
 	const url = "http://localhost:8080/dagu"
 	link, ok := monitoringOffer(url, &license.Status{Community: true})
