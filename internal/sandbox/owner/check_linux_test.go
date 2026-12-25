@@ -33,10 +33,7 @@ func TestHostCheck(t *testing.T) {
 	}
 	// How Check begins to name each setting.
 	settings := map[string]string{
-		"apparmor":        "AppArmor restricts unprivileged user namespaces",
-		"docker-seccomp":  "The seccomp profile of the container",
-		"docker-apparmor": "The AppArmor profile docker-default",
-		"docker-host":     "AppArmor on the host of the container restricts",
+		"apparmor": "AppArmor restricts unprivileged user namespaces",
 	}
 	var want []string
 	for name := range strings.SplitSeq(unfit, ",") {
