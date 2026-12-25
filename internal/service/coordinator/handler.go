@@ -1864,25 +1864,23 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 // carryRetriedSteps gives runStatus, the status of an attempt that no agent runs
 // yet, the steps of retried, the status of the run that task retries. The steps
 // that a step retry runs again are reset, as its agent resets them, so a run
-// that never gets there still owes them.
+// that never gets there still owes them. A call that a resume goes on with keeps
+// waiting until an agent takes it.
 func carryRetriedSteps(runStatus *ir.DAGRunStatus, task *coordinatorv1.Task, dag *ir.DAG, retried *ir.DAGRunStatus) {
 	ir.WithRetriedSteps(retried)(runStatus)
-	if task.Step == "" {
+	// With a broken path or without a plan, the retry fails in its agent.
+	retryPath, err := dagrun.ParseRetryPath(task.RetryPath)
+	if task.Step == "" || err != nil || retryPath.ContinuesRuns() {
 		return
 	}
-	// Without a plan, the retry fails in its agent for the reason of err.
-	if plan, err := stepRetryPlan(task, dag, retried); err == nil {
+	if plan, err := stepRetryPlan(task, retryPath, dag, retried); err == nil {
 		transform.WithNodes(plan.NodeData())(runStatus)
 	}
 }
 
 // stepRetryPlan returns the plan with which the agent of task retries a step of
-// retried, a run of dag.
-func stepRetryPlan(task *coordinatorv1.Task, dag *ir.DAG, retried *ir.DAGRunStatus) (*runtime.Plan, error) {
-	retryPath, err := dagrun.ParseRetryPath(task.RetryPath)
-	if err != nil {
-		return nil, err
-	}
+// retried, a run of dag. retryPath is the parsed path of task.
+func stepRetryPlan(task *coordinatorv1.Task, retryPath dagrun.RetryPath, dag *ir.DAG, retried *ir.DAGRunStatus) (*runtime.Plan, error) {
 	nodes, err := transform.RetryNodes(dag, retried.Nodes)
 	if err != nil {
 		return nil, err
