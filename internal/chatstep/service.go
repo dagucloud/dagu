@@ -199,9 +199,6 @@ type action struct {
 	keeps bool
 	// ends reports that the action ends the run.
 	ends bool
-	// needsHost reports that the action goes to a session on the host of the DAG-run.
-	// On a worker, only a DAG-run that waits takes it.
-	needsHost bool
 	// outlivesRoot reports that a sub DAG-run takes the action even when its root
 	// has ended, and alone that its root has.
 	outlivesRoot, alone bool

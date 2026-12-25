@@ -382,6 +382,20 @@ func (f *testFixture) runOwner() dagruntime.Manager {
 	})
 }
 
+// waitForOwnerEnd waits until the root run, if there is one, has ended or waits, and has
+// no process.
+func (f *testFixture) waitForOwnerEnd() {
+	f.t.Helper()
+	require.Eventually(f.t, func() bool {
+		stored, err := f.latestStoredStatus()
+		if err != nil {
+			return true
+		}
+		alive, err := f.coord.ProcRepository.IsRunAlive(f.coord.Context, f.dagWrapper.ProcGroup(), stored.DAGRun())
+		return err == nil && !alive && stored.Status != ir.Running
+	}, distrTestTimeout(20*time.Second), 50*time.Millisecond, "the root run ends")
+}
+
 // decideReview decides the gate of the step review of a child run as the server does.
 func (f *testFixture) decideReview(root ir.DAGRunRef, childID string, outcome dagrun.Outcome) {
 	f.t.Helper()
@@ -484,14 +498,7 @@ steps:
 			// until the file is there.
 			defer func() {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0o600))
-				require.Eventually(t, func() bool {
-					stored, err := f.latestStoredStatus()
-					if err != nil {
-						return true
-					}
-					alive, err := f.coord.ProcRepository.IsRunAlive(f.coord.Context, f.dagWrapper.ProcGroup(), stored.DAGRun())
-					return err == nil && !alive && stored.Status != ir.Running
-				}, distrTestTimeout(20*time.Second), 50*time.Millisecond, "the root run ends")
+				f.waitForOwnerEnd()
 			}()
 			require.NoError(t, f.enqueue())
 			f.waitForQueued()

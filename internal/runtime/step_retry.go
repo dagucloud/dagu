@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dagucloud/dagu/v2/internal/agentsession"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
@@ -47,9 +50,10 @@ type ChildStepRetrier interface {
 }
 
 var (
-	errStepNotEnded     = errors.New("the step has not ended yet")
-	errCallNotChecked   = errors.New("the preconditions of the call are not checked yet")
-	errChildRetryUnsafe = errors.New("the failure is no longer the latest result of a running run")
+	errStepNotEnded      = errors.New("the step has not ended yet")
+	errCommandNotChecked = errors.New("the check for the command is not done yet")
+	errNoAgentServer     = errors.New("the run was started without a connection to an agent server")
+	errChildRetryUnsafe  = errors.New("the failure is no longer the latest result of a running run")
 )
 
 type commandRequest struct {
@@ -57,11 +61,11 @@ type commandRequest struct {
 	reply chan error
 }
 
-// callCheck is the check of the routes and preconditions of a call for one
-// command.
-type callCheck struct {
+// commandCheck is what has to be checked for one command before it is applied: the
+// routes and preconditions of a call, or the agent session to go on with.
+type commandCheck struct {
 	done chan struct{}
-	err  error // nil when they are met; set before done is closed
+	err  error // nil when it passed; set before done is closed
 }
 
 type queuedStepRetry struct {
@@ -104,14 +108,17 @@ func (r *Runner) AnswerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 	r.mu.RLock()
 	done := r.stepsDone
 	r.mu.RUnlock()
-	if !r.isAnswered(cmd) && !reachesAgentHost(ctx, cmd) {
+	if err := r.checkAgent(ctx, cmd); err != nil {
 		select {
 		case <-done:
 			// The run gets another connection when it resumes.
 			return dagrun.ErrStepsEnded
 		default:
-			return r.saveAnswer(ctx, cmd, dagrun.RefusedAgentHost, "")
 		}
+		if refused, ok := errors.AsType[*dagrun.RefusedError](err); ok {
+			return r.saveAnswer(ctx, cmd, refused.Reason, "")
+		}
+		return err
 	}
 	if cmd.Target.InChild() {
 		if answered, err := r.answerInChild(ctx, plan, cmd); answered || err != nil {
@@ -159,7 +166,7 @@ func (r *Runner) saveAnswer(ctx context.Context, cmd dagrun.Command, reason, blo
 	defer r.mu.Unlock()
 	switch changedChild := reason == "" && cmd.Target.InChild() && !cmd.Reruns(); {
 	case err == nil:
-		delete(r.callChecks, cmd.ID)
+		delete(r.commandChecks, cmd.ID)
 	case !changedChild:
 		r.answers = previous
 	}
@@ -186,7 +193,7 @@ func (r *Runner) answerInChild(ctx context.Context, plan *Plan, cmd dagrun.Comma
 		// Decided before the call changes. What is met now counts for the retry,
 		// also when it then waits for a slot.
 		switch err := r.checkCall(ctx, plan, node, cmd); {
-		case errors.Is(err, errCallNotChecked):
+		case errors.Is(err, errCommandNotChecked):
 			return false, err
 		case errors.Is(err, errConditionInterrupted):
 			return false, nil // The steps stop or have ended, which the graph loop tells.
@@ -247,25 +254,33 @@ func (p *Plan) IsConditional(stepName string) bool {
 }
 
 // checkCall returns nil when the routes and preconditions of a call are met for
-// cmd. They are checked once per command. Only the first look at cmd waits for
-// that, so that a slow check does not hold up other commands, and until it is done
-// the error is errCallNotChecked. A stop interrupts it.
+// cmd, and otherwise their error or one of checkOnce.
 func (r *Runner) checkCall(ctx context.Context, plan *Plan, node *Node, cmd dagrun.Command) error {
+	return r.checkOnce(ctx, cmd, func(ctx context.Context) error {
+		return r.evalCall(logger.WithValues(ctx, tag.Step(node.Name())), plan, node)
+	})
+}
+
+// checkOnce returns the error of eval, which runs once for cmd. Only the first look
+// at cmd waits for that, so that a slow check does not hold up other commands, and
+// until it is done the error is errCommandNotChecked. A stop interrupts it, and the
+// error is then errConditionInterrupted.
+func (r *Runner) checkOnce(ctx context.Context, cmd dagrun.Command, eval func(ctx context.Context) error) error {
 	r.mu.Lock()
-	checkCtx := r.callCheckCtx
-	check, seen := r.callChecks[cmd.ID]
+	checkCtx := r.commandCheckCtx
+	check, seen := r.commandChecks[cmd.ID]
 	if !seen && checkCtx != nil {
-		check = &callCheck{done: make(chan struct{})}
-		r.callChecks[cmd.ID] = check
+		check = &commandCheck{done: make(chan struct{})}
+		r.commandChecks[cmd.ID] = check
 	}
 	r.mu.Unlock()
 	if check == nil {
-		return errCallNotChecked
+		return errCommandNotChecked
 	}
 	if !seen {
 		go func() {
 			defer close(check.done)
-			check.err = r.evalCall(logger.WithValues(checkCtx, tag.Step(node.Name())), plan, node)
+			check.err = eval(checkCtx)
 			if checkCtx.Err() != nil {
 				check.err = errConditionInterrupted
 			}
@@ -279,7 +294,7 @@ func (r *Runner) checkCall(ctx context.Context, plan *Plan, node *Node, cmd dagr
 	case <-check.done:
 		return check.err
 	default:
-		return errCallNotChecked
+		return errCommandNotChecked
 	}
 }
 
@@ -416,14 +431,46 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 	return node, err
 }
 
-// reachesAgentHost reports whether the run has the connection to the agent server
-// that cmd names.
-func reachesAgentHost(ctx context.Context, cmd dagrun.Command) bool {
-	if cmd.AgentHost == "" {
-		return true
+// checkAgent returns a dagrun.RefusedError when cmd answers an agent session that cannot
+// go on, or restarts one whose agent server the run does not reach. The session is that
+// of a step of the run, or of a child run that waits, which the run continues. Any other
+// error is one of checkOnce.
+func (r *Runner) checkAgent(ctx context.Context, cmd dagrun.Command) error {
+	session, answers := cmd.Target.Session, cmd.Answer != nil
+	restarts := cmd.Settles() && cmd.Decision.Outcome == dagrun.OutcomeSessionRestarted
+	// A run that was told to stop refuses cmd for that later.
+	if session == nil || !answers && !restarts || r.isAnswered(cmd) || r.isCanceled() {
+		return nil
 	}
-	host, connected, err := opencodehost.ConfigFromContext(ctx)
-	return err == nil && connected && host.InstanceID == cmd.AgentHost
+	onHost := session.OwnerWorkerID == r.workerID ||
+		!dispatch.IsRemoteWorkerID(session.OwnerWorkerID) && !dispatch.IsRemoteWorkerID(r.workerID)
+	switch {
+	case answers && !onHost:
+		return &dagrun.RefusedError{Reason: dagrun.RefusedAgentWorker}
+	case !onHost || !answers && session.Provider != opencodehost.AgentProvider:
+		return nil // A clean session does not need the host of the last one.
+	}
+	runID := r.dagRunID
+	if cmd.Target.InChild() {
+		runID = cmd.Target.Path[len(cmd.Target.Path)-1].RunID
+	}
+	return r.checkOnce(ctx, cmd, func(ctx context.Context) error {
+		waits, err := agentsession.Waits(ctx, session, runID, cmd.Target.Step, config.GetConfig(ctx).Paths.DataDir, func() (opencodehost.Config, error) {
+			host, connected, err := opencodehost.ConfigFromContext(ctx)
+			if err == nil && !connected {
+				err = errNoAgentServer
+			}
+			return host, err
+		})
+		switch {
+		case err != nil:
+			logger.Warn(ctx, "Failed to reach the agent session", tag.Step(cmd.Target.Step), tag.Error(err))
+			return &dagrun.RefusedError{Reason: dagrun.RefusedAgentHost}
+		case answers && !waits:
+			return &dagrun.RefusedError{Reason: dagrun.RefusedAgentSession}
+		}
+		return nil
+	})
 }
 
 // answerHold puts node on hold or releases it as cmd asks, answers cmd, and

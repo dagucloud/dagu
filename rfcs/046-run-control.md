@@ -340,6 +340,9 @@ only save the status of the owner.
   refused at once with a reason.
 - An older worker would start a held step. A run with one continues only on a
   worker that announces `hold`.
+- An answer to an agent names its session. The run that gets the command looks for
+  the session on its own host, and refuses the answer when it is gone. This needs no
+  request from the server to the worker, and is the same check for a local run.
 
 ### What the API and the UI show
 
@@ -519,13 +522,17 @@ Each step ships alone and removes the code that it replaces.
    - **Agent sessions.** Answers to an agent, and the restart of a session.
      - An answer is a `deliver` that also names the question. It takes the path of
        a message. A second answer to the same question is refused.
-     - Whether the browser, desktop, or OpenCode server of the session is still
-       there is checked before the command is sent, since a run cannot tell. The
-       step still handles one that goes away later. A lost session is marked only
+     - The run that gets the command checks whether the browser, desktop, or
+       OpenCode session is still there, once per command. The step still handles one
+       that goes away later. The server also checks what is on its own host before it
+       sends the command, since the run may wait by then. A lost session is marked only
        while no running run owns the status.
-     - A run keeps the connection to the OpenCode server that it was started with.
-       When that server was replaced, a running run takes neither an answer nor a
-       restart. It gets the new connection when it resumes.
+     - Only the OpenCode server that asked knows the question, while the session is
+       on disk. So the command also names that server, and an answer is refused once
+       another one runs.
+     - A process keeps the connection to the OpenCode server that it was started
+       with. When that server was replaced, its run takes a restart only once it
+       waits, since it gets the new connection when it resumes.
      - The restart of a step that has ended is a retry of its run, not a command. It
        needs a run that does not run.
      - A child run whose root has ended takes both and resumes alone, as before.
@@ -547,7 +554,13 @@ Each step ships alone and removes the code that it replaces.
    - **Retries in child runs that have ended,** when one of them or of the runs
      above them is on a worker.
    - **Answers to an agent** whose browser, desktop, or OpenCode server is on the
-     worker, which must first tell whether it is still there.
+     worker, and restarts of its session.
+     - The run that continues a waiting child run can be on another host than the
+       session of the child, and nothing of the child runs on the host of the session.
+       It refuses the answer until the root waits too, since nobody can tell whether
+       the session is still there. It takes the restart, which needs no old session.
+     - To take that answer as well, the server would have to ask the worker of the
+       session, which needs a request to a worker that no run is tied to.
 
 Holding a whole run is not planned until users ask for it.
 

@@ -2991,6 +2991,7 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 		Delay:                a.dag.Delay,
 		Dry:                  a.dry,
 		DAGRunID:             a.dagRunID,
+		WorkerID:             a.workerID,
 		MessagesHandler:      attempt, // Attempt implements ChatMessagesHandler
 		OnInit:               a.dag.HandlerOn.Init,
 		OnExit:               a.dag.HandlerOn.Exit,

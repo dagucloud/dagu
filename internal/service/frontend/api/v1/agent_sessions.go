@@ -7,11 +7,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/agentsession"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/chatstep"
@@ -28,10 +27,7 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 )
 
-const (
-	managedAgentOwnerStaleThreshold = 30 * time.Second
-	openCodeAgentProvider           = "opencode"
-)
+const managedAgentOwnerStaleThreshold = 30 * time.Second
 
 type agentSessionActionClass uint8
 
@@ -215,26 +211,14 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 	label := dagrun.AgentProviderLabel(session.Provider)
 	workerID := session.OwnerWorkerID
 	if localAgentSession(session) {
-		switch session.Provider {
-		case browserhost.AgentProvider:
-			return a.requireLocalBrowserSession(ctx, ref, status, stepName)
-		case computerhost.AgentProvider:
-			return a.requireLocalComputerSession(ctx, ref, status, stepName)
+		waits, err := agentsession.Waits(ctx, session, status.DAGRunID, stepName, a.config.Paths.DataDir, a.openCodeHost.Ensure)
+		if err != nil {
+			return &agentSessionActionError{conflict: true, message: fmt.Sprintf("The %s session could not be verified; the interaction remains pending", label)}
 		}
-		message := "The server that owns this OpenCode session is unavailable; the interaction remains pending"
-		if a.openCodeHost != nil {
-			hostConfig, hostErr := a.openCodeHost.Ensure()
-			if hostErr != nil {
-				return &agentSessionActionError{conflict: true, message: "The managed OpenCode service is temporarily unavailable; the interaction remains pending"}
-			}
-			available, probeErr := opencodehost.SessionAvailable(ctx, hostConfig, session.Directory, session.SessionID)
-			if probeErr != nil {
-				return &agentSessionActionError{conflict: true, message: "The managed OpenCode session could not be verified; the interaction remains pending"}
-			}
-			if available {
-				return nil
-			}
+		if waits {
+			return nil
 		}
+		message := lostSessionMessage(session.Provider)
 		a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 		return &agentSessionActionError{conflict: true, message: message}
 	}
@@ -259,82 +243,15 @@ func localAgentSession(session *ir.AgentSession) bool {
 	return session.OwnerWorkerID == "" || session.OwnerWorkerID == "local"
 }
 
-// agentHost returns the dagrun.Command.AgentHost for the agent session of the step
-// of status: the ID of the OpenCode server of this host for one of its sessions.
-func (a *API) agentHost(status *ir.DAGRunStatus, stepName string) string {
-	node, err := agentSessionNode(status, stepName)
-	if err != nil || node.Status != ir.NodeWaiting || node.AgentSession.Provider != openCodeAgentProvider ||
-		!localAgentSession(node.AgentSession) || a.openCodeHost == nil {
-		return ""
+// lostSessionMessage tells that a session of provider on this host is gone.
+func lostSessionMessage(provider string) string {
+	switch provider {
+	case browserhost.AgentProvider:
+		return "The browser waiting for this answer is no longer running; restart the session to run the step again"
+	case computerhost.AgentProvider:
+		return "The computer step waiting for this answer can no longer be resumed; restart the session to run the step again"
 	}
-	// Without a server, the step finds out and keeps its session unavailable.
-	host, _ := a.openCodeHost.Ensure()
-	return host.InstanceID
-}
-
-// requireLocalBrowserSession verifies that the browser a waiting step left
-// open on this host still answers.
-func (a *API) requireLocalBrowserSession(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName string) error {
-	const message = "The browser waiting for this answer is no longer running; restart the session to run the step again"
-	waiting, err := browserSessionWaiting(ctx, a.config.Paths.DataDir, status.DAGRunID, stepName, time.Now())
-	if err != nil {
-		return &agentSessionActionError{conflict: true, message: "The browser waiting for this answer could not be verified; the interaction remains pending"}
-	}
-	if waiting {
-		return nil
-	}
-	a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
-	return &agentSessionActionError{conflict: true, message: message}
-}
-
-// browserSessionWaiting reports whether a step's browser is still open and
-// waiting to be resumed. An error means the browser's state is unknown.
-func browserSessionWaiting(ctx context.Context, dataDir, dagRunID, stepName string, now time.Time) (bool, error) {
-	store := browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName))
-	record, err := store.Load(browserhost.RecordID(dagRunID, "", stepName))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if record.State != browserhost.StateDetached || !now.Before(record.Deadline) {
-		return false, nil
-	}
-	err = browserhost.Probe(ctx, record.CDPURL)
-	if errors.Is(err, browserhost.ErrUnreachable) {
-		return false, nil
-	}
-	return err == nil, err
-}
-
-// requireLocalComputerSession verifies that a computer step paused on this
-// host can still be resumed.
-func (a *API) requireLocalComputerSession(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName string) error {
-	const message = "The computer step waiting for this answer can no longer be resumed; restart the session to run the step again"
-	waiting, err := computerSessionWaiting(a.config.Paths.DataDir, status.DAGRunID, stepName, time.Now())
-	if err != nil {
-		return &agentSessionActionError{conflict: true, message: "The computer step waiting for this answer could not be verified; the interaction remains pending"}
-	}
-	if waiting {
-		return nil
-	}
-	a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
-	return &agentSessionActionError{conflict: true, message: message}
-}
-
-// computerSessionWaiting reports whether a paused computer step can still
-// be resumed. An error means its state is unknown.
-func computerSessionWaiting(dataDir, dagRunID, stepName string, now time.Time) (bool, error) {
-	store := computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName))
-	record, err := store.Load(dagRunID, stepName)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return record.Waiting(now), nil
+	return "The OpenCode session waiting for this answer is gone; restart the session to run the step again"
 }
 
 // agentSessionProvider returns the provider of a step's agent session.
@@ -349,7 +266,7 @@ func agentSessionProvider(status *ir.DAGRunStatus, stepName string) string {
 // agentProviderRestartable reports whether a provider's session can start
 // over in a new generation.
 func agentProviderRestartable(provider string) bool {
-	return provider == openCodeAgentProvider || provider == browserhost.AgentProvider || provider == computerhost.AgentProvider
+	return provider == opencodehost.AgentProvider || provider == browserhost.AgentProvider || provider == computerhost.AgentProvider
 }
 
 // markAgentSessionUnavailable marks the agent session of a step of status,
@@ -408,7 +325,7 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 	target := chatstep.Target{Root: root, SubDAGRunID: subDAGRunID, Step: stepName}
 	result, err := a.chatStepService(ctx).AnswerAgent(a.withEventContext(ctx), target, dagrun.AgentAnswer{
 		InteractionID: interactionID, Decision: string(valueOf(body.Decision)), Answers: valueOf(body.Answers),
-	}, a.agentHost(status, stepName), chatActor(ctx))
+	}, chatActor(ctx))
 	if isAgentOwnerDispatchUnavailable(err) {
 		message := fmt.Sprintf("The worker that owns this %s session is unavailable", dagrun.AgentProviderLabel(agentSessionProvider(status, stepName)))
 		a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
@@ -439,7 +356,7 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 	}
 	generation := max(node.AgentSession.Generation, 1) + 1
 	target := chatstep.Target{Root: root, SubDAGRunID: subDAGRunID, Step: stepName}
-	result, err := a.chatStepService(ctx).RestartAgent(a.withEventContext(ctx), target, a.agentHost(status, stepName), chatActor(ctx))
+	result, err := a.chatStepService(ctx).RestartAgent(a.withEventContext(ctx), target, chatActor(ctx))
 	if isAgentOwnerDispatchUnavailable(err) {
 		return api.AgentSessionRestartResponse{}, &agentSessionActionError{conflict: true, message: fmt.Sprintf("No eligible worker is available to start a clean %s session", dagrun.AgentProviderLabel(provider))}
 	}

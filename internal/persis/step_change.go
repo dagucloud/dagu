@@ -137,9 +137,16 @@ func (r *DAGRunRepository) DecideStep(ctx context.Context, step string, newComma
 		} else if !dagrun.SameExecution(node, first) {
 			return dagrun.Command{}, dagrun.DecisionRefusal(fmt.Sprintf("step %s has changed since", step))
 		}
-		cmd, err := newCommand(dagrun.Target{
+		target := dagrun.Target{
 			Path: run.Path, Step: step, Failure: ir.FailureID(status.AttemptID, node.Epoch), Iteration: node.ApprovalIteration,
-		})
+		}
+		if session := node.AgentSession; session != nil {
+			target.Session = &ir.AgentSession{
+				Provider: session.Provider, SessionID: session.SessionID, Directory: session.Directory,
+				OwnerWorkerID: session.OwnerWorkerID, HostInstanceID: session.HostInstanceID,
+			}
+		}
+		cmd, err := newCommand(target)
 		if err != nil {
 			return dagrun.Command{}, err
 		}
@@ -165,7 +172,11 @@ func decisionRefusal(step string, refused *dagrun.RefusedError) error {
 	case dagrun.RefusedStopping:
 		return dagrun.DecisionRefusal("the run was told to stop")
 	case dagrun.RefusedAgentHost:
-		return dagrun.DecisionRefusal("The OpenCode server that this run was started with is gone. Try again when the running steps of the run have finished.")
+		return dagrun.DecisionRefusal("The run cannot reach the agent session now, as when its OpenCode server was started again. Try again, at the latest when the running steps of the run have finished.")
+	case dagrun.RefusedAgentSession:
+		return dagrun.DecisionRefusal("The agent session is gone. Restart it to run the step again.")
+	case dagrun.RefusedAgentWorker:
+		return dagrun.DecisionRefusal("The agent session is on another host than the run that would continue it, so it takes an answer only once the root run waits too. A restart is possible now.")
 	case dagrun.RefusedUnsupported:
 		if refused.Blocker == "" {
 			return dagrun.ErrCommandUnsupported

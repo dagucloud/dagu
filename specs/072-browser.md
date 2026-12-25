@@ -724,16 +724,18 @@ UI or REST API resumes the step in the same browser, on the host that holds it,
 at the operation after the `ask`. The answer is available to later `act`
 instructions as `%<as>%`. Rejecting the question fails the step. The browser
 stays open for `ask.timeout` (default one hour); an answer after that fails a
-step on a worker. The pending question carries that deadline as `expiresAt`.
+step on a worker whose run waits. The pending question carries that deadline as
+`expiresAt`.
 
 A step in a sub DAG-run, at any depth, is answered in the same way, and the
 runs that wait on the sub DAG-run resume with it (Spec 114). Each run has its
 own browser and question, so an answer reaches only the run it names, also
 when parallel sub DAG-runs run the same step.
 
-An answer for a browser on the server's own host that is gone, also after
-`ask.timeout`, is refused with `409` and leaves the step waiting. Restarting
-the session runs the step from its first operation.
+An answer for a browser that is gone, also after `ask.timeout`, is refused with
+`409` and leaves the step waiting, when the browser was on the server's own host or
+the run still runs other steps. Restarting the session runs the step from its first
+operation.
 
 Stopping a run that waits closes its browsers and those of the sub DAG-runs it
 waits on, on the server's own host, within about a minute.

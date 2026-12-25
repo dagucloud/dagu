@@ -22,16 +22,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/computerhost"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/chat"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
@@ -5359,6 +5362,59 @@ func TestRerunSlowCallCheck(t *testing.T) {
 	checks, err := os.ReadFile(filepath.Join(p.workDir, "checks"))
 	require.NoError(t, err)
 	require.Equal(t, "check\n", string(checks))
+}
+
+// A run finds the browser and the desktop session that a command goes to on its own
+// host, under the ID of the run that holds the step. It passes on an answer to a session
+// that is there, and every restart.
+func TestAgentSessionCheck(t *testing.T) {
+	const passedOn = dagrun.RefusedConsumed
+	childRefusal := func(context.Context, dagrun.Command) (reason, blocker string, err error) { return passedOn, "", nil }
+	r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
+		cfg.WorkerID, cfg.ChildRefusal = "worker-1", childRefusal
+	})
+	call := newStep("call", withScript("sleep 60"))
+	call.SubDAG = &ir.SubDAG{Name: "missing"}
+	steps := []ir.Step{call, newStep("hold", withScript("sleep 60"))}
+	p := r.newPlan(t, steps...)
+	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "sessions", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+	done := make(chan error, 1)
+	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+	defer func() {
+		r.runner.Signal(ctx, p.Plan, syscall.SIGTERM, nil, false)
+		<-done
+	}()
+	require.Eventually(t, func() bool { return p.GetNodeByName("hold").Status() == ir.NodeRunning }, 5*time.Second, 10*time.Millisecond)
+	sessions := computerhost.NewStore(filepath.Join(r.Config.Paths.DataDir, computerhost.DataDirName))
+	require.NoError(t, sessions.Save(computerhost.Record{DAGRunID: "child", StepName: "post", Deadline: time.Now().Add(time.Hour)}))
+
+	for name, tc := range map[string]struct {
+		provider, worker, runID string
+		restart                 bool
+		want                    string
+	}{
+		"Waits":            {provider: computerhost.AgentProvider, worker: "worker-1", runID: "child", want: passedOn},
+		"OfAnotherRun":     {provider: computerhost.AgentProvider, worker: "worker-1", runID: "sibling", want: dagrun.RefusedAgentSession},
+		"BrowserGone":      {provider: browserhost.AgentProvider, worker: "worker-1", runID: "child", want: dagrun.RefusedAgentSession},
+		"RestartOfGone":    {provider: browserhost.AgentProvider, worker: "worker-1", runID: "child", restart: true, want: passedOn},
+		"OnOtherHost":      {provider: computerhost.AgentProvider, worker: "worker-2", runID: "child", want: dagrun.RefusedAgentWorker},
+		"RestartElsewhere": {provider: opencodehost.AgentProvider, worker: "worker-2", runID: "child", restart: true, want: passedOn},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := dagrun.Target{
+				Path: []dagrun.RetryHop{{Step: "call", RunID: tc.runID}}, Step: "post",
+				Session: &ir.AgentSession{Provider: tc.provider, OwnerWorkerID: tc.worker},
+			}
+			cmd, err := dagrun.NewAnswerCommand(target, dagrun.AgentAnswer{}, "alice", time.Now())
+			if tc.restart {
+				cmd, err = dagrun.NewDecisionCommand(target, dagrun.Decision{Outcome: dagrun.OutcomeSessionRestarted}, "alice", time.Now())
+			}
+			require.NoError(t, err)
+			require.NoError(t, r.runner.AnswerCommand(ctx, p.Plan, cmd))
+			answers := r.runner.Answers()
+			require.Equal(t, tc.want, answers[len(answers)-1].Reason)
+		})
+	}
 }
 
 func TestRerunStep(t *testing.T) {

@@ -59,9 +59,14 @@ const (
 	RefusedWaiting = "waiting"
 	// RefusedUnsupported tells that the owner cannot apply the command.
 	RefusedUnsupported = "unsupported"
-	// RefusedAgentHost tells that the run was started with another agent server
-	// than the one that the command names.
+	// RefusedAgentHost tells that the run cannot reach the agent session, or the
+	// agent server that would start a clean one.
 	RefusedAgentHost = "agent_host"
+	// RefusedAgentSession tells that the agent session to answer is gone.
+	RefusedAgentSession = "agent_session"
+	// RefusedAgentWorker tells that the agent session to answer is on another host
+	// than the run that gets the command, which cannot see whether it is gone.
+	RefusedAgentWorker = "agent_worker"
 )
 
 // RefusedError reports a command that the owner of a run refused.
@@ -100,12 +105,8 @@ type Command struct {
 	Decision *Decision       `json:"decision,omitempty"`
 	Message  *ir.ChatMessage `json:"message,omitempty"`
 	Answer   *AgentAnswer    `json:"answer,omitempty"`
-	// AgentHost is the ID of the agent server that the sender checked, for a step
-	// whose session goes on there. A running run refuses c when it was started with
-	// another one, whose connection it keeps.
-	AgentHost string    `json:"agentHost,omitempty"`
-	Actor     string    `json:"actor,omitempty"`
-	At        time.Time `json:"at"`
+	Actor    string          `json:"actor,omitempty"`
+	At       time.Time       `json:"at"`
 }
 
 // WorkerCommandOps returns the operations of the commands that a DAG-run on a worker
@@ -127,6 +128,9 @@ type Target struct {
 	// Iteration is the push-back iteration of the execution that waits. A step that
 	// was pushed back and waits again has another one, even when Failure is the same.
 	Iteration int `json:"iteration,omitempty"`
+	// Session is the agent session of the execution that waits, if it has one, with only
+	// what tells where it is.
+	Session *ir.AgentSession `json:"session,omitempty"`
 }
 
 // InChild reports whether a child run holds the step.
