@@ -6,6 +6,7 @@ package persis
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
@@ -64,11 +65,16 @@ func (s *runStateStore) BeginAttempt(ctx context.Context, req runstate.BeginAtte
 		}
 	}
 
-	return runStateAttempt{
+	begun := runStateAttempt{
 		Attempt:    attempt,
 		repository: s.repository,
 		workDirRef: workDirRef(req),
-	}, nil
+	}
+	// A child run is stopped through its root.
+	if begun.workDirRef.RootDAGRun == begun.workDirRef.DAGRun {
+		begun.log = controlLogOf(attempt)
+	}
+	return begun, nil
 }
 
 func (s *runStateStore) OpenAttempt(ctx context.Context, ref ir.DAGRunRef) (runstate.Attempt, error) {
@@ -123,6 +129,8 @@ type runStateAttempt struct {
 	dagrun.Attempt
 	repository *DAGRunRepository
 	workDirRef dagrun.WorkDirRef
+	// log is nil for a run that takes no commands.
+	log dagrun.ControlLog
 }
 
 // AttemptDir returns the directory of the attempt, or "" when the attempt
@@ -135,7 +143,21 @@ func (a runStateAttempt) AttemptDir() string {
 }
 
 func (a runStateAttempt) RecordStatus(ctx context.Context, status ir.DAGRunStatus) error {
-	return a.Write(ctx, status)
+	waits := status.Status == ir.Waiting
+	if a.log == nil || !waits && !status.Status.IsTerminal() {
+		return a.Write(ctx, status)
+	}
+	// The run must end, so it parks without the lock too.
+	unlock, _ := LockRun(ctx, a.Attempt)
+	err := ParkAttempt(ctx, a.Attempt, &status)
+	unlock()
+	if err != nil {
+		return err
+	}
+	if waits && status.Status != ir.Waiting {
+		a.repository.abortWaitingSubRuns(ctx, &status)
+	}
+	return nil
 }
 
 func (a runStateAttempt) RecordOutputs(ctx context.Context, outputs *ir.DAGRunOutputs) error {
@@ -147,7 +169,16 @@ func (a runStateAttempt) RequestCancel(ctx context.Context) error {
 }
 
 func (a runStateAttempt) CancelRequested(ctx context.Context) (bool, error) {
-	return a.IsAborting(ctx)
+	// Older versions, and a parent that stops its child run, only leave a flag.
+	aborting, err := a.IsAborting(ctx)
+	if aborting || a.log == nil {
+		return aborting, err
+	}
+	commands, logErr := a.log.Commands()
+	if logErr != nil {
+		logger.Warn(ctx, "Failed to read the commands of the DAG run", tag.Error(logErr))
+	}
+	return slices.ContainsFunc(commands, dagrun.Command.Stops), err
 }
 
 func (a runStateAttempt) MaterializeWorkDir(ctx context.Context) (string, error) {
