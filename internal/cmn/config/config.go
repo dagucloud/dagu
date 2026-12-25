@@ -243,8 +243,8 @@ type GitSyncCommitConfig struct {
 type TunnelConfig struct {
 	Enabled       bool
 	Tailscale     TailscaleTunnelConfig
-	AllowTerminal bool     // Default: false for security
-	AllowedIPs    []string // IP allowlist (empty = allow all)
+	AllowTerminal bool     // Shell of the host through the tunnel. Default: false
+	AllowedIPs    []string // Addresses and CIDR ranges of clients of the tunnel (empty = allow all)
 	RateLimiting  TunnelRateLimitConfig
 }
 
@@ -257,7 +257,8 @@ type TailscaleTunnelConfig struct {
 	StateDir string // Default: $DAGU_HOME/tailscale
 }
 
-// TunnelRateLimitConfig holds rate limiting configuration for auth endpoints.
+// TunnelRateLimitConfig limits the failed sign-ins of each client of the
+// tunnel, in place of the server's own limit.
 type TunnelRateLimitConfig struct {
 	Enabled              bool
 	LoginAttempts        int

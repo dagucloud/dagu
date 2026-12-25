@@ -322,12 +322,12 @@
     },
     "IPAccessDef": {
       "type": "object",
-      "description": "Server-wide HTTP client IP filtering.",
+      "description": "Client IP filtering of HTTP requests over TCP. Requests through the tunnel follow tunnel.allowed_ips instead.",
       "additionalProperties": false,
       "properties": {
         "allowed_ips": {
           "type": "array",
-          "description": "IPv4 or IPv6 addresses and CIDR ranges allowed to access the HTTP server. Empty disables filtering.",
+          "description": "IPv4 or IPv6 addresses and CIDR ranges allowed to reach the HTTP server over TCP. Empty disables filtering.",
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -2198,13 +2198,15 @@
         },
         "allow_terminal": {
           "type": "boolean",
-          "description": "Allow terminal access through tunnel. Default: false."
+          "description": "Let an admin open a shell on the server's host in the web terminal through the tunnel, when terminal.enabled is also true. A shell in a sandbox needs neither. Default: false."
         },
         "allowed_ips": {
           "type": "array",
-          "description": "IP addresses allowed through the tunnel. Empty allows all.",
+          "description": "IPv4 or IPv6 addresses and CIDR ranges, as in ip_access.allowed_ips, of the clients allowed through the tunnel. Others get 403. The address is the one the tunnel tells: the peer's tailnet address, or the visitor's under Funnel; forwarding headers are ignored. A client whose address the tunnel cannot tell is refused while the list is set. Empty allows all.",
+          "uniqueItems": true,
           "items": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           }
         },
         "rate_limiting": {
@@ -2241,24 +2243,24 @@
     },
     "TunnelRateLimitDef": {
       "type": "object",
-      "description": "Rate limiting for tunnel authentication endpoints.",
+      "description": "Limit of failed sign-ins of each client of the tunnel, by the address that tunnel.allowed_ips uses. While off, the server's own limit applies to each client of the tunnel: five failed sign-ins in 15 minutes.",
       "additionalProperties": false,
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Enable rate limiting."
+          "description": "Use this limit in place of the server's own for clients of the tunnel."
         },
         "login_attempts": {
           "type": "integer",
-          "description": "Maximum login attempts within the window. Default: 5."
+          "description": "Failed sign-ins within window_seconds that block a client. Default: 5."
         },
         "window_seconds": {
           "type": "integer",
-          "description": "Rate limit window duration in seconds. Default: 300."
+          "description": "Seconds over which failed sign-ins count. Default: 300."
         },
         "block_duration_seconds": {
           "type": "integer",
-          "description": "Duration to block after exceeding limit in seconds. Default: 900."
+          "description": "Seconds a client stays blocked after the failed sign-in that reached login_attempts. Default: 900."
         }
       }
     },
