@@ -323,13 +323,17 @@ type DAGRunStatus struct {
 	TriggerActor string            `json:"triggerActor,omitempty"`
 	// Resume marks a queued checkpoint resume. Retry planning honors it only
 	// while the attempt is queued, so retries of finished runs reset as usual.
-	Resume          bool                   `json:"resume,omitempty"`
-	ResumeAdmission *ResumeAdmission       `json:"resumeAdmission,omitempty"`
-	WorkerID        string                 `json:"workerId,omitempty"`
-	PID             PID                    `json:"pid,omitempty"`
-	PIDStartedAt    int64                  `json:"pidStartedAt,omitempty"`
-	Nodes           []*Node                `json:"nodes,omitempty"`
-	AgentSessions   []AgentSessionResource `json:"agentSessions,omitempty"`
+	Resume          bool             `json:"resume,omitempty"`
+	ResumeAdmission *ResumeAdmission `json:"resumeAdmission,omitempty"`
+	// Retried is the outcome that queuing a retry on this attempt replaced, so
+	// a dequeue can put it back. It means nothing once the attempt has left the
+	// queue.
+	Retried       *RetriedOutcome        `json:"retried,omitempty"`
+	WorkerID      string                 `json:"workerId,omitempty"`
+	PID           PID                    `json:"pid,omitempty"`
+	PIDStartedAt  int64                  `json:"pidStartedAt,omitempty"`
+	Nodes         []*Node                `json:"nodes,omitempty"`
+	AgentSessions []AgentSessionResource `json:"agentSessions,omitempty"`
 	// ModelUsageRecorded marks a status written by an engine that records
 	// each step's model usage, so a run that shows none used no model
 	// rather than ran before the engine recorded it.
@@ -523,6 +527,58 @@ type ReusedInput struct {
 type ResumeAdmission struct {
 	ID       string `json:"id"`
 	Admitted bool   `json:"admitted,omitempty"`
+}
+
+// RetriedOutcome is the outcome of an attempt that queuing a retry on it
+// replaced. It leaves out the process that ran the attempt, which has ended,
+// and the steps, which the queuing leaves as they are.
+type RetriedOutcome struct {
+	Status         Status            `json:"status"`
+	Conditions     []DAGRunCondition `json:"conditions,omitempty"`
+	TriggerType    TriggerType       `json:"triggerType,omitempty"`
+	TriggerActor   string            `json:"triggerActor,omitempty"`
+	WorkerID       string            `json:"workerId,omitempty"`
+	QueuedAt       string            `json:"queuedAt,omitempty"`
+	Incomplete     bool              `json:"incomplete,omitempty"`
+	AutoRetryCount int               `json:"autoRetryCount,omitempty"`
+	Error          string            `json:"error,omitempty"`
+}
+
+// KeepRetriedOutcome records in Retried what queuing a retry on st is about to
+// replace.
+func (st *DAGRunStatus) KeepRetriedOutcome() {
+	st.Retried = &RetriedOutcome{
+		Status:         st.Status,
+		Conditions:     st.Conditions,
+		TriggerType:    st.TriggerType,
+		TriggerActor:   st.TriggerActor,
+		WorkerID:       st.WorkerID,
+		QueuedAt:       st.QueuedAt,
+		Incomplete:     st.Incomplete,
+		AutoRetryCount: st.AutoRetryCount,
+		Error:          st.Error,
+	}
+}
+
+// RestoreRetriedOutcome undoes the queuing of a retry on st. It changes
+// nothing when Retried is not set.
+func (st *DAGRunStatus) RestoreRetriedOutcome() {
+	outcome := st.Retried
+	if outcome == nil {
+		return
+	}
+	st.Retried = nil
+	st.Status = outcome.Status
+	st.Conditions = outcome.Conditions
+	st.TriggerType = outcome.TriggerType
+	st.TriggerActor = outcome.TriggerActor
+	st.WorkerID = outcome.WorkerID
+	st.QueuedAt = outcome.QueuedAt
+	st.Incomplete = outcome.Incomplete
+	st.AutoRetryCount = outcome.AutoRetryCount
+	st.Error = outcome.Error
+	st.Resume = false
+	st.ResumeAdmission = nil
 }
 
 // StepChange names what changed for a step since a run that it carries
