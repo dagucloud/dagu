@@ -23,32 +23,37 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/dagrunindex"
 )
 
+// dagRunListKey places a run in a list. All of it is read from the path of
+// the run directory, so a run is placed before its status is read.
 type dagRunListKey struct {
 	Timestamp time.Time
-	Name      string
-	DAGRunID  string
+	// DAGDir is the name of the directory that holds the runs of the DAG.
+	DAGDir   string
+	DAGRunID string
 }
 
 type dagRunListItem struct {
 	Key    dagRunListKey
 	Status *ir.DAGRunStatus
-	// whole is the run whose whole status replaces Status, a summary of the
-	// run index, once the item is in a page.
+	// whole is the run whose whole status replaces Status once the item is
+	// in a page. Status is then a summary of the run index, or nil when the
+	// list has read no status of the run yet.
 	whole *DAGRun
 }
 
 // compareDagRunListKeys orders runs newest first. The timestamp of a run
-// directory has whole seconds: within one second, a larger run ID comes
-// first, as generated IDs grow with time.
+// directory has whole seconds: within one second, runs follow the names of
+// their DAG directories, and a larger run ID comes first, as generated IDs
+// grow with time.
 func compareDagRunListKeys(a, b dagRunListKey) int {
 	switch {
 	case a.Timestamp.After(b.Timestamp):
 		return -1
 	case a.Timestamp.Before(b.Timestamp):
 		return 1
-	case a.Name < b.Name:
+	case a.DAGDir < b.DAGDir:
 		return -1
-	case a.Name > b.Name:
+	case a.DAGDir > b.DAGDir:
 		return 1
 	case a.DAGRunID > b.DAGRunID:
 		return -1
@@ -151,10 +156,10 @@ func (store *Store) listStatusesOrdered(
 }
 
 // pageStatus returns the status that a page lists for an item, or nil when
-// its whole status cannot be read. An item beyond the page keeps its summary,
-// since no page lists it.
+// its whole status cannot be read. An item beyond the page keeps a summary
+// it has, since no page lists it.
 func (store *Store) pageStatus(ctx context.Context, item dagRunListItem, beyondPage bool, cache *fileutil.Cache[*ir.DAGRunStatus]) *ir.DAGRunStatus {
-	if item.whole == nil || beyondPage {
+	if item.whole == nil || (beyondPage && item.Status != nil) {
 		return item.Status
 	}
 	return store.resolveStatus(ctx, item.whole, cache, nil, nil, nil, false)
@@ -224,6 +229,14 @@ type dagRunStatusIterator struct {
 	// preferFull reads the remaining days whole once a filter has proven
 	// too selective for reading runs one by one.
 	preferFull bool
+	// deferred lists runs from the names of their directories and leaves
+	// each status to be read once its run reaches the page. A bounded list
+	// does so when no filter needs a status.
+	deferred bool
+	// runDay is the day that deferred listing reads, and runEntries are its
+	// entries not listed yet, sorted by name, so the newest run is last.
+	runDay     string
+	runEntries []os.DirEntry
 }
 
 // lazyDay reads one large day newest first, one group of runs created in the
@@ -298,7 +311,16 @@ func newDAGRunStatusIterator(store *Store, root DataRoot, opts persis.DAGRunStat
 		labelFilters:    labelFilters,
 		statusesFilter:  statusesFilter,
 		hasStatusFilter: len(statusesFilter) > 0,
+		deferred:        iterOpts.pageTarget > 0 && !filtersByStatus(opts, labelFilters),
 	}, nil
+}
+
+// filtersByStatus reports whether the query keeps or drops a run by what
+// its status holds.
+func filtersByStatus(opts persis.DAGRunStatusQuery, labelFilters []ir.LabelFilter) bool {
+	return len(opts.Statuses) > 0 || len(labelFilters) > 0 || opts.Name != "" ||
+		(opts.WorkspaceFilter != nil && opts.WorkspaceFilter.Enabled) ||
+		opts.ExcludeBackfill || opts.OnlyBackfill || opts.BackfillID != ""
 }
 
 func (it *dagRunStatusIterator) Next(ctx context.Context) (*dagRunListItem, error) {
@@ -311,6 +333,13 @@ func (it *dagRunStatusIterator) Next(ctx context.Context) (*dagRunListItem, erro
 			item := it.dayItems[it.dayItemIndex]
 			it.dayItemIndex++
 			return &item, nil
+		}
+
+		if len(it.runEntries) > 0 {
+			if item, ok := it.nextRunEntry(); ok {
+				return &item, nil
+			}
+			continue
 		}
 
 		if it.day != nil {
@@ -337,6 +366,11 @@ func (it *dagRunStatusIterator) Next(ctx context.Context) (*dagRunListItem, erro
 			return nil, fmt.Errorf("read day directory %s: %w", dayPath, err)
 		}
 
+		if it.deferred {
+			it.runDay = dayPath
+			it.runEntries = entries
+			continue
+		}
 		if runs := countDAGRunDirs(entries); it.readsLazily(runs) {
 			it.day = &lazyDay{
 				path:    dayPath,
@@ -354,6 +388,29 @@ func (it *dagRunStatusIterator) Next(ctx context.Context) (*dagRunListItem, erro
 		it.dayItems = items
 		it.dayItemIndex = 0
 	}
+}
+
+// nextRunEntry takes the newest entry off the day that deferred listing
+// reads. It returns the entry as an item with no status, or false when the
+// entry is no run that the list shows.
+func (it *dagRunStatusIterator) nextRunEntry() (dagRunListItem, bool) {
+	last := len(it.runEntries) - 1
+	entry := it.runEntries[last]
+	it.runEntries = it.runEntries[:last]
+	if !entry.IsDir() || !strings.HasPrefix(entry.Name(), DAGRunDirPrefix) {
+		return dagRunListItem{}, false
+	}
+	run, err := it.store.dagRun(filepath.Join(it.runDay, entry.Name()))
+	if err != nil || !it.allowsTimestamp(run.timestamp, time.Time{}) ||
+		(it.opts.DAGRunID != "" && !strings.Contains(run.dagRunID, it.opts.DAGRunID)) {
+		return dagRunListItem{}, false
+	}
+	return dagRunListItem{Key: it.listKey(run), whole: run}, true
+}
+
+// listKey places a run of the iterator's DAG in the list.
+func (it *dagRunStatusIterator) listKey(run *DAGRun) dagRunListKey {
+	return dagRunListKey{Timestamp: run.timestamp.UTC(), DAGDir: it.root.prefix, DAGRunID: run.dagRunID}
 }
 
 // readsLazily reports whether a day with this many runs is read lazily.
@@ -517,15 +574,7 @@ func (it *dagRunStatusIterator) toListItem(ctx context.Context, run *DAGRun) (da
 	if it.opts.Name != "" && !containsFold(status.Name, it.opts.Name) {
 		return dagRunListItem{}, false
 	}
-	return dagRunListItem{
-		Key: dagRunListKey{
-			Timestamp: run.timestamp.UTC(),
-			Name:      status.Name,
-			DAGRunID:  status.DAGRunID,
-		},
-		Status: status,
-		whole:  whole,
-	}, true
+	return dagRunListItem{Key: it.listKey(run), Status: status, whole: whole}, true
 }
 
 func containsFold(value, query string) bool {

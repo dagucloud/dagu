@@ -15,8 +15,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
-// queryCursorVersion 3 binds cursors to workspace visibility filters.
-const queryCursorVersion = 3
+// queryCursorVersion 4 names the DAG directory of the last run, which orders
+// runs of one second.
+const queryCursorVersion = 4
+
+// dagNameCursorVersion names the DAG of the last run instead.
+const dagNameCursorVersion = 3
 
 type queryCursorPayload struct {
 	Version    int    `json:"v"`
@@ -31,7 +35,7 @@ func encodeQueryCursor(opts persis.DAGRunStatusQuery, key dagRunListKey) (string
 		Version:    queryCursorVersion,
 		FilterHash: queryFilterHash(opts),
 		Timestamp:  key.Timestamp.UTC().Format(time.RFC3339Nano),
-		Name:       key.Name,
+		Name:       key.DAGDir,
 		DAGRunID:   key.DAGRunID,
 	}
 	data, err := json.Marshal(payload)
@@ -55,7 +59,7 @@ func decodeQueryCursor(cursor string, opts persis.DAGRunStatusQuery) (dagRunList
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return dagRunListKey{}, invalidQueryCursor("parse cursor")
 	}
-	if payload.Version != queryCursorVersion {
+	if payload.Version != queryCursorVersion && payload.Version != dagNameCursorVersion {
 		return dagRunListKey{}, invalidQueryCursor("unsupported cursor version")
 	}
 	if payload.FilterHash == "" || payload.Timestamp == "" || payload.Name == "" || payload.DAGRunID == "" {
@@ -70,9 +74,13 @@ func decodeQueryCursor(cursor string, opts persis.DAGRunStatusQuery) (dagRunList
 		return dagRunListKey{}, invalidQueryCursor("invalid cursor timestamp")
 	}
 
+	dagDir := payload.Name
+	if payload.Version == dagNameCursorVersion {
+		dagDir = dagDirName(payload.Name)
+	}
 	return dagRunListKey{
 		Timestamp: ts.UTC(),
-		Name:      payload.Name,
+		DAGDir:    dagDir,
 		DAGRunID:  payload.DAGRunID,
 	}, nil
 }
