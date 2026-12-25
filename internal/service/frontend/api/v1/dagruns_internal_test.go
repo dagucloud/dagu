@@ -2235,7 +2235,7 @@ func TestAgentRestartFinishedChild(t *testing.T) {
 	t.Parallel()
 	f := newAgentResumeFixture(t, true, false)
 	f.status.Status = ir.Failed
-	f.status.Nodes = f.status.Nodes[:1]
+	f.status.Nodes = append(f.status.Nodes[:1], &ir.Node{Step: ir.Step{Name: "after", Depends: []string{"agent"}}, Status: ir.NodeAborted})
 	agentNode := f.status.Nodes[0]
 	agentNode.Status = ir.NodeFailed
 	agentNode.AgentSession.State = ir.AgentSessionFailed
@@ -2245,6 +2245,8 @@ func TestAgentRestartFinishedChild(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, f.recorder.dispatched, 1)
 	assert.Equal(t, ir.Queued, f.recorder.dispatched[0].PreviousStatus.Status)
+	// The step that the failure blocked runs with it.
+	assert.Equal(t, ir.NodeNotStarted, f.status.Nodes[1].Status)
 	assert.True(t, f.recorder.dispatched[0].PreviousStatus.Resume)
 }
 

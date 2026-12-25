@@ -188,16 +188,31 @@ func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, 
 			// Reset again before it ran again: its last stdout is still current.
 			previousStdout = node.PushBackPreviousStdout
 		}
-		// What the rewound attempt spent on models stays: the run spent it.
-		modelUsage, hold := node.ModelUsage, node.Hold
-		*node = *ir.NewNodeFromStep(node.Step)
-		node.ModelUsage, node.Hold = modelUsage, hold
+		resetNode(node)
 		node.ApprovalIteration = iteration
 		node.PushBackInputs = maps.Clone(inputs)
 		node.PushBackHistory = ClonePushBackHistory(history)
 		node.PushBackPreviousStdout = previousStdout
 	}
 	return iteration, nil
+}
+
+// ReopenBlocked resets the steps after stepName that its end kept from running,
+// so that they follow when it runs again.
+func ReopenBlocked(status *ir.DAGRunStatus, stepName string) {
+	for _, node := range dependentNodes(status.Nodes, stepName) {
+		if node.Status == ir.NodeAborted {
+			resetNode(node)
+		}
+	}
+}
+
+// resetNode resets node for another execution. The run still spent what it spent
+// on models, and a person still has to release a held step.
+func resetNode(node *ir.Node) {
+	modelUsage, hold := node.ModelUsage, node.Hold
+	*node = *ir.NewNodeFromStep(node.Step)
+	node.ModelUsage, node.Hold = modelUsage, hold
 }
 
 // RevertPushBack restores in latest every step that differs between original,

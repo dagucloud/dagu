@@ -479,7 +479,11 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 		if err != nil {
 			return err
 		}
-		return applyAgentSessionRestart(node)
+		if err := applyAgentSessionRestart(node); err != nil {
+			return err
+		}
+		dagrun.ReopenBlocked(latest, stepName)
+		return nil
 	})
 	if err != nil {
 		return api.AgentSessionRestartResponse{}, err

@@ -199,6 +199,10 @@ func TestRetryPlanResume(t *testing.T) {
 		{Name: "approve", Depends: []string{"partial"}, Approval: &ir.ApprovalConfig{}},
 		{Name: "after", Depends: []string{"review", "approve"}},
 		{Name: "independent"},
+		{Name: "failed"},
+		{Name: "blocked", Depends: []string{"failed"}},
+		{Name: "rejected"},
+		{Name: "interrupted"},
 	}}
 	partial := makeNode("partial", ir.NodePartiallySucceeded)
 	review := runtime.NodeWithData(runtime.NodeData{
@@ -215,8 +219,20 @@ func TestRetryPlanResume(t *testing.T) {
 	after := makeNode("after", ir.NodeNotStarted, "review", "approve")
 	independent := makeNode("independent", ir.NodeSucceeded)
 
-	plan, err := runtime.CreateRetryPlanWithOptions(context.Background(), dag, runtime.RetryPlanOptions{Resume: true}, partial, review, approve, after, independent)
+	// Only a retry runs these again.
+	failed := makeNode("failed", ir.NodeFailed)
+	blocked := makeNode("blocked", ir.NodeAborted, "failed")
+	rejected := makeNode("rejected", ir.NodeRejected)
+	// Its process died before the run's status was repaired.
+	interrupted := makeNode("interrupted", ir.NodeRunning)
+
+	plan, err := runtime.CreateRetryPlanWithOptions(context.Background(), dag, runtime.RetryPlanOptions{Resume: true},
+		partial, review, approve, after, independent, failed, blocked, rejected, interrupted)
 	require.NoError(t, err)
+	require.Equal(t, ir.NodeFailed, failed.State().Status)
+	require.Equal(t, ir.NodeAborted, blocked.State().Status)
+	require.Equal(t, ir.NodeRejected, rejected.State().Status)
+	require.Equal(t, ir.NodeNotStarted, interrupted.State().Status)
 	require.Equal(t, ir.NodePartiallySucceeded, partial.State().Status)
 	require.Equal(t, ir.NodeSucceeded, review.State().Status)
 	require.Equal(t, map[string]string{"environment": "production"}, plan.GetNodeByName("approve").State().ApprovalInputs)

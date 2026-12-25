@@ -161,6 +161,29 @@ func TestApplyPushBackKeepsEntriesRecordedByOtherSteps(t *testing.T) {
 
 // Human-task feedback holds only declared properties, so a step's approval
 // input allowlist never hides it; approval push-back inputs stay filtered.
+// Only the steps that the end of the step blocked run again with it.
+func TestReopenBlocked(t *testing.T) {
+	t.Parallel()
+
+	hold := &ir.StepHold{By: "operator"}
+	status := &ir.DAGRunStatus{Nodes: []*ir.Node{
+		{Step: ir.Step{Name: "session"}, Status: ir.NodeFailed},
+		{Step: ir.Step{Name: "review", Depends: []string{"session"}}, Status: ir.NodeAborted},
+		{Step: ir.Step{Name: "publish", Depends: []string{"review"}}, Status: ir.NodeAborted, Hold: hold},
+		{Step: ir.Step{Name: "report", Depends: []string{"session"}}, Status: ir.NodeSucceeded},
+		{Step: ir.Step{Name: "other"}, Status: ir.NodeAborted},
+	}}
+
+	dagrun.ReopenBlocked(status, "session")
+
+	var got []ir.NodeStatus
+	for _, node := range status.Nodes {
+		got = append(got, node.Status)
+	}
+	assert.Equal(t, []ir.NodeStatus{ir.NodeFailed, ir.NodeNotStarted, ir.NodeNotStarted, ir.NodeSucceeded, ir.NodeAborted}, got)
+	assert.Equal(t, hold, status.Nodes[2].Hold)
+}
+
 func TestVisiblePushBackInputs(t *testing.T) {
 	t.Parallel()
 

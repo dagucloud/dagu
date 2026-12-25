@@ -85,8 +85,8 @@ func NewPlan(steps ...ir.Step) (*Plan, error) {
 
 // RetryPlanOptions configures a default retry plan.
 type RetryPlanOptions struct {
-	// Resume preserves partially succeeded nodes for a checkpoint resume.
-	// Explicit retries leave this false and rerun partial work.
+	// Resume continues a run that waited. It keeps every step that has ended,
+	// however it ended. A retry leaves this false.
 	Resume bool
 }
 
@@ -499,13 +499,9 @@ func (p *Plan) isCyclic() bool {
 	return processedCount != len(p.nodes)
 }
 
-// setupRetry resets retryable nodes and their dependents. Checkpoint resumes
-// preserve partially succeeded nodes so completed manual gates stay complete.
+// setupRetry resets the nodes to run again, which reruns tells, and their
+// dependents.
 func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts RetryPlanOptions) error {
-	// Identify nodes that need to be retried, including partial nodes for an
-	// explicit retry but excluding them for a checkpoint resume. A run is
-	// retried only after it stopped, so a node it records as running did not
-	// finish: its process died before the run's status was repaired.
 	toRetry := make(map[int]bool)
 	nodeStatus := make(map[int]ir.NodeStatus)
 
@@ -524,15 +520,7 @@ func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts Re
 	for len(frontier) > 0 {
 		var next []int
 		for _, u := range frontier {
-			shouldRetry := toRetry[u] ||
-				nodeStatus[u] == ir.NodeFailed ||
-				(nodeStatus[u] == ir.NodePartiallySucceeded && !opts.Resume) ||
-				nodeStatus[u] == ir.NodeRetrying ||
-				nodeStatus[u] == ir.NodeRunning ||
-				nodeStatus[u] == ir.NodeAborted ||
-				nodeStatus[u] == ir.NodeRejected
-
-			if shouldRetry {
+			if toRetry[u] || opts.reruns(nodeStatus[u]) {
 				node := p.nodeByID[u]
 				logger.Debug(ctx, "Clearing node state",
 					tag.Step(node.Name()),
@@ -556,6 +544,19 @@ func (p *Plan) setupRetry(ctx context.Context, steps map[string]ir.Step, opts Re
 	}
 
 	return nil
+}
+
+// reruns reports whether a step that the stopped run left with status runs again.
+func (o RetryPlanOptions) reruns(status ir.NodeStatus) bool {
+	switch status {
+	case ir.NodeRunning, ir.NodeRetrying:
+		// It did not finish: its process died before the run's status was repaired.
+		return true
+	case ir.NodeFailed, ir.NodePartiallySucceeded, ir.NodeAborted, ir.NodeRejected:
+		return !o.Resume
+	case ir.NodeNotStarted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodeWaiting:
+	}
+	return false
 }
 
 func clearNodeForRetry(node *Node, step ir.Step) {
