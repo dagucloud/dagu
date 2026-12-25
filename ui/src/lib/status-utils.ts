@@ -67,21 +67,23 @@ export function nodeStatusText(status: NodeStatus): string {
   return label ? statusLabelText(label) : 'Unknown';
 }
 
-/** Returns the English display text for a held step, which waits once the run reaches it. */
-export function holdText(status: NodeStatus): string {
-  return status === NodeStatus.Waiting ? 'On hold' : 'Hold set';
+type NodeState = Pick<components['schemas']['Node'], 'status' | 'hold'>;
+type Translate = (text: string, values?: { name: string }) => string;
+
+/** Tells who holds a held step, which waits once the run reaches it. */
+export function holdText({ status, hold }: NodeState, ts: Translate): string {
+  const text = status === NodeStatus.Waiting ? 'On hold' : 'Hold set';
+  return hold?.by ? ts(`${text} by {name}`, { name: hold.by }) : ts(text);
 }
 
-type NodeState = Pick<components['schemas']['Node'], 'status' | 'hold'>;
-
-/** Returns the English text, and its values, that tells the status of a step or who holds it. */
-export function nodeStateText({
-  status,
-  hold,
-}: NodeState): [text: string, values?: { name: string }] {
-  if (!hold) return [nodeStatusText(status)];
-  const text = holdText(status);
-  return hold.by ? [`${text} by {name}`, { name: hold.by }] : [text];
+/** Tells the status of a step. The hold of a step that has not ended stands for its status. */
+export function nodeStateText(node: NodeState, ts: Translate): string {
+  const status = ts(nodeStatusText(node.status));
+  if (!node.hold) return status;
+  const ended =
+    node.status !== NodeStatus.NotStarted && node.status !== NodeStatus.Waiting;
+  const hold = holdText(node, ts);
+  return ended ? `${status} · ${hold}` : hold;
 }
 
 export function isActiveNodeStatus(status?: NodeStatus): boolean {

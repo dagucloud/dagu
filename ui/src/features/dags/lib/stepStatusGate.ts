@@ -60,6 +60,9 @@ export function canChangeStepStatus(
 
 type Run = components['schemas']['DAGRunDetails'];
 
+/** The step that runs the agent of an agent DAG. */
+const AGENT_RUN_STEP = '__agent__';
+
 export type StepHoldAction = 'hold' | 'release';
 
 export const STEP_HOLD_LABELS: Record<StepHoldAction, string> = {
@@ -75,7 +78,8 @@ export const STEP_HOLD_EFFECTS: Record<StepHoldAction, string> = {
 
 /**
  * What a person can do with a step that has not started. Undefined for any other
- * step, a handler, and a step of a run that is on a worker or is not live.
+ * step, a handler, and a step of a run that is on a worker, of an agent DAG, or
+ * not live.
  */
 export function stepHoldAction(
   run: (Partial<Run> & Pick<Run, 'status'>) | null,
@@ -88,7 +92,8 @@ export function stepHoldAction(
     !p.runDags ||
     !live ||
     !local ||
-    !run?.nodes?.some((n) => n.step.name === node.step.name)
+    !run?.nodes?.some((n) => n.step.name === node.step.name) ||
+    run.nodes.some((n) => n.step.name === AGENT_RUN_STEP)
   ) {
     return undefined;
   }

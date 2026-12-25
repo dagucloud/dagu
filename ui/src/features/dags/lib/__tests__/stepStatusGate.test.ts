@@ -212,6 +212,8 @@ describe('stepHoldAction', () => {
     expect(of(next, { status: Status.Success })).toBeUndefined();
     expect(of(next, { workerId: 'worker-1' })).toBeUndefined();
     expect(of(next, { nodes: [] })).toBeUndefined();
+    const agent = { ...next, step: { name: '__agent__' } };
+    expect(of(next, { nodes: [agent, next] })).toBeUndefined();
     expect(of(next, {}, false)).toBeUndefined();
   });
 });

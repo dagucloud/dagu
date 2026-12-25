@@ -123,7 +123,7 @@ function StatusChip({ node }: { node: ApiNode }) {
         decorative
         className="h-1.5 w-1.5"
       />
-      {ts(...nodeStateText(node))}
+      {nodeStateText(node, ts)}
     </span>
   );
 }

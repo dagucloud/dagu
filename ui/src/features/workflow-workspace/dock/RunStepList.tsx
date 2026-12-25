@@ -132,7 +132,6 @@ function StepTiming({
       </span>
     );
   }
-  if (node.hold) return <HoldBadge node={node} />;
   // An aborted step, such as one behind a failed step, says so in words; the
   // error of the node (for example 'upstream failed') is the tooltip.
   const aborted =
@@ -355,7 +354,8 @@ const StepRow = memo(function StepRow({
           </div>
         )}
       </div>
-      <span className="self-start">
+      <span className="flex items-center gap-1 self-start">
+        <HoldBadge node={node} />
         <StepTiming node={node} reused={reused} />
       </span>
     </li>

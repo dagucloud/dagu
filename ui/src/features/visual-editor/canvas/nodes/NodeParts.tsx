@@ -324,7 +324,7 @@ export function RunStatus({
   const text = run.reused
     ? ts('Reused')
     : (hostStatusLabel(run) ??
-      (reuseFailed ? ts('Reused, failed') : ts(...nodeStateText(run))));
+      (reuseFailed ? ts('Reused, failed') : nodeStateText(run, ts)));
   const waitingLabel = ts('Waiting');
   return (
     <>

@@ -404,22 +404,27 @@ func shouldShowDuration(status ir.NodeStatus) bool {
 		status == ir.NodePartiallySucceeded
 }
 
-// getStatusLabel returns a text label for the node status.
+// getStatusLabel returns a text label for the node status. The hold of a step
+// that has not ended stands for its status.
 func (r *Renderer) getStatusLabel(node *ir.Node) string {
-	label := node.Status.String()
-	switch {
-	case node.Hold != nil:
-		label = "on hold"
-		if node.Status != ir.NodeWaiting {
-			label = "hold set"
+	var labels []string
+	if node.Status != ir.NodeNotStarted && (node.Status != ir.NodeWaiting || node.Hold == nil) {
+		labels = append(labels, node.Status.String())
+	}
+	if node.Hold != nil {
+		label := "hold set"
+		if node.Status == ir.NodeWaiting {
+			label = "on hold"
 		}
 		if node.Hold.By != "" {
 			label += " by " + node.Hold.By
 		}
-	case node.Status == ir.NodeNotStarted:
+		labels = append(labels, label)
+	}
+	if len(labels) == 0 {
 		return ""
 	}
-	return "[" + label + "]"
+	return "[" + strings.Join(labels, ", ") + "]"
 }
 
 // hasOutput checks if the node has any stdout or stderr content.

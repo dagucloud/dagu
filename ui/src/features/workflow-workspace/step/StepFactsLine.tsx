@@ -93,7 +93,7 @@ function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
         ) : (
           <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         )}
-        {ts(...nodeStateText(node))}
+        {nodeStateText(node, ts)}
       </span>
       {duration && (
         <span data-testid="ww-step-duration" className={ELAPSED_SLOT}>

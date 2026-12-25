@@ -5,7 +5,7 @@ import { Hand } from 'lucide-react';
 import type { components } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { useI18n } from '@/i18n/I18nProvider';
-import { holdText, nodeStateText } from '@/lib/status-utils';
+import { holdText } from '@/lib/status-utils';
 
 /** Marks a held step. The tooltip tells who holds it. */
 export function HoldBadge({
@@ -16,9 +16,9 @@ export function HoldBadge({
   const { ts } = useI18n();
   if (!node.hold) return null;
   return (
-    <Badge variant="info" size="sm" title={ts(...nodeStateText(node))}>
+    <Badge variant="info" size="sm" title={holdText(node, ts)}>
       <Hand aria-hidden="true" />
-      {ts(holdText(node.status))}
+      {holdText({ status: node.status }, ts)}
     </Badge>
   );
 }
