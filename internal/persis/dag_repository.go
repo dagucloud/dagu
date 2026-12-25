@@ -213,6 +213,12 @@ func (r *DAGRepository) IsSuspended(ctx context.Context, id string) (bool, error
 	return r.store.IsSuspended(ctx, id)
 }
 
+// SuspensionSnapshot returns a check that answers IsSuspended from one read
+// of the suspensions.
+func (r *DAGRepository) SuspensionSnapshot(ctx context.Context) (func(ctx context.Context, id string) (bool, error), error) {
+	return r.store.SuspensionSnapshot(ctx)
+}
+
 // CarrySuspension suspends the DAG newID since the same time when the DAG
 // oldID is suspended, for a caller that renames the file itself.
 func (r *DAGRepository) CarrySuspension(ctx context.Context, oldID, newID string) error {

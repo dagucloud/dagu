@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -277,7 +278,7 @@ func TestAgent_ConnectionCheckInNamespace(t *testing.T) {
 	t.Parallel()
 
 	th := test.Setup(t)
-	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace("ops"))
+	th.DAGRunMgr = runtime.NewManager(th.DAGRunRepository, th.ProcRepository, th.Config, runtime.WithManagerNamespace(namespace.Namespace{Name: "ops"}))
 	dag := th.DAG(t, `
 labels:
   - workspace=sales

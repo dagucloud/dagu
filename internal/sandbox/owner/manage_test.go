@@ -48,12 +48,12 @@ func TestImage(t *testing.T) {
 	require.ErrorContains(t, err, `"dagu sandbox rm --namespace default image" deletes it`)
 
 	team := named("image")
-	team.Namespace = "team"
+	team.Namespace = owner.Namespace{ID: "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d", Name: "team"}
 	require.NoError(t, open(t, team).Close())
 	team.Sandbox.Image = busybox
 	_, err = owner.Open(ctx, namespaces, team)
 	require.ErrorContains(t, err, `"dagu sandbox rm --namespace team image" deletes it`)
-	require.NoError(t, owner.Delete(ctx, host, "team", "image"))
+	require.NoError(t, owner.Delete(ctx, host, team.Namespace, "image"))
 
 	imageless := named("image")
 	imageless.Sandbox.Image = ""
@@ -61,10 +61,45 @@ func TestImage(t *testing.T) {
 	assert.Equal(t, "kept", mustSh(t, sb, "cat /root/file"))
 	require.NoError(t, sb.Close())
 
-	require.NoError(t, owner.Delete(ctx, host, "default", "image"))
+	require.NoError(t, owner.Delete(ctx, host, defaultNamespace, "image"))
 	sb = open(t, other)
 	defer func() { _ = sb.Close() }()
 	assert.Equal(t, "new\nbusybox", mustSh(t, sb, "test -e /root/file || echo new; test -e /etc/alpine-release || echo busybox"))
+}
+
+// TestNamespaceCreatedAgain checks that a namespace created again under the
+// name of a deleted one, which has another ID, gets a sandbox of its own,
+// without the files of the sandbox of the same name of the deleted one.
+// List shows both. The name of the sandbox has the most characters, so that
+// the path of a socket in its folder is longer than a Unix socket takes:
+// 104 bytes on macOS and 108 on Linux.
+func TestNamespaceCreatedAgain(t *testing.T) {
+	requireHost(t)
+	ctx := context.Background()
+	name := strings.Repeat("n", 63)
+	deleted, created := named(name), named(name)
+	deleted.Namespace = owner.Namespace{ID: "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d", Name: "team"}
+	created.Namespace = owner.Namespace{ID: "7f3c2e10-9a4b-4c5d-8e6f-1a2b3c4d5e6f", Name: "team"}
+	require.Greater(t, len(filepath.Join(host.Dir, "named", deleted.Namespace.ID, name, "owner.sock")), 108)
+
+	sb := open(t, deleted)
+	mustSh(t, sb, "echo secret > /root/token")
+	require.NoError(t, sb.Close())
+	sb = open(t, created)
+	assert.Equal(t, "missing", mustSh(t, sb, "cat /root/token 2>/dev/null || echo missing"))
+	require.NoError(t, sb.Close())
+
+	infos, err := owner.List(ctx, host)
+	require.NoError(t, err)
+	var namespaces []owner.Namespace
+	for _, info := range infos {
+		if info.Name == name {
+			namespaces = append(namespaces, info.Namespace)
+		}
+	}
+	assert.Equal(t, []owner.Namespace{deleted.Namespace, created.Namespace}, namespaces)
+	require.NoError(t, owner.Delete(ctx, host, deleted.Namespace, name))
+	require.NoError(t, owner.Delete(ctx, host, created.Namespace, name))
 }
 
 // TestShell checks that a shell makes a sandbox that does not exist, says
@@ -76,7 +111,7 @@ func TestShell(t *testing.T) {
 	requireHost(t)
 	ctx := context.Background()
 	var log syncBuffer
-	sb, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: "default", Name: "shell", Log: &log})
+	sb, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell", Log: &log})
 	require.NoError(t, err)
 	assert.Contains(t, log.String(), "makes the sandbox from "+alpine)
 	assert.FileExists(t, filepath.Join(namedDir("shell"), "kept"))
@@ -117,13 +152,13 @@ func TestShell(t *testing.T) {
 	stepSandbox := open(t, step)
 	defer func() { _ = stepSandbox.Close() }()
 	log.Reset()
-	sb, err = owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: "default", Name: "shell", Log: &log})
+	sb, err = owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell", Log: &log})
 	require.NoError(t, err)
 	defer func() { _ = sb.Close() }()
 	assert.Empty(t, log.String())
 	assert.Equal(t, "1", mustSh(t, sb, "nproc"))
 
-	_, err = owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: "default", Name: "shell", Image: busybox, Log: &log})
+	_, err = owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell", Image: busybox, Log: &log})
 	require.ErrorContains(t, err, "made from the image "+alpine+", not "+busybox)
 }
 
@@ -132,7 +167,6 @@ func TestShell(t *testing.T) {
 // its owner ended, also by a kill.
 func TestList(t *testing.T) {
 	requireHost(t)
-	ctx := context.Background()
 	req := named("list")
 	req.Use = owner.Use{DAG: "build", Run: ir.NewDAGRunRef("nightly", "run-1"), Step: "test"}
 	sb := open(t, req)
@@ -153,10 +187,6 @@ func TestList(t *testing.T) {
 	eventually(t, time.Minute, func() bool { return listed(t, "list").State == owner.StateStopped },
 		"the sandbox of a killed owner is stopped")
 	assert.Empty(t, owners(namedDir("list")), "List started no owner")
-
-	infos, err := owner.List(ctx, host, "nowhere")
-	require.NoError(t, err)
-	assert.Empty(t, infos)
 }
 
 // TestStopAndDelete checks that a stop and a deletion leave a sandbox in
@@ -168,30 +198,30 @@ func TestStopAndDelete(t *testing.T) {
 	dir := namedDir("manage")
 	sb := open(t, named("manage"))
 	mustSh(t, sb, "echo kept > /root/file")
-	err := owner.Stop(ctx, host, "default", "manage")
+	err := owner.Stop(ctx, host, defaultNamespace, "manage")
 	require.ErrorIs(t, err, owner.ErrInUse)
 	assert.EqualError(t, err, "the sandbox is in use: 1 step runs in it")
-	require.ErrorIs(t, owner.Delete(ctx, host, "default", "manage"), owner.ErrInUse)
+	require.ErrorIs(t, owner.Delete(ctx, host, defaultNamespace, "manage"), owner.ErrInUse)
 	assert.Equal(t, "kept", mustSh(t, sb, "cat /root/file"), "the sandbox runs on")
 	require.NoError(t, sb.Close())
 
-	require.NoError(t, owner.Stop(ctx, host, "default", "manage"))
+	require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "manage"))
 	// The owner ends after its answer.
 	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
 	assert.Equal(t, owner.StateStopped, listed(t, "manage").State)
-	require.NoError(t, owner.Stop(ctx, host, "default", "manage"), "a stopped sandbox stops")
+	require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "manage"), "a stopped sandbox stops")
 
 	sb = open(t, named("manage"))
 	assert.Equal(t, "kept", mustSh(t, sb, "cat /root/file"))
 	require.NoError(t, sb.Close())
-	require.NoError(t, owner.Delete(ctx, host, "default", "manage"))
+	require.NoError(t, owner.Delete(ctx, host, defaultNamespace, "manage"))
 	assert.NoDirExists(t, dir)
-	require.ErrorIs(t, owner.Delete(ctx, host, "default", "manage"), owner.ErrNotFound)
-	require.ErrorIs(t, owner.Stop(ctx, host, "default", "manage"), owner.ErrNotFound)
+	require.ErrorIs(t, owner.Delete(ctx, host, defaultNamespace, "manage"), owner.ErrNotFound)
+	require.ErrorIs(t, owner.Stop(ctx, host, defaultNamespace, "manage"), owner.ErrNotFound)
 
 	require.NoError(t, open(t, named("manage")).Close())
-	require.NoError(t, owner.Stop(ctx, host, "default", "manage"))
-	require.NoError(t, owner.Delete(ctx, host, "default", "manage"))
+	require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "manage"))
+	require.NoError(t, owner.Delete(ctx, host, defaultNamespace, "manage"))
 	assert.NoDirExists(t, dir)
 }
 
@@ -227,7 +257,7 @@ func TestDeleteRace(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Minute)
 	for deleted := 0; deleted < 3; {
 		require.True(t, time.Now().Before(deadline), "3 deletions before the deadline, got %d", deleted)
-		err := owner.Delete(ctx, host, "default", "race")
+		err := owner.Delete(ctx, host, defaultNamespace, "race")
 		switch {
 		case err == nil:
 			deleted++
@@ -247,9 +277,9 @@ func TestDeleteRace(t *testing.T) {
 func TestInUse(t *testing.T) {
 	requireHost(t)
 	ctx := context.Background()
-	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: "default", Name: "in-use", Log: io.Discard})
+	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "in-use", Log: io.Discard})
 	require.NoError(t, err)
-	err = owner.Stop(ctx, host, "default", "in-use")
+	err = owner.Stop(ctx, host, defaultNamespace, "in-use")
 	require.ErrorIs(t, err, owner.ErrInUse)
 	assert.EqualError(t, err, "the sandbox is in use: 1 shell is open in it")
 
@@ -263,7 +293,7 @@ func TestInUse(t *testing.T) {
 	waiting := openAsync(step)
 	eventually(t, time.Minute, func() bool { return strings.Contains(log.String(), "The step waits until it is idle.") },
 		"the step heard that it waits")
-	err = owner.Delete(ctx, host, "default", "in-use")
+	err = owner.Delete(ctx, host, defaultNamespace, "in-use")
 	require.ErrorIs(t, err, owner.ErrInUse)
 	assert.EqualError(t, err, "the sandbox is in use: 1 shell is open in it, 1 step waits for it")
 
@@ -289,7 +319,7 @@ func TestShellDeny(t *testing.T) {
 	var log syncBuffer
 	shells := make(chan opened, 1)
 	go func() {
-		shell, err := owner.OpenShell(ctx, denying, owner.ShellRequest{Namespace: "default", Name: "shell-deny", Log: &log})
+		shell, err := owner.OpenShell(ctx, denying, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell-deny", Log: &log})
 		shells <- opened{shell, err}
 	}()
 	eventually(t, time.Minute, func() bool { return strings.Contains(log.String(), "The shell waits until it is idle.") },
@@ -300,8 +330,8 @@ func TestShellDeny(t *testing.T) {
 	assert.Equal(t, "gcr.io\nkept", mustSh(t, shell, reached+"; cat /root/file"))
 	require.NoError(t, shell.Close())
 
-	require.NoError(t, owner.Stop(ctx, host, "default", "shell-deny"))
-	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: "default", Name: "shell-deny", Log: io.Discard})
+	require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "shell-deny"))
+	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell-deny", Log: io.Discard})
 	require.NoError(t, err)
 	defer func() { _ = shell.Close() }()
 	assert.Equal(t, "mirror.gcr.io\ngcr.io", mustSh(t, shell, reached))
@@ -318,12 +348,12 @@ func TestMaxMemory(t *testing.T) {
 	small.MaxMemory = 512 << 20
 	_, err := owner.Open(ctx, small, named("max-memory"))
 	require.EqualError(t, err, "the sandbox asks for 1GiB of memory, over the 512MiB of sandbox.max_memory of this host")
-	_, err = owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: "default", Name: "max-memory-new", Log: io.Discard})
+	_, err = owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: defaultNamespace, Name: "max-memory-new", Log: io.Discard})
 	require.EqualError(t, err, "the sandbox asks for 4GiB of memory, over the 512MiB of sandbox.max_memory of this host")
 	assert.NoFileExists(t, filepath.Join(namedDir("max-memory-new"), "settings.json"), "no sandbox was made")
 
 	require.NoError(t, open(t, named("max-memory")).Close())
-	_, err = owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: "default", Name: "max-memory", Log: io.Discard})
+	_, err = owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: defaultNamespace, Name: "max-memory", Log: io.Discard})
 	require.EqualError(t, err, "the sandbox asks for 1GiB of memory, over the 512MiB of sandbox.max_memory of this host")
 }
 
@@ -339,11 +369,11 @@ func TestDeleteStopped(t *testing.T) {
 		sb := open(t, named("delete-stopped"))
 		mustSh(t, sb, "echo kept > /root/file")
 		require.NoError(t, sb.Close())
-		require.NoError(t, owner.Stop(ctx, host, "default", "delete-stopped"))
+		require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "delete-stopped"))
 		eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
 
 		steps := openAsync(named("delete-stopped"))
-		err := owner.Delete(ctx, host, "default", "delete-stopped")
+		err := owner.Delete(ctx, host, defaultNamespace, "delete-stopped")
 		sb = (<-steps).get(t)
 		files := mustSh(t, sb, "cat /root/file 2>/dev/null || echo new")
 		switch {
@@ -362,10 +392,10 @@ func TestDeleteStopped(t *testing.T) {
 // it.
 func listed(t *testing.T, name string) owner.Info {
 	t.Helper()
-	infos, err := owner.List(context.Background(), host, "")
+	infos, err := owner.List(context.Background(), host)
 	require.NoError(t, err)
 	for _, info := range infos {
-		if info.Namespace == "default" && info.Name == name {
+		if info.Namespace == defaultNamespace && info.Name == name {
 			return info
 		}
 	}

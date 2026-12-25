@@ -59,13 +59,17 @@ func WithLatestStatusAllHistory() ManagerOption {
 	}
 }
 
-// WithManagerNamespace binds the Manager to the runs of the named namespace: it
+// WithManagerNamespace binds the Manager to the runs of the namespace p: it
 // reaches their control sockets, starts each child process with --namespace,
-// and gives each run it executes the namespace's name.
-func WithManagerNamespace(name string) ManagerOption {
+// and gives each run it executes the namespace's name, and its ID unless p is
+// the default namespace.
+func WithManagerNamespace(p namespace.Namespace) ManagerOption {
 	return func(m *Manager) {
-		m.namespace = name
-		m.subCmdBuilder = m.subCmdBuilder.ForNamespace(name)
+		m.namespace = p.Name
+		if !strings.EqualFold(p.Name, namespace.DefaultName) {
+			m.namespaceID = p.ID
+		}
+		m.subCmdBuilder = m.subCmdBuilder.ForNamespace(p.Name)
 	}
 }
 
@@ -122,6 +126,8 @@ type Manager struct {
 	// namespace names the namespace whose runs the Manager handles. It is
 	// empty while namespaces are off.
 	namespace string
+	// namespaceID is the ID of the namespace, or empty for the default one.
+	namespaceID string
 	// wikiDir is the wiki directory of the namespace, or empty when the runs
 	// use the configured one.
 	wikiDir string
@@ -137,6 +143,12 @@ type Manager struct {
 // or "" when it is bound to none.
 func (m Manager) Namespace() string {
 	return m.namespace
+}
+
+// NamespaceID returns the ID of the namespace whose runs the Manager handles,
+// or "" for the default namespace and when it is bound to none.
+func (m Manager) NamespaceID() string {
+	return m.namespaceID
 }
 
 // Library reports whether the Manager handles the runs of the library DAGs

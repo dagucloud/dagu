@@ -48,7 +48,7 @@ func namespaceReportServices(ctx *Context, ns namespace.Namespace, stores *persi
 	}
 	if ns.Name != namespace.DefaultName {
 		services.history = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
-			runtime.WithManagerNamespace(ns.Name))
+			runtime.WithManagerNamespace(ns))
 		services.backoff = ctx.serverStores.RestartBackoffStore.ForNamespace(ns.ID)
 	}
 	return services

@@ -5,6 +5,7 @@ package scheduler
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -71,4 +72,39 @@ func TestDisabledChecker(t *testing.T) {
 			assert.Equal(t, tc.want, tc.check(t.Context(), tc.snapshot))
 		})
 	}
+}
+
+// A suspension snapshot holds every DAG while an operator pauses the
+// scheduler, but not during a wake hold, and otherwise answers from the
+// suspend flags. A failed read of the pause yields no snapshot.
+func TestNewSuspensionSnapshot(t *testing.T) {
+	t.Parallel()
+
+	flags := func(context.Context) (IsSuspendedFunc, error) {
+		return func(_ context.Context, name string) (bool, error) { return name == "suspended", nil }, nil
+	}
+	pause := &memPauseStore{}
+	snapshot := newSuspensionSnapshot(pause, flags)
+	assertSuspended := func(want map[string]bool, msg string) {
+		t.Helper()
+		check, err := snapshot(t.Context())
+		require.NoError(t, err)
+		for name, suspended := range want {
+			got, err := check(t.Context(), name)
+			require.NoError(t, err)
+			assert.Equal(t, suspended, got, "%s: %s", msg, name)
+		}
+	}
+
+	assertSuspended(map[string]bool{"active": false, "suspended": true}, "flags decide")
+	held, err := pause.SetHold(t.Context(), true, wakeHoldReason)
+	require.NoError(t, err)
+	require.True(t, held)
+	assertSuspended(map[string]bool{"active": false, "suspended": true}, "a wake hold is no pause")
+	require.NoError(t, pause.Set(t.Context(), true, "alice", "maintenance"))
+	assertSuspended(map[string]bool{"active": true, "suspended": true}, "a pause holds every DAG")
+
+	readErr := errors.New("pause read failed")
+	_, err = newSuspensionSnapshot(stubPauseStore{err: readErr}, flags)(t.Context())
+	assert.ErrorIs(t, err, readErr)
 }

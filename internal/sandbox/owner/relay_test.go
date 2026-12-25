@@ -86,7 +86,7 @@ func TestEndWhileClientSends(t *testing.T) {
 	t.Cleanup(func() { _ = client.Close() })
 	s := &session{conn: conn, client: wire.NewWriter(conn)}
 	o := &owner{log: log.New(io.Discard, "", 0), sessions: map[*session]struct{}{s: {}}}
-	go o.relay(s, &fakeMachine{done: make(chan struct{})}, streams, nil, nil)
+	go o.relay(s, &streamMachine{t: t, done: make(chan struct{})}, streams, nil, nil)
 
 	require.NoError(t, client.SetDeadline(time.Now().Add(5*time.Second)))
 	require.NoError(t, wire.NewWriter(client).Write(wire.CloseStdin{}))
@@ -135,7 +135,7 @@ func (s *endedStream) Close() error {
 }
 
 // streamMachine is a sandbox whose init opens the streams of the test. Its
-// methods other than Accept and Done are not implemented.
+// methods other than Accept, Done, and FullDisk are not implemented.
 type streamMachine struct {
 	machine
 	t       *testing.T
@@ -153,6 +153,8 @@ func (m *streamMachine) Accept() (net.Conn, error) {
 }
 
 func (m *streamMachine) Done() <-chan struct{} { return m.done }
+
+func (m *streamMachine) FullDisk(time.Time) (string, bool) { return "", false }
 
 // open opens a stream once the owner takes one, and returns the end of
 // init.
