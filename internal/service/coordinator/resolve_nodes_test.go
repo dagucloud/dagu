@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -93,6 +94,7 @@ func newNodeStores(t *testing.T) nodeStores {
 				Connection: inventory.Connection{Password: secret("ssh/web-password"), Bastion: "jump"},
 			},
 			{Name: "db-1", Host: "10.0.0.3", Labels: []string{"role=db"}, Connection: inventory.Connection{Key: secret("ssh/db-key")}},
+			{Name: "vm-1", Host: "vsock/3", Connection: inventory.Connection{Port: math.MaxUint32 - 1}},
 		},
 	})
 	require.NoError(t, err)
@@ -213,7 +215,7 @@ func TestResolveNodesBySelector(t *testing.T) {
 	assert.Equal(t, coordinatorv1.NodeKind_NODE_KIND_SSH, web1.GetKind())
 	assert.Equal(t, "prod", web1.GetInventoryName())
 	assert.Equal(t, "10.0.0.1", web1.GetHost())
-	assert.Equal(t, int32(22), web1.GetPort())
+	assert.Equal(t, int64(22), web1.GetPort())
 	assert.Equal(t, "deploy", web1.GetUser())
 	assert.Equal(t, "ssh/web-key", web1.GetKeySecret())
 	assert.Equal(t, "ssh/web-passphrase", web1.GetPassphraseSecret())
@@ -436,6 +438,13 @@ func TestClientResolveNodes(t *testing.T) {
 		assert.Equal(t, trusted.Key, key.Key)
 		assert.Equal(t, trusted.Fingerprint, key.Fingerprint)
 	}
+
+	// The port of a vsock node takes 32 bits.
+	resolved, err = nodeClient.ResolveNodes(ctx, serviceregistry.HostInfo{}, "", []string{"vm-1"}, identity)
+	require.NoError(t, err)
+	stored, err = stores.inventory.Named(ctx, []string{"vm-1"})
+	require.NoError(t, err)
+	assert.Equal(t, stored, resolved.Nodes)
 
 	secrets, ok := client.(coordinator.SecretReferenceClient)
 	require.True(t, ok)
