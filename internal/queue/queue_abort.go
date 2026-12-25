@@ -30,16 +30,19 @@ func (e *DAGRunNotQueuedError) Error() string {
 	return fmt.Sprintf("dag-run is not queued: %s", e.Status)
 }
 
-// AbortQueuedDAGRun takes a queued run off its way to execution. When a retry
-// is queued on an attempt that ran, it only undoes the retry; see
-// dequeueRetry. Otherwise it marks the latest visible queued attempt as aborted,
-// hides it, and removes the dag-run record only when no visible attempts remain. A run
-// that a restart policy queued stays visible instead, with a stop request, so
-// the dequeue counts as an operator stop. A retry-disabled run stays visible
-// too, without a stop request. Each of aborted runs once the attempt is
-// aborted and before it is hidden, while the run can still be found, as the
-// coordinator needs to drop its hold on a run that waits for a worker; an
-// error from it ends the dequeue with the run aborted and visible.
+// AbortQueuedDAGRun takes a queued run off its way to execution. A retry queued
+// on an attempt that ran is undone: the attempt gets back its outcome, which
+// ends aborted when it would start the run again by itself, a wait or a
+// failure that an automatic retry awaits.
+//
+// Any other queued attempt is marked aborted and hidden, and the dag-run record
+// is removed when no visible attempt remains. A run that a restart policy
+// queued stays visible instead, with a stop request, so the dequeue counts as
+// an operator stop. A retry-disabled run stays visible too, without a stop
+// request. Each of aborted runs once the attempt is aborted and before it is
+// hidden, while the run can still be found, as the coordinator needs to drop
+// its hold on a run that waits for a worker; an error from it ends the dequeue
+// with the run aborted and visible. An undone retry runs none of them.
 func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepository, dagRun ir.DAGRunRef, aborted ...func(context.Context) error) error {
 	attempt, err := dagRunRepository.FindAttempt(ctx, dagRun)
 	if err != nil {

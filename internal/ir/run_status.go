@@ -325,8 +325,9 @@ type DAGRunStatus struct {
 	// while the attempt is queued, so retries of finished runs reset as usual.
 	Resume          bool             `json:"resume,omitempty"`
 	ResumeAdmission *ResumeAdmission `json:"resumeAdmission,omitempty"`
-	// Retried is what a queued retry replaced on this attempt, so a dequeue can
-	// put it back. It is set only while the retry waits on the attempt.
+	// Retried is the outcome that queuing a retry on this attempt replaced, so
+	// a dequeue can put it back. It means nothing once the attempt has left the
+	// queue.
 	Retried       *RetriedOutcome        `json:"retried,omitempty"`
 	WorkerID      string                 `json:"workerId,omitempty"`
 	PID           PID                    `json:"pid,omitempty"`
@@ -528,8 +529,9 @@ type ResumeAdmission struct {
 	Admitted bool   `json:"admitted,omitempty"`
 }
 
-// RetriedOutcome holds the fields of an attempt that queuing a retry on it
-// overwrites. The steps of the attempt stay as they are.
+// RetriedOutcome is the outcome of an attempt that queuing a retry on it
+// replaced. It leaves out the process that ran the attempt, which has ended,
+// and the steps, which the queuing leaves as they are.
 type RetriedOutcome struct {
 	Status         Status            `json:"status"`
 	Conditions     []DAGRunCondition `json:"conditions,omitempty"`
