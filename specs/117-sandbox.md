@@ -729,9 +729,9 @@ commands of the same name:
   the web terminal on sessions and its audit log apply. A stop and a deletion are
   in the audit log too.
 - Where the web terminal cannot open the shell, because the server has no
-  built-in authentication or the sandbox is on a remote node, the UI says so
-  and gives the command of `dagu sandbox shell` that opens it on the host of
-  the sandbox, which it names.
+  built-in authentication or the sandbox is on a remote node, the UI gives the
+  command of `dagu sandbox shell` that opens it on the host of the sandbox,
+  which it names.
 - The page of a sandbox says when its terminal ends, and shows the state of the
   sandbox after a terminal opens, a stop, and a deletion. It does not poll.
 - The details of a `harness.run` step that failed in a named sandbox lead to the
