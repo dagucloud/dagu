@@ -833,6 +833,9 @@ message ReportStatusRequest {
   // The worker answers the commands of a response that refuses its last
   // status, and sends the status again.
   bool answers_commands = 8;
+  // The attempt after which the worker runs the sub DAG run again, as the
+  // reported attempt. Every report of that attempt names it.
+  string retries_attempt_id = 9;
 }
 
 // Response message for reporting DAG run status.
@@ -845,6 +848,10 @@ message ReportStatusResponse {
   // Set only when the status would park the DAG run but lacks the answers to
   // these commands. The coordinator saved nothing, and the worker goes on.
   repeated RunCommand commands = 4;
+  // The coordinator stores the attempt of a report that names
+  // retries_attempt_id. One that sends false knows a sub DAG run in the
+  // process of its caller only by the attempt it stored first.
+  bool stores_retries = 5;
 }
 
 // Full DAG run status (JSON-serialized execution.DAGRunStatus).

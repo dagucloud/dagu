@@ -496,8 +496,10 @@ func (e *schedulerLogFinalizerEntry) trackWriter(writer io.Closer) {
 	}
 
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	e.writer = writer
-	e.mu.Unlock()
+	// Each attempt of a run in this process has a log of its own.
+	e.finalize, e.finalizeErr = sync.Once{}, nil
 }
 
 type schedulerLogContextCloser interface {
@@ -566,6 +568,19 @@ func (p *finalSchedulerLogStatusPusher) PushAcknowledged(ctx context.Context, st
 		}
 	}
 	return runtime.PushAcknowledged(ctx, p.pusher, status)
+}
+
+// ForRetry implements runtime.RetryStatusPusher.
+func (p *finalSchedulerLogStatusPusher) ForRetry(attemptID string) (runtime.StatusPusher, bool) {
+	pusher, ok := p.pusher.(runtime.RetryStatusPusher)
+	if !ok {
+		return nil, false
+	}
+	retry, ok := pusher.ForRetry(attemptID)
+	if !ok {
+		return nil, false
+	}
+	return &finalSchedulerLogStatusPusher{pusher: retry, finalizer: p.finalizer}, true
 }
 
 func shouldFinalizeSchedulerLogBeforeStatus(status ir.Status) bool {

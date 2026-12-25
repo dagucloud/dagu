@@ -13,6 +13,7 @@ import (
 	"maps"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -1869,25 +1870,23 @@ func (h *Handler) writeInitialStatus(ctx context.Context, attempt dagrun.Attempt
 // carryRetriedSteps gives runStatus, the status of an attempt that no agent runs
 // yet, the steps of retried, the status of the run that task retries. The steps
 // that a step retry runs again are reset, as its agent resets them, so a run
-// that never gets there still owes them.
+// that never gets there still owes them. A call that a resume goes on with keeps
+// waiting until an agent takes it.
 func carryRetriedSteps(runStatus *ir.DAGRunStatus, task *coordinatorv1.Task, dag *ir.DAG, retried *ir.DAGRunStatus) {
 	ir.WithRetriedSteps(retried)(runStatus)
-	if task.Step == "" {
+	// With a broken path or without a plan, the retry fails in its agent.
+	retryPath, err := dagrun.ParseRetryPath(task.RetryPath)
+	if task.Step == "" || err != nil || retryPath.ContinuesRuns() {
 		return
 	}
-	// Without a plan, the retry fails in its agent for the reason of err.
-	if plan, err := stepRetryPlan(task, dag, retried); err == nil {
+	if plan, err := stepRetryPlan(task, retryPath, dag, retried); err == nil {
 		transform.WithNodes(plan.NodeData())(runStatus)
 	}
 }
 
 // stepRetryPlan returns the plan with which the agent of task retries a step of
-// retried, a run of dag.
-func stepRetryPlan(task *coordinatorv1.Task, dag *ir.DAG, retried *ir.DAGRunStatus) (*runtime.Plan, error) {
-	retryPath, err := dagrun.ParseRetryPath(task.RetryPath)
-	if err != nil {
-		return nil, err
-	}
+// retried, a run of dag. retryPath is the parsed path of task.
+func stepRetryPlan(task *coordinatorv1.Task, retryPath dagrun.RetryPath, dag *ir.DAG, retried *ir.DAGRunStatus) (*runtime.Plan, error) {
 	nodes, err := transform.RetryNodes(dag, retried.Nodes)
 	if err != nil {
 		return nil, err
@@ -1895,7 +1894,6 @@ func stepRetryPlan(task *coordinatorv1.Task, dag *ir.DAG, retried *ir.DAGRunStat
 	return runtime.CreateStepRetryPlanWithOptions(dag, nodes, task.Step, runtime.StepRetryPlanOptions{
 		// In a retry of a child run's step, the steps after it are the child's.
 		IncludeDownstream: task.IncludeDownstream && len(retryPath.Hops) == 0,
-		ContinuesCall:     retryPath.ContinuesRuns(),
 	})
 }
 
@@ -3647,8 +3645,6 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		}
 	}
 
-	// Transform worker-local log paths to coordinator paths.
-	h.transformLogPaths(ctx, dagRunStatus)
 	if h.dagRunLeaseStore == nil {
 		dagRunStatus.LeaseAt = time.Now().UnixMilli()
 	}
@@ -3679,29 +3675,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			return nil, status.Error(codes.Internal, "failed to bootstrap sub-attempt: "+bootstrapErr.Error())
 		}
 		if bootstrapped {
-			if activeLease != nil {
-				dagRunStatus.CertificateID = activeLease.CertificateID
-			}
-			h.transformLogPaths(ctx, dagRunStatus)
-			h.keepLegacyLogPaths(ctx, nil, dagRunStatus)
-			if err := h.transformArtifactPaths(ctx, bootstrappedAttempt, nil, dagRunStatus); err != nil {
-				return nil, status.Error(codes.Internal, "failed to resolve artifact path: "+err.Error())
-			}
-			recordRunOutputs(ctx, bootstrappedAttempt, dagRunStatus)
-			if err := writeChatStepMessages(ctx, bootstrappedAttempt, chatSteps); err != nil {
-				return nil, status.Error(codes.Internal, err.Error())
-			}
-			if err := bootstrappedAttempt.Write(ctx, *dagRunStatus); err != nil {
-				h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, bootstrappedAttempt.ID())
-				return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
-			}
-
-			h.persistChatMessages(ctx, bootstrappedAttempt, dagRunStatus)
-
-			h.syncReportedStatus(ctx, h.attemptOwnership(), req.WorkerId, dagRunStatus, bootstrappedAttempt.ID())
-			h.closeCachedInactiveAttempt(ctx, dagRunStatus, bootstrappedAttempt)
-
-			return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: dagRunStatus.AttemptID}, nil
+			return h.saveFirstStatus(ctx, req.WorkerId, activeLease, bootstrappedAttempt, nil, dagRunStatus, chatSteps)
 		}
 		if errors.Is(err, dagrun.ErrDAGRunIDNotFound) || errors.Is(err, dagrun.ErrNoStatusData) {
 			logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, nil, remoteAttemptRejectedLeaseInactive)
@@ -3736,6 +3710,7 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		CancellationRequested: h.sameAttemptCancellationRequested(ctx, latestAttempt, latestStatus, dagRunStatus),
 		ClaimKey:              dagRunStatus.EffectiveClaimKey(),
 		ContinuesSubRuns:      req.GetContinuesSubRuns(),
+		RetriesAttemptID:      req.GetRetriesAttemptId(),
 	})
 	if !accepted {
 		logRejectedRemoteStatusUpdate(ctx, req.WorkerId, dagRunStatus, latestStatus, rejectReason)
@@ -3744,6 +3719,16 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			Error:    rejectReason,
 		}, nil
 	}
+	if !sameAttemptStatus(latestStatus, dagRunStatus) {
+		retry, err := h.createSubAttempt(ctx, req.WorkerId, req.SourceFile, dagRunStatus, persis.DAGRunCreateAttemptOptions{
+			Retry: true, AttemptID: dagRunStatus.AttemptID,
+		})
+		if err != nil {
+			return nil, status.Error(codes.Internal, "failed to start sub-attempt: "+err.Error())
+		}
+		return h.saveFirstStatus(ctx, req.WorkerId, activeLease, retry, latestStatus, dagRunStatus, chatSteps)
+	}
+	h.transformLogPaths(ctx, dagRunStatus)
 	if endedBeforeAgent(dagRunStatus) {
 		dagRunStatus = failedStart(latestStatus, dagRunStatus, req.WorkerId)
 	}
@@ -3875,7 +3860,48 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	h.syncReportedStatus(ctx, ownership, req.WorkerId, dagRunStatus, attempt.ID())
 	h.closeCachedInactiveAttempt(ctx, dagRunStatus, attempt)
 
-	return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: dagRunStatus.AttemptID}, nil
+	return savedStatusResponse(dagRunStatus), nil
+}
+
+func savedStatusResponse(saved *ir.DAGRunStatus) *coordinatorv1.ReportStatusResponse {
+	return &coordinatorv1.ReportStatusResponse{Accepted: true, SavedAttemptId: saved.AttemptID, StoresRetries: true}
+}
+
+// saveFirstStatus saves the first status that a worker reports of attempt, a new
+// attempt of a sub DAG-run in the process of its caller. retried is the status
+// of the attempt that it follows, whose artifact directory it shares, and nil
+// for the first attempt.
+func (h *Handler) saveFirstStatus(
+	ctx context.Context,
+	workerID string,
+	lease *dispatch.DAGRunLease,
+	attempt dagrun.Attempt,
+	retried, runStatus *ir.DAGRunStatus,
+	chatSteps map[string][]ir.LLMMessage,
+) (*coordinatorv1.ReportStatusResponse, error) {
+	if lease != nil {
+		runStatus.CertificateID = lease.CertificateID
+	}
+	h.transformLogPaths(ctx, runStatus)
+	h.keepLegacyLogPaths(ctx, nil, runStatus)
+	if err := h.transformArtifactPaths(ctx, attempt, retried, runStatus); err != nil {
+		return nil, status.Error(codes.Internal, "failed to resolve artifact path: "+err.Error())
+	}
+	recordRunOutputs(ctx, attempt, runStatus)
+	if err := writeChatStepMessages(ctx, attempt, chatSteps); err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	if err := attempt.Write(ctx, *runStatus); err != nil {
+		h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), runStatus.DAGRunID, attempt.ID())
+		return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
+	}
+
+	h.persistChatMessages(ctx, attempt, runStatus)
+
+	h.syncReportedStatus(ctx, h.attemptOwnership(), workerID, runStatus, attempt.ID())
+	h.closeCachedInactiveAttempt(ctx, runStatus, attempt)
+
+	return savedStatusResponse(runStatus), nil
 }
 
 // Once the status is persisted, finish tracking even if the worker disconnects.
@@ -4041,15 +4067,31 @@ func (h *Handler) bootstrapMissingSubAttempt(
 		return nil, false, nil
 	}
 
-	dag := &ir.DAG{Name: runStatus.Name, SourceFile: sourceFile}
-	attempt, err := h.stores(ctx).DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), runStatus.DAGRunID, persis.DAGRunCreateAttemptOptions{
-		RootDAGRun: rootRef, Retry: statusless,
-	})
+	attempt, err := h.createSubAttempt(ctx, reportingWorkerID, sourceFile, runStatus, persis.DAGRunCreateAttemptOptions{Retry: statusless})
 	if err != nil {
-		return nil, false, fmt.Errorf("create sub-attempt: %w", err)
+		return nil, false, err
+	}
+	return attempt, true, nil
+}
+
+// createSubAttempt creates and opens the attempt of a sub DAG-run in the process
+// of its caller that runStatus reports, and completes the identity in runStatus.
+func (h *Handler) createSubAttempt(
+	ctx context.Context,
+	workerID string,
+	sourceFile string,
+	runStatus *ir.DAGRunStatus,
+	opts persis.DAGRunCreateAttemptOptions,
+) (dagrun.Attempt, error) {
+	rootRef := runStatus.Root
+	opts.RootDAGRun = rootRef
+	dag := &ir.DAG{Name: runStatus.Name, SourceFile: sourceFile}
+	attempt, err := h.stores(ctx).DAGRunRepository.CreateAttempt(ctx, dag, time.Now(), runStatus.DAGRunID, opts)
+	if err != nil {
+		return nil, fmt.Errorf("create sub-attempt: %w", err)
 	}
 	if err := attempt.Open(ctx); err != nil {
-		return nil, false, fmt.Errorf("open sub-attempt: %w", err)
+		return nil, fmt.Errorf("open sub-attempt: %w", err)
 	}
 
 	attemptID := runStatus.AttemptID
@@ -4065,12 +4107,12 @@ func (h *Handler) bootstrapMissingSubAttempt(
 		attemptID,
 	)
 	if runStatus.WorkerID == "" {
-		runStatus.WorkerID = reportingWorkerID
+		runStatus.WorkerID = workerID
 	}
 
 	h.cacheOpenAttempt(ctx, runStatus.DAGRunID, attempt)
 
-	return attempt, true, nil
+	return attempt, nil
 }
 
 func remoteWorkerIDForBootstrap(runStatus *ir.DAGRunStatus, fallbackWorkerID string) (string, bool) {
@@ -4117,7 +4159,8 @@ func (h *Handler) sameAttemptCancellationRequested(
 }
 
 // transformLogPaths rewrites worker-local log paths to coordinator paths, as
-// this version names them. keepLegacyLogPaths then corrects the paths of a
+// this version names them. A step that did not run in the attempt keeps the log
+// of the attempt that ran it. keepLegacyLogPaths then corrects the paths of a
 // run in flight across an upgrade.
 func (h *Handler) transformLogPaths(ctx context.Context, status *ir.DAGRunStatus) {
 	logDir := h.stores(ctx).LogDir
@@ -4127,11 +4170,23 @@ func (h *Handler) transformLogPaths(ctx context.Context, status *ir.DAGRunStatus
 	dagName, dagRunID, attemptID := logAttempt(status)
 	stdout := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT)
 	stderr := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDERR)
-	logNodes(status, func(node *ir.Node, name string) {
-		node.Stdout = attemptLogFile(logDir, dagName, dagRunID, attemptID, stepLogFile(name, stdout))
-		node.Stderr = attemptLogFile(logDir, dagName, dagRunID, attemptID, stepLogFile(name, stderr))
-	})
 	status.Log = attemptLogFile(logDir, dagName, dagRunID, attemptID, schedulerLogFile)
+	attemptDir := filepath.Dir(status.Log)
+	logNodes(status, func(node *ir.Node, name string) {
+		if file := stepLogFile(name, stdout); !earlierLog(node.Stdout, attemptDir, file) {
+			node.Stdout = filepath.Join(attemptDir, file)
+		}
+		if file := stepLogFile(name, stderr); !earlierLog(node.Stderr, attemptDir, file) {
+			node.Stderr = filepath.Join(attemptDir, file)
+		}
+	})
+}
+
+// earlierLog reports whether path is the coordinator's file named file of
+// another attempt of the run, or of its root run, than that of attemptDir.
+func earlierLog(path, attemptDir, file string) bool {
+	dir := filepath.Dir(path)
+	return dir != attemptDir && path == filepath.Join(filepath.Dir(attemptDir), filepath.Base(dir), file)
 }
 
 // keepLegacyLogPaths points the log paths of a run in flight across an
@@ -4150,16 +4205,17 @@ func (h *Handler) keepLegacyLogPaths(ctx context.Context, latest, status *ir.DAG
 		logNodes(latest, func(node *ir.Node, name string) { stored[name] = node })
 	}
 	dagName, dagRunID, attemptID := logAttempt(status)
+	attemptDir := filepath.Dir(attemptLogFile(logDir, dagName, dagRunID, attemptID, schedulerLogFile))
 	names := logStepNames(status)
 	steps := func() []string { return names }
 	stdout := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT)
 	stderr := StreamTypeToExtension(coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDERR)
 	logNodes(status, func(node *ir.Node, name string) {
 		prev := stored[name]
-		if prev == nil || prev.Stdout != node.Stdout {
+		if filepath.Dir(node.Stdout) == attemptDir && (prev == nil || prev.Stdout != node.Stdout) {
 			node.Stdout = stepLogPath(logDir, dagName, dagRunID, attemptID, name, stdout, steps)
 		}
-		if prev == nil || prev.Stderr != node.Stderr {
+		if filepath.Dir(node.Stderr) == attemptDir && (prev == nil || prev.Stderr != node.Stderr) {
 			node.Stderr = stepLogPath(logDir, dagName, dagRunID, attemptID, name, stderr, steps)
 		}
 	})
