@@ -367,6 +367,10 @@ fn menu(app: &AppHandle, view: &View, in_window: bool) -> tauri::Result<Menu<Wry
         }
     }
     separator()?;
+    line(&tf(
+        "tray.version",
+        &[("version", &app.package_info().version)],
+    ))?;
     match &view.update {
         Offer::Restart(version) => {
             item(
@@ -467,6 +471,8 @@ pub(crate) fn app_menu(
                 app.package_info().name.clone(),
                 true,
                 &[
+                    &PredefinedMenuItem::about(app, Some(t("menu.about")), None)?,
+                    &PredefinedMenuItem::separator(app)?,
                     &MenuItem::with_id(app, SETTINGS, t("tray.settings"), true, settings_key)?,
                     &PredefinedMenuItem::separator(app)?,
                     &PredefinedMenuItem::hide(app, Some(t("menu.hide")))?,
