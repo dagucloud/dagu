@@ -8,10 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -324,10 +322,10 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 		return fmt.Errorf("failed to start resource service: %w", err)
 	}
 
-	// Start tunnel service after server is initialized
+	// Start the tunnel after the server is initialized; the server serves
+	// its listener once it serves.
 	if tunnelService != nil {
-		localAddr := net.JoinHostPort(ctx.Config.Server.Host, strconv.Itoa(ctx.Config.Server.Port))
-		if err := tunnelService.Start(serviceCtx, localAddr); err != nil {
+		if err := tunnelService.Start(serviceCtx); err != nil {
 			// Log warning but continue without tunnel - graceful degradation
 			logger.Warn(serviceCtx, "Tunnel failed to start (server will continue without tunnel)",
 				tag.Error(err),
@@ -522,21 +520,13 @@ func initTunnelService(cfg *config.Config) (*tunnel.Service, error) {
 
 	tc := cfg.Tunnel
 	tunnelCfg := &tunnel.Config{
-		Enabled:       tc.Enabled,
-		AllowTerminal: tc.AllowTerminal,
-		AllowedIPs:    tc.AllowedIPs,
+		Enabled: tc.Enabled,
 		Tailscale: tunnel.TailscaleConfig{
 			AuthKey:  tc.Tailscale.AuthKey,
 			Hostname: tc.Tailscale.Hostname,
 			Funnel:   tc.Tailscale.Funnel,
 			HTTPS:    tc.Tailscale.HTTPS,
 			StateDir: tc.Tailscale.StateDir,
-		},
-		RateLimiting: tunnel.RateLimitConfig{
-			Enabled:              tc.RateLimiting.Enabled,
-			LoginAttempts:        tc.RateLimiting.LoginAttempts,
-			WindowSeconds:        tc.RateLimiting.WindowSeconds,
-			BlockDurationSeconds: tc.RateLimiting.BlockDurationSeconds,
 		},
 	}
 

@@ -199,7 +199,7 @@ type Server struct {
 	terminalManager      *terminal.Manager
 	metricsRegistry      *prometheus.Registry
 	tunnelAPIOpts        []apiv1.APIOption
-	tunnelService        *tunnel.Service
+	tunnel               tunnelEndpoint // nil without a tunnel
 	dagRepository        *persis.DAGRepository
 	dagRunRepository     *persis.DAGRunRepository
 	ephemeralCleanup     ephemeralCleanupConfig
@@ -230,6 +230,9 @@ type Server struct {
 	// socketServed closes once it stops serving.
 	socketServer *http.Server
 	socketServed chan struct{}
+	// tunnelServer serves the requests that come through the tunnel while it
+	// is connected.
+	tunnelServer *http.Server
 
 	// tcpOptional keeps the server running when TCP does not listen;
 	// tcpErr and socketErr say why TCP and the local socket do not listen.
@@ -292,11 +295,12 @@ func WithLicenseManager(m *license.Manager) ServerOption {
 	}
 }
 
-// WithTunnelService enables real-time tunnel status via the API.
+// WithTunnelService serves the requests that come through the tunnel once
+// it is connected, and enables real-time tunnel status via the API.
 func WithTunnelService(ts *tunnel.Service) ServerOption {
 	return func(s *Server) {
 		if ts != nil {
-			s.tunnelService = ts
+			s.tunnel = ts
 			s.tunnelAPIOpts = append(s.tunnelAPIOpts, apiv1.WithTunnelService(ts))
 		}
 	}
@@ -989,8 +993,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		if srv.config.Server.PublicURL != "" {
 			return srv.config.Server.PublicURL
 		}
-		if srv.tunnelService != nil {
-			return publicURLWithBasePath(srv.tunnelService.PublicURL(), evaluatedBasePath)
+		if srv.tunnel != nil {
+			return publicURLWithBasePath(srv.tunnel.PublicURL(), evaluatedBasePath)
 		}
 		return ""
 	}
@@ -1191,10 +1195,10 @@ func (u *updateChecker) UpdateStatus() UpdateStatus {
 
 // tunnelHosts returns the tunnel's host name while one is connected.
 func (srv *Server) tunnelHosts() []string {
-	if srv.tunnelService == nil {
+	if srv.tunnel == nil {
 		return nil
 	}
-	tunnelURL, err := url.Parse(srv.tunnelService.PublicURL())
+	tunnelURL, err := url.Parse(srv.tunnel.PublicURL())
 	if err != nil || tunnelURL.Hostname() == "" {
 		return nil
 	}
@@ -1504,6 +1508,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 
 	srv.startLocalSocket(ctx)
+	srv.startTunnel(ctx)
 	var webURL string
 	if srv.listener != nil {
 		webURL = LocalURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
