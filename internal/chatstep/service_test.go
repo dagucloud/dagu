@@ -362,26 +362,6 @@ func TestSendMeetsPark(t *testing.T) {
 	}
 }
 
-// A message whose turn would meet a turn of another DAG-run in a shared
-// conversation is refused, since that turn would fail.
-func TestSendToBusyConversation(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	nodes := chatNodes(nil)
-	nodes[0].Step.ExecutorConfig.Type, nodes[0].Step.Conversation = "harness", "main"
-	f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
-	conversation, err := f.repo.Conversations().Open(t.Context(), rootRef, "main")
-	require.NoError(t, err)
-	_, err = conversation.StartTurn(t.Context(), dagrun.StartTurnRequest{DAGRun: childRef, AttemptID: "attempt", Step: planStep})
-	require.NoError(t, err)
-
-	_, err = f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "Take plan B.", alice)
-
-	require.ErrorIs(t, err, chatstep.ErrConflict)
-	assert.Equal(t, ir.NodeWaiting, f.node(t, rootRef, ir.DAGRunRef{}).Status)
-	assert.Empty(t, f.resumer.calls)
-}
-
 // gateNodes returns two waiting approval gates, plan and other, with the step next
 // after plan.
 func gateNodes() []*ir.Node {
@@ -896,10 +876,6 @@ type parkingOwner func()
 func (park parkingOwner) RingRun(context.Context, ir.DAGRunRef) error {
 	park()
 	return nil
-}
-
-func (parkingOwner) AttemptAlive(context.Context, ir.DAGRunRef, ir.DAGRunRef, string) (bool, error) {
-	return true, nil
 }
 
 func (parkingOwner) ResolveRootStatus(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus {

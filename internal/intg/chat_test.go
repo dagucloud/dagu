@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/stretchr/testify/assert"
@@ -194,4 +197,79 @@ steps:
 		want = append(want, prompt, prompt+"|re: "+prompt+"|one", prompt+"|re: "+prompt+"|one|re: one|two")
 	}
 	assert.ElementsMatch(t, want, model.requests)
+}
+
+// Two child runs chat in one conversation. When both get a message at the same time,
+// the second turn waits for the first and then goes on from it, and no step fails.
+func TestChatsShareConversation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX shell agent")
+	}
+	// The agent keeps its session where Claude Code does, and replies with the
+	// prompts of the session. It holds each turn that answers a message back until
+	// the file reply exists.
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
+prompt=$(cat)
+for arg; do
+  case $flag in --session-id | --resume) id=$arg ;; esac
+  flag=$arg
+done
+dir=$CLAUDE_CONFIG_DIR/projects/$(pwd -P | tr -c 'a-zA-Z0-9\n' -)
+mkdir -p "$dir"
+echo "$prompt" >> "$dir/$id.jsonl"
+[ "$prompt" = hello ] || while [ ! -f "$MARKS/reply" ]; do sleep 0.05; done
+tr '\n' ' ' < "$dir/$id.jsonl"
+`), 0o700)) //nolint:gosec // The agent must be executable.
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	dir := decisionDir(t.TempDir())
+	defer dir.touch(t, "long")
+	defer dir.touch(t, "reply")
+	run := startLiveRun(t, server, "chats-shared", fmt.Sprintf(`type: graph
+steps:
+  - id: long
+    run: while [ ! -f %[1]s/long ]; do sleep 0.05; done
+  - id: group
+    action: dag.run
+    with:
+      dag: chat-shared-item
+    parallel:
+      items: [first, second]
+---
+name: chat-shared-item
+env:
+  - PATH: "%[2]s:${PATH}"
+  - CLAUDE_CONFIG_DIR: %[3]s
+  - MARKS: %[1]s
+steps:
+  - id: talk
+    action: harness.run
+    with: {provider: claude, prompt: hello, conversation: main, chat: true}
+`, test.PosixQuote(string(dir)), bin, t.TempDir()))
+	run.await(t, ir.NodeWaiting, "group")
+
+	children := []string{run.child(t, 0, "group"), run.child(t, 1, "group")}
+	post := func(child, action string, body any) {
+		t.Helper()
+		run.server.Client().Post(run.url()+"/sub-dag-runs/"+child+"/steps/talk/"+action, body).ExpectStatus(http.StatusOK).Send(t)
+	}
+	for i, message := range []string{"one", "two"} {
+		post(children[i], "messages", map[string]string{"message": message})
+		run.awaitIn(t, children[i], ir.NodeRunning, "talk")
+	}
+	run.await(t, ir.NodeRunning, "long")
+	dir.touch(t, "reply")
+	for _, child := range children {
+		run.awaitIn(t, child, ir.NodeWaiting, "talk")
+	}
+	var messages api.ChatMessagesResponse
+	run.server.Client().Get(run.url()+"/sub-dag-runs/"+children[0]+"/steps/talk/messages").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &messages)
+	last := messages.Messages[len(messages.Messages)-1].Content
+	assert.Contains(t, []string{"hello hello one two", "hello hello two one"}, strings.TrimSpace(last))
+
+	for _, child := range children {
+		post(child, "end-chat", nil)
+	}
+	dir.touch(t, "long")
+	run.awaitEnd(t, ir.Succeeded)
 }

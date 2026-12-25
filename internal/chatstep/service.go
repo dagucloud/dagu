@@ -56,10 +56,6 @@ func (e conflictError) Error() string { return string(e) }
 
 func (conflictError) Is(target error) bool { return target == ErrConflict }
 
-// errConversationBusy refuses a message whose turn would fail, since a turn of
-// another DAG-run continues the same conversation.
-const errConversationBusy conflictError = "Another step of this run is using the conversation. Try again when it finishes."
-
 // Service acts on the chat steps of the DAG-runs in DAGRunRepository.
 type Service struct {
 	DAGRunRepository *persis.DAGRunRepository
@@ -179,8 +175,6 @@ type action struct {
 	// needsRoot reports that the caller must be allowed to act on the root of a
 	// sub DAG-run too.
 	needsRoot bool
-	// check, when set, tells why run cannot take the action for node.
-	check func(ctx context.Context, run ownedRun, node *ir.Node) error
 	// apply changes node, a step of the latest status, or more of status.
 	apply func(status *ir.DAGRunStatus, node *ir.Node) error
 	// whenReady reports that the run resumes only when the action lets it go
@@ -210,7 +204,6 @@ func (s *Service) Send(ctx context.Context, target Target, message string, by Ac
 		details:   map[string]any{"message_bytes": len(message)},
 		awaits:    "a message",
 		needsRoot: true,
-		check:     s.checkConversation,
 		resume:    func(*ir.DAGRunStatus, *ir.Node) bool { return true },
 	}, func(target dagrun.Target) (dagrun.Command, error) {
 		return dagrun.NewMessageCommand(target, chatMessage, at)
@@ -232,30 +225,6 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 		return dagrun.NewDecisionCommand(target, dagrun.Decision{Outcome: dagrun.OutcomeChatEnded, ActorID: by.ID}, by.Name, at)
 	})
 	return result, chatError(err)
-}
-
-// checkConversation refuses a message for node of run while another DAG-run runs a
-// turn of the conversation that node names.
-func (s *Service) checkConversation(ctx context.Context, run ownedRun, node *ir.Node) error {
-	if node.Step.Conversation == "" {
-		return nil
-	}
-	conversation, err := s.DAGRunRepository.Conversations().Open(ctx, run.storageRoot, node.Step.Conversation)
-	if err != nil {
-		return fmt.Errorf("open the conversation: %w", err)
-	}
-	head, err := conversation.Head(ctx)
-	if err != nil {
-		return fmt.Errorf("read the conversation: %w", err)
-	}
-	if head.Active == nil {
-		return nil
-	}
-	stale, err := dagrun.StaleTurn(s.Owner, run.storageRoot, run.Status.DAGRun())(ctx, *head.Active)
-	if err == nil && !stale {
-		err = errConversationBusy
-	}
-	return err
 }
 
 // chatError returns err, as an ErrConflict when the DAG-run, or the step that does
