@@ -370,6 +370,16 @@ func TestSendMessageWaitWhileRunning(t *testing.T) {
 			Action: executeActionSendMessage, Name: decisionDAGName, StepName: "plan", WaitTimeoutSeconds: 10,
 		}, decisionDAGRunID, output)
 	}()
+	select {
+	case <-done:
+		require.Fail(t, "the wait ended before the turn", output)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	fixture.writeMessages(t, "plan",
+		ir.LLMMessage{Role: ir.LLMRoleUser, Content: "Shorter."},
+		ir.LLMMessage{Role: ir.LLMRoleAssistant, Content: "Plan C."},
+	)
 	plan.Status = ir.NodeWaiting
 	require.NoError(t, attempt.Write(ctx, *status))
 	<-done
@@ -385,7 +395,7 @@ func TestSendMessageWaitWhileRunning(t *testing.T) {
 	require.Equal(t, "message", chat["waitingFor"])
 	messages, ok := chat["messages"].([]map[string]any)
 	require.True(t, ok)
-	require.Equal(t, "Plan B.", messages[len(messages)-1]["content"])
+	require.Equal(t, "Plan C.", messages[len(messages)-1]["content"])
 }
 
 // A run whose message waits for a worker is at a checkpoint only when a step of
