@@ -1054,7 +1054,7 @@ func TestNodePrepareRejectsRetryIntervalPastMaxDuration(t *testing.T) {
 	t.Cleanup(func() {
 		require.NoError(t, node.Teardown())
 	})
-	require.ErrorContains(t, node.Prepare(ctx, t.TempDir(), "run-1"), "retry interval")
+	require.ErrorContains(t, node.Prepare(ctx, t.TempDir(), "run-1"), "exceeds the maximum of 9223372036 seconds")
 }
 
 func TestNodeItemToParam(t *testing.T) {

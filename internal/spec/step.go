@@ -1100,10 +1100,9 @@ func parseStepRetryInterval(val any) (time.Duration, string, error) {
 	case int64:
 		seconds = v
 	case uint64:
-		if v > math.MaxInt64 {
-			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum int64", v))
-		}
-		seconds = int64(v)
+		// A value past int64 is past a duration's range too, so saturating
+		// lets the range check below reject it.
+		seconds = int64(min(v, math.MaxInt64))
 	case string:
 		return 0, v, nil
 	case nil:

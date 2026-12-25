@@ -2141,7 +2141,7 @@ func (n *Node) setupRetryPolicy(ctx context.Context) error {
 
 		interval, err = ir.DurationFromSeconds(int64(v))
 		if err != nil {
-			return fmt.Errorf("invalid retry interval %q: %w", step.RetryPolicy.IntervalSecStr, err)
+			return fmt.Errorf("invalid retry interval %q (%d): %w", step.RetryPolicy.IntervalSecStr, v, err)
 		}
 	}
 

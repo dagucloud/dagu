@@ -3637,7 +3637,7 @@ retry_policy:
 steps:
   - run: echo hi
 `,
-				errContains: "retry_policy.interval_sec",
+				errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
 			},
 			{
 				name: "RejectsBackoffOnePointZero",
@@ -3686,7 +3686,7 @@ retry_policy:
 steps:
   - run: echo hi
 `,
-				errContains: "retry_policy.max_interval_sec",
+				errContains: "field 'retry_policy.max_interval_sec': exceeds the maximum of 9223372036 seconds",
 			},
 		}
 

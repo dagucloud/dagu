@@ -1058,7 +1058,20 @@ steps:
       limit: 3
       interval_sec: 10000000000
 `,
-			errContains: "retry_policy.interval_sec",
+			errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
+		},
+		{
+			// A YAML integer past int64 decodes as uint64.
+			name: "RetryPolicyIntervalPastMaxInt64",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: 3
+      interval_sec: 18446744073709551615
+`,
+			errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
 		},
 		{
 			name: "RetryPolicyNegativeIntervalPastMaxDuration",
@@ -1070,7 +1083,7 @@ steps:
       limit: 3
       interval_sec: -10000000000
 `,
-			errContains: "retry_policy.interval_sec",
+			errContains: "field 'retry_policy.interval_sec': is below the minimum of -9223372036 seconds",
 		},
 		{
 			name: "RetryPolicyMaxIntervalPastMaxDuration",
@@ -1083,7 +1096,7 @@ steps:
       interval_sec: 1
       max_interval_sec: 10000000000
 `,
-			errContains: "retry_policy.max_interval_sec",
+			errContains: "field 'retry_policy.max_interval_sec': exceeds the maximum of 9223372036 seconds",
 		},
 	}
 
