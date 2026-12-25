@@ -105,6 +105,9 @@ type Target struct {
 	// Failure is the ir.FailureID of the failure to retry, or of the execution
 	// that waits for the decision.
 	Failure string `json:"failure,omitempty"`
+	// Iteration is the push-back iteration of the execution that waits. A step that
+	// was pushed back and waits again has another one, even when Failure is the same.
+	Iteration int `json:"iteration,omitempty"`
 }
 
 // InChild reports whether an ended child run holds the step.

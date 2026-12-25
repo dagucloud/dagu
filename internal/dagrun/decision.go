@@ -31,9 +31,6 @@ const (
 // Decision is what a person decides about a step that waits for them.
 type Decision struct {
 	Outcome Outcome `json:"outcome"`
-	// Iteration is the push-back iteration of the step that the person decides. A
-	// step that has opened again since has another one.
-	Iteration int `json:"iteration,omitempty"`
 	// Inputs are the values given with an approval, or the feedback of a push back.
 	Inputs map[string]string `json:"inputs,omitempty"`
 	// Reason explains a rejection. Nil keeps the recorded one.
@@ -61,6 +58,9 @@ func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 	node := nodeByStepName(status.Nodes, c.Target.Step)
 	if node == nil {
 		return nil, refuseDecision("step %s does not exist", c.Target.Step)
+	}
+	if node.Status == ir.NodeWaiting && node.ApprovalIteration != c.Target.Iteration {
+		return nil, refuseDecision("step %s has changed since", c.Target.Step)
 	}
 	if err := c.Decision.check(node); err != nil {
 		return nil, err
@@ -106,8 +106,6 @@ func (d Decision) check(node *ir.Node) error {
 	switch {
 	case node.Status != ir.NodeWaiting:
 		return refuseDecision("step %s is not waiting for approval (status: %s)", name, node.Status)
-	case node.ApprovalIteration != d.Iteration:
-		return refuseDecision("step %s has changed since", name)
 	case task && (d.Outcome == OutcomeApproved || d.Outcome == OutcomeRejected):
 		return refuseDecision("human-task state requires the human-task completion API: step %s is a human task", name)
 	case d.Outcome == OutcomeCompleted && !task:
