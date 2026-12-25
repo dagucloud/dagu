@@ -47,8 +47,8 @@ func TestProcessLoginMapsNamespaceGrants(t *testing.T) {
 	assert.Empty(t, persisted.NamespaceGrants)
 }
 
-// While namespaces are off, login leaves namespace grants as stored.
-func TestProcessLoginKeepsNamespaceGrantsWhileNamespacesOff(t *testing.T) {
+// Without a namespace registry, login leaves namespace grants as stored.
+func TestProcessLoginKeepsNamespaceGrantsWithoutRegistry(t *testing.T) {
 	ctx := context.Background()
 	userStore := newTestUserStore(t)
 	grants := []auth.NamespaceGrant{{NamespaceID: "namespace-a", Role: auth.RoleManager}}

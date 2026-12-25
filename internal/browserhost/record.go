@@ -68,9 +68,9 @@ type Record struct {
 	// earlier release names none.
 	RootDAGName  string `json:"rootDagName,omitempty"`
 	RootDAGRunID string `json:"rootDagRunId,omitempty"`
-	// Namespace names the DAG run's namespace while namespaces are on, so a sweep
-	// reads the run's status from that namespace's runs. Its key keeps the
-	// name that earlier releases stored.
+	// Namespace names the DAG run's namespace, so a sweep reads the run's
+	// status from that namespace's runs. Its key keeps the name that earlier
+	// releases stored.
 	Namespace string `json:"project,omitempty"`
 	// Library reports that the run is a run of a library DAG, which the
 	// namespace keeps apart from its own runs.

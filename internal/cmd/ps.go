@@ -33,7 +33,7 @@ Flags:
   -r, --run-id string   Filter by run ID (partial match supported)
   -f, --format string   Output format: table or json (default: table)
 
-Columns: DAG, RUN_ID, ATTEMPT, STARTED, GROUP, FRESH
+Columns: NAMESPACE, DAG, RUN_ID, ATTEMPT, STARTED, GROUP, FRESH
 
 JSON output is a list, empty when nothing is running, so a script can read
 the result without parsing the table.
@@ -104,7 +104,6 @@ func runPs(ctx *Context, args []string) error {
 		}
 	}
 
-	withNamespace := ctx.Config.NamespacesEnabled
 	if format == "json" {
 		return renderPsJSON(ctx.Command.OutOrStdout(), matched)
 	}
@@ -112,7 +111,7 @@ func runPs(ctx *Context, args []string) error {
 	if len(matched) == 0 {
 		if !ctx.Quiet {
 			message := "No running processes"
-			if withNamespace && namedNamespace(ctx.Command) != "" {
+			if namedNamespace(ctx.Command) != "" {
 				message += " in namespace " + ctx.namespace.Name
 			}
 			if _, err := fmt.Fprintln(ctx.Command.OutOrStdout(), message); err != nil {
@@ -122,11 +121,11 @@ func runPs(ctx *Context, args []string) error {
 		return nil
 	}
 
-	return renderPsTable(ctx.Command.OutOrStdout(), matched, withNamespace)
+	return renderPsTable(ctx.Command.OutOrStdout(), matched)
 }
 
 // psSource is a process store that ps lists, and the namespace whose runs it
-// holds. namespace is empty while namespaces are off.
+// holds.
 type psSource struct {
 	procs     *persis.ProcRepository
 	namespace string
@@ -142,15 +141,12 @@ type psRow struct {
 	library   bool
 }
 
-// psSources returns the process stores that ps lists. While namespaces are
-// on, ps covers the host: every namespace and the library DAGs that run in
-// each, unless --namespace or DAGU_NAMESPACE names one namespace. The current
+// psSources returns the process stores that ps lists. ps covers the host:
+// every namespace and the library DAGs that run in each, unless --namespace or
+// DAGU_NAMESPACE names one namespace. The current
 // directory does not narrow it. It opens only process stores, so listing
 // runs creates no directory and reads no DAG file.
 func psSources(ctx *Context) ([]psSource, error) {
-	if !ctx.Config.NamespacesEnabled {
-		return []psSource{{procs: ctx.Persistence.ProcRepository}}, nil
-	}
 	namespaces := []namespace.Namespace{ctx.namespace}
 	if namedNamespace(ctx.Command) == "" {
 		var err error
@@ -201,8 +197,8 @@ func validatePsFormat(format string) error {
 }
 
 // renderPsJSON writes live DAG processes as a list, which stays empty rather
-// than becoming a message when nothing is running. While namespaces are on,
-// each item names the namespace of its run and marks a library DAG's run.
+// than becoming a message when nothing is running. Each item names the
+// namespace of its run and marks a library DAG's run.
 func renderPsJSON(out io.Writer, entries []psRow) error {
 	type psEntry struct {
 		Namespace string `json:"namespace,omitempty"`
@@ -235,15 +231,11 @@ func renderPsJSON(out io.Writer, entries []psRow) error {
 	return encoder.Encode(listed)
 }
 
-// renderPsTable writes live DAG processes as a table. withNamespace adds the
-// NAMESPACE column and names a library DAG's run "<DAG> (library)".
-func renderPsTable(out io.Writer, entries []psRow, withNamespace bool) error {
+// renderPsTable writes live DAG processes as a table, with the namespace of
+// each run, and names a library DAG's run "<DAG> (library)".
+func renderPsTable(out io.Writer, entries []psRow) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	header := "DAG\tRUN_ID\tATTEMPT\tSTARTED\tGROUP\tFRESH"
-	if withNamespace {
-		header = "NAMESPACE\t" + header
-	}
-	if _, err := fmt.Fprintln(w, header); err != nil {
+	if _, err := fmt.Fprintln(w, "NAMESPACE\tDAG\tRUN_ID\tATTEMPT\tSTARTED\tGROUP\tFRESH"); err != nil {
 		return err
 	}
 
@@ -264,10 +256,7 @@ func renderPsTable(out io.Writer, entries []psRow, withNamespace bool) error {
 		if entry.library {
 			name += " (library)"
 		}
-		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s", name, entry.Meta.DAGRunID, attempt, started, entry.GroupName, fresh)
-		if withNamespace {
-			line = entry.namespace + "\t" + line
-		}
+		line := fmt.Sprintf("%s\t%s\t%s\t%s\t%s\t%s\t%s", entry.namespace, name, entry.Meta.DAGRunID, attempt, started, entry.GroupName, fresh)
 		if _, err := fmt.Fprintln(w, line); err != nil {
 			return err
 		}

@@ -77,11 +77,11 @@ directory publishes the same DAG. A directory argument checks every .yaml
 file in the directory, and reports a .yml file as invalid. A file there
 that is not a .yaml publishing file, such as notes.txt, is an argument
 error: exit 2, and nothing is validated or reported. A publishing file
-never runs a workflow. With namespaces on, a namespace's publishing folder,
-the a2a folder of its DAG directory, and the files directly in it are
-checked the same way against that namespace's DAGs, whatever namespace the
-command addresses. A file whose DAG is a library DAG is invalid, since a
-library DAG's runs cannot be queued.
+never runs a workflow. A namespace's publishing folder, the a2a folder of
+its DAG directory, and the files directly in it are checked the same way
+against that namespace's DAGs, whatever namespace the command addresses. A
+file whose DAG is a library DAG is invalid, since a library DAG's runs
+cannot be queued.
 
 Files are validated in lexicographic order, then the child DAG files in
 the order found, and every file is validated even after one is invalid.
@@ -340,7 +340,7 @@ func validateDAGFile(ctx *Context, report *validateReport, target validateFile, 
 // libraryScheduleWarning returns the warning for a library DAG that sets a
 // schedule, which no namespace runs, or "" for any other DAG.
 func libraryScheduleWarning(ctx *Context, dag *ir.DAG) (string, error) {
-	if !ctx.Config.NamespacesEnabled || len(dag.Schedule) == 0 || dag.Location == "" {
+	if len(dag.Schedule) == 0 || dag.Location == "" {
 		return "", nil
 	}
 	owner, err := ctx.serverStores.DAGOwners().Of(ctx, dag.Location)

@@ -394,16 +394,3 @@ func TestNamespaceParam_MCPLibraryScheduleWarning(t *testing.T) {
 		assert.Equal(t, want, output["warnings"], name)
 	}
 }
-
-// While namespaces are off, namespace is not a field of the tools.
-func TestNamespaceParam_MCPIgnoredWhileNamespacesOff(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t)
-	dags := server.Config.Paths.DAGsDir
-	require.NoError(t, os.WriteFile(filepath.Join(dags, "cleanup.yaml"), []byte(namespaceTestDAG), 0o600))
-	session := connectMCP(t, server, "")
-
-	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "namespace": "infra"})
-	require.True(t, failed)
-	assert.Equal(t, "Unknown field namespace.", output["message"])
-}

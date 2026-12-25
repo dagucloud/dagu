@@ -60,9 +60,6 @@ type Config struct {
 	// WorkspaceAccessKeys lists the workspace access keys the configuration
 	// sets. v3.0 reads them as their namespace equivalents until v3.1.
 	WorkspaceAccessKeys []string
-	// NamespacesEnabled turns namespaces on. It comes from the undocumented
-	// experimental_namespaces key and is off by default.
-	NamespacesEnabled bool
 	// ConnectionsEnabled turns connections on. It comes from the
 	// experimental_connections key and is on by default.
 	ConnectionsEnabled bool
@@ -664,7 +661,7 @@ type OIDCRoleMapping struct {
 	RoleAttributeStrict    bool                            // Deny login if no global or workspace mapping matches
 	SkipOrgRoleSync        bool                            // Keep first-login role and workspace access assignments
 	// NamespaceMappings and DefaultNamespaceAccess apply in place of the
-	// workspace keys while namespaces are on, and are empty while they are off.
+	// workspace keys.
 	NamespaceMappings      map[string][]NamespaceMappingGrant // IdP group -> namespace grants
 	DefaultNamespaceAccess string                             // Default: "all"; required with namespace mappings
 	// DefaultAccessFromWorkspaceKey reports that DefaultNamespaceAccess was
@@ -696,9 +693,8 @@ const (
 	OIDCDefaultWorkspaceAccessNone = "none"
 )
 
-// WorkspaceAccessPolicyActive reports whether OIDC login manages workspace access.
-// While namespaces are on, it also reports whether login manages namespace
-// grants.
+// WorkspaceAccessPolicyActive reports whether OIDC login manages namespace
+// grants, set by the namespace keys or the workspace keys read in their place.
 func (m OIDCRoleMapping) WorkspaceAccessPolicyActive() bool {
 	return len(m.WorkspaceMappings) > 0 || m.DefaultWorkspaceAccess == OIDCDefaultWorkspaceAccessNone ||
 		len(m.NamespaceMappings) > 0 || m.DefaultNamespaceAccess == namespaceAccessNone
@@ -729,7 +725,7 @@ type TrustedProxyRoleMapping struct {
 	RequireMapping         bool
 	SkipOrgRoleSync        bool
 	// NamespaceMappings and DefaultNamespaceAccess apply in place of the
-	// workspace keys while namespaces are on, and are empty while they are off.
+	// workspace keys.
 	NamespaceMappings      map[string][]NamespaceMappingGrant
 	DefaultNamespaceAccess string
 	// DefaultAccessBuiltIn reports that no default access key and no
@@ -1496,7 +1492,7 @@ func (c *Config) validateBuiltinAuth() error {
 			return fmt.Errorf("auth.builtin.service_accounts[%d].api_key_file is required", i)
 		}
 	}
-	if err := validateOIDCMappings(c.Server.Auth.OIDC.RoleMapping, c.NamespacesEnabled); err != nil {
+	if err := validateOIDCNamespaceMappings(c.Server.Auth.OIDC.RoleMapping); err != nil {
 		return err
 	}
 
@@ -1519,73 +1515,6 @@ func (c *Config) validateOIDCForBuiltin() error {
 			return fmt.Errorf("OIDC scopes must include 'email' when whitelist or allowedDomains is configured")
 		}
 		c.Warnings = append(c.Warnings, "OIDC scopes do not include 'email'; access control features will not work if added later")
-	}
-
-	return nil
-}
-
-func validateOIDCWorkspaceMappings(mapping OIDCRoleMapping) error {
-	if mapping.DefaultWorkspaceAccess == "" && len(mapping.WorkspaceMappings) > 0 {
-		return fmt.Errorf(
-			"OIDC roleMapping.defaultWorkspaceAccess must be explicitly set to all or none when workspaceMappings is configured",
-		)
-	}
-
-	switch mapping.DefaultWorkspaceAccess {
-	case "", OIDCDefaultWorkspaceAccessAll, OIDCDefaultWorkspaceAccessNone:
-	default:
-		return fmt.Errorf(
-			"OIDC roleMapping.defaultWorkspaceAccess must be one of: all, none (got: %q)",
-			mapping.DefaultWorkspaceAccess,
-		)
-	}
-
-	groups := make([]string, 0, len(mapping.WorkspaceMappings))
-	for group := range mapping.WorkspaceMappings {
-		groups = append(groups, group)
-	}
-	slices.Sort(groups)
-
-	for _, group := range groups {
-		if strings.TrimSpace(group) == "" {
-			return fmt.Errorf("OIDC roleMapping.workspaceMappings contains a blank group name")
-		}
-
-		grants := mapping.WorkspaceMappings[group]
-		if len(grants) == 0 {
-			return fmt.Errorf("OIDC roleMapping.workspaceMappings[%q] must contain at least one grant", group)
-		}
-
-		seenWorkspaces := make(map[string]struct{}, len(grants))
-		for i, grant := range grants {
-			if err := workspace.ValidateName(grant.Workspace); err != nil {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q][%d].workspace %q is invalid: %w",
-					group, i, grant.Workspace, err,
-				)
-			}
-			if _, exists := seenWorkspaces[grant.Workspace]; exists {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q] contains duplicate workspace %q",
-					group, grant.Workspace,
-				)
-			}
-			seenWorkspaces[grant.Workspace] = struct{}{}
-
-			role, err := auth.ParseRole(grant.Role)
-			if err != nil {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q][%d].role: %w",
-					group, i, err,
-				)
-			}
-			if role == auth.RoleAdmin {
-				return fmt.Errorf(
-					"OIDC roleMapping.workspaceMappings[%q][%d].role must not be admin",
-					group, i,
-				)
-			}
-		}
 	}
 
 	return nil
@@ -1635,10 +1564,7 @@ func (c *Config) validateTrustedProxyAuth() error {
 	if err := validateTrustedProxyRoleMapping(trustedProxy.RoleMapping); err != nil {
 		return err
 	}
-	if c.NamespacesEnabled {
-		return validateTrustedProxyNamespaceMappings(trustedProxy.RoleMapping)
-	}
-	return nil
+	return validateTrustedProxyNamespaceMappings(trustedProxy.RoleMapping)
 }
 
 func (c *Config) validateExternalAuth() error {

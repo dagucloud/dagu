@@ -357,6 +357,24 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 			Scope:               scope,
 		}, nil
 	}
+	// dagu config and the static commands read no state, so they neither
+	// migrate nor open a store that would create a namespace's state before
+	// the first start moves it.
+	if commandName == "config" || scope == commandScopeStatic {
+		return &Context{
+			Context:             ctx,
+			Command:             cmd,
+			Config:              cfg,
+			Quiet:               quiet,
+			Flags:               flags,
+			configLoader:        loader,
+			EventSourceInstance: eventSourceInstance,
+			ContextStore:        contextStore,
+			CLIContext:          selectedContext,
+			ContextName:         selectedContextName,
+			Scope:               scope,
+		}, nil
+	}
 	// A run that the desktop service launched reaches its coordinator, and
 	// the desktop CLI the one its private discovery record names.
 	desktopCoord, err := desktopCoordinatorAt(launcher.Coordinator())
@@ -486,7 +504,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		ArtifactRecordCache: artifactRecordCache,
 	}
 	addressed := defaultNamespace()
-	if cfg.NamespacesEnabled && !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !reachesDeletedNamespaces(commandName) {
+	if !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !reachesDeletedNamespaces(commandName) {
 		if addressed, err = addressedNamespace(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
 			return nil, err
 		}
@@ -995,9 +1013,6 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		// copies it, so no step of the run inherits them.
 		launch := claimLaunchEnv()
 		ctx, err := newContext(cmd, flags, launch.runPlaced)
-		if errors.Is(err, errNamespaceFlagUnknown) || errors.Is(err, errLegacyNamespaceFlagUnknown) {
-			return cmd.FlagErrorFunc()(cmd, err)
-		}
 		if errors.Is(err, errStoppedStarting) {
 			// The desktop service stopped before it started.
 			return nil

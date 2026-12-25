@@ -220,10 +220,10 @@ func (a *API) isLibraryDAG(ctx context.Context, name string) bool {
 }
 
 // requireLibraryWrite requires an admin to change, rename, or delete dag,
-// called name, when its file is in the library while namespaces are on, and
-// the external policy to allow the change when the external authorization
-// hook is on. A library DAG is shared by every namespace, so a role or grant
-// in one namespace does not cover it.
+// called name, when its file is in the library, and the external policy to
+// allow the change when the external authorization hook is on. A library
+// DAG is shared by every namespace, so a role or grant in one namespace does
+// not cover it.
 func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG) error {
 	if !a.NamespacesEnabled() || dag == nil || dag.Location == "" || !a.inLibraryDir(dag.Location) {
 		return nil

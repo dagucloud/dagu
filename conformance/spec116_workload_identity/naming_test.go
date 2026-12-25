@@ -84,7 +84,7 @@ func TestInheritance(t *testing.T) {
 	home := t.TempDir()
 	harness.NewRunner(t).RunWithEnv([]string{"DAGU_HOME=" + home}, "start", "--run-id="+runID, "inherit.yaml")
 
-	repository := testutil.NewFileDAGRunRepository(filepath.Join(home, "data", "dag-runs"), persis.DAGRunRepositoryOptions{})
+	repository := testutil.NewFileDAGRunRepository(filepath.Join(home, "data", "namespaces", "default", "runs"), persis.DAGRunRepositoryOptions{})
 	attempt, err := repository.FindAttempt(t.Context(), ir.NewDAGRunRef("inherit", runID))
 	require.NoError(t, err)
 	dag, err := attempt.ReadDAG(t.Context())

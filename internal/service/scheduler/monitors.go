@@ -48,7 +48,6 @@ func newNotificationService(
 ) *notificationservice.Service {
 	base := []notificationservice.Option{
 		notificationservice.WithPublicURL(cfg.Server.PublicURL),
-		notificationservice.WithNamespacesEnabled(cfg.NamespacesEnabled),
 	}
 	// Command channels run shell commands, so they need the same server
 	// permissions as writing and running DAGs.
@@ -76,7 +75,6 @@ func newIncidentMonitor(cfg *config.Config, deps Dependencies, namespaceID, name
 			return license.HasActiveLicense(checker)
 		}),
 		incidentservice.WithPublicURL(cfg.Server.PublicURL),
-		incidentservice.WithNamespacesEnabled(cfg.NamespacesEnabled),
 		incidentservice.WithNamespace(namespaceID, namespaceName),
 	)
 	monitorConfig := chatbridge.DefaultNotificationMonitorConfig()

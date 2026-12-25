@@ -253,10 +253,10 @@ func TestReportLeavesSchedulesToTheLeaseHolder(t *testing.T) {
 	assert.Nil(t, decodeSchedules(t, nextReport(t, clock, console)).Schedules)
 }
 
-// While namespaces are on, every namespace's schedules are listed in one
-// order, each with its namespace, up to the limits across namespaces, and the
-// total counts them all. A namespace without its stores lists none, and one
-// whose state cannot be read leaves the schedules out.
+// Every namespace's schedules are listed in one order, each with its
+// namespace, up to the limits across namespaces, and the total counts them
+// all. A namespace without its stores lists none, and one whose state cannot
+// be read leaves the schedules out.
 func TestSchedulesAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 
@@ -323,8 +323,8 @@ func (s countedSchedulerState) Load(ctx context.Context) (*schedulerstate.State,
 	return s.fakeSchedulerState.Load(ctx)
 }
 
-// While namespaces are on, reports sent within a minute of a read of the
-// namespaces' schedules and queues reuse it.
+// Reports sent within a minute of a read of the namespaces' schedules and
+// queues reuse it.
 func TestReportReadsNamespacesAtMostEveryMinute(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -350,9 +350,9 @@ func TestReportReadsNamespacesAtMostEveryMinute(t *testing.T) {
 	assert.Equal(t, 2, queues.reads)
 }
 
-// While namespaces are off, a report speaks protocol 2 and lists the
-// schedules and queues as before, naming no namespace.
-func TestReportNamespacesOff(t *testing.T) {
+// Without namespaces, a report speaks protocol 2 and lists the server's
+// schedules and queues, naming no namespace.
+func TestReportWithoutNamespaces(t *testing.T) {
 	t.Parallel()
 
 	tick := testClockStart.Add(-time.Minute)

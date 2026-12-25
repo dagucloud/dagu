@@ -158,8 +158,10 @@ func RefusedShortfall(err error) WorkerShortfall {
 	}
 	message := strings.ToLower(err.Error())
 	switch {
-	// A coordinator of a release with projects words it with projects.
-	case strings.Contains(message, "no matching worker has namespaces on"),
+	// A coordinator of an earlier release words it as a switch, with
+	// namespaces or projects.
+	case strings.Contains(message, "no matching worker supports namespaces"),
+		strings.Contains(message, "no matching worker has namespaces on"),
 		strings.Contains(message, "no matching worker has projects on"):
 		return NoNamespaceWorker
 	case strings.Contains(message, "the dag declares connections, which no matching worker supports"):

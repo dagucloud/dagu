@@ -6,7 +6,6 @@ package api
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -301,7 +300,7 @@ func externalWorkflow(ctx context.Context, name, runID string) extauthz.Resource
 }
 
 // externalNamespaceName returns the name of the namespace a request addresses:
-// the default namespace when it names none or namespaces are off.
+// the default namespace when it names none.
 func externalNamespaceName(ctx context.Context) string {
 	if scope, ok := namespaceScopeFrom(ctx); ok {
 		return scope.Namespace.Name
@@ -467,9 +466,9 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 
 // externalNamedNamespace returns the name of the namespace called name, as the
 // API resolves the namespace of a request: the default namespace when name is
-// empty or namespaces are off. A name that resolves to no namespace is returned
-// as given: a stream serves nothing for it, and the path of a sandbox of a
-// namespace that no longer exists gives the ID of that namespace.
+// empty. A name that resolves to no namespace is returned as given: a stream
+// serves nothing for it, and the path of a sandbox of a namespace that no
+// longer exists gives the ID of that namespace.
 func (a *API) externalNamedNamespace(ctx context.Context, name string) string {
 	if name == "" || !a.NamespacesEnabled() {
 		return namespace.DefaultName
@@ -480,36 +479,7 @@ func (a *API) externalNamedNamespace(ctx context.Context, name string) string {
 	return name
 }
 
-// Names that the PDP gets while namespaces are off, as in releases before
-// namespaces, which PDP policies match.
-const (
-	legacyResourceTypeNamespace = "project"
-	legacyNamespaceProperty     = "project"
-)
-
-// legacyNamespaceActions maps each namespace action to its name while
-// namespaces are off.
-var legacyNamespaceActions = map[extauthz.Action]extauthz.Action{
-	extauthz.ActionNamespacesRead:  "projects.read",
-	extauthz.ActionNamespacesWrite: "projects.write",
-}
-
 // checkExternal asks the PDP whether subject may take action on resource.
-// While namespaces are off, it names namespaces as releases before them did.
 func (a *API) checkExternal(ctx context.Context, subject extauthz.Subject, action extauthz.Action, resource extauthz.Resource) error {
-	if !a.config.NamespacesEnabled {
-		if legacy, ok := legacyNamespaceActions[action]; ok {
-			action = legacy
-		}
-		if resource.Type == extauthz.ResourceTypeNamespace {
-			resource.Type = legacyResourceTypeNamespace
-		}
-		if name, ok := resource.Properties["namespace"]; ok {
-			props := maps.Clone(resource.Properties)
-			delete(props, "namespace")
-			props[legacyNamespaceProperty] = name
-			resource.Properties = props
-		}
-	}
 	return a.externalAuthz.Check(ctx, subject, action, resource)
 }

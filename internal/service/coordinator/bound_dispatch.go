@@ -154,7 +154,7 @@ func boundWorkerCannotServe(task *dispatch.DispatchTask, record dispatch.WorkerH
 	record = withLegacyConsumers(record)
 	switch {
 	case task.Namespace != (dispatch.NamespaceScope{}) && !record.Namespaces:
-		return fmt.Sprintf("worker node %q runs %s without namespaces on, so it cannot take a run of another namespace; upgrade it to %s and turn namespaces on",
+		return fmt.Sprintf("worker node %q runs %s without namespaces, so it cannot take a run of another namespace; upgrade it to %s",
 			node, daguVersion(record.Version), daguVersion(config.Version)), true
 	case !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, task.ConnectionConsumers):
 		shortfall := connectionShortfall([]dispatch.WorkerHeartbeatRecord{record}, nil, "", task.ConnectionConsumers)

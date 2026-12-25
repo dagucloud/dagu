@@ -83,9 +83,6 @@ func requestBody(operation *openapi3.Operation) string {
 // permissions are granted. The test proves nothing about the role that they
 // need, so that is to be checked by hand.
 var answeredFirst = []string{
-	// The server has no namespaces.
-	"CreateNamespace", "DeleteNamespace", "DeleteUnattachedStateDirs", "RestoreUnattachedNamespace",
-	"UpdateNamespace",
 	// What they name does not exist.
 	"ApproveSubDAGRunStep", "CancelBackfill", "DeleteSecret", "DeleteView", "DisableSecret", "DismissBackfill",
 	"DownloadSkills", "EnableSecret", "EndSubDAGRunStepChat", "GetIdentitySetup", "PushBackSubDAGRunStep",
@@ -114,7 +111,7 @@ func TestAccessTablesMatchHandlers(t *testing.T) {
 	spec, err := api.GetSpec()
 	require.NoError(t, err)
 	operations := apiOperations(spec)
-	pathParams := strings.NewReplacer("{fileName}", "demo", "{name}", "demo", "{dagRunId}", "run-1", "{", "", "}", "")
+	pathParams := strings.NewReplacer("{fileName}", "demo", "{name}", "demo", "{dagRunId}", "run-1", "{namespace}", "default", "{", "", "}", "")
 	// These read, though their method is POST.
 	posted := []string{"WatchWorkerScreens"}
 

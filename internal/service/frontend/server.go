@@ -134,10 +134,10 @@ const (
 	// backfillMaxInterval bounds how stale a backfill gets when no run event
 	// wakes it, such as when the scheduler ends it or queues no run yet.
 	backfillMaxInterval = 30 * time.Second
-	// queuesMaxInterval bounds how stale a queue list gets while namespaces are
-	// on. A queue defined in config.yaml lists the runs of other namespaces,
-	// whose run events, such as a worker starting a run that holds a slot,
-	// wake only their own namespace's topics.
+	// queuesMaxInterval bounds how stale a queue list gets. A queue defined
+	// in config.yaml lists the runs of other namespaces, whose run events,
+	// such as a worker starting a run that holds a slot, wake only their own
+	// namespace's topics.
 	queuesMaxInterval = 30 * time.Second
 	// dagRunMaxInterval bounds how stale a run in progress gets when no run
 	// event wakes it: its steps change without an event, and a run event can
@@ -189,7 +189,7 @@ type Server struct {
 	notificationState    chatbridge.StateStore
 	newNotificationLease func() chatbridge.Lease
 	syncService          gitsync.Service
-	// namespaceSyncs runs the namespaces' git syncs while namespaces are on.
+	// namespaceSyncs runs the namespaces' git syncs.
 	namespaceSyncs       *namespaceSyncs
 	listener             net.Listener
 	onReady              func(url string)
@@ -222,7 +222,7 @@ type Server struct {
 	socketUser auth.SocketUser
 
 	// namespaceAPIs serves the APIs of the namespaces other than the default
-	// one, and namespaceStreams their live updates, while namespaces are on.
+	// one, and namespaceStreams their live updates.
 	namespaceAPIs    *namespaceAPIs
 	namespaceStreams *namespaceStreams
 	// socketServer serves the local socket while it listens, and
@@ -329,8 +329,8 @@ func toOIDCWorkspaceMappings(mappings map[string][]config.OIDCWorkspaceGrant) ma
 	return result
 }
 
-// toOIDCPolicy converts policy. namespaces is the namespace registry, which is
-// nil while namespaces are off.
+// toOIDCPolicy converts policy. namespaces is the namespace registry; a nil one
+// maps no namespace grants.
 func toOIDCPolicy(policy config.OIDCPolicy, namespaces namespace.Registry) oidcprovision.Policy {
 	roleMapping := oidcprovision.RoleMapperConfig{
 		GroupsClaim:            policy.RoleMapping.GroupsClaim,
@@ -481,8 +481,8 @@ type ServerConfig struct {
 	LicenseManager       *license.Manager
 	ResourceService      *resource.Service
 	Stores               Stores
-	// NamespaceStores holds the stores of every namespace while namespaces are
-	// on. It is nil while they are off.
+	// NamespaceStores holds the stores of every namespace, which NewServer
+	// requires.
 	NamespaceStores *persisfile.NamespaceStoreCache
 }
 
@@ -568,8 +568,8 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 	eventSvc := stores.Event
 	// git_sync's settings are those the default namespace keeps, unless
-	// config.yaml sets them. While namespaces are on, git_sync leaves out
-	// what the namespaces sync, and starts once the namespaces are known.
+	// config.yaml sets them. git_sync leaves out what the namespaces sync,
+	// and starts once the namespaces are known.
 	gitSync := gitsync.NewConfigFromGlobal(cfg.GitSync)
 	if !cfg.GitSync.IsSet() && stores.DefaultGitSync != nil {
 		stored, err := storedGitSync(ctx, stores.DefaultGitSync)
@@ -591,7 +591,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	}
 	var gitSyncTokens gitsync.TokenSource
 	if stores.Connections != nil && stores.ConnectionTokens != nil {
-		gitSyncTokens = gitsync.ConnectionTokens(stores.Connections, stores.ConnectionTokens, gitsync.DefaultConnectionOwner(cfg))
+		gitSyncTokens = gitsync.ConnectionTokens(stores.Connections, stores.ConnectionTokens, namespace.DefaultName)
 	}
 	syncSvc := initSyncService(ctx, cfg, gitSync, stores.Inventory, namespaceGitSyncs, gitSyncTokens, dr)
 	switch {
@@ -632,12 +632,10 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		}
 	}
 
-	if cfg.NamespacesEnabled && stores.Namespaces == nil {
+	if stores.Namespaces == nil {
 		return nil, errors.New("namespace registry is not configured")
 	}
-	if stores.Namespaces != nil {
-		apiOpts = append(apiOpts, apiv1.WithNamespaceAccess(namespaceaccess.New(stores.Namespaces)))
-	}
+	apiOpts = append(apiOpts, apiv1.WithNamespaceAccess(namespaceaccess.New(stores.Namespaces)))
 	if stores.NamespaceLifecycle != nil {
 		lifecycle := stores.NamespaceLifecycle
 		if setup.NamespaceStores != nil {
@@ -683,17 +681,15 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 		trustedProxy := cfg.Server.Auth.Proxy
 		if trustedProxy.Enabled {
 			roleMapping := authmapping.Config{
-				DefaultRole:            authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
-				GroupMappings:          toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
-				WorkspaceMappings:      toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
-				DefaultWorkspaceAccess: trustedProxy.RoleMapping.DefaultWorkspaceAccess,
-				Strict:                 trustedProxy.RoleMapping.RequireMapping,
-			}
-			if cfg.NamespacesEnabled {
-				roleMapping.Namespaces = stores.Namespaces
-				roleMapping.NamespaceMappings = toNamespaceGrantConfigs(trustedProxy.RoleMapping.NamespaceMappings)
-				roleMapping.DefaultNamespaceAccess = trustedProxy.RoleMapping.DefaultNamespaceAccess
-				roleMapping.DefaultAccessFromWorkspaceKey = trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey
+				DefaultRole:                   authmodel.Role(trustedProxy.RoleMapping.DefaultRole),
+				GroupMappings:                 toTrustedProxyGroupMappings(trustedProxy.RoleMapping.GroupMappings),
+				WorkspaceMappings:             toTrustedProxyWorkspaceMappings(trustedProxy.RoleMapping.WorkspaceMappings),
+				DefaultWorkspaceAccess:        trustedProxy.RoleMapping.DefaultWorkspaceAccess,
+				Strict:                        trustedProxy.RoleMapping.RequireMapping,
+				Namespaces:                    stores.Namespaces,
+				NamespaceMappings:             toNamespaceGrantConfigs(trustedProxy.RoleMapping.NamespaceMappings),
+				DefaultNamespaceAccess:        trustedProxy.RoleMapping.DefaultNamespaceAccess,
+				DefaultAccessFromWorkspaceKey: trustedProxy.RoleMapping.DefaultAccessFromWorkspaceKey,
 			}
 			trustedProvisionSvc, err := trustedproxyprovision.New(stores.UserStore, trustedproxyprovision.Config{
 				UsersDir:        cfg.Paths.UsersDir,
@@ -740,11 +736,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			oidcButtonLabel = oidcCfg.ButtonLabel
 			configPolicy := oidcCfg.Policy()
 			policy := toOIDCPolicy(configPolicy, stores.Namespaces)
-			loader := config.NewOIDCPolicyLoader(
-				cfg.Paths.ConfigFilesUsed,
-				configPolicy,
-				cfg.NamespacesEnabled,
-			)
+			loader := config.NewOIDCPolicyLoader(cfg.Paths.ConfigFilesUsed, configPolicy)
 
 			provisionCfg := oidcprovision.Config{
 				Issuer:         oidcCfg.Issuer,
@@ -867,7 +859,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	) *notificationservice.Service {
 		notificationOpts := []notificationservice.Option{
 			notificationservice.WithPublicURL(cfg.Server.PublicURL),
-			notificationservice.WithNamespacesEnabled(cfg.NamespacesEnabled),
 			notificationservice.WithConnections(stores.NotificationConnections),
 			notificationservice.WithNamespace(namespaceName),
 		}
@@ -895,7 +886,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 				return license.HasActiveLicense(licenseChecker)
 			}),
 			incidentservice.WithPublicURL(cfg.Server.PublicURL),
-			incidentservice.WithNamespacesEnabled(cfg.NamespacesEnabled),
 			incidentservice.WithNamespace(namespaceID, namespaceName),
 		)
 	}
@@ -973,7 +963,6 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			TerminalEnabled:       cfg.Server.Terminal.Enabled && authSvc != nil,
 			GitSyncEnabled:        gitSyncOn.Load,
 			ConnectionsEnabled:    cfg.ConnectionsEnabled,
-			NamespacesEnabled:     cfg.NamespacesEnabled,
 			WorkspaceStore:        wsStore,
 			SetupRequiredChecker:  &setupChecker{authSvc: authSvc, fallback: setupRequired},
 			UpdateChecker:         updateInfoChecker,
@@ -1224,10 +1213,10 @@ func (s *setupChecker) IsSetupRequired(ctx context.Context) bool {
 
 // initSyncService returns git_sync's service, with settings syncCfg.
 // inventories are the default namespace's node inventories, or nil, and
-// tokens hand out the tokens of its GitHub connections, or are nil. While
-// namespaces are on, namespaces is not nil: the service leaves out what they
-// sync, and they start it, also once a save turns it on. The service
-// writes DAG files under the write locks of dags.
+// tokens hand out the tokens of its GitHub connections, or are nil. With
+// namespaces, the service leaves out what they sync, and they start it, also
+// once a save turns it on. The service writes DAG files under the write
+// locks of dags.
 func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.Config, inventories gitsync.InventoryStore, namespaces *namespaceSyncs, tokens gitsync.TokenSource, dags *persis.DAGRepository) gitsync.Service {
 	opts := []gitsync.ServiceOption{
 		gitsync.WithA2ADir(cfg.Paths.A2ADir),
@@ -1247,7 +1236,7 @@ func initSyncService(ctx context.Context, cfg *config.Config, syncCfg *gitsync.C
 
 	if autoStarts(syncCfg) && namespaces == nil {
 		// The first pull may take long, so the server listens meanwhile, as
-		// while namespaces are on.
+		// with namespaces.
 		go func() {
 			if err := svc.Start(ctx); err != nil {
 				logger.Error(ctx, "Failed to start git sync auto-sync", tag.Error(err))
@@ -1433,9 +1422,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 	r.Use(tcpOnly(crossOriginPolicy.middleware))
 	r.Use(middleware.RedirectSlashes)
-	if srv.config.NamespacesEnabled {
-		r.Use(namespaceAliases(apiV1BasePath))
-	}
+	r.Use(namespaceAliases(apiV1BasePath))
 
 	if err := srv.setupRoutes(ctx, r); err != nil {
 		return err
@@ -1942,17 +1929,17 @@ func (srv *Server) setupTerminalRoute(ctx context.Context, r *chi.Mux, apiV1Base
 }
 
 // newAppStream watches the default namespace's state where its stores keep it,
-// and, while namespaces are on, the queues that every namespace shares.
+// and the queues that every namespace shares.
 func newAppStream(cfg *config.Config) (*sse.AppStreamService, error) {
 	paths, err := persisfile.NamespaceStorePaths(cfg, namespace.DefaultName)
 	if err != nil {
 		return nil, err
 	}
-	streamCfg := sse.AppStreamConfig{Paths: cfg.Paths, Namespace: paths}
-	if cfg.NamespacesEnabled {
-		streamCfg.SharedQueueDir = persisfile.SharedQueueDir(cfg.Paths)
-	}
-	return sse.NewAppStreamService(streamCfg)
+	return sse.NewAppStreamService(sse.AppStreamConfig{
+		Paths:          cfg.Paths,
+		Namespace:      paths,
+		SharedQueueDir: persisfile.SharedQueueDir(cfg.Paths),
+	})
 }
 
 func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath string) {
@@ -2318,9 +2305,7 @@ func (srv *Server) registerDedicatedSSEFetchers(registrar *sse.Multiplexer) {
 		}
 		registrar.SetPublishOnWake(sse.TopicTypeDAGRuns, true)
 		registrar.SetPublishOnWake(sse.TopicTypeQueues, true)
-		if srv.config != nil && srv.config.NamespacesEnabled {
-			registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
-		}
+		registrar.SetMaxInterval(sse.TopicTypeQueues, queuesMaxInterval)
 	}
 }
 
@@ -2335,8 +2320,9 @@ func externalAuthzLicensed(manager *license.Manager) bool {
 }
 
 // streamRecheck returns the check that an event stream runs at each
-// heartbeat, or nil when none applies: the namespace check while namespaces are
-// on, and the external check while the external authorization hook is on.
+// heartbeat, or nil when none applies: the namespace check when the server
+// serves namespaces, and the external check while the external authorization
+// hook is on.
 // A stream that the external policy no longer allows is closed rather than
 // emptied: its session then takes no new topics, and reopening it asks the
 // PDP again.

@@ -51,7 +51,8 @@ const (
 	ServiceWorker
 
 	// ServiceCoordinator is the coordinator gRPC server for distributed execution.
-	// Requires: Core, Paths, Coordinator
+	// Requires: Core, Paths, Coordinator, Queues (its first start may migrate
+	// queued runs)
 	ServiceCoordinator
 
 	// ServiceAgent is for the DAG runtime executor.
@@ -181,7 +182,7 @@ var serviceRequirements = map[Service]ConfigSection{
 	ServiceServer:      SectionServer | SectionScheduler | SectionCoordinator | SectionUI | SectionQueues | SectionMonitoring | SectionGitSync | SectionTunnel | SectionLicense | SectionProc,
 	ServiceScheduler:   SectionScheduler | SectionCoordinator | SectionQueues | SectionProc,
 	ServiceWorker:      SectionWorker | SectionCoordinator | SectionProc | SectionQueues,
-	ServiceCoordinator: SectionCoordinator | SectionProc,
+	ServiceCoordinator: SectionCoordinator | SectionProc | SectionQueues,
 	ServiceAgent:       SectionQueues | SectionProc | SectionLicense,
 }
 
@@ -494,27 +495,18 @@ func (l *ConfigLoader) Load() (*Config, error) {
 	if err := l.loadOIDCWorkspaceMappingsEnv(); err != nil {
 		return nil, err
 	}
-	// While namespaces are off, the namespace mapping variables are not read.
-	namespaces, err := l.readNamespacesSwitch()
-	if err != nil {
+	if err := l.loadOIDCNamespaceMappingsEnv(); err != nil {
 		return nil, err
-	}
-	if namespaces {
-		if err := l.loadOIDCNamespaceMappingsEnv(); err != nil {
-			return nil, err
-		}
 	}
 	if l.requires(SectionServer) {
 		if err := l.loadTrustedProxyMappingsEnv(); err != nil {
 			return nil, err
 		}
-		if namespaces {
-			if err := l.loadTrustedProxyNamespaceMappingsEnv(); err != nil {
-				return nil, err
-			}
+		if err := l.loadTrustedProxyNamespaceMappingsEnv(); err != nil {
+			return nil, err
 		}
 	}
-	if err := l.readRenamedKeys(renamedKeys, namespaces); err != nil {
+	if err := l.readRenamedKeys(renamedKeys, true); err != nil {
 		return nil, err
 	}
 	if l.requires(SectionServer) {
@@ -531,10 +523,8 @@ func (l *ConfigLoader) Load() (*Config, error) {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 	l.applyTrustedProxyMappings(&def)
-	if namespaces {
-		if err := l.readLegacyGrants(&def); err != nil {
-			return nil, err
-		}
+	if err := l.readLegacyGrants(&def); err != nil {
+		return nil, err
 	}
 
 	cfg, err := l.buildConfig(def)
@@ -615,7 +605,6 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	if err := l.loadPathsConfig(&cfg, def); err != nil {
 		return nil, err
 	}
-	cfg.NamespacesEnabled = l.v.GetBool(namespacesSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
 	cfg.SandboxEnabled = l.v.GetBool(sandboxSwitchKey)
 	if err := l.loadSandboxConfig(&cfg); err != nil {
@@ -2912,9 +2901,6 @@ type envBinding struct {
 	// secret marks a setting that carries a credential, which workflow steps
 	// never inherit; see IsCredentialEnv.
 	secret bool
-	// namespaces marks a setting that Settings reports only while namespaces
-	// are on.
-	namespaces bool
 }
 
 var envBindings = []envBinding{
@@ -3052,8 +3038,8 @@ var envBindings = []envBinding{
 	{key: "auth.oidc.role_mapping.groups_claim", env: "AUTH_OIDC_GROUPS_CLAIM"},
 	{key: "auth.oidc.role_mapping.group_mappings", env: "AUTH_OIDC_GROUP_MAPPINGS"},
 	{key: "auth.oidc.role_mapping.default_workspace_access", env: "AUTH_OIDC_DEFAULT_WORKSPACE_ACCESS"},
-	{key: "auth.oidc.role_mapping.default_namespace_access", env: "AUTH_OIDC_DEFAULT_NAMESPACE_ACCESS", namespaces: true},
-	{key: "auth.oidc.role_mapping.default_project_access", env: "AUTH_OIDC_DEFAULT_PROJECT_ACCESS", namespaces: true},
+	{key: "auth.oidc.role_mapping.default_namespace_access", env: "AUTH_OIDC_DEFAULT_NAMESPACE_ACCESS"},
+	{key: "auth.oidc.role_mapping.default_project_access", env: "AUTH_OIDC_DEFAULT_PROJECT_ACCESS"},
 	{key: "auth.oidc.role_mapping.role_attribute_path", env: "AUTH_OIDC_ROLE_ATTRIBUTE_PATH"},
 	{key: "auth.oidc.role_mapping.role_attribute_strict", env: "AUTH_OIDC_ROLE_ATTRIBUTE_STRICT"},
 	{key: "auth.oidc.role_mapping.skip_org_role_sync", env: "AUTH_OIDC_SKIP_ORG_ROLE_SYNC"},
@@ -3066,8 +3052,8 @@ var envBindings = []envBinding{
 	{key: "auth.proxy.auto_signup", env: "AUTH_PROXY_AUTO_SIGNUP", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_role", env: "AUTH_PROXY_DEFAULT_ROLE", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.default_workspace_access", env: "AUTH_PROXY_DEFAULT_WORKSPACE_ACCESS", requires: SectionServer},
-	{key: "auth.proxy.role_mapping.default_namespace_access", env: "AUTH_PROXY_DEFAULT_NAMESPACE_ACCESS", requires: SectionServer, namespaces: true},
-	{key: "auth.proxy.role_mapping.default_project_access", env: "AUTH_PROXY_DEFAULT_PROJECT_ACCESS", requires: SectionServer, namespaces: true},
+	{key: "auth.proxy.role_mapping.default_namespace_access", env: "AUTH_PROXY_DEFAULT_NAMESPACE_ACCESS", requires: SectionServer},
+	{key: "auth.proxy.role_mapping.default_project_access", env: "AUTH_PROXY_DEFAULT_PROJECT_ACCESS", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.require_mapping", env: "AUTH_PROXY_REQUIRE_MAPPING", requires: SectionServer},
 	{key: "auth.proxy.role_mapping.skip_org_role_sync", env: "AUTH_PROXY_SKIP_ORG_ROLE_SYNC", requires: SectionServer},
 	// Auth (builtin)
@@ -3085,8 +3071,8 @@ var envBindings = []envBinding{
 	// Paths
 	{key: "paths.dags_dir", env: "DAGS", isPath: true},
 	{key: "paths.dags_dir", env: "DAGS_DIR", isPath: true},
-	{key: "paths.namespaces_dir", env: "NAMESPACES_DIR", isPath: true, namespaces: true},
-	{key: "paths.projects_dir", env: "PROJECTS_DIR", isPath: true, namespaces: true},
+	{key: "paths.namespaces_dir", env: "NAMESPACES_DIR", isPath: true},
+	{key: "paths.projects_dir", env: "PROJECTS_DIR", isPath: true},
 	{key: "paths.alt_dags_dir", env: "ALT_DAGS_DIR", isPath: true},
 	{key: "paths.wiki_dir", env: "WIKI_DIR", isPath: true},
 	{key: "paths.docs_dir", env: "DOCS_DIR", isPath: true},

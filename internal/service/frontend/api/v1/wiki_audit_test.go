@@ -17,7 +17,7 @@ import (
 )
 
 // TestWikiAuditRecordsNamespace proves that a wiki change records the namespace
-// whose wiki it changed, and records none while namespaces are off.
+// whose wiki it changed, and none on an API built without namespace access.
 func TestWikiAuditRecordsNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -31,8 +31,8 @@ func TestWikiAuditRecordsNamespace(t *testing.T) {
 		wantID        string
 		wantNamespace string
 	}{
-		{name: "namespaces on", namespacesOn: true, wantID: defaultNamespace.ID, wantNamespace: "default"},
-		{name: "namespaces off"},
+		{name: "with namespaces", namespacesOn: true, wantID: defaultNamespace.ID, wantNamespace: "default"},
+		{name: "without namespaces"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

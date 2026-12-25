@@ -59,7 +59,7 @@ func TestCloudReportServicesReadDirectoryOncePerInterval(t *testing.T) {
 	assert.Equal(t, []string{"svc-a", "svc-b", "svc-c"}, list())
 }
 
-// With namespaces on, reports read each namespace's service DAGs from its
+// Reports read each namespace's service DAGs from its
 // own stores, so one DAG name in two namespaces is two services with two run
 // histories. A DAG named after its namespace shows which DAG store each
 // namespace reads.
@@ -68,7 +68,7 @@ func TestCloudReportNamespacesListTheirServiceDAGs(t *testing.T) {
 
 	ctx := t.Context()
 	root := t.TempDir()
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Core.SkipExamples = true
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")

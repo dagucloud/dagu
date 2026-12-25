@@ -10,13 +10,9 @@ import (
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// namespacesSwitchKey is the undocumented key that turns namespaces on.
-const namespacesSwitchKey = "experimental_namespaces"
-
-// Namespace layout with namespaces on:
+// Namespace layout:
 //
 //	<namespaces_dir>/<name>/          DAG directory (paths.dags_dir for default)
 //	  base.yaml                     base config (paths.base_config for default)
@@ -83,47 +79,21 @@ type NamespacePaths struct {
 	ProcDir         string
 	SuspendFlagsDir string
 	// LegacySuspendFlagsDir is where an older version kept suspend flags.
-	// It is empty while namespaces are on.
+	// Only the v2 directories that migration reads set it.
 	LegacySuspendFlagsDir string
 	ViewsDir              string
 	// WebhooksDir holds the namespace's DAG webhooks.
 	WebhooksDir string
 	// RecordDirs lists the state directories that record the namespace's ID
 	// and name: StateDir, then each directory above that a set path places
-	// outside it. It is empty while namespaces are off.
+	// outside it.
 	RecordDirs []string
 }
 
 // NamespacePaths returns the directories of the namespace called name, spelled
-// as the registry stores it. While namespaces are off, only the default
-// namespace exists; its directories are the ones v2 uses, and its state
-// directory is paths.data_dir.
+// as the registry stores it.
 func (c *Config) NamespacePaths(name string) (NamespacePaths, error) {
 	isDefault := strings.EqualFold(name, defaultNamespaceName)
-	if !c.NamespacesEnabled {
-		if !isDefault {
-			return NamespacePaths{}, fmt.Errorf("namespace %q: namespaces are off", name)
-		}
-		return NamespacePaths{
-			DAGsDir:               c.Paths.DAGsDir,
-			StateDir:              c.Paths.DataDir,
-			LogDir:                c.Paths.LogDir,
-			ArtifactDir:           c.Paths.ArtifactDir,
-			DAGRunsDir:            c.Paths.DAGRunsDir,
-			DAGRunWorkDir:         c.Paths.DAGRunWorkDir,
-			EventStoreDir:         c.Paths.EventStoreDir,
-			SettingsDir:           c.Paths.DataDir,
-			OtherStateDir:         c.Paths.DataDir,
-			DAGStateDir:           c.Paths.DAGStateDir,
-			QueueDir:              c.Paths.QueueDir,
-			ProcDir:               c.Paths.ProcDir,
-			SuspendFlagsDir:       c.Paths.SuspendFlagsDir,
-			LegacySuspendFlagsDir: c.Paths.SuspendFlagsDirLegacy,
-			ViewsDir:              c.Paths.ViewsDir,
-			WebhooksDir:           c.Paths.WebhooksDir,
-		}, nil
-	}
-
 	name, err := namespaceDirName(name)
 	if err != nil {
 		return NamespacePaths{}, err
@@ -153,12 +123,8 @@ func (c *Config) NamespacePaths(name string) (NamespacePaths, error) {
 // the runs, logs, artifacts, queues, and DAG state of the library DAGs it
 // runs: library/ in its state directory, and .namespaces/<name>.library/ under
 // each path set apart. DAGsDir, SettingsDir, WebhooksDir, and EventStoreDir
-// are the namespace's, and RecordDirs is empty. It fails while namespaces are
-// off.
+// are the namespace's, and RecordDirs is empty.
 func (c *Config) LibraryPaths(name string) (NamespacePaths, error) {
-	if !c.NamespacesEnabled {
-		return NamespacePaths{}, fmt.Errorf("namespace %q: namespaces are off", name)
-	}
 	namespace, err := c.NamespacePaths(name)
 	if err != nil {
 		return NamespacePaths{}, err
@@ -278,32 +244,16 @@ func (c *Config) NamespaceA2ADir(name string) (string, error) {
 	return filepath.Join(paths.DAGsDir, namespaceA2ADirName), nil
 }
 
-// WorkspaceBaseConfigDir returns the directory of the workspace base
-// configs that a DAG's workspace label layers over its base config. It is
-// empty while namespaces are on: a label then adds no layer.
-func (c *Config) WorkspaceBaseConfigDir() string {
-	if c.NamespacesEnabled {
-		return ""
-	}
-	return workspace.BaseConfigDir(c.Paths.DAGsDir)
-}
-
 // DiscoverySkipRoots returns the directories that DAG discovery skips when it
-// finds them below the directory it scans: paths.a2a_dir, which holds
-// publishing files rather than DAGs, and, while namespaces are on,
-// paths.dags_dir, paths.namespaces_dir, and paths.alt_dags_dir, so each DAG file
-// belongs to one namespace or to the library.
+// finds them below the directory it scans: paths.dags_dir, paths.namespaces_dir,
+// and paths.alt_dags_dir, so each DAG file belongs to one namespace or to the
+// library, and paths.a2a_dir, which holds publishing files rather than DAGs.
 func (c *Config) DiscoverySkipRoots() []string {
 	var roots []string
-	if c.NamespacesEnabled {
-		for _, dir := range []string{c.Paths.DAGsDir, c.Paths.NamespacesDir, c.Paths.AltDAGsDir} {
-			if dir != "" {
-				roots = append(roots, dir)
-			}
+	for _, dir := range []string{c.Paths.DAGsDir, c.Paths.NamespacesDir, c.Paths.AltDAGsDir, c.Paths.A2ADir} {
+		if dir != "" {
+			roots = append(roots, dir)
 		}
-	}
-	if c.Paths.A2ADir != "" {
-		roots = append(roots, c.Paths.A2ADir)
 	}
 	return roots
 }
@@ -320,12 +270,8 @@ func (c *Config) DiscoverySkipRootsFor(dagsDir string) []string {
 }
 
 // NamespaceWarnings returns the warnings that a process serving namespaces logs
-// at startup. It is empty while namespaces are off.
+// at startup.
 func (c *Config) NamespaceWarnings() []string {
-	if !c.NamespacesEnabled {
-		return nil
-	}
-
 	var warnings []string
 	if c.Paths.NamespacesDir != "" && c.Paths.DAGsDir != "" {
 		same, err := fileutil.SameFileSystem(c.Paths.NamespacesDir, c.Paths.DAGsDir)

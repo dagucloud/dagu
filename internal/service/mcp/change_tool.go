@@ -566,8 +566,8 @@ func wikiPageChangeOutput(input changeInput) map[string]any {
 	return output
 }
 
-// parseChangeToolInput parses the change tool's arguments. While namespaces
-// are on, it takes namespace, and Wiki changes take no workspace.
+// parseChangeToolInput parses the change tool's arguments. With namespaces,
+// it takes namespace, and Wiki changes take no workspace.
 func parseChangeToolInput(raw json.RawMessage, namespaces bool) (changeInput, *changeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
@@ -906,7 +906,7 @@ func isWikiChangeType(changeType string) bool {
 }
 
 // wikiChangeRequired returns the required fields of a Wiki change: fields,
-// and workspace while namespaces are off.
+// and workspace without namespaces.
 func wikiChangeRequired(namespaces bool, fields ...string) []string {
 	if namespaces {
 		return fields

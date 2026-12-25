@@ -208,13 +208,12 @@ func (c *Context) calledDAGFiles(parent foundFile, dag *ir.DAG) ([]foundFile, []
 }
 
 // childrenElsewhere returns the error of each child DAG that dag calls by
-// the path of another namespace's file, as childElsewhere does. It returns
-// nil while namespaces are off.
+// the path of another namespace's file, as childElsewhere does.
 func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 	calls := slices.DeleteFunc(childDAGCalls(dag), func(call childDAGCall) bool {
 		return !strings.ContainsAny(call.dag, `/\`)
 	})
-	if !c.Config.NamespacesEnabled || len(calls) == 0 {
+	if len(calls) == 0 {
 		return nil
 	}
 	repository, err := c.dagRepository(dagRepositoryConfig{SearchPaths: dag.ChildDirs()})
@@ -237,8 +236,7 @@ func (c *Context) childrenElsewhere(dag *ir.DAG) []error {
 // any other child, as a name, which the namespace may yet have, or a file
 // that exists nowhere yet.
 func (c *Context) childElsewhere(call childDAGCall, caller *ir.DAG, lookupErr error) error {
-	if !c.Config.NamespacesEnabled || !errors.Is(lookupErr, persis.ErrDAGNotFound) ||
-		!strings.ContainsAny(call.dag, `/\`) {
+	if !errors.Is(lookupErr, persis.ErrDAGNotFound) || !strings.ContainsAny(call.dag, `/\`) {
 		return nil
 	}
 	// A relative path is looked up from the caller's directory, then from

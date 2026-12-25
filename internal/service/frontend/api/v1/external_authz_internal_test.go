@@ -52,8 +52,6 @@ type externalTestPDP struct {
 	mu    sync.Mutex
 	allow map[string]bool
 	asked []string
-	// props holds the resource properties of the last question.
-	props map[string]any
 	// down makes the PDP answer every question with 500.
 	down bool
 }
@@ -90,17 +88,10 @@ func (p *externalTestPDP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	p.mu.Lock()
 	p.asked = append(p.asked, question)
-	p.props = req.Resource.Properties
 	decision := p.allow[question]
 	p.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]bool{"decision": decision})
-}
-
-func (p *externalTestPDP) lastProperties() map[string]any {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.props
 }
 
 func (p *externalTestPDP) questions() []string {
@@ -145,7 +136,6 @@ func newExternalTestEnv(t *testing.T, allowed ...string) externalTestEnv {
 
 	cfg := &config.Config{}
 	cfg.Server.Auth.Mode = config.AuthModeNone
-	cfg.NamespacesEnabled = true
 	return externalTestEnv{api: &API{config: cfg, externalAuthz: authz}, pdp: pdp, priv: priv}
 }
 
@@ -557,29 +547,6 @@ func TestExternalAuthzPathNamespace(t *testing.T) {
 		"alice sandboxes.write namespace:" + deletedID,
 		"alice sandboxes.write namespace:" + deletedID,
 	}, env.pdp.questions())
-}
-
-// While namespaces are off, the PDP gets the names of releases before
-// namespaces, which its policies match.
-func TestExternalAuthzNamesProjectsWhileOff(t *testing.T) {
-	t.Parallel()
-	env := newExternalTestEnv(t,
-		"alice secrets.read project:default",
-		"alice workflows.read workflow:default/etl",
-	)
-	env.api.config.NamespacesEnabled = false
-
-	secrets := externalRoute{
-		method: http.MethodGet, pattern: "/api/v1/secrets", operationID: "ListSecrets", takesNamespace: true,
-		scope: inNamespace("default"),
-	}
-	code, _ := env.serve(t, secrets, "/api/v1/secrets", "alice")
-	require.Equal(t, http.StatusOK, code)
-
-	dag := externalRoute{method: http.MethodGet, pattern: "/api/v1/dags/{fileName}", operationID: "GetDAGDetails", takesNamespace: true}
-	code, _ = env.serve(t, dag, "/api/v1/dags/etl", "alice")
-	require.Equal(t, http.StatusOK, code)
-	assert.Equal(t, map[string]any{"project": "default", "name": "etl"}, env.pdp.lastProperties())
 }
 
 // An operation absent from externalOperations is asked as the check derived

@@ -130,9 +130,10 @@ func TestIdentityOfMovedLink(t *testing.T) {
 		withIdentity(t)(cfg)
 		cfg.DAGDiscovery.Symlinks = true
 	}))
-	outside := t.TempDir()
+	// A link leads to no file outside the DAG directory.
+	targets := filepath.Join(server.Config.Paths.DAGsDir, "targets")
 	write := func(owner string) string {
-		path := filepath.Join(outside, owner, "job.yaml")
+		path := filepath.Join(targets, owner, "job.yaml")
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte("name: linked\nsteps:\n  - {id: call, run: echo "+owner+", identity: {oidc: inventory}}\n"), 0o600))
 		return path
@@ -171,7 +172,7 @@ func TestIdentityOfMovedLink(t *testing.T) {
 
 	// The web UI offers the current file, also when only the link has one, as
 	// after an update of a Kubernetes ConfigMap.
-	alice := filepath.Join(outside, "alice", "job.yaml")
+	alice := filepath.Join(targets, "alice", "job.yaml")
 	require.NoError(t, os.Rename(alice, alice+".old"))
 	assertRescheduleSpecSourceFlag(t, server, "linked", "started", true)
 	require.NoError(t, os.Rename(alice+".old", alice))
@@ -180,7 +181,7 @@ func TestIdentityOfMovedLink(t *testing.T) {
 	assertRescheduleSpecSourceFlag(t, server, "linked", "started", true)
 	command, sub = reschedule("removed")
 	assert.Equal(t, "echo alice", command)
-	assert.Equal(t, "inline:linked", sub)
+	assert.Equal(t, "dag:targets/alice/job", sub)
 }
 
 // A DAG file behind links has the subject of its entry in the DAG directory,

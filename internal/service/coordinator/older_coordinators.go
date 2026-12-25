@@ -18,23 +18,22 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
-// olderCoordinatorRecheck is how long a worker with namespaces on polls no
-// more a coordinator that answered a poll without namespaces. The coordinator
+// olderCoordinatorRecheck is how long a worker polls no more a coordinator
+// that answered a poll without namespaces. The coordinator
 // may be upgraded in place meanwhile.
 const olderCoordinatorRecheck = 5 * time.Minute
 
-// withoutNamespaces says why a worker with namespaces on takes no task from a
-// coordinator, and what to change.
-const withoutNamespaces = "answers without namespaces, as it runs a Dagu version older than this worker's or has namespaces off; upgrade it to the worker's version and turn namespaces on"
+// withoutNamespaces says why a worker takes no task from a coordinator, and
+// what to change.
+const withoutNamespaces = "answers without namespaces, as it runs a Dagu version older than this worker's; upgrade it to the worker's version"
 
-// errNoCoordinatorServesNamespaces fails a poll or heartbeat of a worker with
-// namespaces on while every coordinator it knows answered without namespaces.
-var errNoCoordinatorServesNamespaces = fmt.Errorf("no coordinator serves namespaces: every coordinator answers without namespaces, so it runs a Dagu version older than this worker's %s or has namespaces off; upgrade the coordinators to %s and turn namespaces on",
+// errNoCoordinatorServesNamespaces fails a poll or heartbeat of a worker
+// while every coordinator it knows answered without namespaces.
+var errNoCoordinatorServesNamespaces = fmt.Errorf("no coordinator serves namespaces: every coordinator answers without namespaces, so it runs a Dagu version older than this worker's %s; upgrade the coordinators to %s",
 	daguVersion(config.Version), daguVersion(config.Version))
 
-// olderCoordinators holds the coordinators a worker with namespaces on takes
-// no task from, each until its recheck. They are as many as the
-// coordinators.
+// olderCoordinators holds the coordinators a worker takes no task from,
+// each until its recheck. They are as many as the coordinators.
 type olderCoordinators struct {
 	mu    sync.Mutex
 	until map[string]time.Time
@@ -107,9 +106,8 @@ func (o *olderCoordinators) serving(members []serviceregistry.HostInfo, now time
 }
 
 // refuseOlderCoordinator records and logs that the coordinator member
-// answered a poll or heartbeat of a worker with namespaces on without
-// namespaces. The task it answered with, if any, is not run: its claim lapses
-// and the task returns to the queue.
+// answered a poll or heartbeat without namespaces. The task it answered with,
+// if any, is not run: its claim lapses and the task returns to the queue.
 func (cli *clientImpl) refuseOlderCoordinator(ctx context.Context, member serviceregistry.HostInfo) error {
 	if cli.older.refuse(member, time.Now()) {
 		logger.Warn(ctx, "Taking no task from a coordinator that "+withoutNamespaces,

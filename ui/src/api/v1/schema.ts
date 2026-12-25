@@ -13723,6 +13723,8 @@ export interface components {
             notificationRoutes: number;
             /** @description The number of the workspace's own incident policies that moved into the namespace */
             incidentPolicies: number;
+            /** @description The number of the views saved for the workspace that moved into the namespace */
+            views: number;
         };
         MigrationReportMove: {
             from: string;

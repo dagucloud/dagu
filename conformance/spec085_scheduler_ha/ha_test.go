@@ -51,10 +51,12 @@ type cluster struct {
 	home string
 }
 
+// newCluster keeps the home outside the namespace directory, which is the
+// DAG directory: a DAG directory must not contain state.
 func newCluster(t *testing.T) *cluster {
 	t.Helper()
 	dagu := harness.NewRunner(t)
-	return &cluster{t: t, dagu: dagu, home: dagu.ProjectPath("home")}
+	return &cluster{t: t, dagu: dagu, home: filepath.Join(t.TempDir(), "home")}
 }
 
 func (c *cluster) env(port int) []string {

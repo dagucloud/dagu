@@ -45,9 +45,9 @@ type Config struct {
 	// advertised address of a coordinator on this host, or "" for any other
 	// address.
 	LocalAddress func(advertised string) string
-	// Namespaces reports a worker with namespaces on, which takes no task from
-	// a coordinator that answers without namespaces. Check fails such a
-	// coordinator.
+	// Namespaces reports a worker that runs every namespace's tasks, which takes
+	// no task from a coordinator that answers without namespaces. Check fails
+	// such a coordinator.
 	Namespaces bool
 
 	// invite is the worker.invite of an invite worker that holds no worker

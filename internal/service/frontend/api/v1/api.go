@@ -97,7 +97,7 @@ type API struct {
 	artifactRepository   *persis.ArtifactRepository
 	dagRunMgr            runtime.Manager
 	queueStore           queue.QueueStore
-	sharedQueues         queue.SharedQueues // Queues defined in config.yaml, while namespaces are on
+	sharedQueues         queue.SharedQueues // Queues defined in config.yaml
 	procRepository       processRepository
 	dagRunLeaseStore     dispatch.DAGRunLeaseStore
 	workerHeartbeatStore dispatch.WorkerHeartbeatStore
@@ -166,7 +166,7 @@ type API struct {
 	namespaceAPIs        func(namespace.Namespace) (*API, bool)
 	libraryAPIs          func(namespace.Namespace) (*API, bool)
 	namespaceDAGs        func(namespace.Namespace) (*persis.DAGRepository, bool)
-	routesOnce           sync.Once // Builds routes, which serve the API while namespaces are on
+	routesOnce           sync.Once // Builds routes, which serve the requests dispatched to the API
 	routes               http.Handler
 	a2aOnce              sync.Once        // Builds a2aAgents on first use
 	a2aAgents            *a2apub.Registry // The A2A publishing files of the API's namespace
@@ -602,7 +602,7 @@ func WithRunDirs(logDir, artifactDir string) APIOption {
 }
 
 // WithNamespaceAccess sets the namespace access checker. Setting it turns on the
-// API surface of namespaces, which stays off while namespaces are off.
+// API surface of namespaces, which stays off without it.
 func WithNamespaceAccess(c *namespaceaccess.Checker) APIOption {
 	return func(a *API) {
 		a.namespaceAccess = c
@@ -677,8 +677,8 @@ func WithDAGRunLeaseStore(store dispatch.DAGRunLeaseStore) APIOption {
 }
 
 // WithSharedQueues sets the store of the queues defined in config.yaml,
-// which every namespace shares while namespaces are on. The queue paths read
-// those queues' runs of every namespace the caller can see from it.
+// which every namespace shares. The queue paths read those queues' runs of
+// every namespace the caller can see from it.
 func WithSharedQueues(store queue.SharedQueues) APIOption {
 	return func(a *API) {
 		a.sharedQueues = store
@@ -839,7 +839,6 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 		r.Use(frontendauth.Middleware(authOptions))
 		r.Use(a.externalIdentityMiddleware(frontendauth.PublicPathMatcher(authOptions)))
 		r.Use(a.restAuditSubjectMiddleware())
-		r.Use(a.namespacesOffMiddleware(mountedAPIPath))
 		r.Use(a.hideDesktopRoutes(mountedAPIPath))
 		r.Use(remoteNodeAuthorization)
 		r.Use(workerAccessAuthorization)

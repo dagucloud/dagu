@@ -20,8 +20,8 @@ import (
 
 const namespaceDAG = "steps:\n  - run: echo ok\n"
 
-// namespaceLayout is an install with namespaces on: the default namespace's DAG
-// directory, two registered namespaces, and the library.
+// namespaceLayout is an install with the default namespace's DAG directory,
+// two registered namespaces, and the library.
 type namespaceLayout struct {
 	dags       string
 	namespaces string
@@ -277,9 +277,9 @@ func TestNamespaceLookupNestedRoots(t *testing.T) {
 	}
 }
 
-// With namespaces on, no lookup follows a symbolic link out of the namespace's
-// DAG directory, whatever dag_discovery.symlinks says. A path target is
-// checked once its links resolve.
+// No lookup follows a symbolic link out of the namespace's DAG directory,
+// whatever dag_discovery.symlinks says. A path target is checked once its
+// links resolve.
 func TestNamespaceLookupSymlinks(t *testing.T) {
 	t.Parallel()
 

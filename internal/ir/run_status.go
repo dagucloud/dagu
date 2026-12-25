@@ -116,7 +116,7 @@ func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 
 // NoNamespaceWorkerConditions are the conditions a run of a namespace other
 // than the default one waits under when every matching worker runs a Dagu
-// version without namespaces, or has namespaces off. The scheduler's queue and
+// version without namespaces. The scheduler's queue and
 // the coordinator write the same pair.
 func NoNamespaceWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	return []DAGRunCondition{
@@ -168,8 +168,8 @@ const (
 
 // Messages of NoNamespaceWorkerConditions.
 const (
-	NoNamespaceWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another namespace than the default one, and every healthy matching worker runs a Dagu version without namespaces, or has namespaces off. Upgrade the matching workers and turn namespaces on."
-	NoNamespaceWorkerReadyMessage    = "No healthy matching worker runs other namespaces' runs. Upgrade the matching workers and turn namespaces on."
+	NoNamespaceWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another namespace than the default one, and every healthy matching worker runs a Dagu version without namespaces. Upgrade the matching workers."
+	NoNamespaceWorkerReadyMessage    = "No healthy matching worker runs other namespaces' runs. Upgrade the matching workers."
 )
 
 // Messages of NoConnectionWorkerConditions.

@@ -26,19 +26,19 @@ import (
 )
 
 // libraryConfig is namespaceStoresConfig with a library holding etl.yaml.
-func libraryConfig(t *testing.T, namespacesOn bool) (*config.Config, string) {
+func libraryConfig(t *testing.T) (*config.Config, string) {
 	t.Helper()
-	cfg := namespaceStoresConfig(t, namespacesOn)
+	cfg := namespaceStoresConfig(t)
 	cfg.Paths.AltDAGsDir = filepath.Join(filepath.Dir(cfg.Paths.DAGsDir), "library")
 	return cfg, writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, sampleDAG+".yaml"))
 }
 
-// With namespaces on, a namespace records the runs, queue items, and DAG state
-// of the library DAG etl in its library, so its own DAG etl reads none of
-// them. Each namespace's library is in its state directory.
+// A namespace records the runs, queue items, and DAG state of the library DAG
+// etl in its library, so its own DAG etl reads none of them. Each namespace's
+// library is in its state directory.
 func TestLibraryStoresKeepRunsApart(t *testing.T) {
 	ctx := context.Background()
-	cfg, libraryDAG := libraryConfig(t, true)
+	cfg, libraryDAG := libraryConfig(t)
 	server := persisfile.NewServerStores(cfg)
 
 	for _, name := range []string{namespace.DefaultName, "weather"} {
@@ -81,7 +81,7 @@ func TestLibraryStoresKeepRunsApart(t *testing.T) {
 // that path in .namespaces/<name>.library/.
 func TestLibraryStoresSetApart(t *testing.T) {
 	ctx := context.Background()
-	cfg, libraryDAG := libraryConfig(t, true)
+	cfg, libraryDAG := libraryConfig(t)
 	cfg.Paths.Explicit = config.ExplicitPaths{LogDir: true, DAGRunsDir: true}
 	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	library, err := stores.RunStores(ctx, libraryDAG)
@@ -97,7 +97,7 @@ func TestLibraryStoresSetApart(t *testing.T) {
 // state is the namespace's whichever DAG writes it.
 func TestLibraryStoresStateFor(t *testing.T) {
 	ctx := context.Background()
-	cfg, libraryDAG := libraryConfig(t, true)
+	cfg, libraryDAG := libraryConfig(t)
 	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	namespaceDAG := writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"))
 	library, err := stores.RunStores(ctx, libraryDAG)
@@ -138,29 +138,6 @@ func TestLibraryStoresStateFor(t *testing.T) {
 	}
 }
 
-// With namespaces off, a library DAG's run is the default namespace's, as on
-// v2, and nothing is written for a library.
-func TestLibraryStoresOff(t *testing.T) {
-	ctx := context.Background()
-	cfg, libraryDAG := libraryConfig(t, false)
-	stores, err := persisfile.NewNamespaceStores(ctx, cfg, persisfile.NewServerStores(cfg),
-		namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})
-	require.NoError(t, err)
-	libraryRuns, libraryProcs := stores.LibraryRuns()
-	require.Nil(t, libraryRuns)
-	require.Nil(t, libraryProcs)
-
-	runs, err := stores.RunStores(ctx, libraryDAG)
-	require.NoError(t, err)
-	assert.Same(t, stores, runs)
-	state, err := stores.StateStoreFor(ctx, libraryDAG)
-	require.NoError(t, err)
-	assert.Equal(t, stores.StateStore, state)
-	writeRunState(t, runs, "v2")
-	assertRunState(t, readersOf(ctx, stores), "v2")
-	assert.NoDirExists(t, filepath.Join(cfg.Paths.DataDir, "namespaces"))
-}
-
 // writeRunState writes a run, a queue item, and a DAG state entry with
 // scope dag of the DAG etl, each carrying value.
 func writeRunState(t *testing.T, stores *persisfile.NamespaceStores, value string) {
@@ -198,7 +175,7 @@ func assertRunState(t *testing.T, readers sampleReaders, value string) {
 // namespace's skills, as a library run in the namespace does.
 func TestLibraryDAGRepository(t *testing.T) {
 	ctx := context.Background()
-	cfg, _ := libraryConfig(t, true)
+	cfg, _ := libraryConfig(t)
 	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"))
 	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "own.yaml"))
@@ -237,7 +214,7 @@ func TestLibraryDAGRepository(t *testing.T) {
 // while those of the namespace's own DAG of the name stay with that DAG.
 func TestLibraryDAGRepositoryRename(t *testing.T) {
 	ctx := context.Background()
-	cfg, _ := libraryConfig(t, true)
+	cfg, _ := libraryConfig(t)
 	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, sampleDAG+".yaml"))
 	writeDAGFile(t, filepath.Join(cfg.Paths.AltDAGsDir, "cleanup.yaml"))
@@ -284,7 +261,7 @@ func TestRenameToNameInUse(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, _ := libraryConfig(t, true)
+			cfg, _ := libraryConfig(t)
 			stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 			etl := filepath.Join(stores.Paths.DAGsDir, "etl.yaml")
 			writeDAGFile(t, etl)
@@ -310,7 +287,7 @@ func TestRenameToNameInUse(t *testing.T) {
 // A DAG does not stand in the way of its own rename.
 func TestRenameKeepsOwnName(t *testing.T) {
 	ctx := context.Background()
-	cfg, _ := libraryConfig(t, true)
+	cfg, _ := libraryConfig(t)
 	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	dir := stores.Paths.DAGsDir
 	writeDAGFile(t, filepath.Join(dir, "report.yml"))
@@ -337,7 +314,7 @@ func TestRenameKeepsOwnName(t *testing.T) {
 func TestNamesInUse(t *testing.T) {
 	ctx := context.Background()
 	for _, recursive := range []bool{false, true} {
-		cfg, _ := libraryConfig(t, true)
+		cfg, _ := libraryConfig(t)
 		cfg.DAGDiscovery.Recursive = recursive
 		stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 		writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "top.yaml"))
@@ -366,7 +343,7 @@ func TestNamesInUse(t *testing.T) {
 // listing reports that link instead.
 func TestLibraryDAGRepositorySymlinks(t *testing.T) {
 	ctx := context.Background()
-	cfg, _ := libraryConfig(t, true)
+	cfg, _ := libraryConfig(t)
 	cfg.DAGDiscovery.Symlinks = true
 	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	if err := os.Symlink(filepath.Join(cfg.Paths.AltDAGsDir, sampleDAG+".yaml"),
@@ -399,7 +376,7 @@ func TestLibraryDAGRepositorySymlinks(t *testing.T) {
 // library it is an ordinary folder.
 func TestA2AFolderSkippedOnlyInNamespaces(t *testing.T) {
 	ctx := context.Background()
-	cfg, _ := libraryConfig(t, true)
+	cfg, _ := libraryConfig(t)
 	cfg.DAGDiscovery.Recursive = true
 	stores := openNamespace(t, cfg, persisfile.NewServerStores(cfg), "weather")
 	writeDAGFile(t, filepath.Join(stores.Paths.DAGsDir, "a2a", "agent.yaml"))

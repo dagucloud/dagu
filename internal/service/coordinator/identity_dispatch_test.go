@@ -130,7 +130,7 @@ func TestIdentityChildOfWorker(t *testing.T) {
 	resp, err := f.claim(t).mint(restoreRequest())
 	require.NoError(t, err)
 	claims := claimsOf(t, resp.GetToken())
-	assert.Equal(t, "server:"+identityServerID+":namespace:ops:dag:restore", claims["sub"])
+	assert.Equal(t, "server:"+identityServerID+":namespace:default:dag:restore", claims["sub"])
 	assert.Equal(t, "dag:nightly", claims["root_dag"])
 	assert.Equal(t, "run-1", claims["root_run_id"])
 }
@@ -192,7 +192,7 @@ func TestIdentityDispatchRefused(t *testing.T) {
 			task.CalledFrom = "child-9"
 		}, "the worker was given no DAG-run child-9 of the root run run-1"},
 		"AnotherNamespace": {func(_ *testing.T, f *identityFixture, task *coordinatorv1.Task) {
-			f.h.namespaces, f.h.namespacesEnabled = sameStores{&f.h.defaults}, true
+			f.h.namespaces = sameStores{&f.h.defaults}
 			task.Namespace = convert.NamespaceScopeToProto(dispatch.NamespaceScope{ID: "namespace-2"})
 		}, "the worker was given no DAG-run run-1 of the root run run-1"},
 		"EarlierWorker": {func(_ *testing.T, _ *identityFixture, task *coordinatorv1.Task) {
@@ -307,11 +307,11 @@ func TestIdentityDispatchName(t *testing.T) {
 	}
 }
 
-// While namespaces are off, the workspace in a subject is that of the DAG's
-// file, or of the caller for a DAG that the coordinator has no record of. The
-// text and the labels that a dispatch gives choose none. The run run-1 of the
-// DAG backup runs on the server's host.
-func TestIdentityWorkspace(t *testing.T) {
+// The namespace in a subject is that of the coordinator's stores, and the DAG
+// that of the file that holds the definition. The text and the labels that a
+// dispatch gives choose neither. The run run-1 of the DAG backup runs on the
+// server's host.
+func TestIdentityNamespace(t *testing.T) {
 	t.Parallel()
 	const (
 		load  = "identity: {oidc: my-api}\nsteps:\n  - id: download\n    run: ls\n"
@@ -331,15 +331,15 @@ func TestIdentityWorkspace(t *testing.T) {
 		"Caller": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			return calledBy("backup", "load", load)
-		}, want: ":namespace:ops:inline:load"},
+		}, want: ":namespace:default:inline:load"},
 		"SameLabel": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			return calledBy("backup", "load", "labels: [workspace=ops]\n"+load)
-		}, want: ":namespace:ops:inline:load"},
+		}, want: ":namespace:default:inline:load"},
 		"AnotherLabel": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			return calledBy("backup", "load", "labels: [workspace=plant]\n"+load)
-		}, refusal: "workspace=plant"},
+		}, want: ":namespace:default:inline:load"},
 		"UnknownCaller": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			task := calledBy("backup", "load", "labels: [workspace=plant]\n"+load)
@@ -358,7 +358,7 @@ func TestIdentityWorkspace(t *testing.T) {
 			task := calledBy("backup", "child", edited)
 			task.SourceFile = filepath.Join(f.dags, "etl", "load.yaml")
 			return callFrom(task, "run-1", callOf("etl/load", edited))
-		}, want: ":namespace:ops:inline:child"},
+		}, want: ":namespace:default:inline:child"},
 		"FileOutsideOfDirectory": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			definition := "labels: [workspace=plant]\n" + load
@@ -366,31 +366,31 @@ func TestIdentityWorkspace(t *testing.T) {
 			task.SourceFile = filepath.Join(t.TempDir(), "load.yaml")
 			require.NoError(t, os.WriteFile(task.SourceFile, []byte(definition), 0o600))
 			return task
-		}, refusal: "workspace=plant"},
+		}, want: ":namespace:default:inline:load"},
 		"LabelOfBaseConfig": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			f.runOnHost(t, "backup", "run-1", backupDAG, filepath.Join(f.dags, "etl", "backup.yaml"))
 			f.writeDAG(t, "etl/load.yaml", child)
 			task := calledBy("backup", "child", child)
 			task.BaseConfig = "labels: [workspace=plant]\n"
 			return callFrom(task, "run-1", callOf("etl/load", child))
-		}, refusal: "workspace=plant"},
+		}, want: ":namespace:default:dag:etl/load"},
 		"LabelOfStart": {task: func(_ *testing.T, f *identityFixture) *coordinatorv1.Task {
 			task := f.backupTask()
 			task.Target, task.Definition, task.SourceFile = "load", load, ""
 			task.Labels = "workspace=plant"
 			return task
-		}, refusal: "workspace=plant"},
+		}, want: ":namespace:default:inline:load"},
 		"DAGOfFile": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			task := f.backupTask()
 			task.Target, task.Definition, task.SourceFile = "daily", daily, f.writeDAG(t, "etl/daily.yaml", daily)
 			f.start(t, task)
 			return calledBy("daily", "child", definitionIn(t, daily, "child"))
-		}, want: ":namespace:ops:dag:etl/daily"},
+		}, want: ":namespace:default:dag:etl/daily"},
 		"PartOfFile": {task: func(t *testing.T, f *identityFixture) *coordinatorv1.Task {
 			task := f.backupTask()
 			task.Target, task.Definition, task.SourceFile = "child", child, f.writeDAG(t, "etl/daily.yaml", daily)
 			return task
-		}, refusal: "does not name the workspace"},
+		}, want: ":namespace:default:inline:child"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -564,7 +564,7 @@ func TestIdentityGrandchild(t *testing.T) {
 		request.DagRunId, request.DagName = "child-1", "restore"
 		resp, err := run.mint(request)
 		require.NoError(t, err)
-		assert.Equal(t, "server:"+identityServerID+":namespace:ops:dag:restore", resp.GetSubject())
+		assert.Equal(t, "server:"+identityServerID+":namespace:default:dag:restore", resp.GetSubject())
 	})
 	t.Run("Dispatched", func(t *testing.T) {
 		t.Parallel()
@@ -577,7 +577,7 @@ func TestIdentityGrandchild(t *testing.T) {
 		require.NoError(t, f.dispatch(t, f.worker, child))
 		resp, err := f.claim(t).mint(restoreRequest())
 		require.NoError(t, err)
-		assert.Equal(t, "server:"+identityServerID+":namespace:ops:dag:restore", resp.GetSubject())
+		assert.Equal(t, "server:"+identityServerID+":namespace:default:dag:restore", resp.GetSubject())
 	})
 }
 
@@ -934,7 +934,7 @@ func TestIdentityReadFails(t *testing.T) {
 			}
 			resp, err := f.claim(t).mint(request)
 			require.NoError(t, err)
-			assert.Equal(t, "server:"+identityServerID+":namespace:ops:dag:"+test.want, resp.GetSubject())
+			assert.Equal(t, "server:"+identityServerID+":namespace:default:dag:"+test.want, resp.GetSubject())
 		})
 	}
 }
@@ -1023,7 +1023,7 @@ func TestIdentitySourceFileUnread(t *testing.T) {
 			t.Helper()
 			resp, err := run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "aws", StepName: "upload"})
 			require.NoError(t, err)
-			assert.Equal(t, "server:"+identityServerID+":namespace:ops:dag:etl/backup", resp.GetSubject())
+			assert.Equal(t, "server:"+identityServerID+":namespace:default:dag:etl/backup", resp.GetSubject())
 		}
 		check(run)
 		run.report(t, ir.Failed)

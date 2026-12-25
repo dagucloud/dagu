@@ -43,7 +43,6 @@ func TestRunAdmission(t *testing.T) {
 		connections []string
 		// disconnected takes the license from the server.
 		disconnected bool
-		args         []string
 		// want is empty for a run that starts its step.
 		want []string
 	}{
@@ -57,7 +56,6 @@ func TestRunAdmission(t *testing.T) {
 			want: []string{`two identities of the provider aws, connection "aws-a" and connection "aws-b"`},
 		},
 		{name: "GoogleLimit", file: strings.Repeat("daily-", 12), identity: gcp, want: []string{"the inline gcp identity", "127"}},
-		{name: "RunLabel", identity: oidc, args: []string{"--labels=workspace=payments"}, want: []string{"workspace=payments"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -77,7 +75,7 @@ func TestRunAdmission(t *testing.T) {
 			path := filepath.Join(dir, tt.file+"dag.yaml")
 			require.NoError(t, os.WriteFile(path, []byte("name: daily\nsteps:\n  - run: echo step-ran\n    identity: "+tt.identity+"\n"), 0o600))
 
-			result := s.runner.RunWithEnv(s.env, append(append([]string{"start"}, tt.args...), path)...)
+			result := s.runner.RunWithEnv(s.env, "start", path)
 			if len(tt.want) == 0 {
 				result.ExpectExitCode(0)
 				assert.Contains(t, result.Stdout(), "step-ran")
@@ -160,7 +158,6 @@ func TestStepsUseTokens(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(out, "app.dump"), []byte("dump"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dags, "etl.yaml"), fmt.Appendf(nil, `
 name: nightly
-labels: {workspace: ops}
 working_dir: %[1]q
 env:
   - AWS_ENDPOINT_URL_STS: %[2]q
@@ -178,7 +175,7 @@ steps:
 	checkClaims := func(claims jwt.MapClaims, runID, step string) {
 		t.Helper()
 		subject, _ := claims["sub"].(string)
-		assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
+		assert.True(t, strings.HasSuffix(subject, ":namespace:default:dag:etl"), subject)
 		for claim, want := range map[string]string{
 			"dag": "dag:etl", "root_dag": "dag:etl", "run_id": runID, "root_run_id": runID, "step": step,
 		} {
@@ -252,7 +249,6 @@ func TestRunReadsSecret(t *testing.T) {
 	require.NoError(t, os.WriteFile(caCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: vault.Certificate().Raw}), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dags, "etl.yaml"), fmt.Appendf(nil, `
 name: nightly
-labels: {workspace: ops}
 identity:
   vault: {address: %q, role: etl, audience: vault, ca_cert: %q}
 secrets:
@@ -266,7 +262,7 @@ steps:
 	result.ExpectExitCode(0)
 	assert.Contains(t, result.Stdout(), "password *******")
 	subject, _ := claims["sub"].(string)
-	assert.True(t, strings.HasSuffix(subject, ":namespace:ops:dag:etl"), subject)
+	assert.True(t, strings.HasSuffix(subject, ":namespace:default:dag:etl"), subject)
 	assert.Equal(t, "dag:etl", claims["root_dag"])
 	assert.Equal(t, "run-1", claims["run_id"])
 	assert.Empty(t, claims["step"])

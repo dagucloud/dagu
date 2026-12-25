@@ -192,9 +192,8 @@ message PollRequest {
   // "http.request", and "secret". The worker claims only a task whose
   // connection_consumers it all runs.
   repeated string connection_consumers = 5;
-  // The worker has namespaces on and runs the tasks of every namespace. A
-  // worker that sends none claims only tasks of the default namespace's own
-  // DAGs.
+  // The worker runs the tasks of every namespace. A worker that sends none
+  // claims only tasks of the default namespace's own DAGs.
   bool namespaces = 6;
   reserved 7;
   reserved "sandbox_mode";
@@ -203,8 +202,8 @@ message PollRequest {
 // Response message for polling a task.
 message PollResponse {
   Task task = 1; // The task to process.
-  // The coordinator has namespaces on and serves the tasks of every namespace.
-  // A worker with namespaces on takes no task from a coordinator that sends
+  // The coordinator serves the tasks of every namespace. A worker that runs
+  // the tasks of every namespace takes no task from a coordinator that sends
   // none.
   bool namespaces = 2;
 }
@@ -420,9 +419,9 @@ message WorkerInfo {
   string invite_id = 15;
   // True while the worker's certificate is removing.
   bool removing = 16;
-  // True when the coordinator has namespaces on and the worker's last
-  // heartbeat did not say it has, so it gets only tasks of the default
-  // namespace's own DAGs.
+  // True when the coordinator serves every namespace and the worker's last
+  // heartbeat did not say it runs every namespace's tasks, so it gets only
+  // tasks of the default namespace's own DAGs.
   bool default_namespace_only = 17;
   bool shares_screen = 18; // As HeartbeatRequest.shares_screen
 }

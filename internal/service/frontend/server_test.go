@@ -32,10 +32,12 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	cmnschema "github.com/dagucloud/dagu/v2/internal/cmn/schema"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/remotenode"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	authservice "github.com/dagucloud/dagu/v2/internal/service/auth"
@@ -863,7 +865,7 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 
-	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, WithListener(listener))
+	srv, err := NewServer(namespaceSetup(t, ctx, cfg, Stores{}), WithListener(listener))
 	require.NoError(t, err)
 	if configure != nil {
 		configure(srv)
@@ -905,6 +907,34 @@ func startServeTestServer(t *testing.T, cfg *config.Config, configure func(*Serv
 	return baseURL, client
 }
 
+// namespaceSetup places cfg's state in a test directory and returns the setup
+// of a server with cfg and stores, given the namespace registry, with the
+// default namespace registered as the first start registers it, and the
+// namespace stores that NewServer requires.
+func namespaceSetup(t *testing.T, ctx context.Context, cfg *config.Config, stores Stores) ServerConfig {
+	t.Helper()
+	root := t.TempDir()
+	cfg.Paths.DataDir = filepath.Join(root, "data")
+	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
+	cfg.Core.SkipExamples = true
+	server := persisfile.NewServerStores(cfg)
+	open := func(ctx context.Context, p namespace.Namespace) (*persisfile.NamespaceStores, error) {
+		return persisfile.NewNamespaceStores(ctx, cfg, server, p, persisfile.NamespaceStoreOptions{})
+	}
+	defaults, err := open(ctx, namespace.Namespace{Name: namespace.DefaultName})
+	require.NoError(t, err)
+	registry := namespaceregistry.New(cfg.Paths.DataDir)
+	_, err = registry.EnsureDefault(ctx)
+	require.NoError(t, err)
+	stores.Namespaces = registry
+	return ServerConfig{
+		Context:         ctx,
+		Config:          cfg,
+		Stores:          stores,
+		NamespaceStores: persisfile.NewNamespaceStoreCache(stores.Namespaces, defaults, open, server.NamespaceReleases),
+	}
+}
+
 // newServeConfig returns the smallest configuration Serve runs with on the
 // IPv4 loopback address.
 func newServeConfig() *config.Config {
@@ -932,7 +962,7 @@ func newServeConfig() *config.Config {
 func serveError(t *testing.T, cfg *config.Config, opts ...ServerOption) error {
 	t.Helper()
 	ctx := testContext(t)
-	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, opts...)
+	srv, err := NewServer(namespaceSetup(t, ctx, cfg, Stores{}), opts...)
 	require.NoError(t, err)
 	parseSharedSpec(t, srv)
 	done := make(chan error, 1)
@@ -1050,7 +1080,7 @@ func TestServeWithoutNotificationMonitors(t *testing.T) {
 			}, tt.opts...)
 
 			ctx, cancel := context.WithCancel(context.Background())
-			srv, err := NewServer(ServerConfig{Context: ctx, Config: newServeConfig(), Stores: stores}, opts...)
+			srv, err := NewServer(namespaceSetup(t, ctx, newServeConfig(), stores), opts...)
 			require.NoError(t, err)
 			parseSharedSpec(t, srv)
 			serveDone := make(chan error, 1)

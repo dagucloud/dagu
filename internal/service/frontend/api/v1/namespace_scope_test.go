@@ -31,9 +31,9 @@ import (
 
 const namespaceTestDAG = "steps:\n  - id: hello\n    run: echo hello\n"
 
-// setupNamespaceDAGsServer starts a server with namespaces on and the namespaces
-// payments and infra. The default namespace has cleanup, payments has etl,
-// and infra has etl and report.
+// setupNamespaceDAGsServer starts a server with the namespaces payments and
+// infra. The default namespace has cleanup, payments has etl, and infra has
+// etl and report.
 func setupNamespaceDAGsServer(t *testing.T) (test.Server, string) {
 	t.Helper()
 	return setupNamespaceDAGsServerWith(t, func(*config.Config) {})
@@ -491,19 +491,6 @@ func TestNamespaceParam_RefusedWhereNotTaken(t *testing.T) {
 	resp = server.Client().Get("/api/v1/health?namespace=payments").Send(t)
 	require.Equal(t, http.StatusBadRequest, resp.Response.StatusCode())
 	assert.Contains(t, errorMessage(t, resp), "does not take the namespace parameter")
-}
-
-// While namespaces are off, namespace and library select nothing, as on v2.
-func TestNamespaceParam_IgnoredWhileNamespacesOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
-		require.NoError(t, os.MkdirAll(cfg.Paths.DAGsDir, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(cfg.Paths.DAGsDir, "cleanup.yaml"), []byte(namespaceTestDAG), 0o600))
-	})
-	token := getAdminToken(t, server)
-
-	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?namespace=missing"))
-	assert.ElementsMatch(t, []string{"cleanup"}, listedDAGNames(t, server, token, "/api/v1/dags?library=maybe"))
 }
 
 // A namespace's service DAG list reads the namespace's own restart backoff.

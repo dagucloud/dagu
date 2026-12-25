@@ -16,14 +16,19 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
-	"github.com/dagucloud/dagu/v2/internal/secret"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 // A git sync takes the token of the namespace's GitHub connection that it
 // names, for the repository it syncs, and of no other namespace's.
 func TestConnectionTokens(t *testing.T) {
 	t.Parallel()
-	conns, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}).ConnectionStore()
+	dataDir := t.TempDir()
+	for _, name := range []string{"ops", "weather"} {
+		_, err := namespaceregistry.New(dataDir).Create(t.Context(), namespace.CreateInput{Name: name})
+		require.NoError(t, err)
+	}
+	conns, err := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: dataDir}}).ConnectionStore()
 	require.NoError(t, err)
 	_, err = conns.Create(t.Context(), &connection.Connection{
 		Workspace: "ops", Name: "github-acme", Provider: connection.ProviderGitHub,
@@ -51,13 +56,4 @@ type repositoryTokens struct {
 func (r *repositoryTokens) Token(_ context.Context, conn *connection.Connection, resource string, _ time.Duration) (string, time.Duration, error) {
 	r.asked = conn.Key()
 	return "ghs-" + resource, time.Hour, nil
-}
-
-// The default namespace's git sync uses the connections that the API keeps
-// for it: the default namespace's while namespaces are on, and otherwise those
-// of the global workspace.
-func TestDefaultConnectionOwner(t *testing.T) {
-	t.Parallel()
-	assert.Equal(t, namespace.DefaultName, gitsync.DefaultConnectionOwner(&config.Config{NamespacesEnabled: true}))
-	assert.Equal(t, secret.GlobalWorkspace, gitsync.DefaultConnectionOwner(&config.Config{}))
 }

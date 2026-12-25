@@ -183,9 +183,9 @@ func TestAPIGetWorkers_ReturnsWorkerVersion(t *testing.T) {
 	require.Equal(t, openapiv1.WorkerVersionDriftUnknown, okResp.Workers[1].VersionDrift)
 }
 
-// While namespaces are on, each running task names the namespace of its run, so
-// the page opens the run there, and the tasks of the namespaces the caller
-// cannot see are left out.
+// Each running task names the namespace of its run, so the page opens the
+// run there, and the tasks of the namespaces the caller cannot see are left
+// out.
 func TestAPIGetWorkers_NamesTaskNamespaces(t *testing.T) {
 	t.Parallel()
 

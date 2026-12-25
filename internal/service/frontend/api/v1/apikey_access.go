@@ -17,13 +17,13 @@ import (
 
 // apiKeyManager is the caller of an API key route and the keys it manages.
 //
-// An admin manages every key. While namespaces are on, a manager of a namespace
-// also manages each key whose only roles are grants on namespaces in which the
-// caller is manager, up to the manager role, and that is a service account
-// or owned by the caller. A key with a server-wide role, a workspace grant,
-// or another user as owner needs an admin.
+// An admin manages every key. A manager of a namespace also manages each key
+// whose only roles are grants on namespaces in which the caller is manager,
+// up to the manager role, and that is a service account or owned by the
+// caller. A key with a server-wide role, a workspace grant, or another user
+// as owner needs an admin.
 type apiKeyManager struct {
-	// user is the caller while namespaces are on and roles apply to it.
+	// user is the caller while roles apply to it.
 	user  *auth.User
 	admin bool
 	// namespacesOn reports that the API surface of namespaces is on.
@@ -33,7 +33,7 @@ type apiKeyManager struct {
 }
 
 // apiKeyManager returns what the caller of an API key route manages. While
-// namespaces are off, the caller must be an admin, as before namespaces.
+// the API surface of namespaces is off, the caller must be an admin.
 func (a *API) apiKeyManager(ctx context.Context) (*apiKeyManager, error) {
 	if a.namespaceAccess == nil {
 		if err := a.requireAdmin(ctx); err != nil {
@@ -205,7 +205,7 @@ func (a *API) refuseGrantsOnDeleting(ctx context.Context, grants []auth.Namespac
 }
 
 // toAPIKey converts key, naming each namespace of its grants that the caller
-// can see. Grants are left out while namespaces are off.
+// can see. Grants are left out while the API surface of namespaces is off.
 func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 	apiKey := toAPIKey(key)
 	apiKey.NamespaceGrants = m.namedGrants(key.NamespaceGrants)
@@ -220,7 +220,8 @@ func (m *apiKeyManager) toAPIKey(key *auth.APIKey) api.APIKey {
 }
 
 // namedGrants names the namespace of each of grants that the caller can see.
-// It returns nil while namespaces are off or when there are no grants.
+// It returns nil while the API surface of namespaces is off or when there are
+// no grants.
 func (m *apiKeyManager) namedGrants(namespaceGrants []auth.NamespaceGrant) *api.NamespaceGrants {
 	if m == nil || !m.namespacesOn || len(namespaceGrants) == 0 {
 		return nil

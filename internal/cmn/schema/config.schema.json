@@ -44,11 +44,6 @@
       "description": "Serve connections: named OAuth sign-ins, MCP servers, and model keys that DAGs use by name. Set false to turn them off; a run that declares a connection then fails before its first step.",
       "default": true
     },
-    "experimental_namespaces": {
-      "type": "boolean",
-      "description": "Experimental. Group DAGs with their runs and settings into namespaces, each with its own DAG directory in paths.namespaces_dir. The first start with it on moves workspaces and state into namespaces.",
-      "default": false
-    },
     "allow_web_upgrade": {
       "type": "boolean",
       "description": "Let administrators upgrade Dagu to the latest release from the web UI. Offered only for a binary install run by the service the installer set up, which restarts Dagu after the upgrade.",
@@ -556,7 +551,7 @@
         },
         "namespace_mappings": {
           "type": "object",
-          "description": "Mapping of IdP group names to namespace role grants, read while experimental_namespaces is on.",
+          "description": "Mapping of IdP group names to namespace role grants.",
           "propertyNames": {
             "pattern": ".*\\S.*"
           },
@@ -570,7 +565,7 @@
         },
         "default_namespace_access": {
           "type": "string",
-          "description": "Namespace access assigned when no global or namespace mapping matches, read while experimental_namespaces is on. Required with non-empty namespace_mappings; otherwise defaults to 'all'.",
+          "description": "Namespace access assigned when no global or namespace mapping matches. Required with non-empty namespace_mappings; otherwise defaults to 'all'.",
           "enum": ["all", "none"]
         }
       }
@@ -835,7 +830,7 @@
         },
         "namespace_mappings": {
           "type": "object",
-          "description": "Mapping of proxy group names to namespace role grants, read while experimental_namespaces is on.",
+          "description": "Mapping of proxy group names to namespace role grants.",
           "propertyNames": {
             "pattern": ".*\\S.*"
           },
@@ -849,7 +844,7 @@
         },
         "default_namespace_access": {
           "type": "string",
-          "description": "Namespace access assigned when no group or namespace mapping matches, read while experimental_namespaces is on.",
+          "description": "Namespace access assigned when no group or namespace mapping matches.",
           "enum": ["all", "none"]
         }
       }
@@ -1071,7 +1066,7 @@
         },
         "namespaces_dir": {
           "type": "string",
-          "description": "Directory holding the DAG directory of each namespace other than the default one, while experimental_namespaces is on. Default: namespaces in the config directory."
+          "description": "Directory holding the DAG directory of each namespace other than the default one. Default: namespaces in the config directory."
         },
         "executable": {
           "type": "string",

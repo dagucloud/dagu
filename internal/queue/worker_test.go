@@ -105,7 +105,7 @@ func TestNamespaceRunNeedsNamespaceWorker(t *testing.T) {
 
 	assert.Equal(t, queue.NoNamespaceWorker, shortfall(true))
 	conditions := queue.NoNamespaceWorker.Conditions(dag.WorkerSelector, now)
-	assert.Contains(t, conditions[0].Message, "Upgrade the matching workers and turn namespaces on")
+	assert.Contains(t, conditions[0].Message, "Upgrade the matching workers.")
 	assert.Equal(t, queue.NoShortfall, shortfall(false), "a default-namespace run takes the older worker")
 
 	older.Namespaces = true
@@ -119,6 +119,7 @@ func TestRefusedShortfallOfNamespaceRefusal(t *testing.T) {
 	t.Parallel()
 
 	for _, refusal := range []string{
+		"no workers match the required selector: the run belongs to another namespace than the default one, and no matching worker supports namespaces",
 		"no workers match the required selector: the run belongs to another namespace than the default one, and no matching worker has namespaces on",
 		"no workers match the required selector: the run belongs to another project than the default one, and no matching worker has projects on",
 	} {

@@ -24,10 +24,10 @@ import (
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 )
 
-// While namespaces are on, the runs of every namespace wait together in each
-// queue defined in config.yaml. The supervisor's processor admits them
-// oldest first under the queue's limit and hands each run to its namespace's
-// processor, which launches it as it launches the runs of its own queues:
+// The runs of every namespace wait together in each queue defined in
+// config.yaml. The supervisor's processor admits them oldest first under
+// the queue's limit and hands each run to its namespace's processor, which
+// launches it as it launches the runs of its own queues:
 //
 //	server store   items of every namespace, and the runs admitted to each queue
 //	 |

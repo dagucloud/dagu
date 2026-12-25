@@ -22,14 +22,14 @@ import (
 
 // newIdentityHome is newNamespacesHome with workload identity on, whose server
 // is connected to test.CloudURL.
-func newIdentityHome(t *testing.T, namespaces bool) namespacesHome {
+func newIdentityHome(t *testing.T) namespacesHome {
 	t.Helper()
-	return newConnectedHome(t, namespaces, test.CloudURL)
+	return newConnectedHome(t, test.CloudURL)
 }
 
-func newConnectedHome(t *testing.T, namespaces bool, cloudURL string) namespacesHome {
+func newConnectedHome(t *testing.T, cloudURL string) namespacesHome {
 	t.Helper()
-	h := newNamespacesHome(t, namespaces)
+	h := newNamespacesHome(t)
 	h.configure(t, identityConfig(cloudURL))
 	test.ConnectToCloud(t, &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(h.home, "data")}})
 	return h
@@ -65,7 +65,7 @@ func newIdentityServer(t *testing.T, replies map[string]any) identityServer {
 	t.Cleanup(server.Close)
 	address, err := url.Parse(server.URL)
 	require.NoError(t, err)
-	h := newNamespacesHome(t, false)
+	h := newNamespacesHome(t)
 	h.configure(t, "port: "+address.Port()+"\nhost: "+address.Hostname()+"\n")
 	return identityServer{h, fake}
 }
@@ -95,19 +95,19 @@ func TestIdentitySetupCommand(t *testing.T) {
 	assert.Regexp(t, `Subject: +server:1:namespace:default:dag:etl\n`, stderr)
 	assert.Regexp(t, `Role ARN: +`+testRoleARN+`\n`, stderr)
 	assert.Contains(t, stderr, "Know this.")
-	assert.Contains(t, stderr, "'dagu identity setup etl | sh'")
-	assert.Contains(t, stderr, "Then run 'dagu identity test etl'.")
+	assert.Contains(t, stderr, "'dagu identity setup etl --namespace default | sh'")
+	assert.Contains(t, stderr, "Then run 'dagu identity test etl --namespace default'.")
 	var body api.IdentityRequest
 	s.fake.body(t, "POST /identity/setup", &body)
 	assert.Equal(t, api.IdentityRequest{Dag: new("etl")}, body)
 
-	stdout, stderr, err = s.run(t, "setup", "etl", "--identity=warehouse", "--library", "--workspace=ops", "--format=terraform")
+	stdout, stderr, err = s.run(t, "setup", "etl", "--identity=warehouse", "--library", "--format=terraform")
 	require.NoError(t, err)
 	assert.Equal(t, "resource {}\n", stdout)
-	assert.Contains(t, stderr, "'dagu identity test etl --identity warehouse --library --workspace ops'")
+	assert.Contains(t, stderr, "'dagu identity test etl --identity warehouse --library --namespace default'")
 	s.fake.body(t, "POST /identity/setup", &body)
 	assert.Equal(t, api.IdentityRequest{Dag: new("etl"), Identity: new("warehouse")}, body)
-	assert.Equal(t, "POST /identity/setup?library=true&workspace=ops", s.fake.sent()[1])
+	assert.Equal(t, "POST /identity/setup?library=true&namespace=default&project=default", s.fake.sent()[1])
 
 	// Without a document, the relying party states its trust in its own way.
 	setup := testIdentitySetup()
@@ -160,7 +160,7 @@ Accepted as:  arn:aws:sts::111122223333:assumed-role/dagu-backup/test
 	tested.Notes = []string{"The key is new."}
 	s.fake.set("POST /identity/test", tested)
 	stdout, _, err = s.run(t, "test", "etl", "--identity=warehouse")
-	require.ErrorContains(t, err, "run 'dagu identity setup etl --identity warehouse'")
+	require.ErrorContains(t, err, "run 'dagu identity setup etl --identity warehouse --namespace default'")
 	assert.Regexp(t, `Failed: +AccessDenied: \[31mNot authorized\n\nThe trust policy must accept it\.\n\nThe key is new\.\n$`, stdout)
 }
 
@@ -178,7 +178,7 @@ func TestIdentityCommandErrors(t *testing.T) {
 		want string
 	}{
 		"NoDAG":      {[]string{"test"}, "name a DAG\nUsage: dagu identity test <dag>"},
-		"Path":       {[]string{"setup", "./dags/etl.yaml"}, "Run 'dagu identity setup etl.yaml'"},
+		"Path":       {[]string{"setup", "./dags/etl.yaml"}, "Run 'dagu identity setup etl.yaml --namespace default'"},
 		"Format":     {[]string{"setup", "etl", "--format=json"}, "--format must be cli, terraform, or keys"},
 		"MissingDAG": {[]string{"setup", "etl"}, "There is no DAG etl"},
 		// The fake serves no such path, as an older server.
@@ -190,7 +190,7 @@ func TestIdentityCommandErrors(t *testing.T) {
 	}
 
 	// Nothing listens on port 1, as nettest.RefusedAddr says.
-	stopped := newNamespacesHome(t, false)
+	stopped := newNamespacesHome(t)
 	stopped.configure(t, "host: 127.0.0.1\nport: 1\n")
 	_, _, err := stopped.runDagu(t, []*cobra.Command{Identity()}, "identity", "setup", "etl")
 	require.ErrorContains(t, err, "Start it with 'dagu start-all'")

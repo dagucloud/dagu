@@ -1,4 +1,3 @@
-labels: [workspace=ops]
 worker_selector:
   spec094: "true"
 steps:

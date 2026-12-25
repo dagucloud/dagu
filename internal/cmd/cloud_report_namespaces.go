@@ -20,10 +20,9 @@ import (
 	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 )
 
-// cloudReportNamespaces lists the namespaces for reports to Dagu Console while
-// namespaces are on: every registered namespace, with the stores of each one
-// whose stores are open and that is not marked deleting. It returns nil
-// while namespaces are off.
+// cloudReportNamespaces lists the namespaces for reports to Dagu Console: every
+// registered namespace, with the stores of each one whose stores are open and
+// that is not marked deleting. It returns nil on a nil cache.
 func cloudReportNamespaces(ctx *Context, cache *persisfile.NamespaceStoreCache) func() ([]cloudreport.Namespace, bool) {
 	if cache == nil {
 		return nil

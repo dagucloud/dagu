@@ -24,7 +24,7 @@ import (
 // leaves the registry as it was.
 func TestCreateNamespace(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	create := func(name string) (namespace.Namespace, error) {
 		return persisfile.CreateNamespace(ctx, cfg, registry, namespace.CreateInput{Name: name})
@@ -61,7 +61,7 @@ func TestCreateNamespace(t *testing.T) {
 // the records it wrote, so a retry succeeds once the cause is gone.
 func TestCreateNamespaceRollsBackRecords(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	cfg.Paths.Explicit.LogDir = true
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	blocker := filepath.Join(cfg.Paths.LogDir, ".namespaces")

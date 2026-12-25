@@ -288,17 +288,16 @@ func TestQueuesListAtMostTheLimit(t *testing.T) {
 	assert.Equal(t, "q000", read.queues[0].Name, "the longest wait first")
 }
 
-// listedNamespaces lists namespaces, as while namespaces are on.
+// listedNamespaces lists namespaces as a reporter reads them.
 func listedNamespaces(namespaces ...Namespace) func() ([]Namespace, bool) {
 	return func() ([]Namespace, bool) { return namespaces, true }
 }
 
-// While namespaces are on, a queue config.yaml defines is listed once with
-// what waits and runs in it in every namespace, and each namespace's own queues
-// carry the namespace. Runs count once per namespace; the default namespace's
-// leases and queued runs carry no namespace ID, and a lease of a namespace not
-// listed counts in no namespace's own queue. A shared queue's next run is read
-// in its namespace.
+// A queue config.yaml defines is listed once with what waits and runs in it
+// in every namespace, and each namespace's own queues carry the namespace. Runs
+// count once per namespace; the default namespace's leases and queued runs
+// carry no namespace ID, and a lease of a namespace not listed counts in no
+// namespace's own queue. A shared queue's next run is read in its namespace.
 func TestQueuesAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -369,8 +368,8 @@ func TestQueuesAcrossNamespaces(t *testing.T) {
 	assert.Equal(t, []string{"s1"}, salesRuns.openedRuns())
 }
 
-// While namespaces are on, the limit applies to every namespace's queues in
-// one order, and the total counts them all.
+// The limit applies to every namespace's queues in one order, and the total
+// counts them all.
 func TestQueuesListAtMostTheLimitAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	own := []*store.QueueStore{newTestQueueStore(t), newTestQueueStore(t)}

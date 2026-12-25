@@ -54,7 +54,8 @@ func (svc *Service) connectionsEnabled() bool {
 }
 
 // referenceText returns ref's text, without its connection text while
-// connections are off, and with the namespace rules while namespaces are on.
+// connections are off, and with the namespace rules while calls name
+// namespaces.
 func (svc *Service) referenceText(ref referenceResource) string {
 	text := ref.text
 	if !svc.connectionsEnabled() {

@@ -90,9 +90,6 @@ func reachesDeletedNamespaces(commandName string) bool {
 // a namespace created again under its name has another ID. The name of such
 // a namespace fails with an error that tells where its ID is.
 func sandboxNamespace(ctx *Context) (ns owner.Namespace, deleted bool, err error) {
-	if !ctx.Config.NamespacesEnabled {
-		return owner.Namespace{Name: namespace.DefaultName}, false, nil
-	}
 	name := namedNamespace(ctx.Command)
 	if name == "" {
 		p, err := addressedNamespace(ctx, ctx.Command, ctx.Config, ctx.serverStores.DAGOwners())
@@ -185,9 +182,8 @@ func sandboxLsCommand() *cobra.Command {
 		Use:   "ls",
 		Short: "List the named sandboxes of this host",
 		Long: `List the named sandboxes of this host, with their states, images, sizes, and
-last use. While namespaces are on, it lists those of every namespace unless
---namespace or DAGU_NAMESPACE names one; the current directory does not narrow
-it.
+last use. It lists those of every namespace unless --namespace or
+DAGU_NAMESPACE names one; the current directory does not narrow it.
 
 --json prints a list, empty when there is no sandbox, with the image digest,
 whether a person opened a shell in each, and the steps that use it now.`,
@@ -204,7 +200,7 @@ func runSandboxLs(ctx *Context, _ []string) error {
 		return err
 	}
 	var scope string
-	if !ctx.Config.NamespacesEnabled || namedNamespace(ctx.Command) != "" {
+	if namedNamespace(ctx.Command) != "" {
 		ns, deleted, err := sandboxNamespace(ctx)
 		if err != nil {
 			return err
@@ -212,11 +208,9 @@ func runSandboxLs(ctx *Context, _ []string) error {
 		infos = slices.DeleteFunc(infos, func(info owner.Info) bool { return info.Namespace.ID != ns.ID })
 		scope = namespaceLabel(ns, deleted)
 	}
-	var exists map[string]bool
-	if ctx.Config.NamespacesEnabled {
-		if exists, err = namespaceIDs(ctx, namespaceregistry.New(ctx.Config.Paths.DataDir)); err != nil {
-			return err
-		}
+	exists, err := namespaceIDs(ctx, namespaceregistry.New(ctx.Config.Paths.DataDir))
+	if err != nil {
+		return err
 	}
 	deletedID := func(ns owner.Namespace) string {
 		if ns.ID == "" || exists[ns.ID] {
@@ -231,26 +225,25 @@ func runSandboxLs(ctx *Context, _ []string) error {
 	})
 	out := ctx.Command.OutOrStdout()
 	if asJSON {
-		return writeSandboxesJSON(out, infos, ctx.Config.NamespacesEnabled, deletedID)
+		return writeSandboxesJSON(out, infos, deletedID)
 	}
 	if len(infos) == 0 {
 		if ctx.Quiet {
 			return nil
 		}
 		message := "No sandboxes"
-		if ctx.Config.NamespacesEnabled && scope != "" {
+		if scope != "" {
 			message += " in namespace " + scope
 		}
 		_, err := fmt.Fprintln(out, message)
 		return err
 	}
-	return writeSandboxesTable(out, infos, ctx.Config.NamespacesEnabled, deletedID)
+	return writeSandboxesTable(out, infos, deletedID)
 }
 
-// writeSandboxesJSON writes infos as a list. With withNamespace, each item
-// names its namespace, and has the ID that deletedID returns for one that
-// no longer exists.
-func writeSandboxesJSON(out io.Writer, infos []owner.Info, withNamespace bool, deletedID func(owner.Namespace) string) error {
+// writeSandboxesJSON writes infos as a list. Each item names its namespace,
+// and has the ID that deletedID returns for one that no longer exists.
+func writeSandboxesJSON(out io.Writer, infos []owner.Info, deletedID func(owner.Namespace) string) error {
 	type use struct {
 		DAG          string `json:"dag"`
 		Step         string `json:"step"`
@@ -258,7 +251,7 @@ func writeSandboxesJSON(out io.Writer, infos []owner.Info, withNamespace bool, d
 		RootDAGRunID string `json:"rootDagRunId"`
 	}
 	type item struct {
-		Namespace string `json:"namespace,omitempty"`
+		Namespace string `json:"namespace"`
 		// DeletedNamespaceID is the ID of a namespace that no longer exists,
 		// which --namespace takes.
 		DeletedNamespaceID string `json:"deletedNamespaceId,omitempty"`
@@ -276,16 +269,15 @@ func writeSandboxesJSON(out io.Writer, infos []owner.Info, withNamespace bool, d
 	items := make([]item, 0, len(infos))
 	for _, info := range infos {
 		it := item{
-			Name:   info.Name,
-			State:  string(info.State),
-			Image:  info.Image,
-			Digest: info.Digest.String(),
-			Size:   info.Size,
-			Kept:   info.Kept,
-			Uses:   make([]use, 0, len(info.Uses)),
-		}
-		if withNamespace {
-			it.Namespace, it.DeletedNamespaceID = info.Namespace.Name, deletedID(info.Namespace)
+			Namespace:          info.Namespace.Name,
+			DeletedNamespaceID: deletedID(info.Namespace),
+			Name:               info.Name,
+			State:              string(info.State),
+			Image:              info.Image,
+			Digest:             info.Digest.String(),
+			Size:               info.Size,
+			Kept:               info.Kept,
+			Uses:               make([]use, 0, len(info.Uses)),
 		}
 		if !info.LastUsed.IsZero() {
 			it.LastUsed = info.LastUsed.UTC().Format(time.RFC3339)
@@ -300,16 +292,11 @@ func writeSandboxesJSON(out io.Writer, infos []owner.Info, withNamespace bool, d
 	return encoder.Encode(items)
 }
 
-// writeSandboxesTable writes infos as a table. withNamespace adds the
-// column NAMESPACE, which also gives the ID that deletedID returns for a
-// namespace that no longer exists.
-func writeSandboxesTable(out io.Writer, infos []owner.Info, withNamespace bool, deletedID func(owner.Namespace) string) error {
+// writeSandboxesTable writes infos as a table. The column NAMESPACE also
+// gives the ID that deletedID returns for a namespace that no longer exists.
+func writeSandboxesTable(out io.Writer, infos []owner.Info, deletedID func(owner.Namespace) string) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	header := "NAME\tSTATE\tIMAGE\tSIZE\tLAST USED"
-	if withNamespace {
-		header = "NAMESPACE\t" + header
-	}
-	if _, err := fmt.Fprintln(w, header); err != nil {
+	if _, err := fmt.Fprintln(w, "NAMESPACE\tNAME\tSTATE\tIMAGE\tSIZE\tLAST USED"); err != nil {
 		return err
 	}
 	for _, info := range infos {
@@ -320,11 +307,8 @@ func writeSandboxesTable(out io.Writer, infos []owner.Info, withNamespace bool, 
 		if !info.LastUsed.IsZero() {
 			used = info.LastUsed.Local().Format(time.DateTime)
 		}
-		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s", info.Name, info.State, info.Image, size, used)
-		if withNamespace {
-			row = namespaceLabel(info.Namespace, deletedID(info.Namespace) != "") + "\t" + row
-		}
-		if _, err := fmt.Fprintln(w, row); err != nil {
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", namespaceLabel(info.Namespace, deletedID(info.Namespace) != ""),
+			info.Name, info.State, info.Image, size, used); err != nil {
 			return err
 		}
 	}
@@ -378,7 +362,7 @@ func runSandboxShell(ctx *Context, args []string) error {
 		Log:       ctx.Command.ErrOrStderr(),
 	})
 	if err != nil {
-		return fmt.Errorf("open sandbox %s: %w", sandboxLabel(ctx, ns, false, name), err)
+		return fmt.Errorf("open sandbox %s: %w", sandboxLabel(ns, false, name), err)
 	}
 	defer func() { _ = sb.Close() }()
 	err = runShell(ctx, sb, args[1:], os.Stdin, os.Stdout, os.Stderr)
@@ -483,7 +467,7 @@ a step or a shell uses the sandbox or waits for it.`,
 		if err != nil {
 			return err
 		}
-		label := sandboxLabel(ctx, ns, deleted, args[0])
+		label := sandboxLabel(ns, deleted, args[0])
 		if err := owner.Stop(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
 			return fmt.Errorf("stop sandbox %s: %w", label, err)
 		}
@@ -504,7 +488,7 @@ step or a shell uses the sandbox or waits for it.`,
 		if err != nil {
 			return err
 		}
-		label := sandboxLabel(ctx, ns, deleted, args[0])
+		label := sandboxLabel(ns, deleted, args[0])
 		if err := owner.Delete(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
 			return fmt.Errorf("delete sandbox %s: %w", label, err)
 		}
@@ -514,12 +498,9 @@ step or a shell uses the sandbox or waits for it.`,
 }
 
 // sandboxLabel names the sandbox name of the namespace ns, with the
-// namespace while namespaces are on.
-func sandboxLabel(ctx *Context, ns owner.Namespace, deleted bool, name string) string {
-	if ctx.Config.NamespacesEnabled {
-		return name + " of namespace " + namespaceLabel(ns, deleted)
-	}
-	return name
+// namespace.
+func sandboxLabel(ns owner.Namespace, deleted bool, name string) string {
+	return name + " of namespace " + namespaceLabel(ns, deleted)
 }
 
 // namespaceLabel names the namespace ns, and a deleted one also by its ID,

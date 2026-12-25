@@ -16,8 +16,10 @@ import (
 
 	"github.com/dagucloud/dagu/v2"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/profile"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
@@ -387,20 +389,20 @@ steps:
 	require.NoFileExists(t, marker)
 }
 
-// An embedded run reads the secret and profile default of the workspace its
-// DAG's label names, as in v2. With namespaces on, the engine refuses to
-// start, since it would keep runs where a server with namespaces on does not
-// read them.
-func TestEngineRunNamespaceSettings(t *testing.T) {
-	testBinary, err := os.Executable()
-	require.NoError(t, err, "Executable()")
+// The engine keeps v2's layout, so an embedded run finds connections as a
+// v2 run does: a DAG without a workspace label those of .global, and a DAG
+// labelled with a workspace that workspace's own, with no fallback to
+// .global.
+func TestEngineRunResolvesV2Connections(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		namespacesOn bool
-		scope        string
+		name       string
+		label      string
+		connection string
+		wantErr    string
 	}{
-		{name: "NamespacesOn", namespacesOn: true},
-		{name: "NamespacesOff", namespacesOn: false, scope: "workspace"},
+		{name: "Global", connection: "shared"},
+		{name: "Workspace", label: "labels: [workspace=ops]\n", connection: "work"},
+		{name: "NoFallback", label: "labels: [workspace=ops]\n", connection: "shared", wantErr: `connection not found: "shared"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
@@ -408,21 +410,95 @@ func TestEngineRunNamespaceSettings(t *testing.T) {
 
 			home := t.TempDir()
 			dataDir := filepath.Join(home, "data")
-			seedEngineSettings(t, dataDir)
+			seedEngineConnection(t, dataDir, secret.GlobalWorkspace, "shared")
+			seedEngineConnection(t, dataDir, "ops", "work")
 			configFile := filepath.Join(home, "config.yaml")
-			require.NoError(t, os.WriteFile(configFile, fmt.Appendf(nil, "experimental_namespaces: %t\n", tc.namespacesOn), 0o600))
-
-			engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, ConfigFile: configFile, DataDir: dataDir})
-			if tc.namespacesOn {
-				require.ErrorContains(t, err, "does not support namespaces")
-				return
-			}
+			require.NoError(t, os.WriteFile(configFile, []byte("experimental_connections: true\n"), 0o600))
+			engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir, ConfigFile: configFile})
 			require.NoError(t, err, "New()")
 			defer func() {
 				require.NoError(t, engine.Close(context.Background()))
 			}()
 
-			run, err := engine.RunYAML(ctx, fmt.Appendf(nil, `
+			marker := filepath.Join(home, "executed.txt")
+			run, err := engine.RunYAML(ctx, []byte(fmt.Sprintf(`
+name: embedded-connection
+%ssteps:
+  - name: first
+    action: file.write
+    with: {path: %q, content: executed}
+  - name: call
+    action: mcp.call
+    with: {connection: %s, server: gmail, tool: search_threads}
+`, tc.label, marker, tc.connection)))
+			require.NoError(t, err, "RunYAML()")
+			_, err = run.Wait(ctx)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr, "Wait()")
+				require.NoFileExists(t, marker)
+				return
+			}
+			// The connection is admitted, so the run starts; the call fails
+			// later, as the connection has no token.
+			require.FileExists(t, marker)
+			if err != nil {
+				require.NotContains(t, err.Error(), "not found")
+			}
+		})
+	}
+}
+
+// seedEngineConnection creates the Google connection name of workspace, on
+// an app that MCP steps may use, in the connection store of dataDir as v2
+// keeps it.
+func seedEngineConnection(t *testing.T, dataDir, workspace, name string) {
+	t.Helper()
+	ctx := context.Background()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	backend := file.NewBackend(cfg.Paths)
+	enc, err := file.NewServerStores(cfg).Encryptor()
+	require.NoError(t, err)
+	store, err := file.NewConnectionStore(
+		backend.Collection(persis.CollectionOAuthApps),
+		backend.Collection(persis.CollectionConnections),
+		backend.Collection(persis.CollectionConnectionTokens),
+		backend.Collection(persis.CollectionConnectionCatalogs),
+		backend.Lock(persis.CollectionConnections),
+		enc,
+	)
+	require.NoError(t, err)
+	app, err := store.CreateApp(ctx, &connection.App{
+		Name: "google-" + name, Provider: connection.ProviderGoogle, Kind: connection.AppKindBYO,
+		ClientID: name + "-client", ClientType: connection.ClientTypeWeb, Agent: true,
+	})
+	require.NoError(t, err)
+	_, err = store.Create(ctx, &connection.Connection{
+		Workspace: workspace, Name: name, Provider: connection.ProviderGoogle, App: app.ID,
+		Grant: connection.GrantAuthorizationCode, Services: []connection.Service{{Name: "gmail", Access: connection.AccessRead}},
+	})
+	require.NoError(t, err)
+}
+
+// An embedded run reads the secret and profile default of the engine's own
+// settings, as a run of a namespace does, never those of the workspace its
+// DAG's label names.
+func TestEngineRunNamespaceSettings(t *testing.T) {
+	testBinary, err := os.Executable()
+	require.NoError(t, err, "Executable()")
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	home := t.TempDir()
+	dataDir := filepath.Join(home, "data")
+	seedEngineSettings(t, dataDir)
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir})
+	require.NoError(t, err, "New()")
+	defer func() {
+		require.NoError(t, engine.Close(context.Background()))
+	}()
+
+	run, err := engine.RunYAML(ctx, fmt.Appendf(nil, `
 name: embedded-settings
 labels: [workspace=ops]
 secrets:
@@ -435,14 +511,34 @@ steps:
       args:
         - -test.run=TestEngineRunNamespaceSettingsHelper
     env:
-      DAGU_ENGINE_SETTINGS_HELPER: %q
-`, testBinary, tc.scope))
-			require.NoError(t, err, "RunYAML()")
-			status, err := run.Wait(ctx)
-			require.NoError(t, err, "Wait()")
-			require.Equal(t, "succeeded", status.Status, "a step read a value from the wrong settings")
-		})
-	}
+      DAGU_ENGINE_SETTINGS_HELPER: namespace
+`, testBinary))
+	require.NoError(t, err, "RunYAML()")
+	status, err := run.Wait(ctx)
+	require.NoError(t, err, "Wait()")
+	require.Equal(t, "succeeded", status.Status, "a step read a value from the wrong settings")
+}
+
+// An engine refuses a data directory that a Dagu server migrated to
+// namespaces, since a server would not see the runs it records there, and
+// names the option that gives it a directory of its own.
+func TestEngineRefusesNamespacesDataDir(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), engineTestTimeout(20*time.Second))
+	defer cancel()
+
+	home := t.TempDir()
+	dataDir := filepath.Join(home, "data")
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = dataDir
+	noRuns := migration.StopRuns(func(context.Context) ([]string, []string, error) { return nil, nil, nil })
+	require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noRuns).Run(ctx))
+
+	_, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: dataDir})
+	require.ErrorContains(t, err, "Options.DataDir")
+
+	engine, err := dagu.New(ctx, dagu.Options{HomeDir: home, DataDir: filepath.Join(home, "engine")})
+	require.NoError(t, err, "New() with a data directory of its own")
+	require.NoError(t, engine.Close(context.Background()))
 }
 
 // TestEngineRunNamespaceSettingsHelper is the step of
@@ -457,9 +553,9 @@ func TestEngineRunNamespaceSettingsHelper(t *testing.T) {
 	require.Equal(t, scope, os.Getenv("TIER"))
 }
 
-// seedEngineSettings gives the global scope, which is the default
-// namespace's with namespaces on, and workspace ops the secret api/token
-// and the profile default TIER, each with a value that names its scope.
+// seedEngineSettings gives the global scope, which is the engine's own, and
+// workspace ops the secret api/token and the profile default TIER, each with
+// a value that names its scope.
 func seedEngineSettings(t *testing.T, dataDir string) {
 	t.Helper()
 	ctx := context.Background()

@@ -550,15 +550,11 @@ func notFound(err, missing error) error {
 // V2ConnectionDirs returns the directories where v2 keeps the connections
 // of each workspace, with their token state and tool catalogs, each paired
 // with where the store of the namespace that namespaceOf names for the
-// workspace keeps them while namespaces are on. The workspace
-// secret.GlobalWorkspace holds the connections of DAGs without a workspace
-// label. The notification connection, and the connections of a workspace
-// that namespaceOf names no namespace for, are left out. It is empty while
-// namespaces are off.
+// workspace keeps them. The workspace secret.GlobalWorkspace holds the
+// connections of DAGs without a workspace label. The notification
+// connection, and the connections of a workspace that namespaceOf names no
+// namespace for, are left out.
 func V2ConnectionDirs(cfg *config.Config, namespaceOf func(workspace string) (string, bool)) ([]V2StateDir, error) {
-	if !cfg.NamespacesEnabled {
-		return nil, nil
-	}
 	dataDir := cfg.Paths.DataDir
 	// A connection's records are named <workspace segment>/<name>, so the
 	// workspace of a segment is the one its connections name. A linked

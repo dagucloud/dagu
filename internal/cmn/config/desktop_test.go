@@ -93,7 +93,7 @@ func TestLoad_DesktopProfileLegacyNamespacesDir(t *testing.T) {
 	home := isolateHome(t)
 	profileDir := filepath.Join(home, "profile", "projects")
 	configFile := writeConfig(t, filepath.Join(home, "config.yaml"), fmt.Sprintf(
-		"experimental_namespaces: true\npaths:\n  projects_dir: %s\n", filepath.Join(home, "file-projects")))
+		"paths:\n  projects_dir: %s\n", filepath.Join(home, "file-projects")))
 	t.Setenv("DAGU_PROJECTS_DIR", filepath.Join(home, "env-projects"))
 	useDesktopProfile(t, &desktop.Profile{
 		ConfigFile: configFile,

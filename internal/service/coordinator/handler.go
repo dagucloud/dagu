@@ -140,7 +140,7 @@ var (
 	errNoMatchingWorkers            = errors.New("no workers match the required selector")
 	errNoConnectionWorkers          = fmt.Errorf("%w: the DAG declares connections, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
 	errNoIdentityWorkers            = fmt.Errorf("%w: the DAG uses an identity, which no matching worker supports; upgrade the matching workers", errNoMatchingWorkers)
-	errNoNamespaceWorkers           = fmt.Errorf("%w: the run belongs to another namespace than the default one, and no matching worker has namespaces on", errNoMatchingWorkers)
+	errNoNamespaceWorkers           = fmt.Errorf("%w: the run belongs to another namespace than the default one, and no matching worker supports namespaces", errNoMatchingWorkers)
 	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
 	errNoChatWorkers                = noMatchError("no worker runs chat steps: upgrade the matching workers")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
@@ -256,7 +256,6 @@ type Handler struct {
 	relayStreams              relayStreams                       // Open relay streams of each attempt
 	relayLocalURLs            bool                               // Tests only: the relay calls a base URL that is local to this host
 	skillTransfers            skillTransfers                     // Open transfers of skill files and their count per attempt
-	namespacesEnabled         bool                               // Resolve secrets and profiles without workspace layers
 	workerNodes               *workerNodeRecorder                // Records workers that set an ID as nodes
 	h2cCallers                *H2CCallers                        // Hosts that called over h2c; nil lists none
 	joinReadiness             JoinReadinessConfig                // Settings reported by GetJoinReadiness
@@ -397,10 +396,6 @@ type HandlerConfig struct {
 	// when nil, a call that addresses another namespace is refused.
 	Namespaces NamespaceSource
 
-	// NamespacesEnabled resolves secrets and runtime profiles in the
-	// namespace alone: the workspace a request names adds no layer.
-	NamespacesEnabled bool
-
 	// NodeInventory finds the namespace's inventory nodes for runs on workers.
 	// Optional - when nil, ResolveNodes and node secret refs return
 	// FailedPrecondition.
@@ -500,7 +495,6 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		connectionsEnabled:        cfg.ConnectionsEnabled,
 		modelGateway:              cfg.ModelGateway,
 		mcpGateway:                cfg.MCPGateway,
-		namespacesEnabled:         cfg.NamespacesEnabled,
 		workerNodes:               newWorkerNodeRecorder(cfg.WorkerNodeStore),
 		h2cCallers:                cfg.H2CCallers,
 		joinReadiness:             cfg.JoinReadiness,

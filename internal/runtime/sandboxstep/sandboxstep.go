@@ -505,7 +505,7 @@ func HostOf(cfg *config.Config) owner.Host {
 		MaxMemory:   cfg.Sandbox.MaxMemory,
 		MaxDisk:     cfg.Sandbox.MaxDisk,
 		KeepUnused:  cfg.Sandbox.KeepUnused,
-		Namespaces:  cfg.NamespacesEnabled,
+		Namespaces:  true,
 	}
 }
 

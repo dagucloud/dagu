@@ -225,7 +225,7 @@ func TestNamespaceStoreCacheRetriesFailedOpenWithoutChange(t *testing.T) {
 // where another process reads it.
 func TestNamespaceStoreCacheRecordsReleaseInServiceRegistry(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	weather, err := registry.Create(ctx, namespace.CreateInput{Name: "weather"})
@@ -262,7 +262,7 @@ func TestNamespaceStoreCacheRecordsReleaseInServiceRegistry(t *testing.T) {
 // directory of settings it cannot read.
 func TestNamespaceStoreCacheStoredGitSync(t *testing.T) {
 	ctx := context.Background()
-	cfg := namespaceStoresConfig(t, true)
+	cfg := namespaceStoresConfig(t)
 	server := persisfile.NewServerStores(cfg)
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	defaults, err := persisfile.NewNamespaceStores(ctx, cfg, server, namespace.Namespace{Name: namespace.DefaultName}, persisfile.NamespaceStoreOptions{})

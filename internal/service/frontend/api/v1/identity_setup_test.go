@@ -64,14 +64,6 @@ func (c setupClient) setup(t *testing.T, body api.IdentityRequest) api.IdentityS
 	return setup
 }
 
-func (c setupClient) addWorkspaces(t *testing.T, names ...string) {
-	t.Helper()
-	for _, name := range names {
-		c.server.Client().Post("/api/v1/workspaces", map[string]string{"name": name}).
-			WithBearerToken(c.token).ExpectStatus(http.StatusCreated).Send(t)
-	}
-}
-
 func (c setupClient) connect(t *testing.T, body api.CreateConnectionRequest) api.Connection {
 	t.Helper()
 	body.Services = []api.ConnectionServiceRequest{}
@@ -102,7 +94,6 @@ func TestIdentitySetupOfDAG(t *testing.T) {
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
 	writeDAG(t, server.Config.Paths.DAGsDir, "nightly.yaml", `
 name: backup
-labels: [workspace=ops]
 identity:
   aws: arn:aws:iam::111122223333:role/dagu-backup
 steps:
@@ -119,10 +110,7 @@ handler_on:
   failure:
     run: "true"
 `)
-	admin.addWorkspaces(t, "ops")
-	ops := admin
-	ops.query = "?workspace=ops"
-	ops.connect(t, api.CreateConnectionRequest{
+	admin.connect(t, api.CreateConnectionRequest{
 		Name: "warehouse", Provider: new(api.CreateConnectionRequestProviderAzure),
 		Identity: &api.ConnectionIdentity{TenantId: new("contoso.example"), ClientId: new(identityClientID)},
 	})
@@ -140,7 +128,7 @@ handler_on:
 	assert.Equal(t, api.DAGIdentity{Name: "warehouse", Connection: new("warehouse"), Steps: []string{"notify"}, Secrets: []string{}}, identities[2])
 
 	serverID := admin.status(t).ServerId
-	namespace := "server:" + serverID + ":namespace:ops"
+	namespace := "server:" + serverID + ":namespace:default"
 	setupOf := func(name string) api.IdentitySetup {
 		return admin.setup(t, api.IdentityRequest{Dag: new("nightly"), Identity: &name})
 	}
@@ -247,9 +235,9 @@ func TestIdentitySetupPicksIdentity(t *testing.T) {
 
 func TestIdentitySetupOfConnection(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, withIdentity(t))
+	server := setupNamespacesAuthServerWith(t, withIdentity(t), "lab")
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
-	writeDAG(t, server.Config.Paths.DAGsDir, "of-ops.yaml", "name: ops-report\nlabels: [workspace=ops]\n"+awsDAG)
+	writeDAG(t, server.Config.Paths.DAGsDir, "of-ops.yaml", "name: ops-report\n"+awsDAG)
 	writeDAG(t, server.Config.Paths.DAGsDir, "plain.yaml", plainDAG)
 
 	serverID := admin.status(t).ServerId
@@ -298,20 +286,14 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 	assert.Contains(t, viewer.do(t, of("missing"), http.StatusNotFound).Body, "There is no DAG missing")
 	// 'dagu ls' lists a DAG by the name in its definition.
 	assert.Contains(t, viewer.do(t, of("ops-report"), http.StatusNotFound).Body, "is in the file of-ops")
-	// A DAG uses the connections of its own workspace only.
-	ofOps := api.IdentityRequest{Identity: new("warehouse"), Dag: new("of-ops")}
-	viewer.do(t, ofOps, http.StatusNotFound)
-	viewer.query = "?workspace=global"
-	assert.Contains(t, viewer.do(t, ofOps, http.StatusBadRequest).Body, "is not of the workspace global")
 
-	admin.addWorkspaces(t, "ops", "lab")
-	request := newCreateAPIKeyRequest("outsider", api.UserRoleViewer)
-	request.WorkspaceAccess = &api.WorkspaceAccess{Grants: []api.WorkspaceGrant{{Workspace: "lab", Role: api.UserRoleViewer}}}
+	// A caller without a role in the namespace learns nothing of it.
+	request := newNamespaceAPIKeyRequest("outsider", api.NamespaceGrant{Namespace: "lab", Role: api.UserRoleViewer})
 	outsider := setupClient{server: server, token: createAPIKey(t, server, admin.token, request).Key}
 	outsider.do(t, named("api"), http.StatusNotFound)
 	outsider.do(t, of("of-ops"), http.StatusNotFound)
-	assert.Contains(t, outsider.do(t, of("ops-report"), http.StatusNotFound).Body, "There is no DAG ops-report")
-	admin.query, outsider.query = "?workspace=lab", "?workspace=lab"
+	assert.NotContains(t, outsider.do(t, of("ops-report"), http.StatusNotFound).Body, "of-ops")
+	admin.query, outsider.query = "?namespace=lab", "?namespace=lab"
 	oidc.Identity.Scope = new(api.ConnectionIdentityScopeNamespace)
 	admin.connect(t, oidc)
 	assert.Equal(t, new("server:"+serverID+":namespace:lab"), outsider.setup(t, named("api")).Subject)
@@ -319,49 +301,36 @@ func TestIdentitySetupOfConnection(t *testing.T) {
 }
 
 // Google holds the server's keys itself, so its setup needs one. Only a caller
-// who may create connections in the workspace that the request names creates it.
+// who may create connections in the namespace that the request names creates it.
 // Anyone else reads the claims and who can.
 func TestIdentitySetupCreatesKey(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServer(t, withIdentity(t))
+	server := setupNamespacesAuthServerWith(t, withIdentity(t), "ops", "lab")
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
-	admin.addWorkspaces(t, "ops", "lab")
-	writeDAG(t, server.Config.Paths.DAGsDir, "of-ops.yaml", "labels: [workspace=ops]\n"+vaultDAG)
-	// The key has no role at all for the connections of no workspace.
-	writeDAG(t, server.Config.Paths.DAGsDir, "of-none.yaml", vaultDAG)
+	writeDAG(t, server.Config.Paths.NamespacesDir, "ops/of-ops.yaml", vaultDAG)
 	google := api.CreateConnectionRequest{
 		Name: "google", Provider: new(api.CreateConnectionRequestProviderGcp),
 		Identity: &api.ConnectionIdentity{PoolProvider: new(identityPoolProvider), Scope: new(api.ConnectionIdentityScopeNamespace)},
 	}
-	for _, workspace := range []string{"ops", "lab"} {
+	for _, name := range []string{"ops", "lab"} {
 		owner := admin
-		owner.query = "?workspace=" + workspace
+		owner.query = "?namespace=" + name
 		owner.connect(t, google)
 	}
-	request := newCreateAPIKeyRequest("lab-manager", api.UserRoleViewer)
-	request.WorkspaceAccess = &api.WorkspaceAccess{Grants: []api.WorkspaceGrant{
-		{Workspace: "ops", Role: api.UserRoleDeveloper}, {Workspace: "lab", Role: api.UserRoleManager},
-	}}
+	request := newNamespaceAPIKeyRequest("lab-manager",
+		api.NamespaceGrant{Namespace: "ops", Role: api.UserRoleDeveloper}, api.NamespaceGrant{Namespace: "lab", Role: api.UserRoleManager})
 	labManager := setupClient{server: server, token: createAPIKey(t, server, admin.token, request).Key}
 	inOps, inLab := labManager, labManager
-	inOps.query, inLab.query = "?workspace=ops", "?workspace=lab"
+	inOps.query, inLab.query = "?namespace=ops", "?namespace=lab"
 
 	serverID := admin.status(t).ServerId
-	for _, tc := range []struct {
-		namespace string
-		setup     api.IdentitySetup
-	}{
-		{"ops", inOps.setup(t, named("google"))},
-		{"ops", labManager.setup(t, of("of-ops"))},
-		{"default", labManager.setup(t, of("of-none"))},
-	} {
-		setup := tc.setup
+	for _, setup := range []api.IdentitySetup{inOps.setup(t, named("google")), inOps.setup(t, of("of-ops"))} {
 		require.NotNil(t, setup.Error)
 		assert.Equal(t, new(api.IdentitySetupErrorCodeNoKey), setup.ErrorCode)
 		assert.Contains(t, *setup.Error, "no signing key yet")
 		assert.Contains(t, *setup.Error, "may create connections here")
 		assert.Equal(t, new(cloudIssuer(serverID)), setup.Issuer)
-		assert.Contains(t, *setup.Subject, ":namespace:"+tc.namespace)
+		assert.Contains(t, *setup.Subject, ":namespace:ops")
 		assert.Nil(t, setup.Terraform)
 		assert.Nil(t, setup.Cli)
 	}
@@ -446,9 +415,9 @@ func TestIdentitySetupOfLinkedDAG(t *testing.T) {
 		cfg.DAGDiscovery.Symlinks = true
 	})
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
-	outside := t.TempDir()
-	writeDAG(t, outside, "report.yaml", awsDAG)
-	if err := os.Symlink(filepath.Join(outside, "report.yaml"), filepath.Join(server.Config.Paths.DAGsDir, "linked.yaml")); err != nil {
+	dagsDir := server.Config.Paths.DAGsDir
+	writeDAG(t, dagsDir, "shared/report.yaml", awsDAG)
+	if err := os.Symlink(filepath.Join(dagsDir, "shared", "report.yaml"), filepath.Join(dagsDir, "linked.yaml")); err != nil {
 		t.Skipf("symlink creation is unavailable: %v", err)
 	}
 	setup := admin.setup(t, of("linked"))
@@ -464,14 +433,14 @@ func TestIdentitySetupNamesListedFile(t *testing.T) {
 		withIdentity(t)(cfg)
 		cfg.DAGDiscovery.Symlinks = true
 	})
-	dagsDir, outside := server.Config.Paths.DAGsDir, t.TempDir()
+	dagsDir := server.Config.Paths.DAGsDir
 	writeDAG(t, dagsDir, "nightly.yaml", awsDAG)
 	writeDAG(t, dagsDir, "nightly.yml", awsDAG)
-	writeDAG(t, outside, "report.yaml", awsDAG)
+	writeDAG(t, dagsDir, "shared/report.yaml", awsDAG)
 	if !fileutil.IsCaseInsensitiveFS(filepath.Join(dagsDir, "nightly.yaml")) {
 		t.Skip("the file system tells names apart by case")
 	}
-	if err := os.Symlink(filepath.Join(outside, "report.yaml"), filepath.Join(dagsDir, "linked.yaml")); err != nil {
+	if err := os.Symlink(filepath.Join(dagsDir, "shared", "report.yaml"), filepath.Join(dagsDir, "linked.yaml")); err != nil {
 		t.Skipf("symlink creation is unavailable: %v", err)
 	}
 	admin := setupClient{server: server, token: getAdminToken(t, server)}
@@ -597,8 +566,7 @@ func TestIdentityServerIDUnreadable(t *testing.T) {
 	assert.NotContains(t, post(developer, "test", of("nightly")), licenseDir)
 }
 
-// While namespaces are on, the namespace that the request addresses is in the
-// sub, and its connection is the one set up.
+// The namespace that the request addresses is in the sub, and its connection is the one set up.
 func TestIdentitySetupInNamespace(t *testing.T) {
 	t.Parallel()
 	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) {

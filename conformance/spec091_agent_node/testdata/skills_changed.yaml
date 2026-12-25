@@ -1,5 +1,4 @@
 working_dir: .
-labels: [workspace=ops]
 steps:
   - id: edit
     run: printf 'Edited after the run started.\n' >> skills/review-guide/SKILL.md

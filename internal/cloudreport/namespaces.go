@@ -12,7 +12,7 @@ import (
 // whose runs name their namespace. Protocol 3 named it project.
 const namespacesProtocolVersion = 4
 
-// Namespace is a namespace as reports read it while namespaces are on.
+// Namespace is a namespace as reports read it.
 type Namespace struct {
 	ID          string
 	Name        string
@@ -48,10 +48,10 @@ type reportedNamespace struct {
 	DisplayName string `json:"display_name"`
 }
 
-// eventSource is an event store whose runs reports carry: the server's
-// while namespaces are off, or one namespace's.
+// eventSource is an event store whose runs reports carry: one namespace's,
+// or the server's in a report of protocol 2.
 type eventSource struct {
-	// namespace is zero while namespaces are off.
+	// namespace is zero for the server's store.
 	namespace reportedNamespace
 	// reader is nil while the store cannot be read.
 	reader   eventstore.DAGRunReader

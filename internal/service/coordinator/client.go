@@ -169,7 +169,8 @@ type clientImpl struct {
 	stateCoordinatorMu sync.Mutex
 	stateCoordinators  map[string]pinnedStateCoordinator
 
-	// older holds the coordinators a worker with namespaces on polls no more.
+	// older holds the coordinators that answer without namespaces, which the
+	// worker polls no more.
 	older olderCoordinators
 }
 
@@ -900,8 +901,8 @@ func (cli *clientImpl) ownerMembers(ctx context.Context, owner serviceregistry.H
 			add(member)
 		}
 	}
-	// A coordinator a worker with namespaces on refused would answer for its
-	// namespace runs as for default-namespace ones.
+	// A coordinator the worker refused would answer for its namespace runs as
+	// for default-namespace ones.
 	candidates = cli.older.serving(candidates, time.Now())
 	if len(candidates) > 0 {
 		if failedKey := cli.cachedOwnerFailure(owner); failedKey != "" && len(candidates) > 1 {
@@ -1441,7 +1442,7 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
 		worker.Environment = other.Environment
 	}
-	// Only a coordinator with namespaces on reports it.
+	// Only a coordinator that serves namespaces reports it.
 	worker.DefaultNamespaceOnly = worker.DefaultNamespaceOnly || other.DefaultNamespaceOnly
 	// Certificate fields belong to a certificate heartbeat only, never to
 	// one a newer coordinator reports as on the peer token.

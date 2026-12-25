@@ -678,9 +678,8 @@ func TestLocalServerClientEveryAddress(t *testing.T) {
 	}
 }
 
-// While namespaces are on, a command in the local context acts on the
-// connections of the namespace it addresses, names that namespace, and
-// refuses --workspace.
+// A command in the local context acts on the connections of the namespace
+// it addresses, names that namespace, and refuses --workspace.
 func TestConnectionCLIInNamespace(t *testing.T) {
 	t.Parallel()
 	conn := testModelConnection()
@@ -691,7 +690,7 @@ func TestConnectionCLIInNamespace(t *testing.T) {
 	})
 	served, err := url.Parse(client.baseURL)
 	require.NoError(t, err)
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Server.Host = served.Hostname()
 	cfg.Server.Port, err = strconv.Atoi(served.Port())
 	require.NoError(t, err)

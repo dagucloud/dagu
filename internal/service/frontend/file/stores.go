@@ -121,9 +121,7 @@ func initStores(
 	}
 
 	stores.DefaultGitSync = namespace.GitSyncStore
-	if cfg.NamespacesEnabled {
-		stores.Namespaces = namespaceregistry.New(cfg.Paths.DataDir)
-	}
+	stores.Namespaces = namespaceregistry.New(cfg.Paths.DataDir)
 
 	var apiKeyStore authmodel.APIKeyStore
 	if cfg.Server.Auth.Mode == config.AuthModeBuiltin {
@@ -147,18 +145,16 @@ func initStores(
 	}
 	stores.Wiki = wikiStore
 	var wikis *namespaceWikis
-	if cfg.NamespacesEnabled && wikiStore != nil {
+	if wikiStore != nil {
 		// The API addresses the default namespace's wiki.
 		wikis = newNamespaceWikis(cfg, stores.Namespaces, wikiStore)
 		stores.Wiki = wikis.defaults
 		stores.NamespaceWiki = wikis.namespaceStore
 		stores.NamespaceWikiDir = wikis.dirOf
 	}
-	if cfg.NamespacesEnabled {
-		// A delete edits the grants through the stores the API serves, so
-		// their indexes stay current.
-		stores.NamespaceLifecycle = newNamespaceLifecycle(cfg, server, stores.Namespaces, wikis, stores.UserStore, apiKeyStore)
-	}
+	// A delete edits the grants through the stores the API serves, so their
+	// indexes stay current.
+	stores.NamespaceLifecycle = newNamespaceLifecycle(cfg, server, stores.Namespaces, wikis, stores.UserStore, apiKeyStore)
 
 	workspaceStore, err := newWorkspaceStore(cfg, server)
 	if err != nil {
@@ -349,13 +345,12 @@ func initEncryptedStores(
 }
 
 // connectionEventsOf returns the service that receives the status changes
-// of the connections that owner holds. While namespaces are on, those of a
-// namespace other than the default one go to that namespace's store, where
-// its notification monitor sends them through its routes. The rest, and
-// the changes of apps and of the notification connection, go to server,
-// the default namespace's.
+// of the connections that owner holds. Those of a namespace other than the
+// default one go to that namespace's store, where its notification monitor
+// sends them through its routes. The rest, and the changes of apps and of
+// the notification connection, go to server, the default namespace's.
 func connectionEventsOf(cfg *config.Config, server *eventstore.Service, owner string) *eventstore.Service {
-	if server == nil || !cfg.NamespacesEnabled || owner == "" || strings.EqualFold(owner, namespace.DefaultName) {
+	if server == nil || owner == "" || strings.EqualFold(owner, namespace.DefaultName) {
 		return server
 	}
 	paths, err := persisfile.NamespaceStorePaths(cfg, owner)

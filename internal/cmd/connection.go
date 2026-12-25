@@ -136,15 +136,12 @@ func newConnectionCLI(ctx *Context) (*connectionCLI, error) {
 		c.client, c.remoteContext = ctx.Remote, ctx.ContextName
 		return c, nil
 	}
-	// While namespaces are on, a namespace owns connections, and a command acts
-	// in the namespace that --namespace, $DAGU_NAMESPACE, or the current
-	// directory addresses.
-	if ctx.Config.NamespacesEnabled {
-		if c.owner.workspace != "" {
-			return nil, errConnectionWorkspaceInNamespaces
-		}
-		c.owner.namespace = ctx.namespace.Name
+	// A namespace owns connections, and a command acts in the namespace that
+	// --namespace, $DAGU_NAMESPACE, or the current directory addresses.
+	if c.owner.workspace != "" {
+		return nil, errConnectionWorkspaceInNamespaces
 	}
+	c.owner.namespace = ctx.namespace.Name
 	client, base, err := localServerClient(ctx, ctx.Config)
 	if err != nil {
 		return nil, err

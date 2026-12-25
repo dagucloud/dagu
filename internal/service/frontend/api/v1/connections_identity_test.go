@@ -469,22 +469,21 @@ func TestTestIdentityOfDAG(t *testing.T) {
 	caCert := filepath.Join(t.TempDir(), "ca.pem")
 	require.NoError(t, os.WriteFile(caCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: vault.Certificate().Raw}), 0o600))
 
-	server := setupBuiltinAuthServer(t, func(cfg *config.Config) {
+	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) {
 		withIdentity(t)(cfg)
 		cfg.Server.Audit.Enabled = true
-	})
-	admin := setupClient{server: server, token: getAdminToken(t, server)}
-	spec := "labels: [workspace=ops]\nidentity: {vault: {address: '" + vault.URL + "', role: etl, audience: vault, ca_cert: '" + caCert + "'}}\n" + plainDAG
-	writeDAG(t, server.Config.Paths.DAGsDir, "nightly.yaml", spec)
-	writeDAG(t, server.Config.Paths.DAGsDir, "other.yaml", spec)
-	admin.addWorkspaces(t, "ops", "lab")
+	}, "ops", "lab")
+	admin := setupClient{server: server, token: getAdminToken(t, server), query: "?namespace=ops"}
+	spec := "identity: {vault: {address: '" + vault.URL + "', role: etl, audience: vault, ca_cert: '" + caCert + "'}}\n" + plainDAG
+	writeDAG(t, server.Config.Paths.NamespacesDir, "ops/nightly.yaml", spec)
+	writeDAG(t, server.Config.Paths.NamespacesDir, "ops/other.yaml", spec)
 
 	as := func(name string, ops, lab apigen.UserRole) func(dag string, status int) apigen.IdentityTest {
-		request := newCreateAPIKeyRequest(name, apigen.UserRoleViewer)
-		request.WorkspaceAccess = &apigen.WorkspaceAccess{Grants: []apigen.WorkspaceGrant{{Workspace: "ops", Role: ops}, {Workspace: "lab", Role: lab}}}
+		request := newNamespaceAPIKeyRequest(name,
+			apigen.NamespaceGrant{Namespace: "ops", Role: ops}, apigen.NamespaceGrant{Namespace: "lab", Role: lab})
 		token := createAPIKey(t, server, admin.token, request).Key
 		return func(dag string, status int) apigen.IdentityTest {
-			resp := server.Client().Post("/api/v1/identity/test", of(dag)).WithBearerToken(token).ExpectStatus(status).Send(t)
+			resp := server.Client().Post("/api/v1/identity/test?namespace=ops", of(dag)).WithBearerToken(token).ExpectStatus(status).Send(t)
 			var tested apigen.IdentityTest
 			if status == http.StatusOK {
 				resp.Unmarshal(t, &tested)
@@ -508,7 +507,7 @@ func TestTestIdentityOfDAG(t *testing.T) {
 	<-logins
 
 	developer("missing", http.StatusNotFound)
-	server.Client().Post("/api/v1/identity/test", of("nightly")).ExpectStatus(http.StatusUnauthorized).Send(t)
+	server.Client().Post("/api/v1/identity/test?namespace=ops", of("nightly")).ExpectStatus(http.StatusUnauthorized).Send(t)
 	assert.Empty(t, logins)
 
 	// The name of an identity that the DAG holds is its provider alone, so the
@@ -606,24 +605,20 @@ func TestTestIdentityRepeatsUpload(t *testing.T) {
 	}
 }
 
-// The DAGs without a workspace use the global connections, and their tokens
-// name the default namespace.
-func TestTestIdentityOfGlobalConnection(t *testing.T) {
+// Only the relying party of an oidc identity can accept its token, so the test
+// tells what the token names and that nothing tried it.
+func TestTestIdentityOfRelyingParty(t *testing.T) {
 	t.Parallel()
 	f := newProbedFixture(t, &fakeSTS{}, connectedServer())
-	resp, err := f.api.CreateConnection(f.admin(), apigen.CreateConnectionRequestObject{
-		Params: apigen.CreateConnectionParams{Workspace: new("global")},
-		Body: &apigen.CreateConnectionRequest{
-			Name: "target", Provider: new(apigen.CreateConnectionRequestProviderOidc),
-			Identity: &apigen.ConnectionIdentity{Audience: new("https://api.example"), Scope: new(apigen.ConnectionIdentityScopeNamespace)},
-		},
+	_, err := f.createIn(f.admin(), &apigen.CreateConnectionRequest{
+		Name: "target", Provider: new(apigen.CreateConnectionRequestProviderOidc),
+		Identity: &apigen.ConnectionIdentity{Audience: new("https://api.example"), Scope: new(apigen.ConnectionIdentityScopeNamespace)},
 	})
-	require.NoError(t, expectResponse[apigen.CreateConnection201JSONResponse](resp, err))
-	tested, err := f.api.TestIdentity(f.admin(), apigen.TestIdentityRequestObject{Body: &apigen.IdentityRequest{Identity: new("target")}})
 	require.NoError(t, err)
-	result := tested.(apigen.TestIdentity200JSONResponse)
+	result, err := f.test(f.admin())
+	require.NoError(t, err)
 	assert.True(t, result.Ok)
-	assert.Equal(t, "server:"+identityServerID+":namespace:default", result.Subject)
+	assert.Equal(t, "server:"+identityServerID+":namespace:ops", result.Subject)
 	assert.Nil(t, result.Principal)
 	require.Len(t, result.Notes, 1)
 	assert.Contains(t, result.Notes[0], "only the relying party")

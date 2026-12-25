@@ -221,7 +221,7 @@ func TestSandboxCommandsNone(t *testing.T) {
 	for _, command := range []string{"stop", "rm"} {
 		result := dagu.RunWithEnv(env, "sandbox", command, "dev")
 		result.ExpectExitCode(1)
-		result.ExpectStderrContains("sandbox dev: the sandbox does not exist")
+		result.ExpectStderrContains("sandbox dev of namespace default: the sandbox does not exist")
 	}
 }
 

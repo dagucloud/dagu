@@ -41,7 +41,7 @@ func TestNamespaceSyncs(t *testing.T) {
 	remote := filepath.Join(root, "remote")
 	initSyncRemote(t, remote, "main.yaml", "ops/etl.yaml", "namespaces/ops/stray.yaml")
 
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "namespaces")
@@ -134,7 +134,7 @@ func TestNamespaceSyncs(t *testing.T) {
 // a namespace marked deleting has settings this process never read, as after
 // a restart during a delete.
 func TestNamespaceSyncsUnknownSettings(t *testing.T) {
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cache := persisfile.NewNamespaceStoreCache(namespaceregistry.New(t.TempDir()), &persisfile.NamespaceStores{}, nil, nil)
 	syncs := newNamespaceSyncs(context.Background(), cfg, cache, &gitsync.Config{}, nil)
 	t.Cleanup(syncs.stop)
@@ -723,7 +723,7 @@ func TestGitSyncAPIRefusedSave(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, testSyncRepo, current.Repository)
 
-	file := filepath.Join(cfg.Paths.DataDir, "git-sync", "config.json")
+	file := filepath.Join(defaults.Paths.SettingsDir, "git-sync", "config.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
 	require.NoError(t, os.WriteFile(file, []byte("{"), 0o600))
 	_, err = storedGitSync(t.Context(), defaults.GitSyncStore)
@@ -810,7 +810,6 @@ func startNamespaceSyncs(t *testing.T, cfg *config.Config, settings map[string]*
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	root := t.TempDir()
-	cfg.NamespacesEnabled = true
 	cfg.Paths.DataDir = filepath.Join(root, "data")
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "namespaces")

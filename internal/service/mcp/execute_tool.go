@@ -107,7 +107,7 @@ type executeInput struct {
 	Backfill backfillInput
 	// AddWorker holds the fields of the add_worker action.
 	AddWorker addWorkerInput
-	// Namespace names the namespace of the action while namespaces are on.
+	// Namespace names the namespace of the action.
 	Namespace string
 	// Library addresses the library DAGs that run in the namespace.
 	Library bool
@@ -600,8 +600,8 @@ func isTransientWaitError(action string, err error) bool {
 		errors.Is(err, dagrun.ErrNoStatusData)
 }
 
-// parseExecuteToolInput parses the execute tool's arguments. While namespaces
-// are on, it takes namespace and library too.
+// parseExecuteToolInput parses the execute tool's arguments. With namespaces,
+// it takes namespace and library too.
 func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, *executeToolError) {
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)

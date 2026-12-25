@@ -45,7 +45,9 @@ func startService(t *testing.T, command string, env ...string) server {
 			return false
 		}
 		defer func() { _ = resp.Body.Close() }()
-		return resp.StatusCode == http.StatusOK
+		// The server answers unhealthy while it migrates the fresh home.
+		body, err := io.ReadAll(resp.Body)
+		return err == nil && resp.StatusCode == http.StatusOK && strings.Contains(string(body), `"status":"healthy"`)
 	}, harness.WaitTimeout(t), 100*time.Millisecond, "the server did not become healthy")
 	return s
 }

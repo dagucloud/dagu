@@ -307,8 +307,8 @@ func registerTools(server *mcpsdk.Server, svc *Service) {
 	}
 }
 
-// changeToolDescription describes the change tool. While namespaces are on,
-// a Wiki change addresses a namespace's wiki, which no workspace narrows.
+// changeToolDescription describes the change tool. With namespaces, a Wiki
+// change addresses a namespace's wiki, which no workspace narrows.
 func changeToolDescription(namespaces bool) string {
 	if namespaces {
 		return "Validate and optionally apply DAG definitions, DAG default profiles, or Markdown Wiki changes. Use mode=preview before mode=apply unless the user explicitly asked to write immediately." +
@@ -398,7 +398,7 @@ func registerResources(server *mcpsdk.Server, svc *Service) {
 }
 
 // registerNamespaceResources registers the resources whose URIs name a
-// namespace while namespaces are on.
+// namespace.
 func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceWikiCollectionURI,
@@ -462,7 +462,7 @@ func registerNamespaceResources(server *mcpsdk.Server, svc *Service) {
 }
 
 // registerWorkspaceWikiResources registers the wiki resources whose URIs
-// name a workspace while namespaces are off.
+// name a workspace, while calls name no namespace.
 func registerWorkspaceWikiResources(server *mcpsdk.Server, svc *Service) {
 	server.AddResource(&mcpsdk.Resource{
 		URI:         readResourceWikiCollectionURI,
@@ -587,8 +587,8 @@ func registerRunResources(server *mcpsdk.Server, svc *Service) {
 	}
 }
 
-// registerPrompts registers the prompts. While namespaces are on, each takes
-// the namespace it addresses, and the Wiki prompts take no workspace.
+// registerPrompts registers the prompts. With namespaces, each takes the
+// namespace it addresses, and the Wiki prompts take no workspace.
 func registerPrompts(server *mcpsdk.Server, namespaces bool) {
 	namespace := &mcpsdk.PromptArgument{Name: fieldNamespace, Description: "Namespace name. Defaults to default."}
 	space := &mcpsdk.PromptArgument{Name: "workspace", Description: "default or a workspace name.", Required: true}
@@ -663,11 +663,10 @@ func registerPrompts(server *mcpsdk.Server, namespaces bool) {
 	}, handler(promptDebugRun))
 }
 
-// listDAGs returns the normalized DAG collection model. While namespaces are
-// off, it includes the DAGs discovered under the alternate DAGs directory;
-// while they are on, it lists the DAGs of the namespace ctx addresses, and
-// the library DAGs only when ctx addresses the library, as the REST list
-// does.
+// listDAGs returns the normalized DAG collection model: the DAGs of the
+// namespace ctx addresses, and the library DAGs only when ctx addresses the
+// library, as the REST list does. While calls name no namespace, it includes
+// the DAGs discovered under the alternate DAGs directory.
 func (svc *Service) listDAGs(ctx context.Context, query string) (map[string]any, error) {
 	list := svc.apiIn(ctx).GetDAGsListDataIncludingAltDirs
 	if svc.namespacesEnabled() {

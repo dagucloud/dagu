@@ -24,7 +24,7 @@ import (
 // command prints. It replaces how help ends the process, so it does not
 // run in parallel.
 func TestSandboxCommandOff(t *testing.T) {
-	h := newNamespacesHome(t, false)
+	h := newNamespacesHome(t)
 	exitCode := 0
 	exitHiddenHelp = func(code int) { exitCode = code }
 	t.Cleanup(func() { exitHiddenHelp = os.Exit })
@@ -61,7 +61,7 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
 	}
 	t.Parallel()
-	h := newSandboxesHome(t, true)
+	h := newSandboxesHome(t)
 	// dagu runs fresh commands, whose flags start unset.
 	dagu := func(args ...string) (string, error) {
 		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox(), Namespace()}, args...)
@@ -147,43 +147,37 @@ func namespacesOf(t *testing.T, table string) []string {
 }
 
 // TestSandboxCommands checks what the commands print for a host without
-// sandboxes, and that they name the namespace while namespaces are on.
+// sandboxes, and that they name the namespace.
 func TestSandboxCommands(t *testing.T) {
 	t.Parallel()
-	for _, namespaces := range []bool{false, true} {
-		h := newSandboxesHome(t, namespaces)
-		commands := []*cobra.Command{Sandbox()}
-		of := ""
-		if namespaces {
-			of = " of namespace default"
-		}
+	h := newSandboxesHome(t)
+	commands := []*cobra.Command{Sandbox()}
+	const of = " of namespace default"
 
-		stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
-		require.NoError(t, err)
-		assert.Equal(t, "No sandboxes\n", stdout)
-		stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
-		require.NoError(t, err)
-		assert.Equal(t, "[]\n", stdout)
-		_, _, err = h.runDagu(t, commands, "sandbox", "stop", "dev")
-		assert.EqualError(t, err, "stop sandbox dev"+of+": the sandbox does not exist")
-		_, _, err = h.runDagu(t, commands, "sandbox", "rm", "dev")
-		assert.EqualError(t, err, "delete sandbox dev"+of+": the sandbox does not exist")
-		_, _, err = h.runDagu(t, commands, "sandbox", "rm", "Dev")
-		assert.ErrorContains(t, err, `the sandbox name "Dev" must have 1 to 63 lowercase letters`)
-		// runDagu adds the flags of the home after the arguments, which
-		// follow -- here.
-		_, _, err = h.runDagu(t, commands, "sandbox", "shell", "--dagu-home="+h.home, "--config="+h.config, "--", "ls")
-		assert.ErrorContains(t, err, "requires the name of the sandbox before the command")
-		assert.NoDirExists(t, filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev"),
-			"a command for a sandbox that does not exist makes no folder")
-	}
+	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls")
+	require.NoError(t, err)
+	assert.Equal(t, "No sandboxes\n", stdout)
+	stdout, _, err = h.runDagu(t, commands, "sandbox", "ls", "--json")
+	require.NoError(t, err)
+	assert.Equal(t, "[]\n", stdout)
+	_, _, err = h.runDagu(t, commands, "sandbox", "stop", "dev")
+	assert.EqualError(t, err, "stop sandbox dev"+of+": the sandbox does not exist")
+	_, _, err = h.runDagu(t, commands, "sandbox", "rm", "dev")
+	assert.EqualError(t, err, "delete sandbox dev"+of+": the sandbox does not exist")
+	_, _, err = h.runDagu(t, commands, "sandbox", "rm", "Dev")
+	assert.ErrorContains(t, err, `the sandbox name "Dev" must have 1 to 63 lowercase letters`)
+	// runDagu adds the flags of the home after the arguments, which
+	// follow -- here.
+	_, _, err = h.runDagu(t, commands, "sandbox", "shell", "--dagu-home="+h.home, "--config="+h.config, "--", "ls")
+	assert.ErrorContains(t, err, "requires the name of the sandbox before the command")
+	assert.NoDirExists(t, filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev"),
+		"a command for a sandbox that does not exist makes no folder")
 }
 
-// newSandboxesHome returns a home with experimental_sandbox on, and with
-// namespaces on if namespaces is set.
-func newSandboxesHome(t *testing.T, namespaces bool) namespacesHome {
+// newSandboxesHome returns a home with experimental_sandbox on.
+func newSandboxesHome(t *testing.T) namespacesHome {
 	t.Helper()
-	h := newNamespacesHome(t, namespaces)
+	h := newNamespacesHome(t)
 	content, err := os.ReadFile(h.config)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(h.config, append(content, "experimental_sandbox: true\n"...), 0o600))

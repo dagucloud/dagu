@@ -18,8 +18,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// migrateCommandName names the command group. It stays hidden while
-// namespaces are experimental.
+// migrateCommandName names the command group.
 const migrateCommandName = "migrate"
 
 // previewWidth is the width the preview wraps its text at.
@@ -31,21 +30,14 @@ func Migrate() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:          migrateCommandName,
 		Short:        "Preview the migration of a v2 install to namespaces",
-		Hidden:       true,
-		Args:         cobra.ArbitraryArgs,
+		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if _, err := namespacesConfig(c); err != nil {
-				return err
-			}
 			return c.Help()
 		},
 	}
 	registerFlag(cmd, configFlag)
 	registerFlag(cmd, daguHomeFlag)
-	hideHelp(cmd, namespacesOn, func(c *cobra.Command) error {
-		return unknownCommand(c, migrateCommandName)
-	})
 	cmd.AddCommand(migrateWorkspacesCommand())
 	return cmd
 }
@@ -53,8 +45,8 @@ func Migrate() *cobra.Command {
 func migrateWorkspacesCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "workspaces",
-		Short: "Show what the first start with namespaces on does to this install",
-		Long: `Show what the first start with namespaces on does to this install: the namespace
+		Short: "Show what the first v3.0 start does to this install",
+		Long: `Show what the first v3.0 start does to this install: the namespace
 each workspace becomes, the DAG files that run in place, the paths of state that
 move, and each item that needs attention, with what to do about it.
 
@@ -71,17 +63,13 @@ attention, and non-zero only when it cannot read the install.`,
 	return cmd
 }
 
-// namespacesConfig loads the configuration of cmd as every other command does,
-// and refuses as for a command that does not exist while namespaces are off.
+// namespacesConfig loads the configuration of cmd as every other command does.
 // It opens no store, so it creates nothing and refuses no overlap of paths,
 // which the preview lists instead.
 func namespacesConfig(cmd *cobra.Command) (*config.Config, error) {
 	cfg, _, err := loadCommandConfig(cmd, nil)
 	if err != nil {
 		return nil, err
-	}
-	if !cfg.NamespacesEnabled {
-		return nil, unknownCommand(cmd, migrateCommandName)
 	}
 	if err := requireLocalContext(cmd, cfg); err != nil {
 		return nil, err
@@ -267,6 +255,7 @@ func ownSettings(p migration.ReportNamespace) string {
 		{p.ProfileDefaults, "profile default", "profile defaults"},
 		{p.NotificationRoutes, "notification route", "notification routes"},
 		{p.IncidentPolicies, "incident policy", "incident policies"},
+		{p.Views, "saved view", "saved views"},
 	} {
 		if setting.count > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", setting.count, plural(setting.count, setting.one, setting.many)))

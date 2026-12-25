@@ -3275,6 +3275,8 @@ func TestAgent_RuntimeConfigVarsUseRuntimeProfilePrecedence(t *testing.T) {
 	require.Equal(t, "dag-secret", vars["DAG_SECRET"])
 }
 
+// A run layers the namespace's profile defaults under the selected profile. A
+// DAG's workspace label adds no layer, as in a run that a command starts.
 func TestAgent_LayeredRuntimeProfiles(t *testing.T) {
 	t.Parallel()
 	th := test.Setup(t)
@@ -3339,15 +3341,15 @@ steps:
     output: RESPONSE`)
 
 	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{
-		ProfileStore: profileStore,
-		SecretStore:  secretStore,
-		ProfileName:  "prod",
+		ProfileStore:    profileStore,
+		SecretStore:     secretStore,
+		ProfileResolver: profilepkg.NewNamespaceResolver(profileStore, secretStore),
+		ProfileName:     "prod",
 	}))
 	dagAgent.RunSuccess(t)
 
 	outputs := dag.ReadOutputs(t)
-	require.Contains(t, outputs["response"], "global|workspace|selected|selected|*******")
-	require.NotContains(t, outputs["response"], "workspace-default-secret")
+	require.Equal(t, "global|global|selected|selected|", outputs["response"])
 
 	status := dagAgent.Status(th.Context)
 	require.Equal(t, "prod", status.ProfileName)
@@ -3356,14 +3358,8 @@ steps:
 		{Key: "GLOBAL_ONLY", Kind: "variable"},
 		{Key: "WORKSPACE_ONLY", Kind: "variable"},
 		{Key: "SHARED", Kind: "variable"},
-		{Key: "DEFAULT_TOKEN", Kind: "secret"},
 		{Key: "SELECTED_ONLY", Kind: "variable"},
 	}, status.ProfileEntries)
-
-	statusJSON, err := json.Marshal(status)
-	require.NoError(t, err)
-	require.NotContains(t, string(statusJSON), "workspace-default-secret")
-	require.Contains(t, string(statusJSON), "*******")
 }
 
 // The env secret provider reads runtime profile entries, both inherited
@@ -3720,10 +3716,12 @@ func TestAgent_DAGEnqueueQueuedChildRunsFromQueue(t *testing.T) {
 		}),
 	)
 
+	// The queued child runs in a process that reads the default namespace's
+	// profiles.
 	profileStore := file.NewProfileStore(
 		th.Context,
 		th.Config,
-		th.Backend.Collection(persis.CollectionProfiles),
+		file.NewNamespaceBackend(th.NamespacePaths).Collection(persis.CollectionProfiles),
 	)
 	prof, err := profilepkg.New(profilepkg.CreateInput{
 		Name:      "prod",
