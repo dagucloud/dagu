@@ -283,7 +283,8 @@ func TestStopCleanupDeadline(t *testing.T) {
 			go dagAgent.Signal(th.Context, os.Interrupt)
 			select {
 			case <-done:
-			case <-time.After(agentRunCompletionTimeout()):
+			// Far less than the 30 seconds that the steps pause.
+			case <-time.After(5 * time.Second):
 				t.Fatal("run exceeded its cleanup deadline")
 			}
 			dag.AssertLatestStatus(t, ir.Aborted)
