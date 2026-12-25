@@ -30,6 +30,10 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import {
+  useFollowAppBarRemoteNode,
+  useScopedRemoteNode,
+} from '@/contexts/RemoteNodeContext';
+import {
   type TerminalEnding,
   WebTerminal,
 } from '@/features/terminal/WebTerminal';
@@ -49,7 +53,7 @@ import {
   createRequestOf,
   isSandboxName,
   isSandboxOf,
-  SANDBOXES_PATH,
+  sandboxesPath,
   type SandboxTarget,
   useCreateSandbox,
 } from '../paths';
@@ -88,8 +92,8 @@ type TerminalSession = { id: number; image: string; ended: boolean };
 export default function SandboxPage(): React.ReactElement {
   const { name = '' } = useParams();
   const [searchParams] = useSearchParams();
-  const remoteNode =
-    React.useContext(AppBarContext).selectedRemoteNode || 'local';
+  useFollowAppBarRemoteNode();
+  const remoteNode = useScopedRemoteNode();
   const { enabled: namespacesOn, namespace: selected } = useNamespaces();
   const deletedNamespaceId = searchParams.get(DELETED_NAMESPACE_PARAM) ?? '';
   const linked = linkedNamespace(searchParams)?.trim() ?? '';
@@ -100,19 +104,17 @@ export default function SandboxPage(): React.ReactElement {
   return (
     <SandboxView
       key={[remoteNode, namespace, deletedNamespaceId, name].join('\0')}
-      target={{ name, namespace, deletedNamespaceId }}
-      remoteNode={remoteNode}
+      target={{ remoteNode, name, namespace, deletedNamespaceId }}
     />
   );
 }
 
 function SandboxView({
   target,
-  remoteNode,
 }: {
   target: SandboxTarget;
-  remoteNode: string;
 }): React.ReactElement {
+  const { remoteNode } = target;
   const { t, ts } = useI18n();
   const appBar = React.useContext(AppBarContext);
   const location = useLocation();
@@ -204,7 +206,7 @@ function SandboxView({
 
   const back = (
     <Link
-      to={SANDBOXES_PATH}
+      to={sandboxesPath(remoteNode)}
       className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
     >
       <ArrowLeft className="size-3" aria-hidden="true" />
@@ -236,7 +238,7 @@ function SandboxView({
               },
             { revalidate: true }
           );
-          navigate(SANDBOXES_PATH, { replace: true });
+          navigate(sandboxesPath(remoteNode), { replace: true });
         }}
       />
       {dialog && (
@@ -395,6 +397,7 @@ function sameSandbox(a: SandboxTarget, b: SandboxTarget): boolean {
   return (
     !a.deletedNamespaceId &&
     !b.deletedNamespaceId &&
+    a.remoteNode === b.remoteNode &&
     a.name === b.name &&
     a.namespace.toLowerCase() === b.namespace.toLowerCase()
   );

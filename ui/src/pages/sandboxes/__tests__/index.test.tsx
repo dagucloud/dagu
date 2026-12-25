@@ -168,7 +168,7 @@ describe('SandboxesPage', () => {
     const row = screen.getByText('dev').closest('tr') as HTMLElement;
     expect(within(row).getByRole('link', { name: 'dev' })).toHaveAttribute(
       'href',
-      '/sandboxes/dev'
+      '/sandboxes/dev?remoteNode=local'
     );
     expect(within(row).getByText('Running')).toBeVisible();
     expect(within(row).getByText('Kept')).toBeVisible();
@@ -276,12 +276,12 @@ describe('SandboxesPage', () => {
     expect(within(created!).queryByText('Deleted')).toBeNull();
     expect(within(created!).getByRole('link', { name: 'dev' })).toHaveAttribute(
       'href',
-      '/sandboxes/dev?namespace=team'
+      '/sandboxes/dev?remoteNode=local&namespace=team'
     );
     within(deleted!).getByText('Deleted');
     expect(within(deleted!).getByRole('link', { name: 'dev' })).toHaveAttribute(
       'href',
-      `/sandboxes/dev?deletedNamespace=${deletedNamespaceId}`
+      `/sandboxes/dev?remoteNode=local&deletedNamespace=${deletedNamespaceId}`
     );
     await userEvent.click(
       within(deleted!).getByRole('button', { name: 'Actions for dev' })
@@ -353,7 +353,7 @@ describe('SandboxesPage', () => {
     expect(
       await screen.findByRole('status', { name: 'location' })
     ).toHaveTextContent(
-      '/sandboxes/build {"createSandbox":{"image":"alpine:3"}}'
+      '/sandboxes/build?remoteNode=local {"createSandbox":{"image":"alpine:3"}}'
     );
   });
 
@@ -419,7 +419,7 @@ describe('SandboxesPage', () => {
       within(dialog).getByRole('link', { name: 'Open its page' })
     );
     expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
-      '/sandboxes/dev null'
+      '/sandboxes/dev?remoteNode=local null'
     );
   });
 

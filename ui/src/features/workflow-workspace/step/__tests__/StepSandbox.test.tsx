@@ -6,6 +6,7 @@ import userEvent from '@/test/userEvent';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NodeStatus, SandboxLimit, type components } from '@/api/v1/schema';
+import { AppBarContext } from '@/contexts/AppBarContext';
 import { RemoteNodeProvider } from '@/contexts/RemoteNodeContext';
 import { node } from '../../data/__tests__/fixtures';
 import { StepSandbox } from '../StepSandbox';
@@ -29,17 +30,24 @@ type NodeSandbox = components['schemas']['NodeSandbox'];
 
 const harness = { executorConfig: { type: 'harness', config: {} } };
 
+// Renders the step of a run of remoteNode, while the app bar selects
+// appBarNode.
 function renderSandbox(
   sandbox: NodeSandbox,
   status = NodeStatus.Success,
   step: Record<string, unknown> = {},
-  remoteNode = 'local'
+  remoteNode = 'local',
+  appBarNode = remoteNode
 ) {
   render(
     <MemoryRouter>
-      <RemoteNodeProvider remoteNode={remoteNode}>
-        <StepSandbox node={node('fix', status, { step })} sandbox={sandbox} />
-      </RemoteNodeProvider>
+      <AppBarContext.Provider
+        value={{ selectedRemoteNode: appBarNode } as never}
+      >
+        <RemoteNodeProvider remoteNode={remoteNode}>
+          <StepSandbox node={node('fix', status, { step })} sandbox={sandbox} />
+        </RemoteNodeProvider>
+      </AppBarContext.Provider>
     </MemoryRouter>
   );
 }
@@ -82,12 +90,23 @@ describe('StepSandbox', () => {
     expect(screen.getByText('10.0.0.6:443')).toBeVisible();
   });
 
-  it('links an admin to the sandbox of a failed harness step', () => {
-    renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness);
+  // A sandbox of the same name on the node that the app bar selects is
+  // another sandbox, on another host.
+  it('links an admin to the sandbox of a failed harness step on the node of the run', () => {
+    renderSandbox(
+      { name: 'dev' },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'edge-1'
+    );
 
     expect(
       screen.getByRole('link', { name: 'Open the sandbox to sign in' })
-    ).toHaveAttribute('href', '/sandboxes/dev?namespace=payments');
+    ).toHaveAttribute(
+      'href',
+      '/sandboxes/dev?remoteNode=local&namespace=payments'
+    );
   });
 
   it('gives the command of the shell for a run of a remote node', () => {

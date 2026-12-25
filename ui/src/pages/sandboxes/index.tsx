@@ -31,6 +31,10 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
+import {
+  useFollowAppBarRemoteNode,
+  useScopedRemoteNode,
+} from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
@@ -56,15 +60,16 @@ export const FIRST_SANDBOX_YAML = `steps:
     run: node --version`;
 
 /**
- * Lists the named sandboxes of the host of this server, with what the host
- * lacks to run one, and makes, stops, and deletes them. It reads them when
+ * Lists the named sandboxes of the host of a node, with what the host lacks
+ * to run one, and makes, stops, and deletes them. It reads them when
  * it opens, when the user refreshes, and after a stop or a deletion, and
  * never polls.
  */
 export default function SandboxesPage(): React.ReactElement {
   const { t, ts } = useI18n();
   const appBar = React.useContext(AppBarContext);
-  const remoteNode = appBar.selectedRemoteNode || 'local';
+  useFollowAppBarRemoteNode();
+  const remoteNode = useScopedRemoteNode();
   const createSandbox = useCreateSandbox();
   const { enabled: namespacesOn, namespace: selected } = useNamespaces();
   const isAdmin = useIsAdmin();
@@ -224,7 +229,7 @@ function SandboxRow({
             aria-hidden="true"
           />
           <Link
-            to={sandboxPath(targetOf(sandbox, namespacesOn))}
+            to={sandboxPath(targetOf(sandbox, remoteNode, namespacesOn))}
             className="break-words font-mono font-medium text-primary hover:underline"
           >
             {sandbox.name}

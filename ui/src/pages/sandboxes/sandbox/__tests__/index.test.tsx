@@ -201,10 +201,10 @@ function renderPage(
       />
     </Routes>
   );
-  render(
+  const tree = (node: string) => (
     <MemoryRouter initialEntries={[entry]}>
       <AppBarContext.Provider
-        value={{ setTitle: vi.fn(), selectedRemoteNode: remoteNode } as never}
+        value={{ setTitle: vi.fn(), selectedRemoteNode: node } as never}
       >
         {namespaces ? (
           <NamespaceContext.Provider
@@ -218,6 +218,17 @@ function renderPage(
       </AppBarContext.Provider>
     </MemoryRouter>
   );
+  const view = render(tree(remoteNode));
+  // Picks another node in the app bar.
+  return { selectNode: (node: string) => view.rerender(tree(node)) };
+}
+
+// The node of the last read of the sandboxes.
+function listedNode(): unknown {
+  const calls = useQueryMock.mock.calls.filter(
+    (call: unknown[]) => call[0] === '/sandboxes'
+  );
+  return calls[calls.length - 1]?.[1]?.params?.query?.remoteNode;
 }
 
 // Shows the state of the history entry, which a reload opens again.
@@ -475,6 +486,28 @@ describe('SandboxPage', () => {
     expect(screen.getAllByText('edge-1')[0]?.parentElement).toHaveTextContent(
       'The web terminal opens shells on this server, not on edge-1. On the host of edge-1, run:'
     );
+  });
+
+  // A link names the node of its sandbox, as from a run of this server
+  // while the app bar selects another node. Picking a node in the app bar
+  // after that is newer than the link.
+  it('shows the sandbox of the node that its address names', async () => {
+    answer([sandbox('dev')]);
+    const { selectNode } = renderPage('/sandboxes/dev?remoteNode=local', {
+      remoteNode: 'edge-1',
+    });
+
+    expect(listedNode()).toBe('local');
+    expect(screen.getByRole('button', { name: 'Open terminal' })).toBeVisible();
+    expect(
+      screen.getByRole('link', { name: 'Back to sandboxes' })
+    ).toHaveAttribute('href', '/sandboxes?remoteNode=local');
+
+    act(() => selectNode('edge-2'));
+
+    await waitFor(() => expect(listedNode()).toBe('edge-2'));
+    expect(screen.queryByRole('button', { name: 'Open terminal' })).toBeNull();
+    expect(screen.getByText('dagu sandbox shell dev')).toBeVisible();
   });
 
   // A step may make the sandbox while the person fills in the dialog.

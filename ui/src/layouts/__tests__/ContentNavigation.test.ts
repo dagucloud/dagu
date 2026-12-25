@@ -172,13 +172,14 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  // A sandbox of the same name in another namespace is another sandbox.
-  it('places a sandbox under the sandboxes, with its namespace', () => {
+  // A sandbox of the same name on another node or in another namespace is
+  // another sandbox.
+  it('places a sandbox under the sandboxes of its node, with its namespace', () => {
     expect(
       getBreadcrumbItems(
         '/sandboxes/dev',
         undefined,
-        '?namespace=team',
+        '?remoteNode=edge&namespace=team',
         false,
         true,
         true,
@@ -186,8 +187,8 @@ describe('getBreadcrumbItems', () => {
       )
     ).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Sandboxes', to: '/sandboxes' },
-      { label: 'dev', to: '/sandboxes/dev?namespace=team' },
+      { label: 'Sandboxes', to: '/sandboxes?remoteNode=edge' },
+      { label: 'dev', to: '/sandboxes/dev?remoteNode=edge&namespace=team' },
     ]);
   });
 

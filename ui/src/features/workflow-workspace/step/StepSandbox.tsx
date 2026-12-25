@@ -123,9 +123,9 @@ function RefusedList({ refused }: { refused: string[] }) {
 }
 
 /**
- * Links to the page of the sandbox, whose terminal signs the CLI in. A run
- * of a remote node has its sandbox on the host of that node, where the
- * command of the shell opens it instead.
+ * Links to the page of the sandbox on the node of the run, whose terminal
+ * signs the CLI in. A run of a remote node has its sandbox on the host of
+ * that node, where the command of the shell opens it instead.
  */
 function SandboxSignIn({ name }: { name: string }) {
   const { ts } = useI18n();
@@ -147,7 +147,14 @@ function SandboxSignIn({ name }: { name: string }) {
   return (
     <div className="pt-1">
       <Button asChild variant="outline" size="xs">
-        <Link to={sandboxPath({ name, namespace, deletedNamespaceId: '' })}>
+        <Link
+          to={sandboxPath({
+            remoteNode,
+            name,
+            namespace,
+            deletedNamespaceId: '',
+          })}
+        >
           <Box aria-hidden="true" />
           {ts('Open the sandbox to sign in')}
         </Link>

@@ -79,6 +79,7 @@ export function NewSandboxDialog({
   const imageId = React.useId();
 
   const target: SandboxTarget = {
+    remoteNode,
     name,
     namespace: namespacesOn ? namespace : '',
     deletedNamespaceId: '',

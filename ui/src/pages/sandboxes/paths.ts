@@ -9,7 +9,7 @@ import { DELETED_NAMESPACE_PARAM, namespaceLink } from '@/lib/namespace';
 
 type Sandbox = components['schemas']['Sandbox'];
 
-export const SANDBOXES_PATH = '/sandboxes';
+const SANDBOXES_PATH = '/sandboxes';
 
 // The names of sandboxes (Spec 117, "The Field sandbox").
 const SANDBOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -21,6 +21,8 @@ export function isSandboxName(name: string): boolean {
 
 /** The named sandbox that a page shows. */
 export type SandboxTarget = {
+  /** The node on whose host the sandbox is. */
+  remoteNode: string;
   name: string;
   /** The namespace that exists; empty while namespaces are off. */
   namespace: string;
@@ -28,34 +30,45 @@ export type SandboxTarget = {
   deletedNamespaceId: string;
 };
 
+/** The list of the sandboxes of remoteNode. */
+export function sandboxesPath(remoteNode: string): string {
+  return `${SANDBOXES_PATH}?${new URLSearchParams({ remoteNode })}`;
+}
+
 /**
- * The page of the sandbox of target. Its address names the namespace, so
- * that it never opens the sandbox of the same name in another one.
+ * The page of the sandbox of target. Its address names the node and the
+ * namespace, so that it never opens the sandbox of the same name on
+ * another node or in another namespace. The node is named even when local,
+ * as the app bar may pick another.
  */
 export function sandboxPath(target: SandboxTarget): string {
   const path = `${SANDBOXES_PATH}/${encodeURIComponent(target.name)}`;
+  const query = new URLSearchParams({ remoteNode: target.remoteNode });
   if (target.deletedNamespaceId) {
-    const query = new URLSearchParams({
-      [DELETED_NAMESPACE_PARAM]: target.deletedNamespaceId,
-    });
+    query.set(DELETED_NAMESPACE_PARAM, target.deletedNamespaceId);
     return `${path}?${query}`;
   }
-  return namespaceLink(path, target.namespace);
+  return namespaceLink(`${path}?${query}`, target.namespace);
 }
 
-/** The target of the page of sandbox, as the list of the API names it. */
+/**
+ * The target of the page of sandbox, as the list of the sandboxes of
+ * remoteNode names it.
+ */
 export function targetOf(
   sandbox: Sandbox,
+  remoteNode: string,
   namespacesOn: boolean
 ): SandboxTarget {
   return {
+    remoteNode,
     name: sandbox.name,
     namespace: namespacesOn ? sandbox.namespace : '',
     deletedNamespaceId: sandbox.deletedNamespaceId ?? '',
   };
 }
 
-/** Whether sandbox, of the list of the API, is the one of target. */
+/** Whether sandbox, of the list of the node of target, is the one of target. */
 export function isSandboxOf(sandbox: Sandbox, target: SandboxTarget): boolean {
   if (sandbox.name !== target.name) return false;
   if (target.deletedNamespaceId) {
