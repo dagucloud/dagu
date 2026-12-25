@@ -1859,7 +1859,7 @@ func (cli *clientImpl) ringRun(ctx context.Context, scope dispatch.NamespaceScop
 	}
 	// Each coordinator can be the one that gets the heartbeats of the run.
 	var failure error
-	var reached, taken, refused bool
+	var taken, refused bool
 	for _, member := range members {
 		callCtx, cancel := context.WithTimeout(ctx, ringTimeout)
 		var resp *coordinatorv1.GetDAGRunStatusResponse
@@ -1872,7 +1872,6 @@ func (cli *clientImpl) ringRun(ctx context.Context, scope dispatch.NamespaceScop
 			failure = moreTelling(failure, err)
 			continue
 		}
-		reached = true
 		switch resp.GetCommandSupport() {
 		case coordinatorv1.CommandSupport_COMMAND_SUPPORT_TAKEN:
 			taken = true
@@ -1882,10 +1881,13 @@ func (cli *clientImpl) ringRun(ctx context.Context, scope dispatch.NamespaceScop
 		}
 	}
 	switch {
-	case refused && !taken:
-		return dagrun.ErrCommandUnsupported
-	case !reached:
+	case taken:
+		return nil
+	case failure != nil:
+		// The one that did not answer may have passed the command on already.
 		return fmt.Errorf("ring the DAG-run: %w", failure)
+	case refused:
+		return dagrun.ErrCommandUnsupported
 	}
 	return nil
 }
