@@ -4,19 +4,44 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 )
 
-const retryScanInterval = 30 * time.Second
+// Between full scans, DAG-run events tell which runs to read: a scan adds
+// each top-level run that an event says failed to the scanner's list, and
+// reads a listed run only once its retry is due. The full scan, at start
+// and every retryFullScanInterval, replaces the list with what it finds, so
+// a run that no event announced, such as one whose events go to another
+// event store, waits for it. Without events, or while the list cannot be
+// kept, every scan is a full scan.
+//
+// A listed run is judged from its latest stored status before its retry is
+// queued, so the list is only a hint.
+
+const (
+	retryScanInterval = 30 * time.Second
+	// retryFullScanInterval is how often a scan lists every retry candidate
+	// while events are followed. It also bounds how long a run stays listed
+	// while its failed status cannot be read, and how soon a scanner that
+	// stopped following events tries again.
+	retryFullScanInterval = 10 * time.Minute
+	// retryListLimit bounds the runs in the list. Above it, every scan lists
+	// every candidate until a full scan finds fewer.
+	retryListLimit = 10000
+)
 
 type retryDecision struct {
 	enqueue       bool
@@ -46,6 +71,36 @@ type RetryScanner struct {
 	isDisabled  IsDisabledFunc
 	retryWindow time.Duration
 	clock       Clock
+
+	// events is nil when the event store is disabled.
+	events dagRunEventReader
+	// awaiting lists the runs that await an automatic retry while events
+	// are followed. It is nil while every scan lists every candidate.
+	awaiting map[ir.DAGRunRef]retryEntry
+	// cursor is where the next event read starts while awaiting is set.
+	cursor eventstore.DAGRunCursor
+	// fullScanAt is when the next scan lists every candidate.
+	fullScanAt time.Time
+	// followAt is when a full scan may follow events again after the
+	// scanner stopped following them.
+	followAt time.Time
+	// stopped is set once the scanner logged that it stopped following
+	// events, until it follows them again.
+	stopped bool
+	// listLimit bounds awaiting; it is retryListLimit outside tests.
+	listLimit int
+}
+
+// retryEntry is a listed run: what identifies it beyond its DAG-run ref, and
+// when it is read next.
+type retryEntry struct {
+	// attemptID is the attempt that the event or the full scan saw fail.
+	attemptID string
+	// due is when the run is read again.
+	due time.Time
+	// unseenSince is when a read first found no failed status of attemptID,
+	// which a network file system can show late. It is zero otherwise.
+	unseenSince time.Time
 }
 
 func NewRetryScanner(
@@ -67,6 +122,7 @@ func NewRetryScanner(
 		isSuspended:      isSuspended,
 		retryWindow:      retryWindow,
 		clock:            clock,
+		listLimit:        retryListLimit,
 	}, nil
 }
 
@@ -147,37 +203,219 @@ func (s *RetryScanner) scan(ctx context.Context) error {
 	now := s.clock().UTC()
 	from := persis.NewUTC(now.Add(-s.retryWindow))
 
+	if s.awaiting != nil && now.Before(s.fullScanAt) {
+		switch err := s.readEvents(ctx, now); {
+		case err != nil:
+			s.stopFollowing(ctx, now, "failed to read DAG-run events", err)
+		case len(s.awaiting) > s.listLimit:
+			s.stopFollowing(ctx, now, "too many runs await a retry", nil)
+		default:
+			s.retryDue(ctx, now, from)
+			return nil
+		}
+	}
+	return s.fullScan(ctx, now, from)
+}
+
+// fullScan lists every retry candidate and queues the retries that are due.
+// While events are followed, what it lists replaces the list of runs that
+// await a retry, and the next scan reads the events recorded since the
+// full scan began.
+func (s *RetryScanner) fullScan(ctx context.Context, now time.Time, from persis.TimeInUTC) error {
+	cursor, follow := s.cursor, s.awaiting != nil
+	if !follow && s.events != nil && !now.Before(s.followAt) {
+		head, err := s.events.DAGRunHeadCursor(ctx)
+		if err != nil {
+			s.stopFollowing(ctx, now, "failed to read the DAG-run event cursor", err)
+		} else {
+			cursor, follow = head, true
+		}
+	}
+
 	failedRuns, err := s.listFailedRuns(ctx, from)
 	if err != nil {
 		return err
 	}
 
+	var awaiting map[ir.DAGRunRef]retryEntry
+	if follow {
+		awaiting = s.unseenRuns(now)
+	}
 	for _, listed := range failedRuns {
 		if listed == nil {
 			continue
 		}
-		if err := s.processFailedRun(ctx, listed, now); err != nil {
-			logger.Error(ctx, "Retry scanner failed to process DAG run",
-				tag.DAG(listed.Name),
-				tag.RunID(listed.DAGRunID),
-				tag.Error(err),
-			)
+		due, err := s.processFailedRun(ctx, listed, now)
+		if err != nil {
+			logRetryError(ctx, listed.DAGRun(), err)
+		}
+		if awaiting == nil {
+			continue
+		}
+		if due.IsZero() {
+			delete(awaiting, listed.DAGRun())
+			continue
+		}
+		awaiting[listed.DAGRun()] = retryEntry{attemptID: listed.AttemptID, due: due}
+		if len(awaiting) > s.listLimit {
+			awaiting = nil
+			s.stopFollowing(ctx, now, "too many runs await a retry", nil)
 		}
 	}
+	if awaiting == nil {
+		s.awaiting = nil
+		return nil
+	}
+	if s.stopped {
+		s.stopped = false
+		logger.Info(ctx, "Retry scanner follows DAG-run events again")
+	}
+	s.awaiting, s.cursor, s.fullScanAt = awaiting, cursor, now.Add(retryFullScanInterval)
 	return nil
+}
+
+// unseenRuns returns the listed runs whose failed status could not be read
+// yet, which the full scan cannot list either, for at most
+// retryFullScanInterval after the first read that missed it.
+func (s *RetryScanner) unseenRuns(now time.Time) map[ir.DAGRunRef]retryEntry {
+	unseen := make(map[ir.DAGRunRef]retryEntry)
+	for ref, entry := range s.awaiting {
+		if !entry.unseenSince.IsZero() && now.Sub(entry.unseenSince) < retryFullScanInterval {
+			unseen[ref] = entry
+		}
+	}
+	return unseen
+}
+
+// stopFollowing drops the list, so that every scan lists every candidate
+// until a full scan follows events again, no sooner than
+// retryFullScanInterval from now. The change is logged once.
+func (s *RetryScanner) stopFollowing(ctx context.Context, now time.Time, reason string, err error) {
+	s.awaiting = nil
+	s.followAt = now.Add(retryFullScanInterval)
+	if s.stopped {
+		return
+	}
+	s.stopped = true
+	attrs := []slog.Attr{slog.String("reason", reason)}
+	if err != nil {
+		attrs = append(attrs, tag.Error(err))
+	}
+	logger.Warn(ctx, "Retry scanner lists every retry candidate at every scan", attrs...)
+}
+
+// readEvents lists each top-level run that an event recorded since the last
+// read says failed, due at once: the event does not tell when its retry is
+// due.
+func (s *RetryScanner) readEvents(ctx context.Context, now time.Time) error {
+	events, cursor, err := s.events.ReadDAGRunEvents(ctx, s.cursor)
+	if err != nil {
+		return err
+	}
+	s.cursor = cursor
+	for _, event := range events {
+		if event.Status != ir.Failed.String() || event.DAGName == "" || event.DAGRunID == "" {
+			continue
+		}
+		if snapshot, err := eventstore.DAGRunSnapshotFromEvent(event); err == nil && !snapshot.Parent.DAGRunRef().Zero() {
+			continue
+		}
+		ref := ir.NewDAGRunRef(event.DAGName, event.DAGRunID)
+		if entry, ok := s.awaiting[ref]; ok && entry.attemptID == event.AttemptID {
+			continue
+		}
+		s.awaiting[ref] = retryEntry{attemptID: event.AttemptID, due: now}
+	}
+	return nil
+}
+
+// retryDue reads each listed run whose retry is due, oldest first, and
+// queues the retry while the run still awaits it.
+func (s *RetryScanner) retryDue(ctx context.Context, now time.Time, from persis.TimeInUTC) {
+	var due []ir.DAGRunRef
+	for ref, entry := range s.awaiting {
+		if !entry.due.After(now) {
+			due = append(due, ref)
+		}
+	}
+	slices.SortFunc(due, func(a, b ir.DAGRunRef) int {
+		return cmp.Or(s.awaiting[a].due.Compare(s.awaiting[b].due), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+	for _, ref := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		if entry, ok := s.retryListed(ctx, ref, s.awaiting[ref], now, from); ok {
+			s.awaiting[ref] = entry
+		} else {
+			delete(s.awaiting, ref)
+		}
+	}
+}
+
+// retryListed judges the listed run ref from its latest stored status, and
+// queues its retry when it is due. It returns the entry to keep, and false
+// once the run awaits no automatic retry.
+func (s *RetryScanner) retryListed(ctx context.Context, ref ir.DAGRunRef, entry retryEntry, now time.Time, from persis.TimeInUTC) (retryEntry, bool) {
+	status, err := s.dagRunRepository.LatestRetryStatus(ctx, ref, from)
+	switch {
+	case errors.Is(err, dagrun.ErrDAGRunIDNotFound):
+		return entry, false
+	case errors.Is(err, dagrun.ErrNoStatusData):
+		return entry.unseen(now)
+	case err != nil:
+		logRetryError(ctx, ref, err)
+		entry.due = now
+		return entry, true
+	case status == nil:
+		// A dequeue left the run no automatic retry.
+		return entry, false
+	case status.Status != ir.Failed:
+		if status.AttemptID == entry.attemptID && !status.Status.IsTerminal() {
+			return entry.unseen(now)
+		}
+		return entry, false
+	}
+	due, err := s.processFailedRun(ctx, status, now)
+	if err != nil {
+		logRetryError(ctx, ref, err)
+	}
+	return retryEntry{attemptID: status.AttemptID, due: due}, !due.IsZero()
+}
+
+// unseen keeps the entry, read again at the next scan, while its failed
+// status cannot be read, for at most retryFullScanInterval.
+func (e retryEntry) unseen(now time.Time) (retryEntry, bool) {
+	if e.unseenSince.IsZero() {
+		e.unseenSince = now
+	}
+	e.due = now
+	return e, now.Sub(e.unseenSince) < retryFullScanInterval
+}
+
+func logRetryError(ctx context.Context, ref ir.DAGRunRef, err error) {
+	logger.Error(ctx, "Retry scanner failed to process DAG run",
+		tag.DAG(ref.Name),
+		tag.RunID(ref.ID),
+		tag.Error(err),
+	)
 }
 
 func (s *RetryScanner) listFailedRuns(ctx context.Context, from persis.TimeInUTC) ([]*ir.DAGRunStatus, error) {
 	return s.dagRunRepository.ListRetryCandidates(ctx, from)
 }
 
+// processFailedRun queues the retry of a failed run once it is due. It
+// returns when the run is read again: when its backoff ends, or now while
+// its retry is held or deferred. It returns zero once no automatic retry
+// follows the run, as once its retry is queued.
 func (s *RetryScanner) processFailedRun(
 	ctx context.Context,
 	listed *ir.DAGRunStatus,
 	now time.Time,
-) error {
+) (time.Time, error) {
 	if listed == nil {
-		return nil
+		return time.Time{}, nil
 	}
 	if metadata, ok := retryMetadataFromStatus(listed); ok {
 		return s.processFailedRunFromSummary(ctx, listed, metadata, now)
@@ -190,13 +428,13 @@ func (s *RetryScanner) processFailedRunFromSummary(
 	listed *ir.DAGRunStatus,
 	metadata dagRetryMetadata,
 	now time.Time,
-) error {
+) (time.Time, error) {
 	if !listed.Parent.Zero() {
-		return nil
+		return time.Time{}, nil
 	}
 	suspended, err := s.held(ctx, listed, nil)
 	if err != nil {
-		return err
+		return now, err
 	}
 	if suspended {
 		logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -204,7 +442,7 @@ func (s *RetryScanner) processFailedRunFromSummary(
 			tag.RunID(listed.DAGRunID),
 			slog.String("skip_reason", "dag_suspended"),
 		)
-		return nil
+		return now, nil
 	}
 
 	decision := s.evaluateRetryDecision(ctx, listed, metadata, now)
@@ -216,10 +454,10 @@ func (s *RetryScanner) processFailedRunFromSummary(
 				slog.String("skip_reason", decision.reason),
 			)
 		}
-		return nil
+		return decision.nextRetryAt, nil
 	}
 	if s.heldDisabled(ctx, listed, nil) {
-		return nil
+		return now, nil
 	}
 
 	queued, err := queuedomain.EnqueueRetry(ctx, s.dagRunRepository, s.queueStore, nil, listed, queuedomain.EnqueueRetryOptions{
@@ -233,7 +471,7 @@ func (s *RetryScanner) processFailedRunFromSummary(
 				tag.RunID(listed.DAGRunID),
 				slog.String("skip_reason", "retry_disabled"),
 			)
-			return nil
+			return time.Time{}, nil
 		}
 		if errors.Is(err, queuedomain.ErrAutoRetryUnsettled) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -241,7 +479,7 @@ func (s *RetryScanner) processFailedRunFromSummary(
 				tag.RunID(listed.DAGRunID),
 				slog.String("skip_reason", "unsettled_failure"),
 			)
-			return nil
+			return time.Time{}, nil
 		}
 		if errors.Is(err, queuedomain.ErrRetryStaleLatest) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -249,12 +487,12 @@ func (s *RetryScanner) processFailedRunFromSummary(
 				tag.RunID(listed.DAGRunID),
 				slog.String("skip_reason", "stale_latest"),
 			)
-			return nil
+			return time.Time{}, nil
 		}
-		return err
+		return now, err
 	}
 	if !queued {
-		return nil
+		return now, nil
 	}
 
 	logger.Info(ctx, "Retry scanner ensured DAG-level retry is queued",
@@ -263,38 +501,38 @@ func (s *RetryScanner) processFailedRunFromSummary(
 		slog.String("next_retry_at", decision.nextRetryAt.Format(time.RFC3339)),
 		slog.Duration("computed_delay", decision.computedDelay),
 	)
-	return nil
+	return time.Time{}, nil
 }
 
 func (s *RetryScanner) processFailedRunLegacy(
 	ctx context.Context,
 	listed *ir.DAGRunStatus,
 	now time.Time,
-) error {
+) (time.Time, error) {
 	ref := listed.DAGRun()
 	attempt, err := s.dagRunRepository.FindAttempt(ctx, ref)
 	if err != nil {
-		return err
+		return now, err
 	}
 
 	latestStatus, err := attempt.ReadStatus(ctx)
 	if err != nil {
-		return err
+		return now, err
 	}
 	if latestStatus.AttemptID != listed.AttemptID || latestStatus.Status != ir.Failed {
-		return nil
+		return time.Time{}, nil
 	}
 	if !latestStatus.Parent.Zero() {
-		return nil
+		return time.Time{}, nil
 	}
 
 	dagSnapshot, err := attempt.ReadDAG(ctx)
 	if err != nil {
-		return err
+		return now, err
 	}
 	suspended, err := s.held(ctx, latestStatus, dagSnapshot)
 	if err != nil {
-		return err
+		return now, err
 	}
 	if suspended {
 		logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -302,7 +540,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 			tag.RunID(latestStatus.DAGRunID),
 			slog.String("skip_reason", "dag_suspended"),
 		)
-		return nil
+		return now, nil
 	}
 
 	metadata, ok := retryMetadataFromDAG(dagSnapshot)
@@ -312,7 +550,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 			tag.RunID(latestStatus.DAGRunID),
 			slog.String("skip_reason", "retry_policy_missing"),
 		)
-		return nil
+		return time.Time{}, nil
 	}
 
 	decision := s.evaluateRetryDecision(ctx, latestStatus, metadata, now)
@@ -324,10 +562,10 @@ func (s *RetryScanner) processFailedRunLegacy(
 				slog.String("skip_reason", decision.reason),
 			)
 		}
-		return nil
+		return decision.nextRetryAt, nil
 	}
 	if s.heldDisabled(ctx, latestStatus, dagSnapshot) {
-		return nil
+		return now, nil
 	}
 
 	queued, err := queuedomain.EnqueueRetry(ctx, s.dagRunRepository, s.queueStore, dagSnapshot, latestStatus, queuedomain.EnqueueRetryOptions{
@@ -341,7 +579,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 				tag.RunID(latestStatus.DAGRunID),
 				slog.String("skip_reason", "retry_disabled"),
 			)
-			return nil
+			return time.Time{}, nil
 		}
 		if errors.Is(err, queuedomain.ErrAutoRetryUnsettled) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -349,7 +587,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 				tag.RunID(latestStatus.DAGRunID),
 				slog.String("skip_reason", "unsettled_failure"),
 			)
-			return nil
+			return time.Time{}, nil
 		}
 		if errors.Is(err, queuedomain.ErrRetryStaleLatest) {
 			logger.Debug(ctx, "Retry scanner skipped DAG run",
@@ -357,12 +595,12 @@ func (s *RetryScanner) processFailedRunLegacy(
 				tag.RunID(latestStatus.DAGRunID),
 				slog.String("skip_reason", "stale_latest"),
 			)
-			return nil
+			return time.Time{}, nil
 		}
-		return err
+		return now, err
 	}
 	if !queued {
-		return nil
+		return now, nil
 	}
 
 	logger.Info(ctx, "Retry scanner ensured DAG-level retry is queued",
@@ -371,7 +609,7 @@ func (s *RetryScanner) processFailedRunLegacy(
 		slog.String("next_retry_at", decision.nextRetryAt.Format(time.RFC3339)),
 		slog.Duration("computed_delay", decision.computedDelay),
 	)
-	return nil
+	return time.Time{}, nil
 }
 
 func (s *RetryScanner) evaluateRetryDecision(
