@@ -38,6 +38,7 @@ const unknownVisitor = "unknown"
 // tunnel.allowed_ips admits a client of the tunnel by the address that
 // Funnel tells, whatever headers it sends, refuses one whose address the
 // tunnel cannot tell, and governs no request on TCP, which ip_access does.
+// It replaces ip_access.allowed_ips for the tunnel.
 func TestTunnel_AllowedIPs(t *testing.T) {
 	t.Parallel()
 	server, tunnelAddr := startTunnelServer(t, func(cfg *config.Config) {
@@ -77,7 +78,7 @@ func TestTunnel_AllowedIPs(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
-// Without tunnel.allowed_ips, every client of the tunnel gets in, also one
+// Without an allowlist, every client of the tunnel gets in, also one
 // whose address the tunnel cannot tell.
 func TestTunnel_NoAllowedIPs(t *testing.T) {
 	t.Parallel()
@@ -86,6 +87,26 @@ func TestTunnel_NoAllowedIPs(t *testing.T) {
 	for _, from := range []string{"198.51.100.9:4567", unknownVisitor} {
 		resp := visit(t, visitor(t, tunnelAddr, from), http.MethodGet, "http://"+tunnelAddr+"/api/v1/health", nil, "")
 		assert.Equal(t, http.StatusOK, resp.StatusCode, from)
+	}
+}
+
+// Without tunnel.allowed_ips, ip_access.allowed_ips governs the clients of
+// the tunnel too, by the address that Funnel tells, so that no tunnel opens a
+// server that the list restricts.
+func TestTunnel_IPAccess(t *testing.T) {
+	t.Parallel()
+	_, tunnelAddr := startTunnelServer(t, func(cfg *config.Config) {
+		cfg.Server.IPAccess.AllowedIPs = []string{"127.0.0.1", "203.0.113.0/24"}
+		cfg.Server.IPAccess.TrustedProxies = []string{"127.0.0.1"}
+	})
+
+	for from, want := range map[string]int{
+		"203.0.113.7:4567":  http.StatusOK,
+		"198.51.100.9:4567": http.StatusForbidden,
+		unknownVisitor:      http.StatusForbidden,
+	} {
+		resp := visit(t, visitor(t, tunnelAddr, from), http.MethodGet, "http://"+tunnelAddr+"/api/v1/health", http.Header{"X-Forwarded-For": {"203.0.113.7"}}, "")
+		assert.Equal(t, want, resp.StatusCode, from)
 	}
 }
 

@@ -244,7 +244,7 @@ type TunnelConfig struct {
 	Enabled       bool
 	Tailscale     TailscaleTunnelConfig
 	AllowTerminal bool     // Shell of the host through the tunnel. Default: false
-	AllowedIPs    []string // Addresses and CIDR ranges of clients of the tunnel (empty = allow all)
+	AllowedIPs    []string // Clients of the tunnel, in place of ip_access.allowed_ips (empty = that list)
 	RateLimiting  TunnelRateLimitConfig
 }
 

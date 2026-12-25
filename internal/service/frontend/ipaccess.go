@@ -13,8 +13,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
 
-// ipAccessPolicy restricts the clients of the server by address: those of
-// the tunnel by tunnelIPs, and the others by allowedIPs and trustedProxies.
+// ipAccessPolicy restricts the clients of the server by address, with
+// allowedIPs and trustedProxies. For those of the tunnel, tunnelIPs replaces
+// allowedIPs unless it is empty.
 type ipAccessPolicy struct {
 	allowedIPs     []netip.Prefix
 	trustedProxies []netip.Prefix
@@ -85,11 +86,16 @@ func (p *ipAccessPolicy) middleware(next http.Handler) http.Handler {
 }
 
 // admits reports whether the client of r may reach the server. A client of
-// the tunnel is judged by the address that the tunnel tells, refused when it
-// cannot tell one, and never by a header. An empty list admits every client.
+// the tunnel is judged by the address that the tunnel tells, never by a
+// header, and is refused when the tunnel cannot tell one. Without a list,
+// every client is admitted.
 func (p *ipAccessPolicy) admits(r *http.Request) bool {
 	if client, ok := auth.TunnelClient(r.Context()); ok {
-		return len(p.tunnelIPs) == 0 || client.IsValid() && prefixesContain(p.tunnelIPs, client.Addr())
+		allowed := p.tunnelIPs
+		if len(allowed) == 0 {
+			allowed = p.allowedIPs
+		}
+		return len(allowed) == 0 || client.IsValid() && prefixesContain(allowed, client.Addr())
 	}
 	if len(p.allowedIPs) == 0 {
 		return true

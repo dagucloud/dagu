@@ -917,7 +917,7 @@ The table lists the most common commands. The binary ships 36 in total, includin
 | `DAGU_CERT_FILE` | - | TLS certificate |
 | `DAGU_KEY_FILE` | - | TLS private key |
 | `DAGU_CORS_ALLOWED_ORIGINS` | - | Comma-separated list of allowed CORS origins (e.g. `https://app.example.com`). When unset, cross-origin browser access is disabled. Exact origins enable credentials. An explicit `*` allows every origin without credentials and emits a security warning. |
-| `DAGU_IP_ACCESS_ALLOWED_IPS` | - | Comma-separated IPv4/IPv6 addresses and CIDR ranges allowed to reach the HTTP server over TCP. Empty disables filtering. |
+| `DAGU_IP_ACCESS_ALLOWED_IPS` | - | Comma-separated IPv4/IPv6 addresses and CIDR ranges allowed to reach the HTTP server. Empty disables filtering. |
 | `DAGU_IP_ACCESS_TRUSTED_PROXIES` | - | Comma-separated proxy addresses and CIDR ranges permitted to supply forwarded client IP headers. |
 | `DAGU_PUBLIC_URL` | - | External Web UI URL, base path included, used in generated links, including notification and incident DAG-run links and A2A agent URLs |
 | `DAGU_SERVER_METRICS` | `private` | Metrics endpoint access: `private` or `public` |
@@ -926,8 +926,8 @@ The table lists the most common commands. The binary ships 36 in total, includin
 | `DAGU_ENV_PASSTHROUGH_PREFIXES` | - | Comma-separated env var prefixes forwarded to step execution |
 | `DAGU_DEBUG` | - | Enable debug mode |
 
-The equivalent YAML protects every HTTP route over TCP, including health,
-metrics, webhooks, SSE, terminal, and MCP:
+The equivalent YAML protects every HTTP route, including health, metrics,
+webhooks, SSE, terminal, and MCP:
 
 ```yaml
 ip_access:
@@ -945,13 +945,13 @@ set or append the verified client address. Keep trusted proxy ranges narrow.
 Proxy authentication (`auth.proxy`) accepts identity headers only from
 `trusted_proxies`, or only from loopback peers when the list is empty.
 
-Requests through the Tailscale tunnel (`dagu server --tunnel`) follow the
-`tunnel` settings instead of `ip_access`:
+Requests through the Tailscale tunnel (`dagu server --tunnel`) have settings
+of their own:
 
 ```yaml
 tunnel:
   enabled: true
-  allowed_ips:          # clients of the tunnel; empty allows all
+  allowed_ips:          # clients of the tunnel; empty: ip_access
     - 100.64.0.0/10
   rate_limiting:        # failed sign-ins per client of the tunnel
     enabled: true
@@ -963,8 +963,10 @@ tunnel:
 
 The client's address is the one the tunnel tells: the peer's tailnet address,
 or the visitor's under Funnel. Forwarding headers are dropped, so the access
-and audit logs show that address too. While `allowed_ips` is set, a client
-whose address the tunnel cannot tell is refused. `rate_limiting` counts failed
+and audit logs show that address too. A `tunnel.allowed_ips` that is not empty
+replaces `ip_access.allowed_ips` for the tunnel; otherwise that list applies
+to the tunnel as well. While a list applies, a client whose address the tunnel
+cannot tell is refused. `rate_limiting` counts failed
 sign-ins at the built-in login and requires `auth.mode: builtin`. Without
 `rate_limiting`, the server's own limit of five failed sign-ins in 15 minutes
 applies to each client of the tunnel. Basic authentication has no limit. The

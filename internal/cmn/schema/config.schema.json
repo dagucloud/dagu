@@ -322,12 +322,12 @@
     },
     "IPAccessDef": {
       "type": "object",
-      "description": "Client IP filtering of HTTP requests over TCP. Requests through the tunnel follow tunnel.allowed_ips instead.",
+      "description": "Client IP filtering of HTTP requests.",
       "additionalProperties": false,
       "properties": {
         "allowed_ips": {
           "type": "array",
-          "description": "IPv4 or IPv6 addresses and CIDR ranges allowed to reach the HTTP server over TCP. Empty disables filtering.",
+          "description": "IPv4 or IPv6 addresses and CIDR ranges allowed to reach the HTTP server. Empty disables filtering. For clients of the tunnel, a tunnel.allowed_ips that is not empty replaces this list.",
           "uniqueItems": true,
           "items": {
             "type": "string",
@@ -2202,7 +2202,7 @@
         },
         "allowed_ips": {
           "type": "array",
-          "description": "IPv4 or IPv6 addresses and CIDR ranges, as in ip_access.allowed_ips, of the clients allowed through the tunnel. Others get 403. The address is the one the tunnel tells: the peer's tailnet address, or the visitor's under Funnel; forwarding headers are ignored. A client whose address the tunnel cannot tell is refused while the list is set. Empty allows all.",
+          "description": "IPv4 or IPv6 addresses and CIDR ranges, as in ip_access.allowed_ips, of the clients allowed through the tunnel, in place of ip_access.allowed_ips. Others get 403. The address is the one the tunnel tells: the peer's tailnet address, or the visitor's under Funnel; forwarding headers are ignored. A client whose address the tunnel cannot tell is refused while a list applies. Empty leaves the tunnel to ip_access.allowed_ips.",
           "uniqueItems": true,
           "items": {
             "type": "string",
