@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
 
@@ -379,7 +380,7 @@ func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string,
 func measureRunList(response api.DAGRunsPageResponse) (int, uint64) {
 	var digest uint64
 	for _, run := range response.DagRuns {
-		digest += runDigest("", run.Name, run.DagRunId, run.Status, run.StartedAt, run.FinishedAt)
+		digest += runDigest("", run.Name, run.DagRunId, run.Status, digestTime(run.StartedAt), digestTime(run.FinishedAt))
 	}
 	return runListBytes(response.DagRuns), digest
 }
@@ -399,6 +400,17 @@ func measureActivityListing(listing activityListing) (int, uint64) {
 		}
 	}
 	return activityRunsBytes(listing.runs, listing.attention, listing.active), digest
+}
+
+// digestTime returns the instant of a run time in seconds, the precision of
+// the day index, so that a run digests alike whether the store read it from
+// the index or from its status file.
+func digestTime(value string) string {
+	parsed, err := stringutil.ParseTime(value)
+	if err != nil {
+		return value
+	}
+	return strconv.FormatInt(parsed.Unix(), 10)
 }
 
 // runDigest returns a digest of what reveals a change of a run, the run as a

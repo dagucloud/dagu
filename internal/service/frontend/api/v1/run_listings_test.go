@@ -16,6 +16,7 @@ import (
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -545,6 +546,49 @@ func TestLiveRunListReusesAfterALateRunEvent(t *testing.T) {
 	f.follow(30 * time.Second)
 	f.api.DAGRunsChanged(nil, true)
 
+	f.settle()
+	f.liveList("limit=100")
+	listed := f.runs.lists.Load()
+	f.liveList("limit=100")
+	assert.Equal(t, listed, f.runs.lists.Load(), "the runs were read again")
+}
+
+// The store reads a run from the day index or from its status file, which
+// give its times in other formats. A read in the other format is no change
+// of the run, so the reuse goes on.
+func TestLiveRunListReusesARunReadInAnotherFormat(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+	f.settle()
+	// The first read gives the times as a status file does, in milliseconds
+	// and the zone of the host; later reads give them as the day index does.
+	var indexed atomic.Bool
+	asStatusFile := func(value string) string {
+		parsed, err := stringutil.ParseTime(value)
+		require.NoError(t, err)
+		return stringutil.FormatTime(parsed.Add(250 * time.Millisecond).In(time.FixedZone("UTC+9", 9*60*60)))
+	}
+	f.runs.read = func(_ context.Context, _ bool, statuses []*ir.DAGRunStatus) []*ir.DAGRunStatus {
+		if indexed.Load() {
+			return statuses
+		}
+		read := make([]*ir.DAGRunStatus, 0, len(statuses))
+		for _, status := range statuses {
+			fromFile := *status
+			fromFile.StartedAt, fromFile.FinishedAt = asStatusFile(status.StartedAt), asStatusFile(status.FinishedAt)
+			read = append(read, &fromFile)
+		}
+		return read
+	}
+	readAt := f.clock
+	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+
+	indexed.Store(true)
+	for f.clock.Before(readAt.Add(runListingMaxAge)) {
+		f.follow(30 * time.Second)
+		f.liveList("limit=100")
+	}
 	f.settle()
 	f.liveList("limit=100")
 	listed := f.runs.lists.Load()
