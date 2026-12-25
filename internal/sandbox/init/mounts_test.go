@@ -405,6 +405,71 @@ func TestExcludedAfterEnd(t *testing.T) {
 	}
 }
 
+// TestExcludedHeldOutside checks that a process outside the view of a
+// command, which holds the working directory of the command, finds the
+// folder of the sandbox at an excluded path also once the view ended, and
+// not the host's. The process holds the folder as one that the command left
+// in a user and mount namespace of its own does.
+func TestExcludedHeldOutside(t *testing.T) {
+	if !inPrivateMounts(t) {
+		return
+	}
+	root := fileSystem(t)
+	s, host := hiddenShares(t, filepath.Join(root, "shares"))
+	require.NoError(t, os.MkdirAll(host("1/node_modules"), 0o755))
+	require.NoError(t, os.WriteFile(host("1/node_modules/host"), nil, 0o600))
+	work := filepath.Join(root, "work")
+	sleep, err := exec.LookPath("sleep")
+	require.NoError(t, err)
+	var p *proc
+	var viewNS string
+	v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, work, []string{"node_modules"}, func() error {
+		var err error
+		if viewNS, err = os.Readlink("/proc/thread-self/ns/mnt"); err != nil {
+			return err
+		}
+		held, err := os.Open(work)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = held.Close() }()
+		p, err = testServer.procs.start(func() (int, error) {
+			return syscall.ForkExec(sleep, []string{"sleep", "1000"}, &syscall.ProcAttr{
+				Files: []uintptr{0, 1, 2, held.Fd()},
+				Sys:   &syscall.SysProcAttr{Setpgid: true, Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS},
+			})
+		})
+		return err
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		testServer.procs.signal(p, syscall.SIGKILL)
+		<-p.exited
+	})
+	excluded := fmt.Sprintf("/proc/%d/fd/3/node_modules", p.pid)
+	require.NoError(t, os.WriteFile(filepath.Join(excluded, "sandbox"), nil, 0o600))
+
+	s.leave(v)
+	// The view ends with the last thread in it.
+	require.Eventually(t, func() bool { return !inNamespace(t, viewNS) }, 5*time.Second, 10*time.Millisecond)
+	assert.FileExists(t, filepath.Join(excluded, "sandbox"), "the process lost the folder of the sandbox")
+	assert.NoFileExists(t, filepath.Join(excluded, "host"), "the process finds the host's folder")
+}
+
+// inNamespace reports whether a thread of the process is in the mount
+// namespace ns, as /proc names it.
+func inNamespace(t *testing.T, ns string) bool {
+	t.Helper()
+	tasks, err := os.ReadDir("/proc/self/task")
+	require.NoError(t, err)
+	for _, task := range tasks {
+		if link, err := os.Readlink("/proc/self/task/" + task.Name() + "/ns/mnt"); err == nil && link == ns {
+			return true
+		}
+	}
+	return false
+}
+
 // TestSharesRemoved checks that a share of a folder or a file that the
 // host removed fails, and leaves nothing made for it.
 func TestSharesRemoved(t *testing.T) {

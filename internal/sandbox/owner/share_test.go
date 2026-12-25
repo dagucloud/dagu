@@ -158,6 +158,60 @@ func TestShareEnds(t *testing.T) {
 	assert.Equal(t, "held", mustSh(t, sb, "cat in", dir))
 }
 
+// TestExcludedHeldOutside checks that a process outside the mount
+// namespace of a command, which holds the working directory of the command,
+// finds the folder of the sandbox at an excluded path there, and not the
+// host's, also once no process is left in that namespace: a process that
+// the command left in a mount namespace of its own, and one of another step
+// that opened the folder through a process of the command.
+func TestExcludedHeldOutside(t *testing.T) {
+	requireHost(t)
+	dir, other := t.TempDir(), t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "node_modules"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "node_modules", "host-file"), nil, 0o600))
+	sb := open(t, named("excluded-held-outside"))
+	defer func() { _ = sb.Close() }()
+	// Another command uses dir meanwhile, so that the host still shares it:
+	// on macOS, what a process holds of a folder fails once it does not.
+	startSh(t, sb, "echo started; exec sleep 60", dir)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd, err := sb.Command(ctx, writable([]string{dir}), "/bin/sh", "-c",
+		"touch node_modules/sandbox-file && exec 3<. && "+
+			"setsid unshare -Urm sleep 60 </dev/null >/dev/null 2>&1 & "+
+			`while [ "$(readlink /proc/$!/ns/mnt)" = "$(readlink /proc/$$/ns/mnt)" ]; do sleep 0.1; done; `+
+			"echo $! $$ > pids; until [ -e opened ]; do sleep 0.1; done")
+	require.NoError(t, err)
+	var out bytes.Buffer
+	cmd.Env, cmd.Dir, cmd.Exclude, cmd.Stdout, cmd.Stderr = sb.Env(), dir, []string{"node_modules"}, &out, &out
+	require.NoError(t, cmd.Start())
+	var left, command string
+	eventually(t, 30*time.Second, func() bool {
+		pids, err := os.ReadFile(filepath.Join(dir, "pids"))
+		if err != nil {
+			return false
+		}
+		_, err = fmt.Sscan(string(pids), &left, &command)
+		return err == nil
+	}, "the command left its process")
+	startSh(t, sb, "exec 4</proc/"+command+"/cwd && echo $$ > pid && echo started && exec sleep 60", other)
+	pid, err := os.ReadFile(filepath.Join(other, "pid"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "opened"), nil, 0o600))
+	require.NoError(t, cmd.Wait(), out.String())
+
+	for name, held := range map[string]string{
+		"a process that the command left": "/proc/" + left + "/fd/3",
+		"a process of another step":       "/proc/" + strings.TrimSpace(string(pid)) + "/fd/4",
+	} {
+		// The sleep gives the mount namespace of the command time to end
+		// with its last thread, which init ends after the command.
+		assert.Equal(t, "sandbox-file", mustSh(t, sb, "sleep 1; ls "+held+"/node_modules"),
+			"%s finds another folder than the sandbox's at an excluded path", name)
+	}
+}
+
 // TestReadOnlyShareRenewed checks that a command sees the file that the
 // host puts in place of one of a read-only share while the command runs,
 // as Dagu renews the files of identities.
