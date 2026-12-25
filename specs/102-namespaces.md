@@ -395,8 +395,10 @@ The v3.0 Helm chart sets it.
 `paths.dag_state_dir`, `paths.webhooks_dir`, `paths.views_dir`, and
 `paths.event_store_dir` place stores that belong to a namespace. They tell
 migration where v2 kept that data, and the server does not use them.
-When `paths.queue_dir`, `paths.suspend_flags_dir`, or `paths.proc_dir` is
-set, the server logs a warning at startup.
+When `paths.queue_dir`, `paths.suspend_flags_dir`, `paths.proc_dir`, or
+`paths.event_store_dir` is set, the server logs a warning at startup. A Dagu
+Desktop profile records `paths.event_store_dir` even when nothing sets it, so
+the profile's value causes no warning.
 
 #### File Systems
 
@@ -2135,9 +2137,9 @@ The error names the conflict and how to fix it.
   start and names the paths.
 - When `<namespaces_dir>` and `<dags_dir>` are on different file systems, the
   server logs a warning.
-- When `paths.queue_dir`, `paths.suspend_flags_dir`, or `paths.proc_dir`
-  is set, the server logs a warning. It uses no path that only migration
-  reads. See
+- When `paths.queue_dir`, `paths.suspend_flags_dir`, `paths.proc_dir`, or
+  `paths.event_store_dir` is set, the server logs a warning. It uses no path
+  that only migration reads. See
   [Paths That Only Migration Reads](#paths-that-only-migration-reads).
 
 ### Migration
