@@ -12,7 +12,7 @@ import {
   base64ToBytes,
   binaryStringToBase64,
   stringToBase64,
-} from './encoding';
+} from '@/features/terminal/encoding';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { EmptyState } from '@/components/PageStates';

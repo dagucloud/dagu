@@ -3,7 +3,7 @@ import {
   base64ToBytes,
   binaryStringToBase64,
   stringToBase64,
-} from '@/pages/terminal/encoding';
+} from '../encoding';
 
 describe('terminal encoding helpers', () => {
   it('round-trips multi-byte UTF-8 output through base64ToBytes', () => {
