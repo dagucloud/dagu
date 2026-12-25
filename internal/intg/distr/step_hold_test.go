@@ -89,9 +89,11 @@ steps:
 	require.Equal(t, []string{"report", "deploy"}, ran())
 }
 
-// A run on a worker takes a retry of a failed step, a completed human task, a chat
-// message, and the end of a chat while a step of it runs. The steps that these let
-// start run beside that one, and the log of the retried step keeps both executions.
+// A run on a worker takes a retry of a failed step, a push back, a completed human
+// task, a chat message, and the end of a chat while a step of it runs. The steps that
+// these let start run beside that one, and the log of the retried step keeps both
+// executions. The retry and the push back of a call step each give its child run a new
+// attempt.
 func TestChangeStepsOfRunningRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -116,10 +118,17 @@ steps:
   - id: notify
     depends: migrate
     run: touch %[1]s/notified
+  - id: call
+    action: dag.run
+    with:
+      dag: child
   - id: review
+    depends: call
     action: human.task
     with:
       prompt: Review the change
+      push_back:
+        rewind_to: call
   - id: publish
     depends: review
     run: touch %[1]s/published
@@ -132,6 +141,11 @@ steps:
   - id: deploy
     depends: plan
     run: touch %[1]s/deployed
+---
+name: child
+steps:
+  - id: test
+    run: test -f %[1]s/fixed
 `, test.PosixQuote(dir), buildFakeClaude(t), t.TempDir()), withLabels(map[string]string{"type": "test-worker"}), withIsolatedWorker(), withCoordinatorEnabled(), withLogPersistence())
 	defer f.cleanup()
 
@@ -155,16 +169,36 @@ steps:
 		}, distrTestTimeout(20*time.Second), 50*time.Millisecond)
 		return stored
 	}
-	waitForSteps(map[string]ir.NodeStatus{"migrate": ir.NodeFailed, "review": ir.NodeWaiting, "plan": ir.NodeWaiting})
+	// attemptOfChild returns the attempt of the child run that ended with status.
+	attemptOfChild := func(stored ir.DAGRunStatus, status ir.Status) string {
+		t.Helper()
+		child := readDistributedSubAttemptStatus(t, f, run.DAGRun(), requireNodeByID(t, stored, "call").SubRuns[0].DAGRunID)
+		require.Equal(t, status, child.Status)
+		return child.AttemptID
+	}
+	stored := waitForSteps(map[string]ir.NodeStatus{"migrate": ir.NodeFailed, "call": ir.NodeFailed, "plan": ir.NodeWaiting})
+	failed := attemptOfChild(stored, ir.Failed)
 
 	touch("fixed")
-	root := &cobra.Command{Use: "root"}
-	root.AddCommand(cmd.Retry())
-	root.SetArgs(test.WithConfigFlag([]string{"retry", "--run-id=" + run.DAGRunID, "--step=migrate", run.Name}, f.coord.Config))
-	require.NoError(t, root.ExecuteContext(f.coord.Context))
+	for _, step := range []string{"migrate", "call"} {
+		root := &cobra.Command{Use: "root"}
+		root.AddCommand(cmd.Retry())
+		root.SetArgs(test.WithConfigFlag([]string{"retry", "--run-id=" + run.DAGRunID, "--step=" + step, run.Name}, f.coord.Config))
+		require.NoError(t, root.ExecuteContext(f.coord.Context))
+	}
+	retried := attemptOfChild(waitForSteps(map[string]ir.NodeStatus{"review": ir.NodeWaiting}), ir.Succeeded)
+	require.NotEqual(t, failed, retried)
+	f.runHumanTaskCommand("push-back", "--run-id="+run.DAGRunID, "--step=review")
+	require.Eventually(t, func() bool {
+		stored, err := f.latestStoredStatus()
+		require.NoError(t, err)
+		review := requireNodeByID(t, stored, "review")
+		return review.Status == ir.NodeWaiting && review.ApprovalIteration == 1
+	}, distrTestTimeout(20*time.Second), 50*time.Millisecond)
+	require.NotEqual(t, retried, attemptOfChild(stored, ir.Succeeded))
 	f.runHumanTaskCommand("complete", "--run-id="+run.DAGRunID, "--step=review")
 	f.runChatCommand("send", run.DAGRunID, "Ship it.")
-	stored := waitForSteps(map[string]ir.NodeStatus{
+	stored = waitForSteps(map[string]ir.NodeStatus{
 		"notify": ir.NodeSucceeded, "publish": ir.NodeSucceeded, "plan": ir.NodeWaiting,
 	})
 	migrate, err := stored.NodeByName("migrate")
@@ -180,5 +214,5 @@ steps:
 	ended := f.waitForStatus(ir.Succeeded, 20*time.Second)
 	f.assertWorkerID(ended, "worker-1")
 	require.Equal(t, run.AttemptID, ended.AttemptID)
-	require.Len(t, ended.Answers, 4)
+	require.Len(t, ended.Answers, 6)
 }
