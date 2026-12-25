@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,11 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// The test binary makes the stage of shares, as init does.
+	if slices.Equal(os.Args[1:], []string{stageArg}) {
+		holdStage()
+		return
+	}
 	// The process adopts the processes that a command leaves, as init does.
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 		fmt.Fprintln(os.Stderr, err)

@@ -53,7 +53,7 @@ func Release() *cobra.Command {
 		Long: `Release a step that dagu hold put on hold. If the DAG-run has not reached the
 step yet, it does not stop there. If the DAG-run waits only for the step, it
 resumes in the foreground, or is left to the scheduler when its queue is
-configured.`,
+configured or it runs on a worker.`,
 	})
 }
 

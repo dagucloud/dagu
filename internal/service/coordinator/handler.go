@@ -3806,7 +3806,8 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		unlock, _ := persis.LockRun(ctx, latestAttempt)
 		defer unlock()
 		var open []dagrun.Command
-		open, answered = loggedCommands(ctx, latestAttempt, dagRunStatus.Answers)
+		// What cannot be read does not keep the run from ending.
+		open, answered, _ = loggedCommands(ctx, latestAttempt, dagRunStatus.Answers)
 		if len(open) > 0 && req.GetAnswersCommands() {
 			commands, err := convert.CommandsToProto(dagRunStatus.AttemptKey, open)
 			if err != nil {
