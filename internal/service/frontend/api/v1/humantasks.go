@@ -252,6 +252,7 @@ func (a *API) humanTaskService() *humantask.Service {
 		DAGRunRepository: a.dagRunRepository,
 		QueueStore:       a.queueStore,
 		ProcRepository:   a.procRepository,
+		Owner:            &a.dagRunMgr,
 	}
 }
 

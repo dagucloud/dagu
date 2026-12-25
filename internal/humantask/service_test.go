@@ -203,7 +203,7 @@ func TestConcurrentAdmissionRecovery(t *testing.T) {
 		wg.Go(func() {
 			service := &Service{
 				DAGRunRepository: testutil.NewFileDAGRunRepository(history, persis.DAGRunRepositoryOptions{}),
-				QueueStore:       store.NewQueueStore(file.NewCollection(queueDir)), ProcRepository: serviceProcRepository{},
+				QueueStore:       store.NewQueueStore(file.NewCollection(queueDir)), ProcRepository: serviceProcRepository{}, Owner: serviceOwner{},
 			}
 			var result Result
 			var err error
@@ -313,6 +313,7 @@ func TestAdmissionProcessExit(t *testing.T) {
 		service := &Service{
 			DAGRunRepository: testutil.NewFileDAGRunRepository(filepath.Join(root, "history"), persis.DAGRunRepositoryOptions{}),
 			QueueStore:       store.NewQueueStore(&exitingQueueCollection{Collection: file.NewCollection(filepath.Join(root, "queue"))}),
+			Owner:            serviceOwner{},
 		}
 		_, err := service.Complete(t.Context(), CompleteRequest{
 			DAGName: "deploy", DAGRunID: "run-1", StepID: "review", Input: Input{Values: map[string]any{}},
@@ -898,6 +899,7 @@ func newServiceFixture(t *testing.T, form json.RawMessage) *serviceFixture {
 			DAGRunRepository: persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{}),
 			QueueStore:       queue,
 			ProcRepository:   serviceProcRepository{},
+			Owner:            serviceOwner{},
 			Now:              func() time.Time { return now },
 		},
 	}
@@ -1066,4 +1068,13 @@ func (s *serviceQueueStore) Enqueue(_ context.Context, _ string, _ queue.QueuePr
 	}
 	s.enqueued = append(s.enqueued, ref)
 	return nil
+}
+
+// serviceOwner is the owner of runs that no process runs.
+type serviceOwner struct{}
+
+func (serviceOwner) RingRun(context.Context, ir.DAGRunRef) error { return nil }
+
+func (serviceOwner) ResolveRootStatus(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus {
+	return status
 }

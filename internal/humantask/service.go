@@ -21,7 +21,7 @@ const (
 	defaultEnqueueTimeout = 30 * time.Second
 )
 
-var errCompletionAlreadyApplied = errors.New("human task completion already applied")
+var errAlreadyDecided = errors.New("human task already decided")
 
 // ErrorKind classifies failures that callers need to map to their transport.
 type ErrorKind string
@@ -78,6 +78,7 @@ type Service struct {
 	DAGRunRepository *persis.DAGRunRepository
 	QueueStore       queue.QueueStore
 	ProcRepository   processRepository
+	Owner            runOwner
 	Now              func() time.Time
 	SettleTimeout    time.Duration
 	PollInterval     time.Duration
@@ -86,6 +87,12 @@ type Service struct {
 
 type processRepository interface {
 	IsAttemptAlive(ctx context.Context, groupName string, dagRun ir.DAGRunRef, attemptID string) (bool, error)
+}
+
+// runOwner reaches the process of a running DAG-run.
+type runOwner interface {
+	RingRun(ctx context.Context, dagRun ir.DAGRunRef) error
+	ResolveRootStatus(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus
 }
 
 // CompleteRequest identifies one human task and its typed input.
@@ -110,6 +117,9 @@ type Result struct {
 	// when this request checked it, whether this request queued the resume or
 	// a concurrent request queued it first.
 	ResumeRequested bool
+	// Running reports that the run took the completion while it was running, and
+	// goes on.
+	Running bool
 }
 
 type target struct {
@@ -172,6 +182,99 @@ func (s *Service) loadTarget(ctx context.Context, dagName, dagRunID, stepID stri
 		return nil, errorf(ErrorInternal, "stored DAG-run identity %s does not match requested DAG-run %s", storedRef, ref)
 	}
 	return &target{dag: dag, status: status, ref: ref, stepID: stepID}, nil
+}
+
+// decide gives decision on behalf of by to the run of target, which can run, wait,
+// or be about to do either. It returns the status after it, and whether the
+// running run took it. check, which sees the task before that, ends decide with
+// its error and the status that the task has.
+func (s *Service) decide(
+	ctx context.Context, target *target, decision dagrun.Decision, by string, check func(*ir.Node) error,
+) (updated *ir.DAGRunStatus, running bool, err error) {
+	node, err := findNodeByID(target.status.Nodes, target.stepID)
+	if err != nil {
+		return nil, false, err
+	}
+	decided, err := s.DAGRunRepository.DecideStep(ctx, persis.StepDecision{
+		Decision: decision, Step: node.Step.Name, Actor: by, At: s.Now(),
+	}, persis.StepChange{
+		Find: func(ctx context.Context) (dagrun.Attempt, *ir.DAGRunStatus, error) {
+			attempt, latest, err := s.findDecidable(ctx, target, check)
+			if errors.Is(err, errAlreadyDecided) {
+				updated = latest
+			}
+			return attempt, latest, err
+		},
+		Ring: s.Owner.RingRun,
+		Parked: func(status *ir.DAGRunStatus, cmd dagrun.Command) (bool, error) {
+			latest, swapped, err := s.DAGRunRepository.CompareAndSwapLatestAttemptStatus(
+				ctx, target.ref, status.AttemptID, ir.Waiting,
+				func(latest *ir.DAGRunStatus) error {
+					_, err := cmd.Decide(latest)
+					return err
+				},
+				persis.DAGRunCompareAndSwapOptions{},
+			)
+			if _, refused := errors.AsType[dagrun.DecisionRefusal](err); refused {
+				return false, nil // Another look tells what the task is now.
+			}
+			if swapped {
+				updated = latest
+			}
+			return swapped, err
+		},
+	})
+	_, refused := errors.AsType[dagrun.DecisionRefusal](err)
+	switch {
+	case updated != nil:
+		return updated, false, err
+	case err == nil:
+		return decided, true, nil
+	case refused:
+		err = errorf(ErrorConflict, "human task step %q cannot be decided now: %v", target.stepID, err)
+	case errors.Is(err, dagrun.ErrCommandPending):
+		err = errorf(ErrorConflict, "DAG-run %s has not answered yet and may still do this, so check it before trying again", target.ref)
+	case errors.Is(err, dagrun.ErrCommandUnsupported):
+		err = notWaiting(target, ir.Running)
+	default:
+		err = classifyMutationError("failed to decide human task", err)
+	}
+	return nil, false, err
+}
+
+// findDecidable returns the latest attempt of the run of target and its settled
+// status, once check and the run allow to decide the task.
+func (s *Service) findDecidable(ctx context.Context, target *target, check func(*ir.Node) error) (dagrun.Attempt, *ir.DAGRunStatus, error) {
+	attempt, err := s.DAGRunRepository.FindAttempt(ctx, target.ref)
+	if err != nil {
+		return nil, nil, err
+	}
+	status, err := attempt.ReadStatusUncached(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	status = s.Owner.ResolveRootStatus(ctx, attempt, status)
+	if status, err = s.waitForCompletionReady(ctx, attempt, target.dag, status, target.stepID); err != nil {
+		return nil, nil, err
+	}
+	node, err := findNodeByID(status.Nodes, target.stepID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := check(node); err != nil {
+		return nil, status, err
+	}
+	if !persis.TakesDecisions(status) {
+		return nil, nil, notWaiting(target, status.Status)
+	}
+	if node.Status != ir.NodeWaiting {
+		return nil, nil, errorf(ErrorConflict, "human task step %q is not waiting (status: %s)", target.stepID, node.Status)
+	}
+	return attempt, status, nil
+}
+
+func notWaiting(target *target, status ir.Status) error {
+	return errorf(ErrorConflict, "DAG-run %s is not waiting (status: %s)", target.ref, status)
 }
 
 func (t *target) withStatus(status *ir.DAGRunStatus) *target {
