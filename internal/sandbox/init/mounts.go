@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 
@@ -28,25 +30,65 @@ import (
 // excludeRoot keeps the excluded folders of each working directory.
 const excludeRoot = "/.dagu/exclude"
 
+// stageArg is the argument with which init starts a copy of itself that
+// makes the stage, as shares describes, and ends once its input does.
+const stageArg = "stage"
+
+// slotName is the name of the folder of the stage in which init puts the
+// mounts of a view together.
+const slotName = "slot"
+
 // shares mounts the folders and files that the host shares with a command,
 // each at its path, in the view of the command: a mount namespace of its
 // own, in which it sees the shares of its session and no other. Once the
 // command ended, they are no longer at their paths, and init removes the
 // folders and files that it made as their mount points once no other view
-// needs them. Open files of a share stay usable.
+// needs them. A process that holds a folder or a file of a share keeps it,
+// with the excluded folders and the shares in it.
 //
 // Only init reaches the folder in which the host shares each under its
 // name. In the mount namespace of init, where a command without shares and
-// excluded folders runs, an empty folder covers it, and a view unmounts it.
-// No command undoes either, since none has CAP_SYS_ADMIN.
+// excluded folders runs, an empty folder covers it. No command undoes this,
+// since none has CAP_SYS_ADMIN.
+//
+// Init puts the mounts of a view together in the slot of the stage, a mount
+// namespace that a user namespace of its own owns, and makes the view as a
+// copy of the stage. When a process of another user namespace than the
+// owner of a mount namespace copies it, the kernel locks each mount of the
+// copy to the mount that it is on: it cannot be unmounted on its own, and
+// stays on that mount when that one is unmounted with MNT_DETACH, or ends
+// with the last process of its mount namespace. So no process reveals what
+// a locked mount covers. Init then mounts each share at its path in the
+// view, from the copy of the slot, with the locked mounts in it, L below:
+//
+//	stage                              view, a copy of the stage
+//	/.dagu/shares  an empty folder     /.dagu/shares  an empty folder   L
+//	  under it, slot                     under it, slot                 L
+//	    /work  share 1                     /work  share 1               L
+//	      node_modules  excluded             node_modules  excluded     L
+//	                                   /work  share 1
+//	                                     node_modules  excluded         L
+//
+// At the end, init unmounts each share at its path. A process that holds
+// a folder of the share, such as one that the command left in a mount
+// namespace of its own, keeps the folder of the sandbox at an excluded path
+// in it, and never finds the host's folder there.
 type shares struct {
 	// root is the folder in which the host shares each under its name.
 	root string
 	// keep is the folder in which the sandbox keeps the excluded folders of
 	// each working directory.
 	keep string
-	// fd is root, which hide opened before it covered it.
+	// stage is the mount namespace in which init puts the mounts of a view
+	// together.
+	stage int
+	// fd is root on the stage.
 	fd int
+	// slots is the folder on the stage, under the empty folder at root,
+	// that holds the slot.
+	slots int
+	// stageMu keeps one view at a time on the stage.
+	stageMu sync.Mutex
 	// mu guards made.
 	mu sync.Mutex
 	// made counts, for each folder and file that init made in its mount
@@ -68,29 +110,118 @@ func newView() *view {
 }
 
 func newShares(root, keep string) *shares {
-	return &shares{root: root, keep: keep, fd: -1, made: map[string]int{}}
+	return &shares{root: root, keep: keep, stage: -1, fd: -1, slots: -1, made: map[string]int{}}
 }
 
-// hide covers the folder of shares, in the mount namespace of init, with an
-// empty folder that no program can write to.
+// hide makes the stage, and covers the folder of shares, in the mount
+// namespace of init, with an empty folder that no program can write to.
 func (s *shares) hide() error {
+	stage, err := newStage()
+	if err != nil {
+		return fmt.Errorf("make the stage: %w", err)
+	}
+	s.stage = stage
+	if err := s.onStage(s.setStage); err != nil {
+		return fmt.Errorf("set the stage: %w", err)
+	}
 	fd, err := openDir(s.root, false)
 	if err != nil {
 		return err
 	}
+	defer closeFD(fd)
 	if err := coverEmpty(fd); err != nil {
-		closeFD(fd)
 		return fmt.Errorf("cover %s: %w", s.root, err)
 	}
+	return nil
+}
+
+// newStage returns, as a descriptor, a copy of the mount namespace of init
+// that a new user namespace owns. A copy of init, started with stageArg,
+// makes both, and ends once newStage opened the copy.
+func newStage() (int, error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return -1, err
+	}
+	defer func() { _ = w.Close() }()
+	pid, err := syscall.ForkExec("/proc/self/exe", []string{os.Args[0], stageArg}, &syscall.ProcAttr{
+		Files: []uintptr{r.Fd()},
+		Sys:   &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS},
+	})
+	_ = r.Close()
+	if err != nil {
+		return -1, err
+	}
+	return unix.Open("/proc/"+strconv.Itoa(pid)+"/ns/mnt", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+}
+
+// holdStage keeps the stage, in the copy of init that newStage starts, until
+// its input ends.
+func holdStage() {
+	_, _ = io.Copy(io.Discard, os.Stdin)
+}
+
+// onStage calls f on a thread of its own on the stage, and returns what f
+// returns.
+func (s *shares) onStage(f func() error) error {
+	done := make(chan error, 1)
+	go func() {
+		// The thread stays locked, which ends it with the goroutine.
+		runtime.LockOSThread()
+		done <- s.enterStage(f)
+	}()
+	return <-done
+}
+
+// enterStage moves the calling thread to the stage, and calls f there.
+func (s *shares) enterStage(f func() error) error {
+	// The kernel moves no thread that shares its root folder and working
+	// directory with another to another mount namespace.
+	if err := unix.Unshare(unix.CLONE_FS); err != nil {
+		return fmt.Errorf("unshare the root of the thread: %w", err)
+	}
+	if err := unix.Setns(s.stage, unix.CLONE_NEWNS); err != nil {
+		return fmt.Errorf("enter the stage: %w", err)
+	}
+	return f()
+}
+
+// setStage opens the folder of shares on the stage, and covers it with the
+// folder that holds the slot, under an empty folder that no program can
+// write to. It runs on the stage.
+func (s *shares) setStage() error {
+	// No mount of init reaches the stage, nor one of the stage init.
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		return fmt.Errorf("make the stage private: %w", err)
+	}
+	fd, err := openDir(s.root, false)
+	if err != nil {
+		return err
+	}
 	s.fd = fd
+	if err := mountTmpfs(fdPath(fd)); err != nil {
+		return fmt.Errorf("cover %s: %w", s.root, err)
+	}
+	slots, err := openDir(s.root, false)
+	if err != nil {
+		return err
+	}
+	s.slots = slots
+	if err := unix.Mkdirat(slots, slotName, 0o700); err != nil {
+		return fmt.Errorf("make the slot: %w", err)
+	}
+	if err := coverEmpty(slots); err != nil {
+		return fmt.Errorf("cover the slot: %w", err)
+	}
 	return nil
 }
 
 // enter calls run in a new view, where it sees each share of list at its
-// path, and at each excluded path of dir the folder that the sandbox keeps
-// for it there. A process that run starts stays in the view. A share at the
-// path of a share above it that shows the same folder already gets no mount
-// of its own. The view lasts until leave, unless enter fails.
+// path, and at each excluded path of dir, which must lie in a share, the
+// folder that the sandbox keeps for it there. A process that run starts
+// stays in the view. A share at the path of a share above it that shows
+// the same folder already gets no mount of its own. The view lasts until
+// leave, unless enter fails.
 func (s *shares) enter(list []wire.Share, dir string, exclude []string, run func() error) (*view, error) {
 	for _, share := range list {
 		if err := checkShare(share); err != nil {
@@ -100,6 +231,11 @@ func (s *shares) enter(list []wire.Share, dir string, exclude []string, run func
 	// A share above another one comes first, so that the other is found
 	// through it.
 	list = slices.SortedFunc(slices.Values(list), func(a, b wire.Share) int { return strings.Compare(a.Path, b.Path) })
+	for _, entry := range exclude {
+		if p := path.Join(dir, entry); !slices.ContainsFunc(list, func(share wire.Share) bool { return isAtOrBelow(p, share.Path) }) {
+			return nil, fmt.Errorf("the excluded path %s lies in no share", p)
+		}
+	}
 	v := newView()
 	if err := s.prepare(v, list); err != nil {
 		s.release(v)
@@ -150,12 +286,7 @@ func (s *shares) leave(v *view) {
 func (s *shares) prepare(v *view, list []wire.Share) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var tops []string
-	for _, share := range list {
-		if slices.ContainsFunc(tops, func(top string) bool { return isAtOrBelow(share.Path, top) }) {
-			continue
-		}
-		tops = append(tops, share.Path)
+	for _, share := range tops(list) {
 		if err := s.makeMountPoint(v, share); err != nil {
 			return fmt.Errorf("share %s: %w", share.Path, err)
 		}
@@ -171,33 +302,17 @@ func (s *shares) makeMountPoint(v *view, share wire.Share) error {
 		return err
 	}
 	closeFD(source)
-	p := share.Path
-	defer s.hold(v, p)
-	parent, made, err := walkDir(path.Dir(p), true)
-	for _, dir := range made {
-		s.record(dir)
-	}
+	root, err := openDir("/", false)
 	if err != nil {
 		return err
 	}
-	defer closeFD(parent)
-	name := path.Base(p)
-	if fileType(st) == unix.S_IFDIR {
-		err = unix.Mkdirat(parent, name, 0o755)
-	} else {
-		var fd int
-		fd, err = unix.Openat(parent, name, unix.O_CREAT|unix.O_EXCL|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
-		if err == nil {
-			closeFD(fd)
-		}
-	}
-	switch {
-	case err == nil:
+	defer closeFD(root)
+	defer s.hold(v, share.Path)
+	made, err := makePath(root, share.Path, fileType(st))
+	for _, p := range made {
 		s.record(p)
-	case !errors.Is(err, unix.EEXIST):
-		return fmt.Errorf("make %s: %w", p, err)
 	}
-	return nil
+	return err
 }
 
 // record notes that init made the folder or file p. When init makes p
@@ -239,19 +354,19 @@ func (s *shares) release(v *view) {
 
 // open makes a view on the calling thread, mounts the shares of list and
 // the excluded folders of dir in it, and calls run there. It returns the
-// roots of the mounts of shares, by which they end wherever a program moved
-// them.
+// roots of the mounts of shares at their paths, by which they end wherever
+// a program moved them.
 func (s *shares) open(list []wire.Share, dir string, exclude []string, run func() error) ([]int, error) {
-	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
-		return nil, fmt.Errorf("make a mount namespace: %w", err)
+	var copied int
+	err := s.enterStage(func() (err error) {
+		copied, err = s.copyStage(list, dir, exclude)
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
-		return nil, fmt.Errorf("make the mount namespace private: %w", err)
-	}
-	mounts, err := s.mount(list)
-	if err == nil {
-		err = bindExcluded(s.keep, dir, exclude)
-	}
+	mounts, err := mountTops(copied, list)
+	closeFD(copied)
 	if err == nil {
 		err = run()
 	}
@@ -264,23 +379,131 @@ func (s *shares) open(list []wire.Share, dir string, exclude []string, run func(
 	return mounts, nil
 }
 
-// mount mounts each share of list in the view of the calling thread, and
-// leaves the folder of shares unreachable there.
-func (s *shares) mount(list []wire.Share) ([]int, error) {
-	if len(list) == 0 {
-		return nil, nil
+// copyStage puts the shares of list and the excluded folders of dir together
+// in the slot, moves the calling thread from the stage to a copy of the
+// stage, its view, and empties the slot of the stage again. It returns the
+// slot of the view as O_PATH.
+func (s *shares) copyStage(list []wire.Share, dir string, exclude []string) (int, error) {
+	s.stageMu.Lock()
+	defer s.stageMu.Unlock()
+	slot, err := s.mountSlot()
+	if err != nil {
+		return -1, err
 	}
-	if err := unix.Unmount(s.root, unix.UMOUNT_NOFOLLOW); err != nil {
-		return nil, fmt.Errorf("uncover %s: %w", s.root, err)
+	defer closeFD(slot)
+	view, copied, err := s.copySlot(slot, list, dir, exclude)
+	if err != nil {
+		return -1, errors.Join(err, s.emptySlot(slot))
 	}
-	root, err := openDir(s.root, false)
+	defer closeFD(view)
+	if err := errors.Join(s.emptySlot(slot), unix.Setns(view, unix.CLONE_NEWNS)); err != nil {
+		closeFD(copied)
+		return -1, err
+	}
+	return copied, nil
+}
+
+// mountSlot mounts an empty file system at the slot of the stage, and
+// returns its root as O_PATH. It runs on the stage.
+func (s *shares) mountSlot() (int, error) {
+	// The path leads under the cover of the folder of the slot.
+	at := fdPath(s.slots) + "/" + slotName
+	if err := mountTmpfs(at); err != nil {
+		return -1, fmt.Errorf("mount the slot: %w", err)
+	}
+	slot, _, err := openAt(s.slots, at, slotName)
+	if err != nil {
+		return -1, errors.Join(err, unix.Unmount(at, unix.MNT_DETACH))
+	}
+	return slot, nil
+}
+
+// copySlot puts the shares of list and the excluded folders of dir together
+// in slot, and moves the calling thread from the stage to a copy of it. It
+// returns the copy, and its slot as O_PATH.
+func (s *shares) copySlot(slot int, list []wire.Share, dir string, exclude []string) (int, int, error) {
+	if err := s.fill(slot, list, dir, exclude); err != nil {
+		return -1, -1, err
+	}
+	// The copy has the working directory of the thread at its slot.
+	if err := unix.Fchdir(slot); err != nil {
+		return -1, -1, err
+	}
+	if err := unix.Unshare(unix.CLONE_NEWNS); err != nil {
+		return -1, -1, fmt.Errorf("make a mount namespace: %w", err)
+	}
+	copied, err := unix.Open(".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, -1, err
+	}
+	view, err := unix.Open("/proc/thread-self/ns/mnt", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		closeFD(copied)
+		return -1, -1, err
+	}
+	return view, copied, nil
+}
+
+// emptySlot moves the calling thread to the stage, and unmounts the file
+// system of slot there.
+func (s *shares) emptySlot(slot int) error {
+	if err := unix.Setns(s.stage, unix.CLONE_NEWNS); err != nil {
+		return fmt.Errorf("enter the stage: %w", err)
+	}
+	if err := unix.Unmount(fdPath(slot), unix.MNT_DETACH); err != nil {
+		return fmt.Errorf("empty the slot: %w", err)
+	}
+	return nil
+}
+
+// fill mounts each share of list at its path below slot, as in a view, and
+// at each excluded path of dir the folder that the sandbox keeps for it. It
+// runs on the stage.
+func (s *shares) fill(slot int, list []wire.Share, dir string, exclude []string) error {
+	topShares := tops(list)
+	for _, share := range list {
+		top := slices.ContainsFunc(topShares, func(t wire.Share) bool { return t.Path == share.Path })
+		if err := s.place(slot, share, top); err != nil {
+			return fmt.Errorf("share %s: %w", share.Path, err)
+		}
+	}
+	return bindExcluded(slot, s.keep, dir, exclude)
+}
+
+// place mounts share at its path below slot, unless the path shows it
+// already. For a share that no share above it holds, it makes the mount
+// point and the folders on the way to it first.
+func (s *shares) place(slot int, share wire.Share, top bool) error {
+	source, st, err := openSource(s.fd, s.root, share)
+	if err != nil {
+		return err
+	}
+	defer closeFD(source)
+	if top {
+		if _, err := makePath(slot, share.Path, fileType(st)); err != nil {
+			return err
+		}
+	}
+	fd, err := bindAt(source, st, slot, share.Path)
+	if fd >= 0 {
+		closeFD(fd)
+	}
+	return err
+}
+
+// mountTops mounts each share of list that no share above it holds at its
+// path, in the view of the calling thread, from the folder copied, which
+// shows each share at its path below it. It returns the roots of the new
+// mounts as O_PATH, also when it fails.
+func mountTops(copied int, list []wire.Share) ([]int, error) {
+	root, err := openDir("/", false)
 	if err != nil {
 		return nil, err
 	}
 	defer closeFD(root)
 	var mounts []int
-	for _, share := range list {
-		fd, err := bindShare(root, s.root, share)
+	for _, share := range tops(list) {
+		fd, err := mountCopied(copied, root, share.Path)
 		if err != nil {
 			return mounts, fmt.Errorf("share %s: %w", share.Path, err)
 		}
@@ -288,10 +511,35 @@ func (s *shares) mount(list []wire.Share) ([]int, error) {
 			mounts = append(mounts, fd)
 		}
 	}
-	if err := unix.Unmount(s.root, unix.MNT_DETACH|unix.UMOUNT_NOFOLLOW); err != nil {
-		return mounts, fmt.Errorf("unmount %s: %w", s.root, err)
-	}
 	return mounts, nil
+}
+
+// mountCopied mounts what the path p shows below the folder copied, with
+// what is mounted in it, at p below the folder root, as bindAt does.
+func mountCopied(copied, root int, p string) (int, error) {
+	parent, _, err := walkDir(copied, path.Dir(p), false)
+	if err != nil {
+		return -1, err
+	}
+	source, st, err := openAt(parent, p, path.Base(p))
+	closeFD(parent)
+	if err != nil {
+		return -1, err
+	}
+	defer closeFD(source)
+	return bindAt(source, st, root, p)
+}
+
+// tops returns each share of list, which is sorted by path, that no share
+// above it, nor one before it at its path, holds.
+func tops(list []wire.Share) []wire.Share {
+	var tops []wire.Share
+	for _, share := range list {
+		if !slices.ContainsFunc(tops, func(top wire.Share) bool { return isAtOrBelow(share.Path, top.Path) }) {
+			tops = append(tops, share)
+		}
+	}
+	return tops
 }
 
 func checkShare(share wire.Share) error {
@@ -310,22 +558,17 @@ func isAtOrBelow(p, top string) bool {
 	return p == top || strings.HasPrefix(p, top+"/")
 }
 
-// bindShare mounts what the host shared under the share's name in the
-// folder root, at the path p, at the share's path, unless that path shows it
-// already. It returns the root of the new mount as O_PATH, or -1.
-func bindShare(root int, p string, share wire.Share) (int, error) {
-	source, st, err := openSource(root, p, share)
-	if err != nil {
-		return -1, err
-	}
-	defer closeFD(source)
-	parent, err := openDir(path.Dir(share.Path), false)
+// bindAt mounts what source shows as O_PATH, whose status is st, at the
+// path p below the folder base, unless p shows it already. It returns the
+// root of the new mount as O_PATH, or -1.
+func bindAt(source int, st unix.Stat_t, base int, p string) (int, error) {
+	parent, _, err := walkDir(base, path.Dir(p), false)
 	if err != nil {
 		return -1, err
 	}
 	defer closeFD(parent)
-	name := path.Base(share.Path)
-	target, shown, err := openAt(parent, share.Path, name)
+	name := path.Base(p)
+	target, shown, err := openAt(parent, p, name)
 	if err != nil {
 		return -1, err
 	}
@@ -335,12 +578,12 @@ func bindShare(root int, p string, share wire.Share) (int, error) {
 		return -1, nil
 	}
 	if fileType(shown) != fileType(st) {
-		return -1, fmt.Errorf("%s is in the way of the share: %w", share.Path, kindError(fileType(shown)))
+		return -1, fmt.Errorf("%s is in the way of the share: %w", p, kindError(fileType(shown)))
 	}
 	if err := bind(source, target); err != nil {
 		return -1, err
 	}
-	mounted, _, err := openAt(parent, share.Path, name)
+	mounted, _, err := openAt(parent, p, name)
 	return mounted, err
 }
 
@@ -432,13 +675,14 @@ func checkExclude(entry string) error {
 }
 
 // bindExcluded mounts, at each entry of exclude below dir, which must be a
-// folder, the folder that the sandbox keeps for it below root. It changes the
+// folder, the folder that the sandbox keeps for it below root. dir is a path
+// below the folder base, and root one below the root folder. It changes the
 // mount namespace of the calling thread only.
-func bindExcluded(root, dir string, exclude []string) error {
+func bindExcluded(base int, root, dir string, exclude []string) error {
 	sum := sha256.Sum256([]byte(dir))
 	keep := path.Join(root, hex.EncodeToString(sum[:]))
 	for _, entry := range exclude {
-		target, err := openDir(path.Join(dir, entry), false)
+		target, _, err := walkDir(base, path.Join(dir, entry), false)
 		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
 			return fmt.Errorf("the excluded path %s is a file or a symbolic link", path.Join(dir, entry))
 		}
@@ -466,14 +710,19 @@ func bindExcluded(root, dir string, exclude []string) error {
 // openDir follows no symbolic link, so that a link that a program made, in a
 // shared folder or elsewhere, cannot lead a mount or a new folder elsewhere.
 func openDir(p string, create bool) (int, error) {
-	fd, _, err := walkDir(p, create)
+	root, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, err
+	}
+	defer closeFD(root)
+	fd, _, err := walkDir(root, p, create)
 	return fd, err
 }
 
-// walkDir is openDir, and also returns the paths of the folders that it
-// made, in order, also when it fails.
-func walkDir(p string, create bool) (int, []string, error) {
-	fd, err := unix.Open("/", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+// walkDir is openDir for the path p below the folder base, and also returns
+// the paths of the folders that it made, in order, also when it fails.
+func walkDir(base int, p string, create bool) (int, []string, error) {
+	fd, err := unix.Openat(base, ".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return -1, nil, err
 	}
@@ -505,6 +754,34 @@ func walkDir(p string, create bool) (int, []string, error) {
 		fd = next
 	}
 	return fd, made, nil
+}
+
+// makePath makes the folder or the empty file p, of the kind kind, below the
+// folder base, and the folders on the way to it, where they are missing. It
+// returns the paths of what it made, in order, also when it fails.
+func makePath(base int, p string, kind uint32) ([]string, error) {
+	parent, made, err := walkDir(base, path.Dir(p), true)
+	if err != nil {
+		return made, err
+	}
+	defer closeFD(parent)
+	name := path.Base(p)
+	if kind == unix.S_IFDIR {
+		err = unix.Mkdirat(parent, name, 0o755)
+	} else {
+		var fd int
+		fd, err = unix.Openat(parent, name, unix.O_CREAT|unix.O_EXCL|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+		if err == nil {
+			closeFD(fd)
+		}
+	}
+	switch {
+	case err == nil:
+		made = append(made, p)
+	case !errors.Is(err, unix.EEXIST):
+		return made, fmt.Errorf("make %s: %w", p, err)
+	}
+	return made, nil
 }
 
 // openAt opens name in the folder dir as O_PATH, without following a symbolic
@@ -550,19 +827,15 @@ func kindError(kind uint32) error {
 }
 
 // endShare takes the share whose mount root fd shows, as O_PATH, from its
-// path. A folder gets an empty one over it: an unmount would also detach
-// the mounts in it, as the folder of the sandbox at an excluded path, from
-// a process that holds the folder, which would then find the host's folder
-// there. A file holds no mount, and is unmounted.
+// path. The mounts in it are locked to it, and stay with it for a process
+// that holds it.
 func endShare(fd int) error {
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return err
-	}
-	if fileType(st) == unix.S_IFDIR {
-		return coverEmpty(fd)
-	}
 	return unix.Unmount(fdPath(fd), unix.MNT_DETACH)
+}
+
+// mountTmpfs mounts an empty file system in memory at the folder at.
+func mountTmpfs(at string) error {
+	return unix.Mount("tmpfs", at, "tmpfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "mode=0700")
 }
 
 // coverEmpty mounts, over the folder that fd shows as O_PATH, an empty

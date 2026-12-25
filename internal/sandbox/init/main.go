@@ -33,8 +33,9 @@
 //     that keeps its files from one start of the sandbox to the next
 //
 // Only init reaches wire.ShareRoot: a command sees the shares of its own
-// session at their paths, as type shares describes. Init writes
-// /etc/resolv.conf, and keeps the excluded folders of each working
+// session at their paths, as type shares describes. For that, init runs a
+// copy of itself with the argument stage once, before any command. Init
+// writes /etc/resolv.conf, and keeps the excluded folders of each working
 // directory below /.dagu/exclude. It runs as root of the sandbox.
 //
 // In the VM on a Mac, the kernel starts init with the argument vm from the
@@ -65,6 +66,10 @@ import (
 const hostName = "localhost"
 
 func main() {
+	if slices.Equal(os.Args[1:], []string{stageArg}) {
+		holdStage()
+		return
+	}
 	fmt.Fprintln(os.Stderr, "sandbox init:", run())
 	os.Exit(1)
 }
