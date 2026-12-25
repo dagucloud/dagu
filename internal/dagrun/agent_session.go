@@ -76,10 +76,10 @@ func PendingInteraction(session *ir.AgentSession, id string) (*ir.AgentInteracti
 	return nil, fmt.Errorf("%w: %s", ErrInteractionNotFound, id)
 }
 
-// AnswerAgent gives answer from by to the agent session of node, which waits for it.
+// answerAgent gives answer from by to the agent session of node, which waits for it.
 // The step runs again to go on with it. An error changes nothing, and does not hold
 // the answer.
-func AnswerAgent(node *ir.Node, answer AgentAnswer, by string, at time.Time) error {
+func answerAgent(node *ir.Node, answer AgentAnswer, by string, at time.Time) error {
 	session := ir.CloneAgentSession(node.AgentSession)
 	interaction, err := PendingInteraction(session, answer.InteractionID)
 	if err != nil {

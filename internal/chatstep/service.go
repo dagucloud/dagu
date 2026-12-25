@@ -174,9 +174,11 @@ type Conversation struct {
 
 // action is a person's action on a waiting chat step.
 type action struct {
-	// audit names the action in the audit log. The caller audits one without a name.
-	audit   string
-	details map[string]any
+	// audit names the action in the audit log, which the caller writes if
+	// callerAudits is set.
+	audit        string
+	callerAudits bool
+	details      map[string]any
 	// awaits is what a DAG-run that can take the action waits for.
 	awaits string
 	// needsRoot reports that the caller must be allowed to act on the root of a
@@ -547,7 +549,7 @@ func (s *Service) authorize(ctx context.Context, status *ir.DAGRunStatus) error 
 }
 
 func (s *Service) audit(ctx context.Context, target Target, act action, resumed bool) {
-	if s.Audit == nil || act.audit == "" {
+	if s.Audit == nil || act.callerAudits {
 		return
 	}
 	details := map[string]any{

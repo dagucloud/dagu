@@ -15,9 +15,17 @@ import (
 
 func askingNode(interaction ir.AgentInteraction) *ir.Node {
 	interaction.ID, interaction.Status = "ask-1", ir.AgentInteractionPending
-	return &ir.Node{Status: ir.NodeWaiting, AgentSession: &ir.AgentSession{
+	return &ir.Node{Step: ir.Step{Name: "ask"}, Status: ir.NodeWaiting, AgentSession: &ir.AgentSession{
 		Provider: "opencode", Generation: 1, State: ir.AgentSessionWaiting, Interactions: []ir.AgentInteraction{interaction},
 	}}
+}
+
+func answerAgent(t *testing.T, node *ir.Node, answer dagrun.AgentAnswer, by string) error {
+	t.Helper()
+	cmd, err := dagrun.NewAnswerCommand(dagrun.Target{Step: node.Step.Name}, answer, by, time.Now())
+	require.NoError(t, err)
+	_, err = cmd.Decide(&ir.DAGRunStatus{Nodes: []*ir.Node{node}})
+	return err
 }
 
 // An answer that fits its question readies the step once. Any other changes nothing,
@@ -56,7 +64,7 @@ func TestAnswerAgent(t *testing.T) {
 			before := ir.CloneAgentSession(node.AgentSession)
 			tc.answer.InteractionID, tc.answer.ActorID = "ask-1", "user-1"
 
-			err := dagrun.AnswerAgent(node, tc.answer, "alice", time.Now())
+			err := answerAgent(t, node, tc.answer, "alice")
 
 			if tc.want == "" {
 				require.Error(t, err)
@@ -74,12 +82,12 @@ func TestAnswerAgent(t *testing.T) {
 			if name == "Answers" {
 				require.Equal(t, [][]string{{"A", "custom"}, {"Only"}}, answered.Answers)
 			}
-			require.Error(t, dagrun.AnswerAgent(node, tc.answer, "bob", time.Now()), "a second answer")
+			require.Error(t, answerAgent(t, node, tc.answer, "bob"), "a second answer")
 		})
 	}
 
 	unknown := dagrun.AgentAnswer{InteractionID: "ask-2", Decision: "once"}
-	require.ErrorIs(t, dagrun.AnswerAgent(askingNode(permission), unknown, "alice", time.Now()), dagrun.ErrInteractionNotFound)
+	require.ErrorIs(t, answerAgent(t, askingNode(permission), unknown, "alice"), dagrun.ErrInteractionNotFound)
 }
 
 // A restart starts over in a new generation, whether the step waits or has ended.

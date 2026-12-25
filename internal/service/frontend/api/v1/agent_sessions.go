@@ -414,7 +414,7 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 		a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 		return api.AgentInteractionResponse{}, &agentSessionActionError{conflict: true, message: message + "; the response remains pending"}
 	}
-	a.logAgentAudit(ctx, "dag_agent_interaction_respond", target, err, "interaction_id", interactionID)
+	a.logAgentAudit(ctx, chatstep.AuditAnswer, target, err, "interaction_id", interactionID)
 	if err != nil {
 		return api.AgentInteractionResponse{}, chatActionError(err)
 	}
@@ -446,7 +446,7 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 	if err == nil {
 		generation = result.Generation
 	}
-	a.logAgentAudit(ctx, "dag_agent_session_restart", target, err, "generation", generation)
+	a.logAgentAudit(ctx, chatstep.AuditRestart, target, err, "generation", generation)
 	if err != nil {
 		return api.AgentSessionRestartResponse{}, chatActionError(err)
 	}

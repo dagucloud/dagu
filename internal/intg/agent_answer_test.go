@@ -160,6 +160,7 @@ func (a *askingAgent) stream(w http.ResponseWriter, r *http.Request) {
 // runs: in the run, and in a child run that waits. Each answer reaches its session
 // once. A run whose OpenCode server was replaced cannot reach the new one, so it
 // takes the answer only once it has resumed with that, whichever server ran the step.
+// This holds below a call that waits, and below one that still runs another child.
 func TestAnswerAgentWhileRunning(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -186,7 +187,13 @@ steps:
   - id: call
     action: dag.run
     parallel:
-      items: [first, second]
+      items: [KIND=first, KIND=second]
+    with:
+      dag: agent-child
+  - id: mixed
+    action: dag.run
+    parallel:
+      items: [KIND=asks, KIND=busy]
     with:
       dag: agent-child
   - id: gate
@@ -198,17 +205,23 @@ steps:
 ---
 name: agent-child
 type: graph
+params:
+  - KIND: none
 steps:
-%[2]s  - id: after
+  - id: busy
+    run: while [ "${params.KIND}" = busy ] && [ ! -f %[1]s/long ]; do sleep 0.05; done
+%[2]s    preconditions: test "${params.KIND}" != busy
+  - id: after
     depends: ask
     run: echo after_child >> %[1]s/runs
 `, test.PosixQuote(string(dir)), ask))
 	run.await(t, ir.NodeWaiting, "ask", "call")
-	run.await(t, ir.NodeRunning, "long")
+	run.await(t, ir.NodeRunning, "long", "mixed")
 
-	child, late := run.child(t, 0, "call"), run.child(t, 1, "call")
-	run.awaitIn(t, late, ir.NodeWaiting, "ask")
-	run.awaitIn(t, child, ir.NodeWaiting, "ask")
+	child, late, beside := run.child(t, 0, "call"), run.child(t, 1, "call"), run.child(t, 0, "mixed")
+	for _, id := range []string{child, late, beside} {
+		run.awaitIn(t, id, ir.NodeWaiting, "ask")
+	}
 	session := func(childRunID string) *api.AgentSession {
 		_, nodes := run.read(t, childRunID)
 		return nodes["ask"].AgentSession
@@ -221,7 +234,7 @@ steps:
 		}
 		return run.server.Client().Post(url+"/steps/ask/"+action, body).ExpectStatus(want).Send(t).Body
 	}
-	sessions := map[string]string{late: *session(late).SessionId}
+	sessions := map[string]string{late: *session(late).SessionId, beside: *session(beside).SessionId}
 	for _, id := range []string{"", child} {
 		first := session(id).SessionId
 		require.Contains(t, post(id, "agent-session/restart", nil, http.StatusOK), `"generation":2`)
@@ -254,21 +267,25 @@ steps:
 		replaced, err := host.Ensure()
 		return err == nil && replaced.InstanceID != first.InstanceID
 	}, 20*time.Second, 50*time.Millisecond)
-	require.Contains(t, post(late, "agent-session/restart", nil, http.StatusConflict), "is gone")
-	require.Contains(t, answer(late, http.StatusConflict), "is gone")
-	require.Equal(t, api.AgentSessionStateWaiting, session(late).State)
-	run.await(t, ir.NodeRunning, "long")
+	for _, id := range []string{late, beside} {
+		require.Contains(t, answer(id, http.StatusConflict), "is gone")
+		require.Contains(t, post(id, "agent-session/restart", nil, http.StatusConflict), "is gone")
+		require.Equal(t, api.AgentSessionStateWaiting, session(id).State)
+	}
+	run.await(t, ir.NodeRunning, "long", "mixed")
 	dir.touch(t, "long")
 	run.awaitEnd(t, ir.Waiting)
 
 	run.requireDecided(t, "", "gate", "approve", nil)
 	run.await(t, ir.NodeRunning, "last")
-	answer(late, http.StatusOK)
-	run.awaitIn(t, late, ir.NodeSucceeded, "after")
+	for _, id := range []string{late, beside} {
+		answer(id, http.StatusOK)
+		run.awaitIn(t, id, ir.NodeSucceeded, "after")
+	}
 	run.await(t, ir.NodeRunning, "last")
 	dir.touch(t, "last")
 	run.awaitEnd(t, ir.Succeeded)
-	dir.requireRan(t, "after_ask", "after_child", "after_child")
+	dir.requireRan(t, "after_ask", "after_child", "after_child", "after_child")
 	var want []string
 	for _, session := range sessions {
 		want = append(want, fmt.Sprintf("%[1]s: [[region of %[1]s]]", session))
