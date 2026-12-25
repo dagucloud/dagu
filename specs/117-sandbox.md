@@ -544,7 +544,8 @@ with its own configuration, as this spec says for the host of the server.
   namespaces never share them, also on a worker whose registry holds no
   namespace of the server. A sandboxed step of a run of another namespace than
   the default one fails before its command when its coordinator does not give
-  the name of the namespace, as one of an older release, and uses no sandbox.
+  the name of the namespace, as one of an older release does, or one that
+  cannot read the namespace from its registry, and uses no sandbox.
 - When the sandbox of a step on a worker does not open, or does not make the
   command of the step, the error names the worker on whose host the sandbox
   is. A command of `dagu sandbox` that the error gives, and the host that it

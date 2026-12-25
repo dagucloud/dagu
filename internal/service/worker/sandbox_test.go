@@ -162,5 +162,5 @@ func TestHandleSandboxedTaskWithoutNamespaceName(t *testing.T) {
 	require.Len(t, final.Nodes, 2)
 	assert.Equal(t, ir.NodeSucceeded, final.Nodes[0].Status)
 	assert.Equal(t, ir.NodeFailed, final.Nodes[1].Status)
-	assert.Contains(t, final.Nodes[1].Error, "upgrade the coordinator")
+	assert.Contains(t, final.Nodes[1].Error, "on the host of the worker test-worker: the coordinator did not name the namespace of this run")
 }

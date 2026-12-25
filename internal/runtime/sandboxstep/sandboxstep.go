@@ -50,7 +50,7 @@ var (
 	errOff = errors.New("sandboxed steps need experimental_sandbox in the configuration of this host")
 	// errNoNamespace fails a sandboxed step of a run on a worker whose
 	// coordinator did not name the namespace of the run.
-	errNoNamespace = errors.New("the coordinator did not name the namespace of this run, which a sandboxed step on a worker needs: upgrade the coordinator")
+	errNoNamespace = errors.New("the coordinator did not name the namespace of this run, which a sandboxed step on a worker needs: a coordinator of an older release names none, so upgrade it, and one of this release names none while it cannot read the namespace from its registry")
 )
 
 // Sandbox is the sandbox of one attempt of a step.

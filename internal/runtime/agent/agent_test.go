@@ -1237,7 +1237,7 @@ steps:
 		host, boxed := status.Nodes[0], status.Nodes[1]
 		require.Equal(t, ir.NodeSucceeded, host.Status)
 		require.Equal(t, ir.NodeFailed, boxed.Status)
-		require.Contains(t, boxed.Error, "upgrade the coordinator")
+		require.Contains(t, boxed.Error, "on the host of the worker worker-1: the coordinator did not name the namespace of this run")
 		require.NotNil(t, boxed.Sandbox)
 		require.Empty(t, boxed.Sandbox.Digest, "no sandbox opened")
 	})
