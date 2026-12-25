@@ -153,10 +153,15 @@ Rules:
   called it, or if the root is on a worker: a message and the end of a chat with
   `409`, the others with `400`. Such a root first gets 5 seconds, from when the
   sub DAG-run began to wait, to wait too.
-- An answer to a coding agent in a sub DAG-run, and a restart of its session,
-  resume the runs in the same way, wait the same 5 seconds, and are refused
-  with `409` while the root runs. A sub DAG-run whose root has ended resumes
-  alone.
+- An answer to a coding agent, and a restart of the session of a waiting step,
+  are taken and refused as a message is, also while the run or its root runs. A
+  second answer to the same question is refused with `400`. A sub DAG-run whose
+  root has ended still takes both, and resumes alone.
+- A running run keeps the connection to the OpenCode server that it was started
+  with. When Dagu has started another server since, it refuses the answer and the
+  restart with `409` until it waits.
+- The restart of the session of a step that has ended is refused with `409` while
+  the run, or the root of a sub DAG-run, runs.
 - The rules are the same wherever the runs run: on the server's host, on a
   worker, or in the process of their caller on one. A sub DAG-run that waits
   on a worker, and each run that calls it, ends its process and holds no

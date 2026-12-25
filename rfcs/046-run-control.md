@@ -191,6 +191,7 @@ Every operation of today is one of them:
 | Reject | `settle` as rejected |
 | Push back | `settle` as pushed back, which runs the rewind target and later steps again |
 | Chat message, answer to an agent | `deliver` |
+| Restart the agent session of a waiting step | `settle` as restarted, which runs the step again from its start |
 | **New:** hold and release a step | `set hold`, `set run` on the step |
 | **Later:** hold and release a run | `set hold`, `set run` |
 | **New:** stop one step | `set stop` on the step |
@@ -433,7 +434,7 @@ Each step ships alone and removes the code that it replaces.
    - [Spec 118](../specs/118-step-hold.md) defines the behavior.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
    approval during a running branch, and #2839. Removes the outside writers. It
-   ships in four parts:
+   ships in five parts:
    - **Decisions in a root run, and in a child run that runs or whose root is
      parked.** One function decides a step, for the owner of a running run and
      for whoever holds the lock of a parked one.
@@ -477,8 +478,21 @@ Each step ships alone and removes the code that it replaces.
        that would start a second one is refused.
      - A message that the API has taken stays stored when the retry that resumes
        the run exits early, like a decision. The scheduler tries again.
-   - **Agent sessions, and a status set by hand.** Answers to an agent, and the
-     restart of a session.
+   - **Agent sessions.** Answers to an agent, and the restart of a session.
+     - An answer is a `deliver` that also names the question. It takes the path of
+       a message. A second answer to the same question is refused.
+     - Whether the browser, desktop, or OpenCode server of the session is still
+       there is checked before the command is sent, since a run cannot tell. The
+       step still handles one that goes away later. A lost session is marked only
+       while no running run owns the status.
+     - A run keeps the connection to the OpenCode server that it was started with.
+       When that server was replaced, a running run takes neither an answer nor a
+       restart. It gets the new connection when it resumes.
+     - The restart of a step that has ended is a retry of its run, not a command. It
+       needs a run that does not run.
+     - A child run whose root has ended takes both and resumes alone, as before.
+   - **A status set by hand.** What a person may set while the run runs is not
+     decided yet.
 6. **Workers.** Until then, a run on a worker gets what it has today, and other
    commands to it are refused with a reason.
 
