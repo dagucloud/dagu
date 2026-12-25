@@ -88,7 +88,8 @@ func chatEndCommand() *cobra.Command {
 		Long: `End the chat of a waiting chat step. The step succeeds with the
 outputs of its last turn, or waits for its approval gate. A DAG-run that
 can go on resumes in the foreground, or is left to the scheduler when its
-queue is configured or it runs on a worker.`,
+queue is configured or it runs on a worker. A DAG-run that is running ends
+the chat itself.`,
 		Args: cobra.ExactArgs(1),
 	}, chatFlags, func(ctx *Context, args []string) error {
 		return runChatEnd(ctx, args, defaultChatDeps())

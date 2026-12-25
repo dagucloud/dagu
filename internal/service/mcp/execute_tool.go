@@ -496,8 +496,8 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 // waitForRun polls the identified run until it reaches a terminal state, stops
 // at a waiting checkpoint, has ended the turn that answers the message of input, or
 // the requested timeout elapses, records the outcome in output, and returns the
-// result message. Poll errors end the wait
-// but never fail the already successful execute action.
+// result message. Poll errors end the wait but never fail the already successful
+// execute action.
 func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
 	timeoutSeconds := input.WaitTimeoutSeconds
 	if timeoutSeconds <= 0 {

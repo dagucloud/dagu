@@ -73,7 +73,10 @@ func TestEnd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(tc.approval))
+			// The step after another gate can start, as while an approval of that
+			// gate resumes the run.
+			ready := &ir.Node{Step: ir.Step{Name: "ready"}, Status: ir.NodeNotStarted}
+			f.writeRun(t, rootRef, ir.DAGRunRef{}, append(chatNodes(tc.approval), ready))
 
 			result, err := f.service.End(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, alice)
 			require.NoError(t, err)
@@ -560,6 +563,25 @@ func TestResumeFailure(t *testing.T) {
 	assert.Equal(t, ir.NodeWaiting, node.Status)
 	assert.Nil(t, node.Chat.PendingMessage())
 	assert.Empty(t, f.audits)
+}
+
+// Another action resumed the root first, so the message looks for its run again.
+func TestSendAfterOtherResume(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+	f.resumer.err = queue.ErrRetryStaleLatest
+	f.resumer.before = func() {
+		if len(f.resumer.calls) == 2 {
+			f.resumer.err = nil
+		}
+	}
+
+	result, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "hi", alice)
+	require.NoError(t, err)
+	assert.True(t, result.Resumed)
+	assert.NotNil(t, f.node(t, rootRef, ir.DAGRunRef{}).Chat.PendingMessage())
+	assert.Len(t, f.audits, 1)
 }
 
 // The undo that a resume gets restores the step as it was before the action,
