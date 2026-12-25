@@ -168,6 +168,9 @@ type StepRetryPlanOptions struct {
 	// BypassPreconditions skips the step preconditions of the selected step, and
 	// with IncludeDownstream those of the descendants.
 	BypassPreconditions bool
+	// ContinuesCall goes on with the execution of the selected step that waits on
+	// a child run. A step that repeats stays at that execution.
+	ContinuesCall bool
 }
 
 // CreateStepRetryPlan creates a new execution plan for retrying a specific step.
@@ -210,7 +213,13 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 	if err != nil {
 		return nil, err
 	}
-	resetStepRetryNode(targetNode, template, targetNode.State().Status == ir.NodeRetrying)
+	waited := targetNode.State()
+	resetStepRetryNode(targetNode, template, waited.Status == ir.NodeRetrying)
+	if opts.ContinuesCall {
+		// The execution was counted when it began to wait.
+		targetNode.setDoneCount(max(waited.DoneCount-1, 0))
+		targetNode.SetRepeated(waited.Repeated)
+	}
 	// Whoever retries this very step wants it to run.
 	targetNode.setHold(nil)
 	if opts.BypassPreconditions {

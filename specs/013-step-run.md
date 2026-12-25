@@ -518,7 +518,7 @@ These rules hold for a step of any kind.
 
 - While a DAG-level `retry_policy` will still retry a failed root DAG-run, `handler_on.failure` waits. It runs once no automatic retry follows: after the last attempt fails, when a failure is unsettled (Spec 074), or when a person rejected a sub DAG-run.
 
-- No `retry_policy` runs a sub DAG-run again that a person rejected, neither that of the step that called it, nor of a step further up, nor of the root DAG-run. A step with several sub DAG-runs, one of which was rejected, is not retried for the others either. A person can still retry it.
+- No `retry_policy` or `repeat_policy` runs a sub DAG-run again that a person rejected, neither that of the step that called it, nor of a step further up, nor of the root DAG-run. A step with several sub DAG-runs, one of which was rejected, is not retried for the others either. A person can still retry it.
 
 ### Validation Errors
 
