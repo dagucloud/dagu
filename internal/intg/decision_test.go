@@ -260,6 +260,57 @@ steps:
 	dir.requireRan(t, "broken", "after_one", "after_two", "after_three", "broken", "after_broken")
 }
 
+// Decisions leave a step on hold as it is: a push back that rewinds it keeps
+// the hold, and an approval continues the run beside it.
+func TestDecideBesideHeldStep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	dir := decisionDir(t.TempDir())
+	defer dir.touch(t, "go")
+	defer dir.touch(t, "end")
+	run := startLiveRun(t, server, "decide-held", fmt.Sprintf(`type: graph
+steps:
+  - id: long
+    run: while [ ! -f %[1]s/end ]; do sleep 0.05; done
+  - id: draft
+    run: while [ ! -f %[1]s/go ]; do sleep 0.05; done; echo "draft-$FEEDBACK" >> %[1]s/runs
+  - id: deploy
+    depends: draft
+    run: echo deploy >> %[1]s/runs
+  - id: review
+    depends: draft
+    run: "true"
+    approval:
+      input: [FEEDBACK]
+      rewind_to: draft
+  - id: publish
+    depends: review
+    run: echo publish >> %[1]s/runs
+`, test.PosixQuote(string(dir))))
+	run.await(t, ir.NodeRunning, "draft")
+	run.setHold(t, "", "deploy", true, http.StatusOK)
+	dir.touch(t, "go")
+	run.await(t, ir.NodeOnHold, "deploy")
+	run.await(t, ir.NodeWaiting, "review")
+
+	run.requireDecided(t, "", "review", "push-back", map[string]string{"FEEDBACK": "shorter"})
+	dir.touch(t, "end")
+	run.awaitEnd(t, ir.Waiting)
+	run.await(t, ir.NodeOnHold, "deploy")
+	dir.requireRan(t, "draft-", "draft-shorter")
+
+	run.requireDecided(t, "", "review", "approve", nil)
+	run.await(t, ir.NodeSucceeded, "publish")
+	run.awaitEnd(t, ir.Waiting)
+	run.await(t, ir.NodeOnHold, "deploy")
+
+	run.setHold(t, "", "deploy", false, http.StatusOK)
+	run.awaitEnd(t, ir.Succeeded)
+	dir.requireRan(t, "draft-", "draft-shorter", "publish", "deploy")
+}
+
 // A child run that runs takes a decision itself. One that waits takes it once
 // its root waits too.
 func TestDecideInChildRun(t *testing.T) {
