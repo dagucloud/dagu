@@ -448,7 +448,7 @@ func TestChangeToolReturnsWarnings(t *testing.T) {
 	dagStore := testutil.NewFileDAGRepository(t.TempDir(), filedag.WithSkipExamples(true))
 	cfg := &config.Config{}
 	cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true}
-	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
+	api := frontendapi.New(dagStore, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil, withDefaultNamespace(t))
 	session := connectTestClient(t, ctx, NewServer(api))
 
 	// ${env.UNSET} can have a value in a run, so it is no warning.
