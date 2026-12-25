@@ -100,31 +100,38 @@ it is queued if `Next` has work.
 
 ```text
 submit(cmd)                          park()
-  lock(run)                            lock(run)
-  if live:                             if a command is unanswered:
-     append cmd to the control log        unlock, go back to work
-     unlock, ring the owner            write the parked state
-  else:                                unlock
-     write Apply(state, cmd)
-     unlock, queue if there is work
+  if live:                             lock(run)
+     append cmd to the control log     apply the unanswered commands
+     ring the owner                    if that gives work:
+     wait until no park goes on           unlock, go back to work
+  if parked:                           write the parked state
+     write Apply(state, cmd)           unlock
+     queue if there is work
 ```
 
-- **No lost command.** Submit and park exclude each other, and the owner checks
-  again before it parks. It is the rule that `futex(2)` uses against lost
-  wake-ups: compare under the lock, then sleep.
+- **No lost command.** The owner checks again under the lock before it parks,
+  and the sender looks at the run again after that. It is the rule that
+  `futex(2)` uses against lost wake-ups: compare under the lock, then sleep.
 - **The bell is a hint.** The socket only makes the owner look sooner. If it is
   lost, the owner reads the log on the 5-second check that it already makes for
   a stop. A lost message costs time, never correctness.
 - **No double effect.** The status record that holds the effect also holds the
   answer. An owner that takes over after a crash reads both or neither.
 - **Save before acting.** The owner writes an accepted command before it starts
-  or stops anything for it. On a worker, this is one report to the coordinator.
+  anything for it. On a worker, this is one report to the coordinator. A stop is
+  acted on at once, as its command file is on disk before the bell. Its answer
+  follows in the write that parks the run.
 - **Every command has an answer, even if everyone crashed.** It is the one in
   the status if there is one, else `refused: ended` if the run ended, else
   `pending`. If a run is parked with an unanswered command, whoever takes its
   lock next applies that command first. A request for the answer does so too.
 - **Parking is the last write.** The five-second wait for a process to settle,
   which approvals make today, is not needed.
+- **A stuck lock does not hold a run.** Only who parks a run holds its lock, and
+  the bell rings before anyone waits for it. Both sides wait for two seconds at
+  most. A repair then leaves the run to the next one, as it could undo another.
+  The worst case is a command left on a parked run, which the next change
+  of that run applies first.
 
 RFC 027 gave each request four states, a claim, and three timeouts, so that a
 retry never runs after the API said no. Here the API never says no on behalf of
@@ -332,9 +339,9 @@ systems, or a step that fails twice. Tests of the implementation must.
   a busy DAG wait for each other.
 - **Per run.** One uncontended lock when it parks or ends, about one per second
   at 100,000 runs a day.
-- **Per command.** One lock, one command file, and one status append. Commands
-  that wait together share one append. An answered command's file is deleted.
-  Nothing scans run history.
+- **Per command.** One command file and one status append. Commands that wait
+  together share one append. An answered command's file is deleted. Nothing scans
+  run history.
 - **Limit.** A run accepts a bounded number of unanswered commands.
 - **Stored.** Epochs and bases are written only for a run with a rerun; without
   them, each execution is the first. A run keeps its latest 32 answers.
@@ -352,7 +359,8 @@ or ended run.
 - During an upgrade, an owner older than this RFC still gets `stop` through the
   present flag. Other commands to it are refused.
 - Older binaries change a parked run under the lock of its DAG. While they are
-  supported, a command to a parked run takes that lock too.
+  supported, a command to a parked run takes that lock, and never together with
+  the lock of the run.
 - Before a downgrade, release held steps. An older binary shows them as waiting
   and cannot release them.
 
@@ -365,7 +373,11 @@ Each step ships alone and removes the code that it replaces.
    uses them. The test checks the laws of the second model. `Apply` as one
    function, epochs, and the basis come with their first caller, in steps 2 and
    3. No new commands.
-2. **Door.** The control log, the locked park, and `stop` moved onto it.
+2. **Door.** The control log, the locked park, and `stop` moved onto it. A stop
+   needs only `id`, `op`, `desired`, and `at`, and the bell is the present
+   `/stop` request, which older owners understand. `target`, `actor`, `desired`
+   in the state, and a request for the answer come with the first command that
+   needs them.
 3. **Retry during a run.** Any failed step of a running run, at the root or in a
    child run, including one in a finished call. The scenarios of #5590 become
    acceptance tests, with credit to their author.

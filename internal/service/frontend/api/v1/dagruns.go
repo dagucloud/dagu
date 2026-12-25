@@ -4066,6 +4066,23 @@ func failedAutoRetryCancelStateChangedError(updatedStatus *ir.DAGRunStatus) *Err
 	}
 }
 
+// cancelPendingAutoRetry stops the failed run of attempt before its next
+// automatic retry. A run that another stop has just ended counts as stopped.
+func (a *API) cancelPendingAutoRetry(ctx context.Context, attempt dagrun.Attempt) error {
+	cmd, err := dagrun.NewStopCommand(time.Now())
+	if err != nil {
+		return err
+	}
+	status, err := a.dagRunRepository.SubmitCommand(ctx, attempt, cmd, func() error { return nil })
+	if stateChangedErr, ok := errors.AsType[*dagrun.FailedAutoRetryCancelStateChangedError](err); ok {
+		return failedAutoRetryCancelStateChangedError(stateChangedErr.CurrentStatus)
+	}
+	if err == nil && (status == nil || status.Status != ir.Aborted && !dagrun.StopEndsParked(status)) {
+		return failedAutoRetryCancelStateChangedError(status)
+	}
+	return err
+}
+
 func waitingStopError(err error) error {
 	switch {
 	case errors.Is(err, dagrun.ErrWaitingAbortNotRoot):
@@ -4099,8 +4116,8 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 		}
 	}
 
-	// Get saved status to check if it's a distributed DAG
-	savedStatus, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
+	// Not looked up again: a retry can start a newer attempt in between.
+	savedStatus, err := attempt.ReadStatus(ctx)
 	if err != nil {
 		return nil, &Error{
 			HTTPStatus: http.StatusNotFound,
@@ -4108,6 +4125,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 			Message:    fmt.Sprintf("DAG status not found for %s", request.Name),
 		}
 	}
+	savedStatus = a.dagRunMgr.ResolveRootStatus(ctx, attempt, savedStatus)
 	if err := a.requireDAGRunStatusExecute(ctx, savedStatus); err != nil {
 		return nil, err
 	}
@@ -4118,10 +4136,7 @@ func (a *API) TerminateDAGRun(ctx context.Context, request api.TerminateDAGRunRe
 		if !dagrun.CanCancelFailedAutoRetryPendingRun(savedStatus) {
 			return nil, failedAutoRetryCancelError(savedStatus)
 		}
-		if err := a.dagRunRepository.CancelFailedAutoRetryPendingRun(ctx, savedStatus); err != nil {
-			if stateChangedErr, ok := errors.AsType[*dagrun.FailedAutoRetryCancelStateChangedError](err); ok {
-				return nil, failedAutoRetryCancelStateChangedError(stateChangedErr.CurrentStatus)
-			}
+		if err := a.cancelPendingAutoRetry(ctx, attempt); err != nil {
 			return nil, err
 		}
 		terminateMode = "failed_auto_retry_cancel"
