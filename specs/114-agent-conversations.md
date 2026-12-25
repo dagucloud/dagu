@@ -136,9 +136,11 @@ Rules:
 - The other sub DAG-runs of the root keep their state. Those that wait still
   wait, and the root waits until each of them has ended.
 - The root runs one turn at a time for all of its sub DAG-runs. While it
-  runs, an action on another waiting step is refused, in the root as in its
-  sub DAG-runs: a message, the end of a chat, and a human task with `409`, an
-  approval, a rejection, and a push-back with `400`. A message or an end sent
+  runs, a message and the end of a chat are refused with `409` on every other
+  waiting step, in the root as in its sub DAG-runs. An approval, a rejection,
+  and a push-back are refused with `400` in a sub DAG-run that waits. In the
+  root, and in a sub DAG-run that runs, they are taken at once, and so is a
+  human task of the root. A message or an end sent
   to a sub DAG-run within 5 seconds of the end of a turn waits for the root
   to wait again.
 - An answer to a coding agent in a sub DAG-run, and a restart of its session,

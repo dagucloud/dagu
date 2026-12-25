@@ -40,9 +40,9 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
 - When nothing else is left to do, the run waits: its status is `waiting`, and its process exits.
   The held step is `waiting` too, with who holds it.
 - A release before the run reaches the step leaves no trace.
-- A release in a waiting run continues it once no other step waits for a person, by the rules of
-  an approval: failed and aborted steps of other branches run again too. `dagu release` continues
-  the run in the foreground, or leaves it to the scheduler when the queue of the DAG is configured.
+- A release in a waiting run continues it when a step can start then, also while other steps still
+  wait. Only a retry runs a failed or aborted step again. `dagu release` continues the run in the
+  foreground, or leaves it to the scheduler when the queue of the DAG is configured.
 - The step that called a child run waits while a step of that child run is on hold.
 - When the run ends all the same, as after a stop, a step that waited on hold is `aborted`. A step
   that an earlier step keeps from running is `aborted` or `skipped`, held or not. Both keep the
