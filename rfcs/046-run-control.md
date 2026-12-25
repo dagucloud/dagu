@@ -474,8 +474,8 @@ Each step ships alone and removes the code that it replaces.
        status and the conversation then keep it as before. No answer, log line, or
        audit entry holds it.
      - A root no longer runs one turn at a time for all of its child runs. Turns
-       of a conversation that several runs share still cannot overlap, so a message
-       that would start a second one is refused.
+       of a conversation that several runs share still cannot overlap, so a turn
+       waits until the active one ends.
      - A message that the API has taken stays stored when the retry that resumes
        the run exits early, like a decision. The scheduler tries again.
    - **Agent sessions.** Answers to an agent, and the restart of a session.

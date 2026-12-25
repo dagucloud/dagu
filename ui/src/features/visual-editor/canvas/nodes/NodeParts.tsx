@@ -32,7 +32,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
 import { formatStepSpan } from '@/lib/formatStepSpan';
 import { shortRunId } from '@/lib/shortRunId';
-import { nodeStateText, statusLabelText } from '@/lib/status-utils';
+import { holdText, nodeStateText, statusLabelText } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 import type { CanvasDirection, CanvasNode, StepKey } from '../../contracts';
 import { plainIssueMessage } from '../../inspector/issues';
@@ -573,7 +573,7 @@ export function NodeHeader({
   );
 }
 
-/** Tooltip and name of a compact card: the label and the subtitle, or the failure. */
+/** Tooltip of a compact card: the label, the subtitle, and what the card has no room for. */
 export function compactTitle(
   node: Pick<CanvasNode, 'label' | 'subtitle' | 'run' | 'reuseOutline'>,
   ts: ReturnType<typeof useI18n>['ts']
@@ -582,6 +582,7 @@ export function compactTitle(
     node.label,
     node.subtitle,
     failureTitle(node.run),
+    node.run?.hold && holdText(node.run, ts),
     node.run && isSkipped(node.run, node.reuseOutline)
       ? ts('Skipped')
       : undefined,

@@ -50,6 +50,10 @@ var (
 	errNoConversationFile = errors.New("the CLI wrote no file of its conversation, so the conversation cannot continue")
 )
 
+// turnRetryInterval is the time between two tries to start a turn in a
+// conversation in which a turn of another DAG-run is active.
+const turnRetryInterval = time.Second
+
 // chatTurn is one turn of the conversation of a chat step or of a step that
 // names a conversation. A nil chatTurn is the turn of a step that holds no
 // conversation: each method then does nothing.
@@ -133,10 +137,15 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 	if err != nil {
 		return nil, fmt.Errorf("chat: open %s: %w", label, err)
 	}
-	head, err := conv.StartTurn(ctx, dagrun.StartTurnRequest{
+	req := dagrun.StartTurnRequest{
 		DAGRun: dagRun, AttemptID: rCtx.AttemptID, Step: e.step.Name,
 		Stale: dagrun.StaleTurn(rCtx.Attempts, root, dagRun),
-	})
+	}
+	head, err := conv.StartTurn(ctx, req)
+	if errors.Is(err, dagrun.ErrConversationBusy) {
+		_, _ = fmt.Fprintf(e.stderrWriter(), "chat: waiting for %s, in which another DAG-run runs a turn\n", label)
+		head, err = e.awaitTurn(ctx, conv, req, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("chat: start a turn of %s: %w", label, err)
 	}
@@ -164,6 +173,39 @@ func (e *harnessExecutor) startChatTurn(ctx context.Context, cli *agentcli.CLI, 
 		}
 	}
 	return t, nil
+}
+
+// awaitTurn tries to start the turn of req in conv until no other turn is
+// active there, the step is stopped, or ctx ends. busy is the error of the
+// first try. An error of a wait that ended tells the turn that was active.
+// Two turns never wait for each other: a turn has its conversation before its
+// CLI starts, and no tool of an agent step runs a turn.
+func (e *harnessExecutor) awaitTurn(ctx context.Context, conv dagrun.Conversation, req dagrun.StartTurnRequest, busy error) (dagrun.ConversationHead, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	e.mu.Lock()
+	if e.stopRequested {
+		cancel()
+	}
+	e.turnCancel = cancel
+	e.mu.Unlock()
+
+	ticker := time.NewTicker(turnRetryInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return dagrun.ConversationHead{}, fmt.Errorf("%w: %w", busy, ctx.Err())
+		case <-ticker.C:
+		}
+		head, err := conv.StartTurn(ctx, req)
+		switch {
+		case errors.Is(err, dagrun.ErrConversationBusy):
+			busy = err
+		case err == nil || ctx.Err() == nil:
+			return head, err
+		}
+	}
 }
 
 // exit records how the CLI of the turn ended, when its process ended with
