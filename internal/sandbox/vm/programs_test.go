@@ -37,28 +37,42 @@ func TestVerifyPrograms(t *testing.T) {
 		sum := sha256.Sum256([]byte(path))
 		digests[path] = hex.EncodeToString(sum[:])
 	}
-	pinned := func(t *testing.T, helper, kernel, initrd string) {
-		saved := []string{helperSHA256, kernelSums, initrdSHA256}
-		t.Cleanup(func() { helperSHA256, kernelSums, initrdSHA256 = saved[0], saved[1], saved[2] })
-		helperSHA256, kernelSums, initrdSHA256 = helper, kernel+"  kernel\n", initrd
-	}
-
 	t.Run("unpinned", func(t *testing.T) {
-		pinned(t, "", digests[p.Kernel()], "")
+		pinDigests(t, "", digests[p.Kernel()], "")
 		assert.ErrorContains(t, p.Verify(), "this build of dagu does not pin the digests")
 	})
 	t.Run("pinned", func(t *testing.T) {
-		pinned(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
+		pinDigests(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
 		assert.NoError(t, p.Verify())
 	})
+	t.Run("replaced after open", func(t *testing.T) {
+		pinDigests(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
+		o, err := p.Open()
+		require.NoError(t, err)
+		defer o.Close()
+		next := p.Kernel() + ".next"
+		require.NoError(t, os.WriteFile(next, []byte("another kernel"), 0o600))
+		require.NoError(t, os.Rename(next, p.Kernel()))
+		assert.NoError(t, o.Verify(), "the opened programs are checked as they were opened")
+		assert.ErrorContains(t, p.Verify(), p.Kernel()+" has the digest")
+	})
 	t.Run("changed", func(t *testing.T) {
-		pinned(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
+		pinDigests(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
 		require.NoError(t, os.WriteFile(p.Kernel(), []byte("another kernel"), 0o600))
 		assert.ErrorContains(t, p.Verify(), p.Kernel()+" has the digest")
 	})
 	t.Run("missing", func(t *testing.T) {
-		pinned(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
+		pinDigests(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
 		require.NoError(t, os.Remove(p.Helper()))
 		assert.ErrorContains(t, p.Verify(), p.Helper()+" is missing")
 	})
+}
+
+// pinDigests makes this build pin the digests of the helper, the kernel,
+// and the RAM disk until the test ends.
+func pinDigests(t *testing.T, helper, kernel, initrd string) {
+	t.Helper()
+	saved := []string{helperSHA256, kernelSums, initrdSHA256}
+	t.Cleanup(func() { helperSHA256, kernelSums, initrdSHA256 = saved[0], saved[1], saved[2] })
+	helperSHA256, kernelSums, initrdSHA256 = helper, kernel+"  kernel\n", initrd
 }

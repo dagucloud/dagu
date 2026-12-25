@@ -31,9 +31,10 @@ type kind interface {
 	// one of them does. It does not read programs that still have the
 	// stamp known, or the one of the last check of this process.
 	verify(known string) (string, error)
-	// start starts a sandbox with the files that it kept in its folder. It
-	// verifies the programs first, since an upgrade can replace them while
-	// an owner of the release before runs.
+	// start starts a sandbox with the files that it kept in its folder, and
+	// with programs of the release of this process, which it checks first,
+	// since an upgrade can replace those beside dagu while an owner of the
+	// release before runs.
 	start(ctx context.Context, cfg machineConfig) (machine, error)
 }
 

@@ -7,6 +7,8 @@ package vm
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,22 +24,20 @@ import (
 func TestStartAfterDiscard(t *testing.T) {
 	tests := []struct {
 		name string
-		// setup makes the start fail after the disk was deleted.
-		setup func(t *testing.T, dir string, programs Programs)
+		// setup makes the start fail after the disk was deleted, before the
+		// helper fails it.
+		setup func(t *testing.T, dir string)
 		want  string
 	}{
 		{
 			name: "helper",
-			setup: func(t *testing.T, _ string, programs Programs) {
-				require.NoError(t, os.WriteFile(programs.Helper(), []byte("#!/bin/sh\necho no VM here >&2\nexit 1\n"), 0o700)) //nolint:gosec // a program of the test
-			},
 			want: "no VM here",
 		},
 		{
 			// A folder that is not empty, where the new disk goes, cannot be
 			// removed.
 			name: "new disk",
-			setup: func(t *testing.T, dir string, _ Programs) {
+			setup: func(t *testing.T, dir string) {
 				require.NoError(t, os.MkdirAll(filepath.Join(dir, newDiskFile, "folder"), 0o700))
 			},
 			want: newDiskFile,
@@ -47,8 +47,10 @@ func TestStartAfterDiscard(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(dir, diskFile), make([]byte, 1<<20), 0o600))
-			programs := Programs{Dir: t.TempDir()}
-			tt.setup(t, dir, programs)
+			programs := failingPrograms(t)
+			if tt.setup != nil {
+				tt.setup(t, dir)
+			}
 			_, err := Start(context.Background(), Config{Programs: programs, Dir: dir, CPUs: 1, Memory: 64 << 20, Disk: 1 << 20, Log: io.Discard})
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "since Dagu deleted the kept files of the sandbox (the disk holds no file system)")
@@ -56,4 +58,26 @@ func TestStartAfterDiscard(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(dir, diskFile))
 		})
 	}
+}
+
+// failingPrograms opens programs that this build pins until the test ends,
+// whose helper fails at once and says "no VM here".
+func failingPrograms(t *testing.T) *Opened {
+	t.Helper()
+	p := Programs{Dir: t.TempDir()}
+	var digests []string
+	for _, f := range []struct{ path, content string }{
+		{p.Helper(), "#!/bin/sh\necho no VM here >&2\nexit 1\n"},
+		{p.Kernel(), "kernel"},
+		{p.Initrd(), "initrd"},
+	} {
+		require.NoError(t, os.WriteFile(f.path, []byte(f.content), 0o700)) //nolint:gosec // a program of the test
+		sum := sha256.Sum256([]byte(f.content))
+		digests = append(digests, hex.EncodeToString(sum[:]))
+	}
+	pinDigests(t, digests[0], digests[1], digests[2])
+	o, err := p.Open()
+	require.NoError(t, err)
+	t.Cleanup(o.Close)
+	return o
 }

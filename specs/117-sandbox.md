@@ -33,6 +33,14 @@ Implemented so far, with the switch on:
   of `foreach` show no sandbox.
 - [Workers](#workers), on Linux and on macOS.
 
+The sandbox programs of [Hosts](#hosts) ship beside `dagu`, also with the switch
+off, in each package for Linux on x86-64 or ARM64 and macOS on Apple silicon:
+the release archives, which the installer and `dagu upgrade` install, Homebrew,
+the `.deb` and `.rpm` packages, the container images, and Dagu Desktop on macOS,
+beside the `dagu` of its service and of the runs that it starts. Where AppArmor
+restricts unprivileged user namespaces, as on Ubuntu 23.10 and later, no package
+lets `dagu` make them: the error of a sandboxed step names the profile that does.
+
 Not implemented yet:
 
 - The usage of the models of a `harness.run` step in a sandbox: Dagu reads
@@ -48,6 +56,10 @@ Not implemented yet:
   moved to a mount namespace of its own, or one of another step that opened the
   folder through a process of the command: it finds the host's folder there
   once no process is left in the mount namespace of the command (#5668).
+- The sandbox programs in the npm package, in Dagu Desktop on Linux, and beside
+  the command line tool that Dagu Desktop installs. A step and
+  `dagu sandbox check` there say that this install lacks them, and how to get
+  them.
 
 ## Scope
 
@@ -504,7 +516,7 @@ the host or in a container instead.
 
 | Host | Needs |
 | --- | --- |
-| Linux on x86-64 or ARM64 | Unprivileged user namespaces |
+| Linux on x86-64 or ARM64 | Unprivileged user namespaces, and a data directory on a file system that is not mounted `noexec` |
 | macOS on Apple silicon | The ARM64 build of Dagu, not the x86-64 one under Rosetta, and hardware virtualization, which a Mac that is itself a VM can lack |
 | Other | Cannot run a sandbox |
 
@@ -512,7 +524,9 @@ Hardware virtualization is not needed on Linux.
 
 Dagu uses only the sandbox programs of its own release. If they are missing or are
 not the ones of the release, a step or a shell fails and says so before Dagu pulls
-an image or makes a sandbox.
+an image or makes a sandbox. When the cause is that an upgrade replaced `dagu`
+while the Dagu process that opens the sandbox ran, the error says to restart Dagu.
+A sandbox that runs keeps the programs of its release until it stops.
 
 Processes of Dagu that share a data directory on a host share its sandboxes and
 the limits of [Configuration](#configuration). Each data directory has its own.
