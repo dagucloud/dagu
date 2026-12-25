@@ -476,7 +476,8 @@ After completion in a `waiting` run:
 
 - If a step can start, Dagu requests resume automatically, even while other
   nodes remain `waiting`. A step can start when:
-  - it has not started and declares no build inputs
+  - it has not started, is not held ([Spec 118](118-step-hold.md)), and declares
+    no build inputs
   - every dependency succeeded, partially succeeded, or was skipped or failed
     in a way that lets dependents continue
 - Otherwise, if any node remains `waiting`, the run remains `waiting` and no
@@ -603,7 +604,9 @@ Rules:
 - The recorded feedback values, encoded as one JSON object, must fit within
   16 KiB (16384 bytes), because every rewound step receives them as
   environment variables.
-- A new push-back requires the run to be `waiting` and the task to be open.
+- A new push-back requires the task to be open, and a run that takes a
+  completion: one that is `waiting`, or one that is running, unless it runs on a
+  distributed worker or runs an agent DAG.
 - A task without `with.push_back` rejects push-back.
 - `--expected-iteration` must be a non-negative integer. When it differs from
   the task's push-back iteration, the command fails with a conflict and changes
@@ -831,7 +834,8 @@ push-back.
 - A human task has no executor process to signal or clean up.
 - Step retry, repeat, timeout, and signal fields are invalid.
 - An open task does not expire automatically.
-- A terminal or non-waiting run rejects a new completion or push-back.
+- A terminal or queued run rejects a new completion or push-back, and so does a
+  running run on a distributed worker or of an agent DAG.
 - Concurrent terminal-state, completion, and push-back operations cannot
   partially overwrite each other.
 - `dagu stop --run-id=<id> <dag>` on a `waiting` root run ends it `aborted`

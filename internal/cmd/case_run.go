@@ -483,7 +483,7 @@ func (c *testCase) settleApproval(dag *ir.DAG, status *ir.DAGRunStatus, node *ir
 			return err
 		}
 	}
-	cmd, err := dagrun.NewDecisionCommand(dagrun.Target{Step: node.Step.Name}, decision, by, time.Now())
+	cmd, err := dagrun.NewDecisionCommand(dagrun.Target{Step: node.Step.Name, Iteration: node.ApprovalIteration}, decision, by, time.Now())
 	if err != nil {
 		return err
 	}

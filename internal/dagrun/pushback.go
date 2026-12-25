@@ -216,11 +216,15 @@ func ReopenBlocked(status *ir.DAGRunStatus, stepName string) {
 }
 
 // resetNode resets node for another execution. The run still spent what it spent
-// on models, and a person still has to release a held step.
+// on models, a person still has to release a held step, and the latest feedback
+// still applies.
 func resetNode(node *ir.Node) {
-	modelUsage, hold := node.ModelUsage, node.Hold
+	previous := *node
 	*node = *ir.NewNodeFromStep(node.Step)
-	node.ModelUsage, node.Hold = modelUsage, hold
+	node.ModelUsage, node.Hold = previous.ModelUsage, previous.Hold
+	node.ApprovalIteration = previous.ApprovalIteration
+	node.PushBackInputs, node.PushBackHistory = previous.PushBackInputs, previous.PushBackHistory
+	node.PushBackPreviousStdout = previous.PushBackPreviousStdout
 }
 
 // RevertPushBack restores in latest every step that differs between original,

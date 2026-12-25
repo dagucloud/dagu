@@ -144,8 +144,9 @@ func (s *Service) PushBack(ctx context.Context, request PushBackRequest) (PushBa
 }
 
 // repeatPushBack answers a push-back request for a task whose own push-back
-// has not run yet. Identical feedback only retries the queue, like a repeated
-// completion; different feedback conflicts with the stored push-back.
+// has not run yet. Identical feedback changes nothing, and queues a waiting run
+// that its queue does not have, like a repeated completion; different feedback
+// conflicts with the stored push-back.
 func (s *Service) repeatPushBack(
 	ctx context.Context,
 	target *target,
@@ -177,6 +178,10 @@ func (s *Service) repeatPushBack(
 		RewindTo:          config.RewindTo,
 		Iteration:         node.ApprovalIteration,
 		AlreadyPushedBack: true,
+	}
+	if target.status.Status == ir.Running {
+		result.Running, result.ResumeRequested = true, true
+		return result, nil
 	}
 	return s.enqueuePushBackResume(ctx, target, result)
 }
