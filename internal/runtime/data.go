@@ -62,8 +62,7 @@ type NodeState struct {
 	Epoch int
 	// RetryQueued reports that the node has ended and waits to run again.
 	RetryQueued bool
-	// Hold keeps the node from starting until a person releases it. A node that
-	// has started has none.
+	// Hold keeps the node from starting until a person releases or retries it.
 	Hold *ir.StepHold
 	// RetriedAt is the time when the node was retried last time.
 	RetriedAt time.Time

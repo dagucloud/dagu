@@ -4,6 +4,7 @@
 package intg_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -15,7 +16,9 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -30,6 +33,22 @@ func (r liveRun) setHold(t *testing.T, childRunID, step string, held bool, want 
 		body.SubDAGRunId = &childRunID
 	}
 	return r.server.Client().Put(r.url()+"/steps/"+step+"/hold", body).ExpectStatus(want).Send(t).Body
+}
+
+// awaitChild waits until step runs in the child run of call, and returns the ID
+// of that run.
+func (r liveRun) awaitChild(t *testing.T, call, step string) (childRunID string) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		_, steps := r.read(t, "")
+		if children := steps[call].SubRuns; children == nil || len(*children) == 0 {
+			return false
+		}
+		childRunID = r.child(t, 0, call)
+		_, steps = r.read(t, childRunID)
+		return steps[step].Status == api.NodeStatus(ir.NodeRunning)
+	}, 20*time.Second, 50*time.Millisecond)
+	return childRunID
 }
 
 // A step on hold and the steps after it wait while other branches go on. A
@@ -112,7 +131,7 @@ steps:
 }
 
 // A step of a child run is held by the ID of that run. The calling step then
-// waits, the release continues both runs, and a stop ends both without the hold.
+// waits, the release continues both runs, and a stop ends both. The hold stays.
 func TestHoldChildStep(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -143,17 +162,7 @@ steps:
     depends: build
     run: touch %[1]s/deployed
 `, test.PosixQuote(dir), name))
-			run.await(t, ir.NodeRunning, "call")
-			var child string
-			require.Eventually(t, func() bool {
-				_, steps := run.read(t, "")
-				if calls := steps["call"].SubRuns; calls == nil || len(*calls) == 0 {
-					return false
-				}
-				child = run.child(t, 0, "call")
-				_, steps = run.read(t, child)
-				return steps["build"].Status == api.NodeStatus(ir.NodeRunning)
-			}, 20*time.Second, 50*time.Millisecond)
+			child := run.awaitChild(t, "call", "build")
 			run.setHold(t, child, "deploy", true, http.StatusOK)
 			touch("go")
 			run.awaitEnd(t, ir.Waiting)
@@ -167,7 +176,8 @@ steps:
 				run.awaitEnd(t, ir.Aborted)
 				ended, steps := run.read(t, child)
 				require.Equal(t, api.Status(ir.Aborted), ended.Status)
-				require.Nil(t, steps["deploy"].Hold)
+				require.Equal(t, api.NodeStatus(ir.NodeAborted), steps["deploy"].Status)
+				require.NotNil(t, steps["deploy"].Hold)
 				require.NoFileExists(t, filepath.Join(dir, "deployed"))
 				return
 			}
@@ -177,4 +187,84 @@ steps:
 			require.FileExists(t, filepath.Join(dir, "after"))
 		})
 	}
+}
+
+// Only a person removes a hold. The automatic retry of a failed run stops at the
+// held steps again, also in a child run that it continues.
+func TestHoldOutlivesRetry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput(), test.WithConfigMutator(func(c *config.Config) {
+		c.Scheduler.Port = 0
+	}))
+	dir := t.TempDir()
+	touch := func(name string) { require.NoError(t, os.WriteFile(filepath.Join(dir, name), nil, 0600)) }
+	defer touch("go")
+	run := startLiveRun(t, server, "hold-retry", fmt.Sprintf(`type: graph
+retry_policy:
+  limit: 1
+  interval_sec: 1
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: hold-retry-leaf
+  - id: deploy
+    depends: call
+    run: touch %[1]s/deployed
+---
+name: hold-retry-leaf
+type: graph
+steps:
+  - id: check
+    run: |
+      while [ ! -f %[1]s/go ]; do sleep 0.05; done
+      test -f %[1]s/failed || { touch %[1]s/failed; exit 1; }
+  - id: ship
+    depends: check
+    run: touch %[1]s/shipped
+`, test.PosixQuote(dir)))
+	child := run.awaitChild(t, "call", "check")
+	run.setHold(t, "", "deploy", true, http.StatusOK)
+	run.setHold(t, child, "ship", true, http.StatusOK)
+	touch("go")
+	run.awaitEnd(t, ir.Failed)
+
+	// The scheduler queues the retry this way once the interval has passed.
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ir.NewDAGRunRef(run.name, run.id))
+	require.NoError(t, err)
+	failed, err := attempt.ReadStatus(server.Context)
+	require.NoError(t, err)
+	queued, err := queue.EnqueueRetry(server.Context, server.DAGRunRepository, server.QueueStore, nil, failed, queue.EnqueueRetryOptions{AutoRetry: true})
+	require.NoError(t, err)
+	require.True(t, queued)
+	ctx, stop := context.WithCancel(server.Context)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		th := test.Command{Helper: server.Helper}
+		th.Context = ctx
+		_ = th.ExecuteCommand(cmd.Scheduler(), test.CmdTest{
+			Args: []string{"scheduler", "--dagu-home", filepath.Dir(server.Config.Paths.DAGsDir)},
+		})
+	}()
+	defer func() {
+		stop()
+		<-stopped
+	}()
+	run.awaitEnd(t, ir.Waiting)
+	require.NoFileExists(t, filepath.Join(dir, "shipped"))
+	_, steps := run.read(t, child)
+	require.Equal(t, api.NodeStatus(ir.NodeWaiting), steps["ship"].Status)
+	require.NotNil(t, steps["ship"].Hold)
+
+	run.setHold(t, child, "ship", false, http.StatusOK)
+	run.await(t, ir.NodeWaiting, "deploy")
+	run.awaitEnd(t, ir.Waiting)
+	require.FileExists(t, filepath.Join(dir, "shipped"))
+	require.NoFileExists(t, filepath.Join(dir, "deployed"))
+	run.setHold(t, "", "deploy", false, http.StatusOK)
+	run.awaitEnd(t, ir.Succeeded)
+	require.FileExists(t, filepath.Join(dir, "deployed"))
 }

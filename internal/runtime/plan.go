@@ -211,6 +211,8 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 		return nil, err
 	}
 	resetStepRetryNode(targetNode, template, targetNode.State().Status == ir.NodeRetrying)
+	// Whoever retries this very step wants it to run.
+	targetNode.setHold(nil)
 	if opts.BypassPreconditions {
 		targetNode.SetBypassPreconditions(true)
 	}

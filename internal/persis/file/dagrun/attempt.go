@@ -315,7 +315,7 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	}
 
 	ir.NormalizeDAGRunConditions(&status)
-	ir.DropHolds(&status)
+	ir.AbortHeld(&status)
 
 	stored := storedPaths(att.paths, status)
 	att.parked = stored.Status.IsTerminal() || stored.Status == ir.Waiting

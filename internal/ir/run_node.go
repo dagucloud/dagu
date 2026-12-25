@@ -108,8 +108,8 @@ type Node struct {
 	// RetryQueued reports that the step has ended and waits for a slot to run
 	// again.
 	RetryQueued bool `json:"retryQueued,omitempty"`
-	// Hold keeps the step from starting until a person releases it. A step that
-	// the run has not reached yet is not started, and one that it has waits.
+	// Hold keeps the step from starting until a person releases or retries it.
+	// The step waits once the run reaches it. Every other retry keeps the hold.
 	Hold           *StepHold `json:"hold,omitempty"`
 	DoneCount      int       `json:"doneCount,omitempty"`
 	Repeated       bool      `json:"repeated,omitempty"`   // indicates if the node has been repeated

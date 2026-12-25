@@ -509,9 +509,6 @@ func ValidateRetry(status *ir.DAGRunStatus, stepName string) error {
 			if node.Step.HumanTask != nil {
 				return errorf(ErrorConflict, "human task step %q cannot be retried directly", stepName)
 			}
-			if node.Hold != nil {
-				return errorf(ErrorConflict, "step %q is on hold; release it instead", stepName)
-			}
 			break
 		}
 	}
