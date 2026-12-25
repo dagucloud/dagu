@@ -436,29 +436,38 @@ export function useStepRunActions(
         dagRunId: sub ? details.rootDAGRunId : details.dagRunId,
         stepName: step.name,
       };
-      const { error } = sub
-        ? await client.PATCH(
-            '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/status',
-            {
-              params: {
-                path: { ...path, subDAGRunId: details.dagRunId },
-                query: { remoteNode },
-              },
-              body: { status },
-            }
-          )
-        : await client.PATCH(
-            '/dag-runs/{name}/{dagRunId}/steps/{stepName}/status',
-            {
-              params: { path, query: { remoteNode } },
-              body: { status },
-            }
-          );
-      if (error) {
+      const showFailure = (message?: string) =>
         showError(
-          error.message || ts('Failed to update status'),
+          message || ts('Failed to update status'),
           ts('Please try again or check the server connection.')
         );
+      try {
+        const { error } = sub
+          ? await client.PATCH(
+              '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/status',
+              {
+                params: {
+                  path: { ...path, subDAGRunId: details.dagRunId },
+                  query: { remoteNode },
+                },
+                body: { status },
+              }
+            )
+          : await client.PATCH(
+              '/dag-runs/{name}/{dagRunId}/steps/{stepName}/status',
+              {
+                params: { path, query: { remoteNode } },
+                body: { status },
+              }
+            );
+        if (error) {
+          showFailure(error.message);
+          return;
+        }
+      } catch {
+        // No answer, as after a timeout: the server may have set the status.
+        showFailure();
+        await refreshHolder();
         return;
       }
       setStatusStep(null);
