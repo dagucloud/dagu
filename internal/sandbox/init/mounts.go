@@ -460,9 +460,9 @@ func (s *shares) emptySlot(slot int) error {
 // at each excluded path of dir the folder that the sandbox keeps for it. It
 // runs on the stage.
 func (s *shares) fill(slot int, list []wire.Share, dir string, exclude []string) error {
-	tops := tops(list)
+	topShares := tops(list)
 	for _, share := range list {
-		top := slices.ContainsFunc(tops, func(t wire.Share) bool { return t.Path == share.Path })
+		top := slices.ContainsFunc(topShares, func(t wire.Share) bool { return t.Path == share.Path })
 		if err := s.place(slot, share, top); err != nil {
 			return fmt.Errorf("share %s: %w", share.Path, err)
 		}
