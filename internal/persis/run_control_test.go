@@ -105,7 +105,7 @@ func TestRerunOrders(t *testing.T) {
 				var submitErr error
 				reruns := 0
 				submitter := s.start(func(p *party) {
-					answer, submitErr = p.repository().SubmitRerun(impatient, p.attempt(), cmd, noRing)
+					answer, submitErr = p.repository().SubmitStepCommand(impatient, p.attempt(), cmd, noRing)
 				})
 				owner := s.start(func(p *party) {
 					reruns += answerReruns(ctx, p)

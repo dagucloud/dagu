@@ -6,6 +6,7 @@ package chatstep_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -263,6 +265,62 @@ func TestAuthorize(t *testing.T) {
 	_, err := f.service.End(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, alice)
 	require.ErrorIs(t, err, denied)
 	assert.Equal(t, ir.NodeWaiting, f.node(t, rootRef, ir.DAGRunRef{}).Status)
+}
+
+// A run parks when a release reaches it. The run refuses the release, which its
+// process could not follow up anymore, so the release takes effect in the store
+// and the run resumes. A hold at the same moment stays, and resumes nothing.
+func TestHoldMeetsPark(t *testing.T) {
+	t.Parallel()
+	for _, held := range []bool{false, true} {
+		t.Run(fmt.Sprintf("Hold_%t", held), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			nodes := chatNodes(nil)
+			nodes[0].Hold = &ir.StepHold{By: "bob", At: "2026-12-20T00:00:00Z"}
+			status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
+			status.Status = ir.Running
+			f.write(t, rootRef, ir.DAGRunRef{}, status)
+			f.service.Owner = parkingOwner(func() {
+				attempt, err := persis.NewRunStateStore(f.repo, f.attempt(t, rootRef, ir.DAGRunRef{})).
+					BeginAttempt(t.Context(), runstate.BeginAttemptRequest{RunID: rootRef.ID})
+				require.NoError(t, err)
+				require.NoError(t, attempt.Open(t.Context()))
+				parked := *status
+				parked.Status = ir.Waiting
+				require.NoError(t, attempt.RecordStatus(t.Context(), parked))
+				require.NoError(t, attempt.Close(t.Context()))
+			})
+			step := planStep
+			if held {
+				step = nextStep
+			}
+
+			result, err := f.service.SetHold(t.Context(), chatstep.Target{Root: rootRef, Step: step}, held, alice)
+			require.NoError(t, err)
+
+			stored, err := f.attempt(t, rootRef, ir.DAGRunRef{}).ReadStatus(t.Context())
+			require.NoError(t, err)
+			require.Len(t, stored.Answers, 1)
+			assert.Equal(t, dagrun.RefusedWaiting, stored.Answers[0].Reason)
+			plan, next := stored.Nodes[0], stored.Nodes[1]
+			assert.Equal(t, ir.NodeNotStarted, next.Status)
+			assert.Equal(t, !held, result.Resumed)
+			require.Len(t, f.audits, 1)
+			if held {
+				assert.Equal(t, ir.NodeWaiting, plan.Status)
+				assert.Equal(t, "bob", plan.Hold.By)
+				assert.Equal(t, "alice", next.Hold.By)
+				assert.Empty(t, f.resumer.calls)
+				assert.Equal(t, chatstep.AuditHold, f.audits[0].action)
+				return
+			}
+			assert.Equal(t, ir.NodeNotStarted, plan.Status)
+			assert.Nil(t, plan.Hold)
+			assert.Equal(t, []string{"run " + rootRef.String()}, f.resumer.calls)
+			assert.Equal(t, chatstep.AuditRelease, f.audits[0].action)
+		})
+	}
 }
 
 // A run that cannot be resumed gets its step back as it was, waiting for a
@@ -541,6 +599,19 @@ func (r *fakeResumer) ResumeSubRun(_ context.Context, root, storageRoot ir.DAGRu
 	r.calls = append(r.calls, "sub "+root.String()+" "+storageRoot.String()+" "+subDAGRunID+" "+stepName)
 	r.undo = action.Undo
 	return r.err
+}
+
+// parkingOwner is the process of a running DAG-run that parks it when a command
+// arrives.
+type parkingOwner func()
+
+func (park parkingOwner) RingRun(context.Context, ir.DAGRunRef) error {
+	park()
+	return nil
+}
+
+func (parkingOwner) ResolveRootStatus(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus {
+	return status
 }
 
 type deadProcesses struct{}

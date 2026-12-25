@@ -226,6 +226,9 @@ func findNodeByID(nodes []*ir.Node, stepID string) (*ir.Node, error) {
 	if found.Step.HumanTask == nil {
 		return nil, errorf(ErrorNotFound, "step %q is not a human task", stepID)
 	}
+	if found.Hold != nil {
+		return nil, errorf(ErrorConflict, "human task step %q is on hold; release it first", stepID)
+	}
 	return found, nil
 }
 
@@ -326,7 +329,7 @@ func hasPendingPushBack(nodes []*ir.Node) bool {
 // because every dependency lets it proceed and routing routes it (Spec 040).
 func nodeRunnable(node *ir.Node, byName map[string]*ir.Node) bool {
 	decided, notRoutedBy := nodeDecided(node, byName)
-	return decided && notRoutedBy == nil
+	return decided && notRoutedBy == nil && node.Hold == nil
 }
 
 // nodeDecided reports whether the dependencies of a not-started step decide
@@ -437,7 +440,7 @@ func hasCompletedHumanTask(nodes []*ir.Node) bool {
 
 func hasWaitingHumanTask(nodes []*ir.Node) bool {
 	for _, node := range nodes {
-		if node != nil && node.Status == ir.NodeWaiting && node.Step.HumanTask != nil {
+		if node != nil && node.Status == ir.NodeWaiting && node.Step.HumanTask != nil && node.Hold == nil {
 			return true
 		}
 	}
@@ -505,6 +508,9 @@ func ValidateRetry(status *ir.DAGRunStatus, stepName string) error {
 			}
 			if node.Step.HumanTask != nil {
 				return errorf(ErrorConflict, "human task step %q cannot be retried directly", stepName)
+			}
+			if node.Hold != nil {
+				return errorf(ErrorConflict, "step %q is on hold; release it instead", stepName)
 			}
 			break
 		}

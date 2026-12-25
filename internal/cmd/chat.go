@@ -244,6 +244,7 @@ func newLocalChatService(ctx *Context, dagArg string, deps chatDeps) (*chatstep.
 	service := &chatstep.Service{
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
 		ProcRepository:   ctx.Persistence.ProcRepository,
+		Owner:            &ctx.DAGRunMgr,
 		Resumer:          resumer,
 		Audit: func(auditCtx context.Context, action string, details map[string]any) {
 			if err := auditChatAction(ctx, deps, action, details); err != nil {

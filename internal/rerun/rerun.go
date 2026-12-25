@@ -130,7 +130,7 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 		if err != nil {
 			return err
 		}
-		answer, err := runs.SubmitRerun(ctx, owner.Attempt, cmd, func() error {
+		answer, err := runs.SubmitStepCommand(ctx, owner.Attempt, cmd, func() error {
 			return mgr.RingRun(ctx, owner.Status.DAGRun())
 		})
 		switch {
