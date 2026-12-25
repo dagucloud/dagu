@@ -459,6 +459,11 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 		return iengine.Persistence{}, err
 	}
 
+	// The engine records no run events, so a server that shares the data
+	// directory must not reuse what it read of the runs.
+	if err := file.MarkRunsWithoutEvents(cfg); err != nil {
+		return iengine.Persistence{}, fmt.Errorf("record runs without events: %w", err)
+	}
 	dagRunRepository := file.NewDAGRunRepository(cfg, file.WithDAGRunLatestStatusToday(false))
 
 	return iengine.Persistence{

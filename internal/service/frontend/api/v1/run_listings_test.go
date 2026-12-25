@@ -82,6 +82,7 @@ func newLiveListFixture(t *testing.T) *liveListFixture {
 	repository := persis.NewDAGRunRepository(f.runs, filedagrun.NewWorkDirStore(filepath.Join(dir, ".dag-run-work"), dir),
 		persis.DAGRunRepositoryOptions{Location: time.UTC, Now: func() time.Time { return f.today }})
 	cfg := &config.Config{}
+	cfg.Paths.DataDir = t.TempDir()
 	f.activityFixture = &activityFixture{
 		t:          t,
 		repository: repository,
@@ -93,7 +94,7 @@ func newLiveListFixture(t *testing.T) *liveListFixture {
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	f.stop = stop
-	WithRunListingReuse(ctx)(f.api)
+	WithRunListingReuse(ctx, file.RunsWithoutEvents(cfg))(f.api)
 	f.clock = time.Now()
 	f.api.runListings.now = func() time.Time { return f.clock }
 	return f
@@ -177,16 +178,17 @@ type unreportedWriter struct {
 	recorded func(t *testing.T) int
 }
 
-// unreportedWriters returns an embedded engine, which records no run event,
-// and a host that shares only the data directory, which records its run
-// events in an event store of its own.
+// unreportedWriters returns writers that the server cannot recognise
+// beforehand: an older embedded engine, which records no run event and
+// leaves no record of it, and a host that records its run events in an event
+// store of its own that it set explicitly.
 func unreportedWriters(t *testing.T) map[string]unreportedWriter {
 	t.Helper()
 	dir := t.TempDir()
 	store, err := fileeventstore.New(dir)
 	require.NoError(t, err)
 	return map[string]unreportedWriter{
-		"embedded engine": {ctx: func(t *testing.T) context.Context { return t.Context() }},
+		"older engine": {ctx: func(t *testing.T) context.Context { return t.Context() }},
 		"own event store": {
 			ctx: func(t *testing.T) context.Context {
 				return eventstore.WithContext(t.Context(), eventstore.New(store), eventstore.Source{
@@ -384,12 +386,12 @@ func TestRunListOutsideALiveTopicReadsEachTime(t *testing.T) {
 	assert.Equal(t, []string{"b-1", "a-1"}, f.runList(f.api.GetDAGRunsListData, "limit=100"))
 }
 
-// A process that writes runs without a run event that the server reads, as
-// an embedded engine or a host that shares only the data directory, makes a
-// change that shows at the latest when the kept listing expires. Once no run
-// event reported it within runListingSettle, the server reads the runs at
-// each refetch, so later such changes show at the next one, until
-// runListingUnreportedOff passes.
+// A process that writes runs without a run event that the server reads, and
+// that the server cannot recognise beforehand, makes a change that shows at
+// the latest when the kept listing expires. Once no run event reported it
+// within runListingSettle, the server reads the runs at each refetch, so
+// later such changes show at the next one, until runListingUnreportedOff
+// passes.
 func TestLiveRunListReadsEachTimeOnceARunChangesUnreported(t *testing.T) {
 	t.Parallel()
 	changes := map[string]func(f *liveListFixture, ctx context.Context){
@@ -443,6 +445,36 @@ func TestLiveRunListReadsEachTimeOnceARunChangesUnreported(t *testing.T) {
 			})
 		}
 	}
+}
+
+// While an embedded engine records that it writes runs in the data directory
+// without run events, the server reads the runs at each refetch, so that a
+// new and a finished run show at the next one from the first run on.
+func TestLiveRunListReadsEachTimeWhileAnEngineWritesRuns(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+	f.settle()
+	require.Equal(t, []string{"a-1 succeeded"}, f.liveRuns("limit=100"))
+
+	require.NoError(t, file.MarkRunsWithoutEvents(f.api.config))
+	f.showsNextRunsAfterA1()
+}
+
+// showsNextRunsAfterA1 requires that a run b-1 that starts after the run
+// a-1, and then its finish, each show at the next refetch.
+func (f *liveListFixture) showsNextRunsAfterA1() {
+	t := f.t
+	t.Helper()
+	f.addRunWith(t.Context(), "b", "b-1", liveListDay.Add(2*time.Hour), func(status *ir.DAGRunStatus) {
+		status.Status = ir.Running
+	})
+	f.follow(30 * time.Second)
+	require.Equal(t, []string{"b-1 running", "a-1 succeeded"}, f.liveRuns("limit=100"))
+
+	f.finishRun(t.Context(), "b", "b-1", ir.Succeeded)
+	f.follow(30 * time.Second)
+	assert.Equal(t, []string{"b-1 succeeded", "a-1 succeeded"}, f.liveRuns("limit=100"))
 }
 
 // A change that no run event reported shows to the next viewer, and stops the

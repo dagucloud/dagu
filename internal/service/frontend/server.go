@@ -1119,7 +1119,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	// Requests record the run events of their writes in eventSvc, which only
 	// the default namespace's API follows, so only it reuses run listings.
-	rootOptions := append(slices.Clip(allAPIOptions), apiv1.WithRunListingReuse(ctx))
+	rootOptions := append(slices.Clip(allAPIOptions), apiv1.WithRunListingReuse(ctx, persisfile.RunsWithoutEvents(cfg)))
 	srv.apiV1 = apiv1.New(dr, dagRunRepository, qs, processes, drm, cfg, cc, sr, mr, rs, rootOptions...)
 	// git_sync's settings may be those the default namespace keeps, which
 	// change with each save.

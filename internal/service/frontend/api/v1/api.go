@@ -362,12 +362,14 @@ func WithEventService(es *eventstore.Service) APIOption {
 }
 
 // WithRunListingReuse lets the live run lists and activity reuse the runs
-// they read while the run events are followed, until ctx ends. Only an API
-// whose event service records the run events of the writes that the server
-// makes to its runs may take it.
-func WithRunListingReuse(ctx context.Context) APIOption {
+// they read while the run events are followed, until ctx ends, and while
+// runsWithoutEvents reports no process that writes the runs without run
+// events. Only an API whose event service records the run events of the
+// writes that the server makes to its runs may take it.
+func WithRunListingReuse(ctx context.Context, runsWithoutEvents func() bool) APIOption {
 	return func(a *API) {
 		a.runListings.reuse = true
+		a.runListings.runsWithoutEvents = runsWithoutEvents
 		a.runListings.logUnreported = func() {
 			logger.Warn(ctx, "A run changed without a run event that this server reads; live run lists read the runs at each refetch for a while",
 				slog.Duration("for", runListingUnreportedOff))

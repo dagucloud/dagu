@@ -78,6 +78,23 @@ steps:
 	require.NotEmpty(t, status.RunID)
 }
 
+// An embedded engine records in its data directory that it writes runs there
+// without run events, so that a server that shares the directory reads them
+// at each refetch.
+func TestEngineRecordsRunsWithoutEvents(t *testing.T) {
+	home := t.TempDir()
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = filepath.Join(home, "data")
+	require.False(t, file.RunsWithoutEvents(cfg)())
+
+	engine, err := dagu.New(t.Context(), dagu.Options{HomeDir: home, DataDir: cfg.Paths.DataDir})
+	require.NoError(t, err, "New()")
+	defer func() {
+		require.NoError(t, engine.Close(context.Background()))
+	}()
+	require.True(t, file.RunsWithoutEvents(cfg)())
+}
+
 func TestEngineRunFileParamHelper(t *testing.T) {
 	if os.Getenv("DAGU_ENGINE_PARAM_HELPER") != "1" {
 		return

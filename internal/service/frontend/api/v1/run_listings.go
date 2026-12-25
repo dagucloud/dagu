@@ -57,14 +57,17 @@ const (
 // A digest of each listing outlives it until the next change. A later read of
 // the same query that differs from it shows a change that no run event
 // reported, as from a process that writes the runs but records their events
-// elsewhere or not at all. Unless a run event follows within
-// runListingSettle, as one that was only late, no listing is reused for
-// runListingUnreportedOff.
+// elsewhere or not at all, and that the server could not recognise before.
+// Unless a run event follows within runListingSettle, as one that was only
+// late, no listing is reused for runListingUnreportedOff.
 type runListings struct {
 	// reuse reports whether the run events that the API follows report the
 	// changes that this server makes to its runs, so that listings may be
 	// reused.
 	reuse bool
+	// runsWithoutEvents reports that a process writes the runs without run
+	// events, so that no listing may be reused; nil reports none.
+	runsWithoutEvents func() bool
 	// logUnreported logs that no listing is reused for
 	// runListingUnreportedOff; nil logs nothing.
 	logUnreported func()
@@ -177,6 +180,13 @@ func (l *runListings) bump(now time.Time) {
 	l.version++
 	l.changedAt = now
 	l.unseenAt = time.Time{}
+	l.release()
+}
+
+// forget releases every kept listing and digest.
+func (l *runListings) forget() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.release()
 }
 
@@ -337,6 +347,10 @@ func (l *runListings) expire(armed uint64) {
 func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string, options persis.DAGRunListOptions, read func() (T, error), measure func(T) (int, uint64)) (T, error) {
 	l := &a.runListings
 	if !live || !l.reuse {
+		return read()
+	}
+	if l.runsWithoutEvents != nil && l.runsWithoutEvents() {
+		l.forget()
 		return read()
 	}
 	version, now, reusable := l.current()
