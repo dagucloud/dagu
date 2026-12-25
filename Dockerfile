@@ -19,17 +19,17 @@ RUN apk add --no-cache jq && sh /notices/generate.sh ui . /notices/web-ui.txt
 # Stage 2: Go Builder
 FROM --platform=$TARGETPLATFORM golang:1.27.5 AS go-builder
 ARG LDFLAGS
+ARG TARGETOS
 ARG TARGETARCH
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 COPY --from=ui-builder /app/dist/ ./internal/service/frontend/assets/
-# dagu, and on the CPU architectures that sandboxes run on the programs of
-# sandboxes beside it, go to /usr/local/bin from ./out.
-RUN sh scripts/packaging/image-dagu.sh "$TARGETARCH" ./out
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -ldflags="${LDFLAGS}" -o ./bin/dagu ./cmd
 COPY --from=ui-builder /notices/web-ui.txt /tmp/web-ui-notices.txt
-RUN mkdir -p ./bin && sh scripts/notices/generate.sh dagu ./out/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
+RUN sh scripts/notices/generate.sh dagu ./bin/dagu /tmp/web-ui-notices.txt ./bin/THIRD-PARTY-NOTICES.txt
 
 # Stage 3: Dagu
 FROM --platform=$TARGETPLATFORM ubuntu:26.04 AS dagu
@@ -90,7 +90,7 @@ RUN set -eux; \
     apt-get clean && rm -rf /var/lib/apt/lists/*; \
     ln -sf /usr/bin/tini /usr/local/bin/tini
 
-COPY --from=go-builder /app/out/ /usr/local/bin/
+COPY --from=go-builder /app/bin/dagu /usr/local/bin/
 COPY --from=go-builder /app/bin/THIRD-PARTY-NOTICES.txt /usr/share/doc/dagu/
 COPY ./entrypoint.sh /entrypoint.sh
 

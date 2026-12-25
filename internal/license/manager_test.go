@@ -1844,14 +1844,18 @@ func TestManager_OnChangeAfterFailedSave(t *testing.T) {
 	m.OnChange(func() { changes.Add(1) })
 	_, err := m.ActivateWithKey(t.Context(), "KEY")
 	require.NoError(t, err)
-	require.EqualValues(t, 1, changes.Load())
+	// The activation starts a heartbeat in the background, which counts as a
+	// change too when it ends before the stop.
+	m.Stop()
+	before := changes.Load()
+	require.Positive(t, before)
 
 	store.mu.Lock()
 	store.saveErr = nil
 	store.mu.Unlock()
 	m.doHeartbeat(t.Context(), m.currentActivation())
 	m.doHeartbeat(t.Context(), m.currentActivation())
-	assert.EqualValues(t, 2, changes.Load())
+	assert.Equal(t, before+1, changes.Load())
 }
 
 func TestStoredCloudCredentials(t *testing.T) {
