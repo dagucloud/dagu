@@ -378,6 +378,23 @@ Show what a DAG's computer steps recorded on this host in the form a step pins i
 dagu computer cache show <dag> [--step <id> [--op <position>]] [--format json]
 ```
 
+### dagu sandbox
+
+Check this host for sandboxes (beta), and list, open, stop, and delete its named sandboxes. Each command acts on the host that it runs on; for a run on a worker, run it on the worker's host. `references/sandbox.md` describes the field `sandbox`.
+
+```sh
+dagu sandbox check
+dagu sandbox ls [--json]
+dagu sandbox shell <name> [--image <image>] [-- <command>...]
+dagu sandbox stop <name>
+dagu sandbox rm <name>
+```
+
+- `check` — Says whether this host can run a sandbox. If not, it lists what the host lacks, with the commands that add it, and exits 1. Where Dagu never runs a sandbox, as in a container or on Windows, the help offers `check` alone
+- `ls` — The named sandboxes, with state, image, size, and last use. `--json` adds the image digest, whether a person opened a shell in each, and the steps that use it now
+- `shell` — Runs the shell of root, or the command, in the sandbox, and exits with its exit code. Without a sandbox of the name, it makes one from `--image` or the default image. `dagu sandbox shell dev -- claude` signs a CLI in for the steps that use `dev`
+- `stop`, `rm` — Stop a sandbox and keep its files, or delete it with its files and sign-ins. Each fails, and changes nothing, while a step or a shell uses the sandbox or waits for it
+
 ### dagu xlsx inspect
 
 Describe every sheet of an `.xlsx` workbook: used range, detected data block, header row, column names and types, a profile of each column, row count, tables, and a few typed sample rows, plus the workbook's named ranges and date system. Types and the profile cover every data row up to 5000: filled and blank counts, distinct count, the values when a few repeat, min and max of number and date columns, and the cells that do not read as the column's type. The text format shows them after each column, as in `状態 (string: 済, 未; 40 blank), 数量 (number; 1..250; 1 odd: D300 "未定")`. It reads the file directly, needs no configuration or engine, and creates no run. `--sheet` describes one sheet only and `--rows` sets the sample size. A hidden sheet is marked `(hidden)` and rows hidden by a filter or by hand are counted, as in `300 rows, 12 hidden`. A protected workbook takes its password from `DAGU_XLSX_PASSWORD`, which keeps it out of the process list; `--password` is a convenience that wins when both are set. `--format json` prints one object: `path`, `date_system`, `sheets` (each with `name`, `hidden`, `used_range`, `range`, `header_row`, `headers`, `types`, `row_count`, `hidden_rows`, `columns`, `profile_truncated`, `tables`, `sample`), `named_ranges`, and `warnings`.

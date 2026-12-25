@@ -135,7 +135,8 @@ type API struct {
 	identity             *identity.Publisher
 	identityUploader     *cloudidentity.Uploader
 	identityProber       *probe.Prober
-	sandboxes            SandboxHost // nil while the server serves no sandboxes
+	sandboxes            ServerSandboxHost // nil while the server serves no sandboxes
+	workerSandboxes      WorkerSandboxes   // nil without the sandboxes of workers
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader

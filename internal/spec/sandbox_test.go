@@ -30,7 +30,7 @@ var (
 
 func loadSandboxed(t *testing.T, yaml string, opts ...spec.LoadOption) *ir.DAG {
 	t.Helper()
-	cfg := &config.Config{SandboxEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DataDir = sandboxDataDir
 	dag, err := spec.LoadYAML(config.WithConfig(t.Context(), cfg), []byte(yaml), opts...)
 	require.NoError(t, err)
@@ -340,22 +340,4 @@ steps:
 			require.Equal(t, tt.want, slices.Contains(spec.ConnectionConsumers(&snapshot), spec.ConnectionConsumerSandbox), "snapshot")
 		})
 	}
-}
-
-// With the switch off, the key sandbox does not exist, unless the load accepts
-// it, as the coordinator's load of a run that a scheduler dispatched does.
-func TestAcceptSandbox(t *testing.T) {
-	t.Parallel()
-
-	yaml := []byte(`
-steps:
-  - sandbox: true
-    run: ls
-`)
-	_, err := spec.LoadYAML(t.Context(), yaml)
-	require.ErrorContains(t, err, `unknown field "sandbox"`)
-
-	dag, err := spec.LoadYAML(t.Context(), yaml, spec.AcceptSandbox())
-	require.NoError(t, err)
-	require.True(t, dag.HasSandboxedStep())
 }

@@ -150,6 +150,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetWorkspace":                    remoteNodeAccessRead,
 	"ListSandboxes":                   remoteNodeAccessRead,
 	"CheckSandboxHost":                remoteNodeAccessRead,
+	"ListSandboxHosts":                remoteNodeAccessRead,
 
 	// Run control, which needs execute permission.
 	"DequeueDAGRun":                        remoteNodeAccessExecute,

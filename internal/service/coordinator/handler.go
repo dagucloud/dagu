@@ -80,6 +80,7 @@ type heartbeatInfo struct {
 	namespaces bool
 	// sharesScreen is the heartbeat's shares_screen flag.
 	sharesScreen bool
+	sandboxHost  *coordinatorv1.SandboxHost
 
 	host string
 	// certificateID is the worker certificate the heartbeat arrived with,
@@ -229,6 +230,9 @@ type Handler struct {
 	heartbeats     map[string]*heartbeatInfo // workerID -> heartbeat info
 	owner          dispatch.CoordinatorEndpoint
 	screens        *screenHub
+	sandboxCalls   *sandboxCalls
+	// sandboxCallWait is how long a sandbox call waits for its worker.
+	sandboxCallWait time.Duration
 
 	dispatchWakeMu          sync.Mutex
 	dispatchWakeCh          chan struct{}
@@ -492,6 +496,8 @@ func NewHandler(cfg HandlerConfig) *Handler {
 		openAttempts:              make(map[string]dagrun.Attempt),
 		owner:                     cfg.Owner,
 		screens:                   newScreenHub(),
+		sandboxCalls:              newSandboxCalls(),
+		sandboxCallWait:           SandboxCallWait,
 		namespaces:                cfg.Namespaces,
 		workspaceBundleDir:        cfg.WorkspaceBundleDir,
 		workspaceBundleStore:      bundleStore,
@@ -1109,7 +1115,6 @@ func taskDefinitionLoadOptions(task *coordinatorv1.Task) []spec.LoadOption {
 		spec.WithName(task.Target),
 		spec.WithSourceFile(task.SourceFile),
 		spec.WithSkills(convert.SkillsFromTask(task)),
-		spec.AcceptSandbox(),
 	}
 	if task.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
@@ -2637,6 +2642,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 
 				DefaultNamespaceOnly: h.servesNamespaces() && !hb.namespaces,
 				SharesScreen:         hb.sharesScreen,
+				SandboxHost:          hb.sandboxHost,
 			}
 			if !h.addCertificate(workerInfo, hb.certificateID, hb.inviteID) {
 				continue
@@ -2675,6 +2681,7 @@ func (h *Handler) GetWorkers(ctx context.Context, _ *coordinatorv1.GetWorkersReq
 
 			DefaultNamespaceOnly: h.servesNamespaces() && !hb.Namespaces,
 			SharesScreen:         hb.SharesScreen,
+			SandboxHost:          convert.SandboxHostToProto(hb.SandboxHost),
 		}
 		if !h.addCertificate(workerInfo, hb.CertificateID, hb.InviteID) {
 			continue
@@ -2764,6 +2771,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		environment:         req.Environment,
 		namespaces:          req.Namespaces,
 		sharesScreen:        req.SharesScreen,
+		sandboxHost:         req.SandboxHost,
 
 		host: req.Host,
 	}
@@ -2806,6 +2814,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 			InviteID:            info.inviteID,
 			Namespaces:          req.Namespaces,
 			SharesScreen:        req.SharesScreen,
+			SandboxHost:         convert.ProtoToSandboxHost(req.SandboxHost),
 		}); err != nil {
 			if pass != nil {
 				// The pass this heartbeat reserved did not happen, so the
@@ -2834,6 +2843,7 @@ func (h *Handler) Heartbeat(ctx context.Context, req *coordinatorv1.HeartbeatReq
 		CancelledRuns: cancelledRuns,
 		Namespaces:    h.servesNamespaces(),
 		ScreenWatch:   h.screenWatch(req),
+		SandboxCalls:  h.sandboxTickets(req),
 	}, nil
 }
 

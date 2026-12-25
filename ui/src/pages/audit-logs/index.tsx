@@ -146,11 +146,9 @@ function useDebouncedText(value: string, delayMs: number) {
 export default function AuditLogsPage() {
   const { ts } = useI18n();
   const config = useConfig();
-  // While connections or sandboxes are off, the filter does not offer them.
+  // While connections are off, the filter does not offer them.
   const categories = CATEGORIES.filter(
-    (item) =>
-      (item.value !== 'connection' || config.connectionsEnabled === true) &&
-      (item.value !== 'sandbox' || config.sandboxEnabled === true)
+    (item) => item.value !== 'connection' || config.connectionsEnabled === true
   );
   const canViewAuditLogs = useCanViewAuditLogs();
   const appBarContext = useContext(AppBarContext);
