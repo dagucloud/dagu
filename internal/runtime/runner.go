@@ -1033,8 +1033,7 @@ ExecRepeat: // repeat execution
 				stagingPath = ""
 			}
 			node.resetForAttempt(declaredStep)
-			spanCtx = withoutRetryPath(spanCtx)
-			ctx, err = r.setupRepeatEnv(spanCtx, plan, node, buildSession)
+			ctx, err = r.setupRepeatEnv(withoutRetryPath(spanCtx), plan, node, buildSession)
 			if err != nil {
 				r.failNode(node, err)
 				return
