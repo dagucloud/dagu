@@ -4980,6 +4980,7 @@ func TestHandler_ReportStatus(t *testing.T) {
 			Nodes: []*ir.Node{
 				{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded, StartedAt: "2026-03-13T10:00:01Z"},
 				{Step: ir.Step{Name: "deploy"}, Status: ir.NodeNotStarted},
+				{Step: ir.Step{Name: "announce"}, Status: ir.NodeOnHold, Hold: &ir.StepHold{By: "alice"}},
 			},
 		}
 		attempt := store.addAttempt(ref, stored)
@@ -5003,6 +5004,8 @@ func TestHandler_ReportStatus(t *testing.T) {
 		want.Status, want.StartedAt, want.FinishedAt, want.Error = report.Status, "", report.FinishedAt, report.Error
 		want.Nodes = []*ir.Node{stored.Nodes[0], {
 			Step: ir.Step{Name: "deploy"}, Status: ir.NodeFailed, FinishedAt: report.FinishedAt, Error: report.Error,
+		}, {
+			Step: ir.Step{Name: "announce"}, Status: ir.NodeAborted, Hold: &ir.StepHold{By: "alice"},
 		}}
 		// The worker repeats a report whose answer it missed.
 		for range 2 {
