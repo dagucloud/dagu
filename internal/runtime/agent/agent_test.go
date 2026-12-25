@@ -283,6 +283,7 @@ func TestStopCleanupDeadline(t *testing.T) {
 			go dagAgent.Signal(th.Context, os.Interrupt)
 			select {
 			case <-done:
+			// Far less than the 30 seconds that the steps pause.
 			case <-time.After(5 * time.Second):
 				t.Fatal("run exceeded its cleanup deadline")
 			}
@@ -1337,7 +1338,7 @@ steps:
 			_ = os.WriteFile(releaseFile, []byte("cleanup"), 0600)
 			select {
 			case <-runErr:
-			case <-time.After(5 * time.Second):
+			case <-time.After(agentRunCompletionTimeout()):
 				dagAgent.Abort()
 			}
 		})
@@ -1363,7 +1364,7 @@ steps:
 		case err := <-runErr:
 			runDone = true
 			require.NoError(t, err, "failed to run agent")
-		case <-time.After(5 * time.Second):
+		case <-time.After(agentRunCompletionTimeout()):
 			require.Fail(t, "DAG did not finish after release")
 		}
 
