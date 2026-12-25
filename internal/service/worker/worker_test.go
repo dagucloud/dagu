@@ -877,12 +877,15 @@ func TestSandboxCallsWhileDraining(t *testing.T) {
 	t.Parallel()
 	cli := newMockCoordinatorCli()
 	var dispatched atomic.Bool
-	pollingStopped := make(chan struct{})
-	var stopOnce sync.Once
+	// The end of the other poller's poll shows that Stop ended polling, so
+	// the test stops the worker only once that poll is under way.
+	polling, pollingStopped := make(chan struct{}), make(chan struct{})
+	var pollingOnce, stopOnce sync.Once
 	cli.SetPollFunc(func(ctx context.Context, _ backoff.RetryPolicy, _ *coordinatorv1.PollRequest) (*coordinatorv1.Task, error) {
 		if !dispatched.Swap(true) {
 			return &coordinatorv1.Task{DagRunId: "run-1", AttemptKey: "attempt-1"}, nil
 		}
+		pollingOnce.Do(func() { close(polling) })
 		<-ctx.Done()
 		stopOnce.Do(func() { close(pollingStopped) })
 		return nil, ctx.Err()
@@ -918,6 +921,11 @@ func TestSandboxCallsWhileDraining(t *testing.T) {
 	case <-started:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the run did not start")
+	}
+	select {
+	case <-polling:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the other poller did not poll")
 	}
 
 	stopped := make(chan error, 1)

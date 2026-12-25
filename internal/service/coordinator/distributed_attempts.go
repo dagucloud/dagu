@@ -76,7 +76,7 @@ func (o *attemptOwnership) statusDecision(
 		return false, remoteAttemptRejectedLeaseInactive
 	}
 	if !sameAttemptStatus(latest, incoming) {
-		return false, remoteAttemptRejectedSuperseded
+		return o.retryDecision(ctx, latest, incoming, opts)
 	}
 	claimKey := opts.ClaimKey
 	if claimKey == "" {
@@ -106,6 +106,24 @@ func (o *attemptOwnership) statusDecision(
 		return true, ""
 	}
 	return false, remoteAttemptRejectedTerminal
+}
+
+// retryDecision accepts incoming when it starts the attempt that follows latest:
+// a worker runs a sub DAG-run again in the process of its caller, whose claim is
+// live. The late report of an attempt before latest follows another one.
+func (o *attemptOwnership) retryDecision(
+	ctx context.Context,
+	latest *ir.DAGRunStatus,
+	incoming *ir.DAGRunStatus,
+	opts statusDecisionOptions,
+) (accepted bool, rejectionReason string) {
+	if opts.RetriesAttemptID == "" || opts.RetriesAttemptID != latest.AttemptID || !isSubDAGStatus(incoming) {
+		return false, remoteAttemptRejectedSuperseded
+	}
+	if o.leaseInactive(ctx, opts.ClaimKey) {
+		return false, remoteAttemptRejectedLeaseInactive
+	}
+	return true, ""
 }
 
 func (h *Handler) reconcileStatusProfile(
@@ -209,6 +227,9 @@ type statusDecisionOptions struct {
 	// process of its caller. The report of a worker that would start it again
 	// from its first step is refused, so that no step with an effect repeats.
 	ContinuesSubRuns bool
+	// RetriesAttemptID names the attempt that the reported one follows, for a
+	// sub DAG-run that the worker runs again in the process of its caller.
+	RetriesAttemptID string
 }
 
 func (o *attemptOwnership) leaseInactive(ctx context.Context, attemptKey string) bool {

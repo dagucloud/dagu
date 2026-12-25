@@ -502,6 +502,8 @@ These rules hold for a step of any kind.
 
 - A resume or a retry can run some steps and keep the others, as `dagu retry --step` does, and as an action on a sub DAG-run does in its root. A kept step that failed counts as if it had failed in the new attempt. It is not run again.
 
+- When a step calls its sub DAG-run again, as its `retry_policy` makes it do, the sub DAG-run gets a new attempt that goes on from its failed steps. The status and the logs of the attempt before stay as they are. This holds on the server's host and on a worker.
+
 - Whether `continue_on` covers a failure is decided when the step fails and is stored with the step. A kept step does not decide it again, so its dependents and the run status do not depend on its log.
 
 - A run that waits, or that was rejected or aborted, has that status instead.
