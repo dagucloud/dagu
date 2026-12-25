@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
@@ -23,17 +24,23 @@ import (
 )
 
 // sandboxHostStub has the sandboxes called names, of which busy is in use,
-// and records the stops and deletions.
+// and records the stops and deletions. One that stalls lists nothing until its
+// caller gives up.
 type sandboxHostStub struct {
 	names   []string
 	listErr error
+	stalls  bool
 	need    *sandbox.HostError
 	actions []string
 }
 
 func (h *sandboxHostStub) ID() (string, error) { return "server-id", nil }
 
-func (h *sandboxHostStub) List(context.Context) ([]owner.Info, error) {
+func (h *sandboxHostStub) List(ctx context.Context) ([]owner.Info, error) {
+	if h.stalls {
+		<-ctx.Done()
+		return nil, frontendapi.ErrSandboxAnswerLost
+	}
 	if h.listErr != nil {
 		return nil, h.listErr
 	}
@@ -134,6 +141,7 @@ func TestReadSandboxes(t *testing.T) {
 
 	assert.Equal(t, "linux", linux.ID)
 	assert.Equal(t, new(true), linux.CanRun)
+	assert.Equal(t, []daguapi.SandboxHostNeed{}, linux.Missing)
 	require.Len(t, linux.Sandboxes, 1)
 	assert.Equal(t, "dev", linux.Sandboxes[0].Name)
 
@@ -141,6 +149,24 @@ func TestReadSandboxes(t *testing.T) {
 	assert.Equal(t, frontendapi.ErrSandboxCallFailed.Error(), lost.Error)
 	assert.Nil(t, off.Sandboxes)
 	assert.NotEmpty(t, off.Error)
+}
+
+// A worker that takes the call and never answers holds the read no longer
+// than its own share of it.
+func TestReadSandboxesStalledWorker(t *testing.T) {
+	t.Parallel()
+	svc := newSandboxService(
+		frontendapi.WithSandboxHost(&sandboxHostStub{names: []string{"dev"}}),
+		frontendapi.WithWorkerSandboxes(workerSandboxesStub{workerHost("stalled", true, true, &sandboxHostStub{stalls: true})}))
+	synctest.Test(t, func(t *testing.T) {
+		data, err := svc.listSandboxes(context.Background())
+		require.NoError(t, err)
+		hosts, ok := data["hosts"].([]sandboxHostView)
+		require.True(t, ok)
+		require.Len(t, hosts, 2)
+		assert.Len(t, hosts[0].Sandboxes, 1)
+		assert.Equal(t, frontendapi.ErrSandboxAnswerLost.Error(), hosts[1].Error)
+	})
 }
 
 func TestSandboxActions(t *testing.T) {

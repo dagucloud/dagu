@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 
 	daguapi "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
@@ -23,6 +24,10 @@ const (
 	executeActionDeleteSandbox = "delete_sandbox"
 
 	executeFieldHost = "host"
+
+	// sandboxHostReadTimeout bounds the read of one host. A worker can take
+	// a call and then stall, and nothing else ends such a call.
+	sandboxHostReadTimeout = 15 * time.Second
 )
 
 // sandboxHostView is what dagu_read shows of a host of named sandboxes.
@@ -35,9 +40,9 @@ type sandboxHostView struct {
 	Connected bool     `json:"connected"`
 	Workers   []string `json:"workers"`
 	// CanRun tells whether the host can run a sandbox, and Missing what it
-	// lacks. CanRun is nil when the host did not say.
+	// lacks. Both are nil when the host did not say.
 	CanRun  *bool                     `json:"canRun,omitempty"`
-	Missing []daguapi.SandboxHostNeed `json:"missing,omitempty"`
+	Missing []daguapi.SandboxHostNeed `json:"missing,omitzero"`
 	// Sandboxes is nil when the host did not list them, and Error then says
 	// why.
 	Sandboxes []daguapi.Sandbox `json:"sandboxes,omitzero"`
@@ -59,7 +64,11 @@ func (svc *Service) listSandboxes(ctx context.Context) (map[string]any, error) {
 	hosts := make([]sandboxHostView, len(list.Hosts))
 	var wg sync.WaitGroup
 	for i, host := range list.Hosts {
-		wg.Go(func() { hosts[i] = svc.readSandboxHost(ctx, host) })
+		wg.Go(func() {
+			hostCtx, cancel := context.WithTimeout(ctx, sandboxHostReadTimeout)
+			defer cancel()
+			hosts[i] = svc.readSandboxHost(hostCtx, host)
+		})
 	}
 	wg.Wait()
 	data := map[string]any{"hosts": hosts}
@@ -85,7 +94,7 @@ func (svc *Service) readSandboxHost(ctx context.Context, host daguapi.SandboxHos
 	var listErr, checkErr error
 	view.Sandboxes, listErr = svc.sandboxesOf(ctx, id)
 	if host.Ready != nil && *host.Ready {
-		view.CanRun = new(true)
+		view.CanRun, view.Missing = new(true), []daguapi.SandboxHostNeed{}
 	} else {
 		view.CanRun, view.Missing, checkErr = svc.checkSandboxHost(ctx, id)
 	}
