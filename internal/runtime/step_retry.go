@@ -168,8 +168,7 @@ type retryAdmission struct {
 }
 
 type queuedStepRetry struct {
-	step       ir.Step
-	dependents []*Node
+	step ir.Step
 }
 
 // NodesWithFailures snapshots node data and failure IDs together. A retry cannot
@@ -184,26 +183,14 @@ func (r *Runner) NodesWithFailures(plan *Plan) ([]NodeData, map[string]string) {
 	return nodes, maps.Clone(r.retryableFailures)
 }
 
-// withdrawStepRetries withdraws the offers of the steps before child, which was
-// skipped or rejected and so cannot run after a retry of them.
-func (r *Runner) withdrawStepRetries(plan *Plan, child *Node) {
+// withdrawStepRetries withdraws the offers of the steps that cannot run again
+// anymore.
+func (r *Runner) withdrawStepRetries(graph *runGraph) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.retryableFailures) == 0 {
-		return
-	}
-	seen := make(map[int]bool)
-	work := plan.Dependencies(child.id)
-	for len(work) > 0 && len(r.retryableFailures) > 0 {
-		id := work[0]
-		work = work[1:]
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
-		delete(r.retryableFailures, plan.GetNode(id).Name())
-		work = append(work, plan.Dependencies(id)...)
-	}
+	maps.DeleteFunc(r.retryableFailures, func(step, _ string) bool {
+		return !graph.canRunAgain(graph.ids[step])
+	})
 }
 
 // RetryFailedStep asks the running graph to schedule one failed command.
@@ -236,11 +223,8 @@ func (r *Runner) RetryFailedStep(ctx context.Context, plan *Plan, step, failure 
 }
 
 // offerStepRetry gives the failure of node an ID when it can be retried.
-func (r *Runner) offerStepRetry(ctx context.Context, plan *Plan, node *Node, queued map[*Node]*queuedStepRetry) {
-	if !isFailedCommand(node) || node.ShouldContinue(ctx) {
-		return
-	}
-	if _, safe := retryDependents(plan, node, queued); !safe {
+func (r *Runner) offerStepRetry(ctx context.Context, plan *Plan, node *Node) {
+	if !isFailedCommand(node) || node.ShouldContinue(ctx) || !plan.runGraph(ctx).canRunAgain(node.id) {
 		return
 	}
 	id := uuid.NewString()
@@ -268,63 +252,32 @@ func isFailedCommand(node *Node) bool {
 	return exited
 }
 
-// retryDependents returns every step after target, along inferred edges too.
-// It reports false when one of them already ran or was settled for a reason
-// other than a failure in this graph, so that a retry would change its input.
-func retryDependents(plan *Plan, target *Node, queued map[*Node]*queuedStepRetry) ([]*Node, bool) {
-	seen := map[int]bool{target.id: true}
-	work := []*Node{target}
-	for i := 0; i < len(work); i++ {
-		for _, id := range plan.Dependents(work[i].id) {
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-			child := plan.GetNode(id)
-			s := child.State()
-			if _, ok := queued[child]; ok || !s.StartedAt.IsZero() || s.DoneCount != 0 {
-				return nil, false
-			}
-			blocked := s.Status == ir.NodeAborted && (s.Error == ErrUpstreamFailed || s.Error == ErrUpstreamAborted)
-			if !blocked && s.Status != ir.NodeNotStarted {
-				return nil, false
-			}
-			work = append(work, child)
-		}
-	}
-	return work[1:], true
-}
-
-// dispatchStepRetry starts the queued retry of node. When the run
-// ends first or the stop cannot be read, it returns false and node keeps its earlier failure.
+// dispatchStepRetry starts the queued retry of node. When the run ends first or
+// the stop cannot be read, it changes nothing and returns false.
 func (r *Runner) dispatchStepRetry(ctx context.Context, plan *Plan, node *Node, retry *queuedStepRetry) (bool, error) {
 	stopped, err := r.stopRequested(ctx, plan)
-	if err != nil || stopped || !r.startStepRetry(ctx, plan, node, retry) {
-		plan.restoreStepRetry(node)
+	if err != nil || stopped {
 		return false, err
 	}
-	settleBlockedNodes(ctx, plan, retry.dependents)
-	return true, nil
+	return r.startStepRetry(ctx, plan, node, retry), nil
 }
 
-// restoreStepRetry gives node back the failure that it had before its retry
-// was queued.
-func (p *Plan) restoreStepRetry(node *Node) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+// dropStepRetry ends a queued retry that did not start. It gives node back its
+// earlier failure, which decides the steps after it like any other end.
+func (r *Runner) dropStepRetry(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
+	plan.mu.Lock()
 	node.retryPending = false
 	node.SetStatus(ir.NodeFailed)
+	plan.mu.Unlock()
+	r.processCompletedNode(ctx, plan, node, enqueue)
 }
 
 // acceptStepRetry queues the retry that req names and returns its node, or nil
 // when the failure cannot be retried anymore. Only the graph loop calls it.
 func (r *Runner) acceptStepRetry(ctx context.Context, plan *Plan, req retryAdmission, queued map[*Node]*queuedStepRetry) *Node {
 	node := plan.GetNodeByName(req.step)
-	if node == nil || node.Status() != ir.NodeFailed {
-		return nil
-	}
-	dependents, safe := retryDependents(plan, node, queued)
-	if !safe {
+	graph := plan.runGraph(ctx)
+	if node == nil || node.Status() != ir.NodeFailed || !graph.canRunAgain(node.id) {
 		return nil
 	}
 	// Serialize admission with stop. Only the graph loop mutates the queue.
@@ -342,7 +295,8 @@ func (r *Runner) acceptStepRetry(ctx context.Context, plan *Plan, req retryAdmis
 	}
 	delete(r.retryableFailures, req.step)
 	// Only the scheduling state changes until dispatch commits.
-	queued[node] = &queuedStepRetry{step: declaredStep(ctx, req.step, node), dependents: dependents}
+	queued[node] = &queuedStepRetry{step: declaredStep(ctx, req.step, node)}
+	graph.requeue(node.id)
 	node.retryPending = true
 	node.SetStatus(ir.NodeNotStarted)
 	return node
@@ -358,13 +312,19 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 	if r.canceled != 0 || plan.cancelRequested || ctx.Err() != nil {
 		return false
 	}
-	// Reopen blocked descendants and revoke the earlier waiver only when
-	// the command actually gets its slot. A join may still be NotStarted.
-	for _, child := range retry.dependents {
-		child.SetBypassPreconditions(false)
-		if child.Status() == ir.NodeAborted && (child.Error() == ErrUpstreamFailed || child.Error() == ErrUpstreamAborted) {
-			child.clearStateForRetry(child.Step())
+	// The steps after node wait again, or stay blocked by another step, only
+	// once the command actually gets its slot. They also lose the earlier
+	// waiver, and a blocked one what an earlier attempt left on it, such as its
+	// retry count.
+	graph := plan.runGraph(ctx)
+	graph.start(node.id)
+	for _, id := range graph.downstream(node.id) {
+		next := plan.nodeByID[id]
+		next.SetBypassPreconditions(false)
+		if next.Status() == ir.NodeAborted {
+			next.clearStateForRetry(next.Step())
 		}
+		next.showBlocked(graph.state[id])
 	}
 	r.metrics.failedNodes--
 	r.forgetNodeError(node)
