@@ -1814,7 +1814,7 @@ export interface paths {
         put?: never;
         /**
          * Complete a waiting human task
-         * @description Validates typed input against the stored human-task form, completes the step atomically, and queues the same DAG-run when no manual steps remain waiting or when the completion unblocks a step. A step counts as unblocked only when every dependency lets it run, it declares no build inputs, and no step in the run is failed, aborted, rejected, or retrying.
+         * @description Validates typed input against the stored human-task form, and completes the step atomically. A running DAG-run completes it itself and goes on. A waiting one is queued when no manual steps remain waiting or when a step can start. A step can start when every dependency lets it run and it declares no build inputs. Steps that failed do not run again; a retry runs them.
          */
         post: operations["completeHumanTask"];
         delete?: never;
@@ -1834,7 +1834,7 @@ export interface paths {
         put?: never;
         /**
          * Push a waiting human task back to its rewind target
-         * @description Validates feedback against the stored push-back form of a human task that declares with.push_back, then atomically resets the rewind target and every step depending on it, including the task, with the feedback as push-back context. The push-back is stored before the same DAG-run is queued. The run is queued when no manual step remains waiting or when the rewind target can run and no step in the run is failed, aborted, rejected, or retrying. Repeating an identical push-back before the task opens again only retries the queue.
+         * @description Validates feedback against the stored push-back form of a human task that declares with.push_back, then atomically resets the rewind target and every step depending on it, including the task, with the feedback as push-back context. A running DAG-run applies the push-back itself and goes on; it is refused while a step that would run again is still running. In a waiting DAG-run, the push-back is stored before the run is queued, which happens when no manual step remains waiting or when the rewind target can run. Repeating an identical push-back before the task opens again only retries the queue.
          */
         post: operations["pushBackHumanTask"];
         delete?: never;
@@ -2238,7 +2238,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a waiting step
-         * @description Approves a waiting step and requests resume when work is ready. Approval and inputs remain saved if resume admission fails; use the run resume endpoint to retry without approving again.
+         * @description Approves a waiting step. A running DAG-run goes on with what the approval allows; a waiting one is resumed when a step can start. Approval and inputs remain saved if resume admission fails; use the run resume endpoint to retry without approving again.
          */
         post: operations["approveDAGRunStep"];
         delete?: never;
@@ -2258,7 +2258,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a waiting step
-         * @description Rejects a step that is in Waiting status, optionally providing a reason for rejection
+         * @description Rejects a step that is in Waiting status, optionally providing a reason for rejection. A waiting DAG-run ends at once. In a running one, steps that do not depend on it finish first.
          */
         post: operations["rejectDAGRunStep"];
         delete?: never;
@@ -2278,7 +2278,7 @@ export interface paths {
         put?: never;
         /**
          * Push back a waiting step for re-execution with feedback
-         * @description Pushes back a step that is in Waiting status, providing input parameters that will be injected as environment variables when the step re-executes. The step must have an approval configuration.
+         * @description Pushes back a step that is in Waiting status, providing input parameters that will be injected as environment variables when the step re-executes. The step must have an approval configuration. In a running DAG-run, it is refused while a step that would run again is still running.
          */
         post: operations["pushBackDAGRunStep"];
         delete?: never;
@@ -2743,7 +2743,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a waiting step in a sub DAG-run
-         * @description Approves a step that is in Waiting status within a sub DAG-run, optionally providing input parameters that will be available as environment variables in subsequent steps
+         * @description Approves a step that is in Waiting status within a sub DAG-run, optionally providing input parameters that will be available as environment variables in subsequent steps. A sub DAG-run that waits while its root still runs is refused.
          */
         post: operations["approveSubDAGRunStep"];
         delete?: never;
@@ -2783,7 +2783,7 @@ export interface paths {
         put?: never;
         /**
          * Push back a waiting step in a sub DAG-run for re-execution with feedback
-         * @description Pushes back a step that is in Waiting status within a sub DAG-run, providing input parameters that will be injected as environment variables when the step re-executes. The step must have an approval configuration.
+         * @description Pushes back a step that is in Waiting status within a sub DAG-run, providing input parameters that will be injected as environment variables when the step re-executes. The step must have an approval configuration. In a running DAG-run, it is refused while a step that would run again is still running.
          */
         post: operations["pushBackSubDAGRunStep"];
         delete?: never;
@@ -6939,7 +6939,7 @@ export interface components {
             dagRunId: string;
             /** @description The approved step name */
             stepName: string;
-            /** @description Whether resume execution was accepted, directly or through a queue */
+            /** @description Whether the run goes on with the approval: it was running, or its resume was accepted, directly or through a queue */
             resumed: boolean;
         };
         /** @description A person's message to a waiting chat step */
@@ -7164,7 +7164,7 @@ export interface components {
             stepName: string;
             /** @description The current approval iteration count after push-back */
             approvalIteration: number;
-            /** @description Whether the DAG run was re-enqueued for execution */
+            /** @description Whether the DAG run goes on: it was running, or was resumed */
             resumed: boolean;
             /** @description The sub-DAG run ID, present only for sub-DAG push-back operations */
             subDAGRunId?: string;
