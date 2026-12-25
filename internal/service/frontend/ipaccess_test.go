@@ -34,7 +34,7 @@ func TestIPAccessPolicyDirectPeer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			policy, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: tt.allowedIPs})
+			policy, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: tt.allowedIPs}, nil)
 			require.NoError(t, err)
 
 			called := false
@@ -109,7 +109,7 @@ func TestIPAccessPolicyTrustedProxy(t *testing.T) {
 			policy, err := newIPAccessPolicy(config.IPAccessConfig{
 				AllowedIPs:     []string{"198.51.100.25"},
 				TrustedProxies: []string{"10.0.0.0/8"},
-			})
+			}, nil)
 			require.NoError(t, err)
 
 			handler := policy.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -133,7 +133,7 @@ func TestIPAccessPolicyIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
 	policy, err := newIPAccessPolicy(config.IPAccessConfig{
 		AllowedIPs:     []string{"198.51.100.25"},
 		TrustedProxies: []string{"10.0.0.0/8"},
-	})
+	}, nil)
 	require.NoError(t, err)
 	handler := policy.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -151,7 +151,7 @@ func TestIPAccessPolicyIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
 func TestNewIPAccessPolicyRejectsInvalidNetworks(t *testing.T) {
 	t.Parallel()
 
-	_, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: []string{"invalid"}})
+	_, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: []string{"invalid"}}, nil)
 
 	require.ErrorContains(t, err, `allowed IP "invalid"`)
 }
@@ -183,7 +183,7 @@ func TestIPAccessPolicyFromTrustedProxy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			policy, err := newIPAccessPolicy(config.IPAccessConfig{TrustedProxies: tt.trustedProxies})
+			policy, err := newIPAccessPolicy(config.IPAccessConfig{TrustedProxies: tt.trustedProxies}, nil)
 			require.NoError(t, err)
 			req := httptest.NewRequest(http.MethodGet, "/proxy-login", nil)
 			req.RemoteAddr = tt.remoteAddr

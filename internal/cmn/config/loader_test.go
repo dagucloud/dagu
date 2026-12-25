@@ -3907,6 +3907,17 @@ tunnel:
 		assert.False(t, cfg.Tunnel.Enabled)
 		assert.Empty(t, cfg.Tunnel.Tailscale.Hostname)
 	})
+
+	t.Run("TunnelInvalidAllowedIP", func(t *testing.T) {
+		err := loadWithErrorFromYAML(t, `
+tunnel:
+  enabled: true
+  allowed_ips:
+    - 100.64.0.0/10
+    - 10.0.0.0/33
+`)
+		require.ErrorContains(t, err, `tunnel.allowed_ips[1] "10.0.0.0/33"`)
+	})
 }
 
 func TestLoad_DefaultExecutionMode(t *testing.T) {

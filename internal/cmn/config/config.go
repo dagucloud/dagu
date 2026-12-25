@@ -1932,6 +1932,9 @@ func (c *Config) validateTunnel() error {
 	if c.Tunnel.Tailscale.Funnel && c.Server.Auth.Mode == AuthModeNone {
 		return fmt.Errorf("tunnel with public access requires authentication; set server.auth.mode=builtin or disable tailscale funnel for private access")
 	}
+	if err := validateIPAccessEntries("tunnel.allowed_ips", c.Tunnel.AllowedIPs); err != nil {
+		return err
+	}
 	return c.validateTunnelRateLimiting()
 }
 

@@ -711,7 +711,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to create proxy authentication provisioning service: %w", err)
 			}
-			proxySources, err := newIPAccessPolicy(cfg.Server.IPAccess)
+			proxySources, err := newIPAccessPolicy(cfg.Server.IPAccess, nil)
 			if err != nil {
 				return nil, fmt.Errorf("configure IP access: %w", err)
 			}
@@ -1391,7 +1391,7 @@ func skipPathsMiddleware(mw func(http.Handler) http.Handler, skip map[string]str
 func (srv *Server) Serve(ctx context.Context) error {
 	r := chi.NewMux()
 	apiV1BasePath := srv.configureAPIPath(ctx)
-	ipAccessPolicy, err := newIPAccessPolicy(srv.config.Server.IPAccess)
+	ipAccessPolicy, err := newIPAccessPolicy(srv.config.Server.IPAccess, srv.config.Tunnel.AllowedIPs)
 	if err != nil {
 		return fmt.Errorf("configure IP access: %w", err)
 	}

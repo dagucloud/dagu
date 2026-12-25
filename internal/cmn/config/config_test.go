@@ -779,6 +779,21 @@ func TestConfigValidateIPAccess(t *testing.T) {
 			},
 			wantError: `ip_access.trusted_proxies[0] "10.0.0.0/99"`,
 		},
+		{
+			name: "ValidTunnelAddressesAndNetworks",
+			configure: func(cfg *Config) {
+				cfg.Tunnel.Enabled = true
+				cfg.Tunnel.AllowedIPs = []string{"100.64.0.0/10", "203.0.113.10", "fd7a:115c:a1e0::/48"}
+			},
+		},
+		{
+			name: "InvalidTunnelAllowedIP",
+			configure: func(cfg *Config) {
+				cfg.Tunnel.Enabled = true
+				cfg.Tunnel.AllowedIPs = []string{"100.64.0.0/10", "tailnet"}
+			},
+			wantError: `tunnel.allowed_ips[1] "tailnet"`,
+		},
 	}
 
 	for _, tt := range tests {
