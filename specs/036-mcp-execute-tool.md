@@ -181,9 +181,11 @@ Other steps are not touched.
   other children. When that step still runs, the child runs again within its
   concurrency limit. In each of these runs, no later step may have used the
   result, and the steps that the failure blocked follow.
-- A step that calls a child run checks its preconditions again before the child
-  runs again, unless `bypassPreconditions=true`. When they are not met, the child
-  does not run again and the step ends as failed.
+- Before the run accepts the retry, it checks the preconditions of the step that
+  called the child again, unless `bypassPreconditions=true`. When they are not
+  met, the retry is refused with the name of that step. It is also refused when a
+  calling step inside an ended child run has preconditions, since only that child
+  run could check them. A bypass counts for its own retry only.
 - In a child run that has ended, an agent step, a human task, or a step with
   nodes cannot be retried this way. Nor can any step of a child run whose calling
   step repeats or has nodes. They can be retried once the root run ends.
@@ -193,7 +195,8 @@ Other steps are not touched.
 - A retry waits for a free slot under `max_active_steps`.
 - A refused retry changes nothing and fails with `conflict`. `message` is one
   sentence that tells why, with the name of the later step that used the result.
-  It is the `retryRefusal` of the step in the Spec 021 run detail.
+  It is the `retryRefusal` of the step in the Spec 021 run detail, except for
+  preconditions, which are checked only for a retry.
 - A run that is stopping refuses a retry, and a stop drops one that waits for a
   slot. A run that waits for a person refuses it too.
 - When the run ends before it answers, the call retries the run that ended.

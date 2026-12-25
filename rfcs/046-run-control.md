@@ -236,9 +236,12 @@ The command goes to the innermost run on the path that has not ended. If that
 run ended meanwhile, it answers `ended` and the sender looks once more. When
 every run on the path has ended, the root opens a new attempt, as today.
 
-A new execution of a call checks its preconditions and routes, like any other,
-unless the command says to bypass them. When they are not met, the call ends as
-failed and not as skipped, since the failure of the child stands.
+A rerun checks the preconditions and routes of the call, unless the command says
+to bypass them. The run does that before it answers, so a command whose call does
+not meet them is refused with the name of the call, and nothing changes. What is
+met then counts for the rerun, also when it waits for a slot. A run cannot check
+the preconditions of a call inside a child run, so it refuses a command that
+needs such a check.
 
 The steps that the failure blocked follow in every run on the path, and a used
 result is refused in every run on the path.
