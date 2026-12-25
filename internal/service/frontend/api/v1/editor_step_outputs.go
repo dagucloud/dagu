@@ -39,6 +39,12 @@ func (a *API) GetDAGRunStepOutputs(ctx context.Context, request api.GetDAGRunSte
 	}
 	var node *ir.Node
 	if status != nil {
+		// The details of a running run come from its live status, which can show a
+		// step as finished before the saved status does. A live status can also be
+		// of a later attempt, which the details leave out too.
+		if live := a.dagRunMgr.ResolveRootStatus(ctx, attempt, status); live.AttemptID == status.AttemptID {
+			status = live
+		}
 		node = findStepOutputsNode(status, request.StepName)
 	}
 	if node == nil {
