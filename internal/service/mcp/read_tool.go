@@ -2335,8 +2335,12 @@ func runStepEntry(addr runAddress, node daguapi.Node) map[string]any {
 	if node.RetryRefusal != nil {
 		entry["retryRefusal"] = *node.RetryRefusal
 	}
-	// Only a waiting step is still holding the run for an operator.
-	if node.Status == daguapi.NodeStatusWaiting {
+	if node.Hold != nil {
+		entry["hold"] = node.Hold
+	}
+	// Only a waiting step is still holding the run for an operator. One on hold
+	// has not started to wait for its task, approval, or chat.
+	if node.Status == daguapi.NodeStatusWaiting && node.Hold == nil {
 		if node.Step.HumanTask != nil {
 			entry["humanTask"] = humanTaskEntry(*node.Step.HumanTask)
 		}

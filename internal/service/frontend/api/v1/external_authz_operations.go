@@ -230,6 +230,7 @@ var externalOperations = map[string][]externalCheck{
 	"PushBackDAGRunStep":                   {{extauthz.ActionRunsUpdate, scopeRun}},
 	"SendDAGRunStepMessage":                {{extauthz.ActionRunsUpdate, scopeRun}},
 	"EndDAGRunStepChat":                    {{extauthz.ActionRunsUpdate, scopeRun}},
+	"SetDAGRunStepHold":                    {{extauthz.ActionRunsUpdate, scopeRun}},
 	"UpdateDAGRunStepStatus":               {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RespondDAGRunStepAgentInteraction":    {{extauthz.ActionRunsUpdate, scopeRun}},
 	"RestartDAGRunStepAgentSession":        {{extauthz.ActionRunsUpdate, scopeRun}},

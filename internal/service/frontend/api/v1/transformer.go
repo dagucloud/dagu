@@ -737,6 +737,9 @@ func toNode(node *ir.Node) api.Node {
 		RejectionReason:        ptrOf(node.RejectionReason),
 		ApprovalIteration:      ptrOf(node.ApprovalIteration),
 	}
+	if hold := node.Hold; hold != nil {
+		result.Hold = &api.StepHold{By: ptrOf(hold.By), At: hold.At}
+	}
 	if node.AgentSession != nil {
 		result.AgentSession = toAgentSession(node.AgentSession)
 	}
