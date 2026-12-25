@@ -84,8 +84,11 @@ func (h *Handler) ChangeChildRun(ctx context.Context, req *coordinatorv1.ChangeC
 			return nil, status.Error(codes.InvalidArgument, "the retry names no step of a child run")
 		}
 	} else {
-		open, _, _ := loggedCommands(ctx, attempt, run.Answers)
+		open, _, readErr := loggedCommands(ctx, attempt, run.Answers)
 		i := slices.IndexFunc(open, func(cmd dagrun.Command) bool { return cmd.ID == req.GetCommandId() })
+		if i < 0 && readErr != nil {
+			return nil, status.Error(codes.Unavailable, "the commands of the DAG run cannot be read now")
+		}
 		if i < 0 {
 			// Its sender has withdrawn it.
 			return &coordinatorv1.ChangeChildRunResponse{Refusal: dagrun.RefusedStale}, nil

@@ -282,7 +282,7 @@ func (f *testFixture) runChatCommand(action, runID string, args ...string) strin
 	root.AddCommand(cmd.Chat())
 	root.SetOut(&out)
 	root.SetArgs(test.WithConfigFlag(append([]string{"chat", action, "--run-id=" + runID, "--step=plan", f.dagWrapper.Name}, args...), f.coord.Config))
-	require.NoError(f.t, root.ExecuteContext(f.coord.Context))
+	f.requireTaken(root.ExecuteContext(f.coord.Context))
 	return out.String()
 }
 
