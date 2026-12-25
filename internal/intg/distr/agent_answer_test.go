@@ -133,6 +133,10 @@ steps:
 			if !answered {
 				targets, refusal = targets[1:], "The agent session is on another host"
 			}
+			// The end of the server fails a step that is still sending its prompt.
+			for _, id := range targets {
+				waitForStep(id, "ask", asks(1))
+			}
 			for _, id := range targets {
 				target := chatstep.Target{Root: run.DAGRun(), SubDAGRunID: id, Step: "ask"}
 				first := waitForStep(id, "ask", asks(1))
