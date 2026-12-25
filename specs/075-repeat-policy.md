@@ -65,9 +65,9 @@ Rules:
   requires `repeat: until`, a condition, and a `limit`.
 - An attempt whose sub DAG-run waits has not ended: the step is `waiting` and
   does not repeat yet. Once a person lets the sub DAG-run end, the step takes
-  its result, and the policy decides whether another one runs. Unlike the wait
-  of an `agent.run` step for an answer, that of a sub DAG-run does not count
-  toward `limit`.
+  its result, and the policy decides whether another one runs. The attempt
+  counts once toward `limit`, however often its sub DAG-run waits. An
+  `agent.run` step that waits for an answer counts again when it goes on.
 - With `repeat: while`, the step repeats when the repeat condition is met and
   stops when it is not met.
 - With `repeat: until`, the step repeats when the repeat condition is not met
