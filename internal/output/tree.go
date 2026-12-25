@@ -208,7 +208,7 @@ func (r *Renderer) renderStepHeader(node *ir.Node, isLast bool, prefix string) s
 		}
 	}
 
-	if label := r.getStatusLabel(node.Status); label != "" {
+	if label := r.getStatusLabel(node); label != "" {
 		lineParts = append(lineParts, r.text(label))
 	}
 
@@ -227,7 +227,7 @@ func (r *Renderer) renderStepContent(node *ir.Node, isLast bool, prefix string, 
 	hasOutput := r.hasOutput(node)
 	hasError := node.Error != "" && node.Status == ir.NodeFailed
 	hasSubRuns := len(node.SubRuns) > 0
-	hasHumanTask := node.Status == ir.NodeWaiting && node.Step.HumanTask != nil
+	hasHumanTask := node.Status == ir.NodeWaiting && node.Step.HumanTask != nil && node.Hold == nil
 	interactionDetails := agentInteractionDetails(node)
 	hasInteractions := len(interactionDetails) > 0
 	hasBuild := node.Build != nil
@@ -405,11 +405,21 @@ func shouldShowDuration(status ir.NodeStatus) bool {
 }
 
 // getStatusLabel returns a text label for the node status.
-func (r *Renderer) getStatusLabel(status ir.NodeStatus) string {
-	if status == ir.NodeNotStarted {
+func (r *Renderer) getStatusLabel(node *ir.Node) string {
+	label := node.Status.String()
+	switch {
+	case node.Hold != nil:
+		label = "on hold"
+		if node.Status != ir.NodeWaiting {
+			label = "hold set"
+		}
+		if node.Hold.By != "" {
+			label += " by " + node.Hold.By
+		}
+	case node.Status == ir.NodeNotStarted:
 		return ""
 	}
-	return "[" + status.String() + "]"
+	return "[" + label + "]"
 }
 
 // hasOutput checks if the node has any stdout or stderr content.
