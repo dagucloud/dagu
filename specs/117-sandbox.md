@@ -31,6 +31,7 @@ Implemented so far, with the switch on:
   step, nor the CLI of a sandboxed `harness.run` step, on the host.
 - [UI and REST API](#ui-and-rest-api), except that the details of a body step
   of `foreach` show no sandbox.
+- [Workers](#workers), on Linux and on macOS.
 
 Not implemented yet:
 
@@ -64,7 +65,8 @@ This spec does not define:
 
 - `sandbox` on `agent.run`, and model connections and MCP servers in a sandbox,
   which are errors until a later version of this spec
-- sandboxes on workers
+- how the UI and the REST API show and manage the sandboxes of the host of a
+  worker
 - the field `container`
 
 ## Goal
@@ -464,7 +466,8 @@ that, such as a file of settings, gets none of them.
 
 When the CLI says that it has no sign-in and no key, the error of the step names
 the variable in which the CLI finds its key, and `dagu sandbox shell NAME -- CLI`,
-with the name of the sandbox and the program of the CLI, as the next steps.
+with the name of the sandbox and the program of the CLI, as the next steps. For
+a run on a worker, it names the worker on whose host the command runs.
 
 `fallback` entries run in the same sandbox. These steps cannot have a sandbox:
 
@@ -511,8 +514,43 @@ Dagu uses only the sandbox programs of its own release. If they are missing or a
 not the ones of the release, a step or a shell fails and says so before Dagu pulls
 an image or makes a sandbox.
 
-A DAG run that a worker would run fails before its first step when a step of it is
-sandboxed.
+Processes of Dagu that share a data directory on a host share its sandboxes and
+the limits of [Configuration](#configuration). Each data directory has its own.
+
+### Workers
+
+A worker runs the sandboxed steps of a DAG run in sandboxes on its own host, as
+this spec says for the host of the server, with its own configuration.
+
+- A worker takes a DAG run that has a sandboxed step only when it has
+  `experimental_sandbox` on, and its host could start a sandbox when the
+  worker started. A step counts also in a body of `foreach`, in a handler, and
+  in a local DAG of the file, which the run can run in its process. A child DAG
+  run that goes to a worker on its own counts with its own steps. The run of
+  one step with `nodes` counts only when that step is sandboxed.
+- A worker that has the switch on but whose host cannot start a sandbox logs
+  once, when it starts, what the host lacks, and takes every other run. It
+  takes runs with sandboxed steps after a restart once `dagu sandbox check`
+  passes on its host. A worker without the switch, or on a system that runs no
+  sandbox, logs nothing of it.
+- While no matching worker can run a sandbox, such a run waits, or fails, as for
+  any other thing that its matching workers lack. Its reason says that no
+  matching worker can run a sandbox, and that `dagu sandbox check` on the host
+  of a worker tells what it lacks.
+- A coordinator hands out a DAG run with the field `sandbox` whatever its own
+  `experimental_sandbox`.
+- The named sandboxes of a run on a worker are those of the run's namespace,
+  by its ID, which the coordinator gives with the run. Runs of other
+  namespaces never share them, also on a worker that knows no namespace of the
+  server. A sandboxed step of a run of another namespace than the default one
+  whose coordinator does not give the namespace, as one of an older release,
+  fails before its command, and never uses a sandbox of another namespace.
+- A sandbox of a DAG run on a worker ends with the run there, also when the
+  server stops the run, when the worker stops or is killed, and when the worker
+  loses its coordinator. A retry that runs on another worker starts with a new
+  one there.
+- The step's log and its details show the sandbox of a step on a worker as of
+  a step on the host of the server.
 
 ### Configuration
 
@@ -587,6 +625,12 @@ sandboxes of it stay on the host, and the ID alone, since a namespace created
 again may have its name. `ls` shows that ID beside the name that the namespace
 had. `shell` takes only a namespace that exists.
 
+The registry of the host of a worker need not hold the namespaces whose runs on
+the worker made sandboxes there. The commands, `shell` included, take such a
+namespace by its name or its ID, and `ls` does not mark it as one that no longer
+exists. A name that more than one such namespace had takes none of them, and
+the error names their IDs.
+
 `shell` makes a sandbox with the defaults of [the field](#the-field-sandbox), and
 from the image of `--image` if it is given. A step that uses the sandbox later
 gives it its own settings. With `--image`, `shell` fails for a sandbox that was
@@ -642,12 +686,14 @@ commands of the same name:
   the web terminal on sessions and its audit log apply. A stop and a deletion are
   in the audit log too.
 - Where the web terminal cannot open the shell, because it is off or the
-  sandbox is on a remote node, the UI gives the command of `dagu sandbox shell`
-  that opens it on the host of the sandbox.
+  sandbox is on a remote node or on the host of a worker, the UI gives the
+  command of `dagu sandbox shell` that opens it on the host of the sandbox.
 - The page of a sandbox says when its terminal ends, and shows the state of the
   sandbox after a terminal opens, a stop, and a deletion. It does not poll.
 - The details of a `harness.run` step that failed in a named sandbox lead to the
-  page of that sandbox, where a person can sign its CLI in.
+  page of that sandbox, where a person can sign its CLI in. For a run on a
+  worker, they give the command of `dagu sandbox shell` instead, and name the
+  worker on whose host it opens the sandbox.
 - The UI changes the settings of no sandbox. The DAG describes them.
 - The REST API has what the page Sandboxes shows, and stop and delete, with the
   same rights.

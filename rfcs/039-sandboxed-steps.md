@@ -511,7 +511,10 @@ time and loses no result. `worker_selector` keeps a DAG on one worker.
 
 A worker reports whether it can start a sandbox, and the coordinator sends a DAG
 that uses `sandbox` only to one that can. If no matching worker can, the run
-waits and shows the reason.
+waits and shows the reason. The worker checks its host once, when it starts,
+since the check reads the sandbox programs and starts one. A worker knows no
+namespace of the server, so the coordinator gives it the namespace of each run,
+whose ID its named sandboxes belong to.
 
 ### What Dagu ships
 
@@ -652,11 +655,12 @@ does not report sandbox support. No existing DAG changes.
 
 Phases:
 
-1. Commands, scripts, and `harness.run`, on Linux and on macOS, with names,
-   shared folders, the network, the disk limits, and the page and the terminal in
-   the UI. An agent uses an API key or its own sign-in.
+1. Commands, scripts, and `harness.run`, on Linux and on macOS, on the host of
+   the server and on workers, with names, shared folders, the network, the disk
+   limits, and the page and the terminal in the UI. An agent uses an API key or
+   its own sign-in.
 2. Model connections, `agent.run`, and MCP servers.
-3. Workers, also in the UI.
+3. The sandboxes of workers in the UI.
 
 No release accepts the key before phase 1 is complete.
 
