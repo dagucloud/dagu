@@ -42,7 +42,7 @@ func (e *parallelExecutor) RetryChildStep(ctx context.Context, retry runtime.Chi
 
 // scheduleChildRetry returns the attempt that retry needs of a child which neither
 // runs nor is about to, or the reason of its refusal. It returns neither when a
-// change leaves the child waiting.
+// change leaves the child waiting, or when the attempt is pending already.
 func (e *parallelExecutor) scheduleChildRetry(
 	ctx context.Context, retry runtime.ChildStepRetry, pending []scheduledAttempt, busyRuns map[string]struct{},
 ) (attempt *scheduledAttempt, refusal string, err error) {
@@ -52,7 +52,13 @@ func (e *parallelExecutor) scheduleChildRetry(
 		// The child has ended, but the loop has not seen its result yet.
 		return nil, "", fmt.Errorf("child DAG-run %s is running", runID)
 	}
-	if slices.ContainsFunc(pending, func(a scheduledAttempt) bool { return a.runParams.RunID == runID && !a.reuse }) {
+	if i := slices.IndexFunc(pending, func(a scheduledAttempt) bool { return a.runParams.RunID == runID && !a.reuse }); i >= 0 {
+		if queued := &pending[i]; queued.startsChildRetry() && queued.childRetry.ID == retry.ID {
+			// The answer to the same command was not saved before, so the attempt
+			// now waits for this one.
+			queued.childRetry = &retry
+			return nil, "", nil
+		}
 		return nil, dagrun.RefusedQueued, nil
 	}
 	i := slices.IndexFunc(e.runParamsList, func(params executor.RunParams) bool { return params.RunID == runID })

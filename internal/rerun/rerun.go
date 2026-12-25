@@ -342,7 +342,8 @@ func ChangeChild(
 	read func(runID string) (*ir.DAGRunStatus, error),
 	swap func(status *ir.DAGRunStatus, mutate func(*ir.DAGRunStatus) error) (swapped bool, err error),
 ) (goesOn bool, reason string, err error) {
-	child, err := read(cmd.Target.Path[len(cmd.Target.Path)-1].RunID)
+	runID := cmd.Target.Path[len(cmd.Target.Path)-1].RunID
+	child, err := read(runID)
 	if err != nil {
 		return false, "", fmt.Errorf("read child DAG-run: %w", err)
 	}
@@ -364,6 +365,10 @@ func ChangeChild(
 	case reason != "":
 		return false, reason, nil
 	case err != nil:
+		// A write can fail after the child run holds it, as when only the sync fails.
+		if latest, readErr := read(runID); readErr == nil && dagrun.Answered(latest.Answers, cmd) {
+			return latest.Status != ir.Waiting, "", nil
+		}
 		return false, "", fmt.Errorf("change child DAG-run: %w", err)
 	case !swapped:
 		return false, dagrun.RefusedStale, nil

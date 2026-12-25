@@ -30,9 +30,9 @@ type ChildStepRetry struct {
 	// Change applies a command that is no retry, as Config.ChangeChild does. The
 	// caller makes sure that the child does not start meanwhile.
 	Change func(ctx context.Context) (goesOn bool, reason string, err error)
-	// Confirm returns an error unless the child may start: the answer is saved, the
-	// failure to retry is still the latest result of the child, and the run does not
-	// stop.
+	// Confirm returns an error unless the child may start: the run does not stop, and
+	// for a retry, the answer is saved and the failure is still the latest result of
+	// the child.
 	Confirm func(ctx context.Context) error
 }
 
@@ -124,7 +124,9 @@ func (r *Runner) isAnswered(cmd dagrun.Command) bool {
 }
 
 // saveAnswer saves the answer to cmd, which is refused for reason unless that is
-// empty. An answer that is not saved is no answer.
+// empty. An answer that is not saved is no answer, unless cmd has changed a child
+// run: that holds the answer too, so it stands, and the next status of the run
+// saves it.
 func (r *Runner) saveAnswer(ctx context.Context, cmd dagrun.Command, reason, blocker string) error {
 	answer := ir.CommandAnswer{ID: cmd.ID, Verdict: ir.CommandApplied, Reason: reason, Blocker: blocker}
 	if reason != "" {
@@ -138,10 +140,11 @@ func (r *Runner) saveAnswer(ctx context.Context, cmd dagrun.Command, reason, blo
 	err := r.saveStatus(ctx)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if err != nil {
-		r.answers = previous
-	} else {
+	switch changedChild := reason == "" && cmd.Target.InChild() && !cmd.Reruns(); {
+	case err == nil:
 		delete(r.callChecks, cmd.ID)
+	case !changedChild:
+		r.answers = previous
 	}
 	return err
 }
@@ -194,12 +197,12 @@ func (r *Runner) answerInChild(ctx context.Context, plan *Plan, cmd dagrun.Comma
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		if saveErr != nil {
-			return saveErr
-		}
 		var refusal string
 		var err error
 		if cmd.Reruns() {
+			if saveErr != nil {
+				return saveErr
+			}
 			refusal, _, err = r.childRefusal(ctx, cmd)
 		}
 		if err != nil || refusal != "" || r.stopRequested(ctx, plan) {
@@ -332,8 +335,8 @@ func (p *Plan) UsedBy(ctx context.Context, stepName string) string {
 	return p.runGraph(ctx).usedBy(p.GetNodeByName(stepName).id)
 }
 
-// answerCommand answers cmd and returns the step that it queues, if any. Only
-// the graph loop calls it.
+// answerCommand answers cmd and returns the step that it queues, if any, which it
+// can do also when the answer was not saved. Only the graph loop calls it.
 func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Command, queued map[*Node]*queuedStepRetry, progressCh chan ProgressUpdate, enqueue func(*Node)) (*Node, error) {
 	if r.isAnswered(cmd) {
 		return nil, r.saveStatus(ctx)
@@ -387,12 +390,13 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 	node.retryOf = node.Status()
 	node.SetStatus(ir.NodeNotStarted)
 	plan.mu.Unlock()
-	if err := r.saveAnswer(ctx, cmd, "", ""); err != nil {
+	err := r.saveAnswer(ctx, cmd, "", "")
+	if err != nil && cmd.Reruns() {
 		delete(queued, node)
 		r.dropStepRetry(ctx, plan, node, enqueue)
 		return nil, err
 	}
-	return node, nil
+	return node, err
 }
 
 // answerHold puts node on hold or releases it as cmd asks, answers cmd, and
