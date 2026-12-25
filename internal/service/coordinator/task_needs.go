@@ -10,6 +10,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -31,33 +32,24 @@ func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
 	if err != nil {
 		return taskNeeds{}
 	}
-	needs := taskNeeds{connectionConsumers: runConnectionConsumers(dag, task.NodeStep)}
-	if continuesHeldStep(task) {
-		needs.connectionConsumers = append(needs.connectionConsumers, spec.ConnectionConsumerHold)
-	}
+	// It is nil for a task that continues no run.
+	previous, _ := convert.ProtoToDAGRunStatus(task.PreviousStatus)
+	needs := taskNeeds{connectionConsumers: runConnectionConsumers(dag, previous, task.NodeStep)}
 	if task.LiveRetry {
 		needs.connectionConsumers = append(needs.connectionConsumers, spec.ConnectionConsumerLiveRetry)
 	}
 	return needs
 }
 
-// continuesHeldStep reports whether a step of the run that task continues is held.
-func continuesHeldStep(task *coordinatorv1.Task) bool {
-	if task.PreviousStatus == nil {
-		return false
-	}
-	previous, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
-	return err == nil && slices.ContainsFunc(previous.Nodes, func(node *ir.Node) bool { return node.Hold != nil })
-}
-
 // runConnectionConsumers returns the connection consumers that a run of dag
-// uses, or of its command step with nodes nodeStep when one is named. Such a
-// run has no agent.run or chat step, and a sandboxed one only when that step
-// is, so it needs no worker that runs what it lacks. The consumer of the key
-// identity stays, whichever step has the key, since the worker loads the
-// whole definition.
-func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
-	consumers := spec.ConnectionConsumers(dag)
+// uses, which continues previous unless that is nil, or those of a run of its
+// command step with nodes nodeStep when one is named. Such a run has no
+// agent.run or chat step, and a sandboxed one only when that step is, so it
+// needs no worker that runs what it lacks. The consumer of the key identity
+// stays, whichever step has the key, since the worker loads the whole
+// definition.
+func runConnectionConsumers(dag *ir.DAG, previous *ir.DAGRunStatus, nodeStep string) []string {
+	consumers := queue.NewWorkerNeed(dag, previous, "", false).Consumers
 	if nodeStep == "" {
 		return consumers
 	}

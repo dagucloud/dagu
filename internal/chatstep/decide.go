@@ -160,21 +160,11 @@ func (s *Service) findDecidable(ctx context.Context, target Target, act action) 
 	if err != nil {
 		return run, err
 	}
-	if act.check != nil {
-		node, err := findNode(run.Status, target.Step)
-		if err != nil {
-			return run, err
-		}
-		if err := act.check(*node); err != nil {
-			return run, err
-		}
-	}
 	if !persis.TakesDecisions(run.Status) ||
 		act.needsHost && run.Status.Status == ir.Running && dispatch.IsRemoteWorkerID(run.Status.WorkerID) {
 		return run, act.notWaiting(runKind(target), run.Status.Status)
 	}
-	i := slices.IndexFunc(run.Status.Nodes, func(node *ir.Node) bool { return node.Step.Name == target.Step })
-	if i < 0 {
+	if !slices.ContainsFunc(run.Status.Nodes, func(node *ir.Node) bool { return node.Step.Name == target.Step }) {
 		return run, fmt.Errorf("%w: step %s in DAG-run %s", ErrStepNotFound, target.Step, run.Status.DAGRunID)
 	}
 	if run, err = s.withOwner(ctx, run, act.needsHost); err == nil && run.Owner != nil && run.Owner.Status.Status.IsTerminal() {

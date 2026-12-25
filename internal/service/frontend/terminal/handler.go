@@ -26,7 +26,7 @@ type Handler struct {
 	auditService   *audit.Service
 	licenseChecker license.Checker
 	manager        *Manager
-	shell          string
+	shell          string         // empty when no session runs a shell on the host
 	sandboxes      *SandboxShells // nil when no session runs in a sandbox
 }
 
@@ -42,8 +42,10 @@ const (
 
 // NewHandler creates a new terminal handler. A connection that acts as the
 // socket user acts as the user that frontendauth.SocketUserMiddleware puts in
-// its context. With sandboxes, a connection that names a sandbox runs its
-// shell there; without, the handler answers it as a path it does not serve.
+// its context. A connection that names a sandbox runs its shell there, and
+// another runs shell on the host. The handler answers the first without
+// sandboxes, and the second while shell is empty, as a path it does not
+// serve.
 func NewHandler(authSvc *authservice.Service, auditSvc *audit.Service, licenseChecker license.Checker, manager *Manager, shell string, sandboxes *SandboxShells) *Handler {
 	return &Handler{
 		authService:    authSvc,
@@ -84,7 +86,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	target, err := h.sandboxTarget(auth.WithUser(ctx, user), r)
 	switch {
-	case errors.Is(err, errNoSandbox):
+	case errors.Is(err, errNoSandbox), errors.Is(err, errNoHostShell):
 		http.NotFound(w, r)
 		return
 	case errors.Is(err, errNoSandboxName):
@@ -166,6 +168,9 @@ var (
 	// errNoSandboxName is the error of a request for a sandbox without a
 	// name, which never gets a shell of the host instead.
 	errNoSandboxName = errors.New("the sandbox has no name")
+	// errNoHostShell is the error of a request for a shell of the host of a
+	// handler without one.
+	errNoHostShell = errors.New("the terminal runs no shell on the host")
 )
 
 // sandboxHostError is the error of a request for a sandbox of a host that
@@ -179,10 +184,13 @@ func (e *sandboxHostError) Error() string {
 func (e *sandboxHostError) Unwrap() error { return e.err }
 
 // sandboxTarget returns the sandbox that the request names, or nil for a
-// shell of the host.
+// shell of the host, which a handler without one refuses.
 func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxTarget, error) {
 	query := r.URL.Query()
 	if !query.Has(sandboxParam) {
+		if h.shell == "" {
+			return nil, errNoHostShell
+		}
 		return nil, nil
 	}
 	if h.sandboxes == nil {

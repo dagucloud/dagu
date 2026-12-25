@@ -1115,6 +1115,17 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 			_ = executor.CloseExecutor(cmd)
 			return ctx, nil, err
 		}
+		// The child runs of a repeat have random IDs. An execution that goes on
+		// after its child run waited keeps them, by position.
+		if n.IsRepeated() && inChildRerun(ctx, n) {
+			runs := n.State().SubRuns
+			if len(runs) != len(runParams) {
+				return ctx, nil, fmt.Errorf("the step waits on %d child DAG runs, but its items now make %d", len(runs), len(runParams))
+			}
+			for i, run := range runs {
+				runParams[i].RunID = run.DAGRunID
+			}
+		}
 		n.SetSubRuns(subRunsFromParams(runParams))
 
 		if err := n.configureSubDAGExecutor(cmd, runParams); err != nil {
@@ -1824,7 +1835,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		}
 		dagName := subDAG.Name
 		repeated := n.IsRepeated()
-		if repeated && len(n.State().SubRuns) > 0 {
+		if repeated && !inChildRerun(ctx, n) && len(n.State().SubRuns) > 0 {
 			n.AddSubRunsRepeated(n.State().SubRuns[0])
 		}
 		workerSelector, err := resolveWorkerSelector(
@@ -1921,7 +1932,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 	indexByID := make(map[string]int)
 	repeated := n.IsRepeated()
 
-	if repeated {
+	if repeated && !inChildRerun(ctx, n) {
 		n.AddSubRunsRepeated(n.State().SubRuns...)
 	}
 

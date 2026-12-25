@@ -44,11 +44,17 @@ type WorkerNeed struct {
 	OtherNamespace bool
 }
 
-// NewWorkerNeed returns what a worker must offer to take a DAG-run of dag.
-func NewWorkerNeed(dag *ir.DAG, workerID string, otherNamespace bool) WorkerNeed {
+// NewWorkerNeed returns what a worker must offer to take the DAG-run of dag with
+// status, the stored status that it continues, or nil. A worker that cannot hold
+// steps would run a held one.
+func NewWorkerNeed(dag *ir.DAG, status *ir.DAGRunStatus, workerID string, otherNamespace bool) WorkerNeed {
+	consumers := spec.ConnectionConsumers(dag)
+	if status != nil && slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Hold != nil }) {
+		consumers = append(consumers, spec.ConnectionConsumerHold)
+	}
 	return WorkerNeed{
 		Selector: dag.WorkerSelector, WorkerID: workerID,
-		Consumers: spec.ConnectionConsumers(dag), OtherNamespace: otherNamespace,
+		Consumers: consumers, OtherNamespace: otherNamespace,
 	}
 }
 
@@ -273,9 +279,10 @@ type Workers struct {
 	OtherNamespace bool
 }
 
-// Need returns what a worker must offer to take a DAG-run of dag.
-func (w *Workers) Need(dag *ir.DAG) WorkerNeed {
-	return NewWorkerNeed(dag, "", w.OtherNamespace)
+// Need returns what a worker must offer to take the DAG-run of dag with status,
+// or nil for a new one.
+func (w *Workers) Need(dag *ir.DAG, status *ir.DAGRunStatus) WorkerNeed {
+	return NewWorkerNeed(dag, status, "", w.OtherNamespace)
 }
 
 // Check returns a NoWorkerError for the first of needs that no worker meets

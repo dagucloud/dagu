@@ -78,7 +78,7 @@ vi.mock('@/contexts/UserPreference', () => ({
 }));
 const session = vi.hoisted(() => ({
   role: 'admin' as string,
-  terminalEnabled: true,
+  authMode: 'builtin' as string,
   sandboxSupported: true,
 }));
 vi.mock('@/contexts/AuthContext', () => ({
@@ -88,8 +88,10 @@ vi.mock('@/contexts/AuthContext', () => ({
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({
     basePath: '',
-    authMode: 'builtin',
-    terminalEnabled: session.terminalEnabled,
+    authMode: session.authMode,
+    // The shell of the host stays off, as by default: a shell in a sandbox
+    // needs no setting (Spec 117).
+    terminalEnabled: false,
     sandboxSupported: session.sandboxSupported,
     permissions: { runDags: true },
   }),
@@ -456,7 +458,7 @@ describe('SandboxPage', () => {
     useClientMock.mockReset();
     showToast.mockReset();
     session.role = UserRole.admin;
-    session.terminalEnabled = true;
+    session.authMode = 'builtin';
     session.sandboxSupported = true;
   });
 
@@ -671,6 +673,23 @@ describe('SandboxPage', () => {
     );
   });
 
+  // Without built-in authentication, the server opens no web terminal.
+  it('gives the command of the shell, and why, without built-in authentication', () => {
+    session.authMode = 'basic';
+    answer([sandbox('dev')]);
+    const sockets = recordSockets();
+    renderPage('/sandboxes/dev');
+
+    expect(screen.queryByRole('button', { name: 'Open terminal' })).toBeNull();
+    expect(
+      screen.getByText(
+        'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:'
+      )
+    ).toBeVisible();
+    expect(screen.getByText('dagu sandbox shell dev')).toBeVisible();
+    expect(sockets).toEqual([]);
+  });
+
   // A link names the node of its sandbox, as the one of a run of this
   // server while the app bar selects another node, whose namespaces differ:
   // it has none, or not the one of the sandbox. The namespaces of the page
@@ -838,10 +857,10 @@ describe('SandboxPage', () => {
 
   // An address can hold what no sandbox is called, such as a command that
   // the newline at its end would run once pasted.
-  it.each([false, true])(
-    'offers nothing to run or make for a name that no sandbox can have (web terminal on: %s)',
-    (terminalEnabled) => {
-      session.terminalEnabled = terminalEnabled;
+  it.each(['builtin', 'basic'])(
+    'offers nothing to run or make for a name that no sandbox can have (sign-in: %s)',
+    (authMode) => {
+      session.authMode = authMode;
       answer([]);
       const sockets = recordSockets();
       renderPage(

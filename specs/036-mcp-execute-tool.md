@@ -20,6 +20,7 @@ reused by wait output and read before a step decision.
 [031: Human Task](031-human-task.md) defines human-task completion and
 push-back.
 [114: Agent Conversations](114-agent-conversations.md) defines chat steps.
+[117: Sandbox](117-sandbox.md) defines named sandboxes.
 
 ## Goal
 
@@ -46,9 +47,9 @@ Tool input is a JSON object. Fields outside this table fail with
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
-| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `send_message`, `end_chat`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`, `upgrade`. | Execution action. |
+| `action` | string | Required. One of `start`, `enqueue`, `retry`, `stop`, `approve`, `reject`, `push_back`, `send_message`, `end_chat`, `backfill`, `backfill_resume`, `backfill_cancel`, `add_worker`, `upgrade`, `stop_sandbox`, `delete_sandbox`. | Execution action. |
 | `targetType` | string | Optional. One of `dag`, `inline_spec`, `run`. | Target type. Defaults to `run` for `retry`, `stop`, `approve`, `reject`, `push_back`, `send_message`, and `end_chat`, `inline_spec` when `spec` is present, otherwise `dag`. |
-| `name` | string | Required, except for `add_worker` and `upgrade`, which refuse it. | DAG name, including the identity used for inline runs. |
+| `name` | string | Required, except for `add_worker` and `upgrade`, which refuse it. | DAG name, including the identity used for inline runs. For `stop_sandbox` and `delete_sandbox`, the name of the sandbox. |
 | `spec` | string | Required for `targetType=inline_spec`; otherwise forbidden. | Inline DAG YAML document for `start` and `enqueue`. |
 | `dagRunId` | string | Required for `retry`, `stop`, `approve`, `reject`, `push_back`, `send_message`, and `end_chat`; optional override for `start` and `enqueue`. | DAG-run identifier. |
 | `params` | string or object | Optional for `start` and `enqueue`. | Runtime parameters. An object is canonicalized to its compact JSON encoding. |
@@ -74,6 +75,7 @@ Tool input is a JSON object. Fields outside this table fail with
 | `revision` | string | Optional for `backfill` and `backfill_resume`. | Refuse a plan that changed since this revision. |
 | `stopRunning` | boolean | Optional for `backfill_cancel`. | Also stop the backfill's running and waiting runs. |
 | `address`, `reusable`, `expiresIn` | string, boolean, string | Optional for `add_worker`. | The invite to create, as [Spec 108](108-peer-transport.md) §MCP Action states. |
+| `host` | string | Optional for `stop_sandbox` and `delete_sandbox`. | The worker host that has the sandbox: its `id` in `dagu_read` `target=sandboxes` ([Spec 021](021-mcp-read-tool.md)). The host of the server when absent. |
 | `wait` | boolean | Optional. | Wait for the identified run to reach a terminal state. |
 | `waitTimeoutSeconds` | integer | Optional. Requires `wait`. From `1` through `300`; defaults to `60`. | Maximum wait duration. |
 
@@ -106,6 +108,9 @@ Rules:
   action.
 - `upgrade` takes only `action`. Any other field fails with
   `invalid_tool_input`.
+- `stop_sandbox` and `delete_sandbox` take only `action`, `name`, and `host`.
+  Any other field fails with `invalid_tool_input`, and `host` fails with
+  `invalid_tool_input` for any other action.
 - `inputs` that is not a JSON object fails with `invalid_tool_input`.
 - Supplying a field for an action that does not support it fails with
   `invalid_tool_input`, even when a boolean is `false` or an array is empty.
@@ -128,6 +133,8 @@ Rules:
 | `backfill_cancel` | Cancels an open backfill. |
 | `add_worker` | Returns join readiness and, with `address`, creates a worker invite, as [Spec 108](108-peer-transport.md) §MCP Action states. Admin only, for local MCP callers; a call Dagu Cloud carries over the relay is refused with `unauthorized`. |
 | `upgrade` | Starts upgrading Dagu to the latest stable release, as §Upgrade states. Admin only, for local MCP callers; a call Dagu Cloud carries over the relay is refused with `unauthorized`. |
+| `stop_sandbox` | Stops a named sandbox and keeps its files, as §Sandboxes states. |
+| `delete_sandbox` | Deletes a named sandbox and its files, as §Sandboxes states. Admin only, for local MCP callers; a call Dagu Cloud carries over the relay is refused with `unauthorized`. |
 
 ### Step retries
 
@@ -302,6 +309,17 @@ Rules:
   needs there: the server allows remote approvals, and the call has
   `attemptId`.
 
+### Sandboxes
+
+- `stop_sandbox` and `delete_sandbox` do what stop and delete of the REST API
+  do, with the same rights ([Spec 117](117-sandbox.md) §UI and REST API), and
+  each that was done is in the audit log as there.
+- A sandbox that a step or a shell uses fails with `conflict`, and nothing
+  changes.
+- On the host of a worker, a call that the worker did not take, or whose
+  answer was lost, fails with `resource_unavailable`, and `message` says
+  which. The outcome of a lost answer is unknown.
+
 ### Upgrade
 
 - `upgrade` starts the upgrade that the web UI's **Update now** starts. It
@@ -360,7 +378,9 @@ Structured output rules:
   defines, and `upgrade`, whose output has `action`, `references`, and
   `upgrade`, the upgrade state that `dagu_read` `target=upgrade` returns,
   as it is when the call returns: usually `state` `downloading`, or
-  `failed` when the upgrade already failed.
+  `failed` when the upgrade already failed. The output of `stop_sandbox` and
+  `delete_sandbox` has `action`, `name`, `references`, and `host` when the
+  input has it.
 - When a run is identified, output has `runUri` and `logsUri` with canonical
   `dagu://runs/...` URIs.
 - Without `wait`, execution output for an identified run has `subscribe`
@@ -387,8 +407,8 @@ Structured output rules:
   for a person. A step that calls a sub-DAG run does not count for that, as it
   may wait for the worker too.
 - When only the sub-DAG run that `subDAGRunId` identifies waits for a worker,
-  as one that a repeating step calls does, `workerWait` and the text tell its
-  wait. The call still follows the run, and ends at its waiting checkpoint.
+  as one that resumes alone does, `workerWait` and the text tell its wait. The
+  call still follows the run, and ends at its waiting checkpoint.
 - For `send_message` and `end_chat` with `subDAGRunId`, `subRunUri` is the
   canonical URI of the sub-DAG run, `status`, `statusLabel`, and `workerWait`
   are those of that run, and the guidance in `subscribe` and after a wait that
@@ -419,7 +439,8 @@ While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
   `default`. A run that an action starts, queues, retries, or resumes
   belongs to that namespace, and the caller's role in it decides access. A
   namespace the caller cannot see fails with `resource_not_found`, as one
-  that does not exist. `add_worker` or `upgrade` with `namespace` fails with
+  that does not exist. For `stop_sandbox` and `delete_sandbox`, `namespace`
+  also takes the `deletedNamespaceId` or `hostNamespaceId` of a sandbox. `add_worker` or `upgrade` with `namespace` fails with
   `invalid_tool_input`.
 - `library: true` starts a library DAG in the namespace (`start` with
   `targetType` `dag`), or retries or stops a run of one there, as the API's
@@ -469,8 +490,8 @@ Common conditions map to codes as follows:
 | Authentication is required and the request is not authenticated. | `unauthenticated` |
 | The accepted credential is not authorized for the requested execution. | `unauthorized` |
 | Tool input is malformed, misses a required field, or uses unknown values. | `invalid_tool_input` |
-| The named DAG, DAG-run, or runtime profile does not exist. | `resource_not_found` |
-| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, the chat of the step to talk with does not wait, `attemptId` names another attempt, the install cannot upgrade itself or is upgrading, or the action otherwise conflicts with current run state. | `conflict` |
+| The named DAG, DAG-run, runtime profile, or sandbox does not exist. | `resource_not_found` |
+| A singleton run is already running or queued, a DAG with a `restart_policy` has an active run, the step to decide is not waiting, the chat of the step to talk with does not wait, `attemptId` names another attempt, the install cannot upgrade itself or is upgrading, the sandbox is in use, or the action otherwise conflicts with current run state. | `conflict` |
 | The action target exists but cannot currently be acted on. | `resource_unavailable` |
 | The server fails unexpectedly while handling the action. | `internal_error` |
 

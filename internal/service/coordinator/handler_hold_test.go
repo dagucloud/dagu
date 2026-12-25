@@ -1045,6 +1045,7 @@ func TestCallerOfResumedSubRunWaitsAgain(t *testing.T) {
 					SubRuns: []ir.SubDAGRun{{DAGRunID: acted.DAGRunID, DAGName: acted.Name}},
 				}},
 			}, func(task *coordinatorv1.Task) {
+				task.Definition = "steps:\n  - name: call\n    action: dag.run\n    with: {dag: acted}\n"
 				task.Step = "call"
 				task.RetryPath = dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "call", RunID: acted.DAGRunID}}, Leaf: tc.leaf}.Encode()
 			})

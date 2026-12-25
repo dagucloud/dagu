@@ -63,6 +63,11 @@ Rules:
   the default (`succeed`, or an unset field) keeps the step's last result,
   while `fail` marks an exhausted `until` loop failed. `on_limit: fail`
   requires `repeat: until`, a condition, and a `limit`.
+- An attempt whose sub DAG-run waits has not ended: the step is `waiting` and
+  does not repeat yet. Once a person lets the sub DAG-run end, the step takes
+  its result, and the policy decides whether another one runs. The attempt
+  counts once toward `limit`, however often its sub DAG-run waits. An
+  `agent.run` step that waits for an answer counts again when it goes on.
 - With `repeat: while`, the step repeats when the repeat condition is met and
   stops when it is not met.
 - With `repeat: until`, the step repeats when the repeat condition is not met
