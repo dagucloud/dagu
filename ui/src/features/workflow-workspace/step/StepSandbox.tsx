@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { NodeStatus, SandboxLimit, type components } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
@@ -140,7 +141,8 @@ function RefusedList({ refused }: { refused: string[] }) {
  * has its sandbox on the host of that node, where the command of the shell
  * opens it instead, and makes it from the image of the step if it is gone;
  * so has a run of a worker that is not connected, or that does not manage
- * the sandboxes of its host, as one of an older release.
+ * the sandboxes of its host, as one of an older release, and any run of a
+ * worker while the pages of sandboxes are off.
  */
 function SandboxSignIn({
   name,
@@ -152,6 +154,7 @@ function SandboxSignIn({
   workerId?: string;
 }) {
   const { ts } = useI18n();
+  const { sandboxEnabled } = useConfig();
   const remoteNode = useRemoteNode();
   const namespace = useRequestNamespace();
   const shell = useShellAccess(remoteNode, namespace);
@@ -163,7 +166,7 @@ function SandboxSignIn({
         command={shellCommand(name, namespace, image)}
       />
     );
-    if (shell !== 'open') return command;
+    if (shell !== 'open' || sandboxEnabled !== true) return command;
     return (
       <WorkerSandboxLink
         worker={workerId}

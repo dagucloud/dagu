@@ -7,7 +7,7 @@ import ConfirmDialog from '@/components/ui/confirm-dialog';
 import { useClient } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
-import { isAnswerLost } from './hosts';
+import { isAnswerLost, isNotTaken } from './hosts';
 import { pathNamespace, sandboxesQuery } from './paths';
 
 type Sandbox = components['schemas']['Sandbox'];
@@ -29,6 +29,7 @@ export type PendingAction = {
  * Asks before a stop or a deletion, and sends it once. When the answer of
  * the worker was lost, the dialog says that the outcome is unknown, never
  * sends it again, and has the page read the sandboxes again with onUnknown.
+ * When no worker got it, the dialog says that nothing changed.
  */
 export function SandboxActionDialog({
   pending,
@@ -68,7 +69,7 @@ export function SandboxActionDialog({
       query: sandboxesQuery(remoteNode, pending.host),
     };
     try {
-      const { error: apiError } =
+      const { error: apiError, response } =
         pending.kind === 'stop'
           ? await client.POST('/sandboxes/{namespace}/{name}/stop', { params })
           : await client.DELETE('/sandboxes/{namespace}/{name}', { params });
@@ -83,7 +84,15 @@ export function SandboxActionDialog({
         return;
       }
       if (apiError) {
-        setError(getQueryErrorMessage(apiError, ts('The request failed.')));
+        const reason = getQueryErrorMessage(
+          apiError,
+          ts('The request failed.')
+        );
+        setError(
+          pending.host && isNotTaken(response.status)
+            ? ts('Nothing changed on the host: {reason}', { reason })
+            : reason
+        );
         return;
       }
     } catch (err) {

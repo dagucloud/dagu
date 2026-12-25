@@ -299,10 +299,13 @@ function SandboxView({
     </>
   );
 
+  // A host of a worker that failed the read of the sandboxes says why once,
+  // and a retry asks it for both.
+  const hostFailed = !!target.host && !list.data && !!list.error;
   const hostCheck = (
     <HostCheck
       missing={check.data?.missing ?? []}
-      error={check.error}
+      error={hostFailed ? undefined : check.error}
       onRetry={() => void check.mutate()}
       host={namedHost}
     />
@@ -311,12 +314,12 @@ function SandboxView({
   let content: React.ReactNode;
   if (!sandbox && !session) {
     let body: React.ReactNode;
-    if (!list.data && list.error && target.host) {
+    if (hostFailed) {
       body = (
         <HostLoadError
           error={list.error}
           host={namedHost?.name ?? target.host}
-          onRetry={() => void reload()}
+          onRetry={() => void Promise.all([reload(), check.mutate()])}
         />
       );
     } else if (!list.data && list.error) {
@@ -596,7 +599,7 @@ function TerminalSection({
       <ShellCommand
         block={shell}
         remoteNode={remoteNode}
-        host={target.host ? host?.name : undefined}
+        host={target.host ? (host?.name ?? target.host) : undefined}
         command={shellCommand(target.name, target.namespace)}
       />
     );
@@ -728,7 +731,7 @@ function MissingSandbox({
         <ShellCommand
           block={shell}
           remoteNode={remoteNode}
-          host={target.host ? host?.name : undefined}
+          host={target.host ? (host?.name ?? target.host) : undefined}
           command={shellCommand(target.name, target.namespace)}
         />
       </div>

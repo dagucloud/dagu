@@ -126,8 +126,8 @@ const HOSTS: SandboxHost[] = [
 ];
 
 // The hosts of the server and of the worker gpu-1, whose host has the
-// sandboxes of read, or the error of its read. The host of the server has
-// none.
+// sandboxes of read, or fails its read and its check with the error read.
+// The host of the server has none.
 function answerWorker(read: Sandbox[] | { code: string; message: string }) {
   const mutate = vi.fn();
   useQueryMock.mockImplementation(
@@ -136,7 +136,11 @@ function answerWorker(read: Sandbox[] | { code: string; message: string }) {
         return { data: { hosts: HOSTS }, mutate };
       }
       const onWorker = request?.params?.query?.host === 'gpu';
-      if (path === '/sandboxes/check') return { data: { missing: [] }, mutate };
+      if (path === '/sandboxes/check') {
+        return onWorker && !Array.isArray(read)
+          ? { error: read, mutate }
+          : { data: { missing: [] }, mutate };
+      }
       if (!onWorker) return { data: { sandboxes: [] }, mutate };
       return Array.isArray(read)
         ? { data: { sandboxes: read }, mutate }
@@ -941,6 +945,8 @@ describe('SandboxPage', () => {
     });
   });
 
+  // The check of the host fails as the read does, and the page says why
+  // once.
   it('says when the worker of the host did not answer', () => {
     answerWorker({ code: 'timeout', message: 'the worker did not answer' });
     renderPage('/sandboxes/train?host=gpu');

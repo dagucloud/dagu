@@ -3,7 +3,7 @@
 
 import type { components } from '@/api/v1/schema';
 import { useQuery } from '@/hooks/api';
-import { getQueryErrorCode } from '@/lib/queryErrors';
+import { getQueryErrorCode, readFailure } from '@/lib/queryErrors';
 
 export type SandboxHost = components['schemas']['SandboxHost'];
 
@@ -13,16 +13,17 @@ const NO_ANSWER = 'timeout';
 // The code of the error of a request that the worker took and whose answer
 // was lost, so that what it did is unknown.
 const ANSWER_LOST = 'bad_gateway';
-
-/** A query that never retries by itself: a person retries it. */
-const NO_RETRY = { shouldRetryOnError: false } as const;
+// The statuses of a request to the sandboxes of a worker that the worker
+// never got: no worker of the host is connected, the call failed before it
+// reached one, or none took it in time.
+const NOT_TAKEN_STATUSES = [503, 504];
 
 /**
- * The options of a read of the host of a worker, whose failure the page
- * shows in place of what it reads: a person retries it.
+ * The options of a read of the hosts, or of the host of a worker, whose
+ * failure the page shows: a person retries it.
  */
 export const WORKER_HOST_READ = {
-  ...NO_RETRY,
+  shouldRetryOnError: false,
   onError: () => undefined,
 } as const;
 
@@ -30,20 +31,24 @@ export const WORKER_HOST_READ = {
  * Returns the hosts of the sandboxes of remoteNode, the server's first, as
  * read once when the page opens and at reload. It is empty until the node
  * answers, and when the node lists no hosts, as one of an older release.
+ * error says why the hosts of some workers, or all hosts, are missing.
  */
 export function useSandboxHosts(remoteNode: string): {
   hosts: SandboxHost[];
   loading: boolean;
+  error: unknown;
   reload: () => Promise<unknown>;
 } {
   const { data, error, mutate } = useQuery(
     '/sandboxes/hosts',
     { params: { query: { remoteNode } } },
-    NO_RETRY
+    WORKER_HOST_READ
   );
+  const workersError = data?.workersError;
   return {
     hosts: data?.hosts ?? [],
     loading: !data && !error,
+    error: readFailure(error) ?? (workersError && { message: workersError }),
     reload: () => mutate(),
   };
 }
@@ -106,4 +111,12 @@ export function isNoAnswer(error: unknown): boolean {
 /** Whether error tells that the answer of the worker of a host was lost. */
 export function isAnswerLost(error: unknown): boolean {
   return getQueryErrorCode(error) === ANSWER_LOST;
+}
+
+/**
+ * Whether the status of a failed request to the host of a worker tells that
+ * no worker got it, so that nothing changed on the host.
+ */
+export function isNotTaken(status: number): boolean {
+  return NOT_TAKEN_STATUSES.includes(status);
 }

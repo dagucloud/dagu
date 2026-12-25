@@ -79,11 +79,13 @@ function answer(
 
 // The hosts that the server lists: its own, and those of workers, with the
 // sandboxes of each by ID, or the error of the read of them. missing is
-// what the host of the server lacks.
+// what the host of the server lacks, and workersError why the hosts of
+// some workers are missing.
 function answerHosts(
   hosts: SandboxHost[],
   lists: Record<string, Sandbox[] | { code: string; message: string }>,
-  missing: SandboxHostNeed[] = []
+  missing: SandboxHostNeed[] = [],
+  workersError?: string
 ) {
   const mutate = vi.fn();
   useQueryMock.mockImplementation(
@@ -91,7 +93,9 @@ function answerHosts(
       path: string,
       request: { params: { query: { host?: string } } } | null
     ) => {
-      if (path === '/sandboxes/hosts') return { data: { hosts }, mutate };
+      if (path === '/sandboxes/hosts') {
+        return { data: { hosts, workersError }, mutate };
+      }
       if (path === '/sandboxes/check') return { data: { missing }, mutate };
       if (request === null) return { mutate };
       const read = lists[request.params.query.host ?? 'server'];
@@ -577,6 +581,57 @@ describe('SandboxesPage', () => {
       },
     });
     expect(mutate).toHaveBeenCalled();
+  });
+
+  // The hosts of the workers that a coordinator holds are missing while it
+  // does not answer, and the page says so.
+  it('says why the hosts of some workers are missing, and reads them again', async () => {
+    const mutate = answerHosts(
+      [SERVER_HOST, host('gpu-1')],
+      { server: [], 'gpu-1': [] },
+      [],
+      'coordinator coord-2 did not answer'
+    );
+    renderPage();
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(
+      'The hosts of some workers are missing: coordinator coord-2 did not answer'
+    );
+    mutate.mockClear();
+    await userEvent.click(
+      within(alert).getByRole('button', { name: 'Try again' })
+    );
+    expect(mutate).toHaveBeenCalledOnce();
+  });
+
+  // A worker that did not take the request did nothing, so the person can
+  // send it again.
+  it('says that nothing changed when no worker of the host took the action', async () => {
+    answerHosts([SERVER_HOST, host('gpu-1')], {
+      server: [],
+      'gpu-1': [sandbox('train')],
+    });
+    const DELETE = vi.fn().mockResolvedValue({
+      error: { code: 'timeout', message: 'gpu-1 did not take the call' },
+      response: { status: 504 },
+    });
+    useClientMock.mockReturnValue({ DELETE, POST: vi.fn() });
+    renderPage();
+
+    await openActions('train');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete sandbox train' });
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Nothing changed on the host: gpu-1 did not take the call'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    ).toBeEnabled();
   });
 
   // The server that cannot run a sandbox is no default for a new one.

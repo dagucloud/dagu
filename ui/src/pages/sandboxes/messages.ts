@@ -100,6 +100,10 @@ export const sandboxMessages = defineMessages({
       'Only the host of the worker has this namespace, not this server. A run that the host started itself made the sandbox.',
     'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
       'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.',
+    'Nothing changed on the host: {reason}':
+      'Nothing changed on the host: {reason}',
+    'The hosts of some workers are missing: {reason}':
+      'The hosts of some workers are missing: {reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'The web terminal opens shells on this server, not on {node}. On the host {host}, run:',
     'The web terminal is off. On the host {host}, run:':
@@ -196,6 +200,9 @@ export const sandboxMessages = defineMessages({
       '只有该 Worker 的主机有此命名空间，此服务器没有。该沙箱由主机自行启动的运行创建。',
     'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
       'Worker 的响应丢失，因此无法确定操作是否已执行。列表现在显示主机上的实际情况。',
+    'Nothing changed on the host: {reason}': '主机上没有任何更改：{reason}',
+    'The hosts of some workers are missing: {reason}':
+      '部分 Worker 的主机未列出：{reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'Web 终端在此服务器上打开 shell，而不是在 {node} 上。请在主机 {host} 上运行：',
     'The web terminal is off. On the host {host}, run:':
@@ -299,6 +306,10 @@ export const sandboxMessages = defineMessages({
       'この名前空間はワーカーのホストにだけあり、このサーバーにはありません。ホスト自身が開始した実行がこのサンドボックスを作りました。',
     'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
       'ワーカーからの応答が失われたため、操作が行われたかどうかは不明です。一覧には現在のホストの状態が表示されます。',
+    'Nothing changed on the host: {reason}':
+      'ホストでは何も変更されていません：{reason}',
+    'The hosts of some workers are missing: {reason}':
+      '一部のワーカーのホストが表示されていません：{reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'Web ターミナルは {node} ではなく、このサーバーでシェルを開きます。ホスト {host} で次を実行してください：',
     'The web terminal is off. On the host {host}, run:':
@@ -402,6 +413,10 @@ export const sandboxMessages = defineMessages({
       'Nur der Host des Workers hat diesen Namespace, nicht dieser Server. Ein Lauf, den der Host selbst gestartet hat, hat die Sandbox angelegt.',
     'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
       'Die Antwort des Workers ging verloren, daher ist unbekannt, ob es geschehen ist. Die Liste zeigt jetzt, was der Host hat.',
+    'Nothing changed on the host: {reason}':
+      'Auf dem Host hat sich nichts geändert: {reason}',
+    'The hosts of some workers are missing: {reason}':
+      'Die Hosts einiger Worker fehlen: {reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'Das Web-Terminal öffnet Shells auf diesem Server, nicht auf {node}. Führen Sie auf dem Host {host} aus:',
     'The web terminal is off. On the host {host}, run:':
@@ -503,6 +518,10 @@ export const sandboxMessages = defineMessages({
       'Seul l’hôte du Worker a cet espace de noms, pas ce serveur. Une exécution que l’hôte a lancée lui-même a créé le bac à sable.',
     'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
       'La réponse du Worker a été perdue, on ne sait donc pas si l’action a eu lieu. La liste montre maintenant ce que l’hôte contient.',
+    'Nothing changed on the host: {reason}':
+      'Rien n’a changé sur l’hôte\u00a0: {reason}',
+    'The hosts of some workers are missing: {reason}':
+      'Les hôtes de certains Workers manquent\u00a0: {reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'Le terminal web ouvre des shells sur ce serveur, pas sur {node}. Sur l’hôte {host}, exécutez\u00a0:',
     'The web terminal is off. On the host {host}, run:':

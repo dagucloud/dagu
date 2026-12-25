@@ -14,6 +14,7 @@ import { Link } from 'react-router-dom';
 import { SandboxState, type components } from '@/api/v1/schema';
 import {
   EmptyState,
+  InlineLoadError,
   LoadErrorState,
   PageLoading,
 } from '@/components/PageStates';
@@ -43,11 +44,13 @@ import { useScopedRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
+import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { type SandboxRights, useSandboxRights } from './access';
 import { CopyableBlock } from './CopyableBlock';
 import { HostCheck } from './HostCheck';
 import { HostLoadError } from './HostLoadError';
 import {
+  canMakeOn,
   defaultHost,
   hostID,
   type SandboxHost,
@@ -99,7 +102,11 @@ export default function SandboxesPage(): React.ReactElement {
   const [creating, setCreating] = React.useState(false);
   // Each refresh counts up, which has every host read its sandboxes again.
   const [reads, setReads] = React.useState(0);
-  const { hosts, reload: reloadHosts } = useSandboxHosts(remoteNode);
+  const {
+    hosts,
+    error: hostsError,
+    reload: reloadHosts,
+  } = useSandboxHosts(remoteNode);
   const workers = workerHosts(hosts);
 
   const { setTitle } = appBar;
@@ -111,8 +118,9 @@ export default function SandboxesPage(): React.ReactElement {
   const list = useQuery('/sandboxes', query);
   const check = useQuery('/sandboxes/check', query);
   const sandboxes = list.data?.sandboxes ?? [];
-  const serverReady =
-    !!check.data && !check.error && check.data.missing.length === 0;
+  // A new sandbox goes to the server unless its check says it cannot run
+  // one, also while the check runs.
+  const serverUnable = !!check.error || (check.data?.missing.length ?? 0) > 0;
 
   const refresh = async () => {
     setReads((count) => count + 1);
@@ -177,7 +185,7 @@ export default function SandboxesPage(): React.ReactElement {
             <Button
               size="sm"
               variant="primary"
-              disabled={!list.data}
+              disabled={!list.data && !workers.some(canMakeOn)}
               onClick={() => setCreating(true)}
             >
               <Plus className="h-4 w-4" />
@@ -197,6 +205,19 @@ export default function SandboxesPage(): React.ReactElement {
         onRetry={() => void check.mutate()}
         host={workers.length > 0 ? hosts[0] : undefined}
       />
+      {!!hostsError && (
+        <InlineLoadError
+          error={{
+            message: ts('The hosts of some workers are missing: {reason}', {
+              reason: getQueryErrorMessage(
+                hostsError,
+                ts('The server did not respond.')
+              ),
+            }),
+          }}
+          onRetry={() => void reloadHosts()}
+        />
+      )}
       {content}
       <SandboxActionDialog
         pending={pending}
@@ -215,7 +236,7 @@ export default function SandboxesPage(): React.ReactElement {
       {creating && (
         <NewSandboxDialog
           initial={{
-            host: defaultHost(hosts, serverReady),
+            host: defaultHost(hosts, !serverUnable),
             name: '',
             namespace: namespacesOn ? selected : '',
             image: '',

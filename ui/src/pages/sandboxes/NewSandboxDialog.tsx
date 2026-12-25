@@ -230,6 +230,7 @@ export function NewSandboxDialog({
               <Label>{ts('Host')}</Label>
               <Select
                 value={picked?.id ?? ''}
+                disabled={checking}
                 onValueChange={(id) => {
                   const choice = choices.find((item) => item.id === id);
                   if (choice) setHost(hostID(choice));
