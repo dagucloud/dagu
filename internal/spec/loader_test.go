@@ -3677,6 +3677,18 @@ steps:
 				errContains: "retry_policy.interval_sec",
 			},
 			{
+				name: "RejectsIntervalPastMaxDuration",
+				spec: `
+name: retryable
+retry_policy:
+  limit: 1
+  interval_sec: 10000000000
+steps:
+  - run: echo hi
+`,
+				errContains: "field 'retry_policy.interval_sec': exceeds the maximum of 9223372036 seconds",
+			},
+			{
 				name: "RejectsBackoffOnePointZero",
 				spec: `
 name: retryable
@@ -3712,6 +3724,18 @@ steps:
   - run: echo hi
 `,
 				errContains: "retry_policy.max_interval_sec",
+			},
+			{
+				name: "RejectsMaxIntervalPastMaxDuration",
+				spec: `
+name: retryable
+retry_policy:
+  limit: 1
+  max_interval_sec: 10000000000
+steps:
+  - run: echo hi
+`,
+				errContains: "field 'retry_policy.max_interval_sec': exceeds the maximum of 9223372036 seconds",
 			},
 		}
 
