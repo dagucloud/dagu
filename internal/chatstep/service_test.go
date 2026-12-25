@@ -328,6 +328,32 @@ func TestHoldMeetsPark(t *testing.T) {
 	}
 }
 
+// A step of a waiting run on a worker is held only when the coordinator keeps an
+// older worker, which would start the step, from continuing the run.
+func TestHoldWaitingOnWorker(t *testing.T) {
+	t.Parallel()
+	for _, unsupported := range []error{nil, dagrun.ErrCommandUnsupported} {
+		f := newFixture(t)
+		status := f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+		status.WorkerID = "worker-1"
+		f.write(t, rootRef, ir.DAGRunRef{}, status)
+		f.service.Owner = remoteOwner{err: unsupported}
+
+		_, err := f.service.SetHold(t.Context(), chatstep.Target{Root: rootRef, Step: nextStep}, true, alice)
+
+		stored, readErr := f.attempt(t, rootRef, ir.DAGRunRef{}).ReadStatus(t.Context())
+		require.NoError(t, readErr)
+		if unsupported != nil {
+			require.ErrorIs(t, err, chatstep.ErrConflict)
+			require.ErrorContains(t, err, "older version")
+			assert.Nil(t, stored.Nodes[1].Hold)
+			continue
+		}
+		require.NoError(t, err)
+		assert.NotNil(t, stored.Nodes[1].Hold)
+	}
+}
+
 // A run parks when a message reaches it. The message is applied to the parked run,
 // once, unless another turn of the chat has run since the person sent it.
 func TestSendMeetsPark(t *testing.T) {
@@ -342,7 +368,7 @@ func TestSendMeetsPark(t *testing.T) {
 				park := f.service.Owner
 				f.service.Owner = parkingOwner(func() {
 					nodes[0].Stdout = "turn-2.out"
-					_ = park.RingRun(t.Context(), rootRef)
+					_ = park.RingRun(t.Context(), nil, dagrun.Command{})
 				})
 			}
 
@@ -899,7 +925,7 @@ func (r *fakeResumer) ResumeSubRun(_ context.Context, root, storageRoot ir.DAGRu
 // arrives.
 type parkingOwner func()
 
-func (park parkingOwner) RingRun(context.Context, ir.DAGRunRef) error {
+func (park parkingOwner) RingRun(context.Context, *ir.DAGRunStatus, dagrun.Command) error {
 	park()
 	return nil
 }
@@ -907,6 +933,15 @@ func (park parkingOwner) RingRun(context.Context, ir.DAGRunRef) error {
 func (parkingOwner) ResolveRootStatus(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus {
 	return status
 }
+
+// remoteOwner is the coordinator of a DAG-run on a worker, which answers a ring with
+// err.
+type remoteOwner struct {
+	parkingOwner
+	err error
+}
+
+func (o remoteOwner) RingRun(context.Context, *ir.DAGRunStatus, dagrun.Command) error { return o.err }
 
 type deadProcesses struct{}
 

@@ -108,6 +108,12 @@ type Command struct {
 	At        time.Time `json:"at"`
 }
 
+// WorkerCommandOps returns the operations of the commands that a DAG-run on a worker
+// takes. The coordinator passes on no other.
+func WorkerCommandOps() []string {
+	return []string{commandSet}
+}
+
 // Target names the step that a command is about.
 type Target struct {
 	// Path names the calls from the run that gets the command down to the child

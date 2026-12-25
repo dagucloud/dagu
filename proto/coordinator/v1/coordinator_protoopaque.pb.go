@@ -361,6 +361,58 @@ func (x LogStreamType) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
+// Whether a command reaches the worker of a DAG run.
+type CommandSupport int32
+
+const (
+	// The coordinator predates commands.
+	CommandSupport_COMMAND_SUPPORT_UNSPECIFIED CommandSupport = 0
+	// No worker that sends its run heartbeats to this coordinator runs the DAG
+	// run now.
+	CommandSupport_COMMAND_SUPPORT_UNKNOWN CommandSupport = 1
+	CommandSupport_COMMAND_SUPPORT_TAKEN   CommandSupport = 2
+	// The worker takes no command with this operation, as an older one.
+	CommandSupport_COMMAND_SUPPORT_NOT_TAKEN CommandSupport = 3
+)
+
+// Enum value maps for CommandSupport.
+var (
+	CommandSupport_name = map[int32]string{
+		0: "COMMAND_SUPPORT_UNSPECIFIED",
+		1: "COMMAND_SUPPORT_UNKNOWN",
+		2: "COMMAND_SUPPORT_TAKEN",
+		3: "COMMAND_SUPPORT_NOT_TAKEN",
+	}
+	CommandSupport_value = map[string]int32{
+		"COMMAND_SUPPORT_UNSPECIFIED": 0,
+		"COMMAND_SUPPORT_UNKNOWN":     1,
+		"COMMAND_SUPPORT_TAKEN":       2,
+		"COMMAND_SUPPORT_NOT_TAKEN":   3,
+	}
+)
+
+func (x CommandSupport) Enum() *CommandSupport {
+	p := new(CommandSupport)
+	*p = x
+	return p
+}
+
+func (x CommandSupport) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (CommandSupport) Descriptor() protoreflect.EnumDescriptor {
+	return file_proto_coordinator_v1_coordinator_proto_enumTypes[7].Descriptor()
+}
+
+func (CommandSupport) Type() protoreflect.EnumType {
+	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[7]
+}
+
+func (x CommandSupport) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
 // How Dagu reaches a node.
 type NodeKind int32
 
@@ -395,11 +447,11 @@ func (x NodeKind) String() string {
 }
 
 func (NodeKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_proto_coordinator_v1_coordinator_proto_enumTypes[7].Descriptor()
+	return file_proto_coordinator_v1_coordinator_proto_enumTypes[8].Descriptor()
 }
 
 func (NodeKind) Type() protoreflect.EnumType {
-	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[7]
+	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[8]
 }
 
 func (x NodeKind) Number() protoreflect.EnumNumber {
@@ -440,11 +492,11 @@ func (x BuiltinTLSReason) String() string {
 }
 
 func (BuiltinTLSReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_proto_coordinator_v1_coordinator_proto_enumTypes[8].Descriptor()
+	return file_proto_coordinator_v1_coordinator_proto_enumTypes[9].Descriptor()
 }
 
 func (BuiltinTLSReason) Type() protoreflect.EnumType {
-	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[8]
+	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[9]
 }
 
 func (x BuiltinTLSReason) Number() protoreflect.EnumNumber {
@@ -490,11 +542,11 @@ func (x ConfigSourceKind) String() string {
 }
 
 func (ConfigSourceKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_proto_coordinator_v1_coordinator_proto_enumTypes[9].Descriptor()
+	return file_proto_coordinator_v1_coordinator_proto_enumTypes[10].Descriptor()
 }
 
 func (ConfigSourceKind) Type() protoreflect.EnumType {
-	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[9]
+	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[10]
 }
 
 func (x ConfigSourceKind) Number() protoreflect.EnumNumber {
@@ -538,11 +590,11 @@ func (x HostEnvironment) String() string {
 }
 
 func (HostEnvironment) Descriptor() protoreflect.EnumDescriptor {
-	return file_proto_coordinator_v1_coordinator_proto_enumTypes[10].Descriptor()
+	return file_proto_coordinator_v1_coordinator_proto_enumTypes[11].Descriptor()
 }
 
 func (HostEnvironment) Type() protoreflect.EnumType {
-	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[10]
+	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[11]
 }
 
 func (x HostEnvironment) Number() protoreflect.EnumNumber {
@@ -582,11 +634,11 @@ func (x InviteKind) String() string {
 }
 
 func (InviteKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_proto_coordinator_v1_coordinator_proto_enumTypes[11].Descriptor()
+	return file_proto_coordinator_v1_coordinator_proto_enumTypes[12].Descriptor()
 }
 
 func (InviteKind) Type() protoreflect.EnumType {
-	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[11]
+	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[12]
 }
 
 func (x InviteKind) Number() protoreflect.EnumNumber {
@@ -629,11 +681,11 @@ func (x RemoveWorkerRuns) String() string {
 }
 
 func (RemoveWorkerRuns) Descriptor() protoreflect.EnumDescriptor {
-	return file_proto_coordinator_v1_coordinator_proto_enumTypes[12].Descriptor()
+	return file_proto_coordinator_v1_coordinator_proto_enumTypes[13].Descriptor()
 }
 
 func (RemoveWorkerRuns) Type() protoreflect.EnumType {
-	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[12]
+	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[13]
 }
 
 func (x RemoveWorkerRuns) Number() protoreflect.EnumNumber {
@@ -675,11 +727,11 @@ func (x WorkerRemovalState) String() string {
 }
 
 func (WorkerRemovalState) Descriptor() protoreflect.EnumDescriptor {
-	return file_proto_coordinator_v1_coordinator_proto_enumTypes[13].Descriptor()
+	return file_proto_coordinator_v1_coordinator_proto_enumTypes[14].Descriptor()
 }
 
 func (WorkerRemovalState) Type() protoreflect.EnumType {
-	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[13]
+	return &file_proto_coordinator_v1_coordinator_proto_enumTypes[14]
 }
 
 func (x WorkerRemovalState) Number() protoreflect.EnumNumber {
@@ -6967,6 +7019,7 @@ type RunHeartbeatRequest struct {
 	xxx_hidden_WorkerId           string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3"`
 	xxx_hidden_OwnerCoordinatorId string                 `protobuf:"bytes,2,opt,name=owner_coordinator_id,json=ownerCoordinatorId,proto3"`
 	xxx_hidden_RunningTasks       *[]*RunningTask        `protobuf:"bytes,3,rep,name=running_tasks,json=runningTasks,proto3"`
+	xxx_hidden_CommandOps         []string               `protobuf:"bytes,4,rep,name=command_ops,json=commandOps,proto3"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
@@ -7019,6 +7072,13 @@ func (x *RunHeartbeatRequest) GetRunningTasks() []*RunningTask {
 	return nil
 }
 
+func (x *RunHeartbeatRequest) GetCommandOps() []string {
+	if x != nil {
+		return x.xxx_hidden_CommandOps
+	}
+	return nil
+}
+
 func (x *RunHeartbeatRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -7031,12 +7091,19 @@ func (x *RunHeartbeatRequest) SetRunningTasks(v []*RunningTask) {
 	x.xxx_hidden_RunningTasks = &v
 }
 
+func (x *RunHeartbeatRequest) SetCommandOps(v []string) {
+	x.xxx_hidden_CommandOps = v
+}
+
 type RunHeartbeatRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	WorkerId           string
 	OwnerCoordinatorId string
 	RunningTasks       []*RunningTask
+	// The operations of the commands that running DAG runs of the worker take,
+	// such as "set". A worker that sends none gets cancelled_runs only.
+	CommandOps []string
 }
 
 func (b0 RunHeartbeatRequest_builder) Build() *RunHeartbeatRequest {
@@ -7046,12 +7113,14 @@ func (b0 RunHeartbeatRequest_builder) Build() *RunHeartbeatRequest {
 	x.xxx_hidden_WorkerId = b.WorkerId
 	x.xxx_hidden_OwnerCoordinatorId = b.OwnerCoordinatorId
 	x.xxx_hidden_RunningTasks = &b.RunningTasks
+	x.xxx_hidden_CommandOps = b.CommandOps
 	return m0
 }
 
 type RunHeartbeatResponse struct {
 	state                    protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_CancelledRuns *[]*CancelledRun       `protobuf:"bytes,1,rep,name=cancelled_runs,json=cancelledRuns,proto3"`
+	xxx_hidden_Commands      *[]*RunCommand         `protobuf:"bytes,2,rep,name=commands,proto3"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -7090,14 +7159,30 @@ func (x *RunHeartbeatResponse) GetCancelledRuns() []*CancelledRun {
 	return nil
 }
 
+func (x *RunHeartbeatResponse) GetCommands() []*RunCommand {
+	if x != nil {
+		if x.xxx_hidden_Commands != nil {
+			return *x.xxx_hidden_Commands
+		}
+	}
+	return nil
+}
+
 func (x *RunHeartbeatResponse) SetCancelledRuns(v []*CancelledRun) {
 	x.xxx_hidden_CancelledRuns = &v
+}
+
+func (x *RunHeartbeatResponse) SetCommands(v []*RunCommand) {
+	x.xxx_hidden_Commands = &v
 }
 
 type RunHeartbeatResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	CancelledRuns []*CancelledRun
+	// Commands for the running tasks. Each comes again until the coordinator
+	// has saved a status with its answer.
+	Commands []*RunCommand
 }
 
 func (b0 RunHeartbeatResponse_builder) Build() *RunHeartbeatResponse {
@@ -7105,6 +7190,80 @@ func (b0 RunHeartbeatResponse_builder) Build() *RunHeartbeatResponse {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_CancelledRuns = &b.CancelledRuns
+	x.xxx_hidden_Commands = &b.Commands
+	return m0
+}
+
+// A command for a running DAG run (RFC 046). It can hold the message of a
+// person, so no log may show it.
+type RunCommand struct {
+	state                 protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_AttemptKey string                 `protobuf:"bytes,1,opt,name=attempt_key,json=attemptKey,proto3"`
+	xxx_hidden_JsonData   string                 `protobuf:"bytes,2,opt,name=json_data,json=jsonData,proto3"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *RunCommand) Reset() {
+	*x = RunCommand{}
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunCommand) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunCommand) ProtoMessage() {}
+
+func (x *RunCommand) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *RunCommand) GetAttemptKey() string {
+	if x != nil {
+		return x.xxx_hidden_AttemptKey
+	}
+	return ""
+}
+
+func (x *RunCommand) GetJsonData() string {
+	if x != nil {
+		return x.xxx_hidden_JsonData
+	}
+	return ""
+}
+
+func (x *RunCommand) SetAttemptKey(v string) {
+	x.xxx_hidden_AttemptKey = v
+}
+
+func (x *RunCommand) SetJsonData(v string) {
+	x.xxx_hidden_JsonData = v
+}
+
+type RunCommand_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	AttemptKey string
+	JsonData   string
+}
+
+func (b0 RunCommand_builder) Build() *RunCommand {
+	m0 := &RunCommand{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_AttemptKey = b.AttemptKey
+	x.xxx_hidden_JsonData = b.JsonData
 	return m0
 }
 
@@ -7118,7 +7277,7 @@ type CancelledRun struct {
 
 func (x *CancelledRun) Reset() {
 	*x = CancelledRun{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[49]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7130,7 +7289,7 @@ func (x *CancelledRun) String() string {
 func (*CancelledRun) ProtoMessage() {}
 
 func (x *CancelledRun) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[49]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7178,7 +7337,7 @@ type WorkerStats struct {
 
 func (x *WorkerStats) Reset() {
 	*x = WorkerStats{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[50]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7190,7 +7349,7 @@ func (x *WorkerStats) String() string {
 func (*WorkerStats) ProtoMessage() {}
 
 func (x *WorkerStats) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[50]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7272,7 +7431,7 @@ type RunningTask struct {
 
 func (x *RunningTask) Reset() {
 	*x = RunningTask{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[51]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7284,7 +7443,7 @@ func (x *RunningTask) String() string {
 func (*RunningTask) ProtoMessage() {}
 
 func (x *RunningTask) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[51]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7445,6 +7604,7 @@ type ReportStatusRequest struct {
 	xxx_hidden_Labels             string                 `protobuf:"bytes,5,opt,name=labels,proto3"`
 	xxx_hidden_Namespace          *NamespaceScope        `protobuf:"bytes,6,opt,name=namespace,proto3"`
 	xxx_hidden_ContinuesSubRuns   bool                   `protobuf:"varint,7,opt,name=continues_sub_runs,json=continuesSubRuns,proto3"`
+	xxx_hidden_AnswersCommands    bool                   `protobuf:"varint,8,opt,name=answers_commands,json=answersCommands,proto3"`
 	xxx_hidden_RetriesAttemptId   string                 `protobuf:"bytes,9,opt,name=retries_attempt_id,json=retriesAttemptId,proto3"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
@@ -7452,7 +7612,7 @@ type ReportStatusRequest struct {
 
 func (x *ReportStatusRequest) Reset() {
 	*x = ReportStatusRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[52]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7464,7 +7624,7 @@ func (x *ReportStatusRequest) String() string {
 func (*ReportStatusRequest) ProtoMessage() {}
 
 func (x *ReportStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[52]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7524,6 +7684,13 @@ func (x *ReportStatusRequest) GetContinuesSubRuns() bool {
 	return false
 }
 
+func (x *ReportStatusRequest) GetAnswersCommands() bool {
+	if x != nil {
+		return x.xxx_hidden_AnswersCommands
+	}
+	return false
+}
+
 func (x *ReportStatusRequest) GetRetriesAttemptId() string {
 	if x != nil {
 		return x.xxx_hidden_RetriesAttemptId
@@ -7557,6 +7724,10 @@ func (x *ReportStatusRequest) SetNamespace(v *NamespaceScope) {
 
 func (x *ReportStatusRequest) SetContinuesSubRuns(v bool) {
 	x.xxx_hidden_ContinuesSubRuns = v
+}
+
+func (x *ReportStatusRequest) SetAnswersCommands(v bool) {
+	x.xxx_hidden_AnswersCommands = v
 }
 
 func (x *ReportStatusRequest) SetRetriesAttemptId(v string) {
@@ -7598,6 +7769,9 @@ type ReportStatusRequest_builder struct {
 	// ended, from the status that the coordinator holds. A worker that sends
 	// false starts it again from its first step.
 	ContinuesSubRuns bool
+	// The worker answers the commands of a response that refuses its last
+	// status, and sends the status again.
+	AnswersCommands bool
 	// The attempt after which the worker runs the sub DAG run again, as the
 	// reported attempt. Every report of that attempt names it.
 	RetriesAttemptId string
@@ -7614,6 +7788,7 @@ func (b0 ReportStatusRequest_builder) Build() *ReportStatusRequest {
 	x.xxx_hidden_Labels = b.Labels
 	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_ContinuesSubRuns = b.ContinuesSubRuns
+	x.xxx_hidden_AnswersCommands = b.AnswersCommands
 	x.xxx_hidden_RetriesAttemptId = b.RetriesAttemptId
 	return m0
 }
@@ -7624,6 +7799,7 @@ type ReportStatusResponse struct {
 	xxx_hidden_Accepted       bool                   `protobuf:"varint,1,opt,name=accepted,proto3"`
 	xxx_hidden_Error          string                 `protobuf:"bytes,2,opt,name=error,proto3"`
 	xxx_hidden_SavedAttemptId string                 `protobuf:"bytes,3,opt,name=saved_attempt_id,json=savedAttemptId,proto3"`
+	xxx_hidden_Commands       *[]*RunCommand         `protobuf:"bytes,4,rep,name=commands,proto3"`
 	xxx_hidden_StoresRetries  bool                   `protobuf:"varint,5,opt,name=stores_retries,json=storesRetries,proto3"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
@@ -7631,7 +7807,7 @@ type ReportStatusResponse struct {
 
 func (x *ReportStatusResponse) Reset() {
 	*x = ReportStatusResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[53]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7643,7 +7819,7 @@ func (x *ReportStatusResponse) String() string {
 func (*ReportStatusResponse) ProtoMessage() {}
 
 func (x *ReportStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[53]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7675,6 +7851,15 @@ func (x *ReportStatusResponse) GetSavedAttemptId() string {
 	return ""
 }
 
+func (x *ReportStatusResponse) GetCommands() []*RunCommand {
+	if x != nil {
+		if x.xxx_hidden_Commands != nil {
+			return *x.xxx_hidden_Commands
+		}
+	}
+	return nil
+}
+
 func (x *ReportStatusResponse) GetStoresRetries() bool {
 	if x != nil {
 		return x.xxx_hidden_StoresRetries
@@ -7694,6 +7879,10 @@ func (x *ReportStatusResponse) SetSavedAttemptId(v string) {
 	x.xxx_hidden_SavedAttemptId = v
 }
 
+func (x *ReportStatusResponse) SetCommands(v []*RunCommand) {
+	x.xxx_hidden_Commands = &v
+}
+
 func (x *ReportStatusResponse) SetStoresRetries(v bool) {
 	x.xxx_hidden_StoresRetries = v
 }
@@ -7706,6 +7895,9 @@ type ReportStatusResponse_builder struct {
 	// The attempt ID of the status the coordinator saved, when accepted.
 	// Coordinators that predate it leave it empty.
 	SavedAttemptId string
+	// Set only when the status would park the DAG run but lacks the answers to
+	// these commands. The coordinator saved nothing, and the worker goes on.
+	Commands []*RunCommand
 	// The coordinator stores the attempt of a report that names
 	// retries_attempt_id. One that sends false knows a sub DAG run in the
 	// process of its caller only by the attempt it stored first.
@@ -7719,6 +7911,7 @@ func (b0 ReportStatusResponse_builder) Build() *ReportStatusResponse {
 	x.xxx_hidden_Accepted = b.Accepted
 	x.xxx_hidden_Error = b.Error
 	x.xxx_hidden_SavedAttemptId = b.SavedAttemptId
+	x.xxx_hidden_Commands = &b.Commands
 	x.xxx_hidden_StoresRetries = b.StoresRetries
 	return m0
 }
@@ -7733,7 +7926,7 @@ type DAGRunStatusProto struct {
 
 func (x *DAGRunStatusProto) Reset() {
 	*x = DAGRunStatusProto{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[54]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7745,7 +7938,7 @@ func (x *DAGRunStatusProto) String() string {
 func (*DAGRunStatusProto) ProtoMessage() {}
 
 func (x *DAGRunStatusProto) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[54]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7807,7 +8000,7 @@ type LogChunk struct {
 
 func (x *LogChunk) Reset() {
 	*x = LogChunk{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[55]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7819,7 +8012,7 @@ func (x *LogChunk) String() string {
 func (*LogChunk) ProtoMessage() {}
 
 func (x *LogChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[55]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8084,7 +8277,7 @@ type StreamLogsResponse struct {
 
 func (x *StreamLogsResponse) Reset() {
 	*x = StreamLogsResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[56]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8096,7 +8289,7 @@ func (x *StreamLogsResponse) String() string {
 func (*StreamLogsResponse) ProtoMessage() {}
 
 func (x *StreamLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[56]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8180,7 +8373,7 @@ type ArtifactChunk struct {
 
 func (x *ArtifactChunk) Reset() {
 	*x = ArtifactChunk{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[57]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8192,7 +8385,7 @@ func (x *ArtifactChunk) String() string {
 func (*ArtifactChunk) ProtoMessage() {}
 
 func (x *ArtifactChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[57]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8414,7 +8607,7 @@ type StreamArtifactsResponse struct {
 
 func (x *StreamArtifactsResponse) Reset() {
 	*x = StreamArtifactsResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[58]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8426,7 +8619,7 @@ func (x *StreamArtifactsResponse) String() string {
 func (*StreamArtifactsResponse) ProtoMessage() {}
 
 func (x *StreamArtifactsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[58]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8502,7 +8695,7 @@ type WorkspaceBundle struct {
 
 func (x *WorkspaceBundle) Reset() {
 	*x = WorkspaceBundle{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[59]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8514,7 +8707,7 @@ func (x *WorkspaceBundle) String() string {
 func (*WorkspaceBundle) ProtoMessage() {}
 
 func (x *WorkspaceBundle) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[59]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8615,7 +8808,7 @@ type WorkspaceBundleChunk struct {
 
 func (x *WorkspaceBundleChunk) Reset() {
 	*x = WorkspaceBundleChunk{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[60]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8627,7 +8820,7 @@ func (x *WorkspaceBundleChunk) String() string {
 func (*WorkspaceBundleChunk) ProtoMessage() {}
 
 func (x *WorkspaceBundleChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[60]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8727,7 +8920,7 @@ type PutWorkspaceBundleResponse struct {
 
 func (x *PutWorkspaceBundleResponse) Reset() {
 	*x = PutWorkspaceBundleResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[61]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8739,7 +8932,7 @@ func (x *PutWorkspaceBundleResponse) String() string {
 func (*PutWorkspaceBundleResponse) ProtoMessage() {}
 
 func (x *PutWorkspaceBundleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[61]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8798,7 +8991,7 @@ type HasWorkspaceBundleRequest struct {
 
 func (x *HasWorkspaceBundleRequest) Reset() {
 	*x = HasWorkspaceBundleRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[62]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8810,7 +9003,7 @@ func (x *HasWorkspaceBundleRequest) String() string {
 func (*HasWorkspaceBundleRequest) ProtoMessage() {}
 
 func (x *HasWorkspaceBundleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[62]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8856,7 +9049,7 @@ type HasWorkspaceBundleResponse struct {
 
 func (x *HasWorkspaceBundleResponse) Reset() {
 	*x = HasWorkspaceBundleResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[63]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8868,7 +9061,7 @@ func (x *HasWorkspaceBundleResponse) String() string {
 func (*HasWorkspaceBundleResponse) ProtoMessage() {}
 
 func (x *HasWorkspaceBundleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[63]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8914,7 +9107,7 @@ type GetWorkspaceBundleRequest struct {
 
 func (x *GetWorkspaceBundleRequest) Reset() {
 	*x = GetWorkspaceBundleRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[64]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8926,7 +9119,7 @@ func (x *GetWorkspaceBundleRequest) String() string {
 func (*GetWorkspaceBundleRequest) ProtoMessage() {}
 
 func (x *GetWorkspaceBundleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[64]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8972,13 +9165,14 @@ type GetDAGRunStatusRequest struct {
 	xxx_hidden_Namespace        *NamespaceScope        `protobuf:"bytes,5,opt,name=namespace,proto3"`
 	xxx_hidden_Caller           *CallerAttempt         `protobuf:"bytes,6,opt,name=caller,proto3"`
 	xxx_hidden_WithChatMessages bool                   `protobuf:"varint,7,opt,name=with_chat_messages,json=withChatMessages,proto3"`
+	xxx_hidden_CommandOp        string                 `protobuf:"bytes,8,opt,name=command_op,json=commandOp,proto3"`
 	unknownFields               protoimpl.UnknownFields
 	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *GetDAGRunStatusRequest) Reset() {
 	*x = GetDAGRunStatusRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[65]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8990,7 +9184,7 @@ func (x *GetDAGRunStatusRequest) String() string {
 func (*GetDAGRunStatusRequest) ProtoMessage() {}
 
 func (x *GetDAGRunStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[65]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9050,6 +9244,13 @@ func (x *GetDAGRunStatusRequest) GetWithChatMessages() bool {
 	return false
 }
 
+func (x *GetDAGRunStatusRequest) GetCommandOp() string {
+	if x != nil {
+		return x.xxx_hidden_CommandOp
+	}
+	return ""
+}
+
 func (x *GetDAGRunStatusRequest) SetDagName(v string) {
 	x.xxx_hidden_DagName = v
 }
@@ -9076,6 +9277,10 @@ func (x *GetDAGRunStatusRequest) SetCaller(v *CallerAttempt) {
 
 func (x *GetDAGRunStatusRequest) SetWithChatMessages(v bool) {
 	x.xxx_hidden_WithChatMessages = v
+}
+
+func (x *GetDAGRunStatusRequest) SetCommandOp(v string) {
+	x.xxx_hidden_CommandOp = v
 }
 
 func (x *GetDAGRunStatusRequest) HasNamespace() bool {
@@ -9116,6 +9321,10 @@ type GetDAGRunStatusRequest_builder struct {
 	// the status that a retry sends to a worker does. The caller must hold an
 	// attempt of the same root DAG run, by the rule of ConversationCaller.
 	WithChatMessages bool
+	// The operation of a command that the caller added to the control log of the
+	// DAG run. The coordinator then passes the log on to the worker of the run,
+	// and the response tells command_support in place of the status.
+	CommandOp string
 }
 
 func (b0 GetDAGRunStatusRequest_builder) Build() *GetDAGRunStatusRequest {
@@ -9129,22 +9338,24 @@ func (b0 GetDAGRunStatusRequest_builder) Build() *GetDAGRunStatusRequest {
 	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_Caller = b.Caller
 	x.xxx_hidden_WithChatMessages = b.WithChatMessages
+	x.xxx_hidden_CommandOp = b.CommandOp
 	return m0
 }
 
 // Response message for getting DAG run status.
 type GetDAGRunStatusResponse struct {
-	state             protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Found  bool                   `protobuf:"varint,1,opt,name=found,proto3"`
-	xxx_hidden_Status *DAGRunStatusProto     `protobuf:"bytes,2,opt,name=status,proto3"`
-	xxx_hidden_Error  string                 `protobuf:"bytes,3,opt,name=error,proto3"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state                     protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Found          bool                   `protobuf:"varint,1,opt,name=found,proto3"`
+	xxx_hidden_Status         *DAGRunStatusProto     `protobuf:"bytes,2,opt,name=status,proto3"`
+	xxx_hidden_Error          string                 `protobuf:"bytes,3,opt,name=error,proto3"`
+	xxx_hidden_CommandSupport CommandSupport         `protobuf:"varint,4,opt,name=command_support,json=commandSupport,proto3,enum=coordinator.v1.CommandSupport"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *GetDAGRunStatusResponse) Reset() {
 	*x = GetDAGRunStatusResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[66]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9156,7 +9367,7 @@ func (x *GetDAGRunStatusResponse) String() string {
 func (*GetDAGRunStatusResponse) ProtoMessage() {}
 
 func (x *GetDAGRunStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[66]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9188,6 +9399,13 @@ func (x *GetDAGRunStatusResponse) GetError() string {
 	return ""
 }
 
+func (x *GetDAGRunStatusResponse) GetCommandSupport() CommandSupport {
+	if x != nil {
+		return x.xxx_hidden_CommandSupport
+	}
+	return CommandSupport_COMMAND_SUPPORT_UNSPECIFIED
+}
+
 func (x *GetDAGRunStatusResponse) SetFound(v bool) {
 	x.xxx_hidden_Found = v
 }
@@ -9198,6 +9416,10 @@ func (x *GetDAGRunStatusResponse) SetStatus(v *DAGRunStatusProto) {
 
 func (x *GetDAGRunStatusResponse) SetError(v string) {
 	x.xxx_hidden_Error = v
+}
+
+func (x *GetDAGRunStatusResponse) SetCommandSupport(v CommandSupport) {
+	x.xxx_hidden_CommandSupport = v
 }
 
 func (x *GetDAGRunStatusResponse) HasStatus() bool {
@@ -9214,9 +9436,10 @@ func (x *GetDAGRunStatusResponse) ClearStatus() {
 type GetDAGRunStatusResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	Found  bool
-	Status *DAGRunStatusProto
-	Error  string
+	Found          bool
+	Status         *DAGRunStatusProto
+	Error          string
+	CommandSupport CommandSupport
 }
 
 func (b0 GetDAGRunStatusResponse_builder) Build() *GetDAGRunStatusResponse {
@@ -9226,6 +9449,7 @@ func (b0 GetDAGRunStatusResponse_builder) Build() *GetDAGRunStatusResponse {
 	x.xxx_hidden_Found = b.Found
 	x.xxx_hidden_Status = b.Status
 	x.xxx_hidden_Error = b.Error
+	x.xxx_hidden_CommandSupport = b.CommandSupport
 	return m0
 }
 
@@ -9243,7 +9467,7 @@ type RequestCancelRequest struct {
 
 func (x *RequestCancelRequest) Reset() {
 	*x = RequestCancelRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[67]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9255,7 +9479,7 @@ func (x *RequestCancelRequest) String() string {
 func (*RequestCancelRequest) ProtoMessage() {}
 
 func (x *RequestCancelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[67]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9366,7 +9590,7 @@ type RequestCancelResponse struct {
 
 func (x *RequestCancelResponse) Reset() {
 	*x = RequestCancelResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[68]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9378,7 +9602,7 @@ func (x *RequestCancelResponse) String() string {
 func (*RequestCancelResponse) ProtoMessage() {}
 
 func (x *RequestCancelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[68]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9438,7 +9662,7 @@ type StateRef struct {
 
 func (x *StateRef) Reset() {
 	*x = StateRef{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[69]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9450,7 +9674,7 @@ func (x *StateRef) String() string {
 func (*StateRef) ProtoMessage() {}
 
 func (x *StateRef) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[69]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9524,7 +9748,7 @@ type StateUpdateSource struct {
 
 func (x *StateUpdateSource) Reset() {
 	*x = StateUpdateSource{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[70]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9536,7 +9760,7 @@ func (x *StateUpdateSource) String() string {
 func (*StateUpdateSource) ProtoMessage() {}
 
 func (x *StateUpdateSource) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[70]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9626,7 +9850,7 @@ type StateEntry struct {
 
 func (x *StateEntry) Reset() {
 	*x = StateEntry{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[71]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9638,7 +9862,7 @@ func (x *StateEntry) String() string {
 func (*StateEntry) ProtoMessage() {}
 
 func (x *StateEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[71]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9788,7 +10012,7 @@ type GetStateRequest struct {
 
 func (x *GetStateRequest) Reset() {
 	*x = GetStateRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[72]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9800,7 +10024,7 @@ func (x *GetStateRequest) String() string {
 func (*GetStateRequest) ProtoMessage() {}
 
 func (x *GetStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[72]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9905,7 +10129,7 @@ type GetStateResponse struct {
 
 func (x *GetStateResponse) Reset() {
 	*x = GetStateResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[73]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9917,7 +10141,7 @@ func (x *GetStateResponse) String() string {
 func (*GetStateResponse) ProtoMessage() {}
 
 func (x *GetStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[73]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9993,7 +10217,7 @@ type PutStateRequest struct {
 
 func (x *PutStateRequest) Reset() {
 	*x = PutStateRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[74]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10005,7 +10229,7 @@ func (x *PutStateRequest) String() string {
 func (*PutStateRequest) ProtoMessage() {}
 
 func (x *PutStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[74]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10188,7 +10412,7 @@ type PutStateResponse struct {
 
 func (x *PutStateResponse) Reset() {
 	*x = PutStateResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[75]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10200,7 +10424,7 @@ func (x *PutStateResponse) String() string {
 func (*PutStateResponse) ProtoMessage() {}
 
 func (x *PutStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[75]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10258,7 +10482,7 @@ type DeleteStateRequest struct {
 
 func (x *DeleteStateRequest) Reset() {
 	*x = DeleteStateRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[76]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10270,7 +10494,7 @@ func (x *DeleteStateRequest) String() string {
 func (*DeleteStateRequest) ProtoMessage() {}
 
 func (x *DeleteStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[76]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10374,7 +10598,7 @@ type DeleteStateResponse struct {
 
 func (x *DeleteStateResponse) Reset() {
 	*x = DeleteStateResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[77]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10386,7 +10610,7 @@ func (x *DeleteStateResponse) String() string {
 func (*DeleteStateResponse) ProtoMessage() {}
 
 func (x *DeleteStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[77]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10436,7 +10660,7 @@ type ListStateRequest struct {
 
 func (x *ListStateRequest) Reset() {
 	*x = ListStateRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[78]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10448,7 +10672,7 @@ func (x *ListStateRequest) String() string {
 func (*ListStateRequest) ProtoMessage() {}
 
 func (x *ListStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[78]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10580,7 +10804,7 @@ type ListStateResponse struct {
 
 func (x *ListStateResponse) Reset() {
 	*x = ListStateResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[79]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10592,7 +10816,7 @@ func (x *ListStateResponse) String() string {
 func (*ListStateResponse) ProtoMessage() {}
 
 func (x *ListStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[79]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10645,7 +10869,7 @@ type GetDAGRequest struct {
 
 func (x *GetDAGRequest) Reset() {
 	*x = GetDAGRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[80]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10657,7 +10881,7 @@ func (x *GetDAGRequest) String() string {
 func (*GetDAGRequest) ProtoMessage() {}
 
 func (x *GetDAGRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[80]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10751,7 +10975,7 @@ type GetDAGResponse struct {
 
 func (x *GetDAGResponse) Reset() {
 	*x = GetDAGResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[81]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10763,7 +10987,7 @@ func (x *GetDAGResponse) String() string {
 func (*GetDAGResponse) ProtoMessage() {}
 
 func (x *GetDAGResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[81]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10832,7 +11056,7 @@ type ResolveSecretReferenceRequest struct {
 
 func (x *ResolveSecretReferenceRequest) Reset() {
 	*x = ResolveSecretReferenceRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[82]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10844,7 +11068,7 @@ func (x *ResolveSecretReferenceRequest) String() string {
 func (*ResolveSecretReferenceRequest) ProtoMessage() {}
 
 func (x *ResolveSecretReferenceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[82]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11032,7 +11256,7 @@ type ResolveSecretReferenceResponse struct {
 
 func (x *ResolveSecretReferenceResponse) Reset() {
 	*x = ResolveSecretReferenceResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[83]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11044,7 +11268,7 @@ func (x *ResolveSecretReferenceResponse) String() string {
 func (*ResolveSecretReferenceResponse) ProtoMessage() {}
 
 func (x *ResolveSecretReferenceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[83]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11095,7 +11319,7 @@ type ResolveRuntimeProfileRequest struct {
 
 func (x *ResolveRuntimeProfileRequest) Reset() {
 	*x = ResolveRuntimeProfileRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[84]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11107,7 +11331,7 @@ func (x *ResolveRuntimeProfileRequest) String() string {
 func (*ResolveRuntimeProfileRequest) ProtoMessage() {}
 
 func (x *ResolveRuntimeProfileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[84]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11243,7 +11467,7 @@ type RuntimeProfileEntry struct {
 
 func (x *RuntimeProfileEntry) Reset() {
 	*x = RuntimeProfileEntry{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[85]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11255,7 +11479,7 @@ func (x *RuntimeProfileEntry) String() string {
 func (*RuntimeProfileEntry) ProtoMessage() {}
 
 func (x *RuntimeProfileEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[85]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11327,7 +11551,7 @@ type RuntimeProfileLayer struct {
 
 func (x *RuntimeProfileLayer) Reset() {
 	*x = RuntimeProfileLayer{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[86]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11339,7 +11563,7 @@ func (x *RuntimeProfileLayer) String() string {
 func (*RuntimeProfileLayer) ProtoMessage() {}
 
 func (x *RuntimeProfileLayer) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[86]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11400,7 +11624,7 @@ type ResolveRuntimeProfileResponse struct {
 
 func (x *ResolveRuntimeProfileResponse) Reset() {
 	*x = ResolveRuntimeProfileResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[87]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11412,7 +11636,7 @@ func (x *ResolveRuntimeProfileResponse) String() string {
 func (*ResolveRuntimeProfileResponse) ProtoMessage() {}
 
 func (x *ResolveRuntimeProfileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[87]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11504,7 +11728,7 @@ type ResolveConnectionTokenRequest struct {
 
 func (x *ResolveConnectionTokenRequest) Reset() {
 	*x = ResolveConnectionTokenRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[88]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11516,7 +11740,7 @@ func (x *ResolveConnectionTokenRequest) String() string {
 func (*ResolveConnectionTokenRequest) ProtoMessage() {}
 
 func (x *ResolveConnectionTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[88]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11704,7 +11928,7 @@ type ResolveConnectionTokenResponse struct {
 
 func (x *ResolveConnectionTokenResponse) Reset() {
 	*x = ResolveConnectionTokenResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[89]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11716,7 +11940,7 @@ func (x *ResolveConnectionTokenResponse) String() string {
 func (*ResolveConnectionTokenResponse) ProtoMessage() {}
 
 func (x *ResolveConnectionTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[89]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11809,7 +12033,7 @@ type ConnectionBinding struct {
 
 func (x *ConnectionBinding) Reset() {
 	*x = ConnectionBinding{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[90]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11821,7 +12045,7 @@ func (x *ConnectionBinding) String() string {
 func (*ConnectionBinding) ProtoMessage() {}
 
 func (x *ConnectionBinding) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[90]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11991,7 +12215,7 @@ type AdmitIdentitiesRequest struct {
 
 func (x *AdmitIdentitiesRequest) Reset() {
 	*x = AdmitIdentitiesRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[91]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12003,7 +12227,7 @@ func (x *AdmitIdentitiesRequest) String() string {
 func (*AdmitIdentitiesRequest) ProtoMessage() {}
 
 func (x *AdmitIdentitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[91]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12127,7 +12351,7 @@ type AdmitIdentitiesResponse struct {
 
 func (x *AdmitIdentitiesResponse) Reset() {
 	*x = AdmitIdentitiesResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[92]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12139,7 +12363,7 @@ func (x *AdmitIdentitiesResponse) String() string {
 func (*AdmitIdentitiesResponse) ProtoMessage() {}
 
 func (x *AdmitIdentitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[92]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12184,7 +12408,7 @@ type MintIdentityTokenRequest struct {
 
 func (x *MintIdentityTokenRequest) Reset() {
 	*x = MintIdentityTokenRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[93]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12196,7 +12420,7 @@ func (x *MintIdentityTokenRequest) String() string {
 func (*MintIdentityTokenRequest) ProtoMessage() {}
 
 func (x *MintIdentityTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[93]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12384,7 +12608,7 @@ type MintIdentityTokenResponse struct {
 
 func (x *MintIdentityTokenResponse) Reset() {
 	*x = MintIdentityTokenResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[94]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12396,7 +12620,7 @@ func (x *MintIdentityTokenResponse) String() string {
 func (*MintIdentityTokenResponse) ProtoMessage() {}
 
 func (x *MintIdentityTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[94]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12521,7 +12745,7 @@ type IdentityTarget struct {
 
 func (x *IdentityTarget) Reset() {
 	*x = IdentityTarget{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[95]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12533,7 +12757,7 @@ func (x *IdentityTarget) String() string {
 func (*IdentityTarget) ProtoMessage() {}
 
 func (x *IdentityTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[95]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12777,7 +13001,7 @@ func (b0 IdentityTarget_builder) Build() *IdentityTarget {
 type case_IdentityTarget_Settings protoreflect.FieldNumber
 
 func (x case_IdentityTarget_Settings) String() string {
-	md := file_proto_coordinator_v1_coordinator_proto_msgTypes[95].Descriptor()
+	md := file_proto_coordinator_v1_coordinator_proto_msgTypes[96].Descriptor()
 	if x == 0 {
 		return "not set"
 	}
@@ -12822,7 +13046,7 @@ type AWSIdentity struct {
 
 func (x *AWSIdentity) Reset() {
 	*x = AWSIdentity{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[96]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12834,7 +13058,7 @@ func (x *AWSIdentity) String() string {
 func (*AWSIdentity) ProtoMessage() {}
 
 func (x *AWSIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[96]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12894,7 +13118,7 @@ type GCPIdentity struct {
 
 func (x *GCPIdentity) Reset() {
 	*x = GCPIdentity{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[97]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12906,7 +13130,7 @@ func (x *GCPIdentity) String() string {
 func (*GCPIdentity) ProtoMessage() {}
 
 func (x *GCPIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[97]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12979,7 +13203,7 @@ type AzureIdentity struct {
 
 func (x *AzureIdentity) Reset() {
 	*x = AzureIdentity{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[98]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12991,7 +13215,7 @@ func (x *AzureIdentity) String() string {
 func (*AzureIdentity) ProtoMessage() {}
 
 func (x *AzureIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[98]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13066,7 +13290,7 @@ type VaultIdentity struct {
 
 func (x *VaultIdentity) Reset() {
 	*x = VaultIdentity{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[99]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13078,7 +13302,7 @@ func (x *VaultIdentity) String() string {
 func (*VaultIdentity) ProtoMessage() {}
 
 func (x *VaultIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[99]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13175,7 +13399,7 @@ type RelayClientMessage struct {
 
 func (x *RelayClientMessage) Reset() {
 	*x = RelayClientMessage{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[100]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13187,7 +13411,7 @@ func (x *RelayClientMessage) String() string {
 func (*RelayClientMessage) ProtoMessage() {}
 
 func (x *RelayClientMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[100]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13352,7 +13576,7 @@ func (b0 RelayClientMessage_builder) Build() *RelayClientMessage {
 type case_RelayClientMessage_Kind protoreflect.FieldNumber
 
 func (x case_RelayClientMessage_Kind) String() string {
-	md := file_proto_coordinator_v1_coordinator_proto_msgTypes[100].Descriptor()
+	md := file_proto_coordinator_v1_coordinator_proto_msgTypes[101].Descriptor()
 	if x == 0 {
 		return "not set"
 	}
@@ -13402,7 +13626,7 @@ type RelayOpen struct {
 
 func (x *RelayOpen) Reset() {
 	*x = RelayOpen{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[101]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13414,7 +13638,7 @@ func (x *RelayOpen) String() string {
 func (*RelayOpen) ProtoMessage() {}
 
 func (x *RelayOpen) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[101]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13618,7 +13842,7 @@ type RelayHeader struct {
 
 func (x *RelayHeader) Reset() {
 	*x = RelayHeader{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[102]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13630,7 +13854,7 @@ func (x *RelayHeader) String() string {
 func (*RelayHeader) ProtoMessage() {}
 
 func (x *RelayHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[102]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13689,7 +13913,7 @@ type RelayBody struct {
 
 func (x *RelayBody) Reset() {
 	*x = RelayBody{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[103]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13701,7 +13925,7 @@ func (x *RelayBody) String() string {
 func (*RelayBody) ProtoMessage() {}
 
 func (x *RelayBody) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[103]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13761,7 +13985,7 @@ type RelayCancel struct {
 
 func (x *RelayCancel) Reset() {
 	*x = RelayCancel{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[104]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13773,7 +13997,7 @@ func (x *RelayCancel) String() string {
 func (*RelayCancel) ProtoMessage() {}
 
 func (x *RelayCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[104]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13805,7 +14029,7 @@ type RelayServerMessage struct {
 
 func (x *RelayServerMessage) Reset() {
 	*x = RelayServerMessage{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[105]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13817,7 +14041,7 @@ func (x *RelayServerMessage) String() string {
 func (*RelayServerMessage) ProtoMessage() {}
 
 func (x *RelayServerMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[105]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14058,7 +14282,7 @@ func (b0 RelayServerMessage_builder) Build() *RelayServerMessage {
 type case_RelayServerMessage_Kind protoreflect.FieldNumber
 
 func (x case_RelayServerMessage_Kind) String() string {
-	md := file_proto_coordinator_v1_coordinator_proto_msgTypes[105].Descriptor()
+	md := file_proto_coordinator_v1_coordinator_proto_msgTypes[106].Descriptor()
 	if x == 0 {
 		return "not set"
 	}
@@ -14110,7 +14334,7 @@ type RelayAccepted struct {
 
 func (x *RelayAccepted) Reset() {
 	*x = RelayAccepted{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[106]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14122,7 +14346,7 @@ func (x *RelayAccepted) String() string {
 func (*RelayAccepted) ProtoMessage() {}
 
 func (x *RelayAccepted) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[106]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14194,7 +14418,7 @@ type RelayResponseHead struct {
 
 func (x *RelayResponseHead) Reset() {
 	*x = RelayResponseHead{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[107]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14206,7 +14430,7 @@ func (x *RelayResponseHead) String() string {
 func (*RelayResponseHead) ProtoMessage() {}
 
 func (x *RelayResponseHead) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[107]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14267,7 +14491,7 @@ type RelayError struct {
 
 func (x *RelayError) Reset() {
 	*x = RelayError{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[108]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14279,7 +14503,7 @@ func (x *RelayError) String() string {
 func (*RelayError) ProtoMessage() {}
 
 func (x *RelayError) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[108]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14337,7 +14561,7 @@ type RelayEnd struct {
 
 func (x *RelayEnd) Reset() {
 	*x = RelayEnd{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[109]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14349,7 +14573,7 @@ func (x *RelayEnd) String() string {
 func (*RelayEnd) ProtoMessage() {}
 
 func (x *RelayEnd) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[109]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14397,7 +14621,7 @@ type ConnectionService struct {
 
 func (x *ConnectionService) Reset() {
 	*x = ConnectionService{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[110]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14409,7 +14633,7 @@ func (x *ConnectionService) String() string {
 func (*ConnectionService) ProtoMessage() {}
 
 func (x *ConnectionService) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[110]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14475,7 +14699,7 @@ type ResolveNodesRequest struct {
 
 func (x *ResolveNodesRequest) Reset() {
 	*x = ResolveNodesRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[111]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14487,7 +14711,7 @@ func (x *ResolveNodesRequest) String() string {
 func (*ResolveNodesRequest) ProtoMessage() {}
 
 func (x *ResolveNodesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[111]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14623,7 +14847,7 @@ type ResolveNodesResponse struct {
 
 func (x *ResolveNodesResponse) Reset() {
 	*x = ResolveNodesResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[112]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14635,7 +14859,7 @@ func (x *ResolveNodesResponse) String() string {
 func (*ResolveNodesResponse) ProtoMessage() {}
 
 func (x *ResolveNodesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[112]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14737,7 +14961,7 @@ type ResolvedNode struct {
 
 func (x *ResolvedNode) Reset() {
 	*x = ResolvedNode{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[113]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14749,7 +14973,7 @@ func (x *ResolvedNode) String() string {
 func (*ResolvedNode) ProtoMessage() {}
 
 func (x *ResolvedNode) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[113]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15031,7 +15255,7 @@ type TrustedHostKey struct {
 
 func (x *TrustedHostKey) Reset() {
 	*x = TrustedHostKey{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[114]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15043,7 +15267,7 @@ func (x *TrustedHostKey) String() string {
 func (*TrustedHostKey) ProtoMessage() {}
 
 func (x *TrustedHostKey) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[114]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15113,7 +15337,7 @@ type GetJoinReadinessRequest struct {
 
 func (x *GetJoinReadinessRequest) Reset() {
 	*x = GetJoinReadinessRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[115]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15125,7 +15349,7 @@ func (x *GetJoinReadinessRequest) String() string {
 func (*GetJoinReadinessRequest) ProtoMessage() {}
 
 func (x *GetJoinReadinessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[115]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15168,7 +15392,7 @@ type GetJoinReadinessResponse struct {
 
 func (x *GetJoinReadinessResponse) Reset() {
 	*x = GetJoinReadinessResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[116]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15180,7 +15404,7 @@ func (x *GetJoinReadinessResponse) String() string {
 func (*GetJoinReadinessResponse) ProtoMessage() {}
 
 func (x *GetJoinReadinessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[116]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15375,7 +15599,7 @@ type ConfigSource struct {
 
 func (x *ConfigSource) Reset() {
 	*x = ConfigSource{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[117]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15387,7 +15611,7 @@ func (x *ConfigSource) String() string {
 func (*ConfigSource) ProtoMessage() {}
 
 func (x *ConfigSource) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[117]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15450,7 +15674,7 @@ type CreateInviteRequest struct {
 
 func (x *CreateInviteRequest) Reset() {
 	*x = CreateInviteRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[118]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15462,7 +15686,7 @@ func (x *CreateInviteRequest) String() string {
 func (*CreateInviteRequest) ProtoMessage() {}
 
 func (x *CreateInviteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[118]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15549,7 +15773,7 @@ type CreateInviteResponse struct {
 
 func (x *CreateInviteResponse) Reset() {
 	*x = CreateInviteResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[119]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15561,7 +15785,7 @@ func (x *CreateInviteResponse) String() string {
 func (*CreateInviteResponse) ProtoMessage() {}
 
 func (x *CreateInviteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[119]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15629,7 +15853,7 @@ type ListInvitesRequest struct {
 
 func (x *ListInvitesRequest) Reset() {
 	*x = ListInvitesRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[120]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15641,7 +15865,7 @@ func (x *ListInvitesRequest) String() string {
 func (*ListInvitesRequest) ProtoMessage() {}
 
 func (x *ListInvitesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[120]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15673,7 +15897,7 @@ type ListInvitesResponse struct {
 
 func (x *ListInvitesResponse) Reset() {
 	*x = ListInvitesResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[121]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15685,7 +15909,7 @@ func (x *ListInvitesResponse) String() string {
 func (*ListInvitesResponse) ProtoMessage() {}
 
 func (x *ListInvitesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[121]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15732,7 +15956,7 @@ type DeleteInviteRequest struct {
 
 func (x *DeleteInviteRequest) Reset() {
 	*x = DeleteInviteRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[122]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15744,7 +15968,7 @@ func (x *DeleteInviteRequest) String() string {
 func (*DeleteInviteRequest) ProtoMessage() {}
 
 func (x *DeleteInviteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[122]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15788,7 +16012,7 @@ type DeleteInviteResponse struct {
 
 func (x *DeleteInviteResponse) Reset() {
 	*x = DeleteInviteResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[123]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15800,7 +16024,7 @@ func (x *DeleteInviteResponse) String() string {
 func (*DeleteInviteResponse) ProtoMessage() {}
 
 func (x *DeleteInviteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[123]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15840,7 +16064,7 @@ type InviteRecord struct {
 
 func (x *InviteRecord) Reset() {
 	*x = InviteRecord{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[124]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15852,7 +16076,7 @@ func (x *InviteRecord) String() string {
 func (*InviteRecord) ProtoMessage() {}
 
 func (x *InviteRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[124]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15992,7 +16216,7 @@ type EnrollRequest struct {
 
 func (x *EnrollRequest) Reset() {
 	*x = EnrollRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[125]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16004,7 +16228,7 @@ func (x *EnrollRequest) String() string {
 func (*EnrollRequest) ProtoMessage() {}
 
 func (x *EnrollRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[125]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16107,7 +16331,7 @@ type EnrollResponse struct {
 
 func (x *EnrollResponse) Reset() {
 	*x = EnrollResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[126]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16119,7 +16343,7 @@ func (x *EnrollResponse) String() string {
 func (*EnrollResponse) ProtoMessage() {}
 
 func (x *EnrollResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[126]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16183,7 +16407,7 @@ type RenewCertificateRequest struct {
 
 func (x *RenewCertificateRequest) Reset() {
 	*x = RenewCertificateRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[127]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16195,7 +16419,7 @@ func (x *RenewCertificateRequest) String() string {
 func (*RenewCertificateRequest) ProtoMessage() {}
 
 func (x *RenewCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[127]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16227,7 +16451,7 @@ type RenewCertificateResponse struct {
 
 func (x *RenewCertificateResponse) Reset() {
 	*x = RenewCertificateResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[128]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16239,7 +16463,7 @@ func (x *RenewCertificateResponse) String() string {
 func (*RenewCertificateResponse) ProtoMessage() {}
 
 func (x *RenewCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[128]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16289,7 +16513,7 @@ type RemoveWorkerRequest struct {
 
 func (x *RemoveWorkerRequest) Reset() {
 	*x = RemoveWorkerRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[129]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16301,7 +16525,7 @@ func (x *RemoveWorkerRequest) String() string {
 func (*RemoveWorkerRequest) ProtoMessage() {}
 
 func (x *RemoveWorkerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[129]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16378,7 +16602,7 @@ type RemoveWorkerResponse struct {
 
 func (x *RemoveWorkerResponse) Reset() {
 	*x = RemoveWorkerResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[130]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16390,7 +16614,7 @@ func (x *RemoveWorkerResponse) String() string {
 func (*RemoveWorkerResponse) ProtoMessage() {}
 
 func (x *RemoveWorkerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[130]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16479,7 +16703,7 @@ type FetchSkillFilesRequest struct {
 
 func (x *FetchSkillFilesRequest) Reset() {
 	*x = FetchSkillFilesRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[131]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16491,7 +16715,7 @@ func (x *FetchSkillFilesRequest) String() string {
 func (*FetchSkillFilesRequest) ProtoMessage() {}
 
 func (x *FetchSkillFilesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[131]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16656,7 +16880,7 @@ type SkillFileChunk struct {
 
 func (x *SkillFileChunk) Reset() {
 	*x = SkillFileChunk{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[132]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16668,7 +16892,7 @@ func (x *SkillFileChunk) String() string {
 func (*SkillFileChunk) ProtoMessage() {}
 
 func (x *SkillFileChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[132]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16775,7 +16999,7 @@ type MCPCaller struct {
 
 func (x *MCPCaller) Reset() {
 	*x = MCPCaller{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[133]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16787,7 +17011,7 @@ func (x *MCPCaller) String() string {
 func (*MCPCaller) ProtoMessage() {}
 
 func (x *MCPCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[133]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16904,7 +17128,7 @@ type MCPGatewayError struct {
 
 func (x *MCPGatewayError) Reset() {
 	*x = MCPGatewayError{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[134]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16916,7 +17140,7 @@ func (x *MCPGatewayError) String() string {
 func (*MCPGatewayError) ProtoMessage() {}
 
 func (x *MCPGatewayError) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[134]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17019,7 +17243,7 @@ type ListMCPToolsRequest struct {
 
 func (x *ListMCPToolsRequest) Reset() {
 	*x = ListMCPToolsRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[135]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17031,7 +17255,7 @@ func (x *ListMCPToolsRequest) String() string {
 func (*ListMCPToolsRequest) ProtoMessage() {}
 
 func (x *ListMCPToolsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[135]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17123,7 +17347,7 @@ type ListMCPToolsResponse struct {
 
 func (x *ListMCPToolsResponse) Reset() {
 	*x = ListMCPToolsResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[136]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17135,7 +17359,7 @@ func (x *ListMCPToolsResponse) String() string {
 func (*ListMCPToolsResponse) ProtoMessage() {}
 
 func (x *ListMCPToolsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[136]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17291,7 +17515,7 @@ type MCPTool struct {
 
 func (x *MCPTool) Reset() {
 	*x = MCPTool{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[137]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17303,7 +17527,7 @@ func (x *MCPTool) String() string {
 func (*MCPTool) ProtoMessage() {}
 
 func (x *MCPTool) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[137]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17426,7 +17650,7 @@ type CallMCPToolRequest struct {
 
 func (x *CallMCPToolRequest) Reset() {
 	*x = CallMCPToolRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[138]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17438,7 +17662,7 @@ func (x *CallMCPToolRequest) String() string {
 func (*CallMCPToolRequest) ProtoMessage() {}
 
 func (x *CallMCPToolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[138]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17581,7 +17805,7 @@ type CallMCPToolResponse struct {
 
 func (x *CallMCPToolResponse) Reset() {
 	*x = CallMCPToolResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[139]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17593,7 +17817,7 @@ func (x *CallMCPToolResponse) String() string {
 func (*CallMCPToolResponse) ProtoMessage() {}
 
 func (x *CallMCPToolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[139]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17699,7 +17923,7 @@ type ConversationCaller struct {
 
 func (x *ConversationCaller) Reset() {
 	*x = ConversationCaller{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[140]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17711,7 +17935,7 @@ func (x *ConversationCaller) String() string {
 func (*ConversationCaller) ProtoMessage() {}
 
 func (x *ConversationCaller) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[140]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17810,7 +18034,7 @@ type FetchConversationRequest struct {
 
 func (x *FetchConversationRequest) Reset() {
 	*x = FetchConversationRequest{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[141]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17822,7 +18046,7 @@ func (x *FetchConversationRequest) String() string {
 func (*FetchConversationRequest) ProtoMessage() {}
 
 func (x *FetchConversationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[141]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17923,7 +18147,7 @@ type ConversationTurnStart struct {
 
 func (x *ConversationTurnStart) Reset() {
 	*x = ConversationTurnStart{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[142]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17935,7 +18159,7 @@ func (x *ConversationTurnStart) String() string {
 func (*ConversationTurnStart) ProtoMessage() {}
 
 func (x *ConversationTurnStart) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[142]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18027,7 +18251,7 @@ type ConversationChunk struct {
 
 func (x *ConversationChunk) Reset() {
 	*x = ConversationChunk{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[143]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18039,7 +18263,7 @@ func (x *ConversationChunk) String() string {
 func (*ConversationChunk) ProtoMessage() {}
 
 func (x *ConversationChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[143]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18139,7 +18363,7 @@ type ConversationHead struct {
 
 func (x *ConversationHead) Reset() {
 	*x = ConversationHead{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[144]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18151,7 +18375,7 @@ func (x *ConversationHead) String() string {
 func (*ConversationHead) ProtoMessage() {}
 
 func (x *ConversationHead) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[144]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18253,7 +18477,7 @@ type ConversationActiveTurn struct {
 
 func (x *ConversationActiveTurn) Reset() {
 	*x = ConversationActiveTurn{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[145]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18265,7 +18489,7 @@ func (x *ConversationActiveTurn) String() string {
 func (*ConversationActiveTurn) ProtoMessage() {}
 
 func (x *ConversationActiveTurn) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[145]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18377,7 +18601,7 @@ type ConversationFileInfo struct {
 
 func (x *ConversationFileInfo) Reset() {
 	*x = ConversationFileInfo{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[146]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18389,7 +18613,7 @@ func (x *ConversationFileInfo) String() string {
 func (*ConversationFileInfo) ProtoMessage() {}
 
 func (x *ConversationFileInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[146]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18470,7 +18694,7 @@ type KeepConversationTurnChunk struct {
 
 func (x *KeepConversationTurnChunk) Reset() {
 	*x = KeepConversationTurnChunk{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[147]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18482,7 +18706,7 @@ func (x *KeepConversationTurnChunk) String() string {
 func (*KeepConversationTurnChunk) ProtoMessage() {}
 
 func (x *KeepConversationTurnChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[147]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18628,7 +18852,7 @@ type ConversationFileUpdate struct {
 
 func (x *ConversationFileUpdate) Reset() {
 	*x = ConversationFileUpdate{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[148]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18640,7 +18864,7 @@ func (x *ConversationFileUpdate) String() string {
 func (*ConversationFileUpdate) ProtoMessage() {}
 
 func (x *ConversationFileUpdate) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[148]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18700,7 +18924,7 @@ type KeepConversationTurnResponse struct {
 
 func (x *KeepConversationTurnResponse) Reset() {
 	*x = KeepConversationTurnResponse{}
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[149]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18712,7 +18936,7 @@ func (x *KeepConversationTurnResponse) String() string {
 func (*KeepConversationTurnResponse) ProtoMessage() {}
 
 func (x *KeepConversationTurnResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[149]
+	mi := &file_proto_coordinator_v1_coordinator_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19109,13 +19333,21 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"claimToken\x12\x14\n" +
 	"\x05error\x18\x04 \x01(\tR\x05error\x12<\n" +
 	"\tnamespace\x18\x05 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"%\n" +
-	"#CompleteAgentSessionCleanupResponse\"\xa6\x01\n" +
+	"#CompleteAgentSessionCleanupResponse\"\xc7\x01\n" +
 	"\x13RunHeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x120\n" +
 	"\x14owner_coordinator_id\x18\x02 \x01(\tR\x12ownerCoordinatorId\x12@\n" +
-	"\rrunning_tasks\x18\x03 \x03(\v2\x1b.coordinator.v1.RunningTaskR\frunningTasks\"[\n" +
+	"\rrunning_tasks\x18\x03 \x03(\v2\x1b.coordinator.v1.RunningTaskR\frunningTasks\x12\x1f\n" +
+	"\vcommand_ops\x18\x04 \x03(\tR\n" +
+	"commandOps\"\x93\x01\n" +
 	"\x14RunHeartbeatResponse\x12C\n" +
-	"\x0ecancelled_runs\x18\x01 \x03(\v2\x1c.coordinator.v1.CancelledRunR\rcancelledRuns\"/\n" +
+	"\x0ecancelled_runs\x18\x01 \x03(\v2\x1c.coordinator.v1.CancelledRunR\rcancelledRuns\x126\n" +
+	"\bcommands\x18\x02 \x03(\v2\x1a.coordinator.v1.RunCommandR\bcommands\"J\n" +
+	"\n" +
+	"RunCommand\x12\x1f\n" +
+	"\vattempt_key\x18\x01 \x01(\tR\n" +
+	"attemptKey\x12\x1b\n" +
+	"\tjson_data\x18\x02 \x01(\tR\bjsonData\"/\n" +
 	"\fCancelledRun\x12\x1f\n" +
 	"\vattempt_key\x18\x01 \x01(\tR\n" +
 	"attemptKey\"\x97\x01\n" +
@@ -19135,7 +19367,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x11parent_dag_run_id\x18\a \x01(\tR\x0eparentDagRunId\x12\x1f\n" +
 	"\vattempt_key\x18\b \x01(\tR\n" +
 	"attemptKey\x12<\n" +
-	"\tnamespace\x18\t \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"\xf2\x02\n" +
+	"\tnamespace\x18\t \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"\x9d\x03\n" +
 	"\x13ReportStatusRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x129\n" +
 	"\x06status\x18\x02 \x01(\v2!.coordinator.v1.DAGRunStatusProtoR\x06status\x120\n" +
@@ -19144,12 +19376,14 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"sourceFile\x12\x16\n" +
 	"\x06labels\x18\x05 \x01(\tR\x06labels\x12<\n" +
 	"\tnamespace\x18\x06 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x12,\n" +
-	"\x12continues_sub_runs\x18\a \x01(\bR\x10continuesSubRuns\x12,\n" +
-	"\x12retries_attempt_id\x18\t \x01(\tR\x10retriesAttemptId\"\x99\x01\n" +
+	"\x12continues_sub_runs\x18\a \x01(\bR\x10continuesSubRuns\x12)\n" +
+	"\x10answers_commands\x18\b \x01(\bR\x0fanswersCommands\x12,\n" +
+	"\x12retries_attempt_id\x18\t \x01(\tR\x10retriesAttemptId\"\xd1\x01\n" +
 	"\x14ReportStatusResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12(\n" +
-	"\x10saved_attempt_id\x18\x03 \x01(\tR\x0esavedAttemptId\x12%\n" +
+	"\x10saved_attempt_id\x18\x03 \x01(\tR\x0esavedAttemptId\x126\n" +
+	"\bcommands\x18\x04 \x03(\v2\x1a.coordinator.v1.RunCommandR\bcommands\x12%\n" +
 	"\x0estores_retries\x18\x05 \x01(\bR\rstoresRetries\"0\n" +
 	"\x11DAGRunStatusProto\x12\x1b\n" +
 	"\tjson_data\x18\x01 \x01(\tR\bjsonData\"\xc0\x04\n" +
@@ -19221,7 +19455,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x1aHasWorkspaceBundleResponse\x12\x16\n" +
 	"\x06exists\x18\x01 \x01(\bR\x06exists\"3\n" +
 	"\x19GetWorkspaceBundleRequest\x12\x16\n" +
-	"\x06digest\x18\x01 \x01(\tR\x06digest\"\xc6\x02\n" +
+	"\x06digest\x18\x01 \x01(\tR\x06digest\"\xe5\x02\n" +
 	"\x16GetDAGRunStatusRequest\x12\x19\n" +
 	"\bdag_name\x18\x01 \x01(\tR\adagName\x12\x1c\n" +
 	"\n" +
@@ -19230,11 +19464,14 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0froot_dag_run_id\x18\x04 \x01(\tR\frootDagRunId\x12<\n" +
 	"\tnamespace\x18\x05 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x125\n" +
 	"\x06caller\x18\x06 \x01(\v2\x1d.coordinator.v1.CallerAttemptR\x06caller\x12,\n" +
-	"\x12with_chat_messages\x18\a \x01(\bR\x10withChatMessages\"\x80\x01\n" +
+	"\x12with_chat_messages\x18\a \x01(\bR\x10withChatMessages\x12\x1d\n" +
+	"\n" +
+	"command_op\x18\b \x01(\tR\tcommandOp\"\xc9\x01\n" +
 	"\x17GetDAGRunStatusResponse\x12\x14\n" +
 	"\x05found\x18\x01 \x01(\bR\x05found\x129\n" +
 	"\x06status\x18\x02 \x01(\v2!.coordinator.v1.DAGRunStatusProtoR\x06status\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\xdf\x01\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\x12G\n" +
+	"\x0fcommand_support\x18\x04 \x01(\x0e2\x1e.coordinator.v1.CommandSupportR\x0ecommandSupport\"\xdf\x01\n" +
 	"\x14RequestCancelRequest\x12\x19\n" +
 	"\bdag_name\x18\x01 \x01(\tR\adagName\x12\x1c\n" +
 	"\n" +
@@ -19793,7 +20030,12 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x16LOG_STREAM_TYPE_STDOUT\x10\x01\x12\x1a\n" +
 	"\x16LOG_STREAM_TYPE_STDERR\x10\x02\x12\x1d\n" +
 	"\x19LOG_STREAM_TYPE_SCHEDULER\x10\x03\x12 \n" +
-	"\x1cLOG_STREAM_TYPE_AGENT_STREAM\x10\x04*N\n" +
+	"\x1cLOG_STREAM_TYPE_AGENT_STREAM\x10\x04*\x88\x01\n" +
+	"\x0eCommandSupport\x12\x1f\n" +
+	"\x1bCOMMAND_SUPPORT_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17COMMAND_SUPPORT_UNKNOWN\x10\x01\x12\x19\n" +
+	"\x15COMMAND_SUPPORT_TAKEN\x10\x02\x12\x1d\n" +
+	"\x19COMMAND_SUPPORT_NOT_TAKEN\x10\x03*N\n" +
 	"\bNodeKind\x12\x19\n" +
 	"\x15NODE_KIND_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rNODE_KIND_SSH\x10\x01\x12\x14\n" +
@@ -19876,8 +20118,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\vCallSandbox\x12\x1e.coordinator.v1.SandboxRequest\x1a\x1c.coordinator.v1.SandboxReply(\x010\x01\x12Q\n" +
 	"\rAnswerSandbox\x12\x1c.coordinator.v1.SandboxReply\x1a\x1e.coordinator.v1.SandboxRequest(\x010\x01BAZ?github.com/dagucloud/dagu/v2/proto/coordinator/v1;coordinatorv1b\x06proto3"
 
-var file_proto_coordinator_v1_coordinator_proto_enumTypes = make([]protoimpl.EnumInfo, 14)
-var file_proto_coordinator_v1_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 154)
+var file_proto_coordinator_v1_coordinator_proto_enumTypes = make([]protoimpl.EnumInfo, 15)
+var file_proto_coordinator_v1_coordinator_proto_msgTypes = make([]protoimpl.MessageInfo, 155)
 var file_proto_coordinator_v1_coordinator_proto_goTypes = []any{
 	(Operation)(0),                              // 0: coordinator.v1.Operation
 	(WorkerHealthStatus)(0),                     // 1: coordinator.v1.WorkerHealthStatus
@@ -19886,401 +20128,406 @@ var file_proto_coordinator_v1_coordinator_proto_goTypes = []any{
 	(SandboxOperation)(0),                       // 4: coordinator.v1.SandboxOperation
 	(SandboxErrorKind)(0),                       // 5: coordinator.v1.SandboxErrorKind
 	(LogStreamType)(0),                          // 6: coordinator.v1.LogStreamType
-	(NodeKind)(0),                               // 7: coordinator.v1.NodeKind
-	(BuiltinTLSReason)(0),                       // 8: coordinator.v1.BuiltinTLSReason
-	(ConfigSourceKind)(0),                       // 9: coordinator.v1.ConfigSourceKind
-	(HostEnvironment)(0),                        // 10: coordinator.v1.HostEnvironment
-	(InviteKind)(0),                             // 11: coordinator.v1.InviteKind
-	(RemoveWorkerRuns)(0),                       // 12: coordinator.v1.RemoveWorkerRuns
-	(WorkerRemovalState)(0),                     // 13: coordinator.v1.WorkerRemovalState
-	(*PollRequest)(nil),                         // 14: coordinator.v1.PollRequest
-	(*PollResponse)(nil),                        // 15: coordinator.v1.PollResponse
-	(*DispatchRequest)(nil),                     // 16: coordinator.v1.DispatchRequest
-	(*DispatchResponse)(nil),                    // 17: coordinator.v1.DispatchResponse
-	(*Task)(nil),                                // 18: coordinator.v1.Task
-	(*DAGCall)(nil),                             // 19: coordinator.v1.DAGCall
-	(*NamespaceScope)(nil),                      // 20: coordinator.v1.NamespaceScope
-	(*CallerAttempt)(nil),                       // 21: coordinator.v1.CallerAttempt
-	(*GetWorkersRequest)(nil),                   // 22: coordinator.v1.GetWorkersRequest
-	(*GetWorkersResponse)(nil),                  // 23: coordinator.v1.GetWorkersResponse
-	(*WorkerInfo)(nil),                          // 24: coordinator.v1.WorkerInfo
-	(*GetH2CCallersRequest)(nil),                // 25: coordinator.v1.GetH2CCallersRequest
-	(*GetH2CCallersResponse)(nil),               // 26: coordinator.v1.GetH2CCallersResponse
-	(*H2CCaller)(nil),                           // 27: coordinator.v1.H2CCaller
-	(*HeartbeatRequest)(nil),                    // 28: coordinator.v1.HeartbeatRequest
-	(*SandboxHost)(nil),                         // 29: coordinator.v1.SandboxHost
-	(*MachineSample)(nil),                       // 30: coordinator.v1.MachineSample
-	(*MachineUsage)(nil),                        // 31: coordinator.v1.MachineUsage
-	(*MachineLoad)(nil),                         // 32: coordinator.v1.MachineLoad
-	(*HeartbeatResponse)(nil),                   // 33: coordinator.v1.HeartbeatResponse
-	(*SandboxTicket)(nil),                       // 34: coordinator.v1.SandboxTicket
-	(*ScreenWatch)(nil),                         // 35: coordinator.v1.ScreenWatch
-	(*ScreenFrame)(nil),                         // 36: coordinator.v1.ScreenFrame
-	(*SendScreenResponse)(nil),                  // 37: coordinator.v1.SendScreenResponse
-	(*WatchScreensRequest)(nil),                 // 38: coordinator.v1.WatchScreensRequest
-	(*SandboxRequest)(nil),                      // 39: coordinator.v1.SandboxRequest
-	(*SandboxCall)(nil),                         // 40: coordinator.v1.SandboxCall
-	(*SandboxAction)(nil),                       // 41: coordinator.v1.SandboxAction
-	(*SandboxNamespace)(nil),                    // 42: coordinator.v1.SandboxNamespace
-	(*SandboxShellStart)(nil),                   // 43: coordinator.v1.SandboxShellStart
-	(*SandboxTerminalSize)(nil),                 // 44: coordinator.v1.SandboxTerminalSize
-	(*SandboxReply)(nil),                        // 45: coordinator.v1.SandboxReply
-	(*SandboxJoin)(nil),                         // 46: coordinator.v1.SandboxJoin
-	(*SandboxDone)(nil),                         // 47: coordinator.v1.SandboxDone
-	(*SandboxError)(nil),                        // 48: coordinator.v1.SandboxError
-	(*SandboxList)(nil),                         // 49: coordinator.v1.SandboxList
-	(*SandboxInfo)(nil),                         // 50: coordinator.v1.SandboxInfo
-	(*SandboxUse)(nil),                          // 51: coordinator.v1.SandboxUse
-	(*SandboxCheck)(nil),                        // 52: coordinator.v1.SandboxCheck
-	(*SandboxNeed)(nil),                         // 53: coordinator.v1.SandboxNeed
-	(*SandboxExit)(nil),                         // 54: coordinator.v1.SandboxExit
-	(*AckTaskClaimRequest)(nil),                 // 55: coordinator.v1.AckTaskClaimRequest
-	(*AckTaskClaimResponse)(nil),                // 56: coordinator.v1.AckTaskClaimResponse
-	(*ClaimAgentSessionCleanupRequest)(nil),     // 57: coordinator.v1.ClaimAgentSessionCleanupRequest
-	(*ClaimAgentSessionCleanupResponse)(nil),    // 58: coordinator.v1.ClaimAgentSessionCleanupResponse
-	(*CompleteAgentSessionCleanupRequest)(nil),  // 59: coordinator.v1.CompleteAgentSessionCleanupRequest
-	(*CompleteAgentSessionCleanupResponse)(nil), // 60: coordinator.v1.CompleteAgentSessionCleanupResponse
-	(*RunHeartbeatRequest)(nil),                 // 61: coordinator.v1.RunHeartbeatRequest
-	(*RunHeartbeatResponse)(nil),                // 62: coordinator.v1.RunHeartbeatResponse
-	(*CancelledRun)(nil),                        // 63: coordinator.v1.CancelledRun
-	(*WorkerStats)(nil),                         // 64: coordinator.v1.WorkerStats
-	(*RunningTask)(nil),                         // 65: coordinator.v1.RunningTask
-	(*ReportStatusRequest)(nil),                 // 66: coordinator.v1.ReportStatusRequest
-	(*ReportStatusResponse)(nil),                // 67: coordinator.v1.ReportStatusResponse
-	(*DAGRunStatusProto)(nil),                   // 68: coordinator.v1.DAGRunStatusProto
-	(*LogChunk)(nil),                            // 69: coordinator.v1.LogChunk
-	(*StreamLogsResponse)(nil),                  // 70: coordinator.v1.StreamLogsResponse
-	(*ArtifactChunk)(nil),                       // 71: coordinator.v1.ArtifactChunk
-	(*StreamArtifactsResponse)(nil),             // 72: coordinator.v1.StreamArtifactsResponse
-	(*WorkspaceBundle)(nil),                     // 73: coordinator.v1.WorkspaceBundle
-	(*WorkspaceBundleChunk)(nil),                // 74: coordinator.v1.WorkspaceBundleChunk
-	(*PutWorkspaceBundleResponse)(nil),          // 75: coordinator.v1.PutWorkspaceBundleResponse
-	(*HasWorkspaceBundleRequest)(nil),           // 76: coordinator.v1.HasWorkspaceBundleRequest
-	(*HasWorkspaceBundleResponse)(nil),          // 77: coordinator.v1.HasWorkspaceBundleResponse
-	(*GetWorkspaceBundleRequest)(nil),           // 78: coordinator.v1.GetWorkspaceBundleRequest
-	(*GetDAGRunStatusRequest)(nil),              // 79: coordinator.v1.GetDAGRunStatusRequest
-	(*GetDAGRunStatusResponse)(nil),             // 80: coordinator.v1.GetDAGRunStatusResponse
-	(*RequestCancelRequest)(nil),                // 81: coordinator.v1.RequestCancelRequest
-	(*RequestCancelResponse)(nil),               // 82: coordinator.v1.RequestCancelResponse
-	(*StateRef)(nil),                            // 83: coordinator.v1.StateRef
-	(*StateUpdateSource)(nil),                   // 84: coordinator.v1.StateUpdateSource
-	(*StateEntry)(nil),                          // 85: coordinator.v1.StateEntry
-	(*GetStateRequest)(nil),                     // 86: coordinator.v1.GetStateRequest
-	(*GetStateResponse)(nil),                    // 87: coordinator.v1.GetStateResponse
-	(*PutStateRequest)(nil),                     // 88: coordinator.v1.PutStateRequest
-	(*PutStateResponse)(nil),                    // 89: coordinator.v1.PutStateResponse
-	(*DeleteStateRequest)(nil),                  // 90: coordinator.v1.DeleteStateRequest
-	(*DeleteStateResponse)(nil),                 // 91: coordinator.v1.DeleteStateResponse
-	(*ListStateRequest)(nil),                    // 92: coordinator.v1.ListStateRequest
-	(*ListStateResponse)(nil),                   // 93: coordinator.v1.ListStateResponse
-	(*GetDAGRequest)(nil),                       // 94: coordinator.v1.GetDAGRequest
-	(*GetDAGResponse)(nil),                      // 95: coordinator.v1.GetDAGResponse
-	(*ResolveSecretReferenceRequest)(nil),       // 96: coordinator.v1.ResolveSecretReferenceRequest
-	(*ResolveSecretReferenceResponse)(nil),      // 97: coordinator.v1.ResolveSecretReferenceResponse
-	(*ResolveRuntimeProfileRequest)(nil),        // 98: coordinator.v1.ResolveRuntimeProfileRequest
-	(*RuntimeProfileEntry)(nil),                 // 99: coordinator.v1.RuntimeProfileEntry
-	(*RuntimeProfileLayer)(nil),                 // 100: coordinator.v1.RuntimeProfileLayer
-	(*ResolveRuntimeProfileResponse)(nil),       // 101: coordinator.v1.ResolveRuntimeProfileResponse
-	(*ResolveConnectionTokenRequest)(nil),       // 102: coordinator.v1.ResolveConnectionTokenRequest
-	(*ResolveConnectionTokenResponse)(nil),      // 103: coordinator.v1.ResolveConnectionTokenResponse
-	(*ConnectionBinding)(nil),                   // 104: coordinator.v1.ConnectionBinding
-	(*AdmitIdentitiesRequest)(nil),              // 105: coordinator.v1.AdmitIdentitiesRequest
-	(*AdmitIdentitiesResponse)(nil),             // 106: coordinator.v1.AdmitIdentitiesResponse
-	(*MintIdentityTokenRequest)(nil),            // 107: coordinator.v1.MintIdentityTokenRequest
-	(*MintIdentityTokenResponse)(nil),           // 108: coordinator.v1.MintIdentityTokenResponse
-	(*IdentityTarget)(nil),                      // 109: coordinator.v1.IdentityTarget
-	(*AWSIdentity)(nil),                         // 110: coordinator.v1.AWSIdentity
-	(*GCPIdentity)(nil),                         // 111: coordinator.v1.GCPIdentity
-	(*AzureIdentity)(nil),                       // 112: coordinator.v1.AzureIdentity
-	(*VaultIdentity)(nil),                       // 113: coordinator.v1.VaultIdentity
-	(*RelayClientMessage)(nil),                  // 114: coordinator.v1.RelayClientMessage
-	(*RelayOpen)(nil),                           // 115: coordinator.v1.RelayOpen
-	(*RelayHeader)(nil),                         // 116: coordinator.v1.RelayHeader
-	(*RelayBody)(nil),                           // 117: coordinator.v1.RelayBody
-	(*RelayCancel)(nil),                         // 118: coordinator.v1.RelayCancel
-	(*RelayServerMessage)(nil),                  // 119: coordinator.v1.RelayServerMessage
-	(*RelayAccepted)(nil),                       // 120: coordinator.v1.RelayAccepted
-	(*RelayResponseHead)(nil),                   // 121: coordinator.v1.RelayResponseHead
-	(*RelayError)(nil),                          // 122: coordinator.v1.RelayError
-	(*RelayEnd)(nil),                            // 123: coordinator.v1.RelayEnd
-	(*ConnectionService)(nil),                   // 124: coordinator.v1.ConnectionService
-	(*ResolveNodesRequest)(nil),                 // 125: coordinator.v1.ResolveNodesRequest
-	(*ResolveNodesResponse)(nil),                // 126: coordinator.v1.ResolveNodesResponse
-	(*ResolvedNode)(nil),                        // 127: coordinator.v1.ResolvedNode
-	(*TrustedHostKey)(nil),                      // 128: coordinator.v1.TrustedHostKey
-	(*GetJoinReadinessRequest)(nil),             // 129: coordinator.v1.GetJoinReadinessRequest
-	(*GetJoinReadinessResponse)(nil),            // 130: coordinator.v1.GetJoinReadinessResponse
-	(*ConfigSource)(nil),                        // 131: coordinator.v1.ConfigSource
-	(*CreateInviteRequest)(nil),                 // 132: coordinator.v1.CreateInviteRequest
-	(*CreateInviteResponse)(nil),                // 133: coordinator.v1.CreateInviteResponse
-	(*ListInvitesRequest)(nil),                  // 134: coordinator.v1.ListInvitesRequest
-	(*ListInvitesResponse)(nil),                 // 135: coordinator.v1.ListInvitesResponse
-	(*DeleteInviteRequest)(nil),                 // 136: coordinator.v1.DeleteInviteRequest
-	(*DeleteInviteResponse)(nil),                // 137: coordinator.v1.DeleteInviteResponse
-	(*InviteRecord)(nil),                        // 138: coordinator.v1.InviteRecord
-	(*EnrollRequest)(nil),                       // 139: coordinator.v1.EnrollRequest
-	(*EnrollResponse)(nil),                      // 140: coordinator.v1.EnrollResponse
-	(*RenewCertificateRequest)(nil),             // 141: coordinator.v1.RenewCertificateRequest
-	(*RenewCertificateResponse)(nil),            // 142: coordinator.v1.RenewCertificateResponse
-	(*RemoveWorkerRequest)(nil),                 // 143: coordinator.v1.RemoveWorkerRequest
-	(*RemoveWorkerResponse)(nil),                // 144: coordinator.v1.RemoveWorkerResponse
-	(*FetchSkillFilesRequest)(nil),              // 145: coordinator.v1.FetchSkillFilesRequest
-	(*SkillFileChunk)(nil),                      // 146: coordinator.v1.SkillFileChunk
-	(*MCPCaller)(nil),                           // 147: coordinator.v1.MCPCaller
-	(*MCPGatewayError)(nil),                     // 148: coordinator.v1.MCPGatewayError
-	(*ListMCPToolsRequest)(nil),                 // 149: coordinator.v1.ListMCPToolsRequest
-	(*ListMCPToolsResponse)(nil),                // 150: coordinator.v1.ListMCPToolsResponse
-	(*MCPTool)(nil),                             // 151: coordinator.v1.MCPTool
-	(*CallMCPToolRequest)(nil),                  // 152: coordinator.v1.CallMCPToolRequest
-	(*CallMCPToolResponse)(nil),                 // 153: coordinator.v1.CallMCPToolResponse
-	(*ConversationCaller)(nil),                  // 154: coordinator.v1.ConversationCaller
-	(*FetchConversationRequest)(nil),            // 155: coordinator.v1.FetchConversationRequest
-	(*ConversationTurnStart)(nil),               // 156: coordinator.v1.ConversationTurnStart
-	(*ConversationChunk)(nil),                   // 157: coordinator.v1.ConversationChunk
-	(*ConversationHead)(nil),                    // 158: coordinator.v1.ConversationHead
-	(*ConversationActiveTurn)(nil),              // 159: coordinator.v1.ConversationActiveTurn
-	(*ConversationFileInfo)(nil),                // 160: coordinator.v1.ConversationFileInfo
-	(*KeepConversationTurnChunk)(nil),           // 161: coordinator.v1.KeepConversationTurnChunk
-	(*ConversationFileUpdate)(nil),              // 162: coordinator.v1.ConversationFileUpdate
-	(*KeepConversationTurnResponse)(nil),        // 163: coordinator.v1.KeepConversationTurnResponse
-	nil,                                         // 164: coordinator.v1.PollRequest.LabelsEntry
-	nil,                                         // 165: coordinator.v1.Task.WorkerSelectorEntry
-	nil,                                         // 166: coordinator.v1.WorkerInfo.LabelsEntry
-	nil,                                         // 167: coordinator.v1.HeartbeatRequest.LabelsEntry
+	(CommandSupport)(0),                         // 7: coordinator.v1.CommandSupport
+	(NodeKind)(0),                               // 8: coordinator.v1.NodeKind
+	(BuiltinTLSReason)(0),                       // 9: coordinator.v1.BuiltinTLSReason
+	(ConfigSourceKind)(0),                       // 10: coordinator.v1.ConfigSourceKind
+	(HostEnvironment)(0),                        // 11: coordinator.v1.HostEnvironment
+	(InviteKind)(0),                             // 12: coordinator.v1.InviteKind
+	(RemoveWorkerRuns)(0),                       // 13: coordinator.v1.RemoveWorkerRuns
+	(WorkerRemovalState)(0),                     // 14: coordinator.v1.WorkerRemovalState
+	(*PollRequest)(nil),                         // 15: coordinator.v1.PollRequest
+	(*PollResponse)(nil),                        // 16: coordinator.v1.PollResponse
+	(*DispatchRequest)(nil),                     // 17: coordinator.v1.DispatchRequest
+	(*DispatchResponse)(nil),                    // 18: coordinator.v1.DispatchResponse
+	(*Task)(nil),                                // 19: coordinator.v1.Task
+	(*DAGCall)(nil),                             // 20: coordinator.v1.DAGCall
+	(*NamespaceScope)(nil),                      // 21: coordinator.v1.NamespaceScope
+	(*CallerAttempt)(nil),                       // 22: coordinator.v1.CallerAttempt
+	(*GetWorkersRequest)(nil),                   // 23: coordinator.v1.GetWorkersRequest
+	(*GetWorkersResponse)(nil),                  // 24: coordinator.v1.GetWorkersResponse
+	(*WorkerInfo)(nil),                          // 25: coordinator.v1.WorkerInfo
+	(*GetH2CCallersRequest)(nil),                // 26: coordinator.v1.GetH2CCallersRequest
+	(*GetH2CCallersResponse)(nil),               // 27: coordinator.v1.GetH2CCallersResponse
+	(*H2CCaller)(nil),                           // 28: coordinator.v1.H2CCaller
+	(*HeartbeatRequest)(nil),                    // 29: coordinator.v1.HeartbeatRequest
+	(*SandboxHost)(nil),                         // 30: coordinator.v1.SandboxHost
+	(*MachineSample)(nil),                       // 31: coordinator.v1.MachineSample
+	(*MachineUsage)(nil),                        // 32: coordinator.v1.MachineUsage
+	(*MachineLoad)(nil),                         // 33: coordinator.v1.MachineLoad
+	(*HeartbeatResponse)(nil),                   // 34: coordinator.v1.HeartbeatResponse
+	(*SandboxTicket)(nil),                       // 35: coordinator.v1.SandboxTicket
+	(*ScreenWatch)(nil),                         // 36: coordinator.v1.ScreenWatch
+	(*ScreenFrame)(nil),                         // 37: coordinator.v1.ScreenFrame
+	(*SendScreenResponse)(nil),                  // 38: coordinator.v1.SendScreenResponse
+	(*WatchScreensRequest)(nil),                 // 39: coordinator.v1.WatchScreensRequest
+	(*SandboxRequest)(nil),                      // 40: coordinator.v1.SandboxRequest
+	(*SandboxCall)(nil),                         // 41: coordinator.v1.SandboxCall
+	(*SandboxAction)(nil),                       // 42: coordinator.v1.SandboxAction
+	(*SandboxNamespace)(nil),                    // 43: coordinator.v1.SandboxNamespace
+	(*SandboxShellStart)(nil),                   // 44: coordinator.v1.SandboxShellStart
+	(*SandboxTerminalSize)(nil),                 // 45: coordinator.v1.SandboxTerminalSize
+	(*SandboxReply)(nil),                        // 46: coordinator.v1.SandboxReply
+	(*SandboxJoin)(nil),                         // 47: coordinator.v1.SandboxJoin
+	(*SandboxDone)(nil),                         // 48: coordinator.v1.SandboxDone
+	(*SandboxError)(nil),                        // 49: coordinator.v1.SandboxError
+	(*SandboxList)(nil),                         // 50: coordinator.v1.SandboxList
+	(*SandboxInfo)(nil),                         // 51: coordinator.v1.SandboxInfo
+	(*SandboxUse)(nil),                          // 52: coordinator.v1.SandboxUse
+	(*SandboxCheck)(nil),                        // 53: coordinator.v1.SandboxCheck
+	(*SandboxNeed)(nil),                         // 54: coordinator.v1.SandboxNeed
+	(*SandboxExit)(nil),                         // 55: coordinator.v1.SandboxExit
+	(*AckTaskClaimRequest)(nil),                 // 56: coordinator.v1.AckTaskClaimRequest
+	(*AckTaskClaimResponse)(nil),                // 57: coordinator.v1.AckTaskClaimResponse
+	(*ClaimAgentSessionCleanupRequest)(nil),     // 58: coordinator.v1.ClaimAgentSessionCleanupRequest
+	(*ClaimAgentSessionCleanupResponse)(nil),    // 59: coordinator.v1.ClaimAgentSessionCleanupResponse
+	(*CompleteAgentSessionCleanupRequest)(nil),  // 60: coordinator.v1.CompleteAgentSessionCleanupRequest
+	(*CompleteAgentSessionCleanupResponse)(nil), // 61: coordinator.v1.CompleteAgentSessionCleanupResponse
+	(*RunHeartbeatRequest)(nil),                 // 62: coordinator.v1.RunHeartbeatRequest
+	(*RunHeartbeatResponse)(nil),                // 63: coordinator.v1.RunHeartbeatResponse
+	(*RunCommand)(nil),                          // 64: coordinator.v1.RunCommand
+	(*CancelledRun)(nil),                        // 65: coordinator.v1.CancelledRun
+	(*WorkerStats)(nil),                         // 66: coordinator.v1.WorkerStats
+	(*RunningTask)(nil),                         // 67: coordinator.v1.RunningTask
+	(*ReportStatusRequest)(nil),                 // 68: coordinator.v1.ReportStatusRequest
+	(*ReportStatusResponse)(nil),                // 69: coordinator.v1.ReportStatusResponse
+	(*DAGRunStatusProto)(nil),                   // 70: coordinator.v1.DAGRunStatusProto
+	(*LogChunk)(nil),                            // 71: coordinator.v1.LogChunk
+	(*StreamLogsResponse)(nil),                  // 72: coordinator.v1.StreamLogsResponse
+	(*ArtifactChunk)(nil),                       // 73: coordinator.v1.ArtifactChunk
+	(*StreamArtifactsResponse)(nil),             // 74: coordinator.v1.StreamArtifactsResponse
+	(*WorkspaceBundle)(nil),                     // 75: coordinator.v1.WorkspaceBundle
+	(*WorkspaceBundleChunk)(nil),                // 76: coordinator.v1.WorkspaceBundleChunk
+	(*PutWorkspaceBundleResponse)(nil),          // 77: coordinator.v1.PutWorkspaceBundleResponse
+	(*HasWorkspaceBundleRequest)(nil),           // 78: coordinator.v1.HasWorkspaceBundleRequest
+	(*HasWorkspaceBundleResponse)(nil),          // 79: coordinator.v1.HasWorkspaceBundleResponse
+	(*GetWorkspaceBundleRequest)(nil),           // 80: coordinator.v1.GetWorkspaceBundleRequest
+	(*GetDAGRunStatusRequest)(nil),              // 81: coordinator.v1.GetDAGRunStatusRequest
+	(*GetDAGRunStatusResponse)(nil),             // 82: coordinator.v1.GetDAGRunStatusResponse
+	(*RequestCancelRequest)(nil),                // 83: coordinator.v1.RequestCancelRequest
+	(*RequestCancelResponse)(nil),               // 84: coordinator.v1.RequestCancelResponse
+	(*StateRef)(nil),                            // 85: coordinator.v1.StateRef
+	(*StateUpdateSource)(nil),                   // 86: coordinator.v1.StateUpdateSource
+	(*StateEntry)(nil),                          // 87: coordinator.v1.StateEntry
+	(*GetStateRequest)(nil),                     // 88: coordinator.v1.GetStateRequest
+	(*GetStateResponse)(nil),                    // 89: coordinator.v1.GetStateResponse
+	(*PutStateRequest)(nil),                     // 90: coordinator.v1.PutStateRequest
+	(*PutStateResponse)(nil),                    // 91: coordinator.v1.PutStateResponse
+	(*DeleteStateRequest)(nil),                  // 92: coordinator.v1.DeleteStateRequest
+	(*DeleteStateResponse)(nil),                 // 93: coordinator.v1.DeleteStateResponse
+	(*ListStateRequest)(nil),                    // 94: coordinator.v1.ListStateRequest
+	(*ListStateResponse)(nil),                   // 95: coordinator.v1.ListStateResponse
+	(*GetDAGRequest)(nil),                       // 96: coordinator.v1.GetDAGRequest
+	(*GetDAGResponse)(nil),                      // 97: coordinator.v1.GetDAGResponse
+	(*ResolveSecretReferenceRequest)(nil),       // 98: coordinator.v1.ResolveSecretReferenceRequest
+	(*ResolveSecretReferenceResponse)(nil),      // 99: coordinator.v1.ResolveSecretReferenceResponse
+	(*ResolveRuntimeProfileRequest)(nil),        // 100: coordinator.v1.ResolveRuntimeProfileRequest
+	(*RuntimeProfileEntry)(nil),                 // 101: coordinator.v1.RuntimeProfileEntry
+	(*RuntimeProfileLayer)(nil),                 // 102: coordinator.v1.RuntimeProfileLayer
+	(*ResolveRuntimeProfileResponse)(nil),       // 103: coordinator.v1.ResolveRuntimeProfileResponse
+	(*ResolveConnectionTokenRequest)(nil),       // 104: coordinator.v1.ResolveConnectionTokenRequest
+	(*ResolveConnectionTokenResponse)(nil),      // 105: coordinator.v1.ResolveConnectionTokenResponse
+	(*ConnectionBinding)(nil),                   // 106: coordinator.v1.ConnectionBinding
+	(*AdmitIdentitiesRequest)(nil),              // 107: coordinator.v1.AdmitIdentitiesRequest
+	(*AdmitIdentitiesResponse)(nil),             // 108: coordinator.v1.AdmitIdentitiesResponse
+	(*MintIdentityTokenRequest)(nil),            // 109: coordinator.v1.MintIdentityTokenRequest
+	(*MintIdentityTokenResponse)(nil),           // 110: coordinator.v1.MintIdentityTokenResponse
+	(*IdentityTarget)(nil),                      // 111: coordinator.v1.IdentityTarget
+	(*AWSIdentity)(nil),                         // 112: coordinator.v1.AWSIdentity
+	(*GCPIdentity)(nil),                         // 113: coordinator.v1.GCPIdentity
+	(*AzureIdentity)(nil),                       // 114: coordinator.v1.AzureIdentity
+	(*VaultIdentity)(nil),                       // 115: coordinator.v1.VaultIdentity
+	(*RelayClientMessage)(nil),                  // 116: coordinator.v1.RelayClientMessage
+	(*RelayOpen)(nil),                           // 117: coordinator.v1.RelayOpen
+	(*RelayHeader)(nil),                         // 118: coordinator.v1.RelayHeader
+	(*RelayBody)(nil),                           // 119: coordinator.v1.RelayBody
+	(*RelayCancel)(nil),                         // 120: coordinator.v1.RelayCancel
+	(*RelayServerMessage)(nil),                  // 121: coordinator.v1.RelayServerMessage
+	(*RelayAccepted)(nil),                       // 122: coordinator.v1.RelayAccepted
+	(*RelayResponseHead)(nil),                   // 123: coordinator.v1.RelayResponseHead
+	(*RelayError)(nil),                          // 124: coordinator.v1.RelayError
+	(*RelayEnd)(nil),                            // 125: coordinator.v1.RelayEnd
+	(*ConnectionService)(nil),                   // 126: coordinator.v1.ConnectionService
+	(*ResolveNodesRequest)(nil),                 // 127: coordinator.v1.ResolveNodesRequest
+	(*ResolveNodesResponse)(nil),                // 128: coordinator.v1.ResolveNodesResponse
+	(*ResolvedNode)(nil),                        // 129: coordinator.v1.ResolvedNode
+	(*TrustedHostKey)(nil),                      // 130: coordinator.v1.TrustedHostKey
+	(*GetJoinReadinessRequest)(nil),             // 131: coordinator.v1.GetJoinReadinessRequest
+	(*GetJoinReadinessResponse)(nil),            // 132: coordinator.v1.GetJoinReadinessResponse
+	(*ConfigSource)(nil),                        // 133: coordinator.v1.ConfigSource
+	(*CreateInviteRequest)(nil),                 // 134: coordinator.v1.CreateInviteRequest
+	(*CreateInviteResponse)(nil),                // 135: coordinator.v1.CreateInviteResponse
+	(*ListInvitesRequest)(nil),                  // 136: coordinator.v1.ListInvitesRequest
+	(*ListInvitesResponse)(nil),                 // 137: coordinator.v1.ListInvitesResponse
+	(*DeleteInviteRequest)(nil),                 // 138: coordinator.v1.DeleteInviteRequest
+	(*DeleteInviteResponse)(nil),                // 139: coordinator.v1.DeleteInviteResponse
+	(*InviteRecord)(nil),                        // 140: coordinator.v1.InviteRecord
+	(*EnrollRequest)(nil),                       // 141: coordinator.v1.EnrollRequest
+	(*EnrollResponse)(nil),                      // 142: coordinator.v1.EnrollResponse
+	(*RenewCertificateRequest)(nil),             // 143: coordinator.v1.RenewCertificateRequest
+	(*RenewCertificateResponse)(nil),            // 144: coordinator.v1.RenewCertificateResponse
+	(*RemoveWorkerRequest)(nil),                 // 145: coordinator.v1.RemoveWorkerRequest
+	(*RemoveWorkerResponse)(nil),                // 146: coordinator.v1.RemoveWorkerResponse
+	(*FetchSkillFilesRequest)(nil),              // 147: coordinator.v1.FetchSkillFilesRequest
+	(*SkillFileChunk)(nil),                      // 148: coordinator.v1.SkillFileChunk
+	(*MCPCaller)(nil),                           // 149: coordinator.v1.MCPCaller
+	(*MCPGatewayError)(nil),                     // 150: coordinator.v1.MCPGatewayError
+	(*ListMCPToolsRequest)(nil),                 // 151: coordinator.v1.ListMCPToolsRequest
+	(*ListMCPToolsResponse)(nil),                // 152: coordinator.v1.ListMCPToolsResponse
+	(*MCPTool)(nil),                             // 153: coordinator.v1.MCPTool
+	(*CallMCPToolRequest)(nil),                  // 154: coordinator.v1.CallMCPToolRequest
+	(*CallMCPToolResponse)(nil),                 // 155: coordinator.v1.CallMCPToolResponse
+	(*ConversationCaller)(nil),                  // 156: coordinator.v1.ConversationCaller
+	(*FetchConversationRequest)(nil),            // 157: coordinator.v1.FetchConversationRequest
+	(*ConversationTurnStart)(nil),               // 158: coordinator.v1.ConversationTurnStart
+	(*ConversationChunk)(nil),                   // 159: coordinator.v1.ConversationChunk
+	(*ConversationHead)(nil),                    // 160: coordinator.v1.ConversationHead
+	(*ConversationActiveTurn)(nil),              // 161: coordinator.v1.ConversationActiveTurn
+	(*ConversationFileInfo)(nil),                // 162: coordinator.v1.ConversationFileInfo
+	(*KeepConversationTurnChunk)(nil),           // 163: coordinator.v1.KeepConversationTurnChunk
+	(*ConversationFileUpdate)(nil),              // 164: coordinator.v1.ConversationFileUpdate
+	(*KeepConversationTurnResponse)(nil),        // 165: coordinator.v1.KeepConversationTurnResponse
+	nil,                                         // 166: coordinator.v1.PollRequest.LabelsEntry
+	nil,                                         // 167: coordinator.v1.Task.WorkerSelectorEntry
+	nil,                                         // 168: coordinator.v1.WorkerInfo.LabelsEntry
+	nil,                                         // 169: coordinator.v1.HeartbeatRequest.LabelsEntry
 }
 var file_proto_coordinator_v1_coordinator_proto_depIdxs = []int32{
-	164, // 0: coordinator.v1.PollRequest.labels:type_name -> coordinator.v1.PollRequest.LabelsEntry
-	18,  // 1: coordinator.v1.PollResponse.task:type_name -> coordinator.v1.Task
-	18,  // 2: coordinator.v1.DispatchRequest.task:type_name -> coordinator.v1.Task
+	166, // 0: coordinator.v1.PollRequest.labels:type_name -> coordinator.v1.PollRequest.LabelsEntry
+	19,  // 1: coordinator.v1.PollResponse.task:type_name -> coordinator.v1.Task
+	19,  // 2: coordinator.v1.DispatchRequest.task:type_name -> coordinator.v1.Task
 	0,   // 3: coordinator.v1.Task.operation:type_name -> coordinator.v1.Operation
-	165, // 4: coordinator.v1.Task.worker_selector:type_name -> coordinator.v1.Task.WorkerSelectorEntry
-	68,  // 5: coordinator.v1.Task.previous_status:type_name -> coordinator.v1.DAGRunStatusProto
-	20,  // 6: coordinator.v1.Task.namespace:type_name -> coordinator.v1.NamespaceScope
-	19,  // 7: coordinator.v1.Task.calls:type_name -> coordinator.v1.DAGCall
-	24,  // 8: coordinator.v1.GetWorkersResponse.workers:type_name -> coordinator.v1.WorkerInfo
-	166, // 9: coordinator.v1.WorkerInfo.labels:type_name -> coordinator.v1.WorkerInfo.LabelsEntry
-	65,  // 10: coordinator.v1.WorkerInfo.running_tasks:type_name -> coordinator.v1.RunningTask
+	167, // 4: coordinator.v1.Task.worker_selector:type_name -> coordinator.v1.Task.WorkerSelectorEntry
+	70,  // 5: coordinator.v1.Task.previous_status:type_name -> coordinator.v1.DAGRunStatusProto
+	21,  // 6: coordinator.v1.Task.namespace:type_name -> coordinator.v1.NamespaceScope
+	20,  // 7: coordinator.v1.Task.calls:type_name -> coordinator.v1.DAGCall
+	25,  // 8: coordinator.v1.GetWorkersResponse.workers:type_name -> coordinator.v1.WorkerInfo
+	168, // 9: coordinator.v1.WorkerInfo.labels:type_name -> coordinator.v1.WorkerInfo.LabelsEntry
+	67,  // 10: coordinator.v1.WorkerInfo.running_tasks:type_name -> coordinator.v1.RunningTask
 	1,   // 11: coordinator.v1.WorkerInfo.health_status:type_name -> coordinator.v1.WorkerHealthStatus
 	2,   // 12: coordinator.v1.WorkerInfo.connection:type_name -> coordinator.v1.WorkerConnection
-	10,  // 13: coordinator.v1.WorkerInfo.environment:type_name -> coordinator.v1.HostEnvironment
-	29,  // 14: coordinator.v1.WorkerInfo.sandbox_host:type_name -> coordinator.v1.SandboxHost
-	27,  // 15: coordinator.v1.GetH2CCallersResponse.callers:type_name -> coordinator.v1.H2CCaller
-	167, // 16: coordinator.v1.HeartbeatRequest.labels:type_name -> coordinator.v1.HeartbeatRequest.LabelsEntry
-	64,  // 17: coordinator.v1.HeartbeatRequest.stats:type_name -> coordinator.v1.WorkerStats
-	30,  // 18: coordinator.v1.HeartbeatRequest.machine:type_name -> coordinator.v1.MachineSample
-	10,  // 19: coordinator.v1.HeartbeatRequest.environment:type_name -> coordinator.v1.HostEnvironment
-	29,  // 20: coordinator.v1.HeartbeatRequest.sandbox_host:type_name -> coordinator.v1.SandboxHost
-	31,  // 21: coordinator.v1.MachineSample.memory:type_name -> coordinator.v1.MachineUsage
-	31,  // 22: coordinator.v1.MachineSample.disk:type_name -> coordinator.v1.MachineUsage
-	31,  // 23: coordinator.v1.MachineSample.log_disk:type_name -> coordinator.v1.MachineUsage
-	32,  // 24: coordinator.v1.MachineSample.load:type_name -> coordinator.v1.MachineLoad
-	63,  // 25: coordinator.v1.HeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
-	35,  // 26: coordinator.v1.HeartbeatResponse.screen_watch:type_name -> coordinator.v1.ScreenWatch
-	34,  // 27: coordinator.v1.HeartbeatResponse.sandbox_calls:type_name -> coordinator.v1.SandboxTicket
-	40,  // 28: coordinator.v1.SandboxRequest.call:type_name -> coordinator.v1.SandboxCall
-	41,  // 29: coordinator.v1.SandboxRequest.action:type_name -> coordinator.v1.SandboxAction
-	43,  // 30: coordinator.v1.SandboxRequest.start:type_name -> coordinator.v1.SandboxShellStart
-	44,  // 31: coordinator.v1.SandboxRequest.resize:type_name -> coordinator.v1.SandboxTerminalSize
+	11,  // 13: coordinator.v1.WorkerInfo.environment:type_name -> coordinator.v1.HostEnvironment
+	30,  // 14: coordinator.v1.WorkerInfo.sandbox_host:type_name -> coordinator.v1.SandboxHost
+	28,  // 15: coordinator.v1.GetH2CCallersResponse.callers:type_name -> coordinator.v1.H2CCaller
+	169, // 16: coordinator.v1.HeartbeatRequest.labels:type_name -> coordinator.v1.HeartbeatRequest.LabelsEntry
+	66,  // 17: coordinator.v1.HeartbeatRequest.stats:type_name -> coordinator.v1.WorkerStats
+	31,  // 18: coordinator.v1.HeartbeatRequest.machine:type_name -> coordinator.v1.MachineSample
+	11,  // 19: coordinator.v1.HeartbeatRequest.environment:type_name -> coordinator.v1.HostEnvironment
+	30,  // 20: coordinator.v1.HeartbeatRequest.sandbox_host:type_name -> coordinator.v1.SandboxHost
+	32,  // 21: coordinator.v1.MachineSample.memory:type_name -> coordinator.v1.MachineUsage
+	32,  // 22: coordinator.v1.MachineSample.disk:type_name -> coordinator.v1.MachineUsage
+	32,  // 23: coordinator.v1.MachineSample.log_disk:type_name -> coordinator.v1.MachineUsage
+	33,  // 24: coordinator.v1.MachineSample.load:type_name -> coordinator.v1.MachineLoad
+	65,  // 25: coordinator.v1.HeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
+	36,  // 26: coordinator.v1.HeartbeatResponse.screen_watch:type_name -> coordinator.v1.ScreenWatch
+	35,  // 27: coordinator.v1.HeartbeatResponse.sandbox_calls:type_name -> coordinator.v1.SandboxTicket
+	41,  // 28: coordinator.v1.SandboxRequest.call:type_name -> coordinator.v1.SandboxCall
+	42,  // 29: coordinator.v1.SandboxRequest.action:type_name -> coordinator.v1.SandboxAction
+	44,  // 30: coordinator.v1.SandboxRequest.start:type_name -> coordinator.v1.SandboxShellStart
+	45,  // 31: coordinator.v1.SandboxRequest.resize:type_name -> coordinator.v1.SandboxTerminalSize
 	3,   // 32: coordinator.v1.SandboxRequest.signal:type_name -> coordinator.v1.SandboxSignal
 	4,   // 33: coordinator.v1.SandboxAction.operation:type_name -> coordinator.v1.SandboxOperation
-	42,  // 34: coordinator.v1.SandboxAction.namespace:type_name -> coordinator.v1.SandboxNamespace
-	44,  // 35: coordinator.v1.SandboxShellStart.size:type_name -> coordinator.v1.SandboxTerminalSize
-	46,  // 36: coordinator.v1.SandboxReply.join:type_name -> coordinator.v1.SandboxJoin
-	48,  // 37: coordinator.v1.SandboxReply.error:type_name -> coordinator.v1.SandboxError
-	47,  // 38: coordinator.v1.SandboxReply.done:type_name -> coordinator.v1.SandboxDone
-	49,  // 39: coordinator.v1.SandboxReply.list:type_name -> coordinator.v1.SandboxList
-	52,  // 40: coordinator.v1.SandboxReply.check:type_name -> coordinator.v1.SandboxCheck
-	47,  // 41: coordinator.v1.SandboxReply.opened:type_name -> coordinator.v1.SandboxDone
-	47,  // 42: coordinator.v1.SandboxReply.started:type_name -> coordinator.v1.SandboxDone
-	54,  // 43: coordinator.v1.SandboxReply.exit:type_name -> coordinator.v1.SandboxExit
+	43,  // 34: coordinator.v1.SandboxAction.namespace:type_name -> coordinator.v1.SandboxNamespace
+	45,  // 35: coordinator.v1.SandboxShellStart.size:type_name -> coordinator.v1.SandboxTerminalSize
+	47,  // 36: coordinator.v1.SandboxReply.join:type_name -> coordinator.v1.SandboxJoin
+	49,  // 37: coordinator.v1.SandboxReply.error:type_name -> coordinator.v1.SandboxError
+	48,  // 38: coordinator.v1.SandboxReply.done:type_name -> coordinator.v1.SandboxDone
+	50,  // 39: coordinator.v1.SandboxReply.list:type_name -> coordinator.v1.SandboxList
+	53,  // 40: coordinator.v1.SandboxReply.check:type_name -> coordinator.v1.SandboxCheck
+	48,  // 41: coordinator.v1.SandboxReply.opened:type_name -> coordinator.v1.SandboxDone
+	48,  // 42: coordinator.v1.SandboxReply.started:type_name -> coordinator.v1.SandboxDone
+	55,  // 43: coordinator.v1.SandboxReply.exit:type_name -> coordinator.v1.SandboxExit
 	5,   // 44: coordinator.v1.SandboxError.kind:type_name -> coordinator.v1.SandboxErrorKind
-	50,  // 45: coordinator.v1.SandboxList.sandboxes:type_name -> coordinator.v1.SandboxInfo
-	42,  // 46: coordinator.v1.SandboxInfo.namespace:type_name -> coordinator.v1.SandboxNamespace
-	51,  // 47: coordinator.v1.SandboxInfo.uses:type_name -> coordinator.v1.SandboxUse
-	53,  // 48: coordinator.v1.SandboxCheck.needs:type_name -> coordinator.v1.SandboxNeed
-	20,  // 49: coordinator.v1.ClaimAgentSessionCleanupResponse.namespace:type_name -> coordinator.v1.NamespaceScope
-	20,  // 50: coordinator.v1.CompleteAgentSessionCleanupRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	65,  // 51: coordinator.v1.RunHeartbeatRequest.running_tasks:type_name -> coordinator.v1.RunningTask
-	63,  // 52: coordinator.v1.RunHeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
-	65,  // 53: coordinator.v1.WorkerStats.running_tasks:type_name -> coordinator.v1.RunningTask
-	20,  // 54: coordinator.v1.RunningTask.namespace:type_name -> coordinator.v1.NamespaceScope
-	68,  // 55: coordinator.v1.ReportStatusRequest.status:type_name -> coordinator.v1.DAGRunStatusProto
-	20,  // 56: coordinator.v1.ReportStatusRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	6,   // 57: coordinator.v1.LogChunk.stream_type:type_name -> coordinator.v1.LogStreamType
-	20,  // 58: coordinator.v1.LogChunk.namespace:type_name -> coordinator.v1.NamespaceScope
-	20,  // 59: coordinator.v1.ArtifactChunk.namespace:type_name -> coordinator.v1.NamespaceScope
-	73,  // 60: coordinator.v1.WorkspaceBundleChunk.bundle:type_name -> coordinator.v1.WorkspaceBundle
-	20,  // 61: coordinator.v1.GetDAGRunStatusRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	21,  // 62: coordinator.v1.GetDAGRunStatusRequest.caller:type_name -> coordinator.v1.CallerAttempt
-	68,  // 63: coordinator.v1.GetDAGRunStatusResponse.status:type_name -> coordinator.v1.DAGRunStatusProto
-	20,  // 64: coordinator.v1.RequestCancelRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	83,  // 65: coordinator.v1.StateEntry.ref:type_name -> coordinator.v1.StateRef
-	84,  // 66: coordinator.v1.StateEntry.updated_by:type_name -> coordinator.v1.StateUpdateSource
-	83,  // 67: coordinator.v1.GetStateRequest.ref:type_name -> coordinator.v1.StateRef
-	20,  // 68: coordinator.v1.GetStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	21,  // 69: coordinator.v1.GetStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
-	85,  // 70: coordinator.v1.GetStateResponse.entry:type_name -> coordinator.v1.StateEntry
-	83,  // 71: coordinator.v1.PutStateRequest.ref:type_name -> coordinator.v1.StateRef
-	84,  // 72: coordinator.v1.PutStateRequest.updated_by:type_name -> coordinator.v1.StateUpdateSource
-	20,  // 73: coordinator.v1.PutStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	21,  // 74: coordinator.v1.PutStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
-	85,  // 75: coordinator.v1.PutStateResponse.entry:type_name -> coordinator.v1.StateEntry
-	83,  // 76: coordinator.v1.DeleteStateRequest.ref:type_name -> coordinator.v1.StateRef
-	20,  // 77: coordinator.v1.DeleteStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	21,  // 78: coordinator.v1.DeleteStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
-	20,  // 79: coordinator.v1.ListStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	21,  // 80: coordinator.v1.ListStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
-	85,  // 81: coordinator.v1.ListStateResponse.entries:type_name -> coordinator.v1.StateEntry
-	20,  // 82: coordinator.v1.GetDAGRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	21,  // 83: coordinator.v1.GetDAGRequest.caller:type_name -> coordinator.v1.CallerAttempt
-	20,  // 84: coordinator.v1.ResolveSecretReferenceRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	20,  // 85: coordinator.v1.ResolveRuntimeProfileRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	99,  // 86: coordinator.v1.RuntimeProfileLayer.entries:type_name -> coordinator.v1.RuntimeProfileEntry
-	100, // 87: coordinator.v1.ResolveRuntimeProfileResponse.defaults:type_name -> coordinator.v1.RuntimeProfileLayer
-	100, // 88: coordinator.v1.ResolveRuntimeProfileResponse.selected:type_name -> coordinator.v1.RuntimeProfileLayer
-	104, // 89: coordinator.v1.ResolveConnectionTokenResponse.binding:type_name -> coordinator.v1.ConnectionBinding
-	124, // 90: coordinator.v1.ConnectionBinding.services:type_name -> coordinator.v1.ConnectionService
-	109, // 91: coordinator.v1.ConnectionBinding.identity:type_name -> coordinator.v1.IdentityTarget
-	19,  // 92: coordinator.v1.AdmitIdentitiesRequest.calls:type_name -> coordinator.v1.DAGCall
-	19,  // 93: coordinator.v1.MintIdentityTokenRequest.calls:type_name -> coordinator.v1.DAGCall
-	109, // 94: coordinator.v1.MintIdentityTokenResponse.target:type_name -> coordinator.v1.IdentityTarget
-	110, // 95: coordinator.v1.IdentityTarget.aws:type_name -> coordinator.v1.AWSIdentity
-	111, // 96: coordinator.v1.IdentityTarget.gcp:type_name -> coordinator.v1.GCPIdentity
-	112, // 97: coordinator.v1.IdentityTarget.azure:type_name -> coordinator.v1.AzureIdentity
-	113, // 98: coordinator.v1.IdentityTarget.vault:type_name -> coordinator.v1.VaultIdentity
-	115, // 99: coordinator.v1.RelayClientMessage.open:type_name -> coordinator.v1.RelayOpen
-	117, // 100: coordinator.v1.RelayClientMessage.body:type_name -> coordinator.v1.RelayBody
-	118, // 101: coordinator.v1.RelayClientMessage.cancel:type_name -> coordinator.v1.RelayCancel
-	116, // 102: coordinator.v1.RelayOpen.headers:type_name -> coordinator.v1.RelayHeader
-	120, // 103: coordinator.v1.RelayServerMessage.accepted:type_name -> coordinator.v1.RelayAccepted
-	121, // 104: coordinator.v1.RelayServerMessage.head:type_name -> coordinator.v1.RelayResponseHead
-	117, // 105: coordinator.v1.RelayServerMessage.body:type_name -> coordinator.v1.RelayBody
-	122, // 106: coordinator.v1.RelayServerMessage.error:type_name -> coordinator.v1.RelayError
-	123, // 107: coordinator.v1.RelayServerMessage.end:type_name -> coordinator.v1.RelayEnd
-	116, // 108: coordinator.v1.RelayResponseHead.headers:type_name -> coordinator.v1.RelayHeader
-	20,  // 109: coordinator.v1.ResolveNodesRequest.namespace:type_name -> coordinator.v1.NamespaceScope
-	127, // 110: coordinator.v1.ResolveNodesResponse.nodes:type_name -> coordinator.v1.ResolvedNode
-	127, // 111: coordinator.v1.ResolveNodesResponse.bastions:type_name -> coordinator.v1.ResolvedNode
-	128, // 112: coordinator.v1.ResolveNodesResponse.trusted_host_keys:type_name -> coordinator.v1.TrustedHostKey
-	7,   // 113: coordinator.v1.ResolvedNode.kind:type_name -> coordinator.v1.NodeKind
-	131, // 114: coordinator.v1.GetJoinReadinessResponse.host_source:type_name -> coordinator.v1.ConfigSource
-	10,  // 115: coordinator.v1.GetJoinReadinessResponse.environment:type_name -> coordinator.v1.HostEnvironment
-	8,   // 116: coordinator.v1.GetJoinReadinessResponse.builtin_tls_reason:type_name -> coordinator.v1.BuiltinTLSReason
-	9,   // 117: coordinator.v1.ConfigSource.kind:type_name -> coordinator.v1.ConfigSourceKind
-	138, // 118: coordinator.v1.CreateInviteResponse.record:type_name -> coordinator.v1.InviteRecord
-	138, // 119: coordinator.v1.ListInvitesResponse.invites:type_name -> coordinator.v1.InviteRecord
-	11,  // 120: coordinator.v1.InviteRecord.kind:type_name -> coordinator.v1.InviteKind
-	12,  // 121: coordinator.v1.RemoveWorkerRequest.runs:type_name -> coordinator.v1.RemoveWorkerRuns
-	13,  // 122: coordinator.v1.RemoveWorkerResponse.state:type_name -> coordinator.v1.WorkerRemovalState
-	147, // 123: coordinator.v1.ListMCPToolsRequest.caller:type_name -> coordinator.v1.MCPCaller
-	148, // 124: coordinator.v1.ListMCPToolsResponse.error:type_name -> coordinator.v1.MCPGatewayError
-	151, // 125: coordinator.v1.ListMCPToolsResponse.tools:type_name -> coordinator.v1.MCPTool
-	147, // 126: coordinator.v1.CallMCPToolRequest.caller:type_name -> coordinator.v1.MCPCaller
-	148, // 127: coordinator.v1.CallMCPToolResponse.error:type_name -> coordinator.v1.MCPGatewayError
-	154, // 128: coordinator.v1.FetchConversationRequest.caller:type_name -> coordinator.v1.ConversationCaller
-	156, // 129: coordinator.v1.FetchConversationRequest.start:type_name -> coordinator.v1.ConversationTurnStart
-	160, // 130: coordinator.v1.ConversationChunk.file:type_name -> coordinator.v1.ConversationFileInfo
-	158, // 131: coordinator.v1.ConversationChunk.head:type_name -> coordinator.v1.ConversationHead
-	159, // 132: coordinator.v1.ConversationHead.active:type_name -> coordinator.v1.ConversationActiveTurn
-	160, // 133: coordinator.v1.ConversationHead.files:type_name -> coordinator.v1.ConversationFileInfo
-	154, // 134: coordinator.v1.KeepConversationTurnChunk.caller:type_name -> coordinator.v1.ConversationCaller
-	162, // 135: coordinator.v1.KeepConversationTurnChunk.files:type_name -> coordinator.v1.ConversationFileUpdate
-	158, // 136: coordinator.v1.KeepConversationTurnResponse.head:type_name -> coordinator.v1.ConversationHead
-	14,  // 137: coordinator.v1.CoordinatorService.Poll:input_type -> coordinator.v1.PollRequest
-	16,  // 138: coordinator.v1.CoordinatorService.Dispatch:input_type -> coordinator.v1.DispatchRequest
-	22,  // 139: coordinator.v1.CoordinatorService.GetWorkers:input_type -> coordinator.v1.GetWorkersRequest
-	25,  // 140: coordinator.v1.CoordinatorService.GetH2CCallers:input_type -> coordinator.v1.GetH2CCallersRequest
-	28,  // 141: coordinator.v1.CoordinatorService.Heartbeat:input_type -> coordinator.v1.HeartbeatRequest
-	55,  // 142: coordinator.v1.CoordinatorService.AckTaskClaim:input_type -> coordinator.v1.AckTaskClaimRequest
-	57,  // 143: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:input_type -> coordinator.v1.ClaimAgentSessionCleanupRequest
-	59,  // 144: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:input_type -> coordinator.v1.CompleteAgentSessionCleanupRequest
-	61,  // 145: coordinator.v1.CoordinatorService.RunHeartbeat:input_type -> coordinator.v1.RunHeartbeatRequest
-	66,  // 146: coordinator.v1.CoordinatorService.ReportStatus:input_type -> coordinator.v1.ReportStatusRequest
-	69,  // 147: coordinator.v1.CoordinatorService.StreamLogs:input_type -> coordinator.v1.LogChunk
-	71,  // 148: coordinator.v1.CoordinatorService.StreamArtifacts:input_type -> coordinator.v1.ArtifactChunk
-	74,  // 149: coordinator.v1.CoordinatorService.PutWorkspaceBundle:input_type -> coordinator.v1.WorkspaceBundleChunk
-	76,  // 150: coordinator.v1.CoordinatorService.HasWorkspaceBundle:input_type -> coordinator.v1.HasWorkspaceBundleRequest
-	78,  // 151: coordinator.v1.CoordinatorService.GetWorkspaceBundle:input_type -> coordinator.v1.GetWorkspaceBundleRequest
-	79,  // 152: coordinator.v1.CoordinatorService.GetDAGRunStatus:input_type -> coordinator.v1.GetDAGRunStatusRequest
-	81,  // 153: coordinator.v1.CoordinatorService.RequestCancel:input_type -> coordinator.v1.RequestCancelRequest
-	86,  // 154: coordinator.v1.CoordinatorService.GetState:input_type -> coordinator.v1.GetStateRequest
-	88,  // 155: coordinator.v1.CoordinatorService.PutState:input_type -> coordinator.v1.PutStateRequest
-	90,  // 156: coordinator.v1.CoordinatorService.DeleteState:input_type -> coordinator.v1.DeleteStateRequest
-	92,  // 157: coordinator.v1.CoordinatorService.ListState:input_type -> coordinator.v1.ListStateRequest
-	94,  // 158: coordinator.v1.CoordinatorService.GetDAG:input_type -> coordinator.v1.GetDAGRequest
-	96,  // 159: coordinator.v1.CoordinatorService.ResolveSecretReference:input_type -> coordinator.v1.ResolveSecretReferenceRequest
-	98,  // 160: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:input_type -> coordinator.v1.ResolveRuntimeProfileRequest
-	125, // 161: coordinator.v1.CoordinatorService.ResolveNodes:input_type -> coordinator.v1.ResolveNodesRequest
-	102, // 162: coordinator.v1.CoordinatorService.ResolveConnectionToken:input_type -> coordinator.v1.ResolveConnectionTokenRequest
-	105, // 163: coordinator.v1.CoordinatorService.AdmitIdentities:input_type -> coordinator.v1.AdmitIdentitiesRequest
-	107, // 164: coordinator.v1.CoordinatorService.MintIdentityToken:input_type -> coordinator.v1.MintIdentityTokenRequest
-	114, // 165: coordinator.v1.CoordinatorService.RelayModelRequest:input_type -> coordinator.v1.RelayClientMessage
-	129, // 166: coordinator.v1.CoordinatorService.GetJoinReadiness:input_type -> coordinator.v1.GetJoinReadinessRequest
-	132, // 167: coordinator.v1.CoordinatorService.CreateInvite:input_type -> coordinator.v1.CreateInviteRequest
-	134, // 168: coordinator.v1.CoordinatorService.ListInvites:input_type -> coordinator.v1.ListInvitesRequest
-	136, // 169: coordinator.v1.CoordinatorService.DeleteInvite:input_type -> coordinator.v1.DeleteInviteRequest
-	139, // 170: coordinator.v1.CoordinatorService.Enroll:input_type -> coordinator.v1.EnrollRequest
-	141, // 171: coordinator.v1.CoordinatorService.RenewCertificate:input_type -> coordinator.v1.RenewCertificateRequest
-	143, // 172: coordinator.v1.CoordinatorService.RemoveWorker:input_type -> coordinator.v1.RemoveWorkerRequest
-	145, // 173: coordinator.v1.CoordinatorService.FetchSkillFiles:input_type -> coordinator.v1.FetchSkillFilesRequest
-	149, // 174: coordinator.v1.CoordinatorService.ListMCPTools:input_type -> coordinator.v1.ListMCPToolsRequest
-	152, // 175: coordinator.v1.CoordinatorService.CallMCPTool:input_type -> coordinator.v1.CallMCPToolRequest
-	155, // 176: coordinator.v1.CoordinatorService.FetchConversation:input_type -> coordinator.v1.FetchConversationRequest
-	161, // 177: coordinator.v1.CoordinatorService.KeepConversationTurn:input_type -> coordinator.v1.KeepConversationTurnChunk
-	36,  // 178: coordinator.v1.CoordinatorService.SendScreen:input_type -> coordinator.v1.ScreenFrame
-	38,  // 179: coordinator.v1.CoordinatorService.WatchScreens:input_type -> coordinator.v1.WatchScreensRequest
-	39,  // 180: coordinator.v1.CoordinatorService.CallSandbox:input_type -> coordinator.v1.SandboxRequest
-	45,  // 181: coordinator.v1.CoordinatorService.AnswerSandbox:input_type -> coordinator.v1.SandboxReply
-	15,  // 182: coordinator.v1.CoordinatorService.Poll:output_type -> coordinator.v1.PollResponse
-	17,  // 183: coordinator.v1.CoordinatorService.Dispatch:output_type -> coordinator.v1.DispatchResponse
-	23,  // 184: coordinator.v1.CoordinatorService.GetWorkers:output_type -> coordinator.v1.GetWorkersResponse
-	26,  // 185: coordinator.v1.CoordinatorService.GetH2CCallers:output_type -> coordinator.v1.GetH2CCallersResponse
-	33,  // 186: coordinator.v1.CoordinatorService.Heartbeat:output_type -> coordinator.v1.HeartbeatResponse
-	56,  // 187: coordinator.v1.CoordinatorService.AckTaskClaim:output_type -> coordinator.v1.AckTaskClaimResponse
-	58,  // 188: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:output_type -> coordinator.v1.ClaimAgentSessionCleanupResponse
-	60,  // 189: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:output_type -> coordinator.v1.CompleteAgentSessionCleanupResponse
-	62,  // 190: coordinator.v1.CoordinatorService.RunHeartbeat:output_type -> coordinator.v1.RunHeartbeatResponse
-	67,  // 191: coordinator.v1.CoordinatorService.ReportStatus:output_type -> coordinator.v1.ReportStatusResponse
-	70,  // 192: coordinator.v1.CoordinatorService.StreamLogs:output_type -> coordinator.v1.StreamLogsResponse
-	72,  // 193: coordinator.v1.CoordinatorService.StreamArtifacts:output_type -> coordinator.v1.StreamArtifactsResponse
-	75,  // 194: coordinator.v1.CoordinatorService.PutWorkspaceBundle:output_type -> coordinator.v1.PutWorkspaceBundleResponse
-	77,  // 195: coordinator.v1.CoordinatorService.HasWorkspaceBundle:output_type -> coordinator.v1.HasWorkspaceBundleResponse
-	74,  // 196: coordinator.v1.CoordinatorService.GetWorkspaceBundle:output_type -> coordinator.v1.WorkspaceBundleChunk
-	80,  // 197: coordinator.v1.CoordinatorService.GetDAGRunStatus:output_type -> coordinator.v1.GetDAGRunStatusResponse
-	82,  // 198: coordinator.v1.CoordinatorService.RequestCancel:output_type -> coordinator.v1.RequestCancelResponse
-	87,  // 199: coordinator.v1.CoordinatorService.GetState:output_type -> coordinator.v1.GetStateResponse
-	89,  // 200: coordinator.v1.CoordinatorService.PutState:output_type -> coordinator.v1.PutStateResponse
-	91,  // 201: coordinator.v1.CoordinatorService.DeleteState:output_type -> coordinator.v1.DeleteStateResponse
-	93,  // 202: coordinator.v1.CoordinatorService.ListState:output_type -> coordinator.v1.ListStateResponse
-	95,  // 203: coordinator.v1.CoordinatorService.GetDAG:output_type -> coordinator.v1.GetDAGResponse
-	97,  // 204: coordinator.v1.CoordinatorService.ResolveSecretReference:output_type -> coordinator.v1.ResolveSecretReferenceResponse
-	101, // 205: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:output_type -> coordinator.v1.ResolveRuntimeProfileResponse
-	126, // 206: coordinator.v1.CoordinatorService.ResolveNodes:output_type -> coordinator.v1.ResolveNodesResponse
-	103, // 207: coordinator.v1.CoordinatorService.ResolveConnectionToken:output_type -> coordinator.v1.ResolveConnectionTokenResponse
-	106, // 208: coordinator.v1.CoordinatorService.AdmitIdentities:output_type -> coordinator.v1.AdmitIdentitiesResponse
-	108, // 209: coordinator.v1.CoordinatorService.MintIdentityToken:output_type -> coordinator.v1.MintIdentityTokenResponse
-	119, // 210: coordinator.v1.CoordinatorService.RelayModelRequest:output_type -> coordinator.v1.RelayServerMessage
-	130, // 211: coordinator.v1.CoordinatorService.GetJoinReadiness:output_type -> coordinator.v1.GetJoinReadinessResponse
-	133, // 212: coordinator.v1.CoordinatorService.CreateInvite:output_type -> coordinator.v1.CreateInviteResponse
-	135, // 213: coordinator.v1.CoordinatorService.ListInvites:output_type -> coordinator.v1.ListInvitesResponse
-	137, // 214: coordinator.v1.CoordinatorService.DeleteInvite:output_type -> coordinator.v1.DeleteInviteResponse
-	140, // 215: coordinator.v1.CoordinatorService.Enroll:output_type -> coordinator.v1.EnrollResponse
-	142, // 216: coordinator.v1.CoordinatorService.RenewCertificate:output_type -> coordinator.v1.RenewCertificateResponse
-	144, // 217: coordinator.v1.CoordinatorService.RemoveWorker:output_type -> coordinator.v1.RemoveWorkerResponse
-	146, // 218: coordinator.v1.CoordinatorService.FetchSkillFiles:output_type -> coordinator.v1.SkillFileChunk
-	150, // 219: coordinator.v1.CoordinatorService.ListMCPTools:output_type -> coordinator.v1.ListMCPToolsResponse
-	153, // 220: coordinator.v1.CoordinatorService.CallMCPTool:output_type -> coordinator.v1.CallMCPToolResponse
-	157, // 221: coordinator.v1.CoordinatorService.FetchConversation:output_type -> coordinator.v1.ConversationChunk
-	163, // 222: coordinator.v1.CoordinatorService.KeepConversationTurn:output_type -> coordinator.v1.KeepConversationTurnResponse
-	37,  // 223: coordinator.v1.CoordinatorService.SendScreen:output_type -> coordinator.v1.SendScreenResponse
-	36,  // 224: coordinator.v1.CoordinatorService.WatchScreens:output_type -> coordinator.v1.ScreenFrame
-	45,  // 225: coordinator.v1.CoordinatorService.CallSandbox:output_type -> coordinator.v1.SandboxReply
-	39,  // 226: coordinator.v1.CoordinatorService.AnswerSandbox:output_type -> coordinator.v1.SandboxRequest
-	182, // [182:227] is the sub-list for method output_type
-	137, // [137:182] is the sub-list for method input_type
-	137, // [137:137] is the sub-list for extension type_name
-	137, // [137:137] is the sub-list for extension extendee
-	0,   // [0:137] is the sub-list for field type_name
+	51,  // 45: coordinator.v1.SandboxList.sandboxes:type_name -> coordinator.v1.SandboxInfo
+	43,  // 46: coordinator.v1.SandboxInfo.namespace:type_name -> coordinator.v1.SandboxNamespace
+	52,  // 47: coordinator.v1.SandboxInfo.uses:type_name -> coordinator.v1.SandboxUse
+	54,  // 48: coordinator.v1.SandboxCheck.needs:type_name -> coordinator.v1.SandboxNeed
+	21,  // 49: coordinator.v1.ClaimAgentSessionCleanupResponse.namespace:type_name -> coordinator.v1.NamespaceScope
+	21,  // 50: coordinator.v1.CompleteAgentSessionCleanupRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	67,  // 51: coordinator.v1.RunHeartbeatRequest.running_tasks:type_name -> coordinator.v1.RunningTask
+	65,  // 52: coordinator.v1.RunHeartbeatResponse.cancelled_runs:type_name -> coordinator.v1.CancelledRun
+	64,  // 53: coordinator.v1.RunHeartbeatResponse.commands:type_name -> coordinator.v1.RunCommand
+	67,  // 54: coordinator.v1.WorkerStats.running_tasks:type_name -> coordinator.v1.RunningTask
+	21,  // 55: coordinator.v1.RunningTask.namespace:type_name -> coordinator.v1.NamespaceScope
+	70,  // 56: coordinator.v1.ReportStatusRequest.status:type_name -> coordinator.v1.DAGRunStatusProto
+	21,  // 57: coordinator.v1.ReportStatusRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	64,  // 58: coordinator.v1.ReportStatusResponse.commands:type_name -> coordinator.v1.RunCommand
+	6,   // 59: coordinator.v1.LogChunk.stream_type:type_name -> coordinator.v1.LogStreamType
+	21,  // 60: coordinator.v1.LogChunk.namespace:type_name -> coordinator.v1.NamespaceScope
+	21,  // 61: coordinator.v1.ArtifactChunk.namespace:type_name -> coordinator.v1.NamespaceScope
+	75,  // 62: coordinator.v1.WorkspaceBundleChunk.bundle:type_name -> coordinator.v1.WorkspaceBundle
+	21,  // 63: coordinator.v1.GetDAGRunStatusRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	22,  // 64: coordinator.v1.GetDAGRunStatusRequest.caller:type_name -> coordinator.v1.CallerAttempt
+	70,  // 65: coordinator.v1.GetDAGRunStatusResponse.status:type_name -> coordinator.v1.DAGRunStatusProto
+	7,   // 66: coordinator.v1.GetDAGRunStatusResponse.command_support:type_name -> coordinator.v1.CommandSupport
+	21,  // 67: coordinator.v1.RequestCancelRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	85,  // 68: coordinator.v1.StateEntry.ref:type_name -> coordinator.v1.StateRef
+	86,  // 69: coordinator.v1.StateEntry.updated_by:type_name -> coordinator.v1.StateUpdateSource
+	85,  // 70: coordinator.v1.GetStateRequest.ref:type_name -> coordinator.v1.StateRef
+	21,  // 71: coordinator.v1.GetStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	22,  // 72: coordinator.v1.GetStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
+	87,  // 73: coordinator.v1.GetStateResponse.entry:type_name -> coordinator.v1.StateEntry
+	85,  // 74: coordinator.v1.PutStateRequest.ref:type_name -> coordinator.v1.StateRef
+	86,  // 75: coordinator.v1.PutStateRequest.updated_by:type_name -> coordinator.v1.StateUpdateSource
+	21,  // 76: coordinator.v1.PutStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	22,  // 77: coordinator.v1.PutStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
+	87,  // 78: coordinator.v1.PutStateResponse.entry:type_name -> coordinator.v1.StateEntry
+	85,  // 79: coordinator.v1.DeleteStateRequest.ref:type_name -> coordinator.v1.StateRef
+	21,  // 80: coordinator.v1.DeleteStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	22,  // 81: coordinator.v1.DeleteStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
+	21,  // 82: coordinator.v1.ListStateRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	22,  // 83: coordinator.v1.ListStateRequest.caller:type_name -> coordinator.v1.CallerAttempt
+	87,  // 84: coordinator.v1.ListStateResponse.entries:type_name -> coordinator.v1.StateEntry
+	21,  // 85: coordinator.v1.GetDAGRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	22,  // 86: coordinator.v1.GetDAGRequest.caller:type_name -> coordinator.v1.CallerAttempt
+	21,  // 87: coordinator.v1.ResolveSecretReferenceRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	21,  // 88: coordinator.v1.ResolveRuntimeProfileRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	101, // 89: coordinator.v1.RuntimeProfileLayer.entries:type_name -> coordinator.v1.RuntimeProfileEntry
+	102, // 90: coordinator.v1.ResolveRuntimeProfileResponse.defaults:type_name -> coordinator.v1.RuntimeProfileLayer
+	102, // 91: coordinator.v1.ResolveRuntimeProfileResponse.selected:type_name -> coordinator.v1.RuntimeProfileLayer
+	106, // 92: coordinator.v1.ResolveConnectionTokenResponse.binding:type_name -> coordinator.v1.ConnectionBinding
+	126, // 93: coordinator.v1.ConnectionBinding.services:type_name -> coordinator.v1.ConnectionService
+	111, // 94: coordinator.v1.ConnectionBinding.identity:type_name -> coordinator.v1.IdentityTarget
+	20,  // 95: coordinator.v1.AdmitIdentitiesRequest.calls:type_name -> coordinator.v1.DAGCall
+	20,  // 96: coordinator.v1.MintIdentityTokenRequest.calls:type_name -> coordinator.v1.DAGCall
+	111, // 97: coordinator.v1.MintIdentityTokenResponse.target:type_name -> coordinator.v1.IdentityTarget
+	112, // 98: coordinator.v1.IdentityTarget.aws:type_name -> coordinator.v1.AWSIdentity
+	113, // 99: coordinator.v1.IdentityTarget.gcp:type_name -> coordinator.v1.GCPIdentity
+	114, // 100: coordinator.v1.IdentityTarget.azure:type_name -> coordinator.v1.AzureIdentity
+	115, // 101: coordinator.v1.IdentityTarget.vault:type_name -> coordinator.v1.VaultIdentity
+	117, // 102: coordinator.v1.RelayClientMessage.open:type_name -> coordinator.v1.RelayOpen
+	119, // 103: coordinator.v1.RelayClientMessage.body:type_name -> coordinator.v1.RelayBody
+	120, // 104: coordinator.v1.RelayClientMessage.cancel:type_name -> coordinator.v1.RelayCancel
+	118, // 105: coordinator.v1.RelayOpen.headers:type_name -> coordinator.v1.RelayHeader
+	122, // 106: coordinator.v1.RelayServerMessage.accepted:type_name -> coordinator.v1.RelayAccepted
+	123, // 107: coordinator.v1.RelayServerMessage.head:type_name -> coordinator.v1.RelayResponseHead
+	119, // 108: coordinator.v1.RelayServerMessage.body:type_name -> coordinator.v1.RelayBody
+	124, // 109: coordinator.v1.RelayServerMessage.error:type_name -> coordinator.v1.RelayError
+	125, // 110: coordinator.v1.RelayServerMessage.end:type_name -> coordinator.v1.RelayEnd
+	118, // 111: coordinator.v1.RelayResponseHead.headers:type_name -> coordinator.v1.RelayHeader
+	21,  // 112: coordinator.v1.ResolveNodesRequest.namespace:type_name -> coordinator.v1.NamespaceScope
+	129, // 113: coordinator.v1.ResolveNodesResponse.nodes:type_name -> coordinator.v1.ResolvedNode
+	129, // 114: coordinator.v1.ResolveNodesResponse.bastions:type_name -> coordinator.v1.ResolvedNode
+	130, // 115: coordinator.v1.ResolveNodesResponse.trusted_host_keys:type_name -> coordinator.v1.TrustedHostKey
+	8,   // 116: coordinator.v1.ResolvedNode.kind:type_name -> coordinator.v1.NodeKind
+	133, // 117: coordinator.v1.GetJoinReadinessResponse.host_source:type_name -> coordinator.v1.ConfigSource
+	11,  // 118: coordinator.v1.GetJoinReadinessResponse.environment:type_name -> coordinator.v1.HostEnvironment
+	9,   // 119: coordinator.v1.GetJoinReadinessResponse.builtin_tls_reason:type_name -> coordinator.v1.BuiltinTLSReason
+	10,  // 120: coordinator.v1.ConfigSource.kind:type_name -> coordinator.v1.ConfigSourceKind
+	140, // 121: coordinator.v1.CreateInviteResponse.record:type_name -> coordinator.v1.InviteRecord
+	140, // 122: coordinator.v1.ListInvitesResponse.invites:type_name -> coordinator.v1.InviteRecord
+	12,  // 123: coordinator.v1.InviteRecord.kind:type_name -> coordinator.v1.InviteKind
+	13,  // 124: coordinator.v1.RemoveWorkerRequest.runs:type_name -> coordinator.v1.RemoveWorkerRuns
+	14,  // 125: coordinator.v1.RemoveWorkerResponse.state:type_name -> coordinator.v1.WorkerRemovalState
+	149, // 126: coordinator.v1.ListMCPToolsRequest.caller:type_name -> coordinator.v1.MCPCaller
+	150, // 127: coordinator.v1.ListMCPToolsResponse.error:type_name -> coordinator.v1.MCPGatewayError
+	153, // 128: coordinator.v1.ListMCPToolsResponse.tools:type_name -> coordinator.v1.MCPTool
+	149, // 129: coordinator.v1.CallMCPToolRequest.caller:type_name -> coordinator.v1.MCPCaller
+	150, // 130: coordinator.v1.CallMCPToolResponse.error:type_name -> coordinator.v1.MCPGatewayError
+	156, // 131: coordinator.v1.FetchConversationRequest.caller:type_name -> coordinator.v1.ConversationCaller
+	158, // 132: coordinator.v1.FetchConversationRequest.start:type_name -> coordinator.v1.ConversationTurnStart
+	162, // 133: coordinator.v1.ConversationChunk.file:type_name -> coordinator.v1.ConversationFileInfo
+	160, // 134: coordinator.v1.ConversationChunk.head:type_name -> coordinator.v1.ConversationHead
+	161, // 135: coordinator.v1.ConversationHead.active:type_name -> coordinator.v1.ConversationActiveTurn
+	162, // 136: coordinator.v1.ConversationHead.files:type_name -> coordinator.v1.ConversationFileInfo
+	156, // 137: coordinator.v1.KeepConversationTurnChunk.caller:type_name -> coordinator.v1.ConversationCaller
+	164, // 138: coordinator.v1.KeepConversationTurnChunk.files:type_name -> coordinator.v1.ConversationFileUpdate
+	160, // 139: coordinator.v1.KeepConversationTurnResponse.head:type_name -> coordinator.v1.ConversationHead
+	15,  // 140: coordinator.v1.CoordinatorService.Poll:input_type -> coordinator.v1.PollRequest
+	17,  // 141: coordinator.v1.CoordinatorService.Dispatch:input_type -> coordinator.v1.DispatchRequest
+	23,  // 142: coordinator.v1.CoordinatorService.GetWorkers:input_type -> coordinator.v1.GetWorkersRequest
+	26,  // 143: coordinator.v1.CoordinatorService.GetH2CCallers:input_type -> coordinator.v1.GetH2CCallersRequest
+	29,  // 144: coordinator.v1.CoordinatorService.Heartbeat:input_type -> coordinator.v1.HeartbeatRequest
+	56,  // 145: coordinator.v1.CoordinatorService.AckTaskClaim:input_type -> coordinator.v1.AckTaskClaimRequest
+	58,  // 146: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:input_type -> coordinator.v1.ClaimAgentSessionCleanupRequest
+	60,  // 147: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:input_type -> coordinator.v1.CompleteAgentSessionCleanupRequest
+	62,  // 148: coordinator.v1.CoordinatorService.RunHeartbeat:input_type -> coordinator.v1.RunHeartbeatRequest
+	68,  // 149: coordinator.v1.CoordinatorService.ReportStatus:input_type -> coordinator.v1.ReportStatusRequest
+	71,  // 150: coordinator.v1.CoordinatorService.StreamLogs:input_type -> coordinator.v1.LogChunk
+	73,  // 151: coordinator.v1.CoordinatorService.StreamArtifacts:input_type -> coordinator.v1.ArtifactChunk
+	76,  // 152: coordinator.v1.CoordinatorService.PutWorkspaceBundle:input_type -> coordinator.v1.WorkspaceBundleChunk
+	78,  // 153: coordinator.v1.CoordinatorService.HasWorkspaceBundle:input_type -> coordinator.v1.HasWorkspaceBundleRequest
+	80,  // 154: coordinator.v1.CoordinatorService.GetWorkspaceBundle:input_type -> coordinator.v1.GetWorkspaceBundleRequest
+	81,  // 155: coordinator.v1.CoordinatorService.GetDAGRunStatus:input_type -> coordinator.v1.GetDAGRunStatusRequest
+	83,  // 156: coordinator.v1.CoordinatorService.RequestCancel:input_type -> coordinator.v1.RequestCancelRequest
+	88,  // 157: coordinator.v1.CoordinatorService.GetState:input_type -> coordinator.v1.GetStateRequest
+	90,  // 158: coordinator.v1.CoordinatorService.PutState:input_type -> coordinator.v1.PutStateRequest
+	92,  // 159: coordinator.v1.CoordinatorService.DeleteState:input_type -> coordinator.v1.DeleteStateRequest
+	94,  // 160: coordinator.v1.CoordinatorService.ListState:input_type -> coordinator.v1.ListStateRequest
+	96,  // 161: coordinator.v1.CoordinatorService.GetDAG:input_type -> coordinator.v1.GetDAGRequest
+	98,  // 162: coordinator.v1.CoordinatorService.ResolveSecretReference:input_type -> coordinator.v1.ResolveSecretReferenceRequest
+	100, // 163: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:input_type -> coordinator.v1.ResolveRuntimeProfileRequest
+	127, // 164: coordinator.v1.CoordinatorService.ResolveNodes:input_type -> coordinator.v1.ResolveNodesRequest
+	104, // 165: coordinator.v1.CoordinatorService.ResolveConnectionToken:input_type -> coordinator.v1.ResolveConnectionTokenRequest
+	107, // 166: coordinator.v1.CoordinatorService.AdmitIdentities:input_type -> coordinator.v1.AdmitIdentitiesRequest
+	109, // 167: coordinator.v1.CoordinatorService.MintIdentityToken:input_type -> coordinator.v1.MintIdentityTokenRequest
+	116, // 168: coordinator.v1.CoordinatorService.RelayModelRequest:input_type -> coordinator.v1.RelayClientMessage
+	131, // 169: coordinator.v1.CoordinatorService.GetJoinReadiness:input_type -> coordinator.v1.GetJoinReadinessRequest
+	134, // 170: coordinator.v1.CoordinatorService.CreateInvite:input_type -> coordinator.v1.CreateInviteRequest
+	136, // 171: coordinator.v1.CoordinatorService.ListInvites:input_type -> coordinator.v1.ListInvitesRequest
+	138, // 172: coordinator.v1.CoordinatorService.DeleteInvite:input_type -> coordinator.v1.DeleteInviteRequest
+	141, // 173: coordinator.v1.CoordinatorService.Enroll:input_type -> coordinator.v1.EnrollRequest
+	143, // 174: coordinator.v1.CoordinatorService.RenewCertificate:input_type -> coordinator.v1.RenewCertificateRequest
+	145, // 175: coordinator.v1.CoordinatorService.RemoveWorker:input_type -> coordinator.v1.RemoveWorkerRequest
+	147, // 176: coordinator.v1.CoordinatorService.FetchSkillFiles:input_type -> coordinator.v1.FetchSkillFilesRequest
+	151, // 177: coordinator.v1.CoordinatorService.ListMCPTools:input_type -> coordinator.v1.ListMCPToolsRequest
+	154, // 178: coordinator.v1.CoordinatorService.CallMCPTool:input_type -> coordinator.v1.CallMCPToolRequest
+	157, // 179: coordinator.v1.CoordinatorService.FetchConversation:input_type -> coordinator.v1.FetchConversationRequest
+	163, // 180: coordinator.v1.CoordinatorService.KeepConversationTurn:input_type -> coordinator.v1.KeepConversationTurnChunk
+	37,  // 181: coordinator.v1.CoordinatorService.SendScreen:input_type -> coordinator.v1.ScreenFrame
+	39,  // 182: coordinator.v1.CoordinatorService.WatchScreens:input_type -> coordinator.v1.WatchScreensRequest
+	40,  // 183: coordinator.v1.CoordinatorService.CallSandbox:input_type -> coordinator.v1.SandboxRequest
+	46,  // 184: coordinator.v1.CoordinatorService.AnswerSandbox:input_type -> coordinator.v1.SandboxReply
+	16,  // 185: coordinator.v1.CoordinatorService.Poll:output_type -> coordinator.v1.PollResponse
+	18,  // 186: coordinator.v1.CoordinatorService.Dispatch:output_type -> coordinator.v1.DispatchResponse
+	24,  // 187: coordinator.v1.CoordinatorService.GetWorkers:output_type -> coordinator.v1.GetWorkersResponse
+	27,  // 188: coordinator.v1.CoordinatorService.GetH2CCallers:output_type -> coordinator.v1.GetH2CCallersResponse
+	34,  // 189: coordinator.v1.CoordinatorService.Heartbeat:output_type -> coordinator.v1.HeartbeatResponse
+	57,  // 190: coordinator.v1.CoordinatorService.AckTaskClaim:output_type -> coordinator.v1.AckTaskClaimResponse
+	59,  // 191: coordinator.v1.CoordinatorService.ClaimAgentSessionCleanup:output_type -> coordinator.v1.ClaimAgentSessionCleanupResponse
+	61,  // 192: coordinator.v1.CoordinatorService.CompleteAgentSessionCleanup:output_type -> coordinator.v1.CompleteAgentSessionCleanupResponse
+	63,  // 193: coordinator.v1.CoordinatorService.RunHeartbeat:output_type -> coordinator.v1.RunHeartbeatResponse
+	69,  // 194: coordinator.v1.CoordinatorService.ReportStatus:output_type -> coordinator.v1.ReportStatusResponse
+	72,  // 195: coordinator.v1.CoordinatorService.StreamLogs:output_type -> coordinator.v1.StreamLogsResponse
+	74,  // 196: coordinator.v1.CoordinatorService.StreamArtifacts:output_type -> coordinator.v1.StreamArtifactsResponse
+	77,  // 197: coordinator.v1.CoordinatorService.PutWorkspaceBundle:output_type -> coordinator.v1.PutWorkspaceBundleResponse
+	79,  // 198: coordinator.v1.CoordinatorService.HasWorkspaceBundle:output_type -> coordinator.v1.HasWorkspaceBundleResponse
+	76,  // 199: coordinator.v1.CoordinatorService.GetWorkspaceBundle:output_type -> coordinator.v1.WorkspaceBundleChunk
+	82,  // 200: coordinator.v1.CoordinatorService.GetDAGRunStatus:output_type -> coordinator.v1.GetDAGRunStatusResponse
+	84,  // 201: coordinator.v1.CoordinatorService.RequestCancel:output_type -> coordinator.v1.RequestCancelResponse
+	89,  // 202: coordinator.v1.CoordinatorService.GetState:output_type -> coordinator.v1.GetStateResponse
+	91,  // 203: coordinator.v1.CoordinatorService.PutState:output_type -> coordinator.v1.PutStateResponse
+	93,  // 204: coordinator.v1.CoordinatorService.DeleteState:output_type -> coordinator.v1.DeleteStateResponse
+	95,  // 205: coordinator.v1.CoordinatorService.ListState:output_type -> coordinator.v1.ListStateResponse
+	97,  // 206: coordinator.v1.CoordinatorService.GetDAG:output_type -> coordinator.v1.GetDAGResponse
+	99,  // 207: coordinator.v1.CoordinatorService.ResolveSecretReference:output_type -> coordinator.v1.ResolveSecretReferenceResponse
+	103, // 208: coordinator.v1.CoordinatorService.ResolveRuntimeProfile:output_type -> coordinator.v1.ResolveRuntimeProfileResponse
+	128, // 209: coordinator.v1.CoordinatorService.ResolveNodes:output_type -> coordinator.v1.ResolveNodesResponse
+	105, // 210: coordinator.v1.CoordinatorService.ResolveConnectionToken:output_type -> coordinator.v1.ResolveConnectionTokenResponse
+	108, // 211: coordinator.v1.CoordinatorService.AdmitIdentities:output_type -> coordinator.v1.AdmitIdentitiesResponse
+	110, // 212: coordinator.v1.CoordinatorService.MintIdentityToken:output_type -> coordinator.v1.MintIdentityTokenResponse
+	121, // 213: coordinator.v1.CoordinatorService.RelayModelRequest:output_type -> coordinator.v1.RelayServerMessage
+	132, // 214: coordinator.v1.CoordinatorService.GetJoinReadiness:output_type -> coordinator.v1.GetJoinReadinessResponse
+	135, // 215: coordinator.v1.CoordinatorService.CreateInvite:output_type -> coordinator.v1.CreateInviteResponse
+	137, // 216: coordinator.v1.CoordinatorService.ListInvites:output_type -> coordinator.v1.ListInvitesResponse
+	139, // 217: coordinator.v1.CoordinatorService.DeleteInvite:output_type -> coordinator.v1.DeleteInviteResponse
+	142, // 218: coordinator.v1.CoordinatorService.Enroll:output_type -> coordinator.v1.EnrollResponse
+	144, // 219: coordinator.v1.CoordinatorService.RenewCertificate:output_type -> coordinator.v1.RenewCertificateResponse
+	146, // 220: coordinator.v1.CoordinatorService.RemoveWorker:output_type -> coordinator.v1.RemoveWorkerResponse
+	148, // 221: coordinator.v1.CoordinatorService.FetchSkillFiles:output_type -> coordinator.v1.SkillFileChunk
+	152, // 222: coordinator.v1.CoordinatorService.ListMCPTools:output_type -> coordinator.v1.ListMCPToolsResponse
+	155, // 223: coordinator.v1.CoordinatorService.CallMCPTool:output_type -> coordinator.v1.CallMCPToolResponse
+	159, // 224: coordinator.v1.CoordinatorService.FetchConversation:output_type -> coordinator.v1.ConversationChunk
+	165, // 225: coordinator.v1.CoordinatorService.KeepConversationTurn:output_type -> coordinator.v1.KeepConversationTurnResponse
+	38,  // 226: coordinator.v1.CoordinatorService.SendScreen:output_type -> coordinator.v1.SendScreenResponse
+	37,  // 227: coordinator.v1.CoordinatorService.WatchScreens:output_type -> coordinator.v1.ScreenFrame
+	46,  // 228: coordinator.v1.CoordinatorService.CallSandbox:output_type -> coordinator.v1.SandboxReply
+	40,  // 229: coordinator.v1.CoordinatorService.AnswerSandbox:output_type -> coordinator.v1.SandboxRequest
+	185, // [185:230] is the sub-list for method output_type
+	140, // [140:185] is the sub-list for method input_type
+	140, // [140:140] is the sub-list for extension type_name
+	140, // [140:140] is the sub-list for extension extendee
+	0,   // [0:140] is the sub-list for field type_name
 }
 
 func init() { file_proto_coordinator_v1_coordinator_proto_init() }
@@ -20312,19 +20559,19 @@ func file_proto_coordinator_v1_coordinator_proto_init() {
 		(*sandboxReply_Credit)(nil),
 		(*sandboxReply_Exit)(nil),
 	}
-	file_proto_coordinator_v1_coordinator_proto_msgTypes[55].OneofWrappers = []any{}
-	file_proto_coordinator_v1_coordinator_proto_msgTypes[95].OneofWrappers = []any{
+	file_proto_coordinator_v1_coordinator_proto_msgTypes[56].OneofWrappers = []any{}
+	file_proto_coordinator_v1_coordinator_proto_msgTypes[96].OneofWrappers = []any{
 		(*identityTarget_Aws)(nil),
 		(*identityTarget_Gcp)(nil),
 		(*identityTarget_Azure)(nil),
 		(*identityTarget_Vault)(nil),
 	}
-	file_proto_coordinator_v1_coordinator_proto_msgTypes[100].OneofWrappers = []any{
+	file_proto_coordinator_v1_coordinator_proto_msgTypes[101].OneofWrappers = []any{
 		(*relayClientMessage_Open)(nil),
 		(*relayClientMessage_Body)(nil),
 		(*relayClientMessage_Cancel)(nil),
 	}
-	file_proto_coordinator_v1_coordinator_proto_msgTypes[105].OneofWrappers = []any{
+	file_proto_coordinator_v1_coordinator_proto_msgTypes[106].OneofWrappers = []any{
 		(*relayServerMessage_Accepted)(nil),
 		(*relayServerMessage_Head)(nil),
 		(*relayServerMessage_Body)(nil),
@@ -20336,8 +20583,8 @@ func file_proto_coordinator_v1_coordinator_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_coordinator_v1_coordinator_proto_rawDesc), len(file_proto_coordinator_v1_coordinator_proto_rawDesc)),
-			NumEnums:      14,
-			NumMessages:   154,
+			NumEnums:      15,
+			NumMessages:   155,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

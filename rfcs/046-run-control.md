@@ -300,12 +300,26 @@ SSH session, or a lease cannot be frozen.
 
 No new RPC is needed.
 
-- Commands travel in the heartbeat response, where `cancelled_runs` is today.
-- Answers travel in `ReportStatus`, since they are part of the status.
+- The sender saves a command in the control log of the run, as for a local run.
+  Its bell is a status request to the coordinators that names the operation of
+  the command. The reply tells whether the worker of the run takes it.
+- Commands travel in the heartbeat response, where `cancelled_runs` is today. The
+  coordinator reads the log of a run only after a bell, and at the first
+  heartbeat that it sees of the run, since a bell can reach another coordinator
+  or one that restarts. It sends a command with each heartbeat until the saved
+  status has the answer. Heartbeats come each second, so an answer takes about
+  one second, well within the seven that a sender waits.
+- Answers travel in `ReportStatus`, since they are part of the status. When a
+  report fails, the worker cannot tell whether it was saved. It repeats the report
+  before it acts on the answer.
 - The coordinator holds the lock when a worker's run parks. If a command is
-  unanswered, it says so, and the worker continues.
-- A worker that does not announce support gets `stop` only. Other commands are
-  refused at once with `owner_too_old`.
+  unanswered, it saves nothing and returns the command. The worker refuses it, as
+  a local run does then, and reports again.
+- With each heartbeat of its runs, a worker names the operations that it takes. A
+  worker that does not announce support gets `stop` only. Other commands are
+  refused at once with a reason.
+- An older worker would start a held step. A run with one continues only on a
+  worker that announces `hold`.
 
 ### What the API and the UI show
 
@@ -383,7 +397,8 @@ or ended run.
   present flag. Other commands to it are refused.
 - Older binaries change a parked run under the lock of its DAG. While they are
   supported, a command to a parked run takes that lock, and never together with
-  the lock of the run.
+  the lock of the run. Only the coordinator takes both, the lock of the run first,
+  to save a worker's run that waits.
 - Before a downgrade, release held steps. An older binary cannot release them. It
   loses no data, but takes the step for one that has ended: when it continues the
   run, as after an approval on another branch, the run can end without the step,
@@ -493,8 +508,16 @@ Each step ships alone and removes the code that it replaces.
      - A child run whose root has ended takes both and resumes alone, as before.
    - **A status set by hand.** What a person may set while the run runs is not
      decided yet.
-6. **Workers.** Until then, a run on a worker gets what it has today, and other
-   commands to it are refused with a reason.
+6. **Workers.** Until a part ships, its commands to a run on a worker are refused
+   with a reason. It ships in five parts:
+   - **The transport, with holds and releases** of steps of a root run on a worker.
+   - **Retries, decisions, and messages** to a root run on a worker.
+   - **Child runs that run on a worker.**
+   - **Child runs that wait below a run on a worker,** also when one of the two is
+     on another host. The owner cannot read or change such a child itself, since
+     the coordinator stores it.
+   - **Answers to an agent** whose browser, desktop, or OpenCode server is on the
+     worker, which must first tell whether it is still there.
 
 Holding a whole run is not planned until users ask for it.
 

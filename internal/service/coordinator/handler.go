@@ -146,6 +146,7 @@ var (
 	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
 	errNoChatWorkers                = noMatchError("no worker runs chat steps: upgrade the matching workers")
 	errNoSandboxWorkers             = noMatchError(`no matching worker can run a sandbox; "dagu sandbox check" on the host of a worker tells what it lacks`)
+	errNoHoldWorkers                = noMatchError("no matching worker can hold steps, and a step of the run is on hold: upgrade the matching workers")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
@@ -293,6 +294,9 @@ type Handler struct {
 	missingRuns   attemptTracker
 	missingLeases attemptTracker
 	cancelsSent   attemptTracker
+
+	// commandBells tells which running attempts have commands to look for.
+	commandBells commandBells
 
 	// Stale heartbeat threshold - configurable
 	staleHeartbeatThreshold time.Duration
@@ -908,7 +912,8 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
 		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoIdentityWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
-			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoNamespaceWorkers) {
+			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoHoldWorkers) ||
+			errors.Is(shortfall, errNoNamespaceWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
 		return nil, status.Errorf(codes.FailedPrecondition, "worker node %q is offline", req.Task.BoundNode)
@@ -2200,6 +2205,8 @@ func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[
 		return errNoChatWorkers
 	case queue.NoSandboxWorker:
 		return errNoSandboxWorkers
+	case queue.NoHoldWorker:
+		return errNoHoldWorkers
 	}
 	return errNoConnectionWorkers
 }
@@ -2550,7 +2557,8 @@ func (h *Handler) heldDispatchError(task *dispatch.DispatchTask, workers healthy
 	// What a worker without any consumer lacks is what the DAG needs of one.
 	needed := connectionShortfall([]dispatch.WorkerHeartbeatRecord{{LastHeartbeatAt: time.Now().UnixMilli()}}, nil, "", task.ConnectionConsumers)
 	switch {
-	case errors.Is(shortfall, errNoAgentRunWorkers), errors.Is(shortfall, errNoChatWorkers), errors.Is(shortfall, errNoSandboxWorkers):
+	case errors.Is(shortfall, errNoAgentRunWorkers), errors.Is(shortfall, errNoChatWorkers), errors.Is(shortfall, errNoSandboxWorkers),
+		errors.Is(shortfall, errNoHoldWorkers):
 		return shortfall.Error()
 	case errors.Is(shortfall, errNoNamespaceWorkers):
 		return reason + "; the run needs a worker that supports namespaces, and the matching workers do not: upgrade them"
@@ -3067,7 +3075,7 @@ func (h *Handler) CompleteAgentSessionCleanup(
 }
 
 // RunHeartbeat refreshes leases for tasks owned by this coordinator and returns
-// cancellation directives for those exact tasks.
+// cancellation directives and commands for those exact tasks.
 func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartbeatRequest) (*coordinatorv1.RunHeartbeatResponse, error) {
 	if req.WorkerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
@@ -3076,6 +3084,7 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 		return nil, status.Error(codes.FailedPrecondition, "dag-run lease store is not configured")
 	}
 	cancelledRuns := make([]*coordinatorv1.CancelledRun, 0)
+	var commands []*coordinatorv1.RunCommand
 	observedAt := time.Now().UTC()
 	for _, task := range req.RunningTasks {
 		if task == nil || task.AttemptKey == "" {
@@ -3087,59 +3096,64 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 				tag.AttemptKey(task.AttemptKey), tag.Error(err))
 			continue
 		}
-		reason, err := h.refreshRunningTaskLease(taskCtx, req.WorkerId, task, observedAt)
+		leased, reason, err := h.refreshRunningTaskLease(taskCtx, req.WorkerId, task, observedAt)
 		if err != nil {
 			return nil, err
 		}
 		if reason != "" {
 			cancelledRuns = h.appendCancelledRun(ctx, cancelledRuns, req.WorkerId, task, reason)
 		}
+		// A lease may be missing for a while before the worker must cancel, and
+		// until it is found nothing tells that the run is that of the worker.
+		if leased {
+			commands = append(commands, h.runCommands(taskCtx, task, req.CommandOps)...)
+		}
 	}
 
 	cancelledRuns = appendCancelledRuns(cancelledRuns, h.getCancelledRunsForWorker(ctx, req.WorkerId, &coordinatorv1.WorkerStats{
 		RunningTasks: req.RunningTasks,
 	}))
-	return &coordinatorv1.RunHeartbeatResponse{CancelledRuns: cancelledRuns}, nil
+	return &coordinatorv1.RunHeartbeatResponse{CancelledRuns: cancelledRuns, Commands: commands}, nil
 }
 
 // refreshRunningTaskLease refreshes the lease of a task that workerID runs.
-// It returns why the worker must cancel the task, or "" when the task may
-// keep running.
+// It returns whether workerID holds that lease, and why the worker must cancel
+// the task, or "" when the task may keep running.
 func (h *Handler) refreshRunningTaskLease(
 	ctx context.Context,
 	workerID string,
 	task *coordinatorv1.RunningTask,
 	observedAt time.Time,
-) (string, error) {
+) (leased bool, cancelReason string, err error) {
 	identity, err := runningTaskIdentity(workerID, task)
 	if err != nil {
-		return cancelReasonIncompleteTask, nil
+		return false, cancelReasonIncompleteTask, nil
 	}
 	lease, err := h.dagRunLeaseStore.Get(ctx, identity.claimKey)
 	if isLeaseMissing(err) {
-		return h.cancelIfStillMissing(ctx, &h.missingLeases, task, cancelReasonLeaseMissing), nil
+		return false, h.cancelIfStillMissing(ctx, &h.missingLeases, task, cancelReasonLeaseMissing), nil
 	}
 	if err != nil {
-		return "", status.Error(codes.Internal, "failed to load distributed run lease: "+err.Error())
+		return false, "", status.Error(codes.Internal, "failed to load distributed run lease: "+err.Error())
 	}
 	if err := h.validateAttemptLease(ctx, lease, identity); err != nil {
 		if status.Code(err) == codes.FailedPrecondition {
-			return cancelReasonLeaseMismatch, nil
+			return false, cancelReasonLeaseMismatch, nil
 		}
 		if status.Code(err) == codes.PermissionDenied {
 			// None of the task's calls can reach its run, so the worker stops it.
-			return cancelReasonOtherNamespace, nil
+			return false, cancelReasonOtherNamespace, nil
 		}
-		return "", err
+		return false, "", err
 	}
 	if err := h.refreshRunLeaseAndRepair(ctx, workerID, task, observedAt); err != nil {
 		if isLeaseMissing(err) {
-			return h.cancelIfStillMissing(ctx, &h.missingLeases, task, cancelReasonLeaseMissing), nil
+			return false, h.cancelIfStillMissing(ctx, &h.missingLeases, task, cancelReasonLeaseMissing), nil
 		}
-		return "", status.Error(codes.Internal, "failed to refresh run lease: "+err.Error())
+		return false, "", status.Error(codes.Internal, "failed to refresh run lease: "+err.Error())
 	}
 	h.missingLeases.clear(task.AttemptKey)
-	return "", nil
+	return true, "", nil
 }
 
 func isLeaseMissing(err error) bool {
@@ -3641,6 +3655,11 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// Acquire per-run mutex to serialize with markRunFailed
 	held := h.runLocks.lock(h.runKey(ctx, dagRunStatus.DAGRunID))
 	defer h.runLocks.unlock(h.runKey(ctx, dagRunStatus.DAGRunID), held)
+	// A worker that gave up on this report may have sent a newer status since,
+	// with the answer to a command.
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
 
 	latestAttempt, latestStatus, err := h.resolveLatestAttempt(ctx, dagRunStatus.Name, dagRunStatus.DAGRunID, dagRunStatus.Root)
 	if err != nil {
@@ -3761,6 +3780,22 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		dagRunStatus.CertificateID = activeLease.CertificateID
 	}
 
+	var answered []dagrun.Command
+	if dagRunStatus.Status == ir.Waiting || dagRunStatus.Status.IsTerminal() {
+		unlock, _ := persis.LockRun(ctx, latestAttempt)
+		defer unlock()
+		var open []dagrun.Command
+		// What cannot be read does not keep the run from ending.
+		open, answered, _ = loggedCommands(ctx, latestAttempt, dagRunStatus.Answers)
+		if len(open) > 0 && req.GetAnswersCommands() {
+			commands, err := convert.CommandsToProto(dagRunStatus.AttemptKey, open)
+			if err != nil {
+				return nil, status.Error(codes.Internal, "failed to pass on the commands of the run: "+err.Error())
+			}
+			return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: commandsUnanswered, Commands: commands}, nil
+		}
+	}
+
 	h.keepWaitingBundle(ctx, dagRunStatus, activeLease)
 	attempt := latestAttempt
 	if dagRunStatus.Status == ir.Waiting {
@@ -3816,6 +3851,11 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, attempt.ID())
 			return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
 		}
+	}
+
+	removeCommands(ctx, latestAttempt, answered)
+	if dagRunStatus.Status == ir.Waiting || dagRunStatus.Status.IsTerminal() {
+		h.commandBells.forget(dagRunStatus.AttemptKey)
 	}
 
 	// Persist chat messages for each node.
@@ -4640,6 +4680,9 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 	runStatus, err := readStatus(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to read DAG run status: "+err.Error())
+	}
+	if op := req.GetCommandOp(); op != "" {
+		return &coordinatorv1.GetDAGRunStatusResponse{Found: true, CommandSupport: h.commandBells.ring(runStatus.AttemptKey, op)}, nil
 	}
 	if req.WithChatMessages {
 		if err := readChatStepMessages(ctx, attempt, runStatus); err != nil {

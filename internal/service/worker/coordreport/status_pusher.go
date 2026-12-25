@@ -121,14 +121,39 @@ func (p *StatusPusher) Push(ctx context.Context, status ir.DAGRunStatus) error {
 
 // PushAcknowledged sends a status update to the coordinator and returns the
 // attempt ID of the status the coordinator saved, or "" from a coordinator
-// that does not name it.
+// that does not name it. The coordinator saves no last status of a run while commands
+// wait for an answer. No step of the run can start anymore, so the answers go into the
+// status, as persis.ParkAttempt does for a run on the server's host.
 func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunStatus) (string, error) {
+	for {
+		resp, err := p.report(ctx, status)
+		if err != nil {
+			return "", err
+		}
+		if resp.Accepted {
+			p.storesRetries.Store(resp.StoresRetries)
+			return resp.SavedAttemptId, nil
+		}
+		if len(resp.Commands) == 0 {
+			return "", &AttemptRejectedError{Reason: resp.Error}
+		}
+		commands := make([]dagrun.Command, len(resp.Commands))
+		for i, sent := range resp.Commands {
+			if commands[i], err = convert.ProtoToCommand(sent); err != nil {
+				return "", err
+			}
+		}
+		dagrun.AnswerCommands(&status, commands, time.Now())
+	}
+}
+
+func (p *StatusPusher) report(ctx context.Context, status ir.DAGRunStatus) (*coordinatorv1.ReportStatusResponse, error) {
 	if p.claimKey != "" {
 		status.ClaimKey = p.claimKey
 	}
 	protoStatus, err := convert.DAGRunStatusToProto(&status)
 	if err != nil {
-		return "", fmt.Errorf("failed to convert status to proto: %w", err)
+		return nil, fmt.Errorf("failed to convert status to proto: %w", err)
 	}
 	req := &coordinatorv1.ReportStatusRequest{
 		WorkerId:           p.workerID,
@@ -137,6 +162,7 @@ func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunSta
 		SourceFile:         p.sourceFile,
 		Labels:             p.labels,
 		ContinuesSubRuns:   true,
+		AnswersCommands:    true,
 		RetriesAttemptId:   p.retries,
 	}
 
@@ -157,19 +183,12 @@ func (p *StatusPusher) PushAcknowledged(ctx context.Context, status ir.DAGRunSta
 		err = report(ctx)
 	}
 	if err != nil {
-		return "", fmt.Errorf("failed to report status: %w", err)
+		return nil, fmt.Errorf("failed to report status: %w", err)
 	}
-
 	if resp == nil {
-		return "", fmt.Errorf("received nil response from coordinator")
+		return nil, fmt.Errorf("received nil response from coordinator")
 	}
-
-	if !resp.Accepted {
-		return "", &AttemptRejectedError{Reason: resp.Error}
-	}
-	p.storesRetries.Store(resp.StoresRetries)
-
-	return resp.SavedAttemptId, nil
+	return resp, nil
 }
 
 func isRetryableRPCError(err error) bool {

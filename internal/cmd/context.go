@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"runtime/pprof"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -845,6 +846,20 @@ func (c *Context) coordinatorClient() (coordinator.Client, error) {
 		return nil, fmt.Errorf("invalid coordinator client configuration: %w", err)
 	}
 	return coordinator.InNamespace(coordinator.New(c.Persistence.ServiceRegistry, clientConfig), c.dispatchNamespace()), nil
+}
+
+// workerBell returns a bell for runtime.Manager.WithWorkerBell. A command rings
+// until its run answers, so all rings share a client, which lives as long as the
+// command.
+func (c *Context) workerBell() func(ctx context.Context, dagRun ir.DAGRunRef, op string) error {
+	coordinatorClient := sync.OnceValues(c.coordinatorClient)
+	return func(ctx context.Context, dagRun ir.DAGRunRef, op string) error {
+		client, err := coordinatorClient()
+		if err != nil {
+			return err
+		}
+		return coordinator.RingRun(ctx, client, dagRun, op)
+	}
 }
 
 // clientPeer returns the peer settings of this process's clients of a

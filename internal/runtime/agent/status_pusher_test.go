@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -221,6 +222,62 @@ func TestRecordAnswer(t *testing.T) {
 	plan.Finish()
 	require.ErrorIs(t, a.recordAnswer(t.Context(), nil), dagrun.ErrStepsEnded)
 	require.Equal(t, 1, pusher.count())
+}
+
+// failingStatusPusher returns errs in turn, and then takes each status.
+type failingStatusPusher struct {
+	recordingStatusPusher
+	errs []error
+}
+
+func (p *failingStatusPusher) Push(ctx context.Context, status ir.DAGRunStatus) error {
+	if len(p.errs) > 0 {
+		err := p.errs[0]
+		p.errs = p.errs[1:]
+		return err
+	}
+	return p.recordingStatusPusher.Push(ctx, status)
+}
+
+type rejectedPush struct{}
+
+func (rejectedPush) Error() string                 { return "rejected" }
+func (rejectedPush) AttemptRejectedReason() string { return "superseded" }
+
+// A push that failed can have reached the coordinator, so it is repeated until the
+// outcome is known. A rejection is one.
+func TestRecordAnswerRepeatsPush(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err   error
+		saved int
+	}{
+		"Unavailable": {errors.New("unavailable"), 1},
+		"Rejected":    {rejectedPush{}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			step := ir.Step{Name: "gate"}
+			plan, err := runtime.NewPlan(step)
+			require.NoError(t, err)
+			pusher := &failingStatusPusher{errs: []error{tc.err}}
+			a := &Agent{
+				dag:          &ir.DAG{Name: "gated", Steps: []ir.Step{step}},
+				dagRunID:     "run-1",
+				rootDAGRun:   ir.NewDAGRunRef("gated", "run-1"),
+				plan:         plan,
+				runner:       runtime.New(&runtime.Config{}),
+				statusPusher: pusher,
+			}
+
+			err = a.recordAnswer(t.Context(), nil)
+
+			if tc.saved == 0 {
+				require.ErrorIs(t, err, tc.err)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.saved, pusher.count())
+		})
+	}
 }
 
 type unusedStepSecrets struct{}

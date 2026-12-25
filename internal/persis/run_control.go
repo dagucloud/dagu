@@ -30,10 +30,14 @@ import (
 // a stop, and refuses a command about a step: only the sender can continue the
 // run after that, so it then changes the parked run itself.
 //
-// The lock of the run and the lock of its DAG are never held together. Whoever
-// changes a parked run takes the lock of the DAG, as older versions do. That
+// A run on a worker has no control log of its own. The coordinator passes the
+// commands on with its heartbeats, and takes the lock when the run parks: it saves
+// no last status that lacks an answer, so the worker answers and reports again.
+//
+// Whoever changes a parked run takes the lock of the DAG, as older versions do. That
 // change first answers a command that a run parked without its lock can leave
-// in the log.
+// in the log. Only the coordinator holds both locks, that of the run first, to save
+// a run that waits.
 
 // runLockTimeout is how long the lock of a run is waited for. A run must end,
 // and a stop must return, even if the lock is stuck, so both then go on
@@ -80,8 +84,8 @@ func (r *DAGRunRepository) SubmitCommand(
 	return status, ringErr
 }
 
-// SubmitStepCommand gives cmd, which is about a step, to the running local DAG-run
-// of attempt and returns the answer. It calls ring, which makes the run read its
+// SubmitStepCommand gives cmd, which is about a step, to the running DAG-run of
+// attempt and returns the answer. It calls ring, which makes the run read its
 // control log, until the answer is there. Without an answer by the end of ctx it
 // returns dagrun.ErrCommandPending, and the run can still apply cmd. After any
 // other error it cannot: dagrun.ErrStepsEnded tells that the run only finishes,

@@ -1027,6 +1027,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 	)
 
 	onShutdownSignal(ctx, agentInstance.Signal)
+	onCommands(ctx, agentInstance.TakeCommands)
 
 	// Run the agent
 	if err := agentInstance.Run(ctx); err != nil {

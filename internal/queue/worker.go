@@ -44,11 +44,17 @@ type WorkerNeed struct {
 	OtherNamespace bool
 }
 
-// NewWorkerNeed returns what a worker must offer to take a DAG-run of dag.
-func NewWorkerNeed(dag *ir.DAG, workerID string, otherNamespace bool) WorkerNeed {
+// NewWorkerNeed returns what a worker must offer to take the DAG-run of dag with
+// status, the stored status that it continues, or nil. A worker that cannot hold
+// steps would run a held one.
+func NewWorkerNeed(dag *ir.DAG, status *ir.DAGRunStatus, workerID string, otherNamespace bool) WorkerNeed {
+	consumers := spec.ConnectionConsumers(dag)
+	if status != nil && slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Hold != nil }) {
+		consumers = append(consumers, spec.ConnectionConsumerHold)
+	}
 	return WorkerNeed{
 		Selector: dag.WorkerSelector, WorkerID: workerID,
-		Consumers: spec.ConnectionConsumers(dag), OtherNamespace: otherNamespace,
+		Consumers: consumers, OtherNamespace: otherNamespace,
 	}
 }
 
@@ -74,6 +80,8 @@ const (
 	NoChatWorker
 	// NoSandboxWorker means that no matching worker can run a sandbox.
 	NoSandboxWorker
+	// NoHoldWorker means that no matching worker keeps held steps from starting.
+	NoHoldWorker
 	// NoNamespaceWorker means that no matching worker runs the DAG-runs of
 	// other namespaces.
 	NoNamespaceWorker
@@ -140,6 +148,8 @@ func (n WorkerNeed) lackedBy(record dispatch.WorkerHeartbeatRecord) WorkerShortf
 			lacked = append(lacked, NoChatWorker)
 		case consumer == spec.ConnectionConsumerSandbox:
 			lacked = append(lacked, NoSandboxWorker)
+		case consumer == spec.ConnectionConsumerHold:
+			lacked = append(lacked, NoHoldWorker)
 		default:
 			lacked = append(lacked, NoConnectionWorker)
 		}
@@ -176,6 +186,8 @@ func RefusedShortfall(err error) WorkerShortfall {
 		return NoChatWorker
 	case strings.Contains(message, "no matching worker can run a sandbox"):
 		return NoSandboxWorker
+	case strings.Contains(message, "no matching worker can hold steps"):
+		return NoHoldWorker
 	case strings.Contains(message, "no workers match the required selector"):
 		return NoMatchingWorker
 	case strings.Contains(message, "no available workers"):
@@ -210,6 +222,13 @@ func (s WorkerShortfall) Conditions(selector map[string]string, checkedAt time.T
 		conditions = ir.NoChatWorkerConditions(checkedAt)
 	case NoSandboxWorker:
 		conditions = ir.NoSandboxWorkerConditions(checkedAt)
+	case NoHoldWorker:
+		conditions = []ir.DAGRunCondition{
+			ir.NewDAGRunCondition(ir.DAGRunConditionRunnable, ir.DAGRunConditionStatusFalse, ir.DAGRunReasonNoMatchingWorker,
+				"The DAG-run cannot continue because one of its steps is on hold, and no healthy matching worker can hold steps. Upgrade the matching workers.", checkedAt),
+			ir.NewDAGRunCondition(ir.DAGRunConditionWorkerReady, ir.DAGRunConditionStatusFalse, ir.DAGRunReasonNoMatchingWorker,
+				"No healthy matching worker can hold steps. Upgrade the matching workers.", checkedAt),
+		}
 	case NoNamespaceWorker:
 		conditions = ir.NoNamespaceWorkerConditions(checkedAt)
 	}
@@ -246,9 +265,10 @@ type Workers struct {
 	OtherNamespace bool
 }
 
-// Need returns what a worker must offer to take a DAG-run of dag.
-func (w *Workers) Need(dag *ir.DAG) WorkerNeed {
-	return NewWorkerNeed(dag, "", w.OtherNamespace)
+// Need returns what a worker must offer to take the DAG-run of dag with status,
+// or nil for a new one.
+func (w *Workers) Need(dag *ir.DAG, status *ir.DAGRunStatus) WorkerNeed {
+	return NewWorkerNeed(dag, status, "", w.OtherNamespace)
 }
 
 // Check returns a NoWorkerError for the first of needs that no worker meets

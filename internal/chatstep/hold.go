@@ -35,14 +35,15 @@ const (
 	errHoldStopping  conflictError = "The run was told to stop."
 	errHoldFinishing conflictError = "The run has nothing left to run now, but has not finished. Try again in a moment."
 	errHoldOldOwner  conflictError = "An older version of Dagu started the run, so its steps cannot be held."
-	errHoldRemote    conflictError = "The run is on a worker, so its steps cannot be held."
+	errHoldWorker    conflictError = "The worker of the run or the coordinator cannot do this: one of them runs an older version of Dagu, or the coordinator is not reachable."
+	errHoldChild     conflictError = "The child run is on a worker, so its steps cannot be held."
 	errHoldAgent     conflictError = "Steps of an agent DAG cannot be held."
 	errHoldHandler   conflictError = "A handler cannot be held."
 )
 
 // runOwner reaches the process of a running DAG-run.
 type runOwner interface {
-	RingRun(ctx context.Context, dagRun ir.DAGRunRef) error
+	RingRun(ctx context.Context, run *ir.DAGRunStatus, cmd dagrun.Command) error
 	ResolveRootStatus(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus
 }
 
@@ -63,6 +64,11 @@ func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Acto
 		},
 		Ring: s.Owner.RingRun,
 		Parked: func(status *ir.DAGRunStatus, cmd dagrun.Command) (bool, error) {
+			// An older coordinator could continue the run on an older worker, which
+			// would start the step.
+			if held && dispatch.IsRemoteWorkerID(status.WorkerID) && s.Owner.RingRun(ctx, status, cmd) != nil {
+				return true, dagrun.ErrCommandUnsupported
+			}
 			result, err := s.applyTo(ctx, target, run.storageRoot, status, holdAction(cmd, held))
 			if errors.Is(err, ErrConflict) && !errors.Is(err, errHoldStarted) {
 				return false, nil
@@ -80,6 +86,8 @@ func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Acto
 	case errors.Is(err, dagrun.ErrCommandPending):
 		s.audit(ctx, target, act, false)
 		return Result{}, ErrPending
+	case errors.Is(err, dagrun.ErrCommandUnsupported) && dispatch.IsRemoteWorkerID(run.Status.WorkerID):
+		return Result{}, errHoldWorker
 	case errors.Is(err, dagrun.ErrCommandUnsupported):
 		return Result{}, errHoldOldOwner
 	case isRefused:
@@ -204,8 +212,8 @@ func (s *Service) findHoldable(ctx context.Context, target Target) (ownedRun, er
 		return run, errHoldHandler
 	case status.Status != ir.Running && status.Status != ir.Waiting:
 		return run, errHoldNotActive
-	case dispatch.IsRemoteWorkerID(status.WorkerID):
-		return run, errHoldRemote
+	case dispatch.IsRemoteWorkerID(status.WorkerID) && run.root != nil:
+		return run, errHoldChild
 	case slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Step.Name == ir.AgentStepName }):
 		return run, errHoldAgent
 	}

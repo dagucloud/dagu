@@ -176,7 +176,7 @@ func (r Resumer) Resume(
 	if err != nil {
 		return false, err
 	}
-	if err := r.checkWorkers(ctx, wait, rootDAG, anyWorker, resumed); err != nil {
+	if err := r.checkWorkers(ctx, wait, rootDAG, rootStatus, anyWorker, resumed); err != nil {
 		return false, err
 	}
 
@@ -223,7 +223,7 @@ func (r Resumer) ResumeAlone(
 	if err != nil {
 		return err
 	}
-	if err := r.checkWorkers(ctx, wait, dag, anyWorker, nil); err != nil {
+	if err := r.checkWorkers(ctx, wait, dag, status, anyWorker, nil); err != nil {
 		return err
 	}
 	options := queue.EnqueueRetryOptions{Processes: r.Processes, Resume: true, RootDAGRun: root}

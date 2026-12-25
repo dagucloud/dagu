@@ -774,10 +774,23 @@ message RunHeartbeatRequest {
   string worker_id = 1;
   string owner_coordinator_id = 2;
   repeated RunningTask running_tasks = 3;
+  // The operations of the commands that running DAG runs of the worker take,
+  // such as "set". A worker that sends none gets cancelled_runs only.
+  repeated string command_ops = 4;
 }
 
 message RunHeartbeatResponse {
   repeated CancelledRun cancelled_runs = 1;
+  // Commands for the running tasks. Each comes again until the coordinator
+  // has saved a status with its answer.
+  repeated RunCommand commands = 2;
+}
+
+// A command for a running DAG run (RFC 046). It can hold the message of a
+// person, so no log may show it.
+message RunCommand {
+  string attempt_key = 1; // The attempt of the running task
+  string json_data = 2;   // JSON-serialized dagrun.Command
 }
 
 // Information about a cancelled DAG run.
@@ -817,6 +830,9 @@ message ReportStatusRequest {
   // ended, from the status that the coordinator holds. A worker that sends
   // false starts it again from its first step.
   bool continues_sub_runs = 7;
+  // The worker answers the commands of a response that refuses its last
+  // status, and sends the status again.
+  bool answers_commands = 8;
   // The attempt after which the worker runs the sub DAG run again, as the
   // reported attempt. Every report of that attempt names it.
   string retries_attempt_id = 9;
@@ -829,6 +845,9 @@ message ReportStatusResponse {
   // The attempt ID of the status the coordinator saved, when accepted.
   // Coordinators that predate it leave it empty.
   string saved_attempt_id = 3;
+  // Set only when the status would park the DAG run but lacks the answers to
+  // these commands. The coordinator saved nothing, and the worker goes on.
+  repeated RunCommand commands = 4;
   // The coordinator stores the attempt of a report that names
   // retries_attempt_id. One that sends false knows a sub DAG run in the
   // process of its caller only by the attempt it stored first.
@@ -966,6 +985,22 @@ message GetDAGRunStatusRequest {
   // the status that a retry sends to a worker does. The caller must hold an
   // attempt of the same root DAG run, by the rule of ConversationCaller.
   bool with_chat_messages = 7;
+  // The operation of a command that the caller added to the control log of the
+  // DAG run. The coordinator then passes the log on to the worker of the run,
+  // and the response tells command_support in place of the status.
+  string command_op = 8;
+}
+
+// Whether a command reaches the worker of a DAG run.
+enum CommandSupport {
+  // The coordinator predates commands.
+  COMMAND_SUPPORT_UNSPECIFIED = 0;
+  // No worker that sends its run heartbeats to this coordinator runs the DAG
+  // run now.
+  COMMAND_SUPPORT_UNKNOWN = 1;
+  COMMAND_SUPPORT_TAKEN = 2;
+  // The worker takes no command with this operation, as an older one.
+  COMMAND_SUPPORT_NOT_TAKEN = 3;
 }
 
 // Response message for getting DAG run status.
@@ -973,6 +1008,7 @@ message GetDAGRunStatusResponse {
   bool found = 1;                   // Whether the DAG run was found
   DAGRunStatusProto status = 2;     // The status (only set if found)
   string error = 3;                 // Error message if any
+  CommandSupport command_support = 4; // The reply to command_op
 }
 
 // Request message for cancelling a DAG run.

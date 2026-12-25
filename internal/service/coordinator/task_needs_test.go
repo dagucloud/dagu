@@ -9,6 +9,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -44,6 +46,26 @@ func TestTaskNeedsLoadsWhatAdmissionAccepts(t *testing.T) {
 			consumers := loadTaskNeeds(t.Context(), task).connectionConsumers
 			assert.Equal(t, want, slices.Contains(consumers, spec.ConnectionConsumerAgentRun), name)
 		}
+	}
+}
+
+// A run that continues with a step on hold goes only to a worker that keeps the
+// step from starting.
+func TestTaskNeedsHold(t *testing.T) {
+	t.Parallel()
+
+	for _, held := range []bool{false, true} {
+		node := &ir.Node{Step: ir.Step{Name: "deploy"}}
+		if held {
+			node.Hold = &ir.StepHold{By: "alice"}
+		}
+		previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{Nodes: []*ir.Node{node}})
+		require.NoError(t, err)
+		needs := loadTaskNeeds(t.Context(), &coordinatorv1.Task{
+			Target: "needs", Definition: "steps:\n  - id: deploy\n    run: make\n", PreviousStatus: previous,
+		})
+		assert.Equal(t, held, !needs.metByRecord(dispatch.WorkerHeartbeatRecord{}))
+		assert.True(t, needs.metByRecord(dispatch.WorkerHeartbeatRecord{ConnectionConsumers: spec.SupportedConnectionConsumers()}))
 	}
 }
 

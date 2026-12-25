@@ -91,7 +91,7 @@ type processRepository interface {
 
 // runOwner reaches the process of a running DAG-run.
 type runOwner interface {
-	RingRun(ctx context.Context, dagRun ir.DAGRunRef) error
+	RingRun(ctx context.Context, run *ir.DAGRunStatus, cmd dagrun.Command) error
 	ResolveRootStatus(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus
 }
 

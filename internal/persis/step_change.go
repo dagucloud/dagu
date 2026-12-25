@@ -38,8 +38,8 @@ type StepChange struct {
 	Find func(ctx context.Context) (StepRun, error)
 	// Command returns the command that changes the step of run.
 	Command func(run StepRun) (dagrun.Command, error)
-	// Ring makes the process of a running run read its control log.
-	Ring func(ctx context.Context, run ir.DAGRunRef) error
+	// Ring makes the process of a running run read its control log, which holds cmd.
+	Ring func(ctx context.Context, run *ir.DAGRunStatus, cmd dagrun.Command) error
 	// Parked applies cmd to the waiting run of status. It returns false when the
 	// run has changed since.
 	Parked func(status *ir.DAGRunStatus, cmd dagrun.Command) (done bool, err error)
@@ -80,7 +80,7 @@ func (r *DAGRunRepository) ChangeStep(ctx context.Context, c StepChange) error {
 			}
 			refused.Reason = dagrun.RefusedStale
 		case ir.Running:
-			answer, err := r.SubmitStepCommand(ctx, owner.Attempt, cmd, func() error { return c.Ring(ctx, owner.Status.DAGRun()) })
+			answer, err := r.SubmitStepCommand(ctx, owner.Attempt, cmd, func() error { return c.Ring(ctx, owner.Status, cmd) })
 			switch {
 			case answer.Verdict != ir.CommandApplied && run.Owner != nil && isAnswered(ctx, run.Attempt, cmd):
 				// The owner changed the run, but could not save its own answer.

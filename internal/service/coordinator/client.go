@@ -1835,6 +1835,72 @@ func (cli *clientImpl) readDAGRunStatus(ctx context.Context, scope dispatch.Name
 	return result, nil
 }
 
+// ringTimeout is how long one coordinator has to answer a ring, so that one that is
+// down does not hold up the sender of a command.
+const ringTimeout = 2 * time.Second
+
+// RingRun tells the coordinators of c that the control log of dagRun, a root DAG-run on
+// a worker, holds a command with the operation op. The worker gets it with its next run
+// heartbeat. The error is dagrun.ErrCommandUnsupported when the worker or its
+// coordinator takes no such command.
+func RingRun(ctx context.Context, c Client, dagRun ir.DAGRunRef, op string) error {
+	var scope dispatch.NamespaceScope
+	if scoped, ok := c.(*namespaceClient); ok {
+		c, scope = scoped.Client, scoped.scope
+	}
+	cli, ok := c.(*clientImpl)
+	if !ok {
+		return dagrun.ErrCommandUnsupported
+	}
+	return cli.ringRun(ctx, scope, dagRun, op)
+}
+
+func (cli *clientImpl) ringRun(ctx context.Context, scope dispatch.NamespaceScope, dagRun ir.DAGRunRef, op string) error {
+	members, err := cli.getCoordinatorMembers(ctx)
+	if err != nil {
+		return err
+	}
+	if members, err = cli.namespaceMembers(members, scope); err != nil {
+		return err
+	}
+	req := &coordinatorv1.GetDAGRunStatusRequest{
+		DagName: dagRun.Name, DagRunId: dagRun.ID, Namespace: convert.NamespaceScopeToProto(scope), CommandOp: op,
+	}
+	// Each coordinator can be the one that gets the heartbeats of the run.
+	var failure error
+	var taken, refused bool
+	for _, member := range members {
+		callCtx, cancel := context.WithTimeout(ctx, ringTimeout)
+		var resp *coordinatorv1.GetDAGRunStatusResponse
+		err := cli.callMember(callCtx, member, func(ctx context.Context, client *client) (err error) {
+			resp, err = client.client.GetDAGRunStatus(ctx, req)
+			return err
+		})
+		cancel()
+		if err != nil {
+			failure = moreTelling(failure, err)
+			continue
+		}
+		switch resp.GetCommandSupport() {
+		case coordinatorv1.CommandSupport_COMMAND_SUPPORT_TAKEN:
+			taken = true
+		case coordinatorv1.CommandSupport_COMMAND_SUPPORT_UNKNOWN:
+		case coordinatorv1.CommandSupport_COMMAND_SUPPORT_UNSPECIFIED, coordinatorv1.CommandSupport_COMMAND_SUPPORT_NOT_TAKEN:
+			refused = true
+		}
+	}
+	switch {
+	case taken:
+		return nil
+	case failure != nil:
+		// The one that did not answer may have passed the command on already.
+		return fmt.Errorf("ring the DAG-run: %w", failure)
+	case refused:
+		return dagrun.ErrCommandUnsupported
+	}
+	return nil
+}
+
 // GetDAG retrieves a DAG definition (raw YAML spec) from the coordinator's DAG store.
 func (cli *clientImpl) GetDAG(ctx context.Context, name string) (string, error) {
 	return cli.getDAG(ctx, dispatch.NamespaceScope{}, nil, name)
