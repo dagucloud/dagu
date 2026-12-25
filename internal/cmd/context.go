@@ -245,7 +245,8 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		contextStoreWarning error
 	)
 
-	if opensNoState(commandName) {
+	noState := opensNoState(commandName)
+	if noState {
 		if err := requireLocalContext(cmd, cfg); err != nil {
 			return nil, err
 		}
@@ -313,7 +314,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	}
 
 	// Before anything creates or migrates state.
-	if opensNoState(commandName) {
+	if noState {
 		return &Context{
 			Context:      ctx,
 			Command:      cmd,
