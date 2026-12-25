@@ -313,7 +313,7 @@ function SandboxView({
           </div>
         </div>
         {sandbox && (rights.stop || rights.delete) && (
-          <div className="flex flex-col items-end gap-1">
+          <div className="flex flex-col items-start gap-1 sm:items-end">
             <div className="flex gap-2">
               {rights.stop && (
                 <Button

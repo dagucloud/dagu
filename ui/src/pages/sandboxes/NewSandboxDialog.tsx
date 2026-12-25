@@ -91,7 +91,7 @@ export function NewSandboxDialog({
   return (
     <Dialog open onOpenChange={(next) => !next && onClose()}>
       <DialogContent className="sm:max-w-lg">
-        <form onSubmit={submit} className="space-y-4" noValidate>
+        <form onSubmit={submit} className="min-w-0 space-y-4" noValidate>
           <DialogHeader>
             <DialogTitle>{ts('New sandbox')}</DialogTitle>
             <DialogDescription>
@@ -165,7 +165,7 @@ export function NewSandboxDialog({
             <div className="space-y-1.5">
               <Label>{ts('Namespace')}</Label>
               <Select value={namespace} onValueChange={setNamespace}>
-                <SelectTrigger aria-label={ts('Namespace')}>
+                <SelectTrigger aria-label={ts('Namespace')} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
