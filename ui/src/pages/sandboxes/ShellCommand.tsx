@@ -4,24 +4,26 @@
 import React from 'react';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { useI18n } from '@/i18n/I18nProvider';
+import { shellQuote } from '@/lib/shellQuote';
 import type { TerminalBlock } from './access';
 import { CopyableBlock } from './CopyableBlock';
 
 /**
  * The command that opens a shell in the sandbox name of namespace, and
  * makes it from image if there is none. namespace is empty while
- * namespaces are off, and image for the default one.
+ * namespaces are off, and image for the default one. Each value stays one
+ * word of the command, whatever it holds.
  */
 export function shellCommand(
   name: string,
   namespace: string,
   image = ''
 ): string {
-  const flags = [
-    namespace && `--namespace ${namespace}`,
-    image && `--image ${image}`,
-  ].filter(Boolean);
-  return ['dagu sandbox shell', ...flags, name].join(' ');
+  const words = ['dagu', 'sandbox', 'shell'];
+  if (namespace) words.push('--namespace', namespace);
+  if (image) words.push('--image', image);
+  words.push(name);
+  return words.map(shellQuote).join(' ');
 }
 
 /**
