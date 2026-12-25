@@ -119,6 +119,25 @@ func listedSandboxes(t *testing.T, server test.Server, token string) []api.Sandb
 	return list.Sandboxes
 }
 
+// A server without a sandbox host answers no sandbox endpoint, and its API
+// document lists none.
+func TestSandboxes_NoHost(t *testing.T) {
+	t.Parallel()
+	server := setupBuiltinAuthServerWith(t)
+	token := getAdminToken(t, server)
+
+	server.Client().Get("/api/v1/sandboxes").WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
+
+	resp := server.Client().Get("/api/v1/openapi.json").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
+	var doc struct {
+		Paths map[string]any `json:"paths"`
+	}
+	resp.Unmarshal(t, &doc)
+	assert.NotContains(t, doc.Paths, "/sandboxes")
+	assert.NotContains(t, doc.Paths, "/sandboxes/check")
+}
+
 // The list shows each sandbox, by name, the host check says what is missing
 // and how to add it, a viewer may only look, an operator may stop, and only
 // an admin may delete. A sandbox in use or missing refuses either, and no
