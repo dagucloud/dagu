@@ -47,6 +47,8 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
   wait. Only a retry runs a failed or aborted step again. `dagu release` continues the run in the
   foreground, or leaves it to the scheduler when the queue of the DAG is configured.
 - The step that called a child run waits while a step of that child run is on hold.
+- A step of a child run that waits is held and released at once, also while the root run runs another
+  step. A release continues the child run and the steps that called it, and nothing else.
 - When the run ends all the same, as after a stop, a step that was `on_hold` is `aborted`. A step
   that an earlier step keeps from running is `aborted` or `skipped`, held or not. Both keep the
   hold.
@@ -71,6 +73,9 @@ The command fails with one sentence, and changes nothing, for:
 - a run that is queued or has ended, or that is being stopped. The hold of an ended run can only
   be removed by a retry of the step, or by a release once a retry of the run is running
 - a handler, a step of an agent DAG, and a run on a worker
+- a step of a child run that waits while its root run runs another step, if a call above it repeats
+  or has `nodes`, if an agent or a handler called it, if the root run is on a worker, or if a later
+  step has used the result of the call. Once the root run waits too, it is not refused
 - a run that an older version of Dagu started and that still runs
 
 A step on hold has not started, so an approval, a push back, a chat message, and the completion of a

@@ -447,7 +447,7 @@ Approvals remain saved if resume admission fails. The approval endpoint returns 
 
 A chat step's gate opens when its chat ends; see Chat Steps, ask_user, And Conversations.
 
-Child approvals and agent interaction responses resume by the same rule. A child run that waits while its root still runs takes a decision only once the root waits too.
+Child approvals and agent interaction responses resume by the same rule. While the root runs another step, a child run that waits takes a decision at once and goes on, unless a call above it repeats or has `nodes`, an agent or a handler called it, or the root is on a worker. A chat message or an agent answer is taken only once the root waits too.
 
 ## human.task
 
@@ -2583,7 +2583,7 @@ dagu hold    --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-fi
 dagu release --run-id=<run-id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
 ```
 
-The run must be running or waiting. The status of the step is `on_hold` once the run reaches it. The steps after it wait, and other steps go on. When nothing else is left to do, the run waits without a process, and `dagu release` continues it in the foreground, or leaves it to the scheduler when its queue is configured. Failed and aborted steps of other branches do not run again; a retry runs them. A release before the run reaches the step leaves no trace. A retry of the run or of an earlier step, automatic or manual, keeps the hold. A retry of the held step itself removes it and runs the step. Refused with one sentence: a step that has started, a run that has ended, a handler, a step of an agent DAG, and a run on a worker. The same is **Hold** and **Release** on a step in the UI, and `PUT /dag-runs/{name}/{dagRunId}/steps/{stepName}/hold` with `{"hold": true}` or `{"hold": false}` over REST. MCP has no action for it; `dagu_read target=run` shows `hold` on a held step.
+The run must be running or waiting. The status of the step is `on_hold` once the run reaches it. The steps after it wait, and other steps go on. When nothing else is left to do, the run waits without a process, and `dagu release` continues it in the foreground, or leaves it to the scheduler when its queue is configured. Failed and aborted steps of other branches do not run again; a retry runs them. A release before the run reaches the step leaves no trace. A retry of the run or of an earlier step, automatic or manual, keeps the hold. A retry of the held step itself removes it and runs the step. Refused with one sentence: a step that has started, a run that has ended, a handler, a step of an agent DAG, a run on a worker, and, while the root runs another step, a waiting child run below a call that repeats or has `nodes`. The same is **Hold** and **Release** on a step in the UI, and `PUT /dag-runs/{name}/{dagRunId}/steps/{stepName}/hold` with `{"hold": true}` or `{"hold": false}` over REST. MCP has no action for it; `dagu_read target=run` shows `hold` on a held step.
 
 ### dagu human-task complete
 

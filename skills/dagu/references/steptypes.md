@@ -212,7 +212,7 @@ Approvals remain saved if resume admission fails. The approval endpoint returns 
 
 A chat step's gate opens when its chat ends; see Chat Steps, ask_user, And Conversations.
 
-Child approvals and agent interaction responses resume by the same rule. A child run that waits while its root still runs takes a decision only once the root waits too.
+Child approvals and agent interaction responses resume by the same rule. While the root runs another step, a child run that waits takes a decision at once and goes on, unless a call above it repeats or has `nodes`, an agent or a handler called it, or the root is on a worker. A chat message or an agent answer is taken only once the root waits too.
 
 ## human.task
 
