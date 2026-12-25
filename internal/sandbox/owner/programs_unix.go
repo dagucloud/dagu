@@ -131,9 +131,7 @@ func programsFix(exe, build string, p programs, method upgrade.InstallMethod) st
 		return "Install the package of Dagu again with them: sudo apt-get install --reinstall dagu"
 	case upgrade.InstallMethodDnf:
 		return "Install the package of Dagu again with them: sudo dnf reinstall dagu"
-	case upgrade.InstallMethodContainer:
-		return "Pull the image of this release of Dagu again, which carries them."
-	case upgrade.InstallMethodSnap, upgrade.InstallMethodGoInstall:
+	case upgrade.InstallMethodSnap, upgrade.InstallMethodGoInstall, upgrade.InstallMethodContainer:
 		return "This install of Dagu does not carry them. Install Dagu with the installer script, which does:\n" + installCommand
 	case upgrade.InstallMethodBinary, upgrade.InstallMethodUnknown:
 		// The installer script, or a release archive.

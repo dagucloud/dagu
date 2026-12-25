@@ -67,8 +67,8 @@ func (h *heldCopy) check() error {
 	return err
 }
 
-// newKind returns the kind of the sandboxes in the folder host.
-func newKind(host string) (kind, error) {
+// systemKind returns the kind of the sandboxes in the folder host.
+func systemKind(host string) (kind, error) {
 	programs, err := gvisor.FindPrograms()
 	if err != nil {
 		return nil, err

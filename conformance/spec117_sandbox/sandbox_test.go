@@ -228,9 +228,9 @@ func TestSandboxCommandsNone(t *testing.T) {
 
 // On an install of Dagu that does not carry the programs of sandboxes, here
 // the npm package, dagu sandbox check says that the install lacks them and
-// how to get them, and exits with 1. The fix for npm depends neither on
-// whether the build of dagu pins the programs nor on whether it runs in a
-// container, so it is the same for every build that the test runs.
+// how to get them, and exits with 1. The fix for npm does not depend on
+// whether the build of dagu pins the programs, so it is the same for every
+// build that the test runs.
 func TestSandboxCheckLacking(t *testing.T) {
 	t.Parallel()
 

@@ -60,7 +60,7 @@ type vmKind struct {
 	programs vm.Programs
 }
 
-func newKind(string) (kind, error) {
+func systemKind(string) (kind, error) {
 	if self.err != nil {
 		return nil, self.err
 	}

@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
 // kind is what differs between the kinds of sandboxes: gVisor on Linux,
@@ -36,6 +38,22 @@ type kind interface {
 	// since an upgrade can replace those beside dagu while an owner of the
 	// release before runs.
 	start(ctx context.Context, cfg machineConfig) (machine, error)
+}
+
+// errInContainer is the error of each sandbox of a Dagu in a container.
+var errInContainer = &sandbox.HostError{Missing: []sandbox.Need{{
+	What: "Dagu runs in a container, where no sandbox runs, whatever the container allows.",
+	Fix:  "Run the sandboxed steps with Dagu installed on a Linux host or a Mac, as the server or as a worker.",
+}}}
+
+// newKind returns the kind of the sandboxes in the folder host. A Dagu in a
+// container has none, whatever the container allows (Spec 117, "Hosts"), so
+// newKind then looks at nothing else.
+func newKind(host string) (kind, error) {
+	if upgrade.RunningInContainer() {
+		return nil, errInContainer
+	}
+	return systemKind(host)
 }
 
 // machineConfig describes a sandbox to start.
