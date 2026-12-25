@@ -379,21 +379,26 @@ func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
 // A session of a child resumes the root, which takes the outcome of the child.
 // It is refused while the root runs on a worker, which takes no commands, except
 // that a root about to wait on the child gets a moment to. A child whose root
-// has ended resumes alone. All of it holds for a child on a worker too.
+// has ended resumes alone. All of it holds for a child on a worker too. A step
+// that has ended restarts only once neither its run nor the root runs.
 func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 	t.Parallel()
 	const rootRun, childRun = "root-run", "child-run"
 	for name, tc := range map[string]struct {
 		root      ir.Status
+		child     ir.Status // Of a child whose step has ended.
 		workerID  string
 		childEnds time.Duration // How long ago the child started to wait.
 		rootWaits bool          // The root starts to wait during the restart.
 		resumed   string        // The DAG-run that resumes, or "" when refused.
+		refusal   string
 	}{
 		"RootRuns":              {root: ir.Running, childEnds: time.Hour},
 		"RootOfDispatchedChild": {root: ir.Running, childEnds: time.Hour, workerID: "worker-1"},
 		"RootAboutToWait":       {root: ir.Running, workerID: "worker-1", rootWaits: true, resumed: rootRun},
 		"RootHasEnded":          {root: ir.Failed, resumed: childRun},
+		"EndedStepRootRuns":     {root: ir.Running, child: ir.Failed, childEnds: time.Hour, refusal: "The root DAG-run is still working"},
+		"EndedStepRunRuns":      {root: ir.Running, child: ir.Running, refusal: "DAG-run is still running"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -406,7 +411,12 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 				status.Nodes[0].AgentSession = &ir.AgentSession{
 					Provider: computerhost.AgentProvider, Generation: 1, State: ir.AgentSessionWaiting,
 				}
+				if tc.child != ir.NotStarted {
+					status.Status, status.Nodes[0].Status = tc.child, ir.NodeFailed
+				}
 			})
+			before, err := fixture.childAttempt.ReadStatusUncached(t.Context())
+			require.NoError(t, err)
 			recorder := &retryCoordinatorRecorder{}
 			cfg := &config.Config{}
 			a := &API{
@@ -425,18 +435,19 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 				})
 			}
 
-			_, err := a.restartAgentSession(t.Context(), fixture.root, fixture.childID, "gate")
+			_, err = a.restartAgentSession(t.Context(), fixture.root, fixture.childID, "gate")
 			parked.Wait()
 
 			if tc.resumed == "" {
 				var apiErr *Error
 				require.ErrorAs(t, err, &apiErr)
 				assert.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+				assert.Contains(t, apiErr.Message, tc.refusal)
 				assert.Empty(t, recorder.dispatched)
 				child, err := fixture.childAttempt.ReadStatusUncached(t.Context())
 				require.NoError(t, err)
-				assert.Equal(t, ir.Waiting, child.Status)
-				assert.Equal(t, ir.NodeWaiting, child.Nodes[0].Status)
+				assert.Equal(t, before.Status, child.Status)
+				assert.Equal(t, before.Nodes[0].Status, child.Nodes[0].Status)
 				assert.Equal(t, 1, child.Nodes[0].AgentSession.Generation)
 				return
 			}
