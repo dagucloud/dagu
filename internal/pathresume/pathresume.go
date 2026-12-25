@@ -146,7 +146,7 @@ func (r Resumer) Resume(
 	if rootStatus.Status != ir.Waiting {
 		return false, ErrRootNotWaiting
 	}
-	resolved, subStatus, err := r.Repository.ResolveRetryPath(ctx, root, subDAGRunID, stepName)
+	resolved, subStatus, err := r.Repository.ResolveResumePath(ctx, root, subDAGRunID, stepName)
 	if errors.Is(err, dagrun.ErrInvalidRetryPath) || errors.Is(err, dagrun.ErrRepeatingStepTarget) {
 		return false, nil
 	}
