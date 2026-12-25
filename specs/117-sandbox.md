@@ -545,6 +545,10 @@ with its own configuration, as this spec says for the host of the server.
   namespace of the server. A sandboxed step of a run of another namespace than
   the default one fails before its command when its coordinator does not give
   the name of the namespace, as one of an older release, and uses no sandbox.
+- When the sandbox of a step on a worker does not open, or does not make the
+  command of the step, the error names the worker on whose host the sandbox
+  is. A command of `dagu sandbox` that the error gives, and the host that it
+  names, are those of the worker.
 - A sandbox of a DAG run on a worker ends with the run there, also when the
   server stops the run, when the worker stops or is killed, and when the worker
   loses its coordinator. A retry that runs on another worker starts with a new

@@ -88,8 +88,10 @@ type Sandbox struct {
 
 // Open opens the sandbox of the step of ctx, its own or the DAG's, for one
 // attempt of the step. The working directory of the step must exist. log
-// gets the lines of the step's log about the sandbox.
-func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
+// gets the lines of the step's log about the sandbox. An error of a run on a
+// worker names the worker.
+func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
+	defer func() { err = onWorker(runtime.GetDAGContext(ctx), err) }()
 	cfg := config.GetConfig(ctx)
 	if !cfg.SandboxEnabled {
 		return nil, errOff
@@ -146,7 +148,14 @@ func Open(ctx context.Context, log io.Writer) (*Sandbox, error) {
 // Command returns a command of the sandbox that runs args in the working
 // directory of the step, with its variables. Besides the paths that every
 // command of the step sees, it shares extra, at absolute paths of the host.
-func (s *Sandbox) Command(ctx context.Context, extra []owner.Share, args []string) (*guest.Cmd, error) {
+// An error of a run on a worker names the worker.
+func (s *Sandbox) Command(ctx context.Context, extra []owner.Share, args []string) (_ *guest.Cmd, err error) {
+	defer func() { err = onWorker(s.run, err) }()
+	return s.command(ctx, extra, args)
+}
+
+// command is Command, whose error does not name the worker.
+func (s *Sandbox) command(ctx context.Context, extra []owner.Share, args []string) (*guest.Cmd, error) {
 	if err := makeExcluded(s.folders, s.dir, s.exclude); err != nil {
 		return nil, err
 	}
@@ -199,9 +208,11 @@ func (s *Sandbox) Worker() string {
 // step finds it in its PATH, and otherwise the path of the build of
 // release for the sandbox, which Dagu downloads once for the host and adds
 // to the sandbox read-only for the later commands of the step. Without a
-// build, the step needs the CLI in the sandbox, and the error says so.
-func (s *Sandbox) AgentCLI(ctx context.Context, binary string, release *agentcli.Release) (string, error) {
-	cmd, err := s.Command(ctx, nil, []string{binary})
+// build, the step needs the CLI in the sandbox, and the error says so. An
+// error of a run on a worker names the worker.
+func (s *Sandbox) AgentCLI(ctx context.Context, binary string, release *agentcli.Release) (_ string, err error) {
+	defer func() { err = onWorker(s.run, err) }()
+	cmd, err := s.command(ctx, nil, []string{binary})
 	if err != nil {
 		return "", err
 	}
@@ -591,6 +602,17 @@ func sandboxNamespace(ctx context.Context) (owner.Namespace, error) {
 		return owner.Namespace{}, fmt.Errorf("look up namespace %s in the registry of this host: %w", ns.Name, err)
 	}
 	return ns, nil
+}
+
+// onWorker returns err, an error of the sandbox of a step of the run of
+// rCtx, with the worker on whose host the sandbox is for a run on a worker.
+// The error shows where the run is, and can name this host and commands
+// that act on it.
+func onWorker(rCtx runtime.Context, err error) error {
+	if err == nil || !dispatch.IsRemoteWorkerID(rCtx.WorkerID) {
+		return err
+	}
+	return fmt.Errorf("on the host of the worker %s: %w", rCtx.WorkerID, err)
 }
 
 // loginFor returns the login for the registry of ref, which docker steps use

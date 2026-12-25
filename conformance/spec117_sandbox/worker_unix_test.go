@@ -30,6 +30,17 @@ steps:
     run: %q
 `
 
+// otherImageDAG is a DAG whose step runs on the worker of
+// TestSandboxOnWorker in the named sandbox tools, which was made from
+// another image.
+const otherImageDAG = `worker_selector:
+  spec117: "true"
+sandbox: { name: tools, image: mirror.gcr.io/library/alpine:3.21 }
+steps:
+  - id: use
+    run: "true"
+`
+
 // signInDAG is a DAG whose harness.run step runs on the worker of
 // TestSandboxOnWorker, in the named sandbox tools and the working directory
 // %q, the CLI of claude in the folder %q.
@@ -57,9 +68,10 @@ exit 1
 // experimental_sandbox off on the coordinator. A later run uses the same
 // sandbox, and a run of the default namespace a sandbox of the same name
 // of its own. A CLI without a sign-in names the shell that signs it in and
-// the worker on whose host it runs. The commands on the worker's host reach
-// the sandbox by the name of the namespace, which the worker's registry
-// does not hold (Spec 117, "Workers").
+// the worker on whose host it runs, and so does the error of a sandbox made
+// from another image. The commands on the worker's host reach the sandbox by
+// the name of the namespace, which the worker's registry does not hold (Spec
+// 117, "Workers").
 func TestSandboxOnWorker(t *testing.T) {
 	t.Parallel()
 
@@ -75,6 +87,7 @@ func TestSandboxOnWorker(t *testing.T) {
 	require.NoError(t, os.MkdirAll(stubs, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(stubs, "claude"), []byte(signedOutClaude), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(namespaces, "team", "sign-in.yaml"), fmt.Appendf(nil, signInDAG, work, stubs), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(namespaces, "team", "other-image.yaml"), []byte(otherImageDAG), 0o600))
 	workerEnv := startSandboxWorker(t, server)
 
 	look := filepath.Join(t.TempDir(), "look.yaml")
@@ -100,6 +113,10 @@ func TestSandboxOnWorker(t *testing.T) {
 	signIn := run(1, "--namespace", "team", "sign-in")
 	require.Equal(t, "failed", signIn.Status)
 	require.Contains(t, signIn.Error, `sign it in with "dagu sandbox shell --namespace team tools -- claude" on the host of the worker spec117-worker`)
+	otherImage := run(1, "--namespace", "team", "other-image")
+	require.Equal(t, "failed", otherImage.Status)
+	require.Contains(t, otherImage.Error, "on the host of the worker spec117-worker: the sandbox tools was made from the image "+alpine)
+	require.Contains(t, otherImage.Error, `"dagu sandbox rm --namespace team tools" deletes it`)
 
 	ls := server.dagu.RunWithEnv(workerEnv, "sandbox", "ls", "--json")
 	ls.ExpectExitCode(0)

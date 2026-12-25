@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -226,6 +228,17 @@ func TestSandboxNamespace(t *testing.T) {
 		require.NoError(t, err, name)
 		assert.Equal(t, tc.want, got, name)
 	}
+}
+
+// An error of the sandbox of a run on a worker names the worker, on whose
+// host the commands and the host that it names are.
+func TestOpenOnWorker(t *testing.T) {
+	ctx := config.WithConfig(context.Background(), &config.Config{})
+	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "build"}, "run-1", "", runtime.WithWorkerID("gpu-1"))
+
+	_, err := Open(ctx, io.Discard)
+	require.ErrorIs(t, err, errOff)
+	assert.EqualError(t, err, "on the host of the worker gpu-1: "+errOff.Error())
 }
 
 // The log names each refused destination once, and at most
