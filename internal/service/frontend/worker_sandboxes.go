@@ -17,8 +17,6 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/grpc/status"
 
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
@@ -38,12 +36,12 @@ type workerSandboxes struct {
 
 var _ apiv1.WorkerSandboxes = workerSandboxes{}
 
-// Hosts returns the hosts of the workers that report one, by name.
+// Hosts returns the hosts of the workers that report one, by name: none
+// while no coordinator runs. When some coordinators do not list their
+// workers, it returns the hosts of the others, with an error that says
+// why.
 func (w workerSandboxes) Hosts(ctx context.Context) ([]apiv1.WorkerSandboxHost, error) {
 	workers, err := w.workers(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var hosts []apiv1.WorkerSandboxHost
 	for _, worker := range workers {
 		report := worker.GetSandboxHost()
@@ -65,7 +63,7 @@ func (w workerSandboxes) Hosts(ctx context.Context) ([]apiv1.WorkerSandboxHost, 
 	slices.SortFunc(hosts, func(x, y apiv1.WorkerSandboxHost) int {
 		return cmp.Or(cmp.Compare(x.Name, y.Name), cmp.Compare(x.ID, y.ID))
 	})
-	return hosts, nil
+	return hosts, err
 }
 
 // Host returns the sandboxes of the host whose folder has the ID id.
@@ -81,9 +79,6 @@ func (w workerSandboxes) Host(ctx context.Context, id string) (apiv1.SandboxHost
 // through its connected worker with the latest heartbeat.
 func (w workerSandboxes) host(ctx context.Context, id string) (*workerSandboxHost, error) {
 	workers, err := w.workers(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var name string
 	var picked *coordinatorv1.WorkerInfo
 	for _, worker := range workers {
@@ -96,26 +91,28 @@ func (w workerSandboxes) host(ctx context.Context, id string) (*workerSandboxHos
 		}
 	}
 	switch {
+	case picked != nil:
+		return &workerSandboxHost{coordinator: w.coordinator, worker: picked.GetWorkerId()}, nil
+	case err != nil:
+		// A coordinator that did not list its workers may hold one of the
+		// host.
+		return nil, fmt.Errorf("%w: %w", apiv1.ErrSandboxCallFailed, err)
 	case name == "":
 		return nil, fmt.Errorf("%w %q", apiv1.ErrSandboxHostNotFound, id)
-	case picked == nil:
-		return nil, fmt.Errorf("%w: %s", apiv1.ErrSandboxHostOffline, name)
 	}
-	return &workerSandboxHost{coordinator: w.coordinator, id: id, worker: picked.GetWorkerId()}, nil
+	return nil, fmt.Errorf("%w: %s", apiv1.ErrSandboxHostOffline, name)
 }
 
-// workers returns the workers, ordered by ID, of the coordinators that
-// answer: one that does not answer leaves out its workers alone.
+// workers returns the workers, ordered by ID, that the coordinators list:
+// none while no coordinator runs. When some coordinators do not list
+// theirs, it returns those of the others, with an error that says why.
 func (w workerSandboxes) workers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error) {
 	workers, err := w.coordinator.GetWorkers(ctx)
-	if err != nil {
-		if !errors.Is(err, coordinator.ErrPartialWorkers) {
-			return nil, err
-		}
-		logger.Warn(ctx, "Some coordinators did not list their workers, whose sandboxes the server then leaves out", tag.Error(err))
+	if errors.Is(err, coordinator.ErrNoCoordinators) {
+		return nil, nil
 	}
 	slices.SortFunc(workers, func(x, y *coordinatorv1.WorkerInfo) int { return cmp.Compare(x.GetWorkerId(), y.GetWorkerId()) })
-	return workers, nil
+	return workers, err
 }
 
 // workerConnected reports whether a worker sent a heartbeat lately enough

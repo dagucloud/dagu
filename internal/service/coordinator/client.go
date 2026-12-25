@@ -55,7 +55,8 @@ type Client interface {
 
 	// GetWorkers retrieves the list of workers from the coordinator. When
 	// some coordinators answer and others fail, it returns their workers
-	// with an error that wraps ErrPartialWorkers.
+	// with an error that wraps ErrPartialWorkers. It fails with
+	// ErrNoCoordinators while no coordinator runs.
 	GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error)
 
 	// Heartbeat sends a heartbeat to the coordinator and returns the response
@@ -1260,15 +1261,20 @@ func (cli *clientImpl) recordSuccess(ctx context.Context) {
 	}
 }
 
+// ErrNoCoordinators is the error of a call while the service registry
+// holds no coordinator, as when none runs.
+var ErrNoCoordinators = errors.New("no coordinators available")
+
 // getCoordinatorMembers discovers available coordinators from the service registry.
-// Returns an error if discovery fails or no coordinators are available.
+// Returns an error if discovery fails, and ErrNoCoordinators if no coordinators
+// are available.
 func (cli *clientImpl) getCoordinatorMembers(ctx context.Context) ([]serviceregistry.HostInfo, error) {
 	members, err := cli.registry.GetServiceMembers(ctx, serviceregistry.ServiceNameCoordinator)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover coordinators: %w", err)
 	}
 	if len(members) == 0 {
-		return nil, fmt.Errorf("no coordinators available")
+		return nil, ErrNoCoordinators
 	}
 	return sortCoordinatorMembers(members), nil
 }

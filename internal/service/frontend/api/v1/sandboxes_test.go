@@ -367,21 +367,27 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	}, audited)
 }
 
-// fakeWorkerSandboxes has the hosts of hosts, each with the sandboxes of
-// host by its ID, and with the worker worker-of-<ID>. A call to the host of
-// the ID silent fails as one that no worker takes.
+// fakeWorkerSandboxes has the hosts of hosts, which it lists with the
+// error unread, each with the sandboxes of host by its ID, and with the
+// worker worker-of-<ID>. A call to the host of the ID silent fails as one
+// that no worker takes, and to that of offline as one whose workers are not
+// connected.
 type fakeWorkerSandboxes struct {
-	hosts []localapi.WorkerSandboxHost
-	host  map[string]localapi.SandboxHost
+	hosts  []localapi.WorkerSandboxHost
+	unread error
+	host   map[string]localapi.SandboxHost
 }
 
 func (w fakeWorkerSandboxes) Hosts(context.Context) ([]localapi.WorkerSandboxHost, error) {
-	return w.hosts, nil
+	return w.hosts, w.unread
 }
 
 func (w fakeWorkerSandboxes) Host(_ context.Context, id string) (localapi.SandboxHost, string, error) {
-	if id == "silent" {
+	switch id {
+	case "silent":
 		return nil, "", fmt.Errorf("the worker worker-of-silent: %w", coordinator.ErrSandboxCallNotTaken)
+	case "offline":
+		return nil, "", fmt.Errorf("%w: offline-1", localapi.ErrSandboxHostOffline)
 	}
 	host, ok := w.host[id]
 	if !ok {
@@ -404,8 +410,9 @@ func (lostAnswerHost) Delete(context.Context, owner.Namespace, string) error {
 // worker holds shows by its ID, only to a caller who sees every namespace,
 // and is never called deleted. Stops and deletions on a worker keep the
 // error of the worker, and the audit log names the host and the worker. A
-// worker that does not answer, an answer that is lost, and a host that no
-// worker reports each fail as such.
+// worker that does not answer, a host whose workers are not connected, an
+// answer that is lost, and a host that no worker reports each fail as
+// such.
 func TestSandboxes_Workers(t *testing.T) {
 	t.Parallel()
 	server := newFakeSandboxHost()
@@ -485,6 +492,7 @@ func TestSandboxes_Workers(t *testing.T) {
 
 	srv.Client().Get("/api/v1/sandboxes?host=silent").WithBearerToken(admin).ExpectStatus(http.StatusGatewayTimeout).Send(t)
 	srv.Client().Get("/api/v1/sandboxes/check?host=silent").WithBearerToken(admin).ExpectStatus(http.StatusGatewayTimeout).Send(t)
+	srv.Client().Get("/api/v1/sandboxes?host=offline").WithBearerToken(admin).ExpectStatus(http.StatusServiceUnavailable).Send(t)
 	srv.Client().Delete("/api/v1/sandboxes/default/dev?host=lost").WithBearerToken(admin).ExpectStatus(http.StatusBadGateway).Send(t)
 	srv.Client().Get("/api/v1/sandboxes?host=gone").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 
@@ -500,4 +508,25 @@ func TestSandboxes_Workers(t *testing.T) {
 		audited = append(audited, entry.Action+" "+details.Sandbox+" on "+details.Host+" by "+details.Worker)
 	}
 	assert.ElementsMatch(t, []string{"sandbox_stop dev on gpu by worker-of-gpu", "sandbox_delete dev on gpu by worker-of-gpu"}, audited)
+}
+
+// While the workers of some coordinators cannot be read, the hosts list
+// those of the others, and say why the rest are missing.
+func TestSandboxes_WorkersUnread(t *testing.T) {
+	t.Parallel()
+	workers := fakeWorkerSandboxes{
+		hosts:  []localapi.WorkerSandboxHost{{ID: "gpu", Name: "gpu-1", Ready: true, Connected: true, Workers: []string{"gpu-1"}}},
+		unread: errors.New("coordinator coord-2 did not answer"),
+	}
+	server := setupBuiltinAuthServerWith(t,
+		test.WithConfigMutator(sandboxesOn),
+		test.WithServerOptions(frontend.WithSandboxHost(newFakeSandboxHost()), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers))))
+
+	var hosts api.SandboxHostsResponse
+	server.Client().Get("/api/v1/sandboxes/hosts").WithBearerToken(getAdminToken(t, server)).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &hosts)
+	require.Len(t, hosts.Hosts, 2)
+	assert.True(t, hosts.Hosts[0].Server)
+	assert.Equal(t, "gpu", hosts.Hosts[1].Id)
+	assert.Equal(t, new("coordinator coord-2 did not answer"), hosts.WorkersError)
 }

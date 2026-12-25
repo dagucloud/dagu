@@ -51,12 +51,15 @@ const sandboxesPath = "sandboxes"
 // (Spec 117, "Workers").
 type WorkerSandboxes interface {
 	// Hosts returns the hosts of the workers that manage the named
-	// sandboxes of their host, one for each folder of sandboxes.
+	// sandboxes of their host, one for each folder of sandboxes. When the
+	// workers of some coordinators cannot be read, it returns the hosts of
+	// the others, with an error that says why.
 	Hosts(ctx context.Context) ([]WorkerSandboxHost, error)
 	// Host returns the named sandboxes of the host whose folder has the ID
 	// id, with the worker that answers for it. It returns an error that
-	// wraps ErrSandboxHostNotFound when no worker reports the host, and
-	// ErrSandboxHostOffline when none of them is connected. Its calls
+	// wraps ErrSandboxHostNotFound when no worker reports the host,
+	// ErrSandboxHostOffline when none of them is connected, and
+	// ErrSandboxCallFailed when the workers cannot be read. Its calls
 	// return an error that wraps coordinator.ErrSandboxCallNotTaken when the
 	// worker did not answer, ErrSandboxCallFailed when they failed before,
 	// and ErrSandboxAnswerLost when the answer of the worker was lost.
@@ -216,24 +219,24 @@ func (a *API) ListSandboxHosts(ctx context.Context, _ api.ListSandboxHostsReques
 		return nil, fmt.Errorf("read the name of the host of the server: %w", err)
 	}
 	server := api.SandboxHost{Id: serverID, Name: name, Server: true, Connected: true, Workers: []string{}}
-	hosts := []api.SandboxHost{server}
+	resp := api.ListSandboxHosts200JSONResponse{Hosts: []api.SandboxHost{server}}
 	if a.workerSandboxes != nil {
 		workerHosts, err := a.workerSandboxes.Hosts(ctx)
 		if err != nil {
-			return nil, err
+			resp.WorkersError = new(err.Error())
 		}
 		for _, h := range workerHosts {
 			if h.ID == serverID {
 				// The workers share the folder of the server.
-				hosts[0].Workers = append(hosts[0].Workers, h.Workers...)
+				resp.Hosts[0].Workers = append(resp.Hosts[0].Workers, h.Workers...)
 				continue
 			}
-			hosts = append(hosts, api.SandboxHost{
+			resp.Hosts = append(resp.Hosts, api.SandboxHost{
 				Id: h.ID, Name: h.Name, Ready: &h.Ready, Connected: h.Connected, Workers: h.Workers,
 			})
 		}
 	}
-	return api.ListSandboxHosts200JSONResponse{Hosts: hosts}, nil
+	return resp, nil
 }
 
 // sandboxHost returns the host of a worker whose ID is id, with the worker
@@ -271,9 +274,9 @@ func sandboxHostError(err error) error {
 	switch {
 	case errors.Is(err, ErrSandboxHostNotFound):
 		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
-	case errors.Is(err, coordinator.ErrSandboxCallNotTaken), errors.Is(err, ErrSandboxHostOffline):
+	case errors.Is(err, coordinator.ErrSandboxCallNotTaken):
 		return &Error{HTTPStatus: http.StatusGatewayTimeout, Code: api.ErrorCodeTimeout, Message: err.Error()}
-	case errors.Is(err, ErrSandboxCallFailed):
+	case errors.Is(err, ErrSandboxHostOffline), errors.Is(err, ErrSandboxCallFailed):
 		return &Error{HTTPStatus: http.StatusServiceUnavailable, Code: api.ErrorCodeInternalError, Message: err.Error()}
 	case errors.Is(err, ErrSandboxAnswerLost):
 		return &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: err.Error()}

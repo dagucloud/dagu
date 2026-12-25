@@ -94,6 +94,23 @@ func TestWorkerSandboxes(t *testing.T) {
 
 	_, _, err = workers.Host(ctx, "host-b")
 	require.ErrorIs(t, err, apiv1.ErrSandboxHostNotFound)
+
+	// While no coordinator runs, no worker reports a host. A coordinator
+	// that does not list its workers leaves out theirs alone, and a host
+	// that the others do not report may be one of its.
+	hosts, err = frontend.WorkerSandboxesForTest((&testCoordinator{}).client(t)).Hosts(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, hosts)
+	partial := frontend.WorkerSandboxesForTest((&testCoordinator{
+		members: append(slices.Clone(coord.members), closedCoordinator(t)),
+	}).client(t))
+	hosts, err = partial.Hosts(ctx)
+	require.ErrorIs(t, err, coordinator.ErrPartialWorkers)
+	assert.Len(t, hosts, 1)
+	_, _, err = partial.Host(ctx, "host-a")
+	require.NoError(t, err)
+	_, _, err = partial.Host(ctx, "host-b")
+	require.ErrorIs(t, err, apiv1.ErrSandboxCallFailed)
 }
 
 // A terminal runs its shell in a sandbox of the host of a worker as in one
@@ -195,6 +212,16 @@ func startCoordinator(t *testing.T) *testCoordinator {
 	return &testCoordinator{members: []serviceregistry.HostInfo{
 		{ID: owner.ID, Host: owner.Host, Port: owner.Port, Status: serviceregistry.ServiceStatusActive},
 	}}
+}
+
+// closedCoordinator is a coordinator of the registry that does not answer.
+func closedCoordinator(t *testing.T) serviceregistry.HostInfo {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().(*net.TCPAddr)
+	require.NoError(t, listener.Close())
+	return serviceregistry.HostInfo{ID: "coord-closed", Host: addr.IP.String(), Port: addr.Port, Status: serviceregistry.ServiceStatusActive}
 }
 
 // client returns a client of the coordinator, as the server or a worker

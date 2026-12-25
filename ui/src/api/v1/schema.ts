@@ -2915,7 +2915,7 @@ export interface paths {
         };
         /**
          * List the named sandboxes of a host
-         * @description Lists the named sandboxes of a host, that of the server unless host names another, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves, each with deletedNamespaceId, and on the host of a worker those of namespaces that only the registry of that host holds, each with hostNamespaceId. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request. For the host of a worker, the worker reads it: a worker that does not answer within 5 seconds fails the request with 504.
+         * @description Lists the named sandboxes of a host, that of the server unless host names another, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves, each with deletedNamespaceId, and on the host of a worker those of namespaces that only the registry of that host holds, each with hostNamespaceId. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request. For the host of a worker, the worker reads it: one that does not take the request within 5 seconds fails it with 504.
          */
         get: operations["listSandboxes"];
         put?: never;
@@ -2935,7 +2935,7 @@ export interface paths {
         };
         /**
          * List the hosts of named sandboxes
-         * @description Lists the hosts whose named sandboxes the server manages: its own first, then each host of the workers that manage the named sandboxes of their host, once for each folder of sandboxes that they share. A worker that shares the folder of the server is on the host of the server. It reads what the coordinators know of the workers, and asks no worker. Any caller who can see the DAGs of a namespace.
+         * @description Lists the hosts whose named sandboxes the server manages: its own first, then each host of the workers that manage the named sandboxes of their host, once for each folder of sandboxes that they share. A worker that shares the folder of the server is on the host of the server. It reads what the coordinators know of the workers, and asks no worker. While no coordinator runs, it lists the host of the server alone; when the workers of some coordinators cannot be read, it lists the hosts of the others, and workersError says why. Any caller who can see the DAGs of a namespace.
          */
         get: operations["listSandboxHosts"];
         put?: never;
@@ -10007,6 +10007,8 @@ export interface components {
         };
         SandboxHostsResponse: {
             hosts: components["schemas"]["SandboxHost"][];
+            /** @description Why the workers of some coordinators could not be read, whose hosts the list then leaves out */
+            workersError?: string;
         };
         /** @description A host whose named sandboxes the server manages */
         SandboxHost: {
@@ -13871,7 +13873,7 @@ export interface components {
         GitHubAccountID: string;
         /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
         SandboxNamespace: string;
-        /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+        /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
         SandboxHostId: string;
         /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
         SandboxName: string;
@@ -23433,7 +23435,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
                 host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
@@ -23499,7 +23501,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
                 host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
@@ -23533,7 +23535,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
                 host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
@@ -23597,7 +23599,7 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
-                /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
                 host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
