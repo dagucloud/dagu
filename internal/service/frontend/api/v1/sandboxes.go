@@ -417,10 +417,10 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	if err := host.Stop(ctx, ns, request.Name); err != nil {
-		return nil, sandboxError(request.Name, err)
+	err = host.Stop(ctx, ns, request.Name)
+	if err := a.auditSandboxAction(ctx, "sandbox_stop", request.Name, request.Params.Host, worker, err); err != nil {
+		return nil, err
 	}
-	a.logAudit(ctx, audit.CategorySandbox, "sandbox_stop", sandboxAuditDetails(request.Name, request.Params.Host, worker))
 	return api.StopSandbox204Response{}, nil
 }
 
@@ -437,22 +437,37 @@ func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxReques
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	if err := host.Delete(ctx, ns, request.Name); err != nil {
-		return nil, sandboxError(request.Name, err)
+	err = host.Delete(ctx, ns, request.Name)
+	if err := a.auditSandboxAction(ctx, "sandbox_delete", request.Name, request.Params.Host, worker, err); err != nil {
+		return nil, err
 	}
-	a.logAudit(ctx, audit.CategorySandbox, "sandbox_delete", sandboxAuditDetails(request.Name, request.Params.Host, worker))
 	return api.DeleteSandbox204Response{}, nil
 }
 
-// sandboxAuditDetails are the details of an audit entry about the sandbox
-// called name, which name the host and the worker of a sandbox of a worker.
-func sandboxAuditDetails(name string, host *string, worker string) map[string]any {
+// auditSandboxAction audits action on the sandbox called name, which err
+// ended, and returns the API error of err. The audit log has an action
+// that was done, and one whose answer the worker lost as of an unknown
+// outcome, since the worker may have done it. Its entry names the host and
+// the worker of a sandbox of a worker.
+func (a *API) auditSandboxAction(ctx context.Context, action, name string, host *string, worker string, err error) error {
+	lost := errors.Is(err, ErrSandboxAnswerLost)
+	if err != nil && !lost {
+		return sandboxError(name, err)
+	}
 	details := map[string]any{"sandbox": name}
 	if worker != "" {
 		details["host"] = *host
 		details["worker"] = worker
 	}
-	return details
+	if lost {
+		details["outcome"] = "unknown"
+	}
+	// A caller that left once the worker had the action is audited too.
+	a.logAudit(context.WithoutCancel(ctx), audit.CategorySandbox, action, details)
+	if lost {
+		return sandboxError(name, err)
+	}
+	return nil
 }
 
 // sandboxAccess requires a role that allowed accepts for the sandbox called

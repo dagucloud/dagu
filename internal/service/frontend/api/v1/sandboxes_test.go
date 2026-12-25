@@ -412,7 +412,8 @@ func (lostAnswerHost) Delete(context.Context, owner.Namespace, string) error {
 // error of the worker, and the audit log names the host and the worker. A
 // worker that does not answer, a host whose workers are not connected, an
 // answer that is lost, and a host that no worker reports each fail as
-// such.
+// such. The audit log has a deletion whose answer was lost, whose outcome
+// is unknown.
 func TestSandboxes_Workers(t *testing.T) {
 	t.Parallel()
 	server := newFakeSandboxHost()
@@ -501,13 +502,17 @@ func TestSandboxes_Workers(t *testing.T) {
 	var audited []string
 	for _, entry := range logs.Entries {
 		var details struct {
-			Sandbox, Host, Worker string
+			Sandbox, Host, Worker, Outcome string
 		}
 		require.NotNil(t, entry.Details)
 		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
-		audited = append(audited, entry.Action+" "+details.Sandbox+" on "+details.Host+" by "+details.Worker)
+		audited = append(audited, strings.TrimSpace(entry.Action+" "+details.Sandbox+" on "+details.Host+" by "+details.Worker+" "+details.Outcome))
 	}
-	assert.ElementsMatch(t, []string{"sandbox_stop dev on gpu by worker-of-gpu", "sandbox_delete dev on gpu by worker-of-gpu"}, audited)
+	assert.ElementsMatch(t, []string{
+		"sandbox_stop dev on gpu by worker-of-gpu",
+		"sandbox_delete dev on gpu by worker-of-gpu",
+		"sandbox_delete dev on lost by worker-of-lost unknown",
+	}, audited)
 }
 
 // While the workers of some coordinators cannot be read, the hosts list
