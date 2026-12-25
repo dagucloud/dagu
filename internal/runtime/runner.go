@@ -1022,6 +1022,7 @@ ExecRepeat: // repeat execution
 				stagingPath = ""
 			}
 			node.resetForAttempt(declaredStep)
+			spanCtx = withoutRetryPath(spanCtx)
 			ctx, err = r.setupRepeatEnv(spanCtx, plan, node, buildSession)
 			if err != nil {
 				r.failNode(node, err)
@@ -2570,6 +2571,11 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
 func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error) bool {
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || errors.Is(execErr, context.DeadlineExceeded) || isMaskedRead(execErr) {
+		return false
+	}
+	// An execution that waits, as a call does with its child run, has not ended.
+	// The policy decides once it has.
+	if node.State().Status == ir.NodeWaiting {
 		return false
 	}
 	// A repeat is another attempt, which an unsettled failure never gets.

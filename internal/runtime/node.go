@@ -1107,6 +1107,13 @@ func (n *Node) setupExecutor(ctx context.Context, override ExecutorOverride) (co
 		if err != nil {
 			return ctx, nil, err
 		}
+		// The child runs of a repeat have random IDs. An execution that goes on
+		// after its child run waited keeps them.
+		if runs := n.State().SubRuns; n.IsRepeated() && inChildRerun(ctx, n) && len(runs) == len(runParams) {
+			for i, run := range runs {
+				runParams[i].RunID = run.DAGRunID
+			}
+		}
 		// A child run whose params read a masked output never starts, so it
 		// is not recorded.
 		if err := maskedReadError(ctx, n); err != nil {
@@ -1822,7 +1829,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 		}
 		dagName := subDAG.Name
 		repeated := n.IsRepeated()
-		if repeated && len(n.State().SubRuns) > 0 {
+		if repeated && !inChildRerun(ctx, n) && len(n.State().SubRuns) > 0 {
 			n.AddSubRunsRepeated(n.State().SubRuns[0])
 		}
 		workerSelector, err := resolveWorkerSelector(
@@ -1919,7 +1926,7 @@ func (n *Node) buildChildRunParams(ctx context.Context, subDAG *ir.SubDAG) ([]ex
 	indexByID := make(map[string]int)
 	repeated := n.IsRepeated()
 
-	if repeated {
+	if repeated && !inChildRerun(ctx, n) {
 		n.AddSubRunsRepeated(n.State().SubRuns...)
 	}
 

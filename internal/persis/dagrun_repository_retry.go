@@ -60,6 +60,24 @@ func (r *DAGRunRepository) ResolveRetryPath(
 	targetRunID string,
 	stepName string,
 ) (dagrun.RetryPath, *ir.DAGRunStatus, error) {
+	return r.resolveStepPath(ctx, root, targetRunID, stepName, false)
+}
+
+// ResolveResumePath resolves the ancestry of a persisted child DAG run that the
+// runs above it wait on, so that they take its result. Unlike a retry, it can go
+// through a step that repeats, to the latest child DAG runs of that step.
+func (r *DAGRunRepository) ResolveResumePath(
+	ctx context.Context,
+	root ir.DAGRunRef,
+	targetRunID string,
+	stepName string,
+) (dagrun.RetryPath, *ir.DAGRunStatus, error) {
+	return r.resolveStepPath(ctx, root, targetRunID, stepName, true)
+}
+
+func (r *DAGRunRepository) resolveStepPath(
+	ctx context.Context, root ir.DAGRunRef, targetRunID, stepName string, resume bool,
+) (dagrun.RetryPath, *ir.DAGRunStatus, error) {
 	if r == nil {
 		return dagrun.RetryPath{}, nil, errors.New("retry path: DAG-run repository is not configured")
 	}
@@ -79,7 +97,7 @@ func (r *DAGRunRepository) ResolveRetryPath(
 		return dagrun.RetryPath{}, nil, fmt.Errorf("read root DAG run: %w", err)
 	}
 
-	path, runs, err := r.ResolveRetryPathFromStatus(ctx, root, rootStatus, targetRunID)
+	path, runs, err := r.resolvePath(ctx, root, rootStatus, targetRunID, resume)
 	if err != nil {
 		return dagrun.RetryPath{}, nil, err
 	}
@@ -104,6 +122,12 @@ type RetryPathRun struct {
 // The caller validates and sets the leaf step.
 func (r *DAGRunRepository) ResolveRetryPathFromStatus(
 	ctx context.Context, root ir.DAGRunRef, rootStatus *ir.DAGRunStatus, targetRunID string,
+) (dagrun.RetryPath, []RetryPathRun, error) {
+	return r.resolvePath(ctx, root, rootStatus, targetRunID, false)
+}
+
+func (r *DAGRunRepository) resolvePath(
+	ctx context.Context, root ir.DAGRunRef, rootStatus *ir.DAGRunStatus, targetRunID string, resume bool,
 ) (dagrun.RetryPath, []RetryPathRun, error) {
 	if r == nil || root.Zero() || rootStatus == nil || rootStatus.DAGRunID != root.ID || targetRunID == "" {
 		return dagrun.RetryPath{}, nil, fmt.Errorf("%w: root status and child run are required", dagrun.ErrInvalidRetryPath)
@@ -183,7 +207,9 @@ func (r *DAGRunRepository) ResolveRetryPathFromStatus(
 				parentRef.ID,
 			)
 		}
-		if node.Step.RepeatPolicy.RepeatMode != "" || len(node.SubRunsRepeated) > 0 {
+		repeats := node.Step.RepeatPolicy.RepeatMode != ""
+		latest := slices.ContainsFunc(node.SubRuns, func(run ir.SubDAGRun) bool { return run.DAGRunID == current.DAGRunID })
+		if (repeats || len(node.SubRunsRepeated) > 0) && !(resume && repeats && latest) {
 			return dagrun.RetryPath{}, nil, fmt.Errorf(
 				"%w: step %s in DAG run %s repeats",
 				dagrun.ErrRepeatingStepTarget,
