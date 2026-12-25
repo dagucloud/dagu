@@ -33,12 +33,14 @@ type tunnelEndpoint interface {
 	Listener() net.Listener
 }
 
-// startTunnel serves every route to the requests that come through the
-// tunnel, when it is connected. The context of each request carries the
-// address of its client that the tunnel tells, by which the IP allowlist,
-// the proxy sign-in, the limit on failed sign-ins, the terminal and the
-// pages know a request of the tunnel.
-func (srv *Server) startTunnel(ctx context.Context) {
+// startTunnel serves routes, every route of the server, to the requests that
+// come through the tunnel, when it is connected. They skip the localhost
+// OAuth callbacks, since a request through the tunnel never reaches the
+// server at localhost. The context of each request carries the address of
+// its client that the tunnel tells, by which the IP allowlist, the proxy
+// sign-in, the limit on failed sign-ins, the terminal and the pages know a
+// request of the tunnel.
+func (srv *Server) startTunnel(ctx context.Context, routes http.Handler) {
 	if srv.tunnel == nil {
 		return
 	}
@@ -53,7 +55,7 @@ func (srv *Server) startTunnel(ctx context.Context) {
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return auth.WithTunnelClient(ctx, tunnel.ClientAddr(c))
 		},
-		Handler:           asTunnelClient(srv.httpServer.Handler),
+		Handler:           asTunnelClient(routes),
 		ReadHeaderTimeout: srv.httpServer.ReadHeaderTimeout,
 		IdleTimeout:       srv.httpServer.IdleTimeout,
 		WriteTimeout:      srv.httpServer.WriteTimeout,

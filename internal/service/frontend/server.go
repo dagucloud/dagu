@@ -1508,7 +1508,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 	}
 
 	srv.startLocalSocket(ctx)
-	srv.startTunnel(ctx)
+	srv.startTunnel(ctx, r)
 	var webURL string
 	if srv.listener != nil {
 		webURL = LocalURL(srv.listener.Addr(), srv.config.Server.TLS != nil, srv.funcsConfig.BasePath)
