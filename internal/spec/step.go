@@ -1063,7 +1063,10 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 
 	// Parse maxIntervalSec
 	if s.RetryPolicy.MaxIntervalSec > 0 {
-		result.MaxInterval = time.Second * time.Duration(s.RetryPolicy.MaxIntervalSec)
+		result.MaxInterval, err = ir.DurationFromSeconds(int64(s.RetryPolicy.MaxIntervalSec))
+		if err != nil {
+			return ir.RetryPolicy{}, ir.NewValidationError("retry_policy.max_interval_sec", s.RetryPolicy.MaxIntervalSec, err)
+		}
 	}
 
 	return result, nil
@@ -1090,20 +1093,17 @@ func parseStepRetryLimit(val any) (int, string, error) {
 }
 
 func parseStepRetryInterval(val any) (time.Duration, string, error) {
-	const maxSeconds = math.MaxInt64 / int64(time.Second)
+	var seconds int64
 	switch v := val.(type) {
 	case int:
-		return parseStepRetryInterval(int64(v))
+		seconds = int64(v)
 	case int64:
-		if v > maxSeconds {
-			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum %d", v, maxSeconds))
-		}
-		return time.Second * time.Duration(v), "", nil
+		seconds = v
 	case uint64:
-		if v > uint64(maxSeconds) {
-			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum %d", v, maxSeconds))
+		if v > math.MaxInt64 {
+			return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("value %d exceeds maximum int64", v))
 		}
-		return time.Second * time.Duration(v), "", nil
+		seconds = int64(v)
 	case string:
 		return 0, v, nil
 	case nil:
@@ -1111,6 +1111,12 @@ func parseStepRetryInterval(val any) (time.Duration, string, error) {
 	default:
 		return 0, "", ir.NewValidationError("retry_policy.interval_sec", v, fmt.Errorf("invalid type: %T", v))
 	}
+
+	interval, err := ir.DurationFromSeconds(seconds)
+	if err != nil {
+		return 0, "", ir.NewValidationError("retry_policy.interval_sec", val, err)
+	}
+	return interval, "", nil
 }
 
 // parseBackoffValue parses a backoff value from various types (bool, int, float64).

@@ -1048,6 +1048,43 @@ steps:
 `,
 			errContains: "interval_sec is required when retry_policy is specified",
 		},
+		{
+			name: "RetryPolicyIntervalPastMaxDuration",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: 3
+      interval_sec: 10000000000
+`,
+			errContains: "retry_policy.interval_sec",
+		},
+		{
+			name: "RetryPolicyNegativeIntervalPastMaxDuration",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: 3
+      interval_sec: -10000000000
+`,
+			errContains: "retry_policy.interval_sec",
+		},
+		{
+			name: "RetryPolicyMaxIntervalPastMaxDuration",
+			yaml: `
+steps:
+  - name: "test"
+    run: "echo test"
+    retry_policy:
+      limit: 3
+      interval_sec: 1
+      max_interval_sec: 10000000000
+`,
+			errContains: "retry_policy.max_interval_sec",
+		},
 	}
 
 	for _, tt := range retryPolicyErrorTests {

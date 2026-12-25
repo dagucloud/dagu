@@ -804,22 +804,6 @@ func TestBuildStepRetryPolicy(t *testing.T) {
 			},
 			wantErr: true,
 		},
-		{
-			name: "IntervalSecPastMaxDuration",
-			retryPolicy: &retryPolicy{
-				Limit:       3,
-				IntervalSec: 10_000_000_000,
-			},
-			wantErr: true,
-		},
-		{
-			name: "IntervalSecUint64PastMaxDuration",
-			retryPolicy: &retryPolicy{
-				Limit:       3,
-				IntervalSec: uint64(10_000_000_000),
-			},
-			wantErr: true,
-		},
 	}
 
 	for _, tt := range tests {

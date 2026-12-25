@@ -3628,6 +3628,18 @@ steps:
 				errContains: "retry_policy.interval_sec",
 			},
 			{
+				name: "RejectsIntervalPastMaxDuration",
+				spec: `
+name: retryable
+retry_policy:
+  limit: 1
+  interval_sec: 10000000000
+steps:
+  - run: echo hi
+`,
+				errContains: "retry_policy.interval_sec",
+			},
+			{
 				name: "RejectsBackoffOnePointZero",
 				spec: `
 name: retryable
@@ -3659,6 +3671,18 @@ name: retryable
 retry_policy:
   limit: 1
   max_interval_sec: -1
+steps:
+  - run: echo hi
+`,
+				errContains: "retry_policy.max_interval_sec",
+			},
+			{
+				name: "RejectsMaxIntervalPastMaxDuration",
+				spec: `
+name: retryable
+retry_policy:
+  limit: 1
+  max_interval_sec: 10000000000
 steps:
   - run: echo hi
 `,
