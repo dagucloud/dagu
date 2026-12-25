@@ -762,7 +762,9 @@ func TestQueryStatusesFindsTheFirstRunOfADay(t *testing.T) {
 }
 
 // A cursor that an earlier server issued names the DAG of its last run, not
-// the DAG's directory. The list resumes after that run all the same.
+// the DAG's directory. The list resumes after that run all the same, also
+// after my.svc, whose name sorts before my_svc but whose directory sorts
+// after it.
 func TestQueryStatusesResumesAnEarlierCursor(t *testing.T) {
 	t.Parallel()
 	seed := &oracleSeed{th: setupTestRepository(t)}
@@ -771,20 +773,20 @@ func TestQueryStatusesResumesAnEarlierCursor(t *testing.T) {
 		seed.write(t, seededRun{name: name, id: "run", created: same, status: ir.Succeeded}, false)
 	}
 	query := persis.DAGRunStatusQuery{Limit: 2}
-	want := seed.expectedRuns(t, query)
 	payload, err := json.Marshal(queryCursorPayload{
 		Version:    dagNameCursorVersion,
 		FilterHash: queryFilterHash(query),
 		Timestamp:  same.Format(time.RFC3339Nano),
-		Name:       want[1].name,
-		DAGRunID:   want[1].id,
+		Name:       "my.svc",
+		DAGRunID:   "run",
 	})
 	require.NoError(t, err)
 	query.Cursor = base64.RawURLEncoding.EncodeToString(payload)
 
 	page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
 	require.NoError(t, err)
-	require.Equal(t, []string{want[2].name + "/run", want[3].name + "/run"}, runIDs(page.Items))
+	require.Equal(t, []string{"zeta/run"}, runIDs(page.Items))
+	require.Empty(t, page.NextCursor)
 }
 
 // The days of a short range found by listing its months are those that a walk
