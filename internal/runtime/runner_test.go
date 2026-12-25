@@ -4160,6 +4160,33 @@ func TestRunner_RepeatStopDuringCheck(t *testing.T) {
 	}
 }
 
+// A failed step that repeats has not ended while its repeat condition is
+// checked. The other dependency of the join ends during that check, and the
+// step after it lets the check finish.
+func TestRunner_RepeatCheckKeepsJoinWaiting(t *testing.T) {
+	t.Parallel()
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	dir := t.TempDir()
+	checking, release := filepath.Join(dir, "checking"), filepath.Join(dir, "release")
+	r := setupRunner(t, withTimeout(10*time.Second))
+	plan := r.newPlan(t,
+		newStep("repeating", withScript("[ -f failed ] || { touch failed; exit 1; }"), func(step *ir.Step) {
+			step.RepeatPolicy.RepeatMode = ir.RepeatModeWhile
+			step.RepeatPolicy.Condition = &ir.Condition{Condition: gatedCommand(checking, release)}
+			step.RepeatPolicy.Limit = 2
+		}),
+		newStep("other", withScript(fmt.Sprintf("while [ ! -f %s ]; do sleep 0.05; done", test.PosixQuote(checking)))),
+		successStep("join", "repeating", "other"),
+		newStep("release", withDepends("other"), withCommand(createEmptyFileCommand(release))),
+	)
+
+	result := plan.assertRun(t, ir.Succeeded)
+	result.assertNodeStatus(t, "join", ir.NodeSucceeded)
+	require.Equal(t, 2, result.nodeByName(t, "repeating").State().DoneCount)
+}
+
 // A graceful stop lets the running attempt of a repeating step end with its
 // own outcome. A forced stop that comes after the attempt's command returned,
 // as one at the end of the cleanup time does, has nothing left to stop and

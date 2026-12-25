@@ -176,8 +176,7 @@ func NewNamespaceStores(
 		MaterializationStore:     filematerialization.New(filepath.Join(paths.OtherStateDir, materializationsDirName)),
 		dags:                     dags,
 	}
-	// Only this history has a retry scan, which reads and prunes the markers.
-	s.openRuns(cfg, paths, backend, runPaths, ephemeralDir, opts, withDAGRunRetryMarkers())
+	s.openRuns(cfg, paths, backend, runPaths, ephemeralDir, opts)
 	s.shareQueues(cfg, server, p)
 	s.namespaceState = s.StateStore
 	if s.DAGRepository, err = s.OpenDAGRepository(WithDAGFileCache(opts.DAGCache)); err != nil {
@@ -226,8 +225,7 @@ func serverQueueNames(cfg *config.Config) []string {
 }
 
 // openRuns opens on paths the stores that record runs: their records and
-// logs, artifacts, processes, queues, and DAG state. dagRunOpts configure the
-// run records.
+// logs, artifacts, processes, queues, and DAG state.
 func (s *NamespaceStores) openRuns(
 	cfg *config.Config,
 	paths config.NamespacePaths,
@@ -235,9 +233,8 @@ func (s *NamespaceStores) openRuns(
 	runPaths runpath.Mapper,
 	ephemeralDir string,
 	opts NamespaceStoreOptions,
-	dagRunOpts ...DAGRunRepositoryOption,
 ) {
-	dagRunOpts = append(dagRunOpts, WithDAGRunRemovalEnqueuer(s.AgentSessionCleanupQueue))
+	dagRunOpts := []DAGRunRepositoryOption{WithDAGRunRemovalEnqueuer(s.AgentSessionCleanupQueue)}
 	if opts.DAGRunStatusCache != nil {
 		dagRunOpts = append(dagRunOpts, WithDAGRunHistoryFileCache(opts.DAGRunStatusCache))
 	}

@@ -12,12 +12,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 )
@@ -83,6 +85,84 @@ func (store *Store) ListRetryCandidates(ctx context.Context, from persis.TimeInU
 		return candidates[i].CreatedAt > candidates[j].CreatedAt
 	})
 	return candidates, nil
+}
+
+// LatestRetryStatus returns the status that decides whether the top-level run
+// ref gets an automatic retry, as persis.DAGRunRepository.LatestRetryStatus
+// describes. It searches only the days since from, and leaves alone the
+// status cache that the UI shares.
+func (store *Store) LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, attemptID string, from persis.TimeInUTC) (*ir.DAGRunStatus, error) {
+	run, err := store.findDAGRunSince(ctx, ref, from)
+	if err != nil {
+		return nil, err
+	}
+	// One listing decides the attempt read and the attempts newer than it,
+	// so the checks below see them from the same view of the run.
+	attDirs, err := run.listAttemptDirs()
+	if err != nil {
+		return nil, err
+	}
+	attempt, err := run.latestAttemptIn(ctx, attDirs, nil)
+	if err != nil {
+		return nil, err
+	}
+	// The attempts newer than the one read hold no status yet, or a dequeue
+	// hid them. A dequeue leaves the failed attempt before it no automatic
+	// retry, or the dequeue would not last, even once a newer attempt exists.
+	latest := filepath.Base(filepath.Dir(attempt.file))
+	newer := slices.Index(attDirs, latest)
+	for _, dir := range attDirs[:newer] {
+		if strings.HasPrefix(dir, ".") {
+			return nil, nil
+		}
+		// A dequeue during the read renames an attempt listed here, which
+		// the attempt search then skipped as holding no status.
+		if _, err := os.Stat(filepath.Join(run.baseDir, dir)); err != nil {
+			return nil, err
+		}
+	}
+	// The attempt asked for holds no status that this read can see while the
+	// run lists it only among the newer attempts, or not at all.
+	if attemptID != "" && !slices.ContainsFunc(attDirs[newer:], func(dir string) bool {
+		id, _ := attemptIDFromDir(dir)
+		return id == attemptID
+	}) {
+		return nil, dagrun.ErrNoStatusData
+	}
+	status, err := attempt.ReadStatus(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if status == nil {
+		return nil, dagrun.ErrNoStatusData
+	}
+	return status, nil
+}
+
+// findDAGRunSince returns the run ref if it was created at or after from.
+func (store *Store) findDAGRunSince(ctx context.Context, ref ir.DAGRunRef, from persis.TimeInUTC) (*DAGRun, error) {
+	root := store.dataRoot(ref.Name)
+	dayPaths, err := listDayPathsInRange(root, from, persis.TimeInUTC{})
+	if err != nil {
+		return nil, err
+	}
+	for _, dayPath := range dayPaths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		run, err := findDAGRunInDay(ctx, dayPath, ref.ID, root.artifactDir, root.paths)
+		if err != nil {
+			return nil, err
+		}
+		if run == nil {
+			continue
+		}
+		if !from.IsZero() && run.timestamp.Before(from.Time) {
+			break
+		}
+		return run, nil
+	}
+	return nil, fmt.Errorf("%w: %s", dagrun.ErrDAGRunIDNotFound, ref.ID)
 }
 
 func (store *Store) listRetryCandidatesForDay(ctx context.Context, dayPath string, from persis.TimeInUTC, scan *retryCandidateScan) ([]*ir.DAGRunStatus, error) {
