@@ -112,7 +112,7 @@ func (d Decision) check(node *ir.Node) error {
 	name, task := node.Step.Name, node.Step.HumanTask != nil
 	switch {
 	case d.Outcome == OutcomeChatEnded:
-		return CheckChatEnd(node)
+		return checkChatEnd(node)
 	case node.Status != ir.NodeWaiting:
 		return refuseDecision("step %s is not waiting for approval (status: %s)", name, node.Status)
 	case task && (d.Outcome == OutcomeApproved || d.Outcome == OutcomeRejected):
