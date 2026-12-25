@@ -1153,6 +1153,16 @@ func TestWorkerEligibilityGenerationTracksRoutingChanges(t *testing.T) {
 	labelsGeneration := (&workerHeartbeatSnapshot{records: []dispatch.WorkerHeartbeatRecord{changedLabels}, observedAt: now}).generation(true, time.Minute)
 	assert.NotEqual(t, base, labelsGeneration)
 
+	upgraded := record
+	upgraded.ConnectionConsumers = []string{"hold"}
+	upgradedGeneration := (&workerHeartbeatSnapshot{records: []dispatch.WorkerHeartbeatRecord{upgraded}, observedAt: now}).generation(true, time.Minute)
+	assert.NotEqual(t, base, upgradedGeneration)
+
+	everyNamespace := record
+	everyNamespace.Namespaces = true
+	namespacesGeneration := (&workerHeartbeatSnapshot{records: []dispatch.WorkerHeartbeatRecord{everyNamespace}, observedAt: now}).generation(true, time.Minute)
+	assert.NotEqual(t, base, namespacesGeneration)
+
 	joinedGeneration := (&workerHeartbeatSnapshot{
 		records:    []dispatch.WorkerHeartbeatRecord{record, {WorkerID: "worker-2", LastHeartbeatAt: now.UnixMilli()}},
 		observedAt: now,

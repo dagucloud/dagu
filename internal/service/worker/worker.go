@@ -75,7 +75,11 @@ type Worker struct {
 	runSignals map[string]*runSignal
 	stopping   bool
 
-	// For graceful shutdown
+	// For graceful shutdown. Start holds startMu while it sets the fields below
+	// and starts the goroutines. It does neither once stopped is set, which Stop
+	// does first.
+	startMu     sync.Mutex
+	stopped     bool
 	stopOnce    sync.Once
 	stopPolling context.CancelFunc // Stops polling for new tasks
 	cancelPoll  context.CancelFunc // Ends the polls and their claim acknowledgments at once; pollersMu guards it
@@ -300,6 +304,7 @@ func (w *Worker) recheckSandboxes(ctx context.Context) {
 }
 
 // Start begins the worker's operation, launching multiple polling goroutines.
+// It returns nil at once when Stop was called before.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
 		return w.labelErr
@@ -312,6 +317,13 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 		return fmt.Errorf("worker task handler is not configured")
 	}
 	recheckSandboxes := w.sandboxCheck != nil && !w.checkSandboxes(ctx)
+
+	w.startMu.Lock()
+	started := sync.OnceFunc(w.startMu.Unlock)
+	defer started()
+	if w.stopped {
+		return nil
+	}
 
 	// Create an internal context that can be cancelled by Stop()
 	// This context is cancelled when either the parent context is done OR Stop() is called
@@ -435,6 +447,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 		wg.Wait()
 		close(w.stopDone)
 	}()
+	started()
 
 	// Block until all goroutines complete, or until a coordinator refuses
 	// the worker's certificate as revoked.
@@ -576,6 +589,9 @@ func (w *Worker) Stop(ctx context.Context) error {
 	var err error
 	w.stopOnce.Do(func() {
 		logger.Info(ctx, "Worker stopping", tag.WorkerID(w.id))
+		w.startMu.Lock()
+		w.stopped = true
+		w.startMu.Unlock()
 
 		// Stop polling, then ask running tasks to stop the way a local run
 		// handles SIGTERM. Their contexts stay live so cleanup, lifecycle

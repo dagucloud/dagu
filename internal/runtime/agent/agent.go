@@ -3841,6 +3841,7 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 		IncludeDownstream:   includeDownstream,
 		IncludeBlocked:      a.retryPath.Live,
 		BypassPreconditions: a.bypassPreconditions,
+		ContinuesCall:       a.retryPath.ContinuesRuns(),
 	})
 	if err != nil {
 		return nil, err
