@@ -1888,6 +1888,7 @@ func stepRetryPlan(task *coordinatorv1.Task, retryPath dagrun.RetryPath, dag *ir
 	return runtime.CreateStepRetryPlanWithOptions(dag, nodes, task.Step, runtime.StepRetryPlanOptions{
 		// In a retry of a child run's step, the steps after it are the child's.
 		IncludeDownstream: task.IncludeDownstream && len(retryPath.Hops) == 0,
+		ContinuesCall:     retryPath.ContinuesRuns(),
 	})
 }
 

@@ -306,7 +306,7 @@ func (svc *Service) recordActionStatus(ctx context.Context, input executeInput, 
 
 // recordSubRunWait adds the worker that the sub DAG-run of input waits for to
 // output, and returns the text that tells it, when input is followed in the
-// root. The sub DAG-run of a repeating step waits for a worker without its root.
+// root. A sub DAG-run that resumes alone waits for a worker without its root.
 func (svc *Service) recordSubRunWait(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
 	addr := input.followedRun(dagRunID)
 	if addr.subRunID == input.SubDAGRunID {

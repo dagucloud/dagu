@@ -78,6 +78,14 @@ func WithRerun(ctx context.Context, cmd dagrun.Command) context.Context {
 	return runctx.WithContext(ctx, run)
 }
 
+// withoutRetryPath returns the context of a step that repeats: only its first
+// execution was about the child run on the path.
+func withoutRetryPath(ctx context.Context) context.Context {
+	run := runctx.GetContext(ctx)
+	run.RetryPath = dagrun.RetryPath{}
+	return runctx.WithContext(ctx, run)
+}
+
 // inChildRerun reports whether node runs again only for one of its child runs.
 func inChildRerun(ctx context.Context, node *Node) bool {
 	return runctx.GetContext(ctx).RetryPath.RootStep() == node.Name()

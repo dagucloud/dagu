@@ -96,6 +96,7 @@ func (o runOptions) resetRetriedSteps(dag *ir.DAG) ir.StatusOption {
 		plan, err := runtime.CreateStepRetryPlanWithOptions(dag, nodes, o.step, runtime.StepRetryPlanOptions{
 			// In a retry of a child run's step, the steps after it are the child's.
 			IncludeDownstream: o.includeDownstream && len(o.retryPath.Hops) == 0,
+			ContinuesCall:     o.retryPath.ContinuesRuns(),
 		})
 		if err != nil {
 			return
