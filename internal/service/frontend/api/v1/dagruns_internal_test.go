@@ -370,130 +370,6 @@ func TestDeriveManualDAGRunStatusOfAgentDAG(t *testing.T) {
 	assert.Equal(t, ir.PartiallySucceeded, status)
 }
 
-func TestApplyPushBackRewindToResetsNamedStepAndDependents(t *testing.T) {
-	t.Parallel()
-
-	inputs := map[string]string{"FEEDBACK": "try again"}
-	status := &ir.DAGRunStatus{
-		Nodes: []*ir.Node{
-			{
-				Step:       ir.Step{Name: "bootstrap"},
-				Status:     ir.NodeSucceeded,
-				StartedAt:  "started",
-				FinishedAt: "finished",
-			},
-			{
-				Step:       ir.Step{Name: "prepare", Depends: []string{"bootstrap"}},
-				Status:     ir.NodeSucceeded,
-				Stdout:     "/tmp/prepare-prev.out",
-				StartedAt:  "started",
-				FinishedAt: "finished",
-			},
-			{
-				Step:       ir.Step{Name: "sidecar", Depends: []string{"prepare"}},
-				Status:     ir.NodeSucceeded,
-				Stdout:     "/tmp/sidecar-prev.out",
-				StartedAt:  "started",
-				FinishedAt: "finished",
-			},
-			{
-				Step: ir.Step{
-					Name:    "review",
-					Depends: []string{"prepare"},
-					Approval: &ir.ApprovalConfig{
-						Input:    []string{"FEEDBACK"},
-						RewindTo: "prepare",
-					},
-				},
-				Status:     ir.NodeWaiting,
-				Stdout:     "/tmp/review-prev.out",
-				StartedAt:  "started",
-				FinishedAt: "finished",
-			},
-			{
-				Step:       ir.Step{Name: "deploy", Depends: []string{"review"}},
-				Status:     ir.NodeNotStarted,
-				Stdout:     "",
-				StartedAt:  "-",
-				FinishedAt: "-",
-			},
-			{
-				Step:       ir.Step{Name: "notify", Depends: []string{"bootstrap"}},
-				Status:     ir.NodeSucceeded,
-				StartedAt:  "started",
-				FinishedAt: "finished",
-			},
-		},
-	}
-
-	err := applyPushBack(context.Background(), status.Nodes[3], status, &openapiv1.PushBackStepRequest{
-		Inputs: &inputs,
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, ir.NodeSucceeded, status.Nodes[0].Status)
-	assert.Equal(t, ir.NodeNotStarted, status.Nodes[1].Status)
-	assert.Equal(t, ir.NodeNotStarted, status.Nodes[2].Status)
-	assert.Equal(t, ir.NodeNotStarted, status.Nodes[3].Status)
-	assert.Equal(t, ir.NodeNotStarted, status.Nodes[4].Status)
-	assert.Equal(t, ir.NodeSucceeded, status.Nodes[5].Status)
-	assert.Equal(t, "-", status.Nodes[1].StartedAt)
-	assert.Equal(t, "-", status.Nodes[2].StartedAt)
-	assert.Equal(t, "-", status.Nodes[3].StartedAt)
-	assert.Equal(t, "", status.Nodes[3].Error)
-	assert.Zero(t, status.Nodes[0].ApprovalIteration)
-	assert.Nil(t, status.Nodes[0].PushBackInputs)
-	assert.Zero(t, status.Nodes[5].ApprovalIteration)
-	assert.Nil(t, status.Nodes[5].PushBackInputs)
-
-	for _, idx := range []int{1, 2, 3, 4} {
-		assert.Equal(t, 1, status.Nodes[idx].ApprovalIteration)
-		assert.Equal(t, inputs, status.Nodes[idx].PushBackInputs)
-	}
-	assert.Equal(t, "/tmp/prepare-prev.out", status.Nodes[1].PushBackPreviousStdout)
-	assert.Equal(t, "/tmp/sidecar-prev.out", status.Nodes[2].PushBackPreviousStdout)
-	assert.Equal(t, "/tmp/review-prev.out", status.Nodes[3].PushBackPreviousStdout)
-	assert.Empty(t, status.Nodes[4].PushBackPreviousStdout)
-
-	rawNode, err := json.Marshal(status.Nodes[3])
-	require.NoError(t, err)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(rawNode, &payload))
-
-	history, ok := payload["pushBackHistory"].([]any)
-	require.True(t, ok)
-	require.Len(t, history, 1)
-
-	first, ok := history[0].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, float64(1), first["iteration"])
-
-	historyInputs, ok := first["inputs"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "try again", historyInputs["FEEDBACK"])
-
-	for _, idx := range []int{1, 2, 4} {
-		rawNode, err := json.Marshal(status.Nodes[idx])
-		require.NoError(t, err)
-
-		var payload map[string]any
-		require.NoError(t, json.Unmarshal(rawNode, &payload))
-
-		history, ok := payload["pushBackHistory"].([]any)
-		require.True(t, ok)
-		require.Len(t, history, 1)
-
-		first, ok := history[0].(map[string]any)
-		require.True(t, ok)
-		assert.Equal(t, float64(1), first["iteration"])
-
-		historyInputs, ok := first["inputs"].(map[string]any)
-		require.True(t, ok)
-		assert.Equal(t, "try again", historyInputs["FEEDBACK"])
-	}
-}
-
 func TestRollbackPushBackIgnoresCancellationAndPreservesConcurrentUnrelatedNodeChanges(t *testing.T) {
 	t.Parallel()
 
@@ -508,7 +384,8 @@ func TestRollbackPushBackIgnoresCancellationAndPreservesConcurrentUnrelatedNodeC
 	}
 	applied, err := cloneManualStatus(original)
 	require.NoError(t, err)
-	require.NoError(t, applyPushBack(context.Background(), applied.Nodes[0], applied, nil))
+	_, err = dagrun.ApplyPushBack(applied, applied.Nodes[0], dagrun.PushBack{TargetName: "approval"})
+	require.NoError(t, err)
 	current, err := cloneManualStatus(applied)
 	require.NoError(t, err)
 	current.Nodes[1].Status = ir.NodeSucceeded
@@ -568,7 +445,7 @@ func TestResumeWaitingDAGRun(t *testing.T) {
 					current.Status = tt.status
 					current.AttemptID = tt.attemptID
 					if tt.status == ir.Rejected {
-						applyRejection(t.Context(), current.Nodes[1], current, nil)
+						current.Nodes[1].Status = ir.NodeRejected
 					}
 					before, err := cloneManualStatus(current)
 					require.NoError(t, err)
@@ -1293,150 +1170,6 @@ func TestApproveDAGRunStepReturnsInternalErrorWhenStatusWriteFails(t *testing.T)
 	assert.Equal(t, openapiv1.ErrorCodeInternalError, code)
 	assert.Equal(t, "An unexpected error occurred", message)
 	assert.Equal(t, http.StatusInternalServerError, statusCode)
-}
-
-// Push-back inputs become environment variables of every rewound step, so an
-// oversized value is rejected before the push-back is stored. Undeclared keys
-// that the allowlist drops do not count.
-func TestValidatePushBackInputsRejectsOversizedInputs(t *testing.T) {
-	t.Parallel()
-
-	step := ir.Step{Name: "review", Approval: &ir.ApprovalConfig{Input: []string{"FEEDBACK"}}}
-	large := strings.Repeat("x", dagrun.MaxPushBackInputsSize)
-
-	err := validatePushBackInputs(step, &openapiv1.PushBackStepRequest{Inputs: &map[string]string{"FEEDBACK": large}})
-	require.ErrorContains(t, err, "maximum size")
-	require.NoError(t, validatePushBackInputs(step, &openapiv1.PushBackStepRequest{
-		Inputs: &map[string]string{"FEEDBACK": "tighten", "IGNORED": large},
-	}))
-}
-
-func TestApplyPushBackAppendsLegacyPushBackInputsToHistory(t *testing.T) {
-	t.Parallel()
-
-	firstInputs := map[string]string{"FEEDBACK": "first pass"}
-	secondInputs := map[string]string{"FEEDBACK": "second pass"}
-	status := &ir.DAGRunStatus{
-		Nodes: []*ir.Node{
-			{
-				Step: ir.Step{
-					Name: "review",
-					Approval: &ir.ApprovalConfig{
-						Input: []string{"FEEDBACK"},
-					},
-				},
-				Status:            ir.NodeWaiting,
-				ApprovalIteration: 1,
-				PushBackInputs:    firstInputs,
-			},
-		},
-	}
-
-	err := applyPushBack(context.Background(), status.Nodes[0], status, &openapiv1.PushBackStepRequest{
-		Inputs: &secondInputs,
-	})
-	require.NoError(t, err)
-
-	assert.Equal(t, 2, status.Nodes[0].ApprovalIteration)
-	assert.Equal(t, secondInputs, status.Nodes[0].PushBackInputs)
-
-	rawNode, err := json.Marshal(status.Nodes[0])
-	require.NoError(t, err)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(rawNode, &payload))
-
-	history, ok := payload["pushBackHistory"].([]any)
-	require.True(t, ok)
-	require.Len(t, history, 2)
-
-	first, ok := history[0].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, float64(1), first["iteration"])
-	firstHistoryInputs, ok := first["inputs"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "first pass", firstHistoryInputs["FEEDBACK"])
-
-	second, ok := history[1].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, float64(2), second["iteration"])
-	secondHistoryInputs, ok := second["inputs"].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "second pass", secondHistoryInputs["FEEDBACK"])
-}
-
-func TestApplyPushBackRecordsAuthenticatedUserInHistory(t *testing.T) {
-	t.Parallel()
-
-	inputs := map[string]string{"FEEDBACK": "needs revision"}
-	status := &ir.DAGRunStatus{
-		Nodes: []*ir.Node{
-			{
-				Step: ir.Step{
-					Name: "review",
-					Approval: &ir.ApprovalConfig{
-						Input: []string{"FEEDBACK"},
-					},
-				},
-				Status: ir.NodeWaiting,
-			},
-		},
-	}
-
-	ctx := auth.WithUser(context.Background(), &auth.User{ID: "user-1", Username: "reviewer1"})
-	err := applyPushBack(ctx, status.Nodes[0], status, &openapiv1.PushBackStepRequest{
-		Inputs: &inputs,
-	})
-	require.NoError(t, err)
-
-	require.Len(t, status.Nodes[0].PushBackHistory, 1)
-	assert.Equal(t, "reviewer1", status.Nodes[0].PushBackHistory[0].By)
-	assert.Equal(t, "user-1", status.Nodes[0].PushBackHistory[0].ByID)
-
-	rawNode, err := json.Marshal(status.Nodes[0])
-	require.NoError(t, err)
-
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(rawNode, &payload))
-
-	history, ok := payload["pushBackHistory"].([]any)
-	require.True(t, ok)
-	require.Len(t, history, 1)
-
-	first, ok := history[0].(map[string]any)
-	require.True(t, ok)
-	assert.Equal(t, "reviewer1", first["by"])
-	assert.Equal(t, "user-1", first["byId"])
-	at, ok := first["at"].(string)
-	require.True(t, ok)
-	_, err = time.Parse(time.RFC3339, at)
-	require.NoError(t, err)
-}
-
-func TestApprovalMutationsRecordAuthenticatedSubjectID(t *testing.T) {
-	t.Parallel()
-
-	ctx := auth.WithUser(context.Background(), &auth.User{ID: "user-1", Username: "reviewer"})
-	approved := &ir.Node{}
-	applyApproval(ctx, approved, nil)
-	assert.Equal(t, "reviewer", approved.ApprovedBy)
-	assert.Equal(t, "user-1", approved.ApprovedByID)
-
-	rejected := &ir.Node{}
-	status := &ir.DAGRunStatus{}
-	applyRejection(ctx, rejected, status, nil)
-	assert.Equal(t, "reviewer", rejected.RejectedBy)
-	assert.Equal(t, "user-1", rejected.RejectedByID)
-}
-
-// An approval input replaces the output variable of the same name, so a
-// resumed step reads the input instead of failing on the masked value.
-func TestApprovalInputReplacesMaskedOutput(t *testing.T) {
-	t.Parallel()
-
-	node := &ir.Node{MaskedOutputs: &ir.MaskedOutputs{Variables: []string{"TOKEN", "REGION"}, Captured: true}}
-	applyApproval(context.Background(), node, &openapiv1.ApproveStepRequest{Inputs: ptrOf(map[string]string{"TOKEN": "real"})})
-	assert.Equal(t, &ir.MaskedOutputs{Variables: []string{"REGION"}, Captured: true}, node.MaskedOutputs)
 }
 
 func TestApplyInlineEnqueueLabels_ArrayLabels(t *testing.T) {

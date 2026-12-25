@@ -472,36 +472,28 @@ func (c *testCase) completeHumanTask(status *ir.DAGRunStatus, node *ir.Node, rev
 // and reject endpoints do. An approval that lets the run make progress
 // accepts its resume, as the approve endpoint does for a DAG outside a queue.
 func (c *testCase) settleApproval(dag *ir.DAG, status *ir.DAGRunStatus, node *ir.Node, review *stepmock.Review) error {
+	by, byID := localOSSubject(user.Current)
+	decision := dagrun.Decision{Outcome: dagrun.OutcomeApproved, ActorID: byID}
 	reject := review != nil && review.Reject
-	var inputs map[string]string
-	if !reject {
+	if reject {
+		decision.Outcome = dagrun.OutcomeRejected
+	} else if review != nil {
 		var err error
-		if review != nil {
-			inputs, err = approvalInputs(review.Values)
-		}
-		if err == nil {
-			err = dagrun.CheckRequiredInputs(node.Step.Approval.Required, inputs)
-		}
-		if err != nil {
+		if decision.Inputs, err = approvalInputs(review.Values); err != nil {
 			return err
 		}
 	}
+	cmd, err := dagrun.NewDecisionCommand(dagrun.Target{Step: node.Step.Name}, decision, by, time.Now())
+	if err != nil {
+		return err
+	}
 
 	ctx := c.ctx
-	by, byID := localOSSubject(user.Current)
 	repository := ctx.Persistence.DAGRunRepository
 	updated, swapped, err := repository.CompareAndSwapLatestAttemptStatus(ctx, status.DAGRun(), status.AttemptID, ir.Waiting,
 		func(latest *ir.DAGRunStatus) error {
-			idx := slices.IndexFunc(latest.Nodes, func(n *ir.Node) bool { return n != nil && n.Step.Name == node.Step.Name })
-			if idx < 0 || latest.Nodes[idx].Status != ir.NodeWaiting {
-				return fmt.Errorf("step %s is not waiting for approval", node.Step.Name)
-			}
-			if reject {
-				dagrun.RejectStep(latest, latest.Nodes[idx], nil, by, byID)
-			} else {
-				dagrun.ApproveStep(latest.Nodes[idx], inputs, by, byID)
-			}
-			return nil
+			_, err := cmd.Decide(latest)
+			return err
 		}, persis.DAGRunCompareAndSwapOptions{})
 	if err != nil {
 		return err

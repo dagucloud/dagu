@@ -14,9 +14,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
-// CheckRequiredInputs reports an error naming each required input that inputs
+// checkRequiredInputs reports an error naming each required input that inputs
 // leave out or give a blank value.
-func CheckRequiredInputs(required []string, inputs map[string]string) error {
+func checkRequiredInputs(required []string, inputs map[string]string) error {
 	var missing []string
 	for _, name := range required {
 		if strings.TrimSpace(inputs[name]) == "" {
@@ -29,11 +29,11 @@ func CheckRequiredInputs(required []string, inputs map[string]string) error {
 	return nil
 }
 
-// ApproveStep approves the waiting approval gate of node on behalf of by and
+// approveStep approves the waiting approval gate of node on behalf of by and
 // byID. Each input becomes an output variable and an approval input of the
 // step, and replaces a masked output variable of the same name. Nil inputs
 // record none.
-func ApproveStep(node *ir.Node, inputs map[string]string, by, byID string) {
+func approveStep(node *ir.Node, inputs map[string]string, by, byID string) {
 	node.Status = ir.NodeSucceeded
 	node.ApprovedAt = time.Now().Format(time.RFC3339)
 	node.ApprovedBy, node.ApprovedByID = by, byID
@@ -62,10 +62,10 @@ func ApproveStep(node *ir.Node, inputs map[string]string, by, byID string) {
 	}
 }
 
-// RejectStep rejects the waiting approval gate of node in status on behalf of
+// rejectStep rejects the waiting approval gate of node in status on behalf of
 // by and byID, and ends the run rejected. A nil reason keeps the node's
 // recorded reason.
-func RejectStep(status *ir.DAGRunStatus, node *ir.Node, reason *string, by, byID string) {
+func rejectStep(status *ir.DAGRunStatus, node *ir.Node, reason *string, by, byID string) {
 	node.Status = ir.NodeRejected
 	node.RejectedAt = time.Now().Format(time.RFC3339)
 	node.RejectedBy, node.RejectedByID = by, byID

@@ -65,9 +65,9 @@ func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 	by, byID := c.Actor, c.Decision.ActorID
 	switch c.Decision.Outcome {
 	case OutcomeApproved:
-		ApproveStep(node, c.Decision.Inputs, by, byID)
+		approveStep(node, c.Decision.Inputs, by, byID)
 	case OutcomeRejected:
-		RejectStep(status, node, c.Decision.Reason, by, byID)
+		rejectStep(status, node, c.Decision.Reason, by, byID)
 	case OutcomeCompleted:
 		node.HumanTaskInput = slices.Clone(c.Decision.TaskInput)
 		node.HumanTaskCompletedBy, node.HumanTaskCompletedByID = by, byID
@@ -86,15 +86,15 @@ func SameExecution(a, b *ir.Node) bool {
 	return a.StartedAt == b.StartedAt && a.ApprovalIteration == b.ApprovalIteration
 }
 
-// CheckDecision returns the error that Decide would, and changes nothing.
-func (c Command) CheckDecision(status *ir.DAGRunStatus) error {
+// Preview returns status as Decide would leave it, or its error.
+func (c Command) Preview(status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
 	next := *status
 	next.Nodes = make([]*ir.Node, len(status.Nodes))
 	for i, node := range status.Nodes {
 		next.Nodes[i] = new(*node)
 	}
 	_, err := c.Decide(&next)
-	return err
+	return &next, err
 }
 
 // check reports why node cannot be decided as d asks.
@@ -116,7 +116,7 @@ func (d Decision) check(node *ir.Node) error {
 		return refuseDecision("chat step waits for a message; end its chat before its approval: step %s", name)
 	}
 	if !task && d.Outcome != OutcomeRejected {
-		if err := CheckRequiredInputs(node.Step.Approval.Required, d.Inputs); err != nil {
+		if err := checkRequiredInputs(node.Step.Approval.Required, d.Inputs); err != nil {
 			return DecisionRefusal(err.Error())
 		}
 	}
