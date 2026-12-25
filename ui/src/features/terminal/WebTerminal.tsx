@@ -65,7 +65,8 @@ export type TerminalEnding =
   | 'lost';
 
 type Session =
-  | { state: 'connecting' | 'connected' }
+  | { state: 'connecting' }
+  | { state: 'connected' }
   /** error is the last error that the server sent, such as a shell that did not start. */
   | { state: 'ended'; ending: TerminalEnding; error: string | null };
 
@@ -288,7 +289,7 @@ function SessionStatus({ session }: { session: Session }): React.ReactElement {
     <p
       role={problem ? 'alert' : 'status'}
       className={cn(
-        'min-w-0 flex-1 break-words text-xs',
+        'min-w-0 flex-1 whitespace-pre-wrap break-words text-xs',
         problem ? 'text-destructive' : 'text-muted-foreground'
       )}
     >
