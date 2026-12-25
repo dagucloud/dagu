@@ -23,6 +23,7 @@ import (
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
@@ -150,6 +151,32 @@ func TestTunnel_ServerLoginLimit(t *testing.T) {
 
 	resp = visit(t, other, http.MethodPost, login, nil, rightPassword)
 	assert.Equal(t, http.StatusOK, resp.StatusCode, "another client of the tunnel signs in")
+}
+
+// A request through the tunnel comes from the address of its client that
+// Funnel tells, not from the relay, whatever forwarding headers it sends:
+// the audit log names that address for a failed sign-in.
+func TestTunnel_ClientAddress(t *testing.T) {
+	t.Parallel()
+	server, tunnelAddr := startTunnelServer(t, func(cfg *config.Config) {
+		useBuiltinAuth(cfg)
+		cfg.Server.Audit.Enabled = true
+	}, frontend.WithLicenseManager(license.NewTestManager(license.FeatureAudit)))
+	token := adminToken(t, server)
+	// The audit log reads X-Forwarded-For, else X-Real-Ip.
+	forged := http.Header{
+		"X-Forwarded-For": {"203.0.113.99"},
+		"X-Real-Ip":       {"203.0.113.98"},
+	}
+
+	resp := visit(t, visitor(t, tunnelAddr, "198.51.100.1:4567"), http.MethodPost, "http://"+tunnelAddr+"/api/v1/auth/login", forged, wrongPassword)
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=user&action=login_failed").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	require.Len(t, logs.Entries, 1)
+	require.NotNil(t, logs.Entries[0].IpAddress)
+	assert.Equal(t, "198.51.100.1", *logs.Entries[0].IpAddress)
 }
 
 // Through the tunnel, the web terminal opens no shell on the host without

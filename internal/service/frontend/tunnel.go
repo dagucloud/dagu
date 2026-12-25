@@ -8,12 +8,21 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 	"github.com/dagucloud/dagu/v2/internal/tunnel"
 )
+
+// forwardingHeaders, and any header that starts with forwardingPrefix, pass
+// on what a proxy knows of the client of a request. Keys are in canonical
+// form.
+var forwardingHeaders = []string{"Forwarded", "X-Real-Ip", "True-Client-Ip"}
+
+const forwardingPrefix = "X-Forwarded-"
 
 // tunnelEndpoint is what the server uses of its tunnel.
 type tunnelEndpoint interface {
@@ -27,8 +36,8 @@ type tunnelEndpoint interface {
 // startTunnel serves every route to the requests that come through the
 // tunnel, when it is connected. The context of each request carries the
 // address of its client that the tunnel tells, by which the IP allowlist,
-// the limit on failed sign-ins, the terminal and the pages know a request
-// of the tunnel.
+// the proxy sign-in, the limit on failed sign-ins, the terminal and the
+// pages know a request of the tunnel.
 func (srv *Server) startTunnel(ctx context.Context) {
 	if srv.tunnel == nil {
 		return
@@ -44,7 +53,7 @@ func (srv *Server) startTunnel(ctx context.Context) {
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			return auth.WithTunnelClient(ctx, tunnel.ClientAddr(c))
 		},
-		Handler:           fromTunnelClient(srv.httpServer.Handler),
+		Handler:           asTunnelClient(srv.httpServer.Handler),
 		ReadHeaderTimeout: srv.httpServer.ReadHeaderTimeout,
 		IdleTimeout:       srv.httpServer.IdleTimeout,
 		WriteTimeout:      srv.httpServer.WriteTimeout,
@@ -58,14 +67,22 @@ func (srv *Server) startTunnel(ctx context.Context) {
 	}()
 }
 
-// fromTunnelClient gives each request through the tunnel the address of its
-// client as its peer, so that what reads the peer, such as the access log,
-// names the client rather than a relay of Funnel. It leaves the peer as it
-// is when the tunnel cannot tell the address.
-func fromTunnelClient(next http.Handler) http.Handler {
+// asTunnelClient makes each request through the tunnel come from its client.
+// Its peer becomes the address that the tunnel tells, so that what reads the
+// peer, such as the access and audit logs, names the client rather than a
+// relay of Funnel; the peer stays as it is when the tunnel cannot tell the
+// address. It also loses every forwarding header: nothing stands in front of
+// the tunnel, so such a header is only the client's claim.
+func asTunnelClient(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(r.Context()) // a shallow copy
+		r.Header = r.Header.Clone()
+		for key := range r.Header {
+			if strings.HasPrefix(key, forwardingPrefix) || slices.Contains(forwardingHeaders, key) {
+				delete(r.Header, key)
+			}
+		}
 		if client, _ := auth.TunnelClient(r.Context()); client.IsValid() {
-			r = r.WithContext(r.Context()) // a shallow copy
 			r.RemoteAddr = client.String()
 		}
 		next.ServeHTTP(w, r)
