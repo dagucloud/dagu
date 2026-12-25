@@ -5,6 +5,8 @@ package dagrun
 
 import (
 	"cmp"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"math"
@@ -93,6 +95,18 @@ func (s *oracleSeed) update(t *testing.T, name, id string, status ir.Status) {
 // expected lists the seeded runs matching query in list order.
 func (s *oracleSeed) expected(t *testing.T, query persis.DAGRunStatusQuery) []string {
 	t.Helper()
+	matched := s.expectedRuns(t, query)
+	keys := make([]string, 0, len(matched))
+	for _, run := range matched {
+		keys = append(keys, listKey(run.name, run.id, run.status, run.attemptID, run.labels))
+	}
+	return keys
+}
+
+// expectedRuns returns the seeded runs matching query in list order: newest
+// first, then by the directory of their DAG, then by run ID, larger first.
+func (s *oracleSeed) expectedRuns(t *testing.T, query persis.DAGRunStatusQuery) []seededRun {
+	t.Helper()
 	labelFilters, err := ir.ParseLabelFilters(query.Labels)
 	require.NoError(t, err)
 	var matched []seededRun
@@ -115,15 +129,11 @@ func (s *oracleSeed) expected(t *testing.T, query persis.DAGRunStatusQuery) []st
 	slices.SortFunc(matched, func(left, right seededRun) int {
 		return cmp.Or(
 			right.created.Compare(left.created),
-			cmp.Compare(left.name, right.name),
+			cmp.Compare(dagDirName(left.name), dagDirName(right.name)),
 			cmp.Compare(right.id, left.id),
 		)
 	})
-	keys := make([]string, 0, len(matched))
-	for _, run := range matched {
-		keys = append(keys, listKey(run.name, run.id, run.status, run.attemptID, run.labels))
-	}
-	return keys
+	return matched
 }
 
 // listKey identifies a listed run with saved fields both read paths carry,
@@ -355,13 +365,13 @@ func TestQueryStatusesOverIndexedDay(t *testing.T) {
 		return NewStore(th.TmpDir, WithHistoryFileCache(cache)), cache
 	}
 
-	// A lazy read lists finished runs from the day's index, so a page of
-	// them reads no status from disk, including runs created in the same
-	// second.
+	// A lazy read of a filtered list takes finished runs from the day's
+	// index, so a page of them reads no status from disk, including runs
+	// created in the same second.
 	t.Run("LazyReadUsesIndex", func(t *testing.T) {
 		store, cache := newStore(t)
 		store.listTuning = statusListTuning{minDayRuns: 1, resolveShare: 1, rejectFloor: math.MaxInt, rejectRatio: 1}
-		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10})
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10, Statuses: []ir.Status{ir.Succeeded}})
 		require.NoError(t, err)
 		require.Len(t, page.Items, 10)
 		require.Equal(t, "run-39", page.Items[0].DAGRunID)
@@ -527,6 +537,62 @@ func TestQueryStatusesUnderGlobCharacters(t *testing.T) {
 	require.Len(t, runs, 1)
 }
 
+// pageOrderDAGs hold a capital letter, which sorts before small letters, and
+// a dot: the directory of my.svc is my_svc-3e7c, which sorts after my_svc,
+// although my.svc sorts before it.
+var pageOrderDAGs = []string{"alpha", "Beta", "my.svc", "my_svc", "zeta"}
+
+// seedRandomRuns writes runs of pageOrderDAGs over two days at random seconds
+// of a few minutes, so that runs of one second meet within and across DAGs,
+// and days of ten runs or more get an index. Runs that list nothing are mixed
+// in: a hidden attempt, a status that cannot be read, and an attempt with no
+// status yet.
+func seedRandomRuns(t *testing.T, rng *rand.Rand) *oracleSeed {
+	t.Helper()
+	seed := &oracleSeed{th: setupTestRepository(t)}
+	ctx := seed.th.Context
+	base := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	statuses := []ir.Status{ir.Succeeded, ir.Failed, ir.Succeeded, ir.Aborted, ir.Succeeded, ir.Running}
+	for _, name := range pageOrderDAGs {
+		idPrefix := strings.ReplaceAll(name, ".", "-")
+		for day := range 2 {
+			for i := range rng.IntN(15) {
+				seed.write(t, seededRun{
+					name:    name,
+					id:      fmt.Sprintf("%s-%d-%02d", idPrefix, day, i),
+					created: base.Add(time.Duration(day)*24*time.Hour + time.Duration(rng.IntN(120))*time.Second),
+					status:  statuses[rng.IntN(len(statuses))],
+				}, false)
+			}
+			created := base.Add(time.Duration(day)*24*time.Hour + time.Duration(rng.IntN(120))*time.Second)
+			dag := &ir.DAG{Name: name}
+			for _, kind := range []string{"hidden", "unreadable", "nostatus"} {
+				attempt, err := seed.th.Backend.CreateAttempt(ctx, persis.DAGRunCreateAttemptRequest{
+					DAG: dag, Timestamp: created, DAGRunID: fmt.Sprintf("%s-%d-%s", idPrefix, day, kind),
+				})
+				require.NoError(t, err)
+				require.NoError(t, attempt.Open(ctx))
+				if kind == "hidden" {
+					status := ir.InitialStatus(dag)
+					status.DAGRunID = fmt.Sprintf("%s-%d-%s", idPrefix, day, kind)
+					status.Status = ir.Queued
+					require.NoError(t, attempt.Write(ctx, status))
+				}
+				require.NoError(t, attempt.Close(ctx))
+				switch kind {
+				case "hidden":
+					require.NoError(t, attempt.(*Attempt).Hide(ctx))
+				case "unreadable":
+					require.NoError(t, os.WriteFile(attempt.(*Attempt).file, []byte("{broken\n"), 0o600))
+				}
+			}
+		}
+	}
+	// Build the day indexes.
+	listAll(t, seed.th.Backend, persis.DAGRunStatusQuery{})
+	return seed
+}
+
 // runIDs returns the DAG and ID of each status.
 func runIDs(statuses []*ir.DAGRunStatus) []string {
 	ids := make([]string, 0, len(statuses))
@@ -534,6 +600,84 @@ func runIDs(statuses []*ir.DAGRunStatus) []string {
 		ids = append(ids, status.Name+"/"+status.DAGRunID)
 	}
 	return ids
+}
+
+// Every page of a list follows the full order of its runs, newest first, then
+// by the directory of their DAG and by run ID, and its cursor resumes after
+// its last run. A list that reads only its page and one that filters every
+// run share the order. Runs that list nothing neither shorten a page nor end
+// the paging. Rows of indexed days differ in form between the two, so only
+// order and cursors are compared.
+func TestQueryStatusesPagesFollowTheFullOrder(t *testing.T) {
+	t.Parallel()
+	seed := seedRandomRuns(t, rand.New(rand.NewPCG(5650, 1)))
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	queries := map[string]persis.DAGRunStatusQuery{
+		"Unfiltered": {},
+		"Filtered":   {Statuses: []ir.Status{ir.Succeeded, ir.Failed, ir.Aborted, ir.Running}},
+		"Range":      {From: persis.NewUTC(base.Add(10*time.Hour + 30*time.Second)), To: persis.NewUTC(base.Add(34*time.Hour + time.Minute))},
+	}
+	for name, query := range queries {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want := seed.expectedRuns(t, query)
+			require.NotEmpty(t, want)
+			limits := []int{1, 2, 3, 4, 5, 7, 10, len(want) - 1, len(want), len(want) + 1}
+			for _, limit := range limits {
+				query := query
+				query.Limit = limit
+				for start := 0; ; start += limit {
+					page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
+					require.NoError(t, err)
+					end := min(start+limit, len(want))
+					var wantIDs []string
+					for _, run := range want[start:end] {
+						wantIDs = append(wantIDs, run.name+"/"+run.id)
+					}
+					require.Equal(t, wantIDs, runIDs(page.Items), "limit %d, page from %d", limit, start)
+					if end == len(want) {
+						require.Empty(t, page.NextCursor, "limit %d", limit)
+						break
+					}
+					last := want[end-1]
+					cursor, err := encodeQueryCursor(query, dagRunListKey{
+						Timestamp: last.created.UTC(), DAGDir: dagDirName(last.name), DAGRunID: last.id,
+					})
+					require.NoError(t, err)
+					require.Equal(t, cursor, page.NextCursor, "limit %d, page from %d", limit, start)
+					query.Cursor = page.NextCursor
+				}
+			}
+		})
+	}
+}
+
+// A list without a filter on statuses reads the status of no run beyond its
+// page and the one run that tells a next page exists, however many runs the
+// day holds.
+func TestQueryStatusesReadsOnlyThePage(t *testing.T) {
+	t.Parallel()
+	for _, dags := range []int{4, 16} {
+		t.Run(fmt.Sprintf("DAGs%d", dags), func(t *testing.T) {
+			t.Parallel()
+			th := setupTestRepository(t)
+			base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+			for d := range dags {
+				dag := th.DAG(fmt.Sprintf("dag-%02d", d)).DAG
+				for i := range 3 {
+					th.CreateAttemptWithDAG(t, base.Add(time.Duration(d*3+i)*time.Minute), fmt.Sprintf("run-%02d-%d", d, i), ir.Succeeded, dag)
+				}
+			}
+			cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 1000, time.Hour)
+			store := NewStore(th.TmpDir, WithHistoryFileCache(cache))
+
+			page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 4})
+			require.NoError(t, err)
+			require.Len(t, page.Items, 4)
+			require.NotEmpty(t, page.NextCursor)
+			require.Equal(t, 5, cache.Size())
+		})
+	}
 }
 
 // A DAG's first run of a day, of a year and of a month shows at the next list
@@ -559,6 +703,32 @@ func TestQueryStatusesFindsTheFirstRunOfADay(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{"daily/" + id}, runIDs(page.Items))
 	}
+}
+
+// A cursor that an earlier server issued names the DAG of its last run, not
+// the DAG's directory. The list resumes after that run all the same.
+func TestQueryStatusesResumesAnEarlierCursor(t *testing.T) {
+	t.Parallel()
+	seed := &oracleSeed{th: setupTestRepository(t)}
+	same := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	for _, name := range pageOrderDAGs {
+		seed.write(t, seededRun{name: name, id: "run", created: same, status: ir.Succeeded}, false)
+	}
+	query := persis.DAGRunStatusQuery{Limit: 2}
+	want := seed.expectedRuns(t, query)
+	payload, err := json.Marshal(queryCursorPayload{
+		Version:    dagNameCursorVersion,
+		FilterHash: queryFilterHash(query),
+		Timestamp:  same.Format(time.RFC3339Nano),
+		Name:       want[1].name,
+		DAGRunID:   want[1].id,
+	})
+	require.NoError(t, err)
+	query.Cursor = base64.RawURLEncoding.EncodeToString(payload)
+
+	page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
+	require.NoError(t, err)
+	require.Equal(t, []string{want[2].name + "/run", want[3].name + "/run"}, runIDs(page.Items))
 }
 
 // The days of a short range found by listing its months are those that a walk
