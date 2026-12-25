@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
@@ -131,4 +133,122 @@ func TestRunCommands(t *testing.T) {
 	left, err := log.Commands()
 	require.NoError(t, err)
 	assert.Len(t, left, 1)
+}
+
+// Only the worker that runs a DAG run changes the child run that waits below it, by a
+// command that the coordinator recorded for that run and by the path that the stored
+// statuses show. The call again gets the same answer and changes nothing. A scheduler
+// continues the child run when the worker did not learn of the change.
+func TestChangeChildRun(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+
+	baseDir := filepath.Join(t.TempDir(), "dag-runs")
+	repo := persis.NewDAGRunRepository(filedagrun.NewStore(baseDir), filedagrun.NewWorkDirStore(filepath.Join(baseDir, ".dag-run-work"), baseDir),
+		persis.DAGRunRepositoryOptions{ResumeWatches: store.NewResumeWatchStore(testutil.NewMemoryBackend().Collection("resume-watches"))})
+	root, child := ir.NewDAGRunRef("release", "run-1"), ir.NewDAGRunRef("service", "run-2")
+	write := func(ref ir.DAGRunRef, status ir.DAGRunStatus) dagrun.Attempt {
+		t.Helper()
+		opts := persis.DAGRunCreateAttemptOptions{}
+		if ref != root {
+			opts.RootDAGRun = root
+		}
+		attempt, err := repo.CreateAttempt(ctx, &ir.DAG{Name: ref.Name, Steps: []ir.Step{status.Nodes[0].Step}}, time.Now(), ref.ID, opts)
+		require.NoError(t, err)
+		status.Name, status.DAGRunID, status.Root, status.AttemptID, status.WorkerID = ref.Name, ref.ID, root, attempt.ID(), "worker-1"
+		status.AttemptKey = ir.GenerateAttemptKey(root.Name, root.ID, ref.Name, ref.ID, attempt.ID())
+		require.NoError(t, attempt.Open(ctx))
+		require.NoError(t, attempt.Write(ctx, status))
+		require.NoError(t, attempt.Close(ctx))
+		return attempt
+	}
+	owner := write(root, ir.DAGRunStatus{Status: ir.Running, Nodes: []*ir.Node{{
+		Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: child.Name}}, Status: ir.NodeWaiting, SubRuns: []ir.SubDAGRun{{DAGRunID: child.ID}},
+	}}})
+	waiting := write(child, ir.DAGRunStatus{Status: ir.Waiting, Parent: root, Nodes: []*ir.Node{{
+		Step: ir.Step{Name: "deploy"}, Status: ir.NodeOnHold, Hold: &ir.StepHold{By: "alice"},
+	}}})
+	leases := store.NewDAGRunLeaseStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGRunLeases))
+	now := time.Now().UnixMilli()
+	attemptKey := ir.GenerateAttemptKey(root.Name, root.ID, root.Name, root.ID, owner.ID())
+	require.NoError(t, leases.Upsert(ctx, dispatch.DAGRunLease{
+		AttemptKey: attemptKey, AttemptID: owner.ID(), WorkerID: "worker-1", DAGRun: root, Root: root,
+		ClaimToken: "claim-1", ClaimedAt: now, LastHeartbeatAt: now,
+	}))
+	handler := coordinator.NewHandler(coordinator.HandlerConfig{DAGRunRepository: repo, DAGRunLeaseStore: leases, StaleLeaseThreshold: time.Minute})
+
+	release := func(callStep string) string {
+		t.Helper()
+		target := dagrun.Target{Path: []dagrun.RetryHop{{Step: callStep, RunID: child.ID}}, Step: "deploy"}
+		cmd, err := dagrun.NewHoldCommand(target, false, "bob", time.Now())
+		require.NoError(t, err)
+		require.NoError(t, owner.(interface{ ControlLog() dagrun.ControlLog }).ControlLog().Append(cmd))
+		return cmd.ID
+	}
+	commandID := release("call")
+	change := func(mutate func(*coordinatorv1.ChangeChildRunRequest)) (*coordinatorv1.ChangeChildRunResponse, error) {
+		req := &coordinatorv1.ChangeChildRunRequest{
+			Caller:   &coordinatorv1.CallerAttempt{WorkerId: "worker-1", AttemptKey: attemptKey, AttemptId: owner.ID(), ClaimToken: "claim-1"},
+			DagRunId: root.ID, CommandId: commandID,
+		}
+		if mutate != nil {
+			mutate(req)
+		}
+		return handler.ChangeChildRun(ctx, req)
+	}
+	stored := func() *ir.DAGRunStatus {
+		t.Helper()
+		status, err := waiting.ReadStatusUncached(ctx)
+		require.NoError(t, err)
+		return status
+	}
+	before := stored()
+
+	otherPath := release("other")
+	for name, tc := range map[string]struct {
+		mutate func(*coordinatorv1.ChangeChildRunRequest)
+		want   codes.Code
+	}{
+		"OtherWorker": {func(req *coordinatorv1.ChangeChildRunRequest) { req.Caller.WorkerId = "worker-2" }, codes.PermissionDenied},
+		"OtherClaim":  {func(req *coordinatorv1.ChangeChildRunRequest) { req.Caller.ClaimToken = "claim-2" }, codes.PermissionDenied},
+		"OtherRun":    {func(req *coordinatorv1.ChangeChildRunRequest) { req.DagRunId = child.ID }, codes.PermissionDenied},
+		"OtherPath":   {func(req *coordinatorv1.ChangeChildRunRequest) { req.CommandId = otherPath }, codes.FailedPrecondition},
+	} {
+		_, err := change(tc.mutate)
+		assert.Equal(t, tc.want, status.Code(err), "%s: %v", name, err)
+	}
+	resp, err := change(func(req *coordinatorv1.ChangeChildRunRequest) { req.CommandId = "withdrawn" })
+	require.NoError(t, err)
+	assert.Equal(t, dagrun.RefusedStale, resp.Refusal)
+	resp, err = change(func(req *coordinatorv1.ChangeChildRunRequest) { req.CheckOnly = true })
+	require.NoError(t, err)
+	assert.Empty(t, resp.Refusal)
+	assert.Equal(t, before, stored())
+
+	var changed *ir.DAGRunStatus
+	for range 2 {
+		resp, err := change(nil)
+		require.NoError(t, err)
+		assert.Empty(t, resp.Refusal)
+		assert.True(t, resp.GoesOn)
+		if changed == nil {
+			changed = stored()
+			continue
+		}
+		assert.Equal(t, changed, stored())
+	}
+	assert.Equal(t, ir.Queued, changed.Status)
+	assert.Equal(t, []ir.CommandAnswer{{ID: commandID, Verdict: ir.CommandApplied}}, changed.Answers)
+
+	// The worker has got no response, and its run ends its steps.
+	parked, err := owner.ReadStatusUncached(ctx)
+	require.NoError(t, err)
+	parked.Status = ir.Waiting
+	require.NoError(t, coordreport.NewStatusPusher(directClient{handler: handler}, "worker-1", "").Push(ctx, *parked))
+	watches, err := repo.ResumeWatches().List(ctx)
+	require.NoError(t, err)
+	require.Len(t, watches, 1)
+	assert.Equal(t, child, watches[0].DAGRun)
+	assert.Equal(t, "deploy", watches[0].Step)
 }

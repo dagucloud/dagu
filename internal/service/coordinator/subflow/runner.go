@@ -138,7 +138,11 @@ func New(dispatcher dispatch.Dispatcher, defaultMode config.ExecutionMode, opts 
 
 // ShouldRun reports whether req should use the distributed child workflow path.
 func (r *Runner) ShouldRun(_ context.Context, req executor.SubWorkflowRequest) bool {
-	if r == nil || r.dispatcher == nil || req.DAG == nil || req.RetryPath.Live {
+	if r == nil || r.dispatcher == nil || req.DAG == nil {
+		return false
+	}
+	// A worker does not learn that a person retries a step below a running run.
+	if req.RetryPath.Live && !req.RetryPath.ContinuesRuns() {
 		return false
 	}
 	if req.RunID == "" || req.RootDAGRun.Zero() {

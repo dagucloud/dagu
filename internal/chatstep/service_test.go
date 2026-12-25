@@ -398,6 +398,37 @@ func TestRunningOnWorker(t *testing.T) {
 	}
 }
 
+// The root run on a worker changes its waiting child run, unless its coordinator is an
+// older one. The restart of an agent session waits for the root run, since the child
+// run could continue where the session is not.
+func TestWaitingChildOnWorker(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	root, _ := f.writeWaitingChild(t, chatNodes(nil))
+	root.WorkerID = "worker-1"
+	f.write(t, rootRef, ir.DAGRunRef{}, root)
+	rings := 0
+	f.service.Owner = parkingOwner(func() {
+		rings++
+		commands := commandsOf(t, f.attempt(t, rootRef, ir.DAGRunRef{}))
+		root.Answers = []ir.CommandAnswer{{
+			ID: commands[len(commands)-1].ID, Verdict: ir.CommandRefused, Reason: dagrun.RefusedUnsupported,
+		}}
+		f.write(t, rootRef, ir.DAGRunRef{}, root)
+	})
+	target := chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}
+
+	_, err := f.service.RestartAgent(t.Context(), target, "", alice)
+	require.ErrorContains(t, err, "agent session can continue only once the root run waits too")
+	assert.Zero(t, rings)
+	_, err = f.service.Send(t.Context(), target, "Ship it.", alice)
+	require.ErrorContains(t, err, "older version")
+	target.Step = nextStep
+	_, err = f.service.SetHold(t.Context(), target, true, alice)
+	require.ErrorContains(t, err, "older version")
+	assert.Equal(t, 2, rings)
+}
+
 // A run parks when a message reaches it. The message is applied to the parked run,
 // once, unless another turn of the chat has run since the person sent it.
 func TestSendMeetsPark(t *testing.T) {

@@ -149,16 +149,16 @@ Rules:
   at once, and so does a human task of the root. Turns of different steps can
   run side by side.
 - In a sub DAG-run that waits, these are refused while the root runs if a step
-  above it that calls DAGs repeats or has `nodes`, if an agent or a handler
-  called it, or if it or a run above it is on a worker: a message and the end of a
-  chat with `409`, the others with `400`. Its root first gets 5 seconds, from when
-  the sub DAG-run began to wait, to wait too.
+  above it that calls DAGs repeats or has `nodes`, or if an agent or a handler
+  called it: a message and the end of a chat with `409`, the others with `400`. Its
+  root first gets 5 seconds, from when the sub DAG-run began to wait, to wait too.
 - An answer to a coding agent, and a restart of the session of a waiting step,
   are taken and refused as a message is, also while the run or its root runs. A
   second answer to the same question is refused with `400`, also once the run has
   ended. A sub DAG-run whose root has ended still takes both, and resumes alone.
   A run that runs on a worker takes neither until it waits, since the session is
-  on that worker.
+  on that worker. A sub DAG-run that waits and is on a worker, or below a run on
+  one, takes neither until its root waits too.
 - A running run keeps the connection to the OpenCode server that it was started
   with. When Dagu has started another server since, it refuses the answer and the
   restart with `409` until it waits.

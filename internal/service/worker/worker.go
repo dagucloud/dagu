@@ -1293,8 +1293,8 @@ func onShutdownSignal(ctx context.Context, handler func(context.Context, os.Sign
 	}
 }
 
-// onCommands is the rtagent.CommandSource of the runs of the task running under ctx.
-func onCommands(ctx context.Context, attemptKey string, take func(context.Context, []dagrun.Command)) (stop func()) {
+// Receive implements rtagent.Commands for the runs of the task running under ctx.
+func (remoteCommands) Receive(ctx context.Context, attemptKey string, take func(context.Context, []dagrun.Command)) (stop func()) {
 	s, ok := ctx.Value(runSignalKey{}).(*runSignal)
 	if !ok {
 		return func() {}

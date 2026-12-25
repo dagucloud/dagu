@@ -38,6 +38,7 @@ const (
 	CoordinatorService_HasWorkspaceBundle_FullMethodName          = "/coordinator.v1.CoordinatorService/HasWorkspaceBundle"
 	CoordinatorService_GetWorkspaceBundle_FullMethodName          = "/coordinator.v1.CoordinatorService/GetWorkspaceBundle"
 	CoordinatorService_GetDAGRunStatus_FullMethodName             = "/coordinator.v1.CoordinatorService/GetDAGRunStatus"
+	CoordinatorService_ChangeChildRun_FullMethodName              = "/coordinator.v1.CoordinatorService/ChangeChildRun"
 	CoordinatorService_RequestCancel_FullMethodName               = "/coordinator.v1.CoordinatorService/RequestCancel"
 	CoordinatorService_GetState_FullMethodName                    = "/coordinator.v1.CoordinatorService/GetState"
 	CoordinatorService_PutState_FullMethodName                    = "/coordinator.v1.CoordinatorService/PutState"
@@ -112,6 +113,10 @@ type CoordinatorServiceClient interface {
 	// GetDAGRunStatus retrieves the status of a DAG run from the coordinator.
 	// Used by parent DAGs to poll status of remote sub-DAGs.
 	GetDAGRunStatus(ctx context.Context, in *GetDAGRunStatusRequest, opts ...grpc.CallOption) (*GetDAGRunStatusResponse, error)
+	// ChangeChildRun applies a command of a running DAG run to the child run that
+	// waits below it (RFC 046). Only the worker that runs the DAG run may call it.
+	// The same call again changes nothing and gets the same answer.
+	ChangeChildRun(ctx context.Context, in *ChangeChildRunRequest, opts ...grpc.CallOption) (*ChangeChildRunResponse, error)
 	// RequestCancel is called to request cancellation of a DAG run.
 	// Used for sub-DAG cancellation where the parent cannot directly access the
 	// sub-DAG's attempt.
@@ -401,6 +406,16 @@ func (c *coordinatorServiceClient) GetDAGRunStatus(ctx context.Context, in *GetD
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetDAGRunStatusResponse)
 	err := c.cc.Invoke(ctx, CoordinatorService_GetDAGRunStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *coordinatorServiceClient) ChangeChildRun(ctx context.Context, in *ChangeChildRunRequest, opts ...grpc.CallOption) (*ChangeChildRunResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ChangeChildRunResponse)
+	err := c.cc.Invoke(ctx, CoordinatorService_ChangeChildRun_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -782,6 +797,10 @@ type CoordinatorServiceServer interface {
 	// GetDAGRunStatus retrieves the status of a DAG run from the coordinator.
 	// Used by parent DAGs to poll status of remote sub-DAGs.
 	GetDAGRunStatus(context.Context, *GetDAGRunStatusRequest) (*GetDAGRunStatusResponse, error)
+	// ChangeChildRun applies a command of a running DAG run to the child run that
+	// waits below it (RFC 046). Only the worker that runs the DAG run may call it.
+	// The same call again changes nothing and gets the same answer.
+	ChangeChildRun(context.Context, *ChangeChildRunRequest) (*ChangeChildRunResponse, error)
 	// RequestCancel is called to request cancellation of a DAG run.
 	// Used for sub-DAG cancellation where the parent cannot directly access the
 	// sub-DAG's attempt.
@@ -946,6 +965,9 @@ func (UnimplementedCoordinatorServiceServer) GetWorkspaceBundle(*GetWorkspaceBun
 }
 func (UnimplementedCoordinatorServiceServer) GetDAGRunStatus(context.Context, *GetDAGRunStatusRequest) (*GetDAGRunStatusResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetDAGRunStatus not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) ChangeChildRun(context.Context, *ChangeChildRunRequest) (*ChangeChildRunResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ChangeChildRun not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) RequestCancel(context.Context, *RequestCancelRequest) (*RequestCancelResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RequestCancel not implemented")
@@ -1299,6 +1321,24 @@ func _CoordinatorService_GetDAGRunStatus_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(CoordinatorServiceServer).GetDAGRunStatus(ctx, req.(*GetDAGRunStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CoordinatorService_ChangeChildRun_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ChangeChildRunRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CoordinatorServiceServer).ChangeChildRun(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CoordinatorService_ChangeChildRun_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CoordinatorServiceServer).ChangeChildRun(ctx, req.(*ChangeChildRunRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1803,6 +1843,10 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetDAGRunStatus",
 			Handler:    _CoordinatorService_GetDAGRunStatus_Handler,
+		},
+		{
+			MethodName: "ChangeChildRun",
+			Handler:    _CoordinatorService_ChangeChildRun_Handler,
 		},
 		{
 			MethodName: "RequestCancel",

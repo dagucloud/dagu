@@ -58,8 +58,7 @@ const (
 	refusedOldWorker  = Refusal("The worker of the run or a coordinator runs an older version of Dagu, so its steps can be retried once it ends.")
 	refusedRemote     = Refusal("A run above the child run is on a worker, so the steps of the child run can be retried once the root run ends.")
 
-	refusedCall       = Refusal("While the root run is running, only a plain or parallel call can continue a child run that waits. Try again once the root run waits too.")
-	refusedRemoteCall = Refusal("The child run or a run above it is on a worker, so it can continue only once the root run waits too.")
+	refusedCall = Refusal("While the root run is running, only a plain or parallel call can continue a child run that waits. Try again once the root run waits too.")
 )
 
 // refusal returns the text for a reason of a refused command, with the step that
@@ -313,9 +312,6 @@ func WaitingChild(ctx context.Context, runs *persis.DAGRunRepository, root persi
 	child.Owner, child.Path = &owner, c.calls[c.owner():]
 	var views []*runView
 	for _, run := range c.runs[c.owner():] {
-		if dispatch.IsRemoteWorkerID(run.Status.WorkerID) {
-			return child, refusedRemoteCall
-		}
 		views = append(views, viewOf(run.Status))
 	}
 	target := dagrun.Target{Path: child.Path}
@@ -468,7 +464,7 @@ func childRefusal(ctx context.Context, target dagrun.Target, runs []*runView, re
 			return dagrun.RefusedQueued, ""
 		case !waits && !ended:
 			return dagrun.RefusedEnded, ""
-		case dispatch.IsRemoteWorkerID(run.WorkerID) || ended && (run.RetryDisabled || run.Ephemeral):
+		case reruns && dispatch.IsRemoteWorkerID(run.WorkerID) || ended && (run.RetryDisabled || run.Ephemeral):
 			if reruns {
 				return dagrun.RefusedEnded, ""
 			}

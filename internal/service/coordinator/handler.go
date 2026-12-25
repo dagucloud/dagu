@@ -3798,6 +3798,9 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		dagrun.AnswerCommands(dagRunStatus, open, time.Now())
 		answered = append(answered, open...)
 	}
+	if dagRunStatus.Status == ir.Waiting {
+		h.watchChangedChildren(ctx, dagRunStatus, answered)
+	}
 
 	h.keepWaitingBundle(ctx, dagRunStatus, activeLease)
 	attempt := latestAttempt

@@ -40,6 +40,10 @@ const (
 	errHoldHandler   conflictError = "A handler cannot be held."
 )
 
+// errAgentWorker refuses to continue a waiting child run whose agent session is on
+// a worker, since the run could go on where the session is not.
+const errAgentWorker = rerun.Refusal("The child run or a run above it is on a worker, so its agent session can continue only once the root run waits too.")
+
 // runOwner reaches the process of a running DAG-run.
 type runOwner interface {
 	RingRun(ctx context.Context, run *ir.DAGRunStatus, cmd dagrun.Command) error
@@ -59,15 +63,17 @@ func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Acto
 			return run.StepRun, err
 		},
 		Command: func(run persis.StepRun) (dagrun.Command, error) {
-			return dagrun.NewHoldCommand(dagrun.Target{Path: run.Path, Step: target.Step}, held, by.Name, s.now())
+			cmd, err := dagrun.NewHoldCommand(dagrun.Target{Path: run.Path, Step: target.Step}, held, by.Name, s.now())
+			// An older coordinator could continue the run on an older worker, which
+			// would start the step.
+			if err == nil && held && run.Status.Status == ir.Waiting && dispatch.IsRemoteWorkerID(run.Status.WorkerID) &&
+				s.Owner.RingRun(ctx, run.Status, cmd) != nil {
+				err = errHoldWorker
+			}
+			return cmd, err
 		},
 		Ring: s.Owner.RingRun,
 		Parked: func(status *ir.DAGRunStatus, cmd dagrun.Command) (bool, error) {
-			// An older coordinator could continue the run on an older worker, which
-			// would start the step.
-			if held && dispatch.IsRemoteWorkerID(status.WorkerID) && s.Owner.RingRun(ctx, status, cmd) != nil {
-				return true, dagrun.ErrCommandUnsupported
-			}
 			result, err := s.applyTo(ctx, target, run.storageRoot, status, holdAction(cmd, held))
 			if errors.Is(err, ErrConflict) && !errors.Is(err, errHoldStarted) {
 				return false, nil
@@ -85,9 +91,10 @@ func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Acto
 	case errors.Is(err, dagrun.ErrCommandPending):
 		s.audit(ctx, target, act, false)
 		return Result{}, ErrPending
-	case errors.Is(err, dagrun.ErrCommandUnsupported) && dispatch.IsRemoteWorkerID(run.Status.WorkerID):
-		return Result{}, errHoldWorker
-	case errors.Is(err, dagrun.ErrCommandUnsupported):
+	case isRefused && refused.Reason == dagrun.RefusedUnsupported, errors.Is(err, dagrun.ErrCommandUnsupported):
+		if run.ownerOnWorker() {
+			return Result{}, errHoldWorker
+		}
 		return Result{}, errHoldOldOwner
 	case isRefused:
 		return Result{}, holdRefusal(refused)
@@ -102,8 +109,6 @@ func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Acto
 
 func holdRefusal(refused *dagrun.RefusedError) error {
 	switch refused.Reason {
-	case dagrun.RefusedUnsupported:
-		return errHoldOldOwner
 	case dagrun.RefusedStarted:
 		return errHoldStarted
 	case dagrun.RefusedStopping:
@@ -125,6 +130,15 @@ type ownedRun struct {
 	// the latest attempt of that when it is another one.
 	storageRoot ir.DAGRunRef
 	root        *persis.RetryPathRun
+}
+
+// ownerOnWorker reports whether a worker runs the run that changes the steps of r.
+func (r ownedRun) ownerOnWorker() bool {
+	owner := r.Status
+	if r.Owner != nil {
+		owner = r.Owner.Status
+	}
+	return dispatch.IsRemoteWorkerID(owner.WorkerID)
 }
 
 // findOwned returns the DAG-run of target in its latest attempt, and checks that
@@ -176,7 +190,8 @@ func (s *Service) findOwned(ctx context.Context, target Target, needsRoot bool) 
 // withOwner adds the owner of run, a sub DAG-run that waits below a root that does
 // not: a running run above it, or else the root. A root that cannot change run may be
 // about to wait, as it does a moment after run, and then run needs no owner.
-func (s *Service) withOwner(ctx context.Context, run ownedRun) (ownedRun, error) {
+// needsHost is that of the action.
+func (s *Service) withOwner(ctx context.Context, run ownedRun, needsHost bool) (ownedRun, error) {
 	if run.root == nil || run.Status.Status != ir.Waiting || run.root.Status.Status == ir.Waiting {
 		return run, nil
 	}
@@ -185,6 +200,10 @@ func (s *Service) withOwner(ctx context.Context, run ownedRun) (ownedRun, error)
 		return run, nil
 	}
 	owned, err := rerun.WaitingChild(ctx, s.DAGRunRepository, *run.root, run.Status.DAGRunID)
+	if err == nil && needsHost && owned.Owner != nil &&
+		(dispatch.IsRemoteWorkerID(owned.Status.WorkerID) || dispatch.IsRemoteWorkerID(owned.Owner.Status.WorkerID)) {
+		err = errAgentWorker
+	}
 	if _, unreachable := errors.AsType[rerun.Refusal](err); unreachable {
 		root, awaitErr := pathresume.AwaitRoot(ctx, s.DAGRunRepository, run.storageRoot, run.root.Status, run.Status, s.settleTimeout(), s.pollInterval())
 		if awaitErr == nil && root.Status == ir.Waiting {
@@ -214,7 +233,7 @@ func (s *Service) findHoldable(ctx context.Context, target Target) (ownedRun, er
 	case slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Step.Name == ir.AgentStepName }):
 		return run, errHoldAgent
 	}
-	if run, err = s.withOwner(ctx, run); err == nil && run.Owner != nil && run.Owner.Status.Status.IsTerminal() {
+	if run, err = s.withOwner(ctx, run, false); err == nil && run.Owner != nil && run.Owner.Status.Status.IsTerminal() {
 		return run, errHoldNotActive
 	}
 	return run, err
