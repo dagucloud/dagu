@@ -2296,7 +2296,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Respond to a managed-agent interaction */
+        /**
+         * Respond to a managed-agent interaction
+         * @description Answers a question of a managed agent, or decides on a permission that it asks for. The step goes on with the answer. A running DAG-run takes it itself, and a waiting one resumes when a step can start. A second answer to the same question is refused. 502 tells that a running DAG-run has not answered yet and may still take it.
+         */
         post: operations["respondDAGRunStepAgentInteraction"];
         delete?: never;
         options?: never;
@@ -2313,7 +2316,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restart a managed-agent session cleanly */
+        /**
+         * Restart a managed-agent session cleanly
+         * @description Runs the step again from its start in a clean agent session. When the step waits, a running DAG-run does it itself, and a waiting one resumes. A step that has ended restarts only while the DAG-run is not running. 502 tells that a running DAG-run has not answered yet and may still do it.
+         */
         post: operations["restartDAGRunStepAgentSession"];
         delete?: never;
         options?: never;
@@ -2801,7 +2807,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Respond to a managed-agent interaction in a sub DAG-run */
+        /**
+         * Respond to a managed-agent interaction in a sub DAG-run
+         * @description Answers a question of a managed agent in a sub DAG-run, or decides on a permission that it asks for, as for a DAG-run. A sub DAG-run that waits takes the answer also while its root runs, and goes on when a step can start. One whose root has ended resumes alone.
+         */
         post: operations["respondSubDAGRunStepAgentInteraction"];
         delete?: never;
         options?: never;
@@ -2818,7 +2827,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restart a managed-agent session cleanly in a sub DAG-run */
+        /**
+         * Restart a managed-agent session cleanly in a sub DAG-run
+         * @description Runs a step of a sub DAG-run again from its start in a clean agent session, as for a DAG-run. When the step waits, that also works while the root runs. A sub DAG-run whose root has ended resumes alone.
+         */
         post: operations["restartSubDAGRunStepAgentSession"];
         delete?: never;
         options?: never;
@@ -21575,7 +21587,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Clean session restart queued */
+            /** @description Clean session restart accepted */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -23171,7 +23183,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Clean session restart queued */
+            /** @description Clean session restart accepted */
             200: {
                 headers: {
                     [name: string]: unknown;
