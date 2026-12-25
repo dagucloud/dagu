@@ -433,7 +433,7 @@ Each step ships alone and removes the code that it replaces.
    - [Spec 118](../specs/118-step-hold.md) defines the behavior.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
    approval during a running branch, and #2839. Removes the outside writers. It
-   ships in three parts:
+   ships in four parts:
    - **Decisions in a root run, and in a child run that runs or whose root is
      parked.** One function decides a step, for the owner of a running run and
      for whoever holds the lock of a parked one.
@@ -463,8 +463,20 @@ Each step ships alone and removes the code that it replaces.
        run goes on from it.
      - A call that repeats or has `nodes`, a child of an agent or a handler, and
        an owner on a worker are refused until the root waits too.
-   - **Deliver.** Chat messages, the end of a chat, agent answers, the restart
-     of a session, and a status set by hand.
+   - **Chats.** Messages, and the end of a chat.
+     - A message is a `deliver`, and the end of a chat a `settle`. Both take the
+       path of a decision and name the turn that waits. One that comes after
+       another turn has run is refused.
+     - The command file holds the text of a message until the answer is saved. The
+       status and the conversation then keep it as before. No answer, log line, or
+       audit entry holds it.
+     - A root no longer runs one turn at a time for all of its child runs. Turns
+       of a conversation that several runs share still cannot overlap, so a message
+       that would start a second one is refused.
+     - A message that the API has taken stays stored when the retry that resumes
+       the run exits early, like a decision. The scheduler tries again.
+   - **Agent sessions, and a status set by hand.** Answers to an agent, and the
+     restart of a session.
 6. **Workers.** Until then, a run on a worker gets what it has today, and other
    commands to it are refused with a reason.
 

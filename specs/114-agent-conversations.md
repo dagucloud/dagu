@@ -107,6 +107,15 @@ Rules:
 - A message is stored in the step's status before the run resumes. The step
   becomes `not started` until the resumed run starts its turn, which
   answers the message. That turn's success leaves the step `waiting` again.
+- While the run still runs other steps, it takes a message and the end of a
+  chat itself, at once. The turn, or the steps after the chat, run beside those
+  steps, within the limits of the run.
+- A message is for the turn that waits when a person sends it, and is answered
+  once. When another turn has run since, the message is refused and never given
+  to that turn.
+- A run on a worker and an agent DAG take a message and the end of a chat only
+  once they wait. A queued run refuses them when it neither runs nor waits
+  within seven seconds.
   The run also resumes when the process that stored the message dies before
   the run does ([Interrupted resume](#interrupted-resume)).
 - A message to a step of a sub DAG-run resumes the sub DAG-run with the runs
@@ -135,15 +144,15 @@ Rules:
   a turn that fails, gives them its outcome: the root goes on, or fails.
 - The other sub DAG-runs of the root keep their state. Those that wait still
   wait, and the root waits until each of them has ended.
-- The root runs one turn at a time for all of its sub DAG-runs. While it
-  runs, a message and the end of a chat are refused with `409` on every other
-  waiting step, in the root as in its sub DAG-runs. An approval, a rejection,
-  and a push-back are taken at once in all of them, and so is a human task of
-  the root. In a sub DAG-run that waits, they are refused with `400` while the
-  root runs if a step above it that calls DAGs repeats or has `nodes`, if an
-  agent or a handler called it, or if the root is on a worker. A message or an
-  end sent to a sub DAG-run within 5 seconds of the end of a turn waits for the
-  root to wait again.
+- While the root runs, every waiting step, in the root as in its sub DAG-runs,
+  takes a message, the end of a chat, an approval, a rejection, and a push-back
+  at once, and so does a human task of the root. Turns of different steps can
+  run side by side.
+- In a sub DAG-run that waits, these are refused while the root runs if a step
+  above it that calls DAGs repeats or has `nodes`, if an agent or a handler
+  called it, or if the root is on a worker: a message and the end of a chat with
+  `409`, the others with `400`. Such a root first gets 5 seconds, from when the
+  sub DAG-run began to wait, to wait too.
 - An answer to a coding agent in a sub DAG-run, and a restart of its session,
   resume the runs in the same way, wait the same 5 seconds, and are refused
   with `409` while the root runs. A sub DAG-run whose root has ended resumes
@@ -445,6 +454,8 @@ Rules:
   of that turn runs. Once that attempt no longer runs, the new turn
   replaces the active one. An active turn of the turn's own DAG-run is
   always replaced: its steps run turns one at a time.
+- A message to a step of a conversation is refused with `409` while a turn of
+  another DAG-run of the conversation is active, since its turn would fail.
 - The host that starts a turn tells whether the attempt of the active turn
   runs. The server's host runs it while that attempt is the latest of its
   DAG-run and its status, with a stale local run repaired, is `running`.
@@ -625,7 +636,7 @@ A step of a sub DAG-run has the same endpoints under
 
 The body of a message is `{"message": "<text>"}`. A successful `POST`
 answers `200` with `dagRunId`, `stepName`, and `resumed`, whether the run
-resumed. While the run [waits for a worker](#chat-steps-on-workers), the
+resumed or, when it was running, went on. While the run [waits for a worker](#chat-steps-on-workers), the
 answer also has `workerWait`, the run's `WorkerReady` condition.
 
 Rules:
@@ -636,9 +647,12 @@ Rules:
   `dag_step_chat_message` or `dag_step_chat_end`, prefixed with `sub_` for a
   step of a sub DAG-run. The entry of a message holds its size in bytes,
   not its text.
-- A `POST` while the step does not wait for a message fails with `409`: the
-  run is not `waiting`, a turn is pending or runs, or the chat has ended.
-  A message is pending until its turn ends, also while no worker is up for it.
+- A `POST` while the step does not wait for a message fails with `409`: a turn
+  is pending or runs, or the chat or the run has ended. So does one that the run
+  cannot take now, with the reason. A message is pending until its turn ends,
+  also while no worker is up for it.
+- A `POST` that a running run does not answer within seven seconds fails with
+  `502`. The run can still take the action, so a person checks the step first.
 - A `POST` whose run needs a worker that is not up, while no scheduler runs to
   resume the run later, fails with `503` and changes nothing.
 - A `POST` to a step that is not a chat step fails with `400`. So does a
@@ -746,6 +760,8 @@ Rules:
   turn it ran and the state of the step. A root DAG-run whose queue is
   configured, or that runs on a worker, is queued for resume instead, and
   the command says so.
+- A run that still runs other steps takes the action itself. The command says so
+  and returns at once, without the reply.
 - The scheduler resumes a run that `send` and `end` cannot: one that waits for
   a worker, and a root DAG-run or a sub DAG-run on a worker that the queue
   cannot resume, as a root that resumes through the step that calls a sub

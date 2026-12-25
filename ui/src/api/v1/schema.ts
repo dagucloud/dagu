@@ -2138,7 +2138,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message to a waiting chat step
-         * @description Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited.
+         * @description Sends a person's message to a waiting chat step (RFC 040), whose next turn answers it. A running DAG-run takes the message itself, and a waiting one resumes. 502 tells that a running DAG-run has not answered yet and may still take it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["sendDAGRunStepMessage"];
         delete?: never;
@@ -2178,7 +2178,7 @@ export interface paths {
         put?: never;
         /**
          * End the chat of a waiting chat step
-         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited.
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. A running DAG-run ends the chat itself, and a waiting one resumes when a step can start. 502 tells that a running DAG-run has not answered yet and may still do it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["endDAGRunStepChat"];
         delete?: never;
@@ -2683,7 +2683,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message to a waiting chat step in a sub DAG-run
-         * @description Sends a person's message to a waiting chat step (RFC 040). The message is stored in the step's status, and the run resumes so that the step's next turn answers it. Needs the permission to run the DAG, and is audited.
+         * @description Sends a person's message to a waiting chat step (RFC 040), whose next turn answers it. A running DAG-run takes the message itself, and a waiting one resumes. 502 tells that a running DAG-run has not answered yet and may still take it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["sendSubDAGRunStepMessage"];
         delete?: never;
@@ -2703,7 +2703,7 @@ export interface paths {
         put?: never;
         /**
          * End the chat of a waiting chat step in a sub DAG-run
-         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. Needs the permission to run the DAG, and is audited.
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. A running DAG-run ends the chat itself, and a waiting one resumes when a step can start. 502 tells that a running DAG-run has not answered yet and may still do it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["endSubDAGRunStepChat"];
         delete?: never;
@@ -21003,7 +21003,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -21123,7 +21123,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22727,7 +22727,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -22797,7 +22797,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The step does not wait for a message: the run is not waiting, a turn runs, or the chat has ended */
+            /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
             409: {
                 headers: {
                     [name: string]: unknown;
