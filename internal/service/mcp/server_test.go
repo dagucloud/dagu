@@ -547,13 +547,9 @@ func TestChildRetryInput(t *testing.T) {
 		{`"action":"retry","subDAGRunId":"leaf"`, executeFieldStepName},
 		{`"action":"retry","subDAGRunId":"invalid/child","stepName":"build"`, executeFieldSubDAGRunID},
 		{`"action":"retry","dryRun":true`, executeFieldStepName},
-		{`"action":"retry","attemptId":"a","failureId":null,"stepName":"build"`, executeFieldFailureID},
-		{`"action":"stop","failureId":"failed"`, executeFieldAction},
-		{`"action":"retry","failureId":"failed"`, executeFieldAttemptID},
-		{`"action":"retry","attemptId":"a","failureId":"f","stepName":"build","dryRun":true`, executeFieldDryRun},
-		{`"action":"retry","attemptId":"a","failureId":"f","stepName":"build","subDAGRunId":"child"`, executeFieldParentStep},
-		{`"action":"retry","attemptId":"a","failureId":"f","stepName":"build","parentStep":"fanout"`, executeFieldSubDAGRunID},
-		{`"action":"retry","attemptId":"a","failureId":"f","stepName":"build","includeDownstream":true`, executeFieldSubDAGRunID},
+		{`"action":"retry","attemptId":"a","stepName":"build"`, executeFieldAttemptID},
+		{`"action":"stop","failureId":"failed"`, executeFieldFailureID},
+		{`"action":"retry","failureId":"failed"`, executeFieldStepName},
 		{`"action":"retry","stepName":"build","dryRun":true,"wait":true`, executeFieldWait},
 		{`"action":"stop","subDAGRunId":"leaf"`, executeFieldSubDAGRunID},
 		{`"action":"stop","dryRun":true`, executeFieldDryRun},
@@ -565,7 +561,7 @@ func TestChildRetryInput(t *testing.T) {
 
 	// Null and empty fields are absent, whatever the action.
 	for _, args := range []string{
-		`"action":"retry","attemptId":null,"failureId":"","parentStep":null,"bypassPreconditions":null`,
+		`"action":"retry","attemptId":null,"failureId":"","bypassPreconditions":null`,
 		`"action":"approve","stepName":"gate","attemptId":null`,
 		`"action":"stop","attemptId":""`,
 	} {
@@ -760,11 +756,11 @@ func TestNestedChildRetry(t *testing.T) {
 	}
 	denied := connectTestClient(t, ctx, NewServer(newAPI(false)))
 	viewer := auth.WithUser(ctx, &auth.User{Role: auth.RoleViewer, AuthProvider: auth.AuthProviderCloud})
-	attemptRetry := maps.Clone(args)
-	delete(attemptRetry, "dryRun")
-	attemptRetry["attemptId"], attemptRetry["failureId"], attemptRetry["parentStep"] = rootAttempt.ID(), leafAttempt.ID(), "outer"
+	staleRetry := maps.Clone(args)
+	delete(staleRetry, "dryRun")
+	staleRetry["failureId"] = ir.FailureID(leafAttempt.ID(), 0)
 	for _, target := range []*mcpsdk.ClientSession{denied, session} {
-		result := callTool(t, ctx, target, toolExecute, attemptRetry)
+		result := callTool(t, ctx, target, toolExecute, staleRetry)
 		require.True(t, result.IsError)
 		want := executeErrorConflict
 		if target == denied {
@@ -1036,7 +1032,7 @@ func TestExecuteInputValidation(t *testing.T) {
 		{name: "reject rejects inputs", input: `{"action":"reject","name":"etl","dagRunId":"run-1","stepName":"gate","inputs":{}}`, wantField: executeFieldInputs},
 		{name: "approve rejects reason", input: `{"action":"approve","name":"etl","dagRunId":"run-1","stepName":"gate","reason":"no"}`, wantField: executeFieldReason},
 		{name: "approve rejects downstream", input: `{"action":"approve","name":"etl","dagRunId":"run-1","stepName":"gate","includeDownstream":true}`, wantField: executeFieldIncludeDownstream},
-		{name: "step retry requires failure", input: `{"action":"retry","name":"etl","dagRunId":"run-1","attemptId":"a-1"}`, wantField: executeFieldFailureID},
+		{name: "retry rejects attempt", input: `{"action":"retry","name":"etl","dagRunId":"run-1","attemptId":"a-1"}`, wantField: executeFieldAttemptID},
 		{name: "stop rejects sub-DAG run ID", input: `{"action":"stop","name":"etl","dagRunId":"run-1","subDAGRunId":"child-1"}`, wantField: executeFieldSubDAGRunID},
 	}
 
@@ -2096,11 +2092,12 @@ func TestNormalizeRunDetailsIncludesStepsAndFailureDetails(t *testing.T) {
 					FinishedAt:  "2026-08-23T01:00:06Z",
 				},
 				{
-					Step:        daguapi.Step{Name: "load"},
-					Status:      2,
-					StatusLabel: "failed",
-					Error:       &stepError,
-					FailureId:   new("failed-load"),
+					Step:         daguapi.Step{Name: "load"},
+					Status:       2,
+					StatusLabel:  "failed",
+					Error:        &stepError,
+					FailureId:    new("failed-load"),
+					RetryRefusal: new("The run is stopping."),
 				},
 			},
 			OnFailure: &daguapi.Node{
@@ -2133,7 +2130,9 @@ func TestNormalizeRunDetailsIncludesStepsAndFailureDetails(t *testing.T) {
 	require.Equal(t, "load", steps[1]["name"])
 	require.Equal(t, stepError, steps[1]["error"])
 	require.Equal(t, "failed-load", steps[1]["failureId"])
+	require.Equal(t, "The run is stopping.", steps[1]["retryRefusal"])
 	require.NotContains(t, steps[0], "failureId")
+	require.NotContains(t, steps[0], "retryRefusal")
 	require.Equal(t, "dagu://runs/etl/run-1/steps/load/logs", steps[1]["logUri"])
 	require.NotContains(t, steps[1], "startedAt")
 

@@ -58,6 +58,10 @@ type graphStep struct {
 // step that starts again has nothing to undo.
 type stepState struct {
 	started bool
+	// kept reports a step that never ran, and that an earlier attempt or the
+	// node list settled. An aborted one is decided again once a step before it
+	// runs again.
+	kept    bool
 	outcome stepOutcome
 	// notRoutedBy names the routers that did not route the step.
 	notRoutedBy []string
@@ -71,16 +75,11 @@ type stepState struct {
 
 // decided reports whether nothing before the step can change its state.
 func (s stepState) decided() bool {
-	return s.started || s.ready || s.blockedBy != outcomeNone
+	return s.started || s.kept || s.ready || s.blockedBy != outcomeNone
 }
 
-// blockedByFailure reports whether a retry of a step before it can still let
-// the step start.
-func (s stepState) blockedByFailure() bool {
-	return s.blockedBy == outcomeFailed || s.blockedBy == outcomeAborted
-}
-
-// newRunGraph returns the graph of steps, where state holds the started ones.
+// newRunGraph returns the graph of steps, where state holds the started and the
+// kept ones.
 func newRunGraph(steps map[int]graphStep, state map[int]stepState) *runGraph {
 	g := &runGraph{steps: steps, state: state, ids: make(map[string]int, len(steps))}
 	seen := make(map[int]bool, len(steps))
@@ -115,7 +114,13 @@ func (g *runGraph) start(id int) {
 	again := g.state[id].started
 	g.state[id] = stepState{started: true}
 	if again {
-		g.decideAll(g.downstream(id))
+		after := g.downstream(id)
+		for _, next := range after {
+			if state := g.state[next]; state.kept && state.outcome == outcomeAborted {
+				g.state[next] = stepState{}
+			}
+		}
+		g.decideAll(after)
 	}
 }
 
@@ -148,7 +153,7 @@ func (g *runGraph) finish(id int, outcome stepOutcome, notRoutedBy []string) []i
 // after the ones it depends on.
 func (g *runGraph) decideAll(ids []int) {
 	for _, id := range ids {
-		if !g.state[id].started {
+		if state := g.state[id]; !state.started && !state.kept {
 			g.state[id] = g.decide(id)
 		}
 	}
@@ -227,23 +232,15 @@ func (g *runGraph) downstream(id int) []int {
 	return after
 }
 
-// canRunAgain reports whether nothing used the result of a step: every step
-// after it still waits, or is blocked by a failure.
-func (g *runGraph) canRunAgain(id int) bool {
-	return !slices.ContainsFunc(g.downstream(id), func(next int) bool {
-		state := g.state[next]
-		return state.decided() && !state.blockedByFailure()
-	})
-}
-
-// endsRetries reports whether one of the steps that finish decided can keep a
-// failed step before it from running again. A step that can start does not: if
-// a failed step is before it, a step between them was skipped earlier.
-func (g *runGraph) endsRetries(decided []int) bool {
-	return slices.ContainsFunc(decided, func(id int) bool {
-		state := g.state[id]
-		return !state.ready && !state.blockedByFailure()
-	})
+// usedBy returns the name of the first step after a step that used its result,
+// as it started or is about to, or "" when none did. Such a step can run again.
+func (g *runGraph) usedBy(id int) string {
+	for _, next := range g.downstream(id) {
+		if state := g.state[next]; state.started || state.ready {
+			return g.steps[next].name
+		}
+	}
+	return ""
 }
 
 // runFacts is what the status of a run depends on besides its steps.

@@ -1978,24 +1978,19 @@ export const baseGerman = {
   'Retry loading more': 'Mehr laden erneut versuchen',
   'Retry queue': 'Warteschlange erneut versuchen',
   'Retry request accepted': 'Wiederholungsanfrage angenommen',
-  'Blocked steps can start once their dependencies are satisfied.':
-    'Blockierte Schritte können starten, sobald ihre Abhängigkeiten erfüllt sind.',
-  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
-    'Während des Laufs kann nur der fehlgeschlagene Schritt wiederholt werden. Vorbedingungen gelten weiterhin. Externe Auswirkungen werden nicht rückgängig gemacht.',
-  'Retry not confirmed. Check the run before trying again.':
-    'Wiederholung nicht bestätigt. Prüfen Sie den Lauf, bevor Sie es erneut versuchen.',
+  'Only a failed step can be retried while its run is running.':
+    'Während des Laufs kann nur ein fehlgeschlagener Schritt wiederholt werden.',
+  'This server runs an older version of Dagu, so the step can be retried once the run ends.':
+    'Dieser Server verwendet eine ältere Dagu-Version. Der Schritt kann daher erst nach dem Ende des Laufs wiederholt werden.',
+  'The steps that this failure blocked run after it.':
+    'Die durch diesen Fehler blockierten Schritte laufen danach.',
   'This retry is no longer available. Close this dialog and check the run.':
     'Diese Wiederholung ist nicht mehr verfügbar. Schließen Sie diesen Dialog und prüfen Sie den Lauf.',
-  'Step retry accepted': 'Wiederholung des Schritts angenommen',
   'Retry scope': 'Umfang der Wiederholung',
   'Retry selected': 'Gewählte wiederholen',
   'Retry step': 'Schritt wiederholen',
   'Retry: {step}': 'Wiederholen: {step}',
   'Retry this step?': 'Diesen Schritt wiederholen?',
-  'Retry unavailable while the DAG run is running.':
-    'Wiederholen geht nicht, solange der Lauf läuft.',
-  'Retry unavailable while the root DAG run is running.':
-    'Wiederholen geht nicht, solange der oberste Lauf läuft.',
   'Retrying...': 'Wird wiederholt …',
   'Reuse previous output': 'Vorherige Ausgabe übernehmen',
   Revert: 'Zurücksetzen',

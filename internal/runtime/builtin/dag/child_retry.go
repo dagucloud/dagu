@@ -6,6 +6,7 @@ package dag
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -16,54 +17,59 @@ var _ runtime.ChildStepRetrier = (*parallelExecutor)(nil)
 
 type childRetryRequest struct {
 	retry runtime.ChildStepRetry
-	reply chan error
+	reply chan childRetryReply
+}
+
+type childRetryReply struct {
+	refusal string
+	err     error
 }
 
 // RetryChildStep hands the retry to the loop of Run, which owns the children.
-func (e *parallelExecutor) RetryChildStep(ctx context.Context, retry runtime.ChildStepRetry) error {
-	req := childRetryRequest{retry: retry, reply: make(chan error, 1)}
+func (e *parallelExecutor) RetryChildStep(ctx context.Context, retry runtime.ChildStepRetry) (string, error) {
+	req := childRetryRequest{retry: retry, reply: make(chan childRetryReply, 1)}
 	select {
 	case e.childRetries <- req:
 		// The loop answers a request that it took at once.
-		return <-req.reply
+		reply := <-req.reply
+		return reply.refusal, reply.err
 	case <-e.runDone:
-		return fmt.Errorf("step %q finished", e.step.Name)
+		return dagrun.RefusedEnded, nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return "", ctx.Err()
 	}
 }
 
 // scheduleChildRetry returns the attempt that retries a step of a failed child
-// which neither runs nor waits to run.
+// which neither runs nor waits to run, or the reason of its refusal.
 func (e *parallelExecutor) scheduleChildRetry(
 	retry runtime.ChildStepRetry, pending []scheduledAttempt, busyRuns map[string]struct{},
-) (scheduledAttempt, error) {
-	runID := retry.SubRunID
+) (attempt scheduledAttempt, refusal string, err error) {
+	runID, stepName := retry.Target.Run, retry.Target.Step
 	if _, busy := busyRuns[runID]; busy {
-		return scheduledAttempt{}, fmt.Errorf("child DAG-run %s is running", runID)
+		// The child has ended, but the loop has not seen its result yet.
+		return scheduledAttempt{}, "", fmt.Errorf("child DAG-run %s is running", runID)
 	}
-	for _, attempt := range pending {
-		if attempt.runParams.RunID == runID {
-			return scheduledAttempt{}, fmt.Errorf("child DAG-run %s already has an attempt pending", runID)
-		}
+	if slices.ContainsFunc(pending, func(a scheduledAttempt) bool { return a.runParams.RunID == runID }) {
+		return scheduledAttempt{}, dagrun.RefusedQueued, nil
 	}
 	e.lock.Lock()
 	result := e.results[runID]
 	e.lock.Unlock()
 	if result == nil || (result.Status != ir.Failed && result.Status != ir.PartiallySucceeded) {
-		return scheduledAttempt{}, fmt.Errorf("child DAG-run %s has no failed attempt", runID)
+		return scheduledAttempt{}, dagrun.RefusedStale, nil
 	}
 	for _, params := range e.runParamsList {
 		if params.RunID == runID {
 			return scheduledAttempt{
 				runParams:  params,
-				stepName:   retry.StepName,
-				retryPath:  dagrun.RetryPath{Step: retry.StepName, LocalOnly: true},
+				stepName:   stepName,
+				retryPath:  dagrun.RetryPath{Step: stepName, LocalOnly: true},
 				childRetry: &retry,
-			}, nil
+			}, "", nil
 		}
 	}
-	return scheduledAttempt{}, errTargetRunMissing(runID, e.step.Name)
+	return scheduledAttempt{}, "", errTargetRunMissing(runID, e.step.Name)
 }
 
 // startsChildRetry reports whether the attempt is the one an operator asked

@@ -201,14 +201,18 @@ func (a attempt) RequestCancel(_ context.Context) error {
 	return nil
 }
 
-func (a attempt) CancelRequested(_ context.Context) (bool, error) {
+func (a attempt) Commands(_ context.Context) (bool, []dagrun.Command, error) {
 	a.store.mu.RLock()
 	defer a.store.mu.RUnlock()
 	state, err := a.stateRLocked()
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
-	return state.cancelled, nil
+	return state.cancelled, nil, nil
+}
+
+func (attempt) RemoveCommands(context.Context, []dagrun.Command) error {
+	return nil
 }
 
 func (a attempt) ReadStepMessages(_ context.Context, stepName string) ([]ir.LLMMessage, error) {
