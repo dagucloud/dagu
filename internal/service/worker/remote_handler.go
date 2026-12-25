@@ -724,19 +724,23 @@ func stagingPrefix(dagRunID string) string {
 
 // createAgentEnv creates temporary directories for agent execution.
 // The cleanup function must be called after execution completes.
-// Includes workerID in path to prevent collisions with concurrent workers on the same host.
+//
+// The directories are unique, since cleanup removes them. Their paths include the
+// worker, as workers can share a host. The run ID is not enough: two DAGs can have
+// runs with the same ID, and the worker tracks tasks by attempt, so two attempts of
+// one run can execute here at once.
 func (h *remoteTaskHandler) createAgentEnv(ctx context.Context, dag *ir.DAG, dagRunID string) (*agentEnv, error) {
-	logDir := filepath.Join(h.namespaceDir(filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID)), dagRunID)
-	if err := os.MkdirAll(logDir, 0o750); err != nil {
+	logRoot := h.namespaceDir(filepath.Join(os.TempDir(), "dagu", "worker-logs", h.workerID))
+	if err := os.MkdirAll(logRoot, 0o750); err != nil {
+		return nil, fmt.Errorf("failed to create log directory: %w", err)
+	}
+	logDir, err := os.MkdirTemp(logRoot, stagingPrefix(dagRunID))
+	if err != nil {
 		return nil, fmt.Errorf("failed to create log directory: %w", err)
 	}
 
 	// Staging only. The coordinator assigns the durable path when it persists
 	// the reported status, so this name never needs to match the server tree.
-	//
-	// It does need to be unique. The worker tracks tasks by attempt, not by
-	// run, so two attempts of one run can execute here at once, and the
-	// cleanup below removes whatever it was given.
 	artifactDir := ""
 	if dag != nil && dag.ArtifactsEnabled() {
 		stagingRoot := filepath.Join(os.TempDir(), "dagu", "worker-artifacts", h.workerID)

@@ -317,6 +317,19 @@ func GetClientIP(r *http.Request) string {
 	return host
 }
 
+// forwardingHeaders, and every header that starts with forwardingPrefix,
+// pass on what a proxy knows of the client of a request. Keys are in
+// canonical form.
+var forwardingHeaders = []string{"Forwarded", "X-Real-Ip", "True-Client-Ip"}
+
+const forwardingPrefix = "X-Forwarded-"
+
+// IsForwardingHeader reports whether key, in canonical form, names a header
+// by which a proxy passes on what it knows of the client of a request.
+func IsForwardingHeader(key string) bool {
+	return strings.HasPrefix(key, forwardingPrefix) || slices.Contains(forwardingHeaders, key)
+}
+
 // stripPort removes a trailing ":port" from an IP string.
 // It handles bare IPv4 ("1.2.3.4:1234"), bracketed IPv6 ("[::1]:1234"),
 // and plain addresses without a port.
