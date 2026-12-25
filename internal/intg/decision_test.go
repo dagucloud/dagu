@@ -501,6 +501,47 @@ steps:
 		"after-busy", "after-a", "after-d", "after-deep", "after_inner", "after_nested")
 }
 
+// The first decision resumes a root run that waits. The next one, in a sibling,
+// meets the call while it starts again, and waits for it instead of being refused.
+func TestDecideSiblingsOfWaitingRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	dir := decisionDir(t.TempDir())
+	run := startLiveRun(t, server, "decide-siblings", fmt.Sprintf(`type: graph
+steps:
+  - id: pair
+    preconditions: test ! -f %[1]s/slow || sleep 1
+    action: dag.run
+    with:
+      dag: decide-siblings-leaf
+    parallel:
+      items: [ITEM=a, ITEM=b]
+---
+name: decide-siblings-leaf
+type: graph
+params:
+  - ITEM: none
+steps:
+  - id: gate
+    run: "true"
+    approval: {}
+  - id: after
+    depends: gate
+    run: echo "after-${params.ITEM}" >> %[1]s/runs
+`, test.PosixQuote(string(dir))))
+	run.awaitEnd(t, ir.Waiting)
+	a, b := run.child(t, 0, "pair"), run.child(t, 1, "pair")
+
+	dir.touch(t, "slow")
+	run.requireDecided(t, a, "gate", "approve", nil)
+	run.await(t, ir.NodeRunning, "pair")
+	run.requireDecided(t, b, "gate", "approve", nil)
+	run.awaitEnd(t, ir.Succeeded)
+	dir.requireRan(t, "after-a", "after-b")
+}
+
 // A stop reaches a call whose child run was told to go on before the call gets a
 // slot. The decision is kept, and a retry of the root run goes on from it.
 func TestStopKeepsDecisionInChildRun(t *testing.T) {

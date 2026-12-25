@@ -78,11 +78,9 @@ func WithRerun(ctx context.Context, cmd dagrun.Command) context.Context {
 	return runctx.WithContext(ctx, run)
 }
 
-// inChildRerun reports whether node runs again only for a step of its child run in a
-// running run.
+// inChildRerun reports whether node runs again only for one of its child runs.
 func inChildRerun(ctx context.Context, node *Node) bool {
-	path := runctx.GetContext(ctx).RetryPath
-	return path.Live && path.RootStep() == node.Name()
+	return runctx.GetContext(ctx).RetryPath.RootStep() == node.Name()
 }
 
 // AnswerCommand decides cmd and saves the answer with the status of the run
