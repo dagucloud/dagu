@@ -70,20 +70,14 @@
 // # Tests
 //
 // The tests start real sandboxes when DAGU_SANDBOX_TEST is set, and skip
-// otherwise. "make sandbox-test" builds them as .local/bin/sandbox-owner.test,
-// beside the programs of sandboxes, and on a Mac also for Linux on ARM64, as
+// otherwise. They run on a Linux host with gVisor and on a Mac with its VMs,
+// and not in a container, where Dagu runs no sandbox. "make sandbox-test"
+// builds them as .local/bin/sandbox-owner.test, beside the programs of
+// sandboxes, and on a Mac also for Linux on ARM64, as
 // sandbox-owner-linux-arm64.test, which cases run as a program in the VM.
 // Most cases run on both kinds; files named for Linux or macOS hold the
-// cases of one kind. On Linux, and on a Mac with its VMs:
+// cases of one kind. On a Linux host, and on a Mac:
 //
 //	make sandbox-test
 //	DAGU_SANDBOX_TEST=1 .local/bin/sandbox-owner.test -test.v
-//
-// On a Mac, gVisor in Docker, where --group-add gives the user the second
-// group that a test needs:
-//
-//	GOOS=linux make sandbox-test
-//	docker run --rm --init --security-opt seccomp=unconfined --user "$(id -u)" \
-//	    --group-add 4242 --volume "$PWD/.local/bin:/w:ro" --env DAGU_SANDBOX_TEST=1 \
-//	    gcr.io/distroless/static-debian12 /w/sandbox-owner.test -test.v
 package owner

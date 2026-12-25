@@ -266,7 +266,6 @@ func TestProgramsFix(t *testing.T) {
 		{name: "Homebrew", exe: alone, method: upgrade.InstallMethodHomebrew, want: "brew reinstall dagu"},
 		{name: "Apt", exe: alone, method: upgrade.InstallMethodApt, want: "sudo apt-get install --reinstall dagu"},
 		{name: "Dnf", exe: alone, method: upgrade.InstallMethodDnf, want: "sudo dnf reinstall dagu"},
-		{name: "Image", exe: alone, method: upgrade.InstallMethodContainer, want: "Pull the image of this release of Dagu again"},
 		{name: "Snap", exe: alone, method: upgrade.InstallMethodSnap, want: "This install of Dagu does not carry them."},
 	}
 	switch runtime.GOOS {
