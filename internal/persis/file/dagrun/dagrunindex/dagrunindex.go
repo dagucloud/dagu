@@ -145,15 +145,7 @@ func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry)
 		return result.entries, result.fromIndex, err
 	}
 
-	var loadKey strings.Builder
-	loadKey.WriteString(strconv.FormatUint(batchID, 10))
-	loadKey.WriteByte(0)
-	loadKey.WriteString(filepath.Join(dayDir, IndexFileName))
-	for _, runDir := range runDirs {
-		loadKey.WriteByte(0)
-		loadKey.WriteString(runDir.Name())
-	}
-	value, err, _ := dayLoadGroup.Do(loadKey.String(), func() (any, error) {
+	value, err, _ := dayLoadGroup.Do(dayLoadKey(batchID, dayDir, runDirs), func() (any, error) {
 		return load()
 	})
 	if err != nil {
@@ -164,17 +156,105 @@ func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry)
 	return result.entries, result.fromIndex, nil
 }
 
+// dayLoadKey identifies a load of the runs runDirs of dayDir by the calls of
+// the list-read batch batchID.
+func dayLoadKey(batchID uint64, dayDir string, runDirs []os.DirEntry) string {
+	var key strings.Builder
+	key.WriteString(strconv.FormatUint(batchID, 10))
+	key.WriteByte(0)
+	key.WriteString(filepath.Join(dayDir, IndexFileName))
+	for _, runDir := range runDirs {
+		key.WriteByte(0)
+		key.WriteString(runDir.Name())
+	}
+	return key.String()
+}
+
+// DayEntries holds the entries of the runs of a day for lookups.
+type DayEntries struct {
+	dayDir string
+	// indexed are the entries of the index, checked against disk when looked
+	// up, and read are those of the runs read from disk.
+	indexed map[string]Entry
+	read    map[string]Entry
+}
+
+// dayUpdateGroup shares an UpdateForDay among the calls of a list-read batch.
+var dayUpdateGroup singleflight.Group
+
+// UpdateForDay adds to the index of a day the runs that finished since it was
+// written, and returns the entries of the day's runs. It reads only the runs
+// that the index does not name. dagRunDirs should be the result of
+// os.ReadDir(dayDir). It returns nil when the day has fewer than
+// MinRunsForIndex runs.
+func UpdateForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry) *DayEntries {
+	runDirs := filterDAGRunDirs(dagRunDirs)
+	if len(runDirs) < MinRunsForIndex {
+		return nil
+	}
+	sort.Slice(runDirs, func(i, j int) bool {
+		return runDirs[i].Name() < runDirs[j].Name()
+	})
+
+	update := func() *DayEntries {
+		day := &DayEntries{dayDir: dayDir, indexed: make(map[string]Entry), read: make(map[string]Entry)}
+		if idx, err := readIndex(filepath.Join(dayDir, IndexFileName)); err == nil {
+			listed := make(map[string]struct{}, len(runDirs))
+			for _, runDir := range runDirs {
+				listed[runDir.Name()] = struct{}{}
+			}
+			for _, entry := range protoToEntries(idx.Entries) {
+				if _, ok := listed[entry.DagRunDir]; ok {
+					day.indexed[entry.DagRunDir] = entry
+				}
+			}
+		}
+		// The entries of the index are kept unchecked, as every use of an
+		// index entry checks it against disk. Counted as the whole index, they
+		// get the index written only once a run finished since.
+		entries, _, err := rebuildForDay(dayDir, runDirs, day.indexed, len(day.indexed))
+		if err != nil {
+			// The runs not in the index then list from their status files.
+			return day
+		}
+		for _, entry := range entries {
+			if _, ok := day.indexed[entry.DagRunDir]; !ok {
+				day.read[entry.DagRunDir] = entry
+			}
+		}
+		return day
+	}
+
+	batchID, batched := persis.DAGRunListReadBatchID(ctx)
+	if !batched {
+		return update()
+	}
+	value, _, _ := dayUpdateGroup.Do(dayLoadKey(batchID, dayDir, runDirs), func() (any, error) {
+		return update(), nil
+	})
+	return value.(*DayEntries)
+}
+
+// Lookup returns the entry of the run in the directory runDir when it
+// describes what is on disk.
+func (d *DayEntries) Lookup(runDir string) (Entry, bool) {
+	if entry, ok := d.read[runDir]; ok {
+		return entry, true
+	}
+	entry, ok := d.indexed[runDir]
+	return entry, ok && entryMatchesDisk(d.dayDir, entry)
+}
+
 // RebuildForDay scans a day directory, discovers latest attempts, reads statuses,
 // and writes the index if all runs are terminal.
 func RebuildForDay(dayDir string, dagRunDirs []os.DirEntry) ([]Entry, bool, error) {
 	return rebuildForDay(dayDir, dagRunDirs, nil, 0)
 }
 
-// rebuildForDay scans a day directory, reusing the cached entries the caller has
-// already validated against disk and reading status only for the runs those do
-// not cover. Passing a nil cache scans everything.
-// indexedCount is how many entries the on-disk index holds, so an unchanged
-// terminal subset can be detected and the rewrite skipped.
+// rebuildForDay scans a day directory, reusing the cached entries of its index
+// and reading status only for the runs those do not cover. Passing a nil cache
+// scans everything. indexedCount is how many entries the on-disk index holds,
+// so an unchanged terminal subset can be detected and the rewrite skipped.
 func rebuildForDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]Entry, indexedCount int) ([]Entry, bool, error) {
 	runDirs := filterDAGRunDirs(dagRunDirs)
 	if len(runDirs) == 0 {
@@ -188,8 +268,7 @@ func rebuildForDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]En
 	for _, rd := range runDirs {
 		if cachedEntry, ok := cached[rd.Name()]; ok {
 			reused++
-			// Only terminal runs are ever written to the index, and the caller
-			// has confirmed this entry still matches disk.
+			// Only terminal runs are ever written to the index.
 			entries = append(entries, cachedEntry)
 			terminal = append(terminal, cachedEntry)
 			continue

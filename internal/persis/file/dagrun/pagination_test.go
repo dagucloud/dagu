@@ -24,8 +24,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/dagrunindex"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
+	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 // seededRun is what a test wrote for one run, to compute expected pages.
@@ -716,23 +719,149 @@ func TestQueryStatusesReadsOnlyThePage(t *testing.T) {
 	}
 }
 
-// A live list refetched while new runs arrive leaves the shared status cache
-// as it was: the statuses of its pages are read for each refetch alone.
-func TestQueryStatusesKeepsNoPageInTheCache(t *testing.T) {
+// A live list refetched while new runs arrive keeps none of its rows in the
+// shared status cache on a day with an index, and keeps the rows that it
+// shows of a day too small for one, as a whole-day read does.
+func TestQueryStatusesCachesOnlyRowsOfSmallDays(t *testing.T) {
 	t.Parallel()
 	th := setupTestRepository(t)
-	dag := th.DAG("busy").DAG
 	cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 1000, time.Hour)
 	store := NewStore(th.TmpDir, WithHistoryFileCache(cache))
-	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	writeRuns(t, th, th.DAG("quiet").DAG, 120, 123, ir.Succeeded)
 	for refetch := range 4 {
-		for i := range 30 {
-			th.CreateAttemptWithDAG(t, base.Add(time.Duration(refetch*30+i)*time.Second), fmt.Sprintf("run-%d-%02d", refetch, i), ir.Succeeded, dag)
-		}
+		writeRuns(t, th, th.DAG("busy").DAG, refetch*30, (refetch+1)*30, ir.Succeeded)
 		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 100})
 		require.NoError(t, err)
-		require.Len(t, page.Items, min(100, (refetch+1)*30))
-		require.Zero(t, cache.Size(), "refetch %d", refetch)
+		require.Len(t, page.Items, min(100, 3+(refetch+1)*30))
+		require.Equal(t, 3, cache.Size(), "refetch %d", refetch)
+	}
+}
+
+// writeRuns writes the runs from to to of dag, created a minute apart, and
+// returns their directories.
+func writeRuns(t *testing.T, th RepositoryTest, dag *ir.DAG, from, to int, status ir.Status) []string {
+	t.Helper()
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	dirs := make([]string, 0, to-from)
+	for i := from; i < to; i++ {
+		attempt := th.CreateAttemptWithDAG(t, base.Add(time.Duration(i)*time.Minute), fmt.Sprintf("run-%03d", i), status, dag)
+		dirs = append(dirs, filepath.Dir(filepath.Dir(attempt.file)))
+	}
+	return dirs
+}
+
+// indexedRunDirs returns the run directories that the index of dayDir names,
+// whether or not their entries still match disk.
+func indexedRunDirs(t *testing.T, dayDir string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dayDir, dagrunindex.IndexFileName))
+	require.NoError(t, err)
+	var index indexv1.DAGRunIndex
+	require.NoError(t, proto.Unmarshal(data, &index))
+	names := make([]string, 0, len(index.Entries))
+	for _, entry := range index.Entries {
+		names = append(names, entry.DagRunDir)
+	}
+	return names
+}
+
+// A live page keeps the index of a day that it opens current: it adds every
+// run that finished since the index was written, also the runs beyond the
+// page, and no run that is still active. With nothing new finished, it
+// leaves the index as it is.
+func TestQueryStatusesLivePageIndexesFinishedRuns(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := th.DAG("hourly").DAG
+	live := persis.DAGRunStatusQuery{Limit: 5}
+	first := writeRuns(t, th, dag, 0, 20, ir.Succeeded)
+	_, err := th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+	finished := append(first, writeRuns(t, th, dag, 20, 50, ir.Succeeded)...)
+	active := writeRuns(t, th, dag, 50, 52, ir.Running)
+
+	page, err := th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+	require.Len(t, page.Items, 5)
+	indexed := func(runDir string) bool {
+		run, err := NewDAGRun(runDir)
+		require.NoError(t, err)
+		_, ok := dagrunindex.NewDayIndex(filepath.Dir(runDir), len(finished)).Lookup(filepath.Base(runDir), run.timestamp)
+		return ok
+	}
+	for _, runDir := range finished {
+		require.True(t, indexed(runDir), runDir)
+	}
+	for _, runDir := range active {
+		require.False(t, indexed(runDir), runDir)
+	}
+
+	indexPath := filepath.Join(filepath.Dir(first[0]), dagrunindex.IndexFileName)
+	before, err := os.Stat(indexPath)
+	require.NoError(t, err)
+	_, err = th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+	after, err := os.Stat(indexPath)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after), "the index was written again")
+}
+
+// A live page checks against disk only the indexed runs that it shows. The
+// status files of the indexed runs beyond the page are broken here, so a
+// page that checked or read one would leave it out of the index that it
+// writes for the runs added since. A run whose directory is gone leaves it.
+func TestQueryStatusesLivePageLeavesIndexedRunsBeyondIt(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := th.DAG("hourly").DAG
+	indexed := writeRuns(t, th, dag, 0, 20, ir.Succeeded)
+	_, err := th.Backend.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Succeeded}})
+	require.NoError(t, err)
+	for _, runDir := range indexed {
+		statusFiles, err := filepath.Glob(filepath.Join(runDir, "*", JSONLStatusFile))
+		require.NoError(t, err)
+		require.Len(t, statusFiles, 1)
+		require.NoError(t, os.WriteFile(statusFiles[0], []byte("{broken\n"), 0o600))
+	}
+	require.NoError(t, os.RemoveAll(indexed[0]))
+	added := writeRuns(t, th, dag, 20, 30, ir.Succeeded)
+
+	page, err := th.Backend.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 5})
+	require.NoError(t, err)
+	require.Equal(t, []string{"hourly/run-029", "hourly/run-028", "hourly/run-027", "hourly/run-026", "hourly/run-025"}, runIDs(page.Items))
+	var want []string
+	for _, runDir := range append(indexed[1:], added...) {
+		want = append(want, filepath.Base(runDir))
+	}
+	require.Equal(t, want, indexedRunDirs(t, filepath.Dir(added[0])))
+}
+
+// A retried run whose index entry no longer matches disk shows its new
+// attempt at once, in a live page and in a filtered list.
+func TestQueryStatusesShowsARetriedIndexedRun(t *testing.T) {
+	t.Parallel()
+	seed := &oracleSeed{th: setupTestRepository(t)}
+	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 20 {
+		seed.write(t, seededRun{name: "hourly", id: fmt.Sprintf("run-%02d", i), created: base.Add(time.Duration(i) * time.Minute), status: ir.Succeeded}, false)
+	}
+	live := persis.DAGRunStatusQuery{Limit: 5}
+	_, err := seed.th.Backend.QueryStatuses(seed.th.Context, live)
+	require.NoError(t, err)
+	seed.write(t, seededRun{name: "hourly", id: "run-18", created: base.Add(30 * time.Minute), status: ir.Running}, true)
+
+	for _, query := range []persis.DAGRunStatusQuery{live, {Statuses: []ir.Status{ir.Running}}} {
+		page, err := seed.th.Backend.QueryStatuses(seed.th.Context, query)
+		require.NoError(t, err)
+		want := seed.expected(t, query)
+		if query.Limit > 0 {
+			want = want[:query.Limit]
+		}
+		var got []string
+		for _, status := range page.Items {
+			got = append(got, listKey(status.Name, status.DAGRunID, status.Status, status.AttemptID, status.Labels))
+		}
+		require.Equal(t, want, got)
 	}
 }
 

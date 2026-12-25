@@ -38,6 +38,9 @@ type dagRunListItem struct {
 	// in a page. Status is then a summary of the run index, or nil when the
 	// list has read no status of the run yet.
 	whole *DAGRun
+	// day holds the entries of the runs of the item's day when the list has
+	// read no status of the run yet and the day has enough runs for an index.
+	day *dagrunindex.DayEntries
 }
 
 // compareDagRunListKeys orders runs newest first. The timestamp of a run
@@ -156,14 +159,17 @@ func (store *Store) listStatusesOrdered(
 
 // pageStatus returns the status that a page lists for an item, or nil when
 // its whole status cannot be read. An item beyond the page keeps a summary
-// it has, since no page lists it. An item with no summary is read around the
-// cache, so a small page keeps nothing between calls. A whole status that
-// replaces a summary goes through the cache.
+// it has, since no page lists it. An item of a day with enough runs for an
+// index takes the entry of its run where that still matches disk, and is
+// read around the cache otherwise, so such a day keeps nothing in it.
 func (store *Store) pageStatus(ctx context.Context, item dagRunListItem, beyondPage bool, cache *fileutil.Cache[*ir.DAGRunStatus]) *ir.DAGRunStatus {
 	if item.whole == nil || (beyondPage && item.Status != nil) {
 		return item.Status
 	}
-	if item.Status == nil {
+	if item.day != nil {
+		if entry, ok := item.day.Lookup(filepath.Base(item.whole.baseDir)); ok {
+			item.whole.summary = summaryFromIndexEntry(entry)
+		}
 		cache = nil
 	}
 	return store.resolveStatus(ctx, item.whole, cache, nil, nil, nil, false)
@@ -233,15 +239,18 @@ type dagRunStatusIterator struct {
 	// preferFull reads the remaining days whole once a filter has proven
 	// too selective for reading runs one by one.
 	preferFull bool
-	// deferred lists runs from the names of their directories and leaves
-	// each status to be read once its run reaches the page. A page of at
-	// most pageOnlyLimit runs does so when no filter needs a status and it
-	// does not ask for whole statuses.
+	// deferred lists the runs of each day by the names of their directories,
+	// and leaves each status to be read once its run reaches the page. A page
+	// of at most pageOnlyLimit runs does so when no filter needs a status and
+	// it does not ask for whole statuses. A day large enough to be read
+	// lazily is read lazily all the same.
 	deferred bool
-	// runDay is the day that deferred listing reads, and runEntries are its
-	// entries not listed yet, sorted by name, so the newest run is last.
+	// runDay is the day that deferred listing reads, runEntries are its
+	// entries not listed yet, sorted by name, so the newest run is last, and
+	// runIndex holds the entries of its runs when it has enough for an index.
 	runDay     string
 	runEntries []os.DirEntry
+	runIndex   *dagrunindex.DayEntries
 }
 
 // lazyDay reads one large day newest first, one group of runs created in the
@@ -320,12 +329,11 @@ func newDAGRunStatusIterator(store *Store, root DataRoot, opts persis.DAGRunStat
 	}, nil
 }
 
-// pageOnlyLimit is the largest page that reads the statuses of its own runs
-// alone. Each of them is parsed on every call, a cost that grows with the
-// size of a status. A larger page, such as a metrics scrape of 1,000, reads
-// whole days: from the day index, without parsing, where the day has one,
-// and through the status cache otherwise. A page of whole statuses does the
-// same and keeps them in the cache, so a refetch parses none.
+// pageOnlyLimit is the largest page that lists runs by the names of their
+// directories, as a live list does. A larger page, such as a metrics scrape
+// of 1,000, reads whole days: from the day index where the day has one, and
+// through the status cache otherwise. A page of whole statuses does the same
+// and keeps them in the cache, so a refetch parses none.
 const pageOnlyLimit = 100
 
 // filtersByStatus reports whether the query keeps or drops a run by what
@@ -379,11 +387,6 @@ func (it *dagRunStatusIterator) Next(ctx context.Context) (*dagRunListItem, erro
 			return nil, fmt.Errorf("read day directory %s: %w", dayPath, err)
 		}
 
-		if it.deferred {
-			it.runDay = dayPath
-			it.runEntries = entries
-			continue
-		}
 		if runs := countDAGRunDirs(entries); it.readsLazily(runs) {
 			it.day = &lazyDay{
 				path:    dayPath,
@@ -392,6 +395,12 @@ func (it *dagRunStatusIterator) Next(ctx context.Context) (*dagRunListItem, erro
 				runs:    runs,
 				index:   dagrunindex.NewDayIndex(dayPath, runs/it.store.listTuning.resolveShare),
 			}
+			continue
+		}
+		if it.deferred {
+			it.runDay = dayPath
+			it.runEntries = entries
+			it.runIndex = dagrunindex.UpdateForDay(ctx, dayPath, entries)
 			continue
 		}
 		items, err := it.loadDay(ctx, dayPath, entries, time.Time{})
@@ -418,7 +427,7 @@ func (it *dagRunStatusIterator) nextRunEntry() (dagRunListItem, bool) {
 		(it.opts.DAGRunID != "" && !strings.Contains(run.dagRunID, it.opts.DAGRunID)) {
 		return dagRunListItem{}, false
 	}
-	return dagRunListItem{Key: it.listKey(run), whole: run}, true
+	return dagRunListItem{Key: it.listKey(run), whole: run, day: it.runIndex}, true
 }
 
 // listKey places a run of the iterator's DAG in the list.
