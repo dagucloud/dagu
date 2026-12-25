@@ -256,9 +256,9 @@ func (w *Worker) namespacesEnabled() bool {
 }
 
 // checkSandboxes reports whether the host can start a sandbox, and lets the
-// worker take sandboxed steps when it can. A check reads the sandbox programs
-// and starts one of them, so no poll or heartbeat runs it. A host that
-// cannot is logged with what it lacks.
+// worker take sandboxed steps when it can. A check hashes the sandbox
+// programs, and on Linux starts one, so no poll or heartbeat runs it. A host
+// that cannot is logged with what it lacks.
 func (w *Worker) checkSandboxes(ctx context.Context) bool {
 	if err := w.sandboxCheck(); err != nil {
 		logger.Warn(ctx, "The host of this worker cannot start a sandbox, so the worker takes no DAG run with a sandboxed step until it can",

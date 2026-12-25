@@ -511,11 +511,11 @@ time and loses no result. `worker_selector` keeps a DAG on one worker.
 
 A worker reports whether it can start a sandbox, and the coordinator sends a DAG
 that uses `sandbox` only to one that can. If no matching worker can, the run
-waits and shows the reason. The worker checks its host when it starts, since
-the check reads the sandbox programs and starts one, and then each minute only
-while the host cannot, so that a repair needs no restart. A worker knows no
-namespace of the server, so the coordinator gives it the namespace of each run,
-whose ID its named sandboxes belong to.
+waits and shows the reason. The worker checks its host when it starts, and then
+each minute only while the host cannot, so that a repair needs no restart. It
+does not check on each poll, since a check hashes the sandbox programs, and on
+Linux starts one. A worker knows no namespace of the server, so the coordinator
+gives it the namespace of each run, whose ID its named sandboxes belong to.
 
 ### What Dagu ships
 
