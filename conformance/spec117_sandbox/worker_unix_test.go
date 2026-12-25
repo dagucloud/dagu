@@ -41,6 +41,16 @@ steps:
     run: "true"
 `
 
+// stopDAG is a DAG whose step runs on the worker of TestSandboxOnWorker, in
+// a sandbox of its run, until a stop ends it.
+const stopDAG = `worker_selector:
+  spec117: "true"
+sandbox: { image: ` + alpine + ` }
+steps:
+  - id: wait
+    run: echo started; sleep 600
+`
+
 // signInDAG is a DAG whose harness.run step runs on the worker of
 // TestSandboxOnWorker, in the named sandbox tools and the working directory
 // %q, the CLI of claude in the folder %q.
@@ -69,7 +79,8 @@ exit 1
 // sandbox, and a run of the default namespace a sandbox of the same name
 // of its own. A CLI without a sign-in names the shell that signs it in and
 // the worker on whose host it runs, and so does the error of a sandbox made
-// from another image. The commands on the worker's host reach the sandbox by
+// from another image. A stop from the server ends the run and its sandbox on
+// the worker's host. The commands on the worker's host reach the sandbox by
 // the name of the namespace, which the worker's registry does not hold (Spec
 // 117, "Workers").
 func TestSandboxOnWorker(t *testing.T) {
@@ -88,24 +99,36 @@ func TestSandboxOnWorker(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(stubs, "claude"), []byte(signedOutClaude), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(namespaces, "team", "sign-in.yaml"), fmt.Appendf(nil, signInDAG, work, stubs), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(namespaces, "team", "other-image.yaml"), []byte(otherImageDAG), 0o600))
-	workerEnv := startSandboxWorker(t, server)
+	workerEnv, workerHome := startSandboxWorker(t, server)
 
 	look := filepath.Join(t.TempDir(), "look.yaml")
 	require.NoError(t, os.WriteFile(look, fmt.Appendf(nil, workerDAG, "cat /opt/tool 2>/dev/null || echo none"), 0o600))
-	// run runs a DAG to its end, expects code as its exit code, and returns
-	// its one step, without the log of its stderr.
-	run := func(code int, dag ...string) step {
+	// latest returns the one step of the latest run of a DAG, without the
+	// log of its stderr, or false before the run of the DAG has its step.
+	latest := func(dag ...string) (step, bool) {
 		t.Helper()
-		result := server.dagu.RunWithEnv(server.env, append([]string{"start"}, dag...)...)
-		require.Equal(t, code, result.ExitCode(), "stdout:\n%s\nstderr:\n%s", result.Stdout(), result.Stderr())
 		status := server.dagu.RunWithEnv(server.env, append([]string{"status", "--format", "json"}, dag...)...)
-		status.ExpectExitCode(0)
+		if status.ExitCode() != 0 {
+			return step{}, false
+		}
 		var run struct {
 			Steps []struct{ Status, Error, Stdout string }
 		}
 		require.NoError(t, json.Unmarshal([]byte(status.Stdout()), &run))
-		require.Len(t, run.Steps, 1)
-		return step{Status: run.Steps[0].Status, Error: run.Steps[0].Error, Stdout: readLog(t, run.Steps[0].Stdout)}
+		if len(run.Steps) != 1 {
+			return step{}, false
+		}
+		return step{Status: run.Steps[0].Status, Error: run.Steps[0].Error, Stdout: readLog(t, run.Steps[0].Stdout)}, true
+	}
+	// run runs a DAG to its end, expects code as its exit code, and returns
+	// its one step.
+	run := func(code int, dag ...string) step {
+		t.Helper()
+		result := server.dagu.RunWithEnv(server.env, append([]string{"start"}, dag...)...)
+		require.Equal(t, code, result.ExitCode(), "stdout:\n%s\nstderr:\n%s", result.Stdout(), result.Stderr())
+		last, ok := latest(dag...)
+		require.True(t, ok, "the run of the DAG has no step")
+		return last
 	}
 	run(0, "--namespace", "team", "install")
 	require.Equal(t, step{Status: "succeeded", Stdout: "tool-v1\n"}, run(0, "--namespace", "team", "use"))
@@ -117,6 +140,31 @@ func TestSandboxOnWorker(t *testing.T) {
 	require.Equal(t, "failed", otherImage.Status)
 	require.Contains(t, otherImage.Error, "on the host of the worker spec117-worker: the sandbox tools was made from the image "+alpine)
 	require.Contains(t, otherImage.Error, `"dagu sandbox rm --namespace team tools" deletes it`)
+
+	stop := filepath.Join(t.TempDir(), "stop.yaml")
+	require.NoError(t, os.WriteFile(stop, []byte(stopDAG), 0o600))
+	const stopRunID = "stop-on-worker"
+	stopped := server.dagu.StartWithEnv(server.env, "start", "--run-id", stopRunID, stop)
+	awaitText(t, func() string {
+		last, _ := latest(stop)
+		return last.Stdout
+	}, "started\n", stopped.Done())
+	runSandboxes := filepath.Join(workerHome, "data", "sandboxes", "runs")
+	running, err := os.ReadDir(runSandboxes)
+	require.NoError(t, err)
+	require.Len(t, running, 1, "the sandbox of the run is on the worker's host")
+	server.dagu.RunWithEnv(server.env, "stop", "--run-id", stopRunID, stop).ExpectExitCode(0)
+	select {
+	case <-stopped.Done():
+	case <-time.After(sandboxCommandTimeout):
+		t.Fatal("the run did not end after the stop")
+	}
+	aborted, _ := latest(stop)
+	require.Equal(t, "aborted", aborted.Status)
+	require.Eventually(t, func() bool {
+		left, err := os.ReadDir(runSandboxes)
+		return err == nil && len(left) == 0
+	}, ownerWait, 100*time.Millisecond, "the sandbox of the stopped run is gone from the worker's host")
 
 	ls := server.dagu.RunWithEnv(workerEnv, "sandbox", "ls", "--json")
 	ls.ExpectExitCode(0)
@@ -131,8 +179,8 @@ func TestSandboxOnWorker(t *testing.T) {
 
 // startSandboxWorker starts a coordinator in the home of server, with
 // experimental_sandbox off, and a worker with the label spec117=true and a
-// home of its own, and returns the environment of the worker.
-func startSandboxWorker(t *testing.T, server sandboxHost) []string {
+// home of its own, and returns the environment and the home of the worker.
+func startSandboxWorker(t *testing.T, server sandboxHost) (env []string, home string) {
 	t.Helper()
 	const peerToken = "spec117-peer-token"
 	port := harness.FreePort(t)
@@ -148,10 +196,10 @@ func startSandboxWorker(t *testing.T, server sandboxHost) []string {
 	t.Cleanup(coordinator.Stop)
 	waitForService(t, coordinator, fmt.Sprintf("127.0.0.1:%d", port))
 
-	home := filepath.Join(t.TempDir(), "dagu")
+	home = filepath.Join(t.TempDir(), "dagu")
 	// Registered before the worker, so that it runs after the worker stops.
 	t.Cleanup(func() { stopOwners(t, home) })
-	env := []string{switchOn, "DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_PEER_TOKEN=" + peerToken}
+	env = []string{switchOn, "DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_PEER_TOKEN=" + peerToken}
 	worker := server.dagu.StartWithEnv(env,
 		"worker",
 		"--worker.id=spec117-worker",
@@ -165,7 +213,7 @@ func startSandboxWorker(t *testing.T, server sandboxHost) []string {
 			t.Logf("coordinator output:\n%s\nworker output:\n%s", coordinator.FailureOutput(), worker.FailureOutput())
 		}
 	})
-	return env
+	return env, home
 }
 
 // waitForService waits until process accepts TCP connections at address.
