@@ -1,12 +1,23 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import React from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { components } from '@/api/v1/schema';
+import { useNamespaces } from '@/contexts/NamespaceContext';
 import { DELETED_NAMESPACE_PARAM, namespaceLink } from '@/lib/namespace';
 
 type Sandbox = components['schemas']['Sandbox'];
 
 export const SANDBOXES_PATH = '/sandboxes';
+
+// The names of sandboxes (Spec 117, "The Field sandbox").
+const SANDBOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+/** Whether name is one that a sandbox can have. */
+export function isSandboxName(name: string): boolean {
+  return SANDBOX_NAME.test(name);
+}
 
 /** The named sandbox that a page shows. */
 export type SandboxTarget = {
@@ -67,6 +78,28 @@ type CreateState = { createSandbox: { image: string } };
 
 export function createState(image: string): CreateState {
   return { createSandbox: { image } };
+}
+
+/**
+ * Returns a function that opens the page of target, which makes the
+ * sandbox from image and opens its terminal. The page opens in the
+ * namespace of target from its first render: the routes mount a page anew
+ * when the selected namespace changes, which would end the terminal that it
+ * opened first and open a second one.
+ */
+export function useCreateSandbox(): (
+  target: SandboxTarget,
+  image: string
+) => void {
+  const navigate = useNavigate();
+  const { selectNamespace } = useNamespaces();
+  return React.useCallback(
+    (target: SandboxTarget, image: string) => {
+      if (target.namespace) selectNamespace(target.namespace);
+      navigate(sandboxPath(target), { state: createState(image) });
+    },
+    [navigate, selectNamespace]
+  );
 }
 
 /** The image of the create request in state, or null when it has none. */

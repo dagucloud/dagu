@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { render, screen, waitFor, within } from '@testing-library/react';
+import React from 'react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -52,19 +53,35 @@ function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
   };
 }
 
-// The list and the host check that the server answers, and the mutations
-// that the page calls to read them again.
+// The list and the host check that the server answers, and the mutation
+// of the list, which shows the sandboxes that it is given.
 function answer(
   sandboxes: Sandbox[] | undefined,
   missing: SandboxHostNeed[] = []
 ) {
-  const mutateList = vi.fn();
-  useQueryMock.mockImplementation((path: string) =>
-    path === '/sandboxes'
-      ? { data: sandboxes && { sandboxes }, mutate: mutateList }
-      : { data: { missing }, mutate: vi.fn() }
-  );
+  const list = { sandboxes, rerenders: new Set<() => void>() };
+  const mutateList = vi.fn(async (data?: { sandboxes: Sandbox[] }) => {
+    if (data) list.sandboxes = data.sandboxes;
+    for (const rerender of list.rerenders) rerender();
+  });
+  useQueryMock.mockImplementation((path: string) => {
+    const [, rerender] = React.useReducer((count: number) => count + 1, 0);
+    if (path !== '/sandboxes') return { data: { missing }, mutate: vi.fn() };
+    list.rerenders.add(rerender);
+    return {
+      data: list.sandboxes && { sandboxes: list.sandboxes },
+      mutate: mutateList,
+    };
+  });
   return mutateList;
+}
+
+// The client of the New sandbox dialog, which reads the sandboxes again
+// before it makes one.
+function serveList(sandboxes: Sandbox[]) {
+  useClientMock.mockReturnValue({
+    GET: vi.fn().mockResolvedValue({ data: { sandboxes } }),
+  });
 }
 
 function renderPage(
@@ -322,6 +339,7 @@ describe('SandboxesPage', () => {
   // leads there with what the dialog asked for.
   it('leads from the dialog to the page of the new sandbox', async () => {
     answer([sandbox('dev')]);
+    serveList([sandbox('dev')]);
     renderPage();
 
     await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
@@ -332,9 +350,55 @@ describe('SandboxesPage', () => {
       within(dialog).getByRole('button', { name: 'Create' })
     );
 
-    expect(screen.getByRole('status', { name: 'location' })).toHaveTextContent(
+    expect(
+      await screen.findByRole('status', { name: 'location' })
+    ).toHaveTextContent(
       '/sandboxes/build {"createSandbox":{"image":"alpine:3"}}'
     );
+  });
+
+  // A step may make the sandbox after the page read the sandboxes.
+  it('reads the sandboxes again before it makes one', async () => {
+    answer([]);
+    serveList([sandbox('dev')]);
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'dev');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Create' })
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'A sandbox of this name exists.'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Create' })
+    ).toBeDisabled();
+    expect(screen.queryByRole('status', { name: 'location' })).toBeNull();
+  });
+
+  it('makes no sandbox while it cannot read the sandboxes', async () => {
+    answer([]);
+    useClientMock.mockReturnValue({
+      GET: vi.fn().mockResolvedValue({
+        error: { code: 'internal', message: 'the disk is full' },
+      }),
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'dev');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Create' })
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'the disk is full'
+    );
+    expect(screen.queryByRole('status', { name: 'location' })).toBeNull();
   });
 
   it('links to the sandbox of a name that exists instead of making one', async () => {
@@ -373,5 +437,22 @@ describe('SandboxesPage', () => {
       within(dialog).getByText('dagu sandbox shell --image alpine:3 build')
     ).toBeVisible();
     expect(within(dialog).queryByRole('button', { name: 'Create' })).toBeNull();
+  });
+
+  // A pasted command runs in the shell of the host, so each value stays one
+  // word of it, and a name that no sandbox can have stays out.
+  it('keeps each value of the command one word of the shell', async () => {
+    session.terminalEnabled = false;
+    answer([]);
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'x;id');
+    await userEvent.type(within(dialog).getByLabelText('Image'), "it's; id");
+
+    expect(
+      within(dialog).getByText(`dagu sandbox shell --image 'it'\\''s; id' NAME`)
+    ).toBeVisible();
   });
 });

@@ -3,7 +3,7 @@
 
 import { Box, MoreHorizontal, Plus, Square, Trash2 } from 'lucide-react';
 import React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { SandboxState, type components } from '@/api/v1/schema';
 import {
   EmptyState,
@@ -38,7 +38,7 @@ import { type SandboxRights, useSandboxRights } from './access';
 import { CopyableBlock } from './CopyableBlock';
 import { HostCheck } from './HostCheck';
 import { NewSandboxDialog } from './NewSandboxDialog';
-import { createState, sandboxPath, targetOf } from './paths';
+import { sandboxPath, targetOf, useCreateSandbox } from './paths';
 import { type PendingAction, SandboxActionDialog } from './SandboxActionDialog';
 import {
   DeletedNamespaceBadge,
@@ -65,7 +65,7 @@ export default function SandboxesPage(): React.ReactElement {
   const { t, ts } = useI18n();
   const appBar = React.useContext(AppBarContext);
   const remoteNode = appBar.selectedRemoteNode || 'local';
-  const navigate = useNavigate();
+  const createSandbox = useCreateSandbox();
   const { enabled: namespacesOn, namespace: selected } = useNamespaces();
   const isAdmin = useIsAdmin();
   const rights = useSandboxRights();
@@ -190,11 +190,8 @@ export default function SandboxesPage(): React.ReactElement {
             image: '',
           }}
           remoteNode={remoteNode}
-          sandboxes={sandboxes}
           onClose={() => setCreating(false)}
-          onCreate={(target, image) =>
-            navigate(sandboxPath(target), { state: createState(image) })
-          }
+          onCreate={createSandbox}
         />
       )}
     </div>

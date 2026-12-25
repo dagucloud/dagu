@@ -72,6 +72,8 @@ export const sandboxMessages = defineMessages({
       'The namespace {namespace} has no sandbox of this name.',
     'The deleted namespace has no sandbox of this name.':
       'The deleted namespace has no sandbox of this name.',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.',
     'Create sandbox {name}': 'Create sandbox {name}',
     'Open the sandbox to sign in': 'Open the sandbox to sign in',
   },
@@ -140,6 +142,8 @@ export const sandboxMessages = defineMessages({
       '命名空间 {namespace} 中没有该名称的沙箱。',
     'The deleted namespace has no sandbox of this name.':
       '已删除的命名空间中没有该名称的沙箱。',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      '沙箱名称由 1 到 63 个小写字母、数字和 - 组成，以字母或数字开头。',
     'Create sandbox {name}': '创建沙箱 {name}',
     'Open the sandbox to sign in': '打开沙箱以登录',
   },
@@ -212,6 +216,8 @@ export const sandboxMessages = defineMessages({
       '名前空間 {namespace} に、この名前のサンドボックスはありません。',
     'The deleted namespace has no sandbox of this name.':
       '削除された名前空間に、この名前のサンドボックスはありません。',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      'サンドボックスの名前は、小文字、数字、- の 1〜63 文字で、先頭は文字か数字です。',
     'Create sandbox {name}': 'サンドボックス {name} を作成',
     'Open the sandbox to sign in': 'サンドボックスを開いてサインイン',
   },
@@ -284,6 +290,8 @@ export const sandboxMessages = defineMessages({
       'Der Namespace {namespace} hat keine Sandbox dieses Namens.',
     'The deleted namespace has no sandbox of this name.':
       'Der gelöschte Namespace hat keine Sandbox dieses Namens.',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      'Namen von Sandboxes haben 1 bis 63 Kleinbuchstaben, Ziffern und -, beginnend mit einem Buchstaben oder einer Ziffer.',
     'Create sandbox {name}': 'Sandbox {name} erstellen',
     'Open the sandbox to sign in': 'Sandbox zum Anmelden öffnen',
   },
@@ -355,6 +363,8 @@ export const sandboxMessages = defineMessages({
       'L’espace de noms {namespace} n’a aucun bac à sable de ce nom.',
     'The deleted namespace has no sandbox of this name.':
       'L’espace de noms supprimé n’a aucun bac à sable de ce nom.',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      'Les noms des bacs à sable ont 1 à 63 lettres minuscules, chiffres et -, en commençant par une lettre ou un chiffre.',
     'Create sandbox {name}': 'Créer le bac à sable {name}',
     'Open the sandbox to sign in': 'Ouvrir le bac à sable pour se connecter',
   },

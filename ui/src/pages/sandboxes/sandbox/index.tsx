@@ -47,11 +47,11 @@ import { HostCheck } from '../HostCheck';
 import { NewSandboxDialog, type NewSandboxValues } from '../NewSandboxDialog';
 import {
   createRequestOf,
-  createState,
+  isSandboxName,
   isSandboxOf,
   SANDBOXES_PATH,
-  sandboxPath,
   type SandboxTarget,
+  useCreateSandbox,
 } from '../paths';
 import {
   type PendingAction,
@@ -119,9 +119,12 @@ function SandboxView({
   const navigate = useNavigate();
   const { enabled: namespacesOn } = useNamespaces();
   const rightsOf = useSandboxRights();
+  const createSandbox = useCreateSandbox();
   const access = useShellAccess(remoteNode, target.namespace);
-  // No shell opens in a sandbox of a namespace that no longer exists.
-  const shell = target.deletedNamespaceId ? null : access;
+  // No shell opens in a sandbox of a namespace that no longer exists, and
+  // none for a name that no sandbox can have, which an address may hold.
+  const shell =
+    target.deletedNamespaceId || !isSandboxName(target.name) ? null : access;
   const [pending, setPending] = React.useState<PendingAction | null>(null);
   const [dialog, setDialog] = React.useState<NewSandboxValues | null>(null);
   const actionsHint = React.useId();
@@ -196,7 +199,7 @@ function SandboxView({
       openTerminal(image);
       return;
     }
-    navigate(sandboxPath(next), { state: createState(image) });
+    createSandbox(next, image);
   };
 
   const back = (
@@ -240,7 +243,6 @@ function SandboxView({
         <NewSandboxDialog
           initial={dialog}
           remoteNode={remoteNode}
-          sandboxes={sandboxes}
           onClose={() => setDialog(null)}
           onCreate={create}
         />
@@ -555,12 +557,19 @@ function SandboxYAML({
               'A step with this field runs in this sandbox. On the DAG, the field is for every step.'
             )}
       </p>
-      <CopyableBlock
-        text={`sandbox: { name: ${sandbox.name}, image: ${sandbox.image} }`}
-        label={ts('Copy YAML')}
-      />
+      <CopyableBlock text={sandboxField(sandbox)} label={ts('Copy YAML')} />
     </section>
   );
+}
+
+/**
+ * The field sandbox of sandbox, in YAML. Its texts are quoted: YAML reads
+ * a name such as 123 or true as no text.
+ */
+function sandboxField(sandbox: Sandbox): string {
+  const name = JSON.stringify(sandbox.name);
+  const image = JSON.stringify(sandbox.image);
+  return `sandbox: { name: ${name}, image: ${image} }`;
 }
 
 /**
@@ -580,7 +589,11 @@ function MissingSandbox({
 }): React.ReactElement {
   const { ts } = useI18n();
   let description = ts('This host has no sandbox of this name.');
-  if (target.deletedNamespaceId) {
+  if (!isSandboxName(target.name)) {
+    description = ts(
+      'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.'
+    );
+  } else if (target.deletedNamespaceId) {
     description = ts('The deleted namespace has no sandbox of this name.');
   } else if (target.namespace) {
     description = ts('The namespace {namespace} has no sandbox of this name.', {

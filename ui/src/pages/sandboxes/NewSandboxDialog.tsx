@@ -3,7 +3,6 @@
 
 import React from 'react';
 import { Link } from 'react-router-dom';
-import type { components } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -23,16 +22,18 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useNamespaces } from '@/contexts/NamespaceContext';
+import { useClient, useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { selectableNamespaces } from '@/lib/namespace';
+import { getQueryErrorMessage } from '@/lib/queryErrors';
 import { useShellAccess } from './access';
-import { isSandboxOf, sandboxPath, type SandboxTarget } from './paths';
+import {
+  isSandboxName,
+  isSandboxOf,
+  sandboxPath,
+  type SandboxTarget,
+} from './paths';
 import { ShellCommand, shellCommand } from './ShellCommand';
-
-type Sandbox = components['schemas']['Sandbox'];
-
-// The names of sandboxes (Spec 117, "The Field sandbox").
-const SANDBOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 /** What the dialog starts with. */
 export type NewSandboxValues = {
@@ -45,30 +46,34 @@ export type NewSandboxValues = {
 /**
  * Asks for the name, the image, and the namespace of a new sandbox, and
  * passes them to onCreate, which makes the sandbox and opens its terminal.
- * A name that a sandbox of sandboxes has is refused, with a link to its
- * page. While the web terminal cannot open the shell, the dialog gives the
- * command that makes the sandbox on its host instead.
+ * A name that a sandbox of the namespace has is refused, with a link to its
+ * page: the dialog reads the sandboxes of remoteNode when it opens and
+ * again before onCreate. While the web terminal cannot open the shell, the
+ * dialog gives the command that makes the sandbox on its host instead.
  */
 export function NewSandboxDialog({
   initial,
   remoteNode,
-  sandboxes,
   onClose,
   onCreate,
 }: {
   initial: NewSandboxValues;
   remoteNode: string;
-  sandboxes: Sandbox[];
   onClose: () => void;
   onCreate: (target: SandboxTarget, image: string) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
+  const client = useClient();
   const { enabled: namespacesOn, namespaces } = useNamespaces();
   const [name, setName] = React.useState(initial.name);
   const [image, setImage] = React.useState(initial.image);
   const [namespace, setNamespace] = React.useState(initial.namespace);
   const [submitted, setSubmitted] = React.useState(false);
+  const [checking, setChecking] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
   const access = useShellAccess(remoteNode, namespace);
+  const query = { params: { query: { remoteNode } } };
+  const list = useQuery('/sandboxes', query, { revalidateOnMount: true });
   const nameHintId = React.useId();
   const nameId = React.useId();
   const imageId = React.useId();
@@ -78,20 +83,49 @@ export function NewSandboxDialog({
     namespace: namespacesOn ? namespace : '',
     deletedNamespaceId: '',
   };
-  const invalid = !SANDBOX_NAME.test(name);
-  const existing = sandboxes.some((sandbox) => isSandboxOf(sandbox, target));
+  const invalid = !isSandboxName(name);
+  // A name is flagged once it is typed, also where no Create checks it.
+  const flagged = invalid && (submitted || name !== '');
+  const existing = (list.data?.sandboxes ?? []).some((sandbox) =>
+    isSandboxOf(sandbox, target)
+  );
 
-  const submit = (event: React.FormEvent) => {
+  const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setSubmitted(true);
-    if (invalid || existing || access !== 'open') return;
+    if (invalid || existing || access !== 'open' || checking) return;
+    setChecking(true);
+    setError(null);
+    // A step may have made the sandbox since the dialog read the sandboxes.
+    try {
+      const { data, error: apiError } = await client.GET('/sandboxes', query);
+      if (!data) {
+        setError(
+          getQueryErrorMessage(apiError, ts("Couldn't load the sandboxes"))
+        );
+        return;
+      }
+      await list.mutate(data, { revalidate: false });
+      if (data.sandboxes.some((sandbox) => isSandboxOf(sandbox, target))) {
+        return;
+      }
+    } catch (err) {
+      setError(getQueryErrorMessage(err, ts("Couldn't load the sandboxes")));
+      return;
+    } finally {
+      setChecking(false);
+    }
     onCreate(target, image.trim());
   };
 
   return (
-    <Dialog open onOpenChange={(next) => !next && onClose()}>
+    <Dialog open onOpenChange={(next) => !next && !checking && onClose()}>
       <DialogContent className="sm:max-w-lg">
-        <form onSubmit={submit} className="min-w-0 space-y-4" noValidate>
+        <form
+          onSubmit={(event) => void submit(event)}
+          className="min-w-0 space-y-4"
+          noValidate
+        >
           <DialogHeader>
             <DialogTitle>{ts('New sandbox')}</DialogTitle>
             <DialogDescription>
@@ -108,7 +142,7 @@ export function NewSandboxDialog({
               onChange={(e) => setName(e.target.value)}
               placeholder="dev"
               aria-describedby={nameHintId}
-              aria-invalid={(submitted && invalid) || existing || undefined}
+              aria-invalid={flagged || existing || undefined}
               autoComplete="off"
               spellCheck={false}
               className="font-mono"
@@ -133,7 +167,7 @@ export function NewSandboxDialog({
               <p
                 id={nameHintId}
                 className={
-                  submitted && invalid
+                  flagged
                     ? 'text-xs text-destructive'
                     : 'text-xs text-muted-foreground'
                 }
@@ -183,18 +217,32 @@ export function NewSandboxDialog({
               block={access}
               remoteNode={remoteNode}
               command={shellCommand(
-                name || 'NAME',
+                invalid ? 'NAME' : name,
                 target.namespace,
                 image.trim()
               )}
             />
           )}
+          {error && (
+            <p role="alert" className="text-xs text-destructive">
+              {error}
+            </p>
+          )}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={onClose}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={checking}
+              onClick={onClose}
+            >
               {access === 'open' ? ts('Cancel') : ts('Close')}
             </Button>
             {access === 'open' && (
-              <Button type="submit" variant="primary" disabled={existing}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={existing || checking}
+              >
                 {ts('Create')}
               </Button>
             )}

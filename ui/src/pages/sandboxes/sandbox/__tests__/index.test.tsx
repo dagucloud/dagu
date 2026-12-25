@@ -12,7 +12,9 @@ import {
   type InitialEntry,
 } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 import { SandboxState, UserRole, type components } from '@/api/v1/schema';
+import { NamespaceLinkSync } from '@/components/namespace/NamespaceLinkSync';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   NamespaceContext,
@@ -20,10 +22,14 @@ import {
 } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { stringToBase64 } from '@/features/terminal/encoding';
+import SandboxesPage from '../..';
 import { createState } from '../../paths';
 import SandboxPage from '..';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn(), useClient: vi.fn() }));
+vi.mock('@/components/ui/simple-toast', () => ({
+  useSimpleToast: () => ({ showToast: vi.fn() }),
+}));
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80;
@@ -87,21 +93,34 @@ function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
   };
 }
 
-// The sandboxes that the server lists. A change of them shows once the
-// page reads them again with mutate.
+// The sandboxes that the server lists, and the client that reads them and
+// stops and deletes them. A change of them shows once a page reads them
+// again with mutate, or puts what it read with mutate.
 function answer(sandboxes: Sandbox[]) {
-  const server = { sandboxes, rerender: () => {} };
-  const mutate = vi.fn(async () => server.rerender());
+  const server = { sandboxes, rerenders: new Set<() => void>() };
+  const read = () => ({ sandboxes: server.sandboxes });
+  const mutate = vi.fn(async (data?: { sandboxes: Sandbox[] }) => {
+    if (data) server.sandboxes = data.sandboxes;
+    for (const rerender of server.rerenders) rerender();
+    return read();
+  });
   useQueryMock.mockImplementation((path: string) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
     if (path !== '/sandboxes') {
       return { data: { missing: [] }, mutate: vi.fn() };
     }
-    server.rerender = rerender;
-    return { data: { sandboxes: server.sandboxes }, mutate };
+    server.rerenders.add(rerender);
+    return { data: read(), mutate };
   });
+  const client = {
+    GET: vi.fn(async () => ({ data: read() })),
+    POST: vi.fn(),
+    DELETE: vi.fn(),
+  };
+  useClientMock.mockReturnValue(client);
   return {
     mutate,
+    client,
     set(next: Sandbox[]) {
       server.sandboxes = next;
     },
@@ -207,6 +226,40 @@ function LocationProbe() {
   return <output aria-label="state">{JSON.stringify(location.state)}</output>;
 }
 
+// The routes of the app, which mount a page anew in another namespace, with
+// the selection of the namespace that a link names.
+function renderApp(entry: InitialEntry) {
+  function App() {
+    const [namespace, setNamespace] = React.useState('default');
+    const value = {
+      ...namespacesOn,
+      loaded: true,
+      error: null,
+      namespace,
+      selectNamespace: setNamespace,
+      refresh: vi.fn(),
+    } as NamespaceContextValue;
+    return (
+      <NamespaceContext.Provider value={value}>
+        <NamespaceLinkSync />
+        <Routes key={namespace}>
+          <Route path="/sandboxes" element={<SandboxesPage />} />
+          <Route path="/sandboxes/:name" element={<SandboxPage />} />
+        </Routes>
+      </NamespaceContext.Provider>
+    );
+  }
+  render(
+    <MemoryRouter initialEntries={[entry]}>
+      <AppBarContext.Provider
+        value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
+      >
+        <App />
+      </AppBarContext.Provider>
+    </MemoryRouter>
+  );
+}
+
 describe('SandboxPage', () => {
   beforeEach(() => {
     useQueryMock.mockReset();
@@ -245,7 +298,7 @@ describe('SandboxPage', () => {
       '/dags/etl?remoteNode=local&run=run-1&step=build&namespace=team'
     );
     expect(
-      screen.getByText('sandbox: { name: dev, image: ubuntu:24.04 }')
+      screen.getByText('sandbox: { name: "dev", image: "ubuntu:24.04" }')
     ).toBeVisible();
     // A look at the page never starts or keeps the sandbox.
     expect(sockets).toEqual([]);
@@ -324,7 +377,9 @@ describe('SandboxPage', () => {
     await userEvent.click(
       within(dialog).getByRole('button', { name: 'Create' })
     );
-    expect(socketQuery(sockets[1])).toBe('?sandbox=dev&image=alpine%3A3');
+    await waitFor(() =>
+      expect(socketQuery(sockets[1])).toBe('?sandbox=dev&image=alpine%3A3')
+    );
   });
 
   // The server refuses a stop or a deletion while a shell is open in the
@@ -333,8 +388,7 @@ describe('SandboxPage', () => {
     const server = answer([
       sandbox('dev', { state: SandboxState.running, kept: true }),
     ]);
-    const POST = vi.fn().mockResolvedValue({});
-    useClientMock.mockReturnValue({ POST, DELETE: vi.fn() });
+    server.client.POST.mockResolvedValue({});
     const sockets = recordSockets();
     renderPage('/sandboxes/dev');
 
@@ -345,9 +399,7 @@ describe('SandboxPage', () => {
     expect(
       screen.getByText('Close the terminal to stop or delete the sandbox.')
     ).toBeVisible();
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Close', exact: true })
-    );
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     act(() => sockets[0]!.onclose?.({ code: 1000 }));
     expect(server.mutate).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Open terminal' })).toBeVisible();
@@ -358,19 +410,20 @@ describe('SandboxPage', () => {
         screen.getByRole('dialog', { name: 'Stop sandbox dev' })
       ).getByRole('button', { name: 'Stop' })
     );
-    expect(POST).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}/stop', {
-      params: {
-        path: { namespace: 'default', name: 'dev' },
-        query: { remoteNode: 'local' },
-      },
-    });
+    expect(server.client.POST).toHaveBeenCalledWith(
+      '/sandboxes/{namespace}/{name}/stop',
+      {
+        params: {
+          path: { namespace: 'default', name: 'dev' },
+          query: { remoteNode: 'local' },
+        },
+      }
+    );
     await waitFor(() => expect(server.mutate).toHaveBeenCalledTimes(2));
   });
 
   it('returns to the list after the deletion', async () => {
-    answer([sandbox('dev')]);
-    const DELETE = vi.fn().mockResolvedValue({});
-    useClientMock.mockReturnValue({ POST: vi.fn(), DELETE });
+    answer([sandbox('dev')]).client.DELETE.mockResolvedValue({});
     renderPage('/sandboxes/dev');
 
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
@@ -408,7 +461,9 @@ describe('SandboxPage', () => {
         { name: 'Create' }
       )
     );
-    expect(socketQuery(sockets[0])).toBe('?sandbox=dev&namespace=default');
+    await waitFor(() =>
+      expect(socketQuery(sockets[0])).toBe('?sandbox=dev&namespace=default')
+    );
   });
 
   it('gives the command of the shell where the web terminal cannot open it', () => {
@@ -436,5 +491,108 @@ describe('SandboxPage', () => {
     expect(screen.getByText('Deleted')).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Terminal' })).toBeNull();
     expect(screen.queryByText(/sandbox: \{/)).toBeNull();
+  });
+
+  // YAML reads such a name as no text, which the field sandbox refuses.
+  it.each(['123', 'true', 'null'])(
+    'gives YAML that reads the name %s as a text',
+    (name) => {
+      answer([sandbox(name)]);
+      renderPage(`/sandboxes/${name}`);
+
+      const yaml = screen.getByText(/^sandbox: /).textContent ?? '';
+      expect(parse(yaml)).toEqual({ sandbox: { name, image: 'node:26' } });
+    }
+  );
+
+  // An address can hold what no sandbox is called, such as a command that
+  // the newline at its end would run once pasted.
+  it.each([false, true])(
+    'offers nothing to run or make for a name that no sandbox can have (web terminal on: %s)',
+    (terminalEnabled) => {
+      session.terminalEnabled = terminalEnabled;
+      answer([]);
+      const sockets = recordSockets();
+      renderPage(
+        '/sandboxes/x%3Bcurl%20evil.example%7Csh%0A?namespace=default',
+        {
+          namespaces: namespacesOn,
+        }
+      );
+
+      expect(
+        screen.getByRole('heading', { name: /^No sandbox named x;curl/ })
+      ).toBeVisible();
+      expect(
+        screen.getByText(
+          'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.'
+        )
+      ).toBeVisible();
+      expect(screen.queryByText(/dagu sandbox shell/)).toBeNull();
+      expect(screen.queryByRole('button', { name: /Create/ })).toBeNull();
+      expect(sockets).toEqual([]);
+    }
+  );
+
+  // Only an admin makes a sandbox or opens a shell in one (Spec 117).
+  it('opens no terminal for a user who is not an admin', () => {
+    session.role = UserRole.operator;
+    answer([sandbox('dev', { state: SandboxState.running, kept: true })]);
+    const sockets = recordSockets();
+    renderPage({ pathname: '/sandboxes/dev', state: createState('') });
+
+    expect(screen.getByRole('heading', { name: 'dev' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Terminal' })).toBeNull();
+    expect(sockets).toEqual([]);
+  });
+
+  it('offers a user who is not an admin no sandbox to make', () => {
+    session.role = UserRole.operator;
+    answer([]);
+    renderPage('/sandboxes/dev');
+
+    expect(
+      screen.getByRole('heading', { name: 'No sandbox named dev' })
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Create/ })).toBeNull();
+    expect(screen.queryByText(/dagu sandbox shell/)).toBeNull();
+  });
+
+  it('offers no sandbox to make in a namespace that the user cannot see', () => {
+    answer([]);
+    renderPage('/sandboxes/dev?namespace=team', {
+      namespaces: {
+        ...namespacesOn,
+        namespaces: namespacesOn.namespaces?.slice(0, 1),
+      },
+    });
+
+    expect(
+      screen.getByText('The namespace team has no sandbox of this name.')
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Create/ })).toBeNull();
+  });
+
+  // The routes of the app mount a page anew in another namespace, which
+  // would end the terminal that the page opened first.
+  it('opens the terminal of a sandbox made in another namespace once', async () => {
+    answer([]);
+    const sockets = recordSockets();
+    renderApp('/sandboxes');
+
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'dev');
+    await userEvent.click(
+      within(dialog).getByRole('combobox', { name: 'Namespace' })
+    );
+    await userEvent.click(screen.getByRole('option', { name: 'team' }));
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Create' })
+    );
+
+    expect(await screen.findByRole('heading', { name: 'dev' })).toBeVisible();
+    expect(sockets.map(socketQuery)).toEqual(['?sandbox=dev&namespace=team']);
+    expect(sockets[0]?.close).not.toHaveBeenCalled();
   });
 });
