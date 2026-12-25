@@ -75,8 +75,11 @@ func (h *Handler) ChangeChildRun(ctx context.Context, req *coordinatorv1.ChangeC
 		return nil, status.Error(codes.PermissionDenied, childRunDenied)
 	}
 
-	open, _, _ := loggedCommands(ctx, attempt, run.Answers)
+	open, _, err := loggedCommands(ctx, attempt, run.Answers)
 	i := slices.IndexFunc(open, func(cmd dagrun.Command) bool { return cmd.ID == req.GetCommandId() })
+	if i < 0 && err != nil {
+		return nil, status.Error(codes.Unavailable, "the commands of the DAG run cannot be read now")
+	}
 	if i < 0 || !open[i].Target.InChild() || !open[i].ChangesWaiting() {
 		// Its sender has withdrawn it.
 		return &coordinatorv1.ChangeChildRunResponse{Refusal: dagrun.RefusedStale}, nil
