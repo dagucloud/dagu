@@ -47,9 +47,15 @@ services:
       - DAGU_COORDINATOR_HOST=0.0.0.0
       - DAGU_COORDINATOR_ADVERTISE=dagu-coordinator
       - DAGU_COORDINATOR_PORT=50055
+      - DAGU_NAMESPACES_DIR=/var/lib/dagu/namespaces
     volumes:
       - dagu-data:/var/lib/dagu
       - ./dags:/var/lib/dagu/dags
+      # The DAGs of each namespace but the default one. An install that
+      # turned namespaces on in v2, where they were projects, keeps them in
+      # /var/lib/dagu/projects in the dagu-data volume; move them into
+      # ./namespaces before the first v3.0 start.
+      - ./namespaces:/var/lib/dagu/namespaces
       - ./tls:/etc/dagu/tls:ro
     networks: [dagu-net]
 
@@ -65,6 +71,7 @@ services:
       - DAGU_COORDINATOR_PORT=50055
       - DAGU_SCHEDULER_PORT=8090
       - DAGU_DAGS_DIR=/var/lib/dagu/dags
+      - DAGU_NAMESPACES_DIR=/var/lib/dagu/namespaces
       - DAGU_PEER_INSECURE=false
       - DAGU_PEER_CERT_FILE=/etc/dagu/tls/client.crt
       - DAGU_PEER_KEY_FILE=/etc/dagu/tls/client.key
@@ -79,6 +86,7 @@ services:
     volumes:
       - dagu-data:/var/lib/dagu
       - ./dags:/var/lib/dagu/dags
+      - ./namespaces:/var/lib/dagu/namespaces
       - ./tls:/etc/dagu/tls:ro
     networks: [dagu-net]
 
@@ -95,6 +103,7 @@ services:
       - DAGU_HOST=0.0.0.0
       - DAGU_PORT=8080
       - DAGU_DAGS_DIR=/var/lib/dagu/dags
+      - DAGU_NAMESPACES_DIR=/var/lib/dagu/namespaces
       - DAGU_PEER_INSECURE=false
       - DAGU_PEER_CERT_FILE=/etc/dagu/tls/client.crt
       - DAGU_PEER_KEY_FILE=/etc/dagu/tls/client.key
@@ -115,6 +124,7 @@ services:
     volumes:
       - dagu-data:/var/lib/dagu
       - ./dags:/var/lib/dagu/dags
+      - ./namespaces:/var/lib/dagu/namespaces
       - ./tls:/etc/dagu/tls:ro
     networks: [dagu-net]
 

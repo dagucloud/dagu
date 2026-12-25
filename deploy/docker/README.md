@@ -15,6 +15,7 @@ Run examples from the repository root:
 docker build -f Dockerfile.dev -t dagu:dev .
 docker build -f Dockerfile.alpine -t dagu:alpine .
 docker build --target desktop -t dagu:desktop .
+mkdir -p deploy/docker/dags deploy/docker/namespaces
 docker compose -f deploy/docker/compose.minimal.yaml up -d
 ```
 
@@ -24,9 +25,9 @@ Only the development image includes Chromium for browser steps, on amd64 and arm
 
 The desktop image (`dagu:desktop`) is the standard image with a virtual display (Xvfb), a window manager, D-Bus, and AT-SPI. It starts a worker labelled `desktop=true` that takes one run at a time, so start one container for each desktop. Install the application it operates in an image built from it. `DAGU_DESKTOP_SIZE` sets the size of the display, `1280x800` by default. On `docker stop`, a run in progress is canceled unless `DAGU_SIGNAL_DRAIN_TIMEOUT` gives it time to finish, as the Compose file does. A command given to `docker run` runs on the display in place of the worker.
 
-**Screens** in the web UI shows every such worker's display live, to developers, managers, and admins, and to admins only when namespaces are on. Set `DAGU_WORKER_SHARE_SCREEN=false` to keep a display private. Other workers share theirs only with `worker.share_screen: true`.
+**Screens** in the web UI shows every such worker's display live, to admins only. Set `DAGU_WORKER_SHARE_SCREEN=false` to keep a display private. Other workers share theirs only with `worker.share_screen: true`.
 
-The Compose stacks mount `deploy/docker/dags/` read-write on server-side Dagu services so Dagu can seed first-run examples and save DAG edits. Add `:ro` to that mount only when using immutable DAG sources.
+The minimal and production Compose stacks mount `deploy/docker/dags/` and `deploy/docker/namespaces/` read-write on server-side Dagu services so Dagu can seed first-run examples, save DAG edits, and create namespaces. `dags/` holds the default namespace's DAG files, and `namespaces/` holds one directory of DAG files for each other namespace. Create both directories before the first start; Docker creates a missing one owned by root. The minimal stack runs as root; for the production stack, make them owned by the container's `PUID`. Add `:ro` to a mount only when using immutable DAG sources.
 
 The production worker intentionally has no `dagu-data` or DAG-directory mount. It receives DAG definitions, runtime profiles, and Dagu-managed secrets from the coordinator, then returns status, logs, artifacts, and persistent-state operations over gRPC. Its TLS credential mount is not Dagu storage. Add only other mounts, credentials, and network access required by the workflow or direct secret providers.
 

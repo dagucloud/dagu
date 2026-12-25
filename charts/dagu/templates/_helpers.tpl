@@ -39,7 +39,48 @@
 {{- end }}
 
 {{- define "dagu.distributedConfigChecksum" -}}
-{{- dict "deploymentMode" .Values.deploymentMode "publicUrl" .Values.config.publicUrl "envPassthrough" .Values.config.envPassthrough "envPassthroughPrefixes" .Values.config.envPassthroughPrefixes "coordinatorHealthPort" .Values.coordinator.healthPort "workerHealthPort" .Values.worker.healthPort | toJson | sha256sum -}}
+{{- dict "deploymentMode" .Values.deploymentMode "publicUrl" .Values.config.publicUrl "envPassthrough" .Values.config.envPassthrough "envPassthroughPrefixes" .Values.config.envPassthroughPrefixes "namespacesDir" (include "dagu.namespacesDir" .) "coordinatorHealthPort" .Values.coordinator.healthPort "workerHealthPort" .Values.worker.healthPort | toJson | sha256sum -}}
+{{- end }}
+
+{{- /*
+The namespace access keys of an OIDC or proxy role mapping. Each key renders
+only when set, so Dagu's defaults apply otherwise. defaultNamespaceAccess wins
+over defaultWorkspaceAccess, which helm upgrade --reuse-values carries over
+from an older chart's defaults. workspaceMappings renders beside the default
+access that charts before 2.1.0 gave it, v2Default, unless another default
+access is set, since Dagu needs one beside the mappings. With
+requireDefault, as OIDC needs, namespaceMappings needs a default access.
+*/ -}}
+{{- define "dagu.namespaceAccess" -}}
+{{- $rm := .roleMapping -}}
+{{- if and $rm.namespaceMappings $rm.workspaceMappings }}
+{{- fail (printf "%s: set namespaceMappings or workspaceMappings, not both" .path) }}
+{{- end }}
+{{- if and .requireDefault $rm.namespaceMappings (not $rm.defaultNamespaceAccess) (not $rm.defaultWorkspaceAccess) }}
+{{- fail (printf "%s: namespaceMappings needs defaultNamespaceAccess, all or none" .path) }}
+{{- end }}
+{{- with $rm.namespaceMappings }}
+namespace_mappings:
+{{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with $rm.defaultNamespaceAccess }}
+default_namespace_access: {{ . | quote }}
+{{- end }}
+{{- with $rm.workspaceMappings }}
+workspace_mappings:
+{{- toYaml . | nindent 2 }}
+{{- end }}
+{{- if and (not $rm.defaultNamespaceAccess) (or $rm.defaultWorkspaceAccess $rm.workspaceMappings) }}
+default_workspace_access: {{ default .v2Default $rm.defaultWorkspaceAccess | quote }}
+{{- end }}
+{{- end }}
+
+{{- /*
+paths.namespaces_dir. The fallback covers helm upgrade --reuse-values from a
+chart without config.namespacesDir, whose stored values lack the key.
+*/ -}}
+{{- define "dagu.namespacesDir" -}}
+{{- default "/data/dag-namespaces" .Values.config.namespacesDir -}}
 {{- end }}
 
 {{- define "dagu.imageTag" -}}

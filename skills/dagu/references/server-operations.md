@@ -31,12 +31,13 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 - **Dagu Desktop:** listens on `127.0.0.1`, at port 8080 or the port its Settings show, and needs a credential over TCP like any server. The MCP clients that Dagu Desktop set up run `dagu mcp` over its local socket; use them as connected Dagu MCP tools.
 - **Credential:** check by name only, never print the value. MCP and REST take `Authorization: Bearer <key>`, or a username and password when the server uses `auth.mode: basic`. API keys can be limited to surfaces (`rest_api`, `mcp`, `a2a`), so a REST-only key can be rejected by MCP.
 - **Key owner:** an API key belongs to a service account or to a user. It acts as its owner.
-  - A service account's key has the account's role and workspace access.
+  - A service account's key has the account's role and namespace grants.
   - A user's key has its own role, but never more than its owner has now. A `developer` key of a `viewer` can read but not run.
   - An unknown key, an expired key, and a key of a disabled account or user all answer 401. Report it and stop. Do not fall back to a tier with another credential.
   - A key without the request's surface gets 403 on REST and MCP, and 401 on A2A.
 - **Reachability:** MCP `initialize` then `tools/list`; REST `GET /api/v1/health` (no auth) and `GET /api/v1/dags`. Close any MCP session you open with `DELETE` and the session id.
 - **Remote context:** `dagu context list`. Creating one changes CLI state, so ask first. Use `dagu context add <name> --server <url>/api/v1` and let the CLI prompt for the key instead of passing it in argv. The prompt needs an interactive terminal; without one the command fails with `--api-key is required`, so ask the user to run it.
+- **Namespace:** a server holds one or more namespaces, each with its own DAGs, runs, and settings. REST paths that address DAGs, runs, queues, secrets, profiles, notification routes, incident policies, base config, wiki pages, git sync, or connections, and MCP targets that address DAGs, runs, wiki pages, or connections, take `namespace`, a name matched without regard to case; without it they address the default namespace, except that DAG and Wiki search (REST `/search/dags` and `/search/wiki`, MCP `dag_search` and `wiki_search`) then cover every namespace the caller can see; DAG search with `library=true` searches the library in the default namespace, and Wiki search takes no `library`. `GET /api/v1/namespaces` lists the namespaces the caller can see, with the caller's role in each. A namespace the caller cannot see answers `404`, as a missing one does, and a `404` for a DAG the namespace lacks, other than a library DAG, names the namespaces the caller can see that have a DAG of that name, so retry with that `namespace`. MCP DAG and run URIs outside the default namespace carry `?namespace=<name>`. A CLI remote context has no `--namespace` and addresses the default namespace.
 - **Write permission:** a successful read does not prove writes are allowed, and `dagu_change` with `mode=preview` never writes. Write permission is known only when an apply succeeds; report an authorization error as is.
 - **No credential found:** follow the fallback in detection step 4. Never search files or shell history for keys.
 
@@ -44,6 +45,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 
 | Operation | MCP | REST | CLI remote context |
 |---|---|---|---|
+| List namespaces | not supported; `dag_search` without `namespace` covers every visible namespace | `GET /namespaces` | not supported (`dagu namespace list` is local-only) |
 | List or read DAGs | `dagu_read` (`dags`, `dag_spec`) | `GET /dags`, `GET /dags/{fileName}/spec` | not supported (`dagu ls` is local-only) |
 | Validate a spec | `dagu_change` `mode=preview` | `POST /dags/validate` | not supported (`dagu validate` is local-only) |
 | Create or update a DAG | `dagu_change` `upsert_dag`: preview, then apply | `POST /dags`, `PUT /dags/{fileName}/spec` | no |
@@ -77,7 +79,7 @@ The live MCP `tools/list` schema and the server's OpenAPI document are authorita
 - Report a run's `statusLabel` (such as `succeeded`), not the numeric `status`.
 - Pass the key to `curl` through a config file on stdin (`-K -`) so it stays out of argv and output.
 - A new key's secret is in the create response (`key`) only. Prefer asking the user to create keys in the Web UI. When you create one by API, write the response to a file with mode 600, never to tool output or chat, and give the user the path.
-- A service account holds the role and workspace access. Its keys only prove the caller is the account.
+- A service account holds the role and namespace grants. Its keys only prove the caller is the account.
 - Key limit: at most 10 keys per service account (the 11th answers 409). Expired keys count until deleted.
 - `PATCH /service-accounts/{id}` with `"disabled": true` stops all the account's keys. `false` restores the unexpired ones.
 - `expiresAt` (RFC 3339) makes a key fail from that time. On create it must be in the future. On `PATCH`, a past time expires the key at once, and `null` removes the expiry, which revives an expired key. Answers show `expired: true` once it passes.
@@ -110,7 +112,7 @@ Publishing file fields:
 | `tags` | List of strings shown to callers. |
 | `text_param` | The declared param a plain-text message fills. |
 | `text_output` | The DAG's only output, published as one `text/plain` part of the `outputs` artifact instead of a JSON data part. Its step must declare it as a string: an `outputs` entry of type `string` or of no type, a `type: string` property of `output_schema`, or the `field` of `stdout.outputs` when its `decode` is omitted or `text`. The file is invalid when the name is unknown, the output is not such a string, or the DAG declares other outputs. |
-| `retired` | `true` refuses new messages and hides the card and catalog entry. Existing tasks stay readable with direct `GetTask` by the original caller with workspace access, but `a2a.get_task` fails because it reads the card first. |
+| `retired` | `true` refuses new messages and hides the card and catalog entry. Existing tasks stay readable with direct `GetTask` by the original caller with access to the run's namespace, but `a2a.get_task` fails because it reads the card first. |
 | `stream_progress` | `true` lets `SendStreamingMessage` streams carry filtered ACP tool progress (kind and status only). Default `false`. |
 
 Unknown fields make the file invalid.
