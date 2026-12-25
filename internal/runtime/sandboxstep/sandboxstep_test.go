@@ -230,14 +230,16 @@ func TestSandboxNamespace(t *testing.T) {
 	}
 }
 
-// An error of the sandbox of a run on a worker names the worker, on whose
-// host the commands and the host that it names are.
+// An error of the sandbox of a run on a worker, here a name that resolves to
+// nothing, names the worker, on whose host the commands and the host that
+// it names are.
 func TestOpenOnWorker(t *testing.T) {
 	ctx := config.WithConfig(context.Background(), &config.Config{})
-	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "build"}, "run-1", "", runtime.WithWorkerID("gpu-1"))
+	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "build", Env: []string{"EMPTY="}}, "run-1", "", runtime.WithWorkerID("gpu-1"))
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, ir.Step{Name: "test", Sandbox: &ir.Sandbox{Name: "${EMPTY}"}}))
 
 	_, err := Open(ctx, io.Discard)
-	assert.EqualError(t, err, "on the host of the worker gpu-1: the sandbox of the DAG was not resolved before the step")
+	assert.EqualError(t, err, `on the host of the worker gpu-1: sandbox.name "${EMPTY}": `+sandbox.CheckName("").Error())
 }
 
 // The log names each refused destination once, and at most
