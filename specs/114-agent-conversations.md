@@ -153,12 +153,13 @@ Rules:
   called it, or if the root is on a worker: a message and the end of a chat with
   `409`, the others with `400`. Such a root first gets 5 seconds, from when the
   sub DAG-run began to wait, to wait too.
+- A run that runs on a worker takes none of these until it waits.
 - An answer to a coding agent in a sub DAG-run, and a restart of its session,
   resume the runs in the same way, wait the same 5 seconds, and are refused
   with `409` while the root runs. A sub DAG-run whose root has ended resumes
   alone.
-- The rules are the same wherever the runs run: on the server's host, on a
-  worker, or in the process of their caller on one. A sub DAG-run that waits
+- The other rules are the same wherever the runs run: on the server's host, on
+  a worker, or in the process of their caller on one. A sub DAG-run that waits
   on a worker, and each run that calls it, ends its process and holds no
   lease or slot. A sub DAG-run that was dispatched to a worker is dispatched
   again for each turn ([Chat steps on workers](#chat-steps-on-workers)). One

@@ -183,9 +183,17 @@ func TestReopenBlocked(t *testing.T) {
 	t.Parallel()
 
 	hold := &ir.StepHold{By: "operator"}
+	pushedBack := ir.Node{
+		Step: ir.Step{Name: "review", Depends: []string{"session"}}, ApprovalIteration: 1,
+		PushBackInputs:         map[string]string{"FEEDBACK": "shorter"},
+		PushBackHistory:        []ir.PushBackEntry{{Iteration: 1, Step: "gate"}},
+		PushBackPreviousStdout: "/logs/review.out",
+	}
+	review := pushedBack
+	review.Status, review.Error = ir.NodeAborted, "upstream failed"
 	status := &ir.DAGRunStatus{Nodes: []*ir.Node{
 		{Step: ir.Step{Name: "session"}, Status: ir.NodeFailed},
-		{Step: ir.Step{Name: "review", Depends: []string{"session"}}, Status: ir.NodeAborted},
+		&review,
 		{Step: ir.Step{Name: "publish", Depends: []string{"review"}}, Status: ir.NodeAborted, Hold: hold},
 		{Step: ir.Step{Name: "report", Depends: []string{"session"}}, Status: ir.NodeSucceeded},
 		{Step: ir.Step{Name: "other"}, Status: ir.NodeAborted},
@@ -199,6 +207,11 @@ func TestReopenBlocked(t *testing.T) {
 	}
 	assert.Equal(t, []ir.NodeStatus{ir.NodeFailed, ir.NodeNotStarted, ir.NodeNotStarted, ir.NodeSucceeded, ir.NodeAborted}, got)
 	assert.Equal(t, hold, status.Nodes[2].Hold)
+	assert.Equal(t, pushedBack.PushBackInputs, review.PushBackInputs)
+	assert.Equal(t, pushedBack.PushBackHistory, review.PushBackHistory)
+	assert.Equal(t, pushedBack.PushBackPreviousStdout, review.PushBackPreviousStdout)
+	assert.Equal(t, 1, review.ApprovalIteration)
+	assert.Empty(t, review.Error)
 }
 
 // Human-task feedback holds only declared properties, so a step's approval
