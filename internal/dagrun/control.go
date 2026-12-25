@@ -164,7 +164,8 @@ func RefuseParked(cmd Command, status ir.Status) ir.CommandAnswer {
 	reason := RefusedEnded
 	if status == ir.Aborted {
 		reason = RefusedStopping
-	} else if status == ir.Waiting {
+	}
+	if status == ir.Waiting {
 		reason = RefusedWaiting
 	}
 	return ir.CommandAnswer{ID: cmd.ID, Verdict: ir.CommandRefused, Reason: reason}
