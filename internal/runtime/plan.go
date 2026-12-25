@@ -162,8 +162,11 @@ type StepRetryPlanOptions struct {
 	// IncludeDownstream resets the selected step and every reachable descendant.
 	// Unrelated branches keep their existing status.
 	IncludeDownstream bool
-	// BypassPreconditions marks reset nodes to skip step precondition
-	// evaluation when they execute.
+	// IncludeBlocked resets the same descendants, for a step whose result none of
+	// them used.
+	IncludeBlocked bool
+	// BypassPreconditions skips the step preconditions of the selected step, and
+	// with IncludeDownstream those of the descendants.
 	BypassPreconditions bool
 }
 
@@ -213,11 +216,11 @@ func CreateStepRetryPlanWithOptions(dag *ir.DAG, nodes []*Node, stepName string,
 	}
 	p.retrySelection = map[int]struct{}{targetNode.id: {}}
 
-	if opts.IncludeDownstream {
+	if opts.IncludeDownstream || opts.IncludeBlocked {
 		p.stepRetry = &stepRetrySelection{
 			targetID:            targetNode.id,
 			resetIDs:            p.retrySelection,
-			bypassPreconditions: opts.BypassPreconditions,
+			bypassPreconditions: opts.BypassPreconditions && opts.IncludeDownstream,
 			steps:               steps,
 		}
 		p.expandStepRetrySelection()
@@ -848,10 +851,10 @@ func (p *Plan) NodeData() []NodeData {
 	var ret []NodeData
 	for i, node := range p.nodes {
 		ret = append(ret, node.NodeData())
-		if node.retryPending {
+		if node.retryOf != ir.NodeNotStarted {
 			// Queueing and reserving a slot are in-memory scheduling
 			// decisions. Crash repair must see the last execution.
-			ret[i].State.Status = ir.NodeFailed
+			ret[i].State.Status = node.retryOf
 			ret[i].State.RetryQueued = true
 		}
 	}

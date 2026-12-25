@@ -88,7 +88,7 @@ func TestRunnerShouldRun(t *testing.T) {
 				DAG:        validReq.DAG,
 				RootDAGRun: validReq.RootDAGRun,
 				RunID:      validReq.RunID,
-				RetryPath:  dagrun.RetryPath{LocalOnly: true, Step: "work"},
+				RetryPath:  dagrun.RetryPath{Live: true, Step: "work"},
 			},
 			want: false,
 		},

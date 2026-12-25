@@ -161,8 +161,7 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 	pendingSet := make(map[string]struct{}, len(e.runParamsList))
 	busyRuns := make(map[string]struct{}, len(e.runParamsList))
 	path := runctx.GetContext(ctx).RetryPath
-	hop, targeted := path.Current()
-	targeted = targeted && hop.Step == e.step.Name
+	hop, targeted := retriedChild(path, e.step.Name, e.runParamsList[0])
 	targetFound := false
 	for _, params := range e.runParamsList {
 		attempt := scheduledAttempt{runParams: params, reuse: !targeted && e.reusesNode(params.RunID)}
@@ -666,11 +665,7 @@ func (e *parallelExecutor) runAttempt(ctx context.Context, attempt *scheduledAtt
 		return child.Reuse(ctx, attempt.runParams, e.workDir)
 	}
 	if attempt.childRetry != nil {
-		run := runctx.GetContext(ctx)
-		run.IncludeDownstream = attempt.childRetry.IncludeDownstream
-		run.BypassPreconditions = attempt.childRetry.BypassPreconditions
-		run.TriggerActor = attempt.childRetry.Actor
-		ctx = runctx.WithContext(ctx, run)
+		ctx = runtime.WithRerun(ctx, attempt.childRetry.Command)
 	}
 	if attempt.stepName != "" {
 		return child.Retry(ctx, attempt.runParams, attempt.stepName, e.workDir, attempt.retryPath)

@@ -480,7 +480,7 @@ func (r *Runner) runAgentAction(
 	attempt := state.RecordStepRun(decision.Step)
 
 	logger.Info(ctx, "Agent running action", tag.Step(decision.Step))
-	node.start()
+	node.start(false)
 
 	actionCtx, err := r.setupVariables(ctx, plan, node)
 	if err != nil {

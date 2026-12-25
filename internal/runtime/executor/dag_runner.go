@@ -294,6 +294,9 @@ func (e *SubDAGExecutor) Retry(ctx context.Context, runParams RunParams, stepNam
 
 	req := e.subWorkflowRequest(ctx, runParams, workDir)
 	req.RetryPath = path
+	if path.Live && len(path.Hops) == 0 {
+		req.TriggerActor = path.Actor
+	}
 	if err := validateSubWorkflowRequest(req); err != nil {
 		return nil, err
 	}

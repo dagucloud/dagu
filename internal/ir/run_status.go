@@ -452,8 +452,8 @@ type CommandAnswer struct {
 	Verdict CommandVerdict `json:"verdict"`
 	// Reason tells why the command was refused.
 	Reason string `json:"reason,omitempty"`
-	// Blocker names the later step that used the result which the command
-	// would replace.
+	// Blocker names the step in the way: the later step that used the result which
+	// the command would replace, or the call that already waits to run again.
 	Blocker string `json:"blocker,omitempty"`
 }
 

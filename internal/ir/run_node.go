@@ -105,7 +105,8 @@ type Node struct {
 	// Epoch is the number of the step's current execution in its attempt, when a
 	// person ran the step again while the run was running, and 0 otherwise.
 	Epoch int `json:"epoch,omitempty"`
-	// RetryQueued reports that the failed step waits for a slot to run again.
+	// RetryQueued reports that the step has ended and waits for a slot to run
+	// again.
 	RetryQueued    bool   `json:"retryQueued,omitempty"`
 	DoneCount      int    `json:"doneCount,omitempty"`
 	Repeated       bool   `json:"repeated,omitempty"`   // indicates if the node has been repeated

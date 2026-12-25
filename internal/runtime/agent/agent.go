@@ -50,6 +50,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/output"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	profilepkg "github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/rundates"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -2938,8 +2939,10 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 			_, err := a.recordCurrentStatus(ctx, attempt)
 			return err
 		}
-		cfg.ChildStatus = func(ctx context.Context, runID string) (*ir.DAGRunStatus, error) {
-			return a.dagRunMgr.FindSubDAGRunStatus(ctx, a.rootDAGRun, runID)
+		cfg.ChildRefusal = func(ctx context.Context, target dagrun.Target) (reason, blocker string, err error) {
+			return rerun.ChildRefusal(ctx, target, func(runID string) (*ir.DAGRunStatus, error) {
+				return a.dagRunMgr.FindSubDAGRunStatus(ctx, a.rootDAGRun, runID)
+			})
 		}
 		cfg.CheckAttemptStop = func(ctx context.Context) (bool, error) {
 			stopped, _, err := attempt.Commands(ctx)
@@ -3754,9 +3757,12 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 	// Nested child retries remapped to a parent container step should not
 	// expand that container's siblings. Downstream expansion applies in the
 	// DAG that contains the selected step (empty remaining retry hops).
+	// In a running root run, the steps that the failure blocked follow in every
+	// DAG on the path.
 	includeDownstream := a.includeDownstream && len(a.retryPath.Hops) == 0
 	plan, err := runtime.CreateStepRetryPlanWithOptions(a.dag, nodes, a.stepRetry, runtime.StepRetryPlanOptions{
 		IncludeDownstream:   includeDownstream,
+		IncludeBlocked:      a.retryPath.Live,
 		BypassPreconditions: a.bypassPreconditions,
 	})
 	if err != nil {

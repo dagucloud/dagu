@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/samples"
@@ -101,7 +102,7 @@ type Runner struct {
 	attemptID        string
 	checkAttemptStop func(context.Context) (bool, error)
 	saveStatus       func(context.Context) error
-	childStatus      func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
+	childRefusal     func(ctx context.Context, target dagrun.Target) (reason, blocker string, err error)
 	commands         chan commandRequest
 
 	canceled      int32
@@ -175,7 +176,7 @@ func New(cfg *Config) *Runner {
 		attemptID:            cfg.AttemptID,
 		checkAttemptStop:     cfg.CheckAttemptStop,
 		saveStatus:           cfg.SaveStatus,
-		childStatus:          cfg.ChildStatus,
+		childRefusal:         cfg.ChildRefusal,
 		commands:             make(chan commandRequest),
 	}
 }
@@ -233,10 +234,11 @@ type Config struct {
 	// CheckAttemptStop observes this attempt's durable stop and initiates cleanup.
 	CheckAttemptStop func(context.Context) (bool, error)
 	// SaveStatus saves the current status of the run. Only a runner that gets
-	// commands needs it, and ChildStatus, which reads the saved status of a
-	// child run.
-	SaveStatus  func(context.Context) error
-	ChildStatus func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
+	// commands needs it, and ChildRefusal, which tells why the ended child runs
+	// above the step of target keep it from running again, as RerunRefusal does
+	// for this run.
+	SaveStatus   func(context.Context) error
+	ChildRefusal func(ctx context.Context, target dagrun.Target) (reason, blocker string, err error)
 }
 
 // Run runs the plan of steps.
@@ -604,7 +606,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			if retry == nil {
 				// Immediately mark as running to prevent duplicate execution
 				// when multiple parents complete simultaneously
-				node.start()
+				node.start(inChildRerun(ctx, node))
 				graph.start(node.id)
 			} else if !r.startStepRetry(ctx, plan, node, retry) {
 				r.dropStepRetry(ctx, plan, node, enqueue)
@@ -620,6 +622,9 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			go func(n *Node) {
 				// Set step context for all logs in this goroutine
 				ctx := logger.WithValues(ctx, tag.Step(n.Name()))
+				if retry != nil {
+					ctx = WithRerun(ctx, retry.Command)
+				}
 
 				// Finish the node and clamp its dependents before the runner loop
 				// queues them and before the wait group lets the run end, so that
@@ -2284,25 +2289,31 @@ func (r *Runner) finishNode(node *Node, wg *sync.WaitGroup) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	switch node.State().Status {
-	case ir.NodeSucceeded, ir.NodePartiallySucceeded:
-		r.metrics.completedNodes++
-	case ir.NodeFailed, ir.NodeRejected:
-		r.metrics.failedNodes++
-	case ir.NodeSkipped:
-		r.metrics.skippedNodes++
-	case ir.NodeAborted:
-		r.metrics.canceledNodes++
-	case ir.NodeWaiting, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
-		// Waiting nodes are counted when they complete after manual input.
-		// NotStarted/Running should not happen at this point.
-	}
+	r.countEnd(node.State().Status, 1)
 
 	if node.State().Status != ir.NodeWaiting || node.Step().HumanTask == nil {
 		node.Finish()
 	}
 	if wg != nil {
 		wg.Done()
+	}
+}
+
+// countEnd adds n to the number of nodes that ended with status. The caller holds
+// r.mu.
+func (r *Runner) countEnd(status ir.NodeStatus, n int) {
+	switch status {
+	case ir.NodeSucceeded, ir.NodePartiallySucceeded:
+		r.metrics.completedNodes += n
+	case ir.NodeFailed, ir.NodeRejected:
+		r.metrics.failedNodes += n
+	case ir.NodeSkipped:
+		r.metrics.skippedNodes += n
+	case ir.NodeAborted:
+		r.metrics.canceledNodes += n
+	case ir.NodeWaiting, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
+		// Waiting nodes are counted when they complete after manual input.
+		// NotStarted/Running should not happen at this point.
 	}
 }
 
@@ -2417,6 +2428,12 @@ func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node,
 	}
 	if err != nil {
 		if errors.Is(err, ErrConditionNotMet) {
+			if inChildRerun(ctx, node) {
+				// The failure of the child run stands, and a skip would hide it.
+				r.failNode(node, fmt.Errorf("child DAG-run not retried: %w", err))
+				r.report(ctx, progressCh, node)
+				return false, nil
+			}
 			if notRouted, ok := errors.AsType[*notRoutedError](err); ok {
 				node.markNotRouted(notRouted.routers)
 			} else {
