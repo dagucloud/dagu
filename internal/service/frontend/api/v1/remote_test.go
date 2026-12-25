@@ -292,7 +292,7 @@ func TestRemoteNodeSandboxAuthorization(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			var called atomic.Bool
-			cfg := &config.Config{Server: config.Server{Permissions: test.permissions}, SandboxEnabled: true}
+			cfg := &config.Config{Server: config.Server{Permissions: test.permissions}}
 			// The remote node serves the request, so the local host is
 			// never asked.
 			a := &API{config: cfg, authService: remoteSyncAuthService{user: test.user}, sandboxes: struct{ ServerSandboxHost }{}}

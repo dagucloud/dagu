@@ -1110,7 +1110,6 @@ func taskDefinitionLoadOptions(task *coordinatorv1.Task) []spec.LoadOption {
 		spec.WithName(task.Target),
 		spec.WithSourceFile(task.SourceFile),
 		spec.WithSkills(convert.SkillsFromTask(task)),
-		spec.AcceptSandbox(),
 	}
 	if task.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))

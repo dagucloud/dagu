@@ -6,6 +6,7 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of the Sandboxes page and of the sandbox of a step. */
 export const sandboxMessages = defineMessages({
   en: {
+    Beta: 'Beta',
     "Couldn't load the sandboxes": "Couldn't load the sandboxes",
     Image: 'Image',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
@@ -22,6 +23,7 @@ export const sandboxMessages = defineMessages({
     'This host cannot run a sandbox': 'This host cannot run a sandbox',
     'Each sandboxed step fails here until the host has what is missing.':
       'Each sandboxed step fails here until the host has what is missing.',
+    'Each sandboxed step fails here.': 'Each sandboxed step fails here.',
     'Copy the commands': 'Copy the commands',
     'No sandboxes yet': 'No sandboxes yet',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':
@@ -110,6 +112,7 @@ export const sandboxMessages = defineMessages({
       'The web terminal is off. On the host {host}, run:',
   },
   'zh-CN': {
+    Beta: 'Beta',
     "Couldn't load the sandboxes": '无法加载沙箱',
     Image: '镜像',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
@@ -125,6 +128,7 @@ export const sandboxMessages = defineMessages({
     'This host cannot run a sandbox': '此主机无法运行沙箱',
     'Each sandboxed step fails here until the host has what is missing.':
       '在主机补齐缺少的内容之前，这里的每个沙箱步骤都会失败。',
+    'Each sandboxed step fails here.': '这里的每个沙箱步骤都会失败。',
     'Copy the commands': '复制命令',
     'No sandboxes yet': '还没有沙箱',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':
@@ -209,6 +213,7 @@ export const sandboxMessages = defineMessages({
       'Web 终端已关闭。请在主机 {host} 上运行：',
   },
   ja: {
+    Beta: 'ベータ',
     "Couldn't load the sandboxes": 'サンドボックスを読み込めませんでした',
     Image: 'イメージ',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
@@ -226,6 +231,8 @@ export const sandboxMessages = defineMessages({
       'このホストではサンドボックスを実行できません',
     'Each sandboxed step fails here until the host has what is missing.':
       '不足しているものをホストに追加するまで、サンドボックスを使うステップはここですべて失敗します。',
+    'Each sandboxed step fails here.':
+      'サンドボックスを使うステップはここですべて失敗します。',
     'Copy the commands': 'コマンドをコピー',
     'No sandboxes yet': 'サンドボックスはまだありません',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':
@@ -316,6 +323,7 @@ export const sandboxMessages = defineMessages({
       'Web ターミナルはオフです。ホスト {host} で次を実行してください：',
   },
   de: {
+    Beta: 'Beta',
     "Couldn't load the sandboxes": 'Die Sandboxes konnten nicht geladen werden',
     Image: 'Image',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
@@ -333,6 +341,8 @@ export const sandboxMessages = defineMessages({
       'Dieser Host kann keine Sandbox ausführen',
     'Each sandboxed step fails here until the host has what is missing.':
       'Jeder Schritt mit Sandbox schlägt hier fehl, bis der Host hat, was fehlt.',
+    'Each sandboxed step fails here.':
+      'Jeder Schritt mit Sandbox schlägt hier fehl.',
     'Copy the commands': 'Befehle kopieren',
     'No sandboxes yet': 'Noch keine Sandboxes',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':
@@ -423,6 +433,7 @@ export const sandboxMessages = defineMessages({
       'Das Web-Terminal ist aus. Führen Sie auf dem Host {host} aus:',
   },
   fr: {
+    Beta: 'Bêta',
     "Couldn't load the sandboxes": 'Impossible de charger les bacs à sable',
     Image: 'Image',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
@@ -440,6 +451,8 @@ export const sandboxMessages = defineMessages({
       'Cet hôte ne peut pas exécuter de bac à sable',
     'Each sandboxed step fails here until the host has what is missing.':
       'Chaque étape en bac à sable échoue ici tant que l’hôte n’a pas ce qui manque.',
+    'Each sandboxed step fails here.':
+      'Chaque étape en bac à sable échoue ici.',
     'Copy the commands': 'Copier les commandes',
     'No sandboxes yet': 'Aucun bac à sable pour l’instant',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':

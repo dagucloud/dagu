@@ -2,17 +2,11 @@
 
 ## Status
 
-Partially implemented.
+Partially implemented, and in beta: the field `sandbox`, the commands of
+`dagu sandbox`, and the REST API of sandboxes can still change. Each part
+updates this status and adds conformance tests for what the binary shows.
 
-The behavior lands in parts behind the undocumented switch
-`experimental_sandbox`, off by default. With the switch off, `sandbox` is an
-unknown field of a DAG and of a step, `dagu sandbox` answers as a command
-that does not exist, and the server has no page Sandboxes and no endpoint of
-sandboxes. Each part updates this status and adds conformance tests
-for what the binary shows. The switch goes away when every section below is
-implemented.
-
-Implemented so far, with the switch on:
+Implemented so far:
 
 - [The Field `sandbox`](#the-field-sandbox),
   [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
@@ -34,13 +28,13 @@ Implemented so far, with the switch on:
   sandbox.
 - [Workers](#workers), on Linux and on macOS.
 
-The sandbox programs of [Hosts](#hosts) ship beside `dagu`, also with the switch
-off, in each package for Linux on x86-64 or ARM64 and macOS on Apple silicon:
-the release archives, which the installer and `dagu upgrade` install, Homebrew,
-the `.deb` and `.rpm` packages, and Dagu Desktop on macOS,
-beside the `dagu` of its service and of the runs that it starts. Where AppArmor
-restricts unprivileged user namespaces, as on Ubuntu 23.10 and later, no package
-lets `dagu` make them: the error of a sandboxed step names the profile that does.
+The sandbox programs of [Hosts](#hosts) ship beside `dagu` in each package for
+Linux on x86-64 or ARM64 and macOS on Apple silicon: the release archives,
+which the installer and `dagu upgrade` install, Homebrew, the `.deb` and `.rpm`
+packages, and Dagu Desktop on macOS, beside the `dagu` of its service and of
+the runs that it starts. Where AppArmor restricts unprivileged user
+namespaces, as on Ubuntu 23.10 and later, no package lets `dagu` make them: the
+error of a sandboxed step names the profile that does.
 
 Not implemented yet:
 
@@ -528,6 +522,12 @@ Dagu runs in a container when `KUBERNETES_SERVICE_HOST` is set, or `/.dockerenv`
 or `/run/.containerenv` exists, as for the environment that a worker reports in
 [Spec 108](108-peer-transport.md#environment). The error there names only that.
 
+In a container, on a host of the row Other, and with the x86-64 build of Dagu
+on macOS, Dagu never starts a sandbox, whatever the host adds. There,
+`dagu sandbox` offers only `check` in its help, and the UI makes no sandbox on
+that host, opens no terminal of one, and shows no field `sandbox` to copy. On
+the hosts of workers that can run sandboxes, the UI still does all three.
+
 Dagu uses only the sandbox programs of its own release. If they are missing or are
 not the ones of the release, a step or a shell fails and says so before Dagu pulls
 an image or makes a sandbox. When the cause is that an upgrade replaced `dagu`
@@ -542,13 +542,13 @@ the limits of [Configuration](#configuration). Each data directory has its own.
 A worker runs the sandboxed steps of a DAG run in sandboxes on its own host,
 with its own configuration, as this spec says for the host of the server.
 
-- A DAG run that has a sandboxed step goes only to a worker that has
-  `experimental_sandbox` on and whose host can start a sandbox. A step counts
-  also in the body of `foreach`, as a handler, by the `sandbox` of the DAG, and
-  in a local DAG of the file, which the run can run in its process. A child DAG
-  run that goes to a worker of its own, as with `worker_selector`, counts with
-  its own steps. The run of a step with `nodes` on a worker node counts none,
-  since that step runs as without a sandbox.
+- A DAG run that has a sandboxed step goes only to a worker whose host can
+  start a sandbox. A step counts also in the body of `foreach`, as a handler,
+  by the `sandbox` of the DAG, and in a local DAG of the file, which the run
+  can run in its process. A child DAG run that goes to a worker of its own, as
+  with `worker_selector`, counts with its own steps. The run of a step with
+  `nodes` on a worker node counts none, since that step runs as without a
+  sandbox.
 - The steps of a child DAG of another file that runs in the process of its
   parent on a worker, as one without `worker_selector` does, do not count for
   the parent. The child runs its sandboxed steps when that worker can run a
@@ -558,15 +558,15 @@ with its own configuration, as this spec says for the host of the server.
 - A worker checks its host as it starts. While the host cannot start a
   sandbox, the worker checks it again each minute, takes every other run, and
   takes runs with sandboxed steps from the first check that passes. It logs
-  once what the host lacks. A worker without the switch, on a system that
-  runs no sandbox, or in a container, checks nothing and logs nothing of it. A
-  worker of the embedded engine checks nothing either, and takes no DAG run
-  with a sandboxed step.
+  once, as information and not as a warning, that it takes no run with a
+  sandboxed step, and that `dagu sandbox check` on its host tells what the
+  host lacks. A worker where Dagu never starts a sandbox, as [Hosts](#hosts)
+  says, checks nothing and logs nothing of it. A worker of the embedded
+  engine checks nothing either, and takes no DAG run with a sandboxed step.
 - While no matching worker can run a sandbox, such a run waits, or fails, as
   for any other thing that its matching workers lack. Its reason says that no
   matching worker can run a sandbox, and that `dagu sandbox check` on the host
   of a worker tells what it lacks.
-- A coordinator hands out such a run whatever its own `experimental_sandbox`.
 - The named sandboxes of a run on a worker are those of the run's namespace,
   by its ID, which the coordinator gives with the run. Runs of other
   namespaces never share them, also on a worker whose registry holds no
@@ -584,14 +584,9 @@ with its own configuration, as this spec says for the host of the server.
   one there.
 - The step's log and its details show the sandbox of a step on a worker as of
   a step on the host of the server.
-- The `experimental_sandbox` of the server decides whether the UI and the REST
-  API show sandboxes at all: with it off, there is no page and no endpoint of
-  sandboxes, and the server asks no worker for its sandboxes. The
-  `experimental_sandbox` of a worker decides whether the server can manage
-  the sandboxes of the worker's host: a worker without it, on a system that
-  runs no sandbox, in a container, or of an older release reports no host, and
-  the UI shows nothing of the sandboxes of its host. A coordinator passes the requests of
-  the server whatever its own `experimental_sandbox`.
+- A worker where Dagu never starts a sandbox, as [Hosts](#hosts) says, or of
+  an older release reports no host, and the UI shows nothing of the sandboxes
+  of its host.
 
 ### Configuration
 

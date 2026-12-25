@@ -387,7 +387,7 @@
     },
     "sandbox": {
       "$ref": "#/definitions/sandbox",
-      "description": "Sandbox of every run and harness.run step that runs on this host, lifecycle handlers included. A run step of a DAG with ssh or node: required, a step with nodes, and a harness.run step whose provider and fallback entries are all remote agents run without it. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
+      "description": "Sandbox (beta) of every run and harness.run step that runs on this host, lifecycle handlers included. A run step of a DAG with ssh or node: required, a step with nodes, and a harness.run step whose provider and fallback entries are all remote agents run without it. A step's own sandbox replaces it, and sandbox: false on a step runs it on the host. Not valid in a base config."
     },
     "tools": {
       "anyOf": [
@@ -1596,6 +1596,12 @@
     },
     "sandbox": {
       "description": "A Linux environment on this host with its own files, processes, and network, which sees only the working directory of the step. An object describes a sandbox, and true is an object without keys. A text is the literal name of one that an object in the same DAG describes.",
+      "examples": [
+        { "name": "dev", "image": "node:22" },
+        "dev",
+        true,
+        { "image": "python:3.13", "network": ["pypi.org", "files.pythonhosted.org"] }
+      ],
       "oneOf": [
         { "const": true },
         { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },

@@ -36,9 +36,8 @@
 //
 // # Use by the runtime
 //
-// Package sandboxstep of the runtime calls it for each step with
-// a sandbox when config.SandboxEnabled is set, and never runs such a step on
-// the host instead:
+// Package sandboxstep of the runtime calls it for each step with a sandbox,
+// and never runs such a step on the host instead:
 //
 //	sb, err := owner.Open(ctx, host, req)              // the step starts
 //	cmd, err := sb.Command(ctx, shares, name, arg...)  // each command
@@ -48,7 +47,8 @@
 //	err = owner.EndRun(ctx, host, ns, run, attempt)    // the run ends
 //
 // Check says what the host lacks to start a sandbox, for "dagu sandbox
-// check".
+// check". Unsupported tells, without that check, whether this dagu never
+// starts one on this host, where "dagu sandbox" offers only check.
 //
 // # Use by the commands
 //

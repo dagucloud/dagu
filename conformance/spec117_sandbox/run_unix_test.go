@@ -66,7 +66,7 @@ func newSandboxHost(t *testing.T, env ...string) sandboxHost {
 	t.Cleanup(func() { stopOwners(t, home) })
 	return sandboxHost{
 		dagu: harness.NewRunner(t).WithCommandTimeout(sandboxCommandTimeout),
-		env:  append([]string{switchOn, "DAGU_HOME=" + home}, env...),
+		env:  append([]string{"DAGU_HOME=" + home}, env...),
 	}
 }
 

@@ -67,6 +67,10 @@ func (h *heldCopy) check() error {
 	return err
 }
 
+func unsupported() error {
+	return gvisor.Unsupported()
+}
+
 // systemKind returns the kind of the sandboxes in the folder host.
 func systemKind(host string) (kind, error) {
 	programs, err := gvisor.FindPrograms()
@@ -78,8 +82,9 @@ func systemKind(host string) (kind, error) {
 
 // check returns what this host lacks to start a sandbox with the programs
 // that the owner runs: its copy once it holds one, and else those beside
-// dagu. A copy that fails is no lack of the host: the start names it, and
-// no install changes it.
+// dagu, which it reads only when they changed since they last passed. A
+// copy that fails is no lack of the host: the start names it, and no
+// install changes it.
 func (k *gvisorKind) check() error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -89,13 +94,14 @@ func (k *gvisorKind) check() error {
 		if k.held.check() != nil {
 			return nil
 		}
-		return gvisor.Check(gvisor.Programs{Dir: k.held.dir}, exe, remakeCopy, k.copies)
+		return gvisor.Check(gvisor.Programs{Dir: k.held.dir}, nil, exe, remakeCopy, k.copies)
 	}
 	build, err := k.build()
 	if err != nil {
 		return err
 	}
-	return gvisor.Check(k.programs, exe, programsFix(exe, build, k.programs, upgrade.DetectInstallMethod()), k.copies)
+	_, verifyErr := k.verify("")
+	return gvisor.Check(k.programs, verifyErr, exe, programsFix(exe, build, k.programs, upgrade.DetectInstallMethod()), k.copies)
 }
 
 func (*gvisorKind) ownerCmd() *exec.Cmd {

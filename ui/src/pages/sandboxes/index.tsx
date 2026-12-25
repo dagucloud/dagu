@@ -45,7 +45,11 @@ import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
-import { type SandboxRights, useSandboxRights } from './access';
+import {
+  type SandboxRights,
+  useHostSupported,
+  useSandboxRights,
+} from './access';
 import { CopyableBlock } from './CopyableBlock';
 import { HostCheck } from './HostCheck';
 import { HostLoadError } from './HostLoadError';
@@ -88,7 +92,8 @@ export const FIRST_SANDBOX_YAML = `steps:
  * sandboxes of their hosts too, it lists those of each host apart: those of
  * the server show at once, and those of a worker when it answers. It reads
  * them when it opens, when the user refreshes, and after a stop or a
- * deletion, and never polls.
+ * deletion, and never polls. On a host where Dagu never starts a sandbox, it
+ * offers neither a new sandbox nor the YAML of a first one.
  */
 export default function SandboxesPage(): React.ReactElement {
   const { t, ts } = useI18n();
@@ -118,9 +123,14 @@ export default function SandboxesPage(): React.ReactElement {
   const list = useQuery('/sandboxes', query);
   const check = useQuery('/sandboxes/check', query);
   const sandboxes = list.data?.sandboxes ?? [];
-  // A new sandbox goes to the server unless its check says it cannot run
-  // one, also while the check runs.
-  const serverUnable = !!check.error || (check.data?.missing.length ?? 0) > 0;
+  const supported = useHostSupported(remoteNode, '', check.data?.supported);
+  // A new sandbox goes to the server where Dagu starts sandboxes, unless its
+  // check says it cannot run one, also while the check runs.
+  const serverReady =
+    supported === true &&
+    !check.error &&
+    (check.data?.missing.length ?? 0) === 0;
+  const workerCanMake = workers.some((host) => canMakeOn(host));
 
   const refresh = async () => {
     setReads((count) => count + 1);
@@ -157,10 +167,16 @@ export default function SandboxesPage(): React.ReactElement {
         onRetry={() => void list.mutate()}
       />
     );
-  } else if (!list.data) {
+  } else if (
+    !list.data ||
+    (sandboxes.length === 0 &&
+      supported === undefined &&
+      !check.data &&
+      !check.error)
+  ) {
     content = <PageLoading />;
   } else if (sandboxes.length === 0) {
-    content = <FirstSandbox />;
+    content = supported ? <FirstSandbox /> : null;
   } else {
     content = (
       <SandboxTable namespacesOn={namespacesOn}>
@@ -175,7 +191,10 @@ export default function SandboxesPage(): React.ReactElement {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
-          <Title>{t('navigation.sandboxes')}</Title>
+          <div className="flex items-center gap-2">
+            <Title>{t('navigation.sandboxes')}</Title>
+            <Badge variant="outline">{ts('Beta')}</Badge>
+          </div>
           <p className="text-sm text-muted-foreground">
             {workers.length > 0
               ? ts(
@@ -187,11 +206,11 @@ export default function SandboxesPage(): React.ReactElement {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {isAdmin && (
+          {isAdmin && (supported || workerCanMake) && (
             <Button
               size="sm"
               variant="primary"
-              disabled={!list.data && !workers.some(canMakeOn)}
+              disabled={!list.data && !workerCanMake}
               onClick={() => setCreating(true)}
             >
               <Plus className="h-4 w-4" />
@@ -207,6 +226,7 @@ export default function SandboxesPage(): React.ReactElement {
       </div>
       <HostCheck
         missing={check.data?.missing ?? []}
+        unsupported={supported === false}
         error={check.error}
         onRetry={() => void check.mutate()}
         host={workers.length > 0 ? hosts[0] : undefined}
@@ -242,13 +262,14 @@ export default function SandboxesPage(): React.ReactElement {
       {creating && (
         <NewSandboxDialog
           initial={{
-            host: defaultHost(hosts, !serverUnable),
+            host: defaultHost(hosts, serverReady),
             name: '',
             namespace: namespacesOn ? selected : '',
             image: '',
           }}
           remoteNode={remoteNode}
           hosts={hosts}
+          serverSupported={supported}
           onClose={() => setCreating(false)}
           onCreate={createSandbox}
         />

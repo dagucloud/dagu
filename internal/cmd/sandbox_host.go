@@ -42,6 +42,8 @@ func (h sandboxHost) Delete(ctx context.Context, ns owner.Namespace, name string
 
 func (h sandboxHost) Check(context.Context) error { return owner.Check(h.host) }
 
+func (sandboxHost) Unsupported() error { return owner.Unsupported() }
+
 func (h sandboxHost) OpenShell(ctx context.Context, ns namespace.Namespace, name, image string, log io.Writer) (terminal.Sandbox, error) {
 	sb, err := sandboxstep.OpenShell(ctx, h.host, owner.ShellRequest{Namespace: owner.NamespaceOf(ns), Name: name, Image: image, Log: log})
 	if err != nil {

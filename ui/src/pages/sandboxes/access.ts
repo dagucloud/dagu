@@ -76,3 +76,20 @@ export function useShellAccess(
   if (remoteNode !== 'local') return 'remote';
   return terminalEnabled ? 'open' : 'off';
 }
+
+/**
+ * Whether Dagu ever starts a sandbox on a host of remoteNode: false where
+ * nothing that the host adds helps, as on Windows, and undefined while that
+ * is not known. host is the ID of the host of a worker, or empty for the
+ * host of the node's server. The page config tells it for the host of this
+ * server, and checkSupported, the answer of the check of the host, for
+ * another.
+ */
+export function useHostSupported(
+  remoteNode: string,
+  host: string,
+  checkSupported?: boolean
+): boolean | undefined {
+  const { sandboxSupported } = useConfig();
+  return remoteNode === 'local' && !host ? sandboxSupported : checkSupported;
+}

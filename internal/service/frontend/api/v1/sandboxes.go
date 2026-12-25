@@ -105,8 +105,7 @@ var (
 )
 
 // WithSandboxHost sets the host of the server, whose sandboxes the API
-// serves. Without it, or while experimental_sandbox is off, the API answers
-// no sandbox endpoint.
+// serves. Without it, the API answers no sandbox endpoint.
 func WithSandboxHost(host ServerSandboxHost) APIOption {
 	return func(a *API) {
 		a.sandboxes = host
@@ -123,7 +122,7 @@ func WithWorkerSandboxes(workers WorkerSandboxes) APIOption {
 
 // sandboxesOn reports whether the API serves the sandbox endpoints.
 func (a *API) sandboxesOn() bool {
-	return a.sandboxes != nil && a.config.SandboxEnabled
+	return a.sandboxes != nil
 }
 
 // isSandboxPath reports whether path, under mountedAPIPath, is that of a
@@ -373,8 +372,9 @@ func toSandbox(info owner.Info) api.Sandbox {
 	return s
 }
 
-// CheckSandboxHost says what a host lacks to run a sandbox, to a caller who
-// can see the DAGs of a namespace.
+// CheckSandboxHost says what a host lacks to run a sandbox, and whether
+// this Dagu ever runs one there, to a caller who can see the DAGs of a
+// namespace.
 func (a *API) CheckSandboxHost(ctx context.Context, request api.CheckSandboxHostRequestObject) (api.CheckSandboxHostResponseObject, error) {
 	if err := a.requireSandboxViewer(ctx); err != nil {
 		return nil, err
@@ -383,7 +383,7 @@ func (a *API) CheckSandboxHost(ctx context.Context, request api.CheckSandboxHost
 	if err != nil {
 		return nil, err
 	}
-	missing := []api.SandboxHostNeed{}
+	check := api.SandboxHostCheck{Supported: true, Missing: []api.SandboxHostNeed{}}
 	err = host.Check(ctx)
 	var hostErr *sandbox.HostError
 	switch {
@@ -391,12 +391,13 @@ func (a *API) CheckSandboxHost(ctx context.Context, request api.CheckSandboxHost
 	case isSandboxCallFailure(err):
 		return nil, sandboxHostError(err)
 	case errors.As(err, &hostErr):
+		check.Supported = !hostErr.Unsupported
 		for _, need := range hostErr.Missing {
 			n := api.SandboxHostNeed{What: need.What}
 			if need.Fix != "" {
 				n.Fix = &need.Fix
 			}
-			missing = append(missing, n)
+			check.Missing = append(check.Missing, n)
 		}
 	default:
 		return nil, &Error{
@@ -405,7 +406,7 @@ func (a *API) CheckSandboxHost(ctx context.Context, request api.CheckSandboxHost
 			Message:    "Dagu could not check the host: " + err.Error(),
 		}
 	}
-	return api.CheckSandboxHost200JSONResponse{Missing: missing}, nil
+	return api.CheckSandboxHost200JSONResponse(check), nil
 }
 
 // StopSandbox stops a sandbox and keeps its files.

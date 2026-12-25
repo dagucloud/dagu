@@ -89,9 +89,18 @@ export function hostID(host: SandboxHost): string {
   return host.server ? '' : host.id;
 }
 
-/** Whether a sandbox can be made on host now. */
-export function canMakeOn(host: SandboxHost): boolean {
-  return host.server || (host.connected && host.ready === true);
+/**
+ * Whether a sandbox can be made on host now: on the host of the server when
+ * serverSupported tells that Dagu starts sandboxes there, and on the host of
+ * a worker while a connected worker of it can run one.
+ */
+export function canMakeOn(
+  host: SandboxHost,
+  serverSupported?: boolean
+): boolean {
+  return host.server
+    ? serverSupported === true
+    : host.connected && host.ready === true;
 }
 
 /**
@@ -104,7 +113,7 @@ export function defaultHost(
   serverReady: boolean
 ): string {
   if (serverReady) return '';
-  const worker = workerHosts(hosts).find(canMakeOn);
+  const worker = workerHosts(hosts).find((host) => canMakeOn(host));
   return worker ? worker.id : '';
 }
 

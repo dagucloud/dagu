@@ -10072,6 +10072,8 @@ export interface components {
         };
         /** @description What the host lacks to run a sandbox; nothing when it can run one */
         SandboxHostCheck: {
+            /** @description false when this Dagu never starts a sandbox on this host, whatever the host adds: in a container, on an operating system other than Linux and macOS, on Linux with a CPU other than x86-64 and ARM64, and with the build of Dagu for Intel Macs. missing then says why */
+            supported: boolean;
             missing: components["schemas"]["SandboxHostNeed"][];
         };
         /** @description Something that the host lacks to run a sandbox */

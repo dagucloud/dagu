@@ -1,7 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import React from 'react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -19,6 +25,7 @@ vi.mock('@/hooks/api', () => ({ useQuery: vi.fn(), useClient: vi.fn() }));
 const session = vi.hoisted(() => ({
   role: 'admin' as string,
   terminalEnabled: true,
+  sandboxSupported: true,
   runDags: true,
 }));
 vi.mock('@/contexts/AuthContext', () => ({
@@ -29,6 +36,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({
     authMode: 'builtin',
     terminalEnabled: session.terminalEnabled,
+    sandboxSupported: session.sandboxSupported,
     permissions: { runDags: session.runDags },
   }),
 }));
@@ -58,7 +66,8 @@ function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
 // of the list, which shows the sandboxes that it is given.
 function answer(
   sandboxes: Sandbox[] | undefined,
-  missing: SandboxHostNeed[] = []
+  missing: SandboxHostNeed[] = [],
+  supported = true
 ) {
   const list = { sandboxes, rerenders: new Set<() => void>() };
   const mutateList = vi.fn(async (data?: { sandboxes: Sandbox[] }) => {
@@ -67,7 +76,9 @@ function answer(
   });
   useQueryMock.mockImplementation((path: string) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
-    if (path !== '/sandboxes') return { data: { missing }, mutate: vi.fn() };
+    if (path !== '/sandboxes') {
+      return { data: { supported, missing }, mutate: vi.fn() };
+    }
     list.rerenders.add(rerender);
     return {
       data: list.sandboxes && { sandboxes: list.sandboxes },
@@ -185,6 +196,7 @@ describe('SandboxesPage', () => {
     useClientMock.mockReset();
     session.role = UserRole.admin;
     session.terminalEnabled = true;
+    session.sandboxSupported = true;
     session.runDags = true;
   });
 
@@ -258,6 +270,87 @@ describe('SandboxesPage', () => {
     expect(
       within(check).getAllByRole('button', { name: 'Copy the commands' })
     ).toHaveLength(1);
+  });
+
+  describe('where Dagu never starts a sandbox', () => {
+    const windows: SandboxHostNeed[] = [
+      {
+        what: 'Sandboxes do not run on Windows.',
+        fix: 'Run the sandboxed steps on Linux, or on a Mac with Apple silicon.',
+      },
+    ];
+
+    it('says why, and offers neither a new sandbox nor a first one', () => {
+      session.sandboxSupported = false;
+      answer([], windows, false);
+      renderPage();
+
+      const check = screen.getByRole('region', {
+        name: 'This host cannot run a sandbox',
+      });
+      expect(
+        within(check).getByText('Each sandboxed step fails here.')
+      ).toBeVisible();
+      expect(
+        within(check).getByText('Sandboxes do not run on Windows.')
+      ).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+      expect(screen.queryByText('No sandboxes yet')).toBeNull();
+    });
+
+    // The host of a remote node is not that of this server.
+    it('offers nothing on a remote node whose check says so', () => {
+      answer([], windows, false);
+      renderPage('edge-1');
+
+      expect(screen.getByText('Each sandboxed step fails here.')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+      expect(screen.queryByText('No sandboxes yet')).toBeNull();
+    });
+  });
+
+  // The page config tells whether a sandbox ever runs on the host of this
+  // server. For a remote node, the page cannot tell it until the check of
+  // that node answers.
+  it('waits for the check of a remote node before it offers a sandbox', () => {
+    const pending = { data: undefined, mutate: vi.fn() };
+    const failed = { error: new Error('check failed'), mutate: vi.fn() };
+    for (const check of [pending, failed]) {
+      useQueryMock.mockImplementation((path: string) =>
+        path === '/sandboxes'
+          ? { data: { sandboxes: [] }, mutate: vi.fn() }
+          : check
+      );
+      renderPage('edge-1');
+      expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+      expect(screen.queryByText('No sandboxes yet')).toBeNull();
+      cleanup();
+
+      renderPage();
+      expect(screen.getByRole('button', { name: 'New sandbox' })).toBeVisible();
+      expect(screen.getByText('No sandboxes yet')).toBeVisible();
+      cleanup();
+    }
+
+    answer([]);
+    renderPage('edge-1');
+    expect(screen.getByRole('button', { name: 'New sandbox' })).toBeVisible();
+    expect(screen.getByText('No sandboxes yet')).toBeVisible();
+  });
+
+  // A check that answers without supported, as that of an older node,
+  // leaves it unknown for good, so the page stops waiting and offers nothing.
+  it('offers nothing on a remote node whose check does not tell', () => {
+    useQueryMock.mockImplementation((path: string) =>
+      path === '/sandboxes'
+        ? { data: { sandboxes: [] }, mutate: vi.fn() }
+        : { data: { missing: [] }, mutate: vi.fn() }
+    );
+    renderPage('edge-1');
+
+    expect(screen.queryByRole('status', { name: 'Loading...' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+    expect(screen.queryByText('No sandboxes yet')).toBeNull();
   });
 
   it('says that tools and sign-ins go before it deletes a sandbox', async () => {
@@ -712,5 +805,30 @@ describe('SandboxesPage', () => {
     ).toHaveTextContent(
       '/sandboxes/build?remoteNode=local&host=gpu-1 {"createSandbox":{"image":""}}'
     );
+  });
+
+  // A worker runs sandboxes on its own host, also where the host of the
+  // server never runs one, as when the server runs in a container.
+  it('makes a new sandbox on the host of a worker where the server runs none', async () => {
+    session.sandboxSupported = false;
+    answerHosts([SERVER_HOST, host('gpu-1')], { server: [], 'gpu-1': [] }, [
+      { what: 'Dagu runs in a container.' },
+    ]);
+    serveList([]);
+    renderPage();
+
+    within(
+      screen.getByRole('region', {
+        name: 'The host server cannot run a sandbox',
+      })
+    ).getByText('Each sandboxed step fails here.');
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    const choice = within(dialog).getByRole('combobox', { name: 'Host' });
+    expect(choice).toHaveTextContent('gpu-1');
+    await userEvent.click(choice);
+    expect(
+      screen.getByRole('option', { name: /^server/ })
+    ).toHaveAttribute('aria-disabled', 'true');
   });
 });

@@ -109,7 +109,7 @@ func (h *fakeSandboxHost) OpenShell(context.Context, namespace.Namespace, string
 	return nil, errors.New("the test opens no shell")
 }
 
-func sandboxesOn(cfg *config.Config) { cfg.SandboxEnabled = true }
+func (h *fakeSandboxHost) Unsupported() error { return nil }
 
 func listedSandboxes(t *testing.T, server test.Server, token string) []api.Sandbox {
 	t.Helper()
@@ -119,11 +119,11 @@ func listedSandboxes(t *testing.T, server test.Server, token string) []api.Sandb
 	return list.Sandboxes
 }
 
-// While experimental_sandbox is off, the server answers no sandbox endpoint,
-// and its API document lists none.
-func TestSandboxes_Off(t *testing.T) {
+// A server without a sandbox host answers no sandbox endpoint, and its API
+// document lists none.
+func TestSandboxes_NoHost(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServerWith(t, test.WithServerOptions(frontend.WithSandboxHost(newFakeSandboxHost())))
+	server := setupBuiltinAuthServerWith(t)
 	token := getAdminToken(t, server)
 
 	server.Client().Get("/api/v1/sandboxes").WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
@@ -155,10 +155,7 @@ func TestSandboxes_Actions(t *testing.T) {
 		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "busy", Image: "alpine", Digest: "sha256:def"},
 	)
 	server := setupBuiltinAuthServerWith(t,
-		test.WithConfigMutator(func(cfg *config.Config) {
-			sandboxesOn(cfg)
-			cfg.Server.Audit.Enabled = true
-		}),
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
 		test.WithServerOptions(frontend.WithSandboxHost(host)))
 	admin := getAdminToken(t, server)
 	viewer := createAPIKeyForRole(t, server, admin, "viewer", api.UserRoleViewer)
@@ -177,6 +174,7 @@ func TestSandboxes_Actions(t *testing.T) {
 	var check api.SandboxHostCheck
 	resp.Unmarshal(t, &check)
 	fix := "sudo modprobe kvm"
+	assert.True(t, check.Supported)
 	assert.Equal(t, []api.SandboxHostNeed{{What: "KVM", Fix: &fix}, {What: "the programs that run sandboxes"}}, check.Missing)
 
 	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
@@ -212,9 +210,7 @@ func TestSandboxes_Actions(t *testing.T) {
 func TestSandboxes_CheckFails(t *testing.T) {
 	t.Parallel()
 	host := &failingCheckHost{fakeSandboxHost: newFakeSandboxHost()}
-	server := setupBuiltinAuthServerWith(t,
-		test.WithConfigMutator(sandboxesOn),
-		test.WithServerOptions(frontend.WithSandboxHost(host)))
+	server := setupBuiltinAuthServerWith(t, test.WithServerOptions(frontend.WithSandboxHost(host)))
 
 	resp := server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(getAdminToken(t, server)).
 		ExpectStatus(http.StatusInternalServerError).Send(t)
@@ -226,6 +222,56 @@ type failingCheckHost struct{ *fakeSandboxHost }
 
 func (failingCheckHost) Check(context.Context) error {
 	return errors.New("probe: input/output error")
+}
+
+// The host check tells a host where this Dagu never starts a sandbox, and
+// why, from one that lacks something that it can add.
+func TestSandboxes_Unsupported(t *testing.T) {
+	t.Parallel()
+	host := &unsupportedHost{fakeSandboxHost: newFakeSandboxHost()}
+	apiImpl := newDAGPinAPIWithStore(test.Setup(t), nil, localapi.WithSandboxHost(host), localapi.WithAuthService(stubAuthService{}))
+
+	resp, err := apiImpl.CheckSandboxHost(context.Background(), api.CheckSandboxHostRequestObject{})
+	require.NoError(t, err)
+	fix := "Run the sandboxed steps on Linux, or on a Mac with Apple silicon."
+	assert.Equal(t, api.CheckSandboxHost200JSONResponse{
+		Supported: false,
+		Missing:   []api.SandboxHostNeed{{What: "Sandboxes do not run on windows.", Fix: &fix}},
+	}, resp)
+}
+
+// unsupportedHost is a host where this Dagu never starts a sandbox.
+type unsupportedHost struct{ *fakeSandboxHost }
+
+// errUnsupportedHost is what an unsupportedHost says.
+var errUnsupportedHost = &sandbox.HostError{Unsupported: true, Missing: []sandbox.Need{{
+	What: "Sandboxes do not run on windows.",
+	Fix:  "Run the sandboxed steps on Linux, or on a Mac with Apple silicon.",
+}}}
+
+func (unsupportedHost) Check(context.Context) error { return errUnsupportedHost }
+
+func (unsupportedHost) Unsupported() error { return errUnsupportedHost }
+
+// The page tells the UI whether Dagu starts a sandbox on the host of the
+// server, where the terminal of a sandbox opens.
+func TestSandboxes_SupportInPage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		host frontend.SandboxHost
+		want string
+	}{
+		{"Supported", newFakeSandboxHost(), `sandboxSupported: "true" === "true"`},
+		{"Unsupported", &unsupportedHost{fakeSandboxHost: newFakeSandboxHost()}, `sandboxSupported: "false" === "true"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := setupBuiltinAuthServerWith(t, test.WithServerOptions(frontend.WithSandboxHost(tc.host)))
+			resp := server.Client().Get("/").ExpectStatus(http.StatusOK).Send(t)
+			assert.Contains(t, resp.Body, tc.want)
+		})
+	}
 }
 
 // While namespaces are off, a caller whose access covers some workspaces
@@ -290,7 +336,6 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	t.Parallel()
 	host := newFakeSandboxHost()
 	server, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
-		sandboxesOn(cfg)
 		cfg.Server.Audit.Enabled = true
 	}, test.WithServerOptions(frontend.WithSandboxHost(host)))
 	registered := func(name string) owner.Namespace {
@@ -429,7 +474,6 @@ func TestSandboxes_Workers(t *testing.T) {
 		)}},
 	}
 	srv, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
-		sandboxesOn(cfg)
 		cfg.Server.Audit.Enabled = true
 	}, test.WithServerOptions(frontend.WithSandboxHost(server), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers))))
 	registered, err := namespaceregistry.New(srv.Config.Paths.DataDir).Get(srv.Context, "payments")
@@ -524,7 +568,6 @@ func TestSandboxes_WorkersUnread(t *testing.T) {
 		unread: errors.New("a coordinator did not list its workers"),
 	}
 	server := setupBuiltinAuthServerWith(t,
-		test.WithConfigMutator(sandboxesOn),
 		test.WithServerOptions(frontend.WithSandboxHost(newFakeSandboxHost()), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers))))
 
 	var hosts api.SandboxHostsResponse

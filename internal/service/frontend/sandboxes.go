@@ -16,10 +16,13 @@ import (
 type SandboxHost interface {
 	apiv1.ServerSandboxHost
 	terminal.Sandboxes
+	// Unsupported returns an error when Dagu never starts a sandbox on this
+	// host, whatever the host adds, and nil otherwise.
+	Unsupported() error
 }
 
-// WithSandboxHost sets the host whose sandboxes the server serves while
-// experimental_sandbox is on. Without it, the server serves none.
+// WithSandboxHost sets the host whose sandboxes the server serves. Without
+// it, the server serves none.
 func WithSandboxHost(host SandboxHost) ServerOption {
 	return func(s *Server) {
 		s.sandboxHost = host
@@ -28,7 +31,7 @@ func WithSandboxHost(host SandboxHost) ServerOption {
 
 // sandboxesOn reports whether the server serves sandboxes.
 func (srv *Server) sandboxesOn() bool {
-	return srv.sandboxHost != nil && srv.config.SandboxEnabled
+	return srv.sandboxHost != nil
 }
 
 // workerSandboxes returns what reaches the sandboxes of the hosts of
