@@ -26,12 +26,12 @@ func TestDAGRunChangesFollowsTheCaller(t *testing.T) {
 	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithAuthService(stubAuthService{}),
 		localapi.WithEventService(eventstore.New(nil)))
 	// The first read of the run events starts the feed.
-	apiImpl.DAGRunsChanged(nil, false)
+	apiImpl.DAGRunsChanged(nil)
 	testutil.WaitForClockTick(t)
 	apiImpl.DAGRunsChanged([]*eventstore.DAGRunStatusSnapshot{
 		{Name: "ops_dag", DAGFile: "ops_dag", Labels: []string{"workspace=ops"}},
 		{Name: "dev_dag", DAGFile: "dev_dag", Labels: []string{"workspace=dev"}},
-	}, true)
+	})
 	ctx := auth.WithUser(context.Background(), &auth.User{
 		Username: "viewer", Role: auth.RoleViewer,
 		WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{{Workspace: "ops", Role: auth.RoleViewer}}},

@@ -2475,10 +2475,7 @@ func (a *API) DeleteDAGRun(ctx context.Context, request api.DeleteDAGRunRequestO
 	if err := a.requireDAGWriteForWorkspace(ctx, workspaceName); err != nil {
 		return nil, err
 	}
-	err = a.dagRunRepository.RemoveDAGRun(ctx, ref, persis.DAGRunRemoveOptions{RejectActive: true})
-	// No run event reports a removal, which may be partial when it fails.
-	a.runListings.changed()
-	if err != nil {
+	if err := a.dagRunRepository.RemoveDAGRun(ctx, ref, persis.DAGRunRemoveOptions{RejectActive: true}); err != nil {
 		if isDAGRunLookupNotFound(err) {
 			return api.DeleteDAGRun404JSONResponse{
 				Code:    api.ErrorCodeNotFound,
@@ -4261,7 +4258,7 @@ func (a *API) DequeueDAGRun(ctx context.Context, request api.DequeueDAGRunReques
 	}
 
 	err = a.procRepository.WithLock(ctx, queueName, func() error {
-		if err := a.abortQueuedRun(ctx, dagRun, a.releaseWorkerHold(dagRun)); err != nil {
+		if err := queue.AbortQueuedDAGRun(ctx, a.dagRunRepository, dagRun, a.releaseWorkerHold(dagRun)); err != nil {
 			return mapAbortQueuedDAGRunAPIError(request.Name, request.DagRunId, err)
 		}
 		if _, err := a.queueStore.DequeueByDAGRunID(ctx, queueName, dagRun); err != nil && !errors.Is(err, queue.ErrQueueItemNotFound) {
@@ -6068,22 +6065,9 @@ func artifactPreviewLimit(kind api.ArtifactPreviewKind) int64 {
 	return 0
 }
 
-// GetLiveDAGRunsListData returns what GetDAGRunsListData returns, for a live
-// SSE topic. While the run events are followed, it reuses the runs it read
-// until one is read, for at most runListingMaxAge.
-func (a *API) GetLiveDAGRunsListData(ctx context.Context, queryString string) (any, error) {
-	return a.dagRunsListData(ctx, queryString, true)
-}
-
-// GetDAGRunsListData returns DAG runs list, reading the runs at each call.
+// GetDAGRunsListData returns DAG runs list for SSE.
 // Identifier format: URL query string (e.g., "status=running&name=mydag")
 func (a *API) GetDAGRunsListData(ctx context.Context, queryString string) (any, error) {
-	return a.dagRunsListData(ctx, queryString, false)
-}
-
-// dagRunsListData returns the DAG runs list that queryString selects; live
-// marks the read of a live topic.
-func (a *API) dagRunsListData(ctx context.Context, queryString string, live bool) (any, error) {
 	return withDAGRunReadTimeout(ctx, dagRunReadRequestInfo{
 		endpoint: "/dag-runs",
 	}, func(readCtx context.Context) (any, error) {
@@ -6093,13 +6077,7 @@ func (a *API) dagRunsListData(ctx context.Context, queryString string, live bool
 		}
 		opts.query.ExcludeDAGNames = a.excludedDAGNames(readCtx, opts.excludeServiceDAGRuns)
 
-		response, err := reuseRunListing(readCtx, a, live, "dagruns", opts.query, func() (api.DAGRunsPageResponse, error) {
-			page, err := a.dagRunRepository.ListStatusesPage(readCtx, opts.query)
-			if err != nil {
-				return api.DAGRunsPageResponse{}, err
-			}
-			return toDAGRunsPageResponse(page), nil
-		}, measureRunList)
+		page, err := a.dagRunRepository.ListStatusesPage(readCtx, opts.query)
 		if err != nil {
 			if apiErr := dagRunListBadRequest(err); apiErr != nil {
 				return nil, apiErr
@@ -6107,7 +6085,7 @@ func (a *API) dagRunsListData(ctx context.Context, queryString string, live bool
 			return nil, fmt.Errorf("error listing dag-runs: %w", err)
 		}
 
-		return response, nil
+		return toDAGRunsPageResponse(page), nil
 	})
 }
 

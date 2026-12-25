@@ -234,7 +234,7 @@ func (r *DAGRunRepository) latestLiveStatus(ctx context.Context, options DAGRunL
 
 // ListStatuses returns statuses in canonical list order.
 func (r *DAGRunRepository) ListStatuses(ctx context.Context, options DAGRunListOptions) ([]*ir.DAGRunStatus, error) {
-	page, err := r.store.QueryStatuses(ctx, r.StatusQuery(options))
+	page, err := r.store.QueryStatuses(ctx, r.statusQuery(options))
 	if err != nil {
 		return nil, err
 	}
@@ -243,11 +243,10 @@ func (r *DAGRunRepository) ListStatuses(ctx context.Context, options DAGRunListO
 
 // ListStatusesPage returns one forward-only page in canonical list order.
 func (r *DAGRunRepository) ListStatusesPage(ctx context.Context, options DAGRunListOptions) (DAGRunStatusPage, error) {
-	return r.store.QueryStatuses(ctx, r.StatusQuery(options))
+	return r.store.QueryStatuses(ctx, r.statusQuery(options))
 }
 
-// StatusQuery returns the query that ListStatusesPage runs for options now.
-func (r *DAGRunRepository) StatusQuery(options DAGRunListOptions) DAGRunStatusQuery {
+func (r *DAGRunRepository) statusQuery(options DAGRunListOptions) DAGRunStatusQuery {
 	query := DAGRunStatusQuery{
 		DAGRunID:        options.DAGRunID,
 		Name:            options.Name,

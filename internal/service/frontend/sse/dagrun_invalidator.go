@@ -141,10 +141,9 @@ type ServiceDAGNames func() ([]string, bool)
 
 // DAGRunsChanged is told, once the cursor of the DAG-run events starts and
 // after each read of them, the snapshots of the root runs whose state changed
-// in them, in event order, possibly none, and whether the read held any run
-// event, such as an update that keeps the state of a run. It hears of a
-// change before the topics that show the run wake.
-type DAGRunsChanged func(changes []*eventstore.DAGRunStatusSnapshot, runEvents bool)
+// in them, in event order, possibly none. It hears of a change before the
+// topics that show the run wake.
+type DAGRunsChanged func(changes []*eventstore.DAGRunStatusSnapshot)
 
 // StartDAGRunEventInvalidation wakes the topics of scope that show the runs
 // of new DAG-run events in service. The empty scope holds the default
@@ -206,7 +205,7 @@ func StartDAGRunEventInvalidation(
 					// from the cursor, so its change feed starts there
 					// rather than at the first read.
 					if changed != nil {
-						changed(nil, false)
+						changed(nil)
 					}
 					// A connection event before the cursor was never read,
 					// so counts read before it are read again.
@@ -270,7 +269,7 @@ func wakeForConnectionEvents(w runWakes, events []*eventstore.Event, changed fun
 func handleDAGRunEvents(w runWakes, events []*eventstore.Event, serviceDAGs ServiceDAGNames, changed DAGRunsChanged) {
 	changes := changedRootRuns(events)
 	if changed != nil {
-		changed(changes, len(events) > 0)
+		changed(changes)
 	}
 	if len(changes) > 0 {
 		w.mux.WakeTopicType(w.scope, TopicTypeDAGRunChanges)

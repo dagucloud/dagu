@@ -406,7 +406,6 @@ func TestLoad_Env(t *testing.T) {
 				SuspendFlagsDir: true,
 				ProcDir:         true,
 			},
-			EventStoreApart: true,
 		},
 		Secrets: SecretsConfig{
 			Vault: VaultSecretsConfig{
@@ -1400,7 +1399,6 @@ scheduler:
 			WorkspacesDir:      resolvedTestPath(t, "/var/dagu/data/workspaces"),
 			ViewsDir:           resolvedTestPath(t, "/var/dagu/data/views"),
 			Explicit:           ExplicitPaths{NamespacesDir: true, LogDir: true, SuspendFlagsDir: true},
-			EventStoreApart:    true,
 		},
 		UI: UI{
 			LogEncodingCharset:    "iso-8859-1",
@@ -1722,81 +1720,6 @@ suspend_flags_dir: "/legacy/suspend"
 	t.Run("Environment", func(t *testing.T) {
 		cfg := loadWithEnv(t, "# empty", map[string]string{"DAGU_LOG_DIR": "/env/logs"})
 		assert.Equal(t, ExplicitPaths{LogDir: true}, cfg.Paths.Explicit)
-	})
-}
-
-// The event store may be apart from the run storage when the runs lie
-// outside the Dagu home while the event store keeps its default inside it.
-func TestLoad_EventStoreApart(t *testing.T) {
-	t.Run("Defaults", func(t *testing.T) {
-		assert.False(t, testLoad(t).Paths.EventStoreApart)
-	})
-
-	// loadInHome loads an empty config file with DAGU_HOME set to a new
-	// directory, once env set the variables that name it.
-	loadInHome := func(t *testing.T, env func(home string)) *Config {
-		home := t.TempDir()
-		t.Setenv("DAGU_HOME", home)
-		env(home)
-		configFile := filepath.Join(home, "config.yaml")
-		require.NoError(t, os.WriteFile(configFile, []byte("# empty"), 0600))
-		cfg, err := NewConfigLoader(viper.New(), WithConfigFile(configFile)).Load()
-		require.NoError(t, err)
-		return cfg
-	}
-
-	t.Run("DAGUHome", func(t *testing.T) {
-		assert.False(t, loadInHome(t, func(string) {}).Paths.EventStoreApart)
-	})
-
-	t.Run("DataDirInsideDAGUHome", func(t *testing.T) {
-		// As the Helm chart sets them: DAGU_HOME and data_dir are one volume.
-		cfg := loadInHome(t, func(home string) { t.Setenv("DAGU_DATA_DIR", home) })
-		assert.False(t, cfg.Paths.EventStoreApart)
-	})
-
-	t.Run("DataDir", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, `
-paths:
-  data_dir: /shared/data
-`).Paths.EventStoreApart)
-	})
-
-	t.Run("DataDirEnvironment", func(t *testing.T) {
-		assert.True(t, loadWithEnv(t, "# empty", map[string]string{"DAGU_DATA_DIR": "/shared/data"}).Paths.EventStoreApart)
-	})
-
-	t.Run("DAGRunsDir", func(t *testing.T) {
-		assert.True(t, loadFromYAML(t, `
-paths:
-  dag_runs_dir: /shared/dag-runs
-`).Paths.EventStoreApart)
-	})
-
-	t.Run("EventStoreDir", func(t *testing.T) {
-		assert.False(t, loadFromYAML(t, `
-paths:
-  data_dir: /shared/data
-  event_store_dir: /shared/events
-`).Paths.EventStoreApart)
-	})
-
-	t.Run("EventStoreDirSetToItsDefault", func(t *testing.T) {
-		cfg := loadInHome(t, func(home string) {
-			t.Setenv("DAGU_DATA_DIR", filepath.Join(t.TempDir(), "shared"))
-			t.Setenv("DAGU_EVENT_STORE_DIR", filepath.Join(home, "logs", "admin", "events"))
-		})
-		assert.False(t, cfg.Paths.EventStoreApart)
-	})
-
-	t.Run("EmptyEventStoreDir", func(t *testing.T) {
-		// An empty value, from any source, leaves the event store unset.
-		assert.True(t, loadWithEnv(t, `
-event_store_dir: ""
-paths:
-  data_dir: /shared/data
-  event_store_dir: ""
-`, map[string]string{"DAGU_EVENT_STORE_DIR": "", "DAGU__EVENT_STORE_DIR": ""}).Paths.EventStoreApart)
 	})
 }
 

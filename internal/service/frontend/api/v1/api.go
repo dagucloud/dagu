@@ -197,7 +197,6 @@ type API struct {
 	activityReads        singleflight.Group
 	runChanges           runChanges
 	runNotices           runNotices
-	runListings          runListings
 	restartBackoffStore  schedulerstate.RestartBackoffStore
 	periodStore          schedulerstate.PeriodStore
 	process              serverProcess // What health reports of the server process
@@ -358,31 +357,6 @@ func WithAuditService(as *audit.Service) APIOption {
 func WithEventService(es *eventstore.Service) APIOption {
 	return func(a *API) {
 		a.eventService = es
-	}
-}
-
-// WithRunListingReuse lets the live run lists and activity reuse the runs
-// they read while the run events are followed, until ctx ends, and while
-// runsWithoutEvents reports no process that writes the runs without run
-// events. It has no effect while the configuration may give the other
-// processes that write the runs another event store. Only an API whose
-// event service records the run events of the writes that the server makes
-// to its runs may take it.
-func WithRunListingReuse(ctx context.Context, runsWithoutEvents func() bool) APIOption {
-	return func(a *API) {
-		if paths := a.config.Paths; paths.EventStoreApart {
-			logger.Info(ctx, "Live run lists read the runs at each refetch, as other processes that write them may record their run events elsewhere; "+
-				"set paths.event_store_dir to the event store that every process writing these runs uses, so that the lists can reuse what they read",
-				slog.String("dag_runs_dir", paths.DAGRunsDir), slog.String("event_store_dir", paths.EventStoreDir))
-			return
-		}
-		a.runListings.reuse = true
-		a.runListings.runsWithoutEvents = runsWithoutEvents
-		a.runListings.logUnreported = func() {
-			logger.Warn(ctx, "A run changed without a run event that this server reads; live run lists read the runs at each refetch for a while",
-				slog.Duration("for", runListingUnreportedOff))
-		}
-		context.AfterFunc(ctx, a.runListings.close)
 	}
 }
 
