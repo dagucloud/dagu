@@ -253,6 +253,8 @@ func (a *sandboxAnswerer) act(ctx context.Context, call *sandboxCall, action *co
 		return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Done{Done: &coordinatorv1.SandboxDone{}}}, nil
 	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SHELL:
 		return a.shell(ctx, call, ns, action)
+	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_UNSPECIFIED:
+		return nil, errors.New("the server named no sandbox operation")
 	}
 	return nil, fmt.Errorf("this worker knows no sandbox operation %v", action.GetOperation())
 }

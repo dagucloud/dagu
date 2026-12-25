@@ -99,6 +99,8 @@ func ProtoToSandboxError(e *coordinatorv1.SandboxError) error {
 		out.kind = owner.ErrInUse
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_NOT_FOUND:
 		out.kind = owner.ErrNotFound
+	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_UNSPECIFIED:
+		// Any other error of the host wraps no kind.
 	}
 	return out
 }
