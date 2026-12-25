@@ -383,8 +383,8 @@ Structured output rules:
   for a person. A step that calls a sub-DAG run does not count for that, as it
   may wait for the worker too.
 - When only the sub-DAG run that `subDAGRunId` identifies waits for a worker,
-  as one that a repeating step calls does, `workerWait` and the text tell its
-  wait. The call still follows the run, and ends at its waiting checkpoint.
+  as one that resumes alone does, `workerWait` and the text tell its wait. The
+  call still follows the run, and ends at its waiting checkpoint.
 - For `send_message` and `end_chat` with `subDAGRunId`, `subRunUri` is the
   canonical URI of the sub-DAG run, `status`, `statusLabel`, and `workerWait`
   are those of that run, and the guidance in `subscribe` and after a wait that

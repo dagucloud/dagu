@@ -224,15 +224,17 @@ func TestSettleSubRunWaitsForWorker(t *testing.T) {
 
 // While no worker is up for a sub-run, both runs wait and tell so, and a pass
 // looks up no run. They resume once a worker is up that takes the root, or the
-// sub-run when it runs on a worker of its own. A sub-run of a repeating step
+// sub-run when it runs on a worker of its own. The latest sub-run of a repeating
+// step does so too. An earlier one, which an older version could leave waiting,
 // resumes without its root, which then tells nothing. A rejected sub-run has
 // ended, and only its root waits.
 func TestParkedSubRunResumesOnWorker(t *testing.T) {
 	for name, place := range map[string]func(*resumeFixture){
-		"Root":             func(*resumeFixture) {},
-		"SubRun":           func(f *resumeFixture) { f.dispatchedAlone = true },
-		"SubRunOfRepeated": func(f *resumeFixture) { f.repeats = true },
-		"RejectedSubRun":   func(f *resumeFixture) { f.rejected = true },
+		"Root":                    func(*resumeFixture) {},
+		"SubRun":                  func(f *resumeFixture) { f.dispatchedAlone = true },
+		"SubRunOfRepeated":        func(f *resumeFixture) { f.repeats = true },
+		"EarlierSubRunOfRepeated": func(f *resumeFixture) { f.repeats, f.repeatedSince = true, true },
+		"RejectedSubRun":          func(f *resumeFixture) { f.rejected = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newResumeFixture(t)
@@ -267,7 +269,7 @@ func testParkedSubRunResumes(t *testing.T, f *resumeFixture) {
 	assert.EqualValues(t, 1, f.dispatcher.callCount.Load())
 	assert.Empty(t, f.watches())
 	resumed, root := watchedRoot, ir.DAGRunRef{}
-	if f.repeats {
+	if f.repeatedSince {
 		resumed, root = watchedChild, watchedRoot
 	}
 	assert.Equal(t, resumed.ID, f.dispatcher.LastRequest().Task.DAGRunID)
@@ -439,6 +441,8 @@ type resumeFixture struct {
 	rootSelector    map[string]string
 	// repeats makes the step that calls the sub-runs a repeating one.
 	repeats bool
+	// repeatedSince makes that step have called another sub-run since.
+	repeatedSince bool
 	// rejected makes the action on the sub-run a rejection, which ended it.
 	rejected bool
 }
@@ -527,10 +531,14 @@ func (f *resumeFixture) watchSubRun(root, child ir.Status, gate ir.NodeStatus, w
 	if f.repeats {
 		call.RepeatPolicy.RepeatMode = ir.RepeatModeWhile
 	}
-	f.writeRun(watchedRoot, ir.DAGRunRef{}, root, &ir.Node{
+	node := &ir.Node{
 		Step: call, Status: ir.NodeWaiting,
 		SubRuns: []ir.SubDAGRun{{DAGRunID: watchedChild.ID, DAGName: watchedChild.Name}},
-	})
+	}
+	if f.repeatedSince {
+		node.SubRunsRepeated, node.SubRuns = node.SubRuns, []ir.SubDAGRun{{DAGRunID: "child-2", DAGName: watchedChild.Name}}
+	}
+	f.writeRun(watchedRoot, ir.DAGRunRef{}, root, node)
 	status := f.writeRun(watchedChild, watchedRoot, child, &ir.Node{Step: ir.Step{Name: "gate"}, Status: gate})
 	f.watch(watchedChild, dagrun.ResumeWatch{AttemptID: status.AttemptID, Step: "gate", Root: watchedRoot, WhenReady: whenReady})
 }
@@ -568,7 +576,7 @@ func (f *resumeFixture) parkSubRun() *lookupStore {
 			continue
 		}
 		require.Equal(f.t, ir.Waiting, status.Status)
-		if f.repeats && root.Zero() {
+		if f.repeatedSince && root.Zero() {
 			require.Nil(f.t, status.WorkerWait())
 			continue
 		}

@@ -86,6 +86,7 @@ func TestChatMessageWaitsForWorker(t *testing.T) {
 		name      string
 		run       string
 		repeats   bool
+		earlier   bool
 		refusal   error
 		want      ir.Status
 		scheduled []string
@@ -95,10 +96,19 @@ func TestChatMessageWaitsForWorker(t *testing.T) {
 		{name: "SubRun", run: "child", want: ir.Waiting},
 		{name: "RefusedSubRun", run: "child", refusal: noWorkerRefusal, want: ir.Waiting},
 		{name: "SubRunOfRepeatedStep", run: "child", repeats: true, want: ir.Waiting},
+		{name: "EarlierSubRunOfRepeatedStep", run: "child", repeats: true, earlier: true, want: ir.Waiting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newWorkerChatFixture(t, true, tc.repeats)
+			if tc.earlier {
+				root, err := f.api.dagRunRepository.FindAttempt(t.Context(), workerChatRoot)
+				require.NoError(t, err)
+				rewriteStatus(t, root, func(status *ir.DAGRunStatus) {
+					call := status.Nodes[1]
+					call.SubRunsRepeated, call.SubRuns = call.SubRuns, []ir.SubDAGRun{{DAGRunID: "later", DAGName: workerChatChild.Name}}
+				})
+			}
 			if tc.refusal != nil {
 				// The worker leaves between the check and the dispatch.
 				f.heartbeat(t)
@@ -124,8 +134,8 @@ func TestChatMessageWaitsForWorker(t *testing.T) {
 				require.Len(t, watches, 1)
 				require.False(t, watches[0].Due.After(time.Now()), "the scheduler resumes the run at once")
 				require.Equal(t, ir.Waiting, f.status(t, "run").Status)
-				// The sub-run of a repeating step resumes without its root.
-				require.Equal(t, tc.repeats, f.status(t, "run").WorkerWait() == nil)
+				// Only an earlier sub-run of a repeating step resumes without its root.
+				require.Equal(t, tc.earlier, f.status(t, "run").WorkerWait() == nil)
 			} else {
 				require.Empty(t, watches)
 			}

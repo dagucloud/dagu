@@ -399,7 +399,7 @@ func TestSendMessageWaitsForWorker(t *testing.T) {
 }
 
 // An approval in a sub DAG-run tells the worker that this run waits for when
-// its root tells none, as for the sub DAG-run of a repeating step.
+// its root tells none, as for a sub DAG-run that resumes alone.
 func TestSubRunApprovalWaitsForWorker(t *testing.T) {
 	t.Parallel()
 
