@@ -13,7 +13,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -116,10 +115,11 @@ func (h *Handler) runCommands(ctx context.Context, task *coordinatorv1.RunningTa
 	return commands
 }
 
-// loggedCommands returns the commands in the control log of attempt that answers does
-// not answer, and the others.
+// loggedCommands returns the oldest commands in the control log of attempt, those that
+// answers does not answer and the others. They are no more than a status has answers,
+// so that one report can answer them all.
 func loggedCommands(ctx context.Context, attempt dagrun.Attempt, answers []ir.CommandAnswer) (open, answered []dagrun.Command) {
-	log := persis.ControlLogOf(attempt)
+	log := controlLogOf(attempt)
 	if log == nil {
 		return nil, nil
 	}
@@ -127,7 +127,14 @@ func loggedCommands(ctx context.Context, attempt dagrun.Attempt, answers []ir.Co
 	if err != nil {
 		logger.Warn(ctx, "Failed to read the commands of the DAG run", tag.Error(err))
 	}
-	return dagrun.SplitAnswered(commands, answers)
+	for _, cmd := range commands[:min(len(commands), dagrun.MaxAnswers)] {
+		if dagrun.Answered(answers, cmd) {
+			answered = append(answered, cmd)
+		} else {
+			open = append(open, cmd)
+		}
+	}
+	return open, answered
 }
 
 // removeCommands deletes commands whose answers are saved.
@@ -135,7 +142,15 @@ func removeCommands(ctx context.Context, attempt dagrun.Attempt, commands []dagr
 	if len(commands) == 0 {
 		return
 	}
-	if err := persis.ControlLogOf(attempt).Remove(commands); err != nil {
+	if err := controlLogOf(attempt).Remove(commands); err != nil {
 		logger.Warn(ctx, "Failed to remove the answered commands of the DAG run", tag.Error(err))
 	}
+}
+
+// controlLogOf returns the control log of attempt, or nil when it has none.
+func controlLogOf(attempt dagrun.Attempt) dagrun.ControlLog {
+	if p, ok := attempt.(interface{ ControlLog() dagrun.ControlLog }); ok {
+		return p.ControlLog()
+	}
+	return nil
 }

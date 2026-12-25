@@ -62,7 +62,7 @@ func (r *DAGRunRepository) SubmitCommand(
 		logger.Warn(ctx, "Failed to read the DAG run to send it a command", tag.Error(err))
 		return nil, ring()
 	}
-	log := ControlLogOf(attempt)
+	log := controlLogOf(attempt)
 	switch {
 	case status.Status == ir.Waiting && !status.Parent.Zero():
 		return status, dagrun.ErrWaitingAbortNotRoot
@@ -93,7 +93,7 @@ func (r *DAGRunRepository) SubmitCommand(
 func (r *DAGRunRepository) SubmitStepCommand(
 	ctx context.Context, attempt dagrun.Attempt, cmd dagrun.Command, ring func() error,
 ) (ir.CommandAnswer, error) {
-	log := ControlLogOf(attempt)
+	log := controlLogOf(attempt)
 	if log == nil {
 		return ir.CommandAnswer{}, dagrun.ErrCommandUnsupported
 	}
@@ -196,7 +196,7 @@ func (r *DAGRunRepository) stopParked(ctx context.Context, status *ir.DAGRunStat
 // write answers the commands in its control log, which can change status. The
 // caller has called LockRun.
 func ParkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {
-	log := ControlLogOf(attempt)
+	log := controlLogOf(attempt)
 	if log == nil {
 		return attempt.Write(ctx, *status)
 	}
@@ -219,7 +219,7 @@ func ParkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunS
 // got the lock: it gives up after a few seconds. A run that is out of time still
 // needs the lock to end, so the end of ctx does not matter.
 func LockRun(ctx context.Context, attempt dagrun.Attempt) (unlock func(), locked bool) {
-	log := ControlLogOf(attempt)
+	log := controlLogOf(attempt)
 	if log == nil {
 		return func() {}, true
 	}
@@ -237,8 +237,8 @@ func LockRun(ctx context.Context, attempt dagrun.Attempt) (unlock func(), locked
 	}, true
 }
 
-// ControlLogOf returns the control log of attempt, or nil when it has none.
-func ControlLogOf(attempt dagrun.Attempt) dagrun.ControlLog {
+// controlLogOf returns the control log of attempt, or nil when it has none.
+func controlLogOf(attempt dagrun.Attempt) dagrun.ControlLog {
 	if p, ok := attempt.(interface{ ControlLog() dagrun.ControlLog }); ok {
 		return p.ControlLog()
 	}

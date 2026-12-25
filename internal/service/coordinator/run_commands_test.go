@@ -36,7 +36,8 @@ func (c directClient) ReportStatus(ctx context.Context, req *coordinatorv1.Repor
 
 // A command goes only to a worker that takes it, and with each heartbeat until the
 // stored status has the answer. The run does not park before that: its worker answers
-// the command and reports again.
+// the command and reports again. That ends also when senders that raced left more
+// commands than a status has answers.
 func TestRunCommands(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
@@ -83,7 +84,7 @@ func TestRunCommands(t *testing.T) {
 
 	cmd, err := dagrun.NewHoldCommand(dagrun.Target{Step: "build"}, true, "alice", time.Now())
 	require.NoError(t, err)
-	log := persis.ControlLogOf(attempt)
+	log := attempt.(interface{ ControlLog() dagrun.ControlLog }).ControlLog()
 	require.NoError(t, log.Append(cmd))
 	assert.Equal(t, coordinatorv1.CommandSupport_COMMAND_SUPPORT_UNKNOWN, ring(cmd.Op))
 	assert.Empty(t, heartbeat(nil))
@@ -93,6 +94,11 @@ func TestRunCommands(t *testing.T) {
 	}
 	assert.Equal(t, coordinatorv1.CommandSupport_COMMAND_SUPPORT_TAKEN, ring(cmd.Op))
 
+	for range dagrun.MaxAnswers {
+		later, err := dagrun.NewHoldCommand(dagrun.Target{Step: "build"}, true, "alice", time.Now())
+		require.NoError(t, err)
+		require.NoError(t, log.Append(later))
+	}
 	client := directClient{handler: handler}
 	ended := running
 	ended.Status = ir.Succeeded
@@ -101,10 +107,10 @@ func TestRunCommands(t *testing.T) {
 	stored, err := attempt.ReadStatusUncached(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, ir.Succeeded, stored.Status)
-	require.Len(t, stored.Answers, 1)
+	require.Len(t, stored.Answers, dagrun.MaxAnswers)
 	assert.Equal(t, cmd.ID, stored.Answers[0].ID)
 	assert.NotEmpty(t, stored.Answers[0].Reason)
 	left, err := log.Commands()
 	require.NoError(t, err)
-	assert.Empty(t, left)
+	assert.Len(t, left, 1)
 }

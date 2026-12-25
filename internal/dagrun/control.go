@@ -340,18 +340,6 @@ func AddAnswer(answers []ir.CommandAnswer, answer ir.CommandAnswer) []ir.Command
 	return answers[max(0, len(answers)-MaxAnswers):]
 }
 
-// SplitAnswered returns the commands that answers does not answer, and the others.
-func SplitAnswered(commands []Command, answers []ir.CommandAnswer) (open, answered []Command) {
-	for _, cmd := range commands {
-		if Answered(answers, cmd) {
-			answered = append(answered, cmd)
-		} else {
-			open = append(open, cmd)
-		}
-	}
-	return open, answered
-}
-
 // Answered reports whether answers holds the answer to cmd.
 func Answered(answers []ir.CommandAnswer, cmd Command) bool {
 	return slices.ContainsFunc(answers, func(answer ir.CommandAnswer) bool { return answer.ID == cmd.ID })
