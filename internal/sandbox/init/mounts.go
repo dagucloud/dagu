@@ -144,10 +144,11 @@ func newStage() (int, error) {
 		return -1, err
 	}
 	defer func() { _ = w.Close() }()
-	pid, err := syscall.ForkExec("/proc/self/exe", []string{os.Args[0], stageArg}, &syscall.ProcAttr{
+	attr := &syscall.ProcAttr{
 		Files: []uintptr{r.Fd()},
 		Sys:   &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS},
-	})
+	}
+	pid, err := syscall.ForkExec("/proc/self/exe", []string{os.Args[0], stageArg}, attr) //nolint:gosec // a copy of init.
 	_ = r.Close()
 	if err != nil {
 		return -1, err
