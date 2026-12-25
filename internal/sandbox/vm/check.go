@@ -34,10 +34,11 @@ func Unsupported() error {
 }
 
 // Check returns a *sandbox.HostError that lists what this Mac lacks to
-// start a sandbox with the programs p, or nil. fix says how to get the
-// programs when they fail. Dagu needs a later macOS than the helper does, so
-// a Mac that runs Dagu has a macOS that runs the VM.
-func Check(p Programs, fix string) error {
+// start a sandbox, or nil. verifyErr is the error of the verification of the
+// programs, and fix says how to get them when it is not nil. Dagu needs a
+// later macOS than the helper does, so a Mac that runs Dagu has a macOS that
+// runs the VM.
+func Check(verifyErr error, fix string) error {
 	if err := Unsupported(); err != nil {
 		return err
 	}
@@ -48,8 +49,8 @@ func Check(p Programs, fix string) error {
 			Fix:  "Run the sandboxed steps on a Mac that is not a virtual machine, or on Linux.",
 		})
 	}
-	if err := p.Verify(); err != nil {
-		missing = append(missing, sandbox.Need{What: err.Error(), Fix: fix})
+	if verifyErr != nil {
+		missing = append(missing, sandbox.Need{What: verifyErr.Error(), Fix: fix})
 	}
 	if len(missing) > 0 {
 		return &sandbox.HostError{Missing: missing}

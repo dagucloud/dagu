@@ -45,15 +45,14 @@ func Unsupported() error {
 
 // Check returns a *sandbox.HostError that lists what this host lacks to
 // start a sandbox with the programs p, run by the executable exe, or nil.
-// fix says how to get the programs when they fail. An owner runs its copy
-// of them from the folder runFrom. Check runs runsc only once it verified
-// the programs.
-func Check(p Programs, exe, fix, runFrom string) error {
+// verifyErr is the error of the verification of p, and fix says how to get
+// the programs when it is not nil. An owner runs its copy of them from the
+// folder runFrom. Check runs runsc only when verifyErr is nil.
+func Check(p Programs, verifyErr error, exe, fix, runFrom string) error {
 	if err := Unsupported(); err != nil {
 		return err
 	}
 	var missing []sandbox.Need
-	verifyErr := p.Verify()
 	if verifyErr != nil {
 		missing = append(missing, sandbox.Need{What: verifyErr.Error(), Fix: fix})
 	}
