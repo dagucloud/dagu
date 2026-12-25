@@ -828,10 +828,10 @@ func TestListDayPathsByMonthMatchesTheWalk(t *testing.T) {
 }
 
 // The first filtered list after new runs reads what the day indexes miss
-// several at a time, across DAGs and within the large day of one DAG, and
-// lists the rows and cursors that reading one at a time lists. The days of
-// some DAGs are too small for an index, so several DAGs read through the
-// status cache at once.
+// several at a time, across DAGs and within the large day of one DAG, which
+// it holds back and loads after the others, and lists the rows and cursors
+// that reading one at a time lists. The days of some DAGs are too small for
+// an index, so several DAGs read through the status cache at once.
 func TestQueryStatusesReadsWhatIndexesMissAtOnce(t *testing.T) {
 	t.Parallel()
 	seed := &oracleSeed{th: setupTestRepository(t)}
@@ -870,6 +870,7 @@ func TestQueryStatusesReadsWhatIndexesMissAtOnce(t *testing.T) {
 	for _, dag := range dags {
 		write(dag.name, dag.indexed, dag.indexed+dag.added)
 	}
+	seed.th.Backend.listTuning.largeDayRuns = 50
 
 	query := persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Succeeded, ir.Running}, Limit: 9}
 	want := seed.expectedRuns(t, query)
