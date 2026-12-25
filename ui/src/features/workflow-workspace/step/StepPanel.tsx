@@ -4,9 +4,9 @@
 import {
   CircleDot,
   GitBranch,
-  Hand,
   Maximize2,
   RotateCcw,
+  StepForward,
   X,
 } from 'lucide-react';
 import {
@@ -18,6 +18,7 @@ import {
 } from 'react';
 import type { components } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
+import { HoldIcon } from '@/components/ui/hold-icon';
 import { IconButton } from '@/components/ui/icon-button';
 import { PanelMessage } from '@/components/ui/panel-message';
 import { StatusDot } from '@/components/ui/status-dot';
@@ -311,7 +312,7 @@ export function StepPanelActions({
           title={ts(STEP_HOLD_EFFECTS[hold])}
           onClick={() => onStepCommand({ kind: 'changeHold', step })}
         >
-          <Hand aria-hidden="true" />
+          {hold === 'hold' ? <HoldIcon /> : <StepForward aria-hidden="true" />}
           {ts(STEP_HOLD_LABELS[hold])}
         </Button>
       )}
