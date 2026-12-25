@@ -295,6 +295,8 @@ type Agent struct {
 
 	// subWorkflowRunnerFactory creates a runner for child workflows.
 	subWorkflowRunnerFactory SubWorkflowRunnerFactory
+	// commands is Options.Commands.
+	commands CommandSource
 
 	// logWriterFactory is used to create log writers for step output.
 	// When nil, logs are written to local filesystem.
@@ -434,6 +436,10 @@ type SubWorkflowRunnerFactory func(ctx context.Context) (runtimeexec.SubWorkflow
 // Returns nil, nil when the remote source does not have the DAG.
 type RemoteDAGLoader func(ctx context.Context, name string) (*ir.DAG, error)
 
+// CommandSource passes the commands for the attempt with attemptKey to take, which does
+// not block, until stop is called.
+type CommandSource func(ctx context.Context, attemptKey string, take func(context.Context, []dagrun.Command)) (stop func())
+
 // Options is the configuration for the Agent.
 type Options struct {
 	// Dry is a dry-run mode. It does not execute the actual command.
@@ -488,6 +494,9 @@ type Options struct {
 	StatusPusher StatusPusher
 	// SubWorkflowRunnerFactory creates a runner for child workflows.
 	SubWorkflowRunnerFactory SubWorkflowRunnerFactory
+	// Commands passes on the commands for the run from its coordinator. When nil, the
+	// run reads its control log.
+	Commands CommandSource
 	// LogWriterFactory is used to create log writers for step output.
 	// When nil, logs are written to local filesystem.
 	LogWriterFactory runctx.LogWriterFactory
@@ -707,6 +716,7 @@ func New(
 		workerID:                 opts.WorkerID,
 		statusPusher:             opts.StatusPusher,
 		subWorkflowRunnerFactory: opts.SubWorkflowRunnerFactory,
+		commands:                 opts.Commands,
 		logWriterFactory:         opts.LogWriterFactory,
 		schedulerLogWriter:       opts.SchedulerLogWriter,
 		queuedRun:                opts.QueuedRun,
@@ -1035,6 +1045,9 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	a.lock.Unlock()
 	if stopRequested {
 		return a.abortStartup(ctx, attempt)
+	}
+	if a.commands != nil {
+		defer a.commands(ctx, a.Status(ctx).AttemptKey, a.receiveCommands)()
 	}
 
 	// Create a new environment for the dag-run.
@@ -2787,14 +2800,14 @@ func (a *Agent) takeCommands(ctx context.Context) error {
 	return errors.Join(err, a.answerCommands(ctx, attempt, commands))
 }
 
-// TakeCommands answers commands that the coordinator of a run on a worker passes on.
-// It does not wait for the answers. While it still answers others, or the run is not
-// ready, it drops commands, since the coordinator sends them again.
-func (a *Agent) TakeCommands(ctx context.Context, commands []dagrun.Command) {
+// receiveCommands answers commands that the coordinator of a run on a worker passes on.
+// It does not wait for the answers. While it still answers others, it drops commands,
+// since the coordinator sends them again.
+func (a *Agent) receiveCommands(ctx context.Context, commands []dagrun.Command) {
 	a.lock.RLock()
-	attempt, ready := a.attempt, a.attempt != nil && a.runner != nil && a.plan != nil
+	attempt := a.attempt
 	a.lock.RUnlock()
-	if !ready || !a.commandMu.TryLock() {
+	if !a.commandMu.TryLock() {
 		return
 	}
 	go execWithRecovery(ctx, func() {

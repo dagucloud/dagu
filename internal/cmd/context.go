@@ -854,13 +854,13 @@ func (c *Context) runOwner() *runtime.Manager {
 }
 
 // ringWorker rings a run on a worker, as runtime.Manager.WithWorkerBell asks.
-func (c *Context) ringWorker(ctx context.Context, dagRun ir.DAGRunRef, op string) error {
+func (c *Context) ringWorker(ctx context.Context, run *ir.DAGRunStatus, op string) error {
 	client, err := c.coordinatorClient()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = client.Cleanup(ctx) }()
-	return coordinator.RingRun(ctx, client, dagRun, op)
+	return coordinator.RingRun(ctx, client, run, op)
 }
 
 // clientPeer returns the peer settings of this process's clients of a

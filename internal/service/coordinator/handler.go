@@ -4683,7 +4683,9 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 		return nil, status.Error(codes.Internal, "failed to read DAG run status: "+err.Error())
 	}
 	if op := req.GetCommandOp(); op != "" {
-		return &coordinatorv1.GetDAGRunStatusResponse{Found: true, CommandSupport: h.commandBells.ring(runStatus.AttemptKey, op)}, nil
+		// The task that runs a child run in its process sends the heartbeats of both.
+		support := h.commandBells.ring(runStatus.EffectiveClaimKey(), req.DagRunId, op)
+		return &coordinatorv1.GetDAGRunStatusResponse{Found: true, CommandSupport: support}, nil
 	}
 	if req.WithChatMessages {
 		if err := readChatStepMessages(ctx, attempt, runStatus); err != nil {

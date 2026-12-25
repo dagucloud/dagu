@@ -7180,8 +7180,8 @@ type RunHeartbeatResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	CancelledRuns []*CancelledRun
-	// Commands for the running tasks. Each comes again until the coordinator
-	// has saved a status with its answer.
+	// Commands for the running tasks and the child runs in their process. Each
+	// comes again until the coordinator has saved a status with its answer.
 	Commands []*RunCommand
 }
 

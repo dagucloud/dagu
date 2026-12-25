@@ -1250,11 +1250,13 @@ func machineUsageOf(u *resource.Usage) *dispatch.MachineUsage {
 // runSignal forwards a worker shutdown signal, and commands, to the run started
 // for a task.
 type runSignal struct {
-	mu       sync.Mutex
-	handler  func(context.Context, os.Signal)
-	ctx      context.Context
-	sig      os.Signal
-	commands func([]dagrun.Command)
+	mu      sync.Mutex
+	handler func(context.Context, os.Signal)
+	ctx     context.Context
+	sig     os.Signal
+	// commands takes the commands for the run of the task, and for child runs in its
+	// process, by attempt key.
+	commands map[string]func([]dagrun.Command)
 }
 
 type runSignalKey struct{}
@@ -1275,16 +1277,39 @@ func onShutdownSignal(ctx context.Context, handler func(context.Context, os.Sign
 	}
 }
 
-// onCommands registers handler to receive the commands for the run of the task
-// running under ctx. It must not block.
-func onCommands(ctx context.Context, handler func(context.Context, []dagrun.Command)) {
+// onCommands is the rtagent.CommandSource of the runs of the task running under ctx.
+func onCommands(ctx context.Context, attemptKey string, take func(context.Context, []dagrun.Command)) (stop func()) {
 	s, ok := ctx.Value(runSignalKey{}).(*runSignal)
 	if !ok {
-		return
+		return func() {}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.commands = func(commands []dagrun.Command) { handler(ctx, commands) }
+	if s.commands == nil {
+		s.commands = make(map[string]func([]dagrun.Command))
+	}
+	s.commands[attemptKey] = func(commands []dagrun.Command) { take(ctx, commands) }
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.commands, attemptKey)
+	}
+}
+
+// commandHandler returns what takes the commands for the attempt of a run in this
+// process, or nil when none does.
+func (w *Worker) commandHandler(attemptKey string) func([]dagrun.Command) {
+	w.pollersMu.Lock()
+	defer w.pollersMu.Unlock()
+	for _, s := range w.runSignals {
+		s.mu.Lock()
+		handler := s.commands[attemptKey]
+		s.mu.Unlock()
+		if handler != nil {
+			return handler
+		}
+	}
+	return nil
 }
 
 // passCommands hands the commands of a run heartbeat to their runs. It drops one whose
@@ -1300,16 +1325,7 @@ func (w *Worker) passCommands(ctx context.Context, sent []*coordinatorv1.RunComm
 		commands[p.AttemptKey] = append(commands[p.AttemptKey], cmd)
 	}
 	for attemptKey, commands := range commands {
-		w.pollersMu.Lock()
-		s := w.runSignals[attemptKey]
-		w.pollersMu.Unlock()
-		if s == nil {
-			continue
-		}
-		s.mu.Lock()
-		handler := s.commands
-		s.mu.Unlock()
-		if handler != nil {
+		if handler := w.commandHandler(attemptKey); handler != nil {
 			handler(commands)
 		}
 	}

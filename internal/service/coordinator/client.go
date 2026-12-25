@@ -1847,11 +1847,11 @@ func (cli *clientImpl) readDAGRunStatus(ctx context.Context, scope dispatch.Name
 // down does not hold up the sender of a command.
 const ringTimeout = 2 * time.Second
 
-// RingRun tells the coordinators of c that the control log of dagRun, a root DAG-run on
-// a worker, holds a command with the operation op. The worker gets it with its next run
+// RingRun tells the coordinators of c that the control log of run, a DAG-run on a
+// worker, holds a command with the operation op. The worker gets it with its next run
 // heartbeat. The error is dagrun.ErrCommandUnsupported when the worker or its
 // coordinator takes no such command.
-func RingRun(ctx context.Context, c Client, dagRun ir.DAGRunRef, op string) error {
+func RingRun(ctx context.Context, c Client, run *ir.DAGRunStatus, op string) error {
 	var scope dispatch.NamespaceScope
 	if scoped, ok := c.(*namespaceClient); ok {
 		c, scope = scoped.Client, scoped.scope
@@ -1860,10 +1860,10 @@ func RingRun(ctx context.Context, c Client, dagRun ir.DAGRunRef, op string) erro
 	if !ok {
 		return dagrun.ErrCommandUnsupported
 	}
-	return cli.ringRun(ctx, scope, dagRun, op)
+	return cli.ringRun(ctx, scope, run, op)
 }
 
-func (cli *clientImpl) ringRun(ctx context.Context, scope dispatch.NamespaceScope, dagRun ir.DAGRunRef, op string) error {
+func (cli *clientImpl) ringRun(ctx context.Context, scope dispatch.NamespaceScope, run *ir.DAGRunStatus, op string) error {
 	members, err := cli.getCoordinatorMembers(ctx)
 	if err != nil {
 		return err
@@ -1872,7 +1872,10 @@ func (cli *clientImpl) ringRun(ctx context.Context, scope dispatch.NamespaceScop
 		return err
 	}
 	req := &coordinatorv1.GetDAGRunStatusRequest{
-		DagName: dagRun.Name, DagRunId: dagRun.ID, Namespace: convert.NamespaceScopeToProto(scope), CommandOp: op,
+		DagName: run.Name, DagRunId: run.DAGRunID, Namespace: convert.NamespaceScopeToProto(scope), CommandOp: op,
+	}
+	if isSubDAGStatus(run) {
+		req.RootDagRunName, req.RootDagRunId = run.Root.Name, run.Root.ID
 	}
 	// Each coordinator can be the one that gets the heartbeats of the run.
 	var failure error
