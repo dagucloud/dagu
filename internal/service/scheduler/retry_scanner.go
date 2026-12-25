@@ -99,8 +99,10 @@ type retryEntry struct {
 	attemptID string
 	// due is when the run is read again.
 	due time.Time
-	// unseenSince is when a read first found no failed status of attemptID,
-	// which a network file system can show late. It is zero otherwise.
+	// unseenSince is when the scanner began to wait for the failed status of
+	// attemptID, which a network file system can show late: when an event
+	// announced it, or when a read first found none. It is zero once a read
+	// found it.
 	unseenSince time.Time
 	// hold is what held the retry back at the last read. While it lasts, the
 	// run is not read again.
@@ -309,7 +311,7 @@ func (s *RetryScanner) fullScan(ctx context.Context, now time.Time, from persis.
 
 // unseenRuns returns the listed runs whose failed status could not be read
 // yet, which the full scan cannot list either, for at most
-// retryFullScanInterval after the first read that missed it.
+// retryFullScanInterval since the scanner began to wait for it.
 func (s *RetryScanner) unseenRuns(now time.Time) map[ir.DAGRunRef]retryEntry {
 	unseen := make(map[ir.DAGRunRef]retryEntry)
 	for ref, entry := range s.awaiting {
@@ -339,7 +341,7 @@ func (s *RetryScanner) stopFollowing(ctx context.Context, now time.Time, reason 
 
 // readEvents lists each top-level run that an event recorded since the last
 // read says failed, due at once: the event does not tell when its retry is
-// due.
+// due. The run's failed status is unseen until a read finds it.
 func (s *RetryScanner) readEvents(ctx context.Context, now time.Time) error {
 	events, cursor, err := s.events.ReadDAGRunEvents(ctx, s.cursor)
 	if err != nil {
@@ -357,7 +359,7 @@ func (s *RetryScanner) readEvents(ctx context.Context, now time.Time) error {
 		if entry, ok := s.awaiting[ref]; ok && entry.attemptID == event.AttemptID {
 			continue
 		}
-		s.awaiting[ref] = retryEntry{attemptID: event.AttemptID, due: now}
+		s.awaiting[ref] = retryEntry{attemptID: event.AttemptID, due: now, unseenSince: now}
 	}
 	return nil
 }
@@ -393,10 +395,14 @@ func (s *RetryScanner) retryListed(ctx context.Context, ref ir.DAGRunRef, entry 
 	if held, err := s.holds(ctx, ref, entry.hold); err == nil && held {
 		return entry, true
 	}
-	status, err := s.dagRunRepository.LatestRetryStatus(ctx, ref, from)
+	status, err := s.dagRunRepository.LatestRetryStatus(ctx, ref, entry.attemptID, from)
 	switch {
 	case errors.Is(err, dagrun.ErrDAGRunIDNotFound):
-		return entry, false
+		if entry.unseenSince.IsZero() {
+			return entry, false
+		}
+		// The run that an event announced may not be visible yet.
+		return entry.unseen(now)
 	case errors.Is(err, dagrun.ErrNoStatusData):
 		return entry.unseen(now)
 	case err != nil:
@@ -420,7 +426,8 @@ func (s *RetryScanner) retryListed(ctx context.Context, ref ir.DAGRunRef, entry 
 }
 
 // unseen keeps the entry, read again at the next scan, while its failed
-// status cannot be read, for at most retryFullScanInterval.
+// status cannot be read, for at most retryFullScanInterval since the scanner
+// began to wait for it.
 func (e retryEntry) unseen(now time.Time) (retryEntry, bool) {
 	if e.unseenSince.IsZero() {
 		e.unseenSince = now

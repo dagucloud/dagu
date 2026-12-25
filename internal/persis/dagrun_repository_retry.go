@@ -30,7 +30,7 @@ func (r *DAGRunRepository) ListRetryCandidates(ctx context.Context, from TimeInU
 }
 
 type dagRunRetryStatusReader interface {
-	LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, from TimeInUTC) (*ir.DAGRunStatus, error)
+	LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, attemptID string, from TimeInUTC) (*ir.DAGRunStatus, error)
 }
 
 // LatestRetryStatus returns the status that decides whether the top-level run
@@ -38,11 +38,13 @@ type dagRunRetryStatusReader interface {
 // returns nil when a dequeue hid an attempt newer than that one, which
 // leaves the run no automatic retry. It returns dagrun.ErrDAGRunIDNotFound
 // when the run is gone or was created before from, and dagrun.ErrNoStatusData
-// when no attempt holds a status yet. A store that keeps no hidden attempts
-// returns the status of the run's latest attempt, wherever the run's age.
-func (r *DAGRunRepository) LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, from TimeInUTC) (*ir.DAGRunStatus, error) {
+// when no attempt holds a status yet, or when attemptID, unless empty, names
+// an attempt that the run does not list or lists as newer than that one. A
+// store that keeps no hidden attempts returns the status of the run's latest
+// attempt, wherever the run's age and whatever attemptID.
+func (r *DAGRunRepository) LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, attemptID string, from TimeInUTC) (*ir.DAGRunStatus, error) {
 	if reader, ok := r.store.(dagRunRetryStatusReader); ok {
-		return reader.LatestRetryStatus(ctx, ref, from)
+		return reader.LatestRetryStatus(ctx, ref, attemptID, from)
 	}
 	attempt, err := r.store.FindAttempt(ctx, ref)
 	if err != nil {

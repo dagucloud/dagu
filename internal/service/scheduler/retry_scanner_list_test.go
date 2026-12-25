@@ -125,6 +125,85 @@ func TestRetryScannerKeepsDequeue(t *testing.T) {
 	}
 }
 
+// A run that an event says failed stays listed while the run, or the failed
+// attempt, cannot be read yet, as a network file system can show another
+// host's writes late. It is retried at the scan after they can, and not from
+// an older attempt before.
+func TestRetryScannerWaitsForAnnouncedAttempt(t *testing.T) {
+	t.Parallel()
+
+	// Each case returns the failed attempt that the event announces, and a
+	// function that makes it readable.
+	cases := map[string]func(h *retryListHarness) (*ir.DAGRunStatus, func()){
+		"run not visible yet": func(h *retryListHarness) (*ir.DAGRunStatus, func()) {
+			announced := ir.InitialStatus(h.dag)
+			announced.DAGRunID = "failed-run"
+			announced.AttemptID = "failed-run-attempt"
+			announced.Status = ir.Failed
+			return &announced, func() { h.writeFailedRun("failed-run", h.now.Add(-2*time.Minute)) }
+		},
+		"retry not visible yet": func(h *retryListHarness) (*ir.DAGRunStatus, func()) {
+			status := h.writeFailedRun("failed-run", h.now.Add(-2*time.Minute))
+			queued := *status
+			queued.Status = ir.Queued
+			h.writeAttempt(&queued, false)
+			announced := *status
+			announced.AttemptID = "failed-run-retry"
+			return &announced, func() {
+				h.createRetryAttempt(status, announced.AttemptID)
+				h.writeAttempt(&announced, false)
+			}
+		},
+		"retry with no status yet": func(h *retryListHarness) (*ir.DAGRunStatus, func()) {
+			status := h.writeFailedRun("failed-run", h.now.Add(-2*time.Minute))
+			announced := h.createRetryAttempt(status, "failed-run-retry")
+			return announced, func() { h.writeAttempt(announced, false) }
+		},
+	}
+	for name, announce := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := newRetryListHarness(t)
+			require.NoError(t, h.scanner.scan(h.ctx))
+			announced, show := announce(h)
+			h.events.add(announced)
+			h.expectRetry(announced)
+
+			h.advance(retryScanInterval)
+			require.NoError(t, h.scanner.scan(h.ctx))
+			h.queue.AssertNotCalled(t, "Enqueue", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+			require.Contains(t, h.scanner.awaiting, announced.DAGRun())
+
+			show()
+			h.advance(retryScanInterval)
+			require.NoError(t, h.scanner.scan(h.ctx))
+			h.queue.AssertExpectations(t)
+			assert.Empty(t, h.scanner.awaiting)
+		})
+	}
+}
+
+// An event that is older than the run's latest attempt leaves the list at
+// the first read.
+func TestRetryScannerDropsEventOlderThanLatestAttempt(t *testing.T) {
+	t.Parallel()
+
+	h := newRetryListHarness(t)
+	require.NoError(t, h.scanner.scan(h.ctx))
+	status := h.writeFailedRun("failed-run", h.now.Add(-2*time.Minute))
+	h.events.add(status)
+	retry := h.createRetryAttempt(status, "failed-run-retry")
+	retry.Status = ir.Running
+	retry.FinishedAt = ""
+	h.writeAttempt(retry, false)
+
+	h.advance(retryScanInterval)
+	require.NoError(t, h.scanner.scan(h.ctx))
+	h.queue.AssertNotCalled(t, "Enqueue", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+	assert.Empty(t, h.scanner.awaiting)
+}
+
 // A run leaves the list once it is removed, once it used up its retries, and
 // once the retry window passed. A run whose failed status cannot be read yet
 // stays until the status can.
@@ -499,9 +578,9 @@ func (s *listingStore) ListRetryCandidates(ctx context.Context, from persis.Time
 	return s.Store.ListRetryCandidates(ctx, from)
 }
 
-func (s *listingStore) LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, from persis.TimeInUTC) (*ir.DAGRunStatus, error) {
+func (s *listingStore) LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, attemptID string, from persis.TimeInUTC) (*ir.DAGRunStatus, error) {
 	s.reads++
-	return s.Store.LatestRetryStatus(ctx, ref, from)
+	return s.Store.LatestRetryStatus(ctx, ref, attemptID, from)
 }
 
 // retryEvents is an event store whose cursor counts the events read.
