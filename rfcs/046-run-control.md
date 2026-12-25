@@ -418,8 +418,9 @@ or ended run.
 - Older binaries change a parked run under the lock of its DAG. While they are
   supported, a command to a parked run takes that lock, and never together with
   the lock of the run. Only the coordinator takes both, the lock of the run first:
-  to save a worker's run that waits, and to change a waiting child of such a run,
-  with the lock of the owner and that of the child's DAG.
+  to save a worker's run that waits, and to change a waiting child of a worker's
+  run that is running. For the latter it takes the lock of the worker's run, and
+  that of the DAG of the root run.
 - Before a downgrade, release held steps. An older binary cannot release them. It
   loses no data, but takes the step for one that has ended: when it continues the
   run, as after an approval on another branch, the run can end without the step,

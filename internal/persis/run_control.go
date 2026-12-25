@@ -39,7 +39,7 @@ import (
 // in the log. Only the coordinator holds both locks, that of the run first: to save
 // a run that waits, and to change a waiting child run for its owner on a worker. Then
 // it holds the lock of the owner, which cannot park or end meanwhile, and takes that of
-// the DAG of the child.
+// the DAG of the root run, under which its child runs are stored.
 
 // runLockTimeout is how long the lock of a run is waited for. A run must end,
 // and a stop must return, even if the lock is stuck, so both then go on
