@@ -539,7 +539,9 @@ with its own configuration, as this spec says for the host of the server.
   sandbox, the worker checks it again each minute, takes every other run, and
   takes runs with sandboxed steps from the first check that passes. It logs
   once what the host lacks. A worker without the switch, or on a system that
-  runs no sandbox, checks nothing and logs nothing of it.
+  runs no sandbox, checks nothing and logs nothing of it. A worker of the
+  embedded engine checks nothing either, and takes no DAG run with a sandboxed
+  step.
 - While no matching worker can run a sandbox, such a run waits, or fails, as
   for any other thing that its matching workers lack. Its reason says that no
   matching worker can run a sandbox, and that `dagu sandbox check` on the host
