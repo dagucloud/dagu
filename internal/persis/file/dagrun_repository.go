@@ -29,6 +29,10 @@ const slotIndexDirName = "slot-index"
 // resumeWatchesDirName is the resume watch directory under the data directory.
 const resumeWatchesDirName = "resume-watches"
 
+// retryMarkersDirName is the directory under the data directory where status
+// writes mark the runs that may be retried.
+const retryMarkersDirName = "retry-markers"
+
 // DAGRunRepositoryOption configures the file-backed DAG-run repository.
 type DAGRunRepositoryOption func(*dagRunRepositoryOptions)
 
@@ -36,6 +40,16 @@ type dagRunRepositoryOptions struct {
 	HistoryFileCache  *fileutil.Cache[*ir.DAGRunStatus]
 	LatestStatusToday bool
 	RemovalEnqueuer   persis.DAGRunRemovalEnqueuer
+	// markRetries is whether status writes mark the runs that may be
+	// retried, for the retry scan of the history.
+	markRetries bool
+}
+
+// withDAGRunRetryMarkers has status writes mark the runs that may be retried.
+func withDAGRunRetryMarkers() DAGRunRepositoryOption {
+	return func(o *dagRunRepositoryOptions) {
+		o.markRetries = true
+	}
 }
 
 // WithDAGRunRemovalEnqueuer records provider resources before DAG-run removal.
@@ -62,6 +76,7 @@ func WithDAGRunLatestStatusToday(latestStatusToday bool) DAGRunRepositoryOption 
 // NewDAGRunRepository connects file storage to the shared DAG-run repository.
 func NewDAGRunRepository(cfg *config.Config, opts ...DAGRunRepositoryOption) *persis.DAGRunRepository {
 	paths := v2NamespacePaths(cfg.Paths)
+	opts = append([]DAGRunRepositoryOption{withDAGRunRetryMarkers()}, opts...)
 	return newDAGRunRepository(cfg, paths, EphemeralDAGRunsDir(paths.DAGRunsDir), runPaths(cfg, paths, true), opts...)
 }
 
@@ -93,8 +108,11 @@ func newDAGRunRepository(
 	if options.HistoryFileCache != nil {
 		storeOpts = append(storeOpts, filedagrun.WithHistoryFileCache(options.HistoryFileCache))
 	}
-	runStore := filedagrun.NewStore(p.DAGRunsDir, storeOpts...)
 	ephemeralStore := filedagrun.NewStore(ephemeralDir, storeOpts...)
+	if options.markRetries && p.OtherStateDir != "" {
+		storeOpts = append(storeOpts, filedagrun.WithRetryMarkerDir(filepath.Join(p.OtherStateDir, retryMarkersDirName)))
+	}
+	runStore := filedagrun.NewStore(p.DAGRunsDir, storeOpts...)
 	workDirs := filedagrun.NewWorkDirStore(p.DAGRunWorkDir, p.DAGRunsDir)
 	var (
 		slots   persis.SlotIndex

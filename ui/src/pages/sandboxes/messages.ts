@@ -16,6 +16,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.',
     Kept: 'Kept',
+    Deleted: 'Deleted',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.',
     'This host cannot run a sandbox': 'This host cannot run a sandbox',
     'Each sandboxed step fails here until the host has what is missing.':
       'Each sandboxed step fails here until the host has what is missing.',
@@ -29,6 +32,8 @@ export const sandboxMessages = defineMessages({
       'This deletes its files, with the tools installed in it and the sign-ins in it. The next step that names it makes it anew.',
     'This stops it and keeps its files. The next step that names it starts it again.':
       'This stops it and keeps its files. The next step that names it starts it again.',
+    'It belongs to the deleted namespace {namespace}.':
+      'It belongs to the deleted namespace {namespace}.',
     'Open a terminal in a sandbox': 'Open a terminal in a sandbox',
     'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
       'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.',
@@ -65,6 +70,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       '有人在其中打开过 shell，其中可能保存了登录信息，因此 Dagu 从不自行删除它。',
     Kept: '已保留',
+    Deleted: '已删除',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      '此命名空间已不存在。以其名称重新创建的命名空间不含它的任何沙箱。',
     'This host cannot run a sandbox': '此主机无法运行沙箱',
     'Each sandboxed step fails here until the host has what is missing.':
       '在主机补齐缺少的内容之前，这里的每个沙箱步骤都会失败。',
@@ -78,6 +86,8 @@ export const sandboxMessages = defineMessages({
       '这会删除它的文件，包括其中安装的工具和登录信息。下一个指定它的步骤会重新创建它。',
     'This stops it and keeps its files. The next step that names it starts it again.':
       '这会停止它并保留其文件。下一个指定它的步骤会再次启动它。',
+    'It belongs to the deleted namespace {namespace}.':
+      '它属于已删除的命名空间 {namespace}。',
     'Open a terminal in a sandbox': '在沙箱中打开终端',
     'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
       '沙箱中的 shell，用于查看内容或登录 CLI。如果没有该名称的沙箱，终端会按字段 sandbox 的默认值创建一个。',
@@ -114,6 +124,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       '人がシェルを開いたため、サインイン情報を保持している可能性があります。Dagu が自動で削除することはありません。',
     Kept: '保持',
+    Deleted: '削除済み',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'この名前空間はもう存在しません。同じ名前で作り直した名前空間には、そのサンドボックスはありません。',
     'This host cannot run a sandbox':
       'このホストではサンドボックスを実行できません',
     'Each sandboxed step fails here until the host has what is missing.':
@@ -128,6 +141,8 @@ export const sandboxMessages = defineMessages({
       'ファイルを削除します。中にインストールしたツールとサインイン情報も削除されます。次にこの名前を指定したステップが新しく作成します。',
     'This stops it and keeps its files. The next step that names it starts it again.':
       '停止して、ファイルは残します。次にこの名前を指定したステップが再び起動します。',
+    'It belongs to the deleted namespace {namespace}.':
+      'このサンドボックスは削除された名前空間 {namespace} のものです。',
     'Open a terminal in a sandbox': 'サンドボックスでターミナルを開く',
     'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
       'サンドボックス内のシェルで、中を確認したり CLI にサインインしたりできます。その名前のサンドボックスがなければ、ターミナルがフィールド sandbox の既定値で作成します。',
@@ -165,6 +180,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       'Eine Person hat darin eine Shell geöffnet, die eine Anmeldung enthalten kann. Daher löscht Dagu sie nie von selbst.',
     Kept: 'Behalten',
+    Deleted: 'Gelöscht',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'Dieser Namespace existiert nicht mehr. Ein unter seinem Namen neu erstellter Namespace hat keine seiner Sandboxes.',
     'This host cannot run a sandbox':
       'Dieser Host kann keine Sandbox ausführen',
     'Each sandboxed step fails here until the host has what is missing.':
@@ -179,6 +197,8 @@ export const sandboxMessages = defineMessages({
       'Dies löscht ihre Dateien, mit den darin installierten Werkzeugen und Anmeldungen. Der nächste Schritt, der sie benennt, erstellt sie neu.',
     'This stops it and keeps its files. The next step that names it starts it again.':
       'Dies stoppt sie und behält ihre Dateien. Der nächste Schritt, der sie benennt, startet sie wieder.',
+    'It belongs to the deleted namespace {namespace}.':
+      'Sie gehört zum gelöschten Namespace {namespace}.',
     'Open a terminal in a sandbox': 'Terminal in einer Sandbox öffnen',
     'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
       'Eine Shell in der Sandbox, um sich umzusehen oder eine CLI anzumelden. Gibt es keine Sandbox dieses Namens, erstellt das Terminal eine mit den Standardwerten des Felds sandbox.',
@@ -216,6 +236,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       'Une personne y a ouvert un shell, qui peut contenir une connexion. Dagu ne le supprime donc jamais de lui-même.',
     Kept: 'Conservé',
+    Deleted: 'Supprimé',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'Cet espace de noms n’existe plus. Un espace de noms recréé sous son nom n’a aucun de ses bacs à sable.',
     'This host cannot run a sandbox':
       'Cet hôte ne peut pas exécuter de bac à sable',
     'Each sandboxed step fails here until the host has what is missing.':
@@ -230,6 +253,8 @@ export const sandboxMessages = defineMessages({
       'Cela supprime ses fichiers, avec les outils installés et les connexions qu’il contient. La prochaine étape qui le nomme le recrée.',
     'This stops it and keeps its files. The next step that names it starts it again.':
       'Cela l’arrête et garde ses fichiers. La prochaine étape qui le nomme le redémarre.',
+    'It belongs to the deleted namespace {namespace}.':
+      'Il appartient à l’espace de noms supprimé {namespace}.',
     'Open a terminal in a sandbox': 'Ouvrir un terminal dans un bac à sable',
     'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
       'Un shell dans le bac à sable, pour regarder ou connecter une CLI. S’il n’y a pas de bac à sable de ce nom, le terminal en crée un avec les valeurs par défaut du champ sandbox.',

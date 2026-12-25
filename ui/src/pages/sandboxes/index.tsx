@@ -135,11 +135,11 @@ export default function SandboxesPage(): React.ReactElement {
           <TableBody>
             {sandboxes.map((sandbox) => (
               <SandboxRow
-                key={`${sandbox.namespace}/${sandbox.name}`}
+                key={`${sandbox.deletedNamespaceId ?? sandbox.namespace}/${sandbox.name}`}
                 sandbox={sandbox}
                 namespacesOn={namespacesOn}
                 remoteNode={remoteNode}
-                rights={rights(sandbox.namespace)}
+                rights={rights(sandbox)}
                 onStop={() => setPending({ kind: 'stop', sandbox })}
                 onDelete={() => setPending({ kind: 'delete', sandbox })}
               />
@@ -213,19 +213,20 @@ export default function SandboxesPage(): React.ReactElement {
 type SandboxRights = { stop: boolean; delete: boolean; terminal: boolean };
 
 /**
- * Returns what the user may do with the sandboxes of each namespace, as the
- * server decides: stop with the right to run its DAGs, delete as its admin.
+ * Returns what the user may do with each sandbox, as the server decides:
+ * stop with the right to run the DAGs of its namespace, delete as its admin.
  * The sandboxes of a namespace that no longer exists, which only a user who
  * sees every namespace sees, take the role of the user in every namespace.
  */
-function useSandboxRights(): (namespace: string) => SandboxRights {
+function useSandboxRights(): (sandbox: Sandbox) => SandboxRights {
   const config = useConfig();
   const { user } = useAuth();
   const { enabled: namespacesOn, namespaces } = useNamespaces();
-  return (namespace) => {
-    const existing = namespacesOn
-      ? findNamespace(namespaces, namespace)
-      : undefined;
+  return (sandbox) => {
+    const existing =
+      namespacesOn && !sandbox.deletedNamespaceId
+        ? findNamespace(namespaces, sandbox.namespace)
+        : undefined;
     const terminal = !namespacesOn || !!existing;
     if (config.authMode !== 'builtin') {
       return { stop: config.permissions.runDags, delete: true, terminal };
@@ -286,7 +287,20 @@ function SandboxRow({
       </TableCell>
       {namespacesOn && (
         <TableCell className="whitespace-normal break-words text-muted-foreground">
-          {sandbox.namespace}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {sandbox.namespace}
+            {sandbox.deletedNamespaceId && (
+              <Badge
+                variant="outline"
+                size="sm"
+                title={ts(
+                  'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.'
+                )}
+              >
+                {ts('Deleted')}
+              </Badge>
+            )}
+          </div>
         </TableCell>
       )}
       <TableCell>
@@ -534,7 +548,9 @@ function SandboxActionDialog({
     setError(null);
     const params = {
       path: {
-        namespace: pending.sandbox.namespace,
+        // The path names a namespace that no longer exists by its ID.
+        namespace:
+          pending.sandbox.deletedNamespaceId ?? pending.sandbox.namespace,
         name: pending.sandbox.name,
       },
       query: { remoteNode },
@@ -574,6 +590,13 @@ function SandboxActionDialog({
       initialFocus={deleting ? 'cancel' : 'confirm'}
     >
       <div className="space-y-2 text-sm">
+        {pending?.sandbox.deletedNamespaceId && (
+          <p>
+            {ts('It belongs to the deleted namespace {namespace}.', {
+              namespace: pending.sandbox.namespace,
+            })}
+          </p>
+        )}
         <p>
           {deleting
             ? ts(

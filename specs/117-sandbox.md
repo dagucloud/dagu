@@ -42,8 +42,11 @@ Not implemented yet:
   sign-in, for the CLIs but Claude Code, Codex, and Gemini: their own error
   stands.
 - The rule of [Excluded Folders](#excluded-folders) that the host's folder is
-  neither visible nor changed: a command still sees and changes it below
-  `/.dagu/shares` (#5611).
+  neither visible nor changed, for a process outside the mount namespace of a
+  command that holds a folder of its working directory, such as a process that
+  moved to a mount namespace of its own, or one of another step that opened the
+  folder through a process of the command: it finds the host's folder there
+  once no process is left in the mount namespace of the command (#5668).
 
 ## Scope
 
@@ -181,6 +184,9 @@ step on the host. The exit code of the step is the exit code of its command.
 
 - With a name, a step uses the sandbox of that name in the run's namespace on the
   host. Steps of every DAG and run of the namespace that use the name share it.
+  A namespace created again under the name of a deleted one is another
+  namespace, as [Spec 102](102-namespaces.md) says, and has none of its
+  sandboxes.
 - Without a name, it uses a sandbox of its DAG run. Steps of the run whose objects
   are equal once `image` resolves share it, where an object without `image` has
   `node:26`. Dagu deletes it when the run ends, also when the run fails. A retry
@@ -256,7 +262,9 @@ These are shared too, each at its host path:
   else
 - the run's folders of artifacts and work, `DAG_RUN_ARTIFACTS_DIR` and
   `DAG_RUN_WORK_DIR`
-- the folders of the files of the step's identities (Spec 116)
+- the folders of the files of the step's identities (Spec 116): the files
+  read-only, as in a container, where no other shared folder holds them, and
+  the folder where a tool keeps its login writable
 - the file of the step's script, in a folder of its own
 
 These are the folders that Dagu made for the run and the step. A variable of the
@@ -293,12 +301,24 @@ A Unix socket or a named pipe in a shared folder never connects a command with a
 process of the host, whether the host or the command made it, and whether it was
 there when the folder was shared or came later. Nor does an abstract Unix socket
 of the host. On Linux, a socket or a named pipe that a command makes in a shared
-folder works between the programs of the sandbox, but unlike the other changes of
-the command, it does not appear on the host.
+folder works between the programs of the sandbox while a command uses the folder,
+but unlike the other changes of the command, it does not appear on the host.
 
 Steps with different working directories can use one sandbox at the same time. A
-step that starts does not disturb the open files of another. Each working directory
-that a step used stays visible until the sandbox stops.
+command finds what Dagu shares for its step at the paths above, and nowhere else in
+the sandbox: not what Dagu shares for another step, which runs now or ran before,
+and not the host's folder below an excluded one. The shares last while the command
+runs, for it and the processes that it starts. A folder that the sandbox lacked on
+the way to a shared path is there while a command uses the path. A program of
+another step reaches the shares of a command through the processes of the
+command, which it sees: while the command runs, and after it through a process
+that the command left running and that holds a folder or a file of a share.
+
+A step that starts or ends does not disturb the open files of another. A process
+that holds a folder or a file of a share, such as its working directory, keeps it
+after the command ends, with what the host adds to such a folder later. This holds
+for a process that the command left running and for one of another step. On macOS,
+such folders and files fail once no command uses their folder.
 
 A sandbox does not check what a command writes in the working directory. A later
 step on the host that runs a program from there, or that uses a file there as
@@ -338,8 +358,10 @@ It gets no other variable of the Dagu process, and none of the tools of `tools`,
 which are programs of the host. A variable whose value comes from the host's
 environment in an `env` entry is a variable of the DAG.
 
-The command runs as root of the sandbox. This gives it no right on the host. The
-image's user, entrypoint, command, and working directory are not used.
+The command runs as root of the sandbox. This gives it no right on the host. It
+has the capabilities that a container runtime gives root by default, and
+`CAP_NET_ADMIN`, so it mounts a file system only in a user namespace of its own.
+The image's user, entrypoint, command, and working directory are not used.
 
 A `run` step uses the shell that Spec 014 and Spec 015 choose, and looks for it in
 the sandbox. A shell that the image lacks fails the step, and the error names it.
@@ -520,16 +542,16 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
 - Before Dagu makes a sandbox or adds an image or a build of a CLI, it brings the
   space in use below `max_disk`. It deletes images and builds of CLIs that no
   sandbox uses, in the order of their last use, and then stopped named sandboxes,
-  in the order of theirs. If that is not enough, the step or the shell fails, and
-  names the limit and the sandboxes that only a person can delete.
+  in the order of theirs. If that is not enough, the step or the shell fails. Its
+  error names the limit and the sandboxes of its namespace that only a person can
+  delete, and gives the space that those of other namespaces take.
 - Dagu never deletes a sandbox that is in use, nor a build of a CLI from when a
   step or a shell takes it until it ends, and never changes files of a working
   directory to free space.
-- Deleting a namespace deletes none of its named sandboxes. They stay on the host
-  under the name of the namespace, and this section applies to them as to others.
-  A person stops and deletes them with the [commands](#commands) or on the
-  [page](#ui-and-rest-api), by the exact name of the namespace, case included. No
-  step or shell makes a sandbox in a namespace that does not exist.
+- Deleting a namespace deletes none of its named sandboxes. They stay on the host,
+  and this section applies to them as to others. A person stops and deletes them
+  with the [commands](#commands) or on the [page](#ui-and-rest-api). No step or
+  shell makes a sandbox in a namespace that does not exist.
 
 A DAG run leaves nothing on the host that this section does not count, except its
 working directory, logs, and artifacts.
@@ -560,8 +582,10 @@ working directory, logs, and artifacts.
 
 The commands act on the host that they run on, and need the rights of the user that
 runs Dagu there. All but `check` take `--namespace`, like other commands. `ls`,
-`stop`, and `rm` also take a namespace that no longer exists while sandboxes of it
-stay on the host. `shell` takes only one that exists.
+`stop`, and `rm` also take the ID of a namespace that no longer exists while
+sandboxes of it stay on the host, and the ID alone, since a namespace created
+again may have its name. `ls` shows that ID beside the name that the namespace
+had. `shell` takes only a namespace that exists.
 
 `shell` makes a sandbox with the defaults of [the field](#the-field-sandbox), and
 from the image of `--image` if it is given. A step that uses the sandbox later
@@ -570,10 +594,9 @@ made from another image. `shell` takes a sandbox with the settings that it has,
 but `sandbox.deny_network` of the configuration: like a step, it waits until a
 sandbox that runs with another one is idle, and Dagu then restarts the sandbox.
 
-`shell` starts in `/root`. It sees no working directory unless a step that runs or
-ran since the start of the sandbox shares one. It finds the CLIs that Dagu
-downloaded on the host, and takes the build of the CLI that is its command, as
-[Agents](#agents) says.
+`shell` starts in `/root`. It sees no folder that Dagu shares for a step, as
+[Files](#files) says. It finds the CLIs that Dagu downloaded on the host, and
+takes the build of the CLI that is its command, as [Agents](#agents) says.
 
 The shell is the one that `/etc/passwd` of the sandbox names for root, or
 `/bin/sh`. The command gets a terminal when the standard input and output of
@@ -602,9 +625,10 @@ of the same name:
 | Open a terminal, also in a sandbox that does not exist yet | The role `admin`, and the web terminal turned on with `terminal.enabled` |
 
 - The page shows the sandboxes of a namespace that no longer exists to a person
-  who can see the DAGs of every namespace. A stop of one needs the right to run
-  the DAGs of every namespace, and a deletion the role `admin` in every
-  namespace. No terminal opens in it.
+  who can see the DAGs of every namespace, marked apart from those of a
+  namespace that has its name now. A stop of one needs the right to run the
+  DAGs of every namespace, and a deletion the role `admin` in every namespace.
+  No terminal opens in it. The REST API names such a namespace by its ID.
 - Before a deletion, the UI says that installed tools and sign-ins go too.
 - A terminal is a shell of `dagu sandbox shell`: the sandbox is in use while it is
   open, and Dagu never deletes that sandbox by itself from then on. The limits of

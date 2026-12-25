@@ -217,7 +217,9 @@ Rules:
 - Records that outlive a request refer to a namespace by ID: grants, audit
   entries, dispatch tasks, leases, and status reports.
 - `--namespace`, `DAGU_NAMESPACE`, the API's `namespace` parameter, and
-  `namespace_mappings` take a name and resolve it to an ID.
+  `namespace_mappings` take a name and resolve it to an ID. The commands and
+  endpoints of named sandboxes also take the ID of a namespace that no longer
+  exists ([Spec 117](117-sandbox.md)).
 - Namespace IDs never appear in the UI.
 
 ### Registry

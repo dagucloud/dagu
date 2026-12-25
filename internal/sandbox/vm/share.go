@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
@@ -39,63 +40,112 @@ type shareKey struct {
 	readOnly bool
 }
 
+// share is a folder of the helper, which holds the folder or the link of
+// the file that the sandbox shares.
+type share struct {
+	// name is the name of the folder of the helper, and file is set when
+	// the share is the link of a file in it.
+	name string
+	file bool
+	// uses counts the callers of Share that have not released it.
+	uses int
+}
+
+// wireName returns the name under which init finds the share.
+func (sh *share) wireName() string {
+	if sh.file {
+		return sh.name + "/" + sharedFile
+	}
+	return sh.name
+}
+
 // Share makes the folder or file of the Mac that file holds appear in
-// wire.ShareRoot, until the sandbox stops, and returns its name there, for
-// the sandbox to see at path. File is opened at path under the rule of
-// sandbox.Folders. A file that is shared again gets the same share. A path
-// at which init mounts no share is refused. A folder is shared by its
-// identity, whatever path names it now. A file is shared as a folder of the
-// sandbox that holds a hard link of it, so it must be on the volume of the
-// folder of the sandbox. The folder is immutable while the sandbox runs: a
-// program of the sandbox can write the file, but cannot add to the folder,
-// which would take space outside of the disk of the sandbox, nor put
-// another file in place of the shared one for a later command. The helper
-// refuses each write of the sandbox to a read-only share.
-func (s *Sandbox) Share(path string, file *os.File, readOnly bool) (wire.Share, error) {
+// wire.ShareRoot, until release is called or the sandbox stops, and returns
+// its name there, for the sandbox to see at path. File is opened at path
+// under the rule of sandbox.Folders. A file that is shared again while it
+// is shared gets the same share, which lasts until each of its callers
+// released it. A path at which init mounts no share is refused. The helper
+// refuses each write of the sandbox to a read-only share. Release is called
+// once.
+//
+// A folder is shared by its identity, whatever path names it now. A file is
+// shared as a folder of the sandbox that holds a hard link of it, so it
+// must be on the volume of the folder of the sandbox. The folder is
+// immutable while the file is shared: a program of the sandbox can write
+// the file, but cannot add to the folder, which would take space outside of
+// the disk of the sandbox, nor put another file in place of the shared one
+// for a later command.
+func (s *Sandbox) Share(path string, file *os.File, readOnly bool) (wire.Share, func(), error) {
 	if err := wire.CheckSharePath(path); err != nil {
-		return wire.Share{}, fmt.Errorf("share %q: %w", path, err)
+		return wire.Share{}, nil, fmt.Errorf("share %q: %w", path, err)
 	}
 	var st unix.Stat_t
 	if err := unix.Fstat(int(file.Fd()), &st); err != nil {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
+		return wire.Share{}, nil, fmt.Errorf("share %s: %w", path, err)
 	}
 	kind := st.Mode & unix.S_IFMT
 	if kind != unix.S_IFDIR && kind != unix.S_IFREG {
-		return wire.Share{}, fmt.Errorf("share %s: neither a folder nor a file", path)
+		return wire.Share{}, nil, fmt.Errorf("share %s: neither a folder nor a file", path)
 	}
 	id := fileID{dev: st.Dev, ino: st.Ino}
 	key := shareKey{file: id, readOnly: readOnly}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if name, ok := s.shared[key]; ok {
-		if kind == unix.S_IFREG {
-			if err := s.lookUpLink(name, id); err != nil {
-				return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
-			}
+	sh, ok := s.shared[key]
+	switch {
+	case ok && sh.file:
+		if err := s.lookUpLink(sh.wireName(), id); err != nil {
+			return wire.Share{}, nil, fmt.Errorf("share %s: %w", path, err)
 		}
-		return wire.Share{Name: name, Path: path}, nil
+	case !ok:
+		s.shares++
+		sh = &share{name: strconv.Itoa(s.shares), file: kind == unix.S_IFREG}
+		var folder string
+		var err error
+		if sh.file {
+			folder, err = s.linkFile(path, sh.name, id)
+		} else {
+			folder, err = pin(id, path)
+		}
+		if err == nil {
+			err = s.request(shareRequest{Name: sh.name, Path: folder, ReadOnly: readOnly})
+		}
+		if err != nil {
+			s.removeLink(sh)
+			return wire.Share{}, nil, fmt.Errorf("share %s: %w", path, err)
+		}
+		s.shared[key] = sh
 	}
-	s.shares++
-	name := strconv.Itoa(s.shares)
-	var folder string
-	var err error
-	if kind == unix.S_IFREG {
-		folder, err = s.linkFile(path, name, id)
-	} else {
-		folder, err = pin(id, path)
+	sh.uses++
+	return wire.Share{Name: sh.wireName(), Path: path}, func() { s.release(key, sh) }, nil
+}
+
+// release ends a use of the share sh of key, and the share with its last
+// use.
+func (s *Sandbox) release(key shareKey, sh *share) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sh.uses--; sh.uses > 0 {
+		return
 	}
-	if err != nil {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
+	delete(s.shared, key)
+	// The shares of a helper that ended ended with it.
+	if err := s.request(unshareRequest{Unshare: sh.name}); err != nil && !errors.Is(err, errEnded) {
+		_, _ = fmt.Fprintf(s.cfg.Log, "end the share %s: %v\n", sh.name, err)
 	}
-	if err := s.request(name, folder, readOnly); err != nil {
-		return wire.Share{}, fmt.Errorf("share %s: %w", path, err)
+	s.removeLink(sh)
+}
+
+// removeLink removes the folder of the link of the shared file of sh, if
+// any.
+func (s *Sandbox) removeLink(sh *share) {
+	if !sh.file {
+		return
 	}
-	if kind == unix.S_IFREG {
-		name += "/" + sharedFile
+	if err := sandbox.RemoveAll(filepath.Join(s.cfg.Dir, filesDir, sh.name)); err != nil {
+		_, _ = fmt.Fprintf(s.cfg.Log, "remove the link of the shared file %s: %v\n", sh.name, err)
 	}
-	s.shared[key] = name
-	return wire.Share{Name: name, Path: path}, nil
 }
 
 // linkFile makes a folder of the sandbox for the file at path, the file id,
@@ -165,14 +215,23 @@ func pin(id fileID, path string) (string, error) {
 	return pinned, nil
 }
 
-// request asks the helper to share the folder at path under name,
-// read-only if readOnly is set. s.mu is held.
-func (s *Sandbox) request(name, path string, readOnly bool) error {
-	line, err := json.Marshal(struct {
-		Name     string `json:"name"`
-		Path     string `json:"path"`
-		ReadOnly bool   `json:"readOnly"`
-	}{name, path, readOnly})
+// shareRequest asks the helper to share the folder at Path under Name,
+// read-only if ReadOnly is set.
+type shareRequest struct {
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"readOnly"`
+}
+
+// unshareRequest asks the helper to end the share of the name Unshare.
+type unshareRequest struct {
+	Unshare string `json:"unshare"`
+}
+
+// request sends req, a shareRequest or an unshareRequest, to the helper,
+// and returns its answer. s.mu is held.
+func (s *Sandbox) request(req any) error {
+	line, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
