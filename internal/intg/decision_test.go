@@ -261,7 +261,8 @@ steps:
 }
 
 // Decisions leave a step on hold as it is: a push back that rewinds it keeps
-// the hold, and an approval continues the run beside it.
+// the hold, and an approval continues the run beside it. A run with nothing left
+// but the held step stays parked.
 func TestDecideBesideHeldStep(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -288,6 +289,9 @@ steps:
   - id: publish
     depends: review
     run: echo publish >> %[1]s/runs
+  - id: sign
+    run: "true"
+    approval: {}
 `, test.PosixQuote(string(dir))))
 	run.await(t, ir.NodeRunning, "draft")
 	run.setHold(t, "", "deploy", true, http.StatusOK)
@@ -305,6 +309,10 @@ steps:
 	run.await(t, ir.NodeSucceeded, "publish")
 	run.awaitEnd(t, ir.Waiting)
 	run.await(t, ir.NodeOnHold, "deploy")
+
+	code, body := run.decide(t, "", "sign", "approve", nil)
+	require.Equal(t, http.StatusOK, code, body)
+	require.Contains(t, body, `"resumed":false`)
 
 	run.setHold(t, "", "deploy", false, http.StatusOK)
 	run.awaitEnd(t, ir.Succeeded)
