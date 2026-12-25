@@ -486,7 +486,9 @@ func TestRefusedWhileCallWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)
 		root, _ := f.writeWaitingChild(t, gateNodes())
+		var answerTime time.Duration
 		f.service.Owner = parkingOwner(func() {
+			time.Sleep(answerTime)
 			commands := commandsOf(t, f.attempt(t, rootRef, ir.DAGRunRef{}))
 			root.Answers = []ir.CommandAnswer{{
 				ID: commands[len(commands)-1].ID, Verdict: ir.CommandRefused, Reason: dagrun.RefusedQueued, Blocker: "call",
@@ -497,6 +499,8 @@ func TestRefusedWhileCallWaits(t *testing.T) {
 
 		_, err := f.service.Decide(t.Context(), target, dagrun.Decision{Outcome: dagrun.OutcomeApproved}, alice)
 		require.EqualError(t, err, "step call, which calls the run, waits to run again, such as for a free slot; try again once it has started")
+		// An answer still counts when the time runs out before it is read.
+		answerTime = 10 * time.Second
 		target.Step = nextStep
 		_, err = f.service.SetHold(t.Context(), target, true, alice)
 		require.EqualError(t, err, `Step "call", which calls the run, waits to run again, such as for a free slot. Try again once it has started.`)
