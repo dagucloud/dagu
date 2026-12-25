@@ -237,11 +237,11 @@ func TestTunnel_Terminal(t *testing.T) {
 	assert.Equal(t, http.StatusSwitchingProtocols, dialTerminal(t, through, tunnelAddr, "/api/v1/terminal/ws", sandbox), "the tunnel opens a shell in a sandbox")
 
 	page := visit(t, through, http.MethodGet, "http://"+tunnelAddr+"/", nil, "")
-	body := readBody(t, page)
+	body := page.Body
 	assert.Contains(t, body, `terminalEnabled: "false" === "true"`)
 	assert.Contains(t, body, `tunnelBlocksTerminal: "true" === "true"`)
 	page = visit(t, http.DefaultClient, http.MethodGet, tcpURL(server)+"/", nil, "")
-	body = readBody(t, page)
+	body = page.Body
 	assert.Contains(t, body, `terminalEnabled: "true" === "true"`)
 	assert.Contains(t, body, `tunnelBlocksTerminal: "false" === "true"`)
 }
@@ -261,7 +261,7 @@ func TestTunnel_AllowTerminal(t *testing.T) {
 	status := dialTerminal(t, through, tunnelAddr, "/api/v1/terminal/ws", url.Values{"token": {token}})
 	assert.Equal(t, http.StatusSwitchingProtocols, status)
 	page := visit(t, through, http.MethodGet, "http://"+tunnelAddr+"/", nil, "")
-	assert.Contains(t, readBody(t, page), `terminalEnabled: "true" === "true"`)
+	assert.Contains(t, page.Body, `terminalEnabled: "true" === "true"`)
 }
 
 // Stopping the server stops serving the tunnel and closes its listener.
@@ -339,9 +339,15 @@ func tcpURL(server test.Server) string {
 	return "http://" + tcpHost(server)
 }
 
-// visit sends a request with header and body, and returns the answer, whose
-// body the test closes.
-func visit(t *testing.T, client *http.Client, method, target string, header http.Header, body string) *http.Response {
+// reply is what the tests read of a response, whose body is closed.
+type reply struct {
+	StatusCode int
+	Header     http.Header
+	Body       string
+}
+
+// visit sends a request with header and body, and returns the answer.
+func visit(t *testing.T, client *http.Client, method, target string, header http.Header, body string) reply {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), method, target, strings.NewReader(body))
 	require.NoError(t, err)
@@ -351,15 +357,10 @@ func visit(t *testing.T, client *http.Client, method, target string, header http
 	}
 	resp, err := client.Do(req)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
-	return resp
-}
-
-func readBody(t *testing.T, resp *http.Response) string {
-	t.Helper()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	return string(data)
+	return reply{StatusCode: resp.StatusCode, Header: resp.Header, Body: string(data)}
 }
 
 // dialTerminal opens the web terminal at addr and path with query, through

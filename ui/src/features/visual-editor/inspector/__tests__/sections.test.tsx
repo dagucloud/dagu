@@ -268,8 +268,10 @@ describe.skipIf(realSchema === null)('Step form in a split view', () => {
     expect(sectionOfPath('with.headers.X')).toBe('parameters');
     expect(sectionOfPath('outputs[0].name')).toBe('flow');
     expect(sectionOfPath('fail_on.exit_code')).toBe('flow');
+    expect(sectionOfPath('sandbox.memory')).toBe('sandbox');
     expect(sectionOfPath('call')).toBeNull();
     expect(segmentOfSection('flow')).toBe('settings');
+    expect(segmentOfSection('sandbox')).toBe('settings');
     expect(segmentOfSection('parameters')).toBe('parameters');
     expect(fieldPathAncestors('with.items[0].name')).toEqual([
       'with.items[0].name',
