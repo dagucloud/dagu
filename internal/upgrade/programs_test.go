@@ -94,9 +94,9 @@ func TestInstallProgramsInterrupted(t *testing.T) {
 	}
 }
 
-// TestInstallRejectedBinary checks that dagu upgrade replaces nothing, neither
-// dagu nor the programs of sandboxes, and leaves no file behind, when the
-// dagu of the release fails or reports another version.
+// TestInstallRejectedBinary checks that dagu upgrade changes nothing, neither
+// dagu nor the programs of sandboxes, and leaves no file behind, not even a
+// backup, when the dagu of the release fails or reports another version.
 func TestInstallRejectedBinary(t *testing.T) {
 	for name, dagu := range map[string]string{
 		"fails":         "#!/bin/sh\nexit 1\n",
@@ -106,9 +106,12 @@ func TestInstallRejectedBinary(t *testing.T) {
 			target := oldInstall(t)
 			release := newRelease(t)
 			writeFiles(t, release, map[string]testFile{"dagu": {0o700, dagu}})
+			archive := filepath.Join(t.TempDir(), "dagu_1.30.3_linux_amd64.tar.gz")
+			writeArchive(t, archive, release)
 			before := tree(t, filepath.Dir(target))
 
-			require.ErrorContains(t, installers["dagu upgrade"](t, release, target), "nothing replaced")
+			_, err := Install(context.Background(), InstallOptions{ArchivePath: archive, TargetPath: target, CreateBackup: true, ExpectedVersion: "v1.30.3"})
+			require.ErrorContains(t, err, "nothing changed")
 
 			assert.Equal(t, before, tree(t, filepath.Dir(target)))
 		})

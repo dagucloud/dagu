@@ -35,7 +35,7 @@ type InstallResult struct {
 }
 
 // Install extracts the binary from the archive and replaces the current
-// binary. It replaces nothing unless the new binary, put beside the current
+// binary. It changes nothing unless the new binary, put beside the current
 // one, runs and reports ExpectedVersion. The programs of sandboxes that the
 // archive holds then replace those beside the binary first: a dagu runs
 // only the programs of its own release, so the old binary refuses the new
@@ -64,18 +64,6 @@ func Install(ctx context.Context, opts InstallOptions) (*InstallResult, error) {
 		return nil, err
 	}
 
-	if opts.CreateBackup {
-		backupPath := opts.TargetPath + ".bak"
-		if _, err := os.Stat(backupPath); err == nil {
-			// Backup already exists; use a timestamped name to avoid overwriting
-			backupPath = fmt.Sprintf("%s.bak.%s", opts.TargetPath, time.Now().Format("20060102150405"))
-		}
-		if err := copyFile(opts.TargetPath, backupPath); err != nil {
-			return nil, fmt.Errorf("failed to create backup: %w", err)
-		}
-		result.BackupPath = backupPath
-	}
-
 	staged, err := stageBinary(extractedBinary, opts.TargetPath)
 	if err != nil {
 		return nil, err
@@ -90,7 +78,19 @@ func Install(ctx context.Context, opts InstallOptions) (*InstallResult, error) {
 	// The binary runs from the folder where it goes, not from the temporary
 	// one: either may be on a file system that forbids running programs.
 	if err := VerifyBinary(staged, opts.ExpectedVersion); err != nil {
-		return nil, fmt.Errorf("new binary rejected (nothing replaced): %w", err)
+		return nil, fmt.Errorf("new binary rejected (nothing changed): %w", err)
+	}
+
+	if opts.CreateBackup {
+		backupPath := opts.TargetPath + ".bak"
+		if _, err := os.Stat(backupPath); err == nil {
+			// Backup already exists; use a timestamped name to avoid overwriting
+			backupPath = fmt.Sprintf("%s.bak.%s", opts.TargetPath, time.Now().Format("20060102150405"))
+		}
+		if err := copyFile(opts.TargetPath, backupPath); err != nil {
+			return nil, fmt.Errorf("failed to create backup: %w", err)
+		}
+		result.BackupPath = backupPath
 	}
 
 	programs := filepath.Join(filepath.Dir(extractedBinary), sandbox.ProgramsDir)
