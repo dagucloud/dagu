@@ -138,6 +138,11 @@ func dequeueRetry(ctx context.Context, dagRunRepository *persis.DAGRunRepository
 		ir.Queued,
 		func(latest *ir.DAGRunStatus) error {
 			latest.RestoreRetriedOutcome()
+			// In the same write, so the scheduler never sees the failure it
+			// would retry.
+			if dagrun.CanCancelFailedAutoRetryPendingRun(latest) {
+				latest.Status = ir.Aborted
+			}
 			return nil
 		}, persis.DAGRunCompareAndSwapOptions{Restored: true},
 	)
@@ -147,11 +152,8 @@ func dequeueRetry(ctx context.Context, dagRunRepository *persis.DAGRunRepository
 	if !swapped {
 		return newDAGRunNotQueuedError(status)
 	}
-	switch {
-	case status.Status == ir.Waiting:
+	if status.Status == ir.Waiting {
 		return dagRunRepository.AbortWaitingRun(ctx, status, time.Now().UTC())
-	case dagrun.CanCancelFailedAutoRetryPendingRun(status):
-		return dagRunRepository.CancelFailedAutoRetryPendingRun(ctx, status)
 	}
 	return nil
 }

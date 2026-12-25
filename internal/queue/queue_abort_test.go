@@ -190,7 +190,7 @@ func TestAbortQueuedDAGRun_UndoesQueuedRetry(t *testing.T) {
 			outcome: ir.Failed, want: ir.Aborted,
 			mutate: func(status *ir.DAGRunStatus) { status.AutoRetryLimit = 2 },
 			opts:   queue.EnqueueRetryOptions{AutoRetry: true},
-			events: []eventstore.EventType{eventstore.TypeDAGRunUpdated, eventstore.TypeDAGRunAborted},
+			events: []eventstore.EventType{eventstore.TypeDAGRunAborted},
 		},
 		"resume": {
 			outcome: ir.Waiting, want: ir.Aborted,
