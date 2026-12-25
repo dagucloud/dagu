@@ -332,13 +332,11 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 			return nil
 		},
 	}
-	if !isSubDAG {
-		req.Answer = func(status *ir.DAGRunStatus, commands []dagrun.Command) bool {
-			dagrun.AnswerCommands(status, commands, time.Now())
-			ir.NormalizeDAGRunConditions(status)
-			answered = status.Status != expectedStatus
-			return answered
-		}
+	req.Answer = func(status *ir.DAGRunStatus, commands []dagrun.Command) bool {
+		dagrun.AnswerCommands(status, commands, time.Now())
+		ir.NormalizeDAGRunConditions(status)
+		answered = status.Status != expectedStatus
+		return answered
 	}
 	status, swapped, err := store.CompareAndSwapLatestAttemptStatus(ctx, req)
 	if err != nil || !swapped && !answered {
