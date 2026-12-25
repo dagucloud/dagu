@@ -371,7 +371,11 @@ func (m *Manager) signalStop(
 			_, requestErr := client.Request("POST", "/stop")
 			if requestErr == nil {
 				logger.Info(ctx, "Successfully stopped DAG via socket")
-				return nil
+				if findErr != nil {
+					return nil
+				}
+				// Without the flag, a restart policy would start the DAG again.
+				return requestAbort()
 			}
 			logger.Debug(ctx, "Socket stop request failed",
 				tag.Addr(addr),
