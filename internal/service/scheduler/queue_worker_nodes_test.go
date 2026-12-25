@@ -163,8 +163,9 @@ func TestQueueProcessor_FailsWorkerBoundRunOfUnfitWorker(t *testing.T) {
 }
 
 // The run of a worker that is up and lacks support for identities, or for the
-// held step of the run, fails. It stays queued when the worker fell silent, by its clock or the scheduler's,
-// and when the worker came back with that support after the refusal.
+// held step of the run, fails. It stays queued when the worker fell silent, by
+// its clock or the scheduler's, and when the worker came back with that support
+// after the refusal.
 func TestQueueProcessor_KeepsWorkerBoundRunWhileWorkerRestarts(t *testing.T) {
 	const (
 		noIdentity = `worker node "gw-1": no workers match the required selector: the DAG uses an identity, which no matching worker supports; upgrade the matching workers`

@@ -621,6 +621,14 @@ func TestQueueProcessorHeldRunWaitsForHoldWorker(t *testing.T) {
 	conditions := f.readStatus("held-run").Conditions
 	require.NotEmpty(t, conditions)
 	require.Contains(t, conditions[0].Message, "one of its steps is on hold")
+
+	// The worker comes back upgraded under its ID.
+	require.NoError(t, heartbeats.Upsert(f.ctx, dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-1", LastHeartbeatAt: time.Now().UTC().UnixMilli(), ConnectionTokens: true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	}))
+	f.processor.ProcessQueueItems(f.ctx, f.dag.Name)
+	require.Contains(t, dispatcher.dispatchedRunIDs(), "held-run")
 }
 
 func TestQueueProcessorWaitsForFreshWorkerBeforeDispatch(t *testing.T) {
