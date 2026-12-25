@@ -1814,7 +1814,7 @@ export interface paths {
         put?: never;
         /**
          * Complete a waiting human task
-         * @description Validates typed input against the stored human-task form, and completes the step atomically. A running DAG-run completes it itself and goes on. A waiting one is queued when no manual steps remain waiting or when a step can start. A step can start when every dependency lets it run and it declares no build inputs. Steps that failed do not run again; a retry runs them.
+         * @description Validates typed input against the stored human-task form, and completes the step atomically. A running DAG-run completes it itself and goes on. A waiting one is queued when no manual steps remain waiting or when a step can start. A step can start when every dependency lets it run, it is not on hold, and it declares no build inputs. Steps that failed do not run again; a retry runs them.
          */
         post: operations["completeHumanTask"];
         delete?: never;
@@ -7252,7 +7252,7 @@ export interface components {
             alreadyPushedBack: boolean;
             /** @description Whether this request durably queued the DAG-run retry */
             queued: boolean;
-            /** @description True when the DAG-run goes on with the push-back. A running run does so at once, and queued is false. A waiting run was ready to resume, whether this request queued the resume or a concurrent request queued it first. False if the run keeps waiting */
+            /** @description True when the DAG-run goes on with the push-back. A running run does so at once, and queued is false. A waiting run was ready to resume, whether this request queued the resume or a concurrent request queued it first. False if the run keeps waiting, or if a repeated push-back finds it queued or ended */
             resumeRequested: boolean;
         };
         /** @description Result of queueing a completed human-task retry */
