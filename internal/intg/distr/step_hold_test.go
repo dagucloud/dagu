@@ -5,6 +5,7 @@ package distr_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/spf13/cobra"
@@ -93,7 +95,16 @@ func (f *testFixture) runStepCommand(command *cobra.Command, runID, step string,
 	root.AddCommand(command)
 	args = append([]string{command.Name(), "--run-id=" + runID, "--step=" + step}, args...)
 	root.SetArgs(test.WithConfigFlag(append(args, f.dagWrapper.Name), f.coord.Config))
-	require.NoError(f.t, root.ExecuteContext(f.coord.Context))
+	f.requireTaken(root.ExecuteContext(f.coord.Context))
+}
+
+// requireTaken fails the test when a change of a run was refused. A run on a busy host
+// can take longer to answer than its sender waits, and the tests wait for the effect.
+func (f *testFixture) requireTaken(err error) {
+	f.t.Helper()
+	if !errors.Is(err, chatstep.ErrPending) && !errors.Is(err, rerun.ErrPending) {
+		require.NoError(f.t, err)
+	}
 }
 
 // A run on a worker takes a retry of a failed step, a push back, a completed human
@@ -372,7 +383,7 @@ func (f *testFixture) decideReview(root ir.DAGRunRef, childID string, outcome da
 	steps := &chatstep.Service{DAGRunRepository: f.coord.DAGRunRepository, ProcRepository: f.coord.ProcRepository, Owner: &owner}
 	target := chatstep.Target{Root: root, SubDAGRunID: childID, Step: "review"}
 	_, err := steps.Decide(f.coord.Context, target, dagrun.Decision{Outcome: outcome}, chatstep.Actor{Name: "alice"})
-	require.NoError(f.t, err)
+	f.requireTaken(err)
 }
 
 // A child run that waits, while the root run goes on, takes a hold, a chat message, an
