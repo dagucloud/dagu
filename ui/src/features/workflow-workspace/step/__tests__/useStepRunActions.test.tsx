@@ -518,6 +518,23 @@ describe('useStepRunActions dialogs', () => {
     expect(run.refresh).not.toHaveBeenCalled();
   });
 
+  // The server may have set the status when its answer is lost.
+  it('shows an error and refreshes when a status request gets no answer', async () => {
+    api.patch.mockRejectedValue(new TypeError('Failed to fetch'));
+    const run = runValue(details());
+    renderActions(run);
+
+    act(() => actions.setStatus('build'));
+    fireEvent.click(screen.getByRole('button', { name: /Failed/ }));
+
+    await waitFor(() => expect(run.refresh).toHaveBeenCalledTimes(1));
+    expect(errors.showError).toHaveBeenCalledWith(
+      'Failed to update status',
+      'Please try again or check the server connection.'
+    );
+    expect(run.applyNodeStatus).not.toHaveBeenCalled();
+  });
+
   // The server may have changed the hold when its answer is lost.
   it('shows an error and refreshes when a hold request gets no answer', async () => {
     api.put.mockRejectedValue(new TypeError('Failed to fetch'));
