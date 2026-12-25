@@ -173,8 +173,8 @@ func TestSandboxCommands(t *testing.T) {
 	table.ExpectExitCode(0)
 	rows := tableRows(t, table.Stdout())
 	require.Len(t, rows, 2, table.Stdout())
-	require.Equal(t, []string{"NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
-	require.Equal(t, []string{"conformance-tool", "running", alpine}, rows[1][:3])
+	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
+	require.Equal(t, []string{"default", "conformance-tool", "running", alpine}, rows[1][:4])
 
 	ls := h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--json")
 	ls.ExpectExitCode(0)
@@ -190,7 +190,7 @@ func TestSandboxCommands(t *testing.T) {
 
 	steps := h.run(t, 1, "run_named_other_image.yaml")
 	require.Contains(t, steps["look"].Error, "made from the image "+alpine+", not mirror.gcr.io/library/busybox:1.37")
-	require.Contains(t, steps["look"].Error, `"dagu sandbox rm conformance-tool"`)
+	require.Contains(t, steps["look"].Error, `"dagu sandbox rm --namespace default conformance-tool"`)
 
 	shell := h.dagu.RunWithStdin(h.env, strings.NewReader("input\n"), "sandbox", "shell", "conformance-tool", "--",
 		"sh", "-c", `read -r line && echo "$line" && cat /opt/tool && exit 3`)
@@ -201,13 +201,13 @@ func TestSandboxCommands(t *testing.T) {
 
 	stop := h.dagu.RunWithEnv(h.env, "sandbox", "stop", "conformance-tool")
 	stop.ExpectExitCode(0)
-	stop.ExpectStdout("Stopped sandbox conformance-tool.\n")
+	stop.ExpectStdout("Stopped sandbox conformance-tool of namespace default.\n")
 	steps = h.run(t, 0, "run_named_use.yaml")
 	require.Equal(t, "tool-v1\n", steps["use"].Stdout)
 
 	rm := h.dagu.RunWithEnv(h.env, "sandbox", "rm", "conformance-tool")
 	rm.ExpectExitCode(0)
-	rm.ExpectStdout("Deleted sandbox conformance-tool.\n")
+	rm.ExpectStdout("Deleted sandbox conformance-tool of namespace default.\n")
 	steps = h.run(t, 0, "run_named_other_image.yaml")
 	require.Equal(t, "new\n", steps["look"].Stdout)
 }
@@ -284,7 +284,7 @@ func TestSandboxInUse(t *testing.T) {
 	for _, command := range []string{"stop", "rm"} {
 		result := h.dagu.RunWithEnv(h.env, "sandbox", command, "conformance-tool")
 		result.ExpectExitCode(1)
-		result.ExpectStderrContains("sandbox conformance-tool: the sandbox is in use: 1 shell is open in it")
+		result.ExpectStderrContains("sandbox conformance-tool of namespace default: the sandbox is in use: 1 shell is open in it")
 	}
 	shell.Stop()
 

@@ -204,8 +204,8 @@ A named sandbox keeps the image that it was made from until it is deleted:
 - A step without `image` uses the sandbox with the image that it has.
 - A step with another `image` than the sandbox was made from fails before its
   command. The error names both images, and the command
-  `dagu sandbox rm NAME`, with `--namespace` while namespaces are on, after
-  which the next step makes the sandbox from its own image.
+  `dagu sandbox rm --namespace NAMESPACE NAME`, after which the next step makes
+  the sandbox from its own image.
   Dagu never deletes a sandbox because a step asks for another image.
 
 A named sandbox has the other settings of the step that last started it. A step
