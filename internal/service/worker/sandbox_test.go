@@ -4,7 +4,9 @@
 package worker
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -19,23 +21,25 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
 // A worker reports the consumer of sandboxed steps only while the check of
 // its host passes, so that a worker whose host cannot start a sandbox, or
-// that has sandboxes off, gets no run with a sandboxed step and takes every
-// other run.
+// that checks none, as on a host where Dagu never starts one, gets no run
+// with a sandboxed step and takes every other run.
 func TestWorkerReportsSandboxes(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		check func() error
 		want  bool
 	}{
-		"off":        {nil, false},
+		"no check":   {nil, false},
 		"host lacks": {func() error { return errors.New("runsc is missing") }, false},
 		"host can":   {func() error { return nil }, true},
 	} {
@@ -50,6 +54,29 @@ func TestWorkerReportsSandboxes(t *testing.T) {
 			assert.Equal(t, tc.want, slices.Contains(poll, spec.ConnectionConsumerSandbox), "poll")
 		})
 	}
+}
+
+// A host that cannot start a sandbox is no fault of a worker whose DAGs use
+// none, so the worker says so in one line of information, and leaves what
+// the host lacks, with the commands that add it, to dagu sandbox check.
+func TestWorkerLogsHostWithoutSandboxes(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	ctx := logger.WithLogger(t.Context(), logger.NewLogger(logger.WithWriter(&logs), logger.WithFormat("json"), logger.WithQuiet()))
+	w := NewWorker("worker-1", 1, newMockRemoteCoordinatorClient(), nil, &config.Config{}, nil)
+	w.SetSandboxCheck(func() error {
+		return &sandbox.HostError{Missing: []sandbox.Need{{
+			What: "Unprivileged user namespaces are off.",
+			Fix:  "sudo sysctl -w kernel.unprivileged_userns_clone=1",
+		}}}
+	})
+
+	require.False(t, w.checkSandboxes(ctx))
+	var line struct{ Level, Msg string }
+	require.NoError(t, json.Unmarshal(logs.Bytes(), &line), logs.String())
+	assert.Equal(t, "INFO", line.Level)
+	assert.Contains(t, line.Msg, `"dagu sandbox check" on this host tells what it lacks`)
+	assert.NotContains(t, logs.String(), "sudo")
 }
 
 // A worker whose host could not start a sandbox checks the host again, and

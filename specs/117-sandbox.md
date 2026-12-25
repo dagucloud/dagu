@@ -556,8 +556,10 @@ with its own configuration, as this spec says for the host of the server.
 - A worker checks its host as it starts. While the host cannot start a
   sandbox, the worker checks it again each minute, takes every other run, and
   takes runs with sandboxed steps from the first check that passes. It logs
-  once what the host lacks. A worker on a system that runs no sandbox, or in a
-  container, checks nothing and logs nothing of it. A worker of the embedded
+  once, as information and not as a warning, that it takes no run with a
+  sandboxed step, and that `dagu sandbox check` on its host tells what the
+  host lacks. A worker where Dagu never starts a sandbox, as [Hosts](#hosts)
+  says, checks nothing and logs nothing of it. A worker of the embedded
   engine checks nothing either, and takes no DAG run with a sandboxed step.
 - While no matching worker can run a sandbox, such a run waits, or fails, as
   for any other thing that its matching workers lack. Its reason says that no
