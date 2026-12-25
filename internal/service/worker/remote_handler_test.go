@@ -910,8 +910,8 @@ func TestCreateAgentEnv(t *testing.T) {
 		defer env.cleanup()
 
 		// Should contain the expected path structure
-		expectedPath := filepath.Join(os.TempDir(), "dagu", "worker-logs", "worker-nested", "run-nested")
-		assert.Equal(t, expectedPath, env.logDir)
+		expectedPath := filepath.Join(os.TempDir(), "dagu", "worker-logs", "worker-nested", "run-nested-")
+		assert.Contains(t, env.logDir, expectedPath)
 	})
 }
 
@@ -1619,8 +1619,8 @@ func TestRemoteHandler_UniqueLogDirs(t *testing.T) {
 
 // The worker tracks tasks by attempt, not by run, so a retry dispatched while
 // the previous attempt is still finalising gives one worker two live tasks for
-// the same run. Sharing a staging directory would let the first to finish
-// delete the other's artifacts.
+// the same run. Two DAGs can also have runs with the same ID. Sharing a directory
+// would let the first to finish delete the other's artifacts and step output.
 func TestCreateAgentEnv_SameRunIDGetsSeparateStaging(t *testing.T) {
 	t.Parallel()
 
@@ -1640,10 +1640,12 @@ func TestCreateAgentEnv_SameRunIDGetsSeparateStaging(t *testing.T) {
 	assert.NotEqual(t, first.artifactDir, second.artifactDir)
 
 	require.NoError(t, os.WriteFile(filepath.Join(first.artifactDir, "kept.txt"), []byte("x"), 0o600))
+	require.NoError(t, os.WriteFile(first.logFile, []byte("x"), 0o600))
 	second.cleanup()
 
 	assert.FileExists(t, filepath.Join(first.artifactDir, "kept.txt"),
 		"cleaning up one attempt removed the other attempt's artifacts")
+	assert.FileExists(t, first.logFile, "cleaning up one attempt removed the other attempt's logs")
 }
 
 func TestHandle_OperationStart(t *testing.T) {

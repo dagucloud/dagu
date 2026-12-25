@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -266,13 +267,17 @@ func TestRecordAnswerRepeatsPush(t *testing.T) {
 				plan:         plan,
 				runner:       runtime.New(&runtime.Config{}),
 				statusPusher: pusher,
-				cleanupDone:  make(chan struct{}), // A rejected push stops the run.
 			}
 
 			err = a.recordAnswer(t.Context(), nil)
 
 			if tc.saved == 0 {
 				require.ErrorIs(t, err, tc.err)
+				// The rejection stops the run in the background. Wait for that
+				// stop, so a failure in it fails this test and not a later one.
+				stopped := a.requestStop(t.Context(), syscall.SIGTERM, true)
+				require.NotNil(t, stopped)
+				<-stopped
 			} else {
 				require.NoError(t, err)
 			}

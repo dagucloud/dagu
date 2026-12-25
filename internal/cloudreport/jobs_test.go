@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/license"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
 )
 
@@ -180,6 +181,10 @@ func githubEnv(key string) string {
 // run, with clock, on a GitHub Actions runner named runner-1.
 func newJobAttempt(ctx context.Context, t *testing.T, console *fakeJobConsole, clock *jobClock, change func(*JobReports)) runstate.Attempt {
 	t.Helper()
+	// Each test server that closes also closes the idle connections of the default
+	// transport, which can drop the answer to a report of a parallel test.
+	client := license.NewHTTPClient(0)
+	client.Transport = console.server.Client().Transport
 	reports := &JobReports{
 		RunKey:   testRunKey,
 		CloudURL: console.server.URL,
@@ -187,6 +192,7 @@ func newJobAttempt(ctx context.Context, t *testing.T, console *fakeJobConsole, c
 		Version:  "1.2.3",
 		Getenv:   githubEnv,
 		Hostname: func() (string, error) { return "runner-1", nil },
+		Client:   client,
 		now:      clock.now,
 		after:    clock.after,
 		random:   func() float64 { return 0.5 },

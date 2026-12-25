@@ -6,12 +6,14 @@ package frontend
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
 
 func TestIPAccessPolicyDirectPeer(t *testing.T) {
@@ -34,7 +36,7 @@ func TestIPAccessPolicyDirectPeer(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			policy, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: tt.allowedIPs})
+			policy, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: tt.allowedIPs}, nil)
 			require.NoError(t, err)
 
 			called := false
@@ -109,7 +111,7 @@ func TestIPAccessPolicyTrustedProxy(t *testing.T) {
 			policy, err := newIPAccessPolicy(config.IPAccessConfig{
 				AllowedIPs:     []string{"198.51.100.25"},
 				TrustedProxies: []string{"10.0.0.0/8"},
-			})
+			}, nil)
 			require.NoError(t, err)
 
 			handler := policy.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -133,7 +135,7 @@ func TestIPAccessPolicyIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
 	policy, err := newIPAccessPolicy(config.IPAccessConfig{
 		AllowedIPs:     []string{"198.51.100.25"},
 		TrustedProxies: []string{"10.0.0.0/8"},
-	})
+	}, nil)
 	require.NoError(t, err)
 	handler := policy.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -151,7 +153,7 @@ func TestIPAccessPolicyIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
 func TestNewIPAccessPolicyRejectsInvalidNetworks(t *testing.T) {
 	t.Parallel()
 
-	_, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: []string{"invalid"}})
+	_, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: []string{"invalid"}}, nil)
 
 	require.ErrorContains(t, err, `allowed IP "invalid"`)
 }
@@ -159,7 +161,8 @@ func TestNewIPAccessPolicyRejectsInvalidNetworks(t *testing.T) {
 // Identity headers count only when the direct peer is a trusted proxy, or a
 // loopback peer when no trusted proxies are configured. Forwarded headers do
 // not change the peer. A request on the local socket, whose peer reads as
-// loopback, never counts.
+// loopback, never counts, nor does one through the tunnel, whatever its
+// client's address.
 func TestIPAccessPolicyFromTrustedProxy(t *testing.T) {
 	t.Parallel()
 
@@ -168,6 +171,7 @@ func TestIPAccessPolicyFromTrustedProxy(t *testing.T) {
 		trustedProxies []string
 		remoteAddr     string
 		localSocket    bool
+		throughTunnel  bool
 		want           bool
 	}{
 		{name: "DefaultLoopbackIPv4", remoteAddr: "127.0.0.1:1234", want: true},
@@ -178,18 +182,23 @@ func TestIPAccessPolicyFromTrustedProxy(t *testing.T) {
 		{name: "UnlistedRemote", trustedProxies: []string{"10.42.0.0/16"}, remoteAddr: "203.0.113.10:1234"},
 		{name: "InvalidPeer", remoteAddr: "invalid"},
 		{name: "LocalSocket", remoteAddr: localSocketPeer, localSocket: true},
+		{name: "TunnelListed", trustedProxies: []string{"203.0.113.0/24"}, remoteAddr: "203.0.113.7:4567", throughTunnel: true},
+		{name: "TunnelLoopback", remoteAddr: "127.0.0.1:1234", throughTunnel: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			policy, err := newIPAccessPolicy(config.IPAccessConfig{TrustedProxies: tt.trustedProxies})
+			policy, err := newIPAccessPolicy(config.IPAccessConfig{TrustedProxies: tt.trustedProxies}, nil)
 			require.NoError(t, err)
 			req := httptest.NewRequest(http.MethodGet, "/proxy-login", nil)
 			req.RemoteAddr = tt.remoteAddr
 			req.Header.Set("X-Forwarded-For", "127.0.0.1")
 			if tt.localSocket {
 				req = onLocalSocket(req)
+			}
+			if tt.throughTunnel {
+				req = req.WithContext(auth.WithTunnelClient(req.Context(), netip.MustParseAddrPort(tt.remoteAddr)))
 			}
 
 			assert.Equal(t, tt.want, policy.fromTrustedProxy(req))

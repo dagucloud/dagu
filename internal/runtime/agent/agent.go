@@ -148,7 +148,7 @@ type Agent struct {
 	// runnerDone includes startup and lifecycle handlers, before final status persistence.
 	runnerDone        chan struct{}
 	cleanupOnce       sync.Once
-	cleanupDone       chan struct{}
+	cleanupDone       chan struct{} // Set by cleanupOnce.
 	startupCancel     context.CancelFunc
 	startupFinishedAt time.Time
 	stopRequest       *stopRequest
@@ -675,7 +675,6 @@ func New(
 	}
 
 	a := &Agent{
-		cleanupDone:              make(chan struct{}),
 		rootDAGRun:               opts.RootDAGRun,
 		parentDAGRun:             opts.ParentDAGRun,
 		dagRunID:                 dagRunID,
@@ -3772,8 +3771,10 @@ func (a *Agent) requestStop(ctx context.Context, sig os.Signal, allowOverride bo
 		ctx := context.WithoutCancel(ctx)
 		signalCtx, cancel := context.WithDeadline(ctx, request.deadline)
 		intent, allowOverride := request.intent, request.allowOverride
+		done := make(chan struct{})
+		a.cleanupDone = done
 		go func() {
-			defer close(a.cleanupDone)
+			defer close(done)
 			defer cancel()
 			resendTicker := time.NewTicker(cmp.Or(a.stopResend, stopResendInterval))
 			defer resendTicker.Stop()

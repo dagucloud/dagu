@@ -917,7 +917,7 @@ The table lists the most common commands. The binary ships 36 in total, includin
 | `DAGU_CERT_FILE` | - | TLS certificate |
 | `DAGU_KEY_FILE` | - | TLS private key |
 | `DAGU_CORS_ALLOWED_ORIGINS` | - | Comma-separated list of allowed CORS origins (e.g. `https://app.example.com`). When unset, cross-origin browser access is disabled. Exact origins enable credentials. An explicit `*` allows every origin without credentials and emits a security warning. |
-| `DAGU_IP_ACCESS_ALLOWED_IPS` | - | Comma-separated IPv4/IPv6 addresses and CIDR ranges allowed to access the HTTP server. Empty disables filtering. |
+| `DAGU_IP_ACCESS_ALLOWED_IPS` | - | Comma-separated IPv4/IPv6 addresses and CIDR ranges allowed to reach the HTTP server. Empty disables filtering. |
 | `DAGU_IP_ACCESS_TRUSTED_PROXIES` | - | Comma-separated proxy addresses and CIDR ranges permitted to supply forwarded client IP headers. |
 | `DAGU_PUBLIC_URL` | - | External Web UI URL, base path included, used in generated links, including notification and incident DAG-run links and A2A agent URLs |
 | `DAGU_SERVER_METRICS` | `private` | Metrics endpoint access: `private` or `public` |
@@ -944,6 +944,34 @@ Forwarded addresses are used only when the direct peer matches
 set or append the verified client address. Keep trusted proxy ranges narrow.
 Proxy authentication (`auth.proxy`) accepts identity headers only from
 `trusted_proxies`, or only from loopback peers when the list is empty.
+
+Requests through the Tailscale tunnel (`dagu server --tunnel`) have settings
+of their own:
+
+```yaml
+tunnel:
+  enabled: true
+  allowed_ips:          # clients of the tunnel; empty: ip_access
+    - 100.64.0.0/10
+  rate_limiting:        # failed sign-ins per client of the tunnel
+    enabled: true
+    login_attempts: 5
+    window_seconds: 300
+    block_duration_seconds: 900
+  allow_terminal: false # shell of the host through the tunnel
+```
+
+The client's address is the one the tunnel tells: the peer's tailnet address,
+or the visitor's under Funnel. Forwarding headers are dropped, so the access
+and audit logs show that address too. A `tunnel.allowed_ips` that is not empty
+replaces `ip_access.allowed_ips` for the tunnel; otherwise that list applies
+to the tunnel as well. While a list applies, a client whose address the tunnel
+cannot tell is refused. `rate_limiting` counts failed
+sign-ins at the built-in login and requires `auth.mode: builtin`. Without
+`rate_limiting`, the server's own limit of five failed sign-ins in 15 minutes
+applies to each client of the tunnel. Basic authentication has no limit. The
+shell of the host opens through the tunnel only with both `allow_terminal` and
+`terminal.enabled`; a shell in a sandbox needs neither.
 
 ### Paths
 

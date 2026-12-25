@@ -310,6 +310,19 @@ export function stepValueMerged(
   // An alias entry reads like the node it refers to.
   const node = step?.target ?? step?.node;
   if (!node) return null;
+  return mapValue(doc, node);
+}
+
+/**
+ * The plain value of the DAG of document 0 with its merge keys applied, as
+ * the loader reads it, or null when the YAML gives no map.
+ */
+export function dagValueMerged(text: string): Record<string, unknown> | null {
+  const doc = parseDocumentAsServer(text, { merge: true });
+  return isNode(doc.contents) ? mapValue(doc, doc.contents) : null;
+}
+
+function mapValue(doc: Document, node: Node): Record<string, unknown> | null {
   try {
     const value: unknown = node.toJS(doc);
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -661,8 +674,10 @@ function setField(
 }
 
 /**
- * Sets a value; a string that replaces a string keeps its style. Each
- * string of the value stays a string for the server.
+ * Sets a value; a string that replaces a string keeps its style, and a
+ * list that replaces a list with entries keeps its style and the node of
+ * each scalar entry that stays, with its comments. Each string of the
+ * value stays a string for the server.
  */
 function writeValue(
   doc: Document,
@@ -676,10 +691,35 @@ function writeValue(
     setScalarString(text, value);
     return;
   }
-  const node = doc.createNode(value);
-  visit(node, { Scalar: (_, scalar) => keepString(scalar) });
+  // An empty list, written `[]`, has no style for its entries to keep.
+  if (isSeq(existing) && existing.items.length > 0 && Array.isArray(value)) {
+    setListItems(doc, existing, value);
+    return;
+  }
+  const node = newNode(doc, value);
   copyLeadingTrivia(existing, node);
   putChild(container, key, node);
+}
+
+function newNode(doc: Document, value: unknown): Node {
+  const node = doc.createNode(value);
+  visit(node, { Scalar: (_, scalar) => keepString(scalar) });
+  return node;
+}
+
+/**
+ * Gives list the entries of value. An entry takes the first unused scalar
+ * node of the list with its value, so that a comment stays with the entry
+ * that it describes, also when the entries before it change.
+ */
+function setListItems(doc: Document, list: YAMLSeq, value: unknown[]): void {
+  const unused = [...list.items];
+  list.items = value.map((entry) => {
+    const at = unused.findIndex(
+      (node) => isScalar(node) && node.value === entry
+    );
+    return at === -1 ? newNode(doc, entry) : unused.splice(at, 1)[0];
+  });
 }
 
 /**

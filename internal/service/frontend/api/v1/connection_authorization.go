@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -20,15 +19,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
+	frontendauth "github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
 
 const localhostHost = "localhost"
-
-// forwardingHeaders, and any header that starts with forwardingPrefix, mark
-// a request that a proxy passed on. Keys are in canonical form.
-var forwardingHeaders = []string{http.CanonicalHeaderKey("Forwarded"), http.CanonicalHeaderKey("X-Real-IP")}
-
-const forwardingPrefix = "X-Forwarded-"
 
 // errConnectionAppMissing reports a connection whose app was deleted while
 // a connection was being created on it.
@@ -317,7 +311,7 @@ func localOrigin(r *http.Request) string {
 		return ""
 	}
 	for key := range r.Header {
-		if strings.HasPrefix(key, forwardingPrefix) || slices.Contains(forwardingHeaders, key) {
+		if frontendauth.IsForwardingHeader(key) {
 			return ""
 		}
 	}

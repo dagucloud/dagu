@@ -122,9 +122,21 @@ export function ruleMatches(rule: ActionRule, action: string): boolean {
  * step schema, in schema order and without duplicates.
  */
 export function builtinActionNames(schema: JSONSchema): string[] {
+  return stepPropertyEnum(schema, 'action');
+}
+
+/**
+ * Builtin names of the deprecated `type` of a step, in schema order and
+ * without duplicates. Another name is a legacy definition of `step_types`.
+ */
+export function builtinStepTypes(schema: JSONSchema): string[] {
+  return stepPropertyEnum(schema, 'type');
+}
+
+function stepPropertyEnum(schema: JSONSchema, property: string): string[] {
   const step = stepSchemaOf(schema);
-  const action = step?.properties?.action;
-  if (!action) {
+  const root = step?.properties?.[property];
+  if (!root) {
     return [];
   }
   const names = new Set<string>();
@@ -145,6 +157,6 @@ export function builtinActionNames(schema: JSONSchema): string[] {
       visit(branch, depth + 1);
     }
   };
-  visit(action, 0);
+  visit(root, 0);
   return [...names];
 }

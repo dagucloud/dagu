@@ -713,6 +713,27 @@ func TestConfig_Validate(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("TunnelRateLimitingRequiresBuiltinAuth", func(t *testing.T) {
+		t.Parallel()
+		cfg := validBaseConfig()
+		cfg.Server.Auth = Auth{
+			Mode:  AuthModeBasic,
+			Basic: AuthBasic{Username: "admin", Password: "secret"},
+		}
+		cfg.Tunnel = TunnelConfig{
+			Enabled:   true,
+			Tailscale: TailscaleTunnelConfig{Funnel: true},
+			RateLimiting: TunnelRateLimitConfig{
+				Enabled:              true,
+				LoginAttempts:        5,
+				WindowSeconds:        300,
+				BlockDurationSeconds: 900,
+			},
+		}
+		err := cfg.Validate()
+		require.ErrorContains(t, err, `tunnel.rate_limiting.enabled requires auth.mode to be builtin (got "basic")`)
+	})
+
 	t.Run("TunnelPrivateNoAuthOK", func(t *testing.T) {
 		t.Parallel()
 		cfg := validBaseConfig()
@@ -778,6 +799,21 @@ func TestConfigValidateIPAccess(t *testing.T) {
 				cfg.Server.IPAccess.TrustedProxies = []string{"10.0.0.0/99"}
 			},
 			wantError: `ip_access.trusted_proxies[0] "10.0.0.0/99"`,
+		},
+		{
+			name: "ValidTunnelAddressesAndNetworks",
+			configure: func(cfg *Config) {
+				cfg.Tunnel.Enabled = true
+				cfg.Tunnel.AllowedIPs = []string{"100.64.0.0/10", "203.0.113.10", "fd7a:115c:a1e0::/48"}
+			},
+		},
+		{
+			name: "InvalidTunnelAllowedIP",
+			configure: func(cfg *Config) {
+				cfg.Tunnel.Enabled = true
+				cfg.Tunnel.AllowedIPs = []string{"100.64.0.0/10", "tailnet"}
+			},
+			wantError: `tunnel.allowed_ips[1] "tailnet"`,
 		},
 	}
 

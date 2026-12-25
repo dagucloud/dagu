@@ -21,6 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
@@ -939,11 +940,11 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 	}
 
 	steps := make([]api.Step, len(dag.Steps))
-	for i, step := range dag.Steps {
-		steps[i] = toStep(step)
+	for i := range dag.Steps {
+		steps[i] = toDefinedStep(dag, &dag.Steps[i])
 	}
 
-	handlerOn := toHandlerOn(dag.HandlerOn)
+	handlerOn := toHandlerOn(dag)
 
 	schedules := make([]api.Schedule, len(dag.Schedule))
 	for i, s := range dag.Schedule {
@@ -1239,21 +1240,30 @@ func toParamScalarUint64(value uint64) (api.ParamScalar, bool) {
 	return scalar, scalar.FromParamScalar1(int(value)) == nil
 }
 
-func toHandlerOn(handlers ir.HandlerOn) api.HandlerOn {
-	handlerOn := api.HandlerOn{}
-	if handlers.Failure != nil {
-		handlerOn.Failure = ptrOf(toStep(*handlers.Failure))
+func toHandlerOn(dag *ir.DAG) api.HandlerOn {
+	handler := func(step *ir.Step) *api.Step {
+		if step == nil {
+			return nil
+		}
+		return ptrOf(toDefinedStep(dag, step))
 	}
-	if handlers.Success != nil {
-		handlerOn.Success = ptrOf(toStep(*handlers.Success))
+	handlers := dag.HandlerOn
+	return api.HandlerOn{
+		Init:    handler(handlers.Init),
+		Failure: handler(handlers.Failure),
+		Success: handler(handlers.Success),
+		Abort:   handler(handlers.Abort),
+		Exit:    handler(handlers.Exit),
+		Wait:    handler(handlers.Wait),
 	}
-	if handlers.Abort != nil {
-		handlerOn.Abort = ptrOf(toStep(*handlers.Abort))
-	}
-	if handlers.Exit != nil {
-		handlerOn.Exit = ptrOf(toStep(*handlers.Exit))
-	}
-	return handlerOn
+}
+
+// toDefinedStep converts a step or handler of the definition of dag, with
+// whether a sandbox of dag is its default.
+func toDefinedStep(dag *ir.DAG, step *ir.Step) api.Step {
+	result := toStep(*step)
+	result.DagSandboxDefault = new(spec.DefaultSandboxApplies(dag, step))
+	return result
 }
 
 func toChatMessages(messages []ir.LLMMessage) []api.ChatMessage {
