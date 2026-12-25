@@ -2243,7 +2243,7 @@
     },
     "TunnelRateLimitDef": {
       "type": "object",
-      "description": "Limit of failed sign-ins of each client of the tunnel, by the address that tunnel.allowed_ips uses. While off, the server's own limit applies to each client of the tunnel: five failed sign-ins in 15 minutes.",
+      "description": "Limit of failed sign-ins at the built-in login of each client of the tunnel, by the address that tunnel.allowed_ips uses. Requires auth.mode builtin. While off, the server's own limit applies to each client of the tunnel: five failed sign-ins in 15 minutes.",
       "additionalProperties": false,
       "properties": {
         "enabled": {

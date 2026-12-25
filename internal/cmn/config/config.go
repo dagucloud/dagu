@@ -1945,6 +1945,9 @@ func (c *Config) validateTunnelRateLimiting() error {
 	if !rl.Enabled {
 		return nil
 	}
+	if c.Server.Auth.Mode != AuthModeBuiltin {
+		return fmt.Errorf("tunnel.rate_limiting.enabled requires auth.mode to be builtin (got %q); it limits failed sign-ins at the built-in login, which no other mode has", c.Server.Auth.Mode)
+	}
 	if rl.LoginAttempts <= 0 {
 		return fmt.Errorf("tunnel rate limiting login_attempts must be positive")
 	}

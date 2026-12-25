@@ -713,6 +713,27 @@ func TestConfig_Validate(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("TunnelRateLimitingRequiresBuiltinAuth", func(t *testing.T) {
+		t.Parallel()
+		cfg := validBaseConfig()
+		cfg.Server.Auth = Auth{
+			Mode:  AuthModeBasic,
+			Basic: AuthBasic{Username: "admin", Password: "secret"},
+		}
+		cfg.Tunnel = TunnelConfig{
+			Enabled:   true,
+			Tailscale: TailscaleTunnelConfig{Funnel: true},
+			RateLimiting: TunnelRateLimitConfig{
+				Enabled:              true,
+				LoginAttempts:        5,
+				WindowSeconds:        300,
+				BlockDurationSeconds: 900,
+			},
+		}
+		err := cfg.Validate()
+		require.ErrorContains(t, err, `tunnel.rate_limiting.enabled requires auth.mode to be builtin (got "basic")`)
+	})
+
 	t.Run("TunnelPrivateNoAuthOK", func(t *testing.T) {
 		t.Parallel()
 		cfg := validBaseConfig()
