@@ -8,15 +8,16 @@ import {
   Circle,
   Loader2,
   MinusCircle,
+  Pause,
   PauseCircle,
   RotateCw,
   XCircle,
+  type LucideIcon,
 } from 'lucide-react';
-import { useMemo, type ComponentType } from 'react';
+import { useMemo } from 'react';
 import { NodeStatus } from '@/api/v1/schema';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
 import { useI18n } from '@/i18n/I18nProvider';
-import { HoldIcon } from '@/components/ui/hold-icon';
 import { RepeatBadge } from '@/components/ui/repeat-badge';
 import { readRepeatPolicy } from '@/components/ui/repeat-summary';
 import { RetryCount } from '@/components/ui/retry-count';
@@ -27,7 +28,7 @@ import { cn } from '@/lib/utils';
 import type { ApiNode } from '../contracts';
 import { RepeatRule } from './RepeatRule';
 
-const ICONS: Record<NodeStatus, ComponentType<{ className?: string }>> = {
+const ICONS: Record<NodeStatus, LucideIcon> = {
   [NodeStatus.NotStarted]: Circle,
   [NodeStatus.Running]: Loader2,
   [NodeStatus.Failed]: XCircle,
@@ -38,7 +39,7 @@ const ICONS: Record<NodeStatus, ComponentType<{ className?: string }>> = {
   [NodeStatus.Waiting]: PauseCircle,
   [NodeStatus.Rejected]: XCircle,
   [NodeStatus.Retrying]: RotateCw,
-  [NodeStatus.OnHold]: HoldIcon,
+  [NodeStatus.OnHold]: Pause,
 };
 
 /**
