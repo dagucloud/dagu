@@ -400,7 +400,6 @@ func TestContinueWaitingChild(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			parallelUnlessWindows(t)
 			dir := t.TempDir()
-			defer func() { require.NoError(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0o600)) }()
 			called := "service"
 			if tc.nested {
 				called = "stage"
@@ -460,6 +459,19 @@ steps:
     run: echo deploy >> %[1]s/runs
 `, test.PosixQuote(dir), claude, t.TempDir(), tc.leaf, review))
 
+			// A root on this host has a process of its own, which goes on after the test
+			// until the file is there.
+			defer func() {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0o600))
+				require.Eventually(t, func() bool {
+					stored, err := f.latestStoredStatus()
+					if err != nil {
+						return true
+					}
+					alive, err := f.coord.ProcRepository.IsRunAlive(f.coord.Context, f.dagWrapper.ProcGroup(), stored.DAGRun())
+					return err == nil && !alive && stored.Status != ir.Running
+				}, distrTestTimeout(20*time.Second), 50*time.Millisecond, "the root run ends")
+			}()
 			require.NoError(t, f.enqueue())
 			f.waitForQueued()
 			f.startScheduler(90 * time.Second)
