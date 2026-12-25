@@ -15,7 +15,6 @@ import (
 	"syscall"
 
 	"github.com/google/uuid"
-	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -208,7 +207,7 @@ func (h *workerSandboxHost) OpenShell(ctx context.Context, ns namespace.Namespac
 		reply, err := stream.Recv()
 		if err != nil {
 			cancel()
-			return nil, h.lost(err)
+			return nil, h.lost(ctx, err)
 		}
 		switch kind := reply.GetKind().(type) {
 		case *coordinatorv1.SandboxReply_Note:
@@ -238,7 +237,7 @@ func (h *workerSandboxHost) ask(ctx context.Context, action *coordinatorv1.Sandb
 	}
 	reply, err := stream.Recv()
 	if err != nil {
-		return nil, h.lost(err)
+		return nil, h.lost(ctx, err)
 	}
 	if e := reply.GetError(); e != nil {
 		return nil, convert.ProtoToSandboxError(e)
@@ -257,17 +256,27 @@ func (h *workerSandboxHost) call(ctx context.Context, action *coordinatorv1.Sand
 	case ctx.Err() != nil:
 		return nil, fmt.Errorf("the worker %s: %w", h.worker, err)
 	default:
-		return nil, fmt.Errorf("%w %s: %s", apiv1.ErrSandboxCallFailed, h.worker, status.Convert(err).Message())
+		return nil, h.failure(ctx, apiv1.ErrSandboxCallFailed, err)
 	}
 	if err := stream.Send(&coordinatorv1.SandboxRequest{Kind: &coordinatorv1.SandboxRequest_Action{Action: action}}); err != nil {
-		return nil, h.lost(err)
+		return nil, h.lost(ctx, err)
 	}
 	return stream, nil
 }
 
-// lost returns the error of a call whose stream broke after its action.
-func (h *workerSandboxHost) lost(err error) error {
-	return fmt.Errorf("%w %s: %s", apiv1.ErrSandboxAnswerLost, h.worker, status.Convert(err).Message())
+// lost returns the error of a call whose stream broke with err after its
+// action.
+func (h *workerSandboxHost) lost(ctx context.Context, err error) error {
+	return h.failure(ctx, apiv1.ErrSandboxAnswerLost, err)
+}
+
+// failure returns kind for a call to the worker that failed with err, and
+// logs err. As with errWorkersUnread, the error leaves err out: the sandbox
+// pages show it to anyone who sees a namespace, and err can name the
+// addresses of coordinators.
+func (h *workerSandboxHost) failure(ctx context.Context, kind, err error) error {
+	logger.Warn(ctx, "A call to the sandboxes of a worker failed", tag.WorkerID(h.worker), tag.Error(err))
+	return fmt.Errorf("%w %s", kind, h.worker)
 }
 
 // unexpected returns the error of a reply that the call did not expect.
@@ -307,12 +316,12 @@ func (b *workerShellSandbox) StartShell(ctx context.Context, vars []string, size
 		Size:      &coordinatorv1.SandboxTerminalSize{Rows: uint32(size.Rows), Cols: uint32(size.Cols)},
 		Variables: vars,
 	}}}); err != nil {
-		return nil, b.host.lost(err)
+		return nil, b.host.lost(ctx, err)
 	}
 	for {
 		reply, err := b.stream.Recv()
 		if err != nil {
-			return nil, b.host.lost(err)
+			return nil, b.host.lost(ctx, err)
 		}
 		switch kind := reply.GetKind().(type) {
 		case *coordinatorv1.SandboxReply_Note:
@@ -326,7 +335,7 @@ func (b *workerShellSandbox) StartShell(ctx context.Context, vars []string, size
 		case *coordinatorv1.SandboxReply_Started:
 			shell := &workerShell{box: b, creditAdded: make(chan struct{}, 1), ended: make(chan struct{}), received: make(chan struct{})}
 			b.shell = shell
-			go shell.receive(stdout)
+			go shell.receive(ctx, stdout)
 			go shell.feed(stdin)
 			return shell, nil
 		case *coordinatorv1.SandboxReply_Error:
@@ -369,12 +378,15 @@ type workerShell struct {
 const workerShellChunk = 16 << 10
 
 // receive passes the replies of the worker on until the call ends.
-func (s *workerShell) receive(stdout io.Writer) {
+func (s *workerShell) receive(ctx context.Context, stdout io.Writer) {
 	defer close(s.received)
 	for {
 		reply, err := s.box.stream.Recv()
 		if err != nil {
-			s.end(s.box.host.lost(err))
+			// The end of the call after that of the shell loses nothing.
+			if !s.done() {
+				s.end(s.box.host.lost(ctx, err))
+			}
 			return
 		}
 		switch kind := reply.GetKind().(type) {
