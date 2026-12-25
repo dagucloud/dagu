@@ -66,7 +66,7 @@ func refusal(reason, blocker string) Refusal {
 	case dagrun.RefusedUnmet:
 		return Refusal(fmt.Sprintf("Step %q does not meet its preconditions now. Bypass them to retry anyway.", blocker))
 	case dagrun.RefusedUnchecked:
-		return Refusal(fmt.Sprintf("The preconditions of step %q cannot be checked while the root run is running. Bypass them to retry anyway.", blocker))
+		return Refusal(fmt.Sprintf("The preconditions of step %q cannot be checked while the root run is running. Retry once it ends, or bypass preconditions, which also skips those of the steps after the failed one.", blocker))
 	case dagrun.RefusedStale:
 		return ErrRetried
 	case dagrun.RefusedStopping:
