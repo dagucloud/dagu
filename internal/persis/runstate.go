@@ -147,7 +147,8 @@ func (a runStateAttempt) RecordStatus(ctx context.Context, status ir.DAGRunStatu
 	if a.log == nil || !waits && !status.Status.IsTerminal() {
 		return a.Write(ctx, status)
 	}
-	unlock := LockRun(ctx, a.Attempt)
+	// The run must end, so it parks without the lock too.
+	unlock, _ := LockRun(ctx, a.Attempt)
 	err := ParkAttempt(ctx, a.Attempt, &status)
 	unlock()
 	if err != nil {

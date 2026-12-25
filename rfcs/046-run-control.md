@@ -129,7 +129,8 @@ submit(cmd)                          park()
   which approvals make today, is not needed.
 - **A stuck lock does not hold a run.** Only who parks a run holds its lock, and
   the bell rings before anyone waits for it. Both sides wait for two seconds at
-  most. The worst case is a command left on a parked run, which the next change
+  most. A repair then leaves the run to the next one, as it could undo another.
+  The worst case is a command left on a parked run, which the next change
   of that run applies first.
 
 RFC 027 gave each request four states, a claim, and three timeouts, so that a
