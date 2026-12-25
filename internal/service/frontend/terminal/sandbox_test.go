@@ -5,6 +5,7 @@ package terminal_test
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -236,7 +237,14 @@ func TestTerminal_SandboxInputBeforeShell(t *testing.T) {
 // session of query.
 func refusedDialStatus(t *testing.T, server test.Server, query url.Values) int {
 	t.Helper()
-	conn, resp, err := dialTerminalWith(server, query)
+	return refusedDialStatusWithHeader(t, server, query, nil)
+}
+
+// refusedDialStatusWithHeader returns the status with which the server
+// refuses a session of query whose handshake also carries header.
+func refusedDialStatusWithHeader(t *testing.T, server test.Server, query url.Values, header http.Header) int {
+	t.Helper()
+	conn, resp, err := dialTerminalWithHeader(server, query, header)
 	if conn != nil {
 		_ = conn.CloseNow()
 	}
@@ -297,6 +305,27 @@ func operatorToken(t *testing.T, server test.Server, admin string) string {
 	resp.Unmarshal(t, &result)
 	require.NotEmpty(t, result.Token)
 	return result.Token
+}
+
+// A shell in a sandbox needs built-in authentication, which tells people
+// apart: a server with a sandbox host and another mode serves no terminal,
+// also to a person who signs in, and opens no sandbox.
+func TestTerminal_SandboxNeedsBuiltinAuth(t *testing.T) {
+	signIn := http.Header{"Authorization": {"Basic " + base64.StdEncoding.EncodeToString([]byte("admin:secret"))}}
+	for _, mode := range []config.AuthMode{config.AuthModeNone, config.AuthModeBasic} {
+		t.Run(string(mode), func(t *testing.T) {
+			host := &shellHost{opened: make(chan string, 1)}
+			server := test.SetupServer(t,
+				test.WithServerOptions(frontend.WithSandboxHost(host)),
+				test.WithConfigMutator(func(cfg *config.Config) {
+					cfg.Server.Auth.Mode = mode
+					cfg.Server.Auth.Basic = config.AuthBasic{Username: "admin", Password: "secret"}
+				}))
+
+			assert.Equal(t, http.StatusNotFound, refusedDialStatusWithHeader(t, server, url.Values{"sandbox": {"dev"}}, signIn))
+			assert.Empty(t, host.opened)
+		})
+	}
 }
 
 // A session that asks for a sandbox without a name gets no shell, and none

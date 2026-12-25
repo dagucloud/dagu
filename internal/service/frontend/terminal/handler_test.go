@@ -170,6 +170,12 @@ func dialTerminal(server test.Server, token string) (*websocket.Conn, *http.Resp
 }
 
 func dialTerminalWith(server test.Server, query url.Values) (*websocket.Conn, *http.Response, error) {
+	return dialTerminalWithHeader(server, query, nil)
+}
+
+// dialTerminalWithHeader dials a session of query whose handshake also
+// carries header.
+func dialTerminalWithHeader(server test.Server, query url.Values, header http.Header) (*websocket.Conn, *http.Response, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -179,7 +185,7 @@ func dialTerminalWith(server test.Server, query url.Values) (*websocket.Conn, *h
 		server.Config.Server.Port,
 		query.Encode(),
 	)
-	return websocket.Dial(ctx, wsURL, nil)
+	return websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header})
 }
 
 func waitForTerminalSlot(t *testing.T, server test.Server, token string) {
