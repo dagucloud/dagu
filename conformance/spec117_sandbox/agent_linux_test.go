@@ -227,6 +227,7 @@ func TestSandboxBuildSpace(t *testing.T) {
 // terminalShell opens the terminal of the UI of a server of h in the
 // sandbox name, made from image if there is none, types input at the prompt
 // of its shell, and returns what the terminal shows until the shell exits.
+// The server runs no shell on its host, which needs terminal.enabled.
 func (h sandboxHost) terminalShell(t *testing.T, name, image, input string) string {
 	t.Helper()
 	port := harness.FreePort(t)
@@ -234,7 +235,6 @@ func (h sandboxHost) terminalShell(t *testing.T, name, image, input string) stri
 		"DAGU_AUTH_MODE=builtin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME=admin",
 		"DAGU_AUTH_BUILTIN_INITIAL_ADMIN_PASSWORD="+adminPassword,
-		"DAGU_TERMINAL_ENABLED=true",
 	), "server", "--host=127.0.0.1", "--port="+strconv.Itoa(port))
 	defer server.Stop()
 	api := fmt.Sprintf("127.0.0.1:%d/api/v1", port)
