@@ -6093,14 +6093,13 @@ func (a *API) dagRunsListData(ctx context.Context, queryString string, live bool
 		}
 		opts.query.ExcludeDAGNames = a.excludedDAGNames(readCtx, opts.excludeServiceDAGRuns)
 
-		response, err := reuseRunListing(readCtx, a, live, "dagruns", opts.query, func() (api.DAGRunsPageResponse, int, error) {
+		response, err := reuseRunListing(readCtx, a, live, "dagruns", opts.query, func() (api.DAGRunsPageResponse, error) {
 			page, err := a.dagRunRepository.ListStatusesPage(readCtx, opts.query)
 			if err != nil {
-				return api.DAGRunsPageResponse{}, 0, err
+				return api.DAGRunsPageResponse{}, err
 			}
-			response := toDAGRunsPageResponse(page)
-			return response, runListBytes(response.DagRuns), nil
-		})
+			return toDAGRunsPageResponse(page), nil
+		}, measureRunList)
 		if err != nil {
 			if apiErr := dagRunListBadRequest(err); apiErr != nil {
 				return nil, apiErr

@@ -6,6 +6,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -15,10 +16,12 @@ import (
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
+	fileeventstore "github.com/dagucloud/dagu/v2/internal/persis/file/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
@@ -117,14 +120,27 @@ func (f *liveListFixture) kept() (listings, bytes int, armed bool) {
 	l := &f.api.runListings
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.entries), l.bytes, l.stopRelease != nil
+	for _, kept := range l.entries {
+		if kept.listing != nil {
+			listings++
+			bytes += kept.bytes
+		}
+	}
+	return listings, bytes, l.stopRelease != nil
 }
 
-// addRunWith saves a run of the DAG name that started at start, as edit sets
-// it.
-func (f *liveListFixture) addRunWith(name, id string, start time.Time, edit func(*ir.DAGRunStatus)) {
+// digests returns the digests kept, with their listings or without.
+func (f *liveListFixture) digests() int {
+	l := &f.api.runListings
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.entries)
+}
+
+// addRunWith saves with ctx a run of the DAG name that started at start, as
+// edit sets it.
+func (f *liveListFixture) addRunWith(ctx context.Context, name, id string, start time.Time, edit func(*ir.DAGRunStatus)) {
 	f.t.Helper()
-	ctx := f.t.Context()
 	dag := &ir.DAG{Name: name}
 	attempt, err := f.repository.CreateAttempt(ctx, dag, start, id, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(f.t, err)
@@ -135,6 +151,56 @@ func (f *liveListFixture) addRunWith(name, id string, start time.Time, edit func
 	edit(&status)
 	require.NoError(f.t, attempt.Write(ctx, status))
 	require.NoError(f.t, attempt.Close(ctx))
+}
+
+// finishRun saves with ctx that the run id of the DAG name ended as status.
+func (f *liveListFixture) finishRun(ctx context.Context, name, id string, status ir.Status) {
+	f.t.Helper()
+	attempt, err := f.repository.FindAttempt(ctx, ir.NewDAGRunRef(name, id))
+	require.NoError(f.t, err)
+	run, err := attempt.ReadStatus(ctx)
+	require.NoError(f.t, err)
+	run.Status = status
+	run.FinishedAt = time.Now().Format(time.RFC3339)
+	require.NoError(f.t, attempt.Open(ctx))
+	require.NoError(f.t, attempt.Write(ctx, *run))
+	require.NoError(f.t, attempt.Close(ctx))
+}
+
+// unreportedWriter writes runs that the server reads, with run events that
+// it never reads.
+type unreportedWriter struct {
+	// ctx returns the context of a write.
+	ctx func(t *testing.T) context.Context
+	// recorded reports the run events that the writes recorded elsewhere,
+	// when the writer records any.
+	recorded func(t *testing.T) int
+}
+
+// unreportedWriters returns an embedded engine, which records no run event,
+// and a host that shares only the data directory, which records its run
+// events in an event store of its own.
+func unreportedWriters(t *testing.T) map[string]unreportedWriter {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := fileeventstore.New(dir)
+	require.NoError(t, err)
+	return map[string]unreportedWriter{
+		"embedded engine": {ctx: func(t *testing.T) context.Context { return t.Context() }},
+		"own event store": {
+			ctx: func(t *testing.T) context.Context {
+				return eventstore.WithContext(t.Context(), eventstore.New(store), eventstore.Source{
+					Service:  eventstore.SourceServiceScheduler,
+					Instance: "other-host",
+				})
+			},
+			recorded: func(t *testing.T) int {
+				entries, err := os.ReadDir(filepath.Join(dir, "inbox"))
+				require.NoError(t, err)
+				return len(entries)
+			},
+		},
+	}
 }
 
 // fakeTimer is a timer of the kept run listings that fires only when a test
@@ -192,6 +258,21 @@ func (f *liveListFixture) runList(read func(context.Context, string) (any, error
 		ids = append(ids, run.DagRunId)
 	}
 	return ids
+}
+
+// liveRuns reads the live run list of query and returns its runs, each as
+// its ID and status.
+func (f *liveListFixture) liveRuns(query string) []string {
+	f.t.Helper()
+	data, err := f.api.GetLiveDAGRunsListData(f.t.Context(), query)
+	require.NoError(f.t, err)
+	page, ok := data.(openapiv1.DAGRunsPageResponse)
+	require.True(f.t, ok)
+	runs := make([]string, 0, len(page.DagRuns))
+	for _, run := range page.DagRuns {
+		runs = append(runs, run.DagRunId+" "+string(run.StatusLabel))
+	}
+	return runs
 }
 
 // A live run list that no run event touched since its last read, as at a
@@ -301,6 +382,143 @@ func TestRunListOutsideALiveTopicReadsEachTime(t *testing.T) {
 
 	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
 	assert.Equal(t, []string{"b-1", "a-1"}, f.runList(f.api.GetDAGRunsListData, "limit=100"))
+}
+
+// A process that writes runs without a run event that the server reads, as
+// an embedded engine or a host that shares only the data directory, makes a
+// change that shows at the latest when the kept listing expires. Once no run
+// event reported it within runListingSettle, the server reads the runs at
+// each refetch, so later such changes show at the next one.
+func TestLiveRunListReadsEachTimeOnceARunChangesUnreported(t *testing.T) {
+	t.Parallel()
+	changes := map[string]func(f *liveListFixture, ctx context.Context){
+		"run appears": func(f *liveListFixture, ctx context.Context) {
+			f.addRunWith(ctx, "b", "b-1", liveListDay.Add(2*time.Hour), func(status *ir.DAGRunStatus) {
+				status.Status = ir.Running
+			})
+		},
+		"run finishes": func(f *liveListFixture, ctx context.Context) {
+			f.finishRun(ctx, "a", "a-1", ir.Succeeded)
+		},
+	}
+	for name, writer := range unreportedWriters(t) {
+		for change, apply := range changes {
+			t.Run(name+"/"+change, func(t *testing.T) {
+				t.Parallel()
+				f := newLiveListFixture(t)
+				timers := f.fakeTimers()
+				f.addRunWith(t.Context(), "a", "a-1", liveListDay.Add(time.Hour), func(status *ir.DAGRunStatus) {
+					status.Status = ir.Running
+				})
+				f.settle()
+				readAt := f.clock
+				before := f.liveRuns("limit=100")
+				require.Equal(t, []string{"a-1 running"}, before)
+
+				apply(f, writer.ctx(t))
+				if writer.recorded != nil {
+					require.Positive(t, writer.recorded(t), "the write recorded no run event")
+				}
+				for f.clock.Before(readAt.Add(runListingMaxAge)) {
+					f.follow(30 * time.Second)
+					f.fireTimers(timers)
+					f.liveRuns("limit=100")
+				}
+				require.NotEqual(t, before, f.liveRuns("limit=100"), "the change did not show at the maximum age")
+
+				f.follow(runListingSettle)
+				f.liveRuns("limit=100")
+				f.addRunWith(writer.ctx(t), "c", "c-1", liveListDay.Add(3*time.Hour), func(status *ir.DAGRunStatus) {
+					status.Status = ir.Succeeded
+				})
+				f.follow(30 * time.Second)
+				assert.Contains(t, f.liveRuns("limit=100"), "c-1 succeeded")
+			})
+		}
+	}
+}
+
+// A change that no run event reported shows to the next viewer, and stops the
+// reuse, also when the viewers of the listing left before it expired.
+func TestLiveRunListSeesAnUnreportedChangeAfterItsViewersLeft(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	timers := f.fakeTimers()
+	f.addRunWith(t.Context(), "a", "a-1", liveListDay.Add(time.Hour), func(status *ir.DAGRunStatus) {
+		status.Status = ir.Running
+	})
+	f.settle()
+	require.Equal(t, []string{"a-1 running"}, f.liveRuns("limit=100"))
+
+	f.finishRun(t.Context(), "a", "a-1", ir.Succeeded)
+	f.follow(10 * time.Minute)
+	f.fireTimers(timers)
+	listings, _, _ := f.kept()
+	require.Zero(t, listings)
+	require.Equal(t, []string{"a-1 succeeded"}, f.liveRuns("limit=100"))
+
+	f.follow(runListingSettle)
+	f.liveRuns("limit=100")
+	f.addRunWith(t.Context(), "b", "b-1", liveListDay.Add(2*time.Hour), func(status *ir.DAGRunStatus) {
+		status.Status = ir.Running
+	})
+	f.follow(30 * time.Second)
+	assert.Equal(t, []string{"b-1 running", "a-1 succeeded"}, f.liveRuns("limit=100"))
+}
+
+// A change whose run event comes late, as when shared storage caches the
+// event directory longer than the run, does not stop the reuse.
+func TestLiveRunListReusesAfterALateRunEvent(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+	f.settle()
+	readAt := f.clock
+	require.Equal(t, []string{"a-1"}, f.liveList("limit=100"))
+
+	f.addRun("b", "b-1", ir.Succeeded, liveListDay.Add(2*time.Hour), time.Second)
+	for f.clock.Before(readAt.Add(runListingMaxAge)) {
+		f.follow(30 * time.Second)
+		f.liveList("limit=100")
+	}
+	require.Equal(t, []string{"b-1", "a-1"}, f.liveList("limit=100"))
+	f.follow(30 * time.Second)
+	f.api.DAGRunsChanged(nil, true)
+
+	f.settle()
+	f.liveList("limit=100")
+	listed := f.runs.lists.Load()
+	f.liveList("limit=100")
+	assert.Equal(t, listed, f.runs.lists.Load(), "the runs were read again")
+}
+
+// The live activity also reads the runs at each refetch once a run finished
+// without a run event that the server reads.
+func TestLiveActivityReadsEachTimeOnceARunChangesUnreported(t *testing.T) {
+	t.Parallel()
+	f := newLiveListFixture(t)
+	now := time.Now()
+	f.addRunWith(t.Context(), "a", "a-1", now.Add(-time.Hour), func(status *ir.DAGRunStatus) {
+		status.Status = ir.Running
+	})
+	f.settle()
+	readAt := f.clock
+	require.Equal(t, []string{"a-1"}, runIDs(f.liveActivity(now).Active))
+
+	f.finishRun(t.Context(), "a", "a-1", ir.Failed)
+	for f.clock.Before(readAt.Add(runListingMaxAge)) {
+		f.follow(30 * time.Second)
+		f.liveActivity(now)
+	}
+	require.Equal(t, []string{"a-1"}, runIDs(f.liveActivity(now).Attention))
+
+	f.follow(runListingSettle)
+	f.liveActivity(now)
+	f.addRunWith(t.Context(), "b", "b-1", now.Add(-30*time.Minute), func(status *ir.DAGRunStatus) {
+		status.Status = ir.Failed
+	})
+	f.follow(30 * time.Second)
+	assert.Equal(t, []string{"b-1", "a-1"}, runIDs(f.liveActivity(now).Attention))
 }
 
 // A live run list reads the runs again once its listing is runListingMaxAge
@@ -487,7 +705,7 @@ func TestLiveListingsKeepNoStep(t *testing.T) {
 	f.addRun("a", "a-1", ir.Failed, liveListDay.Add(time.Hour), time.Second, nodes()...)
 	f.addRun("b", "b-1", ir.Failed, now.Add(-time.Hour), time.Second, nodes()...)
 	// A run in a queue, which the activity lists as active with its queue.
-	f.addRunWith("c", "c-1", now.Add(-time.Minute), func(status *ir.DAGRunStatus) {
+	f.addRunWith(t.Context(), "c", "c-1", now.Add(-time.Minute), func(status *ir.DAGRunStatus) {
 		status.Status, status.ProcGroup = ir.Running, "q"
 		status.Nodes = nodes()
 	})
@@ -555,7 +773,7 @@ func TestLiveRunListReleasesInvalidatedListings(t *testing.T) {
 			invalidate(f)
 			assert.Eventually(t, func() bool {
 				listings, bytes, armed := f.kept()
-				return listings == 0 && bytes == 0 && !armed
+				return listings == 0 && bytes == 0 && !armed && f.digests() == 0
 			}, 5*time.Second, time.Millisecond)
 		})
 	}
@@ -622,7 +840,7 @@ func TestLiveRunListKeepsNoListingOverTheByteCap(t *testing.T) {
 	f.settle()
 	params := strings.Repeat("x", runListingMaxBytes/2)
 	for i, id := range []string{"a-1", "a-2", "a-3"} {
-		f.addRunWith("a", id, liveListDay.Add(time.Duration(i+1)*time.Hour), func(status *ir.DAGRunStatus) {
+		f.addRunWith(t.Context(), "a", id, liveListDay.Add(time.Duration(i+1)*time.Hour), func(status *ir.DAGRunStatus) {
 			status.Status, status.Params = ir.Succeeded, params
 		})
 	}
@@ -652,19 +870,20 @@ func TestRunListingsBoundTheBytesKept(t *testing.T) {
 		return ok
 	}
 
-	l.keep("a", version, now, runListingMaxBytes/2, "a")
+	l.keep("a", version, now, runListingMaxBytes/2-len("a"), 1, "a")
 	now = now.Add(time.Second)
-	l.keep("b", version, now, runListingMaxBytes/2, "b")
-	l.keep("over", version, now, runListingMaxBytes+1, "over")
+	l.keep("b", version, now, runListingMaxBytes/4, 2, "b")
+	now = now.Add(time.Second)
+	l.keep("over", version, now, runListingMaxBytes, 3, "over")
 	assert.False(t, kept("over"))
 
 	now = now.Add(time.Second)
 	require.True(t, kept("a"))
-	l.keep("c", version, now, 1, "c")
+	l.keep("c", version, now, runListingMaxBytes/2-len("c"), 4, "c")
 	assert.True(t, kept("a"))
 	assert.False(t, kept("b"), "the least recently used listing was kept")
 	assert.True(t, kept("c"))
-	assert.Equal(t, runListingMaxBytes/2+1, l.bytes)
+	assert.LessOrEqual(t, l.bytes, runListingMaxBytes)
 }
 
 // A live activity reads the runs again once its window moves on, though no

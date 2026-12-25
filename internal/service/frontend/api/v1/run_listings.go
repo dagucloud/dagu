@@ -6,6 +6,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"hash/fnv"
+	"io"
+	"strconv"
 	"sync"
 	"time"
 
@@ -46,6 +49,12 @@ const (
 // since. Each change of the runs, and the end of the following, releases every
 // listing, and a timer, armed only while one is kept, releases each once it
 // expires.
+//
+// A digest of each listing outlives it until the next change. A later read of
+// the same query that differs from it shows a change that no run event
+// reported, as from a process that writes the runs but records their events
+// elsewhere or not at all. Unless a run event follows within
+// runListingSettle, as one that was only late, no listing is reused again.
 type runListings struct {
 	// reuse reports whether the run events that the API follows report the
 	// changes that this server makes to its runs, so that listings may be
@@ -69,12 +78,18 @@ type runListings struct {
 	followedAt time.Time
 	// closed reports that the API's context ended, so nothing is kept again.
 	closed bool
-	// entries holds the kept listings by key, all read at version.
+	// unseenAt is when a read showed a change that no run event reported, or
+	// zero. Nothing is reused or kept meanwhile.
+	unseenAt time.Time
+	// unreported reports that the run events missed a change of the runs, so
+	// nothing is reused or kept again.
+	unreported bool
+	// entries holds the kept listings and digests by key, all read at version.
 	entries map[string]*keptListing
-	// bytes approximates the bytes that entries hold.
+	// bytes approximates the bytes that entries hold, keys included.
 	bytes int
 	// stopRelease stops the timer that releases the expired listings. It is
-	// nil while no timer is armed, as always while nothing is kept.
+	// nil while no timer is armed, as always while no listing is kept.
 	stopRelease func() bool
 	// releases counts the timers armed, so that one that fires after it was
 	// stopped does nothing.
@@ -84,10 +99,13 @@ type runListings struct {
 // keptListing is a listing that live topics share, so nothing modifies it
 // once kept.
 type keptListing struct {
-	readAt  time.Time
-	usedAt  time.Time
-	bytes   int
+	readAt time.Time
+	usedAt time.Time
+	// digest holds what in the listing reveals a change of the runs.
+	digest uint64
+	// listing is nil once released, or when it did not fit; bytes is then 0.
 	listing any
+	bytes   int
 }
 
 // expiresAt is when the listing may no longer be reused: runListingMaxAge
@@ -125,6 +143,7 @@ func (l *runListings) unfollow() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.followedAt = time.Time{}
+	l.unseenAt = time.Time{}
 	l.release()
 }
 
@@ -145,14 +164,15 @@ func (l *runListings) close() {
 }
 
 // bump records a change of the runs at now, after which no kept listing can
-// be reused.
+// be reused. A change that a read showed before may be the one recorded.
 func (l *runListings) bump(now time.Time) {
 	l.version++
 	l.changedAt = now
+	l.unseenAt = time.Time{}
 	l.release()
 }
 
-// release drops every kept listing and stops the timer.
+// release drops every kept listing and digest, and stops the timer.
 func (l *runListings) release() {
 	l.entries = nil
 	l.bytes = 0
@@ -163,13 +183,19 @@ func (l *runListings) release() {
 }
 
 // current returns the version of the runs, the time, and whether a listing
-// read now may be kept and reused: the run events are followed, and the last
-// change of the runs settled.
+// read now may be kept and reused: the run events are followed, report every
+// change of the runs as far as is known, and the last change settled.
 func (l *runListings) current() (uint64, time.Time, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock()
-	return l.version, now, l.followingAt(now) && now.Sub(l.changedAt) >= runListingSettle
+	following := l.followingAt(now)
+	if following && !l.unseenAt.IsZero() && now.Sub(l.unseenAt) >= runListingSettle {
+		l.unreported = true
+		l.unseenAt = time.Time{}
+	}
+	reusable := following && !l.unreported && l.unseenAt.IsZero() && now.Sub(l.changedAt) >= runListingSettle
+	return l.version, now, reusable
 }
 
 // followingAt reports whether the run events were read so lately at now that
@@ -183,39 +209,51 @@ func (l *runListings) reused(key string, version uint64, now time.Time) (any, bo
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	kept, ok := l.entries[key]
-	if !ok || version != l.version || now.Before(kept.readAt) || !now.Before(kept.expiresAt()) {
+	if !ok || kept.listing == nil || version != l.version || now.Before(kept.readAt) || !now.Before(kept.expiresAt()) {
 		return nil, false
 	}
 	kept.usedAt = now
 	return kept.listing, true
 }
 
-// keep keeps listing, of about bytes bytes, for key, unless the runs changed
-// since its read began at version and readAt, or it holds more than
-// runListingMaxBytes. It releases the least recently used listings until the
-// new one fits.
-func (l *runListings) keep(key string, version uint64, readAt time.Time, bytes int, listing any) {
+// keep keeps listing, of about bytes bytes and with digest, for key, unless
+// the runs changed since its read began at version and readAt. A listing over
+// runListingMaxBytes keeps only its digest. It releases the least recently
+// used listings until the new one fits. A digest kept for key that differs
+// shows a change that no run event reported.
+func (l *runListings) keep(key string, version uint64, readAt time.Time, bytes int, digest uint64, listing any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock()
-	if l.closed || version != l.version || !l.followingAt(now) || bytes > runListingMaxBytes {
+	if l.closed || l.unreported || !l.unseenAt.IsZero() || version != l.version || !l.followingAt(now) {
+		return
+	}
+	if kept, ok := l.entries[key]; ok && kept.digest != digest {
+		l.unseenAt = now
+		l.release()
+		return
+	}
+	if len(key)+bytes > runListingMaxBytes {
+		listing, bytes = nil, 0
+	}
+	if len(key) > runListingMaxBytes {
 		return
 	}
 	l.remove(key)
-	for len(l.entries) > 0 && (len(l.entries) >= runListingLimit || l.bytes+bytes > runListingMaxBytes) {
+	for len(l.entries) > 0 && (len(l.entries) >= runListingLimit || l.bytes+len(key)+bytes > runListingMaxBytes) {
 		l.remove(l.leastRecentlyUsed())
 	}
 	if l.entries == nil {
 		l.entries = make(map[string]*keptListing)
 	}
-	l.entries[key] = &keptListing{readAt: readAt, usedAt: now, bytes: bytes, listing: listing}
-	l.bytes += bytes
+	l.entries[key] = &keptListing{readAt: readAt, usedAt: now, digest: digest, listing: listing, bytes: bytes}
+	l.bytes += len(key) + bytes
 	l.arm(now)
 }
 
 func (l *runListings) remove(key string) {
 	if kept, ok := l.entries[key]; ok {
-		l.bytes -= kept.bytes
+		l.bytes -= len(key) + kept.bytes
 		delete(l.entries, key)
 	}
 }
@@ -232,17 +270,20 @@ func (l *runListings) leastRecentlyUsed() string {
 }
 
 // arm arms the timer for the first listing to expire, unless one is armed or
-// nothing is kept. An armed timer fires no later than a listing kept since,
-// which expires at the earliest runListingIdle after it is kept.
+// no listing is kept. An armed timer fires no later than a listing kept
+// since, which expires at the earliest runListingIdle after it is kept.
 func (l *runListings) arm(now time.Time) {
-	if l.stopRelease != nil || len(l.entries) == 0 {
+	if l.stopRelease != nil {
 		return
 	}
 	var next time.Time
 	for _, kept := range l.entries {
-		if expires := kept.expiresAt(); next.IsZero() || expires.Before(next) {
+		if expires := kept.expiresAt(); kept.listing != nil && (next.IsZero() || expires.Before(next)) {
 			next = expires
 		}
+	}
+	if next.IsZero() {
+		return
 	}
 	l.releases++
 	armed := l.releases
@@ -254,8 +295,8 @@ func (l *runListings) arm(now time.Time) {
 	}
 }
 
-// expire drops the listings that expired, and arms the timer for the next,
-// when the timer armed as armed fires.
+// expire releases the listings that expired, keeping their digests, and arms
+// the timer for the next, when the timer armed as armed fires.
 func (l *runListings) expire(armed uint64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -264,37 +305,33 @@ func (l *runListings) expire(armed uint64) {
 	}
 	l.stopRelease = nil
 	now := l.clock()
-	for key, kept := range l.entries {
-		if !now.Before(kept.expiresAt()) {
-			l.remove(key)
+	for _, kept := range l.entries {
+		if kept.listing != nil && !now.Before(kept.expiresAt()) {
+			l.bytes -= kept.bytes
+			kept.listing, kept.bytes = nil, 0
 		}
-	}
-	if len(l.entries) == 0 {
-		l.entries = nil
-		return
 	}
 	l.arm(now)
 }
 
 // reuseRunListing returns what read reads of the runs that options select
-// for a topic of kind, as the response shows them; read also returns the
-// approximate bytes that it holds. For a live topic, it reuses what read
-// returned for the same kind and query while no run changed since that read
-// began, once the change before it settled. ctx is the context of the read.
-// What it returns may be shared, so callers do not modify it.
-func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string, options persis.DAGRunListOptions, read func() (T, int, error)) (T, error) {
+// for a topic of kind, as the response shows them. For a live topic, it
+// reuses what read returned for the same kind and query while no run changed
+// since that read began, once the change before it settled. measure returns
+// the approximate bytes of a listing and the digest of what in it reveals a
+// change of the runs. ctx is the context of the read. What it returns may be
+// shared, so callers do not modify it.
+func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string, options persis.DAGRunListOptions, read func() (T, error), measure func(T) (int, uint64)) (T, error) {
 	l := &a.runListings
 	if !live || !l.reuse {
-		listing, _, err := read()
-		return listing, err
+		return read()
 	}
 	version, now, reusable := l.current()
 	// The query as the store runs it now, so that a list of today reads
 	// again once the day turns.
 	query, err := json.Marshal(a.dagRunRepository.StatusQuery(options))
 	if !reusable || err != nil {
-		listing, _, err := read()
-		return listing, err
+		return read()
 	}
 	key := kind + "\x00" + string(query)
 	if kept, ok := l.reused(key, version, now); ok {
@@ -302,12 +339,51 @@ func reuseRunListing[T any](ctx context.Context, a *API, live bool, kind string,
 			return listing, nil
 		}
 	}
-	listing, bytes, err := read()
+	listing, err := read()
 	// A read that its context ended may have skipped runs without an error.
 	if err == nil && ctx.Err() == nil {
-		l.keep(key, version, now, bytes, listing)
+		bytes, digest := measure(listing)
+		l.keep(key, version, now, bytes, digest, listing)
 	}
 	return listing, err
+}
+
+// measureRunList returns the approximate bytes of a run list and its digest.
+func measureRunList(response api.DAGRunsPageResponse) (int, uint64) {
+	var digest uint64
+	for _, run := range response.DagRuns {
+		digest += runDigest("", run.Name, run.DagRunId, run.Status, run.StartedAt, run.FinishedAt)
+	}
+	return runListBytes(response.DagRuns), digest
+}
+
+// measureActivityListing returns the approximate bytes of an activity listing
+// and its digest.
+func measureActivityListing(listing activityListing) (int, uint64) {
+	var digest uint64
+	for part, runs := range map[string][]api.DAGRunActivityRun{
+		"runs":      listing.runs,
+		"attention": listing.attention,
+		"active":    listing.active,
+	} {
+		for _, run := range runs {
+			digest += runDigest(part, run.Name, run.DagRunId, run.Status,
+				strconv.FormatInt(valueOf(run.StartedAt), 10), strconv.FormatInt(valueOf(run.FinishedAt), 10))
+		}
+	}
+	return activityRunsBytes(listing.runs, listing.attention, listing.active), digest
+}
+
+// runDigest returns a digest of what reveals a change of a run, the run as a
+// part of a listing shows it. The digests of the runs of a listing add up to
+// its digest, whatever their order.
+func runDigest(part, name, id string, status api.Status, startedAt, finishedAt string) uint64 {
+	h := fnv.New64a()
+	for _, field := range []string{part, name, id, strconv.Itoa(int(status)), startedAt, finishedAt} {
+		_, _ = io.WriteString(h, field)
+		_, _ = h.Write([]byte{0})
+	}
+	return h.Sum64()
 }
 
 // runListBytes approximates the bytes that runs of a run list hold.
