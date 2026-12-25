@@ -8,7 +8,11 @@ import {
   NodeStatusLabel,
   Status,
 } from '@/api/v1/schema';
-import { canChangeStepStatus, canRetryStep } from '../stepStatusGate';
+import {
+  canChangeStepStatus,
+  canRetryStep,
+  stepHoldAction,
+} from '../stepStatusGate';
 
 type Node = components['schemas']['Node'];
 
@@ -180,5 +184,34 @@ describe('canRetryStep', () => {
     );
     expect(gate.disabled).toBe(true);
     expect(gate.reason).toContain('cannot be retried');
+  });
+});
+
+describe('stepHoldAction', () => {
+  const hold = { by: 'alice', at: '2026-01-01T00:00:00Z' };
+  const next = node(NodeStatus.NotStarted);
+  const of = (
+    n: Node,
+    run: Partial<components['schemas']['DAGRunDetails']> = {},
+    runDags = true
+  ) =>
+    stepHoldAction({ status: Status.Running, nodes: [n], ...run }, n, {
+      runDags,
+    });
+
+  it('holds a step that has not started and releases a held one', () => {
+    expect(of(next)).toBe('hold');
+    expect(of(next, { status: Status.Waiting })).toBe('hold');
+    expect(of({ ...next, hold })).toBe('release');
+    expect(of({ ...node(NodeStatus.Waiting), hold })).toBe('release');
+  });
+
+  it('offers nothing where the server refuses', () => {
+    expect(of(node(NodeStatus.Running))).toBeUndefined();
+    expect(of(node(NodeStatus.Waiting))).toBeUndefined();
+    expect(of(next, { status: Status.Success })).toBeUndefined();
+    expect(of(next, { workerId: 'worker-1' })).toBeUndefined();
+    expect(of(next, { nodes: [] })).toBeUndefined();
+    expect(of(next, {}, false)).toBeUndefined();
   });
 });

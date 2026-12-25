@@ -20,6 +20,7 @@ import {
 } from 'react';
 import { NodeStatus } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
+import { HoldBadge } from '@/components/ui/hold-badge';
 import {
   NodeRunCounts,
   nodeRunCountsLabel,
@@ -31,7 +32,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
 import { formatStepSpan } from '@/lib/formatStepSpan';
 import { shortRunId } from '@/lib/shortRunId';
-import { nodeStatusText, statusLabelText } from '@/lib/status-utils';
+import { nodeStateText, statusLabelText } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 import type { CanvasDirection, CanvasNode, StepKey } from '../../contracts';
 import { plainIssueMessage } from '../../inspector/issues';
@@ -301,8 +302,8 @@ function hostStatusLabel(run: NonNullable<CanvasNode['run']>) {
  * The status of the run of a node, for assistive technology: the border of
  * the card shows it. Its text is the translated status, or the text of the
  * host. A step that waits for an approval or an input also gets a Waiting
- * badge, and a skipped step says Skipped: its neutral border is the one of a
- * step that did not start.
+ * badge, a held step a badge that says so, and a skipped step says Skipped: its
+ * neutral border is the one of a step that did not start.
  */
 export function RunStatus({
   run,
@@ -323,7 +324,7 @@ export function RunStatus({
   const text = run.reused
     ? ts('Reused')
     : (hostStatusLabel(run) ??
-      ts(reuseFailed ? 'Reused, failed' : nodeStatusText(run.status)));
+      (reuseFailed ? ts('Reused, failed') : ts(...nodeStateText(run))));
   const waitingLabel = ts('Waiting');
   return (
     <>
@@ -346,7 +347,8 @@ export function RunStatus({
           {ts('Skipped')}
         </span>
       )}
-      {!noBadge && run.status === NodeStatus.Waiting && (
+      {!noBadge && <HoldBadge node={run} />}
+      {!noBadge && run.status === NodeStatus.Waiting && !run.hold && (
         <Badge
           variant="warning"
           size="sm"

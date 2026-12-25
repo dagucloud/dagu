@@ -31,6 +31,7 @@ import {
   runInputProvenance,
   type InputProvenance,
 } from '@/features/visual-editor/run/inputProvenance';
+import { HoldBadge } from '@/components/ui/hold-badge';
 import { ELAPSED_SLOT, useStepElapsed } from '@/hooks/useStepElapsed';
 import { formatStepSpan } from '@/lib/formatStepSpan';
 import { shortRunId } from '@/lib/shortRunId';
@@ -131,6 +132,7 @@ function StepTiming({
       </span>
     );
   }
+  if (node.hold) return <HoldBadge node={node} />;
   // An aborted step, such as one behind a failed step, says so in words; the
   // error of the node (for example 'upstream failed') is the tooltip.
   const aborted =

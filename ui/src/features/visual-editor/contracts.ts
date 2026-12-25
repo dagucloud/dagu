@@ -3,6 +3,7 @@
 
 import type { KeyboardEvent, ReactNode, Ref } from 'react';
 import type { components, Status } from '@/api/v1/schema';
+import type { StepHoldAction } from '@/features/dags/lib/stepStatusGate';
 import type { CliProvider } from '@/lib/cliProviders';
 import type { RepeatPolicyView } from '@/components/ui/repeat-summary';
 import type { JSONSchema } from '@/lib/schema-utils';
@@ -293,6 +294,8 @@ export interface StepRunState {
    * the run skipped without carrying outputs.
    */
   reuseFailed?: { runId: string };
+  /** A person keeps the step from starting. */
+  hold?: components['schemas']['StepHold'];
   /** The node runs of a step with nodes, by status. */
   nodeRuns?: components['schemas']['NodeRunCounts'];
 }
@@ -591,6 +594,7 @@ export type StepCommand =
   | { kind: 'openSubRun'; step: string; newTab?: boolean }
   | { kind: 'setStatus'; step: string }
   | { kind: 'retryStep'; step: string }
+  | { kind: 'changeHold'; step: string }
   | { kind: 'viewLogs'; step: string; stream?: 'stdout' | 'stderr' }
   /** 'Run step' of a node and of the step view: asks the host to run the step; the host confirms. */
   | { kind: 'runStep'; step: string }
@@ -673,6 +677,8 @@ export interface StepCommandGates {
   canRetry(step: string): boolean;
   retryDisabledReason?(step: string): string | undefined;
   canSetStatus(step: string): boolean;
+  /** Whether the step can be held or released now. */
+  holdAction?(step: string): StepHoldAction | undefined;
   hasSubRuns(step: string): boolean;
 }
 

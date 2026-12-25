@@ -6,6 +6,7 @@ import {
   Ban,
   CheckCircle2,
   Circle,
+  Hand,
   Loader2,
   MinusCircle,
   PauseCircle,
@@ -21,7 +22,7 @@ import { RepeatBadge } from '@/components/ui/repeat-badge';
 import { readRepeatPolicy } from '@/components/ui/repeat-summary';
 import { RetryCount } from '@/components/ui/retry-count';
 import { Spinner } from '@/components/ui/spinner';
-import { nodeStatusText } from '@/lib/status-utils';
+import { nodeStateText } from '@/lib/status-utils';
 import { statusClasses } from '@/lib/statusPalette';
 import { cn } from '@/lib/utils';
 import type { ApiNode } from '../contracts';
@@ -69,7 +70,7 @@ export function StepFactsLine({
 function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
   const { ts } = useI18n();
   const duration = useStepElapsed(node);
-  const Icon = ICONS[node.status] ?? Circle;
+  const Icon = node.hold ? Hand : (ICONS[node.status] ?? Circle);
   const exitCode = exitCodeOf(node);
   const repeat = useMemo(
     () => readRepeatPolicy(node.step.repeatPolicy),
@@ -92,7 +93,7 @@ function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
         ) : (
           <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         )}
-        {ts(nodeStatusText(node.status))}
+        {ts(...nodeStateText(node))}
       </span>
       {duration && (
         <span data-testid="ww-step-duration" className={ELAPSED_SLOT}>

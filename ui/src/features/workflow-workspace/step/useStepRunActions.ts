@@ -24,6 +24,8 @@ import { isSubDAGRun } from '@/features/dags/hooks/useStepLogQuery';
 import {
   canChangeStepStatus,
   canRetryStep,
+  stepHoldAction,
+  type StepHoldAction,
 } from '@/features/dags/lib/stepStatusGate';
 import type { FollowedStepRun } from '@/features/visual-editor/contracts';
 import { useEditorRunActions } from '@/features/visual-editor/run/useEditorRunActions';
@@ -57,6 +59,7 @@ export interface StepRunGates {
   setStatus: boolean;
   runStep: boolean;
   subRuns: boolean;
+  hold?: StepHoldAction;
   reason?: string;
 }
 
@@ -64,6 +67,8 @@ export interface StepRunActions {
   can(step: string): StepRunGates;
   /** StepRetryDialog */
   retryStep(step: string): void;
+  /** Holds the step, or releases it, as `can(step).hold` says. */
+  changeHold(step: string): Promise<void>;
   /** StatusUpdateModal -> PATCH -> run.applyNodeStatus -> run.refresh */
   setStatus(step: string): void;
   /**
@@ -297,6 +302,9 @@ export function useStepRunActions(
       const statusGate = canChangeStepStatus(details, node, {
         runDags: permissions.canRunDags,
       });
+      const hold = stepHoldAction(details, node, {
+        runDags: permissions.canRunDags,
+      });
       const retry = retryGate.ok && permissions.canRunDags;
       const setStatus = statusGate.ok && permissions.canRunDags;
       const reason =
@@ -308,6 +316,7 @@ export function useStepRunActions(
         setStatus,
         runStep,
         subRuns: allSubRunsOf(node).length > 0,
+        ...(hold ? { hold } : {}),
         ...(reason ? { reason } : {}),
       };
     },
@@ -461,6 +470,39 @@ export function useStepRunActions(
       await run.refresh();
     },
     [client, details, refreshHolder, remoteNode, run, showError, subRun, ts]
+  );
+
+  const changeHold = useCallback(
+    async (stepName: string) => {
+      const { hold } = can(stepName);
+      if (!details || !hold) return;
+      const sub = isSubDAGRun(details);
+      const { error } = await client.PUT(
+        '/dag-runs/{name}/{dagRunId}/steps/{stepName}/hold',
+        {
+          params: {
+            path: {
+              name: sub ? details.rootDAGRunName : details.name,
+              dagRunId: sub ? details.rootDAGRunId : details.dagRunId,
+              stepName,
+            },
+            query: { remoteNode },
+          },
+          body: {
+            hold: hold === 'hold',
+            ...(sub ? { subDAGRunId: details.dagRunId } : {}),
+          },
+        }
+      );
+      if (error) {
+        showError(
+          error.message || ts('Failed to change the hold'),
+          ts('Please try again or check the server connection.')
+        );
+      }
+      await refreshHolder();
+    },
+    [can, client, details, refreshHolder, remoteNode, showError, ts]
   );
 
   // The step view of the step is open: its columns can follow the run.
@@ -683,6 +725,7 @@ export function useStepRunActions(
   return {
     can,
     retryStep,
+    changeHold,
     setStatus,
     runStep,
     runUpstream,

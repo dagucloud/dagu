@@ -3,6 +3,7 @@ import {
   NodeStatusLabel,
   Status,
   StatusLabel,
+  type components,
 } from '@/api/v1/schema';
 
 const STATUS_LABEL_TEXT: Record<StatusLabel | NodeStatusLabel, string> = {
@@ -64,6 +65,23 @@ export function runStatusText(status: Status): string {
 export function nodeStatusText(status: NodeStatus): string {
   const label = NODE_STATUS_LABELS[status];
   return label ? statusLabelText(label) : 'Unknown';
+}
+
+/** Returns the English display text for a held step, which waits once the run reaches it. */
+export function holdText(status: NodeStatus): string {
+  return status === NodeStatus.Waiting ? 'On hold' : 'Hold set';
+}
+
+type NodeState = Pick<components['schemas']['Node'], 'status' | 'hold'>;
+
+/** Returns the English text, and its values, that tells the status of a step or who holds it. */
+export function nodeStateText({
+  status,
+  hold,
+}: NodeState): [text: string, values?: { name: string }] {
+  if (!hold) return [nodeStatusText(status)];
+  const text = holdText(status);
+  return hold.by ? [`${text} by {name}`, { name: hold.by }] : [text];
 }
 
 export function isActiveNodeStatus(status?: NodeStatus): boolean {

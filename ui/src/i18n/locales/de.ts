@@ -1991,6 +1991,16 @@ export const baseGerman = {
   'Retry: {step}': 'Wiederholen: {step}',
   'Retry this step?': 'Diesen Schritt wiederholen?',
   'Retrying...': 'Wird wiederholt …',
+  Hold: 'Anhalten',
+  Release: 'Freigeben',
+  'On hold': 'Angehalten',
+  'Hold set': 'Halt gesetzt',
+  'On hold by {name}': 'Angehalten von {name}',
+  'Hold set by {name}': 'Halt gesetzt von {name}',
+  'The step does not start until it is released. Other steps go on.':
+    'Der Schritt startet erst, wenn er freigegeben wird. Andere Schritte laufen weiter.',
+  'The step can start again.': 'Der Schritt kann wieder starten.',
+  'Failed to change the hold': 'Der Halt konnte nicht geändert werden',
   'Reuse previous output': 'Vorherige Ausgabe übernehmen',
   Revert: 'Zurücksetzen',
   'Revert to last saved version':

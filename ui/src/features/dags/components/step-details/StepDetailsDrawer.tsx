@@ -5,6 +5,7 @@ import { components } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { CompactCount } from '@/components/ui/compact-count';
 import { formatAbsoluteTime, formatElapsed } from '@/lib/dagRunTiming';
+import { holdText } from '@/lib/status-utils';
 import { ScrollText, X } from 'lucide-react';
 import React from 'react';
 import NodeStatusChip from '../common/NodeStatusChip';
@@ -229,7 +230,9 @@ export function StepDetailsDrawer({
             <div className="mt-1 text-xs text-muted-foreground">
               {renderedNode ? (
                 <NodeStatusChip status={renderedNode.status} size="sm">
-                  {renderedNode.statusLabel}
+                  {renderedNode.hold
+                    ? holdText(renderedNode.status)
+                    : renderedNode.statusLabel}
                 </NodeStatusChip>
               ) : (
                 <I18nText text={'Step definition'} />
