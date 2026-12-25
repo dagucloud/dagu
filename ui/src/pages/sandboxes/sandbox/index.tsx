@@ -258,6 +258,7 @@ function SandboxView({
     />
   );
 
+  let content: React.ReactNode;
   if (!sandbox && !session) {
     let body: React.ReactNode;
     if (!list.data && list.error) {
@@ -286,97 +287,104 @@ function SandboxView({
         />
       );
     }
-    return (
-      <div className="flex flex-col gap-4">
+    content = (
+      <>
         {back}
         {hostCheck}
         {body}
-        {dialogs}
-      </div>
+      </>
+    );
+  } else {
+    const rights = sandbox ? rightsOf(sandbox) : { stop: false, delete: false };
+    content = (
+      <>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-64 space-y-1">
+            {back}
+            <div className="flex flex-wrap items-center gap-2">
+              <Title className="break-all font-mono">{target.name}</Title>
+              {sandbox ? (
+                <>
+                  <StateBadge sandbox={sandbox} />
+                  {sandbox.kept && <KeptBadge />}
+                </>
+              ) : (
+                <Badge variant="info">{ts('Not created yet')}</Badge>
+              )}
+            </div>
+          </div>
+          {sandbox && (rights.stop || rights.delete) && (
+            <div className="flex flex-col items-start gap-1 sm:items-end">
+              <div className="flex gap-2">
+                {rights.stop && (
+                  <Button
+                    size="sm"
+                    disabled={live || sandbox.state !== SandboxState.running}
+                    aria-describedby={live ? actionsHint : undefined}
+                    onClick={() => setPending({ kind: 'stop', sandbox })}
+                  >
+                    <Square className="h-4 w-4" />
+                    {ts('Stop')}
+                  </Button>
+                )}
+                {rights.delete && (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={live}
+                    aria-describedby={live ? actionsHint : undefined}
+                    onClick={() => setPending({ kind: 'delete', sandbox })}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    {ts('Delete')}
+                  </Button>
+                )}
+              </div>
+              {live && (
+                <p id={actionsHint} className="text-xs text-muted-foreground">
+                  {ts('Close the terminal to stop or delete the sandbox.')}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+        {hostCheck}
+        {sandbox && (
+          <SandboxDetails
+            sandbox={sandbox}
+            namespacesOn={namespacesOn}
+            remoteNode={remoteNode}
+          />
+        )}
+        <TerminalSection
+          target={target}
+          sandbox={sandbox}
+          remoteNode={remoteNode}
+          shell={shell}
+          session={session}
+          onOpen={() => openTerminal(sandbox?.image ?? session?.image ?? '')}
+          onRetry={() =>
+            setDialog({
+              name: target.name,
+              namespace: target.namespace,
+              image: session?.image ?? '',
+            })
+          }
+          onOutput={onOutput}
+          onEnd={onEnd}
+        />
+        {sandbox && !sandbox.deletedNamespaceId && (
+          <SandboxYAML sandbox={sandbox} namespace={target.namespace} />
+        )}
+      </>
     );
   }
 
-  const rights = sandbox ? rightsOf(sandbox) : { stop: false, delete: false };
+  // The dialogs keep their place whichever content shows: an open one keeps
+  // what the person typed when the sandbox appears or goes.
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 basis-64 space-y-1">
-          {back}
-          <div className="flex flex-wrap items-center gap-2">
-            <Title className="break-all font-mono">{target.name}</Title>
-            {sandbox ? (
-              <>
-                <StateBadge sandbox={sandbox} />
-                {sandbox.kept && <KeptBadge />}
-              </>
-            ) : (
-              <Badge variant="info">{ts('Not created yet')}</Badge>
-            )}
-          </div>
-        </div>
-        {sandbox && (rights.stop || rights.delete) && (
-          <div className="flex flex-col items-start gap-1 sm:items-end">
-            <div className="flex gap-2">
-              {rights.stop && (
-                <Button
-                  size="sm"
-                  disabled={live || sandbox.state !== SandboxState.running}
-                  aria-describedby={live ? actionsHint : undefined}
-                  onClick={() => setPending({ kind: 'stop', sandbox })}
-                >
-                  <Square className="h-4 w-4" />
-                  {ts('Stop')}
-                </Button>
-              )}
-              {rights.delete && (
-                <Button
-                  size="sm"
-                  variant="destructive"
-                  disabled={live}
-                  aria-describedby={live ? actionsHint : undefined}
-                  onClick={() => setPending({ kind: 'delete', sandbox })}
-                >
-                  <Trash2 className="h-4 w-4" />
-                  {ts('Delete')}
-                </Button>
-              )}
-            </div>
-            {live && (
-              <p id={actionsHint} className="text-xs text-muted-foreground">
-                {ts('Close the terminal to stop or delete the sandbox.')}
-              </p>
-            )}
-          </div>
-        )}
-      </div>
-      {hostCheck}
-      {sandbox && (
-        <SandboxDetails
-          sandbox={sandbox}
-          namespacesOn={namespacesOn}
-          remoteNode={remoteNode}
-        />
-      )}
-      <TerminalSection
-        target={target}
-        sandbox={sandbox}
-        remoteNode={remoteNode}
-        shell={shell}
-        session={session}
-        onOpen={() => openTerminal(sandbox?.image ?? session?.image ?? '')}
-        onRetry={() =>
-          setDialog({
-            name: target.name,
-            namespace: target.namespace,
-            image: session?.image ?? '',
-          })
-        }
-        onOutput={onOutput}
-        onEnd={onEnd}
-      />
-      {sandbox && !sandbox.deletedNamespaceId && (
-        <SandboxYAML sandbox={sandbox} namespace={target.namespace} />
-      )}
+      {content}
       {dialogs}
     </div>
   );

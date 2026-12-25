@@ -477,6 +477,31 @@ describe('SandboxPage', () => {
     );
   });
 
+  // A step may make the sandbox while the person fills in the dialog.
+  it('keeps what the dialog holds when the sandbox appears', async () => {
+    const server = answer([]);
+    renderPage('/sandboxes/dev');
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Create sandbox dev' })
+    );
+    await userEvent.type(
+      within(
+        screen.getByRole('dialog', { name: 'New sandbox' })
+      ).getByLabelText('Image'),
+      'alpine:3'
+    );
+    server.set([sandbox('dev')]);
+    await act(() => server.mutate());
+
+    expect(screen.getByText('Stopped')).toBeVisible();
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    expect(within(dialog).getByLabelText('Image')).toHaveValue('alpine:3');
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(
+      'A sandbox of this name exists.'
+    );
+  });
+
   it('shows a sandbox of a deleted namespace without a shell or YAML', () => {
     const deletedNamespaceId = '0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d';
     answer([
