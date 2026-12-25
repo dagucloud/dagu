@@ -572,6 +572,7 @@ function NodeStatusTableRow({
       open={showDialog}
       onOpenChange={setShowDialog}
       dagRun={dagRun}
+      rootRunning={rootRunning}
       stepName={node.step.name}
       failureId={node.failureId}
       refusal={retryGate.reason}
