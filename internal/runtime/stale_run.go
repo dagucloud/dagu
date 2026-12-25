@@ -101,10 +101,13 @@ func markActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt t
 			continue
 		}
 		switch node.Status {
-		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
+		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
 			node.Status = ir.NodeFailed
 			node.FinishedAt = finishedAtFormatted
 			node.Error = reason
+		case ir.NodeOnHold:
+			// The step never started, so it did not fail.
+			node.Status = ir.NodeAborted
 		case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
 			// Leave terminal nodes unchanged when failing the enclosing run.
 		}
