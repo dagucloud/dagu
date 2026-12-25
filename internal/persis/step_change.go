@@ -117,7 +117,7 @@ func isAnswered(ctx context.Context, attempt dagrun.Attempt, cmd dagrun.Command)
 }
 
 // StepCommand returns the command that decides the execution of a step that target
-// names, or that gives it a message.
+// names, or that gives it a message or an answer.
 type StepCommand func(target dagrun.Target) (dagrun.Command, error)
 
 // DecideStep applies the command of newCommand to step as ChangeStep does with c,

@@ -26,7 +26,8 @@ const (
 	commandRerun = "rerun"
 	// commandSettle decides a step that waits for a person.
 	commandSettle = "settle"
-	// commandDeliver gives a message to a chat step that waits for one.
+	// commandDeliver gives a message to a chat step, or an answer to an agent
+	// session, that waits for one.
 	commandDeliver = "deliver"
 )
 
@@ -95,6 +96,7 @@ type Command struct {
 	RerunOptions
 	Decision *Decision       `json:"decision,omitempty"`
 	Message  *ir.ChatMessage `json:"message,omitempty"`
+	Answer   *AgentAnswer    `json:"answer,omitempty"`
 	Actor    string          `json:"actor,omitempty"`
 	At       time.Time       `json:"at"`
 }
@@ -107,7 +109,7 @@ type Target struct {
 	Path []RetryHop `json:"path,omitempty"`
 	Step string     `json:"step"`
 	// Failure is the ir.FailureID of the failure to retry, or of the execution
-	// that waits for the decision or the message.
+	// that waits for the decision, the message, or the answer.
 	Failure string `json:"failure,omitempty"`
 }
 
@@ -163,6 +165,11 @@ func NewMessageCommand(target Target, message ir.ChatMessage, at time.Time) (Com
 	return newCommand(Command{Op: commandDeliver, Target: target, Message: &message, Actor: message.By, At: at})
 }
 
+// NewAnswerCommand returns a command that gives answer to a waiting agent session.
+func NewAnswerCommand(target Target, answer AgentAnswer, actor string, at time.Time) (Command, error) {
+	return newCommand(Command{Op: commandDeliver, Target: target, Answer: &answer, Actor: actor, At: at})
+}
+
 func newCommand(cmd Command) (Command, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -192,9 +199,10 @@ func (c Command) Settles() bool {
 	return c.Op == commandSettle && c.Decision != nil
 }
 
-// Delivers reports whether the command gives a message to a chat step.
+// Delivers reports whether the command gives a message to a chat step, or an answer
+// to an agent session.
 func (c Command) Delivers() bool {
-	return c.Op == commandDeliver && c.Message != nil
+	return c.Op == commandDeliver && (c.Message != nil || c.Answer != nil)
 }
 
 // ChangesWaiting reports whether the command can change a step of a run that waits.

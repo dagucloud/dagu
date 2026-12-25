@@ -29,6 +29,9 @@ const (
 	// OutcomeChatEnded ends the chat of a chat step. The step succeeds, or waits
 	// for its approval.
 	OutcomeChatEnded Outcome = "chat_ended"
+	// OutcomeSessionRestarted runs a waiting step again from its start, in a new
+	// generation of its agent session.
+	OutcomeSessionRestarted Outcome = "session_restarted"
 )
 
 // Decision is what a person decides about a step that waits for them.
@@ -55,8 +58,8 @@ func refuseDecision(format string, args ...any) error {
 	return DecisionRefusal(fmt.Sprintf(format, args...))
 }
 
-// Decide applies the decision or the message of c to its step in status and
-// returns the steps that it changed. A DecisionRefusal, or any other error,
+// Decide applies the decision, the message, or the answer of c to its step in status
+// and returns the steps that it changed. A DecisionRefusal, or any other error,
 // changes nothing.
 func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 	node := nodeByStepName(status.Nodes, c.Target.Step)
@@ -64,6 +67,9 @@ func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 		return nil, refuseDecision("step %s does not exist", c.Target.Step)
 	}
 	if c.Delivers() {
+		if c.Answer != nil {
+			return []*ir.Node{node}, AnswerAgent(node, *c.Answer, c.Actor, c.At)
+		}
 		return []*ir.Node{node}, SendChatMessage(node, *c.Message)
 	}
 	if err := c.Decision.check(node); err != nil {
@@ -85,6 +91,8 @@ func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 		return c.pushBack(status, node)
 	case OutcomeChatEnded:
 		return []*ir.Node{node}, EndChat(node, by, byID, c.At)
+	case OutcomeSessionRestarted:
+		return []*ir.Node{node}, RestartAgentSession(node, c.At)
 	}
 	return []*ir.Node{node}, nil
 }
@@ -113,6 +121,11 @@ func (d Decision) check(node *ir.Node) error {
 	switch {
 	case d.Outcome == OutcomeChatEnded:
 		return CheckChatEnd(node)
+	case d.Outcome == OutcomeSessionRestarted:
+		if node.Status != ir.NodeWaiting {
+			return refuseDecision("step %s is not waiting (status: %s)", name, node.Status)
+		}
+		return nil
 	case node.Status != ir.NodeWaiting:
 		return refuseDecision("step %s is not waiting for approval (status: %s)", name, node.Status)
 	case task && (d.Outcome == OutcomeApproved || d.Outcome == OutcomeRejected):
