@@ -43,7 +43,12 @@ import {
   linkedNamespace,
   NAMESPACE_PARAM,
 } from '@/lib/namespace';
-import { type ShellAccess, useSandboxRights, useShellAccess } from '../access';
+import {
+  type ShellAccess,
+  useHostSupported,
+  useSandboxRights,
+  useShellAccess,
+} from '../access';
 import { CopyableBlock } from '../CopyableBlock';
 import { HostCheck } from '../HostCheck';
 import { HostLoadError } from '../HostLoadError';
@@ -196,7 +201,8 @@ function SandboxView({
   const check = useQuery('/sandboxes/check', query, retry);
   const sandboxes = list.data?.sandboxes ?? [];
   const sandbox = sandboxes.find((item) => isSandboxOf(item, target));
-  const unsupported = check.data?.supported === false;
+  const unsupported =
+    useHostSupported(remoteNode, check.data?.supported) === false;
   // No shell opens in a sandbox of a namespace that the server does not
   // hold, none for a name that no sandbox can have, which an address may
   // hold, and none on a host where Dagu never starts a sandbox.

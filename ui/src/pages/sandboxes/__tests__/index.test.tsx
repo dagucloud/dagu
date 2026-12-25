@@ -25,6 +25,7 @@ vi.mock('@/hooks/api', () => ({ useQuery: vi.fn(), useClient: vi.fn() }));
 const session = vi.hoisted(() => ({
   role: 'admin' as string,
   terminalEnabled: true,
+  sandboxSupported: true,
   runDags: true,
 }));
 vi.mock('@/contexts/AuthContext', () => ({
@@ -35,6 +36,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({
     authMode: 'builtin',
     terminalEnabled: session.terminalEnabled,
+    sandboxSupported: session.sandboxSupported,
     permissions: { runDags: session.runDags },
   }),
 }));
@@ -194,6 +196,7 @@ describe('SandboxesPage', () => {
     useClientMock.mockReset();
     session.role = UserRole.admin;
     session.terminalEnabled = true;
+    session.sandboxSupported = true;
     session.runDags = true;
   });
 
@@ -269,47 +272,68 @@ describe('SandboxesPage', () => {
     ).toHaveLength(1);
   });
 
-  it('offers neither a new sandbox nor a first one where none ever runs', () => {
-    answer(
-      [],
-      [
-        {
-          what: 'Sandboxes do not run on windows.',
-          fix: 'Run the sandboxed steps on Linux, or on a Mac with Apple silicon.',
-        },
-      ],
-      false
-    );
-    renderPage();
+  describe('where Dagu never starts a sandbox', () => {
+    const windows: SandboxHostNeed[] = [
+      {
+        what: 'Sandboxes do not run on Windows.',
+        fix: 'Run the sandboxed steps on Linux, or on a Mac with Apple silicon.',
+      },
+    ];
 
-    const check = screen.getByRole('region', {
-      name: 'This host cannot run a sandbox',
+    it('says why, and offers neither a new sandbox nor a first one', () => {
+      session.sandboxSupported = false;
+      answer([], windows, false);
+      renderPage();
+
+      const check = screen.getByRole('region', {
+        name: 'This host cannot run a sandbox',
+      });
+      expect(
+        within(check).getByText('Each sandboxed step fails here.')
+      ).toBeVisible();
+      expect(
+        within(check).getByText('Sandboxes do not run on Windows.')
+      ).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+      expect(screen.queryByText('No sandboxes yet')).toBeNull();
     });
-    expect(
-      within(check).getByText('Each sandboxed step fails here.')
-    ).toBeVisible();
-    expect(
-      within(check).getByText('Sandboxes do not run on windows.')
-    ).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
-    expect(screen.queryByText('No sandboxes yet')).toBeNull();
+
+    // The host of a remote node is not that of this server.
+    it('offers nothing on a remote node whose check says so', () => {
+      answer([], windows, false);
+      renderPage('edge-1');
+
+      expect(screen.getByText('Each sandboxed step fails here.')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+      expect(screen.queryByText('No sandboxes yet')).toBeNull();
+    });
   });
 
-  // Until the check answers, the page cannot tell whether a sandbox ever
-  // runs on the host.
-  it('offers a new sandbox and a first one once the host check answers', () => {
-    useQueryMock.mockImplementation((path: string) =>
-      path === '/sandboxes'
-        ? { data: { sandboxes: [] }, mutate: vi.fn() }
-        : { data: undefined, mutate: vi.fn() }
-    );
-    renderPage();
-    expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
-    expect(screen.queryByText('No sandboxes yet')).toBeNull();
+  // The page config tells whether a sandbox ever runs on the host of this
+  // server. For a remote node, the page cannot tell it until the check of
+  // that node answers.
+  it('waits for the check of a remote node before it offers a sandbox', () => {
+    const pending = { data: undefined, mutate: vi.fn() };
+    const failed = { error: new Error('check failed'), mutate: vi.fn() };
+    for (const check of [pending, failed]) {
+      useQueryMock.mockImplementation((path: string) =>
+        path === '/sandboxes'
+          ? { data: { sandboxes: [] }, mutate: vi.fn() }
+          : check
+      );
+      renderPage('edge-1');
+      expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+      expect(screen.queryByText('No sandboxes yet')).toBeNull();
+      cleanup();
 
-    cleanup();
+      renderPage();
+      expect(screen.getByRole('button', { name: 'New sandbox' })).toBeVisible();
+      expect(screen.getByText('No sandboxes yet')).toBeVisible();
+      cleanup();
+    }
+
     answer([]);
-    renderPage();
+    renderPage('edge-1');
     expect(screen.getByRole('button', { name: 'New sandbox' })).toBeVisible();
     expect(screen.getByText('No sandboxes yet')).toBeVisible();
   });

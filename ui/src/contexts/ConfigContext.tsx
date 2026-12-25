@@ -84,6 +84,12 @@ export type Config = {
   connectionsEnabled?: boolean;
   /** Whether the server's experimental_namespaces switch is on. */
   namespacesEnabled?: boolean;
+  /**
+   * Whether Dagu can start a sandbox on the host of this server, where the
+   * terminal of a sandbox opens. False where nothing that the host adds
+   * helps, as on Windows.
+   */
+  sandboxSupported?: boolean;
   updateAvailable: boolean;
   latestVersion: string;
   upgradeCommand: string;

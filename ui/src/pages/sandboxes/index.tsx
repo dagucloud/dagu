@@ -45,7 +45,11 @@ import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
 import { getQueryErrorMessage } from '@/lib/queryErrors';
-import { type SandboxRights, useSandboxRights } from './access';
+import {
+  type SandboxRights,
+  useHostSupported,
+  useSandboxRights,
+} from './access';
 import { CopyableBlock } from './CopyableBlock';
 import { HostCheck } from './HostCheck';
 import { HostLoadError } from './HostLoadError';
@@ -122,9 +126,7 @@ export default function SandboxesPage(): React.ReactElement {
   // A new sandbox goes to the server unless its check says it cannot run
   // one, also while the check runs.
   const serverUnable = !!check.error || (check.data?.missing.length ?? 0) > 0;
-  // What the host can do is known once the check answered or failed.
-  const checked = !!check.data || !!check.error;
-  const unsupported = check.data?.supported === false;
+  const supported = useHostSupported(remoteNode, check.data?.supported);
 
   const refresh = async () => {
     setReads((count) => count + 1);
@@ -161,10 +163,13 @@ export default function SandboxesPage(): React.ReactElement {
         onRetry={() => void list.mutate()}
       />
     );
-  } else if (!list.data || (sandboxes.length === 0 && !checked)) {
+  } else if (
+    !list.data ||
+    (sandboxes.length === 0 && supported === undefined && !check.error)
+  ) {
     content = <PageLoading />;
   } else if (sandboxes.length === 0) {
-    content = unsupported ? null : <FirstSandbox />;
+    content = supported ? <FirstSandbox /> : null;
   } else {
     content = (
       <SandboxTable namespacesOn={namespacesOn}>
@@ -191,7 +196,7 @@ export default function SandboxesPage(): React.ReactElement {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {isAdmin && checked && !unsupported && (
+          {isAdmin && supported && (
             <Button
               size="sm"
               variant="primary"
@@ -211,7 +216,7 @@ export default function SandboxesPage(): React.ReactElement {
       </div>
       <HostCheck
         missing={check.data?.missing ?? []}
-        unsupported={unsupported}
+        unsupported={supported === false}
         error={check.error}
         onRetry={() => void check.mutate()}
         host={workers.length > 0 ? hosts[0] : undefined}

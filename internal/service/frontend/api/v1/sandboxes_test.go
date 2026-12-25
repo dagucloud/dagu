@@ -109,6 +109,8 @@ func (h *fakeSandboxHost) OpenShell(context.Context, namespace.Namespace, string
 	return nil, errors.New("the test opens no shell")
 }
 
+func (h *fakeSandboxHost) Unsupported() error { return nil }
+
 func listedSandboxes(t *testing.T, server test.Server, token string) []api.Sandbox {
 	t.Helper()
 	resp := server.Client().Get("/api/v1/sandboxes").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
@@ -215,18 +217,42 @@ func TestSandboxes_Unsupported(t *testing.T) {
 	fix := "Run the sandboxed steps on Linux, or on a Mac with Apple silicon."
 	assert.Equal(t, api.CheckSandboxHost200JSONResponse{
 		Supported: false,
-		Missing:   []api.SandboxHostNeed{{What: "Sandboxes do not run on this operating system.", Fix: &fix}},
+		Missing:   []api.SandboxHostNeed{{What: "Sandboxes do not run on windows.", Fix: &fix}},
 	}, resp)
 }
 
 // unsupportedHost is a host where this Dagu never starts a sandbox.
 type unsupportedHost struct{ *fakeSandboxHost }
 
-func (unsupportedHost) Check(context.Context) error {
-	return &sandbox.HostError{Unsupported: true, Missing: []sandbox.Need{{
-		What: "Sandboxes do not run on this operating system.",
-		Fix:  "Run the sandboxed steps on Linux, or on a Mac with Apple silicon.",
-	}}}
+// errUnsupportedHost is what an unsupportedHost says.
+var errUnsupportedHost = &sandbox.HostError{Unsupported: true, Missing: []sandbox.Need{{
+	What: "Sandboxes do not run on windows.",
+	Fix:  "Run the sandboxed steps on Linux, or on a Mac with Apple silicon.",
+}}}
+
+func (unsupportedHost) Check(context.Context) error { return errUnsupportedHost }
+
+func (unsupportedHost) Unsupported() error { return errUnsupportedHost }
+
+// The page tells the UI whether Dagu starts a sandbox on the host of the
+// server, where the terminal of a sandbox opens.
+func TestSandboxes_SupportInPage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		host frontend.SandboxHost
+		want string
+	}{
+		{"Supported", newFakeSandboxHost(), `sandboxSupported: "true" === "true"`},
+		{"Unsupported", &unsupportedHost{fakeSandboxHost: newFakeSandboxHost()}, `sandboxSupported: "false" === "true"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := setupBuiltinAuthServerWith(t, test.WithServerOptions(frontend.WithSandboxHost(tc.host)))
+			resp := server.Client().Get("/").ExpectStatus(http.StatusOK).Send(t)
+			assert.Contains(t, resp.Body, tc.want)
+		})
+	}
 }
 
 // While namespaces are off, a caller whose access covers some workspaces

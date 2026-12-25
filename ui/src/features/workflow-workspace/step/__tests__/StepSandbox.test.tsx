@@ -13,12 +13,15 @@ import { node } from '../../data/__tests__/fixtures';
 import { StepSandbox } from '../StepSandbox';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn() }));
-const session = vi.hoisted(() => ({ admin: true }));
+const session = vi.hoisted(() => ({ admin: true, sandboxSupported: true }));
 vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => session.admin,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
-  useConfig: () => ({ terminalEnabled: true }),
+  useConfig: () => ({
+    terminalEnabled: true,
+    sandboxSupported: session.sandboxSupported,
+  }),
 }));
 vi.mock('@/contexts/NamespaceContext', () => ({
   useRequestNamespace: () => 'payments',
@@ -88,6 +91,7 @@ function renderSandbox(
 describe('StepSandbox', () => {
   beforeEach(() => {
     session.admin = true;
+    session.sandboxSupported = true;
     useQueryMock.mockClear();
     serveHosts();
   });
@@ -222,6 +226,31 @@ describe('StepSandbox', () => {
         'dagu sandbox shell --namespace payments --image node:26 dev'
       )
     ).toHaveLength(2);
+  });
+
+  // The sandbox of a run on a worker is on the host of the worker, which
+  // this one does not change.
+  it('offers no sandbox on the host of this server where none ever runs', () => {
+    session.sandboxSupported = false;
+    renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness);
+    expect(screen.getByRole('region', { name: 'Sandbox' })).toBeVisible();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText(/dagu sandbox shell/)).toBeNull();
+
+    renderSandbox(
+      { name: 'dev', image: 'node:26' },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'local',
+      'gpu-1'
+    );
+    expect(
+      screen.getByRole('link', { name: 'Open the sandbox to sign in' })
+    ).toHaveAttribute(
+      'href',
+      '/sandboxes/dev?remoteNode=local&host=host-of-gpu&namespace=payments'
+    );
   });
 
   it('offers no sandbox for a step that succeeded, ran no harness, or to another user', () => {

@@ -1006,6 +1006,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	srv.funcsConfig.APIBasePath = srv.config.Server.APIBasePath
 	if srv.sandboxesOn() {
 		apiOpts = append(apiOpts, apiv1.WithSandboxHost(srv.sandboxHost))
+		srv.funcsConfig.SandboxSupported = srv.sandboxHost.Unsupported() == nil
 		if workers := srv.workerSandboxes(); workers != nil {
 			apiOpts = append(apiOpts, apiv1.WithWorkerSandboxes(workers))
 		}

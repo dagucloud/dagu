@@ -1,7 +1,14 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import React from 'react';
 import userEvent from '@/test/userEvent';
 import {
@@ -72,6 +79,7 @@ vi.mock('@/contexts/UserPreference', () => ({
 const session = vi.hoisted(() => ({
   role: 'admin' as string,
   terminalEnabled: true,
+  sandboxSupported: true,
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { username: 'alice', role: session.role } }),
@@ -82,6 +90,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
     basePath: '',
     authMode: 'builtin',
     terminalEnabled: session.terminalEnabled,
+    sandboxSupported: session.sandboxSupported,
     permissions: { runDags: true },
   }),
 }));
@@ -90,6 +99,7 @@ const useQueryMock = useQuery as unknown as ReturnType<typeof vi.fn>;
 const useClientMock = useClient as unknown as ReturnType<typeof vi.fn>;
 
 type Sandbox = components['schemas']['Sandbox'];
+type SandboxHostCheck = components['schemas']['SandboxHostCheck'];
 
 function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
   return {
@@ -183,13 +193,18 @@ function namespacesAnswer(
 // stops and deletes them. A change of them shows once a page reads them
 // again with mutate, or puts what it read with mutate. With node, only
 // that node lists them. The client also answers the namespaces of each
-// node, for the tree of the app.
+// node, for the tree of the app, and check is the check of the host.
 function answer(
   sandboxes: Sandbox[],
   {
     node,
     namespaces = { local: ['default', 'team'] },
-  }: { node?: string; namespaces?: Record<string, string[]> } = {}
+    check = { supported: true, missing: [] },
+  }: {
+    node?: string;
+    namespaces?: Record<string, string[]>;
+    check?: SandboxHostCheck;
+  } = {}
 ) {
   const server = { sandboxes, rerenders: new Set<() => void>() };
   const read = (request?: NodeRequest) => ({
@@ -206,7 +221,7 @@ function answer(
   useQueryMock.mockImplementation((path: string, request?: NodeRequest) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
     if (path !== '/sandboxes') {
-      return { data: { missing: [] }, mutate: vi.fn() };
+      return { data: check, mutate: vi.fn() };
     }
     server.rerenders.add(rerender);
     return { data: read(request), mutate };
@@ -442,6 +457,7 @@ describe('SandboxPage', () => {
     showToast.mockReset();
     session.role = UserRole.admin;
     session.terminalEnabled = true;
+    session.sandboxSupported = true;
   });
 
   afterEach(() => {
@@ -848,6 +864,34 @@ describe('SandboxPage', () => {
       expect(sockets).toEqual([]);
     }
   );
+
+  // A sandbox that another build of Dagu made in the same data directory is
+  // listed there, and a person can still stop and delete it.
+  it('offers no terminal, sandbox, or YAML where none ever runs', () => {
+    session.sandboxSupported = false;
+    answer([sandbox('dev')], {
+      check: {
+        supported: false,
+        missing: [{ what: 'Sandboxes do not run on Windows.' }],
+      },
+    });
+    const sockets = recordSockets();
+    renderPage('/sandboxes/dev');
+
+    expect(screen.getByText('Each sandboxed step fails here.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
+    expect(screen.queryByRole('region', { name: 'Terminal' })).toBeNull();
+    expect(screen.queryByText(/sandbox: \{/)).toBeNull();
+    cleanup();
+
+    renderPage('/sandboxes/other');
+    expect(
+      screen.getByRole('heading', { name: 'No sandbox named other' })
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Create/ })).toBeNull();
+    expect(screen.queryByText(/dagu sandbox shell/)).toBeNull();
+    expect(sockets).toEqual([]);
+  });
 
   // Only an admin makes a sandbox or opens a shell in one (Spec 117).
   it('opens no terminal for a user who is not an admin', () => {

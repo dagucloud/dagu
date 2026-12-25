@@ -16,6 +16,9 @@ import (
 type SandboxHost interface {
 	apiv1.ServerSandboxHost
 	terminal.Sandboxes
+	// Unsupported returns an error when Dagu never starts a sandbox on this
+	// host, whatever the host adds, and nil otherwise.
+	Unsupported() error
 }
 
 // WithSandboxHost sets the host whose sandboxes the server serves. Without
