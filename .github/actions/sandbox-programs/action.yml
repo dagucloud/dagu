@@ -1,0 +1,29 @@
+name: Build the programs of sandboxes
+description: >-
+  Writes the programs of sandboxes that the archives of a release carry, and
+  the flags of the linker that pin their digests, to .local/sandbox, which
+  .goreleaser.yaml reads (scripts/packaging/sandbox-programs.sh), with the
+  helper of sandbox VMs that the workflow sandbox-vm-helper.yaml uploaded.
+  It also downloads the source code of the guest kernel and mke2fs of the
+  VM, which the release offers beside the archives, as their GPL asks.
+  Callers check out the release and set up Go first.
+
+runs:
+  using: composite
+  steps:
+    - name: Download the helper of sandbox VMs
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: sandbox-vm-helper
+        path: ${{ runner.temp }}/sandbox-vm-helper
+
+    - name: Build the programs of sandboxes
+      shell: bash
+      env:
+        DAGU_SANDBOX_VM_HELPER: ${{ runner.temp }}/sandbox-vm-helper/dagu-sandbox-vm
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        sh scripts/packaging/sandbox-programs.sh .local/sandbox linux_amd64 linux_arm64 darwin_arm64
+        sums=$(sha256sum internal/sandbox/vm/kernel/SHA256SUMS | cut -d ' ' -f 1)
+        gh release download sandbox-vm --repo "$GITHUB_REPOSITORY" --pattern "source-$sums.tar" \
+          --output .local/sandbox/dagu-sandbox-vm-source.tar

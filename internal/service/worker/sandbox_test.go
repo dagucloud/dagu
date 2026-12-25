@@ -147,7 +147,7 @@ func TestHandleSandboxedTaskWithoutNamespaceName(t *testing.T) {
 	err := handler.Handle(config.WithConfig(context.Background(), cfg), &coordinatorv1.Task{
 		Operation:    coordinatorv1.Operation_OPERATION_START,
 		Target:       "build",
-		Definition:   fmt.Sprintf("type: chain\nsteps:\n  - name: host\n    run: \"true\"\n  - name: boxed\n    sandbox: {image: alpine}\n    run: touch %q\n", marker),
+		Definition:   fmt.Sprintf("type: chain\nsteps:\n  - name: host\n    run: echo host\n  - name: boxed\n    sandbox: {image: alpine}\n    run: touch %q\n", marker),
 		DagRunId:     "run-1",
 		RootDagRunId: "run-1",
 		AttemptId:    "attempt-1",

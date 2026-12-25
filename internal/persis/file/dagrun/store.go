@@ -690,10 +690,7 @@ func (store *Store) listRoot(_ context.Context, include string) ([]DataRoot, err
 		if include != "" && dir != include {
 			continue
 		}
-		if fileutil.IsDir(filepath.Join(store.baseDir, dir)) {
-			root := store.dataRoot(dir)
-			roots = append(roots, root)
-		}
+		roots = append(roots, store.dataRoot(dir))
 	}
 
 	return roots, nil

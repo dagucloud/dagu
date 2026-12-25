@@ -21,6 +21,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
@@ -53,7 +55,9 @@ const (
 
 // Config describes a sandbox to start.
 type Config struct {
-	Programs Programs
+	// Programs are the programs that the VM runs, which the caller checked,
+	// and which stay open until Start returns.
+	Programs *Opened
 	// Dir is the folder of the sandbox. It keeps the disk of the sandbox,
 	// which keeps what the sandbox writes to its files, from one start to
 	// the next.
@@ -189,10 +193,13 @@ func start(ctx context.Context, cfg Config, d disk) (*Sandbox, error) {
 // sandbox by their names in its working folder, since their paths may be
 // too long for a socket.
 func (s *Sandbox) launch() error {
-	p := s.cfg.Programs
-	cmd := exec.Command(p.Helper(), //nolint:gosec // the helper of this release, verified
-		"--kernel", p.Kernel(),
-		"--initrd", p.Initrd(),
+	paths, err := s.cfg.Programs.Paths()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(paths[0], //nolint:gosec // the helper of this release, verified
+		"--kernel", paths[1],
+		"--initrd", paths[2],
 		"--root", s.cfg.RootFS,
 		"--disk", s.disk.path,
 		"--cpus", strconv.Itoa(min(s.cfg.CPUs, runtime.NumCPU())),
@@ -515,4 +522,44 @@ func (s *Sandbox) Done() <-chan struct{} { return s.done }
 func (s *Sandbox) Err() error {
 	<-s.done
 	return s.err
+}
+
+// Paths returns the paths that name the opened helper, kernel, and RAM
+// disk by their inodes, in that order. Start runs these paths, which reach
+// no file once an upgrade replaced the opened one, so that a VM never runs
+// programs of another release.
+func (o *Opened) Paths() ([]string, error) {
+	paths := make([]string, 0, len(o.files))
+	for _, f := range o.files {
+		path, err := inodePath(f.File)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	return paths, nil
+}
+
+// inodePath returns the path that names the opened file f by its inode,
+// /.vol/<device>/<inode>. It reaches no file once another one replaced f
+// at its path.
+func inodePath(f *os.File) (string, error) {
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return "", fmt.Errorf("stat %s: %w", f.Name(), err)
+	}
+	path := fmt.Sprintf("/.vol/%d/%d", st.Dev, st.Ino)
+	if names(path, st) {
+		return path, nil
+	}
+	if !names(f.Name(), st) {
+		return "", fmt.Errorf("%s was replaced while the sandbox started", f.Name())
+	}
+	return "", fmt.Errorf("the volume of %s does not reach its files by their inodes, as APFS does", f.Name())
+}
+
+// names reports whether path names the file whose status is st.
+func names(path string, st unix.Stat_t) bool {
+	var at unix.Stat_t
+	return unix.Stat(path, &at) == nil && at.Dev == st.Dev && at.Ino == st.Ino
 }

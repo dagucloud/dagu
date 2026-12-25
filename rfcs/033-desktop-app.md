@@ -122,10 +122,11 @@ dismisses the error.
   standby. While the schedules are paused, the menu bar icon carries a
   pause badge.
   In the order of Docker Desktop's menu, it then has Open Dagu; Settings
-  and Troubleshoot (Show Logs, Open Data Folder); the runs below; Check
-  for Updates, Pause or Resume Schedules and Quit Dagu Desktop. Retry
-  shows only while the service keeps failing. On macOS, the main actions
-  have icons in the colors of the menu.
+  and Troubleshoot (Show Logs, Open Data Folder); the runs below; the
+  app's version, Check for Updates, Pause or Resume Schedules and Quit
+  Dagu Desktop. Retry shows only while the service keeps failing. On
+  macOS, the main actions have icons in the colors of the menu, and the
+  app menu has About Dagu Desktop, which shows the version too.
 - While Dagu runs, the tray menu lists the runs that need the user, each
   list with its count in the tooltip: Waiting for Approval, and Failed Runs
   with the latest run of each DAG whose latest run in the last 24 hours
