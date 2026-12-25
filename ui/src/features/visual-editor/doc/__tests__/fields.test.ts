@@ -99,6 +99,27 @@ describe('opSetStepField', () => {
     );
   });
 
+  it('keeps the comment of each list entry that stays', () => {
+    const input = [
+      'steps:',
+      '  - name: a',
+      '    run: x',
+      '    depends: # order matters',
+      '      - b # first',
+      '      - c # second',
+      '',
+    ].join('\n');
+    const out = textOf(
+      input,
+      setField(input, 'steps[0]', ['depends'], ['c', 'd'])
+    );
+    expect(out).toBe(
+      input
+        .replace('      - b # first\n', '')
+        .replace('      - c # second\n', '      - c # second\n      - d\n')
+    );
+  });
+
   it('replaces a string with a block string', () => {
     const out = textOf(
       yamlArraySteps,
