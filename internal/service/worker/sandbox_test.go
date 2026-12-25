@@ -57,26 +57,43 @@ func TestWorkerReportsSandboxes(t *testing.T) {
 }
 
 // A host that cannot start a sandbox is no fault of a worker whose DAGs use
-// none, so the worker says so in one line of information, and leaves what
-// the host lacks, with the commands that add it, to dagu sandbox check.
+// none, so the worker says so in one line of information, which points to
+// dagu sandbox check. What the host lacks, with the commands that add it,
+// shows only at debug, for a worker whose check fails where that command,
+// another process, passes.
 func TestWorkerLogsHostWithoutSandboxes(t *testing.T) {
 	t.Parallel()
-	var logs bytes.Buffer
-	ctx := logger.WithLogger(t.Context(), logger.NewLogger(logger.WithWriter(&logs), logger.WithFormat("json"), logger.WithQuiet()))
-	w := NewWorker("worker-1", 1, newMockRemoteCoordinatorClient(), nil, &config.Config{}, nil)
-	w.SetSandboxCheck(func() error {
-		return &sandbox.HostError{Missing: []sandbox.Need{{
-			What: "Unprivileged user namespaces are off.",
-			Fix:  "sudo sysctl -w kernel.unprivileged_userns_clone=1",
-		}}}
-	})
+	const fix = "sudo sysctl -w kernel.unprivileged_userns_clone=1"
+	type line struct{ Level, Msg, Err string }
+	check := func(opts ...logger.Option) (string, []line) {
+		var logs bytes.Buffer
+		opts = append(opts, logger.WithWriter(&logs), logger.WithFormat("json"), logger.WithQuiet())
+		ctx := logger.WithLogger(t.Context(), logger.NewLogger(opts...))
+		w := NewWorker("worker-1", 1, newMockRemoteCoordinatorClient(), nil, &config.Config{}, nil)
+		w.SetSandboxCheck(func() error {
+			return &sandbox.HostError{Missing: []sandbox.Need{{What: "Unprivileged user namespaces are off.", Fix: fix}}}
+		})
+		require.False(t, w.checkSandboxes(ctx))
+		raw := logs.String()
+		var lines []line
+		for dec := json.NewDecoder(&logs); dec.More(); {
+			var l line
+			require.NoError(t, dec.Decode(&l), raw)
+			lines = append(lines, l)
+		}
+		return raw, lines
+	}
 
-	require.False(t, w.checkSandboxes(ctx))
-	var line struct{ Level, Msg string }
-	require.NoError(t, json.Unmarshal(logs.Bytes(), &line), logs.String())
-	assert.Equal(t, "INFO", line.Level)
-	assert.Contains(t, line.Msg, `"dagu sandbox check" on this host tells what it lacks`)
-	assert.NotContains(t, logs.String(), "sudo")
+	raw, info := check()
+	require.Len(t, info, 1, raw)
+	assert.Equal(t, "INFO", info[0].Level)
+	assert.Contains(t, info[0].Msg, `"dagu sandbox check" on this host tells what it lacks`)
+	assert.NotContains(t, raw, "sudo")
+
+	raw, debug := check(logger.WithDebug())
+	require.Len(t, debug, 2, raw)
+	assert.Equal(t, "DEBUG", debug[1].Level)
+	assert.Contains(t, debug[1].Err, fix)
 }
 
 // A worker whose host could not start a sandbox checks the host again, and

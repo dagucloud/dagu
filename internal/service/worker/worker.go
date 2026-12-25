@@ -262,12 +262,16 @@ func (w *Worker) namespacesEnabled() bool {
 // worker take sandboxed steps when it can. A check reads the sandbox
 // programs, and on Linux starts runsc, so no poll or heartbeat runs it. A
 // host that cannot is no fault of a worker whose DAGs use no sandbox, so it
-// logs one line of information, which leaves what the host lacks, and the
-// commands that add it, to "dagu sandbox check".
+// logs one line of information that points to "dagu sandbox check". The
+// error of the check, with the commands that fix it, goes to debug: that
+// command runs in another process, which can pass where the worker fails,
+// as under a service manager that forbids user namespaces.
 func (w *Worker) checkSandboxes(ctx context.Context) bool {
-	if w.sandboxCheck() != nil {
+	if err := w.sandboxCheck(); err != nil {
 		logger.Info(ctx, `The host of this worker cannot run sandboxes, so the worker takes only DAG runs without sandboxed steps; "dagu sandbox check" on this host tells what it lacks`,
 			tag.WorkerID(w.id))
+		logger.Debug(ctx, "The sandbox check of this worker failed",
+			tag.WorkerID(w.id), tag.Error(err))
 		return false
 	}
 	w.enableSandboxes()
