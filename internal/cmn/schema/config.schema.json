@@ -2260,7 +2260,7 @@
         },
         "block_duration_seconds": {
           "type": "integer",
-          "description": "Seconds a client stays blocked after the failed sign-in that reached login_attempts. Default: 900."
+          "description": "Seconds a client stays refused, at least, after the failed sign-in that reached login_attempts. It also stays refused while login_attempts of its failures fall within window_seconds. Default: 900."
         }
       }
     },
