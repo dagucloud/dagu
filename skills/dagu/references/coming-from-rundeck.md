@@ -9,7 +9,7 @@ Write the resource model's nodes as inventories: a JSON array that `dagu nodes i
 | Rundeck node | Dagu node: an inventory (SSH) node, or a worker that sets `worker.id` |
 | --- | --- |
 | `nodename` | `name`: a letter or digit, then letters, digits, `-`, `_`, or `.`; unique across inventories |
-| `hostname`, `host:port` | `host`, `port` (default `22`) |
+| `hostname`, `host:port` | `host`, `port` (default `22`). `host` is a DNS name, an IP address, or `vsock/<CID>` for SSH over AF_VSOCK from a Linux Dagu host, with no bastion |
 | `username` | `user` |
 | `description` | `description` |
 | `tags` | One label per tag, such as `web` |

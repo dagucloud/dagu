@@ -6,12 +6,39 @@ package ir
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
 )
+
+// vsockHostPrefix starts an SSH host that is an AF_VSOCK address, written
+// vsock/<CID> as systemd-ssh-proxy takes it.
+const vsockHostPrefix = "vsock/"
+
+// ErrVsockBastion reports a vsock host set to connect through a bastion. A
+// bastion opens TCP connections only.
+var ErrVsockBastion = errors.New("a vsock host connects directly and cannot be reached through a bastion")
+
+// ParseVsockHost returns the context ID of an SSH host written vsock/<CID>.
+// vsock reports whether host is written that way, and err why its CID is not
+// one. A CID has one spelling, decimal without a sign or leading zero, so an
+// address has one entry in known_hosts. VMADDR_CID_ANY, which is no
+// machine's, is refused.
+func ParseVsockHost(host string) (cid uint32, vsock bool, err error) {
+	text, ok := strings.CutPrefix(host, vsockHostPrefix)
+	if !ok {
+		return 0, false, nil
+	}
+	n, err := strconv.ParseUint(text, 10, 32)
+	if err != nil || strconv.FormatUint(n, 10) != text || n == math.MaxUint32 {
+		return 0, true, fmt.Errorf("%q is not a vsock address: the context ID is a decimal number from 0 to %d without a sign or leading zero", host, uint32(math.MaxUint32-1))
+	}
+	return uint32(n), true, nil
+}
 
 // SSHAuth holds the credentials of one SSH hop. Each credential is given
 // either as a literal or as a secret registry ref, never both.
