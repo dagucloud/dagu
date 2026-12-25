@@ -125,7 +125,6 @@ func workerConnected(worker *coordinatorv1.WorkerInfo) bool {
 // worker, which each call reaches through the worker.
 type workerSandboxHost struct {
 	coordinator coordinator.Client
-	id          string
 	worker      string
 }
 
@@ -133,8 +132,6 @@ var (
 	_ apiv1.SandboxHost  = (*workerSandboxHost)(nil)
 	_ terminal.Sandboxes = (*workerSandboxHost)(nil)
 )
-
-func (h *workerSandboxHost) ID() (string, error) { return h.id, nil }
 
 func (h *workerSandboxHost) List(ctx context.Context) ([]owner.Info, error) {
 	reply, err := h.ask(ctx, &coordinatorv1.SandboxAction{Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_LIST})

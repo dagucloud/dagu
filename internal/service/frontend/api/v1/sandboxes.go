@@ -27,9 +27,6 @@ import (
 // SandboxHost manages the named sandboxes of a host (Spec 117, "UI and REST
 // API").
 type SandboxHost interface {
-	// ID returns the ID of the folder of the sandboxes of the host, which
-	// every process that shares the folder reports.
-	ID() (string, error)
 	// List returns the sandboxes of every namespace.
 	List(ctx context.Context) ([]owner.Info, error)
 	// Stop stops a sandbox and keeps its files. It returns an error that
@@ -42,6 +39,15 @@ type SandboxHost interface {
 	// *sandbox.HostError that says what it lacks, or another error when
 	// the check failed.
 	Check(ctx context.Context) error
+}
+
+// ServerSandboxHost manages the named sandboxes of the host that the server
+// runs on.
+type ServerSandboxHost interface {
+	SandboxHost
+	// ID returns the ID of the folder of the sandboxes of the host, which
+	// every process that shares the folder reports.
+	ID() (string, error)
 }
 
 // sandboxesPath is the first segment of the paths of the sandbox endpoints.
@@ -100,7 +106,7 @@ var (
 // WithSandboxHost sets the host of the server, whose sandboxes the API
 // serves. Without it, or while experimental_sandbox is off, the API answers
 // no sandbox endpoint.
-func WithSandboxHost(host SandboxHost) APIOption {
+func WithSandboxHost(host ServerSandboxHost) APIOption {
 	return func(a *API) {
 		a.sandboxes = host
 	}

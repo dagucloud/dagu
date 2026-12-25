@@ -14,7 +14,7 @@ import (
 // SandboxHost manages the named sandboxes of the host that the server runs
 // on, for the API and the web terminal.
 type SandboxHost interface {
-	apiv1.SandboxHost
+	apiv1.ServerSandboxHost
 	terminal.Sandboxes
 }
 

@@ -295,7 +295,7 @@ func TestRemoteNodeSandboxAuthorization(t *testing.T) {
 			cfg := &config.Config{Server: config.Server{Permissions: test.permissions}, SandboxEnabled: true}
 			// The remote node serves the request, so the local host is
 			// never asked.
-			a := &API{config: cfg, authService: remoteSyncAuthService{user: test.user}, sandboxes: struct{ SandboxHost }{}}
+			a := &API{config: cfg, authService: remoteSyncAuthService{user: test.user}, sandboxes: struct{ ServerSandboxHost }{}}
 			status := serveRemoteNodeAPIRequest(t, recordingRemoteNode(&called), a, test.method, test.path, "", nil)
 
 			assert.Equal(t, test.wantCall, called.Load())
