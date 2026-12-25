@@ -100,9 +100,9 @@ func (p *ipAccessPolicy) admits(r *http.Request) bool {
 
 // fromTrustedProxy reports whether the request's direct peer is a trusted
 // proxy. With no trusted proxies configured, only loopback peers qualify. A
-// request on the local socket never does.
+// request on the local socket or through the tunnel never does.
 func (p *ipAccessPolicy) fromTrustedProxy(r *http.Request) bool {
-	if auth.FromLocalSocket(r) {
+	if _, throughTunnel := auth.TunnelClient(r.Context()); throughTunnel || auth.FromLocalSocket(r) {
 		return false
 	}
 	peer, err := parseRequestIP(r.RemoteAddr)
