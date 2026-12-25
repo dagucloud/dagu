@@ -37,14 +37,17 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
 ### Run
 
 - A held step does not start, and the steps after it wait. Other steps go on.
+- The step is `not_started` until the run reaches it, and then `on_hold`, a status that means
+  nothing else. Both show who holds it, and since when.
 - When nothing else is left to do, the run waits: its status is `waiting`, and its process exits.
-  The held step is `waiting` too, with who holds it.
-- A release before the run reaches the step leaves no trace.
+  `handler_on.wait` runs, and its `DAG_WAITING_STEPS` names the steps on hold too.
+- A release before the run reaches the step leaves no trace. A later one makes the step
+  `not_started` again.
 - A release in a waiting run continues it once no other step waits for a person, by the rules of
   an approval: failed and aborted steps of other branches run again too. `dagu release` continues
   the run in the foreground, or leaves it to the scheduler when the queue of the DAG is configured.
 - The step that called a child run waits while a step of that child run is on hold.
-- When the run ends all the same, as after a stop, a step that waited on hold is `aborted`. A step
+- When the run ends all the same, as after a stop, a step that was `on_hold` is `aborted`. A step
   that an earlier step keeps from running is `aborted` or `skipped`, held or not. Both keep the
   hold.
 - `overlap_policy` treats the run as any other waiting run.
@@ -70,4 +73,5 @@ The command fails with one sentence, and changes nothing, for:
 - a handler, a step of an agent DAG, and a run on a worker
 - a run that an older version of Dagu started and that still runs
 
-An approval, a push back, and the completion of a human task are refused for a step on hold.
+A step on hold has not started, so an approval, a push back, a chat message, and the completion of a
+human task are refused for it. Its status cannot be set by hand to `on_hold`.
