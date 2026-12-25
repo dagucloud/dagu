@@ -1716,6 +1716,14 @@ event_store_dir: "/legacy/events"
 		assert.Equal(t, ExplicitPaths{LogDir: true}, cfg.Paths.Explicit)
 	})
 
+	t.Run("EmptyEventStoreDir", func(t *testing.T) {
+		cfg := loadFromYAML(t, `
+paths:
+  event_store_dir: ""
+`)
+		assert.Equal(t, ExplicitPaths{}, cfg.Paths.Explicit)
+	})
+
 	t.Run("EventStoreEnvironment", func(t *testing.T) {
 		for _, name := range []string{"DAGU_EVENT_STORE_DIR", "DAGU__EVENT_STORE_DIR"} {
 			cfg := loadWithEnv(t, "# empty", map[string]string{name: "/env/events"})
