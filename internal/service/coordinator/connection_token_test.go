@@ -309,7 +309,7 @@ func TestResolveConnectionTokenIdentity(t *testing.T) {
 	t.Parallel()
 	run := newConnectionRun(t)
 	_, err := run.conns.Create(context.Background(), &connection.Connection{
-		Workspace: "ops", Name: "backup-s3", Provider: connection.ProviderAWS, Grant: connection.GrantWorkloadIdentity,
+		Workspace: namespace.DefaultName, Name: "backup-s3", Provider: connection.ProviderAWS, Grant: connection.GrantWorkloadIdentity,
 		Identity: &ir.IdentityTarget{
 			Provider: ir.IdentityProviderAWS, AWS: &ir.AWSIdentity{RoleARN: "arn:aws:iam::111122223333:role/dagu-backup"},
 		},

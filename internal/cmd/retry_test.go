@@ -1181,7 +1181,7 @@ steps:
 			before, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
 			require.NoError(t, err)
 
-			processes := filepath.Join(th.Config.Paths.ProcDir, dag.ProcGroup(), dag.Name)
+			processes := filepath.Join(th.NamespacePaths.ProcDir, dag.ProcGroup(), dag.Name)
 			require.NoError(t, os.MkdirAll(processes, 0o750))
 			require.NoError(t, os.Chmod(processes, 0o500))
 			t.Cleanup(func() { _ = os.Chmod(processes, 0o750) })

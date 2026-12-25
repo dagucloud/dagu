@@ -95,19 +95,19 @@ func TestIdentitySetupCommand(t *testing.T) {
 	assert.Regexp(t, `Subject: +server:1:namespace:default:dag:etl\n`, stderr)
 	assert.Regexp(t, `Role ARN: +`+testRoleARN+`\n`, stderr)
 	assert.Contains(t, stderr, "Know this.")
-	assert.Contains(t, stderr, "'dagu identity setup etl | sh'")
-	assert.Contains(t, stderr, "Then run 'dagu identity test etl'.")
+	assert.Contains(t, stderr, "'dagu identity setup etl --namespace default | sh'")
+	assert.Contains(t, stderr, "Then run 'dagu identity test etl --namespace default'.")
 	var body api.IdentityRequest
 	s.fake.body(t, "POST /identity/setup", &body)
 	assert.Equal(t, api.IdentityRequest{Dag: new("etl")}, body)
 
-	stdout, stderr, err = s.run(t, "setup", "etl", "--identity=warehouse", "--library", "--workspace=ops", "--format=terraform")
+	stdout, stderr, err = s.run(t, "setup", "etl", "--identity=warehouse", "--library", "--format=terraform")
 	require.NoError(t, err)
 	assert.Equal(t, "resource {}\n", stdout)
-	assert.Contains(t, stderr, "'dagu identity test etl --identity warehouse --library --workspace ops'")
+	assert.Contains(t, stderr, "'dagu identity test etl --identity warehouse --library --namespace default'")
 	s.fake.body(t, "POST /identity/setup", &body)
 	assert.Equal(t, api.IdentityRequest{Dag: new("etl"), Identity: new("warehouse")}, body)
-	assert.Equal(t, "POST /identity/setup?library=true&workspace=ops", s.fake.sent()[1])
+	assert.Equal(t, "POST /identity/setup?library=true&namespace=default&project=default", s.fake.sent()[1])
 
 	// Without a document, the relying party states its trust in its own way.
 	setup := testIdentitySetup()
@@ -160,7 +160,7 @@ Accepted as:  arn:aws:sts::111122223333:assumed-role/dagu-backup/test
 	tested.Notes = []string{"The key is new."}
 	s.fake.set("POST /identity/test", tested)
 	stdout, _, err = s.run(t, "test", "etl", "--identity=warehouse")
-	require.ErrorContains(t, err, "run 'dagu identity setup etl --identity warehouse'")
+	require.ErrorContains(t, err, "run 'dagu identity setup etl --identity warehouse --namespace default'")
 	assert.Regexp(t, `Failed: +AccessDenied: \[31mNot authorized\n\nThe trust policy must accept it\.\n\nThe key is new\.\n$`, stdout)
 }
 
@@ -178,7 +178,7 @@ func TestIdentityCommandErrors(t *testing.T) {
 		want string
 	}{
 		"NoDAG":      {[]string{"test"}, "name a DAG\nUsage: dagu identity test <dag>"},
-		"Path":       {[]string{"setup", "./dags/etl.yaml"}, "Run 'dagu identity setup etl.yaml'"},
+		"Path":       {[]string{"setup", "./dags/etl.yaml"}, "Run 'dagu identity setup etl.yaml --namespace default'"},
 		"Format":     {[]string{"setup", "etl", "--format=json"}, "--format must be cli, terraform, or keys"},
 		"MissingDAG": {[]string{"setup", "etl"}, "There is no DAG etl"},
 		// The fake serves no such path, as an older server.

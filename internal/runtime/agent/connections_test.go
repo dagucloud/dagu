@@ -302,7 +302,7 @@ steps:
 func TestAgent_S3CredentialsBesideIdentityConnection(t *testing.T) {
 	t.Parallel()
 
-	stores := file.NewServerStores(&config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	stores := namespaceStores(t, "ops")
 	store, err := stores.ConnectionStore()
 	require.NoError(t, err)
 	_, err = store.Create(t.Context(), &connection.Connection{

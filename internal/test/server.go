@@ -182,7 +182,7 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		WorkerHeartbeatStore: srv.WorkerHeartbeatStore,
 		SchedulerPauseStore:  pauses,
 		RestartBackoffStore:  serverStores.RestartBackoffStore,
-		BackfillStore:        filebackfill.New(filebackfill.Dir(srv.Config.Paths.DataDir)),
+		BackfillStore:        filebackfill.New(filebackfill.Dir(srv.NamespacePaths.OtherStateDir)),
 		PeriodStore:          periods,
 		Stores:               stores,
 		NamespaceStores:      namespaces,

@@ -75,7 +75,7 @@ func TestRestartWithoutDefinitionListsNoDAGs(t *testing.T) {
 	th.RunCommand(t, cmd.Start(), test.CmdTest{Args: []string{"start", "backup"}})
 	require.NoError(t, os.Remove(backup))
 	// A listing saves its index here.
-	index := filepath.Join(th.Config.Paths.DataDir, "cache", "dag-index")
+	index := filepath.Join(th.NamespacePaths.OtherStateDir, "cache", "dag-index")
 	require.NoError(t, os.RemoveAll(index))
 
 	err := th.RunCommandWithError(t, cmd.Restart(), test.CmdTest{Args: []string{"restart", "backup"}})

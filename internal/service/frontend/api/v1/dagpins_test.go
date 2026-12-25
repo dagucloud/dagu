@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
 	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
@@ -29,9 +30,17 @@ import (
 // newDAGPinAPI returns an API whose pins are those of the helper's backend.
 func newDAGPinAPI(t *testing.T, helper test.Helper, opts ...localapi.APIOption) (*localapi.API, dagpin.Store) {
 	t.Helper()
-	pins, err := store.NewDAGPinStore(helper.Backend.Collection(persis.CollectionDAGPins))
+	pins, err := defaultNamespaceSettings(t, helper).DAGPinStore()
 	require.NoError(t, err)
 	return newDAGPinAPIWithStore(helper, pins, opts...), pins
+}
+
+// defaultNamespaceSettings opens the settings stores of the default namespace.
+func defaultNamespaceSettings(t *testing.T, helper test.Helper) *persisfile.NamespaceSettings {
+	t.Helper()
+	settings, err := persisfile.NewNamespaceSettings(helper.Config, persisfile.NewServerStores(helper.Config), namespace.DefaultName)
+	require.NoError(t, err)
+	return settings
 }
 
 func newDAGPinAPIWithStore(helper test.Helper, pins dagpin.Store, opts ...localapi.APIOption) *localapi.API {
@@ -326,9 +335,7 @@ func TestRenameDAGKeepsNotificationsAndIncidentPolicy(t *testing.T) {
 		}},
 	}).ExpectStatus(http.StatusOK).Send(t)
 	// Changing a policy over the API takes a license.
-	providers, err := store.NewIncidentProviderStore(server.Backend.Collection(persis.CollectionIncidentProviders), nil)
-	require.NoError(t, err)
-	incidents, err := store.NewIncidentStore(server.Backend.Collection(persis.CollectionIncidents), providers)
+	incidents, err := defaultNamespaceSettings(t, server.Helper).IncidentStore()
 	require.NoError(t, err)
 	require.NoError(t, incidents.SavePolicySet(ctx, &incident.PolicySet{
 		ID: "alpha-policies", Scope: incident.PolicyScopeDAG, DAGName: "alpha", Enabled: true,
