@@ -98,8 +98,9 @@ type Command struct {
 
 // Target names the step that a command is about.
 type Target struct {
-	// Path names the calls from the run that gets the command down to the ended
-	// child run that holds the step. It is empty for a step of the run itself.
+	// Path names the calls from the run that gets the command down to the child
+	// run that holds the step, which has ended or waits. It is empty for a step of
+	// the run itself.
 	Path []RetryHop `json:"path,omitempty"`
 	Step string     `json:"step"`
 	// Failure is the ir.FailureID of the failure to retry, or of the execution
@@ -107,7 +108,7 @@ type Target struct {
 	Failure string `json:"failure,omitempty"`
 }
 
-// InChild reports whether an ended child run holds the step.
+// InChild reports whether a child run holds the step.
 func (t Target) InChild() bool {
 	return len(t.Path) > 0
 }
@@ -136,12 +137,12 @@ func NewStopCommand(at time.Time) (Command, error) {
 }
 
 // NewHoldCommand returns a command that puts a step on hold, or releases it.
-func NewHoldCommand(step string, held bool, actor string, at time.Time) (Command, error) {
+func NewHoldCommand(target Target, held bool, actor string, at time.Time) (Command, error) {
 	desired := desiredRun
 	if held {
 		desired = desiredHold
 	}
-	return newCommand(Command{Op: commandSet, Desired: desired, Target: Target{Step: step}, Actor: actor, At: at})
+	return newCommand(Command{Op: commandSet, Desired: desired, Target: target, Actor: actor, At: at})
 }
 
 // NewRerunCommand returns a command that runs a failed step again.
@@ -183,6 +184,11 @@ func (c Command) Settles() bool {
 	return c.Op == commandSettle && c.Decision != nil
 }
 
+// ChangesWaiting reports whether the command can change a step of a run that waits.
+func (c Command) ChangesWaiting() bool {
+	return c.SetsHold() || c.Settles()
+}
+
 // Hold returns the hold that c, which sets it, leaves on a step that has the hold
 // current, and why c is refused if it is. started reports a step that cannot be
 // put on hold anymore.
@@ -198,9 +204,33 @@ func (c Command) Hold(current *ir.StepHold, started bool) (hold *ir.StepHold, re
 	return &ir.StepHold{By: c.Actor, At: stringutil.FormatTime(c.At)}, ""
 }
 
-// RetryPath returns the path that the retry of a failed step takes.
+// ApplyHold puts node, a step of a run that waits, on hold as c asks, or releases
+// it. When c is refused, it returns the reason and changes nothing.
+func (c Command) ApplyHold(node *ir.Node) (refusal string) {
+	hold, refusal := c.Hold(node.Hold, node.Status != ir.NodeNotStarted)
+	if refusal != "" {
+		return refusal
+	}
+	if hold == nil && node.Status == ir.NodeOnHold {
+		node.Status = ir.NodeNotStarted
+	}
+	node.Hold = hold
+	return ""
+}
+
+// RetryPath returns the path on which the calls down to the step of c run again: to
+// retry the step, or to take the child run that waited for c.
 func (c Command) RetryPath() RetryPath {
-	return RetryPath{Hops: c.Target.Path, Step: c.Target.Step, Live: true, Actor: c.Actor}
+	path := RetryPath{Hops: c.Target.Path, Live: true}
+	switch {
+	case c.Reruns():
+		path.Step, path.Actor = c.Target.Step, c.Actor
+	case c.Settles() && c.Decision.Outcome == OutcomeRejected:
+		path.Leaf = RetryLeafReuse
+	default:
+		path.Leaf = RetryLeafResume
+	}
+	return path
 }
 
 // ControlLog holds the commands sent to the run of an attempt until their

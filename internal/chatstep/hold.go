@@ -48,23 +48,29 @@ type runOwner interface {
 // itself. A waiting one is changed in the store, and resumes when a release lets
 // a step run.
 func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Actor) (Result, error) {
+	var run ownedRun
 	var parked *Result
 	err := s.DAGRunRepository.ChangeStep(ctx, persis.StepChange{
-		Find: func(ctx context.Context) (dagrun.Attempt, *ir.DAGRunStatus, error) {
-			return s.findHoldable(ctx, target)
+		Find: func(ctx context.Context) (_ persis.StepRun, err error) {
+			run, err = s.findHoldable(ctx, target)
+			return run.StepRun, err
 		},
-		Command: func(*ir.DAGRunStatus) (dagrun.Command, error) {
-			return dagrun.NewHoldCommand(target.Step, held, by.Name, s.now())
+		Command: func(run persis.StepRun) (dagrun.Command, error) {
+			return dagrun.NewHoldCommand(dagrun.Target{Path: run.Path, Step: target.Step}, held, by.Name, s.now())
 		},
 		Ring: s.Owner.RingRun,
-		Parked: func(_ *ir.DAGRunStatus, cmd dagrun.Command) (bool, error) {
-			result, err := s.apply(ctx, target, holdAction(cmd, held))
+		Parked: func(status *ir.DAGRunStatus, cmd dagrun.Command) (bool, error) {
+			result, err := s.applyTo(ctx, target, run.storageRoot, status, holdAction(cmd, held))
+			if errors.Is(err, ErrConflict) && !errors.Is(err, errHoldStarted) {
+				return false, nil
+			}
 			parked = &result
 			return true, err
 		},
 	})
 	act := holdAction(dagrun.Command{}, held)
 	refused, isRefused := errors.AsType[*dagrun.RefusedError](err)
+	unreachable, isUnreachable := errors.AsType[rerun.Refusal](err)
 	switch {
 	case parked != nil:
 		return *parked, err
@@ -75,6 +81,8 @@ func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Acto
 		return Result{}, errHoldOldOwner
 	case isRefused:
 		return Result{}, holdRefusal(refused.Reason)
+	case isUnreachable:
+		return Result{}, conflictError(unreachable)
 	case err != nil:
 		return Result{}, err
 	}
@@ -90,64 +98,97 @@ func holdRefusal(reason string) error {
 		return errHoldStarted
 	case dagrun.RefusedStopping:
 		return errHoldStopping
+	case dagrun.RefusedQueued:
+		return errHoldNotActive
 	}
 	return errHoldFinishing
 }
 
 // ownedRun is the DAG-run of a target.
 type ownedRun struct {
-	attempt dagrun.Attempt
-	status  *ir.DAGRunStatus
+	persis.StepRun
 	// storageRoot is the DAG-run whose storage holds it (see findAttempt), and root
-	// the status of that when it is another one.
+	// the latest attempt of that when it is another one.
 	storageRoot ir.DAGRunRef
-	root        *ir.DAGRunStatus
+	root        *persis.RetryPathRun
 }
 
 // findOwned returns the DAG-run of target in its latest attempt, and checks that
 // the caller may act on it, and on its root if needsRoot is set.
 func (s *Service) findOwned(ctx context.Context, target Target, needsRoot bool) (run ownedRun, err error) {
-	if run.attempt, run.storageRoot, err = s.findAttempt(ctx, target); err != nil {
+	if run.Attempt, run.storageRoot, err = s.findAttempt(ctx, target); err != nil {
 		return run, err
 	}
-	if run.status, err = run.attempt.ReadStatusUncached(ctx); err != nil {
+	if run.Status, err = run.Attempt.ReadStatusUncached(ctx); err != nil {
 		return run, fmt.Errorf("read DAG-run status: %w", err)
 	}
-	if err := s.authorize(ctx, run.status); err != nil {
+	if err := s.authorize(ctx, run.Status); err != nil {
 		return run, err
 	}
-	if run.storageRoot == run.status.DAGRun() {
-		run.status = s.Owner.ResolveRootStatus(ctx, run.attempt, run.status)
+	if run.storageRoot == run.Status.DAGRun() {
+		run.Status = s.Owner.ResolveRootStatus(ctx, run.Attempt, run.Status)
+	} else {
+		attempt, err := s.DAGRunRepository.FindAttempt(ctx, target.Root)
+		if err != nil {
+			return run, err
+		}
+		status, err := attempt.ReadStatusUncached(ctx)
+		if err != nil {
+			return run, fmt.Errorf("read root DAG-run status: %w", err)
+		}
+		run.root = &persis.RetryPathRun{Attempt: attempt, Status: s.Owner.ResolveRootStatus(ctx, attempt, status)}
+		if needsRoot {
+			if err := s.authorize(ctx, status); err != nil {
+				return run, err
+			}
+		}
+	}
+	if run.Status, err = s.waitSettled(ctx, run.Attempt, run.Status); err != nil {
+		return run, fmt.Errorf("error waiting for DAG-run to settle: %w", err)
+	}
+	return run, nil
+}
+
+// withOwner adds the owner of run, a sub DAG-run that waits below a root that does
+// not: a running run above it, or else the root.
+func (s *Service) withOwner(ctx context.Context, run ownedRun) (ownedRun, error) {
+	if run.root == nil || run.Status.Status != ir.Waiting || run.root.Status.Status == ir.Waiting {
 		return run, nil
 	}
-	if run.root, err = s.readStatus(ctx, target.Root); err == nil && needsRoot {
-		err = s.authorize(ctx, run.root)
+	if run.root.Status.Status != ir.Running {
+		run.Owner = run.root
+		return run, nil
 	}
+	var err error
+	run.StepRun, err = rerun.WaitingChild(ctx, s.DAGRunRepository, *run.root, run.Status.DAGRunID)
 	return run, err
 }
 
-// findHoldable returns the latest attempt of the running or waiting DAG-run of
-// target and its status, and checks that its steps can be held.
-func (s *Service) findHoldable(ctx context.Context, target Target) (dagrun.Attempt, *ir.DAGRunStatus, error) {
+// findHoldable returns the running or waiting DAG-run of target, and checks that its
+// steps can be held.
+func (s *Service) findHoldable(ctx context.Context, target Target) (ownedRun, error) {
 	run, err := s.findOwned(ctx, target, true)
 	if err != nil {
-		return nil, nil, err
+		return run, err
 	}
-	status := run.status
+	status := run.Status
 	node, err := findNode(status, target.Step)
 	switch {
 	case err != nil:
-		return nil, nil, err
+		return run, err
 	case !slices.Contains(status.Nodes, node):
-		return nil, nil, errHoldHandler
+		return run, errHoldHandler
 	case status.Status != ir.Running && status.Status != ir.Waiting:
-		return nil, nil, errHoldNotActive
+		return run, errHoldNotActive
 	case dispatch.IsRemoteWorkerID(status.WorkerID):
-		return nil, nil, errHoldRemote
+		return run, errHoldRemote
 	case slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Step.Name == ir.AgentStepName }):
-		return nil, nil, errHoldAgent
+		return run, errHoldAgent
 	}
-	return run.attempt, status, nil
+	if run, err = s.withOwner(ctx, run); err == nil && run.Owner != nil && run.Owner.Status.Status.IsTerminal() {
+		return run, errHoldNotActive
+	}
+	return run, err
 }
 
 // holdAction returns the action of cmd, which holds or releases a step, on a
@@ -157,14 +198,9 @@ func holdAction(cmd dagrun.Command, held bool) action {
 		audit: AuditRelease,
 		check: func(*ir.Node) error { return nil },
 		apply: func(_ *ir.DAGRunStatus, node *ir.Node) error {
-			hold, refusal := cmd.Hold(node.Hold, node.Status != ir.NodeNotStarted)
-			if refusal != "" {
+			if refusal := cmd.ApplyHold(node); refusal != "" {
 				return errHoldStarted
 			}
-			if hold == nil && node.Status == ir.NodeOnHold {
-				node.Status = ir.NodeNotStarted
-			}
-			node.Hold = hold
 			return nil
 		},
 		whenReady: true,

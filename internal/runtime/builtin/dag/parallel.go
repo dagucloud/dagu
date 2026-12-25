@@ -167,17 +167,8 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 		attempt := scheduledAttempt{runParams: params, reuse: !targeted && e.reusesNode(params.RunID)}
 		if targeted {
 			if params.RunID == hop.RunID {
+				attempt.follow(path)
 				attempt.runParams.ContinuesRun = path.ContinuesRuns() && !params.Retried
-				switch path.NextLeaf() {
-				case dagrun.RetryLeafResume:
-					// A plain attempt continues the existing child run from
-					// its checkpoint.
-				case dagrun.RetryLeafReuse:
-					attempt.reuse = true
-				default:
-					attempt.stepName = path.NextStep()
-					attempt.retryPath = path.Advance()
-				}
 				targetFound = true
 			} else {
 				attempt.reuse = true
@@ -312,10 +303,10 @@ func (e *parallelExecutor) Run(ctx context.Context) error {
 			e.noteNodeFinish(res.attempt.runParams.RunID, res.result, retries)
 
 		case req := <-e.childRetries:
-			attempt, refusal, err := e.scheduleChildRetry(req.retry, pending, busyRuns)
-			if refusal == "" && err == nil {
-				pending = append(pending, attempt)
-				pendingSet[pendingAttemptKey(attempt)] = struct{}{}
+			attempt, refusal, err := e.scheduleChildRetry(runCtx, req.retry, pending, busyRuns)
+			if attempt != nil {
+				pending = append(pending, *attempt)
+				pendingSet[pendingAttemptKey(*attempt)] = struct{}{}
 			}
 			req.reply <- childRetryReply{refusal: refusal, err: err}
 

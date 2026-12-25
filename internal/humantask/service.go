@@ -198,12 +198,12 @@ func (s *Service) decide(
 	decided, err := s.DAGRunRepository.DecideStep(ctx, persis.StepDecision{
 		Decision: decision, Step: node.Step.Name, Actor: by, At: s.Now(),
 	}, persis.StepChange{
-		Find: func(ctx context.Context) (dagrun.Attempt, *ir.DAGRunStatus, error) {
+		Find: func(ctx context.Context) (persis.StepRun, error) {
 			attempt, latest, err := s.findDecidable(ctx, target, check)
 			if errors.Is(err, errAlreadyDecided) {
 				updated = latest
 			}
-			return attempt, latest, err
+			return persis.StepRun{RetryPathRun: persis.RetryPathRun{Attempt: attempt, Status: latest}}, err
 		},
 		Ring: s.Owner.RingRun,
 		Parked: func(status *ir.DAGRunStatus, cmd dagrun.Command) (bool, error) {

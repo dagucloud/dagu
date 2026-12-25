@@ -191,6 +191,62 @@ steps:
 	}
 }
 
+// While the root runs another step, the steps of a child run that waits are held and
+// released too. A release continues the child run, and a hold leaves it waiting.
+func TestHoldWaitingChildStep(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+	th := test.Command{Helper: server.Helper}
+	dir := decisionDir(t.TempDir())
+	defer dir.touch(t, "long")
+	defer dir.touch(t, "go")
+	run := startLiveRun(t, server, "hold-waiting-child", fmt.Sprintf(`type: graph
+steps:
+  - id: long
+    run: while [ ! -f %[1]s/long ]; do sleep 0.05; done
+  - id: call
+    action: dag.run
+    with:
+      dag: hold-waiting-leaf
+  - id: after
+    depends: call
+    run: echo after >> %[1]s/runs
+---
+name: hold-waiting-leaf
+type: graph
+steps:
+  - id: build
+    run: while [ ! -f %[1]s/go ]; do sleep 0.05; done
+  - id: deploy
+    depends: build
+    run: echo deploy >> %[1]s/runs
+  - id: verify
+    depends: deploy
+    run: echo verify >> %[1]s/runs
+`, test.PosixQuote(string(dir))))
+	child := run.awaitChild(t, "call", "build")
+	run.setHold(t, child, "deploy", true, http.StatusOK)
+	dir.touch(t, "go")
+	run.await(t, ir.NodeWaiting, "call")
+
+	run.setHold(t, child, "verify", true, http.StatusOK)
+	require.Contains(t, run.setHold(t, child, "build", true, http.StatusConflict), "cannot be held")
+	run.awaitIn(t, child, ir.NodeOnHold, "deploy")
+	dir.requireRan(t)
+
+	run.setHold(t, child, "deploy", false, http.StatusOK)
+	run.awaitIn(t, child, ir.NodeOnHold, "verify")
+	run.await(t, ir.NodeWaiting, "call")
+	dir.requireRan(t, "deploy")
+
+	th.RunCommand(t, cmd.Release(), test.CmdTest{Args: []string{"release", "--run-id=" + run.id, "--sub-run-id=" + child, "--step=verify", run.name}})
+	run.await(t, ir.NodeSucceeded, "call", "after")
+	run.await(t, ir.NodeRunning, "long")
+	dir.requireRan(t, "deploy", "verify", "after")
+}
+
 // Only a person removes a hold. The automatic retry of a failed run stops at the
 // held steps again, also in a child run that it continues.
 func TestHoldOutlivesRetry(t *testing.T) {

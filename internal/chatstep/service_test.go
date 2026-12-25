@@ -368,6 +368,46 @@ func TestDecideMeetsPark(t *testing.T) {
 	}
 }
 
+// The root applies a decision to its waiting child run and stops before it saved its
+// own answer. The child run holds the answer, so the decision is not refused.
+func TestDecideInChildOfStoppedRoot(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	root := f.writeRun(t, rootRef, ir.DAGRunRef{}, []*ir.Node{{
+		Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: childRef.Name}}, Status: ir.NodeWaiting,
+		SubRuns: []ir.SubDAGRun{{DAGRunID: childRef.ID}},
+	}, {Step: ir.Step{Name: "other"}, Status: ir.NodeRunning}})
+	root.Status = ir.Running
+	f.write(t, rootRef, ir.DAGRunRef{}, root)
+	child := f.writeRun(t, childRef, rootRef, gateNodes())
+	child.Parent = rootRef
+	f.write(t, childRef, rootRef, child)
+	f.service.Owner = parkingOwner(func() {
+		attempt := f.attempt(t, rootRef, ir.DAGRunRef{})
+		commands, err := attempt.(interface{ ControlLog() dagrun.ControlLog }).ControlLog().Commands()
+		require.NoError(t, err)
+		require.Len(t, commands, 1)
+		require.Equal(t, []dagrun.RetryHop{{Step: "call", RunID: childRef.ID}}, commands[0].Target.Path)
+		_, err = commands[0].Decide(child)
+		require.NoError(t, err)
+		child.Answers = []ir.CommandAnswer{{ID: commands[0].ID, Verdict: ir.CommandApplied}}
+		f.write(t, childRef, rootRef, child)
+		root.Status = ir.Aborted
+		require.NoError(t, attempt.Open(t.Context()))
+		require.NoError(t, persis.ParkAttempt(t.Context(), attempt, root))
+		require.NoError(t, attempt.Close(t.Context()))
+	})
+
+	_, err := f.service.Decide(t.Context(), chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep},
+		dagrun.Decision{Outcome: dagrun.OutcomeApproved}, alice)
+	require.NoError(t, err)
+
+	assert.Equal(t, dagrun.RefusedStopping, root.Answers[0].Reason)
+	assert.Equal(t, ir.NodeSucceeded, f.node(t, childRef, rootRef).Status)
+	assert.Empty(t, f.resumer.calls)
+	assert.Len(t, f.audits, 1)
+}
+
 // Two people decide two gates at once, and the resume of one takes both.
 func TestDecideCarried(t *testing.T) {
 	t.Parallel()
