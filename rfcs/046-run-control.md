@@ -527,9 +527,12 @@ Each step ships alone and removes the code that it replaces.
        that goes away later. The server also checks what is on its own host before it
        sends the command, since the run may wait by then. A lost session is marked only
        while no running run owns the status.
+     - Only the OpenCode server that asked knows the question, while the session is
+       on disk. So the command also names that server, and an answer is refused once
+       another one runs.
      - A process keeps the connection to the OpenCode server that it was started
-       with. When that server was replaced, its run takes neither an answer nor a
-       restart. It gets the new connection when it resumes.
+       with. When that server was replaced, its run takes a restart only once it
+       waits, since it gets the new connection when it resumes.
      - The restart of a step that has ended is a retry of its run, not a command. It
        needs a run that does not run.
      - A child run whose root has ended takes both and resumes alone, as before.
