@@ -138,7 +138,9 @@ func (r *DAGRunRepository) DecideStep(ctx context.Context, step string, newComma
 		} else if !dagrun.SameExecution(node, first) {
 			return dagrun.Command{}, dagrun.DecisionRefusal(fmt.Sprintf("step %s has changed since", step))
 		}
-		cmd, err := newCommand(dagrun.Target{Path: run.Path, Step: step, Failure: ir.FailureID(status.AttemptID, node.Epoch)})
+		cmd, err := newCommand(dagrun.Target{
+			Path: run.Path, Step: step, Failure: ir.FailureID(status.AttemptID, node.Epoch), Iteration: node.ApprovalIteration,
+		})
 		if err != nil {
 			return dagrun.Command{}, err
 		}

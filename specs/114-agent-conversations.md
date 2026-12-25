@@ -153,6 +153,7 @@ Rules:
   called it, or if the root is on a worker: a message and the end of a chat with
   `409`, the others with `400`. Such a root first gets 5 seconds, from when the
   sub DAG-run began to wait, to wait too.
+- A run that runs on a worker takes none of these until it waits.
 - An answer to a coding agent, and a restart of the session of a waiting step,
   are taken and refused as a message is, also while the run or its root runs. A
   second answer to the same question is refused with `400`. A sub DAG-run whose

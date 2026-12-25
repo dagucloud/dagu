@@ -66,6 +66,9 @@ func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 	if node == nil {
 		return nil, refuseDecision("step %s does not exist", c.Target.Step)
 	}
+	if node.Status == ir.NodeWaiting && node.ApprovalIteration != c.Target.Iteration {
+		return nil, refuseDecision("step %s has changed since", c.Target.Step)
+	}
 	if c.Delivers() {
 		if c.Answer != nil {
 			return []*ir.Node{node}, AnswerAgent(node, *c.Answer, c.Actor, c.At)
