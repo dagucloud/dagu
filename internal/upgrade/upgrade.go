@@ -144,7 +144,7 @@ func detectInstallMethod(execPath string) InstallMethod {
 		return InstallMethodSnap
 	}
 
-	if runningInContainer() {
+	if RunningInContainer() {
 		return InstallMethodContainer
 	}
 
@@ -191,9 +191,9 @@ func installOwner(dir string) (InstallMethod, bool) {
 	return InstallMethodUnknown, false
 }
 
-// runningInContainer reports whether dagu runs in an application container,
-// which is updated by pulling a new image rather than replacing its binary.
-func runningInContainer() bool {
+// RunningInContainer reports whether dagu runs in a container: in a
+// Kubernetes pod, or in a Docker or Podman container.
+func RunningInContainer() bool {
 	// Kubernetes sets this in every pod, whichever container runtime runs it.
 	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {
 		return true

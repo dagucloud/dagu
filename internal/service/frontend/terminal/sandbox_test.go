@@ -43,10 +43,12 @@ func (h *shellHost) OpenShell(_ context.Context, ns namespace.Namespace, name, i
 	return h.box, nil
 }
 
+func (h *shellHost) ID() (string, error)                                   { return "host", nil }
 func (h *shellHost) List(context.Context) ([]owner.Info, error)            { return nil, nil }
 func (h *shellHost) Stop(context.Context, owner.Namespace, string) error   { return nil }
 func (h *shellHost) Delete(context.Context, owner.Namespace, string) error { return nil }
 func (h *shellHost) Check(context.Context) error                           { return nil }
+func (h *shellHost) Unsupported() error                                    { return nil }
 
 type shellBox struct {
 	started chan wire.Start
@@ -58,11 +60,15 @@ func newShellBox() *shellBox {
 	return &shellBox{started: make(chan wire.Start, 1), resized: make(chan wire.Resize, 1), closed: make(chan struct{})}
 }
 
-func (b *shellBox) Shell(ctx context.Context, vars []string, _ ...string) (*guest.Cmd, error) {
+func (b *shellBox) StartShell(ctx context.Context, vars []string, size guest.TerminalSize, stdin io.Reader, stdout io.Writer) (terminalpkg.Shell, error) {
 	host, init := net.Pipe()
 	go b.serve(init)
 	cmd := guest.Command(ctx, host, "/bin/sh")
 	cmd.Dir, cmd.Env = "/root", vars
+	cmd.Terminal, cmd.Stdin, cmd.Stdout = &size, stdin, stdout
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
 	return cmd, nil
 }
 
@@ -111,7 +117,6 @@ func (b *shellBox) serve(conn net.Conn) {
 func setupSandboxTerminalServer(t *testing.T, host frontend.SandboxHost, opts ...test.HelperOption) (test.Server, string) {
 	t.Helper()
 	return setupTerminalServer(t, 1, append([]test.HelperOption{
-		test.WithConfigMutator(func(cfg *config.Config) { cfg.SandboxEnabled = true }),
 		test.WithServerOptions(frontend.WithSandboxHost(host)),
 	}, opts...)...)
 }
@@ -241,9 +246,9 @@ func refusedDialStatus(t *testing.T, server test.Server, query url.Values) int {
 	return resp.StatusCode
 }
 
-// A server that serves no sandboxes answers a session that names one as a
-// path that it does not serve.
-func TestTerminal_SandboxOff(t *testing.T) {
+// A server without a sandbox host answers a session that names a sandbox as
+// a path that it does not serve.
+func TestTerminal_NoSandboxHost(t *testing.T) {
 	server, token := setupTerminalServer(t, 1)
 
 	assert.Equal(t, http.StatusNotFound, refusedDialStatus(t, server, url.Values{"token": {token}, "sandbox": {"dev"}}))

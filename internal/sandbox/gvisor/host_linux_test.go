@@ -29,7 +29,8 @@ func TestCheckRejectedRunsc(t *testing.T) {
 	writeProgram(t, dir, runscFile, "#!/bin/sh\ntouch "+ran+"\n")
 
 	var hostErr *sandbox.HostError
-	require.ErrorAs(t, Check(Programs{Dir: dir}, "/usr/local/bin/dagu", "Restart Dagu.", t.TempDir()), &hostErr)
+	p := Programs{Dir: dir}
+	require.ErrorAs(t, Check(p, p.Verify(), "/usr/local/bin/dagu", "Restart Dagu.", t.TempDir()), &hostErr)
 	assert.Contains(t, hostErr.Missing[0].What, runscFile+" has the digest")
 	assert.Equal(t, "Restart Dagu.", hostErr.Missing[0].Fix)
 	assert.NoFileExists(t, ran, "Check ran the rejected runsc")
@@ -44,7 +45,8 @@ func TestCheckNoexec(t *testing.T) {
 	writeProgram(t, dir, runscFile, "runsc of another release")
 
 	var hostErr *sandbox.HostError
-	require.ErrorAs(t, Check(Programs{Dir: dir}, "/usr/local/bin/dagu", "Restart Dagu.", "/proc/sandboxes/programs"), &hostErr)
+	p := Programs{Dir: dir}
+	require.ErrorAs(t, Check(p, p.Verify(), "/usr/local/bin/dagu", "Restart Dagu.", "/proc/sandboxes/programs"), &hostErr)
 	assert.Contains(t, hostErr.Missing, sandbox.Need{
 		What: "Sandboxes run their programs from /proc/sandboxes/programs, on a file system mounted noexec.",
 		Fix:  "Mount that file system without noexec, or set paths.data_dir to a folder on one that allows programs to run.",

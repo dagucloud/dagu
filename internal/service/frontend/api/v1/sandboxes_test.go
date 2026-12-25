@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
@@ -49,6 +51,11 @@ type fakeSandboxHost struct {
 func newFakeSandboxHost(sandboxes ...owner.Info) *fakeSandboxHost {
 	return &fakeSandboxHost{sandboxes: sandboxes}
 }
+
+// serverHostID is the ID of the folder of the sandboxes of the server.
+const serverHostID = "host-of-the-server"
+
+func (h *fakeSandboxHost) ID() (string, error) { return serverHostID, nil }
 
 func (h *fakeSandboxHost) List(context.Context) ([]owner.Info, error) {
 	return slices.Clone(h.sandboxes), nil
@@ -102,7 +109,7 @@ func (h *fakeSandboxHost) OpenShell(context.Context, namespace.Namespace, string
 	return nil, errors.New("the test opens no shell")
 }
 
-func sandboxesOn(cfg *config.Config) { cfg.SandboxEnabled = true }
+func (h *fakeSandboxHost) Unsupported() error { return nil }
 
 func listedSandboxes(t *testing.T, server test.Server, token string) []api.Sandbox {
 	t.Helper()
@@ -112,11 +119,11 @@ func listedSandboxes(t *testing.T, server test.Server, token string) []api.Sandb
 	return list.Sandboxes
 }
 
-// While experimental_sandbox is off, the server answers no sandbox endpoint,
-// and its API document lists none.
-func TestSandboxes_Off(t *testing.T) {
+// A server without a sandbox host answers no sandbox endpoint, and its API
+// document lists none.
+func TestSandboxes_NoHost(t *testing.T) {
 	t.Parallel()
-	server := setupBuiltinAuthServerWith(t, test.WithServerOptions(frontend.WithSandboxHost(newFakeSandboxHost())))
+	server := setupBuiltinAuthServerWith(t)
 	token := getAdminToken(t, server)
 
 	server.Client().Get("/api/v1/sandboxes").WithBearerToken(token).ExpectStatus(http.StatusNotFound).Send(t)
@@ -148,10 +155,7 @@ func TestSandboxes_Actions(t *testing.T) {
 		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "busy", Image: "alpine", Digest: "sha256:def"},
 	)
 	server := setupBuiltinAuthServerWith(t,
-		test.WithConfigMutator(func(cfg *config.Config) {
-			sandboxesOn(cfg)
-			cfg.Server.Audit.Enabled = true
-		}),
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
 		test.WithServerOptions(frontend.WithSandboxHost(host)))
 	admin := getAdminToken(t, server)
 	viewer := createAPIKeyForRole(t, server, admin, "viewer", api.UserRoleViewer)
@@ -170,6 +174,7 @@ func TestSandboxes_Actions(t *testing.T) {
 	var check api.SandboxHostCheck
 	resp.Unmarshal(t, &check)
 	fix := "sudo modprobe kvm"
+	assert.True(t, check.Supported)
 	assert.Equal(t, []api.SandboxHostNeed{{What: "KVM", Fix: &fix}, {What: "the programs that run sandboxes"}}, check.Missing)
 
 	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
@@ -205,9 +210,7 @@ func TestSandboxes_Actions(t *testing.T) {
 func TestSandboxes_CheckFails(t *testing.T) {
 	t.Parallel()
 	host := &failingCheckHost{fakeSandboxHost: newFakeSandboxHost()}
-	server := setupBuiltinAuthServerWith(t,
-		test.WithConfigMutator(sandboxesOn),
-		test.WithServerOptions(frontend.WithSandboxHost(host)))
+	server := setupBuiltinAuthServerWith(t, test.WithServerOptions(frontend.WithSandboxHost(host)))
 
 	resp := server.Client().Get("/api/v1/sandboxes/check").WithBearerToken(getAdminToken(t, server)).
 		ExpectStatus(http.StatusInternalServerError).Send(t)
@@ -219,6 +222,56 @@ type failingCheckHost struct{ *fakeSandboxHost }
 
 func (failingCheckHost) Check(context.Context) error {
 	return errors.New("probe: input/output error")
+}
+
+// The host check tells a host where this Dagu never starts a sandbox, and
+// why, from one that lacks something that it can add.
+func TestSandboxes_Unsupported(t *testing.T) {
+	t.Parallel()
+	host := &unsupportedHost{fakeSandboxHost: newFakeSandboxHost()}
+	apiImpl := newDAGPinAPIWithStore(test.Setup(t), nil, localapi.WithSandboxHost(host), localapi.WithAuthService(stubAuthService{}))
+
+	resp, err := apiImpl.CheckSandboxHost(context.Background(), api.CheckSandboxHostRequestObject{})
+	require.NoError(t, err)
+	fix := "Run the sandboxed steps on Linux, or on a Mac with Apple silicon."
+	assert.Equal(t, api.CheckSandboxHost200JSONResponse{
+		Supported: false,
+		Missing:   []api.SandboxHostNeed{{What: "Sandboxes do not run on windows.", Fix: &fix}},
+	}, resp)
+}
+
+// unsupportedHost is a host where this Dagu never starts a sandbox.
+type unsupportedHost struct{ *fakeSandboxHost }
+
+// errUnsupportedHost is what an unsupportedHost says.
+var errUnsupportedHost = &sandbox.HostError{Unsupported: true, Missing: []sandbox.Need{{
+	What: "Sandboxes do not run on windows.",
+	Fix:  "Run the sandboxed steps on Linux, or on a Mac with Apple silicon.",
+}}}
+
+func (unsupportedHost) Check(context.Context) error { return errUnsupportedHost }
+
+func (unsupportedHost) Unsupported() error { return errUnsupportedHost }
+
+// The page tells the UI whether Dagu starts a sandbox on the host of the
+// server, where the terminal of a sandbox opens.
+func TestSandboxes_SupportInPage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		host frontend.SandboxHost
+		want string
+	}{
+		{"Supported", newFakeSandboxHost(), `sandboxSupported: "true" === "true"`},
+		{"Unsupported", &unsupportedHost{fakeSandboxHost: newFakeSandboxHost()}, `sandboxSupported: "false" === "true"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			server := setupBuiltinAuthServerWith(t, test.WithServerOptions(frontend.WithSandboxHost(tc.host)))
+			resp := server.Client().Get("/").ExpectStatus(http.StatusOK).Send(t)
+			assert.Contains(t, resp.Body, tc.want)
+		})
+	}
 }
 
 // While namespaces are off, a caller whose access covers some workspaces
@@ -283,7 +336,6 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	t.Parallel()
 	host := newFakeSandboxHost()
 	server, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
-		sandboxesOn(cfg)
 		cfg.Server.Audit.Enabled = true
 	}, test.WithServerOptions(frontend.WithSandboxHost(host)))
 	registered := func(name string) owner.Namespace {
@@ -358,4 +410,171 @@ func TestSandboxes_Namespaces(t *testing.T) {
 		"sandbox_stop " + namespaceKey(deleted),
 		"sandbox_delete " + namespaceKey(deleted),
 	}, audited)
+}
+
+// fakeWorkerSandboxes has the hosts of hosts, which it lists with the
+// error unread, each with the sandboxes of host by its ID, and with the
+// worker worker-of-<ID>. A call to the host of the ID silent fails as one
+// that no worker takes, and to that of offline as one whose workers are not
+// connected.
+type fakeWorkerSandboxes struct {
+	hosts  []localapi.WorkerSandboxHost
+	unread error
+	host   map[string]localapi.SandboxHost
+}
+
+func (w fakeWorkerSandboxes) Hosts(context.Context) ([]localapi.WorkerSandboxHost, error) {
+	return w.hosts, w.unread
+}
+
+func (w fakeWorkerSandboxes) Host(_ context.Context, id string) (localapi.SandboxHost, string, error) {
+	switch id {
+	case "silent":
+		return nil, "", fmt.Errorf("the worker worker-of-silent: %w", coordinator.ErrSandboxCallNotTaken)
+	case "offline":
+		return nil, "", fmt.Errorf("%w: offline-1", localapi.ErrSandboxHostOffline)
+	}
+	host, ok := w.host[id]
+	if !ok {
+		return nil, "", fmt.Errorf("%w %q", localapi.ErrSandboxHostNotFound, id)
+	}
+	return host, "worker-of-" + id, nil
+}
+
+// lostAnswerHost is a host whose answer to a deletion is lost.
+type lostAnswerHost struct{ *fakeSandboxHost }
+
+func (lostAnswerHost) Delete(context.Context, owner.Namespace, string) error {
+	return fmt.Errorf("%w worker-of-lost: connection reset", localapi.ErrSandboxAnswerLost)
+}
+
+// The hosts list the host of the server first, then those of workers, and
+// a host of workers that share the folder of the server is the server's.
+// The sandboxes of a worker take the namespaces of the server: one deleted
+// there shows as deleted, and one that only the registry of the host of the
+// worker holds shows by its ID, only to a caller who sees every namespace,
+// and is never called deleted. Stops and deletions on a worker keep the
+// error of the worker, and the audit log names the host and the worker. A
+// worker that does not answer, a host whose workers are not connected, an
+// answer that is lost, and a host that no worker reports each fail as
+// such. The audit log has a deletion whose answer was lost, whose outcome
+// is unknown.
+func TestSandboxes_Workers(t *testing.T) {
+	t.Parallel()
+	server := newFakeSandboxHost()
+	worker := newFakeSandboxHost()
+	workers := fakeWorkerSandboxes{
+		hosts: []localapi.WorkerSandboxHost{
+			{ID: serverHostID, Name: "server", Ready: true, Connected: true, Workers: []string{"local-1"}},
+			{ID: "gpu", Name: "gpu-1", Ready: true, Connected: true, Workers: []string{"gpu-1@100", "gpu-1@101"}},
+			{ID: "silent", Name: "silent-1", Workers: []string{"silent-1"}},
+		},
+		host: map[string]localapi.SandboxHost{"gpu": worker, "lost": lostAnswerHost{newFakeSandboxHost(
+			owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "dev"},
+		)}},
+	}
+	srv, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
+		cfg.Server.Audit.Enabled = true
+	}, test.WithServerOptions(frontend.WithSandboxHost(server), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers))))
+	registered, err := namespaceregistry.New(srv.Config.Paths.DataDir).Get(srv.Context, "payments")
+	require.NoError(t, err)
+	payments := owner.Namespace{ID: registered.ID, Name: registered.Name}
+	deleted := owner.Namespace{ID: uuid.NewString(), Name: "ops", Remote: true}
+	hostOnly := owner.Namespace{ID: uuid.NewString(), Name: "lab"}
+	worker.sandboxes = []owner.Info{
+		{Namespace: payments, Name: "dev"},
+		{Namespace: payments, Name: "busy"},
+		{Namespace: deleted, Name: "dev"},
+		{Namespace: hostOnly, Name: "dev"},
+	}
+	viewer := createAPIKey(t, srv, admin, newNamespaceAPIKeyRequest("payments-viewer",
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})).Key
+	operator := createAPIKey(t, srv, admin, newNamespaceAPIKeyRequest("payments-operator",
+		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleOperator})).Key
+
+	var hosts api.SandboxHostsResponse
+	srv.Client().Get("/api/v1/sandboxes/hosts").WithBearerToken(viewer).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &hosts)
+	name, err := os.Hostname()
+	require.NoError(t, err)
+	ready, silent := true, false
+	assert.Equal(t, []api.SandboxHost{
+		{Id: serverHostID, Name: name, Server: true, Connected: true, Workers: []string{"local-1"}},
+		{Id: "gpu", Name: "gpu-1", Ready: &ready, Connected: true, Workers: []string{"gpu-1@100", "gpu-1@101"}},
+		{Id: "silent", Name: "silent-1", Ready: &silent, Workers: []string{"silent-1"}},
+	}, hosts.Hosts)
+
+	list := func(token string) []string {
+		var resp api.SandboxesResponse
+		srv.Client().Get("/api/v1/sandboxes?host=gpu").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &resp)
+		var out []string
+		for _, s := range resp.Sandboxes {
+			name := s.Namespace + "/" + s.Name
+			switch {
+			case s.DeletedNamespaceId != nil:
+				name += " of the deleted namespace " + *s.DeletedNamespaceId
+			case s.HostNamespaceId != nil:
+				name += " of the namespace of the host " + *s.HostNamespaceId
+			}
+			out = append(out, name)
+		}
+		return out
+	}
+	assert.Equal(t, []string{
+		"lab/dev of the namespace of the host " + hostOnly.ID,
+		"ops/dev of the deleted namespace " + deleted.ID,
+		"payments/busy",
+		"payments/dev",
+	}, list(admin))
+	assert.Equal(t, []string{"payments/busy", "payments/dev"}, list(viewer))
+
+	resp := srv.Client().Post("/api/v1/sandboxes/payments/busy/stop?host=gpu", nil).WithBearerToken(operator).ExpectStatus(http.StatusConflict).Send(t)
+	assert.Contains(t, resp.Body, "a step of etl runs in it")
+	srv.Client().Post("/api/v1/sandboxes/payments/dev/stop?host=gpu", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
+	srv.Client().Post("/api/v1/sandboxes/"+hostOnly.ID+"/dev/stop?host=gpu", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
+	srv.Client().Delete("/api/v1/sandboxes/" + hostOnly.ID + "/dev?host=gpu").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	assert.Equal(t, []string{"stop " + namespaceKey(payments) + "/dev", "delete " + namespaceKey(hostOnly) + "/dev"}, worker.done())
+	assert.Empty(t, server.done())
+
+	srv.Client().Get("/api/v1/sandboxes?host=silent").WithBearerToken(admin).ExpectStatus(http.StatusGatewayTimeout).Send(t)
+	srv.Client().Get("/api/v1/sandboxes/check?host=silent").WithBearerToken(admin).ExpectStatus(http.StatusGatewayTimeout).Send(t)
+	srv.Client().Get("/api/v1/sandboxes?host=offline").WithBearerToken(admin).ExpectStatus(http.StatusServiceUnavailable).Send(t)
+	srv.Client().Delete("/api/v1/sandboxes/default/dev?host=lost").WithBearerToken(admin).ExpectStatus(http.StatusBadGateway).Send(t)
+	srv.Client().Get("/api/v1/sandboxes?host=gone").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+
+	var logs api.AuditLogsResponse
+	srv.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	var audited []string
+	for _, entry := range logs.Entries {
+		var details struct {
+			Sandbox, Host, Worker, Outcome string
+		}
+		require.NotNil(t, entry.Details)
+		require.NoError(t, json.Unmarshal([]byte(*entry.Details), &details))
+		audited = append(audited, strings.TrimSpace(entry.Action+" "+details.Sandbox+" on "+details.Host+" by "+details.Worker+" "+details.Outcome))
+	}
+	assert.ElementsMatch(t, []string{
+		"sandbox_stop dev on gpu by worker-of-gpu",
+		"sandbox_delete dev on gpu by worker-of-gpu",
+		"sandbox_delete dev on lost by worker-of-lost unknown",
+	}, audited)
+}
+
+// While the workers of some coordinators cannot be read, the hosts list
+// those of the others, and say that the rest are missing.
+func TestSandboxes_WorkersUnread(t *testing.T) {
+	t.Parallel()
+	workers := fakeWorkerSandboxes{
+		hosts:  []localapi.WorkerSandboxHost{{ID: "gpu", Name: "gpu-1", Ready: true, Connected: true, Workers: []string{"gpu-1"}}},
+		unread: errors.New("a coordinator did not list its workers"),
+	}
+	server := setupBuiltinAuthServerWith(t,
+		test.WithServerOptions(frontend.WithSandboxHost(newFakeSandboxHost()), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers))))
+
+	var hosts api.SandboxHostsResponse
+	server.Client().Get("/api/v1/sandboxes/hosts").WithBearerToken(getAdminToken(t, server)).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &hosts)
+	require.Len(t, hosts.Hosts, 2)
+	assert.True(t, hosts.Hosts[0].Server)
+	assert.Equal(t, "gpu", hosts.Hosts[1].Id)
+	assert.Equal(t, new("a coordinator did not list its workers"), hosts.WorkersError)
 }

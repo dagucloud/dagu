@@ -617,7 +617,6 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	}
 	cfg.NamespacesEnabled = l.v.GetBool(namespacesSwitchKey)
 	cfg.ConnectionsEnabled = l.v.GetBool(connectionsSwitchKey)
-	cfg.SandboxEnabled = l.v.GetBool(sandboxSwitchKey)
 	if err := l.loadSandboxConfig(&cfg); err != nil {
 		return nil, err
 	}
