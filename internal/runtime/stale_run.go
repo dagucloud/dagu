@@ -101,34 +101,68 @@ func markActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt t
 }
 
 // FailUnfinishedSteps returns nodes, the steps of a run that something else than the
-// run itself ends, with none unfinished. The steps that ran or were next fail for reason.
-// A step after one that has not succeeded never ran, and is aborted as after any
-// failure: a retry of the step before it runs it too. So is a step on hold, which keeps
-// its hold. Nodes that change are replaced, since other readers may share them.
+// run itself ends, with none unfinished. The steps that ran or could start fail for
+// reason, and a step on hold is aborted and keeps its hold. The steps after them end as
+// after any failure, without having run, so a retry of the step before them runs them
+// too. Nodes that change are replaced, since other readers may share them.
 func FailUnfinishedSteps(nodes []*ir.Node, reason, finishedAt string) []*ir.Node {
-	passed := make(map[string]bool, len(nodes))
-	for _, node := range nodes {
-		if node != nil {
-			passed[node.Step.Name] = node.Status.IsSuccess() || node.Status == ir.NodeSkipped
-		}
-	}
+	plan := planOfStored(nodes)
+	graph := plan.runGraph(context.Background())
 	ended := slices.Clone(nodes)
+	var blocked []*ir.Node
 	for i, node := range nodes {
 		if node == nil || node.Status.IsDone() {
 			continue
 		}
-		end := *node
-		switch {
-		case node.Status == ir.NodeOnHold:
-			end.Status = ir.NodeAborted
-		case node.Status == ir.NodeNotStarted && slices.ContainsFunc(node.Step.Depends, func(name string) bool { return !passed[name] }):
-			end.Status, end.Error = ir.NodeAborted, ErrUpstreamFailed.Error()
-		default:
-			end.Status, end.Error, end.FinishedAt = ir.NodeFailed, reason, finishedAt
-		}
+		end, id := *node, plan.GetNodeByName(node.Step.Name).id
 		ended[i] = &end
+		switch state := graph.state[id]; {
+		case state.held:
+			end.Status = ir.NodeAborted
+			graph.finish(id, outcomeAborted, nil)
+		case state.started || state.ready:
+			end.Status, end.Error, end.FinishedAt = ir.NodeFailed, reason, finishedAt
+			graph.finish(id, outcomeFailed, nil)
+		default:
+			blocked = append(blocked, &end)
+		}
+	}
+	for _, end := range blocked {
+		node := plan.GetNodeByName(end.Step.Name)
+		node.showBlocked(graph.state[node.id])
+		state := node.State()
+		end.Status, end.NotRoutedBy = state.Status, state.NotRoutedBy
+		if state.Error != nil {
+			end.Error = state.Error.Error()
+		}
 	}
 	return ended
+}
+
+// planOfStored returns a plan of nodes, the stored steps of a run, with what tells
+// which steps can start. A failure lets the run continue by its exit code or output only
+// if the run has stored so. If the steps form no graph, each one stands alone.
+func planOfStored(nodes []*ir.Node) *Plan {
+	steps := make([]*Node, 0, len(nodes))
+	for _, node := range nodes {
+		if node == nil {
+			continue
+		}
+		startedAt, _ := stringutil.ParseTime(node.StartedAt)
+		steps = append(steps, NewNode(node.Step, NodeState{
+			Status: node.Status, StartedAt: startedAt, Hold: node.Hold,
+			ContinueOnMatched: node.ContinueOnMatched,
+			SkippedByRetry:    node.SkippedByRetry, SkippedByNodeList: node.SkippedByNodeList, NotRoutedBy: node.NotRoutedBy,
+		}))
+	}
+	plan, err := NewPlanFromNodes(steps...)
+	if err != nil {
+		for _, step := range steps {
+			step.SetStep(ir.Step{Name: step.Name()})
+		}
+		plan, _ = NewPlanFromNodes(steps...)
+	}
+	return plan
 }
 
 func parkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {

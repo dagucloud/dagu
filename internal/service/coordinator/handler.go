@@ -3326,25 +3326,37 @@ func restoreStaleLeaseFailure(status *ir.DAGRunStatus, lease *dispatch.DAGRunLea
 	status.WorkerID = workerID
 	status.AttemptID = lease.AttemptID
 	status.AttemptKey = lease.AttemptKey
+	unfinished := make(map[string]bool, len(status.Nodes))
+	resume := func(node *ir.Node, status ir.NodeStatus, finishedAt string) {
+		node.Status, node.FinishedAt, node.Error, node.Unsettled = status, finishedAt, "", false
+		unfinished[node.Step.Name] = true
+	}
 	for _, node := range status.Nodes {
-		if node == nil {
-			continue
-		}
-		started := node.StartedAt != "" && node.StartedAt != "-"
-		blocked := node.Status == ir.NodeAborted && !started && node.Error == runtime.ErrUpstreamFailed.Error()
-		if !blocked && (node.Status != ir.NodeFailed || node.Error != reason) {
-			continue
-		}
-		if started {
-			node.Status = ir.NodeRunning
-			node.FinishedAt = ""
-		} else {
-			node.Status = ir.NodeNotStarted
+		switch {
+		case node == nil:
+		case node.Status == ir.NodeAborted && node.Hold != nil && node.Error == "":
+			resume(node, ir.NodeOnHold, "-")
+		case node.Status != ir.NodeFailed || node.Error != reason:
+		case node.StartedAt != "" && node.StartedAt != "-":
+			resume(node, ir.NodeRunning, "")
+		default:
 			node.StartedAt = "-"
-			node.FinishedAt = "-"
+			resume(node, ir.NodeNotStarted, "-")
 		}
-		node.Error = ""
-		node.Unsettled = false
+	}
+	// The run itself aborted the steps after its own failures, and these stay so.
+	for resumed := true; resumed; {
+		resumed = false
+		for _, node := range status.Nodes {
+			if node == nil || node.Status != ir.NodeAborted ||
+				node.Error != runtime.ErrUpstreamFailed.Error() && node.Error != runtime.ErrUpstreamAborted.Error() ||
+				!slices.ContainsFunc(node.Step.AllDepends(), func(name string) bool { return unfinished[name] }) {
+				continue
+			}
+			node.StartedAt = "-"
+			resume(node, ir.NodeNotStarted, "-")
+			resumed = true
+		}
 	}
 }
 

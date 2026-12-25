@@ -2623,6 +2623,21 @@ func TestHandler_Heartbeat(t *testing.T) {
 					Status: ir.NodeAborted,
 					Error:  "upstream failed",
 				},
+				{
+					Step:   ir.Step{Name: "held-step"},
+					Status: ir.NodeAborted,
+					Hold:   &ir.StepHold{By: "alice"},
+				},
+				{
+					Step:   ir.Step{Name: "failed-step"},
+					Status: ir.NodeFailed,
+					Error:  "exit status 1",
+				},
+				{
+					Step:   ir.Step{Name: "aborted-step", Depends: []string{"failed-step"}},
+					Status: ir.NodeAborted,
+					Error:  "upstream failed",
+				},
 			},
 		})
 
@@ -2654,7 +2669,7 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Equal(t, ir.Running, status.Status)
 		assert.Empty(t, status.Error)
 		assert.Empty(t, status.FinishedAt)
-		require.Len(t, status.Nodes, 4)
+		require.Len(t, status.Nodes, 7)
 		assert.Equal(t, ir.NodeRunning, status.Nodes[0].Status)
 		assert.Equal(t, "2026-04-20T00:00:00Z", status.Nodes[0].StartedAt)
 		assert.Empty(t, status.Nodes[0].FinishedAt)
@@ -2666,6 +2681,9 @@ func TestHandler_Heartbeat(t *testing.T) {
 		assert.Empty(t, status.Nodes[2].Error)
 		assert.Equal(t, ir.NodeNotStarted, status.Nodes[3].Status)
 		assert.Empty(t, status.Nodes[3].Error)
+		assert.Equal(t, ir.NodeOnHold, status.Nodes[4].Status)
+		assert.Equal(t, ir.NodeFailed, status.Nodes[5].Status)
+		assert.Equal(t, ir.NodeAborted, status.Nodes[6].Status, "the run itself aborted it")
 
 		record, err := activeStore.Get(ctx, "attempt-key-1")
 		require.NoError(t, err)

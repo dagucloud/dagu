@@ -1228,49 +1228,101 @@ func TestRetryAfterLostRetry(t *testing.T) {
 	t.Parallel()
 
 	rootRef := ir.NewDAGRunRef("routed", "root-run")
-	for name, end := range map[string]func(f *holdFixture){
+	work := ir.Step{Name: "work", ID: "work"}
+	for shape, tc := range map[string]struct {
+		definition string
+		nodes      []ir.Node
+	}{
+		"Depends": {`
+  - id: work
+    run: make
+  - id: verify
+    depends: work
+    run: make check
+`, []ir.Node{
+			{Step: work, Status: ir.NodeFailed},
+			{Step: ir.Step{Name: "verify", Depends: []string{"work"}}, Status: ir.NodeAborted},
+		}},
+		"InferredDepends": {`
+  - id: work
+    run: make
+    outputs:
+      - name: image
+  - id: verify
+    run: echo ${steps.work.outputs.image}
+`, []ir.Node{
+			{Step: work, Status: ir.NodeFailed},
+			{Step: ir.Step{Name: "verify", InferredDepends: []ir.InferredDependency{{Step: "work"}}}, Status: ir.NodeAborted},
+		}},
+		"ContinueOn": {`
+  - id: lint
+    run: make lint
+    continue_on: failed
+  - id: work
+    depends: lint
+    run: make
+  - id: verify
+    depends: work
+    run: make check
+`, []ir.Node{
+			{Step: ir.Step{Name: "lint", ContinueOn: ir.ContinueOn{Failure: true}}, Status: ir.NodeFailed},
+			{Step: ir.Step{Name: "work", Depends: []string{"lint"}}, Status: ir.NodeFailed},
+			{Step: ir.Step{Name: "verify", Depends: []string{"work"}}, Status: ir.NodeAborted},
+		}},
+	} {
+		for name, end := range lostRetries() {
+			t.Run(shape+name, func(t *testing.T) {
+				t.Parallel()
+				f := newHoldFixture(t, holdWait)
+				var nodes []*ir.Node
+				for _, node := range tc.nodes {
+					nodes = append(nodes, &node)
+				}
+				f.dispatchRetry(t, rootRef, &ir.DAGRunStatus{
+					Name: "child", DAGRunID: "child-run", AttemptID: "first", Root: rootRef, Parent: rootRef, Status: ir.Failed, Nodes: nodes,
+				}, func(task *coordinatorv1.Task) {
+					task.Definition = "type: graph\nsteps:" + tc.definition
+					task.Step, task.LiveRetry = "work", true
+				})
+
+				end(f)
+
+				attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, "child-run")
+				require.NoError(t, err)
+				child, err := attempt.ReadStatus(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, ir.Failed, child.Status)
+				refusals, err := rerun.ChildRefusals(t.Context(), f.runs.repository, &ir.DAGRunStatus{
+					Name: rootRef.Name, DAGRunID: rootRef.ID, Status: ir.Running,
+					Nodes: []*ir.Node{
+						{Step: ir.Step{Name: "build"}, Status: ir.NodeRunning},
+						{
+							Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: "child"}}, Status: ir.NodeFailed,
+							SubRuns: []ir.SubDAGRun{{DAGRunID: child.DAGRunID, DAGName: child.Name}},
+						},
+					},
+				}, child)
+				require.NoError(t, err)
+				assert.NotContains(t, refusals, "work")
+				for step, want := range map[string]ir.NodeStatus{"work": ir.NodeFailed, "verify": ir.NodeAborted} {
+					node, err := child.NodeByName(step)
+					require.NoError(t, err)
+					assert.Equal(t, want, node.Status, step)
+				}
+			})
+		}
+	}
+}
+
+// lostRetries returns the ways in which a dispatched retry of child-run never runs.
+func lostRetries() map[string]func(f *holdFixture) {
+	return map[string]func(f *holdFixture){
 		"NoWorkerInTime": func(f *holdFixture) {
 			f.h.expireHeldDispatches(context.Background(), time.Now().Add(2*holdWait))
 		},
 		"WorkerLost": func(f *holdFixture) {
 			f.h.markRunFailed(context.Background(), "child", "child-run", "worker lost")
 		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newHoldFixture(t, holdWait)
-			work, verify := ir.Step{Name: "work"}, ir.Step{Name: "verify", Depends: []string{"work"}}
-			f.dispatchRetry(t, rootRef, &ir.DAGRunStatus{
-				Name: "child", DAGRunID: "child-run", AttemptID: "first", Root: rootRef, Parent: rootRef, Status: ir.Failed,
-				Nodes: []*ir.Node{{Step: work, Status: ir.NodeFailed}, {Step: verify, Status: ir.NodeAborted}},
-			}, func(task *coordinatorv1.Task) {
-				task.Definition = "steps:\n  - name: work\n    run: make\n  - name: verify\n    run: make check\n    depends: work\n"
-				task.Step, task.LiveRetry = "work", true
-			})
-
-			end(f)
-
-			attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, "child-run")
-			require.NoError(t, err)
-			child, err := attempt.ReadStatus(t.Context())
-			require.NoError(t, err)
-			require.Equal(t, ir.Failed, child.Status)
-			refusals, err := rerun.ChildRefusals(t.Context(), f.runs.repository, &ir.DAGRunStatus{
-				Name: rootRef.Name, DAGRunID: rootRef.ID, Status: ir.Running,
-				Nodes: []*ir.Node{
-					{Step: ir.Step{Name: "build"}, Status: ir.NodeRunning},
-					{
-						Step: ir.Step{Name: "call", SubDAG: &ir.SubDAG{Name: "child"}}, Status: ir.NodeFailed,
-						SubRuns: []ir.SubDAGRun{{DAGRunID: child.DAGRunID, DAGName: child.Name}},
-					},
-				},
-			}, child)
-			require.NoError(t, err)
-			assert.Empty(t, refusals)
-			require.Len(t, child.Nodes, 2)
-			assert.Equal(t, ir.NodeFailed, child.Nodes[0].Status)
-			assert.Equal(t, ir.NodeAborted, child.Nodes[1].Status)
-		})
 	}
 }
 
