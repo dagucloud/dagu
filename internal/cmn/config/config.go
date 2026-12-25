@@ -243,8 +243,8 @@ type GitSyncCommitConfig struct {
 type TunnelConfig struct {
 	Enabled       bool
 	Tailscale     TailscaleTunnelConfig
-	AllowTerminal bool     // Default: false for security
-	AllowedIPs    []string // IP allowlist (empty = allow all)
+	AllowTerminal bool     // Shell of the host through the tunnel. Default: false
+	AllowedIPs    []string // Clients of the tunnel, in place of ip_access.allowed_ips (empty = that list)
 	RateLimiting  TunnelRateLimitConfig
 }
 
@@ -257,7 +257,8 @@ type TailscaleTunnelConfig struct {
 	StateDir string // Default: $DAGU_HOME/tailscale
 }
 
-// TunnelRateLimitConfig holds rate limiting configuration for auth endpoints.
+// TunnelRateLimitConfig limits the failed sign-ins of each client of the
+// tunnel, in place of the server's own limit.
 type TunnelRateLimitConfig struct {
 	Enabled              bool
 	LoginAttempts        int
@@ -1932,6 +1933,9 @@ func (c *Config) validateTunnel() error {
 	if c.Tunnel.Tailscale.Funnel && c.Server.Auth.Mode == AuthModeNone {
 		return fmt.Errorf("tunnel with public access requires authentication; set server.auth.mode=builtin or disable tailscale funnel for private access")
 	}
+	if err := validateIPAccessEntries("tunnel.allowed_ips", c.Tunnel.AllowedIPs); err != nil {
+		return err
+	}
 	return c.validateTunnelRateLimiting()
 }
 
@@ -1940,6 +1944,9 @@ func (c *Config) validateTunnelRateLimiting() error {
 	rl := c.Tunnel.RateLimiting
 	if !rl.Enabled {
 		return nil
+	}
+	if c.Server.Auth.Mode != AuthModeBuiltin {
+		return fmt.Errorf("tunnel.rate_limiting.enabled requires auth.mode to be builtin (got %q); it limits failed sign-ins at the built-in login, which no other mode has", c.Server.Auth.Mode)
 	}
 	if rl.LoginAttempts <= 0 {
 		return fmt.Errorf("tunnel rate limiting login_attempts must be positive")

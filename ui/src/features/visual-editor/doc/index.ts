@@ -23,6 +23,7 @@ import {
   opSetStepId,
 } from './ops/fields';
 export {
+  dagValueMerged,
   stepFieldMerged,
   stepFieldShared,
   stepFieldsInYaml,

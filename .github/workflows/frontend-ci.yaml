@@ -53,9 +53,13 @@ jobs:
     name: Build
     runs-on: ubuntu-latest
     if: github.event.pull_request.draft != true
+    permissions:
+      contents: read
+      actions: read # finds the last successful run
     steps:
-      # The change detection needs only the commit this one follows: a pull
-      # request's merge commit names it as a parent, and a push fetches it.
+      # The change detection needs only one more commit: a pull request's
+      # merge commit names its base as a parent, and a push fetches the last
+      # commit that passed.
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -68,15 +72,15 @@ jobs:
         id: changes
         shell: bash
         env:
-          PUSH_BEFORE_SHA: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           base_sha=""
           if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
             # The first parent of the PR merge commit is the base branch tip.
             base_sha="$(git rev-parse "${GITHUB_SHA}^1")"
           elif [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-            base_sha="${PUSH_BEFORE_SHA}"
-            if [[ "${base_sha}" != "0000000000000000000000000000000000000000" ]]; then
+            base_sha="$(scripts/ci/last-green-commit.sh)" || base_sha=""
+            if [[ -n "${base_sha}" ]]; then
               git fetch --quiet --depth=1 origin "${base_sha}" || true
             fi
           fi
@@ -85,7 +89,7 @@ jobs:
           # grep reads the whole list: with -q it would stop at the first
           # match, and under pipefail the SIGPIPE of git diff would skip the
           # tests of a large change.
-          if [[ -n "${base_sha}" && "${base_sha}" != "0000000000000000000000000000000000000000" ]] \
+          if [[ -n "${base_sha}" ]] \
             && git cat-file -e "${base_sha}^{commit}" 2>/dev/null \
             && ! git diff --name-only "${base_sha}" "${GITHUB_SHA}" \
               | grep -E '^(ui/|internal/cmn/schema/dag\.schema\.json$|\.github/workflows/frontend-ci\.yaml$)' >/dev/null; then

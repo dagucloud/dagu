@@ -28,13 +28,7 @@ var okHandler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 })
 
 func newTestLimiter(maxAttempts int, window time.Duration) *loginRateLimiter {
-	return &loginRateLimiter{
-		failures:      make(map[string][]time.Time),
-		pending:       make(map[string]int),
-		maxAttempts:   maxAttempts,
-		maxTrackedIPs: loginMaxTrackedIPs,
-		window:        window,
-	}
+	return newLoginRateLimiter(LoginLimit{Attempts: maxAttempts, Window: window})
 }
 
 func TestLoginRateLimiter(t *testing.T) {
@@ -140,16 +134,53 @@ func TestLoginRateLimiter(t *testing.T) {
 		assert.InDelta(t, window.Seconds(), retryAfter.Seconds(), 1.0)
 	})
 
+	// A block holds the client for its whole length after the failure that
+	// reached the limit, past the window, and lets it in once it ends.
+	t.Run("block outlasts the window", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			l := newLoginRateLimiter(LoginLimit{Attempts: 2, Window: time.Second, Block: 10 * time.Second})
+			for range 2 {
+				ok, _ := l.reserve("1.2.3.4")
+				require.True(t, ok)
+				l.confirmFailure("1.2.3.4")
+			}
+
+			time.Sleep(5 * time.Second)
+			ok, retryAfter := l.reserve("1.2.3.4")
+			require.False(t, ok, "should be blocked after the window")
+			assert.Equal(t, 5*time.Second, retryAfter)
+
+			time.Sleep(retryAfter)
+			ok, _ = l.reserve("1.2.3.4")
+			assert.True(t, ok, "should be allowed once the block ends")
+		})
+	})
+
+	// A block shorter than the window does not shorten it: the client gets
+	// no more than the attempts within any window.
+	t.Run("window outlasts a short block", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			l := newLoginRateLimiter(LoginLimit{Attempts: 2, Window: 10 * time.Second, Block: time.Second})
+			for range 2 {
+				ok, _ := l.reserve("1.2.3.4")
+				require.True(t, ok)
+				l.confirmFailure("1.2.3.4")
+			}
+
+			time.Sleep(2 * time.Second)
+			ok, retryAfter := l.reserve("1.2.3.4")
+			require.False(t, ok, "should be blocked until the window passes")
+			assert.Equal(t, 8*time.Second, retryAfter)
+		})
+	})
+
 	t.Run("failure map capped at maxTrackedIPs", func(t *testing.T) {
 		t.Parallel()
 		const cap = 5
-		l := &loginRateLimiter{
-			failures:      make(map[string][]time.Time),
-			pending:       make(map[string]int),
-			maxAttempts:   10,
-			maxTrackedIPs: cap,
-			window:        15 * time.Minute,
-		}
+		l := newTestLimiter(10, 15*time.Minute)
+		l.maxTrackedIPs = cap
 		// Insert cap+10 distinct IPs; each gets one confirmed failure.
 		for i := range cap + 10 {
 			ip := fmt.Sprintf("10.0.0.%d", i+1)
@@ -157,7 +188,7 @@ func TestLoginRateLimiter(t *testing.T) {
 			require.True(t, ok)
 			l.confirmFailure(ip)
 		}
-		assert.LessOrEqual(t, len(l.failures), cap, "failure map must not exceed maxTrackedIPs")
+		assert.LessOrEqual(t, len(l.clients), cap, "failure map must not exceed maxTrackedIPs")
 	})
 }
 
@@ -168,7 +199,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("passes through non-login paths", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for range 20 {
@@ -182,7 +213,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("passes through GET to login path", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for range 20 {
@@ -196,7 +227,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("failed logins up to limit are passed through", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for i := range loginMaxAttempts {
@@ -210,7 +241,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("returns 429 after max failed attempts", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for range loginMaxAttempts {
@@ -232,7 +263,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("successful logins do not consume failure budget", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(okHandler)
 
 		for range loginMaxAttempts * 3 {
@@ -246,7 +277,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("concurrent burst requests blocked atomically", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 
 		// Slow handler that gives concurrent requests time to pile up.
 		var started sync.WaitGroup
@@ -285,7 +316,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("loopback never rate-limited", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for range loginMaxAttempts * 3 {
@@ -299,7 +330,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("loopback with forwarded header is rate-limited", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for range loginMaxAttempts {
@@ -319,7 +350,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("private-range peer XFF is ignored (LAN client spoofing prevention)", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		// Direct LAN client at 10.x can set arbitrary XFF — must not be trusted.
@@ -342,7 +373,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("loopback proxy: rightmost XFF used (client-supplied leftmost ignored)", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		// Client spoofs leftmost XFF; proxy appends real client IP as rightmost.
@@ -364,7 +395,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("loopback proxy: multiple XFF headers use rightmost header", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for i := range loginMaxAttempts {
@@ -387,7 +418,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("loopback proxy: trailing comma in XFF uses rightmost non-empty entry", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for range loginMaxAttempts {
@@ -407,7 +438,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("loopback proxy: True-Client-IP honored", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for range loginMaxAttempts {
@@ -427,7 +458,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("panic in handler releases pending slot", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 		panicHandler := http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
 			panic("simulated handler panic")
 		})
@@ -457,7 +488,7 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 
 	t.Run("PreserveRawRemoteAddr prevents X-Forwarded-For spoofing", func(t *testing.T) {
 		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath)
+		mw := LoginRateLimitMiddleware(loginPath, nil)
 
 		// simulateRealIP mimics chi's middleware.RealIP: rewrites RemoteAddr from XFF.
 		simulateRealIP := func(next http.Handler) http.Handler {

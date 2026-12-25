@@ -9345,10 +9345,12 @@ export interface components {
         };
         /** @description Configuration for event handlers in a DAG-run */
         HandlerOn: {
+            init?: components["schemas"]["Step"];
             failure?: components["schemas"]["Step"];
             success?: components["schemas"]["Step"];
             abort?: components["schemas"]["Step"];
             exit?: components["schemas"]["Step"];
+            wait?: components["schemas"]["Step"];
         };
         /** @description Type-keyed current-state runtime condition for a DAG-run. Each condition is the latest observation for its type, not a historical event. */
         DAGRunCondition: {
@@ -10313,6 +10315,8 @@ export interface components {
             chat?: boolean;
             /** @description The agent of the step has the tool ask_user: the step waits for a person's answer after a turn that asks, and after a turn that asks nothing it succeeds or, with an approval gate, waits for its approval (RFC 040) */
             askUser?: boolean;
+            /** @description True when a sandbox of the DAG is the default of the step, whether the DAG has one or not: the step runs a command or an agent on the host that runs the DAG, as the DAG and its base configs set it (Spec 117). A step with a container and an agent.run step count as such, so that a sandbox of the DAG makes them invalid unless they set sandbox: false. False for a step that runs as without it. Set in the definition of a DAG, absent in the steps of a run. */
+            dagSandboxDefault?: boolean;
         };
         /** @description Individual search result item for a DAG */
         SearchResultItem: {
