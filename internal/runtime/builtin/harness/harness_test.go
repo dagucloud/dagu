@@ -2824,18 +2824,24 @@ func TestInterruptRootSparesLaterTurn(t *testing.T) {
 
 	host := subagentHost(t, func(h *managedTestHost) { h.busy["session-child"] = true })
 	client := &openCodeClient{host: host.config, http: newOpenCodeHTTPClient(time.Second)}
-	ctx, cancel := context.WithTimeout(t.Context(), 800*time.Millisecond)
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go func() {
-		for host.count("GET /session/status") < 2 && ctx.Err() == nil {
+	awaitPolls := func(n int) {
+		for host.count("GET /session/status") < n && ctx.Err() == nil {
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+	go func() {
+		awaitPolls(2)
 		host.setBusy("session-1", true)
+		// By then the client has seen the later turn and could have interrupted it.
+		awaitPolls(5)
+		cancel()
 	}()
 
 	err := client.interruptRootAndAwaitIdle(ctx, "session-1")
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorIs(t, err, context.Canceled)
 	assert.Equal(t, 1, host.count("POST /session/session-1/abort"), "a later turn of the root was interrupted")
 }
 
