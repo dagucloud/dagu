@@ -61,6 +61,27 @@ func (v graphVariant) steps() map[int]graphStep {
 	return steps
 }
 
+// repeats reports whether another variant makes the same graph: a step without
+// edges comes before one that has some, or an option is set where it changes
+// nothing.
+func (v graphVariant) repeats() bool {
+	steps := v.steps()
+	joins, alone := false, false
+	for id := range graphSteps {
+		step := steps[id]
+		joins = joins || len(step.deps) > 1
+		edgeless := len(step.deps)+len(step.dependents) == 0
+		if alone && !edgeless {
+			return true
+		}
+		alone = alone || edgeless
+		if step.continueOnSkipped && len(step.deps) == 0 {
+			return true
+		}
+	}
+	return v.reversed && !joins || v.routers > 0 && len(steps[v.routers-1].dependents) == 0
+}
+
 // copyGraph returns a graph in the state of g that can change on its own.
 func copyGraph(g *runGraph) *runGraph {
 	c := *g
@@ -307,6 +328,9 @@ func TestRunGraphLaws(t *testing.T) {
 			for _, tolerant := range []int{0b0000, 0b0010, 0b0100, 0b0110} {
 				for routers := range 3 {
 					v := graphVariant{edges: edges, reversed: reversed, tolerant: tolerant, routers: routers}
+					if v.repeats() {
+						continue
+					}
 					released := explore(v)
 					// The order of the dependencies and a hold do not meet.
 					for id := 1; id < graphSteps && !reversed; id++ {
