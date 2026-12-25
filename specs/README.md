@@ -101,7 +101,6 @@ It must not be treated as product behavior until implementation catches up.
 | [101: Workflow Tests](101-workflow-tests.md) | Implemented |
 | [102: Namespaces](102-namespaces.md) | Implemented |
 | [103: Step Secrets](103-step-secrets.md) | Partially implemented |
-| [105: Egress Proxy](105-egress-proxy.md) | Partially implemented |
 | [106: DAG Outputs](106-dag-outputs.md) | Implemented |
 | [107: Connections](107-connections.md) | Partially implemented |
 | [108: Peer Transport and Worker Invites](108-peer-transport.md) | Partially implemented |
@@ -110,8 +109,10 @@ It must not be treated as product behavior until implementation catches up.
 | [111: A2A Agents (Inbound)](111-a2a-agents.md) | Implemented |
 | [112: API Keys and Service Accounts](112-api-keys-and-service-accounts.md) | Implemented |
 | [113: MCP Watch Tool](113-mcp-watch-tool.md) | Implemented |
-| [114: Agent Conversations](114-agent-conversations.md) | Partially implemented |
+| [114: Agent Conversations](114-agent-conversations.md) | Implemented |
 | [115: MCP Sync Tool](115-mcp-sync-tool.md) | Implemented |
+| [116: Workload Identity](116-workload-identity.md) | Implemented |
+| [117: Sandboxed Steps](117-sandbox.md) | Partially implemented |
 
 **Writing guidelines:**
 

@@ -6,6 +6,7 @@ import {
   Bell,
   Blocks,
   BookOpen,
+  Box,
   ClipboardList,
   FileCode2,
   CalendarDays,
@@ -20,6 +21,7 @@ import {
   Layers,
   Library,
   Monitor,
+  MonitorPlay,
   Network,
   Package,
   Plug,
@@ -47,10 +49,10 @@ import {
   useIsAdmin,
 } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
-import { useNamespaceRole, useNamespaces } from '@/contexts/NamespaceContext';
+import { useNamespaceRole } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 
 /** A page the current user can open from the app navigation. */
 export type NavigationLink = {
@@ -87,9 +89,8 @@ export function useNavigationSections(): {
   const isAdmin = useIsAdmin();
   const { user } = useAuth();
   const namespaceRole = useNamespaceRole();
-  const { enabled: namespacesOn } = useNamespaces();
   const remoteNode = useRemoteNode();
-  // While namespaces are on, these pages work on the selected namespace.
+  // These pages work on the selected namespace.
   const namespaceScopedRole =
     namespaceRole !== undefined ? namespaceRole : (user?.role ?? null);
   const canWrite =
@@ -150,17 +151,23 @@ export function useNavigationSections(): {
           icon: <BookOpen size={16} />,
         },
         // The server reads the library on this node alone.
-        namespacesOn &&
-          remoteNode === 'local' && {
-            to: '/library',
-            text: t('navigation.library'),
-            icon: <Library size={16} />,
-          },
+        remoteNode === 'local' && {
+          to: '/library',
+          text: t('navigation.library'),
+          icon: <Library size={16} />,
+        },
         {
           to: '/skills',
           text: t('navigation.skills'),
           icon: <FileText size={16} />,
         },
+        // The server serves the sandboxes of its own host.
+        config.sandboxEnabled === true &&
+          remoteNode === 'local' && {
+            to: '/sandboxes',
+            text: t('navigation.sandboxes'),
+            icon: <Box size={16} />,
+          },
         canAccessGitSync && {
           to: '/git-sync',
           text: t('navigation.gitSync'),
@@ -177,6 +184,13 @@ export function useNavigationSections(): {
           to: '/system-status',
           text: t('navigation.systemStatus'),
           icon: <Activity size={16} />,
+        },
+        // The page shows this server's workers, whose screens show the runs
+        // of every namespace.
+        isAdmin && {
+          to: '/screens',
+          text: t('navigation.screens'),
+          icon: <MonitorPlay size={16} />,
         },
         canViewEventLogs &&
           withSubpages(
@@ -281,7 +295,7 @@ export function useNavigationSections(): {
             icon: <Settings size={16} />,
           },
           [
-            namespacesOn && {
+            {
               to: '/namespaces',
               text: t('navigation.namespaces'),
               icon: <Folders size={16} />,

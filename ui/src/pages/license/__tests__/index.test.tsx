@@ -63,7 +63,6 @@ function makeConfig(licenseOverrides: Partial<LicenseStatus> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'builtin',
     setupRequired: false,
     oidcEnabled: false,

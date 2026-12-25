@@ -58,12 +58,15 @@ export function canChangeStepStatus(
   return { ok: true };
 }
 
+type Run = components['schemas']['DAGRunDetails'];
+
 /**
- * Tells whether the step table offers 'Retry step' for a step. A child run
- * cannot retry its steps while its root run is running.
+ * Tells whether a surface offers 'Retry step' for a step, and whether it can
+ * start now. While the root run runs, only a failed step can, and the server
+ * tells when that one cannot either.
  */
 export function canRetryStep(
-  run: { status: Status; retryDisabled?: boolean } | null,
+  run: (Partial<Run> & Pick<Run, 'status'>) | null,
   node: Node,
   p: { runDags: boolean; rootRunning: boolean }
 ): StepRetryGate {
@@ -104,19 +107,16 @@ export function canRetryStep(
       reason: 'A waiting or rejected step cannot be retried.',
     };
   }
-  if (p.rootRunning) {
-    return {
-      ok: true,
-      disabled: true,
-      reason: 'Retry unavailable while the root DAG run is running.',
-    };
-  }
-  if (run.status === Status.Running) {
-    return {
-      ok: true,
-      disabled: true,
-      reason: 'Retry unavailable while the DAG run is running.',
-    };
+  if (p.rootRunning || run.status === Status.Running) {
+    let reason: string | undefined =
+      'Only a failed step can be retried while its run is running.';
+    if (node.status === NodeStatus.Failed) {
+      // Only a server that can retry a step of a running run sends failureId.
+      reason = node.failureId
+        ? node.retryRefusal
+        : 'This server runs an older version of Dagu, so the step can be retried once the run ends.';
+    }
+    if (reason) return { ok: true, disabled: true, reason };
   }
   return { ok: true, disabled: false };
 }

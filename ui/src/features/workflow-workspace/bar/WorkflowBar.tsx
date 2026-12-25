@@ -30,7 +30,6 @@ import { WorkflowDeleteButton } from './WorkflowEditButtons';
 export interface WorkflowBarProps {
   fileName: string;
   dagData: DAGPageData;
-  workspaceName: string | null;
 }
 
 // Below md only the name with its Rename button, the run identity, the run
@@ -147,11 +146,7 @@ function CompactRunIdentity({
  * shows whenever the workflow has a run, and a bar under 1024px shows the
  * compact run identity in its place.
  */
-export function WorkflowBar({
-  fileName,
-  dagData,
-  workspaceName,
-}: WorkflowBarProps) {
+export function WorkflowBar({ fileName, dagData }: WorkflowBarProps) {
   const { ts } = useI18n();
   const refresh = useWorkspaceRefresh();
   const run = useWorkspaceRun();
@@ -166,7 +161,7 @@ export function WorkflowBar({
 
   const dag = dagData.dag;
   if (!dag) return null;
-  const slot: BarSlotProps = { fileName, dag, workspaceName };
+  const slot: BarSlotProps = { fileName, dag };
 
   return (
     <div

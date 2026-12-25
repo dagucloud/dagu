@@ -25,9 +25,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// wikiFixture is a server with namespaces on whose default wiki directory
-// holds the page home and, in the v2 directory of workspace ops, the page
-// runbook. Migration made namespace ops from that workspace.
+// wikiFixture is a server whose default wiki directory holds the page home
+// and, in the v2 directory of workspace ops, the page runbook. Migration
+// made namespace ops from that workspace.
 type wikiFixture struct {
 	cfg      *config.Config
 	registry *namespaceregistry.Registry
@@ -38,7 +38,7 @@ type wikiFixture struct {
 func newWikiFixture(t *testing.T) *wikiFixture {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:       filepath.Join(root, "dags"),
 		NamespacesDir: filepath.Join(root, "namespaces"),

@@ -150,50 +150,6 @@ func TestSearchWikiPagesWithMatches(t *testing.T) {
 	})
 }
 
-func TestSearchWikiPageMatchesAcceptsAggregateCursorForWorkspaceResult(t *testing.T) {
-	t.Parallel()
-
-	setup := newWikiPageTestSetupWithWorkspaces(t, "ops")
-	setup.store.pages["ops/deploy"] = &wiki.Page{
-		ID:      "ops/deploy",
-		Title:   "deploy",
-		Content: "needle one\nneedle two\nneedle three\n",
-	}
-
-	feedResp, err := setup.api.SearchWikiPageFeed(adminCtx(), apigen.SearchWikiPageFeedRequestObject{
-		Params: apigen.SearchWikiPageFeedParams{
-			Q: "needle",
-		},
-	})
-	require.NoError(t, err)
-
-	feedPage, ok := feedResp.(apigen.SearchWikiPageFeed200JSONResponse)
-	require.True(t, ok)
-	require.Len(t, feedPage.Results, 1)
-	assert.Equal(t, "ops/deploy", feedPage.Results[0].Id)
-	require.NotNil(t, feedPage.Results[0].NextMatchesCursor)
-
-	workspace := apigen.Workspace("ops")
-	limit := apigen.SearchMatchLimit(2)
-	matchesResp, err := setup.api.SearchWikiPageMatches(adminCtx(), apigen.SearchWikiPageMatchesRequestObject{
-		Params: apigen.SearchWikiPageMatchesParams{
-			Path:      "deploy",
-			Q:         "needle",
-			Limit:     &limit,
-			Cursor:    feedPage.Results[0].NextMatchesCursor,
-			Workspace: &workspace,
-		},
-	})
-	require.NoError(t, err)
-
-	matchesPage, ok := matchesResp.(apigen.SearchWikiPageMatches200JSONResponse)
-	require.True(t, ok)
-	assert.Len(t, matchesPage.Matches, 2)
-	assert.False(t, matchesPage.HasMore)
-	assert.Equal(t, 2, matchesPage.Matches[0].LineNumber)
-	assert.Equal(t, 3, matchesPage.Matches[1].LineNumber)
-}
-
 func TestSearchWikiPageFeedSupportsPrefixAndCursor(t *testing.T) {
 	t.Parallel()
 

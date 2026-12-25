@@ -174,7 +174,7 @@ func TestHTTPConfig(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct{ file, field string }{
-		{"missing_method.yaml", "with.method"},
+		{"missing_method.yaml", `Step "1": field 'with': with.method is required`},
 		{"missing_url.yaml", "with.url"},
 		{"unknown_field.yaml", `unexpected additional properties ["header"]; did you mean "headers" instead of "header"?`},
 		{"status_exit_codes_invalid.yaml", "status_exit_codes"},

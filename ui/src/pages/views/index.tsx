@@ -29,7 +29,7 @@ export default function ViewPage(): React.ReactElement | null {
   const { views, isLoading, error, refresh } = useViews();
   const { ts } = useI18n();
   const view = views.find((v) => v.id === viewId);
-  const canWrite = useCanManageViews(view?.workspace ?? '');
+  const canWrite = useCanManageViews();
   const [editorOpen, setEditorOpen] = useState(false);
   const { setTitle } = useContext(AppBarContext);
   const viewTitle =

@@ -20,8 +20,8 @@ import (
 
 const namespaceDAG = "steps:\n  - run: echo ok\n"
 
-// namespaceLayout is an install with namespaces on: the default namespace's DAG
-// directory, two registered namespaces, and the library.
+// namespaceLayout is an install with the default namespace's DAG directory,
+// two registered namespaces, and the library.
 type namespaceLayout struct {
 	dags       string
 	namespaces string
@@ -277,9 +277,9 @@ func TestNamespaceLookupNestedRoots(t *testing.T) {
 	}
 }
 
-// With namespaces on, no lookup follows a symbolic link out of the namespace's
-// DAG directory, whatever dag_discovery.symlinks says. A path target is
-// checked once its links resolve.
+// No lookup follows a symbolic link out of the namespace's DAG directory,
+// whatever dag_discovery.symlinks says. A path target is checked once its
+// links resolve.
 func TestNamespaceLookupSymlinks(t *testing.T) {
 	t.Parallel()
 
@@ -327,6 +327,9 @@ func TestNamespaceLookupInPlaceFiles(t *testing.T) {
 	assert.Equal(t, sameAs(t, invoices), sourcePath(t, weather, "invoices"))
 	assert.Equal(t, sameAs(t, invoices), sourcePath(t, weather, invoices))
 	assert.Equal(t, sameAs(t, ownReports), sourcePath(t, weather, "reports"))
+	uses, err := weather.NamesInUse(t.Context(), []string{"invoices"}, "")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]persis.DAGNameUse{"invoices": persis.DAGNameTaken}, uses, "it is scheduled beside a file that hides it")
 
 	for _, target := range []string{"invoices", invoices} {
 		_, err := l.store(namespace.DefaultName).Get(t.Context(), target)
@@ -335,7 +338,7 @@ func TestNamespaceLookupInPlaceFiles(t *testing.T) {
 
 	// A record stays while its file is absent; the DAG is then not found.
 	require.NoError(t, os.Remove(invoices))
-	_, err := weather.Get(t.Context(), "invoices")
+	_, err = weather.Get(t.Context(), "invoices")
 	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
 }
 

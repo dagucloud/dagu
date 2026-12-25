@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 
@@ -102,19 +101,6 @@ func (a *API) pinnedDAGIDs(ctx context.Context) map[string]struct{} {
 func (a *API) isDAGPinned(ctx context.Context, fileName string) bool {
 	_, pinned := a.pinnedDAGIDs(ctx)[dagPinID(fileName)]
 	return pinned
-}
-
-func (a *API) migrateDAGPinAfterRename(ctx context.Context, oldName, newName string) {
-	if a.dagPinStore == nil {
-		return
-	}
-	if err := a.dagPinStore.Rename(ctx, dagPinID(oldName), dagPinID(newName)); err != nil {
-		logger.Warn(ctx, "Failed to move DAG pin after rename",
-			tag.Error(err),
-			slog.String("old_name", oldName),
-			slog.String("new_name", newName),
-		)
-	}
 }
 
 func (a *API) removeDAGPinAfterDelete(ctx context.Context, fileName string) {

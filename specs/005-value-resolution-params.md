@@ -115,6 +115,7 @@ Explicit inspection surfaces report passive notices for preserved parameter refe
 
 - An undeclared `params` reference in a value-resolution field must preserve the original reference text.
 - Explicit inspection surfaces must report a passive notice for that preserved reference.
+- The notice is a defect when no run can pass the param, as "Undeclared Params" in Spec 003 defines.
 
 - In workflows with only positional parameters, a `${params.name}` reference has no matching named declaration and must preserve the original reference text.
 - Explicit inspection surfaces must report a passive notice for that preserved reference.

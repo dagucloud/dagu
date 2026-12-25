@@ -1,0 +1,7 @@
+steps:
+  - id: get_pvc
+    run: echo '{"summary":{"succeeded":2}}'
+    output: PVC
+  - id: read
+    depends: get_pvc
+    run: echo "${get_pvc.summary.succeeded}"

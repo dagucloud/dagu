@@ -53,6 +53,7 @@ import type { StepRunTarget } from './StepRunView';
 
 export interface StepRunGates {
   retry: boolean;
+  retryDisabled?: boolean;
   setStatus: boolean;
   runStep: boolean;
   subRuns: boolean;
@@ -253,8 +254,8 @@ export function useStepRunActions(
     () => (subRun ? nodesByStep(subRun) : run.nodeByStep),
     [run.nodeByStep, subRun]
   );
-  // A sub-run cannot retry a step while its root run runs.
-  const rootRunning = !!subRun && run.details?.status === Status.Running;
+  const rootRunning =
+    !!subRun && (!run.details || run.details.status === Status.Running);
   const { refresh: refreshRun } = run;
   const refreshHolder = useCallback(async () => {
     onChanged?.();
@@ -300,9 +301,10 @@ export function useStepRunActions(
       const setStatus = statusGate.ok && permissions.canRunDags;
       const reason =
         (retryGate.disabled ? retryGate.reason : undefined) ??
-        (setStatus ? undefined : statusGate.reason);
+        (setStatus || retry ? undefined : statusGate.reason);
       return {
         retry,
+        ...(retry && retryGate.disabled ? { retryDisabled: true } : {}),
         setStatus,
         runStep,
         subRuns: allSubRunsOf(node).length > 0,
@@ -314,7 +316,8 @@ export function useStepRunActions(
 
   const retryStep = useCallback(
     (step: string) => {
-      if (can(step).retry) setRetryStepName(step);
+      const gate = can(step);
+      if (gate.retry && !gate.retryDisabled) setRetryStepName(step);
     },
     [can]
   );
@@ -608,7 +611,8 @@ export function useStepRunActions(
           },
           dagRun: details,
           stepName: retryNode.step.name,
-          disabled: retryGateOf(retryNode).disabled,
+          failureId: retryNode.failureId,
+          refusal: retryGateOf(retryNode).reason,
           onRetried: () => void refreshHolder(),
         })
       : null,

@@ -17,8 +17,8 @@ var configSchema = &jsonschema.Schema{
 	Properties: map[string]*jsonschema.Schema{
 		"provider": {Type: "string", Description: providerDescription()},
 		"skills": {
-			Type:        "array",
-			Description: "Agent Skills to put in the working directory before each attempt: the name of a skill of the skills directory, or a skill from GitHub.",
+			Types:       []string{"array", "string"},
+			Description: "Agent Skills to put in the working directory before each attempt: the name of a skill of the skills directory, or a skill from GitHub. A string is a variable reference that resolves to a JSON-encoded array.",
 			Items: &jsonschema.Schema{
 				AnyOf: []*jsonschema.Schema{
 					{Type: "string", Description: "Name of a skill of the skills directory (skills/<name>/SKILL.md)."},

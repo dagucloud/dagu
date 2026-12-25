@@ -26,9 +26,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// setupNamespaceNodesServer starts a server with namespaces on, audit on, and
-// the namespace weather. Both namespaces have a node web01 on the returned SSH
-// server, and the default namespace also has default-only.
+// setupNamespaceNodesServer starts a server with audit on and the namespace
+// weather. Both namespaces have a node web01 on the returned SSH server, and
+// the default namespace also has default-only.
 func setupNamespaceNodesServer(t *testing.T) (test.Server, string, *harness.SSHServer) {
 	t.Helper()
 	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) {

@@ -76,7 +76,7 @@ type Delivery struct {
 // of mcp_servers (Spec 067 "MCP servers").
 type MCPHarness struct {
 	// Refused are the options of the CLI that set its MCP servers or tool
-	// permissions, which mcp_servers decides.
+	// permissions, which mcp_servers and ask_user decide.
 	Refused Refusal
 	// Approve returns the arguments that let the CLI call each tool of
 	// gateway without asking.
@@ -87,7 +87,7 @@ type MCPHarness struct {
 // Refusal.Args of MCPHarness.Refused returns.
 func MCPArgConflict(option string) error {
 	if isShortOption(option) {
-		return fmt.Errorf("option_conflict: Dagu cannot tell whether the short option %q changes the MCP servers or the tool permissions of the CLI, which mcp_servers decides; pass its long form in args", option)
+		return fmt.Errorf("option_conflict: Dagu cannot tell whether the short option %q changes the MCP servers or the tool permissions of the CLI, which mcp_servers and ask_user decide; pass its long form in args", option)
 	}
 	return ir.HarnessMCPOptionConflict(option)
 }

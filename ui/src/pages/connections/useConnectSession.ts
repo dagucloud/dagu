@@ -52,12 +52,12 @@ function messageOf(error: unknown, fallback: string): string {
  * browser does not block it; in device code mode it opens none, since the
  * user enters the code on any device. A server callback or device code
  * session is polled while it waits; a paste session waits for `complete`
- * with the address the browser ended on. An empty workspace names the
+ * with the address the browser ended on. An empty namespace names the
  * notification connection, whose sessions have their own paths.
  */
 export function useConnectSession(
   name: string,
-  workspace: string,
+  namespace: string,
   mode?: ConnectionRedirectMode
 ) {
   const client = useClient();
@@ -80,8 +80,8 @@ export function useConnectSession(
   const inProgress = useRef<string | null>(null);
 
   const api = useMemo(
-    () => sessionAPI(client, name, workspace),
-    [client, name, workspace]
+    () => sessionAPI(client, name, namespace),
+    [client, name, namespace]
   );
 
   const cancel = useCallback(
@@ -310,15 +310,15 @@ export function useConnectSession(
 }
 
 /**
- * The session requests of the connection name in workspace, or of the
- * notification connection when workspace is empty.
+ * The session requests of the connection name in the current namespace, or of
+ * the notification connection when namespace is empty.
  */
 function sessionAPI(
   client: ReturnType<typeof useClient>,
   name: string,
-  workspace: string
+  namespace: string
 ) {
-  if (workspace === '') {
+  if (namespace === '') {
     const query = { remoteNode: LOCAL_NODE };
     const path = '/notification-settings/connection/authorization' as const;
     return {
@@ -342,7 +342,7 @@ function sessionAPI(
   }
   const params = {
     path: { name },
-    query: { workspace, remoteNode: LOCAL_NODE },
+    query: { remoteNode: LOCAL_NODE },
   };
   const withSession = (session: string) => ({
     path: params.path,

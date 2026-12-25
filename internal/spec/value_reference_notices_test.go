@@ -298,6 +298,305 @@ steps:
 	assert.Empty(t, result.ValueReferenceNotices)
 }
 
+// A ${id.field} whose field is not a step property reaches the shell as
+// written. The notice names ${id.output.field} only when that reference can
+// read a captured output.
+func TestUnknownStepPropertyNotice(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		yaml        string
+		wantField   string
+		wantToken   string
+		wantMessage string
+	}{
+		{
+			name: "CapturedOutput",
+			yaml: `
+steps:
+  - id: get_pvc
+    run: echo '{"summary":{"succeeded":2}}'
+    output: PVC
+  - id: read
+    depends: get_pvc
+    run: echo "${get_pvc.summary.succeeded}"
+`,
+			wantField:   "steps[1].run",
+			wantToken:   "${get_pvc.summary.succeeded}",
+			wantMessage: "${get_pvc.summary.succeeded} in steps[1].run was left unchanged because step get_pvc has no property summary. Use ${get_pvc.output.summary.succeeded} to read its captured output.",
+		},
+		{
+			name: "ArrayRunEntry",
+			yaml: `
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    run:
+      - echo ${build.version}
+      - echo done
+`,
+			wantField:   "steps[1].run[0]",
+			wantToken:   "${build.version}",
+			wantMessage: "${build.version} in steps[1].run[0] was left unchanged because step build has no property version.",
+		},
+		{
+			name: "OwnOutput",
+			yaml: `
+steps:
+  - id: build
+    run: echo ${build.version}
+    output: BUILD
+`,
+			wantField:   "steps[0].run",
+			wantToken:   "${build.version}",
+			wantMessage: "${build.version} in steps[0].run was left unchanged because step build has no property version.",
+		},
+		{
+			name: "Slice",
+			yaml: `
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+  - id: deploy
+    depends: build
+    run: echo "${build.version:0:3}"
+`,
+			wantField:   "steps[1].run",
+			wantToken:   "${build.version:0:3}",
+			wantMessage: "${build.version:0:3} in steps[1].run was left unchanged because step build has no property version.",
+		},
+		{
+			name: "DefaultWord",
+			yaml: `
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+  - id: deploy
+    depends: build
+    run: echo "${build.version:-none}"
+`,
+			wantField:   "steps[1].run",
+			wantToken:   "${build.version:-none}",
+			wantMessage: "${build.version:-none} in steps[1].run was left unchanged because step build has no property version.",
+		},
+		{
+			name: "CommandPrecondition",
+			yaml: `
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+  - id: deploy
+    depends: build
+    preconditions:
+      - condition: test "${build.version}" = 1.2
+    run: echo done
+`,
+			wantField:   "steps[1].preconditions[0].condition",
+			wantToken:   "${build.version}",
+			wantMessage: "${build.version} in steps[1].preconditions[0].condition was left unchanged because step build has no property version. Use ${build.output.version} to read its captured output.",
+		},
+		{
+			name: "DAGPrecondition",
+			yaml: `
+preconditions:
+  - condition: test "${build.version}" = 1.2
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+`,
+			wantField:   "preconditions[0].condition",
+			wantToken:   "${build.version}",
+			wantMessage: "${build.version} in preconditions[0].condition was left unchanged because step build has no property version.",
+		},
+		{
+			name: "InitHandler",
+			yaml: `
+handler_on:
+  init:
+    run: echo ${build.version}
+steps:
+  - id: build
+    run: echo '{"version":"1.2"}'
+    output: BUILD
+`,
+			wantField:   "handler_on.init.run",
+			wantToken:   "${build.version}",
+			wantMessage: "${build.version} in handler_on.init.run was left unchanged because step build has no property version.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := spec.LoadYAMLWithResult(context.Background(), []byte(tt.yaml), spec.WithoutEval())
+			require.NoError(t, err)
+			require.Len(t, result.ValueReferenceNotices, 1)
+
+			got := result.ValueReferenceNotices[0]
+			assert.Equal(t, tt.wantField, got.FieldPath)
+			assert.Equal(t, tt.wantToken, got.Token)
+			assert.Equal(t, cmnvalue.ValueReferenceReasonUnknownStepProperty, got.Reason)
+			assert.Equal(t, cmnvalue.NoticeClassRuntimeOnly, got.Class)
+			assert.Equal(t, tt.wantMessage, got.Message)
+		})
+	}
+}
+
+// Text that reads a step property, that Dagu passes on as written, or whose
+// name a declared binding may hold must not be reported as an unknown step
+// property.
+func TestNoUnknownStepPropertyNotice(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "StepPropertiesAndOtherNames",
+			yaml: `
+steps:
+  - id: build
+    run: echo '{"version":1}'
+    output: BUILD
+  - id: deploy
+    depends: build
+    run: echo ${build.output.version} ${build.stdout} ${build.exit_code} ${BUILD.version} \${build.version} ${other.version}
+`,
+		},
+		{
+			name: "VerbatimScript",
+			yaml: "steps:\n" +
+				"  - id: build\n" +
+				"    run: echo build\n" +
+				"  - id: render\n" +
+				"    depends: build\n" +
+				"    action: js.run\n" +
+				"    with:\n" +
+				"      script: |\n" +
+				"        const build = { version: 1 };\n" +
+				"        return `${build.version}`;\n",
+		},
+		{
+			name: "Param",
+			yaml: `
+params:
+  - build: '{"version":1}'
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    run: echo ${build.version}
+`,
+		},
+		{
+			name: "StepEnv",
+			yaml: `
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    env:
+      - build: '{"version":1}'
+    run: echo ${build.version}
+`,
+		},
+		{
+			name: "OutputVariable",
+			yaml: `
+steps:
+  - id: build
+    run: echo build
+  - id: version
+    run: echo '{"version":1}'
+    output: build
+  - id: deploy
+    depends: [build, version]
+    run: echo ${build.version}
+`,
+		},
+		{
+			name: "Secret",
+			yaml: `
+secrets:
+  - name: build
+    provider: env
+    key: BUILD_JSON
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    run: echo ${build.version}
+`,
+		},
+		{
+			name: "DAGContainerEnv",
+			yaml: `
+container:
+  image: alpine
+  env:
+    - build: '{"version":1}'
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    run: echo ${build.version}
+`,
+		},
+		{
+			name: "StepContainerEnv",
+			yaml: `
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    container:
+      image: alpine
+      env:
+        - build: '{"version":1}'
+    run: echo ${build.version}
+`,
+		},
+		{
+			name: "ValueMatchPrecondition",
+			yaml: `
+steps:
+  - id: build
+    run: echo build
+  - id: deploy
+    depends: build
+    preconditions:
+      - condition: "${build.version}"
+        expected: "1"
+    run: echo done
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := spec.LoadYAMLWithResult(context.Background(), []byte(tt.yaml), spec.WithoutEval())
+			require.NoError(t, err)
+			assert.Empty(t, result.ValueReferenceNotices)
+		})
+	}
+}
+
 // A producer whose published names only a run reveals cannot be checked before
 // the run, so a reference to one must not be reported as an unknown name.
 func TestNoUnknownOutputNoticeForRuntimeOnlyProducers(t *testing.T) {

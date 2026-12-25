@@ -1,0 +1,19 @@
+name: inline-child-file-dependencies
+
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: child
+      params: SUFFIX=given
+---
+name: child
+
+params:
+  - name: SUFFIX
+    default: default
+
+steps:
+  - id: consume
+    run: test "$(cat input.txt) ${params.SUFFIX}" = "local dependency given"
+    dependencies: input.txt

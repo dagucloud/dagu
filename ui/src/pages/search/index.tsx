@@ -13,10 +13,6 @@ import { components } from '@/api/v1/schema';
 import { AppBarContext } from '../../contexts/AppBarContext';
 import { useRequestNamespace } from '../../contexts/NamespaceContext';
 import { useSearchState } from '../../contexts/SearchStateContext';
-import {
-  workspaceSelectionKey,
-  workspaceSelectionQuery,
-} from '../../lib/workspace';
 import Title from '@/components/ui/title';
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
@@ -56,7 +52,6 @@ type SearchFeedPanelProps = {
 type SearchFeedProps = {
   query: string;
   remoteNode: string;
-  workspaceQuery: ReturnType<typeof workspaceSelectionQuery>;
 };
 
 type SearchFeedPage = {
@@ -250,15 +245,12 @@ function CursorSearchFeed<T extends SearchPageResult>({
   unavailableMessage,
   query,
   remoteNode,
-  workspaceQuery,
   renderResults,
 }: CursorSearchFeedProps<T>) {
   const sentinelRef = useRef<HTMLDivElement>(null);
   // A node of an earlier version with projects on refuses the project
   // parameter on search; it searches its default project without it.
-  const [refusingNode, setRefusingNode] = React.useState<string | null>(
-    null
-  );
+  const [refusingNode, setRefusingNode] = React.useState<string | null>(null);
   const namespaceRefused = refusingNode === remoteNode;
   const namespace = useRequestNamespace();
   const { data, error, isLoading, isValidating, setSize, mutate } = useInfinite(
@@ -277,14 +269,14 @@ function CursorSearchFeed<T extends SearchPageResult>({
             remoteNode,
             q: query,
             cursor: pageIndex === 0 ? undefined : previousPage?.nextCursor,
-            ...workspaceQuery,
             // The DAG and Wiki pages open the selected namespace's items, so
             // the page searches that namespace alone, on this server and on
-            // remote nodes; the default one while namespaces are off here.
-            // Servers with namespaces off ignore the parameter; an older
-            // remote node refuses it and is asked again without it, which
-            // null asks for (see withNamespace).
-            namespace: namespaceRefused ? (null as never) : namespace || 'default',
+            // remote nodes. A remote node with namespaces off ignores the
+            // parameter; an older one refuses it and is asked again
+            // without it, which null asks for (see withNamespace).
+            namespace: namespaceRefused
+              ? (null as never)
+              : namespace || 'default',
           },
         },
       };
@@ -360,7 +352,7 @@ function CursorSearchFeed<T extends SearchPageResult>({
   );
 }
 
-function DAGSearchFeed({ query, remoteNode, workspaceQuery }: SearchFeedProps) {
+function DAGSearchFeed({ query, remoteNode }: SearchFeedProps) {
   return (
     <I18nProps>
       <CursorSearchFeed<DagResult>
@@ -369,25 +361,15 @@ function DAGSearchFeed({ query, remoteNode, workspaceQuery }: SearchFeedProps) {
         emptyMessage="No workflows found"
         query={query}
         remoteNode={remoteNode}
-        workspaceQuery={workspaceQuery}
         renderResults={(results) => (
-          <SearchResult
-            type="dag"
-            query={query}
-            results={results}
-            workspaceQuery={workspaceQuery}
-          />
+          <SearchResult type="dag" query={query} results={results} />
         )}
       />
     </I18nProps>
   );
 }
 
-function WikiSearchFeed({
-  query,
-  remoteNode,
-  workspaceQuery,
-}: SearchFeedProps) {
+function WikiSearchFeed({ query, remoteNode }: SearchFeedProps) {
   return (
     <I18nProps>
       <CursorSearchFeed<WikiPageResult>
@@ -397,7 +379,6 @@ function WikiSearchFeed({
         unavailableMessage="Wiki page management is not available on this server."
         query={query}
         remoteNode={remoteNode}
-        workspaceQuery={workspaceQuery}
         renderResults={(results) => (
           <SearchResult type="wiki" query={query} results={results} />
         )}
@@ -417,15 +398,8 @@ function Search() {
   }, [setTitle]);
   const searchState = useSearchState();
   const remoteKey = appBarContext.selectedRemoteNode || 'local';
-  const workspaceSelection = appBarContext.workspaceSelection;
-  const workspaceQuery = useMemo(
-    () => workspaceSelectionQuery(workspaceSelection),
-    [workspaceSelection]
-  );
-  const workspaceKey = workspaceSelectionKey(workspaceSelection);
   const searchStateScope = JSON.stringify({
     remoteNode: remoteKey,
-    workspace: workspaceKey,
   });
   const inputRef = useRef<HTMLInputElement>(null);
   const hydratedScopeRef = useRef<string | null>(null);
@@ -568,17 +542,9 @@ function Search() {
 
         <div className="mt-4 space-y-4">
           {currentFilters.scope === 'wiki' ? (
-            <WikiSearchFeed
-              query={submittedQuery}
-              remoteNode={remoteNode}
-              workspaceQuery={workspaceQuery}
-            />
+            <WikiSearchFeed query={submittedQuery} remoteNode={remoteNode} />
           ) : (
-            <DAGSearchFeed
-              query={submittedQuery}
-              remoteNode={remoteNode}
-              workspaceQuery={workspaceQuery}
-            />
+            <DAGSearchFeed query={submittedQuery} remoteNode={remoteNode} />
           )}
         </div>
       </div>

@@ -2114,7 +2114,9 @@ func TestAgentArgsReachTheChildAsSent(t *testing.T) {
 			raw := agentloop.MergeParams(`TARGET="prod"`,
 				map[string]any{"QUERY": tt.query, "TEXT": injected},
 				map[string]struct{}{"TARGET": {}})
-			params, err := runtime.ResolveString(ctx, raw, cmnvalue.SubDAGParamsField("sub_dag.params"))
+			params, err := spec.MapParamValues(raw, func(text string) (string, error) {
+				return runtime.ResolveString(ctx, text, cmnvalue.SubDAGParamsField("sub_dag.params"))
+			})
 			require.NoError(t, err)
 			dag, err := spec.LoadYAML(th.Context, child, spec.WithParams(params))
 			require.NoError(t, err)

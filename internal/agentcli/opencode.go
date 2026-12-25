@@ -57,6 +57,10 @@ func init() {
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
 		},
+		Sandbox: &Sandbox{
+			Unattended: map[string]any{"auto": true},
+			Permission: Refusal{"auto"},
+		},
 	})
 }
 
@@ -519,7 +523,7 @@ func openCodeCommand(in Input) (Command, error) {
 	if err != nil {
 		return Command{}, err
 	}
-	args := slices.Concat([]string{"run", "--format", "json", "--agent", openCodeAgent},
+	args := slices.Concat([]string{"run"}, in.Args, []string{"--format", "json", "--agent", openCodeAgent},
 		in.Attempt.Args, openCodeHarness.Flags(in.Attempt.Options))
 	return Command{
 		Args:  args,

@@ -39,7 +39,6 @@ function makeConfig(features: string[] = ['rbac']): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'builtin',
     setupRequired: false,
     oidcEnabled: true,
@@ -89,11 +88,6 @@ function makeUser(overrides: Partial<User> = {}): User {
   return {
     id: 'oidc-user',
     username: 'oidc-user@example.com',
-    role: UserRole.viewer,
-    workspaceAccess: {
-      all: false,
-      grants: [{ workspace: 'payments', role: UserRole.operator }],
-    },
     authProvider: UserAuthProvider.oidc,
     isDisabled: false,
     createdAt: '2026-07-20T00:00:00Z',
@@ -109,15 +103,11 @@ const appBarValue = {
   setRemoteNodes: () => undefined,
   selectedRemoteNode: 'local',
   selectRemoteNode: () => undefined,
-  workspaces: [{ id: 'payments', name: 'payments' }],
 };
 
 function renderPage(
   response: components['schemas']['UsersListResponse'],
-  {
-    namespacesOn = false,
-    features,
-  }: { namespacesOn?: boolean; features?: string[] } = {}
+  { features }: { features?: string[] } = {}
 ) {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -129,19 +119,7 @@ function renderPage(
     <MemoryRouter>
       <ConfigContext.Provider value={makeConfig(features)}>
         <AppBarContext.Provider value={appBarValue}>
-          <NamespaceContext.Provider
-            value={{
-              enabled: namespacesOn,
-              namespaces: [],
-              loaded: true,
-              error: null,
-              namespace: namespacesOn ? 'default' : '',
-              selectNamespace: () => undefined,
-              refresh: () => undefined,
-            }}
-          >
-            <UsersPage />
-          </NamespaceContext.Provider>
+          <UsersPage />
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
@@ -171,9 +149,9 @@ describe('UsersPage', () => {
           authProvider: UserAuthProvider.builtin,
         }),
       ],
-      oidcWorkspaceAccessSyncEnabled: true,
+      oidcNamespaceAccessSyncEnabled: true,
       managedRoleProviders: [UserAuthProvider.oidc],
-      managedWorkspaceAccessProviders: [UserAuthProvider.oidc],
+      managedNamespaceAccessProviders: [UserAuthProvider.oidc],
     });
 
     expect(await screen.findByText('Managed by SSO')).toBeVisible();
@@ -183,9 +161,9 @@ describe('UsersPage', () => {
   it('marks only the OIDC role as managed for role-only sync', async () => {
     renderPage({
       users: [makeUser()],
-      oidcWorkspaceAccessSyncEnabled: false,
+      oidcNamespaceAccessSyncEnabled: false,
       managedRoleProviders: [UserAuthProvider.oidc],
-      managedWorkspaceAccessProviders: [],
+      managedNamespaceAccessProviders: [],
     });
 
     expect(await screen.findByText('Role managed by SSO')).toBeVisible();
@@ -196,17 +174,17 @@ describe('UsersPage', () => {
     renderPage({
       users: [makeUser()],
       managedRoleProviders: [],
-      managedWorkspaceAccessProviders: [],
+      managedNamespaceAccessProviders: [],
     });
 
     expect(await screen.findByText('SSO')).toBeVisible();
     expect(screen.queryByText('Managed by SSO')).not.toBeInTheDocument();
   });
 
-  it('supports older nodes that only report the OIDC sync flag', async () => {
+  it('falls back to the OIDC sync flag without provider lists', async () => {
     renderPage({
       users: [makeUser()],
-      oidcWorkspaceAccessSyncEnabled: true,
+      oidcNamespaceAccessSyncEnabled: true,
     } as UsersListResponse);
 
     expect(await screen.findByText('Managed by SSO')).toBeVisible();
@@ -216,9 +194,9 @@ describe('UsersPage', () => {
     const user = userEvent.setup();
     renderPage({
       users: [makeUser()],
-      oidcWorkspaceAccessSyncEnabled: true,
+      oidcNamespaceAccessSyncEnabled: true,
       managedRoleProviders: [UserAuthProvider.oidc],
-      managedWorkspaceAccessProviders: [UserAuthProvider.oidc],
+      managedNamespaceAccessProviders: [UserAuthProvider.oidc],
     });
 
     await user.click(
@@ -243,7 +221,7 @@ describe('UsersPage', () => {
         }),
       ],
       managedRoleProviders: [UserAuthProvider.proxy],
-      managedWorkspaceAccessProviders: [UserAuthProvider.proxy],
+      managedNamespaceAccessProviders: [UserAuthProvider.proxy],
     });
 
     expect(await screen.findByText('Managed by Proxy')).toBeVisible();
@@ -255,35 +233,29 @@ describe('UsersPage', () => {
     ).not.toBeInTheDocument();
   });
 
-  // While namespaces are on, a user limited to no workspace has roles in
-  // single namespaces only, though the API reports the role viewer.
+  // A user without a server-wide role has roles in single namespaces only.
   it('shows the role of a user with namespace roles only', async () => {
-    const namespaceOnly = {
-      authProvider: UserAuthProvider.builtin,
-      workspaceAccess: { all: false, grants: [] },
-      namespaceGrants: [{ namespace: 'weather', role: UserRole.manager }],
-    };
-    renderPage(
-      {
-        users: [
-          makeUser({ id: 'mgr1', username: 'mgr1', ...namespaceOnly }),
-          makeUser({
-            id: 'ops',
-            username: 'ops',
-            role: UserRole.operator,
-            authProvider: UserAuthProvider.builtin,
-            workspaceAccess: { all: true, grants: [] },
-          }),
-        ],
-        managedRoleProviders: [],
-        managedWorkspaceAccessProviders: [],
-      },
-      { namespacesOn: true }
-    );
+    renderPage({
+      users: [
+        makeUser({
+          id: 'mgr1',
+          username: 'mgr1',
+          authProvider: UserAuthProvider.builtin,
+          namespaceGrants: [{ namespace: 'weather', role: UserRole.manager }],
+        }),
+        makeUser({
+          id: 'ops',
+          username: 'ops',
+          role: UserRole.operator,
+          authProvider: UserAuthProvider.builtin,
+        }),
+      ],
+      managedRoleProviders: [],
+      managedNamespaceAccessProviders: [],
+    });
 
     expect(await screen.findByText('Namespace roles only')).toBeVisible();
     expect(screen.getByText('operator')).toBeVisible();
-    expect(screen.queryByText('viewer')).not.toBeInTheDocument();
   });
 
   it('offers password reset for local users', async () => {
@@ -297,7 +269,7 @@ describe('UsersPage', () => {
         }),
       ],
       managedRoleProviders: [],
-      managedWorkspaceAccessProviders: [],
+      managedNamespaceAccessProviders: [],
     });
 
     await user.click(
@@ -321,7 +293,7 @@ describe('UsersPage', () => {
           }),
         ],
         managedRoleProviders: [],
-        managedWorkspaceAccessProviders: [],
+        managedNamespaceAccessProviders: [],
       },
       { features: [] }
     );
@@ -408,7 +380,7 @@ describe('UsersPage', () => {
             open
             user={makeUser({
               authProvider: UserAuthProvider.builtin,
-              workspaceAccess: { all: true, grants: [] },
+              role: UserRole.viewer,
             })}
             onClose={() => undefined}
             onSuccess={() => undefined}
@@ -434,9 +406,9 @@ describe('UsersPage', () => {
         ok: true,
         json: async () => ({
           users: [makeUser()],
-          oidcWorkspaceAccessSyncEnabled: true,
+          oidcNamespaceAccessSyncEnabled: true,
           managedRoleProviders: [UserAuthProvider.oidc],
-          managedWorkspaceAccessProviders: [UserAuthProvider.oidc],
+          managedNamespaceAccessProviders: [UserAuthProvider.oidc],
         }),
       })
       .mockResolvedValueOnce({ ok: false });
@@ -482,16 +454,9 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <UserFormModal
             open
-            user={makeUser({
-              workspaceAccess: {
-                all: false,
-                grants: [
-                  { workspace: 'future-workspace', role: UserRole.developer },
-                ],
-              },
-            })}
+            user={makeUser()}
             managedRoleProviders={[UserAuthProvider.oidc]}
-            managedWorkspaceAccessProviders={[UserAuthProvider.oidc]}
+            managedNamespaceAccessProviders={[UserAuthProvider.oidc]}
             onClose={() => undefined}
             onSuccess={onSuccess}
           />
@@ -499,11 +464,9 @@ describe('UsersPage', () => {
       </ConfigContext.Provider>
     );
 
-    expect(screen.getByLabelText('Role managed by SSO')).toHaveTextContent(
-      'viewer'
-    );
-    expect(screen.getByText('future-workspace')).toBeVisible();
-    expect(screen.getByText('Workspace not currently available')).toBeVisible();
+    expect(
+      screen.getByRole('combobox', { name: 'Server-wide role' })
+    ).toBeDisabled();
 
     const username = screen.getByLabelText('Username');
     await user.clear(username);
@@ -519,51 +482,7 @@ describe('UsersPage', () => {
     expect(onSuccess).toHaveBeenCalledOnce();
   });
 
-  it('keeps workspace access editable when only the OIDC role is managed', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
-    vi.stubGlobal('fetch', fetchMock);
-    const onSuccess = vi.fn();
-    const user = userEvent.setup();
-
-    render(
-      <ConfigContext.Provider value={makeConfig()}>
-        <AppBarContext.Provider value={appBarValue}>
-          <UserFormModal
-            open
-            user={makeUser()}
-            managedRoleProviders={[UserAuthProvider.oidc]}
-            managedWorkspaceAccessProviders={[]}
-            onClose={() => undefined}
-            onSuccess={onSuccess}
-          />
-        </AppBarContext.Provider>
-      </ConfigContext.Provider>
-    );
-
-    expect(screen.getByLabelText('Role managed by SSO')).toHaveTextContent(
-      'viewer'
-    );
-    expect(screen.getByText('Role managed by SSO')).toBeVisible();
-    expect(screen.getByText('payments')).toBeVisible();
-
-    const username = screen.getByLabelText('Username');
-    await user.clear(username);
-    await user.type(username, 'renamed@example.com');
-    await user.click(screen.getByRole('button', { name: 'Update' }));
-
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
-    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect(JSON.parse(request.body as string)).toEqual({
-      username: 'renamed@example.com',
-      workspaceAccess: {
-        all: false,
-        grants: [{ workspace: 'payments', role: UserRole.operator }],
-      },
-    });
-    expect(onSuccess).toHaveBeenCalledOnce();
-  });
-
-  // While namespaces are on, a user may have roles in single namespaces only.
+  // A user may have roles in single namespaces only.
   it('creates a user with a role in one namespace and no server-wide role', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
@@ -581,7 +500,6 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <NamespaceContext.Provider
             value={{
-              enabled: true,
               namespaces: [
                 namespace('payments', 'Payments'),
                 namespace('infra', 'Infrastructure'),
@@ -625,14 +543,12 @@ describe('UsersPage', () => {
     expect(JSON.parse(request.body as string)).toEqual({
       username: 'alice',
       password: 'password123',
-      role: UserRole.viewer,
-      workspaceAccess: { all: false, grants: [] },
       namespaceGrants: [{ namespace: 'payments', role: UserRole.developer }],
     });
   });
 
   // An edit leaves out the access it did not change, so a revocation made
-  // since the form opened stays, and so do the workspace grants it hides.
+  // since the form opened stays.
   it('keeps the access of a user it edits', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
@@ -643,7 +559,6 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <NamespaceContext.Provider
             value={{
-              enabled: true,
               namespaces: [],
               loaded: true,
               error: null,
@@ -677,9 +592,9 @@ describe('UsersPage', () => {
     });
   });
 
-  // A user limited to workspaces has no role the editor shows, but an edit
-  // that leaves access alone is still saved.
-  it('saves a rename of a user limited to workspaces', async () => {
+  // A user with no role the editor shows is still saved by an edit that
+  // leaves access alone.
+  it('saves a rename of a user without roles', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);
     const user = userEvent.setup();
@@ -689,7 +604,6 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <NamespaceContext.Provider
             value={{
-              enabled: true,
               namespaces: [],
               loaded: true,
               error: null,
@@ -700,7 +614,10 @@ describe('UsersPage', () => {
           >
             <UserFormModal
               open
-              user={makeUser({ authProvider: UserAuthProvider.builtin })}
+              user={makeUser({
+                authProvider: UserAuthProvider.builtin,
+                role: UserRole.viewer,
+              })}
               onClose={() => undefined}
               onSuccess={() => undefined}
             />
@@ -730,7 +647,6 @@ describe('UsersPage', () => {
         <AppBarContext.Provider value={appBarValue}>
           <NamespaceContext.Provider
             value={{
-              enabled: true,
               namespaces: [],
               loaded: true,
               error: null,
@@ -742,13 +658,13 @@ describe('UsersPage', () => {
             <UserFormModal
               open
               user={makeUser({
-                workspaceAccess: { all: true, grants: [] },
+                role: UserRole.viewer,
                 namespaceGrants: [
                   { namespace: 'payments', role: UserRole.operator },
                 ],
               })}
               managedRoleProviders={[UserAuthProvider.oidc]}
-              managedWorkspaceAccessProviders={[]}
+              managedNamespaceAccessProviders={[]}
               onClose={() => undefined}
               onSuccess={() => undefined}
             />
@@ -772,7 +688,7 @@ describe('UsersPage', () => {
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     const body = JSON.parse(request.body as string);
     expect(body).not.toHaveProperty('role');
-    expect(body.workspaceAccess).toEqual({ all: false, grants: [] });
+    expect(body.clearRole).toBe(true);
   });
 
   it('renders proxy authorization as read-only when managed', () => {
@@ -786,7 +702,7 @@ describe('UsersPage', () => {
               username: 'proxy-user',
             })}
             managedRoleProviders={[UserAuthProvider.proxy]}
-            managedWorkspaceAccessProviders={[UserAuthProvider.proxy]}
+            managedNamespaceAccessProviders={[UserAuthProvider.proxy]}
             onClose={() => undefined}
             onSuccess={() => undefined}
           />
@@ -794,7 +710,9 @@ describe('UsersPage', () => {
       </ConfigContext.Provider>
     );
 
-    expect(screen.getByLabelText('Role managed by Proxy')).toBeVisible();
+    expect(
+      screen.getByRole('combobox', { name: 'Server-wide role' })
+    ).toBeDisabled();
     expect(screen.getByText('Managed by Proxy')).toBeVisible();
   });
 });

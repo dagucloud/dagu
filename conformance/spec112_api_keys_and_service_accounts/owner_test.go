@@ -68,7 +68,7 @@ func namespaceID(t *testing.T, home, name string) string {
 func TestUserKeyFollowsOwner(t *testing.T) {
 	t.Parallel()
 	home := filepath.Join(t.TempDir(), "dagu")
-	environment := append(serverEnv(home), "DAGU_EXPERIMENTAL_NAMESPACES=true")
+	environment := serverEnv(home)
 	dagu := harness.NewRunner(t)
 	dagu.RunWithEnv(environment, "namespace", "create", "intraday").ExpectExitCode(0)
 	dag := filepath.Join(home, "namespaces", "intraday", "forecast.yaml")
@@ -82,9 +82,9 @@ func TestUserKeyFollowsOwner(t *testing.T) {
 	intraday := namespaceID(t, home, "intraday")
 	writeAlice(t, home, intraday, "viewer")
 
-	code, body := in.do(t, http.MethodPost, "/api/v1/api-keys", in.admin, `{"name":"alice-laptop","role":"viewer",`+
+	code, body := in.do(t, http.MethodPost, "/api/v1/api-keys", in.admin, `{"name":"alice-laptop",`+
 		`"allowedSurfaces":["rest_api"],"attributionClass":"user_owned","ownerUserId":"`+aliceID+`",`+
-		`"workspaceAccess":{"all":false,"grants":[]},"namespaceGrants":[{"namespace":"intraday","role":"developer"}]}`)
+		`"namespaceGrants":[{"namespace":"intraday","role":"developer"}]}`)
 	require.Equal(t, http.StatusCreated, code, body)
 	var created struct {
 		Key    string `json:"key"`

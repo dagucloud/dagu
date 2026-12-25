@@ -3,36 +3,26 @@
 
 import { useQuery } from '@/hooks/api';
 import { AppBarContext } from '@/contexts/AppBarContext';
-import { workspaceWikiQueryForWorkspace } from '@/lib/workspace';
 import { ChevronDown, ChevronRight, Link2 } from 'lucide-react';
-import React, { useContext, useMemo, useState } from 'react';
+import React, { useContext, useState } from 'react';
 import { I18nText } from '@/i18n/I18nText';
 
 type Props = {
   wikiPagePath: string | null;
-  workspace: string | null;
-  onSelectWikiPage: (
-    wikiPagePath: string,
-    title: string,
-    workspace?: string | null
-  ) => void;
+  onSelectWikiPage: (wikiPagePath: string, title: string) => void;
 };
 
-function WikiPageBacklinksPanel({ wikiPagePath, workspace, onSelectWikiPage }: Props) {
+function WikiPageBacklinksPanel({ wikiPagePath, onSelectWikiPage }: Props) {
   const [collapsed, setCollapsed] = useState(false);
   const appBarContext = useContext(AppBarContext);
   const remoteNode = appBarContext.selectedRemoteNode || 'local';
-  const workspaceQuery = useMemo(
-    () => workspaceWikiQueryForWorkspace(workspace),
-    [workspace]
-  );
 
   const { data } = useQuery(
     '/wiki/backlinks',
     wikiPagePath
       ? {
           params: {
-            query: { remoteNode, target: wikiPagePath, ...workspaceQuery },
+            query: { remoteNode, target: wikiPagePath },
           },
         }
       : null
@@ -64,11 +54,9 @@ function WikiPageBacklinksPanel({ wikiPagePath, workspace, onSelectWikiPage }: P
         <div className="pb-1.5 max-h-40 overflow-y-auto">
           {items.map((item) => (
             <button
-              key={`${item.workspace ?? ''}/${item.id}`}
+              key={item.id}
               type="button"
-              onClick={() =>
-                onSelectWikiPage(item.id, item.title, item.workspace ?? null)
-              }
+              onClick={() => onSelectWikiPage(item.id, item.title)}
               className="w-full text-left px-3 py-0.5 text-xs text-muted-foreground hover:text-foreground hover:bg-accent truncate"
               title={item.id}
             >

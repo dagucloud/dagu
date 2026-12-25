@@ -15,6 +15,7 @@ import (
 
 const (
 	inheritedGlobalStorageName     = "_global"
+	inheritedDefaultsPublicName    = "_defaults"
 	inheritedWorkspaceNamePrefix   = "_workspace."
 	inheritedWorkspacePublicPrefix = "_workspaces/"
 )
@@ -34,7 +35,7 @@ type InheritedCreateInput struct {
 func GlobalInheritedRef() InheritedRef {
 	return InheritedRef{
 		storageName: inheritedGlobalStorageName,
-		publicName:  inheritedGlobalStorageName,
+		publicName:  inheritedDefaultsPublicName,
 		secretScope: "global",
 	}
 }

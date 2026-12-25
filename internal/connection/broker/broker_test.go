@@ -21,7 +21,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 )
 
 const (
@@ -254,7 +257,7 @@ func TestModelConnectionHasNoToken(t *testing.T) {
 	})
 	ctx := context.Background()
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "anthropic", Protocols: map[connection.Protocol]connection.ModelProtocol{
 			connection.ProtocolAnthropicMessages: {Origin: "https://api.anthropic.com", Auth: connection.AuthXAPIKey},
 		}},
@@ -277,6 +280,29 @@ func TestModelConnectionHasNoToken(t *testing.T) {
 	require.ErrorIs(t, err, connection.ErrModelConnection)
 	assert.Empty(t, token)
 	assert.NotContains(t, err.Error(), "sk-ant-key")
+}
+
+// An identity connection has no token, and neither a token nor a rejection
+// of one gets one.
+func TestIdentityConnectionHasNoToken(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, func(w http.ResponseWriter, _ tokenRequest) {
+		grantToken(w, "at-2", "rt-1")
+	})
+	conn, err := f.store.Create(context.Background(), &connection.Connection{
+		Namespace: "ops", Name: "vendor-api", Provider: connection.ProviderOIDC, Grant: connection.GrantWorkloadIdentity,
+		Identity: &ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example"},
+	})
+	require.NoError(t, err)
+
+	b := f.process(t)
+	token, _, err := b.Token(f.ctx(t), conn, "", minTTL)
+	require.ErrorIs(t, err, connection.ErrIdentityConnection)
+	assert.Empty(t, token)
+	token, _, err = b.Rejected(f.ctx(t), conn, "", "at-1", minTTL)
+	require.ErrorIs(t, err, connection.ErrIdentityConnection)
+	assert.Empty(t, token)
+	assert.Zero(t, f.endpoint.calls())
 }
 
 // ModelKey hands the gateway the stored key with the base URLs and auth
@@ -1118,9 +1144,9 @@ type fixture struct {
 	conn  *connection.Connection
 }
 
-// newFixture returns a connected connection whose access token expired,
-// with refresh token rt-1, on an app whose token endpoint answers with
-// respond.
+// newFixture returns a connected connection of namespace ops whose access
+// token expired, with refresh token rt-1, on an app whose token endpoint
+// answers with respond.
 func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *fixture {
 	t.Helper()
 	ctx := context.Background()
@@ -1128,6 +1154,8 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 		cfg:      &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}},
 		endpoint: newTokenEndpoint(t, respond),
 	}
+	_, err := namespaceregistry.New(f.cfg.Paths.DataDir).Create(ctx, namespace.CreateInput{Name: "ops"})
+	require.NoError(t, err)
 	stores := file.NewServerStores(f.cfg)
 	s, err := stores.ConnectionStore()
 	require.NoError(t, err)
@@ -1146,7 +1174,7 @@ func newFixture(t *testing.T, respond func(http.ResponseWriter, tokenRequest)) *
 	})
 	require.NoError(t, err)
 	f.conn, err = f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops",
+		Namespace: "ops",
 		Name:      "work",
 		Provider:  connection.ProviderOAuth2,
 		App:       app.ID,
@@ -1181,7 +1209,7 @@ func (f *fixture) modelConnection(t *testing.T, grant connection.Grant, key stri
 		preset = "vllm"
 	}
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
+		Namespace: "ops", Name: "model", Provider: connection.ProviderModel, Grant: grant,
 		Model: &connection.ModelSettings{Preset: preset, Protocols: connection.ModelProtocols(anthropicEndpoints)},
 	})
 	require.NoError(t, err)
@@ -1205,7 +1233,7 @@ func (f *fixture) sharedKeyConnection(t *testing.T, key string) (*connection.App
 		ModelCredential: &connection.ModelCredential{Key: key, Endpoints: anthropicEndpoints},
 	})
 	require.NoError(t, err)
-	conn := &connection.Connection{Workspace: "ops", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+	conn := &connection.Connection{Namespace: "ops", Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
 	conn.UseSharedKey(app)
 	conn, err = f.store.Create(ctx, conn)
 	require.NoError(t, err)
@@ -1271,7 +1299,7 @@ func (f *fixture) otherConnection(t *testing.T, endpoint *tokenEndpoint) *connec
 	})
 	require.NoError(t, err)
 	conn, err := f.store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
+		Namespace: "ops", Name: "other", Provider: connection.ProviderOAuth2, App: app.ID, Grant: connection.GrantAuthorizationCode,
 	})
 	require.NoError(t, err)
 	_, err = f.store.UpdateTokenState(ctx, conn, func(st *connection.TokenState) error {

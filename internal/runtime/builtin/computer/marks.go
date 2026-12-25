@@ -5,6 +5,7 @@ package computer
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 
 	"github.com/dagucloud/dagu/v2/internal/desktop"
@@ -20,7 +21,7 @@ var patternMarks = map[desktop.Pattern]string{
 // lands, labelled with the step's name, unless with.marks is false. A
 // remote session shows none unless with.marks is true: nobody at the
 // console watches it. A host that cannot draw marks runs the step without
-// them.
+// them, and says so when they were asked for.
 func (r *run) showMarks() {
 	show := r.exec.onConsole == nil || r.exec.onConsole()
 	if r.cfg.Marks != nil {
@@ -30,6 +31,9 @@ func (r *run) showMarks() {
 		return
 	}
 	marks, err := r.exec.openMarks()
+	if errors.Is(err, desktop.ErrUnsupported) && r.cfg.Marks == nil {
+		return
+	}
 	if err != nil {
 		_, _ = fmt.Fprintf(r.timeline.Log, "warning: show where the step acts: %s\n", r.masker.MaskString(err.Error()))
 		return

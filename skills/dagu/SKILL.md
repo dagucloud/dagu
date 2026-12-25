@@ -11,7 +11,8 @@ Load only the reference file that matches the task.
 
 - Prefer `type: graph` for new DAGs. It supports both sequential flow via `depends:` and parallel flow.
 - Use an Agent DAG (`type: agent`) only when the step order cannot be written down in advance and an LLM must choose it. It requires `llm:` and a `tasks:` list stating when the run is finished. The model may select multiple distinct, independent actions in one turn; Dagu runs them concurrently up to `max_active_steps` (`0` is unlimited, `1` is serial). Same-batch actions cannot consume sibling outputs, while failures do not cancel siblings. `set_task_status` and `ask_user` must be called alone.
-- For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or namespace, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a chat step with optional DAG tools, skills, and MCP servers; `agent.run` for a coding agent limited to the tools the step names, on any `harness.run` provider; and `harness.run` to give a CLI its own flags or its own sign-in.
+- For a step that calls a model, name a model connection (`connection` and `model` on the step, or `llm.connection` and `llm.model` for the DAG or namespace, which `harness.run` takes only when the server sets `ai.require_connections: true`) so the DAG holds no API key. Use `chat.completion` for a model call with optional DAG tools, skills, and MCP servers; `agent.run` for a coding agent limited to the tools the step names, on any `harness.run` provider; and `harness.run` to give a CLI its own flags or its own sign-in.
+- For a step or a secret that needs AWS, Google Cloud, Azure, or Vault, prefer `identity` over stored cloud keys: the step gets credentials that last minutes. The provider must trust the server first, so check `references/identity.md`.
 - Use `type: build` only for local regular-file pipelines whose unchanged transformations should be reused across runs.
 - Prefer `id` on every step. Omit `name` unless the display label must differ from the step ID.
 - Prefer `dagu schema ...` and `dagu validate ...` over guessing field names or shapes.
@@ -28,6 +29,7 @@ Load only the reference file that matches the task.
 - Prefer object-form `output:` when downstream steps need structured values via `${step_id.output.*}`.
 - Prefer declared step `outputs:` with `$DAGU_OUTPUT_FILE` when a step must publish explicit values for `${steps.<step_id>.outputs.<name>}`.
 - Use `action: human.task` when an operator must provide typed input before downstream steps continue. Human task form outputs use `${steps.<step_id>.outputs.<name>}` without an authored `outputs:` field.
+- Set `with.chat: true` on `chat.completion`, `agent.run` (`claude`, `codex`), or `harness.run` (`claude`) when a person must talk with the agent turn by turn before the run goes on, `with.ask_user: true` when the agent should work alone and ask only when it needs an answer, and `with.conversation: <name>` when a later agent step must continue the same conversation. See `references/steptypes.md`.
 - Prefer `stdout.outputs` or `action: outputs.write` when a DAG or remote action needs to return caller-visible values via `${step_id.outputs.*}`.
 - Prefer `state.*` actions for small persistent JSON state across DAG runs, such as cursors, checkpoints, and previous-value comparisons.
 - Prefer temporary files in the artifacts dir only when downstream steps need file paths; otherwise let commands write large artifact content to stdout and attach it with `stdout.artifact`.
@@ -60,7 +62,7 @@ Load only the reference file that matches the task.
 - Single-line `run:` values are command-form entries. Array-form `run:` entries run one by one. Multi-line `run:` values are scripts. Dagu does not split pipes, redirects, `&&`, or `;` into separate commands; those stay with the selected shell.
 - Do not assume `bash` for `run:` steps. If a script depends on a specific interpreter, add a shebang such as `#!/bin/sh` or `#!/usr/bin/env bash` only after checking that shell exists on the target host or container. Otherwise keep the script portable or set `with.shell:` explicitly.
 - `parallel:` currently requires `action: dag.run` or `action: dag.enqueue` to a child DAG.
-- Sub-DAGs do not inherit parent env vars; pass what you need via `params:`.
+- Pass what a sub-DAG needs via `with.params`. A sub-DAG that runs in the parent's process also sees the parent run's env, secrets included; one on a worker does not.
 - For arbitrary text inside shell steps, prefer `printenv VAR_NAME` or `action: template.render` over Dagu interpolation such as `${env.VAR_NAME}`.
 - An `agent.run` step of a CLI with a model adapter needs a model connection. An `agent.run` step gets no secret and cannot run in a container. Its outputs are ordinary step outputs; the agent controls them, so check one in a later step before acting on it.
 - `harness.run` supports the built-in agent CLIs of `references/steptypes.md` and custom top-level `harnesses:` entries. Built-in OpenCode uses managed sessions on long-lived Dagu hosts by default; containers and unsupported options use the CLI path. It can use top-level `container:` or step-level `container:`.
@@ -214,13 +216,14 @@ Complete the task from a local CLI context with `dagu human-task complete --run-
 
 Load only the file you need:
 
-- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `router.route`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `agent.run`, `browser.*`, or `computer.*`, or the model connections, `mcp_servers`, and `skills` of AI steps
+- `references/steptypes.md` when choosing an action or checking action-specific behavior such as `human.task`, `dag.run`, `parallel`, `git.worktree.*`, `jq.filter`, `js.run`, `router.route`, `file.*`, `xlsx.*`, `state.*`, `template.render`, `chat.completion`, `agent.run`, `browser.*`, or `computer.*`, the model connections, `mcp_servers`, and `skills` of AI steps, or chat steps (`chat`, `ask_user`, `conversation`) where a person talks with an agent
 - `references/dagu-action.md` when creating a reusable `dagu-action.yaml` package or checking action input/output schema behavior
-- `references/cli.md` when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, writing or running workflow tests (`*.test.yaml` files and `dagu test`), and browser sessions for building a browser step on a site you have not seen
+- `references/cli.md` when choosing or using Dagu CLI commands, including workflow inspection, execution, and cleanup operations, answering a waiting chat step with `dagu chat`, writing or running workflow tests (`*.test.yaml` files and `dagu test`), and browser sessions for building a browser step on a site you have not seen
 - `references/server-operations.md` when the task targets a running Dagu server: reading or changing DAGs, starting, stopping or retrying runs, or checking run status and logs through MCP, REST, or a remote context
 - `references/context.md` when using `${context.*}` metadata references or declared step `outputs:`
 - `references/build.md` when creating or troubleshooting a `type: build` file workflow, path references, reuse decisions, or `--no-reuse`
 - `references/file-dependencies.md` when a DAG needs scripts, configuration, or other files from its working directory
+- `references/identity.md` when a step or a secret needs AWS, Google Cloud, Azure, Vault, or another service that accepts OIDC tokens and no cloud key should be stored in Dagu, or when a run with `identity` fails
 - `references/harnesses.md` only when the DAG invokes external CLI harnesses through `harness.run`
 - `references/coming-from-rundeck.md` when moving Rundeck nodes, node filters, or jobs that dispatch to nodes to Dagu inventories and steps with `nodes`
 - `references/coming-from-ansible.md` when moving Ansible inventories, plays, `serial`, `forks`, or `--limit` to Dagu inventories and steps with `nodes`

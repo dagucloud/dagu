@@ -7,14 +7,18 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 )
 
 // TestFingerprint shows that a fingerprint identifies its key and holds
@@ -54,6 +58,62 @@ func TestLookupKey(t *testing.T) {
 	key, err = LookupKey(dataDir)
 	require.NoError(t, err)
 	assert.Equal(t, "env-key", key)
+}
+
+// Processes that share a new data directory and generate its key at once
+// agree on one key. Otherwise what one of them encrypts could never be read
+// again.
+func TestResolveKeyConcurrent(t *testing.T) {
+	t.Setenv(keyEnvVariable, "")
+	for range 20 {
+		dataDir := t.TempDir()
+		keys, errs := make([]string, 4), make([]error, 4)
+		var wg sync.WaitGroup
+		for i := range keys {
+			wg.Go(func() { keys[i], errs[i] = ResolveKey(dataDir) })
+		}
+		wg.Wait()
+		require.NoError(t, errors.Join(errs...))
+
+		stored, err := LookupKey(dataDir)
+		require.NoError(t, err)
+		require.NotEmpty(t, stored)
+		for _, key := range keys {
+			require.Equal(t, stored, key)
+		}
+	}
+}
+
+// A new key survives a power loss, and so does the directory made for it.
+// Otherwise what the key encrypted could outlive it.
+func TestResolveKeyDurable(t *testing.T) {
+	t.Setenv(keyEnvVariable, "")
+	dataDir := t.TempDir()
+	var synced []string
+	fileutil.OnSyncDirForTest(t, func(path string) error {
+		synced = append(synced, path)
+		return nil
+	})
+
+	_, err := ResolveKey(dataDir)
+	require.NoError(t, err)
+	assert.Contains(t, synced, dataDir)
+	assert.Contains(t, synced, filepath.Dir(KeyFile(dataDir)))
+}
+
+// An empty key file holds no key, so ResolveKey generates one.
+func TestResolveKeyEmptyFile(t *testing.T) {
+	t.Setenv(keyEnvVariable, "")
+	dataDir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Dir(KeyFile(dataDir)), 0o700))
+	require.NoError(t, os.WriteFile(KeyFile(dataDir), nil, 0o600))
+
+	key, err := ResolveKey(dataDir)
+	require.NoError(t, err)
+	require.NotEmpty(t, key)
+	stored, err := LookupKey(dataDir)
+	require.NoError(t, err)
+	assert.Equal(t, stored, key)
 }
 
 // TestDisableKeyGeneration shows ResolveKey returning an existing key, and

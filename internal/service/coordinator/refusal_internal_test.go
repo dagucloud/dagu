@@ -55,11 +55,38 @@ func TestRefusalReasonDetail(t *testing.T) {
 	assert.Equal(t, reasonPeerAuthMissing, RefusalReason(status.Error(codes.Unauthenticated, legacyPeerTokenMissing)))
 }
 
-// A call without the peer token is told the setting to change, and nothing
-// about where the coordinator keeps its generated token.
-func TestPeerTokenMissingGuidance(t *testing.T) {
+// A refused call is told the setting to change, and where an invite helps, the
+// command to run with the address it dialed. It learns nothing about where the
+// coordinator keeps its generated token.
+func TestPeerTokenRefusalGuidance(t *testing.T) {
 	t.Parallel()
 
-	err := NewPeerTokenAuth("token", true, false).authorize(context.Background(), coordinatorv1.CoordinatorService_CreateInvite_FullMethodName)
-	assert.Equal(t, "the coordinator requires a peer token: set peer.token", status.Convert(err).Message())
+	const (
+		poll    = coordinatorv1.CoordinatorService_Poll_FullMethodName
+		missing = "the coordinator requires a peer token: set peer.token"
+	)
+	withPeerCA := NewPeerTokenAuth("token", false, true)
+	withPeerCA.AcceptWorkerCertificates(NewHandler(HandlerConfig{PeerCA: newTestCA(t)}))
+
+	refusal := func(auth *PeerTokenAuth, method string, call ...string) string {
+		err := auth.authorize(metadata.NewIncomingContext(t.Context(), metadata.Pairs(call...)), method)
+		assert.Equal(t, codes.Unauthenticated, status.Code(err))
+		return status.Convert(err).Message()
+	}
+	for dialed, want := range map[string]string{
+		"coord.example.com:50055": "coord.example.com:50055",
+		"[2001:db8::1]:50055":     `"[2001:db8::1]:50055"`,
+		// No worker on another host can dial these.
+		"127.0.0.1:50055": "<host:port>",
+		"localhost:50055": "<host:port>",
+		"0.0.0.0:50055":   "<host:port>",
+		"$(id):50055":     "<host:port>",
+	} {
+		hint := ". A worker can join with an invite instead: run 'dagu worker invite --address " + want + "' on the coordinator's host"
+		assert.Equal(t, missing+hint, refusal(withPeerCA, poll, ":authority", dialed))
+		assert.Equal(t, "the peer token does not match the coordinator's peer token"+hint,
+			refusal(withPeerCA, poll, ":authority", dialed, peerTokenMetadataKey, "other"))
+	}
+	assert.Equal(t, missing, refusal(NewPeerTokenAuth("token", false, true), poll), "no invites without a peer CA")
+	assert.Equal(t, missing, refusal(withPeerCA, coordinatorv1.CoordinatorService_CreateInvite_FullMethodName), "an invite does not admit administration")
 }

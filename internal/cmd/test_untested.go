@@ -41,7 +41,7 @@ func testedDAGFile(path string) string {
 // whose DAG file does not exist, or belongs to no namespace, stays in the
 // namespace of its own directory, which runs it or reports it as invalid.
 func (c *Context) namespaceFile(path string) (string, error) {
-	if !c.Config.NamespacesEnabled || c.namespaceStores == nil || !spec.IsTestFile(path) {
+	if c.namespaceStores == nil || !spec.IsTestFile(path) {
 		return path, nil
 	}
 	dag := testedDAGFile(path)

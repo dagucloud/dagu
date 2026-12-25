@@ -66,13 +66,13 @@ const VIEW_COPY: Record<
     allItems: 'All workflows',
     saveTitle: 'Save workflow view',
     saveDescription:
-      'Save the current name and label filters, plus the sort order, for this remote and workspace.',
+      'Save the current name and label filters, plus the sort order, for this remote and namespace.',
     manageTitle: 'Manage workflow views',
     manageDescription:
-      'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.',
+      'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and namespace.',
     deleteTitle: 'Delete workflow view?',
     deleteBody:
-      '“{name}” will be removed for everyone with access to this workspace scope. Workflows are not affected.',
+      '“{name}” will be removed for everyone with access to this namespace. Workflows are not affected.',
     noViews: 'No saved workflow views yet.',
   },
   run: {
@@ -80,13 +80,13 @@ const VIEW_COPY: Record<
     allItems: 'All runs',
     saveTitle: 'Save run view',
     saveDescription:
-      'Save the current name, run ID, status, label, and date filters for this remote and workspace.',
+      'Save the current name, run ID, status, label, and date filters for this remote and namespace.',
     manageTitle: 'Manage run views',
     manageDescription:
-      'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.',
+      'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and namespace.',
     deleteTitle: 'Delete run view?',
     deleteBody:
-      '“{name}” will be removed for everyone with access to this workspace scope. Runs are not affected.',
+      '“{name}” will be removed for everyone with access to this namespace. Runs are not affected.',
     noViews: 'No saved run views yet.',
   },
   artifact: {
@@ -94,13 +94,13 @@ const VIEW_COPY: Record<
     allItems: 'All artifacts',
     saveTitle: 'Save artifact view',
     saveDescription:
-      'Save the current DAG name, file name, and date filters for this remote and workspace.',
+      'Save the current DAG name, file name, and date filters for this remote and namespace.',
     manageTitle: 'Manage artifact views',
     manageDescription:
-      'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and workspace.',
+      'Star shared sidebar shortcuts, choose the shared default, or remove views saved for this remote and namespace.',
     deleteTitle: 'Delete artifact view?',
     deleteBody:
-      '“{name}” will be removed for everyone with access to this workspace scope. Artifacts are not affected.',
+      '“{name}” will be removed for everyone with access to this namespace. Artifacts are not affected.',
     noViews: 'No saved artifact views yet.',
   },
 };
@@ -296,7 +296,7 @@ export function ViewSelector({
               ref={triggerRef}
               type="button"
               variant="outline"
-              className="h-9 min-w-[190px] max-w-[280px] justify-start px-3"
+              className="h-9 min-w-0 max-w-[280px] shrink justify-start px-3 sm:min-w-[190px]"
               aria-label={copy.triggerAria(selectedLabel)}
             >
               {activeView?.pinned ? (

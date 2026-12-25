@@ -15,7 +15,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
@@ -39,8 +38,6 @@ type dagExecutor struct {
 	result    *ir.RunStatus
 	outputs   map[string]any
 	cancel    context.CancelFunc
-	// workspace decides which child run causes the step takes.
-	workspace causeWorkspace
 }
 
 // declaredChildOutputs returns the outputs a child run published explicitly,
@@ -85,7 +82,6 @@ func (e *dagExecutor) GetOutputs() map[string]any {
 var (
 	ErrWorkingDirNotExist      = fmt.Errorf("working directory does not exist")
 	ErrApprovalStepsWithWorker = fmt.Errorf("sub-DAG with approval steps cannot be dispatched to workers")
-	errChatStepsWithWorker     = fmt.Errorf("sub-DAG with chat steps cannot be dispatched to workers")
 	ErrHumanTaskStepsInSubDAG  = fmt.Errorf("human task steps are not allowed in sub-DAGs")
 )
 
@@ -99,23 +95,8 @@ func validateSubDAG(childDAG *ir.DAG, name string, workerSelector map[string]str
 	if len(workerSelector) > 0 && childDAG.HasApprovalSteps() {
 		return fmt.Errorf("%w: %s", ErrApprovalStepsWithWorker, name)
 	}
-	if len(workerSelector) > 0 && childDAG.HasChatSteps() {
-		return fmt.Errorf("%w: %s", errChatStepsWithWorker, name)
-	}
 	if childDAG.HasHumanTaskSteps() {
 		return fmt.Errorf("%w: %s", ErrHumanTaskStepsInSubDAG, name)
-	}
-	return nil
-}
-
-// validateChatHost refuses a sub-DAG with chat steps that would run on a
-// worker: the one it is bound to, or the one that runs its parent.
-func validateChatHost(ctx context.Context, childDAG *ir.DAG, name string, runParams executor.RunParams) error {
-	if !childDAG.HasChatSteps() {
-		return nil
-	}
-	if runParams.TargetWorkerID != "" || dispatch.IsRemoteWorkerID(runctx.GetContext(ctx).WorkerID) {
-		return fmt.Errorf("%w: %s", errChatStepsWithWorker, name)
 	}
 	return nil
 }
@@ -142,10 +123,9 @@ func newDAGExecutor(ctx context.Context, step ir.Step) (executor.Executor, error
 	}
 
 	return &dagExecutor{
-		child:     child,
-		workDir:   dir,
-		step:      step,
-		workspace: runCauseWorkspace(ctx),
+		child:   child,
+		workDir: dir,
+		step:    step,
 	}, nil
 }
 
@@ -161,14 +141,11 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 		}
 	}()
 
-	runParams, err := resolveChildRunParams(ctx, e.child.DAG, e.runParams)
+	runParams, err := e.child.ResolvePlacement(ctx, e.runParams)
 	if err != nil {
 		return err
 	}
 	if err := validateSubDAG(e.child.DAG, e.child.DAG.Name, runParams.WorkerSelector); err != nil {
-		return err
-	}
-	if err := validateChatHost(ctx, e.child.DAG, e.child.DAG.Name, runParams); err != nil {
 		return err
 	}
 	e.runParams = runParams
@@ -233,11 +210,21 @@ func unsettledFailure(err error, results ...*ir.RunStatus) error {
 	return err
 }
 
+// isIncomplete reports whether a retry left steps of the child run aborted,
+// although nothing failed or stopped it. The step is then aborted too: as a
+// failure, it would start an automatic retry of the step or of the root.
+func isIncomplete(result *ir.RunStatus) bool {
+	return result != nil && result.Incomplete
+}
+
 // ConnectionCause implements executor.ConnectionCauseProvider.
 func (e *dagExecutor) ConnectionCause() []string {
 	e.lock.Lock()
 	defer e.lock.Unlock()
-	return e.workspace.of(e.result)
+	if e.result == nil {
+		return nil
+	}
+	return e.result.ConnectionCause
 }
 
 // DetermineNodeStatus implements NodeStatusDeterminer.
@@ -248,6 +235,9 @@ func (e *dagExecutor) DetermineNodeStatus() (ir.NodeStatus, error) {
 
 	// Check if the status is partial success or success
 	// For error cases, we return an error with the status
+	if isIncomplete(e.result) {
+		return ir.NodeAborted, nil
+	}
 	switch e.result.Status {
 	case ir.Succeeded:
 		return ir.NodeSucceeded, nil

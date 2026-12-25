@@ -440,7 +440,7 @@ func (e *sqlExecutor) executeQuery(ctx context.Context, query string) error {
 	qe := GetQueryExecutor(db, tx)
 
 	// Determine if query returns rows
-	if isSelectQuery(convertedQuery, e.commentSyntax()) {
+	if isSelectQuery(convertedQuery, e.syntax()) {
 		rowCount, err := e.executeSelectQuery(ctx, qe, convertedQuery, params)
 		if err != nil {
 			metrics.Status = "error"
@@ -535,7 +535,7 @@ func (e *sqlExecutor) executeStatement(ctx context.Context, qe QueryExecutor, st
 		return err
 	}
 
-	if isSelectQuery(convertedStmt, e.commentSyntax()) {
+	if isSelectQuery(convertedStmt, e.syntax()) {
 		rowCount, err := e.executeSelectQuery(ctx, qe, convertedStmt, params)
 		if err != nil {
 			metrics.Status = "error"
@@ -657,7 +657,7 @@ func (e *sqlExecutor) executeSelectQuery(ctx context.Context, qe QueryExecutor, 
 func (e *sqlExecutor) executeExecQuery(ctx context.Context, qe QueryExecutor, query string, params []any) (int64, error) {
 	// The SQLite driver returns no result for a query without a statement,
 	// and RowsAffected on that result panics.
-	if !hasStatement(query, e.commentSyntax()) {
+	if !hasStatement(query, e.syntax().commentSyntax) {
 		return 0, nil
 	}
 	result, err := qe.ExecContext(ctx, query, params...)
@@ -684,21 +684,127 @@ func (e *sqlExecutor) writeMetrics(metrics *ExecutionMetrics) {
 }
 
 // isSelectQuery determines if a query is a SELECT statement.
-func isSelectQuery(query string, syntax commentSyntax) bool {
-	trimmed := strings.ToUpper(trimLeadingComments(query, syntax))
+func isSelectQuery(query string, syntax sqlSyntax) bool {
+	statement := trimLeadingComments(query, syntax.commentSyntax)
+
+	// A WITH statement is decided by what follows its CTE list, so this comes
+	// before the RETURNING check, which would also match inside a CTE body.
+	if strings.HasPrefix(strings.ToUpper(statement), "WITH") {
+		return withReturnsRows(statement, syntax)
+	}
 
 	// Check for RETURNING clause (PostgreSQL/SQLite)
 	// INSERT/UPDATE/DELETE with RETURNING returns rows like SELECT
-	if strings.Contains(trimmed, " RETURNING ") || strings.HasSuffix(trimmed, " RETURNING") {
+	if hasReturning(query, syntax) {
 		return true
 	}
 
+	trimmed := strings.ToUpper(trimLeadingComments(query, syntax.commentSyntax))
+
 	// Standard select-like statements
 	return strings.HasPrefix(trimmed, "SELECT") ||
-		strings.HasPrefix(trimmed, "WITH") ||
 		strings.HasPrefix(trimmed, "TABLE") ||
 		strings.HasPrefix(trimmed, "VALUES") ||
 		strings.HasPrefix(trimmed, "PRAGMA")
+}
+
+// hasReturning reports whether query has the keyword RETURNING, next to any
+// whitespace or punctuation, outside string literals, quoted identifiers, and
+// comments.
+func hasReturning(query string, syntax sqlSyntax) bool {
+	found := false
+	scanSQLCode(query, syntax, func(i int) int {
+		if !isParamStart(query[i]) {
+			return i + 1
+		}
+		end := i + 1
+		for end < len(query) && followsIdentChar(query, end+1) {
+			end++
+		}
+		if !followsIdentChar(query, i) && strings.EqualFold(query[i:end], "RETURNING") {
+			found = true
+			return len(query)
+		}
+		return end
+	})
+	return found
+}
+
+// withReturnsRows reports whether a statement that starts with WITH returns
+// rows: its main statement is not INSERT, UPDATE, DELETE, REPLACE, or MERGE,
+// or has a RETURNING clause. Only code outside parentheses is read, which
+// leaves out the CTE bodies.
+func withReturnsRows(query string, syntax sqlSyntax) bool {
+	var (
+		depth           int
+		previous        string // last word or symbol outside parentheses
+		main            string // keyword that starts the main statement
+		returningClause bool
+	)
+	// readWord takes a word outside parentheses. DELETE and the like are also
+	// valid CTE names, and so are the columns that SEARCH ... SET and
+	// CYCLE ... SET ... USING name.
+	readWord := func(word string) {
+		setsColumn := previous == "SET" || previous == "USING"
+		isName := previous == "WITH" || previous == "RECURSIVE" || previous == "," || setsColumn
+		switch word {
+		case "SELECT", "VALUES", "TABLE", "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
+			if main == "" && !isName {
+				main = word
+			}
+		case "RETURNING":
+			if !isName {
+				returningClause = true
+			}
+		}
+		previous = word
+		if setsColumn {
+			previous = "name"
+		}
+	}
+	for i := 0; i < len(query); {
+		if end := nonCodeEnd(query, i, syntax); end > i {
+			// A quoted identifier is a word that matches no keyword. String
+			// literals and comments are skipped.
+			if depth == 0 && strings.IndexByte("\"`[", query[i]) >= 0 {
+				readWord(query[i:end])
+			}
+			i = end
+			continue
+		}
+		next := i + 1
+		switch c := query[i]; {
+		case c == '(':
+			// A parenthesized main query: it follows the last CTE, or the
+			// column a SEARCH or CYCLE clause sets.
+			if depth == 0 && main == "" && (previous == ")" || previous == "name") {
+				main = "("
+			}
+			depth++
+		case c == ')':
+			depth--
+			if depth == 0 {
+				previous = ")"
+			}
+		case depth != 0 || strings.IndexByte(" \t\r\n\f", c) >= 0:
+		case isParamStart(c) && !followsIdentChar(query, i):
+			// A word ends where hasReturning's does, so returning$col is one word.
+			for next < len(query) && followsIdentChar(query, next+1) {
+				next++
+			}
+			readWord(strings.ToUpper(query[i:next]))
+		default:
+			previous = string(c)
+		}
+		i = next
+	}
+	switch main {
+	case "INSERT", "UPDATE", "DELETE", "REPLACE", "MERGE":
+		return returningClause
+	default:
+		// Includes a main statement in parentheses, which is a query.
+		return true
+	}
 }
 
 // commentSyntax is how a SQL dialect ends its comments.
@@ -717,11 +823,9 @@ type commentSyntax struct {
 // block comments, and ends an unclosed block comment at the end of the input.
 var postgresComments = commentSyntax{lineEndsAtCR: true, nestedBlocks: true, blockNeedsClose: true}
 
-func (e *sqlExecutor) commentSyntax() commentSyntax {
-	if e.driver.Name() == "postgres" {
-		return postgresComments
-	}
-	return commentSyntax{}
+// syntax returns the lexical rules of the executor's dialect.
+func (e *sqlExecutor) syntax() sqlSyntax {
+	return syntaxFor(e.driver.PlaceholderFormat())
 }
 
 // hasStatement reports whether query holds a statement, not only whitespace,

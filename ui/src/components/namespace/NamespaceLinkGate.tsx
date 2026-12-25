@@ -30,12 +30,13 @@ export function NamespaceLinkGate({
 }): ReactNode {
   const routerLocation = useLocation();
   const { pathname, search } = location ?? routerLocation;
-  const { enabled, loaded, error, namespaces, namespace } = useNamespaces();
+  const { loaded, error, namespaces, namespace } = useNamespaces();
   const shown = useNamespaceLabel();
   const { t, ts } = useI18n();
   const linked = linkedNamespace(new URLSearchParams(search))?.trim() ?? '';
   const list = namespaceResourceList(pathname);
-  if (!enabled || !linked || !list) return children;
+  // A node that lists no namespaces for the user answers for its default one.
+  if (!namespace || !linked || !list) return children;
   // A failed reload keeps the list read before. Without any list, the page
   // waits for it; when it failed, the requests name the linked namespace, and
   // the server answers for one the user cannot see as for a missing one.

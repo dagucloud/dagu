@@ -33,8 +33,7 @@ const writeSlack = 15 * time.Second
 // namespace, or no namespace for the default one.
 type Server struct {
 	Namespaces Namespaces
-	// AgentURL returns the absolute JSON-RPC URL of an agent of a namespace,
-	// namespace being "" while namespaces are off.
+	// AgentURL returns the absolute JSON-RPC URL of an agent of a namespace.
 	AgentURL func(namespace, id string) string
 	MaxWait  time.Duration
 

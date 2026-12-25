@@ -11,9 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/google/uuid"
 
@@ -28,11 +26,9 @@ var _ connection.Store = (*ConnectionStore)(nil)
 
 const connectionStoreName = "connection store"
 
-// notificationSegment holds the notification connection's records. It is
-// not a valid workspace name, so no workspace shares it.
+// notificationSegment holds the records of the notification connection,
+// the one connection of the server's store.
 const notificationSegment = ".notification"
-
-const upperCaseEscape = '~'
 
 // modelCatalogID names a model connection's catalog among the tool catalogs
 // of its connection. A model connection has no MCP service, so no tool
@@ -51,7 +47,7 @@ func CleanupContext(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // sharedKeySegment holds the catalogs of shared keys, by the key's ID. It is
-// not a valid workspace name, so no workspace shares it.
+// no valid connection name, so no connection's catalog shares it.
 const sharedKeySegment = ".shared-keys"
 
 // ConnectionStore persists OAuth apps, connections, token state, and tool
@@ -65,15 +61,15 @@ type ConnectionStore struct {
 	// records, across every process that shares the collections.
 	lifecycle persis.Lock
 	codec     connectionCodec
-	// namespace, when set, is the one namespace whose connections the store
-	// keeps. See NewNamespaceConnectionStore.
+	// namespace is the namespace whose connections the store keeps, or empty
+	// for the server's store. See NewNamespaceConnectionStore.
 	namespace string
 }
 
-// NewConnectionStore creates a connection store that keeps apps,
-// connection metadata, token state, and catalogs in the given collections,
-// encrypting secrets with enc. lifecycle must be shared by every store of
-// the same collections.
+// NewConnectionStore creates the server's connection store, which keeps
+// the OAuth apps and the notification connection, with its token state and
+// catalogs, in the given collections, encrypting secrets with enc.
+// lifecycle must be shared by every store of the same collections.
 func NewConnectionStore(
 	apps, conns, tokens, catalogs persis.Collection,
 	lifecycle persis.Lock,
@@ -333,18 +329,19 @@ func (s *ConnectionStore) appOwners(ctx context.Context, id string) ([]string, e
 			return nil, fmt.Errorf("connection store: decode connection %q: %w", rec.ID, err)
 		}
 		if stored.App == id {
-			owners = append(owners, cmp.Or(s.namespace, stored.Workspace))
+			owners = append(owners, cmp.Or(s.namespace, stored.Namespace))
 		}
 	}
 	slices.Sort(owners)
 	return owners, nil
 }
 
-// ShareApp shares the key with workspaces, which hold the connections
-// while namespaces are off. The caller checks that each workspace exists.
+// ShareApp shares the key with owners, which the store holds only when
+// each is its namespace. The store of every namespace shares a key across
+// namespaces, and with all of them.
 func (s *ConnectionStore) ShareApp(ctx context.Context, id string, owners []string, all bool) ([]*connection.Connection, error) {
 	if all {
-		return nil, fmt.Errorf("%w: a shared key is shared with all namespaces only while namespaces are on", connection.ErrInvalid)
+		return nil, fmt.Errorf("%w: the store of one namespace shares a key with no other namespace", connection.ErrInvalid)
 	}
 	var created []*connection.Connection
 	err := s.lifecycle.Do(ctx, func(held func() error) error {
@@ -391,7 +388,7 @@ func SharedKeyConnections(ctx context.Context, store connection.Store, app *conn
 	conns := make([]*connection.Connection, 0, len(owners))
 	var taken []string
 	for _, owner := range owners {
-		_, err := store.Get(ctx, connection.Key{Workspace: owner, Name: app.Name})
+		_, err := store.Get(ctx, connection.Key{Namespace: owner, Name: app.Name})
 		switch {
 		case errors.Is(err, connection.ErrNotFound):
 		case err != nil:
@@ -400,7 +397,7 @@ func SharedKeyConnections(ctx context.Context, store connection.Store, app *conn
 			taken = append(taken, owner)
 			continue
 		}
-		conn := &connection.Connection{Workspace: owner, Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
+		conn := &connection.Connection{Namespace: owner, Name: app.Name, Provider: connection.ProviderModel, App: app.ID, Grant: connection.GrantAPIKey}
 		conn.UseSharedKey(app)
 		conns = append(conns, conn)
 	}
@@ -437,7 +434,7 @@ func (s *ConnectionStore) create(ctx context.Context, conn *connection.Connectio
 		return nil, err
 	}
 	if !s.holds(stored.Key()) {
-		return nil, fmt.Errorf("%w: the connection belongs to %q, not to namespace %q", connection.ErrInvalid, stored.Workspace, s.namespace)
+		return nil, fmt.Errorf("%w: the connection belongs to %q, not to namespace %q", connection.ErrInvalid, stored.Namespace, s.namespace)
 	}
 	data, err := persis.Encode(connectionToRecord(&stored))
 	if err != nil {
@@ -473,9 +470,10 @@ func (s *ConnectionStore) create(ctx context.Context, conn *connection.Connectio
 	return &stored, nil
 }
 
-// resetTokenState gives conn pending token state, replacing any left under
-// its key, so a new connection never inherits an earlier one's tokens.
-// Catalogs need no reset: Catalog returns only those saved for conn.
+// resetTokenState gives conn pending token state, or none for an identity
+// connection, replacing any left under its key, so a new connection never
+// inherits an earlier one's tokens. Catalogs need no reset: Catalog returns
+// only those saved for conn.
 func (s *ConnectionStore) resetTokenState(ctx context.Context, conn *connection.Connection, held func() error) error {
 	id := s.recordID(conn.Key())
 	data, err := s.encodeTokenState(pendingTokenState(conn))
@@ -489,6 +487,12 @@ func (s *ConnectionStore) resetTokenState(ctx context.Context, conn *connection.
 		}
 		if err := held(); err != nil {
 			return err
+		}
+		if conn.Provider.WorkloadIdentity() {
+			if current == nil {
+				return nil
+			}
+			return s.tokens.CompareAndDelete(ctx, current)
 		}
 		now := time.Now().UTC()
 		return createOrSwap(ctx, s.tokens, current, &persis.Record{ID: id, Data: data, CreatedAt: now, UpdatedAt: now})
@@ -506,15 +510,11 @@ func (s *ConnectionStore) Get(ctx context.Context, key connection.Key) (*connect
 	return s.decodeConnectionFor(ctx, rec, key)
 }
 
-func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connection.Connection, error) {
-	prefix := workspaceSegment(workspace) + "/"
-	if s.namespace != "" {
-		if workspace != s.namespace {
-			return []*connection.Connection{}, nil
-		}
-		prefix = ""
+func (s *ConnectionStore) List(ctx context.Context, namespace string) ([]*connection.Connection, error) {
+	if namespace != s.namespace {
+		return []*connection.Connection{}, nil
 	}
-	recs, err := s.conns.listTolerant(ctx, prefix, "connection")
+	recs, err := s.conns.listTolerant(ctx, s.recordPrefix(), "connection")
 	if err != nil {
 		return nil, fmt.Errorf("connection store: list connections: %w", err)
 	}
@@ -526,9 +526,6 @@ func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connec
 			logger.Warn(ctx, "connection store: failed to load connection", slog.String("record", rec.ID), tag.Error(err))
 			continue
 		}
-		if conn.Workspace != workspace {
-			continue
-		}
 		conns = append(conns, conn)
 	}
 	slices.SortFunc(conns, func(a, b *connection.Connection) int { return cmp.Compare(a.Name, b.Name) })
@@ -536,7 +533,7 @@ func (s *ConnectionStore) List(ctx context.Context, workspace string) ([]*connec
 }
 
 func (s *ConnectionStore) ListAll(ctx context.Context) ([]*connection.Connection, error) {
-	recs, err := listAllStrict(ctx, s.conns.col, persis.ListQuery{})
+	recs, err := listAllStrict(ctx, s.conns.col, persis.ListQuery{Prefix: s.recordPrefix()})
 	if err != nil {
 		return nil, fmt.Errorf("connection store: list connections: %w", err)
 	}
@@ -712,6 +709,9 @@ func deleteConnectionRecord(
 func (s *ConnectionStore) TokenState(ctx context.Context, conn *connection.Connection) (*connection.TokenState, error) {
 	if conn == nil || !s.holds(conn.Key()) {
 		return nil, connection.ErrNotFound
+	}
+	if conn.Provider.WorkloadIdentity() {
+		return pendingTokenState(conn), nil
 	}
 	rec, err := s.tokens.Get(ctx, s.recordID(conn.Key()))
 	if errors.Is(err, persis.ErrNotFound) {
@@ -951,9 +951,7 @@ func (s *ConnectionStore) decodeConnection(ctx context.Context, rec *persis.Reco
 		return nil, fmt.Errorf("connection store: decode connection: %w", err)
 	}
 	conn := connectionFromRecord(&stored)
-	if s.namespace != "" {
-		conn.Workspace = s.namespace
-	}
+	conn.Namespace = s.namespace
 	if conn.App == "" || !conn.Provider.HoldsModelKey() {
 		return conn, nil
 	}
@@ -1005,10 +1003,11 @@ func tokenStateError(err error) error {
 }
 
 func pendingTokenState(conn *connection.Connection) *connection.TokenState {
-	if conn.App != "" && conn.Provider.HoldsModelKey() || conn.Provider.CloudHeld() {
+	if conn.App != "" && conn.Provider.HoldsModelKey() || conn.Provider.CloudHeld() || conn.Provider.WorkloadIdentity() {
 		// A connection on a shared key holds no key of its own: the key's
 		// status stands for its own. Dagu Cloud holds the account of a
-		// cloud-held connection, which its token requests report on.
+		// cloud-held connection, which its token requests report on. An
+		// identity connection has nothing to connect.
 		return &connection.TokenState{ConnectionID: conn.ID, Status: connection.TokenStatusConnected}
 	}
 	return &connection.TokenState{ConnectionID: conn.ID, Status: connection.TokenStatusPending}
@@ -1044,17 +1043,22 @@ func swapRecord(
 
 // holds reports whether key names a connection the store may keep.
 func (s *ConnectionStore) holds(key connection.Key) bool {
-	return key.Validate() == nil && (s.namespace == "" || key.Workspace == s.namespace)
+	return key.Validate() == nil && key.Namespace == s.namespace
 }
 
 // recordID names the records of the connection with key in the connection
-// and token collections. Its catalogs are below it. A namespace's store,
-// which holds one owner's connections, names them by name alone.
+// and token collections. Its catalogs are below it.
 func (s *ConnectionStore) recordID(key connection.Key) string {
+	return s.recordPrefix() + key.Name
+}
+
+// recordPrefix starts the IDs of the store's connection and token records.
+// A namespace's store names them by name alone.
+func (s *ConnectionStore) recordPrefix() string {
 	if s.namespace != "" {
-		return key.Name
+		return ""
 	}
-	return workspaceSegment(key.Workspace) + "/" + key.Name
+	return notificationSegment + "/"
 }
 
 func (s *ConnectionStore) catalogRecordID(key connection.Key, service string) string {
@@ -1076,23 +1080,4 @@ func recordIDs(ctx context.Context, col persis.Collection, prefix string) ([]str
 		ids[i] = rec.ID
 	}
 	return ids, nil
-}
-
-// workspaceSegment writes each uppercase letter as upperCaseEscape and its
-// lowercase form. Workspace names differ in case, and a file system that
-// ignores case would otherwise give two workspaces one record. The escape
-// is not a workspace name character, so no two names share a segment.
-func workspaceSegment(workspace string) string {
-	if workspace == "" {
-		return notificationSegment
-	}
-	var b strings.Builder
-	for _, r := range workspace {
-		if unicode.IsUpper(r) {
-			b.WriteRune(upperCaseEscape)
-			r = unicode.ToLower(r)
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }

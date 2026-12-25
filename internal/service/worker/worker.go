@@ -23,6 +23,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/desktop"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
@@ -32,7 +33,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -49,6 +49,9 @@ type Worker struct {
 	host string
 	// machine samples that machine for heartbeats; nil sends no sample.
 	machine Machine
+	// screen sends the worker's screen to those who watch it; nil keeps it
+	// private.
+	screen *screenSharer
 
 	// For tracking poller states and heartbeats
 	pollersMu    sync.Mutex
@@ -213,19 +216,15 @@ func NewWorker(
 		openCodeHost:   opencodehost.New(context.Background(), openCodeConfig),
 	}
 	w.healthServer.SetReadyFunc(w.ready.Load)
+	if cfg != nil && cfg.Worker.ShareScreen {
+		w.screen = &screenSharer{workerID: workerID, open: desktop.OpenViewer, send: coordinatorClient.SendScreenTo}
+	}
 	w.removal, w.cancelRemoval = context.WithCancel(context.Background())
 	if membership != nil {
 		w.removalExit = membership.removed
 		membership.bindWorker(w.publishRemoval)
 	}
 	return w
-}
-
-// namespacesEnabled reports whether the worker has namespaces on. Such a worker
-// runs the tasks of every namespace, and takes tasks only from coordinators
-// that serve every namespace.
-func (w *Worker) namespacesEnabled() bool {
-	return w.cfg != nil && w.cfg.NamespacesEnabled
 }
 
 // Start begins the worker's operation, launching multiple polling goroutines.
@@ -323,7 +322,6 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			}
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
-			poller.namespaces = w.namespacesEnabled()
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -1096,9 +1094,12 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		// The remote task handler asks the coordinator for connection
 		// tokens, so the worker may run a DAG that declares connections.
 		ConnectionTokens:    true,
-		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+		ConnectionConsumers: connectionConsumers(),
 		Environment:         coordinator.ProcessEnvironment(),
-		Namespaces:          w.namespacesEnabled(),
+		// The worker runs the tasks of every namespace, and takes tasks
+		// only from coordinators that serve every namespace.
+		Namespaces:   true,
+		SharesScreen: w.screen != nil,
 	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)
@@ -1109,6 +1110,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 	// Process cancellation directives from the coordinator
 	if resp != nil && len(resp.CancelledRuns) > 0 {
 		w.processCancellations(ctx, resp.CancelledRuns, cancelByCoordinator)
+	}
+	if resp != nil && w.screen != nil {
+		w.screen.answer(ctx, resp.ScreenWatch)
 	}
 
 	return nil

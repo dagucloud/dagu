@@ -4,17 +4,32 @@
 package intg_test
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmd"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/profile"
+	"github.com/dagucloud/dagu/v2/internal/runtime/agent"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/dagucloud/dagu/v2/internal/test/intgharness"
 	"github.com/google/uuid"
@@ -1317,4 +1332,605 @@ steps:
 
 		require.Equal(t, "P1=childpos", readChildResult(t, th, "parent_positional_precedence", dagRunID))
 	})
+}
+
+// TestSubDAG_FieldsReadChildValues covers the DAG-level fields of a child run
+// in this process: what the child declares wins, and names it does not declare
+// still resolve to the values of the step that calls it. Each stand-in returns
+// the value that the field gave it.
+func TestSubDAG_FieldsReadChildValues(t *testing.T) {
+	const (
+		ref  = "${CHILD_ENV}_${CHILD_PARAM}_${SHARED_ENV}_${STEP_ENV}"
+		want = "env_param_child_step"
+		// The parent has a secret of the second name too, which an env entry of
+		// the child also reads for the third. The calling step has a value of
+		// the last name.
+		password     = "${CHILD_SECRET}_${SHARED_SECRET}_${READS_SHARED}_${OWN_PASSWORD}"
+		wantPassword = "child-only_child-shared_child-shared_child$word"
+	)
+	t.Setenv("CHILD_KEY", "child-only")
+	t.Setenv("HOST_TOO", "host")
+	t.Setenv("CHILD_SHARED_KEY", "child-shared")
+	t.Setenv("CHILD_DOLLAR_KEY", "child$word")
+	t.Setenv("PARENT_SHARED_KEY", "parent-shared")
+	login := harness.SSHServerOptions{User: want, Password: wantPassword}
+	sshChild, sshCaller := harness.StartSSHServer(t, login), harness.StartSSHServer(t, login)
+	mailPort, sender := startMailRecorder(t)
+
+	pulled, registryLogin := startPullRecorder(t)
+	// S3 refuses a request once its key is recorded.
+	var s3Key atomic.Value
+	bucket := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, credential, _ := strings.Cut(r.Header.Get("Authorization"), "Credential=")
+		key, _, _ := strings.Cut(credential, "/")
+		s3Key.Store(key)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(bucket.Close)
+
+	notMet := func(child *ir.DAGRunStatus) any {
+		var errs []string
+		for _, result := range child.Preconditions {
+			if result.Error != "" {
+				errs = append(errs, result.Condition.Condition+": "+result.Error)
+			}
+		}
+		return strings.Join(errs, "\n")
+	}
+
+	tests := []struct {
+		name string
+		// params are more params of the child, and child is the rest of its YAML.
+		params, child string
+		want          any
+		got           func(child *ir.DAGRunStatus) any
+	}{
+		{
+			name: "Preconditions",
+			child: `
+preconditions:
+  - {condition: "` + ref + `", expected: ` + want + `}
+  - {condition: "` + password + `", expected: ` + wantPassword + `}
+  - {condition: "${env.CHILD_ENV}", expected: env}
+  - {condition: "${params.CHILD_PARAM}", expected: param}
+  - {condition: "${params.PASSED}", expected: passed}
+  - {condition: "${params.SHARED_PARAM}", expected: child}
+  - {condition: "${consts.child_const}", expected: child}
+  - {condition: "${consts.shared_const}", expected: child}
+  - {condition: "${NESTED}", expected: env-x}
+  - {condition: "${NESTED_SECRET}", expected: child-only-x}
+  - {condition: "${INHERITED}", expected: parent}
+  - {condition: "${GIVEN}", expected: passed}
+  - {condition: "${OWN_NAME}", expected: child}
+  - {condition: "${dates.child_day} ${dates.parent_day}", expected: 're:^[0-9-]+ [0-9-]+$'}
+  - {condition: "${params}", expected: 're:"CHILD_PARAM":"param"'}
+  - {condition: "${DAG_PARAMS_JSON}", expected: 're:"CHILD_PARAM":"param"'}
+  - {condition: "${RUN_ENV}", expected: step}
+  - {condition: "${PARENT_ENV}", expected: parent}
+  - {condition: "${PARENT_OUTPUT}", expected: parent}
+  - {condition: "${greet.exitCode}", expected: "0"}
+  - {condition: "${params.PARENT_PARAM}", expected: parent}
+  - {condition: "${consts.parent_const}", expected: parent}
+  - {condition: "${context.step.id}", expected: call}
+  - condition: |
+      ` + test.ForOS(`test "$CHILD_ENV$STEP_ENV" = envstep`, `if ("$env:CHILD_ENV$env:STEP_ENV" -ne "envstep") { exit 1 }`) + `
+steps:
+  - run: echo ok
+`,
+			want: "",
+			got:  notMet,
+		},
+		{
+			// A declared value that refers to a name without a value in the
+			// child, its own name included, reads the caller's. A value that the
+			// host has too is the one that the child's steps read. A const reads
+			// only other consts.
+			name:   "CallersValues",
+			params: `  - SELF_PARAM: "${SELF_PARAM}"`,
+			child: `
+preconditions:
+  - {condition: "${SELF}", expected: step}
+  - {condition: "${SELF_SUFFIX}", expected: step-x}
+  - {condition: "${SELF_DEFAULT}", expected: step}
+  - {condition: "${CALLERS}", expected: step}
+  - {condition: "${CALLERS_NESTED}", expected: step-x}
+  - {condition: "${HOST_TOO}", expected: host-x}
+  - {condition: "${SELF_BASE}", expected: step-base}
+  - {condition: "${CALLERS_BEARER}", expected: bearer-parent-shared}
+  - {condition: "${SELF_PARAM}", expected: parent}
+  - {condition: "${consts.callers_const}", expected: "${STEP_ENV}"}
+steps:
+  - run: echo ok
+`,
+			want: "",
+			got:  notMet,
+		},
+		{
+			name: "SSH",
+			child: `
+ssh: {user: "` + ref + `", host: 127.0.0.1, port: "${SSH_PORT}", password: "` + password + `", strict_host_key: false}
+steps:
+  - action: ssh.run
+    with: {command: "true"}
+`,
+			want: "child 1, caller 0",
+			got: func(*ir.DAGRunStatus) any {
+				return fmt.Sprintf("child %d, caller %d", len(sshChild.Commands()), sshCaller.AuthAttempts())
+			},
+		},
+		{
+			name: "ErrorMail",
+			child: `
+smtp: {host: 127.0.0.1, port: "${SMTP_PORT}"}
+mail_on: {failure: true}
+error_mail: {from: "` + ref + `@error.test", to: ops@example.test}
+steps:
+  - run: exit 1
+`,
+			want: want + "@error.test",
+			got:  func(*ir.DAGRunStatus) any { return sender.Load() },
+		},
+		{
+			name: "InfoMail",
+			child: `
+smtp: {host: 127.0.0.1, port: "${SMTP_PORT}"}
+mail_on: {success: true}
+info_mail: {from: "` + ref + `@info.test", to: ops@example.test}
+steps:
+  - run: exit 0
+`,
+			want: want + "@info.test",
+			got:  func(*ir.DAGRunStatus) any { return sender.Load() },
+		},
+		{
+			name: "WaitMail",
+			child: `
+smtp: {host: 127.0.0.1, port: "${SMTP_PORT}"}
+mail_on: {wait: true}
+wait_mail: {from: "` + ref + `@wait.test", to: ops@example.test}
+steps:
+  - id: review
+    run: exit 0
+    approval: {prompt: ok}
+`,
+			want: want + "@wait.test",
+			got:  func(*ir.DAGRunStatus) any { return sender.Load() },
+		},
+		{
+			name: "S3",
+			child: `
+s3: {endpoint: "` + bucket.URL + `", force_path_style: true, region: us-east-1, bucket: data, access_key_id: "` + ref + `", secret_access_key: key}
+steps:
+  - action: s3.list
+`,
+			want: want,
+			got:  func(*ir.DAGRunStatus) any { return s3Key.Load() },
+		},
+		{
+			name: "RegistryAuths",
+			child: `
+registry_auths:
+  registry.test: {username: "` + ref + `", password: "` + password + `"}
+steps:
+  - action: docker.run
+    with: {image: "registry.test/app", pull: always}
+`,
+			want: want + ":" + wantPassword,
+			got:  func(*ir.DAGRunStatus) any { return registryLogin.Load() },
+		},
+		{
+			name: "Container",
+			child: `
+container: {image: "` + ref + `", pull_policy: always}
+steps:
+  - run: echo ok
+`,
+			want: want,
+			got:  func(*ir.DAGRunStatus) any { return pulled.Load() },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			th := test.Setup(t)
+			require.NoError(t, os.WriteFile(th.Config.Paths.BaseConfig, []byte(`env: [SELF_BASE: "${SELF_BASE}-base"]`), 0o600))
+			dag := th.DAG(t, `
+params:
+  - PARENT_PARAM: parent
+  - SHARED_PARAM: parent
+  - SELF_PARAM: parent
+dates:
+  parent_day: -1d
+consts:
+  - parent_const: parent
+  - shared_const: parent
+  - callers_const: parent
+env:
+  - PARENT_ENV: parent
+  - RUN_ENV: parent
+  - CALLERS_BEARER: "bearer-${SHARED_SECRET}"
+secrets:
+  - {name: SHARED_SECRET, provider: env, key: PARENT_SHARED_KEY}
+steps:
+  - id: greet
+    run: echo parent
+    output: PARENT_OUTPUT
+  - id: call
+    depends: greet
+    env:
+      - STEP_ENV: step
+      - SHARED_ENV: step
+      - RUN_ENV: step
+      - SSH_PORT: "`+sshCaller.Port+`"
+      - SELF: step
+      - SELF_SUFFIX: step
+      - SELF_DEFAULT: step
+      - CALLERS: step
+      - CALLERS_NESTED: step
+      - HOST_TOO: step
+      - SELF_BASE: step
+      - NESTED: step
+      - NESTED_SECRET: step
+      - INHERITED: step
+      - OWN_PASSWORD: step
+      - GIVEN: passed
+    pass_env: [GIVEN]
+    action: dag.run
+    with:
+      dag: child
+      params:
+        PASSED: passed
+---
+name: child
+params:
+  - CHILD_PARAM: param
+  - SHARED_PARAM: child
+  - PASSED: ""
+`+tt.params+`
+dates:
+  child_day: -2d
+consts:
+  - child_const: child
+  - shared_const: child
+  - callers_const: "${STEP_ENV}"
+env:
+  - CHILD_ENV: env
+  - SHARED_ENV: child
+  - SSH_PORT: "`+sshChild.Port+`"
+  - SMTP_PORT: "`+mailPort+`"
+  - SELF: "${SELF}"
+  - SELF_SUFFIX: "${SELF_SUFFIX}-x"
+  - SELF_DEFAULT: "${SELF_DEFAULT:-default}"
+  - CALLERS: "${STEP_ENV}"
+  - CALLERS_NESTED: "${CALLERS}-x"
+  - NESTED: "${CHILD_ENV}-x"
+  - NESTED_SECRET: "${CHILD_SECRET}-x"
+  - INHERITED: "${PARENT_ENV}"
+  - SHARED_SECRET: "${SHARED_SECRET}"
+  - READS_SHARED: "${SHARED_SECRET}"
+  - OWN_PASSWORD: "${DOLLAR_SECRET}"
+  - HOST_TOO: "${HOST_TOO}-x"
+  - GIVEN: child
+  - OWN_NAME: "${context.dag.name}"
+secrets:
+  - {name: CHILD_SECRET, provider: env, key: CHILD_KEY}
+  - {name: SHARED_SECRET, provider: env, key: CHILD_SHARED_KEY}
+  - {name: DOLLAR_SECRET, provider: env, key: CHILD_DOLLAR_KEY}
+`+tt.child)
+			require.Equal(t, tt.want, tt.got(runChild(t, th, dag)))
+		})
+	}
+}
+
+// TestSubDAG_FieldsMatchTopLevel compares a child run in this process with a
+// top-level run of the same DAG. Each source of values, and each pair of them,
+// gives the DAG a name. A DAG-level field reads the name directly and through
+// each kind of declaration. The step that calls the child sets all the names.
+func TestSubDAG_FieldsMatchTopLevel(t *testing.T) {
+	sources := []string{"BASE", "DOTENV", "PARAM", "ENV", "DEFAULT", "DEFAULT_SECRET", "SELECTED", "SELECTED_SECRET", "SECRET"}
+	declared := make(map[string]string)
+	declare := func(source, name, value string) {
+		switch source {
+		case "DOTENV":
+			declared[source] += fmt.Sprintf("%s='%s'\n", name, value)
+		case "SECRET":
+			t.Setenv("KEY_OF_"+name, value)
+			declared[source] += fmt.Sprintf("  - {name: %s, provider: env, key: KEY_OF_%s}\n", name, name)
+		default:
+			declared[source] += fmt.Sprintf("  - %s: \"%s\"\n", name, value)
+		}
+	}
+	var names []string
+	values := make(map[string]map[string]string)
+	for i, first := range sources {
+		values[first] = make(map[string]string)
+		for _, second := range sources[:i+1] {
+			// A profile has one value for a name.
+			if first == second+"_SECRET" {
+				continue
+			}
+			name := first + "_AND_" + second
+			names = append(names, name)
+			values[first][name], values[second][name] = "from "+first, "from "+second
+		}
+	}
+	readers := []string{"BASE", "DOTENV", "PARAM", "ENV"}
+	// Another source replaces the value of an entry that reads its own name.
+	for _, reader := range readers {
+		for _, source := range sources {
+			// A param outranks a default of the profile, so a top-level run has
+			// only the text of the param.
+			outranks := reader == "PARAM" && strings.HasPrefix(source, "DEFAULT")
+			if source != reader && !outranks {
+				name := reader + "_OWN_AND_" + source
+				names = append(names, name)
+				values[source][name] = "from " + source
+				declare(reader, name, "${"+name+"}")
+			}
+		}
+	}
+	var field, callerEnv strings.Builder
+	read := func(name string) {
+		fmt.Fprintf(&field, "      %s=${%s}\n", name, name)
+		fmt.Fprintf(&callerEnv, "      - %s: from caller\n", name)
+	}
+	for _, name := range names {
+		read(name)
+		for _, reader := range readers {
+			// The values of a dotenv file resolve in no fixed order.
+			if reader == "DOTENV" && strings.Contains(name, reader) {
+				continue
+			}
+			declare(reader, reader+"_READS_"+name, "<${"+name+"}>")
+			read(reader + "_READS_" + name)
+		}
+		declare("ENV", "NESTED_READS_"+name, "<${ENV_READS_"+name+"}>")
+		read("NESTED_READS_" + name)
+	}
+	// The values come last, so the env entries above refer to later ones.
+	for source, given := range values {
+		for name, value := range given {
+			declare(source, name, value)
+		}
+	}
+
+	for _, host := range []string{"unset", "set"} {
+		t.Run("Host="+host, func(t *testing.T) {
+			if host == "set" {
+				for _, name := range names {
+					t.Setenv(name, "from host")
+				}
+			}
+			_, login := startPullRecorder(t)
+			th := test.Setup(t)
+			require.NoError(t, os.WriteFile(th.Config.Paths.BaseConfig, []byte("env:\n"+declared["BASE"]), 0o600))
+
+			options := agent.Options{
+				ProfileStore: file.NewProfileStore(th.Context, th.Config, th.Backend.Collection(persis.CollectionProfiles)),
+				SecretStore:  file.NewSecretStore(th.Context, th.Config, th.Backend.Collection(persis.CollectionSecrets)),
+				ProfileName:  "selected",
+			}
+			defaults, err := profile.NewInherited(profile.GlobalInheritedRef(), profile.InheritedCreateInput{}, time.Now())
+			require.NoError(t, err)
+			selected, err := profile.New(profile.CreateInput{Name: options.ProfileName}, time.Now())
+			require.NoError(t, err)
+			manager := profile.NewManager(options.ProfileStore, options.SecretStore)
+			for source, p := range map[string]*profile.Profile{"DEFAULT": defaults, "SELECTED": selected} {
+				require.NoError(t, options.ProfileStore.Create(th.Context, p))
+				for name, value := range values[source] {
+					p, err = manager.SetVariable(th.Context, p, name, value, "test")
+					require.NoError(t, err)
+				}
+				for name, value := range values[source+"_SECRET"] {
+					p, err = manager.SetSecret(th.Context, p, name, value, "test")
+					require.NoError(t, err)
+				}
+			}
+
+			child := `
+dotenv: '` + th.TempFile(t, "child.env", []byte(declared["DOTENV"])) + `'
+params:
+` + declared["PARAM"] + `
+env:
+` + declared["ENV"] + `
+secrets:
+` + declared["SECRET"] + `
+registry_auths:
+  registry.test:
+    password: none
+    username: |
+` + field.String() + `
+steps:
+  - action: docker.run
+    with: {image: "registry.test/app", pull: always}
+`
+			// The field gives its value to the daemon, which refuses the pull.
+			run := func(dag test.DAG) any {
+				require.Error(t, dag.Agent(test.WithAgentOptions(options)).Run(th.Context))
+				return login.Swap("")
+			}
+			topLevel := run(th.DAG(t, child))
+			require.Contains(t, topLevel, "\nSECRET_AND_PARAM=from SECRET\n")
+			require.Equal(t, topLevel, run(th.DAG(t, `
+steps:
+  - action: dag.run
+    with: {dag: child}
+    env:
+`+callerEnv.String()+`
+---
+name: child
+`+child)))
+		})
+	}
+}
+
+// TestSubDAG_UnresolvedSecretFails covers a child run in this process whose
+// own secret has no value: it fails as a top-level run does, before it signs
+// in anywhere, though its parent has a secret of the same name.
+func TestSubDAG_UnresolvedSecretFails(t *testing.T) {
+	t.Setenv("PARENT_KEY", "parent-password")
+	server := harness.StartSSHServer(t, harness.SSHServerOptions{User: "deploy", Password: "parent-password"})
+	child := `
+secrets: [{name: PASSWORD, provider: env, key: MISSING_KEY}]
+ssh: {user: deploy, host: 127.0.0.1, port: "` + server.Port + `", password: "${PASSWORD}", strict_host_key: false}
+steps:
+  - action: ssh.run
+    with: {command: "true"}
+`
+	th := test.Setup(t)
+	topLevel := th.DAG(t, child)
+	require.Error(t, topLevel.Agent().Run(th.Context))
+	want, err := th.DAGRunMgr.GetLatestStatus(th.Context, topLevel.DAG)
+	require.NoError(t, err)
+
+	got := runChild(t, th, th.DAG(t, `
+secrets: [{name: PASSWORD, provider: env, key: PARENT_KEY}]
+steps:
+  - id: call
+    action: dag.run
+    with: {dag: child}
+---
+name: child
+`+child))
+
+	require.Equal(t, ir.Failed, got.Status)
+	require.Contains(t, got.Error, "failed to resolve secrets")
+	require.Equal(t, want.Error, got.Error)
+	require.Zero(t, server.AuthAttempts())
+}
+
+// TestSubDAG_FieldSecretsStayMasked covers DAG-level fields of a child run in
+// this process that fail with a secret in the error: the logs, and what the
+// child and its parent store, hold the secret only masked.
+func TestSubDAG_FieldSecretsStayMasked(t *testing.T) {
+	const secret = "field-secret-5b1d7e"
+	t.Setenv("CHILD_KEY", secret)
+
+	tests := []struct {
+		name  string
+		field string
+		got   func(child *ir.DAGRunStatus) string
+	}{
+		{
+			name:  "Precondition",
+			field: `preconditions: [{condition: "${TOKEN}", expected: never}]`,
+			got:   func(child *ir.DAGRunStatus) string { return child.Preconditions[0].Error },
+		},
+		{
+			name:  "SSH",
+			field: `ssh: {user: deploy, host: 127.0.0.1, key: "missing/${TOKEN}"}`,
+			got:   func(child *ir.DAGRunStatus) string { return child.Error },
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			th := test.Setup(t, test.WithCaptureLoggingOutput())
+			child := runChild(t, th, th.DAG(t, `
+steps:
+  - id: call
+    action: dag.run
+    with: {dag: child}
+---
+name: child
+secrets: [{name: TOKEN, provider: env, key: CHILD_KEY}]
+`+tt.field+`
+steps:
+  - run: echo ok
+`))
+
+			require.Contains(t, tt.got(child), "*******")
+			require.NotContains(t, th.LoggingOutput.String(), secret)
+			for _, dir := range []string{th.Config.Paths.DAGRunsDir, th.Config.Paths.LogDir} {
+				require.NoError(t, filepath.WalkDir(dir, func(file string, entry os.DirEntry, err error) error {
+					if err != nil || entry.IsDir() {
+						return err
+					}
+					data, err := os.ReadFile(file) //nolint:gosec // a file of the test's run
+					require.NotContains(t, string(data), secret, file)
+					return err
+				}))
+			}
+		})
+	}
+}
+
+// runChild runs dag, whose step call starts one child run, and returns the
+// status that the child stored.
+func runChild(t *testing.T, th test.Helper, dag test.DAG) *ir.DAGRunStatus {
+	t.Helper()
+	if err := dag.Agent().Run(th.Context); err != nil {
+		t.Log(err)
+	}
+	status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	call, err := status.NodeByName("call")
+	require.NoError(t, err)
+	require.Len(t, call.SubRuns, 1)
+	attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, status.DAGRun(), call.SubRuns[0].DAGRunID)
+	require.NoError(t, err)
+	child, err := attempt.ReadStatus(th.Context)
+	require.NoError(t, err)
+	return child
+}
+
+// startPullRecorder starts a Docker daemon that refuses each pull once it has
+// the name of the image and the login, as user:password.
+func startPullRecorder(t *testing.T) (image, login *atomic.Value) {
+	t.Helper()
+	image, login = new(atomic.Value), new(atomic.Value)
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/info"):
+			_, _ = io.WriteString(w, `{"OSType":"linux","Architecture":"amd64"}`)
+			return
+		case strings.HasSuffix(r.URL.Path, "/images/create"):
+			var auth struct{ Username, Password string }
+			data, _ := base64.URLEncoding.DecodeString(r.Header.Get("X-Registry-Auth"))
+			_ = json.Unmarshal(data, &auth)
+			login.Store(auth.Username + ":" + auth.Password)
+			image.Store(path.Base(r.URL.Query().Get("fromImage")))
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(daemon.Close)
+	t.Setenv("DOCKER_HOST", "tcp://"+daemon.Listener.Addr().String())
+	t.Setenv("DAGU_CONTAINER_RUNTIME", "")
+	return image, login
+}
+
+// startMailRecorder starts an SMTP server without TLS or login. It returns the
+// server's port and the sender of the last message.
+func startMailRecorder(t *testing.T) (port string, sender *atomic.Value) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	sender = new(atomic.Value)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = io.WriteString(conn, "220 ready\r\n")
+			for lines, inData := bufio.NewScanner(conn), false; lines.Scan(); {
+				line := lines.Text()
+				if from, ok := strings.CutPrefix(line, "MAIL FROM:"); ok {
+					address, _, _ := strings.Cut(strings.TrimPrefix(from, "<"), ">")
+					sender.Store(address)
+				}
+				switch {
+				case line == "DATA":
+					inData = true
+					_, _ = io.WriteString(conn, "354 go on\r\n")
+				case !inData || line == ".":
+					inData = false
+					_, _ = io.WriteString(conn, "250 ok\r\n")
+				}
+			}
+			_ = conn.Close()
+		}
+	}()
+	_, port, err = net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	return port, sender
 }

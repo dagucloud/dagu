@@ -15,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -24,8 +25,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// namespaceCommandName names the command group. It stays hidden while
-// namespaces are experimental.
+// namespaceCommandName names the command group.
 const namespaceCommandName = "namespace"
 
 // legacyNamespaceCommandName is the old name of the command group, read in
@@ -39,50 +39,41 @@ func Namespace() *cobra.Command {
 }
 
 // LegacyNamespace returns the command group of Namespace under its old name,
-// project, which warns while namespaces are on.
+// project, which warns until v3.1.
 func LegacyNamespace() *cobra.Command {
-	return namespaceGroup(legacyNamespaceCommandName, `Deprecated: use "dagu namespace"`)
+	cmd := namespaceGroup(legacyNamespaceCommandName, `Deprecated: use "dagu namespace"`)
+	cmd.Hidden = true
+	return cmd
 }
 
 func namespaceGroup(name, short string, aliases ...string) *cobra.Command {
-	cmd := newNamespaceCommand(&cobra.Command{
+	cmd := newCommandGroup(&cobra.Command{
 		Use:     name,
 		Aliases: aliases,
 		Short:   short,
-		Hidden:  true,
-	}, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		return ctx.Command.Help()
-	})
-	// Cobra shows the help of a hidden command too, so the help of the group
-	// and its subcommands answers as an unknown command while namespaces are
-	// off.
-	help := cmd.HelpFunc()
-	cmd.SetHelpFunc(func(c *cobra.Command, args []string) {
-		if cfg, _, err := loadCommandConfig(c, nil); err == nil && cfg.NamespacesEnabled {
-			help(c, args)
-			return
-		}
-		_ = unknownNamespaceCommand(c)
-		exitNamespaceHelp(1)
 	})
 	cmd.AddCommand(namespaceCreateCommand(), namespaceListCommand(), namespaceDeleteCommand())
 	return cmd
 }
 
-// exitNamespaceHelp ends the process after the help of a namespace command
-// refuses, which Cobra would end with status 0.
-var exitNamespaceHelp = os.Exit
-
-// unknownNamespaceCommand prints and returns the error of a command that does
-// not exist.
-func unknownNamespaceCommand(cmd *cobra.Command) error {
-	group := namespaceGroupOf(cmd)
-	name := group.CalledAs()
-	if name == "" {
-		name = group.Name()
-	}
-	return unknownCommand(cmd, name)
+// hideHelp makes the help of group and its subcommands answer with refuse, as
+// for a command that does not exist, while on reports that the configuration
+// leaves their feature off. Cobra shows the help of a hidden command too.
+func hideHelp(group *cobra.Command, on func(*config.Config) bool, refuse func(*cobra.Command) error) {
+	help := group.HelpFunc()
+	group.SetHelpFunc(func(c *cobra.Command, args []string) {
+		if cfg, _, err := loadCommandConfig(c, nil); err == nil && on(cfg) {
+			help(c, args)
+			return
+		}
+		_ = refuse(c)
+		exitHiddenHelp(1)
+	})
 }
+
+// exitHiddenHelp ends the process after the help of a hidden command refuses,
+// which Cobra would end with status 0.
+var exitHiddenHelp = os.Exit
 
 // namespaceGroupOf returns the command group that cmd belongs to.
 func namespaceGroupOf(cmd *cobra.Command) *cobra.Command {
@@ -93,7 +84,7 @@ func namespaceGroupOf(cmd *cobra.Command) *cobra.Command {
 }
 
 // unknownCommand prints and returns the error of the command group name,
-// which does not exist while namespaces are off.
+// which does not exist while its feature is off.
 func unknownCommand(cmd *cobra.Command, name string) error {
 	root := cmd.Root()
 	err := fmt.Errorf("unknown command %q for %q", name, root.Name())
@@ -103,20 +94,14 @@ func unknownCommand(cmd *cobra.Command, name string) error {
 	return err
 }
 
-// newNamespaceCommand returns a command that, while namespaces are off, answers
-// as for a command that does not exist, whatever its arguments.
+// newNamespaceCommand returns cmd, which takes args and runs run. Under the
+// old group name, project, it warns first.
 func newNamespaceCommand(cmd *cobra.Command, args cobra.PositionalArgs, run func(*Context, []string) error) *cobra.Command {
-	cmd.Args = cobra.ArbitraryArgs
+	cmd.Args = args
 	return NewCommand(cmd, nil, func(ctx *Context, values []string) error {
-		if !ctx.Config.NamespacesEnabled {
-			return unknownNamespaceCommand(ctx.Command)
-		}
 		if namespaceGroupOf(ctx.Command).Name() == legacyNamespaceCommandName {
 			logger.Warn(ctx, fmt.Sprintf("dagu %s is read as dagu %s until v3.1; rename it",
 				legacyNamespaceCommandName, namespaceCommandName))
-		}
-		if err := args(ctx.Command, values); err != nil {
-			return err
 		}
 		return run(ctx, values)
 	})

@@ -9,7 +9,7 @@ type ProtectedRouteProps = {
   requiredRole?: UserRole;
   /**
    * Whether requiredRole is checked against the role in the selected
-   * namespace while namespaces are on, for a page that works on one namespace.
+   * namespace, for a page that works on one namespace.
    */
   namespaceScoped?: boolean;
 };

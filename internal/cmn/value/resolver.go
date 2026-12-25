@@ -64,6 +64,7 @@ func (r Resolver) String(ctx context.Context, raw string, field Field) (string, 
 
 // ResolveRef resolves an exact scoped reference to a non-empty string.
 func (r Resolver) ResolveRef(ctx context.Context, token string, field Field) (string, error) {
+	r = r.forField(field)
 	ref, ok := parseExactRef(token)
 	if !ok {
 		return "", fieldError(field, fmt.Errorf("must be one complete scoped value reference"))
@@ -108,6 +109,7 @@ func (r Resolver) Int(ctx context.Context, raw string, field Field) (int, error)
 
 // Object resolves every string leaf in obj according to field.
 func (r Resolver) Object(ctx context.Context, obj any, field Field) (any, error) {
+	r = r.forField(field)
 	if len(field.pathKeys) > 0 {
 		switch entries := obj.(type) {
 		case map[string]any:
@@ -163,6 +165,7 @@ func (r Resolver) resolveString(ctx context.Context, raw string, field Field) (s
 	if raw == "" {
 		return "", nil
 	}
+	r = r.forField(field)
 	policy := policyForField(field)
 	ctx = r.withRuntimeEnv(ctx)
 	if policy.strict && r.rejectUnqualifiedItemFields {
@@ -226,6 +229,15 @@ func foreachItemAlias(scope Values) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// forField returns the resolver for field. A command of a sandbox reads no
+// variable of the tools of the DAG, which belong to this host (Spec 117).
+func (r Resolver) forField(field Field) Resolver {
+	if field.command.Target == CommandTargetSandbox && r.runtime.Env != nil {
+		r.runtime.Env = r.runtime.Env.Except(EnvSourceTools)
+	}
+	return r
 }
 
 func (r Resolver) bindingScope() RuntimeScope {
@@ -331,7 +343,7 @@ func policyForKind(field Field) resolverPolicy {
 	case fieldRuntimeDAGEnv:
 		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withoutSubstitute()}}
 	case fieldDAGEnvCompletion:
-		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withoutSubstitute(), withoutDollarEscape()}}
+		return resolverPolicy{strict: true, envVariables: envVariablesUser, options: []option{withoutSubstitute(), withoutDollarEscape(), withResolvedInput()}}
 	case fieldStepEnv, fieldContainerEnv:
 		return resolverPolicy{strict: true, options: []option{withoutSubstitute()}}
 	case fieldDynamicParamEval:
@@ -399,7 +411,7 @@ func conditionCommandBaseOptions(command CommandContext) []option {
 
 func commandPolicyOptions(command CommandContext) []option {
 	switch command.Target {
-	case CommandTargetLocal:
+	case CommandTargetLocal, CommandTargetSandbox:
 		return localCommandPolicyOptions(command)
 	case CommandTargetDocker:
 		if command.ShellConfigured {
@@ -417,7 +429,7 @@ func commandPolicyOptions(command CommandContext) []option {
 }
 
 func commandDefersShellVars(command CommandContext) bool {
-	if command.Target != CommandTargetLocal || !command.ShellConfigured {
+	if (command.Target != CommandTargetLocal && command.Target != CommandTargetSandbox) || !command.ShellConfigured {
 		return false
 	}
 	if len(command.Shell) == 0 {
@@ -433,6 +445,10 @@ func localCommandPolicyOptions(command CommandContext) []option {
 	}
 	shell := command.Shell
 	if len(shell) == 0 || shell[0] == "direct" {
+		if command.Target == CommandTargetSandbox {
+			// The variables of the host do not reach a sandbox.
+			return nil
+		}
 		return []option{withOSExpansion()}
 	}
 	opts := []option{withoutDollarEscape()}

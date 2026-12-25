@@ -19,7 +19,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
-	secretpkg "github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 const localhostHost = "localhost"
@@ -49,7 +48,7 @@ type sameHostKey struct{}
 // StartConnectionAuthorization starts a connect, or a reconnect of a
 // connection that has connected before.
 func (a *API) StartConnectionAuthorization(ctx context.Context, request api.StartConnectionAuthorizationRequestObject) (api.StartConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -62,6 +61,9 @@ func (a *API) StartConnectionAuthorization(ctx context.Context, request api.Star
 
 // startAuthorization starts a connect or reconnect of conn.
 func (a *API) startAuthorization(ctx context.Context, conn *connection.Connection, body api.StartConnectionAuthorizationRequest) (api.ConnectionAuthorizationStart, error) {
+	if err := requireSignIn(conn); err != nil {
+		return api.ConnectionAuthorizationStart{}, err
+	}
 	// An empty mode would choose like an omitted one, also when request
 	// validation is off.
 	if body.Mode != nil && *body.Mode == "" {
@@ -70,8 +72,8 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 	// A client that cannot show a user code learns where to sign in
 	// instead.
 	if conn.Grant == connection.GrantDeviceCode && valueOf(body.Mode) != api.ConnectionRedirectModeDeviceCode {
-		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s%s'",
-			conn.Name, conn.Name, a.workspaceFlag(conn.Workspace)))
+		return api.ConnectionAuthorizationStart{}, badConnectionRequest(fmt.Sprintf("Connection %q signs in with a code entered on another device, which needs mode device_code. Sign in from the CLI with 'dagu connection reconnect %s --namespace %s'",
+			conn.Name, conn.Name, conn.Namespace))
 	}
 	state, err := storedTokenState(ctx, a.connectionStore, conn)
 	if err != nil {
@@ -116,7 +118,7 @@ func (a *API) startAuthorization(ctx context.Context, conn *connection.Connectio
 // GetConnectionAuthorization returns the status of the session that the
 // handle names.
 func (a *API) GetConnectionAuthorization(ctx context.Context, request api.GetConnectionAuthorizationRequestObject) (api.GetConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.IsSet)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.IsSet)
 	if err != nil {
 		return nil, err
 	}
@@ -140,7 +142,7 @@ func (a *API) authorizationStatus(ctx context.Context, conn *connection.Connecti
 // CompleteConnectionAuthorization completes a loopback or paste session
 // from the provider's redirect.
 func (a *API) CompleteConnectionAuthorization(ctx context.Context, request api.CompleteConnectionAuthorizationRequestObject) (api.CompleteConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +174,7 @@ func (a *API) completeAuthorization(ctx context.Context, conn *connection.Connec
 // ConfirmConnectionAuthorization makes the tokens of the starter's session
 // live.
 func (a *API) ConfirmConnectionAuthorization(ctx context.Context, request api.ConfirmConnectionAuthorizationRequestObject) (api.ConfirmConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +190,9 @@ func (a *API) ConfirmConnectionAuthorization(ctx context.Context, request api.Co
 func (a *API) confirmAuthorization(ctx context.Context, conn *connection.Connection, body *api.ConfirmConnectionAuthorizationRequest) (api.Connection, error) {
 	if body == nil {
 		return api.Connection{}, badConnectionRequest("Request body is required")
+	}
+	if err := requireSignIn(conn); err != nil {
+		return api.Connection{}, err
 	}
 	if err := a.connectEngine.Confirm(ctx, conn, body.Session, connectUser(ctx)); err != nil {
 		return api.Connection{}, connectError(err)
@@ -208,7 +213,7 @@ func (a *API) auditConfirm(ctx context.Context, conn *connection.Connection) (ap
 
 // CancelConnectionAuthorization fails a session that has not ended.
 func (a *API) CancelConnectionAuthorization(ctx context.Context, request api.CancelConnectionAuthorizationRequestObject) (api.CancelConnectionAuthorizationResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanManageAudit)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanManageAudit)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +226,9 @@ func (a *API) CancelConnectionAuthorization(ctx context.Context, request api.Can
 // cancelAuthorization fails conn's session that session names, unless it
 // has ended.
 func (a *API) cancelAuthorization(ctx context.Context, conn *connection.Connection, session string) error {
+	if err := requireSignIn(conn); err != nil {
+		return err
+	}
 	if err := a.connectEngine.Cancel(ctx, conn, session); err != nil {
 		return connectError(err)
 	}
@@ -439,16 +447,6 @@ func connectError(err error) error {
 	return &Error{HTTPStatus: status, Code: code, Message: err.Error()}
 }
 
-// workspaceFlag returns the CLI's --workspace flag for ws, or "" for the
-// connections of DAGs without a workspace label, the CLI's default, and
-// for those of the API's namespace, which take no workspace.
-func (a *API) workspaceFlag(ws string) string {
-	if ws == secretpkg.GlobalWorkspace || (ws != "" && ws == a.connectionNamespace()) {
-		return ""
-	}
-	return " --workspace " + ws
-}
-
 // connectUser names the caller as the starter of a session.
 func connectUser(ctx context.Context) string {
 	user, ok := auth.UserFromContext(ctx)
@@ -464,7 +462,7 @@ func connectUser(ctx context.Context) string {
 // connectionAuditKey returns the audit details that name conn.
 func connectionAuditKey(conn *connection.Connection) map[string]any {
 	return map[string]any{
-		"workspace": connectionWorkspaceToAPI(conn.Workspace),
+		"namespace": conn.Namespace,
 		"name":      conn.Name,
 		"id":        conn.ID,
 	}

@@ -12,7 +12,7 @@ import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import ConfirmModal from '@/components/ui/confirm-dialog';
 import { useCallback, useState } from 'react';
 import { components } from '../../../../api/v1/schema';
-import { useCanExecuteForWorkspace } from '../../../../contexts/AuthContext';
+import { useCanExecute } from '../../../../contexts/AuthContext';
 import { useClient } from '../../../../hooks/api';
 import { I18nProps } from '@/i18n/I18nProps';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -44,7 +44,7 @@ function LiveSwitch({ dag, refresh, 'aria-label': ariaLabel }: Props) {
   const { ts } = useI18n();
   const client = useClient();
   // Suspending a schedule takes the operator role where the DAG belongs.
-  const canToggle = useCanExecuteForWorkspace(dag.dag.workspace);
+  const canToggle = useCanExecute();
   const { showError } = useErrorModal();
   const [checked, setChecked] = useState(!dag.suspended);
   const [showConfirm, setShowConfirm] = useState(false);

@@ -111,7 +111,6 @@ function makePermissions(canExecute: boolean): WorkspacePermissions {
     canWrite: true,
     canRunDags: true,
     canExecute,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,

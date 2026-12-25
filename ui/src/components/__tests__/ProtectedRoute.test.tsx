@@ -32,7 +32,6 @@ function namespaces(namespace: string): NamespaceContextValue {
     role,
   });
   return {
-    enabled: true,
     namespaces: [
       entry('payments', UserRole.developer),
       entry('infra', UserRole.viewer),

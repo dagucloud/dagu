@@ -59,13 +59,15 @@ type Options struct {
 	Distributed *DistributedOptions
 }
 
-// DistributedOptions configures distributed execution.
+// DistributedOptions configures distributed execution. Coordinator calls carry
+// peer.token of the Dagu configuration when it is set.
 type DistributedOptions struct {
 	// Coordinators are coordinator gRPC addresses.
 	Coordinators []string
 	// TLS configures coordinator client TLS.
 	TLS TLSOptions
-	// WorkerSelector constrains distributed runs to matching workers.
+	// WorkerSelector holds the labels that a worker needs to take a distributed
+	// run. It replaces the worker_selector of the DAG, unless it is empty.
 	WorkerSelector map[string]string
 	// PollInterval controls distributed run status polling.
 	PollInterval time.Duration
@@ -354,14 +356,17 @@ func WithName(name string) RunOption {
 	}
 }
 
-// WithParams sets DAG parameters from a key-value map.
+// WithParams sets DAG parameters from a key-value map. Each value is used as it
+// is.
 func WithParams(params map[string]string) RunOption {
 	return func(o *runOptions) {
 		o.params = cloneMap(params)
 	}
 }
 
-// WithParamsList sets DAG parameters from Dagu-style KEY=VALUE entries.
+// WithParamsList sets DAG parameters from Dagu-style KEY=VALUE entries. Each
+// entry is read as the --params flag is, so a value with a space needs double
+// quotes, as in DIR="/tmp/a b", and an entry can be a JSON object.
 func WithParamsList(params []string) RunOption {
 	return func(o *runOptions) {
 		o.paramsList = cloneSlice(params)
@@ -382,7 +387,9 @@ func WithMode(mode ExecutionMode) RunOption {
 	}
 }
 
-// WithWorkerSelector sets the distributed worker selector for one run.
+// WithWorkerSelector sets the labels that a worker needs to take one distributed
+// run. It replaces DistributedOptions.WorkerSelector and the worker_selector of
+// the DAG, unless selector is empty.
 func WithWorkerSelector(selector map[string]string) RunOption {
 	return func(o *runOptions) {
 		o.workerSelector = cloneMap(selector)
@@ -452,25 +459,29 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 		return iengine.Persistence{}, err
 	}
 
+	dagRunRepository := file.NewDAGRunRepository(cfg, file.WithDAGRunLatestStatusToday(false))
+
 	return iengine.Persistence{
 		DAGRepository:    dagRepository,
-		DAGRunRepository: file.NewDAGRunRepository(cfg, file.WithDAGRunLatestStatusToday(false)),
+		DAGRunRepository: dagRunRepository,
 		ProcRepository:   procRepository,
 		StateStore:       store.NewDAGStateStore(backend.Collection(persis.CollectionDAGState)),
 		ServiceRegistry:  file.NewServiceRegistry(cfg),
 
 		DAGRepositoryFactory: fileEngineDAGRepository,
 		RuntimeStoresFactory: func(ctx context.Context, cfg *config.Config) iengine.RuntimeStores {
-			return iengine.RuntimeStores{
+			stores := iengine.RuntimeStores{
 				SecretStore:          file.NewSecretStore(ctx, cfg, backend.Collection(persis.CollectionSecrets)),
 				ProfileStore:         file.NewProfileStore(ctx, cfg, backend.Collection(persis.CollectionProfiles)),
 				MaterializationStore: filematerialization.New(filepath.Join(cfg.Paths.DataDir, "materializations")),
-				OpenConnectionStore: func() (connection.Store, error) {
-					return file.NewServerStores(cfg).ConnectionStore()
+				OpenConnectionStore: func(workspace string) (connection.Store, error) {
+					return file.V2ConnectionStore(cfg, workspace)
 				},
 				ConnectionLocks:        file.NewServerStores(cfg).ConnectionLocks(),
 				ConnectionCatalogLocks: file.NewServerStores(cfg).ConnectionCatalogLocks(),
+				NewIdentitySource:      file.NewServerStores(cfg).IdentitySigner(dagRunRepository).Source,
 			}
+			return stores
 		},
 	}, nil
 }

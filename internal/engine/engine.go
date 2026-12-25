@@ -5,7 +5,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/migration"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/runstate"
@@ -49,10 +49,8 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 		return nil, err
 	}
 	applyOptions(cfg, opts)
-	if cfg.NamespacesEnabled {
-		// The engine keeps runs where v2 does and migrates nothing, while
-		// a server with namespaces on reads them from each namespace's state.
-		return nil, errors.New("the embedded engine does not support namespaces: turn experimental_namespaces, or experimental_projects where the config still uses it, off")
+	if err := refuseNamespacesDataDir(cfg); err != nil {
+		return nil, err
 	}
 
 	log := logger.NewLogger(logger.WithQuiet())
@@ -99,6 +97,24 @@ func New(ctx context.Context, opts Options) (*Engine, error) {
 		dagRepositoryFactory: persistence.DAGRepositoryFactory,
 		runtimeStoresFactory: persistence.RuntimeStoresFactory,
 	}, nil
+}
+
+// refuseNamespacesDataDir refuses a data directory that a Dagu server or CLI
+// has migrated to namespaces. The engine keeps its runs and settings in the
+// directories the paths settings name and reads no namespace's, so a server
+// would not see the runs it records there.
+func refuseNamespacesDataDir(cfg *config.Config) error {
+	if cfg.Paths.DataDir == "" {
+		return nil
+	}
+	done, err := migration.New(cfg, nil, migration.Runs{}).Done()
+	if err != nil {
+		return fmt.Errorf("read the migration state of data directory %s: %w", cfg.Paths.DataDir, err)
+	}
+	if done {
+		return fmt.Errorf("data directory %s holds the namespaces of a Dagu server, which the embedded engine does not read; set Options.DataDir to a directory of the engine's own", cfg.Paths.DataDir)
+	}
+	return nil
 }
 
 func (e *Engine) Close(ctx context.Context) error {
@@ -198,6 +214,7 @@ func (e *Engine) coordinatorClient(opts DistributedOptions) (coordinator.Client,
 	cfg.KeyFile = opts.TLS.KeyFile
 	cfg.SkipTLSVerify = opts.TLS.SkipTLSVerify
 	cfg.Insecure = opts.TLS.Insecure
+	cfg.Token = e.cfg.Core.Peer.Token
 	noTLSMaterial := cfg.CAFile == "" && cfg.CertFile == "" && cfg.KeyFile == ""
 	if !cfg.Insecure && !cfg.SkipTLSVerify && noTLSMaterial {
 		return nil, fmt.Errorf("coordinator TLS is not configured; provide TLS files or set TLS.Insecure=true for plaintext coordinator connections")
@@ -222,6 +239,7 @@ func (e *Engine) subWorkflowRunnerFactory(stores RuntimeStores) func(context.Con
 		SecretStore:        stores.SecretStore,
 		SecretResolver:     stores.subDAGSecretResolver(),
 		ConnectionChecker:  stores.subDAGConnectionChecker(),
+		NewIdentitySource:  stores.NewIdentitySource,
 		ProfileStore:       stores.ProfileStore,
 		ProfileResolver:    stores.subDAGProfileResolver(),
 		ServiceRegistry:    e.serviceRegistry,

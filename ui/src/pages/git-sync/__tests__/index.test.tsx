@@ -56,8 +56,8 @@ import { SyncSettingsDialog } from '../SyncSettingsDialog';
 
 const itemID = 'scripts/a,b.sh';
 
-const NAMESPACES_OFF: NamespaceContextValue = {
-  enabled: false,
+// A node that lists no namespaces for the user.
+const NO_NAMESPACES: NamespaceContextValue = {
   namespaces: [],
   loaded: true,
   error: null,
@@ -67,8 +67,7 @@ const NAMESPACES_OFF: NamespaceContextValue = {
 };
 
 const WEATHER: NamespaceContextValue = {
-  ...NAMESPACES_OFF,
-  enabled: true,
+  ...NO_NAMESPACES,
   namespaces: [
     { name: 'default', displayName: 'Default' },
     { name: 'weather', displayName: 'Weather' },
@@ -76,7 +75,7 @@ const WEATHER: NamespaceContextValue = {
   namespace: 'weather',
 };
 
-function renderPage(search = '?type=file', namespaces = NAMESPACES_OFF) {
+function renderPage(search = '?type=file', namespaces = NO_NAMESPACES) {
   render(
     <MemoryRouter initialEntries={[`/${search}`]}>
       <NamespaceContext.Provider value={namespaces}>
@@ -185,6 +184,47 @@ describe('GitSyncPage', () => {
     expect(
       screen.queryByRole('button', { name: 'Git sync settings' })
     ).not.toBeInTheDocument();
+  });
+
+  it('names the DAGs that a pull suspended', async () => {
+    mocks.post.mockResolvedValue({
+      data: { synced: ['nightly'], deleted: ['etl'], suspended: ['nightly'] },
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pull' }));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        'Suspended, as renames of a suspended DAG: nightly',
+        { variant: 'info' }
+      )
+    );
+  });
+
+  it('names what a pull could not give to renamed DAGs', async () => {
+    mocks.post.mockResolvedValue({
+      data: {
+        synced: ['nightly'],
+        deleted: ['etl'],
+        notSuspended: ['team/report'],
+        leftWebhooks: [{ from: 'etl', to: 'nightly' }],
+      },
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pull' }));
+
+    await waitFor(() =>
+      expect(mocks.showToast).toHaveBeenCalledWith(
+        'Webhooks still point to the old names of renamed DAGs: etl → nightly. Create new ones and give senders their URLs.',
+        expect.objectContaining({ variant: 'info' })
+      )
+    );
+    expect(mocks.showToast).toHaveBeenCalledWith(
+      'Not suspended, since another DAG has the new name of a suspended DAG: team/report',
+      expect.objectContaining({ variant: 'info' })
+    );
   });
 
   it('lists calendars under their own filter', () => {
@@ -364,20 +404,20 @@ describe('GitSyncPage', () => {
     ).toBeVisible();
   });
 
-  it('lets admins set up git sync while namespaces are off', async () => {
+  it('lets admins set up git sync on a node that lists no namespaces', async () => {
     mocks.isAdmin = true;
     withoutSync();
     const user = userEvent.setup();
     renderPage('');
 
     expect(
-      screen.getByRole('heading', { name: 'Git sync is off' })
+      screen.getByRole('heading', { name: 'Git sync is off for default' })
     ).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Set up Git sync' }));
 
     expect(
       screen.getByText(
-        'Syncs DAGs and Wiki pages with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
+        'Syncs the DAGs and Wiki pages of default with a Git repository. A save takes effect at once, and credentials are stored encrypted.'
       )
     ).toBeVisible();
   });

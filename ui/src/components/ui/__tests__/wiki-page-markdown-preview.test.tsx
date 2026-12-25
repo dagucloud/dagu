@@ -15,7 +15,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -55,6 +55,17 @@ Follow the restart procedure.`}
     ).toBeInTheDocument();
   });
 
+  it('hides YAML frontmatter from a page that starts with a byte order mark', () => {
+    const { container } = render(
+      <WikiPageMarkdownPreview
+        content={'\uFEFF---\r\ntitle: Deploy Guide\r\n---\r\n# Visible body'}
+      />
+    );
+
+    expect(container.textContent).toContain('Visible body');
+    expect(container.textContent).not.toContain('title: Deploy Guide');
+  });
+
   it('does not treat lines that only start with dashes as closing frontmatter delimiters', () => {
     const { container } = render(
       <WikiPageMarkdownPreview
@@ -80,7 +91,7 @@ title: Restart API
 });
 
 describe('WikiPageMarkdownPreview wikilinks', () => {
-  const linkContext = { workspace: 'ops', wikiPagePath: 'runbooks/etl' };
+  const linkContext = { wikiPagePath: 'runbooks/etl' };
 
   beforeEach(() => {
     clientGet = () =>
@@ -91,7 +102,7 @@ describe('WikiPageMarkdownPreview wikilinks', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders a Wiki page link scoped to the workspace', () => {
+  it('renders a Wiki page link by its full path', () => {
     renderWithRouter(
       <WikiPageMarkdownPreview
         content="see [[guides/deploy]]"
@@ -100,7 +111,7 @@ describe('WikiPageMarkdownPreview wikilinks', () => {
     );
 
     const link = screen.getByRole('link', { name: 'guides/deploy' });
-    expect(link).toHaveAttribute('href', '/wiki/guides/deploy?workspace=ops');
+    expect(link).toHaveAttribute('href', '/wiki/guides/deploy');
     expect(link).toHaveAttribute('data-wikilink-target', 'guides/deploy');
   });
 
@@ -108,7 +119,7 @@ describe('WikiPageMarkdownPreview wikilinks', () => {
     renderWithRouter(
       <WikiPageMarkdownPreview
         content="see [[guides/deploy#Roll Back|rollback steps]]"
-        linkContext={{ workspace: null, wikiPagePath: 'a' }}
+        linkContext={{ wikiPagePath: 'a' }}
       />
     );
 
@@ -200,10 +211,7 @@ describe('WikiPageMarkdownPreview wikilinks', () => {
     );
 
     const link = screen.getByRole('link', { name: 'reports/50%25%20done' });
-    expect(link).toHaveAttribute(
-      'href',
-      '/wiki/reports/50%2525%2520done?workspace=ops'
-    );
+    expect(link).toHaveAttribute('href', '/wiki/reports/50%2525%2520done');
     expect(link).toHaveAttribute(
       'data-wikilink-target',
       'reports/50%25%20done'

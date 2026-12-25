@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import CreateDAGButton from '@/features/dags/components/common/CreateDAGButton';
 import { useI18n } from '@/i18n/I18nProvider';
 import { cn } from '@/lib/utils';
-import { connectionsPath } from '@/pages/connections/shared';
+import { CONNECTIONS_PATH } from '@/pages/connections/shared';
 import type { GettingStartedStep } from '../hooks/useGettingStarted';
 
 const SCHEDULING_DOCS_URL = 'https://docs.dagu.sh/writing-workflows/scheduling';
@@ -45,7 +45,7 @@ function stepOptions(step: GettingStartedStep): Option[] {
       ? [
           step.canConnect && {
             title: 'Dagu Cloud',
-            price: 'Free for one server',
+            price: 'Free for up to 3 servers',
             detail:
               'Watches this server from outside: alerts when it goes down or a workflow fails.',
             action: 'Connect to Dagu Cloud',
@@ -226,9 +226,7 @@ function StepDetail({
             )}
           </p>
           <Button asChild size="sm" variant="primary" className="self-start">
-            <Link to={connectionsPath(step.workspace)}>
-              {ts('Open Connections')}
-            </Link>
+            <Link to={CONNECTIONS_PATH}>{ts('Open Connections')}</Link>
           </Button>
         </>
       );

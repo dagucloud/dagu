@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
 // EvalBool evaluates the given value with the variables within the execution context
@@ -271,6 +272,31 @@ func isPositionalParamName(name string) bool {
 	return err == nil
 }
 
+// resolveSubDAGParams resolves the params template of a sub-DAG in scope. It
+// returns the params of the child run and the text that the run's ID derives
+// from.
+//
+// That text is the template resolved as one string, where a value stands
+// without escapes, so it can differ from the params. The ID is how a retry or
+// an approval finds the child run again, also one that another version of Dagu
+// started. It must not change when the params are written differently.
+func resolveSubDAGParams(ctx context.Context, scope *cmnvalue.EnvScope, template string, field cmnvalue.Field) (params, identity string, err error) {
+	identity, err = ValueResolverWithScope(ctx, scope).String(ctx, template, field)
+	if err != nil {
+		return "", "", err
+	}
+	// The same references resolve again, so what they report is known.
+	quiet := logger.WithLogger(ctx, logger.NewLogger(logger.WithQuiet()))
+	resolver := ValueResolverWithScope(quiet, scope)
+	params, err = spec.MapParamValues(template, func(text string) (string, error) {
+		return resolver.String(quiet, text, field)
+	})
+	if err != nil {
+		return "", "", err
+	}
+	return params, identity, nil
+}
+
 // GenerateSubDAGRunID generates a unique run ID based on the current DAG run ID, step name, and parameters.
 func GenerateSubDAGRunID(ctx context.Context, params string, repeated bool) string {
 	return GenerateSubDAGRunIDForTarget(ctx, "", params, repeated)
@@ -279,10 +305,15 @@ func GenerateSubDAGRunID(ctx context.Context, params string, repeated bool) stri
 // GenerateSubDAGRunIDForTarget generates a unique run ID for a sub-DAG target.
 // Including the target keeps deterministic IDs stable for retries while avoiding
 // collisions when one parent step dispatches different child DAGs with identical params.
+// In a foreach body the ID also depends on the item, so that each item has a run of its own.
 func GenerateSubDAGRunIDForTarget(ctx context.Context, dagName, params string, repeated bool) string {
 	identity := params
 	if dagName != "" {
 		identity = dagName + "\x00" + params
+	}
+	env := GetEnv(ctx)
+	if env.ForeachItemKey != "" {
+		identity += "\x00foreach=" + env.ForeachItemKey
 	}
 
 	if repeated {
@@ -293,10 +324,9 @@ func GenerateSubDAGRunIDForTarget(ctx context.Context, dagName, params string, r
 			randomBytes = fmt.Appendf(nil, "%d", time.Now().UnixNano())
 		}
 		return stringutil.Base58EncodeSHA256(
-			fmt.Sprintf("%s:%s:%s:%x", GetEnv(ctx).DAGRunID, GetEnv(ctx).Step.Name, identity, randomBytes),
+			fmt.Sprintf("%s:%s:%s:%x", env.DAGRunID, env.Step.Name, identity, randomBytes),
 		)
 	}
-	env := GetEnv(ctx)
 	return stringutil.Base58EncodeSHA256(
 		fmt.Sprintf("%s:%s:%s", env.DAGRunID, env.Step.Name, identity),
 	)

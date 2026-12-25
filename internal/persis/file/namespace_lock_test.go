@@ -63,7 +63,7 @@ func TestLifecycleLockUncheckable(t *testing.T) {
 // another process took over registers and makes nothing.
 func TestCreateNamespaceLockTakenOver(t *testing.T) {
 	ctx := context.Background()
-	cfg := &config.Config{NamespacesEnabled: true, Paths: config.PathsConfig{
+	cfg := &config.Config{Paths: config.PathsConfig{
 		DAGsDir:       filepath.Join(t.TempDir(), "dags"),
 		NamespacesDir: filepath.Join(t.TempDir(), "namespaces"),
 		DataDir:       t.TempDir(),

@@ -164,7 +164,7 @@ const PROVIDERS = {
 function connection(overrides: Partial<Connection> = {}): Connection {
   return {
     name: 'openai-team',
-    workspace: 'ops',
+    namespace: 'default',
     provider: ConnectionProviderName.model,
     app: '',
     grant: ConnectionGrant.api_key,
@@ -206,7 +206,23 @@ function catalog(count: number, overrides: Partial<ModelCatalog> = {}) {
   };
 }
 
-function renderAt(path: string, namespaces?: NamespaceContextValue) {
+/** The namespaces of the user: Main, the page's namespace, and Research. */
+const NAMESPACES = {
+  namespaces: [
+    { name: 'default', displayName: 'Main', role: UserRole.admin },
+    { name: 'research', displayName: 'Research', role: UserRole.admin },
+  ],
+  loaded: true,
+  error: null,
+  namespace: 'default',
+  selectNamespace: vi.fn(),
+  refresh: vi.fn(),
+} as unknown as NamespaceContextValue;
+
+function renderAt(
+  path: string,
+  namespaces: NamespaceContextValue = NAMESPACES
+) {
   const routes = (
     <MemoryRouter initialEntries={[path]}>
       <Routes>
@@ -222,20 +238,12 @@ function renderAt(path: string, namespaces?: NamespaceContextValue) {
           {
             setTitle: vi.fn(),
             selectedRemoteNode: 'local',
-            workspaces: [
-              { id: 'w1', name: 'ops' },
-              { id: 'w2', name: 'Ops' },
-            ],
           } as never
         }
       >
-        {namespaces ? (
-          <NamespaceContext.Provider value={namespaces}>
-            {routes}
-          </NamespaceContext.Provider>
-        ) : (
-          routes
-        )}
+        <NamespaceContext.Provider value={namespaces}>
+          {routes}
+        </NamespaceContext.Provider>
       </AppBarContext.Provider>
     </SWRConfig>
   );
@@ -274,7 +282,7 @@ async function startWizard(
   user: ReturnType<typeof userEvent.setup>,
   preset: string,
   namespaces?: NamespaceContextValue,
-  path = '/connections?workspace=ops'
+  path = '/connections'
 ) {
   renderAt(path, namespaces);
   await user.click(
@@ -447,7 +455,7 @@ describe('model connection page', () => {
         errorAt: '2026-11-05T10:00:00Z',
       });
 
-    renderAt('/connections/openai-team?workspace=ops');
+    renderAt('/connections/openai-team');
 
     expect(await screen.findByText(/^Key set Nov \d, 2026/)).toBeVisible();
     expect(await screen.findByText('chat.completion, paired')).toBeVisible();
@@ -466,7 +474,7 @@ describe('model connection page', () => {
     mocks.routes['GET /connections/{name}/models'] = () => catalog(2);
     mocks.routes['POST /connections/{name}/models/reload'] = () => catalog(3);
 
-    renderAt('/connections/openai-team?workspace=ops');
+    renderAt('/connections/openai-team');
     await screen.findByText(/^2 models, read/);
     await user.click(screen.getByRole('button', { name: 'Reload' }));
 
@@ -489,7 +497,11 @@ describe('model connection page', () => {
       services: [{ service: '', ok: false, error: 'Rotate the key.' }],
     });
 
-    renderAt('/connections/openai-team?workspace=ops');
+    // The role of the page's namespace decides the actions.
+    renderAt('/connections/openai-team', {
+      ...NAMESPACES,
+      namespaces: [{ name: 'default', displayName: 'Main', role }],
+    } as NamespaceContextValue);
     await screen.findByText('Key rejected');
     await waitFor(() =>
       expect(screen.queryAllByRole('button', { name: 'Test' })).toHaveLength(
@@ -527,7 +539,7 @@ describe('model connection page', () => {
         },
       });
 
-    renderAt('/connections/openai-team?workspace=ops');
+    renderAt('/connections/openai-team');
 
     expect(
       await screen.findByText('No models URL, so Dagu reads no model list.')
@@ -549,7 +561,7 @@ describe('model connection page', () => {
     mocks.routes['PATCH /connections/{name}'] = () =>
       new ApiFailure(400, { code: 'bad_request', message: 'refused' });
 
-    renderAt('/connections/openai-team?workspace=ops');
+    renderAt('/connections/openai-team');
     expect(await screen.findByText('Key rejected')).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Rotate key' }));
     const dialog = await screen.findByRole('dialog');
@@ -597,7 +609,7 @@ describe('model connection page', () => {
       });
     mocks.routes['GET /connections/{name}/models'] = () => catalog(1);
 
-    renderAt('/connections/openai-team?workspace=ops');
+    renderAt('/connections/openai-team');
     await user.click(await screen.findByRole('button', { name: 'Rotate key' }));
 
     expect(
@@ -612,7 +624,7 @@ describe('model connection page', () => {
     mocks.routes['GET /connections/{name}'] = () => connection();
     mocks.routes['GET /connections/{name}/models'] = () => catalog(1);
 
-    renderAt('/connections/openai-team?workspace=ops');
+    renderAt('/connections/openai-team');
     await user.click(await screen.findByRole('button', { name: 'Remove' }));
 
     const dialog = await screen.findByRole('dialog');
@@ -640,7 +652,7 @@ describe('connections list', () => {
       ],
     });
 
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
 
     const row = (
       await screen.findByRole('link', { name: 'openai-team' })
@@ -679,19 +691,6 @@ function sharedKey(overrides: Partial<OAuthApp> = {}): OAuthApp {
   };
 }
 
-const NAMESPACES_ON = {
-  enabled: true,
-  namespaces: [
-    { name: 'default', displayName: 'Main', role: UserRole.admin },
-    { name: 'research', displayName: 'Research', role: UserRole.admin },
-  ],
-  loaded: true,
-  error: null,
-  namespace: 'default',
-  selectNamespace: vi.fn(),
-  refresh: vi.fn(),
-} as unknown as NamespaceContextValue;
-
 /** The recipients that a shared key's dialog lists under Shared with. */
 function recipients(dialog: HTMLElement): (string | null)[] {
   const list = within(dialog).getByText('Shared with').nextElementSibling;
@@ -715,14 +714,16 @@ describe('shared keys', () => {
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () =>
       new ApiFailure(409, {
         code: 'already_exists',
-        message: 'Connection "llm" already exists in ops.',
+        message: 'Connection "llm" already exists in default.',
       });
 
     const dialog = await startWizard(user, 'openai');
     await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
-    // The page's workspace is picked until the admin picks otherwise.
-    expect(within(dialog).getByLabelText('ops')).toBeChecked();
-    expect(within(dialog).getByLabelText('Global')).not.toBeChecked();
+    // The page's namespace is picked until the admin picks otherwise.
+    expect(within(dialog).getByLabelText('Main (default)')).toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Research (research)')
+    ).not.toBeChecked();
     const key = within(dialog).getByLabelText('API key');
     expect(key).toHaveAttribute('type', 'password');
     const create = within(dialog).getByRole('button', {
@@ -733,16 +734,16 @@ describe('shared keys', () => {
     await user.click(create);
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(
-      'Connection "llm" already exists in ops.'
+      'Connection "llm" already exists in default.'
     );
     expect(within(dialog).queryByLabelText('API key')).toBeNull();
     expect(document.body.textContent).not.toContain(KEY);
 
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => ({
-      namespaces: ['global'],
+      namespaces: ['research'],
     });
-    await user.click(within(dialog).getByLabelText('ops'));
-    await user.click(within(dialog).getByLabelText('Global'));
+    await user.click(within(dialog).getByLabelText('Main (default)'));
+    await user.click(within(dialog).getByLabelText('Research (research)'));
     await user.click(within(dialog).getByRole('button', { name: 'Share' }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -765,15 +766,15 @@ describe('shared keys', () => {
       },
     ]);
     expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-      { namespaces: ['ops'] },
-      { namespaces: ['global'] },
+      { namespaces: ['default'] },
+      { namespaces: ['research'] },
     ]);
-    // The workspace got no connection, so the page lists the new key.
+    // The namespace got no connection, so the page lists the new key.
     expect(await screen.findByRole('button', { name: 'llm' })).toBeVisible();
   });
 
-  // While namespaces are on, all namespaces includes those created later, and
-  // a share that reaches this namespace opens its connection.
+  // All namespaces includes those created later, and a share that reaches
+  // this namespace opens its connection.
   it('shares a key with all namespaces', async () => {
     const user = userEvent.setup();
     mocks.role = UserRole.admin;
@@ -786,7 +787,7 @@ describe('shared keys', () => {
       connection({ name: 'llm', app: 'app-1', sharedKey: 'llm' });
     mocks.routes['GET /connections/{name}/models'] = () => catalog(1);
 
-    const dialog = await startWizard(user, 'openai', NAMESPACES_ON);
+    const dialog = await startWizard(user, 'openai');
     await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
     await user.click(
       within(dialog).getByLabelText(
@@ -822,7 +823,7 @@ describe('shared keys', () => {
     mocks.routes['POST /oauth-apps/{appId}/shares'] = () => {
       keyAtShare = (document.getElementById('model-key') as HTMLInputElement)
         .value;
-      return { namespaces: ['global'] };
+      return { namespaces: ['default'] };
     };
 
     const dialog = await startWizard(user, 'openai');
@@ -833,49 +834,25 @@ describe('shared keys', () => {
     );
 
     await waitFor(() => expect(created).toBeDefined());
-    expect(within(dialog).getByLabelText('ops')).toBeDisabled();
-    expect(within(dialog).getByLabelText('Global')).toBeDisabled();
+    expect(within(dialog).getByLabelText('Main (default)')).toBeDisabled();
+    expect(within(dialog).getByLabelText('Research (research)')).toBeDisabled();
     created();
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(keyAtShare).toBe('');
     expect(mocks.bodies['POST /oauth-apps/{appId}/shares']).toEqual([
-      { namespaces: ['ops'] },
+      { namespaces: ['default'] },
     ]);
   });
 
-  // The API takes no workspace with uppercase letters, so the picker
-  // neither offers one nor picks it for its own page.
-  it('never shares with a workspace the API refuses', async () => {
-    const user = userEvent.setup();
-    mocks.role = UserRole.admin;
-    mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
-
-    const dialog = await startWizard(
-      user,
-      'openai',
-      undefined,
-      '/connections?workspace=Ops'
-    );
-    await user.click(within(dialog).getByRole('radio', { name: /Shared key/ }));
-    await user.type(within(dialog).getByLabelText('API key'), KEY);
-
-    const upper = within(dialog).getByLabelText('Ops');
-    expect(upper).toBeDisabled();
-    expect(upper).not.toBeChecked();
-    expect(
-      within(dialog).getByRole('button', { name: 'Create and share' })
-    ).toBeDisabled();
-  });
-
-  // A namespace name has no lowercase rule, so a namespace such as Ops is the
-  // default target of its own page.
+  // A namespace of uppercase letters, such as Ops, is the default target of
+  // its own page.
   it('shares with a namespace of uppercase letters', async () => {
     const user = userEvent.setup();
     mocks.role = UserRole.admin;
     mocks.routes['GET /oauth-apps'] = () => ({ apps: [] });
     const namespaces = {
-      ...NAMESPACES_ON,
+      ...NAMESPACES,
       namespaces: [{ name: 'Ops', displayName: 'Ops', role: UserRole.admin }],
       namespace: 'Ops',
     } as NamespaceContextValue;
@@ -906,7 +883,7 @@ describe('shared keys', () => {
       return { namespaces: ['research'] };
     };
 
-    renderAt('/connections', NAMESPACES_ON);
+    renderAt('/connections');
     await user.click(await screen.findByRole('button', { name: 'llm' }));
     const dialog = await screen.findByRole('dialog');
     expect(await within(dialog).findByText('Not shared yet.')).toBeVisible();
@@ -959,7 +936,7 @@ describe('shared keys', () => {
     });
     mocks.routes['GET /oauth-apps/{appId}/shares'] = () => ({
       all: false,
-      namespaces: ['global', 'ops'],
+      namespaces: ['default', 'research'],
     });
     mocks.routes['PATCH /oauth-apps/{appId}'] = () => sharedKey();
     mocks.routes['DELETE /oauth-apps/{appId}'] = () =>
@@ -968,7 +945,7 @@ describe('shared keys', () => {
         message: 'Shared key "llm" is used by connections ops/llm.',
       });
 
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
     const name = await screen.findByRole('button', { name: 'llm' });
     const row = name.closest('tr')!;
     expect(row).toHaveTextContent('openai · https://api.openai.com');
@@ -978,7 +955,12 @@ describe('shared keys', () => {
 
     await user.click(name);
     const dialog = await screen.findByRole('dialog');
-    await waitFor(() => expect(recipients(dialog)).toEqual(['Global', 'ops']));
+    await waitFor(() =>
+      expect(recipients(dialog)).toEqual([
+        'Main (default)',
+        'Research (research)',
+      ])
+    );
 
     await user.click(
       within(dialog).getByRole('button', { name: 'Rotate key' })
@@ -1024,7 +1006,7 @@ describe('shared keys', () => {
       namespaces: ['research'],
     });
 
-    renderAt('/connections', NAMESPACES_ON);
+    renderAt('/connections');
     await user.click(await screen.findByRole('button', { name: 'llm' }));
     const dialog = await screen.findByRole('dialog');
     // The recipients are the namespaces that hold a connection; the flag
@@ -1063,7 +1045,7 @@ describe('shared keys', () => {
     mocks.routes['GET /connections/{name}'] = () => onKey;
     mocks.routes['GET /connections/{name}/models'] = () => catalog(1);
 
-    renderAt('/connections?workspace=ops');
+    renderAt('/connections');
     const row = (
       await screen.findByRole('link', { name: 'openai-team' })
     ).closest('tr')!;

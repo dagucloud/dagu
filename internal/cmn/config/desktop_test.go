@@ -83,6 +83,7 @@ func TestLoad_DesktopProfileImported(t *testing.T) {
 	assert.Equal(t, ambient.Paths.DataDir, cfg.Paths.DataDir)
 	assert.Equal(t, ambient.Paths.DAGsDir, cfg.Paths.DAGsDir)
 	assert.Equal(t, ambient.Paths.UsersDir, cfg.Paths.UsersDir)
+	assert.False(t, cfg.Paths.Explicit.EventStoreDir, "the profile records the default too")
 }
 
 // TestLoad_DesktopProfileLegacyNamespacesDir shows a profile that an older
@@ -93,7 +94,7 @@ func TestLoad_DesktopProfileLegacyNamespacesDir(t *testing.T) {
 	home := isolateHome(t)
 	profileDir := filepath.Join(home, "profile", "projects")
 	configFile := writeConfig(t, filepath.Join(home, "config.yaml"), fmt.Sprintf(
-		"experimental_namespaces: true\npaths:\n  projects_dir: %s\n", filepath.Join(home, "file-projects")))
+		"paths:\n  projects_dir: %s\n", filepath.Join(home, "file-projects")))
 	t.Setenv("DAGU_PROJECTS_DIR", filepath.Join(home, "env-projects"))
 	useDesktopProfile(t, &desktop.Profile{
 		ConfigFile: configFile,
@@ -107,7 +108,7 @@ func TestLoad_DesktopProfileLegacyNamespacesDir(t *testing.T) {
 		assert.NotContains(t, warning, "projects_dir")
 	}
 	assert.Equal(t, ignoredLines("DAGU_PROJECTS_DIR"), stderr)
-	assert.Equal(t, profileDir, ProfilePaths(cfg.Paths, true)["paths.namespaces_dir"])
+	assert.Equal(t, profileDir, ProfilePaths(cfg.Paths)["paths.namespaces_dir"])
 }
 
 // TestLoad_DesktopProfileNotSelected shows the cases that resolve as a binary

@@ -174,8 +174,8 @@ steps:
 	require.NoError(t, err)
 	assert.Equal(t, "after", runtimeProfileEntryValue(rotated.GetSelected(), "ROTATED_SECRET"))
 
-	// While namespaces are on, the workspace the DAG names adds no layer: a
-	// worker gets the namespace's own defaults.
+	// The workspace the DAG names adds no layer: a worker gets the namespace's
+	// own defaults.
 	payments, err := profilepkg.WorkspaceInheritedRef("payments")
 	require.NoError(t, err)
 	for ref, value := range map[profilepkg.InheritedRef]string{profilepkg.GlobalInheritedRef(): "namespace", payments: "workspace"} {
@@ -184,17 +184,9 @@ steps:
 		require.NoError(t, defaults.SetVariable("TIER", value, "test", now))
 		require.NoError(t, profileStore.Create(ctx, defaults))
 	}
-	namespaceHandler := coordinator.NewHandler(coordinator.HandlerConfig{
-		DAGRepository: dagRepository, DAGRunRepository: repository, DAGRunLeaseStore: leaseStore,
-		ProfileStore: profileStore, SecretStore: secretStore, StaleLeaseThreshold: time.Minute,
-		NamespacesEnabled: true,
-	})
-	namespaceResp, err := namespaceHandler.ResolveRuntimeProfile(ctx, valid)
+	namespaceResp, err := handler.ResolveRuntimeProfile(ctx, valid)
 	require.NoError(t, err)
 	assert.Equal(t, "namespace", runtimeProfileEntryValue(namespaceResp.GetDefaults(), "TIER"))
-	workspaceResp, err := handler.ResolveRuntimeProfile(ctx, valid)
-	require.NoError(t, err)
-	assert.Equal(t, "workspace", runtimeProfileEntryValue(workspaceResp.GetDefaults(), "TIER"))
 
 	nestedAttemptKey := attemptKey + "-nested"
 	require.NoError(t, leaseStore.Upsert(ctx, dispatch.DAGRunLease{
@@ -261,7 +253,7 @@ steps:
 	refChild.Workspace = "payments"
 	refResp, err := handler.ResolveRuntimeProfile(ctx, refChild)
 	require.NoError(t, err)
-	assert.Equal(t, "workspace", runtimeProfileEntryValue(refResp.GetDefaults(), "TIER"))
+	assert.Equal(t, "namespace", runtimeProfileEntryValue(refResp.GetDefaults(), "TIER"))
 	assert.Equal(t, "after", runtimeProfileEntryValue(refResp.GetSelected(), "ROTATED_SECRET"))
 	refChild.Workspace = ""
 	refResp, err = handler.ResolveRuntimeProfile(ctx, refChild)

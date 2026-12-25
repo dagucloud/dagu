@@ -57,20 +57,13 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  // A connection's name is unique only in its workspace, so both crumbs
-  // keep it.
-  it('shows a connection by its name and workspace', () => {
+  it('shows a connection by its name', () => {
     expect(
-      getBreadcrumbItems(
-        '/connections/work-google',
-        undefined,
-        '?workspace=ops',
-        true
-      )
+      getBreadcrumbItems('/connections/work-google', undefined, '', true)
     ).toEqual([
       { label: 'Home', to: '/home' },
-      { label: 'Connections', to: '/connections?workspace=ops' },
-      { label: 'work-google', to: '/connections/work-google?workspace=ops' },
+      { label: 'Connections', to: '/connections' },
+      { label: 'work-google', to: '/connections/work-google' },
     ]);
   });
 
@@ -82,9 +75,7 @@ describe('getBreadcrumbItems', () => {
   });
 
   it('places the namespaces page under administration', () => {
-    expect(
-      getBreadcrumbItems('/namespaces', undefined, '', false, true)
-    ).toEqual([
+    expect(getBreadcrumbItems('/namespaces')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Administration', to: '/administration' },
       { label: 'Namespaces', to: '/namespaces' },
@@ -92,15 +83,7 @@ describe('getBreadcrumbItems', () => {
   });
 
   it('places the migration report under the namespaces page', () => {
-    expect(
-      getBreadcrumbItems(
-        '/namespaces/migration-report',
-        undefined,
-        '',
-        false,
-        true
-      )
-    ).toEqual([
+    expect(getBreadcrumbItems('/namespaces/migration-report')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Administration', to: '/administration' },
       { label: 'Namespaces', to: '/namespaces' },
@@ -112,7 +95,7 @@ describe('getBreadcrumbItems', () => {
   // no link to it.
   it('leaves administration out for a user who is not an admin', () => {
     expect(
-      getBreadcrumbItems('/api-keys', undefined, '', false, true, false)
+      getBreadcrumbItems('/api-keys', undefined, '', false, false)
     ).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'API Keys', to: '/api-keys' },
@@ -127,37 +110,18 @@ describe('getBreadcrumbItems', () => {
     ]);
   });
 
-  it('shows the namespaces page as not found while namespaces are off', () => {
-    expect(getBreadcrumbItems('/namespaces')).toEqual([
-      { label: 'Home', to: '/home' },
-      { label: 'Page not found', to: '/namespaces' },
-    ]);
-  });
-
   // Git sync lies under Resources, which has no page of its own.
   it('shows Git sync outside administration', () => {
-    expect(getBreadcrumbItems('/git-sync', undefined, '', false, true)).toEqual(
-      [
-        { label: 'Home', to: '/home' },
-        { label: 'Git Sync', to: '/git-sync' },
-      ]
-    );
+    expect(getBreadcrumbItems('/git-sync')).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Git Sync', to: '/git-sync' },
+    ]);
   });
-
   it('places a library DAG under the library', () => {
-    expect(
-      getBreadcrumbItems('/library/daily%20etl', undefined, '', false, true)
-    ).toEqual([
+    expect(getBreadcrumbItems('/library/daily%20etl')).toEqual([
       { label: 'Home', to: '/home' },
       { label: 'Library', to: '/library' },
       { label: 'daily etl', to: '/library/daily%20etl' },
-    ]);
-  });
-
-  it('shows the library as not found while namespaces are off', () => {
-    expect(getBreadcrumbItems('/library/etl')).toEqual([
-      { label: 'Home', to: '/home' },
-      { label: 'Page not found', to: '/library/etl' },
     ]);
   });
 
@@ -169,6 +133,25 @@ describe('getBreadcrumbItems', () => {
       { label: 'Home', to: '/home' },
       { label: 'Skills', to: '/skills?namespace=team' },
       { label: 'pdf', to: '/skills/pdf?namespace=team' },
+    ]);
+  });
+
+  // A sandbox of the same name on another node or in another namespace is
+  // another sandbox.
+  it('places a sandbox under the sandboxes of its node, with its namespace', () => {
+    expect(
+      getBreadcrumbItems(
+        '/sandboxes/dev',
+        undefined,
+        '?remoteNode=edge&namespace=team',
+        false,
+        true,
+        true
+      )
+    ).toEqual([
+      { label: 'Home', to: '/home' },
+      { label: 'Sandboxes', to: '/sandboxes?remoteNode=edge' },
+      { label: 'dev', to: '/sandboxes/dev?remoteNode=edge&namespace=team' },
     ]);
   });
 

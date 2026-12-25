@@ -35,28 +35,23 @@ const useSSEMock = vi.mocked(useSSE);
 
 function renderAttention(
   connectionsEnabled: boolean,
-  namespaces?: Partial<NamespaceContextValue>
+  namespaces: Partial<NamespaceContextValue> = {}
 ) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <ConfigContext.Provider value={{ connectionsEnabled } as Config}>
-      {namespaces ? (
-        <NamespaceContext.Provider
-          value={{
-            enabled: true,
-            namespaces: [{ name: 'ops', displayName: 'ops' } as Namespace],
-            loaded: true,
-            error: null,
-            namespace: 'ops',
-            selectNamespace: vi.fn(),
-            refresh: vi.fn(),
-            ...namespaces,
-          }}
-        >
-          {children}
-        </NamespaceContext.Provider>
-      ) : (
-        children
-      )}
+      <NamespaceContext.Provider
+        value={{
+          namespaces: [{ name: 'ops', displayName: 'ops' } as Namespace],
+          loaded: true,
+          error: null,
+          namespace: 'ops',
+          selectNamespace: vi.fn(),
+          refresh: vi.fn(),
+          ...namespaces,
+        }}
+      >
+        {children}
+      </NamespaceContext.Provider>
     </ConfigContext.Provider>
   );
   return renderHook(() => useConnectionAttention(), { wrapper });
@@ -90,7 +85,7 @@ describe('useConnectionAttention', () => {
     expect(result.current).toEqual({
       needsReconnect: 0,
       refreshTokenExpiring: 0,
-      workspaces: [],
+      signedIn: 0,
     });
   });
 

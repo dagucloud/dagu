@@ -14,19 +14,11 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { LabelCombobox } from '@/components/ui/label-combobox';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { View, ViewSpec, useViews } from '@/hooks/useViews';
 import { withoutWorkspaceLabels } from '@/lib/workspace';
-import { workspaceRoleTarget } from '@/lib/workspaceAccess';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import {
   createViewColumnSettings,
@@ -38,21 +30,8 @@ import {
 import { I18nText } from '@/i18n/I18nText';
 import { I18nProps } from '@/i18n/I18nProps';
 
-const ALL_WORKSPACES = '__all__';
 const DEFAULT_INTERVAL = 1;
 const MAX_INTERVAL = 30;
-
-function formWorkspace(
-  view: View | null | undefined,
-  selectedWorkspace: string
-) {
-  if (view) {
-    return view.workspace && view.workspace.length > 0
-      ? view.workspace
-      : ALL_WORKSPACES;
-  }
-  return selectedWorkspace || ALL_WORKSPACES;
-}
 
 interface Props {
   open: boolean;
@@ -133,15 +112,11 @@ export function ViewEditorDialog({
   onDeleted,
 }: Props): React.ReactElement {
   const appBar = useContext(AppBarContext);
-  // New views default to the workspace currently selected in the AppBar (if a
-  // specific one is selected), so workspace-scoped users create writable views.
-  const selectedWorkspace = workspaceRoleTarget(appBar.workspaceSelection);
   const remoteNode = appBar.selectedRemoteNode || 'local';
   const { createView, updateView, deleteView } = useViews();
 
   const isEdit = !!view;
   const [name, setName] = useState('');
-  const [workspace, setWorkspace] = useState(ALL_WORKSPACES);
   const [labels, setLabels] = useState<string[]>([]);
   const [dagName, setDagName] = useState('');
   const [intervalDays, setIntervalDays] = useState(DEFAULT_INTERVAL);
@@ -158,14 +133,13 @@ export function ViewEditorDialog({
       return;
     }
     setName(view?.name ?? '');
-    setWorkspace(formWorkspace(view, selectedWorkspace));
     setLabels(view?.labels ?? []);
     setDagName(view?.dagName ?? '');
     setIntervalDays(view?.intervalDays ?? DEFAULT_INTERVAL);
     setColumnSettings(createViewColumnSettings(view?.columns));
     setPinned(view?.pinned ?? false);
     setError(null);
-  }, [open, view, selectedWorkspace]);
+  }, [open, view]);
 
   const { data: labelsData } = useQuery(
     '/dags/labels',
@@ -176,7 +150,6 @@ export function ViewEditorDialog({
     [labelsData?.labels]
   );
 
-  const workspaces = appBar.workspaces ?? [];
   const trimmedName = name.trim();
   const visibleColumnSettings = columnSettings.filter(
     (setting) => setting.visible
@@ -208,7 +181,6 @@ export function ViewEditorDialog({
     const spec: ViewSpec = {
       name: trimmedName,
       type: ViewSpecType.kanban,
-      workspace: workspace === ALL_WORKSPACES ? '' : workspace,
       labels,
       dagName: dagName.trim(),
       intervalDays: Math.max(
@@ -265,24 +237,6 @@ export function ViewEditorDialog({
               placeholder="My view"
               autoFocus
             /></I18nProps>
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs font-medium text-muted-foreground">
-              <I18nText text={"Workspace"} />
-            </label>
-            <Select value={workspace} onValueChange={setWorkspace}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_WORKSPACES}><I18nText text={"All workspaces"} /></SelectItem>
-                {workspaces.map((ws) => (
-                  <SelectItem key={ws.id} value={ws.name}>
-                    {ws.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
           </div>
           <div className="space-y-1">
             <label className="text-xs font-medium text-muted-foreground">

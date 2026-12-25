@@ -170,6 +170,20 @@ func TestRepositoryCreatesChildAttemptThroughBackend(t *testing.T) {
 	require.ErrorIs(t, err, dagrun.ErrDAGRunIDEmpty)
 }
 
+// A DAG loaded without the params of a run may keep references in its queue and
+// worker selector. A run is never recorded with them.
+func TestRepositoryRefusesUnplacedDAG(t *testing.T) {
+	t.Parallel()
+
+	backend := &recordingDAGRunStore{}
+	repository := persis.NewDAGRunRepository(backend, nil, persis.DAGRunRepositoryOptions{})
+	dag := &ir.DAG{Name: "daily", Queue: "q-${params.zone}", Unplaced: true}
+
+	_, err := repository.CreateAttempt(context.Background(), dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+	require.ErrorIs(t, err, ir.ErrDAGUnplaced)
+	assert.Nil(t, backend.createRequest.DAG)
+}
+
 func TestRepositoryNormalizesCompareAndSwapRequest(t *testing.T) {
 	t.Parallel()
 

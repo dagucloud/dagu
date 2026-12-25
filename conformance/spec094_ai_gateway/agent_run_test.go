@@ -36,9 +36,10 @@ func TestLocalAgentRun(t *testing.T) {
 	require.Len(t, secret, 43, "the relay secret, not a key of the environment")
 	require.Empty(t, cli["CLAUDE_CODE_OAUTH_TOKEN"])
 	require.True(t, strings.HasPrefix(cli["args"],
-		"-p Review the change. --output-format stream-json --verbose --no-session-persistence --permission-mode dontAsk --model claude-sonnet-4-6 --tools  --strict-mcp-config --mcp-config "),
+		"-p --output-format stream-json --verbose --no-session-persistence --permission-mode dontAsk --model claude-sonnet-4-6 --tools  --strict-mcp-config --mcp-config "),
 		cli["args"])
 	require.True(t, strings.HasSuffix(cli["args"], " --setting-sources user"), cli["args"])
+	require.Equal(t, "Review the change.", cli["stdin"])
 
 	home := strings.TrimPrefix(env[0], "DAGU_HOME=")
 	var streams []string

@@ -124,6 +124,17 @@ Rules:
   `remote_ahead`. While publishing is off, nothing could publish the
   deletion, so a pull writes the branch's file back, as `pull` preview
   lists it.
+- A pull keeps a local deletion only while the item's local directory
+  (the DAGs, Wiki, calendars, or A2A directory) is present: it, or an item
+  directory that contains it, still holds, in it or below, the file of
+  some tracked item of the git sync. The Wiki and A2A directories lie in
+  the DAGs directory by default, so a deletion of the last page there
+  stays pending while the DAGs directory holds tracked files. A directory
+  that is not present was lost, as when it is absent or recreated empty
+  beside a kept data directory, so a pull writes the branch's files back
+  into it, as `pull` preview lists them, while publishing is on too.
+  Deleting every tracked file of an outermost directory on purpose
+  therefore needs a publish of the deletions before the next pull.
 - A deletion in conflict keeps the status `missing`, and the status counts
   and summary count it as a conflict. `dagu_read` and `dagu_sync` report it
   with the status `conflict` and the revision `deleted`. The git sync page lists it with the
@@ -202,6 +213,9 @@ Structured output:
 | `firstPull` | `pull` preview before a pull completed. | `true`. |
 | `inventoriesChange` | `pull` preview that would change the node inventories. | `true`. |
 | `synced`, `deleted`, `conflicts` | `pull` apply. | Arrays of item IDs. |
+| `suspended` | `pull` apply that found a suspended DAG renamed. | The IDs of the new DAGs, which it suspended. |
+| `notSuspended` | `pull` apply that found a suspended DAG renamed to a name that another DAG in the DAG directory has. | The IDs of the new DAGs, which are not suspended, since the other DAG would be suspended too. |
+| `leftWebhooks` | `pull` apply that found a DAG with a webhook renamed. | Objects with the item IDs `from`, the old DAG, which the webhook still points to, and `to`, the new one. |
 | `namespace` | When the call names one. | The namespace. |
 
 Implementations may add fields. Conformance tests must not require absence of

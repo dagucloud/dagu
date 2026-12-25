@@ -5,6 +5,7 @@ package spec
 
 import (
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -249,5 +251,18 @@ func TestBaseCacheConcurrentUpdate(t *testing.T) {
 		require.Equal(t, "updated", source.values["queue"])
 	case <-time.After(time.Second):
 		t.Fatal("updated base was blocked by an earlier file revision")
+	}
+}
+
+func TestMarshalDefinitionYAML_KeepsFloats(t *testing.T) {
+	t.Parallel()
+
+	for _, want := range []float64{0, 1, -0.00001, 1e6, 2500000.5, 1e21, math.Inf(1), math.Inf(-1)} {
+		data, err := marshalDefinitionYAML(map[string]any{"v": want, "list": []any{want}})
+		require.NoError(t, err)
+
+		var got map[string]any
+		require.NoError(t, yaml.Unmarshal(data, &got))
+		assert.Equal(t, map[string]any{"v": want, "list": []any{want}}, got)
 	}
 }

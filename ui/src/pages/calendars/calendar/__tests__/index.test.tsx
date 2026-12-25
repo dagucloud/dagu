@@ -154,7 +154,7 @@ describe('CalendarPage', () => {
     renderPage(
       calendar({
         usedBy: [
-          { fileName: 'payroll', name: 'payroll', workspace: 'finance' },
+          { fileName: 'payroll', name: 'payroll', namespace: 'finance' },
         ],
         includes: ['jp-national'],
       }),
@@ -170,7 +170,7 @@ describe('CalendarPage', () => {
     );
     expect(screen.getByRole('link', { name: 'payroll' })).toHaveAttribute(
       'href',
-      '/dags/payroll?remoteNode=production&workspace=finance'
+      '/dags/payroll?remoteNode=production&namespace=finance'
     );
     expect(screen.getByRole('link', { name: 'jp-national' })).toHaveAttribute(
       'href',
@@ -178,8 +178,8 @@ describe('CalendarPage', () => {
     );
   });
 
-  // While namespaces are on, a DAG of any namespace can use the calendar, and
-  // its link opens it in its namespace.
+  // A DAG of any namespace can use the calendar, and its link opens it in
+  // its namespace.
   it('links a DAG in its namespace', () => {
     renderPage(
       calendar({

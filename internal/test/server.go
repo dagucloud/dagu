@@ -22,7 +22,7 @@ import (
 	filebackfill "github.com/dagucloud/dagu/v2/internal/persis/file/backfill"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
@@ -143,12 +143,10 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		frontend.WithAPIOption(apiv1.WithDAGRunLeaseStore(srv.DAGRunLeaseStore)),
 		frontend.WithAPIOption(apiv1.WithWorkerHeartbeatStore(srv.WorkerHeartbeatStore)),
 	}
-	if namespaces != nil {
-		webhooks := frontendfile.NewWebhookNamespaces(srv.Config, serverStores, namespaceregistry.New(srv.Config.Paths.DataDir), namespaces)
-		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithWebhookNamespaces(webhooks)))
-		if serverStores.QueueStore != nil {
-			serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithSharedQueues(serverStores.QueueStore)))
-		}
+	webhooks := frontendfile.NewWebhookNamespaces(srv.Config, serverStores, namespaceregistry.New(srv.Config.Paths.DataDir), namespaces)
+	serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithWebhookNamespaces(webhooks)))
+	if serverStores.QueueStore != nil {
+		serverOpts = append(serverOpts, frontend.WithAPIOption(apiv1.WithSharedQueues(serverStores.QueueStore)))
 	}
 	serverOpts = append(serverOpts, srv.ServerOptions...)
 	settings, err := file.NewNamespaceSettings(srv.Config, serverStores, namespace.DefaultName)
@@ -165,28 +163,24 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 		srv.Backend.Collection(persis.CollectionSchedulerProcess),
 		pauses,
 	)
-	// While namespaces are on, the server's manager serves the default
-	// namespace, as the one of dagu server does.
-	manager := srv.DAGRunMgr
-	if srv.Config.NamespacesEnabled {
-		manager = runtime.NewManager(srv.DAGRunRepository, srv.ProcRepository, srv.Config, runtime.WithManagerNamespace(namespace.DefaultName))
-	}
 	server, err := frontend.NewServer(frontend.ServerConfig{
-		Context:              srv.Context,
-		Config:               srv.Config,
-		DAGRepository:        srv.DAGRepository,
-		DAGRunRepository:     srv.DAGRunRepository,
-		ArtifactRepository:   srv.ArtifactRepository,
-		ProcRepository:       srv.ProcRepository,
-		QueueStore:           srv.QueueStore,
-		DAGRunManager:        manager,
+		Context:            srv.Context,
+		Config:             srv.Config,
+		DAGRepository:      srv.DAGRepository,
+		DAGRunRepository:   srv.DAGRunRepository,
+		ArtifactRepository: srv.ArtifactRepository,
+		ProcRepository:     srv.ProcRepository,
+		QueueStore:         srv.QueueStore,
+		// The server's API serves the default namespace, as a dagu server's
+		// does.
+		DAGRunManager:        runtimepkg.NewManager(srv.DAGRunRepository, srv.ProcRepository, srv.Config, runtimepkg.WithManagerNamespace(namespace.Namespace{Name: namespace.DefaultName})),
 		CoordinatorClient:    cc,
 		ServiceRegistry:      srv.ServiceRegistry,
 		DAGRunLeaseStore:     srv.DAGRunLeaseStore,
 		WorkerHeartbeatStore: srv.WorkerHeartbeatStore,
 		SchedulerPauseStore:  pauses,
 		RestartBackoffStore:  serverStores.RestartBackoffStore,
-		BackfillStore:        filebackfill.New(filebackfill.Dir(srv.Config.Paths.DataDir)),
+		BackfillStore:        filebackfill.New(filebackfill.Dir(srv.NamespacePaths.OtherStateDir)),
 		PeriodStore:          periods,
 		Stores:               stores,
 		NamespaceStores:      namespaces,
@@ -198,13 +192,9 @@ func (srv *Server) newFrontendServer(t *testing.T, listener net.Listener) (*fron
 	return server, nil
 }
 
-// followNamespaces keeps the stores of every registered namespace open while
-// namespaces are on, and returns them. It returns nil while namespaces are off.
-// The cache stops before the test's directories are removed.
+// followNamespaces keeps the stores of every registered namespace open and
+// returns them. The cache stops before the test's directories are removed.
 func (srv *Server) followNamespaces(t *testing.T, server *file.ServerStores) (*file.NamespaceStoreCache, error) {
-	if !srv.Config.NamespacesEnabled {
-		return nil, nil
-	}
 	open := func(ctx context.Context, p namespace.Namespace) (*file.NamespaceStores, error) {
 		return file.NewNamespaceStores(ctx, srv.Config, server, p, file.NamespaceStoreOptions{})
 	}
@@ -212,7 +202,13 @@ func (srv *Server) followNamespaces(t *testing.T, server *file.ServerStores) (*f
 	if err != nil {
 		return nil, fmt.Errorf("failed to open the default namespace's stores: %w", err)
 	}
-	cache := file.NewNamespaceStoreCache(namespaceregistry.New(srv.Config.Paths.DataDir), defaults, open, server.NamespaceReleases)
+	registry := namespaceregistry.New(srv.Config.Paths.DataDir)
+	// The cache registers the default namespace only once it runs, which
+	// can be after the first request; register it before the server starts.
+	if _, err := registry.EnsureDefault(srv.Context); err != nil {
+		return nil, fmt.Errorf("failed to register the default namespace: %w", err)
+	}
+	cache := file.NewNamespaceStoreCache(registry, defaults, open, server.NamespaceReleases)
 	ctx, cancel := context.WithCancel(srv.Context)
 	done := make(chan struct{})
 	go func() {

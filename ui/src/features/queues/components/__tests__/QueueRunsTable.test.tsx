@@ -286,6 +286,31 @@ describe('QueueRunsTable', () => {
     );
   });
 
+  // A remote node of a release with projects names the namespace project.
+  it('names the namespace of a run of a remote node with projects', () => {
+    const run = {
+      dagRunId: 'other-run',
+      name: 'etl',
+      status: Status.Queued,
+      statusLabel: StatusLabel.queued,
+      startedAt: '-',
+      finishedAt: '-',
+      artifactsAvailable: false,
+      autoRetryCount: 0,
+      queuedAt: '2026-05-19T01:00:00Z',
+      project: 'payments',
+    } as components['schemas']['DAGRunSummary'];
+
+    render(
+      <QueueRunsTable items={[run]} onDAGRunClick={vi.fn()} showQueuedAt />
+    );
+
+    expect(screen.getByText('other-run').closest('tr')).toHaveAttribute(
+      'title',
+      'This run belongs to namespace payments'
+    );
+  });
+
   it('opens the runs of the selected namespace and names the default one', () => {
     const run = (dagRunId: string, namespace: string) =>
       ({
@@ -302,7 +327,6 @@ describe('QueueRunsTable', () => {
       }) satisfies components['schemas']['DAGRunSummary'];
     const onDAGRunClick = vi.fn();
     const namespaces = {
-      enabled: true,
       namespaces: [],
       loaded: true,
       error: null,

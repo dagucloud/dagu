@@ -24,7 +24,7 @@ func TestExcludedPaths(t *testing.T) {
 	t.Parallel()
 
 	root := t.TempDir()
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.NamespacesDir = filepath.Join(root, "dags", "namespaces")
 	global := &gitsync.Config{Enabled: true, Repository: "github.com/acme/dags"}
@@ -82,9 +82,6 @@ func TestExcludedPaths(t *testing.T) {
 
 	cfg.Paths.NamespacesDir = filepath.Join(root, "namespaces")
 	assert.Equal(t, []string{"ops", "shared/nodes.json"}, gitsync.ExcludedPaths(cfg, global, namespaces))
-
-	cfg.NamespacesEnabled = false
-	assert.Empty(t, gitsync.ExcludedPaths(cfg, global, namespaces))
 }
 
 // A pull leaves an excluded path alone: it writes nothing there, and an item
@@ -140,9 +137,9 @@ func TestPullLeavesExcludedPathsOut(t *testing.T) {
 	// While the state still lists it, the item cannot be deleted from the
 	// remote, and no item moves under the excluded path.
 	require.ErrorContains(t, svc.Delete(ctx, "ops/etl", "remove", true), "leaves out")
-	require.ErrorContains(t, svc.Move(ctx, "main", "ops/main", "move", true), "leaves out")
+	require.ErrorContains(t, moveError(svc.Move(ctx, "main", "ops/main", "move", true)), "leaves out")
 	require.ErrorContains(t, svc.Discard(ctx, "ops/etl"), "leaves out")
-	require.ErrorContains(t, svc.Move(ctx, "main", "OPS/main", "move", true), "leaves out", "matched without regard to case")
+	require.ErrorContains(t, moveError(svc.Move(ctx, "main", "OPS/main", "move", true)), "leaves out", "matched without regard to case")
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, remoteRepo, "ops/etl.yaml"))
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, remoteRepo, "main.yaml"))
 

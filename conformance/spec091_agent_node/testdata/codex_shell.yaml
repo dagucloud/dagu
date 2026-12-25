@@ -1,5 +1,4 @@
 working_dir: .
-labels: [workspace=ops]
 steps:
   - id: review
     action: agent.run

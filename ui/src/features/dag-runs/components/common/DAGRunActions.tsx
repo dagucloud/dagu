@@ -30,7 +30,7 @@ import { Ban, CircleStop, RotateCcw, X } from 'lucide-react';
 import { RETRY_DISABLED_REASON } from '@/features/dags/lib/stepStatusGate';
 import React from 'react';
 import { components, NodeStatus, Status } from '../../../../api/v1/schema';
-import { useCanExecuteForWorkspace } from '../../../../contexts/AuthContext';
+import { useCanExecute } from '../../../../contexts/AuthContext';
 import { useRemoteNode } from '../../../../contexts/RemoteNodeContext';
 import { useClient } from '../../../../hooks/api';
 import ConfirmModal from '@/components/ui/confirm-dialog';
@@ -137,7 +137,7 @@ function DAGRunActions({
   const remoteNode = useRemoteNode();
   // Stop, Retry, Reject, and Dequeue take the operator role where the run
   // belongs.
-  const canExecute = useCanExecuteForWorkspace(dagRun?.workspace);
+  const canExecute = useCanExecute();
   const { showError } = useErrorModal();
   const { showToast } = useSimpleToast();
   const [isStopModal, setIsStopModal] = React.useState(false);
@@ -227,6 +227,11 @@ function DAGRunActions({
   const { isWaiting, waitingApprovalNodes } = getManualActionState(dagRun);
   const waitingApprovalStepName = waitingApprovalNodes[0]?.step.name;
   const hasWaitingApprovals = Boolean(waitingApprovalStepName);
+  // The reject dialog goes away with its approval and must not open by itself
+  // for the next one.
+  React.useEffect(() => {
+    if (!hasWaitingApprovals) setIsRejectModal(false);
+  }, [hasWaitingApprovals]);
   const terminateDetails = getDAGRunTerminateActionDetails(dagRun, {
     isRootLevel,
     copy: {

@@ -18,6 +18,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dag/dagindex"
 	"github.com/gofrs/flock"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -65,6 +67,68 @@ func (store *Store) SetSuspended(ctx context.Context, id string, suspended bool)
 		}
 		return nil
 	})
+}
+
+// CarrySuspension suspends the DAG newID since the same time when the DAG
+// oldID is suspended. It resumes no DAG. The flag of oldID stays, as after a
+// delete: it holds back the runs queued or retried under that name.
+func (store *Store) CarrySuspension(ctx context.Context, oldID, newID string) error {
+	// Without a flag to carry, the flags directory is not created.
+	if suspended, err := store.IsSuspended(ctx, oldID); err != nil || !suspended {
+		return err
+	}
+	return store.withSuspendFlagsLock(ctx, func() error {
+		since, suspended, err := store.SuspendedSince(ctx, oldID)
+		if err != nil || !suspended {
+			return err
+		}
+		defer store.invalidateIndex()
+		return writeSuspendFlag(filepath.Join(store.flagsBaseDir, fileName(newID)), since)
+	})
+}
+
+// withSuspensionOf runs rename, which gives the file of the DAG oldID the name
+// newID that no DAG has, after newID got the suspension of oldID. When rename
+// fails, newID gets back the flag that an earlier DAG left, or none.
+func (store *Store) withSuspensionOf(ctx context.Context, oldID, newID string, rename func() error) error {
+	if fileName(oldID) == fileName(newID) {
+		return rename()
+	}
+	since, suspended, err := store.SuspendedSince(ctx, oldID)
+	if err != nil {
+		return err
+	}
+	leftSince, left, err := store.SuspendedSince(ctx, newID)
+	if err != nil {
+		return err
+	}
+	if !suspended && !left {
+		return rename()
+	}
+	if err = store.replaceSuspension(ctx, newID, since, suspended); err == nil {
+		err = rename()
+	}
+	if err != nil {
+		// Also when the caller gave up on the rename.
+		return errors.Join(err, store.replaceSuspension(context.WithoutCancel(ctx), newID, leftSince, left))
+	}
+	return nil
+}
+
+// replaceSuspension makes the DAG id suspended since the time since, or
+// active, whatever it was.
+func (store *Store) replaceSuspension(ctx context.Context, id string, since time.Time, suspended bool) error {
+	err := store.SetSuspended(ctx, id, false)
+	if err == nil && suspended {
+		err = store.withSuspendFlagsLock(ctx, func() error {
+			defer store.invalidateIndex()
+			return writeSuspendFlag(filepath.Join(store.flagsBaseDir, fileName(id)), since)
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("failed to set the suspension of DAG %s: %w", id, err)
+	}
+	return nil
 }
 
 func (store *Store) IsSuspended(_ context.Context, id string) (bool, error) {
@@ -314,19 +378,9 @@ func (store *Store) legacySuspendFlagsDir() (string, error) {
 func (store *Store) readSuspendFlags(ctx context.Context) (dagindex.SuspendFlags, error) {
 	flags := make(dagindex.SuspendFlags)
 	for _, dir := range store.suspendFlagsDirs() {
-		entries, err := os.ReadDir(dir)
-		if errors.Is(err, os.ErrNotExist) {
-			exists, statErr := suspendFlagsDirExists(dir)
-			if statErr != nil {
-				return nil, statErr
-			}
-			if !exists {
-				logger.Debug(ctx, "Suspend flags directory does not exist", tag.Dir(dir))
-				continue
-			}
-		}
+		entries, err := readSuspendFlagsDir(ctx, dir)
 		if err != nil {
-			return nil, fmt.Errorf("read suspend flags directory %s: %w", dir, err)
+			return nil, err
 		}
 		for _, entry := range entries {
 			if isSuspendFlagEntry(entry) {
@@ -335,6 +389,113 @@ func (store *Store) readSuspendFlags(ctx context.Context) (dagindex.SuspendFlags
 		}
 	}
 	return flags, nil
+}
+
+// readSuspendFlagsDir lists a suspend flags folder, which holds nothing when
+// it does not exist.
+func readSuspendFlagsDir(ctx context.Context, dir string) ([]os.DirEntry, error) {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		exists, statErr := suspendFlagsDirExists(dir)
+		if statErr != nil {
+			return nil, statErr
+		}
+		if !exists {
+			logger.Debug(ctx, "Suspend flags directory does not exist", tag.Dir(dir))
+			return nil, nil
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read suspend flags directory %s: %w", dir, err)
+	}
+	return entries, nil
+}
+
+// SuspensionSnapshot lists the suspend flags once and returns a check that
+// answers as IsSuspended would at that read. What the listing cannot settle
+// is checked as IsSuspended checks it: an entry that is not a regular file,
+// or one whose name a filesystem that ignores case or Unicode form may take
+// for the flag's name.
+func (store *Store) SuspensionSnapshot(ctx context.Context) (func(context.Context, string) (bool, error), error) {
+	dirs := store.suspendFlagsDirs()
+	listings := make([]flagListing, 0, len(dirs))
+	for _, dir := range dirs {
+		entries, err := readSuspendFlagsDir(ctx, dir)
+		if err != nil {
+			return nil, err
+		}
+		// A folder that can be listed but not searched fails each os.Stat
+		// that IsSuspended makes, so its listing must not answer for it.
+		if _, err := os.Stat(filepath.Join(dir, suspendFlagsProbe)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		listings = append(listings, newFlagListing(dir, entries))
+	}
+	return func(_ context.Context, id string) (bool, error) {
+		name := fileName(id)
+		for _, listing := range listings {
+			found, settled := listing.find(name)
+			if found {
+				return true, nil
+			}
+			if settled {
+				continue
+			}
+			_, err := os.Stat(filepath.Join(listing.dir, name))
+			if err == nil {
+				return true, nil
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+		}
+		return false, nil
+	}, nil
+}
+
+// suspendFlagsProbe is a name that no suspend flag has, looked up to learn
+// whether a flags folder can be searched.
+const suspendFlagsProbe = ".search-probe"
+
+// flagListing is one read of a suspend flags folder: the names of its
+// regular files, and the folded names of all its entries.
+type flagListing struct {
+	dir     string
+	regular map[string]struct{}
+	folded  map[string]struct{}
+}
+
+func newFlagListing(dir string, entries []os.DirEntry) flagListing {
+	listing := flagListing{
+		dir:     dir,
+		regular: make(map[string]struct{}, len(entries)),
+		folded:  make(map[string]struct{}, len(entries)),
+	}
+	for _, entry := range entries {
+		if entry.Type().IsRegular() {
+			listing.regular[entry.Name()] = struct{}{}
+		}
+		listing.folded[foldFlagName(entry.Name())] = struct{}{}
+	}
+	return listing
+}
+
+// find reports whether the listing holds the flag name as a regular file,
+// and whether it settles what os.Stat finds for name.
+func (listing flagListing) find(name string) (found, settled bool) {
+	if _, ok := listing.regular[name]; ok {
+		return true, true
+	}
+	_, near := listing.folded[foldFlagName(name)]
+	return false, !near
+}
+
+// foldFlagName folds a name so that names which a filesystem that ignores
+// case or Unicode form may take for one name fold alike. It is Unicode's
+// canonical caseless matching applied to the upper case, which NTFS
+// compares.
+func foldFlagName(name string) string {
+	return norm.NFD.String(cases.Fold().String(norm.NFD.String(strings.ToUpper(name))))
 }
 
 func suspendFlagsDirExists(dir string) (bool, error) {

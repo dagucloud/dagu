@@ -17,8 +17,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/rundates"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtimeenv"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
@@ -233,15 +233,15 @@ func boundStartSchedules(ctx *Context, dag *ir.DAG) []ir.Schedule {
 // status and YAML, as restoreDAGFromStatus does, with SMTP from the
 // namespace's base config.
 func (c *Context) restoreRunDAG(dag *ir.DAG, status *ir.DAGRunStatus) (*ir.DAG, error) {
-	return restoreDAGFromStatus(c.Context, dag, status, c.Persistence.DAGRunRepository, c.namespaceBaseConfigOptions())
+	return restoreDAGFromStatus(c.Context, dag, status, c.namespaceBaseConfigOptions())
 }
 
 // restoreDAGFromStatus restores a DAG from a previous run's status and YAML.
 // It restores params from the status, loads dotenv, and rebuilds fields excluded
 // from JSON serialization (env, params JSON, registryAuths, etc.). SMTP is
 // refreshed from the base config that baseOpts apply.
-func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, repository *persis.DAGRunRepository, baseOpts []spec.LoadOption) (*ir.DAG, error) {
-	dag, err := refreshRunBaseSMTP(ctx, dag, status, repository, baseOpts)
+func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, baseOpts []spec.LoadOption) (*ir.DAG, error) {
+	dag, err := spec.RefreshBaseSMTP(dag, baseOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +249,7 @@ func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunSta
 	dag.Params = runtimeParams
 	resolvedEnv, err := runtimeenv.Resolve(ctx, dag)
 	dag.Env = resolvedEnv.Env
-	dag.RuntimeResolved = true
+	dag.RuntimeResolved = resolvedEnv.Complete
 	for _, warning := range resolvedEnv.Warnings {
 		logger.Warn(ctx, warning)
 	}
@@ -270,34 +270,11 @@ func restoreDAGFromStatus(ctx context.Context, dag *ir.DAG, status *ir.DAGRunSta
 	return restored, nil
 }
 
-func refreshRunBaseSMTP(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, repository *persis.DAGRunRepository, opts []spec.LoadOption) (*ir.DAG, error) {
-	if dag.BaseConfigWorkspace == nil && repository != nil && !status.Parent.Zero() {
-		attempt, err := findRetryAttempt(ctx, repository, status.Parent, status.Root)
-		if err != nil {
-			return nil, err
-		}
-		parent, err := attempt.ReadDAG(ctx)
-		if err != nil {
-			return nil, err
-		}
-		parentStatus, err := attempt.ReadStatus(ctx)
-		if err != nil {
-			return nil, err
-		}
-		// Legacy child snapshots may omit the workspace inherited from their file.
-		parentCopy := *parent
-		parentCopy.LocalDAGs = map[string]*ir.DAG{dag.Name: dag}
-		parent, err = refreshRunBaseSMTP(ctx, &parentCopy, parentStatus, repository, opts)
-		if err != nil {
-			return nil, err
-		}
-		return parent.LocalDAGs[dag.Name], nil
-	}
-	return spec.RefreshBaseSMTP(dag, opts...)
-}
-
+// applyPersistedRunWorkingDir makes dag run in the directory that the run of
+// status recorded. For a DAG with file dependencies, that is the run's copy of
+// the files, so dag keeps its own directory, from which a retry copies them.
 func applyPersistedRunWorkingDir(dag *ir.DAG, status *ir.DAGRunStatus) {
-	if dag == nil || status == nil || status.WorkingDir == "" {
+	if dag == nil || status == nil || status.WorkingDir == "" || executor.HasDAGFileDependencies(dag) {
 		return
 	}
 	dag.WorkingDir = status.WorkingDir
@@ -331,7 +308,13 @@ func (c *Context) loadDAGArg(arg string, opts ...spec.LoadOption) (*ir.DAG, erro
 	if err != nil {
 		return nil, err
 	}
-	return spec.Load(c, target, append(c.namespaceLoadOptions(), opts...)...)
+	dag, err := spec.Load(c, target, append(c.namespaceLoadOptions(), opts...)...)
+	if err != nil {
+		if missing := c.dagNotFound(target); missing != nil {
+			return nil, missing
+		}
+	}
+	return dag, err
 }
 
 // localOSSubject returns the local OS account running the command as an actor

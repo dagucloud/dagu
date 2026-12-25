@@ -6,6 +6,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,12 +21,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
-	"github.com/dagucloud/dagu/v2/internal/testutil"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -99,18 +97,49 @@ func TestDispatchBoundWorker(t *testing.T) {
 	assert.Empty(t, client.task.NodeStep)
 }
 
-// A started run reaches its worker with the params it was started with, since
-// the worker loads the definition again.
+// A run reaches its worker with its params, since the worker loads the definition
+// again: a started one with those it was given, and one restored from an earlier
+// run, as for a restart, with all that the earlier run recorded.
 func TestDispatchParams(t *testing.T) {
 	t.Parallel()
 
-	ctx := &Context{Context: context.Background(), Config: &config.Config{}, Quiet: true}
-	client := &smtpDispatchClient{err: errors.New("stop after dispatch")}
-	dag := &ir.DAG{Name: "deploy-one", Params: []string{"DIR=/tmp/a b"}}
-	err := dispatchToCoordinatorAndWait(ctx, dag, "run", runOptions{}, client)
-	require.ErrorIs(t, err, client.err)
-	require.NotNil(t, client.task)
-	assert.Equal(t, `DIR="/tmp/a b"`, client.task.Params)
+	definition := []byte(`
+params:
+  - name: DIR
+    default: /srv
+  - name: STAMP
+    eval: '$(echo now)'
+steps:
+  - run: echo
+`)
+	started, err := spec.LoadYAML(context.Background(), definition, spec.WithName("deploy-one"), spec.WithParams(`DIR="/tmp/a b"`))
+	require.NoError(t, err)
+
+	stored, err := json.Marshal(started)
+	require.NoError(t, err)
+	snapshot := &ir.DAG{}
+	require.NoError(t, json.Unmarshal(stored, snapshot))
+	restored, err := restoreDAGFromStatus(context.Background(), snapshot,
+		&ir.DAGRunStatus{ParamsList: []string{"DIR=/tmp/a b", "STAMP=before"}}, nil)
+	require.NoError(t, err)
+
+	for name, tt := range map[string]struct {
+		dag  *ir.DAG
+		want string
+	}{
+		"Started":  {started, `DIR="/tmp/a b"`},
+		"Restored": {restored, `DIR="/tmp/a b" STAMP="before"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := &Context{Context: context.Background(), Config: &config.Config{}, Quiet: true}
+			client := &smtpDispatchClient{err: errors.New("stop after dispatch")}
+			err := dispatchToCoordinatorAndWait(ctx, tt.dag, "run", runOptions{}, client)
+			require.ErrorIs(t, err, client.err)
+			require.NotNil(t, client.task)
+			assert.Equal(t, tt.want, client.task.Params)
+		})
+	}
 }
 
 // A retry of a run bound to a worker node is dispatched to that worker as a
@@ -362,7 +391,7 @@ func TestRestoreDAGFromStatus_SMTP(t *testing.T) {
 				YamlData:       []byte("smtp:\n  username: ${SMTP_USER}\nenv:\n  SMTP_USER: original-user\nsteps:\n  - run: echo original\n"),
 				BaseConfigData: []byte("smtp:\n  host: old.example\n  password: old-password\nenv:\n  ORIGINAL_BASE: original\n"),
 			}
-			restored, err := restoreDAGFromStatus(ctx, dag, &ir.DAGRunStatus{}, nil, baseConfigOptions(config.GetConfig(ctx)))
+			restored, err := restoreDAGFromStatus(ctx, dag, &ir.DAGRunStatus{}, baseConfigOptions(config.GetConfig(ctx)))
 			require.NoError(t, err)
 			require.NotNil(t, restored.SMTP)
 			assert.Equal(t, "${SMTP_USER}", restored.SMTP.Username)
@@ -423,33 +452,6 @@ func TestExtractDAGNameTestFile(t *testing.T) {
 
 	_, err := extractDAGName(&Context{Context: context.Background(), Config: cfg}, path)
 	require.ErrorIs(t, err, spec.ErrTestFile)
-}
-
-func TestRestoreLegacyChildSMTP(t *testing.T) {
-	t.Parallel()
-
-	cfg := &config.Config{}
-	cfg.Paths.DAGsDir = t.TempDir()
-	basePath := workspace.BaseConfigPath(cfg.Paths.DAGsDir, "ops")
-	require.NoError(t, os.MkdirAll(filepath.Dir(basePath), 0750))
-	require.NoError(t, os.WriteFile(basePath, []byte("smtp:\n  host: workspace.example\n"), 0600))
-	ctx := config.WithConfig(context.Background(), cfg)
-	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
-	parent := &ir.DAG{Name: "parent", YamlData: []byte("labels: [workspace=ops]\nsteps:\n  - run: echo parent\n")}
-	parentStatus := ir.DAGRunStatus{Name: "parent", DAGRunID: "parent-run", Status: ir.Failed}
-	attempt, err := repository.CreateAttempt(ctx, parent, time.Now(), parentStatus.DAGRunID, persis.DAGRunCreateAttemptOptions{})
-	require.NoError(t, err)
-	require.NoError(t, attempt.Open(ctx))
-	require.NoError(t, attempt.Write(ctx, parentStatus))
-	require.NoError(t, attempt.Close(ctx))
-	child := &ir.DAG{Name: "child", YamlData: []byte("steps:\n  - run: echo child\n"), BaseConfigData: []byte("{}")}
-	status := &ir.DAGRunStatus{Root: parentStatus.DAGRun(), Parent: parentStatus.DAGRun()}
-	got, err := restoreDAGFromStatus(ctx, child, status, repository, baseConfigOptions(cfg))
-	require.NoError(t, err)
-	require.NotNil(t, got.SMTP)
-	assert.Equal(t, "workspace.example", got.SMTP.Host)
-	require.NotNil(t, got.BaseConfigWorkspace)
-	assert.Equal(t, "ops", *got.BaseConfigWorkspace)
 }
 
 func TestQuoteParamValues(t *testing.T) {
@@ -531,7 +533,7 @@ func TestRestoreDAGFromStatus_ParamsWithSpaces(t *testing.T) {
 		ParamsList: []string{"topic=hello world"},
 	}
 
-	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil, nil)
+	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil)
 	require.NoError(t, err)
 
 	// The restored params should preserve "hello world" as a single value
@@ -554,7 +556,7 @@ func TestRestoreDAGFromStatus_PositionalParamsRemainOverrides(t *testing.T) {
 		ParamsList: []string{"1=override"},
 	}
 
-	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil, nil)
+	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"1=override"}, result.Params)
 }
@@ -575,7 +577,7 @@ steps:
 	}
 	status := &ir.DAGRunStatus{}
 
-	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil, nil)
+	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil)
 	require.NoError(t, err)
 	assert.Equal(t, workDir, result.WorkingDir)
 	assert.True(t, result.WorkingDirExplicit)
@@ -597,7 +599,7 @@ steps:
 	}
 	status := &ir.DAGRunStatus{}
 
-	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil, nil)
+	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil)
 	require.NoError(t, err)
 	assert.Equal(t, workDir, result.WorkingDir)
 	assert.True(t, result.WorkingDirExplicit)
@@ -619,7 +621,7 @@ steps:
 	}
 	status := &ir.DAGRunStatus{WorkingDir: persistedWorkDir}
 
-	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil, nil)
+	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil)
 	require.NoError(t, err)
 	assert.Equal(t, persistedWorkDir, result.WorkingDir)
 	assert.True(t, result.WorkingDirExplicit)
@@ -640,7 +642,7 @@ steps:
 	}
 	status := &ir.DAGRunStatus{}
 
-	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil, nil)
+	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil)
 	require.NoError(t, err)
 	require.Contains(t, result.RegistryAuths, "registry.example.com")
 	require.Equal(t, "${REGISTRY_USER}", result.RegistryAuths["registry.example.com"].Username)
@@ -664,7 +666,7 @@ registry_auths:
 	}
 	status := &ir.DAGRunStatus{}
 
-	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil, nil)
+	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil)
 	require.NoError(t, err)
 	require.Contains(t, result.RegistryAuths, "registry.example.com")
 	require.Equal(t, "${REGISTRY_USER}", result.RegistryAuths["registry.example.com"].Username)
@@ -689,7 +691,7 @@ harness:
 	}
 	status := &ir.DAGRunStatus{}
 
-	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil, nil)
+	result, err := restoreDAGFromStatus(context.Background(), dag, status, nil)
 	require.NoError(t, err)
 	require.NotNil(t, result.Harness)
 	assert.Equal(t, "passthrough", result.Harness.Config["provider"])

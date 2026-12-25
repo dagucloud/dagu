@@ -8,18 +8,23 @@ import {
   type LeaveGuard,
   type LeaveGuardHost,
 } from '@/contexts/LeaveGuardHostContext';
-import { findNamespace, type Namespace } from '@/lib/namespace';
+import {
+  DEFAULT_NAMESPACE_NAME,
+  findNamespace,
+  type Namespace,
+} from '@/lib/namespace';
 
 export type NamespaceContextValue = {
-  /** Whether the selected node serves namespaces. */
-  enabled: boolean;
   /** The namespaces the user can see and select, the default namespace first. */
   namespaces: Namespace[];
   /** Whether the list answers for the selected node. */
   loaded: boolean;
   /** Why the list failed to load. */
   error: Error | null;
-  /** The name of the selected namespace, or '' while namespaces are off. */
+  /**
+   * The name of the selected namespace, or '' on a node that lists no
+   * namespaces for the user, where requests address its default namespace.
+   */
   namespace: string;
   selectNamespace(name: string): void;
   /** Reads the list again. */
@@ -27,7 +32,6 @@ export type NamespaceContextValue = {
 };
 
 export const NamespaceContext = createContext<NamespaceContextValue>({
-  enabled: false,
   namespaces: [],
   loaded: false,
   error: null,
@@ -44,11 +48,17 @@ export function useNamespaces(): NamespaceContextValue {
   return useContext(NamespaceContext);
 }
 
-/** The display name of the selected namespace, or '' while namespaces are off. */
+/**
+ * The display name of the selected namespace, or the default namespace's name
+ * on a node that lists no namespaces for the user.
+ */
 export function useNamespaceLabel(): string {
-  const { enabled, namespaces, namespace } = useNamespaces();
-  if (!enabled) return '';
-  return findNamespace(namespaces, namespace)?.displayName || namespace;
+  const { namespaces, namespace } = useNamespaces();
+  return (
+    findNamespace(namespaces, namespace)?.displayName ||
+    namespace ||
+    DEFAULT_NAMESPACE_NAME
+  );
 }
 
 const PageLeaveGuardContext = createContext<LeaveGuard>((leave) => leave());
@@ -122,28 +132,28 @@ export function NamespaceScopeProvider({
   );
 }
 
-/** The namespace that requests here address, or '' while namespaces are off. */
+/** The namespace that requests here address, or '' when they name none. */
 export function useRequestNamespace(): string {
   const scoped = useContext(NamespaceScopeContext);
-  const { enabled, namespace } = useContext(NamespaceContext);
-  if (!enabled) return '';
+  const { namespace } = useContext(NamespaceContext);
   return scoped || namespace;
 }
 
 /**
  * The user's role in the namespace that requests here address: null without
- * one or until the list loads, and undefined while namespaces are off.
+ * one or until the list loads, and undefined while requests name no
+ * namespace, where the server-wide role decides.
  */
 export function useNamespaceRole(): UserRole | null | undefined {
-  const scoped = useContext(NamespaceScopeContext);
-  const { enabled, namespace, namespaces } = useContext(NamespaceContext);
-  if (!enabled) return undefined;
-  return findNamespace(namespaces, scoped || namespace)?.role ?? null;
+  const namespace = useRequestNamespace();
+  const { namespaces } = useContext(NamespaceContext);
+  if (!namespace) return undefined;
+  return findNamespace(namespaces, namespace)?.role ?? null;
 }
 
 /**
  * The query that names the namespace of a request built by hand, for a path
- * that takes namespace; empty while namespaces are off.
+ * that takes namespace; empty when requests name no namespace.
  */
 export function useNamespaceQuery(): { namespace?: string } {
   const namespace = useRequestNamespace();

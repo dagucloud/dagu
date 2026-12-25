@@ -14,7 +14,6 @@ import {
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { UserPreferencesProvider } from '@/contexts/UserPreference';
 import { I18nProvider } from '@/i18n/I18nProvider';
-import { WorkspaceKind } from '@/lib/workspace';
 import { describeServiceDAG, ServiceDAGNextRun } from '../ServiceDAGState';
 import { ServiceDAGStrip } from '../ServiceDAGStrip';
 
@@ -444,15 +443,7 @@ describe('ServiceDAGStrip runs', () => {
         <I18nProvider>
           <MemoryRouter>
             <AppBarContext.Provider
-              value={
-                {
-                  selectedRemoteNode: 'local',
-                  workspaceSelection: {
-                    kind: WorkspaceKind.workspace,
-                    workspace: 'ops',
-                  },
-                } as never
-              }
+              value={{ selectedRemoteNode: 'local' } as never}
             >
               <ServiceDAGStrip expandable={expandable} />
             </AppBarContext.Provider>
@@ -482,10 +473,6 @@ describe('ServiceDAGStrip runs', () => {
       }),
       expect.anything()
     );
-    // A DAG moved between workspaces keeps its runs in the old one.
-    expect(hook.useQuery.mock.calls[0]?.[1]).toMatchObject({
-      params: { query: { workspace: 'ops' } },
-    });
     const list = screen.getByRole('list');
     expect(within(list).getAllByRole('link')).toHaveLength(2);
     expect(within(list).getByText('run-2')).toBeInTheDocument();

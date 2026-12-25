@@ -219,7 +219,7 @@ func TestServeEndsOnRestartRequest(t *testing.T) {
 
 	requested := make(chan struct{})
 	close(requested)
-	srv := &Server{config: &config.Config{}, restartRequested: requested}
+	srv := &Server{config: &config.Config{}, namespaceSyncs: idleNamespaceSyncs(t), restartRequested: requested}
 	err := srv.setupGracefulShutdown(signalctx.WithOSSignalsDisabled(t.Context()), make(chan error))
 	assert.ErrorIs(t, err, ErrRestartRequested)
 }

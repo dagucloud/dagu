@@ -96,6 +96,9 @@ type Context struct {
 	// report is the pipe on which the desktop service reports how its
 	// listeners came up, or nil.
 	report *reportPipe
+	// recordFailure records the failure of the run that the command prepared,
+	// unless the run has a status. It is nil while there is no such run.
+	recordFailure func(cause error, opts ...ir.StatusOption)
 	// localChildren runs every child DAG of a run in this process, as a
 	// workflow test case does.
 	localChildren bool
@@ -195,6 +198,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 	// Before this process starts any other.
 	launcher.KeepRunBinaryLease()
 	launcher.KeepCoordinator()
+	launcher.KeepLocalCoordinator()
 	ctx := cmd.Context()
 	commandName := commandFamilyName(cmd)
 	scope := scopeForCommand(commandName)
@@ -332,6 +336,24 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 			Scope:               scope,
 		}, nil
 	}
+	// dagu config and the static commands read no state, so they neither
+	// migrate nor open a store that would create a namespace's state before
+	// the first start moves it.
+	if commandName == "config" || scope == commandScopeStatic {
+		return &Context{
+			Context:             ctx,
+			Command:             cmd,
+			Config:              cfg,
+			Quiet:               quiet,
+			Flags:               flags,
+			configLoader:        loader,
+			EventSourceInstance: eventSourceInstance,
+			ContextStore:        contextStore,
+			CLIContext:          selectedContext,
+			ContextName:         selectedContextName,
+			Scope:               scope,
+		}, nil
+	}
 	// A run that the desktop service launched reaches its coordinator, and
 	// the desktop CLI the one its private discovery record names.
 	desktopCoord, err := desktopCoordinatorAt(launcher.Coordinator())
@@ -461,7 +483,7 @@ func newContext(cmd *cobra.Command, flags []commandLineFlag, runPlaced bool) (*C
 		ArtifactRecordCache: artifactRecordCache,
 	}
 	addressed := defaultNamespace()
-	if cfg.NamespacesEnabled && !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) {
+	if !servesNamespaces(cmd.Name()) && !managesNamespaces(commandName) && !reachesDeletedNamespaces(commandName) {
 		if addressed, err = addressedNamespace(ctx, cmd, cfg, serverStores.DAGOwners()); err != nil {
 			return nil, err
 		}
@@ -618,6 +640,10 @@ func loadCommandConfig(cmd *cobra.Command, flags []commandLineFlag, opts ...conf
 	loader := config.NewConfigLoader(v, configLoaderOpts...)
 	cfg, err := loader.Load()
 	if err != nil {
+		return nil, nil, err
+	}
+	// Before the command creates any state.
+	if err := runAsServiceUser(cmd, cfg.Paths.DataDir); err != nil {
 		return nil, nil, err
 	}
 	return cfg, loader, nil
@@ -804,6 +830,7 @@ func (c *Context) coordinatorClient() (coordinator.Client, error) {
 	clientConfig := coordinator.ConfigFromPeer(c.clientPeer())
 	clientConfig.WorkspaceBundleDir = workspacebundle.StoreDir(c.Config.Paths.DataDir)
 	clientConfig.LocalRegistry = c.Persistence.ServiceRegistry
+	clientConfig.LocalAddress = launcher.LocalCoordinatorAddress
 	if err := clientConfig.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid coordinator client configuration: %w", err)
 	}
@@ -832,10 +859,12 @@ func (c *Context) SubWorkflowRunnerFactory(stores executionStores, workerID stri
 		SecretStore:        stores.SecretStore,
 		SecretResolver:     stores.subDAGSecretResolver(),
 		ConnectionChecker:  stores.subDAGConnections(workerID),
+		NewIdentitySource:  stores.newIdentitySourceFor(workerID),
 		ProfileStore:       stores.ProfileStore,
 		ProfileResolver:    stores.subDAGProfileResolver(),
 		ServiceRegistry:    c.Persistence.ServiceRegistry,
 		PeerConfig:         c.clientPeer(),
+		LocalAddress:       launcher.LocalCoordinatorAddress,
 		WorkspaceBundleDir: workspacebundle.StoreDir(c.Config.Paths.DataDir),
 		DefaultExecMode:    c.Config.DefaultExecMode,
 		WorkerID:           "local",
@@ -956,9 +985,6 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 		// copies it, so no step of the run inherits them.
 		launch := claimLaunchEnv()
 		ctx, err := newContext(cmd, flags, launch.runPlaced)
-		if errors.Is(err, errNamespaceFlagUnknown) || errors.Is(err, errLegacyNamespaceFlagUnknown) {
-			return cmd.FlagErrorFunc()(cmd, err)
-		}
 		if errors.Is(err, errStoppedStarting) {
 			// The desktop service stopped before it started.
 			return nil
@@ -973,7 +999,13 @@ func NewCommand(cmd *cobra.Command, flags []commandLineFlag, runFunc func(cmd *C
 			return err
 		}
 		ctx.launch = launch
-		return runFunc(ctx, args)
+		err = runFunc(ctx, args)
+		// That a DAG does not exist is the whole error, whatever the command
+		// wanted it for.
+		if missing, ok := errors.AsType[*dagNotFoundError](err); ok {
+			return ctx.withHint(missing)
+		}
+		return err
 	}
 
 	return cmd

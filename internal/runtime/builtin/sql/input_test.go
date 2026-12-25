@@ -4,6 +4,7 @@
 package sql
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -127,6 +128,46 @@ func TestCSVReader_BasicRead(t *testing.T) {
 
 	// Close
 	assert.NoError(t, reader.Close())
+}
+
+func TestCSVReader_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	reader := NewCSVReader(strings.NewReader("\ufeff\"id\",name\n1,Alice\n"), DefaultInputOptions("csv"))
+
+	columns, err := reader.ReadHeader()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"id", "name"}, columns)
+}
+
+// The byte order mark check reads ahead, so a read error that comes with
+// the first bytes must still reach the caller when the reader reports the
+// end of input on its next read.
+func TestCSVReader_FirstReadError(t *testing.T) {
+	t.Parallel()
+
+	errRead := errors.New("read failed")
+	opts := DefaultInputOptions("csv")
+	opts.HasHeader = false
+	reader := NewCSVReader(&failOnceReader{data: "1,", err: errRead}, opts)
+
+	_, err := reader.ReadRow()
+	require.ErrorIs(t, err, errRead)
+}
+
+// failOnceReader returns data with err on its first read and io.EOF after.
+type failOnceReader struct {
+	data string
+	err  error
+	done bool
+}
+
+func (r *failOnceReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	r.done = true
+	return copy(p, r.data), r.err
 }
 
 func TestCSVReader_NoHeader(t *testing.T) {
@@ -300,19 +341,46 @@ func TestJSONLReader_BasicRead(t *testing.T) {
 	row1, err := reader.ReadRow()
 	require.NoError(t, err)
 	assert.Equal(t, "Alice", row1[0])
-	assert.Equal(t, float64(30), row1[1]) // JSON numbers are float64
+	assert.Equal(t, int64(30), row1[1]) // JSON integers are int64
 	assert.Equal(t, "NYC", row1[2])
 
 	// Read second row
 	row2, err := reader.ReadRow()
 	require.NoError(t, err)
 	assert.Equal(t, "Bob", row2[0])
-	assert.Equal(t, float64(25), row2[1])
+	assert.Equal(t, int64(25), row2[1])
 	assert.Equal(t, "LA", row2[2])
 
 	// EOF
 	_, err = reader.ReadRow()
 	assert.Equal(t, io.EOF, err)
+}
+
+func TestJSONLReader_Numbers(t *testing.T) {
+	t.Parallel()
+
+	reader := NewJSONLReader(strings.NewReader(
+		`{"big":1e3,"huge":12345678901234567890,"list":[1,1.0],"obj":{"id":1234567890123456789}}`), InputOptions{})
+	_, err := reader.ReadHeader()
+	require.NoError(t, err)
+	row, err := reader.ReadRow()
+	require.NoError(t, err)
+	assert.Equal(t, []any{
+		float64(1000),
+		float64(12345678901234567890),
+		[]any{int64(1), float64(1)},
+		map[string]any{"id": int64(1234567890123456789)},
+	}, row)
+}
+
+func TestJSONLReader_RejectsBadLines(t *testing.T) {
+	t.Parallel()
+
+	for _, line := range []string{`{"a":1} {"a":2}`, `{"a":1}]`, `{"a":1e999}`, `{"a":[1e999]}`} {
+		reader := NewJSONLReader(strings.NewReader(line), InputOptions{Columns: []string{"a"}})
+		_, err := reader.ReadRow()
+		assert.Error(t, err, line)
+	}
 }
 
 func TestJSONLReader_NullValues(t *testing.T) {
@@ -438,7 +506,7 @@ func TestJSONLReader_AutoDetectColumns(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "Alice", nameVal)
-	assert.Equal(t, float64(30), ageVal)
+	assert.Equal(t, int64(30), ageVal)
 
 	// Second row
 	row2, err := reader.ReadRow()
@@ -452,7 +520,7 @@ func TestJSONLReader_AutoDetectColumns(t *testing.T) {
 		}
 	}
 	assert.Equal(t, "Bob", nameVal)
-	assert.Equal(t, float64(25), ageVal)
+	assert.Equal(t, int64(25), ageVal)
 
 	// EOF
 	_, err = reader.ReadRow()
@@ -527,6 +595,24 @@ func TestJSONLReader_HeaderReadOnce(t *testing.T) {
 	assert.Equal(t, []string{"name"}, header2)
 }
 
+func TestCSVReader_TSVEmptyFields(t *testing.T) {
+	t.Parallel()
+
+	reader := NewCSVReader(strings.NewReader("id\temail\tcity\n1\t\tOslo\n\tbob@example.com\tBern\n"), InputOptions{
+		HasHeader:  true,
+		Delimiter:  '\t',
+		NullValues: []string{""},
+	})
+
+	row, err := reader.ReadRow()
+	require.NoError(t, err)
+	assert.Equal(t, []any{"1", nil, "Oslo"}, row)
+
+	row, err = reader.ReadRow()
+	require.NoError(t, err)
+	assert.Equal(t, []any{nil, "bob@example.com", "Bern"}, row)
+}
+
 func TestCSVReader_LeadingWhitespace(t *testing.T) {
 	t.Parallel()
 	input := "name, age\nAlice, 30\n"
@@ -546,4 +632,35 @@ func TestCSVReader_LeadingWhitespace(t *testing.T) {
 	row, err := reader.ReadRow()
 	require.NoError(t, err)
 	assert.Equal(t, []any{"Alice", "30"}, row)
+}
+
+// A byte order mark, which some Windows tools write, is not part of the first
+// line, whether that line gives the columns or only a row.
+func TestJSONLReader_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	const input = "\ufeff{\"id\":1}\n{\"id\":2}\n"
+	for name, columns := range map[string][]string{
+		"detected columns": nil,
+		"given columns":    {"id"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := DefaultInputOptions("jsonl")
+			opts.Columns = columns
+			reader := NewJSONLReader(strings.NewReader(input), opts)
+
+			header, err := reader.ReadHeader()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"id"}, header)
+			for _, want := range []int64{1, 2} {
+				row, err := reader.ReadRow()
+				require.NoError(t, err)
+				assert.Equal(t, []any{want}, row)
+			}
+			_, err = reader.ReadRow()
+			assert.ErrorIs(t, err, io.EOF)
+		})
+	}
 }

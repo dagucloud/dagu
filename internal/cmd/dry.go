@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -82,7 +83,7 @@ func runDry(ctx *Context, args []string) error {
 	ctx.LogToFile(logFile)
 
 	dagRepository, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths: []string{filepath.Dir(dag.Location)},
+		SearchPaths: dag.ChildDirs(),
 	})
 	if err != nil {
 		return err
@@ -124,6 +125,7 @@ func runDry(ctx *Context, args []string) error {
 			SecretStore:              as.SecretStore,
 			SecretReferenceResolver:  as.SecretResolver,
 			ConnectionChecker:        as.Connections,
+			IdentitySource:           as.identitySource("local", identity.Run{DAG: dag, ID: dagRunID}),
 			ProfileStore:             as.ProfileStore,
 			ProfileResolver:          as.ProfileResolver,
 			ProfileName:              profileName,

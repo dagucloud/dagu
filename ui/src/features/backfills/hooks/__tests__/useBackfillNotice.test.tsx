@@ -42,7 +42,9 @@ vi.mock('@/hooks/api', () => ({
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError }),
 }));
-vi.mock('@/contexts/NamespaceContext', () => ({ useRequestNamespace: () => 'ops' }));
+vi.mock('@/contexts/NamespaceContext', () => ({
+  useRequestNamespace: () => 'ops',
+}));
 vi.mock('swr', async (importOriginal) => ({
   ...(await importOriginal<typeof import('swr')>()),
   useSWRConfig: () => ({ mutate }),
@@ -114,11 +116,16 @@ describe('useBackfillNotice', () => {
     expect(first.result.current?.dismissible).toBe(true);
     expect(await first.result.current?.dismiss?.()).toBe(true);
     expect(post).toHaveBeenCalledWith('/backfills/{backfillId}/dismissal', {
-      params: { path: { backfillId: failed.id }, query: { remoteNode: 'local' } },
+      params: {
+        path: { backfillId: failed.id },
+        query: { remoteNode: 'local' },
+      },
     });
     const [matches, update, options] = mutate.mock.calls[0]!;
     const key = (path: string, remoteNode = 'local', namespace = 'ops') => [
-      'get', path, { params: { query: { remoteNode, namespace } } },
+      'get',
+      path,
+      { params: { query: { remoteNode, namespace } } },
     ];
     expect(matches(key('/dags'))).toBe(true);
     expect(matches(key('/dags/{fileName}'))).toBe(true);
@@ -128,33 +135,47 @@ describe('useBackfillNotice', () => {
     const other = { id: 'other' };
     expect(update({ latestBackfill: failed }).latestBackfill).toBeUndefined();
     expect(update({ latestBackfill: other }).latestBackfill).toBe(other);
-    expect(update({ dags: [{ backfill: failed }, { backfill: other }] }).dags)
-      .toEqual([{ backfill: undefined }, { backfill: other }]);
+    expect(
+      update({ dags: [{ backfill: failed }, { backfill: other }] }).dags
+    ).toEqual([{ backfill: undefined }, { backfill: other }]);
     expect(options).toEqual({ revalidate: true });
   });
 
-  it.each(['server', 'network'])('keeps the notice on %s failure', async (kind) => {
-    const failed = backfill({ status: BackfillStatus.failed });
-    const { result } = renderHook(() => useBackfillNotice(failed, 'local', true), { wrapper });
-    if (kind === 'server') post.mockResolvedValueOnce({ error: { message: 'open' } });
-    else post.mockRejectedValueOnce(new Error('offline'));
-    expect(await result.current?.dismiss?.()).toBe(false);
-    expect(result.current?.dismissible).toBe(true);
-    expect(showError).toHaveBeenCalledOnce();
-    expect(mutate).not.toHaveBeenCalled();
-  });
+  it.each(['server', 'network'])(
+    'keeps the notice on %s failure',
+    async (kind) => {
+      const failed = backfill({ status: BackfillStatus.failed });
+      const { result } = renderHook(
+        () => useBackfillNotice(failed, 'local', true),
+        { wrapper }
+      );
+      if (kind === 'server')
+        post.mockResolvedValueOnce({ error: { message: 'open' } });
+      else post.mockRejectedValueOnce(new Error('offline'));
+      expect(await result.current?.dismiss?.()).toBe(false);
+      expect(result.current?.dismissible).toBe(true);
+      expect(showError).toHaveBeenCalledOnce();
+      expect(mutate).not.toHaveBeenCalled();
+    }
+  );
 
   it('shows viewers the failure without a dismiss action', () => {
     const failed = backfill({ status: BackfillStatus.failed });
-    const { result } = renderHook(() => useBackfillNotice(failed, 'local', false), { wrapper });
+    const { result } = renderHook(
+      () => useBackfillNotice(failed, 'local', false),
+      { wrapper }
+    );
     expect(result.current?.dismissible).toBe(false);
     expect(result.current?.dismiss).toBeUndefined();
   });
 
   it('shows nothing without a latest backfill', () => {
-    const { result } = renderHook(() => useBackfillNotice(undefined, 'local', true), {
-      wrapper,
-    });
+    const { result } = renderHook(
+      () => useBackfillNotice(undefined, 'local', true),
+      {
+        wrapper,
+      }
+    );
     expect(result.current).toBeNull();
   });
 

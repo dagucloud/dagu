@@ -112,7 +112,7 @@ vi.mock('../../data/useWorkspacePermissions', () => ({
 // The human task card checks execute permission through the auth context.
 vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/contexts/AuthContext')>()),
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 vi.mock('../../dock/DockContext', () => ({
   useDock: () => ({ openStep: dock.openStep }),
@@ -229,7 +229,6 @@ function renderView(
             value={{
               fileName: 'example.yaml',
               dagData: { dag: { name: 'example' } } as DAGPageData,
-              workspaceName: null,
               remoteNode: 'edge',
               run: runValue(d),
               refresh: vi.fn(),
@@ -290,7 +289,6 @@ beforeEach(() => {
     canWrite: true,
     canRunDags: true,
     canExecute: true,
-    canExecuteForWorkspace: true,
     isAdmin: false,
     canManageProfiles: false,
     canManageWebhooks: false,
@@ -716,10 +714,13 @@ describe('StepRunView facts', () => {
       facts({ step: 'build' })
     );
 
-    expect(screen.getByRole('button', { name: 'Retry step' })).toHaveAttribute(
-      'title',
-      'Retry unavailable while the DAG run is running.'
-    );
+    const retry = screen.getByRole('button', { name: 'Retry step' });
+    expect(retry).toBeDisabled();
+    expect(
+      screen.getByText(
+        'Only a failed step can be retried while its run is running.'
+      )
+    ).toBeVisible();
     expect(
       screen.queryByRole('button', { name: 'Change status' })
     ).not.toBeInTheDocument();

@@ -88,9 +88,3 @@ export function deferred<T = unknown>() {
   });
   return { promise, resolve, reject };
 }
-
-/** The key prefixes that App.tsx revalidates on a workspace or node change. */
-export const APP_WORKSPACE_PREFIXES = [
-  '/dags/{fileName}',
-  '/dag-runs/{name}/{dagRunId}',
-] as const;

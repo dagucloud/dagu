@@ -1,0 +1,9 @@
+steps:
+  - id: a
+    sandbox: { image: node:22 }
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Fix it.
+      skills:
+        - { source: vercel-labs/agent-skills, name: web-design-guidelines }

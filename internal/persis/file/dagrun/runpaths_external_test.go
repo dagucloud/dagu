@@ -28,7 +28,7 @@ const runPathsDAG = "etl"
 var runPathsStartedAt = time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 
 // runPathsFixture is a v2 install and the state directory its default
-// namespace uses once namespaces are on.
+// namespace uses once migrated.
 type runPathsFixture struct {
 	runsDir   string
 	namespace runpath.Dirs
@@ -144,9 +144,9 @@ func TestRunPathsStoredRelative(t *testing.T) {
 		"the status written is left as it is")
 }
 
-// With namespaces off, a record is the one an install without namespaces
-// writes, so an older binary reads it.
-func TestRunPathsStoredAsGivenWithNamespacesOff(t *testing.T) {
+// A record of v2's run directories, which the embedded engine keeps, is the
+// one v2 writes, so an older binary reads it.
+func TestRunPathsStoredAsGivenInV2Layout(t *testing.T) {
 	t.Parallel()
 
 	v2 := newRunPathsFixture(t)

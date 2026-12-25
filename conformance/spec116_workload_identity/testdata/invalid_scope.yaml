@@ -1,0 +1,4 @@
+steps:
+  - id: load
+    identity: {oidc: {audience: "https://api.example.com", scope: step}}
+    run: ./load.sh

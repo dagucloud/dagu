@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
@@ -277,8 +278,6 @@ func TestExecution_RemoteProfile(t *testing.T) {
 
 	f := newTestFixture(t, fmt.Sprintf(`
 name: shared-nothing-profile
-labels:
-  - workspace=ops
 worker_selector:
   test: "true"
 secrets:
@@ -305,15 +304,7 @@ steps:
 	require.NoError(t, err)
 	_, err = manager.SetSecret(f.coord.Context, global, "GLOBAL_SECRET", "global-secret", "test")
 	require.NoError(t, err)
-
-	workspaceRef, err := profilepkg.WorkspaceInheritedRef("ops")
-	require.NoError(t, err)
-	workspaceDefaults, err := profilepkg.NewInherited(workspaceRef, profilepkg.InheritedCreateInput{}, now)
-	require.NoError(t, err)
-	require.NoError(t, profileStore.Create(f.coord.Context, workspaceDefaults))
-	_, err = manager.SetVariable(f.coord.Context, workspaceDefaults, "WORKSPACE_ONLY", "workspace", "test")
-	require.NoError(t, err)
-	_, err = manager.SetVariable(f.coord.Context, workspaceDefaults, "SHARED", "workspace", "test")
+	_, err = manager.SetVariable(f.coord.Context, global, "SHARED", "global", "test")
 	require.NoError(t, err)
 
 	prof, err := profilepkg.New(profilepkg.CreateInput{Name: "prod"}, now)
@@ -327,7 +318,7 @@ steps:
 	require.NoError(t, err)
 
 	direct, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace: "ops", Ref: "prod/direct", ProviderType: secretpkg.ProviderDaguManaged,
+		Ref: "prod/direct", ProviderType: secretpkg.ProviderDaguManaged,
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, secretStore.Create(f.coord.Context, direct, &secretpkg.WriteValueInput{
@@ -343,7 +334,6 @@ steps:
 	require.ElementsMatch(t, []ir.RuntimeProfileEntry{
 		{Key: "GLOBAL_ONLY", Kind: "variable"},
 		{Key: "GLOBAL_SECRET", Kind: "secret"},
-		{Key: "WORKSPACE_ONLY", Kind: "variable"},
 		{Key: "SHARED", Kind: "variable"},
 		{Key: "SELECTED_ONLY", Kind: "variable"},
 		{Key: "SELECTED_SECRET", Kind: "secret"},
@@ -361,7 +351,6 @@ func sharedNothingProfileCommand() string {
 		return test.JoinLines(
 			"if ($env:GLOBAL_ONLY -ne 'global') { throw 'bad global default' }",
 			"if ($env:GLOBAL_SECRET -ne 'global-secret') { throw 'bad global secret' }",
-			"if ($env:WORKSPACE_ONLY -ne 'workspace') { throw 'bad workspace default' }",
 			"if ($env:SELECTED_ONLY -ne 'selected') { throw 'bad selected profile' }",
 			"if ($env:SELECTED_SECRET -ne 'selected-secret') { throw 'bad selected secret' }",
 			"if ($env:SHARED -ne 'selected') { throw 'bad profile precedence' }",
@@ -371,7 +360,6 @@ func sharedNothingProfileCommand() string {
 	return test.JoinLines(
 		`test "$GLOBAL_ONLY" = "global"`,
 		`test "$GLOBAL_SECRET" = "global-secret"`,
-		`test "$WORKSPACE_ONLY" = "workspace"`,
 		`test "$SELECTED_ONLY" = "selected"`,
 		`test "$SELECTED_SECRET" = "selected-secret"`,
 		`test "$SHARED" = "selected"`,
@@ -384,8 +372,6 @@ func TestExecution_LocalChild(t *testing.T) {
 
 	f := newTestFixture(t, `
 name: shared-nothing-parent
-labels:
-  - workspace=ops
 worker_selector:
   test: "true"
 steps:
@@ -400,8 +386,6 @@ steps:
 
 	f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "shared-nothing-external", []byte(fmt.Sprintf(`
 name: shared-nothing-external
-labels:
-  - workspace=child-ops
 worker_selector: local
 steps:
   - name: child
@@ -411,8 +395,6 @@ steps:
 
 ---
 name: shared-nothing-child
-labels:
-  - workspace=child-ops
 worker_selector: local
 secrets:
   - name: CHILD_SECRET
@@ -434,7 +416,7 @@ steps:
 	require.NotNil(t, secretStore)
 	now := time.Now().UTC()
 	childSecret, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace: "child-ops", Ref: "prod/child", ProviderType: secretpkg.ProviderDaguManaged,
+		Ref: "prod/child", ProviderType: secretpkg.ProviderDaguManaged,
 	}, now)
 	require.NoError(t, err)
 	require.NoError(t, secretStore.Create(f.coord.Context, childSecret, &secretpkg.WriteValueInput{
@@ -867,9 +849,9 @@ steps:
 	})
 }
 
-// With namespaces on, the coordinator stores the log and artifact paths of a
-// worker's run relative to its directories, and they still name the files
-// the worker sent.
+// The coordinator stores the log and artifact paths of a worker's run
+// relative to its directories, and they still name the files the worker
+// sent.
 func TestExecution_RunPathsWithNamespaces(t *testing.T) {
 	parallelUnlessWindows(t)
 
@@ -888,9 +870,7 @@ steps:
 `+artifactStepShellYAML()+`    command: |
 `+indentYAMLBlock(artifactWriteCommand(artifact, false), 6)+`
     depends: [echo]
-`, withLogPersistence(), withArtifactPersistence(), withConfigMutator(func(c *config.Config) {
-		c.NamespacesEnabled = true
-	}))
+`, withLogPersistence(), withArtifactPersistence())
 	defer f.cleanup()
 
 	require.NoError(t, f.enqueue())
@@ -1127,6 +1107,66 @@ steps:
 	f.assertAllNodesSucceeded(status)
 	require.Len(t, status.Nodes, 1)
 	assert.Equal(t, dependencyContent, nodeOutputValue(t, status.Nodes[0], "CONTENT"))
+}
+
+// An inline child reads the files of its parent's snapshot and takes the
+// params of its call, on a worker that it is dispatched to and in the process
+// of its parent.
+func TestExecution_FileDependenciesInlineChild(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for name, childSelector := range map[string]string{
+		"Dispatched": `worker_selector: {test: "true"}`,
+		"InProcess":  "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, "message.txt"), []byte("from the snapshot"), 0o600))
+			f := newTestFixture(t, fmt.Sprintf(`
+worker_selector: {test: "true"}
+working_dir: %q
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: reads-message
+      params: REGION=osaka
+---
+name: reads-message
+%s
+params:
+  - name: REGION
+    default: tokyo
+steps:
+  - id: read
+    action: file.read
+    with:
+      path: message.txt
+    dependencies: message.txt
+    output: MESSAGE
+  - id: region
+    run: echo ${params.REGION}
+    output: REGION
+`, root, childSelector), withCoordinatorEnabled())
+			defer f.cleanup()
+
+			start := launcher.NewSubCmdBuilder(f.coord.Config).Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true})
+			require.NoError(t, f.runCommand(asUser(start)))
+
+			status := f.requireRanOn(ir.Succeeded, "worker-1")
+			require.Len(t, status.Nodes, 1)
+			require.Len(t, status.Nodes[0].SubRuns, 1)
+			attempt, err := f.coord.DAGRunRepository.FindSubAttempt(f.coord.Context, status.DAGRun(), status.Nodes[0].SubRuns[0].DAGRunID)
+			require.NoError(t, err)
+			child, err := attempt.ReadStatus(f.coord.Context)
+			require.NoError(t, err)
+			require.Len(t, child.Nodes, 2)
+			assert.Equal(t, "from the snapshot", nodeOutputValue(t, child.Nodes[0], "MESSAGE"))
+			assert.Equal(t, "osaka", nodeOutputValue(t, child.Nodes[1], "REGION"))
+		})
+	}
 }
 
 func TestExecution_QueueLifecycle(t *testing.T) {

@@ -115,6 +115,9 @@ func runWorker(ctx *Context, _ []string) error {
 	}
 	signalCtx, stop := notifyShutdownContext(ctx.Context, syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// Joining the cluster can fail or wait, and the files of a dead turn
+	// must go all the same.
+	sweepAgentTurns(ctx, agentTurnsWait)
 
 	workerID := ctx.Config.Worker.ID
 	// Default to hostname@PID if not configured

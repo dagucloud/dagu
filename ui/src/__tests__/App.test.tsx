@@ -9,7 +9,6 @@ import type { Config } from '@/contexts/ConfigContext';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { NamespaceState, UserRole } from '@/api/v1/schema';
 import { NamespaceSelector } from '@/components/namespace/NamespaceSelector';
-import { useNamespaces } from '@/contexts/NamespaceContext';
 import App from '../App';
 import { useLicense } from '@/hooks/useLicense';
 import { useWorkflowOverlay } from '@/features/peek/WorkflowOverlay';
@@ -60,10 +59,9 @@ vi.mock('../layouts/Layout', () => ({
     const license = useLicense();
     const { selectRemoteNode } = React.useContext(AppBarContext);
     const overlay = useWorkflowOverlay();
-    const { enabled: namespacesEnabled } = useNamespaces();
     return (
       <main>
-        {namespacesEnabled && <NamespaceSelector />}
+        <NamespaceSelector />
         <output aria-label="Current license">
           {license.valid ? license.plan : 'unavailable'}
         </output>
@@ -195,6 +193,9 @@ vi.mock('../pages/system-status', () => ({
   default: () => <h1>System Status</h1>,
 }));
 vi.mock('../pages/terminal', () => ({ default: () => <h1>Terminal</h1> }));
+vi.mock('../pages/worker-screens', () => ({
+  default: () => <h1>Worker Screens</h1>,
+}));
 vi.mock('../pages/remote-nodes', () => ({
   default: () => <h1>Remote Nodes</h1>,
 }));
@@ -212,7 +213,6 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -279,7 +279,7 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   clientGetMock.mockReset();
-  clientGetMock.mockResolvedValue({ data: { workspaces: [] } });
+  clientGetMock.mockResolvedValue({ data: { namespaces: [] } });
   useQueryMock.mockReset();
   useQueryMock.mockImplementation((_path, _params, options) => ({
     data: options?.fallbackData,
@@ -328,7 +328,6 @@ it('loads the namespace picker on the first external login return', async () => 
       config={makeConfig({
         authMode: 'builtin',
         oidcEnabled: true,
-        namespacesEnabled: true,
       })}
     />
   );
@@ -627,6 +626,39 @@ describe('App remote node names', () => {
     } else {
       await screen.findByRole('heading', { name: 'Home' });
       expect(remoteNodeLists()).toHaveLength(0);
+    }
+  });
+});
+
+// A worker's screen shows the runs of every namespace, so only admins open the
+// page.
+describe('App worker screens route', () => {
+  it.each([
+    { role: UserRole.developer, opens: false },
+    { role: UserRole.admin, opens: true },
+  ])('opens for a $role: $opens', async ({ role, opens }) => {
+    localStorage.setItem(TOKEN_KEY, 'token');
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      Response.json(
+        String(input).endsWith('/auth/me')
+          ? { user: { id: 'u1', username: 'u1', role } }
+          : { remoteNodes: [], type: 'object', properties: {} }
+      )
+    );
+
+    renderAt('/screens', makeConfig({ authMode: 'builtin' }));
+
+    if (opens) {
+      expect(
+        await screen.findByRole('heading', { name: 'Worker Screens' })
+      ).toBeVisible();
+    } else {
+      await waitFor(() =>
+        expect(window.location.pathname).not.toBe('/screens')
+      );
+      expect(
+        screen.queryByRole('heading', { name: 'Worker Screens' })
+      ).not.toBeInTheDocument();
     }
   });
 });

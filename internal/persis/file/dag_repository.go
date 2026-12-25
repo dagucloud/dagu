@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 )
 
@@ -63,15 +64,21 @@ func WithDAGSkipDirectoryCreation(skip bool) DAGRepositoryOption {
 	}
 }
 
-// NewDAGRepository connects the file-backed definition store to the shared repository.
+// NewDAGRepository opens the DAG files of paths.dags_dir with their state in
+// the directories the paths settings name, as v2 lays them out. Namespace
+// stores open their DAGs with NewNamespaceStores.
 func NewDAGRepository(cfg *config.Config, opts ...DAGRepositoryOption) (*persis.DAGRepository, error) {
-	return newDAGRepository(cfg, dagSource{
-		paths:                  v2NamespacePaths(cfg.Paths),
-		baseConfig:             cfg.Paths.BaseConfig,
-		workspaceBaseConfigDir: cfg.WorkspaceBaseConfigDir(),
-		calendars:              spec.NewCalendarSource(cfg.Paths.CalendarsDir),
-		records:                dagRecords(cfg.Paths),
-	}, opts...)
+	src := dagSource{
+		paths:      v2NamespacePaths(cfg.Paths),
+		baseConfig: cfg.Paths.BaseConfig,
+		calendars:  spec.NewCalendarSource(cfg.Paths.CalendarsDir),
+	}
+	if cfg.Paths.DataDir != "" {
+		backend := NewBackend(cfg.Paths)
+		src.records = backend.Collection(persis.CollectionSchedulerState)
+		src.data = store.NewDAGData(backend, true)
+	}
+	return newDAGRepository(cfg, src, opts...)
 }
 
 // dagSource places the DAG files of one namespace and what goes with them.
@@ -80,18 +87,18 @@ type dagSource struct {
 	baseConfig string
 	// baseConfigFallback is the base config while baseConfig does not
 	// exist, as v2 read it for a migrated namespace.
-	baseConfigFallback     []string
-	workspaceBaseConfigDir string
+	baseConfigFallback []string
 	// calendars serves the store and the repository, so every load shares
 	// the parsed calendars.
 	calendars *spec.CalendarSource
-	// records holds the scheduler records that move with a DAG; nil keeps
-	// none.
+	// records holds the scheduler records that go with a deleted DAG, and data
+	// moves what is kept for a DAG that is renamed; nil keeps none.
 	records persis.Collection
+	data    persis.DAGData
 	// library is searched after the search paths of the options.
 	library string
 	// namespace names the namespace whose lookups the repository resolves,
-	// by owners. Both are empty while namespaces are off.
+	// by owners. Both are empty in a repository of v2's directories.
 	namespace string
 	owners    *filedag.Owners
 	// loadDir is the DAG directory that loaded DAGs resolve skills against,
@@ -136,7 +143,6 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithSearchPaths(options.SearchPaths),
 		filedag.WithBaseConfig(src.baseConfig),
 		filedag.WithBaseConfigFallback(src.baseConfigFallback...),
-		filedag.WithWorkspaceBaseConfigDir(src.workspaceBaseConfigDir),
 		filedag.WithCalendars(src.calendars),
 		filedag.WithFileCache(options.Cache),
 		filedag.WithSkipExamples(skipExamples),
@@ -145,6 +151,7 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		filedag.WithSkipDirs(cfg.DAGDiscovery.SkipDirs),
 		filedag.WithSkipRoots(skipRoots),
 		filedag.WithSkipDirectoryCreation(options.SkipDirectoryCreation),
+		filedag.WithDAGData(src.data),
 		filedag.WithDAGRecords(src.records),
 		filedag.WithNamespace(src.namespace, src.owners),
 	}
@@ -165,21 +172,11 @@ func newDAGRepository(cfg *config.Config, src dagSource, opts ...DAGRepositoryOp
 		loadDir = src.loadDir
 	}
 	return persis.NewDAGRepository(dagStore, persis.DAGRepositoryOptions{
-		BaseConfigPath:         src.baseConfig,
-		BaseConfigFallback:     src.baseConfigFallback,
-		WorkspaceBaseConfigDir: src.workspaceBaseConfigDir,
-		DAGsDir:                loadDir,
-		Calendars:              src.calendars,
+		BaseConfigPath:     src.baseConfig,
+		BaseConfigFallback: src.baseConfigFallback,
+		DAGsDir:            loadDir,
+		Calendars:          src.calendars,
 	}), nil
-}
-
-// dagRecords returns the scheduler state collection that holds the records
-// that move and go with a DAG, or nil without a data directory.
-func dagRecords(paths config.PathsConfig) persis.Collection {
-	if paths.DataDir == "" {
-		return nil
-	}
-	return NewBackend(paths).Collection(persis.CollectionSchedulerState)
 }
 
 // dagIndexDir keeps the rebuildable DAG index out of the DAGs directory, which
@@ -210,9 +207,25 @@ func dagSpecLockDir(cfg *config.Config) (string, error) {
 }
 
 // v2NamespacePaths returns the directories where v2 keeps the stores of its one
-// namespace, which are the default namespace's while namespaces are off.
+// namespace: the paths settings themselves, with paths.data_dir as its state
+// directory.
 func v2NamespacePaths(paths config.PathsConfig) config.NamespacePaths {
-	// The default namespace always resolves while namespaces are off.
-	p, _ := (&config.Config{Paths: paths}).NamespacePaths(namespace.DefaultName)
-	return p
+	return config.NamespacePaths{
+		DAGsDir:               paths.DAGsDir,
+		StateDir:              paths.DataDir,
+		LogDir:                paths.LogDir,
+		ArtifactDir:           paths.ArtifactDir,
+		DAGRunsDir:            paths.DAGRunsDir,
+		DAGRunWorkDir:         paths.DAGRunWorkDir,
+		EventStoreDir:         paths.EventStoreDir,
+		SettingsDir:           paths.DataDir,
+		OtherStateDir:         paths.DataDir,
+		DAGStateDir:           paths.DAGStateDir,
+		QueueDir:              paths.QueueDir,
+		ProcDir:               paths.ProcDir,
+		SuspendFlagsDir:       paths.SuspendFlagsDir,
+		LegacySuspendFlagsDir: paths.SuspendFlagsDirLegacy,
+		ViewsDir:              paths.ViewsDir,
+		WebhooksDir:           paths.WebhooksDir,
+	}
 }

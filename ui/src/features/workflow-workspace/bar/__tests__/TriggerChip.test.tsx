@@ -62,7 +62,7 @@ function renderChip(dag: ApiDAGDetails, url = '/dags/etl') {
   const element = (
     <>
       <Probe />
-      <TriggerChip fileName="etl" dag={dag} workspaceName={null} />
+      <TriggerChip fileName="etl" dag={dag} />
     </>
   );
   return render(

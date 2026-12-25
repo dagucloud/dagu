@@ -22,6 +22,7 @@ import (
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
@@ -36,14 +37,19 @@ const runtimeProfileOrigin = "runtime_profile"
 type Context struct {
 	DAGRunID            string
 	RootDAGRun          ir.DAGRunRef
+	CallPath            ir.CallPath
 	RetryPath           dagrun.RetryPath
 	IncludeDownstream   bool
 	BypassPreconditions bool
 	AttemptID           string
 	WorkerID            string
-	// Namespace names the run's namespace while namespaces are on. It is empty
-	// for a run on a worker.
+	// Namespace names the run's namespace. It is empty for a run on a worker or
+	// in the embedded engine.
 	Namespace string
+	// NamespaceID is the ID of the run's namespace, or empty for the default
+	// namespace. A namespace created again under the name of a deleted one
+	// has another ID.
+	NamespaceID string
 	// Library reports that the run is a run of a library DAG of Namespace.
 	Library      bool
 	TriggerType  ir.TriggerType
@@ -77,9 +83,13 @@ type Context struct {
 	StateStore           dagrun.StateStore
 	// Conversations keeps the agent conversations of chat steps (RFC 040),
 	// and RunConversations are those of the root DAG-run of the run. Both
-	// are nil where no chat step runs, such as on a worker.
+	// are nil where no chat step runs, such as on a worker. Attempts tells
+	// whether an attempt of a DAG-run of the root DAG-run still runs, and
+	// RunStatuses reads the status of the root DAG-run.
 	Conversations        dagrun.ConversationStore
 	RunConversations     dagrun.RunConversations
+	Attempts             dagrun.AttemptLiveness
+	RunStatuses          dagrun.RunStatuses
 	MaterializationStore build.MaterializationStore
 	DAGRunLogDir         string
 	DAGRunArtifactDir    string
@@ -94,6 +104,7 @@ type Context struct {
 	Nodes                NodeSelector        // Inventory nodes for steps with nodes (RFC 012)
 	HostKeys             TrustedHostKeys     // Host keys trusted for nodes (RFC 012)
 	Connections          Connections         // Connections the DAG declares (Spec 107)
+	IdentitySource       identity.Source     // Mints the identity tokens of the run's steps (Spec 116), or nil
 	ModelGateway         ModelGateway        // Gateway of the model connections, in a local run (Spec 094)
 	MCPGateway           MCPGateway          // Gateway of the MCP servers of mcp_servers, in a local run (Spec 095)
 	Node                 *cmnvalue.BoundNode // The node a bound run reads as ${node.*} (RFC 013)
@@ -120,6 +131,10 @@ type Context struct {
 	// RunWorkDir is the work directory of the run (DAG_RUN_WORK_DIR). Unlike
 	// the variable, a step cannot change it.
 	RunWorkDir string
+	// RunArtifactDir is the artifact directory of the run
+	// (DAG_RUN_ARTIFACTS_DIR), if it has one. Unlike the variable, a step
+	// cannot change it.
+	RunArtifactDir string
 	// TargetNodes narrows the steps with nodes of the run and of its child
 	// runs to the nodes it names (RFC 013 §Narrowing a run).
 	TargetNodes []string
@@ -296,6 +311,7 @@ type contextOptions struct {
 	paramsJSON         *string
 	defaultEnvs        []string
 	envs               []string
+	toolEnvs           []string
 	inheritedEnvs      []cmnvalue.EnvEntry
 	defaultSecretEnvs  []string
 	secretEnvs         []string
@@ -326,6 +342,13 @@ func WithDAGLoader(loader DAGLoader) ContextOption {
 func WithRootDAGRun(ref ir.DAGRunRef) ContextOption {
 	return func(o *contextOptions) {
 		o.RootDAGRun = ref
+	}
+}
+
+// WithCallPath sets how the run came about, for a child run.
+func WithCallPath(path ir.CallPath) ContextOption {
+	return func(o *contextOptions) {
+		o.CallPath = path
 	}
 }
 
@@ -371,6 +394,13 @@ func WithWorkerID(workerID string) ContextOption {
 func WithNamespace(name string) ContextOption {
 	return func(o *contextOptions) {
 		o.Namespace = name
+	}
+}
+
+// WithNamespaceID sets the ID of the run's namespace.
+func WithNamespaceID(id string) ContextOption {
+	return func(o *contextOptions) {
+		o.NamespaceID = id
 	}
 }
 
@@ -496,6 +526,14 @@ func WithEnvVars(envs ...string) ContextOption {
 	}
 }
 
+// WithToolEnvs sets the variables through which steps use the tools of the
+// DAG on this host.
+func WithToolEnvs(envs ...string) ContextOption {
+	return func(o *contextOptions) {
+		o.toolEnvs = append(o.toolEnvs, envs...)
+	}
+}
+
 // WithInheritedEnvs sets environment entries a child run inherits from the
 // parent run scope. They enter at ambient precedence, just above the process
 // environment, so every value the run declares or resolves for itself wins on
@@ -597,6 +635,21 @@ func WithConversations(store dagrun.ConversationStore, run dagrun.RunConversatio
 	}
 }
 
+// WithAttemptLiveness sets what tells whether an attempt of a DAG-run of
+// the root DAG-run still runs.
+func WithAttemptLiveness(attempts dagrun.AttemptLiveness) ContextOption {
+	return func(o *contextOptions) {
+		o.Attempts = attempts
+	}
+}
+
+// WithRunStatuses sets what reads the status of the root DAG-run.
+func WithRunStatuses(statuses dagrun.RunStatuses) ContextOption {
+	return func(o *contextOptions) {
+		o.RunStatuses = statuses
+	}
+}
+
 // WithMaterializationStore sets the build materialization store.
 func WithMaterializationStore(store build.MaterializationStore) ContextOption {
 	return func(o *contextOptions) {
@@ -658,6 +711,14 @@ type Connections interface {
 func WithConnections(conns Connections) ContextOption {
 	return func(o *contextOptions) {
 		o.Connections = conns
+	}
+}
+
+// WithIdentitySource sets what mints the identity tokens of the run's steps.
+// Without one, a step with an identity fails.
+func WithIdentitySource(source identity.Source) ContextOption {
+	return func(o *contextOptions) {
+		o.IdentitySource = source
 	}
 }
 
@@ -923,25 +984,21 @@ func NewContext(
 	if options.webhookPayloadFile != "" {
 		selectedEnvs[runenv.EnvKeyWebhookPayloadFile] = options.webhookPayloadFile
 	}
+	toolEnvs := stringutil.KeyValuesToMap(options.toolEnvs)
 	// Mixed toolsets carry a separate complete environment for skill steps.
 	// Consume its transport keys here; they must never reach subprocesses.
-	for key, value := range selectedEnvs {
+	for key, value := range toolEnvs {
 		if name, ok := strings.CutPrefix(key, tools.HarnessSkillEnvPrefix); ok && tools.IsManagedEnvKey(name) {
 			if options.HarnessSkillToolEnvs == nil {
 				options.HarnessSkillToolEnvs = make(map[string]string)
 			}
 			options.HarnessSkillToolEnvs[name] = value
-			delete(selectedEnvs, key)
+			delete(toolEnvs, key)
 		}
 	}
-	if dag.Tools.HasOnlyInferredHarnessSkills() && selectedEnvs[tools.EnvManifest] != "" {
-		options.HarnessSkillToolEnvs = make(map[string]string)
-		for key, value := range selectedEnvs {
-			if tools.IsManagedEnvKey(key) {
-				options.HarnessSkillToolEnvs[key] = value
-				delete(selectedEnvs, key)
-			}
-		}
+	if dag.Tools.HasOnlyInferredHarnessSkills() && toolEnvs[tools.EnvManifest] != "" {
+		options.HarnessSkillToolEnvs = toolEnvs
+		toolEnvs = nil
 	}
 	profileDefaults := stringutil.KeyValuesToMap(options.profileDefaults)
 	profileDefaultSecrets := stringutil.KeyValuesToMap(options.profileDefaultSec)
@@ -968,7 +1025,9 @@ func NewContext(
 	maps.Copy(baseForDAGEnv, managedEnvs)
 
 	runBuiltinContext := buildDAGRunBuiltinContext(dag, dagRunID, managedEnvs, options)
-	evaluatedDAGEnvs := evaluateDAGEnvRuntime(ctx, dag, params, baseForDAGEnv, runScoped, managedEnvs, runBuiltinContext, options.Dates, options.Node)
+	defaultSecrets := slices.Concat(options.profileDefaultSec, options.defaultSecretEnvs)
+	secretMasks := runSecretMasks(slices.Concat(defaultSecrets, options.profileSelectedSec, options.secretEnvs))
+	evaluatedDAGEnvs := evaluateDAGEnvRuntime(ctx, dag, params, baseForDAGEnv, runScoped, secretMasks, managedEnvs, runBuiltinContext, options.Dates, options.Node)
 
 	secretEnvs := stringutil.KeyValuesToMap(options.secretEnvs)
 
@@ -997,11 +1056,14 @@ func NewContext(
 	scope = scope.WithEntriesOrigin(profileDefaultSecrets, cmnvalue.EnvSourceSecret, runtimeProfileOrigin)
 	scope = scope.WithEntries(defaultEnvs, cmnvalue.EnvSourceDAGEnv)
 	scope = scope.WithEntries(defaultSecretEnvs, cmnvalue.EnvSourceSecret)
+	// The DAG env may hold a default secret that another of its name hides.
+	scope = scope.WithMaskedSecrets(runSecretMasks(defaultSecrets))
 	scope = scope.WithEntries(params, cmnvalue.EnvSourceParam)
 	scope = scope.WithEntries(managedEnvs, cmnvalue.EnvSourceDAGEnv)
 	scope = scope.WithEntries(evaluatedDAGEnvs, cmnvalue.EnvSourceDAGEnv)
 	scope = scope.WithEntriesOrigin(profileSelected, cmnvalue.EnvSourceDAGEnv, runtimeProfileOrigin)
 	scope = scope.WithEntries(selectedEnvs, cmnvalue.EnvSourceDAGEnv)
+	scope = scope.WithEntries(toolEnvs, cmnvalue.EnvSourceTools)
 	// Managed DAG-run envs are generated by Dagu and must remain stable even
 	// when params, DAG env, or execution-scoped env vars reuse those names.
 	scope = scope.WithEntries(managedEnvs, cmnvalue.EnvSourceDAGEnv)
@@ -1019,6 +1081,7 @@ func NewContext(
 	options.BaseEnv = config.GetBaseEnv(ctx)
 	options.EnvScope = scope
 	options.RunWorkDir = options.workDir
+	options.RunArtifactDir = options.artifactDir
 
 	return context.WithValue(ctx, dagCtxKey{}, options.Context)
 }
@@ -1058,6 +1121,7 @@ func evaluateDAGEnvRuntime(
 	runtimeParams map[string]string,
 	base map[string]string,
 	runScoped map[string]string,
+	secretMasks map[string]string,
 	protected map[string]string,
 	runBuiltinContext cmnvalue.BuiltinContext,
 	dates cmnvalue.Values,
@@ -1096,8 +1160,10 @@ func evaluateDAGEnvRuntime(
 	if host := hostEnv(ctx); host != nil {
 		scope = scope.WithEntries(host, cmnvalue.EnvSourceOS)
 	}
-	scope = scope.WithEntries(base, cmnvalue.EnvSourceDAGEnv)
-	completionScope := cmnvalue.NewEnvScope(nil, false).WithEntries(runScoped, cmnvalue.EnvSourceDAGEnv)
+	// The entries to evaluate, base and runScoped do not tell which of their
+	// values are secrets.
+	scope = scope.WithEntries(base, cmnvalue.EnvSourceDAGEnv).WithMaskedSecrets(secretMasks)
+	completionScope := cmnvalue.NewEnvScope(nil, false).WithEntries(runScoped, cmnvalue.EnvSourceDAGEnv).WithMaskedSecrets(secretMasks)
 
 	for i, entry := range envList {
 		key, value, found := strings.Cut(entry, "=")

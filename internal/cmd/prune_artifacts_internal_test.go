@@ -35,7 +35,7 @@ func TestPruneArtifactsSharedRoot(t *testing.T) {
 		{name: "NamespaceRoot"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newNamespacesHome(t, true)
+			h := newNamespacesHome(t)
 			args := []string{"prune-artifacts", "--namespace", "default", "--yes"}
 			root := t.TempDir()
 			if tc.explicit {

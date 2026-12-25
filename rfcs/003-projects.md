@@ -149,8 +149,10 @@ A namespace has a DAG directory and a state directory.
 - When `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir`, or
   `paths.dag_run_work_dir` is set, by `config.yaml`, the environment, or a
   flag, a namespace's logs, artifacts, runs, or run work directories live
-  there instead, in `.namespaces/<name>/`. A volume set aside for any of them
+  there instead, in `namespaces/<name>/`. A volume set aside for any of them
   then holds every namespace's, and migration moves them within that volume.
+  None of these paths may be `paths.data_dir` itself, which keeps its own
+  `namespaces/`.
 - Outside `namespaces/`, Dagu keeps only server-wide state in
   `paths.data_dir`: the registry in `namespaces.json`, the queues defined in
   `config.yaml` in `server/`, and the rest of the Server row of
@@ -189,7 +191,8 @@ A namespace has a DAG directory and a state directory.
   `paths.webhooks_dir`, `paths.views_dir`, and `paths.event_store_dir`,
   only tell migration where v2 kept that data. v3.0 does not use them
   afterwards, and warns at startup when `paths.queue_dir`,
-  `paths.suspend_flags_dir`, or `paths.proc_dir` is set.
+  `paths.suspend_flags_dir`, `paths.proc_dir`, or `paths.event_store_dir` is
+  set.
 - Namespace names follow [Names](#names).
 - The server knows its namespaces only from the registry in
   `paths.data_dir` ([Identity and references](#identity-and-references)).
@@ -1040,7 +1043,7 @@ Criteria 23 and 24 apply from the release that ships the feature.
     directory there that holds no state may hold a DAG root. With
     `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir`, or
     `paths.dag_run_work_dir` set, that part of its state lives there, in
-    `.namespaces/<name>/`.
+    `namespaces/<name>/`.
 14. Migration moves and edits no DAG file, base file, or wiki page. Each
     workspace DAG runs in place in its namespace, under its v2 name, in its
     v2 directory, with its v2 base config, and its runs and state move.

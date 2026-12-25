@@ -27,15 +27,29 @@ const dagRunChangesIdentifier = "all"
 // attention topic, whose subscribers each see their own workspaces.
 const connectionAttentionIdentifier = "all"
 
-// dagRunNoticesIdentifier is the only identifier of the topic of the latest
-// changes of runs, whose subscribers each see their own workspaces.
+// dagRunNoticesIdentifier is the identifier of the topic of the latest
+// changes of the runs of the stream's namespace.
 const dagRunNoticesIdentifier = "all"
+
+// dagRunNoticesEveryNamespace is the identifier of the topic of the latest
+// changes of the runs of every namespace, whose subscribers each see the
+// namespaces they can.
+const dagRunNoticesEveryNamespace = "allnamespaces"
 
 // ParsedTopic is the canonical representation of a topic string.
 type ParsedTopic struct {
 	Type       TopicType
 	Identifier string
 	Key        string
+}
+
+// scopeIn returns the scope of the topic on a stream of scope: the stream's
+// own, or EveryNamespaceScope for a topic of every namespace.
+func (p ParsedTopic) scopeIn(scope string) string {
+	if p.Type == TopicTypeDAGRunNotices && p.Identifier == dagRunNoticesEveryNamespace {
+		return EveryNamespaceScope
+	}
+	return scope
 }
 
 // ParseTopic validates and canonicalizes a raw topic string.
@@ -107,8 +121,8 @@ func canonicalizeTopicIdentifier(topicType TopicType, identifier string) (string
 		}
 		return identifier, nil
 	case TopicTypeDAGRunNotices:
-		if identifier != dagRunNoticesIdentifier {
-			return "", fmt.Errorf("topic %q takes only the identifier %q", topicType, dagRunNoticesIdentifier)
+		if identifier != dagRunNoticesIdentifier && identifier != dagRunNoticesEveryNamespace {
+			return "", fmt.Errorf("topic %q takes only the identifier %q or %q", topicType, dagRunNoticesIdentifier, dagRunNoticesEveryNamespace)
 		}
 		return identifier, nil
 	case TopicTypeConnectionAttention:

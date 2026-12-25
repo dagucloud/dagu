@@ -106,20 +106,17 @@ type SubCmdBuilder struct {
 
 // NewSubCmdBuilder returns a new SubCmdBuilder initialized from cfg.
 // It sets Executable to cfg.Paths.Executable, ConfigFile to cfg.Paths.ConfigFileUsed,
-// and base environment to cfg.Core.BaseEnv. While namespaces are on, its
-// commands address the default namespace until ForNamespace names another.
+// and base environment to cfg.Core.BaseEnv. Its commands address the
+// default namespace until ForNamespace names another.
 func NewSubCmdBuilder(cfg *config.Config) *SubCmdBuilder {
-	b := &SubCmdBuilder{
+	return &SubCmdBuilder{
 		executable: cfg.Paths.Executable,
 		configFile: cfg.Paths.ConfigFileUsed,
 		baseEnv:    cfg.Core.BaseEnv,
 		homeEnv:    envEntry(cfg.Core.BaseEnv.AsSlice(), daguHomeEnvKey),
-	}
-	if cfg.NamespacesEnabled {
 		// A child must not address a namespace by its working directory.
-		b.namespace = namespace.DefaultName
+		namespace: namespace.DefaultName,
 	}
-	return b
 }
 
 // ForNamespace returns a copy of b whose commands address the named namespace
@@ -228,6 +225,7 @@ func (b *SubCmdBuilder) Start(dag *ir.DAG, opts StartOptions) CmdSpec {
 	if opts.SourceFile != nil {
 		args = append(args, fmt.Sprintf("--source-file=%s", *opts.SourceFile))
 	}
+	args = append(args, entryFileArgs(dag)...)
 	if opts.TriggerType != "" {
 		args = append(args, fmt.Sprintf("--trigger-type=%s", opts.TriggerType))
 	}
@@ -291,6 +289,7 @@ func (b *SubCmdBuilder) Enqueue(dag *ir.DAG, opts EnqueueOptions) CmdSpec {
 	if opts.Queue != "" {
 		args = append(args, "--queue", opts.Queue)
 	}
+	args = append(args, entryFileArgs(dag)...)
 	if opts.TriggerType != "" {
 		args = append(args, fmt.Sprintf("--trigger-type=%s", opts.TriggerType))
 	}
@@ -431,6 +430,11 @@ type CmdSpec struct {
 	RuntimeResolved bool
 	Stdout          io.Writer
 	Stderr          io.Writer
+	// OnExit, when set, runs once after the command exits, with the result
+	// of waiting for it. The command counts as running, for the Idle of its
+	// ProcessRegistry and for StopRuns, until OnExit returns. It does not run
+	// for a command that fails to start.
+	OnExit func(error)
 }
 
 // StartOptions contains options for initiating a dag-run.
@@ -476,6 +480,15 @@ type EnqueueOptions struct {
 	WorkerSelector map[string]string
 	// TargetNodes narrows the run's steps with nodes (RFC 013).
 	TargetNodes []string
+}
+
+// entryFileArgs names the DAG of a file that the command is given by where the
+// file's links lead.
+func entryFileArgs(dag *ir.DAG) []string {
+	if dag.IdentityFile == "" {
+		return nil
+	}
+	return []string{"--entry-file=" + dag.IdentityFile}
 }
 
 // workerLabelArgs renders a per-run worker selector as repeatable
@@ -542,12 +555,11 @@ func Run(ctx context.Context, spec CmdSpec) error {
 	cmd.Stdout = io.MultiWriter(stdout, fileOrDefault(spec.Stdout, os.Stdout))
 	cmd.Stderr = io.MultiWriter(stderr, fileOrDefault(spec.Stderr, os.Stderr))
 
-	untrack, err := startTracked(ctx, cmd)
+	wait, err := startTracked(ctx, cmd)
 	if err != nil {
 		return buildCommandError(markMissingExecutable(cmd, err), stdout, stderr)
 	}
-	defer untrack()
-	if err := cmd.Wait(); err != nil {
+	if err := wait(spec.OnExit); err != nil {
 		return buildCommandError(err, stdout, stderr)
 	}
 	return nil
@@ -621,7 +633,7 @@ func StartProcess(ctx context.Context, spec CmdSpec) (*StartResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	untrack, err := startTracked(ctx, cmd)
+	wait, err := startTracked(ctx, cmd)
 	if err != nil {
 		cleanupTransport(cleanup)
 		return nil, fmt.Errorf("failed to start command: %w", markMissingExecutable(cmd, err))
@@ -633,8 +645,7 @@ func StartProcess(ctx context.Context, spec CmdSpec) (*StartResult, error) {
 	go execWithRecovery(ctx, func() {
 		defer close(done)
 		defer cleanupTransport(cleanup)
-		defer untrack()
-		done <- cmd.Wait()
+		done <- wait(spec.OnExit)
 	})
 
 	return &StartResult{
@@ -681,7 +692,7 @@ func newCommand(ctx context.Context, spec CmdSpec, withContext bool) (*exec.Cmd,
 			env = append(env, buildenv.StandInParentEnv(parent))
 		}
 	}
-	cmd.Env = withCoordinator(withRunProfile(env))
+	cmd.Env = withLocalCoordinator(withCoordinator(withRunProfile(env)))
 	passRunBinaryLease(cmd)
 	stdout, stderr := defaultOutput()
 	cmd.Stdout = fileOrDefault(spec.Stdout, stdout)

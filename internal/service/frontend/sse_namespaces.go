@@ -26,8 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/sse"
 )
 
-// While namespaces are on, each stream serves one namespace, as each REST
-// request does:
+// Each stream serves one namespace, as each REST request does:
 //
 //	stream ?namespace=infra ──▶ resolveStreamNamespace: the caller's access,
 //	                          the namespace's API, scope = namespace ID
@@ -39,7 +38,10 @@ import (
 //	                   lost credentials close the stream
 //
 // The default namespace's topics have the empty scope, which the server's own
-// file and run-event wakes serve.
+// file and run-event wakes serve. The topics of every namespace, whatever
+// namespace their stream serves, have sse.EveryNamespaceScope: while one is
+// open, the run events of every namespace are read. A namespace's run events
+// are read once, however many watches need them.
 
 // streamNamespaceKey holds the name of the namespace a stream serves, as the
 // stream named it.
@@ -48,7 +50,7 @@ type streamNamespaceKey struct{}
 // inStreamNamespace returns the API of the namespace of the stream of ctx and
 // ctx carrying the caller's access to it. The caller and its access are
 // read again for each call, so a fetch never reads with a grant the caller
-// has lost. While namespaces are off, it returns the API and ctx unchanged.
+// has lost.
 func (srv *Server) inStreamNamespace(ctx context.Context) (*apiv1.API, context.Context, error) {
 	ctx, err := asStreamCaller(ctx)
 	if err != nil {
@@ -63,8 +65,8 @@ func (srv *Server) inStreamNamespace(ctx context.Context) (*apiv1.API, context.C
 }
 
 // asStreamCaller returns ctx carrying the caller of its stream as the
-// stream's credentials authenticate it now. Without a stream caller, as
-// while namespaces are off, it returns ctx unchanged.
+// stream's credentials authenticate it now. Without a stream caller, it
+// returns ctx unchanged.
 func asStreamCaller(ctx context.Context) (context.Context, error) {
 	caller, ok := ctx.Value(streamCallerKey{}).(*streamCaller)
 	if !ok {
@@ -251,9 +253,9 @@ func (srv *Server) resolveStreamNamespace(ctx context.Context, query url.Values)
 var errNamespaceStoresNotOpen = errors.New("its stores are not open yet; retry in a few seconds, and see the server log if this persists")
 
 // topicScope returns the scope of the live-update topics of the namespace
-// whose API is target: empty for the default namespace and while namespaces
-// are off, and the namespace's ID otherwise. It reports false while the
-// server has not opened the namespace's stores.
+// whose API is target: empty for the default namespace, and the namespace's
+// ID otherwise. It reports false while the server has not opened the
+// namespace's stores.
 func (srv *Server) topicScope(target *apiv1.API) (string, bool) {
 	if target == srv.apiV1 {
 		return "", true
@@ -317,6 +319,22 @@ type namespaceStreams struct {
 
 	mu      sync.Mutex
 	watches map[string]*namespaceWatch
+
+	// followsMu guards follows and everyNamespace, and is held while a read
+	// of run events starts or stops.
+	followsMu sync.Mutex
+	// follows holds the read of each namespace's run events, by namespace ID.
+	follows map[string]*runEventFollow
+	// everyNamespace holds, while a topic of every namespace is open, the
+	// follow of each namespace's run events that it needs, by namespace ID.
+	everyNamespace map[string]*runEventFollow
+}
+
+// runEventFollow is the read of one namespace's run events.
+type runEventFollow struct {
+	// users counts the watches that need the read.
+	users int
+	stop  func()
 }
 
 // namespaceWatch is the watch of one namespace's wakes.
@@ -347,12 +365,17 @@ func newNamespaceStreams(srv *Server, stores *persisfile.NamespaceStoreCache, wi
 		stores:  stores,
 		wikiDir: wikiDir,
 		watches: make(map[string]*namespaceWatch),
+		follows: make(map[string]*runEventFollow),
 	}
 }
 
 // watch starts the wakes of the namespace with the ID id, the scope of its
-// topics, and returns what stops them. end closes the namespace's topics.
+// topics, or with sse.EveryNamespaceScope those of every namespace, and returns
+// what stops them. end closes the namespace's topics.
 func (p *namespaceStreams) watch(id string, end func(error)) func() {
+	if id == sse.EveryNamespaceScope {
+		return p.watchEveryNamespace()
+	}
 	// The watch is registered before the stores are looked up, so a delete
 	// that closes them either shows here or calls changed, which finds the
 	// watch.
@@ -383,7 +406,7 @@ func (p *namespaceStreams) watch(id string, end func(error)) func() {
 
 	srv := p.srv
 	ctx, cancel := context.WithCancel(srv.sseMultiplexer.Context())
-	stream, runEvents, err := p.openSources(ctx, ns, stores)
+	stream, unfollow, err := p.openSources(ctx, ns, stores)
 	if err != nil {
 		cancel()
 		forget()
@@ -402,14 +425,10 @@ func (p *namespaceStreams) watch(id string, end func(error)) func() {
 			})
 		})
 	}
-	stopRunEvents := func() {}
-	if runEvents != nil {
-		stopRunEvents = p.startRunEventWakes(ctx, ns, stores, runEvents)
-	}
 	watch.stop = func() {
 		cancel()
 		wg.Wait()
-		stopRunEvents()
+		unfollow()
 	}
 	return func() {
 		watch.halt()
@@ -489,7 +508,7 @@ func (p *namespaceStreams) openAppStream(ctx context.Context, ns namespace.Names
 	}
 	paths := p.srv.config.Paths
 	paths.DAGsDir = stores.Paths.DAGsDir
-	paths.BaseConfig, _ = stores.BaseConfig()
+	paths.BaseConfig = stores.BaseConfig()
 	paths.WikiDir = ""
 	if p.wikiDir != nil {
 		dir, err := p.wikiDir(ctx, ns)
@@ -506,26 +525,130 @@ func (p *namespaceStreams) openAppStream(ctx context.Context, ns namespace.Names
 	return stream, nil
 }
 
-// openSources opens the stream of the file changes of ns and the reader
-// of its run events. Each is nil while the server watches no files or
-// records no events. The error says which cannot be read.
-func (p *namespaceStreams) openSources(ctx context.Context, ns namespace.Namespace, stores *persisfile.NamespaceStores) (*sse.AppStreamService, *fileeventstore.Store, error) {
+// openSources opens the stream of the file changes of ns, nil while the
+// server watches no files, and follows its run events until the returned
+// unfollow is called. The error says which cannot be read.
+func (p *namespaceStreams) openSources(ctx context.Context, ns namespace.Namespace, stores *persisfile.NamespaceStores) (*sse.AppStreamService, func(), error) {
 	stream, err := p.openAppStream(ctx, ns, stores)
 	if err != nil {
 		return nil, nil, fmt.Errorf("its files cannot be watched (%v)", err)
 	}
-	if p.srv.eventService == nil {
-		return stream, nil, nil
-	}
-	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
+	p.followsMu.Lock()
+	defer p.followsMu.Unlock()
+	follow, err := p.followLocked(ctx, ns, stores)
 	if err != nil {
-		logger.Warn(ctx, "Failed to read a namespace's run events for live updates", tag.Name(ns.Name), tag.Error(err))
 		if stream != nil {
 			stream.Shutdown()
 		}
 		return nil, nil, fmt.Errorf("its run events cannot be read (%v)", err)
 	}
-	return stream, events, nil
+	var once sync.Once
+	unfollow := func() {
+		once.Do(func() {
+			p.followsMu.Lock()
+			defer p.followsMu.Unlock()
+			p.unfollowLocked(ns.ID, follow)
+		})
+	}
+	return stream, unfollow, nil
+}
+
+// followLocked starts reading the run events of ns, unless a watch reads
+// them already, and returns the read, nil while the server records no run
+// events. The caller holds followsMu and unfollows the read once it no
+// longer needs it.
+func (p *namespaceStreams) followLocked(ctx context.Context, ns namespace.Namespace, stores *persisfile.NamespaceStores) (*runEventFollow, error) {
+	if p.srv.eventService == nil {
+		return nil, nil
+	}
+	if follow, ok := p.follows[ns.ID]; ok {
+		follow.users++
+		return follow, nil
+	}
+	events, err := fileeventstore.New(stores.Paths.EventStoreDir)
+	if err != nil {
+		logger.Warn(ctx, "Failed to read a namespace's run events for live updates", tag.Name(ns.Name), tag.Error(err))
+		return nil, err
+	}
+	readCtx, cancel := context.WithCancel(p.srv.sseMultiplexer.Context())
+	stopFeed := p.startRunEventWakes(readCtx, ns, stores, events)
+	follow := &runEventFollow{users: 1, stop: func() {
+		cancel()
+		stopFeed()
+	}}
+	p.follows[ns.ID] = follow
+	return follow, nil
+}
+
+// unfollowLocked tells the read follow of the run events of the namespace
+// with the ID id that one watch no longer needs it, and stops it once none
+// does. The caller holds followsMu.
+func (p *namespaceStreams) unfollowLocked(id string, follow *runEventFollow) {
+	if follow == nil {
+		return
+	}
+	if follow.users--; follow.users > 0 {
+		return
+	}
+	if p.follows[id] == follow {
+		delete(p.follows, id)
+	}
+	follow.stop()
+}
+
+// watchEveryNamespace reads the run events of every namespace until the
+// returned stop is called, so that the topics of every namespace tell of
+// their runs. The server reads the default namespace's at all times.
+func (p *namespaceStreams) watchEveryNamespace() func() {
+	p.followsMu.Lock()
+	p.everyNamespace = make(map[string]*runEventFollow)
+	p.followsMu.Unlock()
+	namespaces, _ := p.stores.Namespaces()
+	p.followEveryNamespace(namespaces)
+	return func() {
+		p.followsMu.Lock()
+		defer p.followsMu.Unlock()
+		for id, follow := range p.everyNamespace {
+			p.unfollowLocked(id, follow)
+		}
+		p.everyNamespace = nil
+	}
+}
+
+// followEveryNamespace, while a topic of every namespace is open, reads the run
+// events of each of namespaces whose stores are open, and stops reading those
+// of the others. A namespace whose run events cannot be read is tried again
+// at the next change of the namespaces.
+func (p *namespaceStreams) followEveryNamespace(namespaces []namespace.Namespace) {
+	p.followsMu.Lock()
+	defer p.followsMu.Unlock()
+	if p.everyNamespace == nil {
+		return
+	}
+	ctx := p.srv.sseMultiplexer.Context()
+	open := make(map[string]struct{}, len(namespaces))
+	for _, ns := range namespaces {
+		if isDefaultNamespace(ns) {
+			continue
+		}
+		stores, ok := p.stores.Get(ns.ID)
+		if !ok {
+			continue
+		}
+		open[ns.ID] = struct{}{}
+		if _, ok := p.everyNamespace[ns.ID]; ok {
+			continue
+		}
+		if follow, err := p.followLocked(ctx, ns, stores); err == nil {
+			p.everyNamespace[ns.ID] = follow
+		}
+	}
+	for id, follow := range p.everyNamespace {
+		if _, ok := open[id]; !ok {
+			delete(p.everyNamespace, id)
+			p.unfollowLocked(id, follow)
+		}
+	}
 }
 
 // startRunEventWakes wakes the topics of ns that its run events reach, and
@@ -536,31 +659,40 @@ func (p *namespaceStreams) startRunEventWakes(ctx context.Context, ns namespace.
 	var changed sse.DAGRunsChanged
 	stop = func() {}
 	if api, ok := p.srv.namespaceAPIs.get(ns); ok {
-		feed := &runEventFeed{api: api}
+		current := func() (*apiv1.API, bool) { return p.srv.namespaceAPIs.get(ns) }
+		feed := &runEventFeed{current: current, api: api}
 		changed, stop = feed.changed, feed.stop
 	}
-	// The namespace's connection events, which its store records while
-	// namespaces are on, change what the badge counts.
+	// The namespace's connection events, which its store records, change
+	// what the badge counts.
 	sse.StartDAGRunEventInvalidation(ctx, ns.ID, eventstore.New(events), p.srv.sseMultiplexer,
 		stores.DAGRepository.SavedServiceDAGNames, changed, p.srv.connectionsChanged, slog.Default(), time.Second)
 	return stop
 }
 
 // runEventFeed passes the runs that a namespace's run events change to the
-// namespace's API until it stops.
+// namespace's API until it stops. A save of the namespace's settings builds
+// the API again, so each change goes to the API that serves the namespace
+// then.
 type runEventFeed struct {
-	api *apiv1.API
+	current func() (*apiv1.API, bool)
 
-	mu      sync.Mutex
+	mu sync.Mutex
+	// api is the API told last.
+	api     *apiv1.API
 	stopped bool
 }
 
 func (f *runEventFeed) changed(changes []*eventstore.DAGRunStatusSnapshot) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.stopped {
-		f.api.DAGRunsChanged(changes)
+	if f.stopped {
+		return
 	}
+	if api, ok := f.current(); ok {
+		f.api = api
+	}
+	f.api.DAGRunsChanged(changes)
 }
 
 // stop tells the API that the events are no longer read. A read that ends
@@ -573,7 +705,9 @@ func (f *runEventFeed) stop() {
 }
 
 // changed ends the topics of each watched namespace whose stores the cache no
-// longer holds: the namespace was deleted, or its stores closed.
+// longer holds: the namespace was deleted, or its stores closed. While a topic
+// of every namespace is open, it starts and stops reading the run events of
+// the namespaces that came and went.
 func (p *namespaceStreams) changed(namespaces []namespace.Namespace) {
 	p.mu.Lock()
 	ended := make(map[string]*namespaceWatch)
@@ -599,6 +733,7 @@ func (p *namespaceStreams) changed(namespaces []namespace.Namespace) {
 		// the cache's call.
 		go watch.end(p.closedError(id, ns, registered))
 	}
+	p.followEveryNamespace(namespaces)
 }
 
 // closedError is the error that closes the topics of a namespace whose stores

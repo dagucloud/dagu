@@ -359,6 +359,58 @@ func TestBuildRequestBody_ToolChoice(t *testing.T) {
 	}
 }
 
+// Claude models that reject custom sampling, and Claude models while
+// reasoning, drop temperature and top_p. Other requests keep them.
+func TestBuildRequestBody_Sampling(t *testing.T) {
+	t.Parallel()
+
+	provider := &Provider{config: llm.Config{APIKey: "test-key"}}
+	tests := []struct {
+		name            string
+		model           string
+		thinking        bool
+		thinkingPresent bool
+		expectSaved     bool
+	}{
+		{name: "UnsupportedOpus", model: "anthropic/claude-opus-4.7", expectSaved: false},
+		{name: "UnsupportedSonnet5", model: "anthropic/claude-sonnet-5", expectSaved: false},
+		{name: "MythosPreview", model: "anthropic/claude-mythos-preview", expectSaved: false},
+		{name: "ClaudeReasoning", model: "anthropic/claude-sonnet-4", thinking: true, expectSaved: false},
+		{name: "ClaudeThinkingDisabled", model: "anthropic/claude-sonnet-4", thinkingPresent: true, expectSaved: true},
+		{name: "ClaudeSupported", model: "anthropic/claude-sonnet-4.6", expectSaved: true},
+		{name: "OtherModel", model: "openai/gpt-5.4-mini", expectSaved: true},
+		{name: "OtherModelReasoning", model: "openai/gpt-5.4-mini", thinking: true, expectSaved: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			req := &llm.ChatRequest{
+				Model:       tt.model,
+				Messages:    []llm.Message{{Role: llm.RoleUser, Content: "Hello"}},
+				Temperature: new(0.7),
+				TopP:        new(0.9),
+			}
+			if tt.thinking || tt.thinkingPresent {
+				req.Thinking = &llm.ThinkingRequest{Enabled: tt.thinking}
+			}
+			body, err := provider.buildRequestBody(req, false)
+			require.NoError(t, err)
+
+			var parsed chatCompletionRequest
+			require.NoError(t, json.Unmarshal(body, &parsed))
+			if tt.expectSaved {
+				require.NotNil(t, parsed.Temperature)
+				assert.Equal(t, 0.7, *parsed.Temperature)
+				require.NotNil(t, parsed.TopP)
+				assert.Equal(t, 0.9, *parsed.TopP)
+			} else {
+				assert.Nil(t, parsed.Temperature)
+				assert.Nil(t, parsed.TopP)
+			}
+		})
+	}
+}
+
 // Reasoning effort passes through, except that an unset effort is medium
 // and max becomes xhigh.
 func TestBuildRequestBody_ReasoningEffort(t *testing.T) {

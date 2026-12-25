@@ -5,6 +5,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -18,8 +19,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/humantask"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/runtime/agentloop"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 const maxIntValue = int(^uint(0) >> 1)
@@ -66,18 +67,6 @@ func paramOverrideTexts(overrides map[string]json.RawMessage) map[string]string 
 	return texts
 }
 
-func workspaceResponseNameFromLabels(labels ir.Labels) *string {
-	workspaceName, ok := workspace.WorkspaceNameFromLabels(labels)
-	if !ok {
-		return nil
-	}
-	return ptrOf(workspaceName)
-}
-
-func workspaceResponseNameFromLabelStrings(labels []string) *string {
-	return workspaceResponseNameFromLabels(ir.NewLabels(labels))
-}
-
 func toDAG(dag *ir.DAG) api.DAG {
 	schedules := make([]api.Schedule, len(dag.Schedule))
 	for i, s := range dag.Schedule {
@@ -87,7 +76,6 @@ func toDAG(dag *ir.DAG) api.DAG {
 	return api.DAG{
 		Name:          dag.Name,
 		Group:         ptrOf(dag.Group),
-		Workspace:     workspaceResponseNameFromLabels(dag.Labels),
 		Description:   ptrOf(dag.Description),
 		Params:        ptrOf(dag.Params),
 		DefaultParams: ptrOf(dag.DefaultParams),
@@ -283,6 +271,7 @@ func toStep(obj ir.Step) api.Step {
 		step.HumanTask = humanTask
 	}
 	step.Chat = ptrOf(obj.Chat)
+	step.AskUser = ptrOf(obj.AskUser)
 
 	if obj.Router != nil {
 		routes := make([]struct {
@@ -358,32 +347,47 @@ func toTriggerType(t ir.TriggerType) *api.TriggerType {
 }
 
 func toDAGRunConditions(status ir.Status, conditions []ir.DAGRunCondition) *[]api.DAGRunCondition {
-	if status != ir.Queued || len(conditions) == 0 {
+	if status != ir.Queued && status != ir.Waiting {
 		return nil
 	}
 
 	result := make([]api.DAGRunCondition, 0, len(conditions))
 	for _, condition := range conditions {
-		checkedAt, err := time.Parse(time.RFC3339, condition.CheckedAt)
-		if err != nil {
-			continue
+		if converted := toDAGRunCondition(&condition); converted != nil {
+			result = append(result, *converted)
 		}
-		conditionStatus, ok := toDAGRunConditionStatus(condition.Status)
-		if !ok {
-			continue
-		}
-		result = append(result, api.DAGRunCondition{
-			Type:      condition.Type,
-			Status:    conditionStatus,
-			Reason:    condition.Reason,
-			Message:   condition.Message,
-			CheckedAt: checkedAt,
-		})
 	}
 	if len(result) == 0 {
 		return nil
 	}
 	return &result
+}
+
+// toDAGRunCondition returns condition, or nil for none and for one that does
+// not decode.
+func toDAGRunCondition(condition *ir.DAGRunCondition) *api.DAGRunCondition {
+	if condition == nil {
+		return nil
+	}
+	checkedAt, err := time.Parse(time.RFC3339, condition.CheckedAt)
+	if err != nil {
+		return nil
+	}
+	conditionStatus, ok := toDAGRunConditionStatus(condition.Status)
+	if !ok {
+		return nil
+	}
+	converted := &api.DAGRunCondition{
+		Type:      condition.Type,
+		Status:    conditionStatus,
+		Reason:    condition.Reason,
+		Message:   condition.Message,
+		CheckedAt: checkedAt,
+	}
+	if len(condition.WorkerSelector) > 0 {
+		converted.WorkerSelector = &condition.WorkerSelector
+	}
+	return converted
 }
 
 func toDAGRunConditionStatus(status string) (api.DAGRunConditionStatus, bool) {
@@ -418,7 +422,6 @@ func toDAGRunSummary(s ir.DAGRunStatus) api.DAGRunSummary {
 	return api.DAGRunSummary{
 		Name:               s.Name,
 		DagRunId:           s.DAGRunID,
-		Workspace:          workspaceResponseNameFromLabelStrings(s.Labels),
 		Params:             ptrOf(s.Params),
 		ProfileName:        toRuntimeProfileName(s.ProfileName),
 		QueuedAt:           ptrOf(s.QueuedAt),
@@ -502,7 +505,18 @@ func toDAGRunsPageResponse(page persis.DAGRunStatusPage) api.DAGRunsPageResponse
 // the counts of the node runs of each step with nodes.
 // This function is exported for use by the SSE package.
 func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
-	return toDAGRunDetails(s, toNodeWithRuns)
+	details := toDAGRunDetails(s, toNodeWithRuns)
+	if s.Status == ir.Running {
+		setRetryRefusals(&details, rerun.Refusals(context.Background(), &s, nil))
+	}
+	return details
+}
+
+// setRetryRefusals shows why failed steps cannot be retried.
+func setRetryRefusals(details *api.DAGRunDetails, refusals map[string]rerun.Refusal) {
+	for i, node := range details.Nodes {
+		details.Nodes[i].RetryRefusal = ptrOf(string(refusals[node.Step.Name]))
+	}
 }
 
 // toDAGRunDetails converts a DAGRunStatus to its API representation, with
@@ -515,6 +529,7 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 	nodes := make([]api.Node, len(s.Nodes))
 	for i, n := range s.Nodes {
 		nodes[i] = convertNode(n)
+		nodes[i].FailureId = ptrOf(s.FailureID(n))
 	}
 
 	var autoRetryLimit *int
@@ -555,7 +570,6 @@ func toDAGRunDetails(s ir.DAGRunStatus, convertNode func(*ir.Node) api.Node) api
 		Name:                   s.Name,
 		Params:                 ptrOf(s.Params),
 		DagRunId:               s.DAGRunID,
-		Workspace:              workspaceResponseNameFromLabelStrings(s.Labels),
 		Error:                  runError,
 		ProfileName:            toRuntimeProfileName(s.ProfileName),
 		QueuedAt:               ptrOf(s.QueuedAt),
@@ -740,6 +754,19 @@ func toNode(node *ir.Node) api.Node {
 	}
 	result.McpCalls = ptrOf(node.MCPCalls)
 	result.McpRefused = ptrOf(node.MCPRefused)
+	if sb := node.Sandbox; sb != nil {
+		var limits []api.SandboxLimit
+		for _, limit := range sb.Limits {
+			limits = append(limits, api.SandboxLimit(limit))
+		}
+		result.Sandbox = &api.NodeSandbox{
+			Name:    ptrOf(sb.Name),
+			Image:   ptrOf(sb.Image),
+			Digest:  ptrOf(sb.Digest),
+			Refused: ptrOf(sb.Refused),
+			Limits:  ptrOf(limits),
+		}
+	}
 	if node.Build != nil {
 		result.Build = &api.BuildExecution{
 			Decision:           api.BuildExecutionDecision(node.Build.Decision),
@@ -959,6 +986,7 @@ func toDAGDetails(dag *ir.DAG) *api.DAGDetails {
 		HandlerOn:         ptrOf(handlerOn),
 		HistRetentionDays: ptrOf(dag.HistRetentionDays),
 		HistRetentionRuns: ptrOf(dag.HistRetentionRuns),
+		Identities:        toDAGIdentities(dag),
 		LogDir:            ptrOf(dag.LogDir),
 		MaxActiveRuns:     ptrOf(dag.MaxActiveRuns),
 		MaxActiveSteps:    ptrOf(dag.MaxActiveSteps),

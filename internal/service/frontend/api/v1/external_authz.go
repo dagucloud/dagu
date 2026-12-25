@@ -6,7 +6,6 @@ package api
 import (
 	"context"
 	"errors"
-	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -69,6 +68,8 @@ const (
 	// scopeNamespace is the namespace the request addresses, or the server for
 	// an operation that takes no namespace or a search of every namespace.
 	scopeNamespace
+	// scopePathNamespace is the namespace of the namespace path parameter.
+	scopePathNamespace
 	// scopeWorkflow is the workflow of the fileName path parameter, with the
 	// run of the dagRunId path parameter when the path has one.
 	scopeWorkflow
@@ -93,6 +94,10 @@ const (
 	// scopeModelChoicesWorkflow is the workflow whose model choices a
 	// request reads, named by its dag query parameter.
 	scopeModelChoicesWorkflow
+	// scopeIdentityWorkflow is the workflow whose identity a setup or a test
+	// names by dag in its body. For a body that names none, a setup is not
+	// checked, and a test is on the namespace, whose tokens it sends.
+	scopeIdentityWorkflow
 )
 
 // externalCheck is one action the PDP must allow on the resource of scope.
@@ -169,6 +174,8 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 		return extauthz.ServerResource(), true
 	case scopeNamespace:
 		return namespaceResource(), true
+	case scopePathNamespace:
+		return extauthz.NamespaceResource(a.externalNamedNamespace(ctx, pathParam(r, namespaceParam))), true
 	case scopeWorkflow:
 		return externalWorkflow(ctx, pathParam(r, "fileName"), pathParam(r, "dagRunId")), true
 	case scopeRun:
@@ -199,6 +206,18 @@ func (a *API) externalResource(ctx context.Context, r *http.Request, request any
 		if req, ok := request.(api.ListModelChoicesRequestObject); ok {
 			return externalWorkflow(ctx, req.Params.Dag, ""), true
 		}
+	case scopeIdentityWorkflow:
+		switch req := request.(type) {
+		case api.GetIdentitySetupRequestObject:
+			if req.Body == nil || valueOf(req.Body.Dag) == "" {
+				return extauthz.Resource{}, false
+			}
+			return externalWorkflow(ctx, *req.Body.Dag, ""), true
+		case api.TestIdentityRequestObject:
+			if req.Body != nil && valueOf(req.Body.Dag) != "" {
+				return externalWorkflow(ctx, *req.Body.Dag, ""), true
+			}
+		}
 	}
 	// A body that names no workflow is asked on its namespace, which only a
 	// grant on every workflow of the namespace allows.
@@ -225,6 +244,21 @@ func (a *API) requireExternalLibraryWrite(ctx context.Context, name string) erro
 	}
 	resource := extauthz.LibraryWorkflowResource(fileutil.TrimYAMLFileExtension(name))
 	if err := a.checkExternal(ctx, subject, extauthz.ActionWorkflowsWrite, resource); err != nil {
+		return externalCheckError(err)
+	}
+	return nil
+}
+
+// requireExternalConnectionsWrite asks the PDP whether the caller of ctx may
+// change the connections of the namespace the request addresses. It passes a
+// request without a subject; see externalSubject.
+func (a *API) requireExternalConnectionsWrite(ctx context.Context) error {
+	subject, ok := a.externalSubject(ctx)
+	if !ok {
+		return nil
+	}
+	resource := extauthz.NamespaceResource(externalNamespaceName(ctx))
+	if err := a.checkExternal(ctx, subject, extauthz.ActionConnectionsWrite, resource); err != nil {
 		return externalCheckError(err)
 	}
 	return nil
@@ -266,7 +300,7 @@ func externalWorkflow(ctx context.Context, name, runID string) extauthz.Resource
 }
 
 // externalNamespaceName returns the name of the namespace a request addresses:
-// the default namespace when it names none or namespaces are off.
+// the default namespace when it names none.
 func externalNamespaceName(ctx context.Context) string {
 	if scope, ok := namespaceScopeFrom(ctx); ok {
 		return scope.Namespace.Name
@@ -368,7 +402,7 @@ func (a *API) ExternalStreamAuthorization(next http.Handler) http.Handler {
 		if isRemoteNodeRequest(r) {
 			return externalQuestion{extauthz.ActionRemoteNodesUse, extauthz.RemoteNodeResource(r.URL.Query().Get("remoteNode"))}
 		}
-		name := a.externalStreamNamespace(r.Context(), r.URL.Query().Get(namespaceParam))
+		name := a.externalNamedNamespace(r.Context(), r.URL.Query().Get(namespaceParam))
 		return externalQuestion{extauthz.ActionStreamRead, extauthz.NamespaceResource(name)}
 	})
 }
@@ -430,12 +464,13 @@ func (a *API) RecheckExternalStream(ctx context.Context) error {
 	}
 }
 
-// externalStreamNamespace returns the name of the namespace called name, as the
+// externalNamedNamespace returns the name of the namespace called name, as the
 // API resolves the namespace of a request: the default namespace when name is
-// empty or namespaces are off. A name that resolves to no namespace is returned
-// as given, since the stream serves nothing for it.
-func (a *API) externalStreamNamespace(ctx context.Context, name string) string {
-	if name == "" || !a.NamespacesEnabled() {
+// empty. A name that resolves to no namespace is returned as given: a stream
+// serves nothing for it, and the path of a sandbox of a namespace that no
+// longer exists gives the ID of that namespace.
+func (a *API) externalNamedNamespace(ctx context.Context, name string) string {
+	if name == "" {
 		return namespace.DefaultName
 	}
 	if access, err := a.namespaceAccessFor(ctx, name); err == nil {
@@ -444,36 +479,7 @@ func (a *API) externalStreamNamespace(ctx context.Context, name string) string {
 	return name
 }
 
-// Names that the PDP gets while namespaces are off, as in releases before
-// namespaces, which PDP policies match.
-const (
-	legacyResourceTypeNamespace = "project"
-	legacyNamespaceProperty     = "project"
-)
-
-// legacyNamespaceActions maps each namespace action to its name while
-// namespaces are off.
-var legacyNamespaceActions = map[extauthz.Action]extauthz.Action{
-	extauthz.ActionNamespacesRead:  "projects.read",
-	extauthz.ActionNamespacesWrite: "projects.write",
-}
-
 // checkExternal asks the PDP whether subject may take action on resource.
-// While namespaces are off, it names namespaces as releases before them did.
 func (a *API) checkExternal(ctx context.Context, subject extauthz.Subject, action extauthz.Action, resource extauthz.Resource) error {
-	if !a.config.NamespacesEnabled {
-		if legacy, ok := legacyNamespaceActions[action]; ok {
-			action = legacy
-		}
-		if resource.Type == extauthz.ResourceTypeNamespace {
-			resource.Type = legacyResourceTypeNamespace
-		}
-		if name, ok := resource.Properties["namespace"]; ok {
-			props := maps.Clone(resource.Properties)
-			delete(props, "namespace")
-			props[legacyNamespaceProperty] = name
-			resource.Properties = props
-		}
-	}
 	return a.externalAuthz.Check(ctx, subject, action, resource)
 }

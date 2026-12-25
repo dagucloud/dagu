@@ -25,16 +25,13 @@ const maxSafeFloat64Integer = 1 << 53
 
 // ResolveRuntimeParamsOptions controls how a DAG is reloaded for runtime param validation.
 type ResolveRuntimeParamsOptions struct {
-	BaseConfig             string
-	WorkspaceBaseConfigDir string
+	BaseConfig string
 	// DAGsDir is the DAGs directory whose skills directory the steps read.
 	// Without it the steps take their skills from Skills.
 	DAGsDir string
 	// Skills are the skills that a load without DAGsDir takes. Nil means
 	// the skills that the DAG holds.
 	Skills []ir.SkillEntry
-	// DeferEvals leaves every param's eval to the run: see DeferParamEvals.
-	DeferEvals bool
 	// QueueOverride names the run's queue in place of the DAG's queue field:
 	// see WithQueue.
 	QueueOverride string
@@ -96,14 +93,115 @@ func ResolveRuntimeParams(ctx context.Context, dag *ir.DAG, params any, opts Res
 		return nil, err
 	}
 	resolved.SourceFile = dag.SourceFile
+	KeepIdentityFile(resolved, dag)
 	// Runtime params do not change whether the DAG takes new runs. A local
 	// DAG reloaded from a copy of its own document would otherwise take a
 	// disabling base config as its own.
 	resolved.Disabled = dag.Disabled
-	if dag.BaseConfigWorkspace != nil {
-		resolved.BaseConfigWorkspace = dag.BaseConfigWorkspace
-	}
 	return resolved, nil
+}
+
+// StartParams returns the params that start a run of dag, which was loaded with
+// the run's params: those params as given, and the values that the load
+// computed, so the run keeps the values that placed it.
+func StartParams(dag *ir.DAG) string {
+	return ParamsWith(dag, slices.DeleteFunc(slices.Clone(dag.Params), func(param string) bool {
+		name, _, _ := strings.Cut(param, "=")
+		return !slices.Contains(dag.EvaluatedParams, name)
+	}))
+}
+
+// ParamsWith returns the params that dag was loaded with, as one text, and each
+// of values, written name=value, whose param they do not set. A JSON payload
+// stays one, as it was written, unless other entries came with it.
+func ParamsWith(dag *ir.DAG, values []string) string {
+	text := strings.Join(dag.GivenParams, " ")
+	pairs, err := parseOverridePairs("", dag.GivenParams)
+	if err != nil {
+		return text // The load that reads the params reports the error.
+	}
+	added := make(map[string]any)
+	for _, param := range values {
+		name, value, _ := strings.Cut(param, "=")
+		if !slices.ContainsFunc(pairs, func(pair paramPair) bool { return pair.Name == name }) {
+			added[name] = value
+		}
+	}
+	// Several entries were read one by one, so they are not one payload.
+	single := len(dag.GivenParams) < 2
+	if single && len(added) == 0 {
+		return text
+	}
+	if payload := detectJSONParams(text); single && payload != "" {
+		body, end := payload[:len(payload)-1], payload[len(payload)-1:]
+		if strings.TrimSpace(body[1:]) != "" {
+			body += ","
+		}
+		members := jsonParamText(added)
+		if end == "}" {
+			return body + strings.TrimPrefix(members, "{")
+		}
+		return body + members + end
+	}
+	// Quoted again, a malformed value cannot take in the one after it.
+	parts := make([]string, 0, len(pairs)+len(added))
+	for _, pair := range append(pairs, jsonObjectParams(added)...) {
+		part := QuoteParamValue(pair.Value)
+		if pair.Name != "" {
+			part = pair.Name + "=" + part
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, " ")
+}
+
+// ReusableValues returns, as name=value and in order, the values that an
+// earlier run computed and that a run of dag which reuses it takes over. source
+// is the definition of the earlier run and recorded are its params. dag is
+// loaded with DeferAllParamEvals, so it names every param that is to compute.
+//
+// A param takes its value over when its definition is as it was and so are the
+// values before it, which its eval may read. An eval that reads the run's dates
+// or context is for its own run.
+func ReusableValues(dag, source *ir.DAG, recorded []string) []string {
+	now, then := evalDefinitions(dag), evalDefinitions(source)
+	settled := dag.Params
+	var values []string
+	for _, param := range recorded {
+		if len(settled) > 0 && settled[0] == param {
+			settled = settled[1:]
+			continue
+		}
+		name, _, _ := strings.Cut(param, "=")
+		eval, _ := now[name]["eval"].(string)
+		if !slices.Contains(dag.DeferredParams, name) || !reflect.DeepEqual(now[name], then[name]) ||
+			cmnvalue.HasReferenceToNamespace(eval, "dates", "context") {
+			break
+		}
+		values = append(values, param)
+	}
+	return values
+}
+
+// evalDefinitions returns, by name, the params of dag and its base config that
+// have an eval, as written.
+func evalDefinitions(dag *ir.DAG) map[string]map[string]any {
+	if dag == nil {
+		return nil
+	}
+	defs := make(map[string]map[string]any)
+	base, _ := BaseConfigValues(dag.BaseConfigData)
+	documents, _ := Documents(dag.YamlData)
+	for _, document := range append([]map[string]any{base}, documents[:min(len(documents), 1)]...) {
+		params, _ := document["params"].([]any)
+		for _, param := range params {
+			def, _ := param.(map[string]any)
+			if name, ok := def["name"].(string); ok && def["eval"] != nil {
+				defs[name] = def
+			}
+		}
+	}
+	return defs
 }
 
 // ReloadRuntimeSnapshot reloads a DAG from its captured source with runtime
@@ -163,9 +261,6 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 	if opts.BaseConfig != "" {
 		loadOpts = append(loadOpts, WithBaseConfig(opts.BaseConfig))
 	}
-	if opts.WorkspaceBaseConfigDir != "" {
-		loadOpts = append(loadOpts, WithWorkspaceBaseConfigDir(opts.WorkspaceBaseConfigDir))
-	}
 	if opts.DAGsDir != "" {
 		loadOpts = append(loadOpts, WithDAGsDir(opts.DAGsDir))
 	} else {
@@ -174,9 +269,6 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 			skills = ir.SkillEntries(dag)
 		}
 		loadOpts = append(loadOpts, WithSkills(skills))
-	}
-	if opts.DeferEvals {
-		loadOpts = append(loadOpts, DeferParamEvals())
 	}
 	if opts.QueueOverride != "" {
 		loadOpts = append(loadOpts, WithQueue(opts.QueueOverride))
@@ -188,21 +280,17 @@ func runtimeParamLoadOptions(dag *ir.DAG, params any, opts ResolveRuntimeParamsO
 	return loadOpts, nil
 }
 
+// positionalParamKeys returns the numbers of the unnamed params before the
+// first named one. Only their values go back to the same params without a key:
+// the number of a later one also counts the named params before it.
 func positionalParamKeys(paramDefs []ir.ParamDef) map[string]struct{} {
-	if len(paramDefs) == 0 {
-		return nil
-	}
-
 	keys := make(map[string]struct{})
-	position := 1
-	for _, def := range paramDefs {
+	for i, def := range paramDefs {
 		if def.Name != "" {
-			continue
+			break
 		}
-		keys[strconv.Itoa(position)] = struct{}{}
-		position++
+		keys[strconv.Itoa(i+1)] = struct{}{}
 	}
-
 	return keys
 }
 
@@ -265,7 +353,10 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 		return nil, err
 	}
 
-	scope := buildParamEvalScope(ctx)
+	// The env resolves after the params, so an eval reads the process env and
+	// the params before it, and none of the env that a process before this one
+	// resolved for the run.
+	scope := cmnvalue.NewEnvScope(nil, true)
 	params := make(cmnvalue.Values)
 	paramDeclarations := paramDeclarationsForPlan(plan)
 	waiting := false
@@ -293,7 +384,8 @@ func resolveLegacyEntries(ctx buildContext, plan *dagParamPlan, rawParams string
 	// its eval decides its value when the run starts.
 	schema := plan.schema
 	if waiting {
-		schema, err = withoutRequired(plan.schema, deferredParamNames(entries))
+		deferred, _ := evalParamNames(entries)
+		schema, err = withoutRequired(plan.schema, deferred)
 		if err != nil {
 			return nil, err
 		}
@@ -355,6 +447,7 @@ func applyOverridePairsTracked(entries []dagParamEntry, override []paramPair) ([
 	result := cloneParamEntries(entries)
 	overridden := make([]bool, len(result))
 	positionalIndex := 0
+	var numbered []paramPair
 
 	for _, pair := range override {
 		if pair.Name == "" {
@@ -384,10 +477,27 @@ func applyOverridePairsTracked(entries []dagParamEntry, override []paramPair) ([
 			found = true
 			break
 		}
-		if !found {
+		switch {
+		case found:
+		case isPositionalName(pair.Name):
+			numbered = append(numbered, pair)
+		default:
 			result = append(result, dagParamEntry{Name: pair.Name, Value: pair.Value, HasValue: true})
 			overridden = append(overridden, true)
 		}
+	}
+
+	// The number of an unnamed param depends on which params before it have a
+	// value, so the named values come first.
+	names := runtimeParamNames(result)
+	for _, pair := range numbered {
+		if i := slices.Index(names, pair.Name); i >= 0 {
+			result[i].Value, result[i].HasValue = pair.Value, true
+			overridden[i] = true
+			continue
+		}
+		result = append(result, dagParamEntry{Name: pair.Name, Value: pair.Value, HasValue: true})
+		overridden = append(overridden, true)
 	}
 
 	return result, overridden, nil
@@ -455,6 +565,28 @@ func (p *dagParamPlan) acceptsParam(name string) bool {
 	}
 	_, declared := p.schemaProperties[name]
 	return declared || p.schemaOpen || p.schemaPatternAllows(name)
+}
+
+// closedParamNames returns the names that the DAG and its base config declare,
+// sorted, when acceptsParam reports no other name but the internal runtime
+// params. It returns nil when the DAG declares no named param, and when an
+// external schema, which is read again as a run starts, decides the names.
+func (p *dagParamPlan) closedParamNames() []string {
+	if p.kind == dagParamKindExternalSchema || p.namesUnknown || p.schemaOpen || len(p.schemaPatterns) > 0 {
+		return nil
+	}
+	var names []string
+	if p.kind == dagParamKindLegacy {
+		names = sortedKeys(legacyParamNames(p.entries))
+	} else {
+		names = sortedKeys(p.schemaProperties)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	names = append(names, sortedKeys(p.inheritedNames)...)
+	slices.Sort(names)
+	return names
 }
 
 // schemaPatternAllows reports whether a patternProperties entry of the schema
@@ -584,41 +716,44 @@ func isInternalRuntimeParam(name string) bool {
 }
 
 func runtimePairsFromEntries(entries []dagParamEntry) []paramPair {
+	names := runtimeParamNames(entries)
 	pairs := make([]paramPair, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.HasValue {
-			continue
-		}
-		pairs = append(pairs, paramPair{Name: entry.Name, Value: entry.Value})
-	}
-	for i := range pairs {
-		if pairs[i].Name == "" {
-			pairs[i].Name = strconv.Itoa(i + 1)
+	for i, entry := range entries {
+		if entry.HasValue {
+			pairs = append(pairs, paramPair{Name: names[i], Value: entry.Value})
 		}
 	}
 	return pairs
 }
 
-func buildParamEvalScope(ctx buildContext) *cmnvalue.EnvScope {
-	if ctx.envScope != nil && ctx.envScope.scope != nil {
-		return ctx.envScope.scope
+// runtimeParamNames returns the name that each entry has in a run, and "" for
+// an entry that gets no value. An unnamed entry is named by its number among
+// those with a value, which counts an eval that has yet to run.
+func runtimeParamNames(entries []dagParamEntry) []string {
+	names := make([]string, len(entries))
+	number := 0
+	for i, entry := range entries {
+		if !entry.HasValue && strings.TrimSpace(entry.Eval) == "" {
+			continue
+		}
+		number++
+		names[i] = entry.Name
+		if entry.Name == "" {
+			names[i] = strconv.Itoa(number)
+		}
 	}
-
-	scope := cmnvalue.NewEnvScope(nil, true)
-	if len(ctx.opts.BuildEnv) > 0 {
-		scope = scope.WithEntries(ctx.opts.BuildEnv, cmnvalue.EnvSourceDotEnv)
-	}
-	return scope
+	return names
 }
 
-// waitsForRun reports whether a param's eval waits for the run's values: it
-// reads the run's dates or context, follows an eval that waits, or the load
-// defers every eval. It waits only in a load that evaluates without them.
+// waitsForRun reports whether a param's eval waits for the run, which loads
+// its DAG with the run's values. A load that needs the params to place the run
+// evaluates what it can before: an eval that reads no dates or context and
+// follows none that waits.
 func waitsForRun(ctx buildContext, eval string, afterWaiting bool) bool {
 	if strings.TrimSpace(eval) == "" || ctx.opts.Has(buildFlagNoEval) || ctx.opts.Has(buildFlagRunValues) {
 		return false
 	}
-	return afterWaiting || ctx.opts.Has(buildFlagDeferParamEval) ||
+	return afterWaiting || !ctx.opts.Has(buildFlagEvalPlacement) ||
 		cmnvalue.HasReferenceToNamespace(eval, "dates", "context")
 }
 
@@ -638,6 +773,7 @@ func resolveLegacyEntry(
 		return nil
 	}
 
+	entry.Evaluated = true
 	evalCtx := ctx.ctx
 	if evalCtx == nil {
 		evalCtx = context.Background()
@@ -660,7 +796,7 @@ func resolveLegacyEntry(
 	resolver := cmnvalue.NewResolver(
 		staticScope,
 		runtimeScope,
-		cmnvalue.WithValueReferenceNotices(buildNoticeSink(ctx.valueReferenceNotices)),
+		cmnvalue.WithValueReferenceNotices(buildNoticeSink(ctx.valueReferenceNotices, nil)),
 	)
 	value, err := resolver.String(evalCtx, base.Eval, cmnvalue.DynamicParamEvalField(fieldPath))
 	if err != nil {
@@ -717,7 +853,7 @@ func paramScopeName(entry dagParamEntry, index int) string {
 func normalizeTypedParamValue(value any, paramType string) (any, error) {
 	switch paramType {
 	case ir.ParamDefTypeString:
-		return stringifyUntypedValue(value), nil
+		return cmnvalue.FormatScalar(value), nil
 
 	case ir.ParamDefTypeInteger:
 		switch v := value.(type) {

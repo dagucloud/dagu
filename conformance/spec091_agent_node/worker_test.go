@@ -25,6 +25,7 @@ import (
 	"github.com/dagucloud/dagu/v2/conformance/harness"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	namespacepkg "github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
 )
 
@@ -40,7 +41,6 @@ const (
 // agentRunDAG is an agent.run step of claude that runs on the worker of
 // startDistributed, in the directory %s.
 const agentRunDAG = `working_dir: %q
-labels: [workspace=ops]
 worker_selector:
   spec091: "true"
 steps:
@@ -59,7 +59,6 @@ steps:
 // directory of the coordinator holds. The entry leaves the input TICKET to
 // the agent, which a check of a tool DAG would also refuse.
 const workerToolDAG = `working_dir: %q
-labels: [workspace=ops]
 worker_selector:
   spec091: "true"
 steps:
@@ -250,9 +249,9 @@ func startOn(t *testing.T, p *provider, ip net.IP) string {
 	return srv.URL
 }
 
-// modelHome stores the model connection anthropic-main in workspace ops of a
-// new home, connected with modelKey and served at baseURL, and returns the
-// environment that points dagu at that home with connections on.
+// modelHome stores the model connection anthropic-main in the default
+// namespace of a new home, connected with modelKey and served at baseURL, and
+// returns the environment that points dagu at that home with connections on.
 func modelHome(t *testing.T, baseURL string) []string {
 	t.Helper()
 	ctx := context.Background()
@@ -264,7 +263,7 @@ func modelHome(t *testing.T, baseURL string) []string {
 		connection.ProtocolAnthropicMessages: {BaseURL: baseURL, Auth: connection.AuthXAPIKey},
 	}
 	conn, err := store.Create(ctx, &connection.Connection{
-		Workspace: "ops", Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
+		Namespace: namespacepkg.DefaultName, Name: "anthropic-main", Provider: connection.ProviderModel, Grant: connection.GrantAPIKey,
 		Model: &connection.ModelSettings{Preset: "custom", Protocols: connection.ModelProtocols(endpoints)},
 	})
 	require.NoError(t, err)

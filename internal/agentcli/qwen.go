@@ -54,6 +54,10 @@ func init() {
 			GatewayMissed: qwenGatewayMissed,
 			ToolCalls:     streamCalls,
 		},
+		Sandbox: &Sandbox{
+			Unattended: map[string]any{"yolo": true},
+			Permission: Refusal{"yolo", "approvalmode", "allowedtools"},
+		},
 	})
 }
 
@@ -166,12 +170,12 @@ func qwenCommand(in Input) (Command, error) {
 		return Command{}, err
 	}
 	authType, _ := in.Attempt.Options[qwenAuthTypeFlag].(string)
-	args := []string{
+	args := append(slices.Clone(in.Args),
 		"--output-format", "stream-json",
-		"--" + qwenAuthTypeFlag, authType,
-		"--" + qwenBareFlag,
+		"--"+qwenAuthTypeFlag, authType,
+		"--"+qwenBareFlag,
 		"--chat-recording=false",
-	}
+	)
 	if in.Model != "" {
 		args = append(args, "--model", in.Model)
 	}

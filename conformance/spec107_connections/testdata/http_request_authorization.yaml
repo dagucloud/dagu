@@ -1,4 +1,3 @@
-labels: [workspace=ops]
 steps:
   - id: items
     action: http.request

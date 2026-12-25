@@ -8,8 +8,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -720,6 +723,78 @@ func TestSQLiteExecutor_OutputFormats(t *testing.T) {
 	}
 }
 
+// A timestamp must keep the fraction the database stored. A whole second has none.
+func TestSQLiteExecutor_KeepsFractionalSeconds(t *testing.T) {
+	t.Parallel()
+
+	const script = `
+CREATE TABLE events (created_at TIMESTAMP);
+INSERT INTO events VALUES ('2024-01-15 10:30:00.123456'), ('2024-01-15 10:30:01');
+SELECT created_at FROM events ORDER BY rowid;
+`
+	for format, want := range map[string]string{
+		"jsonl": `{"created_at":"2024-01-15T10:30:00.123456Z"}
+{"created_at":"2024-01-15T10:30:01Z"}
+`,
+		"json": `[
+  {
+    "created_at": "2024-01-15T10:30:00.123456Z"
+  },
+  {
+    "created_at": "2024-01-15T10:30:01Z"
+  }
+]
+`,
+		"csv": "2024-01-15T10:30:00.123456Z\n2024-01-15T10:30:01Z\n",
+	} {
+		t.Run(format, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+				Name: "step",
+				ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{
+					"dsn":           filepath.Join(t.TempDir(), "test.db"),
+					"output_format": format,
+				}},
+				Script: script,
+			})
+			require.NoError(t, err)
+			var stdout bytes.Buffer
+			exec.SetStdout(&stdout)
+			exec.SetStderr(io.Discard)
+			require.NoError(t, exec.Run(ctx))
+
+			assert.Equal(t, want, stdout.String())
+		})
+	}
+}
+
+// A RETURNING clause on its own line returns its rows like one on the same
+// line.
+func TestSQLiteExecutor_ReturningOnNewLine(t *testing.T) {
+	t.Parallel()
+
+	const insert = "INSERT INTO users (name) VALUES ('alice')\nRETURNING id, name"
+	dsn := "file:" + filepath.ToSlash(filepath.Join(t.TempDir(), "test.db"))
+
+	run := func(step ir.Step) string {
+		step.ExecutorConfig = ir.ExecutorConfig{Type: "sqlite", Config: map[string]any{"dsn": dsn}}
+		exec, err := newSQLiteExecutor(t, context.Background(), step)
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(io.Discard)
+		require.NoError(t, exec.Run(context.Background()))
+		return stdout.String()
+	}
+
+	assert.Equal(t, "{\"id\":1,\"name\":\"alice\"}\n",
+		run(ir.Step{Name: "script", Script: "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\n" + insert + ";"}))
+	assert.Equal(t, "{\"id\":2,\"name\":\"alice\"}\n",
+		run(ir.Step{Name: "query", Commands: []ir.CommandEntry{{CmdWithArgs: insert}}}))
+}
+
 func TestSQLiteExecutor_MaxRows(t *testing.T) {
 	t.Parallel()
 
@@ -1204,6 +1279,40 @@ func TestSQLiteExecutor_ImportJSONL(t *testing.T) {
 	assert.Contains(t, stderr.String(), `"rows_imported":2`)
 }
 
+func TestSQLiteExecutor_ImportJSONLKeepsIntegers(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+	jsonlPath := filepath.Join(tmpDir, "users.jsonl")
+	jsonlContent := `{"id":1234567890123456789,"code":12345,"score":1.5}
+{"id":1234567890123456788,"code":67890,"score":2}
+`
+	require.NoError(t, os.WriteFile(jsonlPath, []byte(jsonlContent), 0o644))
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	run := func(script string, config map[string]any) string {
+		config["dsn"] = dbPath
+		exec, err := newSQLiteExecutor(t, ctx, ir.Step{
+			Name:           "step",
+			ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: config},
+			Script:         script,
+		})
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(io.Discard)
+		require.NoError(t, exec.Run(ctx))
+		return stdout.String()
+	}
+
+	run("CREATE TABLE users (id INTEGER, code TEXT, score REAL);", map[string]any{})
+	run("", map[string]any{"import": map[string]any{"input_file": jsonlPath, "table": "users"}})
+	got := run("SELECT id, code, score FROM users ORDER BY rowid;", map[string]any{"output_format": "csv"})
+
+	assert.Equal(t, "1234567890123456789,12345,1.5\n1234567890123456788,67890,2\n", got)
+}
+
 func TestSQLiteExecutor_ImportWithTransaction(t *testing.T) {
 	t.Parallel()
 
@@ -1553,6 +1662,52 @@ func TestSQLiteExecutor_ImportSkipRows(t *testing.T) {
 	assert.NotContains(t, output, "Alice")
 	assert.Contains(t, output, "Bob")
 	assert.Contains(t, output, "Charlie")
+}
+
+// A full batch of a file with many columns holds more values than SQLite
+// accepts in one statement (32766), so it takes several statements.
+func TestSQLiteExecutor_ImportManyColumns(t *testing.T) {
+	t.Parallel()
+
+	const columnCount, rowCount = 40, 1000
+
+	columns := make([]string, columnCount)
+	for i := range columns {
+		columns[i] = fmt.Sprintf("c%d", i)
+	}
+	var csvContent strings.Builder
+	csvContent.WriteString(strings.Join(columns, ",") + "\n")
+	for row := range rowCount {
+		csvContent.WriteString(strconv.Itoa(row) + strings.Repeat(",x", columnCount-1) + "\n")
+	}
+
+	tmpDir := t.TempDir()
+	csvPath := filepath.Join(tmpDir, "data.csv")
+	require.NoError(t, os.WriteFile(csvPath, []byte(csvContent.String()), 0o600))
+	dbPath := filepath.Join(tmpDir, "test.db")
+
+	run := func(script string, importCfg map[string]any) string {
+		config := map[string]any{"dsn": dbPath}
+		if importCfg != nil {
+			config["import"] = importCfg
+		}
+		exec, err := newSQLiteExecutor(t, context.Background(), ir.Step{
+			Name:           "step",
+			ExecutorConfig: ir.ExecutorConfig{Type: "sqlite", Config: config},
+			Script:         script,
+		})
+		require.NoError(t, err)
+		var stdout bytes.Buffer
+		exec.SetStdout(&stdout)
+		exec.SetStderr(&bytes.Buffer{})
+		require.NoError(t, exec.Run(context.Background()))
+		return stdout.String()
+	}
+
+	run("CREATE TABLE wide ("+strings.Join(columns, ", ")+");", nil)
+	run("", map[string]any{"input_file": csvPath, "table": "wide"})
+	assert.JSONEq(t, `{"n":1000,"last":999}`,
+		run("SELECT COUNT(DISTINCT c0) AS n, MAX(CAST(c0 AS INTEGER)) AS last FROM wide WHERE c39 = 'x';", nil))
 }
 
 func TestNewResultWriter(t *testing.T) {
@@ -2330,7 +2485,7 @@ func TestResultWriter_JSONTypes(t *testing.T) {
 	require.NoError(t, err)
 
 	// Test all type branches in convertValue
-	testTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+	testTime := time.Date(2024, 1, 15, 10, 30, 0, 123456000, time.UTC)
 	err = writer.WriteRow([]any{
 		[]byte("byte data"),
 		testTime,
@@ -2359,7 +2514,8 @@ func TestResultWriter_JSONTypes(t *testing.T) {
 
 	output := buf.String()
 	assert.Contains(t, output, `"bytes":"byte data"`)
-	assert.Contains(t, output, `"time":"2024-01-15T10:30:00Z"`)
+	assert.Contains(t, output, `"time":"2024-01-15T10:30:00.123456Z"`)
+	assert.Contains(t, output, `"null_time":"2024-01-15T10:30:00.123456Z"`)
 	assert.Contains(t, output, `"null_str":"valid string"`)
 	assert.Contains(t, output, `"null_int":42`)
 	assert.Contains(t, output, `"null_float":3.14`)
@@ -2376,7 +2532,7 @@ func TestResultWriter_CSVTypes(t *testing.T) {
 	err := writer.WriteHeader([]string{"int", "int64", "float", "bool", "time", "bytes", "str"})
 	require.NoError(t, err)
 
-	testTime := time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC)
+	testTime := time.Date(2024, 1, 15, 10, 30, 0, 123456000, time.UTC)
 	err = writer.WriteRow([]any{
 		int(42),
 		int64(123456),
@@ -2409,6 +2565,8 @@ func TestResultWriter_CSVTypes(t *testing.T) {
 	assert.Contains(t, output, "3.14159")
 	assert.Contains(t, output, "true")
 	assert.Contains(t, output, "NULL")
+	assert.Contains(t, output, "true,2024-01-15T10:30:00.123456Z,bytes")
+	assert.Contains(t, output, "false,2024-01-15T10:30:00.123456Z,null str")
 }
 
 func TestResultWriter_JSONWriter(t *testing.T) {
@@ -2906,12 +3064,11 @@ func TestSplitStatements(t *testing.T) {
 func TestIsSelectQuery(t *testing.T) {
 	t.Parallel()
 
-	sqlite := sqlexec.CommentSyntax{}
-	postgres := sqlexec.PostgresComments
+	const sqlite, postgres = "?", "$"
 	tests := []struct {
-		query    string
-		syntax   sqlexec.CommentSyntax
-		expected bool
+		query       string
+		placeholder string
+		expected    bool
 	}{
 		{"SELECT * FROM users", sqlite, true},
 		{"  SELECT id FROM users", sqlite, true},
@@ -2923,6 +3080,14 @@ func TestIsSelectQuery(t *testing.T) {
 		{"CREATE TABLE users (id INT)", sqlite, false},
 		{"INSERT INTO users VALUES (1) RETURNING id", sqlite, true},
 		{"INSERT INTO users VALUES (1) RETURNING", sqlite, true},
+		{"INSERT INTO users VALUES (1)\nRETURNING id", sqlite, true},
+		{"insert into users values (1)\r\n\treturning\n\tid", postgres, true},
+		{"DELETE FROM users WHERE (id = 1)RETURNING(id)", postgres, true},
+		{"UPDATE users SET note = 'now RETURNING home'", sqlite, false},
+		{"DELETE FROM users -- no RETURNING here", postgres, false},
+		{"UPDATE users SET returning_at = 1", sqlite, false},
+		{"UPDATE users SET returning$flag = 1", sqlite, false},
+		{"UPDATE users SET returningé = 1", sqlite, false},
 		{"WITH cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"  WITH RECURSIVE cte AS (SELECT 1) SELECT * FROM cte", sqlite, true},
 		{"-- list numbers\nSELECT 1", sqlite, true},
@@ -2942,15 +3107,93 @@ func TestIsSelectQuery(t *testing.T) {
 		{"/* a /* b */ c */ SELECT 1", sqlite, false},
 		{"/* a /* b */ SELECT 1", sqlite, true},
 		{"/* a /* b */ SELECT 1", postgres, false},
+		// A WITH statement is decided by the statement after its CTE list.
+		{"WITH x AS (SELECT 1) DELETE FROM t", sqlite, false},
+		{"with x as (select 1) update t set id = 1", sqlite, false},
+		{"WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x", sqlite, false},
+		{"WITH x AS (SELECT 1) REPLACE INTO t SELECT * FROM x", sqlite, false},
+		{"WITH x AS (SELECT 1) MERGE INTO t USING x ON true WHEN MATCHED THEN DELETE", postgres, false},
+		{"WITH x AS (SELECT 1) DELETE FROM t RETURNING id", sqlite, true},
+		{"WITH x AS (SELECT 1)\nDELETE FROM t\nRETURNING\nid", postgres, true},
+		{"WITH x AS (SELECT 1) VALUES (1)", sqlite, true},
+		{"WITH x AS (SELECT 1) TABLE x", postgres, true},
+		{"WITH x AS (SELECT 1) (SELECT * FROM x)", postgres, true},
+		{"WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c WHERE n < 3) DELETE FROM t", sqlite, false},
+		{"WITH a AS (SELECT 1), b(id) AS NOT MATERIALIZED (SELECT (2)) SELECT * FROM b", sqlite, true},
+		{"WITH a AS (SELECT 1), b AS (SELECT 2) DELETE FROM t", sqlite, false},
+		{"WITH delete AS (SELECT 1), update AS (SELECT 2) SELECT * FROM delete", sqlite, true},
+		// returning$col is one identifier, not the RETURNING keyword.
+		{"WITH x AS (SELECT 1) UPDATE t SET returning$col = 1", postgres, false},
+		{"WITH x AS (SELECT 1) UPDATE t SET returning$col = 1", sqlite, false},
+		// The columns SEARCH and CYCLE set are names, not the main statement.
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET replace SELECT n FROM x", postgres, true},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) CYCLE n SET update USING delete SELECT n FROM x", postgres, true},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET seq DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) SEARCH DEPTH FIRST BY n SET \"seq\" DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM x WHERE n<2) CYCLE n SET c USING \"path\" DELETE FROM t", postgres, false},
+		{"WITH RECURSIVE x(n) AS (SELECT 1) SEARCH DEPTH FIRST BY n SET \"seq\" (SELECT * FROM x) ORDER BY replace", postgres, true},
+		{"WITH \"x\"(n) AS (SELECT 1) DELETE FROM t", postgres, false},
+		// A parenthesized main query is a query, whatever follows it.
+		{"WITH x AS (SELECT 1 AS replace) (SELECT * FROM x) ORDER BY replace", postgres, true},
+		{"WITH RECURSIVE x(n) AS (SELECT 1) SEARCH DEPTH FIRST BY n SET seq (SELECT * FROM x) ORDER BY seq", postgres, true},
+		{"WITH x AS (SELECT 'DELETE') SELECT * FROM x", sqlite, true},
+		{"WITH x AS (SELECT ')' AS c) DELETE FROM t", sqlite, false},
+		{"WITH x AS (SELECT 1 /* ) SELECT */) DELETE FROM t", sqlite, false},
+		{"WITH x AS (SELECT 1 -- ) SELECT\n) -- SELECT\nDELETE FROM t", sqlite, false},
+		{"WITH x AS (SELECT $$)$$) DELETE FROM t", postgres, false},
+		{"WITH x AS (SELECT 1 AS [)]) DELETE FROM t", sqlite, false},
+		{"WITH d AS (DELETE FROM t RETURNING *) INSERT INTO a SELECT * FROM d", postgres, false},
+		{"WITH d AS (DELETE FROM t RETURNING *) SELECT * FROM d", postgres, true},
+		{"WITH x AS (SELECT 1) UPDATE t SET note = ' RETURNING '", sqlite, false},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.query, func(t *testing.T) {
 			t.Parallel()
-			result := sqlexec.IsSelectQuery(tt.query, tt.syntax)
+			result := sqlexec.IsSelectQuery(tt.query, tt.placeholder)
 			assert.Equal(t, tt.expected, result, "query: %s", tt.query)
 		})
 	}
+}
+
+// A WITH ... DELETE reports the rows it removed and leaves the output file of
+// an earlier SELECT in place.
+func TestSQLiteExecutor_WithDelete(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	outputFile := filepath.Join(t.TempDir(), "rows.jsonl")
+	step := ir.Step{
+		Name: "with-delete-sqlite",
+		ExecutorConfig: ir.ExecutorConfig{
+			Type: "sqlite",
+			Config: map[string]any{
+				"dsn":         ":memory:",
+				"streaming":   true,
+				"output_file": outputFile,
+			},
+		},
+		Script: `CREATE TABLE t (id INTEGER);
+INSERT INTO t VALUES (1), (2);
+SELECT id FROM t ORDER BY id;
+WITH x AS (SELECT 1) DELETE FROM t;`,
+	}
+
+	exec, err := newSQLiteExecutor(t, ctx, step)
+	require.NoError(t, err)
+
+	var stderr bytes.Buffer
+	exec.SetStdout(io.Discard)
+	exec.SetStderr(&stderr)
+	require.NoError(t, exec.Run(ctx))
+
+	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+	require.Len(t, lines, 4)
+	assert.Contains(t, lines[3], `"rows_affected":2`)
+
+	output, err := fileutil.ReadFile(outputFile)
+	require.NoError(t, err)
+	assert.Equal(t, "{\"id\":1}\n{\"id\":2}\n", string(output))
 }
 
 // A query or script statement that holds only comments or empty statements

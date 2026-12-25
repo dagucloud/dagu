@@ -57,6 +57,29 @@ func TestMaskNodeSecretsMasksStatusDetailLabels(t *testing.T) {
 	assert.Equal(t, ir.NodeFailed, node.StatusDetails[0].Status)
 }
 
+// The masked records are copies: the run keeps the ones it passed in.
+func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
+	t.Parallel()
+
+	masker := newStatusSecretMasker([]string{`TOKEN=very"secret`})
+	require.NotNil(t, masker)
+	children := []ir.SubDAGRun{
+		{DAGRunID: "child-1", DAGName: "child", Params: `TOKEN="very\"secret" REGION="eu"`, ParallelItem: `very"secret`},
+		{DAGRunID: "child-2", DAGName: "child", Params: `REGION="us"`, ParallelItem: "us"},
+	}
+	node := &ir.Node{SubRuns: children, SubRunsRepeated: children}
+
+	maskNodeSecrets(masker, node)
+
+	want := []ir.SubDAGRun{
+		{DAGRunID: "child-1", DAGName: "child", Params: `TOKEN="*******" REGION="eu"`, ParallelItem: "*******"},
+		{DAGRunID: "child-2", DAGName: "child", Params: `REGION="us"`, ParallelItem: "us"},
+	}
+	assert.Equal(t, want, node.SubRuns)
+	assert.Equal(t, want, node.SubRunsRepeated)
+	assert.Contains(t, children[0].Params, "secret")
+}
+
 func TestMaskNodeSecretsMasksAgentSession(t *testing.T) {
 	t.Parallel()
 
@@ -74,6 +97,35 @@ func TestMaskNodeSecretsMasksAgentSession(t *testing.T) {
 	assert.NotContains(t, node.AgentSession.LastError, "very-secret-token")
 	assert.NotContains(t, node.AgentSession.Events[0].Content, "very-secret-token")
 	assert.Contains(t, session.Events[0].Content, "very-secret-token", "the live session is not modified")
+}
+
+// The image and the refused destinations of a sandbox are evaluated text,
+// such as registry.example.com/${TOKEN}/img, so a secret reaches persisted
+// status through them.
+func TestMaskNodeSecretsMasksSandbox(t *testing.T) {
+	t.Parallel()
+
+	masker := newStatusSecretMasker([]string{"TOKEN=s3cr3tvalue"})
+	require.NotNil(t, masker)
+	sandbox := &ir.NodeSandbox{
+		Name:    "dev",
+		Image:   "registry.example.com/s3cr3tvalue/img",
+		Digest:  "sha256:abc",
+		Refused: []string{"s3cr3tvalue.example.com:443", "pypi.org:443"},
+		Limits:  []string{"memory"},
+	}
+	node := &ir.Node{Sandbox: sandbox}
+
+	maskNodeSecrets(masker, node)
+
+	assert.Equal(t, &ir.NodeSandbox{
+		Name:    "dev",
+		Image:   "registry.example.com/*******/img",
+		Digest:  "sha256:abc",
+		Refused: []string{"*******.example.com:443", "pypi.org:443"},
+		Limits:  []string{"memory"},
+	}, node.Sandbox)
+	assert.Equal(t, "registry.example.com/s3cr3tvalue/img", sandbox.Image, "the record of the attempt is not modified")
 }
 
 // Outputs a step publishes, such as those written to DAGU_OUTPUT_FILE, are

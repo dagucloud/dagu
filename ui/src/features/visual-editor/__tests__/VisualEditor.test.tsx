@@ -57,7 +57,7 @@ vi.mock('@/hooks/useDAGRunSSE', () => ({
   }),
 }));
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
   useIsAdmin: () => false,
 }));
 vi.mock('@/pages/connections/shared', async (importOriginal) => ({
@@ -587,7 +587,6 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
 `,
         connections: {
           state: 'ready',
-          workspace: 'global',
           list: [
             connectionHint({
               name: 'github',
@@ -639,7 +638,6 @@ describe.skipIf(realSchema === null)('VisualEditor', () => {
 `,
         connections: {
           state: 'ready',
-          workspace: 'global',
           list: [
             connectionHint({
               name: 'github',

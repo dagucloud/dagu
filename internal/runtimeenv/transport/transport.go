@@ -17,8 +17,7 @@ import (
 
 // Options controls how a DAG source is reloaded while preparing its environment.
 type Options struct {
-	BaseConfig             string
-	WorkspaceBaseConfigDir string
+	BaseConfig string
 }
 
 // Resolve returns the complete per-run environment without mutating dag.
@@ -27,20 +26,20 @@ func Resolve(ctx context.Context, dag *ir.DAG, params any, opts Options) (runtim
 		return runtimeenv.Result{}, nil
 	}
 	if canReuseCurrentEnv(dag, params) {
-		return runtimeenv.Result{Env: append([]string{}, dag.Env...)}, nil
+		return runtimeenv.Result{Env: append([]string{}, dag.Env...), Complete: true}, nil
 	}
 
 	reloadOpts := spec.ResolveRuntimeParamsOptions{
-		BaseConfig:             opts.BaseConfig,
-		WorkspaceBaseConfigDir: opts.WorkspaceBaseConfigDir,
+		BaseConfig: opts.BaseConfig,
 	}
-	runtimeParams, err := resolveRuntimeParams(ctx, dag, params, reloadOpts)
-	if err != nil {
-		return runtimeenv.Result{}, err
-	}
-
 	cloned := dag.Clone()
-	cloned.Params = runtimeParams
+	if hasDAGSource(dag) {
+		fresh, err := spec.ReloadRuntimeSnapshot(ctx, dag, params, reloadOpts, envReloadOptions()...)
+		if err != nil {
+			return runtimeenv.Result{}, err
+		}
+		cloned.Params, cloned.DeferredParams = fresh.Params, fresh.DeferredParams
+	}
 	cloned.RuntimeResolved = false
 	if shouldRecomputeEnv(dag, params) {
 		// Recompute DAG/base-config env entries when params or raw source-backed
@@ -55,8 +54,7 @@ func Resolve(ctx context.Context, dag *ir.DAG, params any, opts Options) (runtim
 	}
 
 	loadedEnv := resolved.Env
-	// The reloads read Env and Params only, so they read no skill folder.
-	additional := []spec.LoadOption{spec.SkipSkillRead()}
+	additional := envReloadOptions()
 	if env := buildenv.ToMap(loadedEnv); len(env) > 0 {
 		additional = append(additional, spec.WithBuildEnvSnapshot(buildenv.Snapshot{
 			Env:             env,
@@ -89,20 +87,10 @@ func hasDAGSource(dag *ir.DAG) bool {
 	return len(dag.YamlData) > 0 || dag.Location != "" || dag.SourceFile != ""
 }
 
-func resolveRuntimeParams(
-	ctx context.Context,
-	dag *ir.DAG,
-	params any,
-	opts spec.ResolveRuntimeParamsOptions,
-) ([]string, error) {
-	if !hasDAGSource(dag) {
-		return append([]string(nil), dag.Params...), nil
-	}
-	fresh, err := spec.ReloadRuntimeSnapshot(ctx, dag, params, opts, spec.SkipSkillRead())
-	if err != nil {
-		return nil, err
-	}
-	return append([]string(nil), fresh.Params...), nil
+// envReloadOptions returns the options of a reload that gives only Env and
+// Params: it reads no skill folder, and leaves a param's eval to the run.
+func envReloadOptions() []spec.LoadOption {
+	return []spec.LoadOption{spec.SkipSkillRead(), spec.DeferAllParamEvals()}
 }
 
 func hasRuntimeParams(params any) bool {
@@ -140,6 +128,6 @@ func PrepareRetry(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, opt
 			runenv.EnvKeyParallelItem+"="+status.ParallelItem,
 		)
 	}
-	prepared.RuntimeResolved = true
+	prepared.RuntimeResolved = result.Complete
 	return prepared, nil
 }

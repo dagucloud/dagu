@@ -8,12 +8,15 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/sshconn"
 
@@ -1447,6 +1450,69 @@ func TestFromMapConfigResolvesRelativePaths(t *testing.T) {
 			if tt.wantNotContain != "" {
 				assert.NotContains(t, err.Error(), tt.wantNotContain)
 			}
+		})
+	}
+}
+
+// A key or known_hosts path names the file sshconn opens after expanding
+// environment variables once. Only a path that is relative after expansion
+// is joined under the working directory.
+func TestResolveSSHPathExpandsEnv(t *testing.T) {
+	workDir := t.TempDir()
+	keyDir := t.TempDir()
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+
+	tests := []struct {
+		name   string
+		keyDir string
+		path   string
+		want   string
+	}{
+		{"BracedAbsolute", keyDir, "${SSH_KEY_DIR}/id_rsa", filepath.Join(keyDir, "id_rsa")},
+		{"BareAbsolute", keyDir, "$SSH_KEY_DIR/id_rsa", filepath.Join(keyDir, "id_rsa")},
+		{"DollarInValue", filepath.Join(keyDir, "team$stage"), "${SSH_KEY_DIR}/id_rsa", filepath.Join(keyDir, "team$stage", "id_rsa")},
+		{"ExpandsToRelative", "keys", "${SSH_KEY_DIR}/id_rsa", filepath.Join(workDir, "keys", "id_rsa")},
+		{"RelativeWithVariable", "keys", "ssh/${SSH_KEY_DIR}/id_rsa", filepath.Join(workDir, "ssh", "keys", "id_rsa")},
+		{"ExpandsToHome", "~/.ssh", "${SSH_KEY_DIR}/id_rsa", filepath.Join(home, ".ssh", "id_rsa")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("SSH_KEY_DIR", tt.keyDir)
+			opened, err := fileutil.ResolvePath(resolveSSHPath(workDir, tt.path))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, opened)
+		})
+	}
+}
+
+// A path set to an unset variable stays set, so the connection fails to load
+// it rather than falling back to a password or default credentials.
+func TestFromMapConfigUnsetPathVariable(t *testing.T) {
+	ctx := runtime.WithEnv(context.Background(), runtime.Env{WorkingDir: t.TempDir()})
+	const unset = "${DAGU_TEST_UNSET_SSH_PATH}"
+
+	tests := []struct {
+		name string
+		cfg  map[string]any
+	}{
+		{"Key", map[string]any{"key": unset}},
+		{"KnownHostFile", map[string]any{"strict_host_key": true, "known_host_file": unset}},
+		{"BastionKey", map[string]any{"bastion": map[string]any{
+			"host": "jump.example.com", "user": "ops", "password": "pass", "key": unset,
+		}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := map[string]any{
+				"host":            "app.example.com",
+				"user":            "deploy",
+				"password":        "pass",
+				"strict_host_key": false,
+			}
+			maps.Copy(cfg, tt.cfg)
+			_, err := FromMapConfig(ctx, cfg)
+			require.Error(t, err)
 		})
 	}
 }

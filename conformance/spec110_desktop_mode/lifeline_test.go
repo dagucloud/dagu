@@ -73,7 +73,7 @@ func TestClosingLifeline(t *testing.T) {
 func TestDesktopServiceWithoutMarker(t *testing.T) {
 	t.Parallel()
 	// The binary must not reach the Desktop folder of the user.
-	require.NoError(t, requireTestTag(harness.Binary(t)))
+	require.NoError(t, harness.RequireTestHooks(harness.Binary(t)))
 	install := newInstall(t, harness.Binary(t))
 
 	service, _, lifeline := install.startService(t)

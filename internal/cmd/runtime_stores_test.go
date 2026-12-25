@@ -29,9 +29,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// With namespaces on, the runs of two namespaces that hold a secret, profile
-// defaults, and a profile of the same names each resolve their own
-// namespace's values, whatever workspace a run names.
+// The runs of two namespaces that hold a secret, profile defaults, and a
+// profile of the same names each resolve their own namespace's values,
+// whatever workspace a run names.
 func TestRuntimeStoresResolveInNamespace(t *testing.T) {
 	t.Parallel()
 
@@ -60,11 +60,11 @@ func TestRuntimeStoresResolveInNamespace(t *testing.T) {
 	}
 }
 
-// While namespaces are on, the status change of a connection of namespace ops
-// is recorded in ops's event store, so ops's notification monitor sends it
-// through ops's routes and the default namespace's routes never see it. The
-// notification connection's change stays in the default namespace's store
-// and goes through its routes.
+// The status change of a connection of namespace ops is recorded in ops's
+// event store, so ops's notification monitor sends it through ops's routes
+// and the default namespace's routes never see it. The notification
+// connection's change stays in the default namespace's store and goes
+// through its routes.
 func TestConnectionEventsInNamespace(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -80,7 +80,7 @@ func TestConnectionEventsInNamespace(t *testing.T) {
 	c := &Context{Context: ctx, Config: cfg, serverStores: server, namespace: namespace.Namespace{Name: namespace.DefaultName},
 		connectionEvents: newEventService(ctx, cfg, eventDir(namespace.DefaultName))}
 	recorder := c.connectionStatusRecorder(eventstore.SourceServiceCoordinator)
-	for _, key := range []connection.Key{{Workspace: "ops", Name: "mail"}, {Name: "notify"}} {
+	for _, key := range []connection.Key{{Namespace: "ops", Name: "mail"}, {Name: "notify"}} {
 		recorder.Record(ctx, broker.StatusChange{Connection: key, ConnectionID: key.Name,
 			ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect})
 	}
@@ -98,7 +98,7 @@ func TestConnectionEventsInNamespace(t *testing.T) {
 		}, "tester")
 		require.NoError(t, err)
 		require.NoError(t, store.SaveChannel(ctx, channel))
-		svc := notificationservice.New(store, nil, notificationservice.WithNamespacesEnabled(true), notificationservice.WithNamespace(name))
+		svc := notificationservice.New(store, nil, notificationservice.WithNamespace(name))
 		_, err = svc.SaveRouteSet(ctx, &notificationmodel.RouteSet{Scope: notificationmodel.RouteScopeGlobal, Enabled: true,
 			Routes: []notificationmodel.Route{{ID: name + "-route", ChannelID: name + "-hook", Enabled: true,
 				Events: []eventstore.EventType{eventstore.TypeConnectionNeedsAttention}}}}, "tester")
@@ -111,27 +111,6 @@ func TestConnectionEventsInNamespace(t *testing.T) {
 		}
 	}
 	assert.Equal(t, map[string][]string{namespace.DefaultName: {".notification/notify"}, "ops": {"ops/mail"}}, routed)
-}
-
-// While namespaces are off, a workspace's connection reports in the default
-// namespace's store, whose workspace routes send it.
-func TestConnectionEventsWithoutNamespaces(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	cfg := runtimeStoresConfig(t)
-	cfg.NamespacesEnabled = false
-	cfg.EventStore.Enabled = true
-	dir := t.TempDir()
-	c := &Context{Context: ctx, Config: cfg, serverStores: file.NewServerStores(cfg), connectionEvents: newEventService(ctx, cfg, dir)}
-	c.connectionStatusRecorder(eventstore.SourceServiceCLI).Record(ctx, broker.StatusChange{
-		Connection: connection.Key{Workspace: "ops", Name: "mail"}, ConnectionID: "mail",
-		ConnectionFrom: connection.TokenStatusConnected, ConnectionTo: connection.TokenStatusNeedsReconnect,
-	})
-
-	changes := recordedConnectionChanges(t, dir)
-	require.Len(t, changes, 1)
-	assert.Equal(t, []eventstore.ConnectionName{{Workspace: "ops", Name: "mail"}}, changes[0].Connections)
 }
 
 // recordedConnectionChanges commits the events in the event store at dir
@@ -155,12 +134,12 @@ func recordedConnectionChanges(t *testing.T, dir string) []*eventstore.Connectio
 	return changes
 }
 
-// runtimeStoresConfig returns a config with namespaces on and its paths in a
-// temporary directory.
+// runtimeStoresConfig returns a config with its paths in a temporary
+// directory.
 func runtimeStoresConfig(t *testing.T) *config.Config {
 	t.Helper()
 	root := t.TempDir()
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Paths.DAGsDir = filepath.Join(root, "dags")
 	cfg.Paths.NamespacesDir = filepath.Join(root, "namespaces")
 	cfg.Paths.DataDir = filepath.Join(root, "data")

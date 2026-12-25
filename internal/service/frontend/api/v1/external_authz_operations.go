@@ -35,10 +35,11 @@ func derivedExternalChecks(swagger *openapi3.T) map[string][]externalCheck {
 // deriveExternalCheck returns the check of an operation from its method and
 // its path in the API: the action is "<area>.read" for a GET or HEAD and
 // "<area>.write" for any other method, where area is the first path segment
-// with "-" as "_", asked on the request's namespace, or on the server when
-// the operation takes no namespace. A path of a workflow is asked as
-// workflows.read or workflows.write on that workflow, and a path of a run
-// as runs.read or runs.update on that run.
+// with "-" as "_", asked on the namespace that the path names, else on the
+// request's namespace, or on the server when the operation takes no
+// namespace. A path of a workflow is asked as workflows.read or
+// workflows.write on that workflow, and a path of a run as runs.read or
+// runs.update on that run.
 func deriveExternalCheck(method, path string) externalCheck {
 	area, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	reads := method == http.MethodGet || method == http.MethodHead
@@ -58,7 +59,11 @@ func deriveExternalCheck(method, path string) externalCheck {
 	if reads {
 		verb = "read"
 	}
-	return externalCheck{extauthz.Action(strings.ReplaceAll(area, "-", "_") + "." + verb), scopeNamespace}
+	scope := scopeNamespace
+	if strings.Contains(path, "{"+namespaceParam+"}") {
+		scope = scopePathNamespace
+	}
+	return externalCheck{extauthz.Action(strings.ReplaceAll(area, "-", "_") + "." + verb), scope}
 }
 
 // externalOperations holds the checks the PDP must allow before each REST
@@ -91,9 +96,8 @@ var externalOperations = map[string][]externalCheck{
 	"ListDAGSlots":        {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 	"PreviewDAGSlot":      {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 
-	"ValidateDAGSpec": {{extauthz.ActionWorkflowsRead, scopeValidatedWorkflow}},
-
-	"CreateNewDAG": {{extauthz.ActionWorkflowsWrite, scopeNewWorkflow}},
+	"CreateNewDAG":    {{extauthz.ActionWorkflowsWrite, scopeNewWorkflow}},
+	"ValidateDAGSpec": {{extauthz.ActionWorkflowsWrite, scopeValidatedWorkflow}},
 
 	"RenameDAG": {
 		{extauthz.ActionWorkflowsWrite, scopeWorkflow},
@@ -274,26 +278,21 @@ var externalOperations = map[string][]externalCheck{
 	"DisableSecret":      {{extauthz.ActionSecretsWrite, scopeNamespace}},
 	"WriteSecretVersion": {{extauthz.ActionSecretsWrite, scopeNamespace}},
 
-	"ListRuntimeProfiles":                {{extauthz.ActionProfilesRead, scopeNamespace}},
-	"GetRuntimeProfile":                  {{extauthz.ActionProfilesRead, scopeNamespace}},
-	"GetGlobalRuntimeProfileDefaults":    {{extauthz.ActionProfilesRead, scopeNamespace}},
-	"GetWorkspaceRuntimeProfileDefaults": {{extauthz.ActionProfilesRead, scopeNamespace}},
+	"ListRuntimeProfiles":       {{extauthz.ActionProfilesRead, scopeNamespace}},
+	"GetRuntimeProfile":         {{extauthz.ActionProfilesRead, scopeNamespace}},
+	"GetRuntimeProfileDefaults": {{extauthz.ActionProfilesRead, scopeNamespace}},
 
-	"CreateRuntimeProfile":                      {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"CopyRuntimeProfile":                        {{extauthz.ActionProfilesRead, scopeNamespace}, {extauthz.ActionProfilesWrite, scopeNamespace}},
-	"UpdateRuntimeProfile":                      {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"DeleteRuntimeProfile":                      {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"DeleteRuntimeProfileEntry":                 {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"SetRuntimeProfileSecret":                   {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"SetRuntimeProfileVariable":                 {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"UpdateGlobalRuntimeProfileDefaults":        {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"DeleteGlobalRuntimeProfileDefaultEntry":    {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"SetGlobalRuntimeProfileDefaultSecret":      {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"SetGlobalRuntimeProfileDefaultVariable":    {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"UpdateWorkspaceRuntimeProfileDefaults":     {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"DeleteWorkspaceRuntimeProfileDefaultEntry": {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"SetWorkspaceRuntimeProfileDefaultSecret":   {{extauthz.ActionProfilesWrite, scopeNamespace}},
-	"SetWorkspaceRuntimeProfileDefaultVariable": {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"CreateRuntimeProfile":             {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"CopyRuntimeProfile":               {{extauthz.ActionProfilesRead, scopeNamespace}, {extauthz.ActionProfilesWrite, scopeNamespace}},
+	"UpdateRuntimeProfile":             {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"DeleteRuntimeProfile":             {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"DeleteRuntimeProfileEntry":        {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"SetRuntimeProfileSecret":          {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"SetRuntimeProfileVariable":        {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"UpdateRuntimeProfileDefaults":     {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"DeleteRuntimeProfileDefaultEntry": {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"SetRuntimeProfileDefaultSecret":   {{extauthz.ActionProfilesWrite, scopeNamespace}},
+	"SetRuntimeProfileDefaultVariable": {{extauthz.ActionProfilesWrite, scopeNamespace}},
 
 	"ListConnections":            {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"GetConnection":              {{extauthz.ActionConnectionsRead, scopeNamespace}},
@@ -304,6 +303,7 @@ var externalOperations = map[string][]externalCheck{
 	"ListConnectionTools":        {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"GetConnectionModels":        {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"ListModelChoices":           {{extauthz.ActionConnectionsRead, scopeNamespace}, {extauthz.ActionWorkflowsWrite, scopeModelChoicesWorkflow}},
+	"GetIdentitySetup":           {{extauthz.ActionConnectionsRead, scopeNamespace}, {extauthz.ActionWorkflowsRead, scopeIdentityWorkflow}},
 	"ListOAuthApps":              {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"GetOAuthApp":                {{extauthz.ActionConnectionsRead, scopeNamespace}},
 
@@ -312,6 +312,7 @@ var externalOperations = map[string][]externalCheck{
 	"DeleteConnection":                {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"ImportConnection":                {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"TestConnection":                  {{extauthz.ActionConnectionsWrite, scopeNamespace}},
+	"TestIdentity":                    {{extauthz.ActionConnectionsWrite, scopeNamespace}, {extauthz.ActionWorkflowsWrite, scopeIdentityWorkflow}, {extauthz.ActionRunsStart, scopeIdentityWorkflow}},
 	"ReloadConnectionModels":          {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"FetchConnectionToken":            {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"StartConnectionAuthorization":    {{extauthz.ActionConnectionsWrite, scopeNamespace}},
@@ -328,8 +329,7 @@ var externalOperations = map[string][]externalCheck{
 	"ListNotificationChannels":               {{extauthz.ActionNotificationsRead, scopeNamespace}},
 	"GetNotificationChannel":                 {{extauthz.ActionNotificationsRead, scopeNamespace}},
 	"ListNotificationRoutes":                 {{extauthz.ActionNotificationsRead, scopeNamespace}},
-	"GetGlobalNotificationRoutes":            {{extauthz.ActionNotificationsRead, scopeNamespace}},
-	"GetWorkspaceNotificationRoutes":         {{extauthz.ActionNotificationsRead, scopeNamespace}},
+	"GetNamespaceNotificationRoutes":         {{extauthz.ActionNotificationsRead, scopeNamespace}},
 	"GetNotificationSettings":                {{extauthz.ActionNotificationsRead, scopeNamespace}},
 	"GetNotificationConnection":              {{extauthz.ActionNotificationsRead, scopeNamespace}},
 	"GetNotificationConnectionAuthorization": {{extauthz.ActionNotificationsRead, scopeNamespace}},
@@ -338,8 +338,7 @@ var externalOperations = map[string][]externalCheck{
 	"UpdateNotificationChannel":                   {{extauthz.ActionNotificationsWrite, scopeNamespace}},
 	"DeleteNotificationChannel":                   {{extauthz.ActionNotificationsWrite, scopeNamespace}},
 	"TestNotificationChannel":                     {{extauthz.ActionNotificationsWrite, scopeNamespace}},
-	"UpdateGlobalNotificationRoutes":              {{extauthz.ActionNotificationsWrite, scopeNamespace}},
-	"UpdateWorkspaceNotificationRoutes":           {{extauthz.ActionNotificationsWrite, scopeNamespace}},
+	"UpdateNamespaceNotificationRoutes":           {{extauthz.ActionNotificationsWrite, scopeNamespace}},
 	"UpdateNotificationSettings":                  {{extauthz.ActionNotificationsWrite, scopeNamespace}},
 	"CreateNotificationConnection":                {{extauthz.ActionNotificationsWrite, scopeNamespace}},
 	"DeleteNotificationConnection":                {{extauthz.ActionNotificationsWrite, scopeNamespace}},
@@ -350,23 +349,19 @@ var externalOperations = map[string][]externalCheck{
 	"CancelNotificationConnectionAuthorization":   {{extauthz.ActionNotificationsWrite, scopeNamespace}},
 
 	"ListIncidentPolicies":         {{extauthz.ActionIncidentsRead, scopeNamespace}},
-	"GetGlobalIncidentPolicies":    {{extauthz.ActionIncidentsRead, scopeNamespace}},
-	"GetWorkspaceIncidentPolicies": {{extauthz.ActionIncidentsRead, scopeNamespace}},
+	"GetNamespaceIncidentPolicies": {{extauthz.ActionIncidentsRead, scopeNamespace}},
 	"ListIncidentProviders":        {{extauthz.ActionIncidentsRead, scopeNamespace}},
 	"GetIncidentProvider":          {{extauthz.ActionIncidentsRead, scopeNamespace}},
 
-	"UpdateGlobalIncidentPolicies":    {{extauthz.ActionIncidentsWrite, scopeNamespace}},
-	"UpdateWorkspaceIncidentPolicies": {{extauthz.ActionIncidentsWrite, scopeNamespace}},
+	"UpdateNamespaceIncidentPolicies": {{extauthz.ActionIncidentsWrite, scopeNamespace}},
 	"CreateIncidentProvider":          {{extauthz.ActionIncidentsWrite, scopeNamespace}},
 	"UpdateIncidentProvider":          {{extauthz.ActionIncidentsWrite, scopeNamespace}},
 	"DeleteIncidentProvider":          {{extauthz.ActionIncidentsWrite, scopeNamespace}},
 	"TestIncidentProvider":            {{extauthz.ActionIncidentsWrite, scopeNamespace}},
 
-	"GetBaseConfig":          {{extauthz.ActionBaseConfigRead, scopeNamespace}},
-	"GetWorkspaceBaseConfig": {{extauthz.ActionBaseConfigRead, scopeNamespace}},
+	"GetBaseConfig": {{extauthz.ActionBaseConfigRead, scopeNamespace}},
 
-	"UpdateBaseConfig":          {{extauthz.ActionBaseConfigWrite, scopeNamespace}},
-	"UpdateWorkspaceBaseConfig": {{extauthz.ActionBaseConfigWrite, scopeNamespace}},
+	"UpdateBaseConfig": {{extauthz.ActionBaseConfigWrite, scopeNamespace}},
 
 	"GetSyncStatus":   {{extauthz.ActionSyncRead, scopeNamespace}},
 	"GetSyncConfig":   {{extauthz.ActionSyncRead, scopeNamespace}},
@@ -477,14 +472,6 @@ var externalOperations = map[string][]externalCheck{
 	"DeleteRemoteNode":         {{extauthz.ActionRemoteNodesWrite, scopeServer}},
 	"TestRemoteNodeConnection": {{extauthz.ActionRemoteNodesWrite, scopeServer}},
 
-	"ListWorkspaces":          {{extauthz.ActionWorkspacesRead, scopeServer}},
-	"GetWorkspace":            {{extauthz.ActionWorkspacesRead, scopeServer}},
-	"GetWorkspaceDeprecation": {{extauthz.ActionWorkspacesRead, scopeServer}},
-
-	"CreateWorkspace": {{extauthz.ActionWorkspacesWrite, scopeServer}},
-	"UpdateWorkspace": {{extauthz.ActionWorkspacesWrite, scopeServer}},
-	"DeleteWorkspace": {{extauthz.ActionWorkspacesWrite, scopeServer}},
-
 	"ListNamespaces":               {{extauthz.ActionNamespacesRead, scopeServer}},
 	"GetNamespacesMigrationReport": {{extauthz.ActionNamespacesRead, scopeServer}},
 
@@ -527,6 +514,7 @@ var externalOperations = map[string][]externalCheck{
 	"GetWorkers":             {{extauthz.ActionWorkersRead, scopeServer}},
 	"ListWorkerInvites":      {{extauthz.ActionWorkersRead, scopeServer}},
 	"GetWorkerJoinReadiness": {{extauthz.ActionWorkersRead, scopeServer}},
+	"WatchWorkerScreens":     {{extauthz.ActionWorkersRead, scopeServer}},
 
 	"CreateWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},
 	"DeleteWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},

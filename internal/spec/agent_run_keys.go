@@ -9,10 +9,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 )
 
-// AgentRunKeys returns the keys of an agent.run step that need a capability
-// of the provider (Spec 091 "Capabilities"), in the order of that table:
-// takes holds those whose capability provider has, and lacks the others.
-// output_schema is a key of the step, and the others are keys of its with.
+// AgentRunKeys returns the keys of the with of an agent.run step that need a
+// capability of the provider (Spec 091 "Capabilities"), in the order of that
+// table: takes holds those whose capability provider has, and lacks the
+// others.
 func AgentRunKeys(provider agentcli.Provider) (takes, lacks []string) {
 	driver := provider.Driver()
 	for _, need := range agentRunNeedTable {

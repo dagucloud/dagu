@@ -9,7 +9,7 @@ export type DAGRunDetails = components['schemas']['DAGRunDetails'];
 
 export type DAGRunDetailsRequestTarget = {
   remoteNode: string;
-  /** The namespace of the run while namespaces are on. */
+  /** The namespace of the run, when requests name one. */
   namespace?: string;
   name: string;
   dagRunId: string;

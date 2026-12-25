@@ -63,11 +63,8 @@ func openNamespace(
 }
 
 // newNamespaceStoreCache returns the cache of every registered namespace's
-// stores, which runNamespaceStores runs, or nil while namespaces are off.
+// stores, which runNamespaceStores runs.
 func (c *Context) newNamespaceStoreCache() *file.NamespaceStoreCache {
-	if !c.Config.NamespacesEnabled {
-		return nil
-	}
 	return file.NewNamespaceStoreCache(
 		namespaceregistry.New(c.Config.Paths.DataDir),
 		c.namespaceStores,
@@ -78,12 +75,9 @@ func (c *Context) newNamespaceStoreCache() *file.NamespaceStoreCache {
 	)
 }
 
-// runNamespaceStores runs cache until ctx ends. It does nothing on a nil
-// cache.
+// runNamespaceStores runs cache until ctx ends.
 func runNamespaceStores(ctx context.Context, cache *file.NamespaceStoreCache) {
-	if cache != nil {
-		go cache.Run(ctx)
-	}
+	go cache.Run(ctx)
 }
 
 // newPersistence gathers the stores that commands and services use from

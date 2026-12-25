@@ -125,11 +125,7 @@ func TestCoordinatorDesktopCLI(t *testing.T) {
 		"DAGU_COORDINATOR_WORKER_WAIT_TIMEOUT=0s",
 	}, portArg(harness.FreePort(t)))
 	waitForOutput(t, server, serverListening, servingBuiltinTLSOnly)
-	records := filepath.Join(install.folder, runtimeFolder, "web-servers")
-	require.Eventually(t, func() bool {
-		entries, err := os.ReadDir(records)
-		return err == nil && len(entries) > 0
-	}, harness.WaitTimeout(t), 50*time.Millisecond, "no private discovery record")
+	recordIn(t, filepath.Join(install.folder, runtimeFolder, webServersFolder))
 
 	result := install.run(t, nil, "start", remoteDAG)
 

@@ -52,6 +52,8 @@ type toolInfo struct {
 	Schema map[string]any
 	// MCP is set for a tool of the MCP gateway.
 	MCP *mcpBinding
+	// Question is set for the tool ask_user, whose calls it records.
+	Question *Questions
 }
 
 // loadToolDAG returns the DAG that a tool runs: a local DAG of the same file
@@ -61,10 +63,8 @@ func loadToolDAG(ctx context.Context, dagName string) (dag *ir.DAG, local bool, 
 
 	// A local DAG defined in the same file (using --- separator) wins. This
 	// follows the same pattern as SubDAGExecutor.NewSubDAGExecutor().
-	if rCtx.DAG != nil && rCtx.DAG.LocalDAGs != nil {
-		if localDAG, ok := rCtx.DAG.LocalDAGs[dagName]; ok {
-			return localDAG, true, nil
-		}
+	if localDAG, ok := rCtx.DAG.LocalDAG(dagName); ok {
+		return localDAG, true, nil
 	}
 
 	if rCtx.DAGLoader == nil {

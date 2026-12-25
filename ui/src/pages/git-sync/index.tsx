@@ -32,7 +32,7 @@ import { useSimpleToast } from '@/components/ui/simple-toast';
 import { Spinner } from '@/components/ui/spinner';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWriteGitSync, useIsAdmin } from '@/contexts/AuthContext';
-import { useNamespaces } from '@/contexts/NamespaceContext';
+import { useNamespaceLabel, useNamespaces } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -108,6 +108,9 @@ type SyncConfigResponse = components['schemas']['SyncConfigResponse'];
 const ALL_KINDS = 'all';
 // The names a default commit message lists before it counts the rest.
 const NAMED_IN_MESSAGE = 3;
+
+// Long enough to read what is left to do.
+const ACTION_TOAST_MS = 15000;
 
 const INTERVAL_UNITS: [seconds: number, unit: string][] = [
   [86400, 'd'],
@@ -220,22 +223,20 @@ export default function GitSyncPage() {
 
   // Admins change the git sync settings here, unless git_sync in
   // config.yaml sets the default namespace's.
-  const { enabled: namespacesOn, namespace, namespaces } = useNamespaces();
-  const namespaceLabel =
-    namespaces.find((p) => p.name === namespace)?.displayName || namespace;
+  const { namespace } = useNamespaces();
+  const namespaceLabel = useNamespaceLabel();
 
   const status = statusData as SyncStatusResponse | undefined;
   const config = useMemo(() => {
     const response = configData as SyncConfigResponse | undefined;
     // A remote node older than source keeps a change of the default
     // namespace's settings only until it restarts, so they stay read-only.
-    const defaultNamespace =
-      !namespacesOn || namespace === DEFAULT_NAMESPACE_NAME;
+    const defaultNamespace = !namespace || namespace === DEFAULT_NAMESPACE_NAME;
     if (!response || response.source || !defaultNamespace) {
       return response;
     }
     return { ...response, source: SyncConfigResponseSource.config };
-  }, [configData, namespacesOn, namespace]);
+  }, [configData, namespace]);
   const settingsFromConfig = config?.source === SyncConfigResponseSource.config;
   const pushEnabled = !!config?.pushEnabled;
   const canPublish = canWrite && pushEnabled;
@@ -508,6 +509,39 @@ export default function GitSyncPage() {
             deleted: response.data?.deleted?.length || 0,
           })
         );
+        const suspended = response.data?.suspended ?? [];
+        if (suspended.length > 0) {
+          showToast(
+            ts('Suspended, as renames of a suspended DAG: {names}', {
+              names: suspended.join(', '),
+            }),
+            { variant: 'info' }
+          );
+        }
+        const notSuspended = response.data?.notSuspended ?? [];
+        if (notSuspended.length > 0) {
+          showToast(
+            ts(
+              'Not suspended, since another DAG has the new name of a suspended DAG: {names}',
+              { names: notSuspended.join(', ') }
+            ),
+            { variant: 'info', duration: ACTION_TOAST_MS }
+          );
+        }
+        const webhooks = response.data?.leftWebhooks ?? [];
+        if (webhooks.length > 0) {
+          showToast(
+            ts(
+              'Webhooks still point to the old names of renamed DAGs: {names}. Create new ones and give senders their URLs.',
+              {
+                names: webhooks
+                  .map(({ from, to }) => `${from} → ${to}`)
+                  .join(', '),
+              }
+            ),
+            { variant: 'info', duration: ACTION_TOAST_MS }
+          );
+        }
       }
     } catch (err) {
       showError(err instanceof Error ? err.message : 'Pull failed');
@@ -692,13 +726,9 @@ export default function GitSyncPage() {
         <EmptyState
           headingLevel={1}
           icon={<GitBranch />}
-          title={
-            namespacesOn
-              ? ts('Git sync is off for {namespace}', {
-                  namespace: namespaceLabel,
-                })
-              : ts('Git sync is off')
-          }
+          title={ts('Git sync is off for {namespace}', {
+            namespace: namespaceLabel,
+          })}
           description={
             settingsFromConfig ? (
               <I18nTemplate

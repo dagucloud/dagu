@@ -74,7 +74,6 @@ function renderSelector(
 ) {
   const selectNamespace = vi.fn();
   const value: NamespaceContextValue = {
-    enabled: true,
     namespaces: [OPS, INFRA],
     loaded: true,
     error: null,
@@ -116,7 +115,6 @@ function NamespacesHost({
 }): React.ReactElement {
   const [namespaces, setNamespaces] = React.useState([OPS]);
   const value: NamespaceContextValue = {
-    enabled: true,
     namespaces,
     loaded: true,
     error: null,
@@ -221,9 +219,9 @@ describe('NamespaceSelector', () => {
   // A non-admin's list holds the namespaces alone.
   it('lists the namespaces by display name', async () => {
     renderSelector('/dags');
-    expect(screen.getByRole('combobox', { name: 'Namespace' })).toHaveTextContent(
-      'Operations'
-    );
+    expect(
+      screen.getByRole('combobox', { name: 'Namespace' })
+    ).toHaveTextContent('Operations');
     const user = userEvent.setup();
     await user.click(screen.getByRole('combobox', { name: 'Namespace' }));
     expect(
@@ -263,9 +261,9 @@ describe('NamespaceSelector', () => {
       undefined,
       true
     );
-    expect(screen.getByRole('combobox', { name: 'Namespace' }).textContent).toBe(
-      letters
-    );
+    expect(
+      screen.getByRole('combobox', { name: 'Namespace' }).textContent
+    ).toBe(letters);
   });
 
   it('keeps a workflow page that the other namespace has', async () => {
@@ -387,7 +385,9 @@ describe('NamespaceSelector', () => {
     await choose('Infrastructure Team');
 
     await waitFor(() => expect(selectNamespace).toHaveBeenCalledWith('infra'));
-    await waitFor(() => expect(location()).toBe('/queues/shared?namespace=infra'));
+    await waitFor(() =>
+      expect(location()).toBe('/queues/shared?namespace=infra')
+    );
   });
 
   it('shows the connection list when the other namespace lacks the connection', async () => {
@@ -429,6 +429,12 @@ describe('NamespaceSelector', () => {
     await waitFor(() =>
       expect(location()).toBe('/dag-runs?status=4&namespace=infra')
     );
+  });
+
+  it('shows nothing on a node that lists no namespaces', () => {
+    renderSelector('/dags', { namespaces: [], namespace: '' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
   it('says why a user sees no namespace', () => {

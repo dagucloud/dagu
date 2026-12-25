@@ -684,3 +684,32 @@ func TestData_ClampStartedAt(t *testing.T) {
 		})
 	}
 }
+
+func TestEvalExecutorConfig_HarnessSkillsParam(t *testing.T) {
+	t.Parallel()
+
+	const skills = `[{"source":"owner/repo","name":"tdd"}]`
+	ctx := runctx.NewContext(
+		context.Background(),
+		&ir.DAG{
+			Name:      "test-dag",
+			ParamDefs: []ir.ParamDef{{Name: "skills", Type: ir.ParamDefTypeString}},
+		},
+		"",
+		"",
+		runctx.WithParams([]string{"skills=" + skills}),
+	)
+	ctx = WithEnv(ctx, NewEnv(ctx, ir.Step{Name: "agent"}))
+
+	result, err := evalExecutorConfig(ctx, ir.Step{
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "harness",
+			Config: map[string]any{"skills": "${skills}"},
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, skills, result["skills"])
+	parsed, err := ir.ParseHarnessSkills(result["skills"])
+	require.NoError(t, err)
+	require.Equal(t, []ir.HarnessSkill{{Source: "owner/repo", Name: "tdd"}}, parsed)
+}

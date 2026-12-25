@@ -34,11 +34,28 @@ const NOTIFICATIONS: &str = "notifications";
 const LOCALE: &str = "locale";
 const OPEN_LINKS_WITHOUT_ASKING: &str = "openLinksWithoutAsking";
 const MUTED: &str = "muted";
+/// The member that lists the muted workflows of each namespace, by namespace
+/// name.
+const MUTED_NAMESPACE_WORKFLOWS: &str = "mutedNamespaceWorkflows";
+const MUTED_NAMESPACES: &str = "mutedNamespaces";
+/// The member in which an earlier version kept the muted workflows, which
+/// were those of the default namespace.
 const MUTED_WORKFLOWS: &str = "mutedWorkflows";
+/// The member in which an earlier version kept the workspaces whose runs
+/// had no notices. Migration names the namespace of each workspace after it,
+/// so each name is that of a muted namespace.
 const MUTED_WORKSPACES: &str = "mutedWorkspaces";
 /// The members of the notifications that belong to the profile, as the
 /// names that they hold are the profile's.
-const PROFILE_MUTES: [&str; 2] = [MUTED_WORKFLOWS, MUTED_WORKSPACES];
+const PROFILE_MUTES: [&str; 4] = [
+    MUTED_NAMESPACE_WORKFLOWS,
+    MUTED_NAMESPACES,
+    MUTED_WORKFLOWS,
+    MUTED_WORKSPACES,
+];
+/// The namespace of Dagu that each install has, which holds what an earlier
+/// version knew of no namespace.
+pub(crate) const DEFAULT_NAMESPACE: &str = "default";
 
 /// Orders the updates of this process, which share a temporary file name.
 static UPDATES: Mutex<()> = Mutex::new(());
@@ -87,35 +104,90 @@ impl Settings {
 
 /// The notifications that the user turned off.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(from = "StoredNotifications")]
 pub(crate) struct Notifications {
     /// The keys of the kinds of notices that are off: the statuses of runs,
     /// and updates. A kind that the app tells of later starts on.
     pub(crate) muted: Vec<String>,
-    /// The workflows of the profile whose runs have no notices, by name.
-    pub(crate) muted_workflows: Vec<String>,
-    /// The workspaces of the profile whose runs have no notices, by name.
-    pub(crate) muted_workspaces: Vec<String>,
+    /// The workflows of the profile whose runs have no notices.
+    pub(crate) muted_workflows: Vec<MutedWorkflow>,
+    /// The namespaces of the profile whose runs have no notices, by name.
+    pub(crate) muted_namespaces: Vec<String>,
+}
+
+/// A workflow whose runs have no notices. A name is unique only in its
+/// namespace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct MutedWorkflow {
+    pub(crate) namespace: String,
+    pub(crate) name: String,
+}
+
+/// The notifications as the settings file holds them.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct StoredNotifications {
+    muted: Vec<String>,
+    muted_namespace_workflows: BTreeMap<String, Vec<String>>,
+    muted_namespaces: Vec<String>,
+    /// The workflows that an earlier version muted, each of the default
+    /// namespace.
+    muted_workflows: Vec<String>,
+    /// The workspaces that an earlier version muted, each a muted namespace.
+    muted_workspaces: Vec<String>,
+}
+
+impl From<StoredNotifications> for Notifications {
+    fn from(stored: StoredNotifications) -> Self {
+        let mut muted_namespaces = stored.muted_namespaces;
+        for name in stored.muted_workspaces {
+            if !muted_namespaces.contains(&name) {
+                muted_namespaces.push(name);
+            }
+        }
+        let earlier = stored
+            .muted_workflows
+            .into_iter()
+            .map(|name| (DEFAULT_NAMESPACE.to_owned(), name));
+        let listed = stored
+            .muted_namespace_workflows
+            .into_iter()
+            .flat_map(|(namespace, names)| {
+                names.into_iter().map(move |name| (namespace.clone(), name))
+            });
+        let mut muted_workflows: Vec<MutedWorkflow> = Vec::new();
+        for (namespace, name) in earlier.chain(listed) {
+            let workflow = MutedWorkflow { namespace, name };
+            if !muted_workflows.contains(&workflow) {
+                muted_workflows.push(workflow);
+            }
+        }
+        Self {
+            muted: stored.muted,
+            muted_workflows,
+            muted_namespaces,
+        }
+    }
 }
 
 /// The runs of a profile whose notices the user can mute together.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(tag = "kind", content = "name", rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum Source {
-    /// The runs of the workflow with the name.
-    Workflow(String),
-    /// The runs of the workflows in the workspace with the name.
-    Workspace(String),
+    /// The runs of the workflow name of the namespace.
+    Workflow { namespace: String, name: String },
+    /// The runs of the workflows of the namespace with the name.
+    Namespace { name: String },
 }
 
 impl Notifications {
     /// Reports whether the user muted the notices of the runs of the
-    /// workflow name, in the workspace when it has one.
-    pub(crate) fn mutes(&self, name: &str, workspace: Option<&str>) -> bool {
-        self.muted_workflows.iter().any(|muted| muted == name)
-            || workspace.is_some_and(|workspace| {
-                self.muted_workspaces.iter().any(|muted| muted == workspace)
-            })
+    /// workflow name of the namespace.
+    pub(crate) fn mutes(&self, namespace: &str, name: &str) -> bool {
+        self.muted_workflows
+            .iter()
+            .any(|muted| muted.namespace == namespace && muted.name == name)
+            || self.muted_namespaces.iter().any(|muted| muted == namespace)
     }
 }
 
@@ -282,10 +354,6 @@ pub(crate) fn set_muted(
     source: &Source,
     muted: bool,
 ) {
-    let (member, name) = match source {
-        Source::Workflow(name) => (MUTED_WORKFLOWS, name),
-        Source::Workspace(name) => (MUTED_WORKSPACES, name),
-    };
     let resting = profile
         .filter(|profile| Some(*profile) != profile_id(settings))
         .map(str::to_owned);
@@ -294,7 +362,31 @@ pub(crate) fn set_muted(
         Some(id) => object_in(object_in(settings, OTHER_PROFILES), &id),
         None => object_in(settings, NOTIFICATIONS),
     };
-    set_listed(mutes, member, name, muted);
+    // What an earlier version muted moves to the members of namespaces, so
+    // that an unmute leaves no mute of it behind: a workspace becomes the
+    // namespace of its name, and a workflow one of the default namespace.
+    if let Some(Value::Array(workspaces)) = mutes.remove(MUTED_WORKSPACES) {
+        for workspace in workspaces.iter().filter_map(Value::as_str) {
+            set_listed(mutes, MUTED_NAMESPACES, workspace, true);
+        }
+    }
+    if let Some(Value::Array(workflows)) = mutes.remove(MUTED_WORKFLOWS) {
+        let listed = object_in(mutes, MUTED_NAMESPACE_WORKFLOWS);
+        for workflow in workflows.iter().filter_map(Value::as_str) {
+            set_listed(listed, DEFAULT_NAMESPACE, workflow, true);
+        }
+    }
+    match source {
+        Source::Workflow { namespace, name } => {
+            let listed = object_in(mutes, MUTED_NAMESPACE_WORKFLOWS);
+            set_listed(listed, namespace, name, muted);
+            let names = listed.get(namespace.as_str()).and_then(Value::as_array);
+            if names.is_some_and(Vec::is_empty) {
+                listed.remove(namespace.as_str());
+            }
+        }
+        Source::Namespace { name } => set_listed(mutes, MUTED_NAMESPACES, name, muted),
+    }
 }
 
 /// Returns the object member of map, which it adds in place of any other
@@ -370,7 +462,7 @@ pub(crate) fn start_after_quit(settings: &mut Map<String, Value>) -> bool {
 
 /// Records profile as the desktop profile. The binding of the desktop user
 /// names the users folder of a profile, the kept credentials come from its
-/// environment, and the muted workflows and workspaces are its own, so they
+/// environment, and the muted workflows and namespaces are its own, so they
 /// stay with their profile: when the profile ID changes, the profile before
 /// keeps them in `otherProfiles` under its ID, and profile takes back those
 /// that it kept there. It returns the profile before, as it was recorded.
@@ -409,10 +501,11 @@ pub(crate) fn set_profile(settings: &mut Map<String, Value>, mut profile: Value)
     }
     if let Some(Value::Object(notifications)) = settings.get_mut(NOTIFICATIONS) {
         for member in PROFILE_MUTES {
-            if let Some(names) = notifications
-                .remove(member)
-                .filter(|names| names.as_array().is_some_and(|names| !names.is_empty()))
-            {
+            if let Some(names) = notifications.remove(member).filter(|names| match names {
+                Value::Array(names) => !names.is_empty(),
+                Value::Object(names) => !names.is_empty(),
+                _ => false,
+            }) {
                 kept.insert(member.to_owned(), names);
             }
         }
@@ -596,33 +689,112 @@ mod tests {
         assert_eq!(read(&path).unwrap().notifications.muted, ["aborted"]);
     }
 
-    // A run is muted by its workflow or its workspace, until the user
-    // unmutes that one.
+    /// Returns the notifications that settings hold, as the app reads them.
+    fn notifications_of(settings: &Map<String, Value>) -> Notifications {
+        serde_json::from_value::<Settings>(Value::Object(settings.clone()))
+            .unwrap()
+            .notifications
+    }
+
+    fn workflow(namespace: &str, name: &str) -> Source {
+        Source::Workflow {
+            namespace: namespace.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    fn namespace(name: &str) -> Source {
+        Source::Namespace {
+            name: name.to_owned(),
+        }
+    }
+
+    fn settings_of(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
+
+    // A run is muted by its workflow or its namespace, until the user
+    // unmutes that one. A workflow's name holds only in its namespace.
     #[test]
-    fn mutes_silence_a_workflow_or_a_workspace() {
-        let workflow = Source::Workflow("etl".to_owned());
-        let workspace = Source::Workspace("ops".to_owned());
+    fn mutes_silence_a_workflow_or_a_namespace() {
         let mut settings = Map::new();
-        set_muted(&mut settings, None, &workflow, true);
-        set_muted(&mut settings, None, &workspace, true);
-        set_muted(&mut settings, None, &workflow, true);
-        let read = |settings: &Map<String, Value>| {
-            serde_json::from_value::<Settings>(Value::Object(settings.clone()))
-                .unwrap()
-                .notifications
-        };
+        set_muted(&mut settings, None, &workflow("data", "etl"), true);
+        set_muted(&mut settings, None, &namespace("ops"), true);
+        set_muted(&mut settings, None, &workflow("data", "etl"), true);
 
-        let muted = read(&settings);
-        assert_eq!(muted.muted_workflows, ["etl"]);
-        assert!(muted.mutes("etl", None));
-        assert!(muted.mutes("report", Some("ops")));
-        assert!(!muted.mutes("report", Some("data")));
+        let muted = notifications_of(&settings);
+        assert_eq!(
+            muted.muted_workflows,
+            [MutedWorkflow {
+                namespace: "data".to_owned(),
+                name: "etl".to_owned()
+            }]
+        );
+        assert!(muted.mutes("data", "etl"));
+        assert!(!muted.mutes(DEFAULT_NAMESPACE, "etl"));
+        assert!(muted.mutes("ops", "report"));
+        assert!(!muted.mutes("data", "report"));
 
-        set_muted(&mut settings, None, &workflow, false);
+        set_muted(&mut settings, None, &workflow("data", "etl"), false);
 
-        let muted = read(&settings);
-        assert!(!muted.mutes("etl", None));
-        assert!(muted.mutes("etl", Some("ops")));
+        let muted = notifications_of(&settings);
+        assert!(!muted.mutes("data", "etl"));
+        assert!(muted.mutes("ops", "etl"));
+        assert_eq!(
+            settings[NOTIFICATIONS],
+            serde_json::json!({"mutedNamespaceWorkflows": {}, "mutedNamespaces": ["ops"]})
+        );
+    }
+
+    // A workflow that an earlier version muted is one of the default
+    // namespace, which held every workflow then, until the user unmutes it.
+    #[test]
+    fn a_workflow_muted_earlier_is_of_the_default_namespace() {
+        let mut settings = settings_of(serde_json::json!({"notifications": {
+            "mutedWorkflows": ["etl", "report"],
+        }}));
+
+        let muted = notifications_of(&settings);
+        assert!(muted.mutes(DEFAULT_NAMESPACE, "etl"));
+        assert!(!muted.mutes("ops", "etl"));
+
+        set_muted(
+            &mut settings,
+            None,
+            &workflow(DEFAULT_NAMESPACE, "etl"),
+            false,
+        );
+
+        assert_eq!(
+            settings[NOTIFICATIONS],
+            serde_json::json!({"mutedNamespaceWorkflows": {"default": ["report"]}})
+        );
+        let muted = notifications_of(&settings);
+        assert!(!muted.mutes(DEFAULT_NAMESPACE, "etl"));
+        assert!(muted.mutes(DEFAULT_NAMESPACE, "report"));
+    }
+
+    // A workspace that an earlier version muted mutes the namespace that
+    // migration made of it, which has its name, until the user unmutes that
+    // namespace.
+    #[test]
+    fn a_muted_workspace_mutes_its_namespace() {
+        let mut settings = settings_of(serde_json::json!({"notifications": {
+            "mutedNamespaces": ["data"],
+            "mutedWorkspaces": ["ops", "data"],
+        }}));
+
+        let muted = notifications_of(&settings);
+        assert_eq!(muted.muted_namespaces, ["data", "ops"]);
+        assert!(muted.mutes("ops", "etl"));
+
+        set_muted(&mut settings, None, &namespace("ops"), false);
+
+        assert_eq!(
+            settings[NOTIFICATIONS],
+            serde_json::json!({"mutedNamespaces": ["data"]})
+        );
+        assert!(!notifications_of(&settings).mutes("ops", "etl"));
     }
 
     #[test]
@@ -686,12 +858,7 @@ mod tests {
         set_desktop_user(&mut settings, "store-1", "user-1", false);
         assert!(add_credentials(&mut settings, ["DAGU_A"]));
         set_notified(&mut settings, "succeeded", false);
-        set_muted(
-            &mut settings,
-            None,
-            &Source::Workflow("etl".to_owned()),
-            true,
-        );
+        set_muted(&mut settings, None, &workflow("data", "etl"), true);
 
         set_profile(&mut settings, separate.clone());
 
@@ -702,12 +869,7 @@ mod tests {
         set_desktop_user(&mut settings, "store-2", "user-2", true);
         // A notice of the shell profile mutes its runs, also after the
         // switch.
-        set_muted(
-            &mut settings,
-            Some("shell"),
-            &Source::Workspace("ops".to_owned()),
-            true,
-        );
+        set_muted(&mut settings, Some("shell"), &namespace("ops"), true);
         assert_eq!(settings[NOTIFICATIONS], json!({"muted": ["succeeded"]}));
 
         set_profile(&mut settings, shell);
@@ -717,7 +879,11 @@ mod tests {
         assert_eq!(settings[PROFILE]["credentials"], json!(["DAGU_A"]));
         assert_eq!(
             settings[NOTIFICATIONS],
-            json!({"muted": ["succeeded"], "mutedWorkflows": ["etl"], "mutedWorkspaces": ["ops"]})
+            json!({
+                "muted": ["succeeded"],
+                "mutedNamespaceWorkflows": {"data": ["etl"]},
+                "mutedNamespaces": ["ops"],
+            })
         );
         assert_eq!(
             settings[OTHER_PROFILES],
@@ -735,8 +901,8 @@ mod tests {
             json!({"shell": {
                 "desktopUser": shell_user,
                 "credentials": ["DAGU_A"],
-                "mutedWorkflows": ["etl"],
-                "mutedWorkspaces": ["ops"],
+                "mutedNamespaceWorkflows": {"data": ["etl"]},
+                "mutedNamespaces": ["ops"],
             }})
         );
     }

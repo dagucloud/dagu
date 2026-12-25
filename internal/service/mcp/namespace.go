@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -19,9 +20,8 @@ import (
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// While namespaces are on, a call that addresses DAGs, runs, or wiki pages
-// names its namespace, the default namespace when it names none, as a REST
-// request does:
+// A call that addresses DAGs, runs, or wiki pages names its namespace, the
+// default namespace when it names none, as a REST request does:
 //
 //	call {namespace, library} ──▶ API.InNamespace ──▶ that namespace's API and
 //	                                              the caller's access there
@@ -41,7 +41,7 @@ const (
 	childRunLogTail = 500
 )
 
-// namespaceRef names the namespace a call addresses while namespaces are on.
+// namespaceRef names the namespace a call addresses.
 type namespaceRef struct {
 	// name is the namespace the call names. Empty addresses the default
 	// namespace.
@@ -190,16 +190,11 @@ func (svc *Service) apiIn(ctx context.Context) *frontendapi.API {
 	return svc.api
 }
 
-// namespacesEnabled reports whether calls name namespaces.
-func (svc *Service) namespacesEnabled() bool {
-	return svc.api != nil && svc.api.NamespacesEnabled()
-}
-
 // inNamespace returns ctx addressing the namespace of ref, with the caller's
-// access to it. While namespaces are off, it returns ctx.
+// access to it.
 func (svc *Service) inNamespace(ctx context.Context, ref namespaceRef) (context.Context, error) {
-	if !svc.namespacesEnabled() {
-		return ctx, nil
+	if err := svc.requireAPI(); err != nil {
+		return ctx, err
 	}
 	target, scoped, err := svc.api.InNamespace(ctx, ref.name, ref.library)
 	if err != nil {
@@ -209,10 +204,10 @@ func (svc *Service) inNamespace(ctx context.Context, ref namespaceRef) (context.
 }
 
 // resourceScope takes the namespace and library query parameters out of
-// parsed, a DAG or run resource URI, while namespaces are on, and returns
-// them with ctx addressing their namespace. Any other URI is left as it is.
+// parsed, a DAG or run resource URI, and returns them with ctx addressing
+// their namespace. Any other URI is left as it is.
 func (svc *Service) resourceScope(ctx context.Context, parsed *url.URL) (namespaceRef, context.Context, error) {
-	if !svc.namespacesEnabled() || (parsed.Host != readTargetDAGs && parsed.Host != readTargetRuns) {
+	if parsed.Host != readTargetDAGs && parsed.Host != readTargetRuns {
 		return namespaceRef{}, ctx, nil
 	}
 	ref, rest, problem := splitNamespaceQuery(parsed.RawQuery)
@@ -231,9 +226,6 @@ func (svc *Service) resourceScope(ctx context.Context, parsed *url.URL) (namespa
 // so the audit entries of its read record that namespace. A URI whose
 // namespace does not resolve leaves ctx as it is; its read fails.
 func (svc *Service) resourceAuditContext(ctx context.Context, uri string) context.Context {
-	if !svc.namespacesEnabled() {
-		return ctx
-	}
 	parsed, err := url.Parse(uri)
 	if err != nil {
 		return ctx
@@ -243,7 +235,7 @@ func (svc *Service) resourceAuditContext(ctx context.Context, uri string) contex
 	case readTargetDAGs, readTargetRuns:
 		_, scoped, err = svc.resourceScope(ctx, parsed)
 	case readTargetWiki, legacyReadTargetDocs:
-		input, readErr := parseReadResourceURI(uri, true)
+		input, readErr := parseReadResourceURI(uri)
 		if readErr != nil {
 			return ctx
 		}
@@ -330,7 +322,7 @@ func acrossNamespaces(ctx context.Context) context.Context {
 // that have a DAG called name when err is that DAG's not-found error in the
 // namespace ctx addresses.
 func (svc *Service) explainMissingDAG(ctx context.Context, name string, err error) error {
-	if err == nil || name == "" || !svc.namespacesEnabled() {
+	if err == nil || name == "" {
 		return err
 	}
 	return svc.apiIn(ctx).ExplainMissingDAG(ctx, name, err)
@@ -347,8 +339,7 @@ func namespaceFieldHint(field, what string) string {
 
 const namespaceFieldDescription = "Namespace, by name, matched without regard to case. Defaults to default. A namespace you cannot see is not found."
 
-// readNamespaceFields are the read tool's schema changes while namespaces are
-// on.
+// readNamespaceFields are the namespace properties of the read tool's schema.
 var readNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type": "string",
@@ -359,14 +350,10 @@ var readNamespaceFields = map[string]any{
 		"type":        "boolean",
 		"description": "true reads the library DAGs that run in namespace, and their runs there, apart from the namespace's own DAGs of the same names. For dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item.",
 	},
-	readFieldWorkspace: map[string]any{
-		"type":        "string",
-		"description": "Not used while namespaces are on: Wiki, DAG search, and connection targets take namespace instead.",
-	},
 }
 
-// watchNamespaceFields are the watch tool's schema changes while namespaces
-// are on.
+// watchNamespaceFields are the watch tool's schema changes while calls name
+// namespaces.
 var watchNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type":        "string",
@@ -374,23 +361,17 @@ var watchNamespaceFields = map[string]any{
 	},
 }
 
-// changeNamespaceFields are the change tool's schema changes while namespaces
-// are on.
+// changeNamespaceFields are the namespace properties of the change tool's
+// schema.
 var changeNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type":        "string",
 		"description": namespaceFieldDescription + " Every change type takes it.",
 	},
-	changeFieldWorkspace: nil,
-	changeFieldType: map[string]any{
-		"type":        "string",
-		"enum":        []string{changeTypeUpsertDAG, changeTypeRenameDAG, changeTypeDeleteDAG, changeTypeSetDAGProfile, changeTypeClearDAGProfile, changeTypeUpsertWikiPage, changeTypeRenameWikiPage, changeTypeDeleteWikiPage, changeTypeUpsertSkill, changeTypeDeleteSkill, changeTypeUpsertSkillFile, changeTypeDeleteSkillFile},
-		"description": "Change type. Defaults to upsert_dag. mode, type, and namespace are accepted for every change type; mode defaults to preview, so send mode=apply to write. Required fields per type: upsert_dag: name, spec. rename_dag: type, name, newName. delete_dag: type, name. set_dag_profile: type, name, profile. clear_dag_profile: type, name. upsert_wiki_page: type, path, content. rename_wiki_page: type, path, newPath. delete_wiki_page: type, path. upsert_skill: type, name, content. delete_skill: type, name. upsert_skill_file: type, name, path, content. delete_skill_file: type, name, path. Any other field is rejected for that change type.",
-	},
 }
 
-// syncNamespaceFields are the sync tool's schema changes while namespaces are
-// on.
+// syncNamespaceFields are the namespace properties of the sync tool's
+// schema.
 var syncNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type":        "string",
@@ -398,8 +379,8 @@ var syncNamespaceFields = map[string]any{
 	},
 }
 
-// executeNamespaceFields are the execute tool's schema changes while namespaces
-// are on.
+// executeNamespaceFields are the namespace properties of the execute tool's
+// schema.
 var executeNamespaceFields = map[string]any{
 	fieldNamespace: map[string]any{
 		"type":        "string",
@@ -411,24 +392,14 @@ var executeNamespaceFields = map[string]any{
 	},
 }
 
-// withNamespaceFields returns schema with fields set as its properties while
-// namespaces are on; a nil field removes the property.
-func withNamespaceFields(schema json.RawMessage, namespaces bool, fields map[string]any) json.RawMessage {
-	if !namespaces {
-		return schema
-	}
+// withNamespaceFields returns schema with fields set as its properties.
+func withNamespaceFields(schema json.RawMessage, fields map[string]any) json.RawMessage {
 	var doc map[string]any
 	if err := json.Unmarshal(schema, &doc); err != nil {
 		panic(err)
 	}
 	properties, _ := doc["properties"].(map[string]any)
-	for name, field := range fields {
-		if field == nil {
-			delete(properties, name)
-			continue
-		}
-		properties[name] = field
-	}
+	maps.Copy(properties, fields)
 	out, err := json.Marshal(doc)
 	if err != nil {
 		panic(err)
@@ -436,24 +407,21 @@ func withNamespaceFields(schema json.RawMessage, namespaces bool, fields map[str
 	return out
 }
 
-// namespacesToolDescription is what a tool's description adds while namespaces
-// are on.
-func namespacesToolDescription(namespaces bool, tool string) string {
-	if !namespaces {
-		return ""
-	}
+// namespacesToolDescription is what the description of tool says about
+// namespaces.
+func namespacesToolDescription(tool string) string {
 	switch tool {
 	case toolRead:
-		return " Namespaces are on: DAGs, runs, Wiki pages, and skills belong to a namespace. Pass namespace to read one; it defaults to default. " +
+		return " DAGs, runs, Wiki pages, and skills belong to a namespace. Pass namespace to read one; it defaults to default. " +
 			"dag_search and wiki_search without namespace search every namespace you can see. Wiki URIs are dagu://wiki/{namespace}/{path}, and DAG and run URIs take ?namespace=<name>."
 	case toolChange:
-		return " Namespaces are on: each change addresses the DAGs, Wiki, or skills of namespace, which defaults to default."
+		return " Each change addresses the DAGs, Wiki, or skills of namespace, which defaults to default."
 	case toolWatch:
-		return " Namespaces are on: DAGs and runs belong to a namespace. Pass namespace to watch one; it defaults to default. DAG and run URIs take ?namespace=<name>."
+		return " DAGs and runs belong to a namespace. Pass namespace to watch one; it defaults to default. DAG and run URIs take ?namespace=<name>."
 	case toolSync:
-		return " Namespaces are on: each call addresses the git sync of namespace, which defaults to default."
+		return " Each call addresses the git sync of namespace, which defaults to default."
 	default:
-		return " Namespaces are on: each action addresses the DAGs and runs of namespace, which defaults to default."
+		return " Each action addresses the DAGs and runs of namespace, which defaults to default."
 	}
 }
 
@@ -468,17 +436,18 @@ func referencesTools(topic string) bool {
 	}
 }
 
-// namespacesReferenceText ends the tool references while namespaces are on.
+// namespacesReferenceText ends the tool references.
 const namespacesReferenceText = `
 
 Namespaces:
 
-Namespaces are on. DAGs, runs, Wiki pages, and skills belong to a namespace, and the fields below override what this reference says about workspace for them.
+DAGs, runs, Wiki pages, and skills belong to a namespace.
 
 - namespace: a namespace name, matched without regard to case. Defaults to default. A namespace you cannot see is not found, as one that does not exist. dagu_read takes it for every target except references, reference, workbook, and upgrade; dagu_change for every change type; dagu_execute for every action except add_worker and upgrade; dagu_sync for every action.
 - library: true addresses the library DAGs that run in namespace, and their runs there, apart from the namespace's own DAGs of the same names. dagu_read takes it for dags, dag, dag_spec, dag_search, runs, run, diagnose, run_logs, step_log, foreach_items, and foreach_item; dagu_execute for start with targetType dag, retry, and stop. A library run runs on this server and is not queued.
 - dag_search and wiki_search without namespace search every namespace you can see, a few at a time, in namespace name order; each result names its namespace. With namespace, they search that namespace alone. A cursor continues only the search that made it.
-- workspace does not apply to Wiki targets, Wiki changes, dag_search, connections, or connection. A namespace owns its connections. A page of a v2 workspace in the default namespace is addressed by its path, such as ops/runbook.
+- No target takes workspace: name the namespace instead. A namespace owns its connections. A page of a v2 workspace in the default namespace is addressed by its path, such as ops/runbook.
+
 - Wiki URIs are dagu://wiki/{namespace} and dagu://wiki/{namespace}/{path}; dagu://wiki lists the default namespace's Wiki. DAG and run URIs name their namespace with ?namespace=<name>, and library=true for library DAGs. Every URI a result returns carries them, so it reads back the same namespace.
 - A DAG the namespace lacks is not found, and the error names the namespaces you can see that have a DAG of that name.
 `

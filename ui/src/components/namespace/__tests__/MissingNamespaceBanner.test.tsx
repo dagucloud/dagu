@@ -38,7 +38,6 @@ function renderBanner(selected: Namespace, path = '/dags') {
         <MemoryRouter initialEntries={[path]}>
           <NamespaceContext.Provider
             value={{
-              enabled: true,
               namespaces: [selected],
               loaded: true,
               error: null,

@@ -21,13 +21,15 @@ export function relativeFieldPath(
 }
 
 // The wrapping of a build error: `field 'steps': field with: ` before the
-// message and a dump of the Go value after it.
-const FIELD_PREFIX = /^(?:field '?[A-Za-z0-9_.[\]-]+'?: )+/;
+// message and a dump of the Go value after it. The step or handler that an
+// error starts with, such as `Step "a" foreach: Step "1": `, stays.
+const FIELD_PREFIX =
+  /^((?:(?:Step "(?:[^"\\]|\\.)*"|handler_on\.[a-z]+)(?: [\w.[\]-]+)*: )*)(?:field '?[A-Za-z0-9_.[\]-]+'?: )+/;
 const VALUE_DUMP = / \(value: [\s\S]*\)\s*$/;
 
 /** The message of a build error without its field prefixes and Go value dump. */
 export function plainIssueMessage(message: string): string {
-  const plain = message.replace(FIELD_PREFIX, '').replace(VALUE_DUMP, '');
+  const plain = message.replace(FIELD_PREFIX, '$1').replace(VALUE_DUMP, '');
   return plain.trim() === '' ? message : plain;
 }
 

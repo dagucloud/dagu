@@ -153,10 +153,13 @@ func (a *connectionAuth) keep(token string) {
 }
 
 func (a *connectionAuth) RoundTrip(req *nethttp.Request) (*nethttp.Response, error) {
+	if !a.conn.BindsURL(req.URL) {
+		return nil, fmt.Errorf("refused to send connection %q's token to %s://%s, which is not HTTPS on a bound host", a.conn.Name, req.URL.Scheme, req.URL.Host)
+	}
 	// A Host that differs from the URL's would route the token to another
 	// virtual host behind the bound address.
-	if !a.conn.BindsURL(req.URL) || (req.Host != "" && !strings.EqualFold(req.Host, req.URL.Host)) {
-		return nil, fmt.Errorf("refused to send connection %q's token to %s://%s, which is not HTTPS on a bound host", a.conn.Name, req.URL.Scheme, req.URL.Host)
+	if req.Host != "" && !strings.EqualFold(req.Host, req.URL.Host) {
+		return nil, fmt.Errorf("refused to send connection %q's token with Host %q, which differs from the URL's host %s", a.conn.Name, req.Host, req.URL.Host)
 	}
 	a.mu.Lock()
 	token := a.token

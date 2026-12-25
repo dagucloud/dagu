@@ -102,11 +102,16 @@ type Node struct {
 	Status              NodeStatus        `json:"status"`
 	RetriedAt           string            `json:"retriedAt,omitempty"`
 	RetryCount          int               `json:"retryCount,omitempty"`
-	DoneCount           int               `json:"doneCount,omitempty"`
-	Repeated            bool              `json:"repeated,omitempty"`   // indicates if the node has been repeated
-	Continuous          bool              `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
-	SkippedByRetry      bool              `json:"skippedByRetry,omitempty"`
-	Error               string            `json:"error,omitempty"`
+	// Epoch is the number of the step's current execution in its attempt, when a
+	// person ran the step again while the run was running, and 0 otherwise.
+	Epoch int `json:"epoch,omitempty"`
+	// RetryQueued reports that the failed step waits for a slot to run again.
+	RetryQueued    bool   `json:"retryQueued,omitempty"`
+	DoneCount      int    `json:"doneCount,omitempty"`
+	Repeated       bool   `json:"repeated,omitempty"`   // indicates if the node has been repeated
+	Continuous     bool   `json:"continuous,omitempty"` // the step repeats without a limit (spec 083)
+	SkippedByRetry bool   `json:"skippedByRetry,omitempty"`
+	Error          string `json:"error,omitempty"`
 	// Unsettled records that the node failed after an attempt that may have
 	// changed something outside Dagu without confirming it, so automatic
 	// retries skip the run while manual retries remain available.
@@ -136,6 +141,10 @@ type Node struct {
 	// a retry of this step with nodes keeps: those of the step's latest
 	// attempt that recorded its nodes (RFC 013 §Retry).
 	RetryNodeRunsDir string `json:"retryNodeRunsDir,omitempty"`
+	// ContinueOnMatched records whether the failed node matched the exit_code
+	// or output conditions of its step's continue_on. A later attempt that keeps
+	// the node has neither its exit code nor, on another host, its log.
+	ContinueOnMatched *bool `json:"continueOnMatched,omitempty"`
 	// ToolProgress is the live state of the latest tool calls of an
 	// A2A-triggered ACP step. It is cleared when the step ends and is never
 	// restored into a new attempt, whose process holds none of those calls.
@@ -189,6 +198,9 @@ type Node struct {
 	ModelUsage *StepModelUsage `json:"modelUsage,omitempty"`
 	// Connection is the connection the step's latest attempt used.
 	Connection *NodeConnection `json:"connection,omitempty"`
+	// Identities are the workload identities of the step's latest attempt
+	// that got a token.
+	Identities []NodeIdentity `json:"identities,omitempty"`
 	// ConnectionCause names the connections that caused the failure of the
 	// sub-DAG runs of the step's latest attempt, when each failed run had
 	// one, as DAGRunStatus.ConnectionCause gives it.
@@ -202,6 +214,8 @@ type Node struct {
 	// MCPRefused counts the calls of the latest attempt that the MCP
 	// gateway did not send to a server.
 	MCPRefused int `json:"mcpRefused,omitempty"`
+	// Sandbox is the sandbox of the step's latest attempt (Spec 117).
+	Sandbox *NodeSandbox `json:"sandbox,omitempty"`
 	// StdoutStart and StderrStart are the sizes of Stdout and Stderr when the
 	// latest execution started, in the status of the process that ran it. A
 	// stored status does not hold them.
@@ -233,6 +247,64 @@ func (c *NodeConnection) Clone() *NodeConnection {
 	}
 	clone := *c
 	return &clone
+}
+
+// NodeSandbox is what the details of a step show of the sandbox of its
+// attempt (Spec 117, "UI and REST API").
+type NodeSandbox struct {
+	// Name is the name of the sandbox, or empty for a sandbox of the run.
+	Name string `json:"name,omitempty"`
+	// Image is the image that the sandbox was made from, or, before the
+	// sandbox opened, the image that the step asked for.
+	Image string `json:"image,omitempty"`
+	// Digest is the digest of the image, once the sandbox opened.
+	Digest string `json:"digest,omitempty"`
+	// Refused holds the destinations that the sandbox refused, as host:port,
+	// as many as the step's log names.
+	Refused []string `json:"refused,omitempty"`
+	// Limits names each limit that the sandbox reached: memory or disk.
+	Limits []string `json:"limits,omitempty"`
+}
+
+// Clone returns a copy of s.
+func (s *NodeSandbox) Clone() *NodeSandbox {
+	if s == nil {
+		return nil
+	}
+	clone := *s
+	clone.Refused = slices.Clone(s.Refused)
+	clone.Limits = slices.Clone(s.Limits)
+	return &clone
+}
+
+// MaskNodeSandbox returns a copy of s with mask applied to the text that
+// the step evaluated, which can hold a secret: the name, the image, and the
+// refused destinations.
+func MaskNodeSandbox(s *NodeSandbox, mask func(string) string) *NodeSandbox {
+	if s == nil {
+		return nil
+	}
+	masked := s.Clone()
+	masked.Name = mask(masked.Name)
+	masked.Image = mask(masked.Image)
+	for i := range masked.Refused {
+		masked.Refused[i] = mask(masked.Refused[i])
+	}
+	return masked
+}
+
+// NodeIdentity is a workload identity that a step used (Spec 116 §Run
+// Records). It holds no token.
+type NodeIdentity struct {
+	Provider IdentityProvider `json:"provider"`
+	// Target is what accepts the tokens, as IdentityTarget.Name gives it.
+	Target string `json:"target"`
+	// Subject is the sub of the tokens.
+	Subject string `json:"sub"`
+	// TokenID is the jti of the first token.
+	TokenID string `json:"jti"`
+	// Tokens counts the tokens minted for the attempt.
+	Tokens int `json:"tokens"`
 }
 
 // NodeMCPConnection is a connection of a step's mcp_servers (Spec 107

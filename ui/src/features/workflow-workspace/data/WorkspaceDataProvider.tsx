@@ -19,7 +19,6 @@ export interface WorkspaceDataProviderProps {
   fileName: string;
   dagData: DAGPageData;
   refreshDag(): Promise<unknown>;
-  workspaceName: string | null;
   standaloneRun?: ApiDAGRunDetails | null;
   children: ReactNode;
 }
@@ -29,7 +28,6 @@ export function WorkspaceDataProvider({
   fileName,
   dagData,
   refreshDag,
-  workspaceName,
   standaloneRun = null,
   children,
 }: WorkspaceDataProviderProps) {
@@ -106,7 +104,6 @@ export function WorkspaceDataProvider({
     () => ({
       fileName,
       dagData,
-      workspaceName,
       remoteNode,
       run,
       standaloneRun,
@@ -116,7 +113,6 @@ export function WorkspaceDataProvider({
     [
       fileName,
       dagData,
-      workspaceName,
       remoteNode,
       run,
       standaloneRun,

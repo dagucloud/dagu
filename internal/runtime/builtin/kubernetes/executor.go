@@ -109,8 +109,7 @@ func (e *kubernetesExecutor) Run(ctx context.Context) error {
 	defer e.clearCancel()
 
 	// Wrap stderr with a tail writer for error messages
-	env := runtime.GetEnv(ctx)
-	tw := executor.NewTailWriterWithEncoding(e.stderr, 0, env.LogEncodingCharset)
+	tw := runtime.NewOutputTail(ctx, e.stderr)
 	e.stderr = tw
 
 	// Initialize Kubernetes client

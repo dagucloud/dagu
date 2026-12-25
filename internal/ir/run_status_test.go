@@ -361,6 +361,14 @@ func TestNormalizeDAGRunConditions(t *testing.T) {
 	ir.NormalizeDAGRunConditions(queued)
 	assert.Equal(t, conditions, queued.Conditions)
 
+	// A waiting run tells that its resume waits for a worker.
+	workerWait := ir.WithWorkerSelector(ir.NoMatchingWorkerConditions(checkedAt), map[string]string{"gpu": "true"})
+	waiting := &ir.DAGRunStatus{Status: ir.Waiting, Conditions: workerWait}
+	ir.NormalizeDAGRunConditions(waiting)
+	assert.Equal(t, workerWait, waiting.Conditions)
+	require.NotNil(t, waiting.WorkerWait())
+	assert.Equal(t, map[string]string{"gpu": "true"}, waiting.WorkerWait().WorkerSelector)
+
 	running := &ir.DAGRunStatus{
 		Status:     ir.Running,
 		Conditions: conditions,

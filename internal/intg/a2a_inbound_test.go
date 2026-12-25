@@ -113,13 +113,12 @@ func newA2AEnv(t *testing.T, enabled bool, opts ...test.HelperOption) *a2aEnv {
 	return env
 }
 
-// newA2AProjectsEnv is newA2AEnv with A2A and namespaces on, and the named
-// namespaces registered before the server starts. Each namespace has the
-// default namespace's DAGs and its agent hello in its own folders.
+// newA2ANamespacesEnv is newA2AEnv with the named namespaces registered before
+// the server starts. Each namespace has the default namespace's DAGs and its
+// agent hello in its own folders.
 func newA2ANamespacesEnv(t *testing.T, namespaces ...string) *a2aEnv {
 	t.Helper()
 	env := newA2AEnv(t, true,
-		test.WithConfigMutator(func(cfg *config.Config) { cfg.NamespacesEnabled = true }),
 		test.WithBeforeServe(func(h test.Helper) {
 			registry := namespaceregistry.New(h.Config.Paths.DataDir)
 			for _, name := range namespaces {
@@ -164,7 +163,7 @@ func (e *a2aEnv) publishTo(t *testing.T, dir, id, body string) {
 
 func (e *a2aEnv) user(t *testing.T, name string, role api.UserRole) string {
 	t.Helper()
-	resp := e.server.Client().Post("/api/v1/users", api.CreateUserRequest{Username: name, Password: "password123", Role: role}).
+	resp := e.server.Client().Post("/api/v1/users", api.CreateUserRequest{Username: name, Password: "password123", Role: new(role)}).
 		WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
 	var body api.UserResponse
 	resp.Unmarshal(t, &body)
@@ -174,7 +173,7 @@ func (e *a2aEnv) user(t *testing.T, name string, role api.UserRole) string {
 func (e *a2aEnv) key(t *testing.T, name string, role api.UserRole, ownerID string, surfaces ...api.CreateAPIKeyRequestAllowedSurfaces) a2aKey {
 	t.Helper()
 	req := api.CreateAPIKeyRequest{
-		Name: name, Role: role, AllowedSurfaces: surfaces,
+		Name: name, Role: new(role), AllowedSurfaces: surfaces,
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount,
 	}
 	if ownerID != "" {
@@ -371,7 +370,7 @@ func TestA2AAuthentication(t *testing.T) {
 		} `json:"supportedInterfaces"`
 	}
 	env.get(t, card, a2aKey.secret, http.StatusOK).Unmarshal(t, &got)
-	assert.Equal(t, "http://dagu.example.test/a2a/agents/hello", got.SupportedInterfaces[0].URL)
+	assert.Equal(t, "http://dagu.example.test/a2a/agents/default/hello", got.SupportedInterfaces[0].URL)
 	assert.NotEmpty(t, got.Version)
 	env.get(t, "/a2a/agents/nope/.well-known/agent-card.json", a2aKey.secret, http.StatusNotFound)
 
@@ -473,10 +472,10 @@ func TestA2ATaskLifecycle(t *testing.T) {
 	}
 }
 
-// With namespaces on, the audit entries of a message and of its cancellation
-// name the default namespace, as the entries of the REST routes do.
+// The audit entries of a message and of its cancellation name the default
+// namespace, as the entries of the REST routes do.
 func TestA2AAuditNamesNamespace(t *testing.T) {
-	env := newA2AEnv(t, true, test.WithConfigMutator(func(cfg *config.Config) { cfg.NamespacesEnabled = true }))
+	env := newA2AEnv(t, true)
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	task := taskFrom(t, env.rpc(t, "hello", alice.secret, "SendMessage", a2aMessage("p1", map[string]any{"PROMPT": "x"}, nil)))
 	taskFrom(t, env.rpc(t, "hello", alice.secret, "CancelTask", map[string]any{"id": task.ID}))
@@ -505,9 +504,8 @@ func (e *a2aEnv) namespaceKey(t *testing.T, name string, namespaces ...string) a
 		grants = append(grants, api.NamespaceGrant{Namespace: p, Role: api.UserRoleOperator})
 	}
 	req := api.CreateAPIKeyRequest{
-		Name: name, Role: api.UserRoleViewer, AllowedSurfaces: []api.CreateAPIKeyRequestAllowedSurfaces{api.CreateAPIKeyRequestAllowedSurfacesA2a},
+		Name: name, AllowedSurfaces: []api.CreateAPIKeyRequestAllowedSurfaces{api.CreateAPIKeyRequestAllowedSurfacesA2a},
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount, ServiceAccountName: &name,
-		WorkspaceAccess: &api.WorkspaceAccess{All: false, Grants: []api.WorkspaceGrant{}},
 		NamespaceGrants: &grants,
 	}
 	resp := e.server.Client().Post("/api/v1/api-keys", req).WithBearerToken(e.admin).ExpectStatus(http.StatusCreated).Send(t)
@@ -529,8 +527,8 @@ func (e *a2aEnv) cardURL(t *testing.T, path, token string) string {
 	return card.SupportedInterfaces[0].URL
 }
 
-// With namespaces on, an agent published in a namespace's own folder is served
-// at the namespace's URLs, and the run it starts belongs to that namespace.
+// An agent published in a namespace's own folder is served at the namespace's
+// URLs, and the run it starts belongs to that namespace.
 func TestA2ANamespaceAgentRunsInItsNamespace(t *testing.T) {
 	env := newA2ANamespacesEnv(t, "billing")
 	alice := env.key(t, "alice", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
@@ -891,7 +889,7 @@ func TestA2ACatalogDisabledAnd401(t *testing.T) {
 
 func TestA2ACatalogReflectsAccessAndChanges(t *testing.T) {
 	env := newA2AEnv(t, true)
-	card := "http://dagu.example.test/a2a/agents/hello/.well-known/agent-card.json"
+	card := "http://dagu.example.test/a2a/agents/default/hello/.well-known/agent-card.json"
 	operator := env.key(t, "op", api.UserRoleOperator, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	viewer := env.key(t, "viewer", api.UserRoleViewer, "", api.CreateAPIKeyRequestAllowedSurfacesA2a)
 	env.publish(t, "bad", "dag: hello\nunknown: 1\n")

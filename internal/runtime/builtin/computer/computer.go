@@ -72,7 +72,7 @@ type computerExecutor struct {
 	// feeds the desktop input of its own, so a step there does not wait
 	// for a person unless idle is set.
 	onConsole func() bool
-	// system is which pinned block this device runs, windows or macos, or
+	// system is which pinned block this device runs, windows, macos, or linux, or
 	// "" on another system. It is hostSystem() in production; a test sets
 	// it so pins resolve on any runner.
 	system string

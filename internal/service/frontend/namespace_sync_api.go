@@ -8,14 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
-	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/gitsync"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 )
 
@@ -230,8 +226,10 @@ func (s namespaceSyncService) DeleteAllMissing(ctx context.Context, message stri
 	return call(s, func(svc gitsync.Service) ([]string, error) { return svc.DeleteAllMissing(ctx, message) })
 }
 
-func (s namespaceSyncService) Move(ctx context.Context, oldID, newID, message string, force bool) error {
-	return s.use(func(svc gitsync.Service) error { return svc.Move(ctx, oldID, newID, message, force) })
+func (s namespaceSyncService) Move(ctx context.Context, oldID, newID, message string, force bool) (*gitsync.SyncResult, error) {
+	return call(s, func(svc gitsync.Service) (*gitsync.SyncResult, error) {
+		return svc.Move(ctx, oldID, newID, message, force)
+	})
 }
 
 func (s namespaceSyncService) GetSyncItemStatus(ctx context.Context, itemID string) (*gitsync.SyncItemState, error) {
@@ -246,7 +244,7 @@ func (s namespaceSyncService) GetSyncItemDiff(ctx context.Context, itemID string
 	})
 }
 
-// checkedGitSync is git_sync's service while namespaces are on. A change of
+// checkedGitSync is git_sync's service with namespace git syncs. A change of
 // its settings is kept with the default namespace's settings, as a namespace's
 // is, and is refused when git_sync in config.yaml sets them or the git sync
 // of a namespace would conflict with it.
@@ -258,58 +256,4 @@ type checkedGitSync struct {
 func (g checkedGitSync) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
 	cfg, err := g.namespaces.saveGitSync(ctx, g.Service, storedUpdate(update))
 	return cfg, nil, err
-}
-
-// gitSyncAPI is git_sync's service as the API takes it while namespaces are
-// off. A change of its settings is kept with the default namespace's
-// settings, as while namespaces are on, and is refused while git_sync in
-// config.yaml sets them.
-type gitSyncAPI struct {
-	gitsync.Service
-	// ctx is the server's, in which the auto sync runs.
-	ctx context.Context
-	// dataDir is the data directory, which servers sharing it lock while
-	// one saves.
-	dataDir string
-	// open opens the default namespace's git sync settings.
-	open func() (*store.GitSyncStore, error)
-	// onSave is called with the settings that a save applied, or is nil.
-	onSave func(*gitsync.Config)
-	// saves lets one settings change at a time through.
-	saves sync.Mutex
-}
-
-func (g *gitSyncAPI) UpdateConfig(ctx context.Context, update func(*gitsync.Config) error) (*gitsync.Config, []string, error) {
-	g.saves.Lock()
-	defer g.saves.Unlock()
-	previous, err := g.GetConfig(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	if previous.FromConfigFile {
-		return nil, nil, errGitSyncFromConfig
-	}
-	saved, err := saveDefaultGitSync(ctx, g.Service, g.dataDir, g.open, storedUpdate(update), nil)
-	g.startAutoSync()
-	if err != nil {
-		return nil, nil, err
-	}
-	if g.onSave != nil {
-		g.onSave(saved)
-	}
-	return saved, nil, nil
-}
-
-// startAutoSync starts the auto sync in the background, when the settings
-// that the service runs turn it on.
-func (g *gitSyncAPI) startAutoSync() {
-	cfg, err := g.GetConfig(g.ctx)
-	if err != nil || !autoStarts(cfg) {
-		return
-	}
-	go func() {
-		if err := g.Start(g.ctx); err != nil {
-			logger.Error(g.ctx, "Failed to start git sync auto-sync", tag.Error(err))
-		}
-	}()
 }

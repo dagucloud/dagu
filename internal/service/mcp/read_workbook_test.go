@@ -26,7 +26,7 @@ import (
 func TestValidateWorkbookReadInput(t *testing.T) {
 	t.Parallel()
 	ok := readInput{Target: readTargetWorkbook, Path: "orders.xlsx", Password: "secret"}
-	require.Nil(t, validateTargetReadInput(&ok, false))
+	require.Nil(t, validateTargetReadInput(&ok))
 	assert.Empty(t, ok.URI, "the workbook target has no resource URI")
 	assert.Equal(t, "secret", ok.Password)
 
@@ -39,14 +39,13 @@ func TestValidateWorkbookReadInput(t *testing.T) {
 		{"wrong extension", readInput{Target: readTargetWorkbook, Path: "book.xls"}, readFieldPath},
 		{"name forbidden", readInput{Target: readTargetWorkbook, Path: "a.xlsx", Name: "x"}, readFieldName},
 		{"query forbidden", readInput{Target: readTargetWorkbook, Path: "a.xlsx", Query: "x"}, readFieldQuery},
-		{"workspace forbidden", readInput{Target: readTargetWorkbook, Path: "a.xlsx", Workspace: "default"}, readFieldWorkspace},
 		{"path forbidden on dags", readInput{Target: readTargetDAGs, Path: "a.xlsx"}, readFieldPath},
 		{"password forbidden on dags", readInput{Target: readTargetDAGs, Password: "secret"}, readFieldPassword},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			input := tc.input
-			err := validateTargetReadInput(&input, false)
+			err := validateTargetReadInput(&input)
 			require.NotNil(t, err)
 			assert.Equal(t, readErrorInvalidToolInput, err.Code)
 			assert.Equal(t, tc.field, err.Field)
@@ -56,20 +55,20 @@ func TestValidateWorkbookReadInput(t *testing.T) {
 
 func TestParseWorkbookPasswordKeepsSpaces(t *testing.T) {
 	t.Parallel()
-	input, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":" orders.xlsx ","password":" secret "}`), false)
+	input, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":" orders.xlsx ","password":" secret "}`))
 	require.Nil(t, err)
 	assert.Equal(t, "orders.xlsx", input.Path)
 	assert.Equal(t, " secret ", input.Password)
 
-	spaces, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":"a.xlsx","password":"   "}`), false)
+	spaces, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":"a.xlsx","password":"   "}`))
 	require.Nil(t, err)
 	assert.Equal(t, "   ", spaces.Password)
 
-	empty, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":"a.xlsx","password":""}`), false)
+	empty, err := parseReadToolInput(json.RawMessage(`{"target":"workbook","path":"a.xlsx","password":""}`))
 	require.Nil(t, err)
 	assert.Empty(t, empty.Password)
 
-	_, err = parseReadToolInput(json.RawMessage(`{"target":"dags","password":"   "}`), false)
+	_, err = parseReadToolInput(json.RawMessage(`{"target":"dags","password":"   "}`))
 	require.NotNil(t, err)
 	assert.Equal(t, readFieldPassword, err.Field)
 }
@@ -113,7 +112,7 @@ func TestReadAuditMetadataWorkbookPath(t *testing.T) {
 		assert.NotContains(t, value, "pw-not-logged")
 	}
 
-	wiki := readAuditMetadata(readInput{Target: readTargetWikiPage, Workspace: "default", Path: "guides/intro"})
+	wiki := readAuditMetadata(readInput{Target: readTargetWikiPage, Path: "guides/intro"})
 	assert.Equal(t, "guides/intro", wiki.Attributes["doc_path"])
 	assert.NotContains(t, wiki.Attributes, "workbook_path")
 }

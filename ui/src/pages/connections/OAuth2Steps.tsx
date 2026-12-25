@@ -625,7 +625,6 @@ function RegisterOAuth2App({
 export function OAuth2ConnectionStep({
   app,
   providers,
-  workspace,
   name,
   nameValid,
   taken,
@@ -635,7 +634,6 @@ export function OAuth2ConnectionStep({
 }: {
   app: OAuthApp;
   providers: ProviderList;
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -685,7 +683,6 @@ export function OAuth2ConnectionStep({
   return (
     <div className="space-y-3">
       <NameField
-        workspace={workspace}
         name={name}
         nameValid={nameValid}
         taken={taken}

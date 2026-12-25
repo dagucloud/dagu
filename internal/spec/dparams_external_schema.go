@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -101,7 +102,7 @@ func deriveExternalSchemaParamDefs(root *jsonschema.Schema, defaults map[string]
 		paramDefs = append(paramDefs, ir.ParamDef{
 			Name:    name,
 			Type:    ir.ParamDefTypeString,
-			Default: stringifyUntypedValue(defaults[name]),
+			Default: cmnvalue.FormatScalar(defaults[name]),
 		})
 	}
 
@@ -471,15 +472,6 @@ func stringifyTypedValue(value any) string {
 			return fmt.Sprintf("%v", v)
 		}
 		return string(data)
-	}
-}
-
-func stringifyUntypedValue(value any) string {
-	switch v := value.(type) {
-	case string:
-		return v
-	default:
-		return fmt.Sprintf("%v", v)
 	}
 }
 

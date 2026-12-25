@@ -206,6 +206,7 @@ func (s *Scheduler) backfillTarget(ctx context.Context, record *backfill.Record)
 	if err != nil {
 		return backfill.Target{}, fmt.Errorf("load the pinned definition: %w", err)
 	}
+	dag.IdentityFile = record.SourceFile
 	return backfill.Target{
 		DAG: dag,
 		Schedule: backfill.SlotSchedule{
@@ -227,7 +228,7 @@ func (s *Scheduler) enqueueBackfillRun(ctx context.Context, record *backfill.Rec
 	); ok && len(sched.Params) > 0 {
 		params = string(sched.Params)
 	}
-	dag, err := rehydrateExecutionDAG(ctx, target.DAG, params, s.scope.baseConfig, s.scope.workspaceBaseConfigDir, s.scope.dagsDir)
+	dag, err := rehydrateExecutionDAG(ctx, target.DAG, params, s.scope.baseConfig, s.scope.dagsDir)
 	if err != nil {
 		return err
 	}

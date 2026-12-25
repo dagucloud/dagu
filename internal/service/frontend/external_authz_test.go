@@ -66,12 +66,10 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	require.NoError(t, os.WriteFile(keysFile, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
 
 	var mu sync.Mutex
-	// Namespaces are off, so the PDP gets the resource type project, as
-	// releases before namespaces sent it.
 	allowed := map[string]bool{
-		"alice server.read server:dagu":     true,
-		"carol stream.read project:default": true,
-		"carol mcp.use server:dagu":         true,
+		"alice server.read server:dagu":       true,
+		"carol stream.read namespace:default": true,
+		"carol mcp.use server:dagu":           true,
 	}
 	pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -94,9 +92,10 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	require.NoError(t, err)
 	cfg := externalAuthzServerConfig(keysFile, pdp.URL)
 	cfg.Server.SSE.HeartbeatInterval = 50 * time.Millisecond
-	srv, err := NewServer(ServerConfig{Context: ctx, Config: cfg}, WithListener(listener),
+	srv, err := NewServer(namespaceSetup(t, ctx, cfg, Stores{}), WithListener(listener),
 		WithLicenseManager(license.NewTestManager(license.FeatureSSO, license.FeatureRBAC)))
 	require.NoError(t, err)
+	parseSharedSpec(t, srv)
 	serveDone := make(chan error, 1)
 	go func() {
 		serveDone <- srv.Serve(ctx)
@@ -178,7 +177,7 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 	defer func() { _ = stream.Body.Close() }()
 	require.Equal(t, http.StatusOK, stream.StatusCode)
 	mu.Lock()
-	delete(allowed, "carol stream.read project:default")
+	delete(allowed, "carol stream.read namespace:default")
 	mu.Unlock()
 	closed := make(chan error, 1)
 	go func() {
@@ -195,6 +194,6 @@ func TestServerExternalAuthzGatesSurfaces(t *testing.T) {
 
 func TestServerExternalAuthzFailsAtStart(t *testing.T) {
 	cfg := externalAuthzServerConfig(filepath.Join(t.TempDir(), "missing.pem"), "http://127.0.0.1:1")
-	_, err := NewServer(ServerConfig{Context: context.Background(), Config: cfg})
+	_, err := NewServer(namespaceSetup(t, context.Background(), cfg, Stores{}))
 	require.ErrorContains(t, err, "auth.external.token.public_keys_file")
 }

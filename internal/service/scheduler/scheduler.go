@@ -102,6 +102,7 @@ type Scheduler struct {
 	dagRunRepository    *persis.DAGRunRepository
 	queueStore          queuedomain.QueueStore
 	procRepository      processRepository
+	workerCertificates  persis.WorkerCertificateStore
 	config              *config.Config
 	lease               atomic.Pointer[lockLease] // Renews dirLock while this instance is active
 	lockLost            atomic.Pointer[error]
@@ -169,13 +170,14 @@ type Scheduler struct {
 	// events records the run events of the scheduler's namespace; nil when
 	// the event store is off.
 	events *eventstore.Service
-	// units runs the other namespaces' units; nil while namespaces are off.
+	// units runs the other namespaces' units; nil in a unit and without
+	// Dependencies.Namespaces.
 	units *namespaceUnits
 	// serverQueues admits the runs of every namespace to the queues defined
-	// in config.yaml; nil while namespaces are off, and in a unit.
+	// in config.yaml; nil in a unit and without Dependencies.ServerQueues.
 	serverQueues *serverQueues
 	// sharedQueues holds the queues defined in config.yaml, which every
-	// namespace shares; nil while namespaces are off.
+	// namespace shares; nil without Dependencies.ServerQueues.
 	sharedQueues *store.ServerQueueStore
 	// stopRetries, in a unit, closes when the units stop, which ends the
 	// retries of a unit that is still starting.
@@ -215,7 +217,9 @@ type Dependencies struct {
 	DAGRunLeaseStore     dispatch.DAGRunLeaseStore
 	DispatchTaskStore    dispatch.DispatchTaskStore
 	WorkerHeartbeatStore dispatch.WorkerHeartbeatStore
-	WorkerStaleAfter     time.Duration
+	// WorkerCertificates tells the workers in removal. It may be nil.
+	WorkerCertificates persis.WorkerCertificateStore
+	WorkerStaleAfter   time.Duration
 	// LeaseStaleAfter overrides how long a distributed run lease counts toward
 	// queue concurrency after its last heartbeat. Zero keeps the default.
 	LeaseStaleAfter   time.Duration
@@ -251,10 +255,10 @@ type Dependencies struct {
 	// Nodes reads the node a queued run is bound to, so a run bound to a
 	// worker node goes to that worker. Nil binds no queued run to a worker.
 	Nodes runtime.NodeSelector
-	// Namespaces, while namespaces are on, holds the stores of every registered
-	// namespace. The other dependencies are the default namespace's; the
-	// scheduler also schedules each other namespace, from the dependencies
-	// OpenNamespace returns for it. Nil schedules the default namespace alone.
+	// Namespaces holds the stores of every registered namespace. The other
+	// dependencies are the default namespace's; the scheduler also schedules
+	// each other namespace, from the dependencies OpenNamespace returns for it.
+	// Nil schedules the default namespace alone.
 	Namespaces    *persisfile.NamespaceStoreCache
 	OpenNamespace func(ctx context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (Dependencies, error)
 	// LibraryDAG reports whether a DAG file is a library DAG, which no
@@ -264,8 +268,8 @@ type Dependencies struct {
 	// namespace with no DAG directory is scheduled while such a file exists.
 	// Nil records none.
 	InPlace namespace.InPlaceRecords
-	// ServerQueues, while namespaces are on, holds the queues defined in
-	// config.yaml, whose runs the scheduler admits for every namespace.
+	// ServerQueues holds the queues defined in config.yaml, whose runs the
+	// scheduler admits for every namespace.
 	ServerQueues *store.ServerQueueStore
 }
 
@@ -318,7 +322,7 @@ func New(cfg *config.Config, deps Dependencies) (*Scheduler, error) {
 func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, error) {
 	var profileResolver DAGProfileResolver
 	if deps.DAGSettingsStore != nil {
-		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore, cfg.NamespacesEnabled)
+		profileResolver = NewDAGProfileResolver(deps.DAGSettingsStore, deps.ProfileStore)
 	}
 	scheduler, err := newScheduler(
 		cfg,
@@ -359,6 +363,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.namespaceName(), sc.displayName)
 		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.namespaceID, scheduler.namespaceName())
 		scheduler.restartScanner.events = deps.EventService
+		scheduler.retryScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
 			scheduler.restartScanner.followed = scheduler.backfills.OpenDAGs
@@ -376,6 +381,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 	scheduler.queueProcessor.dispatchAdmissionStore = dispatchAdmissionStoreFromTaskStore(deps.DispatchTaskStore)
 	scheduler.queueProcessor.dispatchScope = dispatch.NamespaceScope{ID: sc.namespaceID}
 	scheduler.queueProcessor.workerHeartbeatStore = deps.WorkerHeartbeatStore
+	scheduler.workerCertificates = deps.WorkerCertificates
 	if deps.WorkerStaleAfter != 0 {
 		scheduler.queueProcessor.workerStaleAfter = deps.WorkerStaleAfter
 	}
@@ -454,7 +460,6 @@ func newScheduler(
 		cfg.DefaultExecMode,
 		sc.baseConfig,
 		WithDAGExecutorProfileResolver(profileResolver),
-		WithDAGExecutorWorkspaceBaseConfigDir(sc.workspaceBaseConfigDir),
 		withDAGExecutorBaseConfigFallback(sc.baseConfigFallback),
 	)
 	healthServer := NewHealthServer(cfg.Scheduler.Port)
@@ -462,6 +467,9 @@ func newScheduler(
 	// Resolve IsSuspended once at construction time.
 	eventCh := er.Events()
 	isSuspended := newSuspensionChecker(pauseStore, dagRepository.IsSuspended)
+	suspensionSnapshot := newSuspensionSnapshot(pauseStore, func(ctx context.Context) (IsSuspendedFunc, error) {
+		return dagRepository.SuspensionSnapshot(ctx)
+	})
 	isDisabled := newDisabledChecker(sc.dagLoadOptions())
 	processor := NewQueueProcessor(
 		queueStore,
@@ -495,7 +503,6 @@ func newScheduler(
 				sc.logDir,
 				sc.artifactDir,
 				sc.baseConfig,
-				sc.workspaceBaseConfigDir,
 				sc.dagsDir,
 				entry.DefinitionID,
 				dag,
@@ -558,6 +565,7 @@ func newScheduler(
 			}
 			return 0
 		},
+		SuspensionSnapshot: suspensionSnapshot,
 	})
 
 	// The restart decision follows from the latest run, whatever its day. A
@@ -1108,6 +1116,10 @@ func (s *Scheduler) startUnit(ctx context.Context, wg *sync.WaitGroup, state *st
 	})
 
 	wg.Go(func() {
+		s.startResumeWatcher(ctx)
+	})
+
+	wg.Go(func() {
 		s.startRetentionSweeper(ctx)
 	})
 
@@ -1361,7 +1373,7 @@ func hasGlobalQueue(cfg *config.Config, sc scope) HasGlobalQueueFunc {
 		if !cfg.Queues.Enabled || len(cfg.Queues.Config) == 0 {
 			return false, nil
 		}
-		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.workspaceBaseConfigDir, sc.dagsDir)
+		resolved, err := rehydrateExecutionDAG(ctx, dag, params, sc.baseConfig, sc.dagsDir)
 		if err != nil {
 			return false, fmt.Errorf("resolve the queue of the run: %w", err)
 		}
@@ -1686,7 +1698,6 @@ func (s *Scheduler) enqueueFileRun(ctx context.Context, entry DAGEntry, runID, p
 		s.scope.logDir,
 		s.scope.artifactDir,
 		s.scope.baseConfig,
-		s.scope.workspaceBaseConfigDir,
 		s.scope.dagsDir,
 		entry.DefinitionID,
 		entry.DAG,

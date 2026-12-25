@@ -33,7 +33,7 @@ use super::streams::{GENERATION_HEADER, StreamRequest};
 use crate::i18n::tf;
 
 /// The routes under the API path whose answers a page saves: the scheduler,
-/// step, and all-step logs of a run and of a sub-run.
+/// step, and all-step logs and the artifacts of a run and of a sub-run.
 const DOWNLOAD_ROUTES: &[&str] = &[
     "/dag-runs/*/*/log/download",
     "/dag-runs/*/*/steps/log/download",
@@ -43,6 +43,8 @@ const DOWNLOAD_ROUTES: &[&str] = &[
     "/dag-runs/*/*/sub-dag-runs/*/steps/log/download",
     "/dag-runs/*/*/sub-dag-runs/*/steps/*/log/download",
     "/dag-runs/*/*/sub-dag-runs/*/steps/*/foreach/*/steps/*/log/download",
+    "/dag-runs/*/*/artifacts/download",
+    "/dag-runs/*/*/sub-dag-runs/*/artifacts/download",
 ];
 /// The header of save_file that names the file, percent-encoded.
 const FILE_NAME_HEADER: &str = "dagu-file-name";
@@ -64,7 +66,7 @@ pub(super) enum Saved {
     Cancelled,
 }
 
-/// Saves the response to a GET of url, a log download on the window's
+/// Saves the response to a GET of url, a download route on the window's
 /// origin, in a file that the user picks. The dialog suggests the name that
 /// the response gives, else filename. A refusal fails with the message of
 /// the server, and a failure leaves no file.
@@ -237,7 +239,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn download_routes_are_the_log_downloads() {
+    fn download_routes_are_the_log_and_artifact_downloads() {
         let allowed = |path: &str| policy::is_api_route(path, "/api/v1", DOWNLOAD_ROUTES);
 
         for path in [
@@ -249,12 +251,14 @@ mod tests {
             "/api/v1/dag-runs/etl/r1/sub-dag-runs/s1/steps/log/download",
             "/api/v1/dag-runs/etl/r1/sub-dag-runs/s1/steps/load/log/download",
             "/api/v1/dag-runs/etl/r1/sub-dag-runs/s1/steps/each/foreach/0/steps/load/log/download",
+            "/api/v1/dag-runs/etl/r1/artifacts/download",
+            "/api/v1/dag-runs/etl/r1/sub-dag-runs/s1/artifacts/download",
         ] {
             assert!(allowed(path), "{path}");
         }
         for path in [
             "/api/v1/dags/etl/spec",
-            "/api/v1/dag-runs/etl/r1/artifacts/download",
+            "/api/v1/dag-runs/etl/r1/artifacts/preview",
             "/api/v1/dag-runs/etl/r1/log/download/more",
             "/api/v1/dag-runs/etl//log/download",
             "/api/v1/skills-download",

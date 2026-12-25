@@ -13,6 +13,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -36,9 +37,6 @@ type Poller struct {
 	// removal is canceled once a coordinator refused the worker's
 	// certificate as revoked; nil is never canceled.
 	removal context.Context
-	// namespaces is set for a worker with namespaces on: it claims the tasks
-	// of every namespace, from coordinators that serve every namespace.
-	namespaces bool
 }
 
 // NewPoller creates a new poller instance
@@ -206,6 +204,12 @@ func isRetryableTaskClaimAckError(err error) bool {
 	return code == codes.Unavailable || code == codes.DeadlineExceeded
 }
 
+// connectionConsumers returns the connection consumers that a worker runs. The
+// coordinator gives a worker no run that needs another.
+func connectionConsumers() []string {
+	return append(spec.SupportedConnectionConsumers(), connection.ConsumerIdentity)
+}
+
 // pollForTask polls the coordinator for a task with retry on failure
 func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*coordinatorv1.Task, error) {
 	pollerID := uuid.New().String()
@@ -220,8 +224,10 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		// The remote task handler asks the coordinator for connection
 		// tokens, for each consumer the DAG loader recognizes.
 		ConnectionTokens:    true,
-		ConnectionConsumers: spec.SupportedConnectionConsumers(),
-		Namespaces:          p.namespaces,
+		ConnectionConsumers: connectionConsumers(),
+		// The worker claims the tasks of every namespace, from coordinators
+		// that serve every namespace.
+		Namespaces: true,
 	}
 
 	// Use coordinator client's Poll method which handles retries and failover

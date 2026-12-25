@@ -39,10 +39,10 @@ const useSWRQuery = createQueryHook(client, prefix);
 const useSWRImmutable = createImmutableHook(client, prefix);
 const useSWRInfinite = createInfiniteHook(client, prefix);
 
-// While namespaces are on, each request of an operation that takes namespace
-// names the namespace of the page, unless it names one itself. The namespace
-// is part of the init, so the SWR key of a query holds it too, and a page
-// of another namespace reads its own entry of the cache.
+// Each request of an operation that takes namespace names the namespace of
+// the page, unless it names one itself. The namespace is part of the init,
+// so the SWR key of a query holds it too, and a page of another namespace
+// reads its own entry of the cache.
 
 function useNamespaceInit<Init>(path: unknown, init: Init): Init {
   const namespace = useRequestNamespace();

@@ -17,8 +17,8 @@ const notifications = {
   permission: 'allowed',
   settings: 'System Settings',
   muted: [] as string[],
-  mutedWorkflows: [] as string[],
-  mutedWorkspaces: [] as string[],
+  mutedWorkflows: [] as { namespace: string; name: string }[],
+  mutedNamespaces: [] as string[],
   updates: true,
 };
 
@@ -444,15 +444,18 @@ test('settings turns off the notices of one status @webkit', async ({
   await expect(page.getByRole('checkbox', { name: /^Updates/ })).toBeChecked();
 });
 
-// Each muted workflow and workspace has an Unmute button. From the
-// keyboard, the focus moves on to the next one, or to the list's heading
-// once it is empty. The notifications reach the page after the view, so
-// they come late here.
-test('settings unmutes a muted workflow or workspace @webkit', async ({
+// Each muted workflow and namespace has an Unmute button, and a workflow
+// names its namespace. From the keyboard, the focus moves on to the next
+// one, or to the list's heading once it is empty. The notifications reach
+// the page after the view, so they come late here.
+test('settings unmutes a muted workflow or namespace @webkit', async ({
   page,
 }) => {
   const saved: unknown[] = [];
-  const muted = { workflow: ['etl'], workspace: ['ops'] };
+  const muted = {
+    workflow: [{ namespace: 'data', name: 'etl' }],
+    namespace: ['ops'],
+  };
   await openPanel(
     page,
     'settings',
@@ -463,14 +466,20 @@ test('settings unmutes a muted workflow or workspace @webkit', async ({
         kind: keyof typeof muted;
         name: string;
       };
-      muted[kind] = muted[kind].filter((listed) => listed !== name);
+      if (kind === 'workflow') {
+        muted.workflow = muted.workflow.filter(
+          (listed) => listed.name !== name
+        );
+      } else {
+        muted.namespace = muted.namespace.filter((listed) => listed !== name);
+      }
       return null;
     },
     async () => {
       const read = {
         ...notifications,
         mutedWorkflows: muted.workflow,
-        mutedWorkspaces: muted.workspace,
+        mutedNamespaces: muted.namespace,
       };
       await new Promise((resolve) => setTimeout(resolve, 300));
       return read;
@@ -479,10 +488,13 @@ test('settings unmutes a muted workflow or workspace @webkit', async ({
   const hint = page.locator('#muted-hint');
   await expect(hint).toHaveText(messages.messages['notifications.mutedHint']);
 
-  await page.getByRole('button', { name: 'Unmute etl' }).focus();
+  await expect(page.getByText('Workflow in data')).toBeVisible();
+  await page.getByRole('button', { name: 'Unmute etl (data)' }).focus();
   await page.keyboard.press('Enter');
 
-  await expect(page.getByRole('button', { name: 'Unmute etl' })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Unmute etl (data)' })
+  ).toHaveCount(0);
   const ops = page.getByRole('button', { name: 'Unmute ops' });
   await expect(ops).toBeFocused();
 
@@ -491,8 +503,11 @@ test('settings unmutes a muted workflow or workspace @webkit', async ({
   await expect(hint).toHaveText(messages.messages['notifications.mutedNone']);
   await expect(page.getByRole('heading', { name: 'Muted' })).toBeFocused();
   expect(saved).toEqual([
-    { source: { kind: 'workflow', name: 'etl' }, muted: false },
-    { source: { kind: 'workspace', name: 'ops' }, muted: false },
+    {
+      source: { kind: 'workflow', namespace: 'data', name: 'etl' },
+      muted: false,
+    },
+    { source: { kind: 'namespace', name: 'ops' }, muted: false },
   ]);
 });
 

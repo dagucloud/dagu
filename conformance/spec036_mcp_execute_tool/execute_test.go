@@ -216,6 +216,21 @@ func TestExecuteInputErrorsAreStructured(t *testing.T) {
 			field:     "dagRunId",
 		},
 		{
+			name:      "retry rejects attemptId",
+			arguments: map[string]any{"action": "retry", "name": "etl", "dagRunId": "run-1", "stepName": "load", "attemptId": "att-1"},
+			field:     "attemptId",
+		},
+		{
+			name:      "retry with failureId requires stepName",
+			arguments: map[string]any{"action": "retry", "name": "etl", "dagRunId": "run-1", "failureId": "f-1"},
+			field:     "stepName",
+		},
+		{
+			name:      "retry with bypassPreconditions requires stepName",
+			arguments: map[string]any{"action": "retry", "name": "etl", "dagRunId": "run-1", "bypassPreconditions": true},
+			field:     "stepName",
+		},
+		{
 			name:      "wait timeout requires wait",
 			arguments: map[string]any{"action": "start", "name": "etl", "waitTimeoutSeconds": 10},
 			field:     "waitTimeoutSeconds",
@@ -503,6 +518,74 @@ func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 	// finishes the child. Waiting for the parent keeps that process inside the
 	// test's home.
 	server.WaitForDAGRunStatus(t, parentName, dagRunID, api.StatusSuccess)
+}
+
+// A failed step is retried in the attempt that still runs another branch, and a
+// request for a settled failure never starts a new attempt. A step whose result
+// a later step used is refused with the name of that step.
+func TestExecuteRetryInRunningRun(t *testing.T) {
+	t.Parallel()
+	const name = "retry_running"
+	server := mcptest.NewServer(t)
+	dir := t.TempDir()
+	fixed, finish := filepath.Join(dir, "fixed"), filepath.Join(dir, "finish")
+	release := func(path string) { require.NoError(t, os.WriteFile(path, nil, 0600)) }
+	server.CreateDAG(t, name, fmt.Sprintf(`type: graph
+steps:
+  - name: load
+    run: %q
+  - name: hold
+    run: %q
+  - name: optional
+    run: exit 1
+    continue_on: failed
+  - name: report
+    run: echo report
+    depends: [optional]
+`,
+		test.ForOS(
+			"test -f "+test.PosixQuote(fixed),
+			"if (-not (Test-Path -LiteralPath "+test.PowerShellQuote(fixed)+")) { exit 1 }",
+		),
+		test.ForOS(
+			"while [ ! -f "+test.PosixQuote(finish)+" ]; do sleep 0.05; done",
+			"while (-not (Test-Path -LiteralPath "+test.PowerShellQuote(finish)+")) { Start-Sleep -Milliseconds 50 }",
+		),
+	))
+	runID := server.StartDAG(t, name)
+	defer release(finish)
+	session := server.Connect(t, "")
+
+	var run map[string]any
+	var failureID string
+	require.Eventually(t, func() bool {
+		run = readRun(t, session, name, runID, "")
+		failureID, _ = readStep(t, run, "load")["failureId"].(string)
+		return failureID != "" && readStep(t, run, "report")["statusLabel"] == "succeeded"
+	}, 20*time.Second, 100*time.Millisecond)
+	attemptID := requireAttemptID(t, run)
+	require.NotContains(t, readStep(t, run, "load"), "retryRefusal")
+	require.Contains(t, readStep(t, run, "optional")["retryRefusal"], `"report"`)
+
+	used := callExecute(t, session, map[string]any{"action": "retry", "name": name, "dagRunId": runID, "stepName": "optional"})
+	requireExecuteError(t, used, "conflict", "")
+	require.Contains(t, mcptest.StructuredMap(t, used)["message"], `"report"`)
+
+	args := map[string]any{
+		"action": "retry", "name": name, "dagRunId": runID, "stepName": "load", "failureId": "stale",
+	}
+	requireExecuteError(t, callExecute(t, session, args), "conflict", "")
+
+	release(fixed)
+	args["failureId"] = failureID
+	result := callExecute(t, session, args)
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	requireExecuteError(t, callExecute(t, session, args), "conflict", "")
+
+	release(finish)
+	server.WaitForDAGRunStatus(t, name, runID, api.StatusPartialSuccess)
+	requireExecuteError(t, callExecute(t, session, args), "conflict", "")
+	require.Equal(t, attemptID, requireAttemptID(t, readRun(t, session, name, runID, "")))
 }
 
 func TestExecuteNestedRetry(t *testing.T) {

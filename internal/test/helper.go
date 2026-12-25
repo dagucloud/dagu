@@ -398,26 +398,13 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 	// state of a namespace other than the default one; see
 	// config.Config.NamespacePaths.
 	cfg.Paths.Explicit = config.ExplicitPaths{
-		LogDir:          cfg.Paths.LogDir != "",
-		ArtifactDir:     cfg.Paths.ArtifactDir != "",
-		DAGRunsDir:      cfg.Paths.DAGRunsDir != "",
-		DAGRunWorkDir:   cfg.Paths.DAGRunWorkDir != "",
-		QueueDir:        cfg.Paths.QueueDir != "",
-		SuspendFlagsDir: cfg.Paths.SuspendFlagsDir != "",
-		ProcDir:         cfg.Paths.ProcDir != "",
+		LogDir: true, ArtifactDir: true, DAGRunsDir: true, DAGRunWorkDir: true,
+		QueueDir: true, SuspendFlagsDir: true, ProcDir: true,
 	}
-	if cfg.NamespacesEnabled {
-		// The config file that subprocesses read sets each of these paths,
-		// which places the default namespace's state under them.
-		cfg.Paths.Explicit = config.ExplicitPaths{
-			LogDir: true, ArtifactDir: true, DAGRunsDir: true, DAGRunWorkDir: true,
-			QueueDir: true, SuspendFlagsDir: true, ProcDir: true,
-		}
-		// A first start migrates the data directory before any service
-		// registers. Services that a test starts in-process skip that step,
-		// and a command would take them for v2 ones and wait.
-		require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Run(ctx))
-	}
+	// A first start migrates the data directory before any service
+	// registers. Services that a test starts in-process skip that step, and
+	// a command would take them for v2 ones and wait.
+	require.NoError(t, migration.New(cfg, file.NewServiceRegistry(cfg), noLiveRuns).Run(ctx))
 
 	ctx = config.WithConfig(ctx, cfg)
 	// The rest writes only under this test's home.
@@ -431,27 +418,21 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		require.NoError(t, err)
 		require.NoError(t, baseConfigStore.Initialize())
 	}
+	// The default namespace's stores add no example DAGs to the test's DAG
+	// directory, as its run processes do not.
+	cfg.Core.SkipExamples = true
 
-	dagRepository, err := file.NewDAGRepository(cfg, file.WithDAGSkipExamples(true))
-	require.NoError(t, err)
-	dagRunRepository := file.NewDAGRunRepository(cfg)
-	artifactRepository := file.NewArtifactRepository(cfg)
-	procRepository := newProcRepository(cfg)
 	backend := file.NewBackend(cfg.Paths)
-	var queueStore queue.QueueStore = store.NewQueueStore(backend.Collection(persis.CollectionQueue))
-	var stateStore dagrun.StateStore = store.NewDAGStateStore(backend.Collection(persis.CollectionDAGState))
 	serviceMonitor := file.NewServiceRegistry(cfg)
-	if cfg.NamespacesEnabled {
-		// The default namespace's stores open on its own paths, as in the
-		// subprocesses.
-		stores, err := file.NewNamespaceStores(ctx, cfg, file.NewServerStores(cfg),
-			namespace.Namespace{Name: namespace.DefaultName}, file.NamespaceStoreOptions{})
-		require.NoError(t, err)
-		dagRepository, err = stores.OpenDAGRepository(file.WithDAGSkipExamples(true))
-		require.NoError(t, err)
-		dagRunRepository, artifactRepository = stores.DAGRunRepository, stores.ArtifactRepository
-		procRepository, queueStore, stateStore = stores.ProcRepository, stores.QueueStore, stores.StateStore
-	}
+	// The default namespace's stores open on its own paths, as in the
+	// subprocesses.
+	stores, err := file.NewNamespaceStores(ctx, cfg, file.NewServerStores(cfg),
+		namespace.Namespace{Name: namespace.DefaultName}, file.NamespaceStoreOptions{})
+	require.NoError(t, err)
+	dagRepository, err := stores.OpenDAGRepository(file.WithDAGSkipExamples(true))
+	require.NoError(t, err)
+	dagRunRepository, artifactRepository := stores.DAGRunRepository, stores.ArtifactRepository
+	procRepository, queueStore, stateStore := stores.ProcRepository, stores.QueueStore, stores.StateStore
 	workerHeartbeatStore := store.NewWorkerHeartbeatStore(backend.Collection(persis.CollectionWorkerHeartbeats))
 	leaseCollection := backend.Collection(persis.CollectionDAGRunLeases)
 	activeRunCollection := backend.Collection(persis.CollectionActiveDistributedRuns)
@@ -493,6 +474,7 @@ func Setup(t *testing.T, opts ...HelperOption) Helper {
 		StaleHeartbeatThreshold:   options.StaleHeartbeatThreshold,
 		StaleLeaseThreshold:       options.StaleLeaseThreshold,
 		WorkerWaitTimeout:         options.WorkerWaitTimeout,
+		NamespacePaths:            stores.Paths,
 
 		tmpDir: tmpDir,
 	}
@@ -537,9 +519,9 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 	if cfg.Core.TZ != "" {
 		configData["tz"] = cfg.Core.TZ
 	}
-	if cfg.NamespacesEnabled {
-		// A subprocess must serve namespaces as its parent does.
-		configData["experimental_namespaces"] = true
+	if cfg.Identity.CloudURL != "" {
+		// No process that a test starts reaches the real Dagu Cloud.
+		configData["license"] = map[string]any{"cloud_url": cfg.Identity.CloudURL}
 	}
 
 	paths := map[string]any{
@@ -551,6 +533,7 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		"admin_logs_dir":       cfg.Paths.AdminLogsDir,
 		"event_store_dir":      cfg.Paths.EventStoreDir,
 		"base_config":          cfg.Paths.BaseConfig,
+		"calendars_dir":        cfg.Paths.CalendarsDir,
 		"dag_runs_dir":         cfg.Paths.DAGRunsDir,
 		"dag_run_work_dir":     cfg.Paths.DAGRunWorkDir,
 		"queue_dir":            cfg.Paths.QueueDir,
@@ -560,10 +543,7 @@ func writeHelperConfigFile(t *testing.T, cfg *config.Config, configPath string) 
 		"executable":           cfg.Paths.Executable,
 	}
 	configData["paths"] = paths
-	if cfg.NamespacesEnabled {
-		configData["experimental_namespaces"] = true
-		paths["namespaces_dir"] = cfg.Paths.NamespacesDir
-	}
+	paths["namespaces_dir"] = cfg.Paths.NamespacesDir
 	if cfg.Paths.AltDAGsDir != "" {
 		// A subprocess finds the library DAGs its parent finds.
 		paths["alt_dags_dir"] = cfg.Paths.AltDAGsDir
@@ -728,6 +708,9 @@ type Helper struct {
 	StaleHeartbeatThreshold   time.Duration
 	StaleLeaseThreshold       time.Duration
 	WorkerWaitTimeout         time.Duration
+	// NamespacePaths are the directories of the default namespace, where the
+	// helper's stores keep its runs, logs, and artifacts.
+	NamespacePaths config.NamespacePaths
 
 	beforeServe []func(Helper)
 	tmpDir      string
@@ -768,7 +751,6 @@ func (h Helper) DAG(t *testing.T, yamlContent string) DAG {
 	if h.Config.Paths.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfig(h.Config.Paths.BaseConfig))
 	}
-	loadOpts = append(loadOpts, spec.WithWorkspaceBaseConfigDir(h.Config.WorkspaceBaseConfigDir()))
 	dag, err := spec.Load(h.Context, testFile, loadOpts...)
 	require.NoError(t, err, "failed to load test DAG")
 
@@ -915,8 +897,7 @@ func normalizeTestOutput(s string) string {
 func (d *DAG) ReadOutputs(t *testing.T) map[string]string {
 	t.Helper()
 
-	dagRunsDir := d.Config.Paths.DAGRunsDir
-	dagRunDir := filepath.Join(dagRunsDir, d.Name, "dag-runs")
+	dagRunDir := filepath.Join(d.NamespacePaths.DAGRunsDir, d.Name, "dag-runs")
 
 	var outputsPath string
 	_ = filepath.Walk(dagRunDir, func(path string, info os.FileInfo, err error) error {
@@ -978,8 +959,8 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	}
 	helper.dagRunID = dagRunID
 
-	logDir := d.Config.Paths.LogDir
-	logFile := filepath.Join(d.Config.Paths.LogDir, dagRunID+".log")
+	logDir := d.NamespacePaths.LogDir
+	logFile := filepath.Join(logDir, dagRunID+".log")
 	root := ir.NewDAGRunRef(d.Name, dagRunID)
 
 	if helper.opts.RunStateStore == nil {
@@ -989,8 +970,8 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 	helper.opts.RootDAGRun = root
 	helper.opts.PeerConfig = d.Config.Core.Peer
 	helper.opts.DefaultExecMode = d.Config.DefaultExecMode
-	helper.opts.DAGRunLogDir = d.Config.Paths.LogDir
-	helper.opts.DAGRunArtifactDir = d.Config.Paths.ArtifactDir
+	helper.opts.DAGRunLogDir = logDir
+	helper.opts.DAGRunArtifactDir = d.NamespacePaths.ArtifactDir
 	if helper.opts.SubWorkflowRunnerFactory == nil {
 		helper.opts.SubWorkflowRunnerFactory = coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
 			DAGRunMgr:          d.DAGRunMgr,
@@ -1006,8 +987,8 @@ func (d *DAG) Agent(opts ...AgentOption) *Agent {
 			WorkspaceBundleDir: workspacebundle.StoreDir(d.Config.Paths.DataDir),
 			DefaultExecMode:    d.Config.DefaultExecMode,
 			WorkerID:           "local",
-			DAGRunLogDir:       d.Config.Paths.LogDir,
-			DAGRunArtifactDir:  d.Config.Paths.ArtifactDir,
+			DAGRunLogDir:       logDir,
+			DAGRunArtifactDir:  d.NamespacePaths.ArtifactDir,
 		})
 	}
 
