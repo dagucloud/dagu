@@ -591,7 +591,7 @@ func findNode(status *ir.DAGRunStatus, step string) (*ir.Node, error) {
 
 func hasWaitingNodes(nodes []*ir.Node) bool {
 	for _, node := range nodes {
-		if node.Status == ir.NodeWaiting {
+		if node.Status.IsWaiting() {
 			return true
 		}
 	}

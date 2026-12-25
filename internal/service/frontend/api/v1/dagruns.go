@@ -1484,7 +1484,13 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 		}, nil
 	}
 
-	newStatus := nodeStatusMapping[request.Body.Status]
+	newStatus, ok := nodeStatusMapping[request.Body.Status]
+	if !ok {
+		return &api.UpdateDAGRunStepStatus400JSONResponse{
+			Code:    api.ErrorCodeBadRequest,
+			Message: stepStatusNotSettableMessage,
+		}, nil
+	}
 	if request.Body.Outputs != nil && newStatus != ir.NodeSucceeded {
 		return &api.UpdateDAGRunStepStatus400JSONResponse{
 			Code:    api.ErrorCodeBadRequest,
@@ -3225,7 +3231,13 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 		}, nil
 	}
 
-	newStatus := nodeStatusMapping[request.Body.Status]
+	newStatus, ok := nodeStatusMapping[request.Body.Status]
+	if !ok {
+		return &api.UpdateSubDAGRunStepStatus400JSONResponse{
+			Code:    api.ErrorCodeBadRequest,
+			Message: stepStatusNotSettableMessage,
+		}, nil
+	}
 	if request.Body.Outputs != nil && newStatus != ir.NodeSucceeded {
 		return &api.UpdateSubDAGRunStepStatus400JSONResponse{
 			Code:    api.ErrorCodeBadRequest,
@@ -3281,6 +3293,7 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 	return &api.UpdateSubDAGRunStepStatus200Response{}, nil
 }
 
+// nodeStatusMapping holds the statuses that a person can give a step.
 var nodeStatusMapping = map[api.NodeStatus]ir.NodeStatus{
 	api.NodeStatusNotStarted:     ir.NodeNotStarted,
 	api.NodeStatusRunning:        ir.NodeRunning,
@@ -3325,6 +3338,8 @@ func abortedSteps(nodes []*ir.Node) []string {
 	}
 	return names
 }
+
+const stepStatusNotSettableMessage = "a step gets this status only when it is put on hold"
 
 const stepOutputsNeedSuccessMessage = "outputs can be set only when a step is marked successful"
 
@@ -3395,7 +3410,7 @@ func deriveManualDAGRunStatus(nodes []*ir.Node, fallback ir.Status) ir.Status {
 			hasRunning = true
 		case ir.NodeRetrying:
 			hasRetrying = true
-		case ir.NodeWaiting:
+		case ir.NodeWaiting, ir.NodeOnHold:
 			hasWaiting = true
 		case ir.NodeRejected:
 			hasRejected = true
@@ -5212,7 +5227,7 @@ func findStepByName(nodes []*ir.Node, stepName string) int {
 
 func hasWaitingSteps(nodes []*ir.Node) bool {
 	for _, n := range nodes {
-		if n.Status == ir.NodeWaiting {
+		if n.Status.IsWaiting() {
 			return true
 		}
 	}

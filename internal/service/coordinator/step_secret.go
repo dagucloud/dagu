@@ -113,7 +113,7 @@ func attemptMayFetchSecret(s ir.Status) bool {
 // as its attempt can. An unknown status is final.
 func nodeMayFetchSecret(s ir.NodeStatus) bool {
 	switch s {
-	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
 		return true
 	case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped,
 		ir.NodePartiallySucceeded, ir.NodeRejected:

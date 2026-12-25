@@ -323,7 +323,7 @@ func endStatus(steps []endedStep, run runFacts) ir.Status {
 			tolerated = tolerated || (step.continues && !step.markedSuccess)
 		case ir.NodeAborted:
 			aborted = true
-		case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeSkipped, ir.NodeWaiting, ir.NodeRejected:
+		case ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying, ir.NodeSkipped, ir.NodeWaiting, ir.NodeOnHold, ir.NodeRejected:
 			// A skipped step alone is no success, and the others do not end a run.
 		}
 	}

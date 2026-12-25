@@ -20,6 +20,7 @@
         --dagu-success: var(--color-text-success, light-dark(#067647, #75e0a7));
         --dagu-danger: var(--color-text-danger, light-dark(#b42318, #fda29b));
         --dagu-warning: var(--color-text-warning, light-dark(#b54708, #fec84b));
+        --dagu-hold: light-dark(#eec200, #ffe83d);
         --dagu-font: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
         --dagu-mono: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
       }
@@ -250,6 +251,10 @@
         background: var(--dagu-warning);
       }
 
+      .dot.hold {
+        background: var(--dagu-hold);
+      }
+
       .dot.info {
         background: var(--dagu-accent);
       }
@@ -476,18 +481,20 @@
           if (value.includes("fail") || value.includes("abort") || value.includes("reject")) return "danger";
           if (value.includes("running") || value.includes("retry")) return "info";
           if (value.includes("queue") || value.includes("wait")) return "warning";
+          if (value.includes("hold")) return "hold";
           return "";
         }
 
-        // A step needs attention when it failed, runs, or waits for a person.
+        // A step needs attention when it failed, runs, waits for a person, or is
+        // on hold.
         function needsAttention(label) {
-          return ["danger", "info", "warning"].includes(statusClass(label));
+          return ["danger", "info", "warning", "hold"].includes(statusClass(label));
         }
 
         // The number of steps in each status, succeeded first, then the
         // statuses that need attention, then the rest.
         function tallies(nodes) {
-          const order = ["success", "danger", "info", "warning", ""];
+          const order = ["success", "danger", "info", "warning", "hold", ""];
           const counts = new Map();
           for (const node of nodes) {
             const label = text(node?.statusLabel, "Unknown");

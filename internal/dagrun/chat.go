@@ -31,7 +31,7 @@ var (
 // ChatWaiting reports whether node is a chat step that waits for a person's
 // message, or an ask_user step that waits for the answer to its question.
 func ChatWaiting(node *ir.Node) bool {
-	return node != nil && node.Step.TalksWithPerson() && node.Status == ir.NodeWaiting && node.Hold == nil && !node.Chat.Ended()
+	return node != nil && node.Step.TalksWithPerson() && node.Status == ir.NodeWaiting && !node.Chat.Ended()
 }
 
 // CheckChatEnd reports why the chat of node cannot end now.
@@ -42,7 +42,7 @@ func CheckChatEnd(node *ir.Node) error {
 // CheckChatSend reports why node cannot take a message now. A step whose
 // chat has ended takes one while it waits for its approval.
 func CheckChatSend(node *ir.Node) error {
-	return checkChatAction(node, node.Status == ir.NodeWaiting && node.Hold == nil)
+	return checkChatAction(node, node.Status == ir.NodeWaiting)
 }
 
 func checkChatAction(node *ir.Node, ready bool) error {
@@ -52,8 +52,6 @@ func checkChatAction(node *ir.Node, ready bool) error {
 	if !ready {
 		state := node.Status.String()
 		switch {
-		case node.Hold != nil:
-			state = "on hold"
 		case node.Chat.Ended():
 			state = "chat ended"
 		case node.Chat.PendingMessage() != nil:

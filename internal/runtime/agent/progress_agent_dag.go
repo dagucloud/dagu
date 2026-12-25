@@ -97,7 +97,7 @@ func (p *AgentDAGProgressDisplay) UpdateNode(node *ir.Node) {
 	case ir.NodeRunning, ir.NodeRetrying, ir.NodeWaiting:
 		p.runningActions[node.Step.Name] = struct{}{}
 	case ir.NodeNotStarted, ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded,
-		ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
+		ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected, ir.NodeOnHold:
 		delete(p.runningActions, node.Step.Name)
 	}
 }

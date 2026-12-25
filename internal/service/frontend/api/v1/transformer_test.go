@@ -928,6 +928,7 @@ func TestToDAGRunDetailsIncludesBuildMetadata(t *testing.T) {
 	assert.Equal(t, "/data/artifact.txt", *(*details.Nodes[0].Step.Outputs)[0].Path)
 }
 
+// Only a hold gives a step the status on_hold, so a person cannot set it.
 func TestNodeStatusMappingIsExhaustive(t *testing.T) {
 	t.Parallel()
 

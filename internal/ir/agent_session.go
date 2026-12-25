@@ -342,7 +342,7 @@ func soleOwner(owners map[string]struct{}) string {
 // repaired, so its session resumes.
 func resumedByRunRetry(node *Node) bool {
 	switch node.Status {
-	case NodeFailed, NodeRetrying, NodeRunning, NodeAborted, NodeRejected, NodeNotStarted, NodeWaiting:
+	case NodeFailed, NodeRetrying, NodeRunning, NodeAborted, NodeRejected, NodeNotStarted, NodeWaiting, NodeOnHold:
 		return true
 	case NodeSucceeded, NodeSkipped, NodePartiallySucceeded:
 		fallthrough

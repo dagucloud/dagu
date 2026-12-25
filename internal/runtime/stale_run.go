@@ -101,7 +101,7 @@ func markActiveStatusFailed(status *ir.DAGRunStatus, reason string, finishedAt t
 			continue
 		}
 		switch node.Status {
-		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
+		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
 			node.Status = ir.NodeFailed
 			node.FinishedAt = finishedAtFormatted
 			node.Error = reason

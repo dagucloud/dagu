@@ -6912,8 +6912,10 @@ export interface components {
             failedStep?: string;
             /** @description Error of the failed step or the run, shortened; set on attention runs */
             error?: string;
-            /** @description First step that waits, on a waiting run; absent when no step does, as while a resume is pending */
+            /** @description First step that waits for a person, or else the first on hold, on a waiting run; absent when there is none, as while a resume is pending */
             waitingStep?: string;
+            /** @description True when waitingStep is on hold: the run waits for no answer, but for a user to release the step */
+            onHold?: boolean;
             /** @description Queue the run runs or waits in; set on active runs */
             queue?: string;
         };
@@ -8826,11 +8828,13 @@ export interface components {
          *     7: "Waiting for manual action"
          *     8: "Rejected"
          *     9: "Retrying"
+         *     10: "On hold until a user releases it"
          *
          * @enum {integer}
          */
         NodeStatus: NodeStatus;
         UpdateStepStatusRequest: {
+            /** @description Status to give the step. 10 (on hold) is refused: the hold endpoint holds a step. */
             status: components["schemas"]["NodeStatus"];
             /** @description Outputs to record as published by the step when it is marked
              *     successful (status 4), by name: its output variable, a declared
@@ -9805,7 +9809,7 @@ export interface components {
             failureId?: string;
             /** @description Why the failed step cannot be retried while the root DAG-run is running, in one sentence. Absent when it can be. */
             retryRefusal?: string;
-            /** @description Set while a user holds the step. A step that waits with it is on hold. One that has not started will be, once the DAG-run reaches it. */
+            /** @description Set while a user holds the step. A step that has not started gets the status on_hold once the DAG-run reaches it. A step that ended on hold keeps this for a retry. */
             hold?: components["schemas"]["StepHold"];
             /** @description Number of successful completions for repeating steps */
             doneCount: number;
@@ -36736,7 +36740,8 @@ export enum NodeStatus {
     PartialSuccess = 6,
     Waiting = 7,
     Rejected = 8,
-    Retrying = 9
+    Retrying = 9,
+    OnHold = 10
 }
 export enum NodeStatusLabel {
     not_started = "not_started",
@@ -36748,7 +36753,8 @@ export enum NodeStatusLabel {
     partially_succeeded = "partially_succeeded",
     waiting = "waiting",
     rejected = "rejected",
-    retrying = "retrying"
+    retrying = "retrying",
+    on_hold = "on_hold"
 }
 export enum SchedulerInstanceStatus {
     active = "active",
