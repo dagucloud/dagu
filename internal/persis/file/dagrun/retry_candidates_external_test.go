@@ -411,6 +411,150 @@ func TestStoreListRetryCandidatesSkipsUnsettledFailure(t *testing.T) {
 	require.Len(t, candidates, 2)
 }
 
+// A dequeue aborts and hides the queued attempt, so the failed attempt
+// before it is the latest visible one with a status again. The status read
+// for a retry gives that attempt none, as the full scan does, or the dequeue
+// would not last, while a later attempt has no status yet as well. A failure
+// after the dequeue is retried. Each case adds attempts after a failed first
+// one: hidden ones aborted by a dequeue, failed ones, and ones with no
+// status. A last attempt with no status then fails, and both reads must
+// find it.
+func TestStoreLatestRetryStatusAroundDequeue(t *testing.T) {
+	t.Parallel()
+
+	const (
+		hidden     = "hidden"
+		failed     = "failed"
+		statusless = "statusless"
+	)
+	cases := map[string]struct {
+		attempts []string
+		listed   bool
+	}{
+		"dequeued":                         {attempts: []string{hidden}},
+		"retried by hand after a dequeue":  {attempts: []string{hidden, statusless}},
+		"dequeued twice, retried by hand":  {attempts: []string{hidden, hidden, statusless}},
+		"failed again after a dequeue":     {attempts: []string{hidden, failed}, listed: true},
+		"retried after a failed retry":     {attempts: []string{hidden, failed, statusless}, listed: true},
+		"retried with no dequeue":          {attempts: []string{statusless}, listed: true},
+		"failed again with no dequeue":     {attempts: []string{failed}, listed: true},
+		"dequeued after a failed retry":    {attempts: []string{failed, hidden, statusless}},
+		"retried by hand after two hidden": {attempts: []string{hidden, failed, hidden, statusless}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			repository := newFileRepository(t.TempDir(), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+			now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+			from := persis.NewUTC(now.Add(-time.Hour))
+			dag := retryCandidateDAG()
+			ref := ir.NewDAGRunRef(dag.Name, "run")
+			first, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now, "run", ir.Failed)
+			require.NoError(t, first.Close(ctx))
+			write := func(attempt dagrun.Attempt, status ir.Status) {
+				runStatus := ir.InitialStatus(dag)
+				runStatus.DAGRunID = "run"
+				runStatus.AttemptID = attempt.ID()
+				runStatus.Status = status
+				require.NoError(t, attempt.Write(ctx, runStatus))
+			}
+			var last dagrun.Attempt
+			for i, kind := range tc.attempts {
+				attempt, err := repository.CreateAttempt(ctx, dag, now, "run", persis.DAGRunCreateAttemptOptions{
+					Retry:     true,
+					AttemptID: fmt.Sprintf("run-retry-%d", i),
+				})
+				require.NoError(t, err)
+				require.NoError(t, attempt.Open(ctx))
+				switch kind {
+				case statusless:
+					last = attempt
+					continue
+				case hidden:
+					write(attempt, ir.Aborted)
+				default:
+					write(attempt, ir.Failed)
+				}
+				require.NoError(t, attempt.Close(ctx))
+				if kind == hidden {
+					require.NoError(t, attempt.Hide(ctx))
+				}
+			}
+
+			want := []string{}
+			if tc.listed {
+				want = []string{"run"}
+			}
+			assert.Equal(t, want, listedRunIDs(t)(repository.ListRetryCandidates(ctx, from)), "full scan")
+			status, err := repository.LatestRetryStatus(ctx, ref, from)
+			require.NoError(t, err)
+			if tc.listed {
+				require.NotNil(t, status)
+				assert.Equal(t, ir.Failed, status.Status)
+			} else {
+				assert.Nil(t, status, "a dequeue leaves the run no automatic retry")
+			}
+			if last == nil {
+				return
+			}
+			write(last, ir.Failed)
+			require.NoError(t, last.Close(ctx))
+			assert.Equal(t, []string{"run"}, listedRunIDs(t)(repository.ListRetryCandidates(ctx, from)), "full scan after the failure")
+			status, err = repository.LatestRetryStatus(ctx, ref, from)
+			require.NoError(t, err)
+			require.NotNil(t, status)
+			assert.Equal(t, last.ID(), status.AttemptID)
+			assert.Equal(t, ir.Failed, status.Status)
+		})
+	}
+}
+
+// The status read for a retry finds no run that is gone or older than the
+// retry window, and no status in a run whose only attempt holds none yet.
+func TestStoreLatestRetryStatusWithoutStatus(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	repository := newFileRepository(baseDir, persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+	from := persis.NewUTC(now.Add(-time.Hour))
+	dag := retryCandidateDAG()
+
+	old, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now.Add(-2*time.Hour), "old-run", ir.Failed)
+	require.NoError(t, old.Close(ctx))
+	gone, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now, "gone-run", ir.Failed)
+	require.NoError(t, gone.Close(ctx))
+	require.NoError(t, repository.RemoveDAGRun(ctx, ir.NewDAGRunRef(dag.Name, "gone-run"), persis.DAGRunRemoveOptions{}))
+	_, err := repository.CreateAttempt(ctx, dag, now, "new-run", persis.DAGRunCreateAttemptOptions{})
+	require.NoError(t, err)
+
+	for _, id := range []string{"old-run", "gone-run", "unknown-run"} {
+		_, err := repository.LatestRetryStatus(ctx, ir.NewDAGRunRef(dag.Name, id), from)
+		assert.ErrorIs(t, err, dagrun.ErrDAGRunIDNotFound, id)
+	}
+	_, err = repository.LatestRetryStatus(ctx, ir.NewDAGRunRef(dag.Name, "new-run"), from)
+	assert.ErrorIs(t, err, dagrun.ErrNoStatusData)
+	status, err := repository.LatestRetryStatus(ctx, ir.NewDAGRunRef(dag.Name, "old-run"), persis.NewUTC(now.Add(-3*time.Hour)))
+	require.NoError(t, err)
+	assert.Equal(t, "old-run", status.DAGRunID)
+}
+
+// listedRunIDs returns the run IDs of a listing that must succeed.
+func listedRunIDs(t *testing.T) func([]*ir.DAGRunStatus, error) []string {
+	return func(candidates []*ir.DAGRunStatus, err error) []string {
+		t.Helper()
+		require.NoError(t, err)
+		ids := []string{}
+		for _, candidate := range candidates {
+			ids = append(ids, candidate.DAGRunID)
+		}
+		return ids
+	}
+}
+
 func retryCandidateDAG() *ir.DAG {
 	return &ir.DAG{
 		Name:     "retry-dag",
