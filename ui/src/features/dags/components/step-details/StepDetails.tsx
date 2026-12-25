@@ -57,11 +57,20 @@ const STEP_FIELD_LABELS: Record<string, string> = {
   timeoutSec: 'Timeout',
 };
 
+/**
+ * Fields that the details do not list: the heading has the name, and
+ * dagSandboxDefault is an answer of the server for the form of the step.
+ */
+const UNLISTED_FIELDS: ReadonlySet<string> = new Set([
+  'name',
+  'dagSandboxDefault',
+]);
+
 export function StepDetails({ step }: { step: Step }) {
   const harnessPrompt = getHarnessStepSummary(step)?.prompt ?? null;
   const fields = React.useMemo(() => {
     const entries = Object.entries(step)
-      .filter(([key]) => key !== 'name')
+      .filter(([key]) => !UNLISTED_FIELDS.has(key))
       .filter(([key, value]) => !isCallExecutor(step, key, value))
       .filter(([, value]) => hasMeaningfulValue(value));
 
