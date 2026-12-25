@@ -150,10 +150,9 @@ Rules:
   run side by side.
 - In a sub DAG-run that waits, these are refused while the root runs if a step
   above it that calls DAGs repeats or has `nodes`, if an agent or a handler
-  called it, or if the root is on a worker: a message and the end of a chat with
-  `409`, the others with `400`. Such a root first gets 5 seconds, from when the
-  sub DAG-run began to wait, to wait too.
-- A sub DAG-run that runs on a worker takes none of these until it waits.
+  called it, or if it or a run above it is on a worker: a message and the end of a
+  chat with `409`, the others with `400`. Its root first gets 5 seconds, from when
+  the sub DAG-run began to wait, to wait too.
 - An answer to a coding agent, and a restart of the session of a waiting step,
   are taken and refused as a message is, also while the run or its root runs. A
   second answer to the same question is refused with `400`, also once the run has

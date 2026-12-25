@@ -168,9 +168,9 @@ Rules:
 again in the attempt that is running, then the steps that its failure blocked.
 Other steps are not touched.
 
-- The step can be in the root run, also when a worker runs it, or in a child run
-  of any depth, also one that has ended. That child run and each run above it must
-  run on the server's host.
+- The step can be in the root run or in a child run of any depth, also when a
+  worker runs it. It can also be in a child run that has ended, unless that run or
+  a run above it, up to the first one that still runs, is on a worker.
 - The step must have failed, and no later step may have used its result. A step
   that `continue_on` lets the run go past has been used once a step after it
   starts.

@@ -309,6 +309,10 @@ No new RPC is needed.
   or one that restarts. It sends a command with each heartbeat until the saved
   status has the answer. Heartbeats come each second, so an answer takes about
   one second, well within the seven that a sender waits.
+- A child run in the process of its caller has no heartbeats of its own. Its
+  commands travel with those of the task that runs the process, and each names the
+  attempt that takes it. The coordinator reads the log of a child run only after a
+  bell. One that restarts gets the next bell of the sender.
 - Answers travel in `ReportStatus`, since they are part of the status. When a
   report fails, the worker cannot tell whether it was saved. It repeats the report
   before it acts on the answer.
@@ -518,10 +522,11 @@ Each step ships alone and removes the code that it replaces.
      - When a worker dies, whoever ends its run also answers and removes the
        commands left in the control log. Their senders may be gone, and they can
        hold the text of a message.
-   - **Child runs that run on a worker.**
-   - **Child runs that wait below a run on a worker,** also when one of the two is
-     on another host. The owner cannot read or change such a child itself, since
-     the coordinator stores it.
+   - **Child runs that run on a worker,** in the process of their caller or with a
+     task of their own.
+   - **Child runs that wait or have ended,** when one of them or of the runs above
+     them is on a worker. The owner cannot read or change such a child itself,
+     since the coordinator stores it.
    - **Answers to an agent** whose browser, desktop, or OpenCode server is on the
      worker, which must first tell whether it is still there.
 
