@@ -3547,6 +3547,47 @@ func TestValidateIssuesBaseConfig(t *testing.T) {
 	assert.Equal(t, []string{"build"}, body.ReferenceScope.Steps[1].Upstream)
 }
 
+// The ssh of a base config runs the commands of a DAG on another host, so the
+// sandbox of the DAG is not their default, while an agent on the host keeps
+// it.
+func TestValidateSandboxDefaultBaseConfig(t *testing.T) {
+	t.Parallel()
+	server := test.SetupServer(t)
+	require.NoError(t, os.WriteFile(server.Config.Paths.BaseConfig, []byte("ssh: {host: example.com, user: deploy}\n"), 0600))
+	name := "validate_sandbox_default"
+
+	var body api.ValidateDAGSpec200JSONResponse
+	server.Client().Post("/api/v1/dags/validate", api.ValidateDAGSpecJSONRequestBody{
+		Name: &name,
+		Spec: `sandbox: true
+steps:
+  - name: build
+    run: make
+  - name: review
+    action: harness.run
+    with: {provider: claude, prompt: review}
+handler_on:
+  exit:
+    run: make clean
+`,
+	}).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+
+	require.NotNil(t, body.Dag)
+	require.NotNil(t, body.Dag.Steps)
+	defaults := map[string]*bool{}
+	for _, step := range *body.Dag.Steps {
+		defaults[step.Name] = step.DagSandboxDefault
+	}
+	require.NotNil(t, body.Dag.HandlerOn)
+	require.NotNil(t, body.Dag.HandlerOn.Exit)
+	defaults["exit"] = body.Dag.HandlerOn.Exit.DagSandboxDefault
+	assert.Equal(t, map[string]*bool{
+		"build":  new(false),
+		"review": new(true),
+		"exit":   new(false),
+	}, defaults)
+}
+
 func dagDefinitionSpecSha256(t *testing.T, server test.Server) {
 	spec := "steps:\n  - run: echo hash\n"
 	server.Client().Post("/api/v1/dags", api.CreateNewDAGJSONRequestBody{

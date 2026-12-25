@@ -10313,6 +10313,8 @@ export interface components {
             chat?: boolean;
             /** @description The agent of the step has the tool ask_user: the step waits for a person's answer after a turn that asks, and after a turn that asks nothing it succeeds or, with an approval gate, waits for its approval (RFC 040) */
             askUser?: boolean;
+            /** @description True when a sandbox of the DAG is the default of the step, whether the DAG has one or not: the step runs a command or an agent on the host that runs the DAG, as the DAG and its base configs set it (Spec 117). False for a step that runs as without it. Set in the definition of a DAG, absent in the steps of a run. */
+            dagSandboxDefault?: boolean;
         };
         /** @description Individual search result item for a DAG */
         SearchResultItem: {
