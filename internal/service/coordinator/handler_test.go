@@ -4913,6 +4913,44 @@ func TestHandler_ReportStatus(t *testing.T) {
 		assert.Equal(t, &ir.NodeListRecord{Ran: true}, persisted.NodeList)
 	})
 
+	// A run held for a worker was queued by the coordinator, which the worker
+	// started without a queued status does not know. The queue time stays,
+	// so a failure that another process wrote first keeps its event ID.
+	t.Run("KeepsQueueTimeOfHeldRun", func(t *testing.T) {
+		t.Parallel()
+
+		store := newMockDAGRunStore()
+		h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+		ctx := context.Background()
+
+		ref := ir.DAGRunRef{Name: "test-dag", ID: "run-123"}
+		attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+			Name:      ref.Name,
+			DAGRunID:  ref.ID,
+			AttemptID: "attempt-1",
+			Status:    ir.Queued,
+			QueuedAt:  "2026-03-13T10:00:00Z",
+		})
+
+		protoStatus, convErr := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+			Name:      ref.Name,
+			DAGRunID:  ref.ID,
+			AttemptID: "attempt-1",
+			Status:    ir.Failed,
+			CreatedAt: 1,
+			StartedAt: "2026-03-13T10:05:00Z",
+		})
+		require.NoError(t, convErr)
+
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: protoStatus})
+		require.NoError(t, err)
+		require.True(t, resp.Accepted)
+
+		persisted, err := attempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, "2026-03-13T10:00:00Z", persisted.QueuedAt)
+	})
+
 	// A worker that cannot start an attempt builds its report from the task,
 	// so the attempt keeps the status that it was handed out with.
 	t.Run("KeepsStatusOfAttemptThatFailedToStart", func(t *testing.T) {
