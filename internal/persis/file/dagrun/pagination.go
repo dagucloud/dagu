@@ -705,7 +705,11 @@ func (it *dagRunStatusIterator) toListItem(ctx context.Context, run *DAGRun) (da
 	if it.opts.Name != "" && !containsFold(status.Name, it.opts.Name) {
 		return dagRunListItem{}, false
 	}
-	return dagRunListItem{Key: it.listKey(run), Status: status, whole: whole}, true
+	key := it.listKey(run)
+	// The run ID is a slice of the path of the run, which the item need not
+	// keep.
+	key.DAGRunID = strings.Clone(key.DAGRunID)
+	return dagRunListItem{Key: key, Status: status, whole: whole}, true
 }
 
 func containsFold(value, query string) bool {
