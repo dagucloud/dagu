@@ -355,6 +355,7 @@ func TestSendMessageWaitWhileRunning(t *testing.T) {
 	status, err := attempt.ReadStatus(ctx)
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx))
+	t.Cleanup(func() { require.NoError(t, attempt.Close(context.Background())) })
 	plan, fix := status.Nodes[0], status.Nodes[1]
 	status.Status, status.FinishedAt = ir.Running, ""
 	// A run on a worker needs no process here.
