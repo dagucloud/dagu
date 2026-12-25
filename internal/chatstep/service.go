@@ -242,7 +242,9 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 		awaits:    "a message",
 		needsRoot: true,
 		whenReady: true,
-		resume:    func(status *ir.DAGRunStatus, _ *ir.Node) bool { return rerun.CanContinue(status) },
+		resume: func(status *ir.DAGRunStatus, node *ir.Node) bool {
+			return node.Status == ir.NodeSucceeded && rerun.CanContinue(status)
+		},
 	}, func(target dagrun.Target) (dagrun.Command, error) {
 		return dagrun.NewDecisionCommand(target, dagrun.Decision{Outcome: dagrun.OutcomeChatEnded, ActorID: by.ID}, by.Name, at)
 	})
@@ -365,6 +367,8 @@ func (s *Service) applyTo(ctx context.Context, target Target, storageRoot ir.DAG
 				// The action stays stored, so its watch stays too.
 				watch.Keep()
 				logger.Error(ctx, "Failed to roll back the action", tag.Error(rollbackErr))
+			} else if errors.Is(err, queue.ErrRetryStaleLatest) {
+				return Result{}, fmt.Errorf("%w: another action resumed the DAG-run first", ErrConflict)
 			}
 			return Result{}, fmt.Errorf("failed to resume DAG-run after the action: %w", err)
 		}
