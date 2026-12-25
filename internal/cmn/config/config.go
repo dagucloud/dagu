@@ -839,6 +839,11 @@ type PathsConfig struct {
 	// Explicit reports which paths the configuration sets rather than
 	// leaving to their defaults.
 	Explicit ExplicitPaths
+	// EventStoreApart reports that the run storage lies outside the Dagu
+	// home while EventStoreDir keeps its default inside it, so other
+	// processes that write those runs may record their run events in
+	// another event store.
+	EventStoreApart bool
 }
 
 // HostDataDir returns the directory for the records of what Dagu leaves

@@ -74,6 +74,13 @@ type liveListFixture struct {
 // may reuse run listings, but does not follow the run events.
 func newLiveListFixture(t *testing.T) *liveListFixture {
 	t.Helper()
+	return newLiveListFixtureOf(t, &config.Config{})
+}
+
+// newLiveListFixtureOf returns a live list fixture whose API takes cfg, with
+// a data directory of its own.
+func newLiveListFixtureOf(t *testing.T, cfg *config.Config) *liveListFixture {
+	t.Helper()
 	dir := t.TempDir()
 	f := &liveListFixture{
 		runs:  &countingRunStore{DAGRunStore: filedagrun.NewStore(dir)},
@@ -81,7 +88,6 @@ func newLiveListFixture(t *testing.T) *liveListFixture {
 	}
 	repository := persis.NewDAGRunRepository(f.runs, filedagrun.NewWorkDirStore(filepath.Join(dir, ".dag-run-work"), dir),
 		persis.DAGRunRepositoryOptions{Location: time.UTC, Now: func() time.Time { return f.today }})
-	cfg := &config.Config{}
 	cfg.Paths.DataDir = t.TempDir()
 	f.activityFixture = &activityFixture{
 		t:          t,
@@ -458,6 +464,21 @@ func TestLiveRunListReadsEachTimeWhileAnEngineWritesRuns(t *testing.T) {
 	require.Equal(t, []string{"a-1 succeeded"}, f.liveRuns("limit=100"))
 
 	require.NoError(t, file.MarkRunsWithoutEvents(f.api.config))
+	f.showsNextRunsAfterA1()
+}
+
+// While the processes that write the runs may record their run events in
+// another event store than the server's, the server reads the runs at each
+// refetch, so that a new and a finished run show at the next one.
+func TestLiveRunListReadsEachTimeWhileEventStoresMayDiffer(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{}
+	cfg.Paths.EventStoreApart = true
+	f := newLiveListFixtureOf(t, cfg)
+	f.addRun("a", "a-1", ir.Succeeded, liveListDay.Add(time.Hour), time.Second)
+	f.settle()
+	require.Equal(t, []string{"a-1 succeeded"}, f.liveRuns("limit=100"))
+
 	f.showsNextRunsAfterA1()
 }
 

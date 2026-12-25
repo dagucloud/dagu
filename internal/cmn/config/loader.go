@@ -79,6 +79,9 @@ type ConfigLoader struct {
 	trustedProxyLegacyNamespaceMappings    map[string][]NamespaceMappingGrant
 	trustedProxyLegacyNamespaceMappingsSet bool
 	legacySuspendFlagsDir                  string
+	// homePaths holds the default paths of the Dagu home, before the
+	// configuration moves any.
+	homePaths Paths
 	// legacySettings holds, by setting key, what Settings reports for a
 	// setting that Load filled from a deprecated key or variable.
 	legacySettings map[string]Setting
@@ -673,6 +676,10 @@ func (l *ConfigLoader) buildConfig(def Definition) (*Config, error) {
 	l.applyRunPaths(&cfg)
 	if err := l.finalizePaths(&cfg); err != nil {
 		return nil, err
+	}
+	if l.run == nil {
+		// A run keeps what the process that launched it found.
+		cfg.Paths.EventStoreApart = l.eventStoreApart(cfg.Paths)
 	}
 	if err := l.loadAgentToolsConfig(&cfg); err != nil {
 		return nil, err
@@ -2606,6 +2613,14 @@ func selectRenamedPath(canonical, legacy string) (string, bool, error) {
 	return canonical, false, nil
 }
 
+// eventStoreApart reports whether the run storage of paths lies outside the
+// Dagu home while the event store keeps its default inside it.
+func (l *ConfigLoader) eventStoreApart(paths PathsConfig) bool {
+	home := l.homePaths
+	return paths.EventStoreDir == fileutil.ResolvePathOrBlank(home.EventStoreDir) &&
+		!pathWithinDir(fileutil.ResolvePathOrBlank(filepath.Dir(home.DataDir)), paths.DAGRunsDir)
+}
+
 // pathWithinDir reports whether path is the same as or contained by dir.
 func pathWithinDir(dir, path string) bool {
 	if dir == "" || path == "" {
@@ -2792,6 +2807,7 @@ func (l *ConfigLoader) setupViper(xdgConfig XDGConfig, homeDir, configFile, appH
 	}
 
 	l.legacySuspendFlagsDir = paths.LegacySuspendFlagsDir
+	l.homePaths = paths
 	l.defaultConfigFile = filepath.Join(paths.ConfigDir, "config.yaml")
 	configDir := paths.ConfigDir
 	if profileConfig, ok := l.profileConfigFile(); ok {
