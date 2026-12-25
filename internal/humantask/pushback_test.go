@@ -498,6 +498,13 @@ func TestPushBackIdenticalRepeatRetriesQueue(t *testing.T) {
 	assert.True(t, result.AlreadyPushedBack)
 	assert.False(t, result.ResumeRequested)
 	assert.False(t, result.Queued)
+
+	fixture.status.Status = ir.Running
+	result, err = fixture.pushBackReview(t, feedback, nil)
+	require.NoError(t, err)
+	assert.True(t, result.AlreadyPushedBack)
+	assert.True(t, result.ResumeRequested)
+	assert.False(t, result.Queued)
 	assert.Len(t, fixture.queue.enqueued, 1)
 }
 
