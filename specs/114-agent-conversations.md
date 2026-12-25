@@ -156,12 +156,18 @@ Rules:
   are taken and refused as a message is, also while the run or its root runs. A
   second answer to the same question is refused with `400`, also once the run has
   ended. A sub DAG-run whose root has ended still takes both, and resumes alone.
-  A run that runs on a worker takes neither until it waits, since the session is
-  on that worker. A sub DAG-run that waits and is on a worker, or below a run on
-  one, takes neither until its root waits too.
-- A running run keeps the connection to the OpenCode server that it was started
-  with. When Dagu has started another server since, it refuses the answer and the
-  restart with `409` until it waits.
+- While the root runs, the running run that takes the answer first looks for the
+  session on its host: the root, or the innermost running run above a sub DAG-run
+  that waits. An answer to a session that is gone is refused with `409`. The
+  question stays open, and the restart of the session is still taken.
+- That run can be on another host than the session, as when the root runs on the
+  server's host and the sub DAG-run ran on a worker. The answer is then refused with
+  `409` until the root waits too. The restart is taken, since it needs nothing of
+  the old session.
+- A running run that cannot reach its OpenCode server refuses the answer and the
+  restart with `409`. A run in a process of its own keeps the connection that it was
+  started with, so it refuses both until it waits when Dagu has started another
+  server since. A run on a worker uses the current server of the worker.
 - The restart of the session of a step that has ended is refused with `409` while
   the run, or the root of a sub DAG-run, runs.
 - The rules are the same wherever the runs run: on the server's host, on a

@@ -2809,7 +2809,7 @@ export interface paths {
         put?: never;
         /**
          * Respond to a managed-agent interaction in a sub DAG-run
-         * @description Answers a question of a managed agent in a sub DAG-run, or decides on a permission that it asks for, as for a DAG-run. A sub DAG-run that waits takes the answer also while its root runs, unless it or a run above it is on a worker, and goes on when a step can start. One whose root has ended resumes alone.
+         * @description Answers a question of a managed agent in a sub DAG-run, or decides on a permission that it asks for, as for a DAG-run. A sub DAG-run that waits takes the answer also while its root runs, unless the agent session is on another host than the innermost running run above it, and goes on when a step can start. One whose root has ended resumes alone.
          */
         post: operations["respondSubDAGRunStepAgentInteraction"];
         delete?: never;
