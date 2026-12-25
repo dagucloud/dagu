@@ -163,6 +163,8 @@ func decisionRefusal(step string, refused *dagrun.RefusedError) error {
 		return dagrun.DecisionRefusal("the run is queued; try again once it runs or waits")
 	case dagrun.RefusedStopping:
 		return dagrun.DecisionRefusal("the run was told to stop")
+	case dagrun.RefusedAgentHost:
+		return dagrun.DecisionRefusal("The OpenCode server that this run was started with is gone. Try again when the running steps of the run have finished.")
 	case dagrun.RefusedUnsupported:
 		if refused.Blocker == "" {
 			return dagrun.ErrCommandUnsupported

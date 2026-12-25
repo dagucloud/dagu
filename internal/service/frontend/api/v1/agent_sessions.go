@@ -227,9 +227,6 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 			if hostErr != nil {
 				return &agentSessionActionError{conflict: true, message: "The managed OpenCode service is temporarily unavailable; the interaction remains pending"}
 			}
-			if err := a.requireRunHost(ctx, ref, status, session); err != nil {
-				return err
-			}
 			available, probeErr := opencodehost.SessionAvailable(ctx, hostConfig, session.Directory, session.SessionID)
 			if probeErr != nil {
 				return &agentSessionActionError{conflict: true, message: "The managed OpenCode session could not be verified; the interaction remains pending"}
@@ -262,29 +259,17 @@ func localAgentSession(session *ir.AgentSession) bool {
 	return session.OwnerWorkerID == "" || session.OwnerWorkerID == "local"
 }
 
-// requireRunHost verifies that the run that owns status, which is stored under ref,
-// can reach the OpenCode server of this host. A running run keeps the connection to
-// the server that it was started with, also when another one has replaced it. A run
-// that waits gets a new connection as it resumes.
-func (a *API) requireRunHost(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, session *ir.AgentSession) error {
-	if a.openCodeHost == nil || session.Provider != openCodeAgentProvider || !localAgentSession(session) || !a.runningRunOwns(ctx, ref, status) {
-		return nil
+// agentHost returns the dagrun.Command.AgentHost for the agent session of the step
+// of status: the ID of the OpenCode server of this host for one of its sessions.
+func (a *API) agentHost(status *ir.DAGRunStatus, stepName string) string {
+	node, err := agentSessionNode(status, stepName)
+	if err != nil || node.Status != ir.NodeWaiting || node.AgentSession.Provider != openCodeAgentProvider ||
+		!localAgentSession(node.AgentSession) || a.openCodeHost == nil {
+		return ""
 	}
-	if host, err := a.openCodeHost.Ensure(); err == nil && host.InstanceID == session.HostInstanceID {
-		return nil
-	}
-	return &agentSessionActionError{conflict: true, message: "The OpenCode server that this run was started with is gone. Try again when the running steps of the run have finished."}
-}
-
-// runningRunOwns reports whether a running run owns status, which is stored under
-// ref: the DAG-run itself, or the root of a sub DAG-run. A root that cannot be read
-// counts as running.
-func (a *API) runningRunOwns(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus) bool {
-	if status.Status == ir.Running || ref == status.DAGRun() {
-		return status.Status == ir.Running
-	}
-	root, err := a.dagRunMgr.GetSavedStatus(ctx, ref)
-	return err != nil || root.Status == ir.Running
+	// Without a server, the step finds out and keeps its session unavailable.
+	host, _ := a.openCodeHost.Ensure()
+	return host.InstanceID
 }
 
 // requireLocalBrowserSession verifies that the browser a waiting step left
@@ -372,7 +357,14 @@ func agentProviderRestartable(provider string) bool {
 // owns status. A session that no longer waits for input keeps its state, as after a
 // second answer to a step that finished meanwhile.
 func (a *API) markAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName, message string) {
-	if a.runningRunOwns(ctx, ref, status) {
+	owner := status
+	if ref != status.DAGRun() {
+		var err error
+		if owner, err = a.dagRunMgr.GetSavedStatus(ctx, ref); err != nil {
+			return
+		}
+	}
+	if status.Status == ir.Running || owner.Status == ir.Running {
 		return
 	}
 	if _, _, err := a.compareAndSwapManualStatus(ctx, ref, status, func(latest *ir.DAGRunStatus) error {
@@ -408,7 +400,7 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 	target := chatstep.Target{Root: root, SubDAGRunID: subDAGRunID, Step: stepName}
 	result, err := a.chatStepService(ctx).AnswerAgent(a.withEventContext(ctx), target, dagrun.AgentAnswer{
 		InteractionID: interactionID, Decision: string(valueOf(body.Decision)), Answers: valueOf(body.Answers),
-	}, chatActor(ctx))
+	}, a.agentHost(status, stepName), chatActor(ctx))
 	if isAgentOwnerDispatchUnavailable(err) {
 		message := fmt.Sprintf("The worker that owns this %s session is unavailable", dagrun.AgentProviderLabel(agentSessionProvider(status, stepName)))
 		a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
@@ -425,7 +417,7 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 }
 
 func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName string) (api.AgentSessionRestartResponse, error) {
-	ref, status, err := a.loadAgentStatus(ctx, root, subDAGRunID)
+	_, status, err := a.loadAgentStatus(ctx, root, subDAGRunID)
 	if err != nil {
 		return api.AgentSessionRestartResponse{}, err
 	}
@@ -437,14 +429,9 @@ func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAG
 	if !agentProviderRestartable(provider) {
 		return api.AgentSessionRestartResponse{}, fmt.Errorf("%s sessions cannot be restarted", dagrun.AgentProviderLabel(provider))
 	}
-	if node.Status == ir.NodeWaiting {
-		if err := a.requireRunHost(ctx, ref, status, node.AgentSession); err != nil {
-			return api.AgentSessionRestartResponse{}, err
-		}
-	}
 	generation := max(node.AgentSession.Generation, 1) + 1
 	target := chatstep.Target{Root: root, SubDAGRunID: subDAGRunID, Step: stepName}
-	result, err := a.chatStepService(ctx).RestartAgent(a.withEventContext(ctx), target, chatActor(ctx))
+	result, err := a.chatStepService(ctx).RestartAgent(a.withEventContext(ctx), target, a.agentHost(status, stepName), chatActor(ctx))
 	if isAgentOwnerDispatchUnavailable(err) {
 		return api.AgentSessionRestartResponse{}, &agentSessionActionError{conflict: true, message: fmt.Sprintf("No eligible worker is available to start a clean %s session", dagrun.AgentProviderLabel(provider))}
 	}

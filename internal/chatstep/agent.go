@@ -29,15 +29,18 @@ func agentAction() action {
 
 // AnswerAgent gives answer from by to the managed agent session of the step of target,
 // as Send gives a message. A waiting DAG-run resumes when that lets a step run. A sub
-// DAG-run whose root has ended resumes alone.
-func (s *Service) AnswerAgent(ctx context.Context, target Target, answer dagrun.AgentAnswer, by Actor) (Result, error) {
+// DAG-run whose root has ended resumes alone. agentHost is the dagrun.Command.AgentHost
+// of the session.
+func (s *Service) AnswerAgent(ctx context.Context, target Target, answer dagrun.AgentAnswer, agentHost string, by Actor) (Result, error) {
 	answer.ActorID = by.ID
 	at := s.now()
 	act := agentAction()
 	act.whenReady = true
 	act.resume = func(status *ir.DAGRunStatus, _ *ir.Node) bool { return rerun.CanContinue(status) }
 	result, err := s.decide(ctx, target, act, func(target dagrun.Target) (dagrun.Command, error) {
-		return dagrun.NewAnswerCommand(target, answer, by.Name, at)
+		cmd, err := dagrun.NewAnswerCommand(target, answer, by.Name, at)
+		cmd.AgentHost = agentHost
+		return cmd, err
 	})
 	return result, chatError(err)
 }
@@ -45,7 +48,7 @@ func (s *Service) AnswerAgent(ctx context.Context, target Target, answer dagrun.
 // RestartAgent runs the step of target again from its start, in a new generation of
 // its managed agent session. A step that waits restarts as AnswerAgent answers it. One
 // that has ended restarts once nothing runs its DAG-run, which goes on from there.
-func (s *Service) RestartAgent(ctx context.Context, target Target, by Actor) (Result, error) {
+func (s *Service) RestartAgent(ctx context.Context, target Target, agentHost string, by Actor) (Result, error) {
 	run, err := s.findOwned(ctx, target, false)
 	if err != nil {
 		return Result{}, err
@@ -59,7 +62,9 @@ func (s *Service) RestartAgent(ctx context.Context, target Target, by Actor) (Re
 		return s.reopenAgent(ctx, target, run, at)
 	}
 	result, err := s.decide(ctx, target, agentAction(), func(target dagrun.Target) (dagrun.Command, error) {
-		return dagrun.NewDecisionCommand(target, dagrun.Decision{Outcome: dagrun.OutcomeSessionRestarted, ActorID: by.ID}, by.Name, at)
+		cmd, err := dagrun.NewDecisionCommand(target, dagrun.Decision{Outcome: dagrun.OutcomeSessionRestarted, ActorID: by.ID}, by.Name, at)
+		cmd.AgentHost = agentHost
+		return cmd, err
 	})
 	return result, chatError(err)
 }

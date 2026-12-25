@@ -159,7 +159,7 @@ func (a *askingAgent) stream(w http.ResponseWriter, r *http.Request) {
 // An agent goes on with its answer, or starts over, while another branch of the run
 // runs: in the run, and in a child run that waits. Each answer reaches its session
 // once. A run whose OpenCode server was replaced cannot reach the new one, so it
-// takes the answer only once it waits.
+// takes the answer only once it has resumed with that, whichever server ran the step.
 func TestAnswerAgentWhileRunning(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -169,6 +169,7 @@ func TestAnswerAgentWhileRunning(t *testing.T) {
 	server := test.SetupServer(t, test.WithCaptureLoggingOutput(), test.WithServerOptions(frontend.WithAPIOption(apiv1.WithOpenCodeHost(host))))
 	dir := decisionDir(t.TempDir())
 	defer dir.touch(t, "long")
+	defer dir.touch(t, "last")
 	const ask = `  - id: ask
     action: harness.run
     with:
@@ -188,6 +189,12 @@ steps:
       items: [first, second]
     with:
       dag: agent-child
+  - id: gate
+    run: "true"
+    approval: {}
+  - id: last
+    depends: gate
+    run: while [ ! -f %[1]s/last ]; do sleep 0.05; done
 ---
 name: agent-child
 type: graph
@@ -253,7 +260,13 @@ steps:
 	run.await(t, ir.NodeRunning, "long")
 	dir.touch(t, "long")
 	run.awaitEnd(t, ir.Waiting)
+
+	run.requireDecided(t, "", "gate", "approve", nil)
+	run.await(t, ir.NodeRunning, "last")
 	answer(late, http.StatusOK)
+	run.awaitIn(t, late, ir.NodeSucceeded, "after")
+	run.await(t, ir.NodeRunning, "last")
+	dir.touch(t, "last")
 	run.awaitEnd(t, ir.Succeeded)
 	dir.requireRan(t, "after_ask", "after_child", "after_child")
 	var want []string

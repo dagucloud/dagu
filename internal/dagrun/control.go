@@ -59,6 +59,9 @@ const (
 	RefusedWaiting = "waiting"
 	// RefusedUnsupported tells that the owner cannot apply the command.
 	RefusedUnsupported = "unsupported"
+	// RefusedAgentHost tells that the run was started with another agent server
+	// than the one that the command names.
+	RefusedAgentHost = "agent_host"
 )
 
 // RefusedError reports a command that the owner of a run refused.
@@ -97,8 +100,12 @@ type Command struct {
 	Decision *Decision       `json:"decision,omitempty"`
 	Message  *ir.ChatMessage `json:"message,omitempty"`
 	Answer   *AgentAnswer    `json:"answer,omitempty"`
-	Actor    string          `json:"actor,omitempty"`
-	At       time.Time       `json:"at"`
+	// AgentHost is the ID of the agent server that the sender checked, for a step
+	// whose session goes on there. A running run refuses c when it was started with
+	// another one, whose connection it keeps.
+	AgentHost string    `json:"agentHost,omitempty"`
+	Actor     string    `json:"actor,omitempty"`
+	At        time.Time `json:"at"`
 }
 
 // Target names the step that a command is about.
