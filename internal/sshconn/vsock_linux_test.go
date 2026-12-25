@@ -56,7 +56,7 @@ func listenVsock(t *testing.T, serve func(*vsockConn)) (port string) {
 	}()
 
 	probe, err := dialVsock(context.Background(), unix.VMADDR_CID_LOCAL, vmPort)
-	if errors.Is(err, unix.ENODEV) {
+	if errors.Is(err, unix.ENODEV) || errors.Is(err, unix.ENETUNREACH) {
 		t.Skipf("the kernel has no loopback vsock (vsock_loopback is not loaded): %v", err)
 	}
 	require.NoError(t, err)
