@@ -111,7 +111,7 @@ type Command struct {
 // WorkerCommandOps returns the operations of the commands that a DAG-run on a worker
 // takes. The coordinator passes on no other.
 func WorkerCommandOps() []string {
-	return []string{commandSet}
+	return []string{commandSet, commandRerun, commandSettle, commandDeliver}
 }
 
 // Target names the step that a command is about.

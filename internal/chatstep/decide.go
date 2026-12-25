@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/rerun"
@@ -166,7 +167,8 @@ func (s *Service) findDecidable(ctx context.Context, target Target, act action) 
 			return run, err
 		}
 	}
-	if !persis.TakesDecisions(run.Status) {
+	if !persis.TakesDecisions(run.Status) ||
+		act.needsHost && run.Status.Status == ir.Running && dispatch.IsRemoteWorkerID(run.Status.WorkerID) {
 		return run, act.notWaiting(runKind(target), run.Status.Status)
 	}
 	i := slices.IndexFunc(run.Status.Nodes, func(node *ir.Node) bool { return node.Step.Name == target.Step })

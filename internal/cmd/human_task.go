@@ -145,7 +145,7 @@ func newLocalHumanTaskService(ctx *Context, deps humanTaskCompleteDeps) humantas
 		DAGRunRepository: ctx.Persistence.DAGRunRepository,
 		QueueStore:       ctx.Persistence.QueueStore,
 		ProcRepository:   ctx.Persistence.ProcRepository,
-		Owner:            &ctx.DAGRunMgr,
+		Owner:            ctx.runOwner(),
 		Now:              deps.now,
 	}
 }

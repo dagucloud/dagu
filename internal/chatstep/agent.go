@@ -22,6 +22,7 @@ const (
 func agentAction() action {
 	return action{
 		awaits:       "an answer",
+		needsHost:    true,
 		outlivesRoot: true,
 		resume:       func(*ir.DAGRunStatus, *ir.Node) bool { return true },
 	}

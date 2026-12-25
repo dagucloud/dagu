@@ -847,6 +847,12 @@ func (c *Context) coordinatorClient() (coordinator.Client, error) {
 	return coordinator.InNamespace(coordinator.New(c.Persistence.ServiceRegistry, clientConfig), c.dispatchNamespace()), nil
 }
 
+// runOwner reaches the running DAG-runs of c, on this host and on workers.
+func (c *Context) runOwner() *runtime.Manager {
+	manager := c.DAGRunMgr.WithWorkerBell(c.ringWorker)
+	return &manager
+}
+
 // ringWorker rings a run on a worker, as runtime.Manager.WithWorkerBell asks.
 func (c *Context) ringWorker(ctx context.Context, dagRun ir.DAGRunRef, op string) error {
 	client, err := c.coordinatorClient()
