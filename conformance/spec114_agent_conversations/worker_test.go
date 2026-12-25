@@ -5,6 +5,7 @@ package spec114_agent_conversations_test
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -167,10 +168,31 @@ func startWorkerServices(t *testing.T, settings ...string) workerServices {
 	)
 	t.Cleanup(services.Stop)
 	coordinator := fmt.Sprintf("127.0.0.1:%d", coordinatorPort)
-	waitForAddress(t, services, fmt.Sprintf("127.0.0.1:%d", port))
+	waitForServer(t, services, fmt.Sprintf("127.0.0.1:%d", port))
 	waitForAddress(t, services, coordinator)
 	return workerServices{
 		dagu: dagu, env: env, api: apiServer{base: fmt.Sprintf("http://127.0.0.1:%d/api/v1", port)}, coordinator: coordinator, t: t,
+	}
+}
+
+// waitForAddress waits until process listens on address.
+func waitForAddress(t *testing.T, process *harness.Process, address string) {
+	t.Helper()
+	deadline := time.Now().Add(harness.WaitTimeout(t))
+	for {
+		select {
+		case <-process.Done():
+			t.Fatalf("server exited during startup: %s", process.FailureOutput())
+		default:
+		}
+		if conn, err := net.DialTimeout("tcp", address, 100*time.Millisecond); err == nil {
+			require.NoError(t, conn.Close())
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not listen on %s", address)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
