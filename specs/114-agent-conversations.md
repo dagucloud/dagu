@@ -115,9 +115,9 @@ Rules:
 - A message is for the turn that waits when a person sends it, and is answered
   once. When another turn has run since, the message is refused and never given
   to that turn.
-- A run on a worker and an agent DAG take a message and the end of a chat only
-  once they wait. A queued run refuses them when it neither runs nor waits
-  within seven seconds.
+- An agent DAG takes a message and the end of a chat only once it waits, and so
+  does a run on a worker when the worker or a coordinator is of an older version.
+  A queued run refuses them when it neither runs nor waits within seven seconds.
 - A message to a step of a sub DAG-run resumes the sub DAG-run with the runs
   that wait on it ([Chat steps in sub DAG-runs](#chat-steps-in-sub-dag-runs)).
 - Ending the chat succeeds the step with the outputs of its last turn, and
@@ -153,11 +153,13 @@ Rules:
   called it, or if the root is on a worker: a message and the end of a chat with
   `409`, the others with `400`. Such a root first gets 5 seconds, from when the
   sub DAG-run began to wait, to wait too.
-- A run that runs on a worker takes none of these until it waits.
+- A sub DAG-run that runs on a worker takes none of these until it waits.
 - An answer to a coding agent, and a restart of the session of a waiting step,
   are taken and refused as a message is, also while the run or its root runs. A
   second answer to the same question is refused with `400`, also once the run has
   ended. A sub DAG-run whose root has ended still takes both, and resumes alone.
+  A run that runs on a worker takes neither until it waits, since the session is
+  on that worker.
 - A running run keeps the connection to the OpenCode server that it was started
   with. When Dagu has started another server since, it refuses the answer and the
   restart with `409` until it waits.

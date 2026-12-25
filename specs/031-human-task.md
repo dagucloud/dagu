@@ -495,9 +495,10 @@ After completion in a `waiting` run:
 - While a resumed attempt is queued, completing another open task waits up to
   seven seconds for the attempt to start, and then fails and changes nothing. A
   completion is never stored on a queued run.
-- A task of a run that is running on a distributed worker, or that runs an agent
-  DAG, can be completed only once the run is `waiting`. Before that, completion
-  fails with the run-not-waiting diagnostic.
+- A task of a run that runs an agent DAG can be completed only once the run is
+  `waiting`, and so can one of a run on a distributed worker when the worker or a
+  coordinator is of an older version. Before that, completion fails with the
+  run-not-waiting diagnostic.
 - A resumed attempt checks DAG-level preconditions again (Spec 023) and runs
   `handler_on.init` again. Each return to a waiting checkpoint runs
   `handler_on.wait` again; `DAG_WAITING_STEPS` lists every step still waiting,
@@ -605,8 +606,8 @@ Rules:
   16 KiB (16384 bytes), because every rewound step receives them as
   environment variables.
 - A new push-back requires the task to be open, and a run that takes a
-  completion: one that is `waiting`, or one that is running, unless it runs on a
-  distributed worker or runs an agent DAG.
+  completion: one that is `waiting`, or one that is running, unless it runs an
+  agent DAG, or its distributed worker or a coordinator is of an older version.
 - A task without `with.push_back` rejects push-back.
 - `--expected-iteration` must be a non-negative integer. When it differs from
   the task's push-back iteration, the command fails with a conflict and changes
@@ -835,7 +836,7 @@ push-back.
 - Step retry, repeat, timeout, and signal fields are invalid.
 - An open task does not expire automatically.
 - A terminal or queued run rejects a new completion or push-back, and so does a
-  running run on a distributed worker or of an agent DAG.
+  running run of an agent DAG.
 - Concurrent terminal-state, completion, and push-back operations cannot
   partially overwrite each other.
 - `dagu stop --run-id=<id> <dag>` on a `waiting` root run ends it `aborted`
