@@ -60,7 +60,7 @@ type NodeState struct {
 	// Epoch is the number of the node's execution in the attempt once the node
 	// ran again on request, and 0 before.
 	Epoch int
-	// RetryQueued reports that the failed node waits to run again.
+	// RetryQueued reports that the node has ended and waits to run again.
 	RetryQueued bool
 	// RetriedAt is the time when the node was retried last time.
 	RetriedAt time.Time

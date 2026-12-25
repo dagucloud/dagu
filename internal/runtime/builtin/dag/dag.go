@@ -99,7 +99,7 @@ func errTargetRunMissing(runID, stepName string) error {
 // starts runs every failed child run again, like any other.
 func retriedChild(path dagrun.RetryPath, stepName string, params executor.RunParams) (dagrun.RetryHop, bool) {
 	hop, ok := path.Current()
-	return hop, ok && hop.Step == stepName && !(path.Live && params.Retried)
+	return hop, ok && hop.Step == stepName && (!path.Live || !params.Retried)
 }
 
 func validateSubDAG(childDAG *ir.DAG, name string, workerSelector map[string]string) error {
