@@ -23,6 +23,7 @@ import (
 const (
 	originalAttempt = "original"
 	retriedStep     = "work"
+	fanoutStep      = "fanout"
 )
 
 // The retried child waits for the only slot, runs once with the requested
@@ -48,7 +49,8 @@ func TestParallelRetryAfterLastSibling(t *testing.T) {
 		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
 
 		require.Error(t, <-f.done)
-		f.requireRefused(t, dagrun.RefusedEnded, originalAttempt)
+		_, err := f.retry(originalAttempt)
+		require.ErrorIs(t, err, dagrun.ErrStepsEnded)
 		require.Equal(t, ir.Failed, f.status())
 	})
 }
@@ -218,7 +220,7 @@ func startFanout(t *testing.T) *runningFanout {
 	t.Helper()
 	child := &ir.DAG{Name: "child", YamlData: []byte("name: child\nsteps:\n  - name: work\n    run: echo child\n")}
 	fanout := ir.Step{
-		Name:           "fanout",
+		Name:           fanoutStep,
 		ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeParallel},
 		SubDAG:         &ir.SubDAG{Name: child.Name},
 		Parallel: &ir.ParallelConfig{
@@ -248,13 +250,12 @@ func startFanout(t *testing.T) *runningFanout {
 			return f.stopRecorded, nil
 		},
 		SaveStatus: func(context.Context) error { return nil },
-		ChildStatus: func(_ context.Context, runID string) (*ir.DAGRunStatus, error) {
+		ChildRefusal: func(_ context.Context, cmd dagrun.Command) (reason, blocker string, err error) {
 			f.beforeRead()
-			return &ir.DAGRunStatus{
-				DAGRunID: runID, AttemptID: f.children.snapshot().attempt, Status: ir.Failed, FinishedAt: "now",
-				Parent: ir.NewDAGRunRef(root.Name, "root-run"),
-				Nodes:  []*ir.Node{{Step: ir.Step{Name: retriedStep}, Status: ir.NodeFailed}},
-			}, nil
+			if cmd.Target.Failure != ir.FailureID(f.children.snapshot().attempt, 0) {
+				return dagrun.RefusedStale, "", nil
+			}
+			return "", "", nil
 		},
 	}
 	f.runner = runtime.New(cfg)
@@ -293,7 +294,10 @@ func (f *runningFanout) backOffSibling() {
 // know yet.
 func (f *runningFanout) retry(attemptID string) (string, error) {
 	cmd, err := dagrun.NewRerunCommand(
-		dagrun.Target{Run: f.target, Step: retriedStep, Failure: ir.FailureID(attemptID, 0)},
+		dagrun.Target{
+			Path: []dagrun.RetryHop{{Step: fanoutStep, RunID: f.target}},
+			Step: retriedStep, Failure: ir.FailureID(attemptID, 0),
+		},
 		dagrun.RerunOptions{IncludeDownstream: true, BypassPreconditions: true}, "", time.Now(),
 	)
 	if err != nil {
@@ -409,7 +413,7 @@ func (r *heldChildren) Retry(ctx context.Context, req executor.SubWorkflowRetryR
 	}
 	r.update(func(s *childrenState) {
 		s.request = req
-		if req.RetryPath.LocalOnly { // An operator asked for it.
+		if req.RetryPath.Live { // A person asked for it.
 			s.attempt = "new"
 		}
 	})

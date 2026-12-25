@@ -9,7 +9,6 @@ import (
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
-	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 )
 
@@ -40,31 +39,26 @@ func (e *parallelExecutor) RetryChildStep(ctx context.Context, retry runtime.Chi
 	}
 }
 
-// scheduleChildRetry returns the attempt that retries a step of a failed child
+// scheduleChildRetry returns the attempt that retries a step of an ended child
 // which neither runs nor waits to run, or the reason of its refusal.
 func (e *parallelExecutor) scheduleChildRetry(
 	retry runtime.ChildStepRetry, pending []scheduledAttempt, busyRuns map[string]struct{},
 ) (attempt scheduledAttempt, refusal string, err error) {
-	runID, stepName := retry.Target.Run, retry.Target.Step
+	path := retry.RetryPath()
+	runID := path.Hops[0].RunID
 	if _, busy := busyRuns[runID]; busy {
 		// The child has ended, but the loop has not seen its result yet.
 		return scheduledAttempt{}, "", fmt.Errorf("child DAG-run %s is running", runID)
 	}
-	if slices.ContainsFunc(pending, func(a scheduledAttempt) bool { return a.runParams.RunID == runID }) {
+	if slices.ContainsFunc(pending, func(a scheduledAttempt) bool { return a.runParams.RunID == runID && !a.reuse }) {
 		return scheduledAttempt{}, dagrun.RefusedQueued, nil
-	}
-	e.lock.Lock()
-	result := e.results[runID]
-	e.lock.Unlock()
-	if result == nil || (result.Status != ir.Failed && result.Status != ir.PartiallySucceeded) {
-		return scheduledAttempt{}, dagrun.RefusedStale, nil
 	}
 	for _, params := range e.runParamsList {
 		if params.RunID == runID {
 			return scheduledAttempt{
 				runParams:  params,
-				stepName:   stepName,
-				retryPath:  dagrun.RetryPath{Step: stepName, LocalOnly: true},
+				stepName:   path.NextStep(),
+				retryPath:  path.Advance(),
 				childRetry: &retry,
 			}, "", nil
 		}

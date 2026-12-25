@@ -522,7 +522,7 @@ func toDAGRunsPageResponse(page persis.DAGRunStatusPage) api.DAGRunsPageResponse
 func ToDAGRunDetails(s ir.DAGRunStatus) api.DAGRunDetails {
 	details := toDAGRunDetails(s, toNodeWithRuns)
 	if s.Status == ir.Running {
-		setRetryRefusals(&details, rerun.Refusals(context.Background(), &s, nil))
+		setRetryRefusals(&details, rerun.Refusals(context.Background(), &s))
 	}
 	return details
 }

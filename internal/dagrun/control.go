@@ -26,14 +26,22 @@ const (
 
 // Reasons of a refused command.
 const (
-	// RefusedEnded tells that the steps of the run have ended.
+	// RefusedEnded tells that the run does not own the step anymore: its steps
+	// have ended, or the child run that holds the step runs again.
 	RefusedEnded = "ended"
 	// RefusedStale tells that the failure is not the latest result of its step.
 	RefusedStale = "stale"
-	// RefusedQueued tells that the step already waits to run again.
+	// RefusedQueued tells that the step, or the call above it, already waits to
+	// run again.
 	RefusedQueued = "queued"
 	// RefusedConsumed tells that a later step used the result of the step.
 	RefusedConsumed = "consumed"
+	// RefusedUnmet tells that a call that has to run again does not meet its
+	// preconditions, or that a router does not pick it.
+	RefusedUnmet = "unmet"
+	// RefusedUnchecked tells that a call inside a child run has preconditions,
+	// which the run that gets the command cannot check.
+	RefusedUnchecked = "unchecked"
 	// RefusedStopping tells that the run is being stopped, or was.
 	RefusedStopping = "stopping"
 	// RefusedWaiting tells that the run waits for a person.
@@ -72,12 +80,26 @@ type Command struct {
 
 // Target names the failure of a step that a command is about.
 type Target struct {
-	// Run is the finished child run that holds the step, or empty for a step of
-	// the run that gets the command.
-	Run  string `json:"run,omitempty"`
-	Step string `json:"step"`
+	// Path names the calls from the run that gets the command down to the ended
+	// child run that holds the step. It is empty for a step of the run itself.
+	Path []RetryHop `json:"path,omitempty"`
+	Step string     `json:"step"`
 	// Failure is the ir.FailureID of the failure.
 	Failure string `json:"failure"`
+}
+
+// InChild reports whether an ended child run holds the step.
+func (t Target) InChild() bool {
+	return len(t.Path) > 0
+}
+
+// OwnStep returns the step of the run that gets the command: the target itself,
+// or the call above it.
+func (t Target) OwnStep() string {
+	if t.InChild() {
+		return t.Path[0].Step
+	}
+	return t.Step
 }
 
 // RerunOptions holds the choices of a person who runs a failed step again.
@@ -116,6 +138,11 @@ func (c Command) Stops() bool {
 // Reruns reports whether the command asks to run a failed step again.
 func (c Command) Reruns() bool {
 	return c.Op == commandRerun
+}
+
+// RetryPath returns the path that the retry of a failed step takes.
+func (c Command) RetryPath() RetryPath {
+	return RetryPath{Hops: c.Target.Path, Step: c.Target.Step, Live: true, Actor: c.Actor}
 }
 
 // ControlLog holds the commands sent to the run of an attempt until their

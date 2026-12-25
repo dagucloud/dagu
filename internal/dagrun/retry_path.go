@@ -24,8 +24,13 @@ type RetryPath struct {
 	Hops []RetryHop `json:"hops"`
 	Step string     `json:"step"`
 	Leaf RetryLeaf  `json:"leaf,omitempty"`
-	// LocalOnly keeps the retry in the process of the caller, never on a worker.
-	LocalOnly bool `json:"-"`
+	// Live reports a retry that a person asked for while the root run is running.
+	// It stays in the process of the caller, never on a worker, and in every run
+	// on the path, the steps that the failure blocked follow.
+	Live bool `json:"-"`
+	// Actor is who asked for a Live retry. The runs above the last one keep their
+	// actor, since a call can pass it on and name its child run by it.
+	Actor string `json:"-"`
 }
 
 // RetryLeaf selects how the last child run on a path is entered when the path

@@ -57,9 +57,11 @@ type Node struct {
 	cmdEvaluated atomic.Bool
 	// continueOnStart excludes diagnostic history kept across step retries.
 	continueOnStart int64
-	// retryPending keeps the completed failure visible until dispatch.
-	// Guarded by the plan lock.
-	retryPending bool
+	// retryOf is the earlier end of a node that waits to run again, which stays
+	// visible until dispatch, or NodeNotStarted. Guarded by the plan lock.
+	retryOf ir.NodeStatus
+	// inBackoff reports that the node waits for its retry_policy to run it again.
+	inBackoff atomic.Bool
 	// retryLog keeps the original log files for a step retry.
 	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.
@@ -1639,9 +1641,12 @@ func (n *Node) showBlocked(state stepState) {
 	n.dropEarlierChildRuns()
 }
 
-// start marks the node as running, without the child runs of an earlier attempt.
-func (n *Node) start() {
-	n.dropEarlierChildRuns()
+// start marks the node as running, without the child runs of an earlier attempt
+// unless it only runs one of them again.
+func (n *Node) start(keepChildRuns bool) {
+	if !keepChildRuns {
+		n.dropEarlierChildRuns()
+	}
 	n.SetStatus(ir.NodeRunning)
 }
 

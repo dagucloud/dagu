@@ -93,6 +93,15 @@ func errTargetRunMissing(runID, stepName string) error {
 	return fmt.Errorf("target child DAG run %s is not present in step %s", runID, stepName)
 }
 
+// retriedChild returns the call on path that an attempt of the step stepName makes
+// again, if any. When a person retried a step of its child run while the root run
+// was running, only the first attempt is about that. One that a retry_policy
+// starts runs every failed child run again, like any other.
+func retriedChild(path dagrun.RetryPath, stepName string, params executor.RunParams) (dagrun.RetryHop, bool) {
+	hop, ok := path.Current()
+	return hop, ok && hop.Step == stepName && (!path.Live || !params.Retried)
+}
+
 func validateSubDAG(childDAG *ir.DAG, name string, workerSelector map[string]string) error {
 	if len(workerSelector) > 0 && childDAG.HasApprovalSteps() {
 		return fmt.Errorf("%w: %s", ErrApprovalStepsWithWorker, name)
@@ -157,7 +166,7 @@ func (e *dagExecutor) Run(ctx context.Context) error {
 	var result *ir.RunStatus
 	var execErr error
 	path := runctx.GetContext(ctx).RetryPath
-	if hop, ok := path.Current(); ok && hop.Step == e.step.Name {
+	if hop, ok := retriedChild(path, e.step.Name, e.runParams); ok {
 		if hop.RunID != e.runParams.RunID {
 			return errTargetRunMissing(hop.RunID, e.step.Name)
 		}

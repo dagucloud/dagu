@@ -521,19 +521,36 @@ func TestExecuteDecidesSubDAGRunStep(t *testing.T) {
 }
 
 // A failed step is retried in the attempt that still runs another branch, and a
-// request for a settled failure never starts a new attempt. A step whose result
-// a later step used is refused with the name of that step.
+// request for a settled failure never starts a new attempt. The same goes for a
+// step of a child run that has ended. A step whose result a later step used is
+// refused with the name of that step.
 func TestExecuteRetryInRunningRun(t *testing.T) {
 	t.Parallel()
-	const name = "retry_running"
+	const name, child = "retry_running", "retry_running_child"
 	server := mcptest.NewServer(t)
 	dir := t.TempDir()
 	fixed, finish := filepath.Join(dir, "fixed"), filepath.Join(dir, "finish")
 	release := func(path string) { require.NoError(t, os.WriteFile(path, nil, 0600)) }
+	load := test.ForOS(
+		"test -f "+test.PosixQuote(fixed),
+		"if (-not (Test-Path -LiteralPath "+test.PowerShellQuote(fixed)+")) { exit 1 }",
+	)
+	server.CreateDAG(t, child, fmt.Sprintf(`type: graph
+steps:
+  - name: child_load
+    run: %q
+  - name: child_check
+    run: echo check
+    depends: [child_load]
+`, load))
 	server.CreateDAG(t, name, fmt.Sprintf(`type: graph
 steps:
   - name: load
     run: %q
+  - name: call
+    action: dag.run
+    with:
+      dag: %s
   - name: hold
     run: %q
   - name: optional
@@ -543,10 +560,7 @@ steps:
     run: echo report
     depends: [optional]
 `,
-		test.ForOS(
-			"test -f "+test.PosixQuote(fixed),
-			"if (-not (Test-Path -LiteralPath "+test.PowerShellQuote(fixed)+")) { exit 1 }",
-		),
+		load, child,
 		test.ForOS(
 			"while [ ! -f "+test.PosixQuote(finish)+" ]; do sleep 0.05; done",
 			"while (-not (Test-Path -LiteralPath "+test.PowerShellQuote(finish)+")) { Start-Sleep -Milliseconds 50 }",
@@ -561,7 +575,8 @@ steps:
 	require.Eventually(t, func() bool {
 		run = readRun(t, session, name, runID, "")
 		failureID, _ = readStep(t, run, "load")["failureId"].(string)
-		return failureID != "" && readStep(t, run, "report")["statusLabel"] == "succeeded"
+		return failureID != "" && readStep(t, run, "call")["statusLabel"] == "failed" &&
+			readStep(t, run, "report")["statusLabel"] == "succeeded"
 	}, 20*time.Second, 100*time.Millisecond)
 	attemptID := requireAttemptID(t, run)
 	require.NotContains(t, readStep(t, run, "load"), "retryRefusal")
@@ -581,6 +596,16 @@ steps:
 	result := callExecute(t, session, args)
 	require.False(t, result.IsError, "%+v", result.StructuredContent)
 	requireExecuteError(t, callExecute(t, session, args), "conflict", "")
+
+	childRunID := readStep(t, run, "call")["subRuns"].([]any)[0].(map[string]any)["dagRunId"].(string)
+	result = callExecute(t, session, map[string]any{
+		"action": "retry", "name": name, "dagRunId": runID, "subDAGRunId": childRunID, "stepName": "child_load",
+	})
+	require.False(t, result.IsError, "%+v", result.StructuredContent)
+	require.Eventually(t, func() bool {
+		return readStep(t, readRun(t, session, name, runID, ""), "call")["statusLabel"] == "succeeded"
+	}, 20*time.Second, 100*time.Millisecond)
+	require.Equal(t, "succeeded", readStep(t, readRun(t, session, name, runID, childRunID), "child_check")["statusLabel"])
 
 	release(finish)
 	server.WaitForDAGRunStatus(t, name, runID, api.StatusPartialSuccess)

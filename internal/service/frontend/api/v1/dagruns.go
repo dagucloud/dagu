@@ -5401,17 +5401,18 @@ func (a *API) setEndedChildRefusals(ctx context.Context, root ir.DAGRunRef, chil
 		return
 	}
 	rootStatus, err := a.dagRunMgr.GetSavedStatus(ctx, root)
-	caller := rootStatus
-	if err == nil && rootStatus.Status == ir.Running && child.Parent != root {
-		caller, err = a.dagRunMgr.FindSubDAGRunStatus(ctx, root, child.Parent.ID)
+	if err == nil && rootStatus.Status != ir.Running {
+		return
+	}
+	var refusals map[string]rerun.Refusal
+	if err == nil {
+		refusals, err = rerun.ChildRefusals(ctx, a.dagRunRepository, rootStatus, child)
 	}
 	if err != nil {
 		logger.Warn(ctx, "Failed to read the callers of a failed child", tag.DAG(root.Name), tag.RunID(root.ID), tag.Error(err))
 		return
 	}
-	if rootStatus.Status == ir.Running {
-		setRetryRefusals(details, rerun.Refusals(ctx, child, caller))
-	}
+	setRetryRefusals(details, refusals)
 }
 
 // getSubDAGRunDetails loads the details of a sub DAG run and, when

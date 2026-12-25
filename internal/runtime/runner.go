@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/samples"
@@ -101,8 +102,9 @@ type Runner struct {
 	attemptID        string
 	checkAttemptStop func(context.Context) (bool, error)
 	saveStatus       func(context.Context) error
-	childStatus      func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
+	childRefusal     func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
 	commands         chan commandRequest
+	callChecks       map[string]*callCheck // by command ID
 
 	canceled      int32
 	failed        int32
@@ -112,8 +114,10 @@ type Runner struct {
 	nodeErrors    []nodeFailure
 	answers       []ir.CommandAnswer
 	preconditions []ir.ConditionResult
-	// preconditionCancel interrupts the running DAG-level precondition check.
+	// preconditionCancel interrupts the running DAG-level precondition check, and
+	// the checks of calls once the steps run.
 	preconditionCancel context.CancelFunc
+	callCheckCtx       context.Context // nil before the steps run
 	forceCancel        context.CancelFunc
 	forcedStop         bool
 	stepsDone          chan struct{}
@@ -175,8 +179,9 @@ func New(cfg *Config) *Runner {
 		attemptID:            cfg.AttemptID,
 		checkAttemptStop:     cfg.CheckAttemptStop,
 		saveStatus:           cfg.SaveStatus,
-		childStatus:          cfg.ChildStatus,
+		childRefusal:         cfg.ChildRefusal,
 		commands:             make(chan commandRequest),
+		callChecks:           make(map[string]*callCheck),
 	}
 }
 
@@ -233,10 +238,11 @@ type Config struct {
 	// CheckAttemptStop observes this attempt's durable stop and initiates cleanup.
 	CheckAttemptStop func(context.Context) (bool, error)
 	// SaveStatus saves the current status of the run. Only a runner that gets
-	// commands needs it, and ChildStatus, which reads the saved status of a
-	// child run.
-	SaveStatus  func(context.Context) error
-	ChildStatus func(ctx context.Context, runID string) (*ir.DAGRunStatus, error)
+	// commands needs it, and ChildRefusal, which tells why the ended child runs
+	// above the step of cmd keep it from running again, as RerunRefusal does for
+	// this run.
+	SaveStatus   func(context.Context) error
+	ChildRefusal func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
 }
 
 // Run runs the plan of steps.
@@ -339,11 +345,14 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	stepsDone := make(chan struct{})
+	callCheckCtx, stopCallChecks := r.watchPreconditionStop(executionCtx)
 	r.mu.Lock()
 	r.stepsDone = stepsDone
+	r.callCheckCtx = callCheckCtx
 	r.mu.Unlock()
 	func() {
 		defer close(stepsDone)
+		defer stopCallChecks()
 		if rCtx.DAG.IsAgent() {
 			r.runAgentLoop(executionCtx, plan, progressCh)
 		} else {
@@ -604,7 +613,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			if retry == nil {
 				// Immediately mark as running to prevent duplicate execution
 				// when multiple parents complete simultaneously
-				node.start()
+				node.start(inChildRerun(ctx, node))
 				graph.start(node.id)
 			} else if !r.startStepRetry(ctx, plan, node, retry) {
 				r.dropStepRetry(ctx, plan, node, enqueue)
@@ -620,6 +629,9 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			go func(n *Node) {
 				// Set step context for all logs in this goroutine
 				ctx := logger.WithValues(ctx, tag.Step(n.Name()))
+				if retry != nil {
+					ctx = WithRerun(ctx, retry.Command)
+				}
 
 				// Finish the node and clamp its dependents before the runner loop
 				// queues them and before the wait group lets the run end, so that
@@ -2236,6 +2248,8 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 // to running so that it is retried. It reports false, with the node aborted,
 // when the run stops during the wait.
 func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bool {
+	node.inBackoff.Store(true)
+	defer node.inBackoff.Store(false)
 	interval := ir.CalculateBackoffInterval(
 		node.Step().RetryPolicy.Interval,
 		node.Step().RetryPolicy.Backoff,
@@ -2284,25 +2298,31 @@ func (r *Runner) finishNode(node *Node, wg *sync.WaitGroup) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	switch node.State().Status {
-	case ir.NodeSucceeded, ir.NodePartiallySucceeded:
-		r.metrics.completedNodes++
-	case ir.NodeFailed, ir.NodeRejected:
-		r.metrics.failedNodes++
-	case ir.NodeSkipped:
-		r.metrics.skippedNodes++
-	case ir.NodeAborted:
-		r.metrics.canceledNodes++
-	case ir.NodeWaiting, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
-		// Waiting nodes are counted when they complete after manual input.
-		// NotStarted/Running should not happen at this point.
-	}
+	r.countEnd(node.State().Status, 1)
 
 	if node.State().Status != ir.NodeWaiting || node.Step().HumanTask == nil {
 		node.Finish()
 	}
 	if wg != nil {
 		wg.Done()
+	}
+}
+
+// countEnd adds n to the number of nodes that ended with status. The caller holds
+// r.mu.
+func (r *Runner) countEnd(status ir.NodeStatus, n int) {
+	switch status {
+	case ir.NodeSucceeded, ir.NodePartiallySucceeded:
+		r.metrics.completedNodes += n
+	case ir.NodeFailed, ir.NodeRejected:
+		r.metrics.failedNodes += n
+	case ir.NodeSkipped:
+		r.metrics.skippedNodes += n
+	case ir.NodeAborted:
+		r.metrics.canceledNodes += n
+	case ir.NodeWaiting, ir.NodeNotStarted, ir.NodeRunning, ir.NodeRetrying:
+		// Waiting nodes are counted when they complete after manual input.
+		// NotStarted/Running should not happen at this point.
 	}
 }
 
