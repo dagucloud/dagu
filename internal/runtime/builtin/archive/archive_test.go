@@ -10,9 +10,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -113,6 +115,68 @@ func TestExtractFileWithSetuidBit(t *testing.T) {
 			got, err := os.ReadFile(filepath.Join(dest, "bin", "tool"))
 			if err != nil || string(got) != "echo tool" {
 				t.Fatalf("read bin/tool: %q (%v)", got, err)
+			}
+		})
+	}
+}
+
+func TestRunCreateZipCompresses(t *testing.T) {
+	t.Parallel()
+
+	content := strings.Repeat("2026-12-25 INFO request served\n", 1000)
+	for _, tt := range []struct {
+		name   string
+		config map[string]any
+		method uint16
+	}{
+		{name: "Default", method: zip.Deflate},
+		{name: "Level", config: map[string]any{"compression_level": 9}, method: zip.Deflate},
+		{name: "LevelZeroStores", config: map[string]any{"compression_level": 0}, method: zip.Store},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			tempDir := t.TempDir()
+			source := filepath.Join(tempDir, "app.log")
+			if err := os.WriteFile(source, []byte(content), 0o600); err != nil {
+				t.Fatalf("write source: %v", err)
+			}
+			destination := filepath.Join(tempDir, "logs.zip")
+			config := map[string]any{"source": source, "destination": destination}
+			maps.Copy(config, tt.config)
+
+			exec, err := newExecutor(context.Background(), ir.Step{
+				Name:           "create-zip",
+				Commands:       []ir.CommandEntry{{Command: opCreate}},
+				ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: config},
+			})
+			if err != nil {
+				t.Fatalf("newExecutor: %v", err)
+			}
+			exec.SetStdout(io.Discard)
+			if err := exec.Run(context.Background()); err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+
+			reader, err := zip.OpenReader(destination)
+			if err != nil {
+				t.Fatalf("open zip: %v", err)
+			}
+			defer func() { _ = reader.Close() }()
+			if len(reader.File) != 1 {
+				t.Fatalf("zip has %d entries, want 1", len(reader.File))
+			}
+			file := reader.File[0]
+			if file.Method != tt.method {
+				t.Errorf("method = %d, want %d (%d of %d bytes)", file.Method, tt.method, file.CompressedSize64, file.UncompressedSize64)
+			}
+			entry, err := file.Open()
+			if err != nil {
+				t.Fatalf("open entry: %v", err)
+			}
+			defer func() { _ = entry.Close() }()
+			if got, err := io.ReadAll(entry); err != nil || string(got) != content {
+				t.Errorf("entry has %d bytes (%v), want the %d of the source", len(got), err, len(content))
 			}
 		})
 	}

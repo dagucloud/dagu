@@ -5,6 +5,7 @@ package archive
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
@@ -678,7 +679,7 @@ func extensionToFormat(path string) string {
 func formatFromString(name string, compressionLevel int) (archives.Format, error) {
 	switch strings.ToLower(name) {
 	case "zip":
-		return archives.Zip{}, nil
+		return zipWithLevel(compressionLevel), nil
 	case "tar":
 		return archives.Tar{}, nil
 	case "tar.gz", "tgz":
@@ -722,6 +723,16 @@ func formatFromString(name string, compressionLevel int) (archives.Format, error
 	default:
 		return nil, fmt.Errorf("unknown format %q", name)
 	}
+}
+
+// zipWithLevel compresses with Deflate, because the zero value of archives.Zip
+// stores files as they are. Level 0 asks for that; the library takes no other
+// level for zip.
+func zipWithLevel(level int) archives.Zip {
+	if level == 0 {
+		return archives.Zip{Compression: zip.Store}
+	}
+	return archives.Zip{Compression: zip.Deflate}
 }
 
 func gzWithLevel(level int) archives.Gz {
