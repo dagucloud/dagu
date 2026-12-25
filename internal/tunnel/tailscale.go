@@ -5,19 +5,21 @@ package tunnel
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
-	"net/http/httputil"
-	"net/url"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"tailscale.com/ipn"
 	"tailscale.com/tsnet"
 )
+
+// connectTimeout bounds the wait for the node to join the tailnet.
+const connectTimeout = 60 * time.Second
 
 // TailscaleProvider implements the Provider interface for Tailscale.
 type TailscaleProvider struct {
@@ -30,9 +32,6 @@ type TailscaleProvider struct {
 	errMsg    string
 	server    *tsnet.Server
 	listener  net.Listener
-	cancel    context.CancelFunc
-	done      chan struct{}
-	ready     chan struct{} // Closed when tunnel is connected and URL is available
 }
 
 // NewTailscaleProvider creates a new Tailscale tunnel provider.
@@ -61,244 +60,159 @@ func (p *TailscaleProvider) Name() ProviderType {
 	return ProviderTailscale
 }
 
-// Start initiates the Tailscale connection.
-// It blocks until the tunnel is connected and the URL is available, or until timeout/error.
-func (p *TailscaleProvider) Start(ctx context.Context, localAddr string) error {
+// Start joins the tailnet and opens the listener of the tunnel. It returns
+// once the listener is open, or when joining fails, times out, or ctx ends.
+func (p *TailscaleProvider) Start(ctx context.Context) error {
 	p.mu.Lock()
 	if p.status == StatusConnected || p.status == StatusConnecting {
 		p.mu.Unlock()
 		return nil
 	}
-
 	p.status = StatusConnecting
 	p.startedAt = time.Now()
 	p.errMsg = ""
-	p.ready = make(chan struct{})
-
-	// Create a cancellable context for the tunnel
-	tunnelCtx, cancel := context.WithCancel(ctx)
-	p.cancel = cancel
-	p.done = make(chan struct{})
-
-	// Create tsnet server using hostname from config (defaulted to AppSlug by loader)
 	srv := &tsnet.Server{
 		Hostname: p.config.Hostname,
 		Dir:      p.stateDir,
+		AuthKey:  p.config.AuthKey,
 	}
-
-	// Set auth key if provided
-	if p.config.AuthKey != "" {
-		srv.AuthKey = p.config.AuthKey
-	}
-
 	p.server = srv
 	p.mu.Unlock()
 
-	// Start the tunnel in a goroutine
-	go p.runTunnel(tunnelCtx, localAddr)
+	publicURL, ln, err := p.connect(ctx, srv)
+	if err != nil {
+		p.mu.Lock()
+		p.server = nil
+		p.status = StatusError
+		p.errMsg = err.Error()
+		p.mu.Unlock()
+		return fmt.Errorf("tunnel failed: %w", err)
+	}
 
-	// Wait for tunnel to be ready (with timeout)
+	p.mu.Lock()
+	p.publicURL = publicURL
+	p.listener = ln
+	p.status = StatusConnected
+	p.mu.Unlock()
+	return nil
+}
+
+// connect starts srv, joins the tailnet with it, and opens the listener of
+// the mode that the configuration sets. It returns the URL of the tunnel, or
+// an error when joining fails or ctx ends first; srv is then closed, unless
+// it failed to start, as tsnet cannot close such a node.
+func (p *TailscaleProvider) connect(ctx context.Context, srv *tsnet.Server) (string, net.Listener, error) {
+	if err := srv.Start(); err != nil {
+		return "", nil, fmt.Errorf("failed to start tailscale: %w", err)
+	}
+	// The listeners of TLS and Funnel wait without a context until the node
+	// runs, and closing the node does not end that wait. join runs apart so
+	// that connect returns when ctx ends; a join blocked there stays blocked.
+	type joined struct {
+		publicURL string
+		ln        net.Listener
+		err       error
+	}
+	result := make(chan joined, 1)
+	go func() {
+		publicURL, ln, err := p.join(ctx, srv)
+		result <- joined{publicURL: publicURL, ln: ln, err: err}
+	}()
 	select {
-	case <-p.ready:
-		// Tunnel is connected and URL is available
-		return nil
-	case <-p.done:
-		// Tunnel goroutine exited (likely error)
-		p.mu.RLock()
-		errMsg := p.errMsg
-		p.mu.RUnlock()
-		if errMsg != "" {
-			return fmt.Errorf("tunnel failed: %s", errMsg)
+	case r := <-result:
+		if r.err != nil {
+			_ = srv.Close()
+			return "", nil, r.err
 		}
-		return fmt.Errorf("tunnel exited unexpectedly")
+		return r.publicURL, r.ln, nil
 	case <-ctx.Done():
-		return ctx.Err()
+		// Closing srv closes its listeners; one that join opens later
+		// belongs to a closed node.
+		_ = srv.Close()
+		return "", nil, ctx.Err()
 	}
 }
 
-// runTunnel runs the Tailscale tunnel.
-func (p *TailscaleProvider) runTunnel(ctx context.Context, localAddr string) {
-	defer close(p.done)
-
-	// Start the tsnet server
-	if err := p.server.Start(); err != nil {
-		p.setError(fmt.Sprintf("failed to start tailscale: %v", err))
-		return
-	}
-
-	// Get the local client to check status
-	lc, err := p.server.LocalClient()
+// join waits until srv has joined the tailnet, and opens the listener of the
+// mode that the configuration sets. It returns the URL of the tunnel.
+func (p *TailscaleProvider) join(ctx context.Context, srv *tsnet.Server) (string, net.Listener, error) {
+	lc, err := srv.LocalClient()
 	if err != nil {
-		p.setError(fmt.Sprintf("failed to get tailscale client: %v", err))
-		return
+		return "", nil, fmt.Errorf("failed to get tailscale client: %w", err)
 	}
 
-	// Wait for the connection to be ready (with timeout)
-	connectionTimeout := time.After(60 * time.Second)
+	// Wait for the node to join the tailnet.
+	deadline := time.After(connectTimeout)
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-connectionTimeout:
-			p.setError("timeout waiting for tailscale connection (60s)")
-			return
-		default:
-		}
-
 		status, err := lc.Status(ctx)
-		if err != nil {
-			time.Sleep(100 * time.Millisecond)
-			continue
-		}
-
-		if status.BackendState == "Running" {
+		if err == nil && status.BackendState == "Running" {
 			break
 		}
-
-		time.Sleep(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		case <-deadline:
+			return "", nil, fmt.Errorf("timeout waiting for tailscale connection (%s)", connectTimeout)
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 
-	// Get the DNS name
 	status, err := lc.Status(ctx)
 	if err != nil {
-		p.setError(fmt.Sprintf("failed to get tailscale status: %v", err))
-		return
+		return "", nil, fmt.Errorf("failed to get tailscale status: %w", err)
 	}
-
 	dnsName := status.Self.DNSName
 	if dnsName != "" && dnsName[len(dnsName)-1] == '.' {
 		dnsName = dnsName[:len(dnsName)-1]
 	}
 
-	// Set URL scheme based on mode
-	scheme := "http"
-	if p.config.Funnel || p.config.HTTPS {
-		scheme = "https"
-	}
-
-	p.mu.Lock()
-	p.publicURL = fmt.Sprintf("%s://%s", scheme, dnsName)
-	p.status = StatusConnected
-	p.mu.Unlock()
-
-	// Create listener based on mode
 	var ln net.Listener
-	if p.config.Funnel {
-		// Use Funnel for public access (requires TLS)
-		ln, err = p.server.ListenFunnel("tcp", ":443")
-		if err != nil {
-			p.setError(fmt.Sprintf("failed to start funnel listener: %v", err))
-			return
+	scheme := "https"
+	switch {
+	case p.config.Funnel:
+		// Funnel serves the public internet over TLS.
+		if ln, err = srv.ListenFunnel("tcp", ":443"); err != nil {
+			return "", nil, fmt.Errorf("failed to start funnel listener: %w", err)
 		}
-	} else if p.config.HTTPS {
-		// Use TLS for tailnet-only access (requires enabling HTTPS in Tailscale admin)
-		ln, err = p.server.ListenTLS("tcp", ":443")
-		if err != nil {
-			p.setError(fmt.Sprintf("failed to start TLS listener: %v", err))
-			return
+	case p.config.HTTPS:
+		// TLS on the tailnet needs HTTPS enabled in the Tailscale admin.
+		if ln, err = srv.ListenTLS("tcp", ":443"); err != nil {
+			return "", nil, fmt.Errorf("failed to start TLS listener: %w", err)
 		}
-	} else {
-		// For tailnet-only access, use plain HTTP (WireGuard already encrypts)
-		// This avoids requiring HTTPS certificates to be enabled in Tailscale admin
-		ln, err = p.server.Listen("tcp", ":80")
-		if err != nil {
-			p.setError(fmt.Sprintf("failed to start listener: %v", err))
-			return
+	default:
+		// Plain HTTP on the tailnet, which WireGuard already encrypts.
+		scheme = "http"
+		if ln, err = srv.Listen("tcp", ":80"); err != nil {
+			return "", nil, fmt.Errorf("failed to start listener: %w", err)
 		}
 	}
-
-	p.mu.Lock()
-	p.listener = ln
-	ready := p.ready
-	p.mu.Unlock()
-
-	// Signal that we're ready AFTER listener is created
-	if ready != nil {
-		close(ready)
-	}
-
-	// Create reverse proxy to local server
-	// Use 127.0.0.1 if the host is 0.0.0.0 (can't connect to 0.0.0.0)
-	proxyAddr := localAddr
-	if host, port, err := net.SplitHostPort(localAddr); err == nil && host == "0.0.0.0" {
-		proxyAddr = net.JoinHostPort("127.0.0.1", port)
-	}
-	targetURL, err := url.Parse(fmt.Sprintf("http://%s", proxyAddr))
-	if err != nil {
-		p.setError(fmt.Sprintf("invalid local address: %v", err))
-		_ = ln.Close()
-		return
-	}
-
-	proxy := httputil.NewSingleHostReverseProxy(targetURL)
-	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
-		// Log detailed error server-side for debugging, but don't expose to clients
-		p.setError(fmt.Sprintf("proxy error: %v", err))
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = io.WriteString(w, "Tunnel proxy error")
-	}
-
-	// Start HTTP server on the Tailscale listener
-	httpSrv := &http.Server{
-		Handler:           proxy,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
-	// Run the server
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = httpSrv.Shutdown(shutdownCtx)
-	}()
-
-	if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
-		if ctx.Err() == nil {
-			p.setError(fmt.Sprintf("tunnel server error: %v", err))
-		}
-	}
+	return fmt.Sprintf("%s://%s", scheme, dnsName), ln, nil
 }
 
-// Stop gracefully shuts down the tunnel.
-func (p *TailscaleProvider) Stop(ctx context.Context) error {
+// Stop closes the listener of the tunnel and leaves the tailnet.
+func (p *TailscaleProvider) Stop(_ context.Context) error {
 	p.mu.Lock()
-	cancel := p.cancel
-	server := p.server
-	listener := p.listener
-	done := p.done
+	server, listener := p.server, p.listener
+	p.status = StatusDisabled
+	p.publicURL = ""
+	p.server = nil
+	p.listener = nil
 	p.mu.Unlock()
-
-	if cancel != nil {
-		cancel()
-	}
 
 	if listener != nil {
 		_ = listener.Close()
 	}
-
 	if server != nil {
 		_ = server.Close()
 	}
-
-	if done != nil {
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-
-	p.mu.Lock()
-	p.status = StatusDisabled
-	p.publicURL = ""
-	p.cancel = nil
-	p.server = nil
-	p.listener = nil
-	p.done = nil
-	p.ready = nil
-	p.mu.Unlock()
-
 	return nil
+}
+
+// Listener returns the listener of the tunnel while it is connected, or nil.
+func (p *TailscaleProvider) Listener() net.Listener {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.listener
 }
 
 // Info returns current tunnel information.
@@ -334,10 +248,31 @@ func (p *TailscaleProvider) IsPublic() bool {
 	return p.config.Funnel
 }
 
-// setError sets the error status.
-func (p *TailscaleProvider) setError(msg string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.status = StatusError
-	p.errMsg = msg
+// ClientAddr returns the address of the client of c, a connection that the
+// listener of the tunnel accepted. For a connection that Funnel relays, it is
+// the address of the visitor, which Tailscale gives apart from the remote
+// address of the connection, the relay's. For a connection from the tailnet,
+// it is the address of the peer. It is the zero AddrPort when the address
+// cannot be found.
+func ClientAddr(c net.Conn) netip.AddrPort {
+	if tlsConn, ok := c.(*tls.Conn); ok {
+		c = tlsConn.NetConn()
+	}
+	if funnel, ok := c.(*ipn.FunnelConn); ok {
+		return unmap(funnel.Src)
+	}
+	remote := c.RemoteAddr()
+	if remote == nil {
+		return netip.AddrPort{}
+	}
+	addr, err := netip.ParseAddrPort(remote.String())
+	if err != nil {
+		return netip.AddrPort{}
+	}
+	return unmap(addr)
+}
+
+// unmap returns addr with an IPv4-mapped IPv6 address as IPv4.
+func unmap(addr netip.AddrPort) netip.AddrPort {
+	return netip.AddrPortFrom(addr.Addr().Unmap(), addr.Port())
 }

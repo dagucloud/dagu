@@ -29,6 +29,19 @@ describe('StepDetails', () => {
     );
   });
 
+  it('leaves out what the server answers for the form of the step', () => {
+    const step = {
+      name: 'build',
+      id: 'build',
+      dagSandboxDefault: true,
+    } as components['schemas']['Step'];
+
+    render(<StepDetails step={step} />);
+
+    expect(screen.getByText('ID')).toBeInTheDocument();
+    expect(screen.queryByText('Enabled')).not.toBeInTheDocument();
+  });
+
   it('renders log executor messages as a first-class message field', () => {
     const step = {
       name: 'announce',

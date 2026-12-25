@@ -356,7 +356,7 @@ func (r *sandboxResolver) lookUp(path, name string) *ir.Sandbox {
 // the host unnoticed.
 func (r *sandboxResolver) resolve(path string, step *ir.Step) {
 	own := step.Sandbox != nil || step.SandboxRef != ""
-	if step.SandboxOff || !own && (r.dag.Sandbox == nil || !defaultSandboxApplies(r.dag, step)) {
+	if step.SandboxOff || !own && (r.dag.Sandbox == nil || !DefaultSandboxApplies(r.dag, step)) {
 		return
 	}
 	if refusal := r.refusal(step); refusal != "" {
@@ -374,11 +374,11 @@ func (r *sandboxResolver) resolve(path string, step *ir.Step) {
 	}
 }
 
-// defaultSandboxApplies reports whether the sandbox of the DAG is meant for the
-// step: one that runs a command or an agent on the host that runs the DAG. A
-// step with a container and an agent.run step count as such, so that they are
-// errors unless they set sandbox: false.
-func defaultSandboxApplies(dag *ir.DAG, step *ir.Step) bool {
+// DefaultSandboxApplies reports whether a sandbox of the DAG is the default of
+// the step, whether the DAG has one or not: one that runs a command or an agent
+// on the host that runs the DAG. A step with a container and an agent.run step
+// count as such, so that they are errors unless they set sandbox: false.
+func DefaultSandboxApplies(dag *ir.DAG, step *ir.Step) bool {
 	switch {
 	case step.Nodes != nil, step.HumanTask != nil:
 		return false

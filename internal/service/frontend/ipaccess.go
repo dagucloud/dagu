@@ -13,12 +13,18 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
 
+// ipAccessPolicy restricts the clients of the server by address, with
+// allowedIPs and trustedProxies. For those of the tunnel, tunnelIPs replaces
+// allowedIPs unless it is empty.
 type ipAccessPolicy struct {
 	allowedIPs     []netip.Prefix
 	trustedProxies []netip.Prefix
+	tunnelIPs      []netip.Prefix
 }
 
-func newIPAccessPolicy(cfg config.IPAccessConfig) (*ipAccessPolicy, error) {
+// newIPAccessPolicy returns the policy of ip_access in cfg and of
+// tunnelAllowedIPs, tunnel.allowed_ips.
+func newIPAccessPolicy(cfg config.IPAccessConfig, tunnelAllowedIPs []string) (*ipAccessPolicy, error) {
 	allowedIPs, err := parseIPAccessPrefixes("allowed IP", cfg.AllowedIPs)
 	if err != nil {
 		return nil, err
@@ -27,7 +33,11 @@ func newIPAccessPolicy(cfg config.IPAccessConfig) (*ipAccessPolicy, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ipAccessPolicy{allowedIPs: allowedIPs, trustedProxies: trustedProxies}, nil
+	tunnelIPs, err := parseIPAccessPrefixes("tunnel allowed IP", tunnelAllowedIPs)
+	if err != nil {
+		return nil, err
+	}
+	return &ipAccessPolicy{allowedIPs: allowedIPs, trustedProxies: trustedProxies, tunnelIPs: tunnelIPs}, nil
 }
 
 func parseIPAccessPrefixes(kind string, values []string) ([]netip.Prefix, error) {
@@ -67,13 +77,7 @@ func parseIPAccessPrefix(value string) (netip.Prefix, error) {
 
 func (p *ipAccessPolicy) middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if len(p.allowedIPs) == 0 {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		clientIP, err := p.clientIP(r)
-		if err != nil || !prefixesContain(p.allowedIPs, clientIP) {
+		if !p.admits(r) {
 			http.Error(w, "access denied", http.StatusForbidden)
 			return
 		}
@@ -81,11 +85,30 @@ func (p *ipAccessPolicy) middleware(next http.Handler) http.Handler {
 	})
 }
 
+// admits reports whether the client of r may reach the server. A client of
+// the tunnel is judged by the address that the tunnel tells, never by a
+// header, and is refused when the tunnel cannot tell one. Without a list,
+// every client is admitted.
+func (p *ipAccessPolicy) admits(r *http.Request) bool {
+	if client, ok := auth.TunnelClient(r.Context()); ok {
+		allowed := p.tunnelIPs
+		if len(allowed) == 0 {
+			allowed = p.allowedIPs
+		}
+		return len(allowed) == 0 || client.IsValid() && prefixesContain(allowed, client.Addr())
+	}
+	if len(p.allowedIPs) == 0 {
+		return true
+	}
+	clientIP, err := p.clientIP(r)
+	return err == nil && prefixesContain(p.allowedIPs, clientIP)
+}
+
 // fromTrustedProxy reports whether the request's direct peer is a trusted
 // proxy. With no trusted proxies configured, only loopback peers qualify. A
-// request on the local socket never does.
+// request on the local socket or through the tunnel never does.
 func (p *ipAccessPolicy) fromTrustedProxy(r *http.Request) bool {
-	if auth.FromLocalSocket(r) {
+	if _, throughTunnel := auth.TunnelClient(r.Context()); throughTunnel || auth.FromLocalSocket(r) {
 		return false
 	}
 	peer, err := parseRequestIP(r.RemoteAddr)

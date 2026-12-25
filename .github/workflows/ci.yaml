@@ -83,6 +83,9 @@ jobs:
       github.event.pull_request.draft != true &&
       (github.event.action != 'labeled' || github.event.label.name == 'full-ci' ||
       github.event.label.name == 'windows-ci')
+    permissions:
+      contents: read
+      actions: read # finds the last successful run
     outputs:
       go: ${{ steps.filter.outputs.go }}
       windows: ${{ steps.filter.outputs.windows }}
@@ -95,7 +98,7 @@ jobs:
     steps:
       # The diff compares two commits, so the job fetches only those: a pull
       # request's merge commit with its base parent, or a push's tip and the
-      # commit before it.
+      # last commit that passed.
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -104,6 +107,8 @@ jobs:
       - name: Detect changed paths
         id: filter
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             echo "go=true" >> "${GITHUB_OUTPUT}"
@@ -121,10 +126,10 @@ jobs:
             # would count base branch commits as PR changes.
             base_sha="$(git rev-parse "${GITHUB_SHA}^1")"
           elif [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
-            base_sha="${{ github.event.before }}"
+            base_sha="$(scripts/ci/last-green-commit.sh)" || base_sha=""
           fi
 
-          if [[ -z "${base_sha}" || "${base_sha}" == "0000000000000000000000000000000000000000" ]]; then
+          if [[ -z "${base_sha}" ]]; then
             echo "go=true" >> "${GITHUB_OUTPUT}"
             echo "windows=true" >> "${GITHUB_OUTPUT}"
             echo "windows_specific=true" >> "${GITHUB_OUTPUT}"
@@ -133,7 +138,7 @@ jobs:
             exit 0
           fi
 
-          # A push of several commits starts further back than the checkout.
+          # The last commit that passed can be further back than the checkout.
           if ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "${base_sha}" || true
           fi
