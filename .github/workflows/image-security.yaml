@@ -15,6 +15,7 @@ on:
       - go.sum
       - .github/workflows/image-security.yaml
       - .github/workflows/docker.yaml
+      - .trivyignore.yaml
       - scripts/ci/install-trivy.sh
   push:
     branches:
@@ -26,6 +27,7 @@ on:
       - go.sum
       - .github/workflows/image-security.yaml
       - .github/workflows/docker.yaml
+      - .trivyignore.yaml
       - scripts/ci/install-trivy.sh
   workflow_dispatch:
   schedule:
@@ -87,6 +89,7 @@ jobs:
           ignore-unfixed: true
           vuln-type: os,library
           severity: HIGH,CRITICAL
+          trivyignores: .trivyignore.yaml
 
   scan-go-vulnerabilities:
     name: govulncheck

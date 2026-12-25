@@ -5,14 +5,18 @@ package subflow_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runctx"
 	runtimeexec "github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
@@ -78,6 +82,17 @@ func TestRunnerShouldRun(t *testing.T) {
 			want: false,
 		},
 		{
+			name:   "retry under a running parent stays local",
+			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
+			req: runtimeexec.SubWorkflowRequest{
+				DAG:        validReq.DAG,
+				RootDAGRun: validReq.RootDAGRun,
+				RunID:      validReq.RunID,
+				RetryPath:  dagrun.RetryPath{LocalOnly: true, Step: "work"},
+			},
+			want: false,
+		},
+		{
 			name:   "force local wins over distributed mode and selector",
 			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
 			req: runtimeexec.SubWorkflowRequest{
@@ -104,16 +119,6 @@ func TestRunnerShouldRun(t *testing.T) {
 			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
 			req:    validReq,
 			want:   true,
-		},
-		{
-			name:   "child with chat steps stays local in distributed mode",
-			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
-			req: runtimeexec.SubWorkflowRequest{
-				DAG:        &ir.DAG{Name: "child", Steps: []ir.Step{{Name: "plan", Chat: true}}},
-				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
-				RunID:      "child-1",
-			},
-			want: false,
 		},
 		{
 			name:   "bound child stays local in distributed mode",
@@ -184,6 +189,27 @@ func TestRunnerShouldRun(t *testing.T) {
 
 			assert.Equal(t, tt.want, tt.runner.ShouldRun(context.Background(), tt.req))
 		})
+	}
+}
+
+// The files that another DAG of the parent's file needs do not send a child to
+// a worker.
+func TestRunnerShouldRunLocalDAG(t *testing.T) {
+	t.Parallel()
+
+	parent := &ir.DAG{Name: "parent", LocalDAGs: map[string]*ir.DAG{
+		"child": {Name: "child", YamlData: []byte("name: child\nsteps:\n  - run: ls\n")},
+		"build": {Name: "build", Steps: []ir.Step{{Dependencies: []string{"input.txt"}}}},
+	}}
+	ctx := runctx.WithContext(context.Background(), runctx.Context{DAG: parent})
+	runner := subflow.New(&mockDispatcher{}, config.ExecutionModeLocal)
+	for name, want := range map[string]bool{"child": false, "build": true} {
+		child, err := runtimeexec.NewSubDAGExecutor(ctx, name)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = child.Cleanup(ctx) })
+		assert.Equal(t, want, runner.ShouldRun(ctx, runtimeexec.SubWorkflowRequest{
+			DAG: child.DAG, ParentDAG: parent, RootDAGRun: ir.NewDAGRunRef("parent", "root-1"), RunID: "child-1",
+		}), name)
 	}
 }
 
@@ -458,7 +484,18 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 		wantSteps      ir.StepProgress
 		wantFailedStep string
 		wantUnsettled  bool
+		wantIncomplete bool
 	}{
+		{
+			name:           "incomplete",
+			status:         ir.DAGRunStatus{Status: ir.Aborted, Incomplete: true, Error: "steps left"},
+			wantErr:        "steps left",
+			wantIncomplete: true,
+		},
+		{
+			name:   "stopped",
+			status: ir.DAGRunStatus{Status: ir.Aborted},
+		},
 		{
 			name: "last failed step",
 			status: ir.DAGRunStatus{Status: ir.Failed, Nodes: []*ir.Node{
@@ -517,6 +554,7 @@ func TestRunnerRunReturnsFailedChildError(t *testing.T) {
 			assert.Equal(t, &tt.wantSteps, result.Steps)
 			assert.Equal(t, tt.wantFailedStep, result.FailedStep)
 			assert.Equal(t, tt.wantUnsettled, result.Unsettled)
+			assert.Equal(t, tt.wantIncomplete, result.Incomplete)
 			assert.Equal(t, tt.status.StartedAt, result.StartedAt)
 			assert.Equal(t, tt.status.FinishedAt, result.FinishedAt)
 			if tt.wantErr == "" {
@@ -822,6 +860,100 @@ func TestRunnerRetryDispatchesPreviousStatus(t *testing.T) {
 	assert.Equal(t, ir.Succeeded, result.Status)
 }
 
+// A retry packs the files of the parent's run again, so the coordinator may not
+// have their bundle yet.
+func TestRunnerRetryUploadsWorkspace(t *testing.T) {
+	t.Parallel()
+
+	req := runtimeexec.SubWorkflowRequest{
+		DAG:          &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun:   ir.NewDAGRunRef("parent", "root-1"),
+		ParentDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+		RunID:        "child-1",
+		Workspace:    &runtimeexec.SubWorkflowWorkspace{Descriptor: workspacebundle.Descriptor{Digest: "changed"}},
+	}
+	for name, retry := range map[string]func(*subflow.Runner) (*ir.RunStatus, error){
+		"Run": func(r *subflow.Runner) (*ir.RunStatus, error) { return r.Run(context.Background(), req) },
+		"Step": func(r *subflow.Runner) (*ir.RunStatus, error) {
+			return r.Retry(context.Background(), runtimeexec.SubWorkflowRetryRequest{SubWorkflowRequest: req, StepName: "flaky"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Failed}},
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Succeeded}},
+			}}
+
+			_, err := retry(newFastRunner(dispatcher))
+
+			require.NoError(t, err)
+			require.Len(t, dispatcher.dispatches, 1)
+			assert.Equal(t, dispatch.DispatchOperationRetry, dispatcher.dispatches[0].Operation)
+			assert.Equal(t, "changed", dispatcher.dispatches[0].WorkspaceBundleDigest)
+		})
+	}
+}
+
+// A child that waits for a person ends the call, so that its parent waits as
+// well instead of following the child.
+func TestRunnerRunReturnsWaitingChild(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+		{Found: false},
+		{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Running}},
+		{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Waiting}},
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	result, err := newFastRunner(dispatcher).Run(ctx, runtimeexec.SubWorkflowRequest{
+		DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+		RunID:      "child-1",
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, ir.Waiting, result.Status)
+	assert.Len(t, dispatcher.dispatches, 1)
+}
+
+// A child that resumes goes back to the worker that holds the agent session
+// it waited for. A child without one can go to any worker.
+func TestRunnerRunResumesAgentSessionOnItsWorker(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		session *ir.AgentSession
+		want    string
+	}{
+		"session on a worker": {session: &ir.AgentSession{OwnerWorkerID: "worker-1"}, want: "worker-1"},
+		"no session":          {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dispatcher := &mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Queued, Nodes: []*ir.Node{
+					{Step: ir.Step{Name: "login"}, Status: ir.NodeNotStarted, AgentSession: tc.session},
+				}}},
+				{Found: true, Status: &ir.DAGRunStatus{Name: "child", DAGRunID: "child-1", Status: ir.Succeeded}},
+			}}
+
+			_, err := newFastRunner(dispatcher).Run(t.Context(), runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+			})
+
+			require.NoError(t, err)
+			require.Len(t, dispatcher.dispatches, 1)
+			assert.Equal(t, tc.want, dispatcher.dispatches[0].TargetWorkerID)
+		})
+	}
+}
+
 // A distributed child's model usage reaches the parent step while the child
 // runs and when it ends, each report replacing the one before.
 func TestRunnerReportsChildModelUsage(t *testing.T) {
@@ -935,6 +1067,7 @@ func newFastRunner(dispatcher dispatch.Dispatcher) *subflow.Runner {
 
 type mockDispatcher struct {
 	dispatches   []*dispatch.DispatchTask
+	bundles      []string
 	statuses     []*dispatch.DAGRunStatusResult
 	cancels      []cancelRequest
 	cleanupCalls int
@@ -946,12 +1079,18 @@ type cancelRequest struct {
 	root *ir.DAGRunRef
 }
 
+// Dispatch refuses a task whose workspace bundle was not uploaded, as the
+// coordinator does.
 func (m *mockDispatcher) Dispatch(_ context.Context, req dispatch.DispatchRequest) error {
+	if digest := req.Task.WorkspaceBundleDigest; digest != "" && !slices.Contains(m.bundles, digest) {
+		return errors.New("workspace bundle is missing or corrupt")
+	}
 	m.dispatches = append(m.dispatches, req.Task)
 	return nil
 }
 
-func (m *mockDispatcher) PutWorkspaceBundle(context.Context, workspacebundle.Descriptor, []byte) error {
+func (m *mockDispatcher) PutWorkspaceBundle(_ context.Context, desc workspacebundle.Descriptor, _ []byte) error {
+	m.bundles = append(m.bundles, desc.Digest)
 	return nil
 }
 

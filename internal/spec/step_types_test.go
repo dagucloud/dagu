@@ -1272,7 +1272,7 @@ func TestValidateCustomStepInput_DefersRuntimeExpressionLeaves(t *testing.T) {
 			t.Parallel()
 
 			schema := mustResolveCustomStepInputSchema(t, tt.schema)
-			_, err := validateCustomStepInput("test", schema, "with", tt.input)
+			_, err := validateCustomStepInput("test", schema, tt.input)
 			tt.assertErr(t, err)
 		})
 	}

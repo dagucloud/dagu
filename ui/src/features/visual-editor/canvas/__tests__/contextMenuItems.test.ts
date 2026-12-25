@@ -149,6 +149,18 @@ describe('contextMenuItems', () => {
     ).not.toContain(id);
   });
 
+  it('keeps a temporarily disabled retry with its reason', () => {
+    const stepCommandGates = {
+      ...allowNone,
+      retryDisabledReason: () => 'Running',
+    };
+    const rows = contextMenuItems('node', step, gates({ stepCommandGates }));
+    expect(rows.find((row) => row.id === 'retryStep')).toMatchObject({
+      disabled: true,
+      reason: 'Running',
+    });
+  });
+
   it('asks the gates with the server name of the step', () => {
     const asked: string[] = [];
     contextMenuItems(

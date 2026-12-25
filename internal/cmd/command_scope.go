@@ -14,8 +14,8 @@ const (
 )
 
 func scopeForCommand(name string) commandScope {
-	// Every connection subcommand calls the server's REST API.
-	if name == "connection" || strings.HasPrefix(name, "connection ") {
+	// Their subcommands all call the server's REST API.
+	if family, _, _ := strings.Cut(name, " "); family == "connection" || family == identityCommandName {
 		return commandScopeContextAware
 	}
 	switch name {

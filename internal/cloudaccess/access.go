@@ -40,7 +40,7 @@ type Config struct {
 	// Key verifies the assertions Dagu Cloud signs for calls.
 	Key ed25519.PublicKey
 	// HTTPClient reaches Dagu Cloud; nil means a client with a 30-second
-	// timeout.
+	// timeout that follows no redirect.
 	HTTPClient *http.Client
 	// Hello introduces the server to the relay; the service names its
 	// process.
@@ -97,7 +97,7 @@ type Service struct {
 // New creates a Service.
 func New(cfg Config) *Service {
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = &http.Client{Timeout: requestTimeout}
+		cfg.HTTPClient = license.NewHTTPClient(requestTimeout)
 	}
 	// The relay keeps one connection per process, by this name.
 	cfg.Hello.Instance = newInstance()

@@ -80,12 +80,10 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 	ctx, cancel := context.WithTimeout(stream.Context(), skillTransferTimeout)
 	defer cancel()
 	t, release, err := h.authorizeSkillFiles(ctx, req)
-	if release != nil {
-		defer release()
-	}
 	if err != nil {
 		return err
 	}
+	defer release()
 	defer func() { _ = t.store.Close() }()
 	if t.skill == nil {
 		// The answer tells which version is live, so it comes after a check
@@ -135,8 +133,8 @@ func (h *Handler) FetchSkillFiles(req *coordinatorv1.FetchSkillFilesRequest, str
 // for the caller, checks that a step of the attempt's DAG names the skill,
 // reads the skill from the skills directory of the run's namespace, and
 // counts the transfer of its version against the budget of the attempt. A
-// refusal is a gRPC error. The caller calls the returned func, when not nil,
-// once the transfer ends.
+// refusal is a gRPC error. The caller calls the returned func once the
+// transfer ends.
 func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.FetchSkillFilesRequest) (*skillTransfer, func(), error) {
 	if req.GetStepName() == "" || req.GetSkillName() == "" {
 		return nil, nil, status.Error(codes.InvalidArgument, "step_name and skill_name are required")
@@ -170,8 +168,17 @@ func (h *Handler) authorizeSkillFiles(ctx context.Context, req *coordinatorv1.Fe
 	if err != nil {
 		return nil, nil, err
 	}
-	t, err := h.authorizeSkill(ctx, id, lease, req.GetSkillName(), held)
-	return t, release, err
+	var t *skillTransfer
+	// A transfer that a check refuses, or panics on, ends here.
+	defer func() {
+		if t == nil {
+			release()
+		}
+	}()
+	if t, err = h.authorizeSkill(ctx, id, lease, req.GetSkillName(), held); err != nil {
+		return nil, nil, err
+	}
+	return t, release, nil
 }
 
 // authorizeSkill runs the checks of authorizeSkillFiles that read the

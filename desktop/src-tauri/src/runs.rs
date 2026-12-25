@@ -80,8 +80,8 @@ pub(crate) struct Run {
     /// name of its namespace while the user sees more than one.
     pub(crate) label: String,
     pub(crate) dag_run_id: String,
-    /// The first step that failed, when known.
-    pub(crate) failed_step: Option<String>,
+    /// The first step that waits or failed, when known.
+    pub(crate) step: Option<String>,
 }
 
 /// The runs that need the user.
@@ -159,6 +159,7 @@ struct ActivityRun {
     dag_run_id: String,
     status: u8,
     failed_step: Option<String>,
+    waiting_step: Option<String>,
     error: Option<String>,
     started_at: Option<i64>,
     finished_at: Option<i64>,
@@ -348,7 +349,7 @@ impl Attention {
             name: run.name.clone(),
             label: label(&run.name, named.then_some(namespace.display_name.as_str())),
             dag_run_id: run.dag_run_id.clone(),
-            failed_step: run.failed_step.clone(),
+            step: run.waiting_step.clone().or_else(|| run.failed_step.clone()),
         };
         let mut waiting = Vec::new();
         let mut failed = Vec::new();
@@ -483,7 +484,6 @@ fn notices_of(
                     namespace: namespace.to_owned(),
                     name: run.name.clone(),
                     dag_run_id: run.dag_run_id.clone(),
-                    approval: status == WAITING,
                 },
                 actions: Action::mutes(profile, change.namespace(), &run.name),
             }
@@ -498,7 +498,10 @@ fn one(status: u8, name: &str, run: &ActivityRun) -> (String, String) {
     match status {
         WAITING => (
             tf("notice.waiting", &[("name", &name)]),
-            t("notice.waitingBody").to_owned(),
+            match &run.waiting_step {
+                Some(step) => tf("notice.stepWaiting", &[("step", step)]),
+                None => t("notice.waitingBody").to_owned(),
+            },
         ),
         SUCCEEDED => (tf("notice.succeeded", &[("name", &name)]), finished(run)),
         PARTIALLY_SUCCEEDED => (
@@ -604,7 +607,9 @@ mod tests {
         let mut failed = change(3, "etl", "2", FAILED);
         failed["run"]["failedStep"] = "load".into();
         failed["run"]["error"] = "exit status 1".into();
-        let later = notices(&[failed, change(2, "deploy", "3", WAITING), before[0].clone()]);
+        let mut waiting = change(2, "deploy", "3", WAITING);
+        waiting["run"]["waitingStep"] = "approve-prod".into();
+        let later = notices(&[failed, waiting, before[0].clone()]);
         let new = tracker.update(&later);
         let told = notices_of(&new, &Notifications::default(), PROFILE, unnamed);
         assert_eq!(
@@ -612,13 +617,13 @@ mod tests {
             ["etl failed", "deploy is waiting for approval"]
         );
         assert_eq!(told[0].body, "load: exit status 1");
+        assert_eq!(told[1].body, "Step approve-prod is waiting for you.");
         assert_eq!(
             told[1].target,
             Target::Run {
                 namespace: DEFAULT_NAMESPACE.to_owned(),
                 name: "deploy".to_owned(),
                 dag_run_id: "3".to_owned(),
-                approval: true,
             }
         );
         assert!(tracker.update(&later).is_empty());
@@ -764,7 +769,7 @@ mod tests {
             name: name.to_owned(),
             label: name.to_owned(),
             dag_run_id: id.to_owned(),
-            failed_step: None,
+            step: None,
         };
         let lists = Attention {
             waiting: vec![run("ops", "deploy", "1")],

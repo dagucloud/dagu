@@ -33,6 +33,7 @@ use crate::{runs, service, startup, tray, update, window};
 
 // The pages that the text of a target names first.
 const RUN_PAGE: &str = "run";
+/// Names a run too, in the notifications that older versions posted.
 const APPROVAL_PAGE: &str = "approval";
 const DAGU_PAGE: &str = "dagu";
 const SETTINGS_PAGE: &str = "settings";
@@ -85,13 +86,11 @@ pub(crate) enum Action {
 /// What a click on a notice or a run of the tray opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Target {
-    /// The page of the run dag_run_id of the DAG name of the namespace, at
-    /// its approval with approval.
+    /// The page of the run dag_run_id of the DAG name of the namespace.
     Run {
         namespace: String,
         name: String,
         dag_run_id: String,
-        approval: bool,
     },
     /// The start page of Dagu.
     Dagu,
@@ -268,11 +267,7 @@ impl Target {
                 namespace,
                 name,
                 dag_run_id,
-                approval,
-            } => {
-                let page = if *approval { APPROVAL_PAGE } else { RUN_PAGE };
-                format!("{page}\n{namespace}\n{name}\n{dag_run_id}")
-            }
+            } => format!("{RUN_PAGE}\n{namespace}\n{name}\n{dag_run_id}"),
             Target::Dagu => DAGU_PAGE.to_owned(),
             Target::Settings => SETTINGS_PAGE.to_owned(),
             Target::Update => UPDATE_PAGE.to_owned(),
@@ -284,21 +279,17 @@ impl Target {
     /// default namespace.
     pub(crate) fn read(text: &str) -> Option<Target> {
         let parts: Vec<&str> = text.splitn(4, '\n').collect();
-        let run = |page: &str, namespace: &str, name: &str, dag_run_id: &str| Target::Run {
+        let run = |namespace: &str, name: &str, dag_run_id: &str| Target::Run {
             namespace: namespace.to_owned(),
             name: name.to_owned(),
             dag_run_id: dag_run_id.to_owned(),
-            approval: page == APPROVAL_PAGE,
         };
         match parts[..] {
-            [
-                page @ (RUN_PAGE | APPROVAL_PAGE),
-                namespace,
-                name,
-                dag_run_id,
-            ] => Some(run(page, namespace, name, dag_run_id)),
-            [page @ (RUN_PAGE | APPROVAL_PAGE), name, dag_run_id] => {
-                Some(run(page, DEFAULT_NAMESPACE, name, dag_run_id))
+            [RUN_PAGE | APPROVAL_PAGE, namespace, name, dag_run_id] => {
+                Some(run(namespace, name, dag_run_id))
+            }
+            [RUN_PAGE | APPROVAL_PAGE, name, dag_run_id] => {
+                Some(run(DEFAULT_NAMESPACE, name, dag_run_id))
             }
             [DAGU_PAGE] => Some(Target::Dagu),
             [SETTINGS_PAGE] => Some(Target::Settings),
@@ -483,8 +474,7 @@ pub(crate) fn show(app: &AppHandle, target: &Target) {
             namespace,
             name,
             dag_run_id,
-            approval,
-        } => window::show_run(app, namespace, name, dag_run_id, *approval),
+        } => window::show_run(app, namespace, name, dag_run_id),
         Target::Dagu => startup::open(app),
         Target::Settings => tray::settings::open_notifications(app),
         Target::Update => update::ask_to_restart(app),
@@ -499,24 +489,18 @@ mod tests {
     // named without its namespace is one of the default namespace.
     #[test]
     fn the_text_of_a_target_reads_back() {
-        let run = |namespace: &str, approval| Target::Run {
+        let run = |namespace: &str| Target::Run {
             namespace: namespace.to_owned(),
             name: "etl".to_owned(),
             dag_run_id: "0193a".to_owned(),
-            approval,
         };
-        for target in [
-            run("ops", false),
-            run("ops", true),
-            Target::Dagu,
-            Target::Settings,
-            Target::Update,
-        ] {
+        assert_eq!(Target::read("approval\nops\netl\n0193a"), Some(run("ops")));
+        for target in [run("ops"), Target::Dagu, Target::Settings, Target::Update] {
             assert_eq!(Target::read(&target.text()), Some(target));
         }
         assert_eq!(
             Target::read("approval\netl\n0193a"),
-            Some(run(DEFAULT_NAMESPACE, true))
+            Some(run(DEFAULT_NAMESPACE))
         );
         assert_eq!(Target::read("open"), None);
     }

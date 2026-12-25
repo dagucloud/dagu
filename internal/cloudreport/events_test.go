@@ -1067,7 +1067,9 @@ type eventDir struct {
 	statuses  *fakeStatuses
 	// runs reads the runs whose events the store holds; nil leaves out
 	// their steps.
-	runs     RunFinder
+	runs RunFinder
+	// services reads the service DAGs; nil lists none.
+	services ServiceDAGs
 	recorded int
 }
 
@@ -1107,7 +1109,9 @@ func (d *eventDir) events() Events {
 
 // namespaces lists the default namespace, whose events and runs d holds.
 func (d *eventDir) namespaces() ([]Namespace, bool) {
-	return []Namespace{testNamespace(namespace.DefaultName, d)}, true
+	ns := testNamespace(namespace.DefaultName, d)
+	ns.Services = d.services
+	return []Namespace{ns}, true
 }
 
 // feed is a feed of the default namespace's events in d.

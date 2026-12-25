@@ -17,8 +17,8 @@ import { useClient } from '@/hooks/api';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';
 import { Play, X } from 'lucide-react';
-import { useContext, useState } from 'react';
-import { components } from '../../../../api/v1/schema';
+import { useContext, useRef, useState } from 'react';
+import { components, Status } from '../../../../api/v1/schema';
 import { DAGContext } from '../../contexts/DAGContext';
 
 type Props = {
@@ -27,11 +27,16 @@ type Props = {
   /** The run that holds the step. A child run retries through its root run. */
   dagRun: components['schemas']['DAGRunDetails'];
   stepName: string;
-  /** Disables the Retry button, for example while the run is running. */
-  disabled?: boolean;
+  /** The failure to retry, so that a repeated request runs the step once. */
+  failureId?: string;
+  /** Disables the Retry button and tells why. */
+  refusal?: string;
   /** Called after the retry starts. Without it, the DAG context refreshes. */
   onRetried?: () => void;
 };
+
+const RETRY_UNAVAILABLE =
+  'This retry is no longer available. Close this dialog and check the run.';
 
 /**
  * Asks to retry one step, with the retry scope and the precondition bypass.
@@ -42,7 +47,8 @@ export function StepRetryDialog({
   onOpenChange,
   dagRun,
   stepName,
-  disabled = false,
+  failureId,
+  refusal,
   onRetried,
 }: Props) {
   const client = useClient();
@@ -54,6 +60,23 @@ export function StepRetryDialog({
   const [bypassPreconditions, setBypassPreconditions] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const pending = useRef(false);
+  const current = {
+    name: dagRun.name,
+    id: dagRun.dagRunId,
+    attemptId: dagRun.attemptId,
+    stepName,
+    remoteNode,
+    failureId,
+  };
+  // Refreshing the run must never retarget an open confirmation.
+  const [target, setTarget] = useState(current);
+  const stale = (Object.keys(current) as (keyof typeof current)[]).some(
+    (key) => target[key] !== current[key]
+  );
+  const blocked = stale ? RETRY_UNAVAILABLE : refusal;
+  // In a running run, the steps that the failure blocked always follow.
+  const running = dagRun.status === Status.Running;
 
   // Adjusted during render so a reopened dialog never shows the old options.
   const [prevOpen, setPrevOpen] = useState(open);
@@ -61,6 +84,7 @@ export function StepRetryDialog({
     setPrevOpen(open);
     setError(null);
     if (open) {
+      setTarget(current);
       setIncludeDownstream(false);
       setBypassPreconditions(false);
     }
@@ -72,10 +96,9 @@ export function StepRetryDialog({
     dagRun.rootDAGRunId !== dagRun.dagRunId;
 
   const handleRetry = async () => {
-    if (!config.permissions.runDags) {
-      return;
-    }
+    if (!config.permissions.runDags || pending.current || blocked) return;
 
+    pending.current = true;
     setLoading(true);
     setError(null);
     try {
@@ -91,7 +114,10 @@ export function StepRetryDialog({
           body: {
             dagRunId: retryDAGRunId,
             stepName,
-            ...(includeDownstream ? { includeDownstream: true } : {}),
+            ...(target.failureId ? { failureId: target.failureId } : {}),
+            ...(running || includeDownstream
+              ? { includeDownstream: true }
+              : {}),
             ...(bypassPreconditions ? { bypassPreconditions: true } : {}),
             ...(isSubDAGRun ? { subDAGRunId: dagRun.dagRunId } : {}),
           },
@@ -119,13 +145,14 @@ export function StepRetryDialog({
           'Failed to retry DAG run'
       );
     } finally {
+      pending.current = false;
       setLoading(false);
     }
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             <I18nText text={'Retry this step?'} />
@@ -135,7 +162,7 @@ export function StepRetryDialog({
           <p>
             <I18nTemplate
               text="This will re-execute {step}. Are you sure?"
-              values={{ step: <b>{stepName}</b> }}
+              values={{ step: <b>{target.stepName}</b> }}
             />
           </p>
           <p className="text-xs text-muted-foreground">
@@ -144,57 +171,72 @@ export function StepRetryDialog({
               values={{
                 id: (
                   <span className="font-mono">
-                    {isSubDAGRun ? dagRun.rootDAGRunId : dagRun.dagRunId}
+                    {isSubDAGRun ? dagRun.rootDAGRunId : target.id}
                   </span>
                 ),
               }}
             />
           </p>
-          <fieldset className="space-y-1.5">
-            <legend className="text-xs text-muted-foreground">
-              <I18nText text={'Retry scope'} />
-            </legend>
-            <label className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="retry-scope"
-                className="mt-0.5"
-                checked={!includeDownstream}
-                onChange={() => setIncludeDownstream(false)}
+          {blocked && !loading && (
+            <p role="alert">
+              <I18nText text={blocked} />
+            </p>
+          )}
+          {running ? (
+            <p className="text-xs text-muted-foreground">
+              <I18nText
+                text={'The steps that this failure blocked run after it.'}
               />
-              <span>
-                <span className="font-medium">
-                  <I18nText text={'This step only'} />
+            </p>
+          ) : (
+            <fieldset className="space-y-1.5">
+              <legend className="text-xs text-muted-foreground">
+                <I18nText text={'Retry scope'} />
+              </legend>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="retry-scope"
+                  className="mt-0.5"
+                  checked={!includeDownstream}
+                  onChange={() => setIncludeDownstream(false)}
+                />
+                <span>
+                  <span className="font-medium">
+                    <I18nText text={'This step only'} />
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    <I18nText
+                      text={
+                        'Downstream steps keep their current status. If any of them is aborted, the run does not succeed.'
+                      }
+                    />
+                  </span>
                 </span>
-                <span className="block text-xs text-muted-foreground">
-                  <I18nText
-                    text={'Downstream steps keep their current status.'}
-                  />
+              </label>
+              <label className="flex items-start gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="retry-scope"
+                  className="mt-0.5"
+                  checked={includeDownstream}
+                  onChange={() => setIncludeDownstream(true)}
+                />
+                <span>
+                  <span className="font-medium">
+                    <I18nText text={'This step and all downstream steps'} />
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    <I18nText
+                      text={
+                        'Reset this step and every reachable descendant. Unrelated branches are left unchanged.'
+                      }
+                    />
+                  </span>
                 </span>
-              </span>
-            </label>
-            <label className="flex items-start gap-2 cursor-pointer">
-              <input
-                type="radio"
-                name="retry-scope"
-                className="mt-0.5"
-                checked={includeDownstream}
-                onChange={() => setIncludeDownstream(true)}
-              />
-              <span>
-                <span className="font-medium">
-                  <I18nText text={'This step and all downstream steps'} />
-                </span>
-                <span className="block text-xs text-muted-foreground">
-                  <I18nText
-                    text={
-                      'Reset this step and every reachable descendant. Unrelated branches are left unchanged.'
-                    }
-                  />
-                </span>
-              </span>
-            </label>
-          </fieldset>
+              </label>
+            </fieldset>
+          )}
           <label className="flex items-start gap-2 cursor-pointer">
             <input
               type="checkbox"
@@ -230,7 +272,7 @@ export function StepRetryDialog({
           <Button
             size="sm"
             onClick={handleRetry}
-            disabled={loading || disabled || !config.permissions.runDags}
+            disabled={loading || !!blocked || !config.permissions.runDags}
           >
             {loading ? (
               <Spinner className="size-4" />

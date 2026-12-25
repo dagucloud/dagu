@@ -136,6 +136,43 @@ func TestDecisionRecordsUsage(t *testing.T) {
 	}}}, records.records)
 }
 
+// A key variable without a key fails the step when it starts, before any
+// request. An env entry that nothing resolved keeps its reference.
+func TestMissingKey(t *testing.T) {
+	t.Parallel()
+
+	empty := value.NewEnvScope(nil, false)
+	for name, scope := range map[string]*value.EnvScope{
+		"NoScope":    nil,
+		"Unset":      empty,
+		"Empty":      empty.WithEntry("OPENROUTER_API_KEY", "", value.EnvSourceDAGEnv),
+		"Unresolved": empty.WithEntry("OPENROUTER_API_KEY", "${OPENROUTER_API_KEY}", value.EnvSourceDAGEnv),
+		"Bare":       empty.WithEntry("OPENROUTER_API_KEY", "$OPENROUTER_API_KEY", value.EnvSourceDAGEnv),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := runtime.WithEnv(t.Context(), runtime.Env{Scope: scope})
+			_, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: testConfig(t)}})
+			require.ErrorIs(t, err, llm.ErrNoAPIKey)
+			require.ErrorContains(t, err, "OPENROUTER_API_KEY")
+		})
+	}
+}
+
+// A key that env_passthrough of the server configuration forwards from the
+// Dagu process serves the step.
+func TestPassthroughKey(t *testing.T) {
+	t.Parallel()
+
+	scope := value.NewEnvScope(nil, false).WithEntry("OPENROUTER_API_KEY", "host-key", value.EnvSourceOS)
+	ctx := runtime.WithEnv(t.Context(), runtime.Env{Scope: scope})
+	exec, err := newExecutor(ctx, ir.Step{ExecutorConfig: ir.ExecutorConfig{Config: testConfig(t)}})
+	require.NoError(t, err)
+	defer closeExecutor(t, exec)
+	assert.Equal(t, "host-key", exec.(*decisionExecutor).client.apiKey)
+}
+
 func TestConfig(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

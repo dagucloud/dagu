@@ -13,6 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/extauthz"
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/stretchr/testify/require"
 )
 
@@ -97,4 +99,18 @@ func (noWebhookNamespaces) Migrated(context.Context, string) (*WebhookNamespace,
 
 func (noWebhookNamespaces) Library(context.Context, string) (bool, error) {
 	return false, nil
+}
+
+// ExternalActionsForTest returns the actions that the external authorization
+// policy is asked for operation, which swagger describes.
+func ExternalActionsForTest(swagger *openapi3.T, operation string) []extauthz.Action {
+	checks, listed := externalOperations[operation]
+	if !listed {
+		checks = derivedExternalChecks(swagger)[operation]
+	}
+	actions := make([]extauthz.Action, 0, len(checks))
+	for _, check := range checks {
+		actions = append(actions, check.action)
+	}
+	return actions
 }

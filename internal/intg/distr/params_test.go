@@ -4,13 +4,19 @@
 package distr_test
 
 import (
+	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/launcher"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -200,6 +206,70 @@ steps:
 	assert.JSONEq(t, `{"content_hash":"sha256:abc123"}`, nodeOutputValue(t, status.Nodes[1], "PARAMS_JSON"))
 }
 
+// The worker evaluates a param's eval once, whatever starts the run: the
+// command that starts or queues it, the scheduler, and the coordinator run no
+// eval. Each eval records the process that ran it. The worker and coordinator
+// share the process of the test.
+func TestParams_DistributedEvalRunsOnceOnTheWorker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX command snippets")
+	}
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name    string
+		trigger func(t *testing.T, f *testFixture)
+		queued  bool
+	}{
+		{name: "Start", trigger: func(t *testing.T, f *testFixture) { require.NoError(t, f.start()) }},
+		{name: "Enqueue", trigger: func(t *testing.T, f *testFixture) { require.NoError(t, f.enqueue()) }, queued: true},
+		{name: "Catchup", trigger: func(t *testing.T, f *testFixture) {
+			_, err := f.enqueueCatchup(time.Now())
+			require.NoError(t, err)
+		}, queued: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			evals := filepath.Join(t.TempDir(), "evals")
+			f := newTestFixture(t, fmt.Sprintf(`
+worker_selector:
+  test: "true"
+params:
+  - name: region
+    default: eu
+  - name: stamp
+    eval: '$(echo $PPID >> "%s"; echo ${params.region}-stamp)'
+env:
+  - STAMP: ${params.stamp}
+steps:
+  - name: show
+    run: echo "$STAMP"
+    output: SHOWN
+`, evals), withCoordinatorEnabled())
+			defer f.cleanup()
+
+			tt.trigger(t, f)
+			if tt.queued {
+				f.waitForQueued()
+				queued, err := f.latestStatus()
+				require.NoError(t, err)
+				assert.Equal(t, []string{"region=eu"}, queued.ParamsList)
+				assert.NoFileExists(t, evals)
+				f.startScheduler(30 * time.Second)
+			}
+
+			f.waitForStatus(ir.Succeeded, executionStatusTimeout())
+			status := f.requireRanOn(ir.Succeeded, "worker-1")
+			assert.Equal(t, []string{"region=eu", "stamp=eu-stamp"}, status.ParamsList)
+			assert.Equal(t, "eu-stamp", nodeOutputValue(t, status.Nodes[0], "SHOWN"))
+			ran, err := os.ReadFile(evals)
+			require.NoError(t, err)
+			assert.Equal(t, fmt.Sprintf("%d\n", os.Getpid()), string(ran))
+		})
+	}
+}
+
 func readDistributedSubAttemptStatus(t *testing.T, f *testFixture, rootRef ir.DAGRunRef, subRunID string) *ir.DAGRunStatus {
 	t.Helper()
 
@@ -234,4 +304,64 @@ func statusErrorsContain(errs []error, needle string) bool {
 		}
 	}
 	return false
+}
+
+// A run that its worker cannot load or set up ends before its first step. A
+// retry of it runs with the params that the run was given, not with the
+// defaults.
+func TestParams_RetryAfterFailedStart(t *testing.T) {
+	const definition = `
+worker_selector:
+  start: fails
+params:
+  - name: DIR
+    default: /srv
+steps:
+  - run: echo
+`
+	for name, tc := range map[string]struct {
+		definition string
+		// onTask changes the task that the worker received.
+		onTask  func(context.Context, *coordinatorv1.Task) bool
+		wantErr string
+	}{
+		"Load": {
+			definition: definition,
+			onTask: func(_ context.Context, task *coordinatorv1.Task) bool {
+				task.Definition = "steps: ["
+				return false
+			},
+			wantErr: "failed to load DAG",
+		},
+		"Setup": {
+			definition: definition + fmt.Sprintf(`
+tools:
+  registry: {type: local, path: %q}
+  packages:
+    - {package: example/tool, version: v1.0.0, commands: [tool]}
+`, filepath.Join(t.TempDir(), "missing.yaml")),
+			wantErr: "prepare DAG tools",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+
+			f := newTestFixture(t, tc.definition, withCoordinatorEnabled())
+			f.workers = append(f.workers, f.setupWorkerWithAfterAckHook("failing-worker", map[string]string{"start": "fails"}, "", tc.onTask))
+			builder := launcher.NewSubCmdBuilder(f.coord.Config)
+
+			require.Error(t, f.runCommand(asUser(builder.Start(f.dagWrapper.DAG, launcher.StartOptions{Quiet: true, Params: `DIR="/tmp/a b"`}))))
+			first, err := f.latestStatus()
+			require.NoError(t, err)
+			require.Contains(t, first.Error, tc.wantErr)
+
+			// The retry fails the same way, so its status names the params it got.
+			require.Error(t, f.runCommand(asUser(builder.Retry(f.dagWrapper.DAG, launcher.RetryOptions{DAGRunID: first.DAGRunID}))))
+			retried, err := f.latestStatus()
+			require.NoError(t, err)
+			require.NotEqual(t, first.AttemptID, retried.AttemptID)
+			assert.Equal(t, "DIR=/tmp/a b", retried.Params)
+			assert.Equal(t, []string{"DIR=/tmp/a b"}, retried.ParamsList)
+		})
+	}
 }

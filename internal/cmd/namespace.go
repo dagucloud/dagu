@@ -131,10 +131,7 @@ func addressedNamespace(ctx context.Context, cmd *cobra.Command, cfg *config.Con
 	name := namedNamespace(cmd)
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
 	if name != "" {
-		if strings.EqualFold(name, namespace.DefaultName) {
-			return defaultNamespace(), nil
-		}
-		p, err := registry.Get(ctx, name)
+		p, err := registeredNamespace(ctx, registry, name)
 		if errors.Is(err, namespace.ErrNotFound) {
 			return namespace.Namespace{}, unknownNamespaceError(cmd, name)
 		}
@@ -152,6 +149,15 @@ func addressedNamespace(ctx context.Context, cmd *cobra.Command, cfg *config.Con
 		return defaultNamespace(), err
 	}
 	return registry.Get(ctx, owner)
+}
+
+// registeredNamespace returns the namespace called name: the default one,
+// or one of registry. A name that none has is namespace.ErrNotFound.
+func registeredNamespace(ctx context.Context, registry namespace.Registry, name string) (namespace.Namespace, error) {
+	if strings.EqualFold(name, namespace.DefaultName) {
+		return defaultNamespace(), nil
+	}
+	return registry.Get(ctx, name)
 }
 
 // namedNamespace returns the namespace name that --namespace or --project
@@ -242,7 +248,7 @@ func defaultNamespace() namespace.Namespace {
 // namespace other than the default one get its wiki directory; the default
 // namespace's runs keep the configured one.
 func namespaceManagerOptions(cfg *config.Config, p namespace.Namespace) ([]runtime.ManagerOption, error) {
-	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p.Name)}
+	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p)}
 	if !strings.EqualFold(p.Name, namespace.DefaultName) {
 		dir, _, err := file.NamespaceWikiDir(cfg, p)
 		if err != nil {
@@ -293,19 +299,29 @@ func (c *Context) checkDAGFile(args []string) error {
 	if err != nil || spec.IsTestFile(path) || !fileutil.FileExists(path) {
 		return nil
 	}
-	owner, err := c.namespaceOf(path)
-	if err != nil {
+	if err := c.checkDAGOwner(args[0], path); err != nil {
 		return err
-	}
-	if owner != "" && !strings.EqualFold(owner, c.namespace.Name) {
-		return fmt.Errorf("%s belongs to namespace %s, not to namespace %s that this command addresses; run it with --namespace %s",
-			args[0], owner, c.namespace.Name, owner)
 	}
 	// A start from a past run runs the definition saved with that run.
 	if fromRun, _ := c.Command.Flags().GetString(fromRunIDFlag.name); fromRun != "" || !loadsDAGFile(name) {
 		return nil
 	}
 	return c.refuseBlocked(path)
+}
+
+// checkDAGOwner refuses the DAG file at path, which the command was given as
+// arg, when it lies in the DAG directory of a namespace other than the
+// addressed one.
+func (c *Context) checkDAGOwner(arg, path string) error {
+	owner, err := c.namespaceOf(path)
+	if err != nil {
+		return err
+	}
+	if owner != "" && !strings.EqualFold(owner, c.namespace.Name) {
+		return fmt.Errorf("%s belongs to namespace %s, not to namespace %s that this command addresses; run it with --namespace %s",
+			arg, owner, c.namespace.Name, owner)
+	}
+	return nil
 }
 
 // refuseBlocked refuses the DAG file that target names, a path or a DAG

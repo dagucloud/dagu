@@ -329,3 +329,37 @@ func TestParseHarnessSkillsDotRepo(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "owner/.github@v1.0.0", skills[0].Source)
 }
+
+func TestHarnessSkillsParam(t *testing.T) {
+	t.Parallel()
+	dag, err := LoadYAML(context.Background(), []byte(`
+params:
+  - skills: '[]'
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: opencode
+      skills: ${skills}
+      prompt: Implement
+`))
+	require.NoError(t, err)
+	require.NotNil(t, dag.Tools)
+	require.Equal(t, "nodejs/node", dag.Tools.Packages[0].Package)
+}
+
+func TestHarnessSkillsParamContainer(t *testing.T) {
+	t.Parallel()
+	_, err := LoadYAML(context.Background(), []byte(`
+container:
+  image: alpine
+steps:
+  - id: implement
+    action: harness.run
+    with:
+      provider: opencode
+      skills: ${skills}
+      prompt: Implement
+`))
+	require.ErrorContains(t, err, "host-local")
+}

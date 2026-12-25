@@ -106,7 +106,6 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetAllDAGLabels":                 remoteNodeAccessRead,
 	"SearchDAGs":                      remoteNodeAccessRead,
 	"GetAllDAGTags":                   remoteNodeAccessRead,
-	"ValidateDAGSpec":                 remoteNodeAccessRead,
 	"GetDAGDetails":                   remoteNodeAccessRead,
 	"GetDAGMissedSlots":               remoteNodeAccessRead,
 	"GetDAGDAGRunHistory":             remoteNodeAccessRead,
@@ -146,6 +145,8 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"GetWikiPageRevision":             remoteNodeAccessRead,
 	"ListWikiPageRevisions":           remoteNodeAccessRead,
 	"SearchWikiPages":                 remoteNodeAccessRead,
+	"ListSandboxes":                   remoteNodeAccessRead,
+	"CheckSandboxHost":                remoteNodeAccessRead,
 
 	// Run control, which needs execute permission.
 	"DequeueDAGRun":                        remoteNodeAccessExecute,
@@ -181,6 +182,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"UpdateDAGSuspensionState":             remoteNodeAccessExecute,
 	"DismissBackfill":                      remoteNodeAccessExecute,
 	"DismissDAGMissedSlots":                remoteNodeAccessExecute,
+	"StopSandbox":                          remoteNodeAccessExecute,
 
 	// Changes to DAGs, calendars, skills, Wiki pages, and Git sync, which need
 	// write permission.
@@ -194,6 +196,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"DeleteDAG":                remoteNodeAccessWrite,
 	"RenameDAG":                remoteNodeAccessWrite,
 	"UpdateDAGSpec":            remoteNodeAccessWrite,
+	"ValidateDAGSpec":          remoteNodeAccessWrite,
 	"SyncCleanup":              remoteNodeAccessWrite,
 	"SyncDeleteBatch":          remoteNodeAccessWrite,
 	"SyncDeleteMissing":        remoteNodeAccessWrite,
@@ -239,6 +242,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"CreateWorkerInvite": remoteNodeAccessDenied,
 	"DeleteWorkerInvite": remoteNodeAccessDenied,
 	"RemoveWorker":       remoteNodeAccessDenied,
+	"WatchWorkerScreens": remoteNodeAccessDenied,
 
 	// Endpoints that act on the stored credential itself or authenticate by
 	// other means.
@@ -295,6 +299,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"CompleteConnectionAuthorization": remoteNodeAccessDenied,
 	"ConfirmConnectionAuthorization":  remoteNodeAccessDenied,
 	"TestConnection":                  remoteNodeAccessDenied,
+	"TestIdentity":                    remoteNodeAccessDenied,
 	"FetchConnectionToken":            remoteNodeAccessDenied,
 	"ImportConnection":                remoteNodeAccessDenied,
 	"ListConnectionTools":             remoteNodeAccessDenied,

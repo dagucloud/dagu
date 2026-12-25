@@ -327,6 +327,9 @@ func TestNamespaceLookupInPlaceFiles(t *testing.T) {
 	assert.Equal(t, sameAs(t, invoices), sourcePath(t, weather, "invoices"))
 	assert.Equal(t, sameAs(t, invoices), sourcePath(t, weather, invoices))
 	assert.Equal(t, sameAs(t, ownReports), sourcePath(t, weather, "reports"))
+	uses, err := weather.NamesInUse(t.Context(), []string{"invoices"}, "")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]persis.DAGNameUse{"invoices": persis.DAGNameTaken}, uses, "it is scheduled beside a file that hides it")
 
 	for _, target := range []string{"invoices", invoices} {
 		_, err := l.store(namespace.DefaultName).Get(t.Context(), target)
@@ -335,7 +338,7 @@ func TestNamespaceLookupInPlaceFiles(t *testing.T) {
 
 	// A record stays while its file is absent; the DAG is then not found.
 	require.NoError(t, os.Remove(invoices))
-	_, err := weather.Get(t.Context(), "invoices")
+	_, err = weather.Get(t.Context(), "invoices")
 	assert.ErrorIs(t, err, persis.ErrDAGNotFound)
 }
 

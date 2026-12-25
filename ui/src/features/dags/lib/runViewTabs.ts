@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components, Status } from '@/api/v1/schema';
-import { getManualActionState } from '@/features/dag-runs/lib/manualActionState';
+import {
+  getManualActionState,
+  talksWithPerson,
+} from '@/features/dag-runs/lib/manualActionState';
 
 type DAGRunDetails = components['schemas']['DAGRunDetails'];
 
@@ -58,7 +61,7 @@ export function runViewFacts(
     hasNodes: nodes.length > 0,
     hasChatSteps: nodes.some(
       (node) =>
-        node.step.chat === true ||
+        talksWithPerson(node.step) ||
         CHAT_EXECUTOR_TYPES.includes(node.step.executorConfig?.type ?? '')
     ),
     hasAgentSessions: agentNodes.length > 0,

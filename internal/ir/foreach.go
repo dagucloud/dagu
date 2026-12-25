@@ -3,6 +3,13 @@
 
 package ir
 
+import (
+	"encoding/json"
+	"fmt"
+
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
+)
+
 // ForeachConfig contains the configuration for inline item-body iteration.
 type ForeachConfig struct {
 	// Items is the static list of items to iterate.
@@ -25,6 +32,30 @@ type ForeachConfig struct {
 
 	// Collect maps output names to value-resolved expressions.
 	Collect map[string]string `json:"collect,omitempty"`
+}
+
+// UnmarshalJSON keeps every digit of an integer in items that a float64 cannot
+// hold exactly, so a retry that reads the stored DAG expands the same items.
+func (f *ForeachConfig) UnmarshalJSON(data []byte) error {
+	type alias ForeachConfig
+	aux := &struct {
+		*alias
+		Items json.RawMessage `json:"items"`
+	}{
+		alias: (*alias)(f),
+	}
+	if err := json.Unmarshal(data, aux); err != nil {
+		return err
+	}
+	if aux.Items == nil {
+		return nil
+	}
+	items, err := cmnvalue.DecodeJSONArray(aux.Items)
+	if err != nil {
+		return fmt.Errorf("failed to decode foreach items: %w", err)
+	}
+	f.Items = items
+	return nil
 }
 
 // ForeachItems lists the items a foreach step expanded to. It is recorded

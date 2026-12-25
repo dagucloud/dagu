@@ -13,6 +13,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity/probe"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
 	"github.com/dagucloud/dagu/v2/internal/connection/toolcatalog"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
@@ -97,6 +99,11 @@ type Stores struct {
 	// Cloud reads the accounts that Dagu Cloud holds for the server's
 	// workspace. It is nil while Connections is.
 	Cloud *cloudconn.Client
+	// Identity publishes and rotates the keys of the server's identity
+	// tokens.
+	Identity *identity.Publisher
+	// IdentityProber tests identity connections.
+	IdentityProber *probe.Prober
 	// RecordConnectionStatus records a status change that this process
 	// made to a connection or an OAuth app.
 	RecordConnectionStatus func(context.Context, broker.StatusChange)

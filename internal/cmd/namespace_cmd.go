@@ -15,6 +15,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
@@ -55,12 +56,42 @@ func namespaceGroup(name, short string, aliases ...string) *cobra.Command {
 	return cmd
 }
 
+// hideHelp makes the help of group and its subcommands answer with refuse, as
+// for a command that does not exist, while on reports that the configuration
+// leaves their feature off. Cobra shows the help of a hidden command too.
+func hideHelp(group *cobra.Command, on func(*config.Config) bool, refuse func(*cobra.Command) error) {
+	help := group.HelpFunc()
+	group.SetHelpFunc(func(c *cobra.Command, args []string) {
+		if cfg, _, err := loadCommandConfig(c, nil); err == nil && on(cfg) {
+			help(c, args)
+			return
+		}
+		_ = refuse(c)
+		exitHiddenHelp(1)
+	})
+}
+
+// exitHiddenHelp ends the process after the help of a hidden command refuses,
+// which Cobra would end with status 0.
+var exitHiddenHelp = os.Exit
+
 // namespaceGroupOf returns the command group that cmd belongs to.
 func namespaceGroupOf(cmd *cobra.Command) *cobra.Command {
 	for cmd.HasParent() && cmd.Parent().HasParent() {
 		cmd = cmd.Parent()
 	}
 	return cmd
+}
+
+// unknownCommand prints and returns the error of the command group name,
+// which does not exist while its feature is off.
+func unknownCommand(cmd *cobra.Command, name string) error {
+	root := cmd.Root()
+	err := fmt.Errorf("unknown command %q for %q", name, root.Name())
+	cmd.SilenceErrors = true
+	cmd.PrintErrln(cmd.ErrPrefix(), err.Error())
+	cmd.PrintErrf("Run '%v --help' for usage.\n", root.CommandPath())
+	return err
 }
 
 // newNamespaceCommand returns cmd, which takes args and runs run. Under the

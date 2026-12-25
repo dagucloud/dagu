@@ -15,10 +15,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagpin"
+	"github.com/dagucloud/dagu/v2/internal/incident"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
-	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/test"
@@ -26,12 +27,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newDAGPinAPI returns an API whose pins are kept in memory.
+// newDAGPinAPI returns an API whose pins are those of the helper's backend.
 func newDAGPinAPI(t *testing.T, helper test.Helper, opts ...localapi.APIOption) (*localapi.API, dagpin.Store) {
 	t.Helper()
-	pins, err := store.NewDAGPinStore(testutil.NewMemoryBackend().Collection(persis.CollectionDAGPins))
+	pins, err := defaultNamespaceSettings(t, helper).DAGPinStore()
 	require.NoError(t, err)
 	return newDAGPinAPIWithStore(helper, pins, opts...), pins
+}
+
+// defaultNamespaceSettings opens the settings stores of the default namespace.
+func defaultNamespaceSettings(t *testing.T, helper test.Helper) *persisfile.NamespaceSettings {
+	t.Helper()
+	settings, err := persisfile.NewNamespaceSettings(helper.Config, persisfile.NewServerStores(helper.Config), namespace.DefaultName)
+	require.NoError(t, err)
+	return settings
 }
 
 func newDAGPinAPIWithStore(helper test.Helper, pins dagpin.Store, opts ...localapi.APIOption) *localapi.API {
@@ -288,6 +297,46 @@ func TestListDAGsRunSortPinnedFirst(t *testing.T) {
 			assert.Empty(t, sse.Errors)
 		})
 	}
+}
+
+// A renamed DAG keeps its notification settings and its incident policy, and
+// nothing stays under the old name.
+func TestRenameDAGKeepsNotificationsAndIncidentPolicy(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	server := test.SetupServer(t)
+	writePinTestDAGs(t, server.Helper, "alpha")
+	server.Client().Put("/api/v1/dags/alpha/notifications", api.UpdateDAGNotificationsRequest{
+		Enabled: true,
+		Events:  []api.NotificationEventType{api.NotificationEventTypeDagRunFailed},
+		Targets: []api.NotificationTargetInput{{
+			Name:    new("ops"),
+			Type:    api.NotificationTargetProviderTypeWebhook,
+			Enabled: true,
+			Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/ops")},
+		}},
+	}).ExpectStatus(http.StatusOK).Send(t)
+	// Changing a policy over the API takes a license.
+	incidents, err := defaultNamespaceSettings(t, server.Helper).IncidentStore()
+	require.NoError(t, err)
+	require.NoError(t, incidents.SavePolicySet(ctx, &incident.PolicySet{
+		ID: "alpha-policies", Scope: incident.PolicyScopeDAG, DAGName: "alpha", Enabled: true,
+	}))
+
+	server.Client().Post("/api/v1/dags/alpha/rename", api.RenameDAGJSONRequestBody{NewFileName: "omega"}).
+		ExpectStatus(http.StatusOK).Send(t)
+
+	var settings api.DAGNotificationSettings
+	server.Client().Get("/api/v1/dags/omega/notifications").ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &settings)
+	assert.Equal(t, "omega", settings.DagName)
+	require.Len(t, settings.Targets, 1)
+	assert.Equal(t, "ops", *settings.Targets[0].Name)
+	policies, err := incidents.GetPolicySet(ctx, incident.PolicyScopeDAG, "", "omega")
+	require.NoError(t, err)
+	assert.Equal(t, "alpha-policies", policies.ID)
+	assert.Equal(t, "omega", policies.DAGName)
+	_, err = incidents.GetPolicySet(ctx, incident.PolicyScopeDAG, "", "alpha")
+	assert.ErrorIs(t, err, incident.ErrPolicySetNotFound)
 }
 
 // A DAG's periods follow it when it is renamed and go when it is deleted, so

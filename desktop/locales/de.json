@@ -68,6 +68,7 @@
   "notice.openDagu": "Dagu öffnen, um sie anzusehen.",
   "notice.waiting": "{name} wartet auf Freigabe",
   "notice.waitingBody": "Lauf öffnen, um ihn freizugeben oder abzulehnen.",
+  "notice.stepWaiting": "Schritt {step} wartet auf dich.",
   "notice.succeeded": "{name} war erfolgreich",
   "notice.partiallySucceeded": "{name} war teilweise erfolgreich",
   "notice.aborted": "{name} wurde abgebrochen",

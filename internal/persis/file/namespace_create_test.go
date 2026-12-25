@@ -64,7 +64,7 @@ func TestCreateNamespaceRollsBackRecords(t *testing.T) {
 	cfg := namespaceStoresConfig(t)
 	cfg.Paths.Explicit.LogDir = true
 	registry := namespaceregistry.New(cfg.Paths.DataDir)
-	blocker := filepath.Join(cfg.Paths.LogDir, ".namespaces")
+	blocker := filepath.Join(cfg.Paths.LogDir, "namespaces")
 	require.NoError(t, os.MkdirAll(cfg.Paths.LogDir, 0o750))
 	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
 

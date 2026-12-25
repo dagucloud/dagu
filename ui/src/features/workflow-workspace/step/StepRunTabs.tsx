@@ -47,11 +47,11 @@ const LOADING_TABS: DockTab[] = ['log', 'history', 'outputs'];
 /** The tab of a host that leads the strip: the details of the step. */
 const DETAILS_TAB = 'details';
 type StepTab = DockTab | typeof DETAILS_TAB;
-const DETAILS_LABELS: Partial<Record<StepTab, string>> = {
+export const DETAILS_LABELS: Partial<Record<StepTab, string>> = {
   ...STEP_TAB_LABELS,
   [DETAILS_TAB]: 'Details',
 };
-const DETAILS_ICONS = { [DETAILS_TAB]: Info };
+export const DETAILS_ICONS = { [DETAILS_TAB]: Info };
 
 /**
  * The tabs of the right pane. With a run, the tabs of the Run panel for the

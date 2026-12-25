@@ -215,6 +215,9 @@ func setUpStepIn(t *testing.T, base context.Context, name string, step ir.Step, 
 		t.Skip("the fake CLI is a shell script")
 	}
 	cli := testCLIs[name]
+	cfg := *config.GetConfig(base)
+	cfg.Paths.DataDir = t.TempDir()
+	base = config.WithConfig(base, &cfg)
 	run := &cliRun{out: t.TempDir(), keys: make(chan string, 8)}
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get("X-Api-Key")
@@ -396,7 +399,8 @@ func TestClaudeConnection(t *testing.T) {
 	assert.NotEqual(t, "/home/user/.claude", configDir)
 	assert.Empty(t, run.file(t, "config"), "the config directory holds no login and no settings")
 	args := run.file(t, "args")
-	assert.Equal(t, "-p\nReview.\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", args)
+	assert.Equal(t, "-p\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", args)
+	assert.Equal(t, "Review.", run.file(t, "stdin"))
 	assert.NotContains(t, args, secret)
 
 	resp := message(t, env, "claude-sonnet-4-6")
@@ -530,7 +534,7 @@ func TestClaudeTakesLLMConnectionUnderPolicy(t *testing.T) {
 	require.NoError(t, err)
 	env, done := run.start(t, run.ctx)
 	assert.True(t, strings.HasPrefix(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:"), env["ANTHROPIC_BASE_URL"])
-	assert.Equal(t, "-p\nReview.\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", run.file(t, "args"))
+	assert.Equal(t, "-p\n--model\nclaude-sonnet-4-6\n--setting-sources\nuser\n", run.file(t, "args"))
 	resp := message(t, env, "claude-sonnet-4-6")
 	_ = resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)

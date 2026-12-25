@@ -179,6 +179,18 @@ func TestNewToolRegistryRelativeSchema(t *testing.T) {
 	assert.True(t, registry.HasTools())
 }
 
+// A tool DAG in the file of its parent runs as a DAG of that file, also when
+// the parent was loaded from a copy of it.
+func TestLoadToolDAGSource(t *testing.T) {
+	t.Parallel()
+	parent := &ir.DAG{Name: "parent", SourceFile: "/dags/parent.yaml",
+		LocalDAGs: map[string]*ir.DAG{"lookup": {Name: "lookup", SourceFile: "/tmp/copy.yaml"}}}
+	tool, local, err := loadToolDAG(runctx.NewContext(context.Background(), parent, "run-1", "/tmp/log"), "lookup")
+	require.NoError(t, err)
+	assert.True(t, local)
+	assert.Equal(t, "/dags/parent.yaml", tool.SourceFile)
+}
+
 // newRegistryOfDAGs builds the registry of a chat step that names the tool DAGs
 // in the list form of tools.
 func newRegistryOfDAGs(ctx context.Context, dagNames []string) (*ToolRegistry, error) {

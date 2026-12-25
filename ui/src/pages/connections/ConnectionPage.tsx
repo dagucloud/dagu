@@ -22,6 +22,7 @@ import { useClient, useQuery } from '@/hooks/api';
 import { whenEnabled } from '@/hooks/queryUtils';
 import { useI18n } from '@/i18n/I18nProvider';
 import dayjs from '@/lib/dayjs';
+import { isIdentityProvider } from '@/features/identities/settings';
 import { isNotFoundQueryError } from '@/lib/queryErrors';
 import {
   KeyRound,
@@ -35,6 +36,7 @@ import React, { useContext, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ConnectDialog, ProbeResults, ScopeList } from './ConnectDialog';
 import { ConnectionTools } from './ConnectionTools';
+import { IdentitySettings } from './IdentitySettings';
 import { MCPSettings } from './MCPSettings';
 import {
   ModelSettings,
@@ -173,6 +175,7 @@ function ConnectionView({
   const fetchToken = useFetchToken();
   const isModel = connection.provider === ConnectionProviderName.model;
   const isStatic = connection.grant === ConnectionGrant.static;
+  const isIdentity = isIdentityProvider(connection.provider);
   // The presets tell whether a model connection has a models URL, which
   // Reload and Test read.
   const { data: providers } = useQuery(
@@ -193,12 +196,13 @@ function ConnectionView({
   // A model connection's test reads its models, which tells why a rejected
   // key fails, so it needs a models URL, not connected. A static
   // connection's test lists its tools, which connects a pending one, while
-  // one whose credential was rejected needs a rotation.
+  // one whose credential was rejected needs a rotation. An identity is tested
+  // beside its setup, for a DAG.
   const testable = isModel
     ? hasModels
     : isStatic
       ? connected || connection.status === ConnectionStatus.pending
-      : connected;
+      : connected && !isIdentity;
 
   async function reload() {
     setActionError(null);
@@ -222,8 +226,8 @@ function ConnectionView({
     try {
       const { data, error } = await client.POST('/connections/{name}/test', {
         params,
-        // A model connection's test reads its models, which can outlast
-        // the default timeout.
+        // A model connection's test reads its models, which can outlast the
+        // default timeout.
         ...(isModel ? { fetch: modelReadFetch } : {}),
       });
       if (error || !data) {
@@ -272,15 +276,18 @@ function ConnectionView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto [&>*]:shrink-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Title className="truncate">{connection.name}</Title>
-          <ConnectionStatusBadge
-            status={connection.status}
-            provider={connection.provider}
-            grant={connection.grant}
-          />
+          {/* Only a test tells whether the provider trusts an identity. */}
+          {!isIdentity && (
+            <ConnectionStatusBadge
+              status={connection.status}
+              provider={connection.provider}
+              grant={connection.grant}
+            />
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {canManage && route && (
@@ -389,11 +396,13 @@ function ConnectionView({
           <Detail label={ts('Provider')}>
             {PROVIDER_LABELS[connection.provider]}
           </Detail>
-          <Detail label={ts('Account')}>
-            {connection.account || (
-              <span className="text-muted-foreground">{ts('None')}</span>
-            )}
-          </Detail>
+          {!isIdentity && (
+            <Detail label={ts('Account')}>
+              {connection.account || (
+                <span className="text-muted-foreground">{ts('None')}</span>
+              )}
+            </Detail>
+          )}
           <Detail label={ts('Namespace')}>{namespaceLabel}</Detail>
           {connection.refreshedAt && (
             <Detail label={ts('Last refreshed')}>
@@ -422,6 +431,8 @@ function ConnectionView({
           connection={connection}
           onChanged={onChanged}
         />
+      ) : isIdentity ? (
+        <IdentitySettings connection={connection} />
       ) : isStatic ? (
         <StaticSettings connection={connection} />
       ) : connection.provider === ConnectionProviderName.mcp ? (
@@ -476,7 +487,7 @@ function ConnectionView({
         </section>
       )}
 
-      {canTest && connected && !isModel && (
+      {canTest && connected && !isModel && !isIdentity && (
         <section className="card-obsidian p-3">
           <h2 className="mb-2 text-sm font-semibold">{ts('Tools')}</h2>
           <ConnectionTools key={reconnects} name={connection.name} />
@@ -545,6 +556,13 @@ function ConnectionView({
             <p>
               {ts(
                 'Remove {name}? Its key and model list are deleted, and DAGs that name it fail when they start.',
+                { name: connection.name }
+              )}
+            </p>
+          ) : isIdentity ? (
+            <p>
+              {ts(
+                'Remove {name}? DAGs that use it will fail to start. The provider keeps trusting this server until you remove the trust there.',
                 { name: connection.name }
               )}
             </p>

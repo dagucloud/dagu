@@ -69,6 +69,7 @@ import { StepForeach, isForeachStep } from './StepForeach';
 import { stepLogPageURL } from './StepLogPane';
 import type { StepRunTarget } from './StepRunView';
 import { StepOutputRows } from './StepOutputRows';
+import { StepSandbox } from './StepSandbox';
 import { StepSubRuns } from './StepSubRuns';
 import {
   allSubRunsOf,
@@ -770,6 +771,7 @@ export function StepFacts({
 
       <ErrorCards node={node} />
       <ConnectionFacts node={node} holder={holder} onOpenNodes={openNodes} />
+      {node.sandbox && <StepSandbox node={node} sandbox={node.sandbox} />}
       <TimingFacts node={node} />
       {full && <RepeatPolicy node={node} />}
       <ManualAudit node={node} />
@@ -810,7 +812,7 @@ export function StepFacts({
               type="button"
               variant="outline"
               size="xs"
-              title={gates.reason}
+              disabled={gates.retryDisabled}
               onClick={() => actions.retryStep(node.step.name)}
             >
               <RotateCcw aria-hidden="true" />
@@ -829,6 +831,11 @@ export function StepFacts({
               <CircleDot aria-hidden="true" />
               {ts('Change status')}
             </Button>
+          )}
+          {gates.retry && gates.reason && (
+            <p className="basis-full text-xs text-muted-foreground">
+              {ts(gates.reason)}
+            </p>
           )}
         </div>
       )}

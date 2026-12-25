@@ -381,15 +381,15 @@ function NodeStatusTableRow({
     canChangeStepStatus(dagRun, node, { runDags: config.permissions.runDags })
       .ok;
   const rootRunning =
-    isSubDAGRun && dagRunContext.rootStatus === Status.Running;
+    isSubDAGRun &&
+    (!dagRunContext.rootRun || dagRunContext.rootRun.status === Status.Running);
   const retryGate = canRetryStep(dagRun, node, {
     runDags: config.permissions.runDags,
     rootRunning,
   });
   const canRetry = showStepActions && retryGate.ok;
   const retryDisabled = retryGate.disabled;
-  const retryTitle =
-    rootRunning || retryGate.disabled ? retryGate.reason : 'Retry this step';
+  const retryTitle = retryGate.disabled ? retryGate.reason : 'Retry this step';
 
   const subDAGLogQuery = useQuery(
     '/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/log',
@@ -573,7 +573,8 @@ function NodeStatusTableRow({
       onOpenChange={setShowDialog}
       dagRun={dagRun}
       stepName={node.step.name}
-      disabled={retryDisabled || !canRetry}
+      failureId={node.failureId}
+      refusal={retryGate.reason}
     />
   );
 

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -31,10 +32,23 @@ func (s *failedAutoRetryCancelStoreStub) CompareAndSwapLatestAttemptStatus(
 	return s.compareAndSwap(ctx, req)
 }
 
-func TestDAGRunRepositoryCancelFailedAutoRetryPendingRun(t *testing.T) {
+// statusAttempt is an attempt with a fixed status and no control log.
+type statusAttempt struct {
+	dagrun.Attempt
+	status ir.DAGRunStatus
+}
+
+func (a statusAttempt) ReadStatus(context.Context) (*ir.DAGRunStatus, error) {
+	return &a.status, nil
+}
+
+// noRing stands for a run whose process nobody tells about a command.
+func noRing() error { return nil }
+
+func TestStopFailedAutoRetryPendingRun(t *testing.T) {
 	t.Parallel()
 
-	status := &ir.DAGRunStatus{
+	status := ir.DAGRunStatus{
 		Name:           "retry-dag",
 		DAGRunID:       "run-1",
 		AttemptID:      "attempt-1",
@@ -42,40 +56,40 @@ func TestDAGRunRepositoryCancelFailedAutoRetryPendingRun(t *testing.T) {
 		AutoRetryCount: 1,
 		AutoRetryLimit: 3,
 	}
+	stop := func(status ir.DAGRunStatus, compareAndSwap func(
+		context.Context, persis.DAGRunCompareAndSwapStatusRequest,
+	) (*ir.DAGRunStatus, bool, error)) error {
+		store := &failedAutoRetryCancelStoreStub{compareAndSwap: compareAndSwap}
+		repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
+		cmd, err := dagrun.NewStopCommand(time.Now())
+		require.NoError(t, err)
+		_, err = repository.SubmitCommand(t.Context(), statusAttempt{status: status}, cmd, noRing)
+		return err
+	}
 
 	t.Run("MutatesToAborted", func(t *testing.T) {
 		t.Parallel()
-		store := &failedAutoRetryCancelStoreStub{
-			compareAndSwap: func(
-				_ context.Context,
-				req persis.DAGRunCompareAndSwapStatusRequest,
-			) (*ir.DAGRunStatus, bool, error) {
-				assert.Equal(t, status.DAGRun(), req.DAGRun)
-				assert.Equal(t, status.AttemptID, req.ExpectedAttemptID)
-				assert.Equal(t, ir.Failed, req.ExpectedStatus)
+		require.NoError(t, stop(status, func(
+			_ context.Context, req persis.DAGRunCompareAndSwapStatusRequest,
+		) (*ir.DAGRunStatus, bool, error) {
+			assert.Equal(t, status.DAGRun(), req.DAGRun)
+			assert.Equal(t, status.AttemptID, req.ExpectedAttemptID)
+			assert.Equal(t, ir.Failed, req.ExpectedStatus)
 
-				latest := &ir.DAGRunStatus{Status: ir.Failed}
-				require.NoError(t, req.Mutate(latest))
-				assert.Equal(t, ir.Aborted, latest.Status)
-				return latest, true, nil
-			},
-		}
-		repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
-		require.NoError(t, repository.CancelFailedAutoRetryPendingRun(context.Background(), status))
+			latest := status
+			require.NoError(t, req.Mutate(&latest))
+			assert.Equal(t, ir.Aborted, latest.Status)
+			return &latest, true, nil
+		}))
 	})
 
 	t.Run("ReturnsStateChangedError", func(t *testing.T) {
 		t.Parallel()
-		store := &failedAutoRetryCancelStoreStub{
-			compareAndSwap: func(
-				context.Context,
-				persis.DAGRunCompareAndSwapStatusRequest,
-			) (*ir.DAGRunStatus, bool, error) {
-				return &ir.DAGRunStatus{Status: ir.Queued}, false, nil
-			},
-		}
-		repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
-		err := repository.CancelFailedAutoRetryPendingRun(context.Background(), status)
+		err := stop(status, func(
+			context.Context, persis.DAGRunCompareAndSwapStatusRequest,
+		) (*ir.DAGRunStatus, bool, error) {
+			return &ir.DAGRunStatus{Status: ir.Queued}, false, nil
+		})
 		require.ErrorIs(t, err, dagrun.ErrFailedAutoRetryCancelStateChanged)
 
 		var stateChangedErr *dagrun.FailedAutoRetryCancelStateChangedError
@@ -84,39 +98,26 @@ func TestDAGRunRepositoryCancelFailedAutoRetryPendingRun(t *testing.T) {
 		assert.Equal(t, ir.Queued, stateChangedErr.CurrentStatus.Status)
 	})
 
-	t.Run("ReturnsErrorForIneligibleStatus", func(t *testing.T) {
+	t.Run("LeavesEndedRun", func(t *testing.T) {
 		t.Parallel()
-		compareAndSwapCalled := false
-		store := &failedAutoRetryCancelStoreStub{
-			compareAndSwap: func(
-				context.Context,
-				persis.DAGRunCompareAndSwapStatusRequest,
-			) (*ir.DAGRunStatus, bool, error) {
-				compareAndSwapCalled = true
-				return nil, false, nil
-			},
-		}
-		ineligible := *status
-		ineligible.Status = ir.Succeeded
-		repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
-		err := repository.CancelFailedAutoRetryPendingRun(context.Background(), &ineligible)
-		require.ErrorContains(t, err, "not eligible")
-		assert.False(t, compareAndSwapCalled)
+		ended := status
+		ended.Status = ir.Succeeded
+		require.NoError(t, stop(ended, func(
+			context.Context, persis.DAGRunCompareAndSwapStatusRequest,
+		) (*ir.DAGRunStatus, bool, error) {
+			t.Error("the ended run was changed")
+			return nil, false, nil
+		}))
 	})
 
 	t.Run("WrapsStoreError", func(t *testing.T) {
 		t.Parallel()
 		storeErr := errors.New("store failure")
-		store := &failedAutoRetryCancelStoreStub{
-			compareAndSwap: func(
-				context.Context,
-				persis.DAGRunCompareAndSwapStatusRequest,
-			) (*ir.DAGRunStatus, bool, error) {
-				return nil, false, storeErr
-			},
-		}
-		repository := persis.NewDAGRunRepository(store, nil, persis.DAGRunRepositoryOptions{})
-		err := repository.CancelFailedAutoRetryPendingRun(context.Background(), status)
+		err := stop(status, func(
+			context.Context, persis.DAGRunCompareAndSwapStatusRequest,
+		) (*ir.DAGRunStatus, bool, error) {
+			return nil, false, storeErr
+		})
 		require.ErrorIs(t, err, storeErr)
 		assert.ErrorContains(t, err, "cancel failed auto-retry pending DAG-run")
 	})

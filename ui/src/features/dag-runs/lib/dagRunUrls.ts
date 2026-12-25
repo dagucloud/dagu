@@ -55,6 +55,8 @@ type WorkspaceDAGPageURLInput = {
   step?: string;
   /** Dock tab, for example 'log'. */
   dock?: string;
+  /** 'attention' opens what needs the user in the run (?focus). */
+  focus?: string;
   /** Opens the YAML editor of the workflow file (?ndv=docked). */
   yaml?: boolean;
   tab?: never;
@@ -171,6 +173,7 @@ function buildWorkspaceDAGPageURL({
   subRun,
   step,
   dock,
+  focus,
   yaml,
 }: WorkspaceDAGPageURLInput): string {
   const params = new URLSearchParams();
@@ -189,6 +192,9 @@ function buildWorkspaceDAGPageURL({
   }
   if (dock) {
     params.set('dock', dock);
+  }
+  if (focus) {
+    params.set('focus', focus);
   }
   if (yaml) {
     params.set('ndv', 'docked');
@@ -214,7 +220,7 @@ const LEGACY_RUN_TAB_DOCK: Readonly<Record<string, string>> = {
  * /dag-runs/:name/:dagRunId. A sub-run link (?subDAGRunId with the root run
  * in ?dagRunId and ?dagRunName) opens its root run with the sub-run in
  * ?subRun, and ?step is a step of the sub-run. remoteNode and namespace stay;
- * the old ?tab becomes ?dock.
+ * the old ?tab becomes ?dock. ?focus stays on a link to a root run.
  */
 export function legacyRunPageRedirectURL(
   name: string,
@@ -237,6 +243,7 @@ export function legacyRunPageRedirectURL(
     subRun,
     step: search.get('step') || undefined,
     dock: (tab && LEGACY_RUN_TAB_DOCK[tab]) || undefined,
+    focus: (!subRun && search.get('focus')) || undefined,
   });
   // A link that names a namespace opens the run in it.
   return namespaceLink(url, linkedNamespace(search)?.trim() || '');

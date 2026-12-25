@@ -35,10 +35,11 @@ func derivedExternalChecks(swagger *openapi3.T) map[string][]externalCheck {
 // deriveExternalCheck returns the check of an operation from its method and
 // its path in the API: the action is "<area>.read" for a GET or HEAD and
 // "<area>.write" for any other method, where area is the first path segment
-// with "-" as "_", asked on the request's namespace, or on the server when
-// the operation takes no namespace. A path of a workflow is asked as
-// workflows.read or workflows.write on that workflow, and a path of a run
-// as runs.read or runs.update on that run.
+// with "-" as "_", asked on the namespace that the path names, else on the
+// request's namespace, or on the server when the operation takes no
+// namespace. A path of a workflow is asked as workflows.read or
+// workflows.write on that workflow, and a path of a run as runs.read or
+// runs.update on that run.
 func deriveExternalCheck(method, path string) externalCheck {
 	area, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
 	reads := method == http.MethodGet || method == http.MethodHead
@@ -58,7 +59,11 @@ func deriveExternalCheck(method, path string) externalCheck {
 	if reads {
 		verb = "read"
 	}
-	return externalCheck{extauthz.Action(strings.ReplaceAll(area, "-", "_") + "." + verb), scopeNamespace}
+	scope := scopeNamespace
+	if strings.Contains(path, "{"+namespaceParam+"}") {
+		scope = scopePathNamespace
+	}
+	return externalCheck{extauthz.Action(strings.ReplaceAll(area, "-", "_") + "." + verb), scope}
 }
 
 // externalOperations holds the checks the PDP must allow before each REST
@@ -91,9 +96,8 @@ var externalOperations = map[string][]externalCheck{
 	"ListDAGSlots":        {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 	"PreviewDAGSlot":      {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 
-	"ValidateDAGSpec": {{extauthz.ActionWorkflowsRead, scopeValidatedWorkflow}},
-
-	"CreateNewDAG": {{extauthz.ActionWorkflowsWrite, scopeNewWorkflow}},
+	"CreateNewDAG":    {{extauthz.ActionWorkflowsWrite, scopeNewWorkflow}},
+	"ValidateDAGSpec": {{extauthz.ActionWorkflowsWrite, scopeValidatedWorkflow}},
 
 	"RenameDAG": {
 		{extauthz.ActionWorkflowsWrite, scopeWorkflow},
@@ -299,6 +303,7 @@ var externalOperations = map[string][]externalCheck{
 	"ListConnectionTools":        {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"GetConnectionModels":        {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"ListModelChoices":           {{extauthz.ActionConnectionsRead, scopeNamespace}, {extauthz.ActionWorkflowsWrite, scopeModelChoicesWorkflow}},
+	"GetIdentitySetup":           {{extauthz.ActionConnectionsRead, scopeNamespace}, {extauthz.ActionWorkflowsRead, scopeIdentityWorkflow}},
 	"ListOAuthApps":              {{extauthz.ActionConnectionsRead, scopeNamespace}},
 	"GetOAuthApp":                {{extauthz.ActionConnectionsRead, scopeNamespace}},
 
@@ -307,6 +312,7 @@ var externalOperations = map[string][]externalCheck{
 	"DeleteConnection":                {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"ImportConnection":                {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"TestConnection":                  {{extauthz.ActionConnectionsWrite, scopeNamespace}},
+	"TestIdentity":                    {{extauthz.ActionConnectionsWrite, scopeNamespace}, {extauthz.ActionWorkflowsWrite, scopeIdentityWorkflow}, {extauthz.ActionRunsStart, scopeIdentityWorkflow}},
 	"ReloadConnectionModels":          {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"FetchConnectionToken":            {{extauthz.ActionConnectionsWrite, scopeNamespace}},
 	"StartConnectionAuthorization":    {{extauthz.ActionConnectionsWrite, scopeNamespace}},
@@ -508,6 +514,7 @@ var externalOperations = map[string][]externalCheck{
 	"GetWorkers":             {{extauthz.ActionWorkersRead, scopeServer}},
 	"ListWorkerInvites":      {{extauthz.ActionWorkersRead, scopeServer}},
 	"GetWorkerJoinReadiness": {{extauthz.ActionWorkersRead, scopeServer}},
+	"WatchWorkerScreens":     {{extauthz.ActionWorkersRead, scopeServer}},
 
 	"CreateWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},
 	"DeleteWorkerInvite": {{extauthz.ActionWorkersWrite, scopeServer}},

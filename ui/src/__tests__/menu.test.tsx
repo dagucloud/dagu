@@ -623,6 +623,22 @@ describe('sidebar menu', () => {
     ).not.toBeInTheDocument();
   });
 
+  // The page shows this server's workers, whose screens show the runs of
+  // every namespace.
+  it.each([
+    { admin: false, shown: false },
+    { admin: true, shown: true },
+  ])('links Screens for an admin only: $admin', ({ admin, shown }) => {
+    useIsAdminMock.mockReturnValue(admin);
+
+    renderMenu();
+    toggleGroup('Monitor');
+
+    const link = screen.queryByRole('link', { name: 'Screens' });
+    if (shown) expect(link).toHaveAttribute('href', '/screens');
+    else expect(link).not.toBeInTheDocument();
+  });
+
   // A manager of a namespace manages the API keys limited to the namespaces
   // they manage, without the admin-only Administration page.
   it.each([

@@ -424,14 +424,14 @@ describe('useStepRunActions gates', () => {
     });
   });
 
-  // canRetryStep offers the retry of a running run, but its dialog cannot start it.
-  it('keeps set status closed while the run is active', () => {
+  it('disables retry of a step that did not fail and keeps set status closed while active', () => {
     renderActions(runValue(details(Status.Running)));
 
     expect(actions.can('build')).toMatchObject({
       retry: true,
+      retryDisabled: true,
       setStatus: false,
-      reason: 'Retry unavailable while the DAG run is running.',
+      reason: 'Only a failed step can be retried while its run is running.',
     });
   });
 

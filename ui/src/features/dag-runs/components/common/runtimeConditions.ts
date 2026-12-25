@@ -1,9 +1,32 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { components, DAGRunConditionStatus } from '@/api/v1/schema';
+import { components, DAGRunConditionStatus, Status } from '@/api/v1/schema';
 
 export type RuntimeCondition = components['schemas']['DAGRunCondition'];
+
+/** What a queued or waiting run needs of a worker that is not up. */
+export function workerWait(run: {
+  status: Status;
+  conditions?: RuntimeCondition[];
+}): RuntimeCondition | undefined {
+  if (run.status !== Status.Queued && run.status !== Status.Waiting)
+    return undefined;
+  return run.conditions?.find(
+    ({ type, status }) =>
+      type === 'WorkerReady' && status === DAGRunConditionStatus.False
+  );
+}
+
+/** The labels of a worker selector, as `key=value` pairs. */
+export function formatWorkerSelector(
+  selector: RuntimeCondition['workerSelector']
+): string {
+  return Object.entries(selector ?? {})
+    .map(([key, value]) => `${key}=${value}`)
+    .sort()
+    .join(', ');
+}
 
 export function humanizeIdentifier(value: string | undefined): string {
   if (!value) {

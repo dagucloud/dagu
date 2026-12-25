@@ -423,7 +423,7 @@ func kiloCommand(in Input) (Command, error) {
 	if err != nil {
 		return Command{}, err
 	}
-	args := []string{"run", "--pure", "--format", "json", "--agent", kiloAgent}
+	args := slices.Concat([]string{"run"}, in.Args, []string{"--pure", "--format", "json", "--agent", kiloAgent})
 	for _, flag := range []string{kiloModelFlag, kiloVariantFlag} {
 		if value, _ := in.Attempt.Options[flag].(string); value != "" {
 			args = append(args, "--"+flag, value)

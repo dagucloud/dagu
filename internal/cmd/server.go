@@ -34,6 +34,7 @@ import (
 	fileaudit "github.com/dagucloud/dagu/v2/internal/persis/file/audit"
 	filemonitor "github.com/dagucloud/dagu/v2/internal/persis/file/monitor"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -80,18 +81,25 @@ const localAgentSessionShutdownTimeout = 10 * time.Second
 // webPortInUseHint explains a web UI listen failure caused by a taken port.
 const webPortInUseHint = "another Dagu may be running; stop it, or choose a free port with --port or DAGU_PORT"
 
+// newServer returns the server of every command that serves the web UI and the
+// API. It also starts what keeps Dagu Cloud's copy of the server's identity
+// keys current, until ctx is done or stopUpload returns.
 func newServer(
 	ctx *Context,
 	rs *resource.Service,
 	stores frontend.Stores,
 	namespaces *persisfile.NamespaceStoreCache,
 	opts ...frontend.ServerOption,
-) (*frontend.Server, error) {
+) (server *frontend.Server, stopUpload func(), err error) {
 	coordinatorClient, err := ctx.NewCoordinatorClient()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return frontend.NewServer(frontend.ServerConfig{
+	uploader, err := newIdentityUploader(ctx, stores.Audit)
+	if err != nil {
+		return nil, nil, err
+	}
+	server, err = frontend.NewServer(frontend.ServerConfig{
 		Context:              ctx.Context,
 		Config:               ctx.Config,
 		DAGRepository:        ctx.Persistence.DAGRepository,
@@ -114,7 +122,15 @@ func newServer(
 		ResourceService:      rs,
 		Stores:               stores,
 		NamespaceStores:      namespaces,
-	}, opts...)
+	}, append(opts,
+		frontend.WithSandboxHost(sandboxHost{host: sandboxstep.HostOf(ctx.Config)}),
+		frontend.WithAPIOption(apiv1.WithCloudIdentity(uploader)),
+		frontend.WithAPIOption(apiv1.WithWorkerCertificateStore(ctx.workerCertificateStore())),
+	)...)
+	if err != nil {
+		return nil, nil, err
+	}
+	return server, startIdentityUploader(ctx, uploader), nil
 }
 
 // servedNamespaces returns the server options that let webhook requests
@@ -278,6 +294,7 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 		profile.closed(webStopped, nil, serviceStopTimeout)
 	}))
 	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
+	sweepAgentTurns(ctx, agentTurnsWait)
 	serverOpts = append(serverOpts, serviceCtx.servedNamespaces(namespaces)...)
 	// The server is listed before its cache opens any store, so a delete
 	// never misses it.
@@ -290,10 +307,11 @@ func runServer(ctx *Context, _ []string, serverOpts ...frontend.ServerOption) er
 
 	// Initialize server (includes auth setup). Use serviceCtx so auth providers can
 	// respond to termination signals during potentially slow network operations.
-	server, err = newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
+	server, stopUpload, err := newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
+	defer stopUpload()
 
 	// Start resource monitoring now that server initialization is complete.
 	if err := resourceService.Start(serviceCtx); err != nil {
@@ -780,11 +798,7 @@ func cloudReportEvents(ctx *Context) cloudreport.Events {
 		State:         filemonitor.NewStateStore(stateFile),
 		Stale:         filemonitor.NewStateStore(stateFile + ".stale"),
 		Lease:         cloudReportLease(ctx.Config),
-		Services: &cloudReportServices{
-			dags: ctx.Persistence.DAGRepository, runs: ctx.Persistence.DAGRunRepository, history: ctx.DAGRunMgr,
-			backoff: ctx.Persistence.RestartBackoffStore, pause: ctx.Persistence.SchedulerPauseStore,
-		},
-		RunKeySet: ctx.Config.Cloud.RunKey != "",
+		RunKeySet:     ctx.Config.Cloud.RunKey != "",
 	}
 }
 

@@ -30,6 +30,9 @@ const (
 	ValueReferenceReasonUnknownEnvBinding    ValueReferenceNoticeReason = "unknown_env_binding"
 	ValueReferenceReasonUnknownConstName     ValueReferenceNoticeReason = "unknown_const_name"
 	ValueReferenceReasonUnknownDateName      ValueReferenceNoticeReason = "unknown_date_name"
+	ValueReferenceReasonUnknownStepProperty  ValueReferenceNoticeReason = "unknown_step_property"
+	ValueReferenceReasonUnknownParamName     ValueReferenceNoticeReason = "unknown_param_name"
+	ValueReferenceReasonMissingDependency    ValueReferenceNoticeReason = "missing_dependency"
 )
 
 // ValueReferenceNoticeClass separates references that no run can resolve from
@@ -47,7 +50,8 @@ const (
 
 // Class reports whether the reason describes a defect or a runtime-only value.
 //
-// Reasons that name a missing step, output, or context field are defects.
+// Reasons that name a missing step, output, context field, param, or
+// dependency are defects.
 // Reasons that only report an absent value are runtime-only, because a scope
 // built for inspection carries far less than a scope built for a run.
 func (r ValueReferenceNoticeReason) Class() ValueReferenceNoticeClass {
@@ -57,10 +61,13 @@ func (r ValueReferenceNoticeReason) Class() ValueReferenceNoticeClass {
 		ValueReferenceReasonSelfReference,
 		ValueReferenceReasonUnknownContextField,
 		ValueReferenceReasonUnknownConstName,
-		ValueReferenceReasonUnknownDateName:
+		ValueReferenceReasonUnknownDateName,
+		ValueReferenceReasonUnknownParamName,
+		ValueReferenceReasonMissingDependency:
 		return NoticeClassDefect
 	case ValueReferenceReasonNamespaceUnavailable,
-		ValueReferenceReasonUnknownEnvBinding:
+		ValueReferenceReasonUnknownEnvBinding,
+		ValueReferenceReasonUnknownStepProperty:
 		return NoticeClassRuntimeOnly
 	}
 	// An unclassified reason says nothing about the spec being wrong, so treat
@@ -188,7 +195,8 @@ func ReportStepOutputReferenceNotice(sink ValueReferenceNoticeSink, field, token
 		message = fmt.Sprintf("%s was left unchanged because %s has no step-output lookup scope.", token, evaluatedField)
 	case ValueReferenceReasonUnknownContextField:
 		message = fmt.Sprintf("%s was left unchanged because the context field is not defined when %s was evaluated.", token, evaluatedField)
-	case ValueReferenceReasonUnknownEnvBinding, ValueReferenceReasonUnknownConstName, ValueReferenceReasonUnknownDateName:
+	case ValueReferenceReasonUnknownEnvBinding, ValueReferenceReasonUnknownConstName, ValueReferenceReasonUnknownDateName,
+		ValueReferenceReasonUnknownStepProperty, ValueReferenceReasonUnknownParamName, ValueReferenceReasonMissingDependency:
 		// Not reachable from a step-output reference; keep the generic message.
 	}
 	class := reason.Class()
@@ -203,6 +211,32 @@ func ReportStepOutputReferenceNotice(sink ValueReferenceNoticeSink, field, token
 		Token:     token,
 		Reason:    reason,
 		Class:     class,
+	})
+}
+
+// ReportUnknownStepPropertyNotice reports a passive notice for ref, whose name
+// is a step ID and whose field is not a property of that step. With
+// capturedOutput, the message names the reference that reads the same path
+// from the step's captured output, unless the path has a shell-style modifier
+// such as :0:3 or :-word, which a JSON path does not support.
+func ReportUnknownStepPropertyNotice(sink ValueReferenceNoticeSink, field string, ref JSONPathReference, capturedOutput bool) {
+	cause := fmt.Sprintf("step %s has no property %s.", ref.Name, ref.Field)
+	if capturedOutput && !strings.Contains(ref.Path, ":") {
+		cause += fmt.Sprintf(" Use ${%s.output%s} to read its captured output.", ref.Name, ref.Path)
+	}
+	ReportPreservedReferenceNotice(sink, field, ref.Expression, ValueReferenceReasonUnknownStepProperty, cause)
+}
+
+// ReportPreservedReferenceNotice reports a passive notice for the reference
+// token of field. The message ends with cause, one or more sentences that say
+// why no value replaces the token.
+func ReportPreservedReferenceNotice(sink ValueReferenceNoticeSink, field, token string, reason ValueReferenceNoticeReason, cause string) {
+	sink.Report(ValueReferenceNotice{
+		Message:   fmt.Sprintf("%s in %s was left unchanged because %s", token, field, cause),
+		FieldPath: field,
+		Token:     token,
+		Reason:    reason,
+		Class:     reason.Class(),
 	})
 }
 

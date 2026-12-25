@@ -25,13 +25,12 @@ import (
 //	    dag-state/ queue/ proc/ suspend/ views/
 //	  library/                      the library DAGs that run in the namespace:
 //	    logs/ artifacts/ runs/ state/   laid out as the namespace's own
-//	<log_dir>/.namespaces/<name>/     when paths.log_dir is set; likewise for
+//	<log_dir>/namespaces/<name>/     when paths.log_dir is set; likewise for
 //	                                artifact_dir, dag_runs_dir, dag_run_work_dir
-//	<log_dir>/.namespaces/<name>.library/   the library DAGs' logs then
+//	<log_dir>/namespaces/<name>.library/   the library DAGs' logs then
 const (
 	defaultNamespaceName       = "default"
 	namespaceStatesDirName     = "namespaces"
-	setApartNamespacesDirName  = ".namespaces"
 	namespaceLogsDirName       = "logs"
 	namespaceArtifactsDirName  = "artifacts"
 	namespaceRunsDirName       = "runs"
@@ -121,7 +120,7 @@ func (c *Config) NamespacePaths(name string) (NamespacePaths, error) {
 
 // LibraryPaths returns the directories where the namespace called name keeps
 // the runs, logs, artifacts, queues, and DAG state of the library DAGs it
-// runs: library/ in its state directory, and .namespaces/<name>.library/ under
+// runs: library/ in its state directory, and namespaces/<name>.library/ under
 // each path set apart. DAGsDir, SettingsDir, WebhooksDir, and EventStoreDir
 // are the namespace's, and RecordDirs is empty.
 func (c *Config) LibraryPaths(name string) (NamespacePaths, error) {
@@ -139,7 +138,7 @@ func (c *Config) LibraryPaths(name string) (NamespacePaths, error) {
 }
 
 // statePaths lays out the stores of a namespace's state directory stateDir.
-// A path that the configuration sets apart goes to <root>/.namespaces/<setApart>
+// A path that the configuration sets apart goes to <root>/namespaces/<setApart>
 // instead.
 func (c *Config) statePaths(stateDir, setApart string) NamespacePaths {
 	otherDir := filepath.Join(stateDir, namespaceOtherStateDirName)
@@ -161,7 +160,7 @@ func (c *Config) statePaths(stateDir, setApart string) NamespacePaths {
 		if !explicit {
 			return inState
 		}
-		return filepath.Join(root, setApartNamespacesDirName, setApart)
+		return filepath.Join(root, namespaceStatesDirName, setApart)
 	}
 	explicit := c.Paths.Explicit
 	paths.LogDir = place(explicit.LogDir, c.Paths.LogDir,
@@ -175,7 +174,7 @@ func (c *Config) statePaths(stateDir, setApart string) NamespacePaths {
 	return paths
 }
 
-// setApartDirs returns <root>/.namespaces/<setApart> for each root that the
+// setApartDirs returns <root>/namespaces/<setApart> for each root that the
 // configuration sets apart.
 func (c *Config) setApartDirs(setApart string) []string {
 	var dirs []string
@@ -190,7 +189,7 @@ func (c *Config) setApartDirs(setApart string) []string {
 		{explicit.DAGRunWorkDir, c.Paths.DAGRunWorkDir},
 	} {
 		if root.set {
-			dirs = append(dirs, filepath.Join(root.dir, setApartNamespacesDirName, setApart))
+			dirs = append(dirs, filepath.Join(root.dir, namespaceStatesDirName, setApart))
 		}
 	}
 	return dirs
@@ -293,6 +292,7 @@ func (c *Config) NamespaceWarnings() []string {
 		{"paths.queue_dir", c.Paths.Explicit.QueueDir},
 		{"paths.suspend_flags_dir", c.Paths.Explicit.SuspendFlagsDir},
 		{"paths.proc_dir", c.Paths.Explicit.ProcDir},
+		{"paths.event_store_dir", c.Paths.Explicit.EventStoreDir},
 	} {
 		if setting.set {
 			warnings = append(warnings, fmt.Sprintf(

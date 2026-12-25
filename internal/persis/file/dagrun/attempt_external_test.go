@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -287,6 +288,61 @@ func TestCompareAndSwapLatestAttemptStatusLeavesFileAloneWhenNothingIsWritten(t 
 			require.True(t, os.SameFile(beforeInfo, afterInfo), "the status file is not replaced")
 		})
 	}
+}
+
+// A parked run can be changed before the process that ran it closes its
+// attempt, as when a person marks a failed step successful, or stops a waiting
+// run, at once. Closing the attempt must not bring the status from before that
+// change back.
+func TestAttemptCloseKeepsChangeOfParkedRun(t *testing.T) {
+	t.Parallel()
+
+	for _, parked := range []ir.Status{ir.Failed, ir.Waiting} {
+		t.Run(parked.String(), func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			repository := newFileRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+			dag := &ir.DAG{Name: "change-parked"}
+			attempt, err := repository.CreateAttempt(ctx, dag, time.Now(), "run-1", persis.DAGRunCreateAttemptOptions{})
+			require.NoError(t, err)
+			require.NoError(t, attempt.Open(ctx))
+			for _, status := range []ir.Status{ir.Running, parked} {
+				require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+					Name: dag.Name, DAGRunID: "run-1", AttemptID: attempt.ID(), Status: status,
+				}))
+			}
+
+			change := sync.OnceFunc(func() {
+				_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(ctx, ir.NewDAGRunRef(dag.Name, "run-1"),
+					attempt.ID(), parked, func(latest *ir.DAGRunStatus) error {
+						latest.Status = ir.Succeeded
+						return nil
+					}, persis.DAGRunCompareAndSwapOptions{})
+				require.NoError(t, err)
+				require.True(t, swapped)
+			})
+			// A read of the status file checks its context once it has opened the file,
+			// so the change lands in the middle of a Close that reads the file, and
+			// after a Close that does not.
+			require.NoError(t, attempt.Close(checkedContext{Context: ctx, onCheck: change}))
+			change()
+
+			status, err := attempt.ReadStatus(ctx)
+			require.NoError(t, err)
+			require.Equal(t, ir.Succeeded, status.Status)
+		})
+	}
+}
+
+// checkedContext calls onCheck whenever its Err is read.
+type checkedContext struct {
+	context.Context
+	onCheck func()
+}
+
+func (c checkedContext) Err() error {
+	c.onCheck()
+	return c.Context.Err()
 }
 
 func newFileRepository(baseDir string, options persis.DAGRunRepositoryOptions) *persis.DAGRunRepository {

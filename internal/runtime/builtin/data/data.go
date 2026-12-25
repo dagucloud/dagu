@@ -6,20 +6,26 @@ package data
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/datapath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -199,7 +205,9 @@ func parseValue(cfg config, value any) (any, error) {
 	case formatJSON:
 		return parseJSON(value)
 	case formatYAML:
-		return parseYAML(value)
+		// YAML output can hold a timestamp; every other output is text.
+		keepTimestamps := strings.EqualFold(cfg.To, formatYAML) && !cfg.Raw
+		return parseYAML(value, keepTimestamps)
 	case formatCSV, formatTSV:
 		raw, ok := value.(string)
 		if !ok {
@@ -218,30 +226,116 @@ func parseJSON(value any) (any, error) {
 	if !ok {
 		return value, nil
 	}
-	var decoded any
-	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+	decoded, err := cmnvalue.DecodeJSON([]byte(raw))
+	if err != nil {
 		return nil, fmt.Errorf("data: failed to decode JSON: %w", err)
 	}
 	return decoded, nil
 }
 
-func parseYAML(value any) (any, error) {
+func parseYAML(value any, keepTimestamps bool) (any, error) {
 	raw, ok := value.(string)
 	if !ok {
 		return value, nil
 	}
-	var decoded any
-	if err := yaml.Unmarshal([]byte(raw), &decoded); err != nil {
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
 		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
 	}
-	return normalizeYAMLValue(decoded), nil
+	timestampsAsText(&doc, keepTimestamps)
+	// Random, so that no text of the input can start with it.
+	bigIntMark := rand.Text()
+	markBigInts(&doc, bigIntMark)
+	var decoded any
+	if err := doc.Decode(&decoded); err != nil {
+		return nil, fmt.Errorf("data: failed to decode YAML: %w", err)
+	}
+	return normalizeYAMLValue(decoded, bigIntMark), nil
+}
+
+// timestampsAsText makes timestamps decode to the text they are written as,
+// because a time.Time loses it. Map keys are always text; keepValues leaves
+// the other timestamps as they are.
+func timestampsAsText(node *yaml.Node, keepValues bool) {
+	for i, child := range node.Content {
+		switch {
+		case !keepValues:
+			if isTimestamp(child) {
+				child.Tag = "!!str"
+			}
+		case node.Kind == yaml.MappingNode && i%2 == 0:
+			// The key gets a node of its own, since an alias used as a value
+			// can share the node the key is written as.
+			key := child
+			if key.Kind == yaml.AliasNode {
+				key = key.Alias
+			}
+			if isTimestamp(key) {
+				node.Content[i] = &yaml.Node{
+					Kind: yaml.ScalarNode, Tag: "!!str", Value: key.Value,
+					Line: child.Line, Column: child.Column,
+				}
+			}
+		}
+		timestampsAsText(child, keepValues)
+	}
+}
+
+// isTimestamp reports a scalar that decodes as a timestamp. Text tagged
+// !!timestamp that is no timestamp keeps its tag, so decoding rejects it.
+func isTimestamp(node *yaml.Node) bool {
+	var t time.Time
+	return node.Kind == yaml.ScalarNode && node.ShortTag() == "!!timestamp" && node.Decode(&t) == nil
+}
+
+// markBigInts makes integers that do not fit in 64 bits decode to text, mark
+// followed by the digits, because YAML would round them to a float64.
+// normalizeYAMLValue turns that text into a json.Number. Map keys are always
+// text and need no mark.
+func markBigInts(node *yaml.Node, mark string) {
+	for i, child := range node.Content {
+		// An alias shares the node of its anchor, which can be a map key.
+		scalar := child
+		if scalar.Kind == yaml.AliasNode {
+			scalar = scalar.Alias
+		}
+		digits, ok := strings.CutPrefix(scalar.Value, mark)
+		if !ok {
+			digits, ok = bigIntDigits(scalar)
+		}
+		switch {
+		case !ok:
+		case node.Kind == yaml.MappingNode && i%2 == 0:
+			node.Content[i] = &yaml.Node{
+				Kind: yaml.ScalarNode, Tag: "!!str", Value: digits,
+				Line: child.Line, Column: child.Column,
+			}
+		default:
+			scalar.Tag, scalar.Value = "!!str", mark+digits
+		}
+		markBigInts(child, mark)
+	}
+}
+
+// bigIntDigits returns the decimal digits of a scalar written as an integer
+// that YAML decodes as a float64. A number tagged !!float is no integer.
+func bigIntDigits(node *yaml.Node) (string, bool) {
+	if node.Kind != yaml.ScalarNode || node.Style&yaml.TaggedStyle != 0 || node.ShortTag() != "!!float" {
+		return "", false
+	}
+	n, ok := new(big.Int).SetString(strings.ReplaceAll(node.Value, "_", ""), 10)
+	if !ok {
+		return "", false
+	}
+	return n.String(), true
 }
 
 func parseDelimited(raw string, cfg config) (any, error) {
-	reader := csv.NewReader(strings.NewReader(raw))
+	reader := csv.NewReader(strings.NewReader(strings.TrimPrefix(raw, textenc.UTF8BOM)))
 	reader.Comma = delimiterFor(cfg)
 	reader.LazyQuotes = true
-	reader.TrimLeadingSpace = true
+	// With a tab as the delimiter, trimming would also drop empty fields.
+	reader.TrimLeadingSpace = !unicode.IsSpace(reader.Comma)
 
 	records, err := reader.ReadAll()
 	if err != nil {
@@ -307,7 +401,7 @@ func writeValue(w io.Writer, cfg config, value any) error {
 		_, err = fmt.Fprintln(w, string(data))
 		return err
 	case formatYAML:
-		data, err := yaml.Marshal(value)
+		data, err := yaml.Marshal(yamlNumbers(value))
 		if err != nil {
 			return fmt.Errorf("data: failed to encode YAML: %w", err)
 		}
@@ -320,6 +414,32 @@ func writeValue(w io.Writer, cfg config, value any) error {
 		return err
 	default:
 		return fmt.Errorf("%w: unsupported to format %q", errConfig, cfg.To)
+	}
+}
+
+// yamlNumbers returns value with each json.Number and big.Int, which a select
+// expression can compute, as a plain YAML scalar. YAML would otherwise quote
+// them as strings.
+func yamlNumbers(value any) any {
+	switch typed := value.(type) {
+	case json.Number:
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: typed.String()}
+	case *big.Int:
+		return &yaml.Node{Kind: yaml.ScalarNode, Value: typed.String()}
+	case map[string]any:
+		result := make(map[string]any, len(typed))
+		for key, val := range typed {
+			result[key] = yamlNumbers(val)
+		}
+		return result
+	case []any:
+		result := make([]any, len(typed))
+		for i, val := range typed {
+			result[i] = yamlNumbers(val)
+		}
+		return result
+	default:
+		return value
 	}
 }
 
@@ -541,26 +661,31 @@ func writeRawValue(w io.Writer, value any) error {
 	}
 }
 
-func normalizeYAMLValue(value any) any {
+func normalizeYAMLValue(value any, bigIntMark string) any {
 	switch typed := value.(type) {
 	case map[string]any:
 		result := make(map[string]any, len(typed))
 		for key, val := range typed {
-			result[key] = normalizeYAMLValue(val)
+			result[key] = normalizeYAMLValue(val, bigIntMark)
 		}
 		return result
 	case map[any]any:
 		result := make(map[string]any, len(typed))
 		for key, val := range typed {
-			result[fmt.Sprint(key)] = normalizeYAMLValue(val)
+			result[fmt.Sprint(key)] = normalizeYAMLValue(val, bigIntMark)
 		}
 		return result
 	case []any:
 		result := make([]any, len(typed))
 		for i, val := range typed {
-			result[i] = normalizeYAMLValue(val)
+			result[i] = normalizeYAMLValue(val, bigIntMark)
 		}
 		return result
+	case string:
+		if digits, ok := strings.CutPrefix(typed, bigIntMark); ok {
+			return json.Number(digits)
+		}
+		return typed
 	default:
 		return typed
 	}

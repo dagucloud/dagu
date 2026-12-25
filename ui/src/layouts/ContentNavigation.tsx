@@ -39,6 +39,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/dags': 'navigation.workflows',
   '/library': 'navigation.library',
   '/skills': 'navigation.skills',
+  '/sandboxes': 'navigation.sandboxes',
   '/search': 'navigation.search',
   '/base-config': 'navigation.baseConfig',
   '/calendars': 'navigation.calendars',
@@ -49,6 +50,7 @@ const STATIC_ROUTE_LABELS: Record<string, TranslationKey> = {
   '/dag-runs': 'navigation.executions',
   '/artifacts': 'navigation.artifacts',
   '/system-status': 'navigation.systemStatus',
+  '/screens': 'navigation.screens',
   '/users': 'navigation.users',
   '/namespaces': 'navigation.namespaces',
   '/administration': 'navigation.administration',
@@ -90,6 +92,12 @@ function decodePathSegment(segment: string): string {
   }
 }
 
+// The query that keeps the remote node that a page's link names, or none.
+function remoteNodeQuery(search: string): string {
+  const remoteNode = new URLSearchParams(search).get('remoteNode');
+  return remoteNode ? `?remoteNode=${encodeURIComponent(remoteNode)}` : '';
+}
+
 function humanizePathSegment(segment: string): string {
   return decodePathSegment(segment)
     .replace(/[-_]+/g, ' ')
@@ -111,7 +119,8 @@ export function getBreadcrumbItems(
   t: Translate = (key) => translate('en', key),
   search = '',
   connectionsEnabled = false,
-  isAdmin = true
+  isAdmin = true,
+  sandboxEnabled = false
 ): BreadcrumbItemData[] {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   const segments = normalized.split('/').filter(Boolean);
@@ -147,10 +156,7 @@ export function getBreadcrumbItems(
 
   if (segments[0] === 'calendars') {
     // A calendar page on another node keeps that node in its crumbs.
-    const remoteNode = new URLSearchParams(search).get('remoteNode');
-    const query = remoteNode
-      ? `?remoteNode=${encodeURIComponent(remoteNode)}`
-      : '';
+    const query = remoteNodeQuery(search);
     items.push({ label: t('navigation.calendars'), to: `/calendars${query}` });
     if (segments[1]) {
       items.push({
@@ -161,8 +167,11 @@ export function getBreadcrumbItems(
     return items;
   }
 
-  // While connections are off, their pages do not exist.
-  if (segments[0] === 'connections' && !connectionsEnabled) {
+  // While connections or sandboxes are off, their pages do not exist.
+  if (
+    (segments[0] === 'connections' && !connectionsEnabled) ||
+    (segments[0] === 'sandboxes' && !sandboxEnabled)
+  ) {
     items.push({ label: t('navigation.pageNotFound'), to: normalized });
     return items;
   }
@@ -198,6 +207,22 @@ export function getBreadcrumbItems(
       items.push({
         label: decodePathSegment(segments[1]),
         to: namespaceLink(`/skills/${segments[1]}`, namespace),
+      });
+    }
+    return items;
+  }
+
+  if (segments[0] === 'sandboxes') {
+    // The list holds the sandboxes of every namespace of a node. The query
+    // of a sandbox's page names its node and namespace.
+    items.push({
+      label: t('navigation.sandboxes'),
+      to: `/sandboxes${remoteNodeQuery(search)}`,
+    });
+    if (segments[1]) {
+      items.push({
+        label: decodePathSegment(segments[1]),
+        to: `/sandboxes/${segments[1]}${search}`,
       });
     }
     return items;
@@ -291,7 +316,9 @@ export function getBreadcrumbItems(
   }
 
   if (
-    ['system-status', 'event-logs', 'audit-logs'].includes(segments[0] ?? '')
+    ['system-status', 'screens', 'event-logs', 'audit-logs'].includes(
+      segments[0] ?? ''
+    )
   ) {
     items.push({ label: t('navigation.monitor'), to: '/system-status' });
     items.push({
@@ -404,13 +431,15 @@ export function ContentNavigation({
   const { t } = useI18n();
   const { search } = useLocation();
   const connectionsEnabled = useConfig().connectionsEnabled === true;
+  const sandboxEnabled = useConfig().sandboxEnabled === true;
   const isAdmin = useIsAdmin();
   const items = getBreadcrumbItems(
     pathname,
     t,
     search,
     connectionsEnabled,
-    isAdmin
+    isAdmin,
+    sandboxEnabled
   );
 
   return (

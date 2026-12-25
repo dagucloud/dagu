@@ -33,6 +33,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test/nettest"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/goccy/go-yaml"
@@ -322,6 +323,48 @@ func TestDeriveManualDAGRunStatusMixedNotStartedAndSucceededIsNonRunning(t *test
 			Step:   ir.Step{Name: "reset"},
 			Status: ir.NodeNotStarted,
 		},
+	}, ir.Succeeded)
+
+	assert.Equal(t, ir.PartiallySucceeded, status)
+}
+
+// A run that a step retry left incomplete stays aborted until a person settles
+// every step left aborted. Its error names the steps still left, and an error
+// of another cause stays.
+func TestSetManualStepStatusOfIncompleteRun(t *testing.T) {
+	t.Parallel()
+
+	const other = "failed to upload artifacts: denied"
+	status := &ir.DAGRunStatus{
+		Status:     ir.Aborted,
+		Incomplete: true,
+		Error:      ir.IncompleteRunError([]string{"c", "d"}) + "; " + other,
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "a", ContinueOn: ir.ContinueOn{Failure: true}}, Status: ir.NodeFailed},
+			{Step: ir.Step{Name: "b"}, Status: ir.NodeSucceeded},
+			{Step: ir.Step{Name: "c"}, Status: ir.NodeAborted},
+			{Step: ir.Step{Name: "d"}, Status: ir.NodeAborted},
+		},
+	}
+	setManualStepStatus(status, 2, ir.NodeSucceeded)
+	assert.Equal(t, ir.Aborted, status.Status)
+	assert.Equal(t, ir.IncompleteRunError([]string{"d"})+"; "+other, status.Error)
+
+	setManualStepStatus(status, 3, ir.NodeSucceeded)
+	assert.Equal(t, ir.PartiallySucceeded, status.Status)
+	assert.Equal(t, other, status.Error)
+	assert.False(t, status.Incomplete)
+}
+
+// The agent of an agent DAG decides whether the work is done, so an action left
+// aborted does not outweigh a failure that continue_on covers.
+func TestDeriveManualDAGRunStatusOfAgentDAG(t *testing.T) {
+	t.Parallel()
+
+	status := deriveManualDAGRunStatus([]*ir.Node{
+		{Step: ir.Step{Name: ir.AgentStepName}, Status: ir.NodeSucceeded},
+		{Step: ir.Step{Name: "covered", ContinueOn: ir.ContinueOn{Failure: true}}, Status: ir.NodeFailed},
+		{Step: ir.Step{Name: "action"}, Status: ir.NodeAborted},
 	}, ir.Succeeded)
 
 	assert.Equal(t, ir.PartiallySucceeded, status)
@@ -1572,6 +1615,26 @@ steps:
 	requireNoDeprecatedTagsKey(t, patched)
 }
 
+func TestApplyInlineEnqueueLabels_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	data := []byte("\ufefflabels:\n  - env=prod\nsteps:\n  - name: s1\n    run: echo hi\n")
+
+	patched, err := applyInlineEnqueueLabels(data, "team=backend")
+	require.NoError(t, err)
+
+	// The queued run loads the patched spec again.
+	dag, err := spec.LoadYAML(context.Background(), patched)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"env=prod", "team=backend"}, dag.Labels.Strings())
+}
+
+func TestWorkspaceNameFromSubmittedSpec_ByteOrderMark(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "ops", workspaceNameFromSubmittedSpec("\ufefflabels:\n  - workspace=ops\nsteps:\n  - run: echo hi\n"))
+}
+
 func TestApplyInlineEnqueueLabels_InvalidYAML(t *testing.T) {
 	t.Parallel()
 
@@ -1845,7 +1908,7 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	rootStatus.DAGRunID = rootRef.ID
 	rootStatus.AttemptID = rootAttempt.ID()
 	rootStatus.Status = ir.Failed
-	rootStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeFailed,
+	rootStatus.Nodes = []*ir.Node{{Step: ir.Step{Name: "call"}, Status: ir.NodeFailed, StartedAt: "2026-03-13T10:00:00Z",
 		SubRuns: []ir.SubDAGRun{{DAGRunID: "child-run"}}}}
 	require.NoError(t, rootAttempt.Write(ctx, rootStatus))
 	require.NoError(t, rootAttempt.Close(ctx))
@@ -1903,6 +1966,44 @@ func TestSubDAGRunDataRequiresRootAndChildWorkspaceAccess(t *testing.T) {
 	apiErr = nil
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, http.StatusNotFound, apiErr.HTTPStatus)
+}
+
+// A step that failed before it started, in a retry, lists the child runs of an
+// earlier attempt. Their failure is not why the step failed.
+func TestDiagnosisOfStepThatDidNotStart(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	repository := testutil.NewFileDAGRunRepository(t.TempDir(), persis.DAGRunRepositoryOptions{})
+	root := ir.NewDAGRunRef("root", "root-run")
+	write := func(status ir.DAGRunStatus, opts persis.DAGRunCreateAttemptOptions) {
+		t.Helper()
+		attempt, err := repository.CreateAttempt(ctx, &ir.DAG{Name: status.Name}, time.Now(), status.DAGRunID, opts)
+		require.NoError(t, err)
+		require.NoError(t, attempt.Open(ctx))
+		status.AttemptID = attempt.ID()
+		require.NoError(t, attempt.Write(ctx, status))
+		require.NoError(t, attempt.Close(ctx))
+	}
+	write(ir.DAGRunStatus{
+		Name: root.Name, DAGRunID: root.ID, Status: ir.Failed, Error: "no worker",
+		Nodes: []*ir.Node{{
+			Step: ir.Step{Name: "call"}, Status: ir.NodeFailed, Error: "no worker",
+			SubRuns: []ir.SubDAGRun{{DAGRunID: "child-run"}},
+		}},
+	}, persis.DAGRunCreateAttemptOptions{})
+	write(ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-run", Root: root, Parent: root, Status: ir.Failed,
+		Nodes: []*ir.Node{{Step: ir.Step{Name: "main"}, Status: ir.NodeFailed, Error: "exit status 1"}},
+	}, persis.DAGRunCreateAttemptOptions{RootDAGRun: root})
+
+	cfg := &config.Config{}
+	a := &API{dagRunRepository: repository, dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), config: cfg}
+	diagnosis, err := a.DiagnoseDAGRun(ctx, root.Name, root.ID)
+	require.NoError(t, err)
+	require.Len(t, diagnosis.Failures, 1)
+	require.Equal(t, []DiagnosisHop{{Run: root, Step: "call"}}, diagnosis.Failures[0].Path)
+	require.Equal(t, "no worker", diagnosis.Failures[0].Error)
 }
 
 // The live step log stream feeds a stdout-only viewer, so reading stderr on
@@ -2010,7 +2111,7 @@ func newAgentResumeFixture(t *testing.T, child, queued bool) *agentResumeFixture
 		dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), coordinatorCli: recorder,
 	}
 	require.NoError(t, computerhost.NewStore(filepath.Join(cfg.Paths.DataDir, computerhost.DataDirName)).Save(computerhost.Record{
-		DAGRunID: root.ID, StepName: "agent", Deadline: time.Now().Add(time.Hour),
+		DAGRunID: status.DAGRunID, StepName: "agent", Deadline: time.Now().Add(time.Hour),
 	}))
 	return &agentResumeFixture{api: a, root: root, subRunID: subRunID, status: status, queueStore: queueStore, recorder: recorder}
 }

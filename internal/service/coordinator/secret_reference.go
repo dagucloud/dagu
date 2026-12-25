@@ -331,6 +331,9 @@ func (h *Handler) authorizedAttempt(ctx context.Context, lease *dispatch.DAGRunL
 	return attempt, nil
 }
 
+// authorizedDAG returns the DAG of attempt, or the one called dagName that a
+// declared edge reaches from it. Its SourceFile is
+// that of the file that holds it.
 func (h *Handler) authorizedDAG(ctx context.Context, attempt dagrun.Attempt, dagName, deniedMessage string) (*ir.DAG, error) {
 	dag, err := attempt.ReadDAG(ctx)
 	if err != nil {
@@ -343,8 +346,17 @@ func (h *Handler) authorizedDAG(ctx context.Context, attempt dagrun.Attempt, dag
 		return dag, nil
 	}
 	// Follow only declared DAG edges so repository contents do not grant access.
-	child := h.reachableDAG(ctx, dag, dagName, map[string]struct{}{dag.Name: {}})
+	var byCall *ir.DAG
+	child := h.reachableDAG(ctx, dag, dagName, map[string]struct{}{dag.Name: {}}, &byCall)
+	if child == nil {
+		child = byCall
+	}
 	if child != nil {
+		if localDAGByName(dag, dagName) == child {
+			// The snapshot alone records the file that holds them both.
+			child = child.Clone()
+			child.SourceFile = dag.SourceFile
+		}
 		return child, nil
 	}
 	return nil, status.Error(codes.PermissionDenied, deniedMessage)
@@ -365,7 +377,11 @@ func localDAGByName(dag *ir.DAG, name string) *ir.DAG {
 	return nil
 }
 
-func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, visited map[string]struct{}) *ir.DAG {
+// reachableDAG returns the DAG called name among dag and the DAGs that declared
+// edges reach from it, or nil. byCall gets the first child file that a step
+// calls by the text name, which is the name of its run on a worker without the
+// file. It counts only when no DAG has the name.
+func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, visited map[string]struct{}, byCall **ir.DAG) *ir.DAG {
 	if dag == nil {
 		return nil
 	}
@@ -389,7 +405,10 @@ func (h *Handler) reachableDAG(ctx context.Context, dag *ir.DAG, name string, vi
 		if err != nil {
 			continue
 		}
-		if found := h.reachableDAG(ctx, child, name, visited); found != nil {
+		if childName == name && *byCall == nil {
+			*byCall = child
+		}
+		if found := h.reachableDAG(ctx, child, name, visited, byCall); found != nil {
 			return found
 		}
 	}
@@ -427,12 +446,20 @@ func eachLocalDAG(dag *ir.DAG, fn func(*ir.DAG)) {
 // one, foreach bodies and handlers included, but not with those of its local
 // DAGs.
 func eachOwnSubDAG(dag *ir.DAG, fn func(*ir.SubDAG)) {
+	eachOwnStep(dag, func(step *ir.Step) {
+		if step.SubDAG != nil {
+			fn(step.SubDAG)
+		}
+	})
+}
+
+// eachOwnStep calls fn with each step of dag, foreach bodies and handlers
+// included, but not with those of its local DAGs.
+func eachOwnStep(dag *ir.DAG, fn func(*ir.Step)) {
 	var visit func(steps []ir.Step)
 	visit = func(steps []ir.Step) {
 		for _, step := range steps {
-			if step.SubDAG != nil {
-				fn(step.SubDAG)
-			}
+			fn(&step)
 			if step.Foreach != nil {
 				visit(step.Foreach.Steps)
 			}

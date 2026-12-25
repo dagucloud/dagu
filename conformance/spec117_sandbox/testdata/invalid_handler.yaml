@@ -1,0 +1,6 @@
+steps:
+  - run: ls
+handler_on:
+  exit:
+    sandbox: dev
+    run: ls

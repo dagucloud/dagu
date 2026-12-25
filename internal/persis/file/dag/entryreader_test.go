@@ -1061,6 +1061,41 @@ func TestCalendarRefreshSameStampSwap(t *testing.T) {
 	}
 }
 
+// An idle symlink poll must not read calendar files, which can sit on a slow
+// network file system. A calendar made unreadable without changing its size
+// or modification time shows whether a poll reads it. A calendar restored with
+// its earlier stamps after a refresh must still count as a change.
+func TestCalendarPollIdle(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("file permissions do not deny reads")
+	}
+	t.Parallel()
+	calendars := t.TempDir()
+	calendarFile := filepath.Join(calendars, "jp.yaml")
+	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01]\n"), 0600))
+	dir := t.TempDir()
+	repo := newRepository(dir, WithSkipExamples(true))
+	reader := NewFileEntryReader(dir, repo, false, "", WatchCalendars(calendars))
+	require.NoError(t, reader.Init(t.Context()))
+	t.Cleanup(reader.Stop)
+	require.False(t, reader.polledInputsChanged())
+	before, err := os.Stat(calendarFile)
+	require.NoError(t, err)
+
+	require.NoError(t, os.Chmod(calendarFile, 0))
+	t.Cleanup(func() { _ = os.Chmod(calendarFile, 0600) })
+	require.False(t, reader.polledInputsChanged(), "an idle poll read the calendar")
+
+	require.NoError(t, os.Chmod(calendarFile, 0600))
+	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01, 2027-01-11]\n"), 0600))
+	require.True(t, reader.polledInputsChanged(), "a calendar change was missed")
+
+	require.NoError(t, reader.refreshRegistry(t.Context()))
+	require.NoError(t, os.WriteFile(calendarFile, []byte("holidays: [2027-01-01]\n"), 0600))
+	require.NoError(t, os.Chtimes(calendarFile, before.ModTime(), before.ModTime()))
+	require.True(t, reader.polledInputsChanged(), "a rollback to earlier stamps was missed")
+}
+
 type observedWatcher struct {
 	filenotify.FileWatcher
 	added func(string)
@@ -1196,6 +1231,49 @@ func TestBaseWatchSymlink(t *testing.T) {
 				expect("latest")
 			}
 		})
+	}
+}
+
+// TestBaseWatchPollsMissedEvent covers a watcher that loses the event of a
+// base config change, as kqueue can when the target of a dangling base
+// symlink is created. The symlink poll still applies the change.
+func TestBaseWatchPollsMissedEvent(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "dags")
+	require.NoError(t, os.MkdirAll(dir, 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "scheduled.yaml"), []byte("steps:\n  - run: echo tick\n"), 0600))
+	base := filepath.Join(root, "config", "base.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(base), 0750))
+	target := filepath.Join(root, "shared", "base.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0750))
+	// Where symlinks are unavailable, the base file itself is created.
+	if err := os.Symlink(target, base); err != nil {
+		if runtime.GOOS != "windows" {
+			require.NoError(t, err)
+		}
+		target = base
+	}
+	repo := newRepository(dir, WithSkipExamples(true), WithBaseConfig(base))
+	reader := NewFileEntryReader(dir, repo, false, base,
+		WithWatcher(newSilentWatcher), withResyncInterval(0), withSymlinkPollInterval(50*time.Millisecond))
+	require.NoError(t, reader.Init(t.Context()))
+	done := make(chan struct{})
+	go func() { defer close(done); reader.Start(t.Context()) }()
+	t.Cleanup(func() { reader.Stop(); <-done })
+	require.NoError(t, os.WriteFile(target, []byte("queue: recovered\n"), 0600))
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case event := <-reader.Events():
+			// A poll can also see the file between its truncation and write.
+			if event.Type == persis.DAGChangeUpdated && event.DAG.ProcGroup() == "recovered" {
+				return
+			}
+		case <-timeout.C:
+			t.Fatal("base config change missed by the watcher was not observed")
+		}
 	}
 }
 

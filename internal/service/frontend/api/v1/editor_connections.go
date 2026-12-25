@@ -102,8 +102,12 @@ func (a *API) connectionIssues(ctx context.Context, dag *ir.DAG, doc map[string]
 				field.ref.Name, connection.ProviderMCP, connection.ProviderOAuth2)))
 		}
 		// Each step is checked with its own server and URL, so a failure
-		// names the step that caused it. Mail accounts are checked at use.
+		// names the step that caused it. Mail accounts are checked at use,
+		// where a connection without a token fails.
 		if field.consumer == spec.ConnectionConsumerMail {
+			if err := conn.Provider.NoToken(); err != nil {
+				issues = append(issues, connectionIssue(&field, fmt.Sprintf("connection %q: %v", field.ref.Name, err)))
+			}
 			continue
 		}
 		if err := conn.Admit(ctx, a.connectionStore, []connection.Consumer{spec.RefConsumer(field.consumer)}, field.ref.Servers, field.ref.Origins); err != nil {
@@ -132,18 +136,24 @@ func protocolEffortIssues(dag *ir.DAG, inherit bool, byName map[string]*connecti
 	return issues
 }
 
-// requiredConnectionIssues returns a warning for each model step of dag that
-// ai.require_connections refuses at admission (Spec 093 "Policy"). Each
-// names its step and key.
+// requiredConnectionIssues returns a warning for each error of
+// missingModelConnections.
 func (a *API) requiredConnectionIssues(dag *ir.DAG) []api.ValidationIssue {
-	if dag == nil || a.config == nil || !a.config.AI.RequireConnections {
-		return nil
-	}
 	var issues []api.ValidationIssue
-	for _, err := range spec.MissingModelConnections(dag) {
+	for _, err := range a.missingModelConnections(dag) {
 		issues = append(issues, connectionIssue(nil, err.Error()))
 	}
 	return issues
+}
+
+// missingModelConnections returns an error for each model step of dag that
+// ai.require_connections refuses at admission (Spec 093 "Policy"). Each
+// names its step and key.
+func (a *API) missingModelConnections(dag *ir.DAG) []error {
+	if dag == nil || a.config == nil || !a.config.AI.RequireConnections {
+		return nil
+	}
+	return spec.MissingModelConnections(dag)
 }
 
 // oauthBlockDeprecations are what the editor says of a mail oauth block,
@@ -276,17 +286,37 @@ func firstField(fields []connectionField, name string) *connectionField {
 	return &fields[i]
 }
 
-// connectionFields returns the fields of dag that name a connection: those
-// of its steps, foreach bodies, and handlers in editor order, then its
-// secrets, then its mail accounts by address, then its smtp. A mail account
-// is named by its key in doc, the DAG's first YAML document, when doc has
-// it, since the spec lowercases the address. With inherit, an attempt of a
-// CLI that names no connection names llm.connection.
+// connectionFields returns the fields of dag that name a connection: its
+// identity, then those of its steps, foreach bodies, and handlers in editor
+// order, then its secrets, then its mail accounts by address, then its smtp.
+// A mail account is named by its key in doc, the DAG's first YAML document,
+// when doc has it, since the spec lowercases the address. With inherit, an
+// attempt of a CLI that names no connection names llm.connection.
 func connectionFields(dag *ir.DAG, doc map[string]any, inherit bool) []connectionField {
 	keys := mailAccountKeys(doc)
 	var fields []connectionField
+	addIdentities := func(identities []ir.Identity, node map[string]any, owner connectionField) {
+		for _, identity := range identities {
+			if identity.Connection == "" {
+				continue
+			}
+			field := owner
+			field.ref = ir.ConnectionRef{Name: identity.Connection}
+			field.consumer = connection.ConsumerIdentity
+			// A list names the connection in one of its entries.
+			entries, _ := node["identity"].([]any)
+			if i := slices.Index(entries, any(identity.Connection)); i >= 0 {
+				field.fieldPath += fmt.Sprintf("[%d]", i)
+			}
+			fields = append(fields, field)
+		}
+	}
+	addIdentities(dag.Identities, doc, connectionField{label: "identity", fieldPath: "identity"})
 	var visit func(step *ir.Step, stepPath, path string)
 	visit = func(step *ir.Step, stepPath, path string) {
+		addIdentities(step.Identities, docStep(doc, path), connectionField{
+			label: fmt.Sprintf("step %q", step.Name), stepName: step.Name, stepPath: stepPath, fieldPath: path + ".identity",
+		})
 		if consumer, ref, ok := spec.StepConnection(*step); ok {
 			fields = append(fields, connectionField{
 				ref: ref, consumer: consumer, label: fmt.Sprintf("step %q", step.Name),
@@ -331,6 +361,12 @@ func connectionFields(dag *ir.DAG, doc map[string]any, inherit bool) []connectio
 			fields = append(fields, connectionField{
 				ref: ir.ConnectionRef{Name: sec.Key}, consumer: spec.ConnectionConsumerSecret,
 				label: fmt.Sprintf("secret %q", sec.Name), fieldPath: fmt.Sprintf("secrets[%d].key", i),
+			})
+		}
+		if sec.Identity != "" && sec.Identity != secretref.IdentityNone {
+			fields = append(fields, connectionField{
+				ref: ir.ConnectionRef{Name: sec.Identity}, consumer: connection.ConsumerIdentity,
+				label: fmt.Sprintf("secret %q", sec.Name), fieldPath: fmt.Sprintf("secrets[%d].options.identity", i),
 			})
 		}
 	}

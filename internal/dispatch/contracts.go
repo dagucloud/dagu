@@ -75,8 +75,10 @@ type DispatchTask struct {
 	ScheduleWindow ir.ScheduleWindow
 	// Dates are the run's dates, or nil when the run resolves them as it
 	// starts.
-	Dates         []ir.DateValue
-	SourceFile    string
+	Dates      []ir.DateValue
+	SourceFile string
+	// IdentityFile is DAG.IdentityFile of the DAG of SourceFile.
+	IdentityFile  string `json:",omitempty"`
 	SourceWorkDir string
 	// Skills are the skills that the steps of Definition list, as the run
 	// received them when it was admitted. The worker and the coordinator
@@ -92,6 +94,8 @@ type DispatchTask struct {
 	// NodeStep names the command step with nodes of Definition that the run
 	// runs alone, or is empty.
 	NodeStep string
+	// CallPath is how a child run comes about, as its dispatcher says.
+	CallPath ir.CallPath `json:",omitzero"`
 
 	// HoldUntil is set when the task was accepted with no healthy worker
 	// matching it. Until then the task waits for one to register; after it
@@ -107,6 +111,9 @@ type DispatchTask struct {
 	// ConnectionConsumers are the connection consumers the run's DAG uses,
 	// so only a worker that runs each of them may claim the task.
 	ConnectionConsumers []string `json:",omitempty"`
+	// Starter is DAGRunLease.Starter of the lease that a claim of the task
+	// gets.
+	Starter *RunStarter `json:",omitempty"`
 
 	ExternalStepRetry   bool
 	IncludeDownstream   bool

@@ -138,7 +138,10 @@ func (i *Importer) resolveColumns(reader InputReader) ([]string, error) {
 }
 
 func (i *Importer) processBatches(ctx context.Context, reader InputReader, columns []string) error {
-	batch := make([][]any, 0, i.cfg.BatchSize)
+	// A file with many columns gets smaller batches, so that each statement
+	// stays within the driver's limit.
+	batchSize := min(i.cfg.BatchSize, max(1, i.driver.MaxParams()/len(columns)))
+	batch := make([][]any, 0, batchSize)
 	skippedRows := 0
 	pendingRows := int64(0) // Track rows in current batch
 
@@ -178,7 +181,7 @@ func (i *Importer) processBatches(ctx context.Context, reader InputReader, colum
 		pendingRows++
 
 		// Insert batch when full
-		if len(batch) >= i.cfg.BatchSize {
+		if len(batch) >= batchSize {
 			if err := i.insertBatch(ctx, columns, batch); err != nil {
 				return err
 			}

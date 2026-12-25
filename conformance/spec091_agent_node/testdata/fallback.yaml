@@ -1,0 +1,19 @@
+working_dir: .
+harnesses:
+  broken:
+    binary: sh
+    prefix_args: [-c, 'cat > /dev/null; exit 3', broken]
+    prompt_mode: stdin
+  reader:
+    binary: cat
+    prompt_mode: stdin
+steps:
+  - id: review
+    action: agent.run
+    stdout: review.out
+    stderr: review.err
+    with:
+      provider: broken
+      prompt: Review the notes.
+      fallback:
+        - provider: reader

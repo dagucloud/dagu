@@ -871,6 +871,37 @@ func TestHTTPExecutor_JSONKeepsHTMLCharacters(t *testing.T) {
 	assert.Contains(t, out.String(), `"tag": "<b>"`)
 }
 
+// format: json keeps every digit of an integer that a float64 cannot hold,
+// such as a 64-bit ID.
+func TestHTTPExecutor_JSONKeepsLargeIntegers(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(nethttp.HandlerFunc(func(w nethttp.ResponseWriter, _ *nethttp.Request) {
+		_, _ = w.Write([]byte(`{"id":9007199254740993,"ids":[12345678901234567890],"count":7,"ratio":1.50}`))
+	}))
+	defer server.Close()
+
+	step := ir.Step{
+		Commands: []ir.CommandEntry{{Command: "GET", Args: []string{server.URL}}},
+		ExecutorConfig: ir.ExecutorConfig{
+			Type:   "http",
+			Config: map[string]any{"format": "json", "silent": true},
+		},
+	}
+	executor, err := newHTTP(context.Background(), step)
+	require.NoError(t, err)
+
+	out := &testWriter{}
+	executor.SetStdout(out)
+	executor.SetStderr(&testWriter{})
+	require.NoError(t, executor.Run(context.Background()))
+
+	assert.Contains(t, out.String(), `"id": 9007199254740993,`)
+	assert.Contains(t, out.String(), "12345678901234567890\n")
+	assert.Contains(t, out.String(), `"count": 7,`)
+	assert.Contains(t, out.String(), `"ratio": 1.5`)
+}
+
 // A 204 or 205 has no message body. format: json succeeds and omits body.
 // An empty 200 is still not JSON.
 func TestHTTPExecutor_JSONNoContent(t *testing.T) {

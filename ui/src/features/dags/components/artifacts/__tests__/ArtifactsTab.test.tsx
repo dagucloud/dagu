@@ -1,11 +1,19 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ToastProvider } from '@/components/ui/simple-toast';
 import { AppBarContext } from '@/contexts/AppBarContext';
+import { ConfigContext } from '@/contexts/ConfigContext';
 import { useClient } from '@/hooks/api';
 import ArtifactsTab from '../ArtifactsTab';
 
@@ -32,15 +40,21 @@ const dagRun = {
   artifactsAvailable: true,
 } as never;
 
-function renderArtifactsTab() {
+function renderArtifactsTab(run = dagRun) {
   return render(
-    <AppBarContext.Provider value={appBarValue}>
-      <ArtifactsTab dagRun={dagRun} artifactEnabled />
-    </AppBarContext.Provider>
+    <ConfigContext.Provider value={{ apiURL: '/api/v1' } as never}>
+      <AppBarContext.Provider value={appBarValue}>
+        <ArtifactsTab dagRun={run} artifactEnabled />
+      </AppBarContext.Provider>
+    </ConfigContext.Provider>,
+    { wrapper: ToastProvider }
   );
 }
 
-function mockNavigationArtifacts() {
+function mockNavigationArtifacts({
+  preview,
+  download,
+}: { preview?: object; download?: object } = {}) {
   getMock.mockImplementation(
     (endpoint: string, init?: { params?: { query?: { path?: string } } }) => {
       if (endpoint.endsWith('/artifacts')) {
@@ -85,8 +99,12 @@ function mockNavigationArtifacts() {
             tooLarge: false,
             truncated: false,
             content: `contents of ${path}`,
+            ...preview,
           },
         });
+      }
+      if (endpoint.endsWith('/download') && download) {
+        return Promise.resolve(download);
       }
       throw new Error(`Unhandled request: ${endpoint}`);
     }
@@ -94,6 +112,10 @@ function mockNavigationArtifacts() {
 }
 
 describe('ArtifactsTab', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     clipboardWriteTextMock.mockResolvedValue(undefined);
@@ -452,5 +474,141 @@ describe('ArtifactsTab', () => {
     await waitFor(() => {
       expect(clipboardWriteTextMock).toHaveBeenCalledWith(htmlContent);
     });
+  });
+
+  it('says so and shows no check mark when a copy fails', async () => {
+    mockNavigationArtifacts();
+    clipboardWriteTextMock.mockRejectedValue(new Error('denied'));
+    document.execCommand = vi.fn(() => false);
+    renderArtifactsTab();
+    await screen.findByText('contents of out/a.txt');
+
+    const copy = screen.getByRole('button', { name: 'Copy' });
+    fireEvent.click(copy);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Copy failed');
+    expect(copy.querySelector('.lucide-check')).toBeNull();
+  });
+
+  it('keeps the preview when the full contents to copy cannot be read', async () => {
+    mockNavigationArtifacts({
+      preview: { truncated: true },
+      download: { error: { message: 'artifact is gone' } },
+    });
+    renderArtifactsTab();
+    await screen.findByText('contents of out/a.txt');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Copy failed');
+    expect(screen.getByText('contents of out/a.txt')).toBeInTheDocument();
+    expect(clipboardWriteTextMock).not.toHaveBeenCalled();
+  });
+
+  it('offers no copy of an empty artifact', async () => {
+    mockNavigationArtifacts({ preview: { size: 0, content: '' } });
+    renderArtifactsTab();
+
+    expect(await screen.findByRole('button', { name: 'Copy' })).toBeDisabled();
+  });
+
+  // An artifact can be larger than the memory of Dagu Desktop: the page must
+  // not read it.
+  it.each([
+    [dagRun, 'example-dag/run-1'],
+    [
+      {
+        name: 'child',
+        dagRunId: 'sub-1',
+        rootDAGRunName: 'root dag',
+        rootDAGRunId: 'run-1',
+        parentDAGRunId: 'run-1',
+        artifactsAvailable: true,
+      } as never,
+      'root%20dag/run-1/sub-dag-runs/sub-1',
+    ],
+  ])('has the desktop app save an artifact (%#)', async (run, runPath) => {
+    const saveDownload = vi.fn(async () => 'saved');
+    vi.stubGlobal('daguDesktop', {
+      openEventSource: vi.fn(),
+      openWebSocket: vi.fn(),
+      saveDownload,
+    });
+    mockNavigationArtifacts();
+    renderArtifactsTab(run);
+    await screen.findByText('contents of out/a.txt');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+
+    await waitFor(() =>
+      expect(saveDownload).toHaveBeenCalledExactlyOnceWith(
+        `${window.location.origin}/api/v1/dag-runs/${runPath}/artifacts/download?remoteNode=local&path=out%2Fa.txt`,
+        expect.anything(),
+        'a.txt'
+      )
+    );
+  });
+
+  it('says why a download failed and keeps the preview', async () => {
+    mockNavigationArtifacts();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: false,
+        status: 404,
+        json: async () => ({ message: 'artifact is gone' }),
+      }))
+    );
+    renderArtifactsTab();
+    await screen.findByText('contents of out/a.txt');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'artifact is gone'
+    );
+    expect(screen.getByText('contents of out/a.txt')).toBeInTheDocument();
+  });
+
+  it('shows no check mark on another artifact after a copy', async () => {
+    mockNavigationArtifacts();
+    renderArtifactsTab();
+    await screen.findByText('contents of out/a.txt');
+    const copy = screen.getByRole('button', { name: 'Copy' });
+    fireEvent.click(copy);
+    await waitFor(() =>
+      expect(copy.querySelector('.lucide-check')).not.toBeNull()
+    );
+
+    fireEvent.click(screen.getByRole('treeitem', { name: 'b.txt' }));
+
+    // The preview still holds the contents of the first file here.
+    expect(copy).toBeDisabled();
+    await screen.findByText('contents of out/b.txt');
+    expect(copy).toBeEnabled();
+    expect(copy.querySelector('.lucide-check')).toBeNull();
+  });
+
+  it('drops a copy still being read when another artifact is selected', async () => {
+    let finishRead: (text: string) => void = () => {};
+    const text = () =>
+      new Promise<string>((resolve) => {
+        finishRead = resolve;
+      });
+    mockNavigationArtifacts({
+      preview: { truncated: true },
+      download: { data: { text }, response: new Response() },
+    });
+    renderArtifactsTab();
+    await screen.findByText('contents of out/a.txt');
+    const copy = screen.getByRole('button', { name: 'Copy' });
+    fireEvent.click(copy);
+    fireEvent.click(screen.getByRole('treeitem', { name: 'b.txt' }));
+    await screen.findByText('contents of out/b.txt');
+
+    await act(async () => finishRead('all of out/a.txt'));
+
+    expect(clipboardWriteTextMock).not.toHaveBeenCalled();
+    expect(copy.querySelector('.lucide-check')).toBeNull();
   });
 });

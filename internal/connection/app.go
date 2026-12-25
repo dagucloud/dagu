@@ -91,6 +91,14 @@ const (
 	// ProviderGitHub is a GitHub account that Dagu Cloud's GitHub App
 	// reaches. Dagu Cloud holds its connections.
 	ProviderGitHub Provider = "github"
+	// ProviderAWS, ProviderGCP, ProviderAzure, ProviderVault, and
+	// ProviderOIDC are targets that trust the tokens this server signs. An
+	// identity connection names one and holds no credential.
+	ProviderAWS   Provider = "aws"
+	ProviderGCP   Provider = "gcp"
+	ProviderAzure Provider = "azure"
+	ProviderVault Provider = "vault"
+	ProviderOIDC  Provider = "oidc"
 )
 
 // TokenAuth is how a client sends its secret to a token endpoint, named as
@@ -148,6 +156,9 @@ func (a *App) Validate() error {
 	}
 	if a.Provider.HoldsModelKey() {
 		return a.validateSharedKey()
+	}
+	if a.Provider.WorkloadIdentity() {
+		return invalidf("the provider %s takes no app", a.Provider)
 	}
 	if a.Model != nil || a.ModelCredential != nil || a.SharedWithAll {
 		return invalidf("only a %s app holds a model key", ProviderModel)

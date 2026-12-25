@@ -48,6 +48,8 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		secretStore:             a.secretStore,
 		secretReferenceResolver: a.secretReferenceResolver,
 		connectionChecker:       a.connectionChecker,
+		identitySource:          a.identitySource,
+		attemptID:               a.attemptID,
 		dagRunMgr:               a.dagRunMgr,
 		boundNode:               a.boundNode,
 		workerID:                a.workerID,
@@ -69,6 +71,12 @@ func (a *Agent) resolveStartup(ctx context.Context) (startupResolution, error) {
 		snapshot.dag.Env = result.env.Env
 		snapshot.dag.RuntimeResolved = true
 		if ctx.Err() != nil {
+			return
+		}
+		result.profileName = snapshot.profileName
+		// Identities are checked first: a profile may hold secrets, and a
+		// secret may be read with a checked identity.
+		if result.connectionErr = snapshot.admitIdentities(ctx); result.connectionErr != nil || ctx.Err() != nil {
 			return
 		}
 		result.profileValues, result.profileErr = snapshot.resolveProfile(ctx)

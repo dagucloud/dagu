@@ -43,7 +43,7 @@ type Provider struct {
 
 // New creates a new OpenRouter provider.
 func New(cfg llm.Config) (llm.Provider, error) {
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		return nil, llm.ErrNoAPIKey
 	}
 
@@ -174,10 +174,8 @@ func (p *Provider) buildRequestBody(req *llm.ChatRequest, stream bool) ([]byte, 
 		Stream:   stream,
 	}
 
-	if req.Temperature != nil {
+	if samplingSupported(req) {
 		chatReq.Temperature = req.Temperature
-	}
-	if req.TopP != nil {
 		chatReq.TopP = req.TopP
 	}
 	if len(req.Stop) > 0 {
@@ -282,6 +280,16 @@ func reasoningEffort(effort llm.ThinkingEffort) llm.ThinkingEffort {
 	}
 }
 
+// samplingSupported reports whether a request may customize sampling.
+// Claude models that reject custom sampling, and Claude models while
+// reasoning, drop temperature and top_p; other models keep them.
+func samplingSupported(req *llm.ChatRequest) bool {
+	if _, ok := claudemodel.Parse(req.Model); ok && req.Thinking != nil && req.Thinking.Enabled {
+		return false
+	}
+	return claudemodel.SamplingSupported(req.Model)
+}
+
 // claudeRejectsForcedChoice reports whether a request forces tool use on a
 // Claude model that refuses it: every Claude model while reasoning, and
 // models from Claude 5 on.
@@ -301,8 +309,9 @@ func (p *Provider) doRequest(ctx context.Context, body []byte) (io.ReadCloser, e
 }
 
 func (p *Provider) authHeaders() map[string]string {
-	headers := map[string]string{
-		"Authorization": "Bearer " + p.config.APIKey,
+	headers := map[string]string{}
+	if p.config.APIKey != "" {
+		headers["Authorization"] = "Bearer " + p.config.APIKey
 	}
 	// OpenRouter-specific headers
 	if p.SiteURL != "" {

@@ -5,6 +5,7 @@ import { components, NodeStatus } from '@/api/v1/schema';
 import { isActiveNodeStatus } from '@/lib/status-utils';
 import { Loader2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { talksWithPerson } from '@/features/dag-runs/lib/manualActionState';
 import { ChatStepConversation } from './ChatStepConversation';
 import { StepMessagesTable } from './StepMessagesTable';
 import { I18nText } from '@/i18n/I18nText';
@@ -16,10 +17,13 @@ type DAGRunDetails = components['schemas']['DAGRunDetails'];
 /** Executor types whose steps persist an LLM transcript. */
 const LLM_STEP_TYPES = ['chat', 'agent'];
 
-/** Whether the step persists an LLM transcript. Every chat step does. */
+/**
+ * Whether the step persists an LLM transcript. Every chat step and ask_user
+ * step does.
+ */
 export function hasChatHistory(node: DAGRunDetails['nodes'][number]): boolean {
   return (
-    node.step.chat === true ||
+    talksWithPerson(node.step) ||
     LLM_STEP_TYPES.includes(node.step.executorConfig?.type ?? '')
   );
 }
@@ -47,7 +51,10 @@ export function ChatHistoryTab({
   // else the last finished chat step
   const defaultStep = useMemo(() => {
     const waitingChat = historySteps.find(
-      (n) => n.step.chat && n.status === NodeStatus.Waiting && !n.chat?.endedAt
+      (n) =>
+        talksWithPerson(n.step) &&
+        n.status === NodeStatus.Waiting &&
+        !n.chat?.endedAt
     );
     if (waitingChat) return waitingChat.step.name;
 
@@ -114,7 +121,7 @@ export function ChatHistoryTab({
   if (stepName !== undefined) {
     const node = historySteps.find((n) => n.step.name === stepName);
     if (!node) return null;
-    if (node.step.chat) {
+    if (talksWithPerson(node.step)) {
       return (
         <ChatStepConversation
           dagRun={dagRun}
@@ -172,24 +179,25 @@ export function ChatHistoryTab({
       </div>
 
       {/* Messages table - only for selected step */}
-      {selectedNode?.step.chat && (
+      {selectedNode && talksWithPerson(selectedNode.step) && (
         <ChatStepConversation
           dagRun={dagRun}
           node={selectedNode}
           onChanged={onChanged}
         />
       )}
-      {resolvedStep && !selectedNode?.step.chat && (
-        <StepMessagesTable
-          dagName={dagRun.name}
-          dagRunId={dagRun.dagRunId}
-          stepName={resolvedStep}
-          isActive={isSelectedActive}
-          subDAGRunId={isSubDAGRun ? dagRun.dagRunId : undefined}
-          rootDagName={isSubDAGRun ? dagRun.rootDAGRunName : undefined}
-          rootDagRunId={isSubDAGRun ? dagRun.rootDAGRunId : undefined}
-        />
-      )}
+      {resolvedStep &&
+        !(selectedNode && talksWithPerson(selectedNode.step)) && (
+          <StepMessagesTable
+            dagName={dagRun.name}
+            dagRunId={dagRun.dagRunId}
+            stepName={resolvedStep}
+            isActive={isSelectedActive}
+            subDAGRunId={isSubDAGRun ? dagRun.dagRunId : undefined}
+            rootDagName={isSubDAGRun ? dagRun.rootDAGRunName : undefined}
+            rootDagRunId={isSubDAGRun ? dagRun.rootDAGRunId : undefined}
+          />
+        )}
     </div>
   );
 }

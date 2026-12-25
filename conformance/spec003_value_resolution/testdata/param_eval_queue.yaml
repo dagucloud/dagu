@@ -1,0 +1,7 @@
+queue: jobs-${params.id}
+params:
+  - name: id
+    eval: "$(echo placed >> evals.txt; echo 7)"
+steps:
+  - id: write
+    run: echo '${params.id}' > id.txt

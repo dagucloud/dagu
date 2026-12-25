@@ -81,15 +81,18 @@ describe('downloadBlob', () => {
 // Blob needs Blob.stream, which the CI jsdom/Node combination lacks.
 function fetchResponse({
   ok = true,
+  status = 200,
   statusText = 'OK',
   disposition,
 }: {
   ok?: boolean;
+  status?: number;
   statusText?: string;
   disposition?: string;
 } = {}) {
   return {
     ok,
+    status,
     statusText,
     headers: {
       get: (name: string) =>
@@ -130,17 +133,36 @@ describe('downloadFile', () => {
     expect(anchor.download).toBe('fallback.log');
   });
 
-  it('rejects on a non-OK response', async () => {
+  // HTTP/2 has no status text.
+  it.each([
+    ['Internal Server Error', 'Download failed: Internal Server Error'],
+    ['', 'Download failed: 500'],
+  ])(
+    'rejects on a non-OK response with status text "%s"',
+    async (statusText, message) => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => fetchResponse({ ok: false, status: 500, statusText }))
+      );
+
+      await expect(
+        downloadFile('/api/v1/log/download', 'fallback.log')
+      ).rejects.toThrow(message);
+    }
+  );
+
+  it('rejects with the message that the server gives', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
-        fetchResponse({ ok: false, statusText: 'Internal Server Error' })
-      )
+      vi.fn(async () => ({
+        ...fetchResponse({ ok: false, status: 404 }),
+        json: async () => ({ code: 'not_found', message: 'no run r9' }),
+      }))
     );
 
     await expect(
       downloadFile('/api/v1/log/download', 'fallback.log')
-    ).rejects.toThrow('Download failed');
+    ).rejects.toThrow(/^no run r9$/);
   });
 
   it.each(['token-1', null])(

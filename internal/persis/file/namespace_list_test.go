@@ -56,7 +56,7 @@ func TestUnattachedStateDirs(t *testing.T) {
 	// Create refuses on a state directory in a path set apart, so the
 	// listing names it too.
 	f.cfg.Paths.Explicit.LogDir = true
-	setApart := filepath.Join(f.cfg.Paths.LogDir, ".namespaces", "billing")
+	setApart := filepath.Join(f.cfg.Paths.LogDir, "namespaces", "billing")
 	require.NoError(t, namespacerecord.Write(setApart, namespacerecord.Record{ID: "a-billing-id", Name: "billing"}))
 	_, err = persisfile.CreateNamespace(ctx, f.cfg, f.registry, namespace.CreateInput{Name: "billing"})
 	require.ErrorIs(t, err, namespace.ErrStateDirTaken)

@@ -12,8 +12,8 @@ import (
 // The schema of agent.run accepts what the checks of the loader accept, and
 // refuses what they refuse without the harnesses of the DAG: a provider that
 // is blank or a reference, the keys of a later version, a key or a built-in
-// tool that a built-in CLI lacks, output_schema included, built-in tools that
-// it does not turn on together, the rules of Spec 093 that need no catalog,
+// tool that a built-in CLI lacks, built-in tools that it does not turn on
+// together, the rules of Spec 093 that need no catalog,
 // and an output_schema that is not closed. Any other name of a provider can
 // be an entry of harnesses.
 func TestDAGSchemaAgentRun(t *testing.T) {
@@ -35,6 +35,11 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: my-cli"),
 		step("", "provider: claude, mcp_servers: [docs, { connection: tracker, tools: [search], unattended: [search] }]"),
 		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: codex"),
+		// Every provider gets output_schema, through a typed reply when it
+		// has no schema input.
+		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: gemini"),
+		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: cursor"),
+		step("", "provider: codex, stdin: the diff, args: [--verbose], fallback: [{ provider: claude, connection: cle1, model: m, effort: high, args: [-v] }]"),
 		step("", "provider: codex, tools: { builtin: { write: true, edit: true } }"),
 		// The loader trims the provider with strings.TrimSpace.
 		step("", "provider: ' claude '"),
@@ -61,7 +66,7 @@ func TestDAGSchemaAgentRun(t *testing.T) {
 		step("", "provider: codex, tools: { builtin: { read: true } }"),
 		step("", "provider: ' codex ', tools: { builtin: { read: true } }"),
 		step("", "provider: \"\\u0085codex\", tools: { builtin: { read: true } }"),
-		step("    output_schema: { type: object, additionalProperties: false, properties: {} }\n", "provider: gemini"),
+		step("", "provider: codex, fallback: [{ provider: claude, system: Be brief. }]"),
 		// codex turns on write and edit only together, and neither with shell.
 		step("", "provider: codex, tools: { builtin: { write: true } }"),
 		step("", "provider: codex, tools: { builtin: { write: true, edit: true, shell: { allow: [ls] } } }"),

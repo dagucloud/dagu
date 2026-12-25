@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/generic"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/google"
 	"github.com/dagucloud/dagu/v2/internal/connection/connect/mcpauth"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/connection/mailauth"
 	"github.com/dagucloud/dagu/v2/internal/connection/mcpclient/mcpprobe"
 	"github.com/dagucloud/dagu/v2/internal/connection/modelcatalog"
@@ -162,6 +163,9 @@ func initStores(
 		}
 		stores.Audit = auditStore
 	}
+
+	stores.Identity = identity.NewPublisher(server.IdentityMinter())
+	stores.IdentityProber = server.IdentityProber()
 
 	stores.View = namespace.ViewStore()
 

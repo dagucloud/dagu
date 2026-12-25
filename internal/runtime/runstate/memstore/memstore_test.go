@@ -69,7 +69,7 @@ func TestStoreRecordsRootAndChildAttempts(t *testing.T) {
 	childStatus, err := openedChild.ReadStatus(ctx)
 	require.NoError(t, err)
 	require.Equal(t, ir.Succeeded, childStatus.Status)
-	cancelled, err := openedChild.CancelRequested(ctx)
+	cancelled, _, err := openedChild.Commands(ctx)
 	require.NoError(t, err)
 	require.True(t, cancelled)
 }

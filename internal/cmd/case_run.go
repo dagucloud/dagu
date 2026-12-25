@@ -597,9 +597,10 @@ func (c *Context) inCaseDir(dir string) (*Context, error) {
 
 // casePaths moves every path that holds run records, logs, artifacts, state,
 // live-process records, queues, and locks into dir. The paths of the run's
-// inputs and the tools directory are kept.
+// inputs, the tools directory, and the data directory of the host are kept.
 func casePaths(paths config.PathsConfig, dir string) config.PathsConfig {
 	in := func(name string) string { return filepath.Join(dir, name) }
+	paths.HostDir = paths.HostDataDir()
 	paths.DataDir = dir
 	paths.LogDir = in("logs")
 	paths.AdminLogsDir = in("admin")
@@ -625,10 +626,12 @@ func casePaths(paths config.PathsConfig, dir string) config.PathsConfig {
 
 // caseDAG returns a copy of dag whose logs and artifacts go to the case
 // directory instead of a DAG-level directory. A test case runs a DAG that
-// sets disabled: true too, since its run is not one of the DAG's runs.
+// sets disabled: true too, since its run is not one of the DAG's runs. It runs
+// here, so neither a queue nor a worker selector places it.
 func caseDAG(dag *ir.DAG) *ir.DAG {
 	clone := dag.Clone()
 	clone.Disabled = false
+	clone.Queue, clone.WorkerSelector, clone.Unplaced = "", nil, false
 	clone.LogDir = ""
 	if clone.Artifacts != nil {
 		clone.Artifacts.Dir = ""

@@ -107,7 +107,7 @@ type benchRun struct {
 
 func TestComputerDesktopBench(t *testing.T) {
 	if os.Getenv("DAGU_DESKTOP_BENCH") != "1" || (runtime.GOOS != "darwin" && runtime.GOOS != "windows") {
-		t.Skip("set DAGU_DESKTOP_BENCH=1 on an interactive macOS or Windows desktop")
+		t.Skip("set DAGU_DESKTOP_BENCH=1 on an interactive macOS, Windows, or Linux desktop")
 	}
 	provider, model := os.Getenv("DAGU_BENCH_PROVIDER"), os.Getenv("DAGU_BENCH_MODEL")
 	require.NotEmpty(t, provider, "DAGU_BENCH_PROVIDER names the model's provider")

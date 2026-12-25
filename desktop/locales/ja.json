@@ -68,6 +68,7 @@
   "notice.openDagu": "Dagu を開いて確認してください。",
   "notice.waiting": "{name} が承認待ちです",
   "notice.waitingBody": "実行を開いて承認または拒否してください。",
+  "notice.stepWaiting": "ステップ {step} が対応を待っています。",
   "notice.succeeded": "{name} が成功しました",
   "notice.partiallySucceeded": "{name} が一部成功しました",
   "notice.aborted": "{name} が中止されました",

@@ -83,6 +83,7 @@ func TestLoad_DesktopProfileImported(t *testing.T) {
 	assert.Equal(t, ambient.Paths.DataDir, cfg.Paths.DataDir)
 	assert.Equal(t, ambient.Paths.DAGsDir, cfg.Paths.DAGsDir)
 	assert.Equal(t, ambient.Paths.UsersDir, cfg.Paths.UsersDir)
+	assert.False(t, cfg.Paths.Explicit.EventStoreDir, "the profile records the default too")
 }
 
 // TestLoad_DesktopProfileLegacyNamespacesDir shows a profile that an older

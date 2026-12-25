@@ -1,0 +1,268 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package spec117_sandbox_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/conformance/harness"
+)
+
+const (
+	switchOn = "DAGU_EXPERIMENTAL_SANDBOX=true"
+	// inheritHint ends the refusal of a step that would run in the sandbox
+	// of the DAG.
+	inheritHint = "set sandbox: false on the step to run it without the sandbox of the DAG"
+)
+
+func TestSandboxErrors(t *testing.T) {
+	t.Parallel()
+
+	const remote = "its provider or a fallback entry is a remote agent, which runs on another host"
+	for _, tc := range []struct {
+		file  string
+		parts []string
+	}{
+		{"invalid_null.yaml", []string{"sandbox", "must be an object, true, false, or the name of a sandbox"}},
+		{"invalid_unknown_key.yaml", []string{"sandbox.img", "unknown key"}},
+		{"invalid_name.yaml", []string{"sandbox.name", `"Dev_1"`}},
+		{"invalid_undescribed.yaml", []string{"steps[0].sandbox", `no sandbox "dev" is described`}},
+		{"invalid_described_twice.yaml", []string{`the sandbox "dev" is described two times`}},
+		{"invalid_exclude.yaml", []string{"sandbox.exclude", `"../other"`}},
+		{"invalid_exclude_absolute.yaml", []string{"sandbox.exclude", `"/etc"`, "relative path"}},
+		{"invalid_network.yaml", []string{"sandbox.network", `"https://example.com"`}},
+		{"invalid_network_list.yaml", []string{"sandbox.network", `"a.com,b.com"`, `expected "*", a host name`}},
+		{"invalid_network_reference.yaml", []string{"sandbox.network", `"${params.host}"`, "network takes no reference"}},
+		{"invalid_network_port.yaml", []string{"sandbox.network", "from 1 to 65535"}},
+		{"invalid_network_host_internal.yaml", []string{"sandbox.network", `"host.internal"`, "host.internal needs a port"}},
+		{"invalid_memory.yaml", []string{"sandbox.memory", "MiB or GiB"}},
+		{"invalid_memory_small.yaml", []string{"sandbox.memory", "must be at least 64MiB, got 32MiB"}},
+		{"invalid_cpus.yaml", []string{"sandbox.cpus", "must be at least 1, got 0"}},
+		{"invalid_cpus_text.yaml", []string{"sandbox.cpus", `must be a whole number, got "2" of type string`}},
+		{"invalid_cpus_large.yaml", []string{"sandbox.cpus", "2147483648 is too large"}},
+		{"invalid_disk_large.yaml", []string{"sandbox.disk", "4294967297GiB is too large"}},
+		{"invalid_dag_false.yaml", []string{"sandbox", "false is valid only on a step"}},
+		// A dollar that starts no reference is a character of the name.
+		{"invalid_name_dollar.yaml", []string{"sandbox.name", `"Bad Name_$"`}},
+		// The string form is literal.
+		{"invalid_string_name_reference.yaml", []string{"field 'sandbox'", `"dev-${params.env}"`}},
+		{"invalid_http.yaml", []string{`step "a"`, `only run and harness.run steps can, not action "http.request"`}},
+		{"invalid_human_task.yaml", []string{`step "a"`, `only run and harness.run steps can, not action "human.task"`}},
+		{"invalid_agent_run.yaml", []string{`step "a"`, "agent.run does not support it yet"}},
+		{"invalid_dag_agent_run.yaml", []string{`step "a"`, "agent.run does not support it yet", inheritHint}},
+		{"invalid_dag_remote_agent_run.yaml", []string{`step "a"`, "agent.run does not support it yet", inheritHint}},
+		{"invalid_step_container.yaml", []string{`step "a"`, "it has a container"}},
+		{"invalid_dag_step_container.yaml", []string{`step "a"`, "it has a container", inheritHint}},
+		{"invalid_dag_container.yaml", []string{"a DAG cannot have both sandbox and container"}},
+		{"invalid_step_in_dag_container.yaml", []string{`step "a"`, "it runs in the container of the DAG"}},
+		{"invalid_ssh.yaml", []string{`step "a"`, "it runs its command over SSH on another host"}},
+		{"invalid_nodes.yaml", []string{`step "a"`, "a step with nodes runs on other hosts"}},
+		{"invalid_node_required.yaml", []string{`step "a"`, "it runs on the node that the run is bound to"}},
+		{"invalid_chat.yaml", []string{`step "a"`, "chat, ask_user, and conversation do not support it yet"}},
+		{"invalid_ask_user.yaml", []string{`step "a"`, "chat, ask_user, and conversation do not support it yet"}},
+		{"invalid_conversation.yaml", []string{`step "a"`, "chat, ask_user, and conversation do not support it yet"}},
+		{"invalid_mcp_servers.yaml", []string{`step "a"`, "mcp_servers does not support it yet"}},
+		{"invalid_model_connection.yaml", []string{`step "a"`, "a model connection does not support it yet"}},
+		{"invalid_acp_agent.yaml", []string{`step "a"`, "its provider or a fallback entry is an ACP agent, which does not support it yet"}},
+		{"invalid_managed_opencode.yaml", []string{`step "a"`, "managed: true runs OpenCode in the managed server of the host"}},
+		{"invalid_skills.yaml", []string{`step "a"`, "skills do not support it yet"}},
+		{"invalid_remote_agent.yaml", []string{`step "a"`, remote}},
+		{"invalid_remote_fallback.yaml", []string{`step "a"`, remote}},
+		{"invalid_dag_remote_fallback.yaml", []string{`step "a"`, remote, inheritHint}},
+		{"invalid_handler.yaml", []string{"handler_on.exit.sandbox", `no sandbox "dev" is described`}},
+		// The key of the handler in another letter case still names it.
+		{"invalid_handler_letter_case.yaml", []string{"handler_on.exit.sandbox", `no sandbox "dev" is described`}},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			t.Parallel()
+
+			result := harness.NewRunner(t).RunWithEnv([]string{switchOn}, "validate", tc.file)
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(tc.parts...)
+		})
+	}
+}
+
+// The sandbox of the DAG skips the steps it is not meant for: an action
+// other than run and harness.run, human.task included, a harness.run step
+// whose agents all run on another host, a step with nodes, and a run step of
+// a DAG with ssh or node: required.
+func TestSandboxForms(t *testing.T) {
+	t.Parallel()
+
+	for _, file := range []string{"valid_forms.yaml", "valid_dag.yaml", "valid_dag_true.yaml", "valid_node_required.yaml", "valid_ssh.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+
+			harness.NewRunner(t).RunWithEnv([]string{switchOn}, "validate", file).ExpectExitCode(0)
+		})
+	}
+}
+
+// Under ai.require_connections, a harness.run step without a connection of
+// its own takes llm.connection, which a sandbox does not support yet.
+func TestSandboxInheritedConnection(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	dagu.RunWithEnv([]string{switchOn}, "validate", "inherited_connection.yaml").ExpectExitCode(0)
+
+	config := dagu.ProjectPath("config_require_connections.yaml")
+	result := dagu.RunWithEnv([]string{switchOn}, "validate", "--config", config, "inherited_connection.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`step "a"`, "a model connection does not support it yet", inheritHint)
+}
+
+// A base config cannot have the key, sandbox: false included: not on the DAG,
+// a step, or a handler.
+func TestSandboxInBaseConfig(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ base, field string }{
+		{"dag.yaml", "sandbox"},
+		{"step.yaml", "steps[0].sandbox"},
+		{"step_off.yaml", "steps[0].sandbox"},
+		{"handler.yaml", "handler_on.exit.sandbox"},
+		{"handler_off.yaml", "handler_on.exit.sandbox"},
+	} {
+		t.Run(tc.base, func(t *testing.T) {
+			t.Parallel()
+
+			base, err := filepath.Abs(filepath.Join("testdata", "base", tc.base))
+			require.NoError(t, err)
+			result := harness.NewRunner(t).RunWithEnv([]string{switchOn, "DAGU_BASE_CONFIG=" + base}, "validate", filepath.Join("base", "plain.yaml"))
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(tc.field, "a base config cannot have a sandbox")
+		})
+	}
+}
+
+// A host that cannot start a sandbox refuses each sandboxed step, a step of a
+// foreach body, a handler, and a harness.run step included, and runs none of
+// their commands. On Linux, a dagu without the programs of sandboxes beside
+// it is such a host.
+func TestSandboxFailsClosed(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	dagu = dagu.WithBinary(harness.CopyBinary(t, t.TempDir()))
+	trace := t.TempDir()
+	env := []string{switchOn, "TRACE=" + trace, "DAGU_ENV_PASSTHROUGH=TRACE",
+		"DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	dagu.RunWithEnv(env, "start", "fails_closed.yaml").ExpectExitCode(1)
+
+	status := dagu.RunWithEnv(env, "status", "--format", "json", "fails_closed.yaml")
+	status.ExpectExitCode(0)
+	var run struct {
+		Steps []struct{ Name, Status, Error string }
+	}
+	require.NoError(t, json.Unmarshal([]byte(status.Stdout()), &run))
+	errs := map[string]string{}
+	for _, step := range run.Steps {
+		require.Equal(t, "failed", step.Status, step.Name)
+		errs[step.Name] = step.Error
+	}
+	require.Len(t, errs, 4)
+	unfit := unfitHost()
+	require.Contains(t, errs["write"], unfit)
+	require.Contains(t, errs["each"], unfit)
+	require.Contains(t, errs["onExit"], unfit)
+	require.Contains(t, errs["agent"], unfit)
+
+	entries, err := os.ReadDir(trace)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
+// unfitHost is part of the error of a step on a host that cannot start a
+// sandbox: on Windows that none runs there, and elsewhere how to build dagu
+// with the programs of sandboxes.
+func unfitHost() string {
+	if goruntime.GOOS == "windows" {
+		return "sandboxes do not run on windows"
+	}
+	return "make sandbox"
+}
+
+// dagu dry does not look up the commands of sandboxed run steps, nor the CLI
+// of sandboxed harness.run steps, on this host.
+func TestSandboxDryRun(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).RunWithEnv([]string{switchOn}, "dry", "--format", "json", "fails_closed.yaml")
+	result.ExpectExitCode(0)
+	var report struct {
+		Checks []struct{ Step, Field, Message string }
+	}
+	require.NoError(t, json.Unmarshal([]byte(result.Stdout()), &report))
+	require.Empty(t, report.Checks)
+}
+
+// A host without named sandboxes lists none, and a stop or a deletion of
+// one fails.
+func TestSandboxCommandsNone(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{switchOn, "DAGU_HOME=" + filepath.Join(t.TempDir(), "dagu")}
+	ls := dagu.RunWithEnv(env, "sandbox", "ls")
+	ls.ExpectExitCode(0)
+	ls.ExpectStdout("No sandboxes\n")
+	ls = dagu.RunWithEnv(env, "sandbox", "ls", "--json")
+	ls.ExpectExitCode(0)
+	ls.ExpectStdout("[]\n")
+	for _, command := range []string{"stop", "rm"} {
+		result := dagu.RunWithEnv(env, "sandbox", command, "dev")
+		result.ExpectExitCode(1)
+		result.ExpectStderrContains("sandbox dev of namespace default: the sandbox does not exist")
+	}
+}
+
+// On a host that lacks what sandboxes need, here the programs beside
+// dagu, dagu sandbox check says what it lacks and how to add it, and exits
+// with 1.
+func TestSandboxCheckLacking(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	alone := dagu.WithBinary(harness.CopyBinary(t, t.TempDir()))
+	result := alone.RunWithEnv([]string{switchOn}, "sandbox", "check")
+	result.ExpectExitCode(1)
+	if goruntime.GOOS == "windows" {
+		result.ExpectStderrContains("sandboxes do not run on windows")
+		return
+	}
+	result.ExpectStderrContains("this host cannot start a sandbox:",
+		"Install the programs beside dagu, or build them with: make sandbox")
+}
+
+// The switch hides the commands of sandboxes.
+func TestSandboxCommandsSwitchOff(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).RunWithEnv([]string{"DAGU_HOME=" + t.TempDir()}, "sandbox", "ls")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains(`unknown command "sandbox" for "dagu"`)
+}
+
+// The switch hides the key, also on an action that cannot have it.
+func TestSwitchOff(t *testing.T) {
+	t.Parallel()
+
+	for _, file := range []string{"valid_forms.yaml", "invalid_human_task.yaml"} {
+		t.Run(file, func(t *testing.T) {
+			t.Parallel()
+
+			result := harness.NewRunner(t).Run("validate", file)
+			result.ExpectNonZeroExitCode()
+			result.ExpectStderrContains(`unknown field "sandbox"`)
+		})
+	}
+}

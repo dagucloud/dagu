@@ -13,6 +13,7 @@ var buildOutcomeFields = map[string]bool{
 	"EnvEvaluated":  true,
 	"BuildErrors":   true,
 	"BuildWarnings": true,
+	"Unplaced":      true,
 }
 
 // RestoreUnpersistedFrom copies into d every field that JSON serialization omits,

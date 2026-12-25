@@ -55,7 +55,10 @@ func startWaitingWithScheduler(
 // waits for the runs it started, so a run still writing its status after a
 // test's last check cannot race the removal of the test's home.
 func startScheduler(dagu *harness.Runner, env []string) *harness.Process {
-	env = append(slices.Clip(env), "DAGU_SIGNAL_DRAIN_TIMEOUT=1m")
+	// The foreground scheduler logs to its captured streams. Keep startup
+	// diagnostics in FailureOutput without enabling debug on the CLI calls
+	// whose output the fixtures assert.
+	env = append(slices.Clip(env), "DAGU_SIGNAL_DRAIN_TIMEOUT=1m", "DAGU_DEBUG=true")
 	return dagu.StartWithEnv(env, "scheduler", "--dags="+dagu.ProjectPath("."))
 }
 

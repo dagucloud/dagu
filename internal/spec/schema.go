@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/google/jsonschema-go/jsonschema"
 )
 
@@ -285,8 +286,13 @@ func loadSchemaFromFile(workingDir string, dagLocation string, filePath string) 
 			filePath, strings.Join(tried, ", "), errors.Join(blocking...))
 	}
 
-	return nil, fmt.Errorf("schema file not found for %q; tried %s: %w",
-		filePath, strings.Join(tried, ", "), errors.Join(causes...))
+	return nil, &ir.ValidationError{
+		Field: "schema",
+		Value: filePath,
+		Err: fmt.Errorf("schema file not found for %q; tried %s: %w",
+			filePath, strings.Join(tried, ", "), errors.Join(causes...)),
+		Located: true,
+	}
 }
 
 // extractParamsSchemaDeclaration extracts the schema declaration from a params map.

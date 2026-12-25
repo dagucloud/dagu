@@ -43,6 +43,10 @@ func TestACPAgent(_ *testing.T) {
 		return
 	}
 	mode := os.Args[marker+1]
+	// The arguments after the mode are those of the attempt.
+	if args := os.Args[marker+2:]; len(args) > 0 {
+		_ = os.WriteFile("argv", []byte(strings.Join(args, "\n")), 0o600)
+	}
 	// A +close or +closehang suffix advertises session/close; the latter never answers it.
 	closeMode := ""
 	for _, suffix := range []string{"+closehang", "+close"} {
@@ -184,6 +188,12 @@ func TestACPAgent(_ *testing.T) {
 				_ = os.WriteFile("prompted", nil, 0o600)
 				continue
 			}
+			if mode == "identity" {
+				token, _ := os.ReadFile(os.Getenv("DAG_RUN_IDENTITY_TOKEN_FILE"))
+				chunk(`{"status":"` + string(token) + `"}`)
+				finish("end_turn")
+				continue
+			}
 			if strings.HasPrefix(mode, "mcp") && mode != "mcp-ignore" && mode != "mcp-nohttp" && (mcpURL != "" || mode == "mcp-always") {
 				if mcpURL != "" {
 					request, _ := http.NewRequest(http.MethodPost, mcpURL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
@@ -257,6 +267,12 @@ func TestACPAgent(_ *testing.T) {
 			if mode == "config" {
 				params.Prompt[0].Text = configLog
 			}
+			if mode == "mcp-typed" && strings.Contains(params.Prompt[0].Text, "was rejected") {
+				// A correction of a typed reply gets JSON.
+				chunk(`{"verdict":"accept"}`)
+				finish("end_turn")
+				continue
+			}
 			for _, part := range []string{"reply:", params.Prompt[0].Text} {
 				chunk(part)
 			}
@@ -304,7 +320,7 @@ func TestACPAgent(_ *testing.T) {
 				if strings.HasPrefix(mode, "mcp") {
 					// The gateway tool gets allow_once; any other request is rejected.
 					want := "reject"
-					if mode == "mcp" {
+					if mode == "mcp" || mode == "mcp-typed" {
 						want = "once"
 					}
 					if !strings.Contains(string(msg.Result), `"optionId":"`+want+`"`) {

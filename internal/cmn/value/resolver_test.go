@@ -98,6 +98,78 @@ func TestResolverKeepsInsertedText(t *testing.T) {
 	}
 }
 
+// A secret is inserted as it is, however a field reads it. Other values keep
+// the references that a later phase resolves.
+func TestResolverKeepsSecretText(t *testing.T) {
+	t.Parallel()
+
+	scope := testEnvScope(map[string]string{
+		"INSERTED":    "expanded",
+		"ALIAS":       "${SECRET}",
+		"HOLDER":      "x-pa$INSERTED-$INSERTED",
+		"JSON":        `{"password":"pa\"$INSERTED","host":"$INSERTED"}`,
+		"HTML_JSON":   `{"password":"pa\u0026$INSERTED"}`,
+		"SHORT_ALIAS": "${DOLLAR}",
+		"HOME_BIN":    "$HOME_DIR/bin",
+		"HOME_DIR":    "/opt",
+	}).
+		WithEntry("DOLLAR", "$", value.EnvSourceSecret).
+		WithEntry("PREFIX", "$HOME", value.EnvSourceSecret).
+		WithEntry("AMPERSAND", "pa&$INSERTED", value.EnvSourceSecret).
+		WithEntry("SECRET", "pa$INSERTED", value.EnvSourceSecret).
+		WithEntry("BRACED", "pa${INSERTED}", value.EnvSourceSecret).
+		WithEntry("FALLBACK", "${NOPE:-$INSERTED}", value.EnvSourceSecret).
+		WithEntry("NESTED", "ab${cd$INSERTED}ef", value.EnvSourceSecret).
+		WithEntry("QUOTE", `pa"$INSERTED`, value.EnvSourceSecret).
+		WithEntry("DATA", `{"password":"pa$INSERTED"}`, value.EnvSourceSecret)
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
+
+	fields := []struct {
+		name  string
+		field value.Field
+	}{
+		{name: "executor", field: value.ExecutorConfigField("steps[0].with.password")},
+		{name: "host config", field: value.HostConfigObjectField("smtp")},
+		{name: "workflow", field: value.WorkflowField("steps[0].llm.system")},
+		{name: "condition", field: value.ConditionRuntimeValueField("preconditions[0].condition")},
+		{name: "step env", field: value.StepEnvField("steps[0].env.COPY")},
+		{name: "container", field: value.ContainerField("container.user")},
+		{name: "direct command", field: value.DirectCommandField("steps[0].run", value.CommandContext{})},
+		{name: "directory", field: value.StepDirField("steps[0].working_dir")},
+	}
+	texts := []struct {
+		name, raw, want string
+	}{
+		{name: "braced", raw: "${SECRET}", want: "pa$INSERTED"},
+		{name: "unbraced", raw: "$SECRET", want: "pa$INSERTED"},
+		{name: "quoted", raw: `{"password":"${SECRET}"}`, want: `{"password":"pa$INSERTED"}`},
+		{name: "braced reference in secret", raw: "${BRACED}", want: "pa${INSERTED}"},
+		{name: "reference in a fallback in secret", raw: "${FALLBACK}", want: "${NOPE:-$INSERTED}"},
+		{name: "reference in braces in secret", raw: "${NESTED}", want: "ab${cd$INSERTED}ef"},
+		{name: "JSON path", raw: "${DATA.password}", want: "pa$INSERTED"},
+		{name: "alias", raw: "${ALIAS}", want: "pa$INSERTED"},
+		{name: "value that holds a secret", raw: "${HOLDER}", want: "x-pa$INSERTED-expanded"},
+		{name: "JSON that holds a secret", raw: "${JSON}", want: `{"password":"pa\"$INSERTED","host":"expanded"}`},
+		{name: "JSON with HTML escapes", raw: "${HTML_JSON}", want: `{"password":"pa\u0026$INSERTED"}`},
+		{name: "JSON path to a held secret", raw: "${JSON.password}", want: `pa"$INSERTED`},
+		{name: "JSON path beside a held secret", raw: "${JSON.host}", want: "expanded"},
+		{name: "alias of a short secret", raw: "${SHORT_ALIAS}", want: "$"},
+		{name: "reference longer than a secret", raw: "${HOME_BIN}", want: "/opt/bin"},
+		{name: "beside a reference", raw: "${SECRET}:$INSERTED", want: "pa$INSERTED:expanded"},
+	}
+	for _, field := range fields {
+		for _, text := range texts {
+			t.Run(field.name+"/"+text.name, func(t *testing.T) {
+				t.Parallel()
+
+				got, err := resolver.Object(context.Background(), []any{text.raw}, field.field)
+				require.NoError(t, err)
+				assert.Equal(t, []any{text.want}, got)
+			})
+		}
+	}
+}
+
 func TestResolverExpandsAuthoredText(t *testing.T) {
 	t.Parallel()
 
@@ -392,6 +464,50 @@ func TestResolverDockerDirectCommandFieldPreservesTargetEnv(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, "$VALUE_RESOLUTION_DOCKER_TARGET", got)
+}
+
+// A variable of the host is not one of a sandboxed command, which gets it from
+// the variables of its sandbox, if they have it.
+func TestResolverSandboxCommandFieldsPreserveSandboxEnv(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("VALUE_RESOLUTION_SANDBOX", "from-host")
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{})
+
+	for _, tt := range []struct {
+		name  string
+		shell []string
+		field func(string, value.CommandContext) value.Field
+	}{
+		{name: "direct command", field: value.DirectCommandField},
+		{name: "direct shell", shell: []string{"direct"}, field: value.DirectCommandField},
+		{name: "shell command", shell: []string{"/bin/sh"}, field: value.ShellCommandField},
+		{name: "command script", shell: []string{"/bin/sh"}, field: value.CommandScriptField},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			command := value.CommandContext{Target: value.CommandTargetSandbox, Shell: tt.shell, ShellConfigured: len(tt.shell) > 0}
+			got, err := resolver.String(ctx, "$VALUE_RESOLUTION_SANDBOX", tt.field("steps[0].run", command))
+			require.NoError(t, err)
+			assert.Equal(t, "$VALUE_RESOLUTION_SANDBOX", got)
+		})
+	}
+}
+
+// A command of a sandbox resolves a variable that the tools of the DAG set to
+// the value of the DAG, since the tools belong to this host.
+func TestResolverSandboxCommandFieldsSkipTools(t *testing.T) {
+	scope := value.NewEnvScope(nil, false).
+		WithEntries(map[string]string{"PATH": "/dag/bin"}, value.EnvSourceDAGEnv).
+		WithEntries(map[string]string{"PATH": "/worker/bin"}, value.EnvSourceTools)
+	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
+
+	sandbox := value.CommandContext{Target: value.CommandTargetSandbox}
+	got, err := resolver.String(context.Background(), "$PATH", value.DirectCommandField("steps[0].run", sandbox))
+	require.NoError(t, err)
+	assert.Equal(t, "/dag/bin", got)
+
+	got, err = resolver.String(context.Background(), "$PATH", value.DirectCommandField("steps[0].run", value.CommandContext{}))
+	require.NoError(t, err)
+	assert.Equal(t, "/worker/bin", got)
 }
 
 func TestResolverSSHCommandFieldsPreserveRemoteEnv(t *testing.T) {

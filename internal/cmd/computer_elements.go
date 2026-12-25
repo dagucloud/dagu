@@ -96,7 +96,8 @@ unsupported, load_failed, no_elements, not_found, ambiguous, failed, and
 the problem codes of dagu computer check.
 
 Elements are read through Accessibility on macOS, which needs the
-Accessibility permission, and through UI Automation on 64-bit Windows.
+Accessibility permission, through UI Automation on 64-bit Windows, and
+through AT-SPI on Linux, which needs at-spi2-core and a D-Bus session.
 `,
 		Args: cobra.NoArgs,
 	}, []commandLineFlag{elementsFormatFlag, elementsLimitFlag, elementsAtPointerFlag, elementsAfterFlag, elementsWatchFlag, elementsMatchFlag}, runComputerElements)

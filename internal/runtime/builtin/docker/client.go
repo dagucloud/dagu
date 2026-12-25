@@ -5,6 +5,7 @@ package docker
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -13,9 +14,9 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/url"
 	"os"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/signal"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
@@ -116,6 +118,9 @@ type ExecOptions struct {
 	WorkingDir string
 	// Env adds or overrides environment variables for this exec command.
 	Env []string
+	// Identity is what the command needs to use the identities of its step, or
+	// nil. The container must have its files.
+	Identity *runtime.StepIdentity
 	// Direct executes cmd as argv without applying the configured shell wrapper.
 	Direct bool
 	// TerminateOnCancel attempts to terminate only the exec process when ctx is canceled.
@@ -171,6 +176,11 @@ func InitializeClient(ctx context.Context, cfg *Config) (*Client, error) {
 		return nil, err
 	}
 	logger.Debug(ctx, "Docker: docker client created successfully")
+	if cfg.Identity != nil {
+		if err := identityMountError(dockerCli.DaemonHost(), goruntime.GOOS); err != nil {
+			return nil, err
+		}
+	}
 
 	platform, err := getPlatform(ctx, dockerCli, cfg)
 	if err != nil {
@@ -563,19 +573,7 @@ func (c *Client) shouldCopyCancelHelper() bool {
 }
 
 func daemonNeedsHelperCopy(daemonHost string, containerized bool) bool {
-	if containerized {
-		return true
-	}
-	host, err := url.Parse(daemonHost)
-	if err != nil {
-		return true
-	}
-	switch host.Scheme {
-	case "", "unix", "npipe":
-		return false
-	default:
-		return true
-	}
+	return containerized || !daemonOnThisHost(daemonHost)
 }
 
 // StopContainerKeepAlive stops the container running keep alive command
@@ -621,6 +619,9 @@ func (c *Client) Run(ctx context.Context, cmd []string, stdin []byte, stdout, st
 		}
 		// Container exists and is running; exec in it
 		if err == nil && info.State != nil && info.State.Running {
+			if c.cfg.Identity != nil {
+				return errorExitCode, errIdentityRunning
+			}
 			return c.execInContainer(ctx, c.cli, cmd, stdin, stdout, stderr, nativeExecOptions())
 		}
 		// If shouldStart is false, return error
@@ -885,6 +886,13 @@ func (c *Client) startNewContainer(
 		ctCfg.AttachStdin = true
 	}
 
+	hostCfg := c.cfg.Host
+	if c.cfg.Identity != nil {
+		if hostCfg, err = c.addIdentity(ctx, cli, &ctCfg); err != nil {
+			return "", err
+		}
+	}
+
 	logger.Debug(ctx, "Docker: startNewContainer calling ContainerCreate",
 		slog.String("image", ctCfg.Image),
 		slog.Any("cmd", ctCfg.Cmd),
@@ -893,7 +901,7 @@ func (c *Client) startNewContainer(
 	)
 	resp, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
 		Config:           &ctCfg,
-		HostConfig:       c.cfg.Host,
+		HostConfig:       hostCfg,
 		NetworkingConfig: c.cfg.Network,
 		Platform:         &c.platform,
 		Name:             name,
@@ -996,6 +1004,10 @@ func wrapCommandWithShell(shell, cmd []string) []string {
 }
 
 func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []string, stdin []byte, stdout, stderr io.Writer, opts ExecOptions) (int, error) {
+	if opts.Identity != nil && !opts.Identity.InDAGContainer {
+		return errorExitCode, errIdentityNotMounted
+	}
+
 	// Get container ID from context
 	c.mu.Lock()
 	containerID := c.containerID
@@ -1030,6 +1042,9 @@ func (c *Client) execInContainer(ctx context.Context, cli *client.Client, cmd []
 		configuredEnv = append(configuredEnv, c.cfg.Container.Env...)
 	}
 	execEnv := mergeEnvByKey(containerEnv, configuredEnv, cfgExec.Env, opts.Env)
+	if id := cmp.Or(opts.Identity, c.cfg.Identity); id != nil {
+		execEnv = identityEnv(id, execEnv, containerEnv)
+	}
 	execCancelToken := ""
 	if opts.TerminateOnCancel {
 		execCancelToken = newExecCancelToken()

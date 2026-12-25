@@ -229,7 +229,7 @@ func (e *enqueueExecutor) enqueueOne(ctx context.Context, runParams executor.Run
 
 	dagCopy, err := spec.ResolveRuntimeParams(ctx, child.DAG, runParams.Params, spec.ResolveRuntimeParamsOptions{
 		BaseConfig:    config.GetConfig(ctx).Paths.BaseConfig,
-		Skills:        childSkills(ctx, child.DAG),
+		Skills:        executor.ChildSkills(ctx, child.DAG),
 		QueueOverride: e.queueOverride(),
 	})
 	if err != nil {

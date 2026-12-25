@@ -16,5 +16,9 @@ func init() {
 			FoldScript: true,
 		},
 		SkillAgent: &SkillAgent{ID: "kiro-cli", Root: ".kiro"},
+		Sandbox: &Sandbox{
+			Unattended: map[string]any{"trust-all-tools": true},
+			Permission: Refusal{"trustalltools", "trusttools"},
+		},
 	})
 }

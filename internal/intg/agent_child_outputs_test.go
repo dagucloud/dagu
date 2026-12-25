@@ -83,7 +83,16 @@ func (m *scriptedModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func agentWithChild(t *testing.T, childTail string) []string {
 	t.Helper()
 
-	model := &scriptedModel{tools: []string{"check", "set_task_status"}}
+	_, _, model := runAgentWithChild(t, childTail, "check", "set_task_status")
+	return model.observations()
+}
+
+// runAgentWithChild runs an agent that calls tools in turn. Its single action,
+// check, is a sub-workflow that ends with childTail.
+func runAgentWithChild(t *testing.T, childTail string, tools ...string) (test.Helper, test.DAG, *scriptedModel) {
+	t.Helper()
+
+	model := &scriptedModel{tools: tools}
 	server := httptest.NewServer(model)
 	t.Cleanup(server.Close)
 
@@ -116,7 +125,20 @@ steps:
 	dag.Agent().RunSuccess(t)
 	dag.AssertLatestStatus(t, ir.Succeeded)
 
-	return model.observations()
+	return th, dag, model
+}
+
+// An action that the agent runs again lists the child runs of both turns.
+func TestAgentListsChildRunsOfEveryTurn(t *testing.T) {
+	t.Parallel()
+
+	th, dag, _ := runAgentWithChild(t, "", "check", "check", "set_task_status")
+	status, err := th.DAGRunMgr.GetLatestStatus(th.Context, dag.DAG)
+	require.NoError(t, err)
+	node, err := status.NodeByName("check")
+	require.NoError(t, err)
+	require.Len(t, node.SubRuns, 1)
+	require.Len(t, node.SubRunsRepeated, 1)
 }
 
 func TestAgentObservesDeclaredChildOutputs(t *testing.T) {

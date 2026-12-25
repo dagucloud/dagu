@@ -232,9 +232,8 @@ params:
     eval: ${dates.target_day}
 ```
 
-- A `params[].eval` that reads `${dates.NAME}` or `${context.*}`, and every
-  `params[].eval` after it, is evaluated when the run starts, after its dates
-  resolve and before root `env`, as Spec 003 defines.
+- A `params[].eval` is evaluated when the run starts, after its dates resolve
+  and before root `env`, as Spec 003 defines.
 - A value the caller gives skips `eval`, as for any param. It changes
   `${params.date}`, not `${dates.target_day}`.
 - A queued run evaluates the param when it starts, from the dates recorded

@@ -73,6 +73,11 @@ export interface WorkspaceUrlState {
   def: 'run' | null;
   /** ?step (server step name) */
   step: string | null;
+  /**
+   * ?focus=attention: a link to what needs the user in the run of ?run. It
+   * opens once: ?step and ?dock then take its place (useAttentionLink).
+   */
+  focus: 'attention' | null;
   ndv: 'docked' | 'expanded' | null;
   dock: DockTab | null;
   stream: LogStream | null;
@@ -117,6 +122,7 @@ const STATE_KEYS = [
   'run',
   'def',
   'step',
+  'focus',
   'ndv',
   'dock',
   'stream',
@@ -207,6 +213,7 @@ export function parseWorkspaceUrl(
     subRun,
     def: oneOf(text(search, 'def'), ['run'] as const),
     step: subRun ? null : text(search, 'step'),
+    focus: oneOf(text(search, 'focus'), ['attention'] as const),
     ndv: oneOf(text(search, 'ndv'), ['docked', 'expanded'] as const),
     // 'steps' and 'spec' were tabs: a link to them shows the default tab.
     dock: oneOf(text(search, 'dock'), DOCK_TABS),
@@ -329,7 +336,7 @@ function storeOf(navigator: object): RouterStore {
   return store;
 }
 
-/** push for mode, run, def and popout; replace for step, subRun, ndv, dock, stream, item, body, sub, panel, wtab. */
+/** push for mode, run, def and popout; replace for step, subRun, focus, ndv, dock, stream, item, body, sub, panel, wtab. */
 export function useWorkspaceUrl(): [
   WorkspaceUrlState,
   SetWorkspaceUrl,
@@ -404,6 +411,10 @@ export function useWorkspaceUrl(): [
         return query;
       };
       const nextState: WorkspaceUrlState = { ...base.state, ...patch };
+      // ?focus is about the run of its link only.
+      if (nextState.run !== base.state.run && !patch.focus) {
+        nextState.focus = null;
+      }
       const query = withForeignKeys(nextState);
       const next = joinUrl(buildPath(fileName, nextState), query);
       // Compared in canonical form, so a different query order is no change.

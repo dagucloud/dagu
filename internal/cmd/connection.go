@@ -46,8 +46,9 @@ func Connection() *cobra.Command {
 		Aliases: []string{"connections"},
 		Short:   "Add, list, test, reconnect, and remove connections",
 		Long: `Work with connections: named OAuth sign-ins, such as a Google Workspace
-account, that a namespace's DAGs name from steps such as mcp.call, and
-model connections, which hold a model provider's API key.
+account, that a namespace's DAGs name from steps such as mcp.call, model
+connections, which hold a model provider's API key, and identity connections,
+which hold the settings of a target that trusts the server's workload identity.
 
 Every subcommand calls the server's REST API. With a remote context it
 acts on that server; with the local context it calls the server that this
@@ -300,15 +301,15 @@ func (c *connectionCLI) explain(err error) error {
 	}
 	// 'dagu context add' asks for the API key, so it stays off the command
 	// line.
-	const addContext = "Add a context for it with 'dagu context add <name> --server <url>', which asks for its API key, and select it with --context"
+	const addContext = "Add a context for it with 'dagu context add <name> --server %s', which asks for its API key, and select it with --context"
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
-		return fmt.Errorf("%w\nThe certificate of the server at %s does not verify for that address. %s, with the URL of the host the certificate names", err, c.localServer, addContext)
+		return fmt.Errorf("%w\nThe certificate of the server at %s does not verify for that address. "+addContext+", with the URL of the host the certificate names", err, c.localServer, "<url>")
 	}
 	if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "dial" {
 		return fmt.Errorf("%w\nNo Dagu server answers at %s. Start it with 'dagu start-all' or 'dagu server', or select a remote context with --context", err, c.localServer)
 	}
 	if rerr, ok := errors.AsType[*remoteError](err); ok && rerr.StatusCode == http.StatusUnauthorized {
-		return fmt.Errorf("%w\nThe server at %s needs an API key. %s", err, c.localServer, addContext)
+		return fmt.Errorf("%w\nThe server needs an API key. "+addContext, err, c.localServer)
 	}
 	return err
 }
@@ -316,7 +317,13 @@ func (c *connectionCLI) explain(err error) error {
 // command returns the dagu connection command that runs sub on the
 // connection named name of this CLI's owner, on this CLI's server.
 func (c *connectionCLI) command(sub, name string) string {
-	s := "dagu connection " + sub + " " + name
+	return "dagu connection " + sub + " " + name + c.ownerFlags()
+}
+
+// ownerFlags returns the flags, each after a space, that name this CLI's owner
+// and server to another command.
+func (c *connectionCLI) ownerFlags() string {
+	s := ""
 	// The namespace is named even when it is the default one, since
 	// $DAGU_NAMESPACE or the directory may address another where the command
 	// runs.
@@ -486,11 +493,11 @@ Fails when any service fails.`,
 		if err != nil {
 			return err
 		}
-		probes, err := c.client.testConnection(ctx, c.owner, conn.Name)
+		tested, err := c.client.testConnection(ctx, c.owner, conn.Name)
 		if err != nil {
 			return err
 		}
-		return reportProbes(c.term.out, conn.Services, probes, nil)
+		return reportProbes(c.term.out, conn.Services, tested.Services, nil)
 	})
 }
 
@@ -550,9 +557,12 @@ func (c *connectionCLI) remove(ctx context.Context, name string, yes bool) error
 	if conn.Provider == api.ConnectionProviderNameGoogle {
 		same = "any OAuth client in the same Google Cloud project"
 	}
-	if conn.Provider == api.ConnectionProviderNameModel {
+	switch {
+	case conn.Provider == api.ConnectionProviderNameModel:
 		c.term.printf("Removing %s deletes its key from this server. The key stays valid at the provider.\n", conn.Name)
-	} else {
+	case conn.Grant == api.ConnectionGrantWorkloadIdentity:
+		c.term.printf("Removing %s makes the steps that name it fail. The trust at the provider stays, and accepts this server's tokens until you remove it there.\n", conn.Name)
+	default:
 		c.term.printf("Removing %s revokes its refresh token, unless another connection on this server holds the same account on the same client. Connections on other servers that use %s may lose access.\n",
 			conn.Name, same)
 	}

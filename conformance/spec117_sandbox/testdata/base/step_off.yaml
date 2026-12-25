@@ -1,0 +1,4 @@
+steps:
+  - id: setup
+    sandbox: false
+    run: npm ci

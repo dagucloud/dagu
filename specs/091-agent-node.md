@@ -11,10 +11,12 @@ queues or runs such a step.
 
 The checks are:
 
-- the closed `with` of [The action](#the-action), with the keys `prompt`, `system`, `provider`,
-  `connection`, `model`, `effort`, `max_tool_iterations` and `max_tool_calls`
+- the closed `with` of [The action](#the-action), with the keys `prompt`, `prompt_files`,
+  `stdin`, `system`, `provider`, `connection`, `model`, `effort`, `args`, `fallback`,
+  `max_tool_iterations` and `max_tool_calls`
 - the provider, as [Provider](#provider) defines it, with its error
-- each key against the [capabilities](#capabilities) of the provider
+- each key against the [capabilities](#capabilities) of the provider, and of the provider of each
+  entry of [`fallback`](#fallback)
 - the errors of [Spec 093](093-model-connections.md#errors) that `dagu validate` finds: a
   `connection` that is not a literal and a `connection` with no `model`. A step that names no
   `connection` takes `llm.connection` of the DAG, and a step on that connection with no `model`
@@ -25,8 +27,8 @@ The checks are:
   list form of `tools`, the category `builtin`, and the skills with their files and limits. A name
   of `tools.builtin` that the provider does not have gets the error of
   [Built-in tools](#built-in-tools).
-- a secret reference in `prompt` or `system`, and a `secrets` list on the step: an agent node
-  gets no secret ([Spec 103](103-step-secrets.md)). A secret reference in a fixed
+- a secret reference in `prompt`, `stdin`, `system` or `args`, and a `secrets` list on the step:
+  an agent node gets no secret ([Spec 103](103-step-secrets.md)). A secret reference in a fixed
   input of a DAG tool, as for `chat.completion`.
 - the closed schema of the step key `output_schema`, as [Typed result](#typed-result) defines it
 
@@ -70,6 +72,11 @@ when the section of its provider names such a configuration. Every step runs its
 of [Working directory](#working-directory). A step on a worker runs as [`agent.run` on a
 worker](#agentrun-on-a-worker) states, and fails before its CLI starts when the coordinator that
 sent the run does not run `agent.run` on a worker.
+
+A step with `fallback` makes an attempt with each entry in turn after a failed attempt, as
+[Fallback](#fallback) states. A step with `output_schema` gets its typed result from every
+provider: through the schema input of a provider that has one, and through a typed reply of the
+final text of any other ([Typed result](#typed-result)).
 
 The [Skills](#skills) of a step reach a driven provider as the section of its provider states: a
 mount of the skill folders, or the tools `load_skill` and `read_skill_file` of the bridge, which read
@@ -142,7 +149,6 @@ This spec does not define:
 - the connection consumers that place a run on a worker. See [Spec
   094](094-ai-gateway.md#version-check).
 - the step key `secrets`. See [Spec 103](103-step-secrets.md).
-- the egress proxy. See [Spec 105](105-egress-proxy.md).
 - a model API. A step that calls a model API uses `chat.completion`. See [Spec
   059](059-chat-completion.md).
 - `harness.run`, which runs a CLI with its own flags and gives its stdout. See [Spec
@@ -180,15 +186,19 @@ also names the expected type. No error prints a value of the `with`, since a mis
 hold a secret.
 
 A validation error has the form `field '<path>': <message>`. `dagu validate` prints it after the
-name of the block of the step, as in `field 'steps': field 'with.provider': <message>`. The
-examples of this spec show the inner part.
+step, as in `Step "review": field 'with.provider': <message>`. The examples of this spec show the
+inner part.
 
 | Key | Type | Rule |
 | --- | --- | --- |
-| `prompt` | string | A template. The step MUST give it. |
+| `prompt` | string | A template. The step MUST give it or `prompt_files`, and not both. |
+| `prompt_files` | list | Optional. Files whose text is the prompt, as [Spec 067](067-harness.md#step-shape-and-invocation-building) defines the key for `harness.run`. The text is a template. |
+| `stdin` | string | Optional. A template. Text that the agent gets after the prompt, a blank line apart. |
 | `system` | string | Optional. Text that the CLI adds to its instructions. |
 | `provider` | string | The step MUST give it. It MUST be an agent provider. See [Provider](#provider). |
 | `connection`, `model`, `effort` | string | The model of the step, as [Spec 093](093-model-connections.md#keys) defines these keys. See [Model](#model). |
+| `args` | list | Optional. Strings that the CLI gets as written. See [Arguments](#arguments). |
+| `fallback` | list | Optional. The providers that the step tries after a failed attempt. See [Fallback](#fallback). |
 | `session` | string | Optional. The ACP session to continue; see [Text and ACP agents](#text-and-acp-agents). A non-empty literal. |
 | `dags` | list | Optional. The DAG tools of [Spec 090](090-agent-tools.md). Each entry has a `name` and optional `params`. |
 | `tools` | map | Optional. The tool map of [Spec 090](090-agent-tools.md): the category `builtin`. See [Built-in tools](#built-in-tools). |
@@ -197,6 +207,7 @@ examples of this spec show the inner part.
 | `max_tool_iterations` | integer | Optional. At least 1. The limit of model turns of one attempt. It has the name that `chat.completion` has. |
 | `max_tool_calls` | integer | Optional. At least 1. Default 100. The limit of the calls of the tool bridge in one attempt. See [Tool bridge](#tool-bridge). |
 | `chat` | boolean | Optional. `true` makes the step a chat step of [Spec 114](114-agent-conversations.md), whose provider is `claude` or `codex`. It passes to the CLI as no flag. |
+| `conversation` | string | Optional. Names a conversation of the root DAG-run that the step continues ([Spec 114](114-agent-conversations.md#conversations-across-steps)), whose provider is `claude` or `codex`. It passes to the CLI as no flag. |
 
 These step keys apply to an agent node:
 
@@ -276,6 +287,61 @@ A step whose provider has no adapter runs the CLI on its own sign-in. The keys `
 `ai.require_connections: true`, such a step fails `dagu validate` and the admission of its run
 with `connection_required`.
 
+### Arguments
+
+`args` is a list of strings that the CLI of each attempt of the step gets as written. Dagu resolves
+the value references of each string as in the prompt, and reads no option in it. An option in
+`args` is the choice of the author: the guarantees of this spec, such as the tools that the agent
+gets and the configuration that the CLI reads, do not cover what the option changes. The strings
+hold no secret of the run, as the prompt does. Dagu does not check them in a chat step, an
+`ask_user` step or a conversation step either, so an option that selects or forks a session is the
+choice of the author.
+
+The CLI gets the strings after its subcommand, when it has one, and before every argument that
+Dagu builds. `deepseek` reads its launcher options only before its other options, so it gets them
+after the launcher options that Dagu builds. A text agent and a local ACP agent get them after the
+prefix arguments of their CLI. `args` needs a command line, which a remote ACP agent lacks.
+
+### Fallback
+
+`fallback` is a list of the entries that the step tries in order after a failed attempt, as
+`harness.run` does ([Spec 067](067-harness.md#fallback)). An entry has the keys `provider`,
+`connection`, `model`, `effort` and `args`, which mean what they mean on the step. `provider` is
+required. An entry takes the connection and the model of the `llm` block of the DAG as the step
+does, and not the `connection`, `model`, `effort` or `args` of the step. Every other key of the
+step applies to the attempt of each entry: the prompt, `stdin`, `system`, the tools, the skills,
+`mcp_servers`, `output_schema` and the limits. An entry whose provider lacks a capability that a
+key needs is a validation error that names the entry, or the key of the entry for a key of its
+own:
+
+```text
+field 'with.fallback[<i>]': the provider "<provider>" lacks <capability>, which <key> needs
+```
+
+A step with a driven provider takes only entries with a driven provider, since a text or ACP agent
+runs with the tools of its own CLI, out of the reach of the keys of the step. Another entry is a
+validation error of `with.fallback[<i>].provider`. A step of a text or ACP agent takes any entry.
+
+After an attempt that fails with the kind `auth_required`, `rate_limited` or `error`, the step makes
+an attempt with the next entry. Before it, the step writes `agent: attempt <n>/<total> with <name>
+failed; trying fallback <n+1>/<total> with <name>` to stderr. The step succeeds with the first
+attempt that succeeds, and fails as the last attempt fails. An attempt that fails with the reason
+`bridge_unavailable` or `gateway_unavailable` is such an attempt: its agent never reached its
+tools, so it did not do the task as configured. An entry runs the task again: what a failed attempt
+did, such as the files that it wrote and the DAG runs of its tool calls, remains.
+
+No entry runs after a stop or a timeout of the step, after another failure of an ACP agent that
+starts no fallback provider in [Spec 067](067-harness.md#session-continuation), or after an attempt
+whose agent ended its task with success, since a new attempt would repeat the task. A result that
+the step cannot read, check, type, save or write, such as a reply that does not match `output_schema`,
+fails the step there.
+
+An attempt of a text or ACP agent publishes no `tool_calls`, so a later step can refer to the
+output `tool_calls` only when the step has a driven provider.
+
+A chat step, an `ask_user` step and a conversation step take no `fallback` ([Spec
+114](114-agent-conversations.md)).
+
 ## Orchestration stays in Dagu
 
 An `agent.run` step is one step of a graph. The flow around it uses the features of Dagu. This spec
@@ -300,11 +366,19 @@ DAG.
 
 ## Prompt template
 
-The key `prompt` is a template. Dagu resolves the value references of Spec 003 in it, such as
-`${PARAM}` and `${steps.<id>.outputs.<name>}`. Dagu runs no command substitution. The template has
-no condition, no loop and no include. A reference to a DAG secret in `prompt` or `system` is a
+The keys `prompt`, `stdin` and `system`, the text of `prompt_files` and each string of `args` are
+templates. Dagu resolves the value references of Spec 003 in them, such as `${PARAM}` and
+`${steps.<id>.outputs.<name>}`. Dagu runs no command substitution. A template has no condition, no
+loop and no include. A reference to a DAG secret in `prompt`, `stdin`, `system` or `args` is a
 validation error. The check covers each form that Dagu or a shell expands: `${NAME}`, `$NAME`,
-`${NAME:-word}` and `${env.NAME}`.
+`${NAME:-word}` and `${env.NAME}`. Dagu reads the files of `prompt_files` when the step starts, as
+[Spec 067](067-harness.md#step-shape-and-invocation-building) states. A prompt, stdin, system text
+or argument that holds a secret value of the run once resolved fails the step before its CLI
+starts ([Spec 103](103-step-secrets.md#values-at-the-agent-step)).
+
+The agent gets the stdin after the prompt, a blank line apart, wherever its provider takes the
+prompt. A text agent whose CLI reads its prompt from an argument gets the stdin on its stdin, as
+`harness.run` gives it.
 
 ## Agent providers
 
@@ -350,15 +424,14 @@ field 'with.tools.builtin.<name>': the provider "<provider>" cannot turn on the 
 A key of the step needs a capability of its provider. The section of each driven provider states
 its capabilities. A built-in CLI with an adapter of [Spec 093](093-model-connections.md#adapters)
 has a model adapter, also as a text agent. A text agent, and an ACP agent that runs on this host,
-have a skill delivery ([Skills](#skills)). A text or ACP agent has no other capability. A key that
-needs a capability that the provider lacks is a validation error, whatever its value, an empty one
-and `null` included:
+have a skill delivery ([Skills](#skills)) and a command line. A text or ACP agent has no other
+capability. No key needs a schema input: a provider without one gets the typed reply of [Typed
+result](#typed-result). A key that needs a capability that the provider lacks is a validation
+error, whatever its value, an empty one and `null` included:
 
 ```text
 field 'with.<key>': the provider "<provider>" lacks <capability>, which <key> needs
 ```
-
-The error of `output_schema` names the step key `output_schema`.
 
 | Key | Capability |
 | --- | --- |
@@ -369,7 +442,7 @@ The error of `output_schema` names the step key `output_schema`.
 | `max_tool_iterations` | a turn limit |
 | `mcp_servers` | an MCP gateway (a driven provider with one, or an ACP agent that runs on this host) |
 | `session_config` | an ACP session |
-| `output_schema` | a schema input |
+| `args` | a command line (every provider but a remote ACP agent) |
 | `connection`, `model`, `effort` | a model adapter |
 | `session` | an ACP session (an entry with `protocol: acp`) |
 
@@ -526,9 +599,25 @@ A step with `output_schema` has a closed schema. Dagu checks these rules at load
   enforced.
 - The schema text is at most 100000 bytes.
 
-**Extraction.** Dagu gives the schema to the CLI and takes the value only from the channel of the
-CLI for a structured result. Dagu never reads JSON from the free text of the agent. The section of
-each provider names the channel.
+**Extraction.** A provider with a schema input gets the schema through it, and Dagu takes the
+value only from the channel of the CLI for a structured result. Dagu then never reads JSON from the
+free text of the agent. The section of each provider names the channel.
+
+**Typed reply.** Any other provider, a driven provider with no schema input, a text agent or an ACP
+agent, gets the typed reply of [Spec 067](067-harness.md#typed-reply) on its final text: the prompt
+of the attempt ends with a `## Reply Format` section that holds the schema, before the stdin. A
+final text that is not one JSON value that matches the schema gets one correction: Dagu runs the
+provider of the attempt once more with a prompt that holds the rejected reply, the reason and the
+schema, and not the prompt or the stdin of the step. The correction only reformats the reply: it
+gets no built-in tool, no tool of the bridge, no `mcp_servers` and no system text, Dagu gives it no
+skill, and it runs with the `args` of the attempt. A text or ACP agent runs it in the working
+directory of the step, where the skill copies of the attempt remain. A line in the stderr of the
+step says why the reply was rejected. When the correction fails or gives no match, the value is the
+JSON of the first reply, or its text, and the check below fails it with its reason. A reply above 1
+MiB is not read as JSON, and an empty reply, one above 64 KiB or one that holds a secret value of
+the run gets no correction. A text agent whose `args` or prefix arguments hold an option that makes
+its CLI write JSON of its own form, as [Spec 067](067-harness.md#typed-reply) defines it, gets
+neither the section nor a correction, and the value is its final text as it is.
 
 **Validation.** Dagu validates the value against the schema itself. An unknown field or a duplicate
 field is an error. The error names the key, the expected type and the value, cut at 80 bytes. Dagu checks
@@ -546,7 +635,7 @@ spelling, or the step fails before its CLI starts.
 
 | Reason | Case |
 | --- | --- |
-| `no_result` | The CLI gave no structured result. |
+| `no_result` | The CLI gave no structured result, or no final text for a typed reply. |
 | `invalid_json` | The result is not valid JSON, or has a duplicate field. |
 | `schema_mismatch` | The value does not match the schema, or has an unknown field. |
 
@@ -623,7 +712,7 @@ wait of its own. A step that must wait for a limit uses `retry_policy` with `exi
 | Key | CLI value |
 | --- | --- |
 | `system` | `--append-system-prompt`. The CLI keeps its own prompt. |
-| `prompt` | The prompt of `-p`. |
+| `prompt` | The whole stdin of the CLI, after `-p`. Dagu ends stdin after the prompt, so a prompt that starts with `-` or names a subcommand is never read as one. |
 | `connection` | No flag. The adapter of `claude` points the CLI at the gateway of the attempt ([Spec 093](093-model-connections.md#adapters)). |
 | `model` | `--model`. A model alias or a full name. |
 | `effort` | `--effort`. |
@@ -646,9 +735,9 @@ absent.
 
 | Order | Flag | Source |
 | --- | --- | --- |
-| 1 | `-p <prompt>` | The prompt. |
+| 1 | `-p` | Always. The prompt is the stdin. |
 | 2 | `--output-format stream-json --verbose` | Always. |
-| 3 | `--no-session-persistence` | A step that is no chat step. A chat step passes `--session-id <id>` on its first turn and `--resume <id>` on each later one ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). |
+| 3 | `--no-session-persistence` | A step that is no chat step and names no conversation. A chat or conversation step passes `--session-id <id>` on its first turn and `--resume <id>` on each later one ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). |
 | 4 | `--permission-mode dontAsk` | Always. |
 | 5 | `--model <value>` | The model of the step, from `model` or the `llm` block ([Spec 093](093-model-connections.md#keys)). |
 | 6 | `--effort <level>` | `effort`. It comes right after `--model`. |
@@ -671,8 +760,9 @@ absent.
 Dagu does not pass `--bare`: the mount of [Skills of `claude`](#skills-of-claude) is measured with
 the bare mode off. A `with` key of an `agent.run` step never becomes a free CLI flag.
 
-The prompt, the system text and the schema are arguments of the CLI process, and any local user can
-read them ([Spec 103](103-step-secrets.md#limits)). They must hold no secret. [Prompt
+The system text and the schema are arguments of the CLI process, and any local user can read them
+([Spec 103](103-step-secrets.md#limits)). They must hold no secret. The prompt is the stdin of the
+CLI; it holds no secret either, since it reaches the model and the logs of the CLI. [Prompt
 template](#prompt-template) refuses a secret reference in the prompt and the system text.
 
 The MCP config has the server `dagu` of the tool bridge, with its URL and the header
@@ -837,7 +927,7 @@ This version does not give:
 
 Dagu runs `codex exec --json --ephemeral --skip-git-repo-check --strict-config --profile dagu --cd
 <folder>`, then `--model`, then `--output-schema` for a step with `output_schema`, then `-- -`. A
-chat step leaves out `--ephemeral`, and a turn that continues its conversation ends with `resume
+chat or conversation step leaves out `--ephemeral`, and a turn that continues its conversation ends with `resume
 <id> -` instead of `-- -` ([Spec 114](114-agent-conversations.md#turns-of-agentrun-and-harnessrun)). The
 CLI runs in the folder of [Working directory](#working-directory), which `--cd` names. Its `HOME`
 is the config folder of the attempt, its `CODEX_HOME`. The settings of the attempt are one
@@ -1216,7 +1306,6 @@ kind `error` and that reason.
 
 This version does not give:
 
-- `output_schema`: pi has no structured output, and Dagu never reads JSON from free text.
 - the built-in tool `shell`: the shell tool of pi runs every command, and no pattern of `allow` or
   `deny` limits it.
 
@@ -1527,7 +1616,6 @@ gets it. The CLI then fails, and the attempt fails with the kind `error` and tha
 
 This version does not give:
 
-- `output_schema`: cline has no structured output, and Dagu never reads JSON from free text.
 - the built-in tool `shell`: the shell tool of cline runs every command, and no pattern of `allow` or
   `deny` limits it.
 - a call of an MCP tool longer than one hour: the CLI takes no longer time limit.
@@ -1709,7 +1797,6 @@ fails with the kind `error` and that reason.
 
 This version does not give:
 
-- `output_schema`: copilot has no structured output, and Dagu never reads JSON from free text.
 - the built-in tool `shell`: the CLI runs each command that it holds to be read-only without any
   rule, and a pattern of `deny` does not stop a chained command that a pattern of `allow` matches,
   so the patterns of a step cannot limit it.
@@ -1865,7 +1952,6 @@ This version does not give `deepseek`:
 
 - `system`: dsh reads its system text as a template in which `{{name}}` has no escape, so it cannot
   take the text of a step as written.
-- `output_schema`: dsh has no structured output, and Dagu never reads JSON from free text.
 - the built-in tool `shell`: the shell tool of dsh runs every command, and no pattern of `allow` or
   `deny` limits it.
 - `mcp_servers` in `harness.run`: dsh calls a tool without asking only with `--approval-policy
@@ -2021,10 +2107,6 @@ refuses each later one with the reason `max_tool_iterations` of [Spec
 094](094-ai-gateway.md#failure-reasons), so no provider gets it. The CLI then fails, and the
 attempt fails with the kind `error` and that reason. The CLI keeps no limit that Dagu sets: its
 own limit of steps ends a run with the exit code 0 and no sign in its stream.
-
-This version does not give:
-
-- `output_schema`: opencode has no structured output, and Dagu never reads JSON from free text.
 
 ### Command of `opencode`
 
@@ -2182,8 +2264,6 @@ kind `error` and that reason.
 
 This version does not give:
 
-- `output_schema`: droid takes a schema only in its JSON-RPC mode, checks the answer itself, and
-  exits with 0 when the answer does not match, and Dagu never reads JSON from free text.
 - the built-in tool `shell`: the shell tool of droid runs each command that no rule of its settings
   denies, and its rules cannot hold a pattern of `allow` or `deny` as Spec 090 defines it.
 - the `effort` level `max`: droid sends a request of `anthropic-messages` at that level with no
@@ -2344,10 +2424,6 @@ For `max_tool_iterations` set to N, Dagu passes N as the setting `model.maxSessi
 counts each model turn of the agent, and not a request of its own. It ends before turn N+1 with the
 exit code 53 and a failed `result` event. The attempt then fails with the kind `error` and the
 reason `max_tool_iterations`, and the step exit code is 53.
-
-This version does not give:
-
-- `output_schema`: gemini has no structured output, and Dagu never reads JSON from free text.
 
 ### Command of `gemini`
 
@@ -2534,10 +2610,6 @@ refuses each later one with the reason `max_tool_iterations` of [Spec
 094](094-ai-gateway.md#failure-reasons), so no provider gets it. The attempt then fails with the
 kind `error` and that reason. The agent setting `steps` of kilo only tells the model to stop, and
 Dagu does not use it.
-
-This version does not give:
-
-- `output_schema`: `kilo run` has no structured output, and Dagu never reads JSON from free text.
 
 ### Command of `kilo`
 
@@ -2745,8 +2817,7 @@ older release states none: a coordinator that supports the contract never sends 
 worker.
 
 A step sends its model requests through the relay to the gateway in the coordinator ([Spec
-094](094-ai-gateway.md#where-the-gateway-runs)), not through the egress proxy. The worker never
-holds the key. A step of a CLI with an adapter always uses a model connection, and a step of a
+094](094-ai-gateway.md#where-the-gateway-runs)). The worker never holds the key. A step of a CLI with an adapter always uses a model connection, and a step of a
 provider with no adapter runs on the CLI's own sign-in on the worker ([Model](#model)).
 
 When a task returns, the worker tries to remove the work directory and the staging directories that
@@ -2756,7 +2827,8 @@ leaves the files.
 ### No worker that runs `agent.run`
 
 A run bound to a worker node keeps its admission rules ([Spec 089](089-node-targeting.md)), and
-fails at once when that worker does not run `agent.run`. Another run whose matching workers run
+fails at once when that worker is up and does not run `agent.run`. A queued run of a worker that
+fell silent stays queued, as Spec 089 says. Another run whose matching workers run
 every other consumer of its connections ([Spec 094](094-ai-gateway.md#version-check)) but not
 `agent.run` follows the rules for a run with no matching worker: the coordinator holds a direct
 dispatch for `coordinator.worker_wait_timeout`, or refuses it at once when the timeout is 0, and a
@@ -2876,7 +2948,11 @@ The run view shows the same sections, read-only.
 - a `shell` entry with no `allow`, or a pattern that matches all commands
 - an `output_schema` that is not closed, above 100000 bytes, with a property named `tool_calls` or a
   property name that an output reference cannot name, or beside another form of named outputs
-- a secret reference in `prompt` or `system`
+- a secret reference in `prompt`, `stdin`, `system` or `args`
+- `prompt` and `prompt_files` together, or neither of them
+- an entry of `fallback` with no `provider`, with a key other than `provider`, `connection`,
+  `model`, `effort` and `args`, or whose provider lacks a capability that a key of the step needs
+- `fallback` on a chat step, an `ask_user` step or a conversation step
 - a `secrets` list on an agent node ([Spec 103](103-step-secrets.md#the-key))
 - `container` on an agent node, or an agent node in a DAG with `container`
 
@@ -3030,11 +3106,12 @@ working directory. The fakes share one runtime with a small MCP client, which ca
 and the MCP gateway of the attempt. Each project has a model connection for each protocol. Its model
 API is a stub that a fake calls only to get a 401 or to pass a turn.
 
-One contract test runs the same cases for every driven provider: a text result, a DAG tool call
-through the tool bridge, an MCP gateway call, the `tool_calls` that record them, a 401 that gives
-`auth_required`, and the limit `max_tool_iterations`. A case that needs a capability that the
+One contract test runs the same cases for every driven provider: a text result, `args`, `stdin`
+after the prompt, a DAG tool call through the tool bridge, an MCP gateway call, the `tool_calls`
+that record them, a 401 that gives `auth_required`, and the limit `max_tool_iterations`. A case that needs a capability that the
 provider lacks is skipped. A new driven provider adds its fake and joins the test. Other tests cover
-the flags of each provider, a text agent, the errors of [Provider](#provider), [Built-in
+the flags of each provider, a text agent with `prompt_files`, `stdin` and `args`, `fallback`, the
+typed reply of a provider with no schema input, the errors of [Provider](#provider), [Built-in
 tools](#built-in-tools) and [Capabilities](#capabilities). The tests of [`agent.run` on a
 worker](#agentrun-on-a-worker) start a coordinator and a worker: the provider gets the key from the
 coordinator, the step gets the masked result, the coordinator keeps the stream file, a DAG of `dags`

@@ -133,7 +133,10 @@ export function RunStatusSection({
           {ts('Show log')}
         </Button>
       </div>
-      <RunStatusMessage status={details.status} />
+      <RunStatusMessage
+        status={details.status}
+        conditions={details.conditions}
+      />
       {details.error && (
         <p
           data-testid="ww-run-details-error"

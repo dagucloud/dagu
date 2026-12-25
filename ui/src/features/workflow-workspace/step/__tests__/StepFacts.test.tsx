@@ -543,3 +543,17 @@ describe('StepFacts connection', () => {
     expect(screen.queryByRole('link', { name: 'Reconnect' })).toBeNull();
   });
 });
+
+describe('StepFacts sandbox', () => {
+  it('shows the sandbox of a step that ran in one', () => {
+    renderFacts(
+      node('test', NodeStatus.Success, {
+        sandbox: { name: 'dev', image: 'node:26' },
+      })
+    );
+
+    expect(screen.getByTestId('ww-step-sandbox')).toHaveTextContent(
+      'dev · node:26'
+    );
+  });
+});

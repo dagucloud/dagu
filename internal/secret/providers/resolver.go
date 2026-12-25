@@ -151,7 +151,8 @@ func (r *Registry) Get(provider string) Resolver {
 	return r.resolvers[provider]
 }
 
-// Resolve fetches a single secret value.
+// Resolve fetches a single secret value, with the identity of ctx that the
+// secret uses (see WithIdentities), or else as the provider reads it itself.
 // Returns an error if the provider is unknown or resolution fails.
 func (r *Registry) Resolve(ctx context.Context, ref secretref.Ref) (string, error) {
 	if ref.Ref != "" {
@@ -181,7 +182,7 @@ func (r *Registry) Resolve(ctx context.Context, ref secretref.Ref) (string, erro
 		return "", fmt.Errorf("invalid secret reference for %q: %w", ref.Name, err)
 	}
 
-	value, err := res.Resolve(ctx, ref)
+	value, err := resolve(ctx, res, ref)
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve secret %q from provider %q: %w", ref.Name, ref.Provider, err)
 	}

@@ -30,7 +30,10 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 		if run := step.AgentRun; run != nil {
 			// A provider that agent.run does not drive gets the skills of
 			// the step in the working directory too (Spec 091 "Skills").
-			_, workDir := agentcli.Resolve(run.Provider, dag.Harnesses).Skills().(agentcli.SkillWorkDir)
+			workDir := slices.ContainsFunc(run.Providers(), func(provider string) bool {
+				_, ok := agentcli.Resolve(provider, dag.Harnesses).Skills().(agentcli.SkillWorkDir)
+				return ok
+			})
 			if workDir && run.CLI != nil {
 				declared := make([]ir.HarnessSkill, 0, len(run.CLI.Skills))
 				for _, entry := range run.CLI.Skills {
@@ -54,6 +57,23 @@ func inferHarnessSkillTools(dag *ir.DAG) error {
 		}
 		raw, ok := cfg["skills"]
 		if !ok {
+			continue
+		}
+		if ir.IsHarnessSkillsRef(raw) {
+			// The value is known at execution, where it is validated and
+			// its duplicates and sources are checked; assume GitHub skills.
+			if dag.Container != nil || step.Container != nil || step.Nodes != nil {
+				return fmt.Errorf("step %q: skills require host-local harness execution", step.Name)
+			}
+			if err := validateSkillProvider(dag.Harnesses, cfg, false); err != nil {
+				return fmt.Errorf("step %q: %w", step.Name, err)
+			}
+			for _, fallback := range fallbacks {
+				if err := validateSkillProvider(dag.Harnesses, fallback, false); err != nil {
+					return fmt.Errorf("step %q fallback: %w", step.Name, err)
+				}
+			}
+			needed = true
 			continue
 		}
 		skills, err := ir.ParseHarnessSkills(raw)

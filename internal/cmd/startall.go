@@ -262,6 +262,7 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 
 	// Initialize all services using the signal-aware context
 	startBrowserReaper(signalCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
+	sweepAgentTurns(ctx, agentTurnsWait)
 	scheduler, err := newScheduler(serviceCtx, schedulerDeps, namespaces)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)
@@ -335,10 +336,11 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 	runNamespaceStores(serviceCtx, namespaces)
 
 	// Use serviceCtx so auth initialization can respond to termination signals
-	server, err = newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
+	server, stopUpload, err := newServer(serviceCtx, resourceService, stores, namespaces, serverOpts...)
 	if err != nil {
 		return fmt.Errorf("failed to initialize server: %w", err)
 	}
+	defer stopUpload()
 
 	// Initialize coordinator if enabled
 	var coord *coordinator.Service
@@ -354,6 +356,10 @@ func runStartAll(ctx *Context, _ []string) (err error) {
 		handler.SetAdmission(admission)
 		coord.DisableHealthServer()
 		coordinatorAddr = coord.Addr()
+		// The coordinator of the desktop service has its own path to clients.
+		if ctx.desktopCoordinator == nil {
+			launcher.PassLocalCoordinator(coord.AdvertisedAddr(), coordinatorAddr)
+		}
 		// The server and the scheduler dial this coordinator with the same
 		// peer settings.
 		warnPeerClientAuth(serviceCtx, ctx.Config.Core.Peer)

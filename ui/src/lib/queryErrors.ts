@@ -26,3 +26,11 @@ export function isNotFoundQueryError(error: unknown): boolean {
     getQueryErrorCode(error) === 'not_found'
   );
 }
+
+/**
+ * The error of a read that failed. Undefined for data that does not exist,
+ * which is shown as empty and not as a failure.
+ */
+export function readFailure(error: unknown): unknown {
+  return isNotFoundQueryError(error) ? undefined : error;
+}

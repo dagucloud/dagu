@@ -221,6 +221,9 @@
     "browser": {
       "$ref": "#/definitions/BrowserDef"
     },
+    "sandbox": {
+      "$ref": "#/definitions/SandboxDef"
+    },
     "agent_tools": {
       "$ref": "#/definitions/AgentToolsDef"
     },
@@ -1483,7 +1486,7 @@
         },
         "require_token": {
           "type": "boolean",
-          "description": "Reject calls that do not carry the peer token. When false, such calls are accepted with a warning. Default: false."
+          "description": "Reject calls that carry neither the peer token, a worker certificate from an invite, nor a client certificate that peer.client_ca_file verified. Default: false."
         },
         "require_tls": {
           "type": "boolean",
@@ -1550,6 +1553,43 @@
           "type": "boolean",
           "description": "Fail a step at admission with connection_required when it would use a CLI's own sign-in, or when chat.completion would use its provider keys.",
           "default": false
+        }
+      }
+    },
+    "SandboxDef": {
+      "type": "object",
+      "description": "Experimental. Limits of the sandboxes in which sandboxed steps run on this host.",
+      "additionalProperties": false,
+      "properties": {
+        "max_running": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most sandboxes that run at once on this host. A step that needs another stops the sandbox that is idle the longest, or waits until one is idle.",
+          "default": 4
+        },
+        "max_memory": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(MiB|GiB)$",
+          "description": "The most memory that one sandbox can have, as a whole number with MiB or GiB. A step whose sandbox asks for more fails before its command runs.",
+          "default": "8GiB"
+        },
+        "max_disk": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(MiB|GiB)$",
+          "description": "The space for every image, build of an agent CLI, and sandbox of this host together, as a whole number with MiB or GiB. Before Dagu makes a sandbox or adds an image or a build of an agent CLI, it deletes unused images and builds, and then stopped named sandboxes in which no person opened a shell, until the space in use is below it.",
+          "default": "60GiB"
+        },
+        "keep_unused": {
+          "type": "string",
+          "description": "How long a named sandbox that no step used, or an image or a build of an agent CLI that no sandbox used, is kept, as a duration such as 336h. A sandbox in which a person opened a shell is kept until a person deletes it.",
+          "default": "336h"
+        },
+        "deny_network": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Destinations that no sandbox reaches, whatever a DAG allows, as entries of a sandbox's network: \"*\", host names, wildcards such as *.internal, or IP addresses, each with an optional port. An entry without a port means every port. host.internal keeps every sandbox from the services of this host."
         }
       }
     },
@@ -1673,6 +1713,10 @@
         "shutdown_timeout": {
           "type": "string",
           "description": "How long a worker stopping on SIGINT or SIGTERM drains running DAG runs before it cancels them. Default: '60s'. Set to '0' to wait without a bound. Set the supervisor's stop timeout at least 15s above this value (systemd TimeoutStopSec defaults to 90s, docker stop to 10s, Kubernetes terminationGracePeriodSeconds to 30s)."
+        },
+        "share_screen": {
+          "type": "boolean",
+          "description": "Lets developers, managers, and admins watch this worker's screen in the web UI, including whatever a step shows on it. Admins only when namespaces are on. The desktop image turns it on. Default: false."
         },
         "labels": {
           "oneOf": [
@@ -2259,7 +2303,7 @@
         },
         "remote_approvals": {
           "type": "boolean",
-          "description": "Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, at operator or above. Omit it to choose in the UI, where it starts off."
+          "description": "Whether calls from Dagu Cloud may approve, reject, or push back steps waiting for a person, and send messages to waiting chat steps or end their chats, at operator or above. Omit it to choose in the UI, where it starts off."
         },
         "run_key": {
           "type": "string",

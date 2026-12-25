@@ -200,7 +200,7 @@ func newConnectionReadFixture(t *testing.T) (*Service, connection.Store, string)
 		Providers: map[connection.Provider]connect.Provider{connection.ProviderGoogle: googleProvider},
 	})
 	require.NoError(t, err)
-	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerNamespace("ops"))
+	runs := runtime.NewManager(nil, nil, cfg, runtime.WithManagerNamespace(namespace.Namespace{Name: "ops"}))
 	var api *frontendapi.API
 	serve := func(namespace.Namespace) (*frontendapi.API, bool) { return api, true }
 	api = frontendapi.New(nil, nil, nil, nil, runs, cfg, nil, nil, prometheus.NewRegistry(), nil,
