@@ -749,6 +749,11 @@ func New(
 		leaseStaleThreshold: dagrun.DefaultStaleLeaseThreshold,
 		runSortDAGLimit:     maxRunSortDAGs,
 	}
+	if cc != nil {
+		a.dagRunMgr = drm.WithWorkerBell(func(ctx context.Context, dagRun ir.DAGRunRef, op string) error {
+			return coordinator.RingRun(ctx, cc, dagRun, op)
+		})
+	}
 	// Child commands address the namespace whose runs drm handles.
 	if name := drm.Namespace(); name != "" {
 		a.subCmdBuilder = a.subCmdBuilder.ForNamespace(name)

@@ -1073,7 +1073,7 @@ func (s *serviceQueueStore) Enqueue(_ context.Context, _ string, _ queue.QueuePr
 // serviceOwner is the owner of runs that no process runs.
 type serviceOwner struct{}
 
-func (serviceOwner) RingRun(context.Context, ir.DAGRunRef) error { return nil }
+func (serviceOwner) RingRun(context.Context, *ir.DAGRunStatus, dagrun.Command) error { return nil }
 
 func (serviceOwner) ResolveRootStatus(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus {
 	return status

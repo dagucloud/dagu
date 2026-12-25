@@ -30,6 +30,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/dagucloud/dagu/v2/internal/build"
+	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -2551,7 +2552,22 @@ func (a *Agent) recordAnswer(ctx context.Context, attempt runstate.Attempt) erro
 	}
 	status := a.Status(ctx)
 	status.Status = ir.Running
-	return a.writeStatus(ctx, attempt, status)
+	if a.statusPusher == nil {
+		return a.writeStatus(ctx, attempt, status)
+	}
+	// A push that failed can still have reached the coordinator, and the sender then
+	// reads the answer there. So the run acts on the answer, or drops it, only once it
+	// knows. It is stopped when it does not reach its coordinator for as long.
+	retryCtx, cancel := context.WithTimeout(ctx, dagrun.DefaultStaleLeaseThreshold)
+	defer cancel()
+	policy := backoff.NewExponentialBackoffPolicy(answerPushRetryInterval)
+	policy.MaxInterval = answerPushRetryMaxInterval
+	return backoff.Retry(retryCtx, func(context.Context) error {
+		return a.writeStatus(ctx, attempt, status)
+	}, policy, func(err error) bool {
+		var rejected runtime.AttemptRejected
+		return !errors.As(err, &rejected)
+	})
 }
 
 // runConversations returns the conversations of the run of attempt, or nil
@@ -2727,6 +2743,13 @@ const cancelRequestPollInterval = 5 * time.Second
 // the steps, until they stop or the cleanup time ends.
 const stopResendInterval = 5 * time.Second
 
+// answerPushRetryInterval and answerPushRetryMaxInterval pace the pushes of a status
+// with a new answer.
+const (
+	answerPushRetryInterval    = 100 * time.Millisecond
+	answerPushRetryMaxInterval = 2 * time.Second
+)
+
 var remoteStatusPushTimeout = 5 * time.Second
 var remoteTerminalStatusPushTimeout = 3 * time.Minute
 
@@ -2755,6 +2778,22 @@ func (a *Agent) takeCommands(ctx context.Context) error {
 	a.commandMu.Lock()
 	defer a.commandMu.Unlock()
 	return errors.Join(err, a.answerCommands(ctx, attempt, commands))
+}
+
+// TakeCommands answers commands that the coordinator of a run on a worker passes on.
+// It does not wait for the answers. While it still answers others, or the run is not
+// ready, it drops commands, since the coordinator sends them again.
+func (a *Agent) TakeCommands(ctx context.Context, commands []dagrun.Command) {
+	a.lock.RLock()
+	attempt, ready := a.attempt, a.attempt != nil && a.runner != nil && a.plan != nil
+	a.lock.RUnlock()
+	if !ready || !a.commandMu.TryLock() {
+		return
+	}
+	go execWithRecovery(ctx, func() {
+		defer a.commandMu.Unlock()
+		_ = a.answerCommands(ctx, attempt, commands)
+	})
 }
 
 // answerCommands answers the commands of the control log, and removes those

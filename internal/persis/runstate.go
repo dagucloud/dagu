@@ -69,7 +69,7 @@ func (s *runStateStore) BeginAttempt(ctx context.Context, req runstate.BeginAtte
 		Attempt:    attempt,
 		repository: s.repository,
 		workDirRef: workDirRef(req),
-		log:        controlLogOf(attempt),
+		log:        ControlLogOf(attempt),
 	}, nil
 }
 

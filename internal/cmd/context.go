@@ -847,6 +847,16 @@ func (c *Context) coordinatorClient() (coordinator.Client, error) {
 	return coordinator.InNamespace(coordinator.New(c.Persistence.ServiceRegistry, clientConfig), c.dispatchNamespace()), nil
 }
 
+// ringWorker rings a run on a worker, as runtime.Manager.WithWorkerBell asks.
+func (c *Context) ringWorker(ctx context.Context, dagRun ir.DAGRunRef, op string) error {
+	client, err := c.coordinatorClient()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = client.Cleanup(ctx) }()
+	return coordinator.RingRun(ctx, client, dagRun, op)
+}
+
 // clientPeer returns the peer settings of this process's clients of a
 // coordinator.
 func (c *Context) clientPeer() config.Peer {

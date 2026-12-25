@@ -108,6 +108,12 @@ type Command struct {
 	At        time.Time `json:"at"`
 }
 
+// WorkerCommandOps returns the operations of the commands that a DAG-run on a worker
+// takes. The coordinator passes on no other.
+func WorkerCommandOps() []string {
+	return []string{commandSet}
+}
+
 // Target names the step that a command is about.
 type Target struct {
 	// Path names the calls from the run that gets the command down to the child
@@ -329,6 +335,18 @@ func RefuseParked(cmd Command, status ir.Status) ir.CommandAnswer {
 func AddAnswer(answers []ir.CommandAnswer, answer ir.CommandAnswer) []ir.CommandAnswer {
 	answers = append(slices.Clone(answers), answer)
 	return answers[max(0, len(answers)-MaxAnswers):]
+}
+
+// SplitAnswered returns the commands that answers does not answer, and the others.
+func SplitAnswered(commands []Command, answers []ir.CommandAnswer) (open, answered []Command) {
+	for _, cmd := range commands {
+		if Answered(answers, cmd) {
+			answered = append(answered, cmd)
+		} else {
+			open = append(open, cmd)
+		}
+	}
+	return open, answered
 }
 
 // Answered reports whether answers holds the answer to cmd.

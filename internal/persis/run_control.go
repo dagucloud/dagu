@@ -30,10 +30,14 @@ import (
 // a stop, and refuses a command about a step: only the sender can continue the
 // run after that, so it then changes the parked run itself.
 //
-// The lock of the run and the lock of its DAG are never held together. Whoever
-// changes a parked run takes the lock of the DAG, as older versions do. That
+// A run on a worker has no control log of its own. The coordinator passes the
+// commands on with its heartbeats, and takes the lock when the run parks: it saves
+// no last status that lacks an answer, so the worker answers and reports again.
+//
+// Whoever changes a parked run takes the lock of the DAG, as older versions do. That
 // change first answers a command that a run parked without its lock can leave
-// in the log.
+// in the log. Only the coordinator holds both locks, that of the run first, to save
+// a run that waits.
 
 // runLockTimeout is how long the lock of a run is waited for. A run must end,
 // and a stop must return, even if the lock is stuck, so both then go on
@@ -58,7 +62,7 @@ func (r *DAGRunRepository) SubmitCommand(
 		logger.Warn(ctx, "Failed to read the DAG run to send it a command", tag.Error(err))
 		return nil, ring()
 	}
-	log := controlLogOf(attempt)
+	log := ControlLogOf(attempt)
 	switch {
 	case status.Status == ir.Waiting && !status.Parent.Zero():
 		return status, dagrun.ErrWaitingAbortNotRoot
@@ -80,8 +84,8 @@ func (r *DAGRunRepository) SubmitCommand(
 	return status, ringErr
 }
 
-// SubmitStepCommand gives cmd, which is about a step, to the running local DAG-run
-// of attempt and returns the answer. It calls ring, which makes the run read its
+// SubmitStepCommand gives cmd, which is about a step, to the running DAG-run of
+// attempt and returns the answer. It calls ring, which makes the run read its
 // control log, until the answer is there. Without an answer by the end of ctx it
 // returns dagrun.ErrCommandPending, and the run can still apply cmd. After any
 // other error it cannot: dagrun.ErrStepsEnded tells that the run only finishes,
@@ -89,7 +93,7 @@ func (r *DAGRunRepository) SubmitCommand(
 func (r *DAGRunRepository) SubmitStepCommand(
 	ctx context.Context, attempt dagrun.Attempt, cmd dagrun.Command, ring func() error,
 ) (ir.CommandAnswer, error) {
-	log := controlLogOf(attempt)
+	log := ControlLogOf(attempt)
 	if log == nil {
 		return ir.CommandAnswer{}, dagrun.ErrCommandUnsupported
 	}
@@ -192,7 +196,7 @@ func (r *DAGRunRepository) stopParked(ctx context.Context, status *ir.DAGRunStat
 // write answers the commands in its control log, which can change status. The
 // caller has called LockRun.
 func ParkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {
-	log := controlLogOf(attempt)
+	log := ControlLogOf(attempt)
 	if log == nil {
 		return attempt.Write(ctx, *status)
 	}
@@ -215,7 +219,7 @@ func ParkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunS
 // got the lock: it gives up after a few seconds. A run that is out of time still
 // needs the lock to end, so the end of ctx does not matter.
 func LockRun(ctx context.Context, attempt dagrun.Attempt) (unlock func(), locked bool) {
-	log := controlLogOf(attempt)
+	log := ControlLogOf(attempt)
 	if log == nil {
 		return func() {}, true
 	}
@@ -233,8 +237,8 @@ func LockRun(ctx context.Context, attempt dagrun.Attempt) (unlock func(), locked
 	}, true
 }
 
-// controlLogOf returns the control log of attempt, or nil when it has none.
-func controlLogOf(attempt dagrun.Attempt) dagrun.ControlLog {
+// ControlLogOf returns the control log of attempt, or nil when it has none.
+func ControlLogOf(attempt dagrun.Attempt) dagrun.ControlLog {
 	if p, ok := attempt.(interface{ ControlLog() dagrun.ControlLog }); ok {
 		return p.ControlLog()
 	}

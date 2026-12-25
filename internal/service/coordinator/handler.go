@@ -290,6 +290,9 @@ type Handler struct {
 	missingLeases attemptTracker
 	cancelsSent   attemptTracker
 
+	// commandBells tells which running attempts have commands to look for.
+	commandBells commandBells
+
 	// Stale heartbeat threshold - configurable
 	staleHeartbeatThreshold time.Duration
 
@@ -3063,7 +3066,7 @@ func (h *Handler) CompleteAgentSessionCleanup(
 }
 
 // RunHeartbeat refreshes leases for tasks owned by this coordinator and returns
-// cancellation directives for those exact tasks.
+// cancellation directives and commands for those exact tasks.
 func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartbeatRequest) (*coordinatorv1.RunHeartbeatResponse, error) {
 	if req.WorkerId == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id is required")
@@ -3072,6 +3075,7 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 		return nil, status.Error(codes.FailedPrecondition, "dag-run lease store is not configured")
 	}
 	cancelledRuns := make([]*coordinatorv1.CancelledRun, 0)
+	var commands []*coordinatorv1.RunCommand
 	observedAt := time.Now().UTC()
 	for _, task := range req.RunningTasks {
 		if task == nil || task.AttemptKey == "" {
@@ -3089,13 +3093,15 @@ func (h *Handler) RunHeartbeat(ctx context.Context, req *coordinatorv1.RunHeartb
 		}
 		if reason != "" {
 			cancelledRuns = h.appendCancelledRun(ctx, cancelledRuns, req.WorkerId, task, reason)
+			continue
 		}
+		commands = append(commands, h.runCommands(taskCtx, task, req.CommandOps)...)
 	}
 
 	cancelledRuns = appendCancelledRuns(cancelledRuns, h.getCancelledRunsForWorker(ctx, req.WorkerId, &coordinatorv1.WorkerStats{
 		RunningTasks: req.RunningTasks,
 	}))
-	return &coordinatorv1.RunHeartbeatResponse{CancelledRuns: cancelledRuns}, nil
+	return &coordinatorv1.RunHeartbeatResponse{CancelledRuns: cancelledRuns, Commands: commands}, nil
 }
 
 // refreshRunningTaskLease refreshes the lease of a task that workerID runs.
@@ -3639,6 +3645,11 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 	// Acquire per-run mutex to serialize with markRunFailed
 	held := h.runLocks.lock(h.runKey(ctx, dagRunStatus.DAGRunID))
 	defer h.runLocks.unlock(h.runKey(ctx, dagRunStatus.DAGRunID), held)
+	// A worker that gave up on this report may have sent a newer status since,
+	// with the answer to a command.
+	if err := ctx.Err(); err != nil {
+		return nil, status.FromContextError(err).Err()
+	}
 
 	latestAttempt, latestStatus, err := h.resolveLatestAttempt(ctx, dagRunStatus.Name, dagRunStatus.DAGRunID, dagRunStatus.Root)
 	if err != nil {
@@ -3770,6 +3781,21 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 		dagRunStatus.CertificateID = activeLease.CertificateID
 	}
 
+	var answered []dagrun.Command
+	if dagRunStatus.Status == ir.Waiting || dagRunStatus.Status.IsTerminal() {
+		unlock, _ := persis.LockRun(ctx, latestAttempt)
+		defer unlock()
+		var open []dagrun.Command
+		open, answered = loggedCommands(ctx, latestAttempt, dagRunStatus.Answers)
+		if len(open) > 0 && req.GetAnswersCommands() {
+			commands, err := convert.CommandsToProto(dagRunStatus.AttemptKey, open)
+			if err != nil {
+				return nil, status.Error(codes.Internal, "failed to pass on the commands of the run: "+err.Error())
+			}
+			return &coordinatorv1.ReportStatusResponse{Accepted: false, Error: commandsUnanswered, Commands: commands}, nil
+		}
+	}
+
 	h.keepWaitingBundle(ctx, dagRunStatus, activeLease)
 	attempt := latestAttempt
 	if dagRunStatus.Status == ir.Waiting {
@@ -3825,6 +3851,11 @@ func (h *Handler) ReportStatus(ctx context.Context, req *coordinatorv1.ReportSta
 			h.closeCachedAttemptForRun(ctx, context.WithoutCancel(ctx), dagRunStatus.DAGRunID, attempt.ID())
 			return nil, status.Error(codes.Internal, "failed to write status: "+err.Error())
 		}
+	}
+
+	removeCommands(ctx, latestAttempt, answered)
+	if dagRunStatus.Status == ir.Waiting || dagRunStatus.Status.IsTerminal() {
+		h.commandBells.forget(dagRunStatus.AttemptKey)
 	}
 
 	// Persist chat messages for each node.
@@ -4578,6 +4609,9 @@ func (h *Handler) GetDAGRunStatus(ctx context.Context, req *coordinatorv1.GetDAG
 	runStatus, err := readStatus(ctx)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to read DAG run status: "+err.Error())
+	}
+	if op := req.GetCommandOp(); op != "" {
+		return &coordinatorv1.GetDAGRunStatusResponse{Found: true, CommandSupport: h.commandBells.ring(runStatus.AttemptKey, op)}, nil
 	}
 	if req.WithChatMessages {
 		if err := readChatStepMessages(ctx, attempt, runStatus); err != nil {
