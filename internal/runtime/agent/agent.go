@@ -1704,7 +1704,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			logger.Warn(ctx, "Failed to close shared browsers", tag.Error(err))
 		}
 	}()
-	if config.GetConfig(ctx).SandboxEnabled && a.dag.HasSandboxedStep() {
+	if a.dag.HasSandboxedStep() {
 		defer func() {
 			if err := sandboxstep.EndRun(context.WithoutCancel(ctx)); err != nil {
 				logger.Warn(ctx, "Failed to delete the sandboxes of the DAG run", tag.Error(err))

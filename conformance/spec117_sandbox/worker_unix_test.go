@@ -74,9 +74,8 @@ exit 1
 
 // A DAG run of a namespace other than the default one runs its sandboxed
 // steps on a worker that shares no files with the server, in the named
-// sandbox of the namespace's ID on the worker's host, also with
-// experimental_sandbox off on the coordinator. A later run uses the same
-// sandbox, and a run of the default namespace a sandbox of the same name
+// sandbox of the namespace's ID on the worker's host. A later run uses the
+// same sandbox, and a run of the default namespace a sandbox of the same name
 // of its own. A CLI without a sign-in names the shell that signs it in and
 // the worker on whose host it runs, and so does the error of a sandbox made
 // from another image. A stop from the server ends the run and its sandbox on
@@ -177,15 +176,14 @@ func TestSandboxOnWorker(t *testing.T) {
 	server.dagu.RunWithEnv(server.env, "sandbox", "ls", "--json").ExpectStdout("[]\n")
 }
 
-// startSandboxWorker starts a coordinator in the home of server, with
-// experimental_sandbox off, and a worker with the label spec117=true and a
-// home of its own, and returns the environment and the home of the worker.
+// startSandboxWorker starts a coordinator in the home of server, and a
+// worker with the label spec117=true and a home of its own, and returns the
+// environment and the home of the worker.
 func startSandboxWorker(t *testing.T, server sandboxHost) (env []string, home string) {
 	t.Helper()
 	const peerToken = "spec117-peer-token"
 	port := harness.FreePort(t)
-	coordinatorEnv := append(slices.DeleteFunc(slices.Clone(server.env), func(entry string) bool { return entry == switchOn }),
-		"DAGU_PEER_TOKEN="+peerToken)
+	coordinatorEnv := append(slices.Clone(server.env), "DAGU_PEER_TOKEN="+peerToken)
 	coordinator := server.dagu.StartWithEnv(coordinatorEnv,
 		"coordinator",
 		"--coordinator.host=127.0.0.1",
@@ -199,7 +197,7 @@ func startSandboxWorker(t *testing.T, server sandboxHost) (env []string, home st
 	home = filepath.Join(t.TempDir(), "dagu")
 	// Registered before the worker, so that it runs after the worker stops.
 	t.Cleanup(func() { stopOwners(t, home) })
-	env = []string{switchOn, "DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_PEER_TOKEN=" + peerToken}
+	env = []string{"DAGU_HOME=" + home, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_PEER_TOKEN=" + peerToken}
 	worker := server.dagu.StartWithEnv(env,
 		"worker",
 		"--worker.id=spec117-worker",

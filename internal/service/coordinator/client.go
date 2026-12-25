@@ -55,7 +55,8 @@ type Client interface {
 
 	// GetWorkers retrieves the list of workers from the coordinator. When
 	// some coordinators answer and others fail, it returns their workers
-	// with an error that wraps ErrPartialWorkers.
+	// with an error that wraps ErrPartialWorkers. It fails with
+	// ErrNoCoordinators while no coordinator runs.
 	GetWorkers(ctx context.Context) ([]*coordinatorv1.WorkerInfo, error)
 
 	// Heartbeat sends a heartbeat to the coordinator and returns the response
@@ -81,6 +82,14 @@ type Client interface {
 	// WatchScreens calls show with the screens of workers, one call at a
 	// time, until ctx ends or no coordinator is left to send them.
 	WatchScreens(ctx context.Context, req *coordinatorv1.WatchScreensRequest, show func(*coordinatorv1.ScreenFrame) error) error
+
+	// CallSandbox makes a call of the server to the named sandboxes of the
+	// host of a worker, and returns its stream once the worker took it.
+	CallSandbox(ctx context.Context, call *coordinatorv1.SandboxCall) (coordinatorv1.CoordinatorService_CallSandboxClient, error)
+
+	// AnswerSandboxTo opens the stream of the worker to the coordinator
+	// that holds the call of ticket.
+	AnswerSandboxTo(ctx context.Context, ticket *coordinatorv1.SandboxTicket) (coordinatorv1.CoordinatorService_AnswerSandboxClient, error)
 
 	// StreamLogs returns a log streaming client for sending logs to the coordinator
 	StreamLogs(ctx context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error)
@@ -1252,15 +1261,20 @@ func (cli *clientImpl) recordSuccess(ctx context.Context) {
 	}
 }
 
+// ErrNoCoordinators is the error of a call while the service registry
+// holds no coordinator, as when none runs.
+var ErrNoCoordinators = errors.New("no coordinators available")
+
 // getCoordinatorMembers discovers available coordinators from the service registry.
-// Returns an error if discovery fails or no coordinators are available.
+// Returns an error if discovery fails, and ErrNoCoordinators if no coordinators
+// are available.
 func (cli *clientImpl) getCoordinatorMembers(ctx context.Context) ([]serviceregistry.HostInfo, error) {
 	members, err := cli.registry.GetServiceMembers(ctx, serviceregistry.ServiceNameCoordinator)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover coordinators: %w", err)
 	}
 	if len(members) == 0 {
-		return nil, fmt.Errorf("no coordinators available")
+		return nil, ErrNoCoordinators
 	}
 	return sortCoordinatorMembers(members), nil
 }
@@ -1446,6 +1460,9 @@ func fillWorkerMetadata(worker, other *coordinatorv1.WorkerInfo) {
 	}
 	if worker.Environment == coordinatorv1.HostEnvironment_HOST_ENVIRONMENT_UNSPECIFIED {
 		worker.Environment = other.Environment
+	}
+	if worker.SandboxHost == nil {
+		worker.SandboxHost = other.SandboxHost
 	}
 	// Only a coordinator with namespaces on reports it.
 	worker.DefaultNamespaceOnly = worker.DefaultNamespaceOnly || other.DefaultNamespaceOnly

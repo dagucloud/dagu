@@ -11,9 +11,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
-// sandboxSwitchKey is the undocumented key that turns sandboxed steps on.
-const sandboxSwitchKey = "experimental_sandbox"
-
 // The defaults of the limits of Spec 117, "Configuration".
 const (
 	defaultSandboxMaxRunning = 4

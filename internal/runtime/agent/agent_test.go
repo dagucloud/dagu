@@ -1221,7 +1221,7 @@ func TestAgent_Run(t *testing.T) {
 	// the host, and the steps on the host run.
 	t.Run("SandboxedStepWithoutNamespaceOnRemoteWorker", func(t *testing.T) {
 		t.Parallel()
-		th := test.Setup(t, test.WithConfigMutator(func(cfg *config.Config) { cfg.SandboxEnabled = true }))
+		th := test.Setup(t)
 		dag := th.DAG(t, `type: chain
 steps:
   - id: host

@@ -1,0 +1,446 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package frontend_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend"
+	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
+	"github.com/dagucloud/dagu/v2/internal/service/worker"
+	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	"google.golang.org/grpc/health/grpc_health_v1"
+)
+
+// The server reaches the sandboxes of the host of a worker through the
+// coordinator: two workers that share the folder of the sandboxes are one
+// host, named by the first of them, and a worker that manages no sandboxes
+// is no host. A list keeps what the host says of each sandbox, and a stop,
+// a deletion, or a check that the host refuses fails as it does on the
+// host.
+func TestWorkerSandboxes(t *testing.T) {
+	t.Parallel()
+	coord := startCoordinator(t)
+	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.Local)
+	listed := []owner.Info{
+		{
+			Namespace: owner.Namespace{ID: "ns-1", Name: "payments", Remote: true}, Name: "dev", State: owner.StateRunning,
+			Image: "alpine", Digest: "sha256:abc", Size: 2048, LastUsed: lastUsed, Kept: true,
+			Uses: []owner.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
+		},
+		{Namespace: owner.Namespace{Name: "default"}, Name: "busy", State: owner.StateStopped, Image: "ubuntu", Digest: "sha256:def"},
+	}
+	host := newWorkerHost(listed...)
+	startWorker(t, coord, "gpu-1@101", host)
+	startWorker(t, coord, "gpu-1@100", host)
+	startWorker(t, coord, "cpu-1", nil)
+	workers := frontend.WorkerSandboxesForTest(coord.client(t))
+	ctx := t.Context()
+
+	var hosts []apiv1.WorkerSandboxHost
+	require.Eventually(t, func() bool {
+		var err error
+		hosts, err = workers.Hosts(ctx)
+		return err == nil && len(hosts) == 1 && len(hosts[0].Workers) == 2
+	}, 10*time.Second, 50*time.Millisecond)
+	assert.Equal(t, []apiv1.WorkerSandboxHost{{
+		ID: "host-a", Name: "gpu-1@100", Ready: true, Connected: true, Workers: []string{"gpu-1@100", "gpu-1@101"},
+	}}, hosts)
+
+	sandboxes, worker, err := workers.Host(ctx, "host-a")
+	require.NoError(t, err)
+	assert.Contains(t, []string{"gpu-1@100", "gpu-1@101"}, worker)
+	got, err := sandboxes.List(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, listed, got)
+
+	err = sandboxes.Stop(ctx, owner.Namespace{Name: "default"}, "busy")
+	require.ErrorIs(t, err, owner.ErrInUse)
+	assert.Equal(t, "the sandbox is in use: the step build of etl runs in it", err.Error())
+	require.ErrorIs(t, sandboxes.Delete(ctx, owner.Namespace{Name: "default"}, "gone"), owner.ErrNotFound)
+	require.NoError(t, sandboxes.Delete(ctx, owner.Namespace{ID: "ns-1", Name: "payments"}, "dev"))
+	assert.Equal(t, []string{"delete payments@ns-1/dev"}, host.done())
+
+	var lacks *sandbox.HostError
+	require.ErrorAs(t, sandboxes.Check(ctx), &lacks)
+	assert.Equal(t, []sandbox.Need{{What: "KVM", Fix: "sudo modprobe kvm"}}, lacks.Missing)
+
+	_, _, err = workers.Host(ctx, "host-b")
+	require.ErrorIs(t, err, apiv1.ErrSandboxHostNotFound)
+
+	// While no coordinator runs, no worker reports a host. A coordinator
+	// that does not list its workers leaves out theirs alone, and a host
+	// that the others do not report may be one of its. The error names
+	// neither the coordinator nor why it failed, since any viewer of a
+	// namespace reads it.
+	hosts, err = frontend.WorkerSandboxesForTest((&testCoordinator{}).client(t)).Hosts(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, hosts)
+	partial := frontend.WorkerSandboxesForTest((&testCoordinator{
+		members: append(slices.Clone(coord.members), closedCoordinator(t)),
+	}).client(t))
+	hosts, err = partial.Hosts(ctx)
+	require.EqualError(t, err, "a coordinator did not list its workers")
+	assert.Len(t, hosts, 1)
+	_, _, err = partial.Host(ctx, "host-a")
+	require.NoError(t, err)
+	_, _, err = partial.Host(ctx, "host-b")
+	require.ErrorIs(t, err, apiv1.ErrSandboxCallFailed)
+}
+
+// A terminal runs its shell in a sandbox of the host of a worker as in one
+// of the server: the notes of the open, the input, the output, the size of
+// the terminal, and the end of the shell pass, and the worker closes the
+// sandbox once the shell ended. A terminal that closes, or a worker that
+// stops, ends the shell on the worker, and the terminal learns why.
+func TestWorkerSandboxShell(t *testing.T) {
+	t.Parallel()
+	coord := startCoordinator(t)
+	host := newWorkerHost()
+	stopWorker := startWorker(t, coord, "gpu-1", host)
+	workers := frontend.WorkerSandboxesForTest(coord.client(t))
+	ctx := t.Context()
+	require.Eventually(t, func() bool {
+		hosts, err := workers.Hosts(ctx)
+		return err == nil && len(hosts) == 1
+	}, 10*time.Second, 50*time.Millisecond)
+	sandboxes, _, err := workers.Host(ctx, "host-a")
+	require.NoError(t, err)
+	shells := sandboxes.(terminal.Sandboxes)
+	payments := namespace.Namespace{ID: "ns-1", Name: "payments"}
+
+	t.Run("Exit", func(t *testing.T) {
+		var log bytes.Buffer
+		box, err := shells.OpenShell(ctx, payments, "dev", "alpine", &log)
+		require.NoError(t, err)
+		assert.Equal(t, "made the sandbox dev from alpine\n", log.String())
+		assert.Equal(t, owner.Namespace{ID: "ns-1", Name: "payments"}, receive(t, host.opened))
+
+		stdin, input := io.Pipe()
+		output := newLineReader()
+		shell, err := box.StartShell(ctx, []string{"TERM=xterm-256color"}, guest.TerminalSize{Rows: 24, Cols: 80}, stdin, output)
+		require.NoError(t, err)
+		start := receive(t, host.box.started)
+		assert.Equal(t, &wire.TerminalSize{Rows: 24, Cols: 80}, start.Terminal)
+		assert.Contains(t, start.Env, "TERM=xterm-256color")
+
+		_, err = input.Write([]byte("hello\n"))
+		require.NoError(t, err)
+		assert.Equal(t, "hello\n", output.line(t))
+		require.NoError(t, shell.Resize(guest.TerminalSize{Rows: 40, Cols: 120}))
+		assert.Equal(t, wire.Resize{Rows: 40, Cols: 120}, receive(t, host.box.resized))
+
+		_, err = input.Write([]byte("exit\n"))
+		require.NoError(t, err)
+		require.NoError(t, shell.Wait())
+		require.NoError(t, box.Close())
+		receive(t, host.box.closed)
+		require.ErrorIs(t, shell.Signal(os.Kill), os.ErrProcessDone)
+	})
+
+	t.Run("TerminalCloses", func(t *testing.T) {
+		box, err := shells.OpenShell(ctx, payments, "dev", "", io.Discard)
+		require.NoError(t, err)
+		receive(t, host.opened)
+		stdin, _ := io.Pipe()
+		shell, err := box.StartShell(ctx, nil, guest.TerminalSize{Rows: 24, Cols: 80}, stdin, io.Discard)
+		require.NoError(t, err)
+		receive(t, host.box.started)
+
+		require.NoError(t, box.Close())
+		receive(t, host.box.closed)
+		require.Error(t, shell.Wait())
+	})
+
+	t.Run("WorkerStops", func(t *testing.T) {
+		box, err := shells.OpenShell(ctx, payments, "dev", "", io.Discard)
+		require.NoError(t, err)
+		receive(t, host.opened)
+		stdin, _ := io.Pipe()
+		shell, err := box.StartShell(ctx, nil, guest.TerminalSize{Rows: 24, Cols: 80}, stdin, io.Discard)
+		require.NoError(t, err)
+		receive(t, host.box.started)
+
+		stopWorker()
+		receive(t, host.box.closed)
+		require.EqualError(t, shell.Wait(), "the worker gpu-1 is stopping")
+		require.NoError(t, box.Close())
+	})
+}
+
+// testCoordinator is a coordinator that serves on a port of the loopback.
+type testCoordinator struct {
+	members []serviceregistry.HostInfo
+}
+
+func startCoordinator(t *testing.T) *testCoordinator {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().(*net.TCPAddr)
+	owner := dispatch.CoordinatorEndpoint{ID: "coord-1", Host: addr.IP.String(), Port: addr.Port}
+	server := grpc.NewServer()
+	coordinatorv1.RegisterCoordinatorServiceServer(server, coordinator.NewHandler(coordinator.HandlerConfig{Owner: owner}))
+	grpc_health_v1.RegisterHealthServer(server, health.NewServer())
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(server.Stop)
+	return &testCoordinator{members: []serviceregistry.HostInfo{
+		{ID: owner.ID, Host: owner.Host, Port: owner.Port, Status: serviceregistry.ServiceStatusActive},
+	}}
+}
+
+// closedCoordinator is a coordinator of the registry that does not answer.
+func closedCoordinator(t *testing.T) serviceregistry.HostInfo {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := listener.Addr().(*net.TCPAddr)
+	require.NoError(t, listener.Close())
+	return serviceregistry.HostInfo{ID: "coord-closed", Host: addr.IP.String(), Port: addr.Port, Status: serviceregistry.ServiceStatusActive}
+}
+
+// client returns a client of the coordinator, as the server or a worker
+// has.
+func (c *testCoordinator) client(t *testing.T) coordinator.Client {
+	t.Helper()
+	client := coordinator.New(staticRegistry{members: c.members}, coordinator.DefaultConfig())
+	t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
+	return client
+}
+
+// staticRegistry is a registry of services whose members never change.
+type staticRegistry struct {
+	members []serviceregistry.HostInfo
+}
+
+func (staticRegistry) Register(context.Context, serviceregistry.ServiceName, serviceregistry.HostInfo) error {
+	return nil
+}
+
+func (r staticRegistry) GetServiceMembers(context.Context, serviceregistry.ServiceName) ([]serviceregistry.HostInfo, error) {
+	return r.members, nil
+}
+
+func (staticRegistry) Unregister(context.Context) {}
+
+func (staticRegistry) UpdateStatus(context.Context, serviceregistry.ServiceName, serviceregistry.ServiceStatus) error {
+	return nil
+}
+
+// startWorker starts a worker of coord with the ID id, and returns what
+// stops it. A worker with host manages the sandboxes of host, whose folder
+// has the ID host-a.
+func startWorker(t *testing.T, coord *testCoordinator, id string, host worker.SandboxHost) (stop func()) {
+	t.Helper()
+	w := worker.NewWorker(id, 1, coord.client(t), map[string]string{}, &config.Config{}, nil)
+	w.SetHandler(idleHandler{})
+	if host != nil {
+		w.SetSandboxCheck(func() error { return nil })
+		w.SetSandboxHost("host-a", id, host)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Start(ctx) }()
+	stop = sync.OnceFunc(func() {
+		assert.NoError(t, w.Stop(context.Background()))
+		cancel()
+		assert.NoError(t, <-done)
+	})
+	t.Cleanup(stop)
+	return stop
+}
+
+// idleHandler is the handler of a worker that gets no task.
+type idleHandler struct{}
+
+func (idleHandler) Handle(context.Context, *coordinatorv1.Task) error {
+	return errors.New("the test gives no task")
+}
+
+// workerHost is the folder of the sandboxes of the host of a worker. Its
+// sandbox busy is in use, and its shells run in box.
+type workerHost struct {
+	sandboxes []owner.Info
+	opened    chan owner.Namespace
+	box       *echoBox
+
+	mu sync.Mutex
+	// actions has "stop namespace@ID/name" or "delete namespace@ID/name".
+	actions []string
+}
+
+func newWorkerHost(sandboxes ...owner.Info) *workerHost {
+	return &workerHost{sandboxes: sandboxes, opened: make(chan owner.Namespace, 1), box: newEchoBox()}
+}
+
+func (h *workerHost) List(context.Context) ([]owner.Info, error) {
+	return slices.Clone(h.sandboxes), nil
+}
+
+func (h *workerHost) Stop(_ context.Context, ns owner.Namespace, name string) error {
+	return h.act("stop", ns, name)
+}
+
+func (h *workerHost) Delete(_ context.Context, ns owner.Namespace, name string) error {
+	return h.act("delete", ns, name)
+}
+
+func (h *workerHost) act(action string, ns owner.Namespace, name string) error {
+	switch name {
+	case "busy":
+		return fmt.Errorf("%w: the step build of etl runs in it", owner.ErrInUse)
+	case "gone":
+		return fmt.Errorf("%w: %s", owner.ErrNotFound, name)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.actions = append(h.actions, action+" "+ns.Name+"@"+ns.ID+"/"+name)
+	return nil
+}
+
+func (h *workerHost) done() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.actions)
+}
+
+func (h *workerHost) Check(context.Context) error {
+	return &sandbox.HostError{Missing: []sandbox.Need{{What: "KVM", Fix: "sudo modprobe kvm"}}}
+}
+
+func (h *workerHost) OpenShell(_ context.Context, ns owner.Namespace, name, image string, log io.Writer) (worker.ShellSandbox, error) {
+	if _, err := fmt.Fprintf(log, "made the sandbox %s from %s\n", name, image); err != nil {
+		return nil, err
+	}
+	h.opened <- ns
+	return h.box, nil
+}
+
+// echoBox is a sandbox whose shell echoes its input and exits at the input
+// "exit".
+type echoBox struct {
+	started chan wire.Start
+	resized chan wire.Resize
+	closed  chan struct{}
+}
+
+func newEchoBox() *echoBox {
+	return &echoBox{started: make(chan wire.Start, 1), resized: make(chan wire.Resize, 1), closed: make(chan struct{}, 1)}
+}
+
+func (b *echoBox) Shell(ctx context.Context, vars []string, _ ...string) (*guest.Cmd, error) {
+	host, init := net.Pipe()
+	go b.serve(init)
+	cmd := guest.Command(ctx, host, "/bin/sh")
+	cmd.Dir, cmd.Env = "/root", vars
+	return cmd, nil
+}
+
+func (b *echoBox) Close() error {
+	b.closed <- struct{}{}
+	return nil
+}
+
+// serve is the side of init of the session of the shell.
+func (b *echoBox) serve(conn net.Conn) {
+	defer func() { _ = conn.Close() }()
+	r, w := wire.NewInitReader(conn), wire.NewWriter(conn)
+	m, err := r.Read()
+	if err != nil {
+		return
+	}
+	b.started <- m.(wire.Start)
+	if w.Write(wire.Started{Pid: 2}) != nil {
+		return
+	}
+	for {
+		m, err := r.Read()
+		if err != nil {
+			return
+		}
+		switch m := m.(type) {
+		case wire.Stdin:
+			if strings.Contains(string(m), "exit") {
+				_ = w.Write(wire.Exit{})
+				return
+			}
+			if w.Write(wire.StdinCredit{Bytes: len(m)}) != nil || w.Write(wire.Stdout(m)) != nil {
+				return
+			}
+		case wire.Resize:
+			b.resized <- m
+		case wire.Signal:
+			_ = w.Write(wire.Exit{Signal: m.Number})
+			return
+		}
+	}
+}
+
+// lineReader is the output of a terminal, read by line.
+type lineReader struct {
+	lines chan string
+	mu    sync.Mutex
+	buf   []byte
+}
+
+func newLineReader() *lineReader { return &lineReader{lines: make(chan string, 16)} }
+
+func (r *lineReader) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.buf = append(r.buf, p...)
+	for {
+		i := bytes.IndexByte(r.buf, '\n')
+		if i < 0 {
+			return len(p), nil
+		}
+		r.lines <- string(r.buf[:i+1])
+		r.buf = r.buf[i+1:]
+	}
+}
+
+func (r *lineReader) line(t *testing.T) string {
+	t.Helper()
+	return receive(t, r.lines)
+}
+
+// receive returns the next value of ch, or fails the test when none comes
+// in time.
+func receive[T any](t *testing.T, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("no value came in time")
+		var zero T
+		return zero
+	}
+}

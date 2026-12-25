@@ -31,12 +31,13 @@ type Handler struct {
 }
 
 // The query parameters that run the shell of a session in a named sandbox
-// instead of the host: its name, its namespace, and the image to make it
-// from if there is none.
+// instead of the host: its name, its namespace, the image to make it from
+// if there is none, and the ID of its host, that of the server when absent.
 const (
 	sandboxParam   = "sandbox"
 	namespaceParam = "namespace"
 	imageParam     = "image"
+	hostParam      = "host"
 )
 
 // NewHandler creates a new terminal handler. A connection that acts as the
@@ -91,6 +92,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, namespace.ErrNotFound):
 		http.Error(w, "Namespace not found", http.StatusNotFound)
+		return
+	case errors.As(err, new(*sandboxHostError)):
+		logger.Warn(ctx, "Failed to reach the host of a sandbox terminal", tag.Error(err))
+		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	case err != nil:
 		logger.Error(ctx, "Failed to resolve the namespace of a sandbox terminal", tag.Error(err))
@@ -163,6 +168,16 @@ var (
 	errNoSandboxName = errors.New("the sandbox has no name")
 )
 
+// sandboxHostError is the error of a request for a sandbox of a host that
+// the server cannot reach, as one whose workers are gone.
+type sandboxHostError struct{ err error }
+
+func (e *sandboxHostError) Error() string {
+	return "failed to reach the host of the sandbox: " + e.err.Error()
+}
+
+func (e *sandboxHostError) Unwrap() error { return e.err }
+
 // sandboxTarget returns the sandbox that the request names, or nil for a
 // shell of the host.
 func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxTarget, error) {
@@ -181,8 +196,15 @@ func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxT
 	if err != nil {
 		return nil, err
 	}
+	host := query.Get(hostParam)
+	sandboxes, worker, err := h.sandboxes.Host(ctx, host)
+	if err != nil {
+		return nil, &sandboxHostError{err: err}
+	}
 	return &sandboxTarget{
-		sandboxes: h.sandboxes.Sandboxes,
+		sandboxes: sandboxes,
+		host:      host,
+		worker:    worker,
 		namespace: ns,
 		name:      name,
 		image:     query.Get(imageParam),
