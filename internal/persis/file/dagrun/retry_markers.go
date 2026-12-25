@@ -250,20 +250,11 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 	}
 
 	judged := retryMarkerEntry{run: run, markerInfo: markerInfo, runInfo: runInfo}
-	// One listing decides the newest attempt and the one judged, so the
-	// cache check below compares the two from the same view of the run.
+	// One listing decides the attempt judged and the attempts newer than
+	// it, so the checks below see them from the same view of the run.
 	attDirs, err := run.listAttemptDirs()
 	if err != nil {
 		return retryMarkerEntry{}, err
-	}
-	var newest string
-	if len(attDirs) > 0 {
-		newest = attDirs[0]
-	}
-	// A dequeue hides the attempt it aborts. The failed attempt before it
-	// gets no automatic retry, or the dequeue would not last.
-	if strings.HasPrefix(newest, ".") {
-		return judged, nil
 	}
 	// The status cache that the UI shares is left alone, as the full scan,
 	// which reads no status, leaves it.
@@ -273,6 +264,21 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 	}
 	if err != nil {
 		return retryMarkerEntry{}, err
+	}
+	// The attempts newer than the judged one hold no status yet, or a
+	// dequeue hid them. A dequeue leaves the failed attempt before it no
+	// automatic retry, or the dequeue would not last, even once a newer
+	// attempt is created.
+	judgedDir := filepath.Base(filepath.Dir(attempt.file))
+	var newer bool
+	for _, dir := range attDirs {
+		if dir == judgedDir {
+			break
+		}
+		if strings.HasPrefix(dir, ".") {
+			return judged, nil
+		}
+		newer = true
 	}
 	// The info is taken before the read, so a status written during the read
 	// is read again by the next scan.
@@ -285,7 +291,7 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 	}
 	// The first status of a newer attempt changes nothing that the cache
 	// compares, so the judgement is cached only when no attempt is newer.
-	if filepath.Base(filepath.Dir(attempt.file)) == newest {
+	if !newer {
 		judged.statusFile = attempt.file
 	}
 	if awaitsAutoRetry(*status) {

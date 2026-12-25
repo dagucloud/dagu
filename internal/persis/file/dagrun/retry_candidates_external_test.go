@@ -612,36 +612,91 @@ func TestStoreRetryMarkerSettles(t *testing.T) {
 }
 
 // A dequeue aborts and hides the queued attempt, so the failed attempt
-// before it is the latest visible one again. The marked scan, like the full
-// scan, gives that attempt no automatic retry, or the dequeue would not last.
-func TestStoreMarkedScanSkipsDequeuedRun(t *testing.T) {
+// before it is the latest visible one with a status again. The marked scan,
+// like the full scan, gives that attempt no automatic retry, or the dequeue
+// would not last, while a later attempt has no status yet as well. A failure
+// after the dequeue is retried. Each case adds attempts after a failed first
+// one: hidden ones aborted by a dequeue, failed ones, and ones with no status.
+// A last attempt with no status then fails, after a scan of each kind, and
+// both scans must find it.
+func TestStoreMarkedScanMatchesFullScanAroundDequeue(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
-	root := t.TempDir()
-	repository, _ := newMarkedRepository(root)
-	now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
-	from := persis.NewUTC(now.Add(-time.Hour))
-	dag := retryCandidateDAG()
-	failed, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now, "dequeued-run", ir.Failed)
-	require.NoError(t, failed.Close(ctx))
+	const (
+		hidden     = "hidden"
+		failed     = "failed"
+		statusless = "statusless"
+	)
+	cases := map[string]struct {
+		attempts []string
+		listed   bool
+	}{
+		"dequeued":                         {attempts: []string{hidden}},
+		"retried by hand after a dequeue":  {attempts: []string{hidden, statusless}},
+		"dequeued twice, retried by hand":  {attempts: []string{hidden, hidden, statusless}},
+		"failed again after a dequeue":     {attempts: []string{hidden, failed}, listed: true},
+		"retried after a failed retry":     {attempts: []string{hidden, failed, statusless}, listed: true},
+		"retried with no dequeue":          {attempts: []string{statusless}, listed: true},
+		"failed again with no dequeue":     {attempts: []string{failed}, listed: true},
+		"dequeued after a failed retry":    {attempts: []string{failed, hidden, statusless}},
+		"retried by hand after two hidden": {attempts: []string{hidden, failed, hidden, statusless}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	retry, err := repository.CreateAttempt(ctx, dag, now, "dequeued-run", persis.DAGRunCreateAttemptOptions{
-		Retry:     true,
-		AttemptID: "dequeued-run-retry",
-	})
-	require.NoError(t, err)
-	require.NoError(t, retry.Open(ctx))
-	status := ir.InitialStatus(dag)
-	status.DAGRunID = "dequeued-run"
-	status.AttemptID = retry.ID()
-	status.Status = ir.Aborted
-	require.NoError(t, retry.Write(ctx, status))
-	require.NoError(t, retry.Close(ctx))
-	require.NoError(t, retry.Hide(ctx))
+			ctx := context.Background()
+			repository, _ := newMarkedRepository(t.TempDir())
+			now := time.Date(2026, 6, 8, 12, 0, 0, 0, time.UTC)
+			from := persis.NewUTC(now.Add(-time.Hour))
+			dag := retryCandidateDAG()
+			first, _ := writeRetryCandidateStatus(t, ctx, repository, dag, now, "run", ir.Failed)
+			require.NoError(t, first.Close(ctx))
+			write := func(attempt dagrun.Attempt, status ir.Status) {
+				runStatus := ir.InitialStatus(dag)
+				runStatus.DAGRunID = "run"
+				runStatus.AttemptID = attempt.ID()
+				runStatus.Status = status
+				require.NoError(t, attempt.Write(ctx, runStatus))
+			}
+			var last dagrun.Attempt
+			for i, kind := range tc.attempts {
+				attempt, err := repository.CreateAttempt(ctx, dag, now, "run", persis.DAGRunCreateAttemptOptions{
+					Retry:     true,
+					AttemptID: fmt.Sprintf("run-retry-%d", i),
+				})
+				require.NoError(t, err)
+				require.NoError(t, attempt.Open(ctx))
+				switch kind {
+				case statusless:
+					last = attempt
+					continue
+				case hidden:
+					write(attempt, ir.Aborted)
+				default:
+					write(attempt, ir.Failed)
+				}
+				require.NoError(t, attempt.Close(ctx))
+				if kind == hidden {
+					require.NoError(t, attempt.Hide(ctx))
+				}
+			}
 
-	assert.Empty(t, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)))
-	assert.Empty(t, listedRunIDs(t)(repository.ListRetryCandidates(ctx, from)))
+			want := []string{}
+			if tc.listed {
+				want = []string{"run"}
+			}
+			assert.Equal(t, want, listedRunIDs(t)(repository.ListRetryCandidates(ctx, from)), "full scan")
+			assert.Equal(t, want, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)), "marked scan")
+			if last == nil {
+				return
+			}
+			write(last, ir.Failed)
+			require.NoError(t, last.Close(ctx))
+			assert.Equal(t, []string{"run"}, listedRunIDs(t)(repository.ListRetryCandidates(ctx, from)), "full scan after the failure")
+			assert.Equal(t, []string{"run"}, listedRunIDs(t)(repository.ListMarkedRetryCandidates(ctx, from)), "marked scan after the failure")
+		})
+	}
 }
 
 // A scan of the markers reads a marked run again only once its marker,
