@@ -16,16 +16,7 @@ import (
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
 )
 
-const (
-	retryScanInterval = 30 * time.Second
-	// retryFullScanInterval is how often a scan lists every retry candidate
-	// rather than only the runs marked for retry. Only the full scan finds a
-	// candidate that has no marker.
-	retryFullScanInterval = 10 * time.Minute
-	// retryMarkedScansPerFullScan is how many scans list only the marked runs
-	// between two full scans.
-	retryMarkedScansPerFullScan = int(retryFullScanInterval/retryScanInterval) - 1
-)
+const retryScanInterval = 30 * time.Second
 
 type retryDecision struct {
 	enqueue       bool
@@ -55,10 +46,6 @@ type RetryScanner struct {
 	isDisabled  IsDisabledFunc
 	retryWindow time.Duration
 	clock       Clock
-
-	// markedScansLeft is how many scans list only the marked runs before the
-	// next full scan. It is 0 until a full scan succeeds.
-	markedScansLeft int
 }
 
 func NewRetryScanner(
@@ -181,19 +168,7 @@ func (s *RetryScanner) scan(ctx context.Context) error {
 }
 
 func (s *RetryScanner) listFailedRuns(ctx context.Context, from persis.TimeInUTC) ([]*ir.DAGRunStatus, error) {
-	if s.markedScansLeft > 0 {
-		s.markedScansLeft--
-		runs, err := s.dagRunRepository.ListMarkedRetryCandidates(ctx, from)
-		if err == nil {
-			return runs, nil
-		}
-		logger.Warn(ctx, "Failed to list runs marked for retry; listing every candidate", tag.Error(err))
-	}
-	runs, err := s.dagRunRepository.ListRetryCandidates(ctx, from)
-	if err == nil {
-		s.markedScansLeft = retryMarkedScansPerFullScan
-	}
-	return runs, err
+	return s.dagRunRepository.ListRetryCandidates(ctx, from)
 }
 
 func (s *RetryScanner) processFailedRun(
