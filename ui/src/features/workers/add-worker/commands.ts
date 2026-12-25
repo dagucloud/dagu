@@ -4,6 +4,7 @@
 // The rules and commands here mirror the MCP action's add_worker.go. The
 // shared vectors in __fixtures__/commands.json hold both to the same text.
 
+import { shellQuote } from '@/lib/shellQuote';
 import { goTrimSpace, holdsInvite } from './address';
 
 /** The ways to run a worker, one tab each. */
@@ -130,13 +131,6 @@ export function normalizeLabels(
     labels.push(eq < 0 ? key : `${key}=${value}`);
   }
   return { labels: labels.join(',') };
-}
-
-/** Quotes a word for POSIX shells and zsh, leaving plain words as they are. */
-export function shellQuote(word: string): string {
-  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word)
-    ? word
-    : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
 const GO_ESCAPES: Record<string, string> = {

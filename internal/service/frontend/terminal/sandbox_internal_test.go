@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 	"github.com/stretchr/testify/assert"
@@ -22,7 +23,7 @@ import (
 func TestSandboxProcess_InterruptReleasesWrite(t *testing.T) {
 	t.Parallel()
 	box := &unreadBox{started: make(chan struct{}), full: make(chan struct{})}
-	target := &sandboxTarget{sandboxes: openedSandboxes{box: box}, namespace: "default", name: "dev"}
+	target := &sandboxTarget{sandboxes: openedSandboxes{box: box}, namespace: namespace.Namespace{Name: "default"}, name: "dev"}
 	p := target.start(t.Context(), io.Discard)
 	awaitClosed(t, box.started)
 
@@ -60,7 +61,7 @@ func awaitClosed(t *testing.T, ch <-chan struct{}) {
 // openedSandboxes opens box for every shell.
 type openedSandboxes struct{ box Sandbox }
 
-func (s openedSandboxes) OpenShell(context.Context, string, string, string, io.Writer) (Sandbox, error) {
+func (s openedSandboxes) OpenShell(context.Context, namespace.Namespace, string, string, io.Writer) (Sandbox, error) {
 	return s.box, nil
 }
 

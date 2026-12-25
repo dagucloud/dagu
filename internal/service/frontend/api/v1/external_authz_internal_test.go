@@ -508,9 +508,9 @@ func TestExternalAuthzNamespaceResource(t *testing.T) {
 }
 
 // An operation whose path names its namespace, as a stop or a deletion of
-// a sandbox, is asked on that namespace by its stored name, and on the name
-// as the path gives it for a namespace that no longer exists. A grant on
-// the server reaches neither.
+// a sandbox, is asked on that namespace by its stored name, and on the ID
+// that the path gives for a namespace that no longer exists. A grant on the
+// server reaches neither.
 func TestExternalAuthzPathNamespace(t *testing.T) {
 	t.Parallel()
 	registry := namespaceregistry.New(t.TempDir())
@@ -521,6 +521,7 @@ func TestExternalAuthzPathNamespace(t *testing.T) {
 	swagger, err := loadBaseOpenAPISpec()
 	require.NoError(t, err)
 	derived := derivedExternalChecks(swagger)
+	const deletedID = "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d"
 
 	env := newExternalTestEnv(t,
 		"alice sandboxes.write namespace:payments",
@@ -538,8 +539,8 @@ func TestExternalAuthzPathNamespace(t *testing.T) {
 	}{
 		{stop, "/api/v1/sandboxes/Payments/dev/stop", true},
 		{remove, "/api/v1/sandboxes/payments/dev", true},
-		{stop, "/api/v1/sandboxes/gone/old/stop", false},
-		{remove, "/api/v1/sandboxes/gone/old", false},
+		{stop, "/api/v1/sandboxes/" + deletedID + "/old/stop", false},
+		{remove, "/api/v1/sandboxes/" + deletedID + "/old", false},
 	} {
 		code, called := env.serve(t, tt.route, tt.target, "alice")
 		if tt.allowed {
@@ -553,8 +554,8 @@ func TestExternalAuthzPathNamespace(t *testing.T) {
 	require.Equal(t, []string{
 		"alice sandboxes.write namespace:payments",
 		"alice sandboxes.write namespace:payments",
-		"alice sandboxes.write namespace:gone",
-		"alice sandboxes.write namespace:gone",
+		"alice sandboxes.write namespace:" + deletedID,
+		"alice sandboxes.write namespace:" + deletedID,
 	}, env.pdp.questions())
 }
 

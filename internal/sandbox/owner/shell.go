@@ -41,7 +41,8 @@ exec "$shell"`
 
 // ShellRequest asks for a named sandbox for a shell of a person.
 type ShellRequest struct {
-	Namespace, Name string
+	Namespace Namespace
+	Name      string
 	// Image is the image of a sandbox that OpenShell makes, or empty for
 	// the default. A sandbox of another image is refused.
 	Image string

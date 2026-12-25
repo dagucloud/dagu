@@ -76,9 +76,10 @@ type machine interface {
 	Accept() (net.Conn, error)
 	// Share makes the folder or file of the host that file holds, opened
 	// at path under the rule of sandbox.Folders, appear in wire.ShareRoot
-	// until the sandbox stops, for the sandbox to see at path. A program
-	// of the sandbox can change no file of a share that is read-only.
-	Share(path string, file *os.File, readOnly bool) (wire.Share, error)
+	// until release is called or the sandbox stops, for the sandbox to see
+	// at path. A program of the sandbox can change no file of a share that
+	// is read-only. Release is called once.
+	Share(path string, file *os.File, readOnly bool) (share wire.Share, release func(), err error)
 	// Save keeps what the sandbox wrote to its files, and leaves it running.
 	// The sandbox may pause until Save returns.
 	Save(ctx context.Context) error

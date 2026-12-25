@@ -20,52 +20,51 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // fakeSandboxHost is a host with the sandboxes of sandboxes, of which the
 // one called busy is in use. Like a file system that ignores case, as on
-// macOS, a stop or a deletion finds a sandbox by any spelling of its names.
+// macOS, a stop or a deletion finds a sandbox by any spelling of its name.
 type fakeSandboxHost struct {
 	sandboxes []owner.Info
 
-	mu      sync.Mutex
-	actions []string // "stop namespace/name" or "delete namespace/name"
+	mu sync.Mutex
+	// actions has "stop namespace/name" or "delete namespace/name", with
+	// "@ID" after the name of a namespace other than the default one.
+	actions []string
 }
 
 func newFakeSandboxHost(sandboxes ...owner.Info) *fakeSandboxHost {
 	return &fakeSandboxHost{sandboxes: sandboxes}
 }
 
-func (h *fakeSandboxHost) List(_ context.Context, namespace string) ([]owner.Info, error) {
-	var list []owner.Info
-	for _, s := range h.sandboxes {
-		if namespace == "" || s.Namespace == namespace {
-			list = append(list, s)
-		}
-	}
-	return list, nil
+func (h *fakeSandboxHost) List(context.Context) ([]owner.Info, error) {
+	return slices.Clone(h.sandboxes), nil
 }
 
-func (h *fakeSandboxHost) Stop(_ context.Context, namespace, name string) error {
-	return h.act("stop", namespace, name)
+func (h *fakeSandboxHost) Stop(_ context.Context, ns owner.Namespace, name string) error {
+	return h.act("stop", ns, name)
 }
 
-func (h *fakeSandboxHost) Delete(_ context.Context, namespace, name string) error {
-	return h.act("delete", namespace, name)
+func (h *fakeSandboxHost) Delete(_ context.Context, ns owner.Namespace, name string) error {
+	return h.act("delete", ns, name)
 }
 
-func (h *fakeSandboxHost) act(action, namespace, name string) error {
+func (h *fakeSandboxHost) act(action string, ns owner.Namespace, name string) error {
 	if !slices.ContainsFunc(h.sandboxes, func(s owner.Info) bool {
-		return strings.EqualFold(s.Namespace, namespace) && strings.EqualFold(s.Name, name)
+		return s.Namespace == ns && strings.EqualFold(s.Name, name)
 	}) {
 		return owner.ErrNotFound
 	}
@@ -74,8 +73,16 @@ func (h *fakeSandboxHost) act(action, namespace, name string) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.actions = append(h.actions, action+" "+namespace+"/"+name)
+	h.actions = append(h.actions, action+" "+namespaceKey(ns)+"/"+name)
 	return nil
+}
+
+// namespaceKey names ns as actions of fakeSandboxHost do.
+func namespaceKey(ns owner.Namespace) string {
+	if ns.ID == "" {
+		return ns.Name
+	}
+	return ns.Name + "@" + ns.ID
 }
 
 func (h *fakeSandboxHost) done() []string {
@@ -91,7 +98,7 @@ func (h *fakeSandboxHost) Check(context.Context) error {
 	}}
 }
 
-func (h *fakeSandboxHost) OpenShell(context.Context, string, string, string, io.Writer) (terminal.Sandbox, error) {
+func (h *fakeSandboxHost) OpenShell(context.Context, namespace.Namespace, string, string, io.Writer) (terminal.Sandbox, error) {
 	return nil, errors.New("the test opens no shell")
 }
 
@@ -134,11 +141,11 @@ func TestSandboxes_Actions(t *testing.T) {
 	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	host := newFakeSandboxHost(
 		owner.Info{
-			Namespace: "default", Name: "dev", State: owner.StateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
+			Namespace: owner.Namespace{Name: "default"}, Name: "dev", State: owner.StateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
 			Size: 2048, LastUsed: lastUsed, Kept: true,
 			Uses: []owner.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
 		},
-		owner.Info{Namespace: "default", Name: "busy", Image: "alpine", Digest: "sha256:def"},
+		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "busy", Image: "alpine", Digest: "sha256:def"},
 	)
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(cfg *config.Config) {
@@ -241,7 +248,7 @@ func TestSandboxes_Workspaces(t *testing.T) {
 	} {
 		uses = append(uses, owner.Use{DAG: ref.Name, Run: ref, Step: "build"})
 	}
-	host := newFakeSandboxHost(owner.Info{Namespace: "default", Name: "dev", Uses: uses})
+	host := newFakeSandboxHost(owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "dev", Uses: uses})
 	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithSandboxHost(host), localapi.WithAuthService(stubAuthService{}))
 	runsOf := func(user *auth.User) []string {
 		resp, err := apiImpl.ListSandboxes(auth.WithUser(ctx, user), api.ListSandboxesRequestObject{})
@@ -266,21 +273,33 @@ func TestSandboxes_Workspaces(t *testing.T) {
 // whose DAGs the caller can see, by namespace and name, the host check
 // needs one such namespace, and a stop needs the right to run the DAGs of
 // the namespace that it names. The sandboxes of a namespace that no longer
-// exists take the role of a caller in every namespace, are hidden from one
-// without such a role, and answer only the exact name of the namespace.
-// The audit log names the namespace of each stop and deletion.
+// exists, here one deleted before payments was created again under its
+// name, take the role of a caller in every namespace and are hidden from
+// one without such a role. The list gives the ID of that namespace, which
+// a stop and a deletion take in place of its name, and the ID of a
+// namespace that exists reaches none. The audit log names the namespace of
+// each stop and deletion, with its ID.
 func TestSandboxes_Namespaces(t *testing.T) {
 	t.Parallel()
-	host := newFakeSandboxHost(
-		owner.Info{Namespace: "default", Name: "dev"},
-		owner.Info{Namespace: "payments", Name: "dev"},
-		owner.Info{Namespace: "infra", Name: "build"},
-		owner.Info{Namespace: "gone", Name: "old"},
-	)
+	host := newFakeSandboxHost()
 	server, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
 		sandboxesOn(cfg)
 		cfg.Server.Audit.Enabled = true
 	}, test.WithServerOptions(frontend.WithSandboxHost(host)))
+	registered := func(name string) owner.Namespace {
+		p, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(server.Context, name)
+		require.NoError(t, err)
+		return owner.Namespace{ID: p.ID, Name: p.Name}
+	}
+	payments, infra := registered("payments"), registered("infra")
+	deleted := owner.Namespace{ID: uuid.NewString(), Name: "payments"}
+	// The server lists the sandboxes only once a request asks.
+	host.sandboxes = []owner.Info{
+		{Namespace: owner.Namespace{Name: "default"}, Name: "dev"},
+		{Namespace: payments, Name: "dev"},
+		{Namespace: infra, Name: "build"},
+		{Namespace: deleted, Name: "dev"},
+	}
 	viewer := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("payments-viewer",
 		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})).Key
 	operator := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("payments-operator",
@@ -290,11 +309,17 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	names := func(list []api.Sandbox) []string {
 		var out []string
 		for _, s := range list {
-			out = append(out, s.Namespace+"/"+s.Name)
+			name := s.Namespace + "/" + s.Name
+			if s.DeletedNamespaceId != nil {
+				name += " of the deleted namespace " + *s.DeletedNamespaceId
+			}
+			out = append(out, name)
 		}
 		return out
 	}
-	assert.Equal(t, []string{"default/dev", "gone/old", "infra/build", "payments/dev"}, names(listedSandboxes(t, server, admin)))
+	all := []string{"default/dev", "infra/build", "payments/dev", "payments/dev of the deleted namespace " + deleted.ID}
+	assert.Equal(t, all, names(listedSandboxes(t, server, admin)))
+	assert.Equal(t, all, names(listedSandboxes(t, server, everyOperator)))
 	assert.Equal(t, []string{"payments/dev"}, names(listedSandboxes(t, server, viewer)))
 	// Access to a workspace alone reaches no namespace.
 	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
@@ -310,24 +335,27 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	server.Client().Post("/api/v1/sandboxes/infra/build/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Client().Post("/api/v1/sandboxes/Payments/dev/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNoContent).Send(t)
 
-	server.Client().Post("/api/v1/sandboxes/gone/old/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
-	// Only the exact name reaches a namespace that no longer exists, as a
-	// policy of auth.external tells GONE from gone.
-	server.Client().Delete("/api/v1/sandboxes/GONE/old").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
-	server.Client().Post("/api/v1/sandboxes/gone/old/stop", nil).WithBearerToken(everyOperator).ExpectStatus(http.StatusNoContent).Send(t)
-	server.Client().Delete("/api/v1/sandboxes/gone/old").WithBearerToken(everyOperator).ExpectStatus(http.StatusForbidden).Send(t)
-	server.Client().Delete("/api/v1/sandboxes/gone/old").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
-	require.Equal(t, []string{"stop payments/dev", "stop gone/old", "delete gone/old"}, host.done())
+	server.Client().Post("/api/v1/sandboxes/"+deleted.ID+"/dev/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/" + payments.ID + "/dev").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/" + uuid.NewString() + "/dev").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
+	server.Client().Post("/api/v1/sandboxes/"+deleted.ID+"/dev/stop", nil).WithBearerToken(everyOperator).ExpectStatus(http.StatusNoContent).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/" + deleted.ID + "/dev").WithBearerToken(everyOperator).ExpectStatus(http.StatusForbidden).Send(t)
+	server.Client().Delete("/api/v1/sandboxes/" + deleted.ID + "/dev").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
+	require.Equal(t, []string{
+		"stop " + namespaceKey(payments) + "/dev",
+		"stop " + namespaceKey(deleted) + "/dev",
+		"delete " + namespaceKey(deleted) + "/dev",
+	}, host.done())
 
 	var logs api.AuditLogsResponse
 	server.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
 	var audited []string
 	for _, entry := range logs.Entries {
-		line := entry.Action + " " + valueOf(entry.Namespace)
-		if valueOf(entry.NamespaceId) != "" {
-			line += " with its ID"
-		}
-		audited = append(audited, line)
+		audited = append(audited, entry.Action+" "+namespaceKey(owner.Namespace{ID: valueOf(entry.NamespaceId), Name: valueOf(entry.Namespace)}))
 	}
-	assert.ElementsMatch(t, []string{"sandbox_stop payments with its ID", "sandbox_stop gone", "sandbox_delete gone"}, audited)
+	assert.ElementsMatch(t, []string{
+		"sandbox_stop " + namespaceKey(payments),
+		"sandbox_stop " + namespaceKey(deleted),
+		"sandbox_delete " + namespaceKey(deleted),
+	}, audited)
 }

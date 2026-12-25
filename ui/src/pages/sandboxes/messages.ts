@@ -16,6 +16,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.',
     Kept: 'Kept',
+    Deleted: 'Deleted',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.',
     'This host cannot run a sandbox': 'This host cannot run a sandbox',
     'Each sandboxed step fails here until the host has what is missing.':
       'Each sandboxed step fails here until the host has what is missing.',
@@ -29,31 +32,50 @@ export const sandboxMessages = defineMessages({
       'This deletes its files, with the tools installed in it and the sign-ins in it. The next step that names it makes it anew.',
     'This stops it and keeps its files. The next step that names it starts it again.':
       'This stops it and keeps its files. The next step that names it starts it again.',
-    'Open a terminal in a sandbox': 'Open a terminal in a sandbox',
-    'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
-      'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.',
+    'It belongs to the deleted namespace {namespace}.':
+      'It belongs to the deleted namespace {namespace}.',
     '1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
       '1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.',
-    'Image (optional)': 'Image (optional)',
-    'The image of a new sandbox. The terminal fails for a sandbox made from another image.':
-      'The image of a new sandbox. The terminal fails for a sandbox made from another image.',
-    'The web terminal is off. Set {setting} on the server to open terminals.':
-      'The web terminal is off. Set {setting} on the server to open terminals.',
     Sandbox: 'Sandbox',
     'A sandbox of the run': 'A sandbox of the run',
     'Reached its memory limit': 'Reached its memory limit',
     'Reached its disk limit': 'Reached its disk limit',
     'Refused destinations ({count})': 'Refused destinations ({count})',
-    'Open the sandbox terminal to sign in':
-      'Open the sandbox terminal to sign in',
-    'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
-      'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.',
-    'Open a shell in this sandbox?': 'Open a shell in this sandbox?',
-    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
-      'A link opened this page. If there is no sandbox of this name, the terminal makes one.',
-    'Open shell': 'Open shell',
-    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
-      'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.',
+    'New sandbox': 'New sandbox',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
+      'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.',
+    'A sandbox of this name exists.': 'A sandbox of this name exists.',
+    'Open its page': 'Open its page',
+    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
+      'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.',
+    'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
+      'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:',
+    'The web terminal is off. On the host of this server, run:':
+      'The web terminal is off. On the host of this server, run:',
+    'Set {setting} on the server to open the shell here.':
+      'Set {setting} on the server to open the shell here.',
+    'Back to sandboxes': 'Back to sandboxes',
+    'Not created yet': 'Not created yet',
+    'Close the terminal to stop or delete the sandbox.':
+      'Close the terminal to stop or delete the sandbox.',
+    Digest: 'Digest',
+    'Dagu then keeps this sandbox until a person deletes it.':
+      'Dagu then keeps this sandbox until a person deletes it.',
+    'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
+      'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.',
+    'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
+      'A step with this field runs in this sandbox. On the DAG, the field is for every step.',
+    'No sandbox named {name}': 'No sandbox named {name}',
+    'This host has no sandbox of this name.':
+      'This host has no sandbox of this name.',
+    'The namespace {namespace} has no sandbox of this name.':
+      'The namespace {namespace} has no sandbox of this name.',
+    'The deleted namespace has no sandbox of this name.':
+      'The deleted namespace has no sandbox of this name.',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.',
+    'Create sandbox {name}': 'Create sandbox {name}',
+    'Open the sandbox to sign in': 'Open the sandbox to sign in',
   },
   'zh-CN': {
     "Couldn't load the sandboxes": '无法加载沙箱',
@@ -65,6 +87,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       '有人在其中打开过 shell，其中可能保存了登录信息，因此 Dagu 从不自行删除它。',
     Kept: '已保留',
+    Deleted: '已删除',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      '此命名空间已不存在。以其名称重新创建的命名空间不含它的任何沙箱。',
     'This host cannot run a sandbox': '此主机无法运行沙箱',
     'Each sandboxed step fails here until the host has what is missing.':
       '在主机补齐缺少的内容之前，这里的每个沙箱步骤都会失败。',
@@ -78,30 +103,49 @@ export const sandboxMessages = defineMessages({
       '这会删除它的文件，包括其中安装的工具和登录信息。下一个指定它的步骤会重新创建它。',
     'This stops it and keeps its files. The next step that names it starts it again.':
       '这会停止它并保留其文件。下一个指定它的步骤会再次启动它。',
-    'Open a terminal in a sandbox': '在沙箱中打开终端',
-    'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
-      '沙箱中的 shell，用于查看内容或登录 CLI。如果没有该名称的沙箱，终端会按字段 sandbox 的默认值创建一个。',
+    'It belongs to the deleted namespace {namespace}.':
+      '它属于已删除的命名空间 {namespace}。',
     '1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
       '1 到 63 个小写字母、数字和 -，以字母或数字开头。',
-    'Image (optional)': '镜像（可选）',
-    'The image of a new sandbox. The terminal fails for a sandbox made from another image.':
-      '新沙箱的镜像。对于由其他镜像创建的沙箱，终端会失败。',
-    'The web terminal is off. Set {setting} on the server to open terminals.':
-      'Web 终端已关闭。请在服务器上设置 {setting} 以打开终端。',
     Sandbox: '沙箱',
     'A sandbox of the run': '本次运行的沙箱',
     'Reached its memory limit': '达到内存上限',
     'Reached its disk limit': '达到磁盘上限',
     'Refused destinations ({count})': '被拒绝的目标（{count}）',
-    'Open the sandbox terminal to sign in': '打开沙箱终端以登录',
-    'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
-      '沙箱 {name} 中的 shell。Dagu 会保留此沙箱，直到有人删除它。',
-    'Open a shell in this sandbox?': '要在此沙箱中打开 shell 吗？',
-    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
-      '此页面由链接打开。如果没有此名称的沙箱，终端会创建一个。',
-    'Open shell': '打开 shell',
-    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
-      '终端在此服务器上打开，而不是在 {node} 上。要在其沙箱中打开终端，请打开 {node} 的界面。',
+    'New sandbox': '新建沙箱',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
+      'Dagu 会创建沙箱并在其中打开终端，你可以在其中安装工具或登录 CLI。Dagu 会保留此沙箱，直到有人删除它。',
+    'A sandbox of this name exists.': '已存在同名沙箱。',
+    'Open its page': '打开其页面',
+    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
+      '留空则使用默认镜像，其中包含 Node.js、Python、git 和 C 编译器。',
+    'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
+      'Web 终端只在此服务器上打开 shell，而不是在 {node} 上。请在 {node} 的主机上运行：',
+    'The web terminal is off. On the host of this server, run:':
+      'Web 终端已关闭。请在此服务器的主机上运行：',
+    'Set {setting} on the server to open the shell here.':
+      '在服务器上设置 {setting} 后即可在此打开 shell。',
+    'Back to sandboxes': '返回沙箱',
+    'Not created yet': '尚未创建',
+    'Close the terminal to stop or delete the sandbox.':
+      '关闭终端后才能停止或删除沙箱。',
+    Digest: '摘要',
+    'Dagu then keeps this sandbox until a person deletes it.':
+      '此后 Dagu 会保留此沙箱，直到有人删除它。',
+    'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
+      '命名空间 {namespace} 中 DAG 的步骤若带有此字段，就会在此沙箱中运行。写在 DAG 上时，该字段作用于每个步骤。',
+    'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
+      '带有此字段的步骤会在此沙箱中运行。写在 DAG 上时，该字段作用于每个步骤。',
+    'No sandbox named {name}': '没有名为 {name} 的沙箱',
+    'This host has no sandbox of this name.': '此主机上没有该名称的沙箱。',
+    'The namespace {namespace} has no sandbox of this name.':
+      '命名空间 {namespace} 中没有该名称的沙箱。',
+    'The deleted namespace has no sandbox of this name.':
+      '已删除的命名空间中没有该名称的沙箱。',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      '沙箱名称由 1 到 63 个小写字母、数字和 - 组成，以字母或数字开头。',
+    'Create sandbox {name}': '创建沙箱 {name}',
+    'Open the sandbox to sign in': '打开沙箱以登录',
   },
   ja: {
     "Couldn't load the sandboxes": 'サンドボックスを読み込めませんでした',
@@ -114,6 +158,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       '人がシェルを開いたため、サインイン情報を保持している可能性があります。Dagu が自動で削除することはありません。',
     Kept: '保持',
+    Deleted: '削除済み',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'この名前空間はもう存在しません。同じ名前で作り直した名前空間には、そのサンドボックスはありません。',
     'This host cannot run a sandbox':
       'このホストではサンドボックスを実行できません',
     'Each sandboxed step fails here until the host has what is missing.':
@@ -128,31 +175,51 @@ export const sandboxMessages = defineMessages({
       'ファイルを削除します。中にインストールしたツールとサインイン情報も削除されます。次にこの名前を指定したステップが新しく作成します。',
     'This stops it and keeps its files. The next step that names it starts it again.':
       '停止して、ファイルは残します。次にこの名前を指定したステップが再び起動します。',
-    'Open a terminal in a sandbox': 'サンドボックスでターミナルを開く',
-    'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
-      'サンドボックス内のシェルで、中を確認したり CLI にサインインしたりできます。その名前のサンドボックスがなければ、ターミナルがフィールド sandbox の既定値で作成します。',
+    'It belongs to the deleted namespace {namespace}.':
+      'このサンドボックスは削除された名前空間 {namespace} のものです。',
     '1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
       '小文字、数字、- を 1〜63 文字。先頭は文字か数字です。',
-    'Image (optional)': 'イメージ（任意）',
-    'The image of a new sandbox. The terminal fails for a sandbox made from another image.':
-      '新しいサンドボックスのイメージです。別のイメージから作ったサンドボックスでは、ターミナルは失敗します。',
-    'The web terminal is off. Set {setting} on the server to open terminals.':
-      'Web ターミナルはオフです。ターミナルを開くには、サーバーで {setting} を設定してください。',
     Sandbox: 'サンドボックス',
     'A sandbox of the run': '実行のサンドボックス',
     'Reached its memory limit': 'メモリ上限に達しました',
     'Reached its disk limit': 'ディスク上限に達しました',
     'Refused destinations ({count})': '拒否した宛先（{count}）',
-    'Open the sandbox terminal to sign in':
-      'サンドボックスのターミナルを開いてサインイン',
-    'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
-      'サンドボックス {name} のシェルです。Dagu はこのサンドボックスを、人が削除するまで残します。',
-    'Open a shell in this sandbox?': 'このサンドボックスでシェルを開きますか？',
-    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
-      'このページはリンクから開かれました。この名前のサンドボックスがなければ、ターミナルが作成します。',
-    'Open shell': 'シェルを開く',
-    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
-      'ターミナルは {node} ではなく、このサーバーで開きます。{node} のサンドボックスでターミナルを開くには、{node} の UI を開いてください。',
+    'New sandbox': '新しいサンドボックス',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
+      'Dagu がサンドボックスを作成し、その中でターミナルを開きます。ツールのインストールや CLI へのサインインができます。サンドボックスは、人が削除するまで残ります。',
+    'A sandbox of this name exists.':
+      'この名前のサンドボックスは既にあります。',
+    'Open its page': 'そのページを開く',
+    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
+      '空欄にすると既定のイメージを使います。Node.js、Python、git、C コンパイラが入っています。',
+    'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
+      'Web ターミナルは {node} ではなく、このサーバーでシェルを開きます。{node} のホストで次を実行してください：',
+    'The web terminal is off. On the host of this server, run:':
+      'Web ターミナルはオフです。このサーバーのホストで次を実行してください：',
+    'Set {setting} on the server to open the shell here.':
+      'ここでシェルを開くには、サーバーで {setting} を設定してください。',
+    'Back to sandboxes': 'サンドボックス一覧に戻る',
+    'Not created yet': '未作成',
+    'Close the terminal to stop or delete the sandbox.':
+      'サンドボックスを停止または削除するには、ターミナルを閉じてください。',
+    Digest: 'ダイジェスト',
+    'Dagu then keeps this sandbox until a person deletes it.':
+      'Dagu はこのサンドボックスを、人が削除するまで残すようになります。',
+    'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
+      '名前空間 {namespace} の DAG で、このフィールドを持つステップはこのサンドボックスで動きます。DAG に書くと、すべてのステップに適用されます。',
+    'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
+      'このフィールドを持つステップはこのサンドボックスで動きます。DAG に書くと、すべてのステップに適用されます。',
+    'No sandbox named {name}': '{name} という名前のサンドボックスはありません',
+    'This host has no sandbox of this name.':
+      'このホストに、この名前のサンドボックスはありません。',
+    'The namespace {namespace} has no sandbox of this name.':
+      '名前空間 {namespace} に、この名前のサンドボックスはありません。',
+    'The deleted namespace has no sandbox of this name.':
+      '削除された名前空間に、この名前のサンドボックスはありません。',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      'サンドボックスの名前は、小文字、数字、- の 1〜63 文字で、先頭は文字か数字です。',
+    'Create sandbox {name}': 'サンドボックス {name} を作成',
+    'Open the sandbox to sign in': 'サンドボックスを開いてサインイン',
   },
   de: {
     "Couldn't load the sandboxes": 'Die Sandboxes konnten nicht geladen werden',
@@ -165,6 +232,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       'Eine Person hat darin eine Shell geöffnet, die eine Anmeldung enthalten kann. Daher löscht Dagu sie nie von selbst.',
     Kept: 'Behalten',
+    Deleted: 'Gelöscht',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'Dieser Namespace existiert nicht mehr. Ein unter seinem Namen neu erstellter Namespace hat keine seiner Sandboxes.',
     'This host cannot run a sandbox':
       'Dieser Host kann keine Sandbox ausführen',
     'Each sandboxed step fails here until the host has what is missing.':
@@ -179,31 +249,51 @@ export const sandboxMessages = defineMessages({
       'Dies löscht ihre Dateien, mit den darin installierten Werkzeugen und Anmeldungen. Der nächste Schritt, der sie benennt, erstellt sie neu.',
     'This stops it and keeps its files. The next step that names it starts it again.':
       'Dies stoppt sie und behält ihre Dateien. Der nächste Schritt, der sie benennt, startet sie wieder.',
-    'Open a terminal in a sandbox': 'Terminal in einer Sandbox öffnen',
-    'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
-      'Eine Shell in der Sandbox, um sich umzusehen oder eine CLI anzumelden. Gibt es keine Sandbox dieses Namens, erstellt das Terminal eine mit den Standardwerten des Felds sandbox.',
+    'It belongs to the deleted namespace {namespace}.':
+      'Sie gehört zum gelöschten Namespace {namespace}.',
     '1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
       '1 bis 63 Kleinbuchstaben, Ziffern und -, beginnend mit einem Buchstaben oder einer Ziffer.',
-    'Image (optional)': 'Image (optional)',
-    'The image of a new sandbox. The terminal fails for a sandbox made from another image.':
-      'Das Image einer neuen Sandbox. Für eine Sandbox aus einem anderen Image schlägt das Terminal fehl.',
-    'The web terminal is off. Set {setting} on the server to open terminals.':
-      'Das Web-Terminal ist aus. Setzen Sie {setting} auf dem Server, um Terminals zu öffnen.',
     Sandbox: 'Sandbox',
     'A sandbox of the run': 'Eine Sandbox des Laufs',
     'Reached its memory limit': 'Speicherlimit erreicht',
     'Reached its disk limit': 'Datenträgerlimit erreicht',
     'Refused destinations ({count})': 'Abgelehnte Ziele ({count})',
-    'Open the sandbox terminal to sign in':
-      'Sandbox-Terminal zum Anmelden öffnen',
-    'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
-      'Shell in der Sandbox {name}. Dagu behält diese Sandbox, bis eine Person sie löscht.',
-    'Open a shell in this sandbox?': 'Eine Shell in dieser Sandbox öffnen?',
-    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
-      'Ein Link hat diese Seite geöffnet. Gibt es keine Sandbox dieses Namens, erstellt das Terminal eine.',
-    'Open shell': 'Shell öffnen',
-    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
-      'Das Terminal öffnet sich auf diesem Server, nicht auf {node}. Öffnen Sie die Oberfläche von {node} für ein Terminal in dessen Sandboxes.',
+    'New sandbox': 'Neue Sandbox',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
+      'Dagu erstellt die Sandbox und öffnet darin ein Terminal, in dem Sie Werkzeuge installieren oder eine CLI anmelden können. Dagu behält die Sandbox, bis eine Person sie löscht.',
+    'A sandbox of this name exists.':
+      'Eine Sandbox dieses Namens existiert bereits.',
+    'Open its page': 'Ihre Seite öffnen',
+    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
+      'Leer lassen für das Standard-Image mit Node.js, Python, git und einem C-Compiler.',
+    'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
+      'Das Web-Terminal öffnet Shells auf diesem Server, nicht auf {node}. Führen Sie auf dem Host von {node} aus:',
+    'The web terminal is off. On the host of this server, run:':
+      'Das Web-Terminal ist aus. Führen Sie auf dem Host dieses Servers aus:',
+    'Set {setting} on the server to open the shell here.':
+      'Setzen Sie {setting} auf dem Server, um die Shell hier zu öffnen.',
+    'Back to sandboxes': 'Zurück zu den Sandboxes',
+    'Not created yet': 'Noch nicht erstellt',
+    'Close the terminal to stop or delete the sandbox.':
+      'Schließen Sie das Terminal, um die Sandbox zu stoppen oder zu löschen.',
+    Digest: 'Digest',
+    'Dagu then keeps this sandbox until a person deletes it.':
+      'Dagu behält diese Sandbox dann, bis eine Person sie löscht.',
+    'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
+      'Ein Schritt eines DAG im Namespace {namespace} mit diesem Feld läuft in dieser Sandbox. Auf dem DAG gilt das Feld für jeden Schritt.',
+    'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
+      'Ein Schritt mit diesem Feld läuft in dieser Sandbox. Auf dem DAG gilt das Feld für jeden Schritt.',
+    'No sandbox named {name}': 'Keine Sandbox namens {name}',
+    'This host has no sandbox of this name.':
+      'Dieser Host hat keine Sandbox dieses Namens.',
+    'The namespace {namespace} has no sandbox of this name.':
+      'Der Namespace {namespace} hat keine Sandbox dieses Namens.',
+    'The deleted namespace has no sandbox of this name.':
+      'Der gelöschte Namespace hat keine Sandbox dieses Namens.',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      'Namen von Sandboxes haben 1 bis 63 Kleinbuchstaben, Ziffern und -, beginnend mit einem Buchstaben oder einer Ziffer.',
+    'Create sandbox {name}': 'Sandbox {name} erstellen',
+    'Open the sandbox to sign in': 'Sandbox zum Anmelden öffnen',
   },
   fr: {
     "Couldn't load the sandboxes": 'Impossible de charger les bacs à sable',
@@ -216,6 +306,9 @@ export const sandboxMessages = defineMessages({
     'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
       'Une personne y a ouvert un shell, qui peut contenir une connexion. Dagu ne le supprime donc jamais de lui-même.',
     Kept: 'Conservé',
+    Deleted: 'Supprimé',
+    'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
+      'Cet espace de noms n’existe plus. Un espace de noms recréé sous son nom n’a aucun de ses bacs à sable.',
     'This host cannot run a sandbox':
       'Cet hôte ne peut pas exécuter de bac à sable',
     'Each sandboxed step fails here until the host has what is missing.':
@@ -230,31 +323,49 @@ export const sandboxMessages = defineMessages({
       'Cela supprime ses fichiers, avec les outils installés et les connexions qu’il contient. La prochaine étape qui le nomme le recrée.',
     'This stops it and keeps its files. The next step that names it starts it again.':
       'Cela l’arrête et garde ses fichiers. La prochaine étape qui le nomme le redémarre.',
-    'Open a terminal in a sandbox': 'Ouvrir un terminal dans un bac à sable',
-    'A shell in the sandbox, to look around or to sign a CLI in. If there is no sandbox of the name, the terminal makes one with the defaults of the field sandbox.':
-      'Un shell dans le bac à sable, pour regarder ou connecter une CLI. S’il n’y a pas de bac à sable de ce nom, le terminal en crée un avec les valeurs par défaut du champ sandbox.',
+    'It belongs to the deleted namespace {namespace}.':
+      'Il appartient à l’espace de noms supprimé {namespace}.',
     '1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
       '1 à 63 lettres minuscules, chiffres et -, en commençant par une lettre ou un chiffre.',
-    'Image (optional)': 'Image (facultative)',
-    'The image of a new sandbox. The terminal fails for a sandbox made from another image.':
-      'L’image d’un nouveau bac à sable. Le terminal échoue pour un bac à sable créé à partir d’une autre image.',
-    'The web terminal is off. Set {setting} on the server to open terminals.':
-      'Le terminal web est désactivé. Définissez {setting} sur le serveur pour ouvrir des terminaux.',
     Sandbox: 'Bac à sable',
     'A sandbox of the run': 'Un bac à sable de l’exécution',
     'Reached its memory limit': 'Limite de mémoire atteinte',
     'Reached its disk limit': 'Limite de disque atteinte',
     'Refused destinations ({count})': 'Destinations refusées ({count})',
-    'Open the sandbox terminal to sign in':
-      'Ouvrir le terminal du bac à sable pour se connecter',
-    'Shell in the sandbox {name}. Dagu keeps this sandbox until a person deletes it.':
-      'Shell dans le bac à sable {name}. Dagu garde ce bac à sable jusqu’à ce qu’une personne le supprime.',
-    'Open a shell in this sandbox?':
-      'Ouvrir un shell dans ce bac à sable\u00a0?',
-    'A link opened this page. If there is no sandbox of this name, the terminal makes one.':
-      'Un lien a ouvert cette page. S’il n’y a pas de bac à sable de ce nom, le terminal en crée un.',
-    'Open shell': 'Ouvrir le shell',
-    'The terminal opens on this server, not on {node}. Open the UI of {node} for a terminal in its sandboxes.':
-      'Le terminal s’ouvre sur ce serveur, pas sur {node}. Ouvrez l’interface de {node} pour un terminal dans ses bacs à sable.',
+    'New sandbox': 'Nouveau bac à sable',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
+      'Dagu crée le bac à sable et y ouvre un terminal, où vous pouvez installer des outils ou connecter une CLI. Dagu le garde jusqu’à ce qu’une personne le supprime.',
+    'A sandbox of this name exists.': 'Un bac à sable de ce nom existe déjà.',
+    'Open its page': 'Ouvrir sa page',
+    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
+      'Laissez vide pour l’image par défaut, avec Node.js, Python, git et un compilateur C.',
+    'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
+      'Le terminal web ouvre des shells sur ce serveur, pas sur {node}. Sur l’hôte de {node}, exécutez\u00a0:',
+    'The web terminal is off. On the host of this server, run:':
+      'Le terminal web est désactivé. Sur l’hôte de ce serveur, exécutez\u00a0:',
+    'Set {setting} on the server to open the shell here.':
+      'Définissez {setting} sur le serveur pour ouvrir le shell ici.',
+    'Back to sandboxes': 'Retour aux bacs à sable',
+    'Not created yet': 'Pas encore créé',
+    'Close the terminal to stop or delete the sandbox.':
+      'Fermez le terminal pour arrêter ou supprimer le bac à sable.',
+    Digest: 'Empreinte',
+    'Dagu then keeps this sandbox until a person deletes it.':
+      'Dagu garde alors ce bac à sable jusqu’à ce qu’une personne le supprime.',
+    'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
+      'Une étape d’un DAG de l’espace de noms {namespace} avec ce champ s’exécute dans ce bac à sable. Sur le DAG, le champ vaut pour chaque étape.',
+    'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
+      'Une étape avec ce champ s’exécute dans ce bac à sable. Sur le DAG, le champ vaut pour chaque étape.',
+    'No sandbox named {name}': 'Aucun bac à sable nommé {name}',
+    'This host has no sandbox of this name.':
+      'Cet hôte n’a aucun bac à sable de ce nom.',
+    'The namespace {namespace} has no sandbox of this name.':
+      'L’espace de noms {namespace} n’a aucun bac à sable de ce nom.',
+    'The deleted namespace has no sandbox of this name.':
+      'L’espace de noms supprimé n’a aucun bac à sable de ce nom.',
+    'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.':
+      'Les noms des bacs à sable ont 1 à 63 lettres minuscules, chiffres et -, en commençant par une lettre ou un chiffre.',
+    'Create sandbox {name}': 'Créer le bac à sable {name}',
+    'Open the sandbox to sign in': 'Ouvrir le bac à sable pour se connecter',
   },
 });

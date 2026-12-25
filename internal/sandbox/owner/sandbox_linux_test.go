@@ -28,10 +28,17 @@ var (
 	// Dagu ended at it.
 	memoryKill = []string{"over its limit of 256MiB", "killed its largest process"}
 	memoryEnd  = []string{"over its limit of 256MiB"}
+	// readOnlyRefusal is in the error of a write to a read-only share,
+	// which is a read-only mount.
+	readOnlyRefusal = "Read-only file system"
 	// afterOwnerKill is what a file holds after a kill of the owner, which
 	// was "kept" at the last save and "changed" since: gVisor restores the
 	// last save.
 	afterOwnerKill = []string{"kept"}
+	// keepsEndedShares is true: a process keeps what it holds open of a
+	// share after the share ended, as gVisor keeps the files that it opened
+	// on the host.
+	keepsEndedShares = true
 )
 
 // awaitLimitEnd waits until the processes of the sandbox in dir, which ends
@@ -43,11 +50,37 @@ func awaitLimitEnd(t *testing.T, dir string) {
 		"the processes of the sandbox ended")
 }
 
-// plantShares puts a folder and a link to victim in the folder of shares,
-// at names that shares once had.
-func plantShares(t *testing.T, sb *owner.Sandbox, victim string) {
+// guestTests returns the build of these tests that runs as a program in a
+// sandbox: this one.
+func guestTests(t *testing.T) string {
 	t.Helper()
-	mustSh(t, sb, "mkdir /.dagu/shares/1 && ln -s "+victim+" /.dagu/shares/2")
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	return exe
+}
+
+// hostShares returns how many folders and files the host shares with the
+// sandbox in dir: the mounts in its folder of shares, in the mount
+// namespace of its owner.
+func hostShares(t *testing.T, dir string) int {
+	t.Helper()
+	var pids []int
+	for _, pid := range processes(owner.OwnerCommand) {
+		if opensIn(pid, dir) {
+			pids = append(pids, pid)
+		}
+	}
+	require.Len(t, pids, 1)
+	info, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pids[0]), "mountinfo"))
+	require.NoError(t, err)
+	shares := filepath.Join(dir, "sandbox", "run", "shares") + "/"
+	n := 0
+	for line := range strings.Lines(string(info)) {
+		if strings.HasPrefix(strings.Fields(line)[4], shares) {
+			n++
+		}
+	}
+	return n
 }
 
 // The cases of gVisor alone: a program of the host in the sandbox, its
@@ -96,7 +129,7 @@ func TestHostSockets(t *testing.T) {
 
 // TestSandboxSockets checks that a Unix socket and a named pipe that a
 // command makes in a shared folder work between the programs of the
-// sandbox, and do not appear on the host.
+// sandbox while a command uses the folder, and do not appear on the host.
 func TestSandboxSockets(t *testing.T) {
 	requireHost(t)
 	exe, err := os.Executable()
@@ -110,6 +143,9 @@ func TestSandboxSockets(t *testing.T) {
 	assert.Equal(t, "dial sandbox.sock\nsandbox", mustSh(t, sb, exe+" "+dialMode+" sandbox.sock", dir, exe))
 	require.NoError(t, <-served)
 
+	// A pipe of the sandbox lasts while a command uses its folder, here
+	// until the sandbox closes.
+	startSh(t, sb, "echo started; exec sleep 60", dir)
 	mustSh(t, sb, "mkfifo pipe", dir)
 	assert.NoFileExists(t, filepath.Join(dir, "pipe"), "the pipe of the sandbox is on the host")
 	assert.Equal(t, "through the pipe", mustSh(t, sb, "test -p pipe && (echo through the pipe > pipe &) && cat pipe", dir))
@@ -236,7 +272,7 @@ func TestFailedSaveDelete(t *testing.T) {
 	requireHost(t)
 	saveFile(t, "failed-save-delete")
 	failSave(t, "failed-save-delete")
-	require.NoError(t, owner.Delete(context.Background(), host, "default", "failed-save-delete"))
+	require.NoError(t, owner.Delete(context.Background(), host, defaultNamespace, "failed-save-delete"))
 
 	var log syncBuffer
 	req := named("failed-save-delete")
@@ -263,7 +299,7 @@ func TestFailedSaveStop(t *testing.T) {
 	require.NoError(t, os.WriteFile(saves, nil, 0o600))
 	require.NoError(t, sb.Close())
 
-	err := owner.Stop(context.Background(), host, "default", "failed-save-stop")
+	err := owner.Stop(context.Background(), host, defaultNamespace, "failed-save-stop")
 	require.ErrorContains(t, err, "the sandbox stopped, but Dagu could not save its files")
 	assert.Equal(t, owner.StateStopped, listed(t, "failed-save-stop").State)
 	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")

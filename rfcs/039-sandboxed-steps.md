@@ -201,7 +201,8 @@ YAML alone. One document cannot describe a name twice in different ways.
 ### Which sandbox a step gets
 
 - **With a name**, the sandbox of that name on the host that runs the step. All
-  DAGs of a namespace share its names.
+  DAGs of a namespace share its names. A namespace created again under the
+  name of a deleted one starts with none of its sandboxes.
 - **Without a name**, a sandbox of the DAG-run. Its steps with the same settings
   share it, and it is deleted when the run ends.
 
@@ -261,7 +262,8 @@ retries, artifacts, and later steps see the files as they do today. Steps that
 use one directory at the same time affect each other as they do on the host.
 
 - **Several directories.** A sandbox that runs gets the directory of each new
-  step, and does not restart.
+  step, and does not restart. A command sees the folders of its own step, while
+  it runs, and not those of another step.
 - **Excluded folders.** The sandbox has its own folder at that path, which it
   keeps. The host's stays as it is. The defaults hold programs built for one
   system, so a Mac and its Linux VM each keep theirs. Dagu makes an empty folder
@@ -291,7 +293,9 @@ sandbox's disk. That is the author's choice. `dagu validate` does not refuse it.
 
 Commands run as root in the sandbox, whatever user the image names, so that they
 can install packages and write the working directory. That root has no right on
-the host: there it is the Dagu user, or the user of the VM. Dagu tells CLIs that
+the host: there it is the Dagu user, or the user of the VM. It has the
+capabilities of root in a container, which do not let it undo what keeps the
+folders of each step from the others. Dagu tells CLIs that
 refuse to work as root that they are in a sandbox. The entrypoint is ignored.
 `registry_auths` gives the login for a private registry, and stays on the host.
 
@@ -545,16 +549,19 @@ dagu sandbox rm dev         # delete it; the next use makes it again
 first run. The commands need the rights of the Dagu user on that host.
 
 Most people use Dagu in a browser, often on a remote server. So the UI has a page
-Sandboxes with the same list and actions, and a terminal, built on Dagu's web
-terminal and its rules: off by default, for administrators, with an audit log. The
-details of a step show its sandbox, the image digest, the refused destinations, and
-the limits that it reached. When an agent failed in a named sandbox, they offer its
-terminal, to sign in.
+Sandboxes with the same list and actions, and a page for each sandbox with its
+terminal, built on Dagu's web terminal and its rules: off by default, for
+administrators, with an audit log. A person makes a sandbox in the UI as `shell`
+does, and its terminal opens at once; a visit or a link opens none. The details of
+a step show its sandbox, the image digest, the refused destinations, and the limits
+that it reached. When an agent failed in a named sandbox, they lead to the page of
+that sandbox, to sign in.
 
 The UI does not edit sandboxes, since the DAG describes them, and draws no live
-graphs of their use. The page reads the folder of each named sandbox when it opens
-and when the reader asks again, and does not poll. Their sizes come from what the
-last save or cleanup measured. The commands and the API use the same package.
+graphs of their use. The pages read the folder of each named sandbox when they
+open, when the reader asks again, and after a terminal, a stop, or a deletion, and
+do not poll. Their sizes come from what the last save or cleanup measured. The
+commands and the API use the same package.
 
 The owner of a sandbox writes in its folder whether the sandbox runs and which
 steps use it. The list trusts that file only while the owner holds its lock, so

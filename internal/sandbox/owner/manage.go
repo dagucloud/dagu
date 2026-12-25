@@ -26,11 +26,11 @@ var (
 	ErrNotFound = errors.New("the sandbox does not exist")
 )
 
-// Stop stops the named sandbox and keeps its files. It fails with ErrInUse
-// when a step or a shell uses the sandbox, or waits for it, as its owner
-// decides, so that no step that asks at the same moment loses it.
-func Stop(ctx context.Context, host Host, namespace, name string) error {
-	dir, err := namedPath(host, namespace, name)
+// Stop stops the sandbox name of ns and keeps its files. It fails with
+// ErrInUse when a step or a shell uses the sandbox, or waits for it, as its
+// owner decides, so that no step that asks at the same moment loses it.
+func Stop(ctx context.Context, host Host, ns Namespace, name string) error {
+	dir, err := namedPath(host, ns, name)
 	if err != nil {
 		return err
 	}
@@ -68,11 +68,12 @@ func Stop(ctx context.Context, host Host, namespace, name string) error {
 		dir, maxAttempts, filepath.Join(dir, logFile))
 }
 
-// Delete deletes the named sandbox with its files. It fails with ErrInUse
-// when a step or a shell uses the sandbox, or waits for it, as its owner
-// decides. A step that asks after the owner decided makes a new sandbox.
-func Delete(ctx context.Context, host Host, namespace, name string) error {
-	dir, err := namedPath(host, namespace, name)
+// Delete deletes the sandbox name of ns with its files. It fails with
+// ErrInUse when a step or a shell uses the sandbox, or waits for it, as its
+// owner decides. A step that asks after the owner decided makes a new
+// sandbox.
+func Delete(ctx context.Context, host Host, ns Namespace, name string) error {
+	dir, err := namedPath(host, ns, name)
 	if err != nil {
 		return err
 	}
