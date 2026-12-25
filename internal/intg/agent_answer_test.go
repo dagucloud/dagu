@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -38,13 +39,15 @@ type askingAgent struct {
 	streams  map[chan string]bool
 }
 
-func newAskingAgent(t *testing.T) (*askingAgent, *opencodehost.Host) {
+// newAskingAgent returns the server and the host that starts it, whose process writes
+// its ID to pidFile.
+func newAskingAgent(t *testing.T, pidFile string) (*askingAgent, *opencodehost.Host) {
 	t.Helper()
 	agent := &askingAgent{asked: map[string]string{}, replied: map[string]string{}, streams: map[chan string]bool{}}
 	server := httptest.NewServer(agent)
 	t.Cleanup(server.Close)
 	executable := filepath.Join(t.TempDir(), "opencode")
-	script := fmt.Sprintf("#!/bin/sh\necho 'opencode server listening on %s'\nexec sleep 600\n", server.URL)
+	script := fmt.Sprintf("#!/bin/sh\necho $$ > %s\necho 'opencode server listening on %s'\nexec sleep 600\n", test.PosixQuote(pidFile), server.URL)
 	require.NoError(t, os.WriteFile(executable, []byte(script), 0700)) //nolint:gosec // The host runs the script.
 	host := opencodehost.New(t.Context(), config.OpenCodeConfig{Executable: executable})
 	t.Cleanup(func() { _ = host.Close(t.Context()) })
@@ -155,12 +158,14 @@ func (a *askingAgent) stream(w http.ResponseWriter, r *http.Request) {
 
 // An agent goes on with its answer, or starts over, while another branch of the run
 // runs: in the run, and in a child run that waits. Each answer reaches its session
-// once.
+// once. A run whose OpenCode server was replaced cannot reach the new one, so it
+// takes the answer only once it waits.
 func TestAnswerAgentWhileRunning(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
 	}
-	agent, host := newAskingAgent(t)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	agent, host := newAskingAgent(t, pidFile)
 	server := test.SetupServer(t, test.WithCaptureLoggingOutput(), test.WithServerOptions(frontend.WithAPIOption(apiv1.WithOpenCodeHost(host))))
 	dir := decisionDir(t.TempDir())
 	defer dir.touch(t, "long")
@@ -179,6 +184,8 @@ steps:
     run: echo after_ask >> %[1]s/runs
   - id: call
     action: dag.run
+    parallel:
+      items: [first, second]
     with:
       dag: agent-child
 ---
@@ -192,7 +199,9 @@ steps:
 	run.await(t, ir.NodeWaiting, "ask", "call")
 	run.await(t, ir.NodeRunning, "long")
 
-	child := run.child(t, 0, "call")
+	child, late := run.child(t, 0, "call"), run.child(t, 1, "call")
+	run.awaitIn(t, late, ir.NodeWaiting, "ask")
+	run.awaitIn(t, child, ir.NodeWaiting, "ask")
 	session := func(childRunID string) *api.AgentSession {
 		_, nodes := run.read(t, childRunID)
 		return nodes["ask"].AgentSession
@@ -205,7 +214,7 @@ steps:
 		}
 		return run.server.Client().Post(url+"/steps/ask/"+action, body).ExpectStatus(want).Send(t).Body
 	}
-	sessions := map[string]string{}
+	sessions := map[string]string{late: *session(late).SessionId}
 	for _, id := range []string{"", child} {
 		first := session(id).SessionId
 		require.Contains(t, post(id, "agent-session/restart", nil, http.StatusOK), `"generation":2`)
@@ -226,9 +235,27 @@ steps:
 		require.Contains(t, answer(id, http.StatusOK), `"resumed":true`)
 		answer(id, http.StatusBadRequest)
 	}
-	run.await(t, ir.NodeSucceeded, "after_ask", "call")
+	run.await(t, ir.NodeSucceeded, "after_ask")
+	run.awaitIn(t, child, ir.NodeSucceeded, "after")
+
+	first, err := host.Ensure()
+	require.NoError(t, err)
+	pid, err := os.ReadFile(pidFile) //nolint:gosec // The test names the file.
+	require.NoError(t, err)
+	require.NoError(t, exec.Command("kill", strings.TrimSpace(string(pid))).Run()) //nolint:gosec // The process of the test's own host.
+	require.Eventually(t, func() bool {
+		replaced, err := host.Ensure()
+		return err == nil && replaced.InstanceID != first.InstanceID
+	}, 20*time.Second, 50*time.Millisecond)
+	require.Contains(t, post(late, "agent-session/restart", nil, http.StatusConflict), "is gone")
+	require.Contains(t, answer(late, http.StatusConflict), "is gone")
+	require.Equal(t, api.AgentSessionStateWaiting, session(late).State)
 	run.await(t, ir.NodeRunning, "long")
-	dir.requireRan(t, "after_ask", "after_child")
+	dir.touch(t, "long")
+	run.awaitEnd(t, ir.Waiting)
+	answer(late, http.StatusOK)
+	run.awaitEnd(t, ir.Succeeded)
+	dir.requireRan(t, "after_ask", "after_child", "after_child")
 	var want []string
 	for _, session := range sessions {
 		want = append(want, fmt.Sprintf("%[1]s: [[region of %[1]s]]", session))
@@ -237,7 +264,4 @@ steps:
 	got := slices.Clone(agent.answers)
 	agent.mu.Unlock()
 	require.ElementsMatch(t, want, got)
-
-	dir.touch(t, "long")
-	run.awaitEnd(t, ir.Succeeded)
 }
