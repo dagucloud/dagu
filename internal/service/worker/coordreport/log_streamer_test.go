@@ -291,6 +291,32 @@ func TestNewStepWriter(t *testing.T) {
 	assert.False(t, snapshot.StreamInitFailed)
 }
 
+// A step that runs again in the attempt continues its log. Another attempt has a log
+// of its own.
+func TestStepWriterContinuesLog(t *testing.T) {
+	t.Parallel()
+	stream := &mockStreamLogsClient{}
+	client := &logStreamerMockClient{
+		streamLogsFunc: func(context.Context) (coordinatorv1.CoordinatorService_StreamLogsClient, error) { return stream, nil },
+	}
+	streamer := coordreport.NewLogStreamer(client, "w", "r", "d", "a", ir.DAGRunRef{})
+	run := func(output string) {
+		writer := streamer.NewStepWriter(context.Background(), "step", runctx.StreamTypeStdout)
+		_, err := writer.Write([]byte(output))
+		require.NoError(t, err)
+		require.NoError(t, writer.Close())
+	}
+
+	run("first\n")
+	run("second\n")
+	chunks := stream.getSentChunks()
+	assert.Equal(t, "first\nsecond\n", replayPositionedLog(chunks, coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT))
+
+	streamer.SetAttemptID("b")
+	run("third\n")
+	assert.Equal(t, "third\n", replayPositionedLog(stream.getSentChunks()[len(chunks):], coordinatorv1.LogStreamType_LOG_STREAM_TYPE_STDOUT))
+}
+
 func TestWrite_SmallData(t *testing.T) {
 	t.Parallel()
 	mockStream := &mockStreamLogsClient{}

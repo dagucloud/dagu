@@ -377,7 +377,7 @@ func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
 }
 
 // A session of a child resumes the root, which takes the outcome of the child.
-// It is refused while the root runs on a worker, which takes no commands, except
+// It is refused while the root runs on a worker, which changes no child, except
 // that a root about to wait on the child gets a moment to. A child whose root
 // has ended resumes alone. All of it holds for a child on a worker too. A step
 // that has ended restarts only once neither its run nor the root runs.

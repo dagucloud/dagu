@@ -464,7 +464,8 @@ Each step ships alone and removes the code that it replaces.
      - A rejection ends a parked run at once and runs no handler, as before. In a
        running run, the other branches finish, and then `on_failure` and
        `on_exit` run.
-     - Agent DAGs and runs on a worker take decisions only when they wait.
+     - Agent DAGs take decisions only when they wait, and so do runs on a worker
+       until step 6.
    - **Child runs that wait while their root runs.** Decisions, holds, and
      releases.
      - The innermost running run above the child owns the change. It gets the
@@ -512,6 +513,11 @@ Each step ships alone and removes the code that it replaces.
    with a reason. It ships in five parts:
    - **The transport, with holds and releases** of steps of a root run on a worker.
    - **Retries, decisions, and messages** to a root run on a worker.
+     - A step can then run twice in one attempt, so the worker continues its log
+       on the coordinator.
+     - When a worker dies, whoever ends its run also answers and removes the
+       commands left in the control log. Their senders may be gone, and they can
+       hold the text of a message.
    - **Child runs that run on a worker.**
    - **Child runs that wait below a run on a worker,** also when one of the two is
      on another host. The owner cannot read or change such a child itself, since

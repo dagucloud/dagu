@@ -354,6 +354,51 @@ func TestHoldWaitingOnWorker(t *testing.T) {
 	}
 }
 
+// A message goes to a root run that runs on a worker, which an older worker refuses.
+// The restart of an agent session, which is on that worker, does not, and nothing goes
+// to a sub DAG-run there.
+func TestRunningOnWorker(t *testing.T) {
+	t.Parallel()
+	send := func(f *fixture, target chatstep.Target) error {
+		_, err := f.service.Send(t.Context(), target, "Ship it.", alice)
+		return err
+	}
+	restart := func(f *fixture, target chatstep.Target) error {
+		_, err := f.service.RestartAgent(t.Context(), target, "", alice)
+		return err
+	}
+	for name, tc := range map[string]struct {
+		inChild bool
+		act     func(*fixture, chatstep.Target) error
+		rings   bool
+	}{
+		"Message":        {act: send, rings: true},
+		"Restart":        {act: restart},
+		"MessageInChild": {act: send, inChild: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			target := chatstep.Target{Root: rootRef, Step: planStep}
+			if tc.inChild {
+				_, child := f.writeWaitingChild(t, chatNodes(nil))
+				child.Status, child.WorkerID = ir.Running, "worker-1"
+				f.write(t, childRef, rootRef, child)
+				target.SubDAGRunID = childRef.ID
+			} else {
+				status := f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+				status.Status, status.WorkerID = ir.Running, "worker-1"
+				f.write(t, rootRef, ir.DAGRunRef{}, status)
+			}
+			owner := &countingOwner{remoteOwner: remoteOwner{err: dagrun.ErrCommandUnsupported}}
+			f.service.Owner = owner
+
+			require.ErrorIs(t, tc.act(f, target), chatstep.ErrConflict)
+			assert.Equal(t, tc.rings, owner.rings > 0)
+		})
+	}
+}
+
 // A run parks when a message reaches it. The message is applied to the parked run,
 // once, unless another turn of the chat has run since the person sent it.
 func TestSendMeetsPark(t *testing.T) {
@@ -942,6 +987,17 @@ type remoteOwner struct {
 }
 
 func (o remoteOwner) RingRun(context.Context, *ir.DAGRunStatus, dagrun.Command) error { return o.err }
+
+// countingOwner counts the rings of a remoteOwner.
+type countingOwner struct {
+	remoteOwner
+	rings int
+}
+
+func (o *countingOwner) RingRun(ctx context.Context, status *ir.DAGRunStatus, cmd dagrun.Command) error {
+	o.rings++
+	return o.remoteOwner.RingRun(ctx, status, cmd)
+}
 
 type deadProcesses struct{}
 

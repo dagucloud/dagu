@@ -55,7 +55,8 @@ const (
 	refusedNoPath     = Refusal("A step of this child run cannot be retried on its own.")
 	refusedStepsEnded = Refusal("All steps of the run have ended, so they cannot be retried until the run itself ends.")
 	refusedOldOwner   = Refusal("An older version of Dagu started the run, so its steps can be retried once it ends.")
-	refusedRemote     = Refusal("The run is on a worker, so its steps can be retried once it ends.")
+	refusedOldWorker  = Refusal("The worker of the run or a coordinator runs an older version of Dagu, so its steps can be retried once it ends.")
+	refusedRemote     = Refusal("The child run or a run above it is on a worker, so its steps can be retried once the root run ends.")
 
 	refusedCall       = Refusal("While the root run is running, only a plain or parallel call can continue a child run that waits. Try again once the root run waits too.")
 	refusedRemoteCall = Refusal("The root run is on a worker, so a child run that waits can continue only once the root run waits too.")
@@ -145,6 +146,8 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 			return mgr.RingRun(ctx, owner.Status, cmd)
 		})
 		switch {
+		case errors.Is(err, dagrun.ErrCommandUnsupported) && dispatch.IsRemoteWorkerID(owner.Status.WorkerID):
+			return refusedOldWorker
 		case errors.Is(err, dagrun.ErrCommandUnsupported):
 			return refusedOldOwner
 		case errors.Is(err, dagrun.ErrStepsEnded):
@@ -515,7 +518,7 @@ func (v *runView) refusal(ctx context.Context, target dagrun.Target) Refusal {
 	switch {
 	case err != nil:
 		return ErrRetried
-	case dispatch.IsRemoteWorkerID(v.WorkerID):
+	case dispatch.IsRemoteWorkerID(v.WorkerID) && (target.InChild() || !v.Parent.Zero()):
 		return refusedRemote
 	case node.RetryQueued && target.InChild():
 		return refusal(dagrun.RefusedQueued, node.Step.Name)

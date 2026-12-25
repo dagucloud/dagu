@@ -301,15 +301,23 @@ func (store *Store) CompareAndSwapLatestAttemptStatus(
 		return nil, false, fmt.Errorf("encode status: %w", err)
 	}
 	var left []dagrun.Command
-	if req.Answer != nil && dagrun.StopEndsParked(status) {
+	readLeft := func() {
 		if left, err = attempt.ControlLog().Commands(); err != nil {
 			logger.Warn(ctx, "Failed to read commands of a parked dag-run", tag.RunID(dagRun.ID), tag.Error(err))
 		}
+	}
+	if req.Answer != nil && dagrun.StopEndsParked(status) {
+		readLeft()
 	}
 	answered := len(left) > 0 && req.Answer(status, left)
 	if !answered {
 		if err := req.Mutate(status); err != nil {
 			return nil, false, err
+		}
+		if req.Answer != nil && req.ExpectedStatus == ir.Running && status.Status != ir.Running {
+			// The run ends without its owner, as when its worker died.
+			readLeft()
+			req.Answer(status, left)
 		}
 	}
 	mutated, err := json.Marshal(status)

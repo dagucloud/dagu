@@ -178,13 +178,14 @@ func decisionRefusal(step string, refused *dagrun.RefusedError) error {
 }
 
 // TakesDecisions reports whether a step of a run with status can be decided, or
-// take a message, now or once the run has left its queue.
+// take a message, now or once the run has left its queue. A child run that runs on a
+// worker takes neither.
 func TakesDecisions(status *ir.DAGRunStatus) bool {
 	switch status.Status {
 	case ir.Waiting, ir.Queued, ir.NotStarted:
 		return true
 	case ir.Running:
-		return !dispatch.IsRemoteWorkerID(status.WorkerID) &&
+		return (status.Parent.Zero() || !dispatch.IsRemoteWorkerID(status.WorkerID)) &&
 			!slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Step.Name == ir.AgentStepName })
 	case ir.Failed, ir.Aborted, ir.Succeeded, ir.PartiallySucceeded, ir.Rejected:
 	}

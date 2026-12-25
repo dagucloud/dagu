@@ -30,6 +30,7 @@ func agentAction(name string) action {
 		audit:        name,
 		callerAudits: true,
 		awaits:       "an answer",
+		needsHost:    true,
 		outlivesRoot: true,
 		resume:       func(*ir.DAGRunStatus, *ir.Node) bool { return true },
 	}

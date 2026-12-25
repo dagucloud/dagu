@@ -208,13 +208,15 @@ describe('getManualActionState', () => {
       ],
     } as DAGRunDetails;
 
-    const state = getManualActionState({
-      status,
-      nodes: [humanTask],
-    } as DAGRunDetails);
+    const run = { status, nodes: [humanTask] } as DAGRunDetails;
+    const state = getManualActionState(run);
 
     expect(state.isWaiting).toBe(false);
     expect(state.takesDecisions).toBe(status === Status.Running);
+    const onWorker = { ...run, workerId: 'worker-1' };
+    expect(getManualActionState(onWorker)).toEqual(state);
+    const child = { ...onWorker, rootDAGRunId: 'root', dagRunId: 'child' };
+    expect(getManualActionState(child).takesDecisions).toBe(false);
     expect(state.hasHumanTaskWork).toBe(true);
     expect(getManualActionState(approvalOnly).hasHumanTaskWork).toBe(false);
   });
