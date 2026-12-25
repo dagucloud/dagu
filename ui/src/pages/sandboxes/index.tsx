@@ -31,10 +31,7 @@ import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useIsAdmin } from '@/contexts/AuthContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
-import {
-  useFollowAppBarRemoteNode,
-  useScopedRemoteNode,
-} from '@/contexts/RemoteNodeContext';
+import { useScopedRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useQuery } from '@/hooks/api';
 import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
@@ -68,7 +65,6 @@ export const FIRST_SANDBOX_YAML = `steps:
 export default function SandboxesPage(): React.ReactElement {
   const { t, ts } = useI18n();
   const appBar = React.useContext(AppBarContext);
-  useFollowAppBarRemoteNode();
   const remoteNode = useScopedRemoteNode();
   const createSandbox = useCreateSandbox();
   const { enabled: namespacesOn, namespace: selected } = useNamespaces();

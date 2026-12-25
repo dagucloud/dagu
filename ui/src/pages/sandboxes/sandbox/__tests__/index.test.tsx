@@ -5,6 +5,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import userEvent from '@/test/userEvent';
 import {
+  Link,
   MemoryRouter,
   Route,
   Routes,
@@ -13,22 +14,33 @@ import {
 } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
-import { SandboxState, UserRole, type components } from '@/api/v1/schema';
+import {
+  NamespaceState,
+  SandboxState,
+  UserRole,
+  type components,
+} from '@/api/v1/schema';
+import { NamespaceLinkGate } from '@/components/namespace/NamespaceLinkGate';
 import { NamespaceLinkSync } from '@/components/namespace/NamespaceLinkSync';
+import { RemoteNodeLinkGate } from '@/components/RemoteNodeLinkGate';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   NamespaceContext,
+  NamespaceProvider,
+  useRequestNamespace,
   type NamespaceContextValue,
 } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
+import { useNamespaceState } from '@/hooks/useNamespaceState';
 import { stringToBase64 } from '@/features/terminal/encoding';
 import SandboxesPage from '../..';
 import { createState } from '../../paths';
 import SandboxPage from '..';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn(), useClient: vi.fn() }));
+const showToast = vi.hoisted(() => vi.fn());
 vi.mock('@/components/ui/simple-toast', () => ({
-  useSimpleToast: () => ({ showToast: vi.fn() }),
+  useSimpleToast: () => ({ showToast }),
 }));
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
@@ -93,27 +105,71 @@ function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
   };
 }
 
+// A request of the API client or of useQuery, with the node it addresses.
+type NodeRequest = { params?: { query?: { remoteNode?: string } } };
+
+// The namespaces of the node of a request to /namespaces: a node without
+// an entry has them off, and answers 404.
+function namespacesAnswer(
+  namespaces: Record<string, string[]>,
+  request: NodeRequest | undefined
+) {
+  const names = namespaces[request?.params?.query?.remoteNode ?? ''];
+  if (!names) {
+    return { error: { message: 'not found' }, response: { status: 404 } };
+  }
+  return {
+    data: {
+      namespaces: names.map((name) => ({
+        name,
+        displayName: name,
+        createdAt: '2026-01-01T00:00:00Z',
+        state: NamespaceState.active,
+        role: UserRole.admin,
+      })),
+    },
+    response: { status: 200 },
+  };
+}
+
 // The sandboxes that the server lists, and the client that reads them and
 // stops and deletes them. A change of them shows once a page reads them
-// again with mutate, or puts what it read with mutate.
-function answer(sandboxes: Sandbox[]) {
+// again with mutate, or puts what it read with mutate. With node, only
+// that node lists them. The client also answers the namespaces of each
+// node, for the tree of the app.
+function answer(
+  sandboxes: Sandbox[],
+  {
+    node,
+    namespaces = { local: ['default', 'team'] },
+  }: { node?: string; namespaces?: Record<string, string[]> } = {}
+) {
   const server = { sandboxes, rerenders: new Set<() => void>() };
-  const read = () => ({ sandboxes: server.sandboxes });
+  const read = (request?: NodeRequest) => ({
+    sandboxes:
+      !node || request?.params?.query?.remoteNode === node
+        ? server.sandboxes
+        : [],
+  });
   const mutate = vi.fn(async (data?: { sandboxes: Sandbox[] }) => {
     if (data) server.sandboxes = data.sandboxes;
     for (const rerender of server.rerenders) rerender();
     return read();
   });
-  useQueryMock.mockImplementation((path: string) => {
+  useQueryMock.mockImplementation((path: string, request?: NodeRequest) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
     if (path !== '/sandboxes') {
       return { data: { missing: [] }, mutate: vi.fn() };
     }
     server.rerenders.add(rerender);
-    return { data: read(), mutate };
+    return { data: read(request), mutate };
   });
   const client = {
-    GET: vi.fn(async () => ({ data: read() })),
+    GET: vi.fn(async (path: string, request?: NodeRequest) =>
+      path === '/namespaces'
+        ? namespacesAnswer(namespaces, request)
+        : { data: read(request) }
+    ),
     POST: vi.fn(),
     DELETE: vi.fn(),
   };
@@ -166,6 +222,30 @@ function socketQuery(socket: Socket | undefined): string {
   return socket ? new URL(socket.url).search : '';
 }
 
+// Records each text that the page shows from now on, also one that a later
+// render replaces at once. The returned function stops and gives them.
+function recordShownTexts(): () => string {
+  const texts: string[] = [];
+  const record = (records: MutationRecord[]) => {
+    for (const item of records) {
+      if (item.oldValue !== null) texts.push(item.oldValue);
+      for (const node of item.addedNodes) texts.push(node.textContent ?? '');
+    }
+  };
+  const observer = new MutationObserver(record);
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    characterDataOldValue: true,
+  });
+  return () => {
+    record(observer.takeRecords());
+    observer.disconnect();
+    return texts.join('\n');
+  };
+}
+
 const namespacesOn = {
   enabled: true,
   namespace: 'default',
@@ -201,10 +281,10 @@ function renderPage(
       />
     </Routes>
   );
-  const tree = (node: string) => (
+  render(
     <MemoryRouter initialEntries={[entry]}>
       <AppBarContext.Provider
-        value={{ setTitle: vi.fn(), selectedRemoteNode: node } as never}
+        value={{ setTitle: vi.fn(), selectedRemoteNode: remoteNode } as never}
       >
         {namespaces ? (
           <NamespaceContext.Provider
@@ -218,9 +298,6 @@ function renderPage(
       </AppBarContext.Provider>
     </MemoryRouter>
   );
-  const view = render(tree(remoteNode));
-  // Picks another node in the app bar.
-  return { selectNode: (node: string) => view.rerender(tree(node)) };
 }
 
 // The node of the last read of the sandboxes.
@@ -237,44 +314,85 @@ function LocationProbe() {
   return <output aria-label="state">{JSON.stringify(location.state)}</output>;
 }
 
-// The routes of the app, which mount a page anew in another namespace, with
-// the selection of the namespace that a link names.
-function renderApp(entry: InitialEntry) {
+const NODES = ['local', 'edge-1', 'edge-2'];
+const setTitle = vi.fn();
+
+// The routes of the app, which mount a page anew in another namespace.
+function AppRoutes() {
+  const namespace = useRequestNamespace();
+  return (
+    <Routes key={namespace}>
+      <Route path="/sandboxes" element={<SandboxesPage />} />
+      <Route path="/sandboxes/:name" element={<SandboxPage />} />
+    </Routes>
+  );
+}
+
+function AddressProbe() {
+  const location = useLocation();
+  return (
+    <output aria-label="address">{`${location.pathname}${location.search}`}</output>
+  );
+}
+
+// The tree of the app: the node that the app bar selects, with a button
+// for each node that picks it, the namespaces that the app reads for that
+// node, the selection of the node and the namespace that a link names, and
+// the routes. With link, a link to it shows on every page.
+function renderApp(
+  entry: InitialEntry,
+  { node = 'local', link }: { node?: string; link?: string } = {}
+) {
   function App() {
-    const [namespace, setNamespace] = React.useState('default');
-    const value = {
-      ...namespacesOn,
-      loaded: true,
-      error: null,
-      namespace,
-      selectNamespace: setNamespace,
-      refresh: vi.fn(),
-    } as NamespaceContextValue;
+    const [selected, setSelected] = React.useState(node);
+    const namespaces = useNamespaceState({
+      enabled: true,
+      remoteNode: selected,
+      canFetch: true,
+    });
     return (
-      <NamespaceContext.Provider value={value}>
-        <NamespaceLinkSync />
-        <Routes key={namespace}>
-          <Route path="/sandboxes" element={<SandboxesPage />} />
-          <Route path="/sandboxes/:name" element={<SandboxPage />} />
-        </Routes>
-      </NamespaceContext.Provider>
+      <AppBarContext.Provider
+        value={
+          {
+            setTitle,
+            remoteNodes: NODES,
+            selectedRemoteNode: selected,
+            selectRemoteNode: setSelected,
+          } as never
+        }
+      >
+        <NamespaceProvider value={namespaces}>
+          <MemoryRouter initialEntries={[entry]}>
+            {NODES.map((item) => (
+              <button key={item} onClick={() => setSelected(item)}>
+                {`Pick ${item}`}
+              </button>
+            ))}
+            <output aria-label="node">{selected}</output>
+            <output aria-label="namespaces">
+              {namespaces.loaded ? 'loaded' : 'loading'}
+            </output>
+            {link && <Link to={link}>Follow the link</Link>}
+            <AddressProbe />
+            <NamespaceLinkSync />
+            <RemoteNodeLinkGate>
+              <NamespaceLinkGate>
+                <AppRoutes />
+              </NamespaceLinkGate>
+            </RemoteNodeLinkGate>
+          </MemoryRouter>
+        </NamespaceProvider>
+      </AppBarContext.Provider>
     );
   }
-  render(
-    <MemoryRouter initialEntries={[entry]}>
-      <AppBarContext.Provider
-        value={{ setTitle: vi.fn(), selectedRemoteNode: 'local' } as never}
-      >
-        <App />
-      </AppBarContext.Provider>
-    </MemoryRouter>
-  );
+  render(<App />);
 }
 
 describe('SandboxPage', () => {
   beforeEach(() => {
     useQueryMock.mockReset();
     useClientMock.mockReset();
+    showToast.mockReset();
     session.role = UserRole.admin;
     session.terminalEnabled = true;
   });
@@ -282,6 +400,8 @@ describe('SandboxPage', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    // The app keeps the namespace selected last.
+    localStorage.clear();
   });
 
   it('shows the sandbox, the YAML that uses it, and opens its terminal on a click', async () => {
@@ -488,26 +608,116 @@ describe('SandboxPage', () => {
     );
   });
 
-  // A link names the node of its sandbox, as from a run of this server
-  // while the app bar selects another node. Picking a node in the app bar
-  // after that is newer than the link.
-  it('shows the sandbox of the node that its address names', async () => {
-    answer([sandbox('dev')]);
-    const { selectNode } = renderPage('/sandboxes/dev?remoteNode=local', {
-      remoteNode: 'edge-1',
+  // A link names the node of its sandbox, as the one of a run of this
+  // server while the app bar selects another node, whose namespaces differ:
+  // it has none, or not the one of the sandbox. The namespaces of the page
+  // must be those of the node that the link names.
+  it.each<[string, Record<string, string[]>]>([
+    ['has no namespaces', {}],
+    ['lacks the namespace', { 'edge-1': ['default'] }],
+  ])(
+    'opens the sandbox that its address names while the node of the app bar %s',
+    async (_, edge) => {
+      answer(
+        [
+          sandbox('dev', { image: 'img-default' }),
+          sandbox('dev', { namespace: 'payments', image: 'img-payments' }),
+        ],
+        {
+          node: 'local',
+          namespaces: { local: ['default', 'payments'], ...edge },
+        }
+      );
+      const sockets = recordSockets();
+      renderApp('/sandboxes', {
+        node: 'edge-1',
+        link: '/sandboxes/dev?remoteNode=local&namespace=payments',
+      });
+      await waitFor(() =>
+        expect(
+          screen.getByRole('status', { name: 'namespaces' })
+        ).toHaveTextContent(/^loaded$/)
+      );
+
+      const shownTexts = recordShownTexts();
+      await userEvent.click(
+        screen.getByRole('link', { name: 'Follow the link' })
+      );
+
+      expect(await screen.findByText('img-payments')).toBeVisible();
+      expect(screen.getByRole('status', { name: 'node' })).toHaveTextContent(
+        'local'
+      );
+      // Not even for a moment does the page judge the link by the
+      // namespaces of the node selected before.
+      const shown = shownTexts();
+      expect(shown).not.toContain('img-default');
+      expect(shown).not.toContain('Namespace not found');
+      expect(showToast).not.toHaveBeenCalled();
+
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Open terminal' })
+      );
+      expect(sockets.map(socketQuery)).toEqual([
+        '?sandbox=dev&namespace=payments&image=img-payments',
+      ]);
+    }
+  );
+
+  // Back to sandboxes opens this list from the page that a link opened.
+  it('lists the sandboxes of the node that its address names', async () => {
+    answer([sandbox('dev'), sandbox('dev', { namespace: 'payments' })], {
+      node: 'local',
+      namespaces: { local: ['default', 'payments'] },
     });
+    renderApp('/sandboxes?remoteNode=local', { node: 'edge-1' });
 
-    expect(listedNode()).toBe('local');
-    expect(screen.getByRole('button', { name: 'Open terminal' })).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen
+          .getAllByRole('link', { name: 'dev' })
+          .map((link) => link.getAttribute('href'))
+      ).toEqual([
+        '/sandboxes/dev?remoteNode=local&namespace=default',
+        '/sandboxes/dev?remoteNode=local&namespace=payments',
+      ])
+    );
+    expect(screen.getByRole('status', { name: 'node' })).toHaveTextContent(
+      'local'
+    );
+  });
+
+  // A node picked in the app bar after the link is newer than the link.
+  it('follows the node that the person picks after a link', async () => {
+    answer([sandbox('dev')], { node: 'local' });
+    renderApp('/sandboxes/dev?remoteNode=local&namespace=default', {
+      node: 'edge-1',
+    });
     expect(
-      screen.getByRole('link', { name: 'Back to sandboxes' })
-    ).toHaveAttribute('href', '/sandboxes?remoteNode=local');
+      await screen.findByRole('button', { name: 'Open terminal' })
+    ).toBeVisible();
 
-    act(() => selectNode('edge-2'));
+    await userEvent.click(screen.getByRole('button', { name: 'Pick edge-2' }));
 
-    await waitFor(() => expect(listedNode()).toBe('edge-2'));
-    expect(screen.queryByRole('button', { name: 'Open terminal' })).toBeNull();
-    expect(screen.getByText('dagu sandbox shell dev')).toBeVisible();
+    expect(await screen.findByText('dagu sandbox shell dev')).toBeVisible();
+    expect(listedNode()).toBe('edge-2');
+    expect(screen.getByRole('status', { name: 'address' })).toHaveTextContent(
+      /^\/sandboxes\/dev\?namespace=default$/
+    );
+  });
+
+  // The sandbox of the same name on the selected node is another sandbox.
+  it('reads the node of its address when the app bar does not offer it', async () => {
+    answer([sandbox('dev')], { node: 'local' });
+    renderApp('/sandboxes/dev?remoteNode=edge-9', { node: 'local' });
+
+    expect(
+      await screen.findByRole('heading', { name: 'No sandbox named dev' })
+    ).toBeVisible();
+    expect(listedNode()).toBe('edge-9');
+    expect(screen.getByRole('status', { name: 'node' })).toHaveTextContent(
+      'local'
+    );
   });
 
   // A step may make the sandbox while the person fills in the dialog.

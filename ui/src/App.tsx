@@ -37,6 +37,7 @@ import {
 } from './contexts/NamespaceContext';
 import { NamespaceLinkGate } from './components/namespace/NamespaceLinkGate';
 import { NamespaceLinkSync } from './components/namespace/NamespaceLinkSync';
+import { RemoteNodeLinkGate } from './components/RemoteNodeLinkGate';
 import {
   AuthProvider,
   useCanAccessGitSync,
@@ -626,7 +627,9 @@ function LazyRoutes({
     <LazyRouteErrorBoundary>
       <React.Suspense fallback={<RouteFallback />}>
         <div className="contents" inert={overlay?.isOpen || undefined}>
-          <NamespaceLinkGate location={shown}>{routes}</NamespaceLinkGate>
+          <RemoteNodeLinkGate>
+            <NamespaceLinkGate location={shown}>{routes}</NamespaceLinkGate>
+          </RemoteNodeLinkGate>
         </div>
       </React.Suspense>
     </LazyRouteErrorBoundary>

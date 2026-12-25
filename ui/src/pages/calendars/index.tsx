@@ -15,12 +15,12 @@ import {
 import { InlineLoadError } from '@/components/PageStates';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useCanWriteCalendars } from '@/contexts/AuthContext';
-import {
-  useFollowAppBarRemoteNode,
-  useScopedRemoteNode,
-} from '@/contexts/RemoteNodeContext';
+import { useScopedRemoteNode } from '@/contexts/RemoteNodeContext';
 import { NewCalendarDialog } from '@/features/calendars/components/NewCalendarDialog';
-import { calendarPath } from '@/features/calendars/navigation';
+import {
+  calendarPath,
+  useFollowAppBarRemoteNode,
+} from '@/features/calendars/navigation';
 import { useQuery } from '@/hooks/api';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { I18nText } from '@/i18n/I18nText';

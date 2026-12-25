@@ -1,7 +1,31 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { AppBarContext } from '@/contexts/AppBarContext';
 import { NAMESPACE_PARAM } from '@/lib/namespace';
+import { useContext, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
+
+/**
+ * Drops the remote node a link named once the user picks another node in
+ * the app bar, so the newer choice decides which node the page works on.
+ */
+export function useFollowAppBarRemoteNode(): void {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selected = useContext(AppBarContext).selectedRemoteNode;
+  const previous = useRef(selected);
+  useEffect(() => {
+    if (previous.current === selected) {
+      return;
+    }
+    previous.current = selected;
+    if (searchParams.has('remoteNode')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('remoteNode');
+      setSearchParams(next, { replace: true });
+    }
+  }, [selected, searchParams, setSearchParams]);
+}
 
 /** The page of a calendar on remoteNode. */
 export function calendarPath(name: string, remoteNode: string): string {

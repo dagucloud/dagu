@@ -29,10 +29,7 @@ import RelativeTime from '@/components/ui/relative-time';
 import Title from '@/components/ui/title';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { useNamespaces } from '@/contexts/NamespaceContext';
-import {
-  useFollowAppBarRemoteNode,
-  useScopedRemoteNode,
-} from '@/contexts/RemoteNodeContext';
+import { useScopedRemoteNode } from '@/contexts/RemoteNodeContext';
 import {
   type TerminalEnding,
   WebTerminal,
@@ -92,7 +89,6 @@ type TerminalSession = { id: number; image: string; ended: boolean };
 export default function SandboxPage(): React.ReactElement {
   const { name = '' } = useParams();
   const [searchParams] = useSearchParams();
-  useFollowAppBarRemoteNode();
   const remoteNode = useScopedRemoteNode();
   const { enabled: namespacesOn, namespace: selected } = useNamespaces();
   const deletedNamespaceId = searchParams.get(DELETED_NAMESPACE_PARAM) ?? '';
