@@ -1551,6 +1551,7 @@ func (s *dagBuildState) validateResult() {
 		if !s.ctx.opts.Has(buildFlagBaseDefinition) {
 			s.errs = append(s.errs, validateForeachIdentities(s.result)...)
 			s.errs = append(s.errs, validateS3Identities(s.result)...)
+			s.errs = append(s.errs, validateSSHBastion(s.result)...)
 		}
 		s.errs = append(s.errs, validateToolInputSecrets(s.result)...)
 		s.errs = append(s.errs, validateCLIMCPSecrets(s.result)...)

@@ -1441,7 +1441,7 @@ message ResolvedNode {
   string inventory_id = 3;
   string inventory_name = 4;
   string host = 5;
-  int32 port = 6;
+  int64 port = 6;               // Up to 4294967294 for a vsock host
   string user = 7;
   string key_path = 8;
   string key_secret = 9;

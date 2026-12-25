@@ -236,7 +236,7 @@ func resolvedNodesToProto(nodes []inventory.ResolvedNode) []*coordinatorv1.Resol
 			InventoryId:      node.InventoryID,
 			InventoryName:    node.InventoryName,
 			Host:             node.Host,
-			Port:             int32(node.Port), //nolint:gosec // inventory ports are 1 to 65535
+			Port:             int64(node.Port),
 			User:             node.User,
 			KeyPath:          node.Auth.Key,
 			KeySecret:        node.Auth.KeySecret,

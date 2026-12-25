@@ -15371,7 +15371,7 @@ type ResolvedNode struct {
 	InventoryId      string                 `protobuf:"bytes,3,opt,name=inventory_id,json=inventoryId,proto3" json:"inventory_id,omitempty"`
 	InventoryName    string                 `protobuf:"bytes,4,opt,name=inventory_name,json=inventoryName,proto3" json:"inventory_name,omitempty"`
 	Host             string                 `protobuf:"bytes,5,opt,name=host,proto3" json:"host,omitempty"`
-	Port             int32                  `protobuf:"varint,6,opt,name=port,proto3" json:"port,omitempty"`
+	Port             int64                  `protobuf:"varint,6,opt,name=port,proto3" json:"port,omitempty"` // Up to 4294967294 for a vsock host
 	User             string                 `protobuf:"bytes,7,opt,name=user,proto3" json:"user,omitempty"`
 	KeyPath          string                 `protobuf:"bytes,8,opt,name=key_path,json=keyPath,proto3" json:"key_path,omitempty"`
 	KeySecret        string                 `protobuf:"bytes,9,opt,name=key_secret,json=keySecret,proto3" json:"key_secret,omitempty"`
@@ -15449,7 +15449,7 @@ func (x *ResolvedNode) GetHost() string {
 	return ""
 }
 
-func (x *ResolvedNode) GetPort() int32 {
+func (x *ResolvedNode) GetPort() int64 {
 	if x != nil {
 		return x.Port
 	}
@@ -15567,7 +15567,7 @@ func (x *ResolvedNode) SetHost(v string) {
 	x.Host = v
 }
 
-func (x *ResolvedNode) SetPort(v int32) {
+func (x *ResolvedNode) SetPort(v int64) {
 	x.Port = v
 }
 
@@ -15631,7 +15631,7 @@ type ResolvedNode_builder struct {
 	InventoryId      string
 	InventoryName    string
 	Host             string
-	Port             int32
+	Port             int64
 	User             string
 	KeyPath          string
 	KeySecret        string
@@ -20245,7 +20245,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\finventory_id\x18\x03 \x01(\tR\vinventoryId\x12%\n" +
 	"\x0einventory_name\x18\x04 \x01(\tR\rinventoryName\x12\x12\n" +
 	"\x04host\x18\x05 \x01(\tR\x04host\x12\x12\n" +
-	"\x04port\x18\x06 \x01(\x05R\x04port\x12\x12\n" +
+	"\x04port\x18\x06 \x01(\x03R\x04port\x12\x12\n" +
 	"\x04user\x18\a \x01(\tR\x04user\x12\x19\n" +
 	"\bkey_path\x18\b \x01(\tR\akeyPath\x12\x1d\n" +
 	"\n" +
