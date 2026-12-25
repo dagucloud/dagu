@@ -235,7 +235,7 @@ func startOwner(stdin io.Reader) (*owner, error) {
 	if err := json.NewDecoder(stdin).Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("read the configuration of the owner: %w", err)
 	}
-	k, err := newKind()
+	k, err := newKind(cfg.Host)
 	if err != nil {
 		return nil, err
 	}

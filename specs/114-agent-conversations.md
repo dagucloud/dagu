@@ -107,6 +107,8 @@ Rules:
 - A message is stored in the step's status before the run resumes. The step
   becomes `not started` until the resumed run starts its turn, which
   answers the message. That turn's success leaves the step `waiting` again.
+  The run also resumes when the process that stored the message dies before
+  the run does ([Interrupted resume](#interrupted-resume)).
 - While the run still runs other steps, it takes a message and the end of a
   chat itself, at once. The turn, or the steps after the chat, run beside those
   steps, within the limits of the run.
@@ -116,8 +118,6 @@ Rules:
 - A run on a worker and an agent DAG take a message and the end of a chat only
   once they wait. A queued run refuses them when it neither runs nor waits
   within seven seconds.
-  The run also resumes when the process that stored the message dies before
-  the run does ([Interrupted resume](#interrupted-resume)).
 - A message to a step of a sub DAG-run resumes the sub DAG-run with the runs
   that wait on it ([Chat steps in sub DAG-runs](#chat-steps-in-sub-dag-runs)).
 - Ending the chat succeeds the step with the outputs of its last turn, and

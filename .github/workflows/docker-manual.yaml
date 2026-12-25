@@ -80,8 +80,11 @@ jobs:
             Dockerfile
             Dockerfile.dev
             Dockerfile.alpine
+            scripts/packaging/image-dagu.sh
           sparse-checkout-cone-mode: false
 
+      # The Dockerfiles build dagu with image-dagu.sh, which an older tag
+      # lacks.
       - name: Use workflow Dockerfiles
         if: ${{ startsWith(inputs.ref, 'v') || startsWith(inputs.ref, 'refs/tags/') }}
         run: |
@@ -89,6 +92,8 @@ jobs:
           cp .workflow-dockerfiles/Dockerfile .
           cp .workflow-dockerfiles/Dockerfile.dev .
           cp .workflow-dockerfiles/Dockerfile.alpine .
+          mkdir -p scripts/packaging
+          cp .workflow-dockerfiles/scripts/packaging/image-dagu.sh scripts/packaging/
           rm -rf .workflow-dockerfiles
 
       - name: Set up QEMU

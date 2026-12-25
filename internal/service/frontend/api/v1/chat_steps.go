@@ -183,7 +183,7 @@ func chatActionError(err error) error {
 	case errors.Is(err, queue.ErrNoScheduler):
 		return &Error{HTTPStatus: http.StatusServiceUnavailable, Code: api.ErrorCodeInternalError,
 			Message: "Nothing was saved: no scheduler is running to resume the DAG-run. Start one and try again."}
-	case errors.Is(err, chatstep.ErrConflict), errors.Is(err, dagrun.ErrChatNotWaiting):
+	case errors.Is(err, chatstep.ErrConflict):
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}
 	case errors.Is(err, dagrun.ErrNotChatStep), errors.Is(err, dagrun.ErrInvalidChatMessage):
 		return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: err.Error()}

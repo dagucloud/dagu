@@ -14,9 +14,10 @@ import (
 )
 
 // Check returns a *sandbox.HostError that lists what this Mac lacks to
-// start a sandbox with the programs p, or nil. Dagu needs a later macOS than
-// the helper does, so a Mac that runs Dagu has a macOS that runs the VM.
-func Check(p Programs) error {
+// start a sandbox with the programs p, or nil. fix says how to get the
+// programs when they fail. Dagu needs a later macOS than the helper does, so
+// a Mac that runs Dagu has a macOS that runs the VM.
+func Check(p Programs, fix string) error {
 	if runtime.GOARCH != "arm64" {
 		need := sandbox.Need{
 			What: "This Mac has an Intel CPU. Sandboxes run on Macs with Apple silicon.",
@@ -38,7 +39,7 @@ func Check(p Programs) error {
 		})
 	}
 	if err := p.Verify(); err != nil {
-		missing = append(missing, sandbox.Need{What: err.Error(), Fix: "Install the programs beside dagu, or build them with: make sandbox"})
+		missing = append(missing, sandbox.Need{What: err.Error(), Fix: fix})
 	}
 	if len(missing) > 0 {
 		return &sandbox.HostError{Missing: missing}

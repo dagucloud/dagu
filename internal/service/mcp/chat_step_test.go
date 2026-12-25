@@ -342,6 +342,52 @@ func TestSendMessageWait(t *testing.T) {
 	}}, steps[1]["chat"])
 }
 
+// The wait after a message to a run that goes on with another step ends with the
+// turn, and returns its reply.
+func TestSendMessageWaitWhileRunning(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixture := newChatFixture(t)
+	fixture.svc.watchPollInterval = 5 * time.Millisecond
+	attempt, err := fixture.runs.FindAttempt(ctx, ir.NewDAGRunRef(decisionDAGName, decisionDAGRunID))
+	require.NoError(t, err)
+	status, err := attempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	plan, fix := status.Nodes[0], status.Nodes[1]
+	status.Status, status.FinishedAt = ir.Running, ""
+	// A run on a worker needs no process here.
+	status.WorkerID = "worker-1"
+	plan.Status, fix.Status = ir.NodeRunning, ir.NodeRunning
+	require.NoError(t, attempt.Write(ctx, *status))
+
+	output := map[string]any{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fixture.svc.waitForRun(ctx, executeInput{
+			Action: executeActionSendMessage, Name: decisionDAGName, StepName: "plan", WaitTimeoutSeconds: 10,
+		}, decisionDAGRunID, output)
+	}()
+	plan.Status = ir.NodeWaiting
+	require.NoError(t, attempt.Write(ctx, *status))
+	<-done
+
+	require.EqualValues(t, ir.Running, output["status"])
+	require.Equal(t, false, output["completed"])
+	run, ok := output["run"].(map[string]any)
+	require.True(t, ok, output)
+	steps, ok := run["steps"].([]map[string]any)
+	require.True(t, ok)
+	chat, ok := steps[0]["chat"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "message", chat["waitingFor"])
+	messages, ok := chat["messages"].([]map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "Plan B.", messages[len(messages)-1]["content"])
+}
+
 // A run whose message waits for a worker is at a checkpoint only when a step of
 // it waits for a person: the wait goes on otherwise. Each answer names the
 // worker. A step that calls a sub DAG-run may wait for the worker itself.

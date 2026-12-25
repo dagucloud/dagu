@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/gvisor"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
@@ -196,6 +197,61 @@ func TestKillRunsc(t *testing.T) {
 	assert.Equal(t, "saved", mustSh(t, sb, "cat /root/file"))
 	assert.Contains(t, log.String(),
 		"The sandbox has the files that it kept, which may lack changes that steps made to them: the sandbox ended")
+}
+
+// TestUpgradedPrograms checks that the owner of a sandbox keeps the
+// programs of its release while an upgrade replaces them beside dagu, and
+// removes the folder that held them: it starts the sandbox again with them
+// after a kill of runsc, and saves it with them. A later step of this
+// process refuses the new programs.
+func TestUpgradedPrograms(t *testing.T) {
+	requireHost(t)
+	dir := namedDir("upgraded")
+	req := named("upgraded")
+	sb := open(t, req)
+	mustSh(t, sb, "echo started")
+	upgradePrograms(t)
+
+	runsc := processes(filepath.Join(dir, "sandbox"), " run --bundle ")
+	require.Len(t, runsc, 1)
+	kill9(t, runsc[0])
+	// The owner starts the sandbox again for the next command once it saw
+	// the end, which it then records.
+	eventually(t, 10*time.Second, func() bool { return listed(t, "upgraded").State == owner.StateStopped },
+		"the owner saw the end of the sandbox")
+	mustSh(t, sb, "echo kept > /root/file")
+	closeAndSave(t, sb, dir)
+	eventually(t, testIdle+time.Minute, func() bool { return len(owners(dir)) == 0 },
+		"the owner of an idle sandbox ended")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	_, err := owner.Open(ctx, host, req)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "this host cannot start a sandbox:\n- dagu runs sandboxes only with the programs of its own release")
+}
+
+// upgradePrograms moves the folder of programs beside the test binary away,
+// as an upgrade that removes the folder of the release before does, and
+// puts a folder of programs of another release in its place, until the
+// test ends.
+func upgradePrograms(t *testing.T) {
+	t.Helper()
+	programs, err := gvisor.FindPrograms()
+	require.NoError(t, err)
+	files, err := gvisor.Files()
+	require.NoError(t, err)
+	kept := programs.Dir + ".kept"
+	require.NoError(t, os.Rename(programs.Dir, kept))
+	t.Cleanup(func() {
+		assert.NoError(t, os.RemoveAll(programs.Dir))
+		assert.NoError(t, os.Rename(kept, programs.Dir))
+	})
+	for _, f := range files {
+		path := filepath.Join(programs.Dir, filepath.FromSlash(f.Path))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		require.NoError(t, os.WriteFile(path, []byte("another release"), 0o700)) //nolint:gosec // a program of the test
+	}
 }
 
 // TestDamagedSave checks that a sandbox whose kept files are not as Dagu

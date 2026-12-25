@@ -423,16 +423,18 @@ sandbox-vm: sandbox-vm-helper sandbox-init
 		-mke2fs ${SANDBOX_VM_DIR}/mke2fs -o ${SANDBOX_DIR}/vm-initrd
 
 # sandbox-vm-helper builds the helper that starts the VM of a sandbox, signed
-# ad hoc with the entitlement that the Virtualization framework requires.
+# with the entitlement that the Virtualization framework requires, by the
+# identity APPLE_SIGNING_IDENTITY, as a release is, or else ad hoc.
 SANDBOX_VM_HELPER_BUILD=swift build -c release --package-path internal/sandbox/vm/helper \
 	--scratch-path ${LOCAL_DIR}/sandbox-vm-helper
+SANDBOX_VM_HELPER_SIGN=$(if $(APPLE_SIGNING_IDENTITY),--sign "$(APPLE_SIGNING_IDENTITY)" --timestamp,--sign -)
 .PHONY: sandbox-vm-helper
 sandbox-vm-helper:
 	@printf '%b\n' "${COLOR_GREEN}Building the helper of sandbox VMs...${COLOR_RESET}"
 	@mkdir -p ${SANDBOX_DIR}
 	@${SANDBOX_VM_HELPER_BUILD}
 	@cp "$$(${SANDBOX_VM_HELPER_BUILD} --show-bin-path)/dagu-sandbox-vm" ${SANDBOX_DIR}/dagu-sandbox-vm
-	@codesign --force --sign - --options runtime \
+	@codesign --force ${SANDBOX_VM_HELPER_SIGN} --options runtime \
 		--entitlements internal/sandbox/vm/helper/entitlements.plist ${SANDBOX_DIR}/dagu-sandbox-vm
 
 # bin-e2e builds the go application for browser E2E tests.

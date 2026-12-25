@@ -24,6 +24,7 @@ import (
 	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
+	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -58,6 +59,7 @@ func TestDeadChatProcess(t *testing.T) {
 			dead := &deadResumer{reached: make(chan struct{}), exit: make(chan struct{})}
 			service := &chatstep.Service{
 				DAGRunRepository: f.dagRunRepository, ProcRepository: runProcesses{f.procRepository}, Watches: f.dagRunRepository.ResumeWatches(), Resumer: dead,
+				Owner: new(runtimepkg.NewManager(f.dagRunRepository, nil, &config.Config{})),
 			}
 			acted := make(chan error, 1)
 			go func() {

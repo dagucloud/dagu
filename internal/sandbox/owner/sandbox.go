@@ -149,7 +149,7 @@ func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 
 // open opens the sandbox of req, for a shell with shell.
 func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, error) {
-	k, err := newKind()
+	k, err := newKind(host.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -388,10 +388,10 @@ func EndRun(ctx context.Context, host Host, ns Namespace, run ir.DAGRunRef, atte
 	})
 }
 
-// Check returns what this host lacks to start a sandbox, and how to add
-// it, or nil.
-func Check() error {
-	k, err := newKind()
+// Check returns what host lacks to start a sandbox, and how to add it, or
+// nil.
+func Check(host Host) error {
+	k, err := newKind(host.Dir)
 	if err != nil {
 		return err
 	}

@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/service/healthcheck"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
@@ -198,7 +199,8 @@ func runWorker(ctx *Context, _ []string) error {
 	// start a sandbox. Sandboxes run on Linux and macOS alone, so a worker on
 	// another system takes no such run and says nothing of it.
 	if ctx.Config.SandboxEnabled && (goruntime.GOOS == "linux" || goruntime.GOOS == "darwin") {
-		w.SetSandboxCheck(owner.Check)
+		host := sandboxstep.HostOf(ctx.Config)
+		w.SetSandboxCheck(func() error { return owner.Check(host) })
 	}
 
 	logger.Info(ctx, "Starting worker", tag.WorkerID(workerID), tag.MaxConcurrency(maxActiveRuns), slog.Any("labels", labels))

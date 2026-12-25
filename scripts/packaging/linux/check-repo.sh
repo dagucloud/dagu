@@ -50,10 +50,12 @@ outside() {
 }
 
 # Builds the dagu .deb and .rpm with the nfpms block of .goreleaser.yaml, for
-# linux/amd64 alone and around a stub program and stub notices.
+# linux/amd64 alone and around a stub program and stub notices, with the
+# programs of sandboxes that a release ships.
 build_dagu() {
 	local out=$1 stub="$work/stub"
 	mkdir -p "$stub" "$out"
+	sh scripts/packaging/sandbox-programs.sh .local/sandbox linux_amd64
 	printf 'module stub\n\ngo 1.21\n' >"$stub/go.mod"
 	printf 'package main\n\nfunc main() {}\n' >"$stub/main.go"
 	STUB="$stub" DIST="$work/dist" VERSION="$STABLE" yq '
@@ -130,6 +132,17 @@ installed_version() {
 	echo "$1 $got is installed"
 }
 
+# Checks that the dagu package installed the programs of sandboxes, which
+# the account of its service runs.
+installed_programs() {
+	local program
+	for program in runsc gvisor-bin/gvisor_sentry gvisor-bin/gvisor-sentry-prewarmer init; do
+		su -s /bin/sh -c "test -x /usr/lib/dagu/dagu-sandbox/$program" dagu ||
+			fail "the dagu account cannot run /usr/lib/dagu/dagu-sandbox/$program"
+	done
+	echo "the programs of sandboxes are installed"
+}
+
 # Adds the suite $1 with the repository key. apt refuses a suite whose
 # signature does not verify with it.
 add_suite() {
@@ -149,6 +162,7 @@ inside_apt() {
 	apt-get install -y -qq --no-install-recommends dagu dagu-desktop
 	installed_version dagu "$STABLE"
 	installed_version dagu-desktop "$STABLE"
+	installed_programs
 
 	add_suite preview
 	apt-get install -y -qq --only-upgrade dagu-desktop
@@ -165,6 +179,7 @@ inside_dnf() {
 	dnf install -y --setopt=install_weak_deps=False dagu dagu-desktop
 	installed_version dagu "$STABLE"
 	installed_version dagu-desktop "$STABLE"
+	installed_programs
 
 	dnf upgrade -y -q --enablerepo=dagu-preview dagu-desktop
 	installed_version dagu-desktop "$PREVIEW"

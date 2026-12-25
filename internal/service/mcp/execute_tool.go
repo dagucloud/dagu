@@ -494,8 +494,9 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 }
 
 // waitForRun polls the identified run until it reaches a terminal state, stops
-// at a waiting checkpoint, or the requested timeout elapses, records the
-// outcome in output, and returns the result message. Poll errors end the wait
+// at a waiting checkpoint, has ended the turn that answers the message of input, or
+// the requested timeout elapses, records the outcome in output, and returns the
+// result message. Poll errors end the wait
 // but never fail the already successful execute action.
 func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
 	timeoutSeconds := input.WaitTimeoutSeconds
@@ -542,7 +543,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 			// checkpoint only once it has finished.
 			terminal := isTerminalStatus(int(run.Status))
 			waiting := ir.Status(run.Status).IsWaiting() && isSetTimestamp(run.FinishedAt) && hasWaitingStep(run, workerText != "")
-			if terminal || waiting {
+			if terminal || waiting || turnEnded(run, messagedStep) {
 				details, normalizeErr := svc.runDetails(waitCtx, result, addr, messagedStep)
 				if normalizeErr != nil {
 					output["waitError"] = normalizeErr.Error()
@@ -555,6 +556,9 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 						workerText = svc.recordSubRunWait(ctx, input, dagRunID, output)
 					}
 					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details." + workerText
+				}
+				if !terminal {
+					return "Dagu execute action completed. The turn of step " + messagedStep + " has ended, and the run goes on; the reply is in the run details."
 				}
 				return "Dagu execute action completed. The run finished with status " + string(run.StatusLabel) + "."
 			}
@@ -574,6 +578,15 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 	}
 	return "Dagu execute action completed. The run did not reach a terminal state within " +
 		strconv.Itoa(timeoutSeconds) + "s; poll the " + uriField + " resource for completion." + workerText
+}
+
+// turnEnded reports whether the turn that answers a message to stepName has ended.
+// An accepted message leaves the step not started until that turn runs.
+func turnEnded(run daguapi.DAGRunDetails, stepName string) bool {
+	return slices.ContainsFunc(run.Nodes, func(node daguapi.Node) bool {
+		status := ir.NodeStatus(node.Status)
+		return node.Step.Name == stepName && (status == ir.NodeWaiting || status.IsDone())
+	})
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual

@@ -241,8 +241,8 @@ func TestRefused(t *testing.T) {
 		message string
 		want    error
 	}{
-		{"TurnRuns", running, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", dagrun.ErrChatNotWaiting},
-		{"Ended", ended, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", dagrun.ErrChatNotWaiting},
+		{"TurnRuns", running, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", chatstep.ErrConflict},
+		{"Ended", ended, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", chatstep.ErrConflict},
 		{"NotChatStep", chatNodes(nil), true, chatstep.Target{Root: rootRef, Step: nextStep}, "hi", dagrun.ErrNotChatStep},
 		{"EmptyMessage", chatNodes(nil), true, chatstep.Target{Root: rootRef, Step: planStep}, " ", dagrun.ErrInvalidChatMessage},
 		{"MissingStep", chatNodes(nil), true, chatstep.Target{Root: rootRef, Step: "none"}, "hi", chatstep.ErrStepNotFound},

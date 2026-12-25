@@ -45,7 +45,8 @@ var (
 	// ErrStepNotFound reports a step that the DAG-run does not have.
 	ErrStepNotFound = errors.New("step not found")
 	// ErrConflict reports a DAG-run whose state does not allow the action
-	// now: it does not wait, or it changed while the action applied.
+	// now: its step does not wait for the action, or the DAG-run cannot take
+	// it, or changed while the action applied.
 	ErrConflict = errors.New("conflict")
 )
 
@@ -218,7 +219,8 @@ func resultOf(node *ir.Node) Result {
 
 // Send gives message from by to the chat step of target, which waits for one. Its
 // next turn answers the message. A running DAG-run takes the message itself, and a
-// waiting one resumes. The error is an ErrConflict when the DAG-run cannot take it.
+// waiting one resumes. The error is an ErrConflict when the DAG-run or its step
+// cannot take it now.
 func (s *Service) Send(ctx context.Context, target Target, message string, by Actor) (Result, error) {
 	at := s.now()
 	chatMessage := ir.ChatMessage{Content: message, By: by.Name, ByID: by.ID, At: at.UTC().Format(time.RFC3339)}
@@ -275,10 +277,12 @@ func (s *Service) checkConversation(ctx context.Context, run ownedRun, node *ir.
 	return err
 }
 
-// chatError returns err, as an ErrConflict when the DAG-run refused a chat action.
+// chatError returns err, as an ErrConflict when the DAG-run, or the step that does
+// not wait for it, refused a chat action.
 func chatError(err error) error {
-	if refusal, ok := errors.AsType[dagrun.DecisionRefusal](err); ok {
-		return conflictError(refusal)
+	_, refused := errors.AsType[dagrun.DecisionRefusal](err)
+	if refused || errors.Is(err, dagrun.ErrChatNotWaiting) {
+		return conflictError(err.Error())
 	}
 	return err
 }
