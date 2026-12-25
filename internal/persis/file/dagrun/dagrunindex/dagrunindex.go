@@ -188,21 +188,22 @@ func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry)
 		loadKey.WriteByte(0)
 		loadKey.WriteString(runDir.Name())
 	}
-	value, err, _ := dayLoadGroup.Do(loadKey.String(), func() (any, error) {
-		return load()
-	})
-	if err != nil && ctx.Err() == nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-		// The caller that loaded the day for the batch ended, and this one
-		// has not, so it loads the day itself.
-		result, err := load()
-		return result.entries, result.fromIndex, err
-	}
-	if err != nil {
-		return nil, false, err
-	}
+	for {
+		value, err, _ := dayLoadGroup.Do(loadKey.String(), func() (any, error) {
+			return load()
+		})
+		if err != nil && ctx.Err() == nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			// The caller that loaded the day for the batch ended, and this one
+			// has not. The callers that waited load the day again, together.
+			continue
+		}
+		if err != nil {
+			return nil, false, err
+		}
 
-	result := value.(dayLoadResult)
-	return result.entries, result.fromIndex, nil
+		result := value.(dayLoadResult)
+		return result.entries, result.fromIndex, nil
+	}
 }
 
 // RebuildForDay scans a day directory, discovers latest attempts, reads statuses,
