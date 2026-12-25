@@ -150,6 +150,7 @@ func TestShortfallNamesWhatWorkersLack(t *testing.T) {
 		"AgentRun":    {consumers{agentRun, agentRun + ".codex"}, []consumers{nil}, queue.NoAgentRunWorker},
 		"Chat":        {consumers{chat}, []consumers{nil}, queue.NoChatWorker},
 		"Sandbox":     {consumers{sandbox}, []consumers{nil}, queue.NoSandboxWorker},
+		"Hold":        {consumers{spec.ConnectionConsumerHold}, []consumers{nil}, queue.NoHoldWorker},
 
 		"ConnectionsAndIdentity": {consumers{identity, connections}, []consumers{nil}, queue.NoConnectionWorker},
 		"ConnectionsAndAgentRun": {consumers{agentRun, connections}, []consumers{nil}, queue.NoConnectionWorker},

@@ -9,6 +9,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -17,19 +18,33 @@ import (
 // claims it.
 type taskNeeds struct {
 	// connectionConsumers are the connection consumers that the definition
-	// and its local DAGs use.
+	// and its local DAGs use, and that of the held steps of the run.
 	connectionConsumers []string
 }
 
-// loadTaskNeeds reads the needs of the definition of task. A definition that
-// fails to load needs nothing here, so the task is matched as before;
-// preparing its attempt reports the failure.
+// loadTaskNeeds reads the needs of the definition of task, and of the steps
+// that are held in the run that it continues. A definition that fails to load
+// needs nothing here, so the task is matched as before; preparing its attempt
+// reports the failure.
 func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
 	dag, err := loadNeedsDAG(ctx, task)
 	if err != nil {
 		return taskNeeds{}
 	}
-	return taskNeeds{connectionConsumers: runConnectionConsumers(dag, task.NodeStep)}
+	needs := taskNeeds{connectionConsumers: runConnectionConsumers(dag, task.NodeStep)}
+	if continuesHeldStep(task) {
+		needs.connectionConsumers = append(needs.connectionConsumers, spec.ConnectionConsumerHold)
+	}
+	return needs
+}
+
+// continuesHeldStep reports whether a step of the run that task continues is held.
+func continuesHeldStep(task *coordinatorv1.Task) bool {
+	if task.PreviousStatus == nil {
+		return false
+	}
+	previous, err := convert.ProtoToDAGRunStatus(task.PreviousStatus)
+	return err == nil && slices.ContainsFunc(previous.Nodes, func(node *ir.Node) bool { return node.Hold != nil })
 }
 
 // runConnectionConsumers returns the connection consumers that a run of dag
@@ -69,12 +84,13 @@ func loadNeedsDAG(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error
 }
 
 // apply records the needs on task, where a claim reads them. The consumers
-// of agent.run, of chat steps, and of sandboxed steps alone need no
-// connection token.
+// of agent.run, of chat steps, of sandboxed steps, and of held steps alone
+// need no connection token.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers
 	task.NeedsConnectionTokens = slices.ContainsFunc(n.connectionConsumers, func(consumer string) bool {
-		return !spec.IsAgentRunConsumer(consumer) && consumer != spec.ConnectionConsumerChat && consumer != spec.ConnectionConsumerSandbox
+		return !spec.IsAgentRunConsumer(consumer) && consumer != spec.ConnectionConsumerChat &&
+			consumer != spec.ConnectionConsumerSandbox && consumer != spec.ConnectionConsumerHold
 	})
 }
 

@@ -144,6 +144,7 @@ var (
 	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
 	errNoChatWorkers                = noMatchError("no worker runs chat steps: upgrade the matching workers")
 	errNoSandboxWorkers             = noMatchError(`no matching worker can run a sandbox; "dagu sandbox check" on the host of a worker tells what it lacks`)
+	errNoHoldWorkers                = noMatchError("no matching worker can hold steps, and a step of the run is on hold: upgrade the matching workers")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
@@ -901,7 +902,8 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
 		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoIdentityWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
-			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoNamespaceWorkers) {
+			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoHoldWorkers) ||
+			errors.Is(shortfall, errNoNamespaceWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
 		return nil, status.Errorf(codes.FailedPrecondition, "worker node %q is offline", req.Task.BoundNode)
@@ -2196,6 +2198,8 @@ func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[
 		return errNoChatWorkers
 	case queue.NoSandboxWorker:
 		return errNoSandboxWorkers
+	case queue.NoHoldWorker:
+		return errNoHoldWorkers
 	}
 	return errNoConnectionWorkers
 }
@@ -2546,7 +2550,8 @@ func (h *Handler) heldDispatchError(task *dispatch.DispatchTask, workers healthy
 	// What a worker without any consumer lacks is what the DAG needs of one.
 	needed := connectionShortfall([]dispatch.WorkerHeartbeatRecord{{LastHeartbeatAt: time.Now().UnixMilli()}}, nil, "", task.ConnectionConsumers)
 	switch {
-	case errors.Is(shortfall, errNoAgentRunWorkers), errors.Is(shortfall, errNoChatWorkers), errors.Is(shortfall, errNoSandboxWorkers):
+	case errors.Is(shortfall, errNoAgentRunWorkers), errors.Is(shortfall, errNoChatWorkers), errors.Is(shortfall, errNoSandboxWorkers),
+		errors.Is(shortfall, errNoHoldWorkers):
 		return shortfall.Error()
 	case errors.Is(shortfall, errNoNamespaceWorkers):
 		return reason + "; the run needs a worker that supports namespaces, and the matching workers do not: upgrade them"
