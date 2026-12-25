@@ -2765,38 +2765,63 @@ func TestClientMetrics(t *testing.T) {
 	assert.Greater(t, metrics.FailCount, 0)
 }
 
-// A poll that its caller cancels while it waits, as a worker renews its polls,
-// counts as no failure of the coordinator.
+// A poll that its caller cancels, as a worker renews its polls, counts as no
+// failure of the coordinator, both while it waits for a task and while the
+// health check before it runs.
 func TestClientCanceledPoll(t *testing.T) {
 	t.Parallel()
 
-	waiting := make(chan struct{})
-	mockCoord := &mockCoordinatorService{
-		pollFunc: func(ctx context.Context, _ *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
-			close(waiting)
-			<-ctx.Done()
-			return nil, ctx.Err()
+	tests := []struct {
+		name string
+		// serve starts a coordinator that closes waiting once the call it
+		// stalls waits for the cancel.
+		serve func(t *testing.T, waiting chan<- struct{}) (*grpc.Server, string)
+	}{
+		{
+			name: "WaitingForTask",
+			serve: func(t *testing.T, waiting chan<- struct{}) (*grpc.Server, string) {
+				return startMockServer(t, &mockCoordinatorService{
+					pollFunc: func(ctx context.Context, _ *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+						close(waiting)
+						<-ctx.Done()
+						return nil, ctx.Err()
+					},
+				})
+			},
+		},
+		{
+			name: "CheckingHealth",
+			serve: func(t *testing.T, waiting chan<- struct{}) (*grpc.Server, string) {
+				return startMockServerWithHealth(t, &mockCoordinatorService{}, &stallFirstHealthCheckServer{stalled: waiting})
+			},
 		},
 	}
-	server, addr := startMockServer(t, mockCoord)
-	defer server.Stop()
-	host, port := parseHostPort(addr)
-	monitor := &mockServiceMonitor{
-		members: []serviceregistry.HostInfo{{Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}},
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			waiting := make(chan struct{})
+			server, addr := tt.serve(t, waiting)
+			defer server.Stop()
+			host, port := parseHostPort(addr)
+			monitor := &mockServiceMonitor{
+				members: []serviceregistry.HostInfo{{Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}},
+			}
+			client := coordinator.New(monitor, coordinator.DefaultConfig())
+
+			ctx, cancel := context.WithCancel(guardedContext(t))
+			go func() {
+				<-waiting
+				cancel()
+			}()
+			_, err := client.Poll(ctx, backoff.NewConstantBackoffPolicy(time.Millisecond), &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
+			require.ErrorIs(t, err, context.Canceled)
+
+			metrics := client.Metrics()
+			assert.True(t, metrics.IsConnected)
+			assert.Zero(t, metrics.FailCount)
+		})
 	}
-	client := coordinator.New(monitor, coordinator.DefaultConfig())
-
-	ctx, cancel := context.WithCancel(guardedContext(t))
-	go func() {
-		<-waiting
-		cancel()
-	}()
-	_, err := client.Poll(ctx, backoff.NewConstantBackoffPolicy(time.Millisecond), &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
-	require.ErrorIs(t, err, context.Canceled)
-
-	metrics := client.Metrics()
-	assert.True(t, metrics.IsConnected)
-	assert.Zero(t, metrics.FailCount)
 }
 
 func TestClientCleanup(t *testing.T) {
@@ -2916,13 +2941,20 @@ type mockCoordinatorService struct {
 	putWorkspaceBundleFunc func(coordinatorv1.CoordinatorService_PutWorkspaceBundleServer) error
 }
 
+// stallFirstHealthCheckServer answers its first health check only when that
+// check ends, and the others at once. It closes stalled, when set, as the
+// first check starts to wait.
 type stallFirstHealthCheckServer struct {
 	grpc_health_v1.UnimplementedHealthServer
-	calls atomic.Int32
+	calls   atomic.Int32
+	stalled chan<- struct{}
 }
 
 func (s *stallFirstHealthCheckServer) Check(ctx context.Context, _ *grpc_health_v1.HealthCheckRequest) (*grpc_health_v1.HealthCheckResponse, error) {
 	if s.calls.Add(1) == 1 {
+		if s.stalled != nil {
+			close(s.stalled)
+		}
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
