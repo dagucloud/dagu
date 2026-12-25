@@ -698,7 +698,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 		case node := <-doneCh:
 			logger.Debug(ctx, "Node execution finished", tag.Step(node.Name()))
 			running--
-			r.processCompletedNode(ctx, plan, node, enqueue)
+			held := r.processCompletedNode(ctx, plan, node, enqueue)
+			// The next write can be as far away as the end of a running step,
+			// and a process that dies before it would leave the step as not
+			// reached.
+			if held != nil && running > 0 {
+				r.report(ctx, progressCh, held)
+			}
 
 		case req := <-r.commands:
 			node, err := r.answerCommand(ctx, plan, req.cmd, queued, progressCh, enqueue)
@@ -809,10 +815,11 @@ func isUnsettledFailureState(state NodeState) bool {
 
 // processCompletedNode records how node ended and settles the steps that this
 // decides: it queues those that can start and shows why the others do not.
-// Every end of a node reaches the graph here.
-func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) {
+// Every end of a node reaches the graph here. held is a step that the run
+// reached and that is on hold, if any.
+func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Node, enqueue func(*Node)) (held *Node) {
 	if r.isCanceled() {
-		return
+		return nil
 	}
 	graph := plan.runGraph(ctx)
 	decided := graph.finish(node.id, nodeOutcome(ctx, node), node.State().NotRoutedBy)
@@ -827,6 +834,9 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 			)
 			enqueue(next)
 		} else {
+			if graph.state[id].held {
+				held = next
+			}
 			logger.Debug(ctx, "Step does not start",
 				tag.Step(next.Name()),
 				tag.Status(next.Status().String()),
@@ -834,6 +844,7 @@ func (r *Runner) processCompletedNode(ctx context.Context, plan *Plan, node *Nod
 			)
 		}
 	}
+	return held
 }
 
 func (r *Runner) runNodeExecution(ctx context.Context, plan *Plan, node *Node, progressCh chan ProgressUpdate) {

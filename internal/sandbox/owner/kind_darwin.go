@@ -19,6 +19,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/vm"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
 // self is the executable of this process as it was when the process
@@ -59,7 +60,7 @@ type vmKind struct {
 	programs vm.Programs
 }
 
-func newKind() (kind, error) {
+func newKind(string) (kind, error) {
 	if self.err != nil {
 		return nil, self.err
 	}
@@ -67,7 +68,7 @@ func newKind() (kind, error) {
 }
 
 func (k vmKind) check() error {
-	return vm.Check(k.programs)
+	return vm.Check(k.programs, programsFix(self.path, self.build, k.programs, upgrade.DetectInstallMethod()))
 }
 
 // ownerCmd runs the executable at its path, which macOS cannot run once a
@@ -89,17 +90,24 @@ func (k vmKind) verify(known string) (string, error) {
 	return verified.verify(k.programs, known)
 }
 
-// start reports to cfg.OnLimit only the end at the memory limit: the VM
-// reports the kills at the limit and a full disk with the commands that
-// reach them.
+// start runs the programs as they are when it opens them, checked again
+// only when they are not those that the dagu that asked verified, or this
+// process did last, as after an upgrade replaced them. It reports to
+// cfg.OnLimit only the end at the memory limit: the VM reports the kills at
+// the limit and a full disk with the commands that reach them.
 func (k vmKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
-	if _, err := k.verify(cfg.Programs); err != nil {
+	opened, err := k.programs.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer opened.Close()
+	if _, err := verified.verify(opened, cfg.Programs); err != nil {
 		return nil, err
 	}
 	end := limit{Ended: true, Text: fmt.Sprintf("the sandbox ran out of memory at its limit of %s, and files in memory hold it, which no kill frees, so Dagu ended the sandbox",
 		sandbox.FormatSize(cfg.Memory))}
 	return vm.Start(ctx, vm.Config{
-		Programs:     k.programs,
+		Programs:     opened,
 		Dir:          cfg.Dir,
 		RootFS:       cfg.RootFS,
 		CPUs:         cfg.CPUs,

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
@@ -35,17 +37,24 @@ func OwnerAttr() *syscall.SysProcAttr {
 
 // Check returns a *sandbox.HostError that lists what this host lacks to
 // start a sandbox with the programs p, run by the executable exe, or nil.
-// It runs runsc only once it verified the programs.
-func Check(p Programs, exe string) error {
+// fix says how to get the programs when they fail. An owner runs its copy
+// of them from the folder runFrom. Check runs runsc only once it verified
+// the programs.
+func Check(p Programs, exe, fix, runFrom string) error {
 	if _, err := GVisorFiles(runtime.GOARCH); err != nil {
 		return &sandbox.HostError{Missing: []sandbox.Need{{What: err.Error(), Fix: "Run the sandboxed steps on a host with amd64 or arm64."}}}
 	}
 	var missing []sandbox.Need
 	verifyErr := p.Verify()
 	if verifyErr != nil {
-		missing = append(missing, sandbox.Need{What: verifyErr.Error(), Fix: "Install the programs beside dagu, or build them with: make sandbox"})
+		missing = append(missing, sandbox.Need{What: verifyErr.Error(), Fix: fix})
 	}
-	missing = append(missing, checkSettings(p, exe)...)
+	need, err := execNeed(runFrom)
+	if err != nil {
+		return err
+	}
+	missing = append(missing, need...)
+	missing = append(missing, checkSettings(exe)...)
 	if verifyErr == nil {
 		missing = append(missing, probe(p, len(missing) > 0)...)
 	}
@@ -55,10 +64,35 @@ func Check(p Programs, exe string) error {
 	return nil
 }
 
+// execNeed returns the need of the folder dir on a file system mounted
+// noexec, from which no program runs. A folder that does not exist yet is
+// on the file system of the nearest folder above it.
+func execNeed(dir string) ([]sandbox.Need, error) {
+	var st unix.Statfs_t
+	for at := dir; ; {
+		err := unix.Statfs(at, &st)
+		if err == nil {
+			break
+		}
+		parent := filepath.Dir(at)
+		if !errors.Is(err, unix.ENOENT) || parent == at {
+			return nil, fmt.Errorf("statfs %s: %w", at, err)
+		}
+		at = parent
+	}
+	if st.Flags&unix.ST_NOEXEC == 0 {
+		return nil, nil
+	}
+	return []sandbox.Need{{
+		What: fmt.Sprintf("Sandboxes run their programs from %s, on a file system mounted noexec.", dir),
+		Fix:  "Mount that file system without noexec, or set paths.data_dir to a folder on one that allows programs to run.",
+	}}, nil
+}
+
 // checkSettings tells which settings of this host keep a process from
 // running an owner of sandboxes, which needs a user namespace in which it
 // can mount, and runsc, which makes user namespaces in it.
-func checkSettings(p Programs, exe string) []sandbox.Need {
+func checkSettings(exe string) []sandbox.Need {
 	var missing []sandbox.Need
 	if sysctl("kernel/unprivileged_userns_clone") == "0" {
 		missing = append(missing, sandbox.Need{
@@ -91,7 +125,7 @@ func checkSettings(p Programs, exe string) []sandbox.Need {
 		} else {
 			missing = append(missing, sandbox.Need{
 				What: "AppArmor restricts unprivileged user namespaces, as on Ubuntu 23.10 and later.",
-				Fix:  appArmorFix(p, exe),
+				Fix:  appArmorFix(exe),
 			})
 		}
 	}
@@ -130,20 +164,17 @@ func sysctlFix(name, value string) string {
 	return fmt.Sprintf("sudo sysctl -w %[1]s=%[2]s\necho %[1]s=%[2]s | sudo tee /etc/sysctl.d/90-dagu-%[1]s.conf", name, value)
 }
 
-// appArmorFix returns the commands that let exe and the programs p make
-// user namespaces.
-func appArmorFix(p Programs, exe string) string {
+// appArmorFix returns the commands that let exe make user namespaces. The
+// programs that it runs, runsc among them, stay under its profile.
+func appArmorFix(exe string) string {
 	return fmt.Sprintf(`sudo tee /etc/apparmor.d/dagu-sandbox <<'EOF'
 abi <abi/4.0>,
 include <tunables/global>
 profile dagu-sandbox %s flags=(unconfined) {
   userns,
 }
-profile dagu-sandbox-programs %s flags=(unconfined) {
-  userns,
-}
 EOF
-sudo apparmor_parser -r /etc/apparmor.d/dagu-sandbox`, exe, filepath.Join(p.Dir, "{runsc,gvisor-bin/*}"))
+sudo apparmor_parser -r /etc/apparmor.d/dagu-sandbox`, exe)
 }
 
 // sysctl returns the value of the kernel setting at /proc/sys/name, or ""

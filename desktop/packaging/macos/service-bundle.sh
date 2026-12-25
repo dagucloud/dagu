@@ -4,10 +4,14 @@
 
 # Builds Dagu Desktop Service.app, the bundle whose copy launchd starts at
 # login (RFC 033), and stages the dagu that the app ships beside it, with
-# its install-owner marker. Tauri runs it from desktop/ before bundling;
-# tauri.macos.conf.json puts them into the app.
+# its install-owner marker and the programs of sandboxes. Tauri runs it from
+# desktop/ before bundling; tauri.macos.conf.json puts them into the app.
 #
 #   DAGU_BINARY             the dagu to ship, built for the app's targets
+#   DAGU_SANDBOX_PROGRAMS   the dagu-sandbox folder of the release that
+#                           built that dagu, which pins the digests of its
+#                           files, so they ship as they are; without it the
+#                           app runs no sandboxed step
 #   APPLE_SIGNING_IDENTITY  the identity that signs both; ad hoc without it
 set -eu
 
@@ -39,6 +43,10 @@ chmod 755 "$out/dagu"
 # updating its dagu to Dagu Desktop goes to Contents/Resources (Spec 110,
 # Install Ownership).
 printf 'desktop\n' >"$out/install-owner"
+mkdir "$out/dagu-sandbox"
+if [ -n "${DAGU_SANDBOX_PROGRAMS:-}" ]; then
+  cp -R "$DAGU_SANDBOX_PROGRAMS/." "$out/dagu-sandbox/"
+fi
 
 # Code inside the app is signed before the app.
 identity=${APPLE_SIGNING_IDENTITY:--}

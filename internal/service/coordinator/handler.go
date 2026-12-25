@@ -5288,7 +5288,8 @@ func withdrawAutoRetry(runStatus *ir.DAGRunStatus) {
 
 // failUnfinishedRun ends runStatus as failed for reason. Its unfinished steps
 // fail with it, so a retry runs them again, and the others keep their results.
-// It replaces the steps that it changes, since other readers may share them.
+// A step on hold never started: it is aborted and keeps its hold. The function
+// replaces the steps that it changes, since other readers may share them.
 func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time) {
 	finishedAt := stringutil.FormatTime(now)
 	if runStatus.Status == ir.Queued {
@@ -5304,12 +5305,16 @@ func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time)
 			continue
 		}
 		switch node.Status {
-		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting, ir.NodeOnHold:
+		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
 			failed := *node
 			failed.Status = ir.NodeFailed
 			failed.FinishedAt = finishedAt
 			failed.Error = reason
 			runStatus.Nodes[i] = &failed
+		case ir.NodeOnHold:
+			aborted := *node
+			aborted.Status = ir.NodeAborted
+			runStatus.Nodes[i] = &aborted
 		case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
 		}
 	}
