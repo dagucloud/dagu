@@ -661,7 +661,6 @@ mod tests {
                 namespace: "ml".to_owned(),
                 name: "train".to_owned(),
                 dag_run_id: "7".to_owned(),
-                approval: false,
             }
         );
     }

@@ -423,12 +423,13 @@ func startServer(t *testing.T, dagu *harness.Runner, env []string) apiServer {
 	address := fmt.Sprintf("127.0.0.1:%d", port)
 	server := dagu.StartWithEnv(append(env, "DAGU_HOST=127.0.0.1", fmt.Sprintf("DAGU_PORT=%d", port)), "server")
 	t.Cleanup(server.Stop)
-	waitForAddress(t, server, address)
+	waitForServer(t, server, address)
 	return apiServer{base: "http://" + address + "/api/v1"}
 }
 
-// waitForAddress waits until process listens on address.
-func waitForAddress(t *testing.T, process *harness.Process, address string) {
+// waitForServer waits until the server process serves on address reports
+// itself healthy, which it does once it has migrated a fresh home.
+func waitForServer(t *testing.T, process *harness.Process, address string) {
 	t.Helper()
 	deadline := time.Now().Add(harness.WaitTimeout(t))
 	for {
@@ -437,7 +438,6 @@ func waitForAddress(t *testing.T, process *harness.Process, address string) {
 			t.Fatalf("server exited during startup: %s", process.FailureOutput())
 		default:
 		}
-		// The server answers once it has migrated the fresh home.
 		if resp, err := http.Get("http://" + address + "/api/v1/health"); err == nil {
 			body, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
