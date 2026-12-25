@@ -36,8 +36,6 @@ func (s *Service) AnswerAgent(ctx context.Context, target Target, answer dagrun.
 	at := s.now()
 	act := agentAction()
 	act.whenReady = true
-	// A second answer is refused the same way whether the run goes on or has ended.
-	act.check = func(node ir.Node) error { return dagrun.AnswerAgent(&node, answer, by.Name, at) }
 	act.resume = func(status *ir.DAGRunStatus, _ *ir.Node) bool { return rerun.CanContinue(status) }
 	result, err := s.decide(ctx, target, act, func(target dagrun.Target) (dagrun.Command, error) {
 		cmd, err := dagrun.NewAnswerCommand(target, answer, by.Name, at)

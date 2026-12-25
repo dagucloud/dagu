@@ -182,9 +182,6 @@ type action struct {
 	// needsRoot reports that the caller must be allowed to act on the root of a
 	// sub DAG-run too.
 	needsRoot bool
-	// check, if set, refuses the action for what node is, before the state of its
-	// DAG-run can.
-	check func(node ir.Node) error
 	// apply changes node, a step of the latest status, or more of status.
 	apply func(status *ir.DAGRunStatus, node *ir.Node) error
 	// whenReady reports that the run resumes only when the action lets it go

@@ -599,18 +599,24 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 	}
 }
 
-// A second answer, as from an old browser tab, is refused once the step has
-// gone on, also when its run has ended since, and leaves the session as it ended.
+// A second answer, as from an old browser tab, is refused as one wherever the step and
+// its run have got to. The first answer to a question that a dead run left open meets a
+// run that takes none. Neither changes the session, also when its host is gone.
 func TestAgentAnswerAfterSessionEnded(t *testing.T) {
 	t.Parallel()
+	const answered, open = ir.AgentInteractionAnswered, ir.AgentInteractionPending
 	for name, tc := range map[string]struct {
-		run   ir.Status
-		step  ir.NodeStatus
-		class agentSessionActionClass
+		run      ir.Status
+		step     ir.NodeStatus
+		session  ir.AgentSessionState
+		question ir.AgentInteractionStatus
+		conflict bool
 	}{
-		"StepSucceeded":        {ir.Waiting, ir.NodeSucceeded, agentSessionActionBadRequest},
-		"RunSucceeded":         {ir.Succeeded, ir.NodeSucceeded, agentSessionActionBadRequest},
-		"StepWaitsForApproval": {ir.Waiting, ir.NodeWaiting, agentSessionActionConflict},
+		"StepSucceeded":        {run: ir.Waiting, step: ir.NodeSucceeded, session: ir.AgentSessionSucceeded, question: answered},
+		"RunSucceeded":         {run: ir.Succeeded, step: ir.NodeSucceeded, session: ir.AgentSessionSucceeded, question: answered},
+		"StepWaitsForApproval": {run: ir.Waiting, step: ir.NodeWaiting, session: ir.AgentSessionSucceeded, question: answered},
+		"StepAsksNextQuestion": {run: ir.Waiting, step: ir.NodeWaiting, session: ir.AgentSessionWaiting, question: answered},
+		"RunDied":              {run: ir.Failed, step: ir.NodeFailed, session: ir.AgentSessionWaiting, question: open, conflict: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -619,14 +625,21 @@ func TestAgentAnswerAfterSessionEnded(t *testing.T) {
 			require.NoError(t, sessions.Delete(f.subRunID, "agent"))
 			f.status.Status = tc.run
 			node := f.status.Nodes[0]
-			node.Status, node.AgentSession.State = tc.step, ir.AgentSessionSucceeded
+			node.Status, node.AgentSession.State = tc.step, tc.session
+			node.AgentSession.Interactions[0].Status = tc.question
 
 			answers := [][]string{{"yes"}}
 			_, err := f.api.respondAgentInteraction(t.Context(), f.root, f.subRunID, "agent", "ask-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers})
 
 			require.Error(t, err)
-			assert.Equal(t, tc.class, classifyAgentSessionAction(err))
-			assert.Equal(t, ir.AgentSessionSucceeded, f.status.Nodes[0].AgentSession.State)
+			if tc.conflict {
+				var refused *Error
+				require.ErrorAs(t, err, &refused)
+				assert.Equal(t, http.StatusConflict, refused.HTTPStatus)
+			} else {
+				assert.Equal(t, agentSessionActionBadRequest, classifyAgentSessionAction(err))
+			}
+			assert.Equal(t, tc.session, f.status.Nodes[0].AgentSession.State)
 		})
 	}
 }

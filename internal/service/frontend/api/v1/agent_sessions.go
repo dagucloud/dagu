@@ -394,6 +394,14 @@ func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, su
 	if err != nil {
 		return api.AgentInteractionResponse{}, err
 	}
+	node, err := agentSessionNode(status, stepName)
+	if err != nil {
+		return api.AgentInteractionResponse{}, err
+	}
+	// A second answer is refused as one, whatever has become of the run or the host.
+	if _, err := dagrun.PendingInteraction(node.AgentSession, interactionID); err != nil {
+		return api.AgentInteractionResponse{}, chatActionError(err)
+	}
 	if err := a.requireAgentOwnerAvailable(ctx, ref, status, stepName); err != nil {
 		return api.AgentInteractionResponse{}, err
 	}
