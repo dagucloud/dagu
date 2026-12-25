@@ -272,6 +272,9 @@ build ok --> test running --> deploy (on hold)
 - A release before the run reaches the step removes the mark, and the run never
   stops. A later release starts the step.
 - `stop` works on a run with a step on hold.
+- Only a person removes a hold: with a release, or with a retry of that very
+  step. Every other retry, automatic or manual, keeps it, so the run stops at the
+  step again. A new run has none.
 - The DAG timeout starts again after a park, as it does for a waiting run today.
 
 The UI shows **On hold** and who set it, apart from **Waiting**, which means an
@@ -411,7 +414,7 @@ Each step ships alone and removes the code that it replaces.
    needed that, and refuses what is hard:
    - The field is `hold` on a step, with who set it and when. It marks a step
      that is not started, and one that waits is on hold. A running run saves it
-     with the answer. The end of a run drops it.
+     with the answer. It outlives the run, so that a retry stops there again.
    - A release of a parked run takes the path of the end of a chat: the lock of
      the DAG, a resume, and the undo of a resume that fails. So it continues a
      run by the rules of an approval, until step 5 replaces both.

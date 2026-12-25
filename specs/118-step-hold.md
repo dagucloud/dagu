@@ -41,20 +41,31 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
   The held step is `waiting` too, with who holds it.
 - A release before the run reaches the step leaves no trace.
 - A release in a waiting run continues it once no other step waits for a person, by the rules of
-  an approval. `dagu release` continues it in the foreground, or leaves it to the scheduler when
-  the queue of the DAG is configured.
+  an approval: failed and aborted steps of other branches run again too. `dagu release` continues
+  the run in the foreground, or leaves it to the scheduler when the queue of the DAG is configured.
 - The step that called a child run waits while a step of that child run is on hold.
-- A stop ends the run. A held step is then `aborted`.
-- A retry of another step in the running run keeps a hold. A retry of a run that has ended starts
-  without holds.
+- When the run ends all the same, as after a stop, a step that waited on hold is `aborted`. A step
+  that an earlier step keeps from running is `aborted` or `skipped`, held or not. Both keep the
+  hold.
 - `overlap_policy` treats the run as any other waiting run.
+
+### Retry
+
+Only a person removes a hold: with a release, or with a retry of that very step, which runs it.
+
+- Every other retry keeps the hold, automatic or manual, of the run or of an earlier step. The run
+  stops at the step again. A push back keeps it too.
+- A retry of a run continues its child runs, and their steps stay on hold. A child run that starts
+  anew, because the retry calls it with other parameters or the step repeats, has no holds.
+- A new run has no holds.
 
 ### Refusals
 
 The command fails with one sentence, and changes nothing, for:
 
 - a hold of a step that has started, or that an earlier step keeps from running
-- a run that is queued or has ended, or that is being stopped
+- a run that is queued or has ended, or that is being stopped. The hold of an ended run can only
+  be removed by a retry of the step, or by a release once a retry of the run is running
 - a handler, a step of an agent DAG, and a run on a worker
 - a run that an older version of Dagu started and that still runs
 
