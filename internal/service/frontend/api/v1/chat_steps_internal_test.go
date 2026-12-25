@@ -29,8 +29,8 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 )
 
-// A resumed retry that exits before it claims the run undoes the message, so
-// the step waits for a message again instead of refusing every later one.
+// A resumed retry that exits before it claims the run leaves the message that the
+// API said it took, and the watch from which a scheduler resumes the run.
 func TestChatMessageRetryExitsEarly(t *testing.T) {
 	t.Parallel()
 	goExecutable, err := exec.LookPath("go")
@@ -63,18 +63,17 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	require.NoError(t, err)
 	require.IsType(t, openapiv1.SendDAGRunStepMessage200JSONResponse{}, response)
 
-	// The retry counts as running until the undo that follows its exit ends.
+	// The retry counts as running until the rollback that follows its exit ends.
 	<-processes.Idle()
 	latest, err := attempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, ir.Waiting, latest.Status)
 	node, err := latest.NodeByName("plan")
 	require.NoError(t, err)
-	require.Equal(t, ir.NodeWaiting, node.Status)
-	require.Nil(t, node.Chat.PendingMessage())
+	require.Equal(t, "Take plan B.", node.Chat.PendingMessage().Content)
 	watches, err := repository.ResumeWatches().List(t.Context())
 	require.NoError(t, err)
-	require.Empty(t, watches, "no resume is owed for an undone message")
+	require.Len(t, watches, 1)
 }
 
 // A message to a run that no worker can take is kept, and the answer names the
