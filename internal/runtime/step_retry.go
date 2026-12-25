@@ -455,7 +455,7 @@ func (r *Runner) checkAgent(ctx context.Context, cmd dagrun.Command) error {
 		runID = cmd.Target.Path[len(cmd.Target.Path)-1].RunID
 	}
 	return r.checkOnce(ctx, cmd, func(ctx context.Context) error {
-		waits, err := agentsession.Waits(ctx, *session, runID, config.GetConfig(ctx).Paths.DataDir, func() (opencodehost.Config, error) {
+		waits, err := agentsession.Waits(ctx, session, runID, cmd.Target.Step, config.GetConfig(ctx).Paths.DataDir, func() (opencodehost.Config, error) {
 			host, connected, err := opencodehost.ConfigFromContext(ctx)
 			if err == nil && !connected {
 				err = errNoAgentServer
@@ -464,7 +464,7 @@ func (r *Runner) checkAgent(ctx context.Context, cmd dagrun.Command) error {
 		})
 		switch {
 		case err != nil:
-			logger.Warn(ctx, "Failed to reach the agent session", tag.Step(session.StepName), tag.Error(err))
+			logger.Warn(ctx, "Failed to reach the agent session", tag.Step(cmd.Target.Step), tag.Error(err))
 			return &dagrun.RefusedError{Reason: dagrun.RefusedAgentHost}
 		case answers && !waits:
 			return &dagrun.RefusedError{Reason: dagrun.RefusedAgentSession}

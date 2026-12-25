@@ -211,7 +211,7 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 	label := dagrun.AgentProviderLabel(session.Provider)
 	workerID := session.OwnerWorkerID
 	if localAgentSession(session) {
-		waits, err := agentsession.Waits(ctx, session.Resource(stepName), status.DAGRunID, a.config.Paths.DataDir, a.openCodeHost.Ensure)
+		waits, err := agentsession.Waits(ctx, session, status.DAGRunID, stepName, a.config.Paths.DataDir, a.openCodeHost.Ensure)
 		if err != nil {
 			return &agentSessionActionError{conflict: true, message: fmt.Sprintf("The %s session could not be verified; the interaction remains pending", label)}
 		}
@@ -251,7 +251,7 @@ func lostSessionMessage(provider string) string {
 	case computerhost.AgentProvider:
 		return "The computer step waiting for this answer can no longer be resumed; restart the session to run the step again"
 	}
-	return "The server that owns this OpenCode session is unavailable; the interaction remains pending"
+	return "The OpenCode session waiting for this answer is gone; restart the session to run the step again"
 }
 
 // agentSessionProvider returns the provider of a step's agent session.

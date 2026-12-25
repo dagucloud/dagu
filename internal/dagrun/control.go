@@ -128,8 +128,9 @@ type Target struct {
 	// Iteration is the push-back iteration of the execution that waits. A step that
 	// was pushed back and waits again has another one, even when Failure is the same.
 	Iteration int `json:"iteration,omitempty"`
-	// Session is the agent session of the execution that waits, if it has one.
-	Session *ir.AgentSessionResource `json:"session,omitempty"`
+	// Session is the agent session of the execution that waits, if it has one, with only
+	// what tells where it is.
+	Session *ir.AgentSession `json:"session,omitempty"`
 }
 
 // InChild reports whether a child run holds the step.

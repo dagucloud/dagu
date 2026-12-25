@@ -33,7 +33,6 @@ type Agent struct {
 	sessions int
 	asked    map[string]string // The prompt of each session that waits for its answer.
 	replied  map[string]string // The prompt of each session that has it.
-	lost     map[string]bool
 	answers  []string
 	streams  map[chan string]bool
 }
@@ -44,7 +43,7 @@ func New(t *testing.T) *Agent {
 	dir := t.TempDir()
 	agent := &Agent{
 		Executable: filepath.Join(dir, "opencode"), processes: filepath.Join(dir, "processes"),
-		asked: map[string]string{}, replied: map[string]string{}, lost: map[string]bool{}, streams: map[chan string]bool{},
+		asked: map[string]string{}, replied: map[string]string{}, streams: map[chan string]bool{},
 	}
 	server := httptest.NewServer(agent)
 	t.Cleanup(server.Close)
@@ -54,7 +53,8 @@ func New(t *testing.T) *Agent {
 	return agent
 }
 
-// Kill ends every process of the server. Its sessions stay, as those of OpenCode do.
+// Kill ends every process of the server. As with OpenCode, its sessions stay, but not
+// their open questions, which only the process held.
 func (a *Agent) Kill(t *testing.T) {
 	t.Helper()
 	data, err := os.ReadFile(a.processes)
@@ -64,13 +64,9 @@ func (a *Agent) Kill(t *testing.T) {
 		pid, _, _ := strings.Cut(line, " ")
 		require.NoError(t, exec.Command("kill", pid).Run()) //nolint:gosec // A process that the script started.
 	}
-}
-
-// Lose makes the server forget session.
-func (a *Agent) Lose(session string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.lost[session] = true
+	clear(a.asked)
 }
 
 // Answers returns each answer that the server got, with its session.
@@ -126,14 +122,14 @@ func (a *Agent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case route == "POST session" && len(parts) == 1:
 		a.sessions++
 		a.reply(w, map[string]any{"id": fmt.Sprintf("session-%d", a.sessions)})
-	case route == "GET session" && a.lost[parts[1]]:
-		w.WriteHeader(http.StatusNotFound)
 	case route == "GET session":
 		a.reply(w, map[string]any{"id": parts[1]})
 	case len(parts) == 3 && parts[2] == "prompt_async":
 		a.asked[parts[1]] = body.MessageID
 		a.send("question.asked", question(parts[1]))
 		w.WriteHeader(http.StatusNoContent)
+	case route == "POST question" && a.asked[strings.TrimPrefix(parts[1], "ask-")] == "":
+		w.WriteHeader(http.StatusNotFound)
 	case route == "POST question":
 		session := strings.TrimPrefix(parts[1], "ask-")
 		a.replied[session] = a.asked[session]

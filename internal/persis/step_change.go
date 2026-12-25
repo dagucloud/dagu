@@ -140,8 +140,11 @@ func (r *DAGRunRepository) DecideStep(ctx context.Context, step string, newComma
 		target := dagrun.Target{
 			Path: run.Path, Step: step, Failure: ir.FailureID(status.AttemptID, node.Epoch), Iteration: node.ApprovalIteration,
 		}
-		if node.AgentSession != nil {
-			target.Session = new(node.AgentSession.Resource(step))
+		if session := node.AgentSession; session != nil {
+			target.Session = &ir.AgentSession{
+				Provider: session.Provider, SessionID: session.SessionID, Directory: session.Directory,
+				OwnerWorkerID: session.OwnerWorkerID, HostInstanceID: session.HostInstanceID,
+			}
 		}
 		cmd, err := newCommand(target)
 		if err != nil {

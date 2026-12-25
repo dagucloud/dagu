@@ -161,14 +161,6 @@ type AgentSession struct {
 	Events             []AgentSessionEvent    `json:"events,omitempty"`
 }
 
-// Resource returns the provider session of s, which belongs to step.
-func (s *AgentSession) Resource(step string) AgentSessionResource {
-	return AgentSessionResource{
-		Provider: s.Provider, SessionID: s.SessionID, Directory: s.Directory,
-		OwnerWorkerID: s.OwnerWorkerID, StepName: step, Generation: s.Generation,
-	}
-}
-
 // StartNewGeneration prepares the session to submit its prompt in a new provider session.
 func (s *AgentSession) StartNewGeneration() {
 	if s.Generation < 1 {
@@ -252,7 +244,10 @@ func MergeAgentSessionResources(resources []AgentSessionResource, nodes []*Node)
 		}
 		session := node.AgentSession
 		if session.SessionOwned {
-			result, indexes = mergeAgentSessionResource(result, indexes, session.Resource(node.Step.Name))
+			result, indexes = mergeAgentSessionResource(result, indexes, AgentSessionResource{
+				Provider: session.Provider, SessionID: session.SessionID, Directory: session.Directory,
+				OwnerWorkerID: session.OwnerWorkerID, StepName: node.Step.Name, Generation: session.Generation,
+			})
 		}
 		if session.DiscardedOwned {
 			result, indexes = mergeAgentSessionResource(result, indexes, AgentSessionResource{

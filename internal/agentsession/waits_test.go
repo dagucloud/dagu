@@ -57,8 +57,8 @@ func TestBrowserWaits(t *testing.T) {
 				record.ID = browserhost.RecordID("run-1", "", "login")
 				require.NoError(t, browserhost.NewStore(filepath.Join(dataDir, browserhost.DataDirName)).Save(record))
 			}
-			session := ir.AgentSessionResource{Provider: browserhost.AgentProvider, StepName: "login"}
-			waits, err := Waits(t.Context(), session, "run-1", dataDir, nil)
+			session := &ir.AgentSession{Provider: browserhost.AgentProvider}
+			waits, err := Waits(t.Context(), session, "run-1", "login", dataDir, nil)
 			assert.Equal(t, test.want, waits)
 			assert.Equal(t, test.wantErr, err != nil, "error: %v", err)
 		})
@@ -86,8 +86,8 @@ func TestComputerWaits(t *testing.T) {
 				record := computerhost.Record{DAGRunID: "run-1", StepName: "post", Deadline: *test.deadline}
 				require.NoError(t, computerhost.NewStore(filepath.Join(dataDir, computerhost.DataDirName)).Save(record))
 			}
-			session := ir.AgentSessionResource{Provider: computerhost.AgentProvider, StepName: "post"}
-			waits, err := Waits(t.Context(), session, "run-1", dataDir, nil)
+			session := &ir.AgentSession{Provider: computerhost.AgentProvider}
+			waits, err := Waits(t.Context(), session, "run-1", "post", dataDir, nil)
 			require.NoError(t, err)
 			assert.Equal(t, test.want, waits)
 		})

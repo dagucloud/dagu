@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,9 +22,10 @@ import (
 )
 
 // An agent on a worker goes on with its answer, or starts over, while the root run runs:
-// in that, and in a child run that waits. Each answer reaches its session once. An answer
-// to a lost session is refused, and the question stays open. A root run on another host
-// than the session cannot see whether that is lost, so it takes only the restart.
+// in that, and in a child run that waits. Each answer reaches its session once. When the
+// OpenCode server of the worker was replaced, the question is gone with it, so an answer
+// is refused and the step waits. A root run on another host than the session cannot see
+// that, so it takes only the restart.
 func TestAnswerAgent(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -134,10 +136,14 @@ steps:
 				target := chatstep.Target{Root: run.DAGRun(), SubDAGRunID: id, Step: "ask"}
 				first := waitForStep(id, "ask", asks(1))
 				require.Equal(t, "worker-1", first.AgentSession.OwnerWorkerID)
-				agent.Lose(first.AgentSession.SessionID)
-				err := answer(target, first)
+				agent.Kill(t)
+				// Until the worker sees the end of the server, the run cannot reach it.
+				var err error
+				require.Eventually(t, func() bool {
+					err = answer(target, first)
+					return err == nil || strings.Contains(err.Error(), refusal)
+				}, distrTestTimeout(20*time.Second), 50*time.Millisecond)
 				require.ErrorIs(t, err, chatstep.ErrConflict)
-				require.ErrorContains(t, err, refusal)
 				waitForStep(id, "ask", asks(1))
 
 				_, err = steps.RestartAgent(f.coord.Context, target, alice)

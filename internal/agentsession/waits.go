@@ -16,22 +16,24 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 )
 
-// Waits reports whether session, which a step of the DAG-run runID left on this host
-// to wait for input, can still take it. An error means that its state is unknown.
-// dataDir is the data directory of the host, and openCode returns the connection to its
-// OpenCode server.
-func Waits(ctx context.Context, session ir.AgentSessionResource, runID, dataDir string, openCode func() (opencodehost.Config, error)) (bool, error) {
+// Waits reports whether session, which step of the DAG-run runID left on this host to
+// wait for input, can still take it. An error means that its state is unknown. dataDir
+// is the data directory of the host, and openCode returns the connection to its OpenCode
+// server.
+func Waits(ctx context.Context, session *ir.AgentSession, runID, step, dataDir string, openCode func() (opencodehost.Config, error)) (bool, error) {
 	switch session.Provider {
 	case browserhost.AgentProvider:
-		return browserWaits(ctx, dataDir, runID, session.StepName, time.Now())
+		return browserWaits(ctx, dataDir, runID, step, time.Now())
 	case computerhost.AgentProvider:
-		return computerWaits(dataDir, runID, session.StepName, time.Now())
+		return computerWaits(dataDir, runID, step, time.Now())
 	}
 	host, err := openCode()
 	if err != nil {
 		return false, err
 	}
-	return opencodehost.SessionAvailable(ctx, host, session.Directory, session.SessionID)
+	available, err := opencodehost.SessionAvailable(ctx, host, session.Directory, session.SessionID)
+	// OpenCode stores its sessions, but only the server that asked knows the question.
+	return available && host.InstanceID == session.HostInstanceID, err
 }
 
 // browserWaits reports whether the browser of a step is still open and waiting to be

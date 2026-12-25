@@ -5403,7 +5403,7 @@ func TestAgentSessionCheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			target := dagrun.Target{
 				Path: []dagrun.RetryHop{{Step: "call", RunID: tc.runID}}, Step: "post",
-				Session: &ir.AgentSessionResource{Provider: tc.provider, OwnerWorkerID: tc.worker, StepName: "post"},
+				Session: &ir.AgentSession{Provider: tc.provider, OwnerWorkerID: tc.worker},
 			}
 			cmd, err := dagrun.NewAnswerCommand(target, dagrun.AgentAnswer{}, "alice", time.Now())
 			if tc.restart {

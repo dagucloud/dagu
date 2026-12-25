@@ -23,9 +23,10 @@ import (
 
 // An agent goes on with its answer, or starts over, while another branch of the run
 // runs: in the run, and in a child run that waits. Each answer reaches its session
-// once. A run whose OpenCode server was replaced cannot reach the new one, so it
-// takes the answer only once it has resumed with that, whichever server ran the step.
-// This holds below a call that waits, and below one that still runs another child.
+// once. The questions of an OpenCode server that was replaced are gone, so their answers
+// are refused, whether the run runs or waits. A run cannot reach the new server before it
+// has resumed with that, so it takes the restart only then. This holds below a call that
+// waits, and below one that still runs another child.
 func TestAnswerAgentWhileRunning(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -101,7 +102,8 @@ steps:
 		return run.server.Client().Post(url+"/steps/ask/"+action, body).ExpectStatus(want).Send(t).Body
 	}
 	sessions := map[string]string{late: *session(late).SessionId, beside: *session(beside).SessionId}
-	for _, id := range []string{"", child} {
+	restart := func(id string) {
+		t.Helper()
 		first := session(id).SessionId
 		require.Contains(t, post(id, "agent-session/restart", nil, http.StatusOK), `"generation":2`)
 		require.Eventually(t, func() bool {
@@ -111,6 +113,8 @@ steps:
 		sessions[id] = *session(id).SessionId
 		run.awaitIn(t, id, ir.NodeWaiting, "ask")
 	}
+	restart("")
+	restart(child)
 
 	answer := func(id string, want int) string {
 		t.Helper()
@@ -132,7 +136,7 @@ steps:
 		return err == nil && replaced.InstanceID != first.InstanceID
 	}, 20*time.Second, 50*time.Millisecond)
 	for _, id := range []string{late, beside} {
-		require.Contains(t, answer(id, http.StatusConflict), "cannot reach the agent session")
+		require.Contains(t, answer(id, http.StatusConflict), "is gone")
 		require.Contains(t, post(id, "agent-session/restart", nil, http.StatusConflict), "cannot reach the agent session")
 		require.Equal(t, api.AgentSessionStateWaiting, session(id).State)
 	}
@@ -140,9 +144,12 @@ steps:
 	dir.touch(t, "long")
 	run.awaitEnd(t, ir.Waiting)
 
+	require.Contains(t, answer(late, http.StatusConflict), "is gone")
 	run.requireDecided(t, "", "gate", "approve", nil)
 	run.await(t, ir.NodeRunning, "last")
 	for _, id := range []string{late, beside} {
+		require.Contains(t, answer(id, http.StatusConflict), "is gone")
+		restart(id)
 		answer(id, http.StatusOK)
 		run.awaitIn(t, id, ir.NodeSucceeded, "after")
 	}
