@@ -200,8 +200,8 @@ func TestUnattachedStateDirs(t *testing.T) {
 		}
 		require.ElementsMatch(t, []string{
 			filepath.Join(in.home, "data", "namespaces", "ops"),
-			filepath.Join(logDir, ".namespaces", "ops"),
-			filepath.Join(logDir, ".namespaces", "ops.library"),
+			filepath.Join(logDir, "namespaces", "ops"),
+			filepath.Join(logDir, "namespaces", "ops.library"),
 		}, unattached)
 
 		code, body := post(t, base+"/namespaces", "", `{"name":"ops"}`)

@@ -124,12 +124,12 @@ A namespace's DAG directory is the directory that holds its DAG files. See
 [Layout](#layout).
 
 A namespace's state directory is `<data_dir>/namespaces/<name>/`. Its state
-directories are that directory and each `.namespaces/<name>/` and
-`.namespaces/<name>.library/` directory under a
+directories are that directory and each `namespaces/<name>/` and
+`namespaces/<name>.library/` directory under a
 [path set apart](#paths-set-apart).
 
 A namespace's library directories are `library/` in its state directory and
-each `.namespaces/<name>.library/` directory under a path set apart. They hold
+each `namespaces/<name>.library/` directory under a path set apart. They hold
 the runs of the library DAGs that run in the namespace. See
 [Runs of Library DAGs](#runs-of-library-dags).
 
@@ -330,12 +330,12 @@ $DAGU_HOME/
 - When `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir`, or
   `paths.dag_run_work_dir` is set, by `config.yaml`, the environment, or a
   flag, each namespace's logs, artifacts, runs, or run work directories live
-  under that path in `.namespaces/<name>/`, instead of in the state directory.
+  under that path in `namespaces/<name>/`, instead of in the state directory.
 - The logs, artifacts, runs, or run work directories of the library DAGs
   that run in the namespace live under that path in
-  `.namespaces/<name>.library/`. A namespace name has no `.`, so no namespace
+  `namespaces/<name>.library/`. A namespace name has no `.`, so no namespace
   has that directory.
-- Each such `.namespaces/<name>/` and `.namespaces/<name>.library/` directory
+- Each such `namespaces/<name>/` and `namespaces/<name>.library/` directory
   is one of the namespace's state directories and records the namespace's ID
   and name.
 
@@ -377,7 +377,8 @@ start, and says which paths overlap, when:
 
 - a DAG root is `<data_dir>` or contains it;
 - a DAG root is, contains, or lies inside a state root;
-- two DAG roots are the same directory.
+- two DAG roots are the same directory;
+- a [path set apart](#paths-set-apart) is `<data_dir>`.
 
 Any other directory inside `<data_dir>` may hold a DAG root.
 
@@ -1026,7 +1027,7 @@ Rules:
 - A DAG directory renamed outside Dagu is not a namespace until an admin
   creates a namespace of its new name. The old namespace is missing.
 - An unattached state directory, one in `<data_dir>/namespaces/` or in the
-  `.namespaces/` folder of a path set apart that records a namespace the
+  `namespaces/` folder of a path set apart that records a namespace the
   registry lacks, is listed for admins to restore or delete.
   It is never attached to a namespace by its name.
 - A restore registers the namespace again under the ID its state directories
@@ -1470,7 +1471,7 @@ from the same kind of source are an error.
   `<data_dir>/projects.json`, `<data_dir>/projects/`, each `project.json`
   in it, `<data_dir>/projects-removing/`, and `.projects/` under each path
   set apart become `namespaces.json`, `namespaces/`, `namespace.json`,
-  `namespaces-removing/`, and `.namespaces/`. The DAG directories of
+  `namespaces-removing/`, and `namespaces/`. The DAG directories of
   namespaces stay where they are.
 - A worker keeps using the `@project-<id>` directory of a namespace's runs
   that a release with projects made, until it is renamed `@namespace-<id>`.
@@ -1620,8 +1621,11 @@ Rules:
   The state stays where the link leads, and the namespace's stores reach it
   through the link. When such a directory also holds state that stays, as
   the log directory holds the admin logs, the namespace's state moves within
-  the link's target into `.namespaces/default/`, and the namespace's directory
+  the link's target into `namespaces/default/`, and the namespace's directory
   is a link to it.
+- In a [path set apart](#paths-set-apart), a DAG named `namespaces` shares
+  its v2 folder with the namespaces' directories. What the DAG keeps there
+  moves into `namespaces/default/namespaces/`, and the directories stay.
 - Server-wide state that v2 keeps beside namespace state stays where it is:
   the admin logs in the log directory, and the notification channels,
   incident providers, and the scheduler's lock, pause flag, and restart
@@ -2181,13 +2185,13 @@ The state directories are `/srv/dagu/data/namespaces/default/`,
 name. Nothing is written under `/srv/dagu/namespaces/`.
 
 With `paths.log_dir: /var/log/dagu`, the logs of `intraday` are under
-`/var/log/dagu/.namespaces/intraday/`, and that directory records the ID and
+`/var/log/dagu/namespaces/intraday/`, and that directory records the ID and
 name of `intraday`.
 
 The library DAGs that run in `intraday` keep their runs in
 `/srv/dagu/data/namespaces/intraday/library/`, and, with
 `paths.log_dir: /var/log/dagu`, their logs in
-`/var/log/dagu/.namespaces/intraday.library/`.
+`/var/log/dagu/namespaces/intraday.library/`.
 
 `forecast` runs with `/srv/dagu/namespaces/intraday/base.yaml`, then
 `forecast.yaml`. `auction` runs with no base config. `cleanup` runs with

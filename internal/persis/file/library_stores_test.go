@@ -78,7 +78,7 @@ func TestLibraryStoresKeepRunsApart(t *testing.T) {
 }
 
 // With a path set apart, a namespace's library keeps its runs and logs under
-// that path in .namespaces/<name>.library/.
+// that path in namespaces/<name>.library/.
 func TestLibraryStoresSetApart(t *testing.T) {
 	ctx := context.Background()
 	cfg, libraryDAG := libraryConfig(t)
@@ -88,8 +88,8 @@ func TestLibraryStoresSetApart(t *testing.T) {
 	require.NoError(t, err)
 
 	writeRun(t, library.DAGRunRepository, ir.DAGRunStatus{Params: "library"})
-	assert.DirExists(t, filepath.Join(cfg.Paths.DAGRunsDir, ".namespaces", "weather.library", sampleDAG))
-	assert.Equal(t, filepath.Join(cfg.Paths.LogDir, ".namespaces", "weather.library"), library.Paths.LogDir)
+	assert.DirExists(t, filepath.Join(cfg.Paths.DAGRunsDir, "namespaces", "weather.library", sampleDAG))
+	assert.Equal(t, filepath.Join(cfg.Paths.LogDir, "namespaces", "weather.library"), library.Paths.LogDir)
 }
 
 // A step's DAG state with scope dag is the library's when the step's DAG is
