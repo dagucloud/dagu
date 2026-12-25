@@ -124,6 +124,12 @@ func TestResolveRejects(t *testing.T) {
 		{"HostRequired", `[{"name": "a", "nodes": [{"name": "web"}]}]`, `node "web": host: is required`},
 		{"HostNotADNSName", `[{"name": "a", "nodes": [{"name": "web", "host": "web;rm -rf /"}]}]`, `host: "web;rm -rf /" is not a DNS name`},
 		{"HostWithIPv6Zone", `[{"name": "a", "nodes": [{"name": "web", "host": "fe80::1%eth0"}]}]`, `host: "fe80::1%eth0" is not a DNS name`},
+		{"VsockCID", `[{"name": "a", "nodes": [{"name": "vm", "host": "vsock/guest"}]}]`, `node "vm": host: "vsock/guest" is not a vsock address`},
+		{"VsockCIDTooLarge", `[{"name": "a", "nodes": [{"name": "vm", "host": "vsock/4294967296"}]}]`, `node "vm": host: "vsock/4294967296" is not a vsock address`},
+		{"VsockPortTooLarge", `[{"name": "a", "nodes": [{"name": "vm", "host": "vsock/3", "port": 4294967295}]}]`, `node "vm": port: 4294967295 is not between 1 and 4294967294`},
+		{"VsockPortNegative", `[{"name": "a", "nodes": [{"name": "vm", "host": "vsock/3", "port": -1}]}]`, `node "vm": port: -1 is not between 1 and 4294967294`},
+		{"VsockThroughBastion", `[{"name": "a", "nodes": [{"name": "jump", "host": "h"}, {"name": "vm", "host": "vsock/3", "bastion": "jump"}]}]`, `node "vm": bastion: "jump": a vsock host connects directly`},
+		{"VsockThroughDefaultBastion", `[{"name": "a", "defaults": {"bastion": "jump"}, "nodes": [{"name": "jump", "host": "h"}, {"name": "vm", "host": "vsock/3"}]}]`, `node "vm": bastion: "jump": a vsock host connects directly`},
 		{"User", `[{"name": "a", "nodes": [{"name": "web", "host": "h", "user": "a b"}]}]`, `user: "a b" must match`},
 		{"Port", `[{"name": "a", "nodes": [{"name": "web", "host": "h", "port": 70000}]}]`, "port: 70000 is not between 1 and 65535"},
 		{"Timeout", `[{"name": "a", "nodes": [{"name": "web", "host": "h", "timeout": "soon"}]}]`, `timeout: "soon" is not a positive duration`},
@@ -157,12 +163,14 @@ func TestResolveAcceptsAddressesAndNames(t *testing.T) {
 	list, err := inventory.DecodeList([]byte(`[{"name": "a", "nodes": [
 		{"name": "v4", "host": "192.0.2.10"},
 		{"name": "v6", "host": "2001:db8::1"},
-		{"name": "dns", "host": "Web-01.Example.COM"}
+		{"name": "dns", "host": "Web-01.Example.COM"},
+		{"name": "vm", "host": "vsock/3", "port": 70000},
+		{"name": "behind-vm", "host": "192.0.2.11", "bastion": "vm"}
 	]}]`))
 	require.NoError(t, err)
 	nodes, err := inventory.Resolve(list)
 	require.NoError(t, err)
-	assert.Len(t, nodes, 3)
+	assert.Len(t, nodes, 5)
 }
 
 func TestResolveReportsEveryError(t *testing.T) {

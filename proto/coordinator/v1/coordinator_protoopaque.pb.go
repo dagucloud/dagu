@@ -15141,7 +15141,7 @@ type ResolvedNode struct {
 	xxx_hidden_InventoryId      string                 `protobuf:"bytes,3,opt,name=inventory_id,json=inventoryId,proto3"`
 	xxx_hidden_InventoryName    string                 `protobuf:"bytes,4,opt,name=inventory_name,json=inventoryName,proto3"`
 	xxx_hidden_Host             string                 `protobuf:"bytes,5,opt,name=host,proto3"`
-	xxx_hidden_Port             int32                  `protobuf:"varint,6,opt,name=port,proto3"`
+	xxx_hidden_Port             int64                  `protobuf:"varint,6,opt,name=port,proto3"`
 	xxx_hidden_User             string                 `protobuf:"bytes,7,opt,name=user,proto3"`
 	xxx_hidden_KeyPath          string                 `protobuf:"bytes,8,opt,name=key_path,json=keyPath,proto3"`
 	xxx_hidden_KeySecret        string                 `protobuf:"bytes,9,opt,name=key_secret,json=keySecret,proto3"`
@@ -15219,7 +15219,7 @@ func (x *ResolvedNode) GetHost() string {
 	return ""
 }
 
-func (x *ResolvedNode) GetPort() int32 {
+func (x *ResolvedNode) GetPort() int64 {
 	if x != nil {
 		return x.xxx_hidden_Port
 	}
@@ -15337,7 +15337,7 @@ func (x *ResolvedNode) SetHost(v string) {
 	x.xxx_hidden_Host = v
 }
 
-func (x *ResolvedNode) SetPort(v int32) {
+func (x *ResolvedNode) SetPort(v int64) {
 	x.xxx_hidden_Port = v
 }
 
@@ -15401,7 +15401,7 @@ type ResolvedNode_builder struct {
 	InventoryId      string
 	InventoryName    string
 	Host             string
-	Port             int32
+	Port             int64
 	User             string
 	KeyPath          string
 	KeySecret        string
@@ -19974,7 +19974,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\finventory_id\x18\x03 \x01(\tR\vinventoryId\x12%\n" +
 	"\x0einventory_name\x18\x04 \x01(\tR\rinventoryName\x12\x12\n" +
 	"\x04host\x18\x05 \x01(\tR\x04host\x12\x12\n" +
-	"\x04port\x18\x06 \x01(\x05R\x04port\x12\x12\n" +
+	"\x04port\x18\x06 \x01(\x03R\x04port\x12\x12\n" +
 	"\x04user\x18\a \x01(\tR\x04user\x12\x19\n" +
 	"\bkey_path\x18\b \x01(\tR\akeyPath\x12\x1d\n" +
 	"\n" +

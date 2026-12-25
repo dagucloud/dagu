@@ -266,6 +266,7 @@ func TestRecordAnswerRepeatsPush(t *testing.T) {
 				plan:         plan,
 				runner:       runtime.New(&runtime.Config{}),
 				statusPusher: pusher,
+				cleanupDone:  make(chan struct{}), // A rejected push stops the run.
 			}
 
 			err = a.recordAnswer(t.Context(), nil)
