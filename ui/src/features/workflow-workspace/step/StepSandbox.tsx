@@ -75,7 +75,7 @@ export function StepSandbox({
       {sandbox.name &&
         isHarnessStep(node.step) &&
         node.status === NodeStatus.Failed && (
-          <SandboxSignIn name={sandbox.name} />
+          <SandboxSignIn name={sandbox.name} image={sandbox.image ?? ''} />
         )}
     </section>
   );
@@ -125,9 +125,10 @@ function RefusedList({ refused }: { refused: string[] }) {
 /**
  * Links to the page of the sandbox on the node of the run, whose terminal
  * signs the CLI in. A run of a remote node has its sandbox on the host of
- * that node, where the command of the shell opens it instead.
+ * that node, where the command of the shell opens it instead, and makes it
+ * from the image of the step if it is gone.
  */
-function SandboxSignIn({ name }: { name: string }) {
+function SandboxSignIn({ name, image }: { name: string; image: string }) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
   const namespace = useRequestNamespace();
@@ -139,7 +140,7 @@ function SandboxSignIn({ name }: { name: string }) {
         <ShellCommand
           block={shell}
           remoteNode={remoteNode}
-          command={shellCommand(name, namespace)}
+          command={shellCommand(name, namespace, image)}
         />
       </div>
     );

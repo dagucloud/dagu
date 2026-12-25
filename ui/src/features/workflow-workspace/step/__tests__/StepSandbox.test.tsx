@@ -109,12 +109,21 @@ describe('StepSandbox', () => {
     );
   });
 
+  // The command makes the sandbox again if it is gone, from the image that
+  // the step can use.
   it('gives the command of the shell for a run of a remote node', () => {
-    renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness, 'edge-1');
+    renderSandbox(
+      { name: 'dev', image: 'node:26' },
+      NodeStatus.Failed,
+      harness,
+      'edge-1'
+    );
 
     expect(screen.queryByRole('link')).toBeNull();
     expect(
-      screen.getByText('dagu sandbox shell --namespace payments dev')
+      screen.getByText(
+        'dagu sandbox shell --namespace payments --image node:26 dev'
+      )
     ).toBeVisible();
   });
 
