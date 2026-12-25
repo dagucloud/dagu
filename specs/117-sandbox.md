@@ -519,32 +519,32 @@ the limits of [Configuration](#configuration). Each data directory has its own.
 
 ### Workers
 
-A worker runs the sandboxed steps of a DAG run in sandboxes on its own host, as
-this spec says for the host of the server, with its own configuration.
+A worker runs the sandboxed steps of a DAG run in sandboxes on its own host,
+with its own configuration, as this spec says for the host of the server.
 
-- A worker takes a DAG run that has a sandboxed step only when it has
-  `experimental_sandbox` on, and its host could start a sandbox when the
-  worker started. A step counts also in a body of `foreach`, in a handler, and
+- A DAG run that has a sandboxed step goes only to a worker that has
+  `experimental_sandbox` on and whose host can start a sandbox. A step counts
+  also in the body of `foreach`, as a handler, by the `sandbox` of the DAG, and
   in a local DAG of the file, which the run can run in its process. A child DAG
-  run that goes to a worker on its own counts with its own steps. The run of
-  one step with `nodes` counts only when that step is sandboxed.
-- A worker that has the switch on but whose host cannot start a sandbox logs
-  once, when it starts, what the host lacks, and takes every other run. It
-  takes runs with sandboxed steps after a restart once `dagu sandbox check`
-  passes on its host. A worker without the switch, or on a system that runs no
-  sandbox, logs nothing of it.
-- While no matching worker can run a sandbox, such a run waits, or fails, as for
-  any other thing that its matching workers lack. Its reason says that no
+  run that goes to a worker of its own counts with its own steps. The run of a
+  step with `nodes` on a worker node counts none, since that step runs as
+  without a sandbox.
+- A worker checks its host as it starts. While the host cannot start a
+  sandbox, the worker checks it again each minute, takes every other run, and
+  takes runs with sandboxed steps from the first check that passes. It logs
+  once what the host lacks. A worker without the switch, or on a system that
+  runs no sandbox, checks nothing and logs nothing of it.
+- While no matching worker can run a sandbox, such a run waits, or fails, as
+  for any other thing that its matching workers lack. Its reason says that no
   matching worker can run a sandbox, and that `dagu sandbox check` on the host
   of a worker tells what it lacks.
-- A coordinator hands out a DAG run with the field `sandbox` whatever its own
-  `experimental_sandbox`.
+- A coordinator hands out such a run whatever its own `experimental_sandbox`.
 - The named sandboxes of a run on a worker are those of the run's namespace,
   by its ID, which the coordinator gives with the run. Runs of other
-  namespaces never share them, also on a worker that knows no namespace of the
-  server. A sandboxed step of a run of another namespace than the default one
-  whose coordinator does not give the namespace, as one of an older release,
-  fails before its command, and never uses a sandbox of another namespace.
+  namespaces never share them, also on a worker whose registry holds no
+  namespace of the server. A sandboxed step of a run of another namespace than
+  the default one fails before its command when its coordinator does not give
+  the name of the namespace, as one of an older release, and uses no sandbox.
 - A sandbox of a DAG run on a worker ends with the run there, also when the
   server stops the run, when the worker stops or is killed, and when the worker
   loses its coordinator. A retry that runs on another worker starts with a new
