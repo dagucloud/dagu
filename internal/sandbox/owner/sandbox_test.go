@@ -505,6 +505,30 @@ func TestNameRule(t *testing.T) {
 	assert.NoDirExists(t, namedDir("Not_A_Name"))
 }
 
+// TestInContainer checks that a Dagu in a container runs no sandbox,
+// whatever the container allows: Check and a step name only that, and the
+// step makes nothing on the host. Kubernetes sets KUBERNETES_SERVICE_HOST in
+// each container of a pod.
+func TestInContainer(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "10.96.0.1")
+	pod := host
+	pod.Dir = filepath.Join(t.TempDir(), "sandboxes")
+	want := []sandbox.Need{{
+		What: "Dagu runs in a container, where no sandbox runs, whatever the container allows.",
+		Fix:  "Run the sandboxed steps with Dagu installed on a Linux host or a Mac, as the server or as a worker.",
+	}}
+
+	var checkErr *sandbox.HostError
+	require.ErrorAs(t, owner.Check(pod), &checkErr)
+	assert.Equal(t, want, checkErr.Missing)
+
+	_, err := owner.Open(context.Background(), pod, named("dev"))
+	var stepErr *sandbox.HostError
+	require.ErrorAs(t, err, &stepErr)
+	assert.Equal(t, want, stepErr.Missing)
+	assert.NoDirExists(t, pod.Dir)
+}
+
 // TestNewBuild checks that the owner stops a sandbox once it is idle when a
 // dagu of another build asks for it, and that the sandbox starts again
 // with its files.

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 
@@ -20,10 +21,11 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 )
 
-// SandboxHost manages the named sandboxes of the host that the server runs
-// on (Spec 117, "UI and REST API").
+// SandboxHost manages the named sandboxes of a host (Spec 117, "UI and REST
+// API").
 type SandboxHost interface {
 	// List returns the sandboxes of every namespace.
 	List(ctx context.Context) ([]owner.Info, error)
@@ -39,21 +41,88 @@ type SandboxHost interface {
 	Check(ctx context.Context) error
 }
 
+// ServerSandboxHost manages the named sandboxes of the host that the server
+// runs on.
+type ServerSandboxHost interface {
+	SandboxHost
+	// ID returns the ID of the folder of the sandboxes of the host, which
+	// every process that shares the folder reports.
+	ID() (string, error)
+}
+
 // sandboxesPath is the first segment of the paths of the sandbox endpoints.
 const sandboxesPath = "sandboxes"
 
-// WithSandboxHost sets the host whose sandboxes the API serves. Without
-// it, or while experimental_sandbox is off, the API answers no sandbox
-// endpoint.
-func WithSandboxHost(host SandboxHost) APIOption {
+// WorkerSandboxes reach the named sandboxes of the hosts of workers
+// (Spec 117, "Workers").
+type WorkerSandboxes interface {
+	// Hosts returns the hosts of the workers that manage the named
+	// sandboxes of their host, one for each folder of sandboxes. When the
+	// workers of some coordinators cannot be read, it returns the hosts of
+	// the others, with an error whose text the API shows to any caller who
+	// sees a namespace.
+	Hosts(ctx context.Context) ([]WorkerSandboxHost, error)
+	// Host returns the named sandboxes of the host whose folder has the ID
+	// id, with the worker that answers for it. It returns an error that
+	// wraps ErrSandboxHostNotFound when no worker reports the host,
+	// ErrSandboxHostOffline when none of them is connected, and
+	// ErrSandboxCallFailed when the workers cannot be read. Its calls
+	// return an error that wraps coordinator.ErrSandboxCallNotTaken when the
+	// worker did not answer, ErrSandboxCallFailed when they failed before,
+	// and ErrSandboxAnswerLost when the answer of the worker was lost.
+	Host(ctx context.Context, id string) (SandboxHost, string, error)
+}
+
+// WorkerSandboxHost is a host of the sandboxes of workers.
+type WorkerSandboxHost struct {
+	// ID is the ID of the folder of the sandboxes, and Name what people
+	// know the host by.
+	ID   string
+	Name string
+	// Ready tells that a worker of the host can run a sandbox, and
+	// Connected that one sent a heartbeat lately.
+	Ready     bool
+	Connected bool
+	// Workers are the IDs of the workers of the host, in order.
+	Workers []string
+}
+
+var (
+	// ErrSandboxHostNotFound is the error of a host of sandboxes that no
+	// worker reports.
+	ErrSandboxHostNotFound = errors.New("no host of sandboxes has the ID")
+	// ErrSandboxHostOffline is the error of a host of sandboxes whose
+	// workers are not connected.
+	ErrSandboxHostOffline = errors.New("no worker of the host is connected")
+	// ErrSandboxCallFailed is the error of a call to the sandboxes of a
+	// worker that failed before the worker took it, so that it did
+	// nothing.
+	ErrSandboxCallFailed = errors.New("the server could not call the worker")
+	// ErrSandboxAnswerLost is the error of a call to the sandboxes of a
+	// worker that the worker took, and whose answer was lost, so that what
+	// it did is unknown.
+	ErrSandboxAnswerLost = errors.New("lost the answer of the worker")
+)
+
+// WithSandboxHost sets the host of the server, whose sandboxes the API
+// serves. Without it, the API answers no sandbox endpoint.
+func WithSandboxHost(host ServerSandboxHost) APIOption {
 	return func(a *API) {
 		a.sandboxes = host
 	}
 }
 
+// WithWorkerSandboxes sets what reaches the sandboxes of the hosts of
+// workers, which the API then serves too.
+func WithWorkerSandboxes(workers WorkerSandboxes) APIOption {
+	return func(a *API) {
+		a.workerSandboxes = workers
+	}
+}
+
 // sandboxesOn reports whether the API serves the sandbox endpoints.
 func (a *API) sandboxesOn() bool {
-	return a.sandboxes != nil && a.config.SandboxEnabled
+	return a.sandboxes != nil
 }
 
 // isSandboxPath reports whether path, under mountedAPIPath, is that of a
@@ -81,15 +150,20 @@ func hideSandboxRoutes(mountedAPIPath string) func(http.Handler) http.Handler {
 	}
 }
 
-// ListSandboxes lists the sandboxes of the namespaces whose DAGs the caller
-// can see, and of those that no longer exist to a caller who can see the
-// DAGs of every namespace.
-func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObject) (api.ListSandboxesResponseObject, error) {
-	// Sandboxes are read before namespaces, so that the sandbox of a
-	// namespace created meanwhile is not taken for one of a deleted one.
-	infos, err := a.sandboxes.List(ctx)
+// ListSandboxes lists the sandboxes of a host in the namespaces whose DAGs
+// the caller can see. To a caller who can see the DAGs of every namespace,
+// it lists those of namespaces that no longer exist too, and on the host of
+// a worker those of namespaces that only the registry of that host holds.
+func (a *API) ListSandboxes(ctx context.Context, request api.ListSandboxesRequestObject) (api.ListSandboxesResponseObject, error) {
+	host, worker, err := a.sandboxHost(ctx, request.Params.Host)
 	if err != nil {
 		return nil, err
+	}
+	// Sandboxes are read before namespaces, so that the sandbox of a
+	// namespace created meanwhile is not taken for one of a deleted one.
+	infos, err := host.List(ctx)
+	if err != nil {
+		return nil, sandboxHostError(err)
 	}
 	visible, every, err := a.sandboxNamespaces(ctx)
 	if err != nil {
@@ -97,7 +171,7 @@ func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObjec
 	}
 	list := make([]api.Sandbox, 0, len(infos))
 	for _, info := range infos {
-		var deletedID *string
+		var deletedID, hostID *string
 		switch {
 		case visible == nil:
 			// While namespaces are off, every run is in the default
@@ -110,23 +184,117 @@ func (a *API) ListSandboxes(ctx context.Context, _ api.ListSandboxesRequestObjec
 			}
 		case visible[info.Namespace.ID]:
 			// The caller sees every run of a namespace that it sees.
-		case every.IsSet():
+		case !every.IsSet():
+			continue
+		case worker != "" && !info.Namespace.Remote:
+			// A run that the host of the worker started itself made the
+			// sandbox in a namespace of the registry of that host.
+			hostID = &info.Namespace.ID
+		default:
 			// The namespace no longer exists: a caller who sees every
 			// namespace sees each one that exists.
 			deletedID = &info.Namespace.ID
-		default:
-			continue
 		}
 		sandbox := toSandbox(info)
 		sandbox.DeletedNamespaceId = deletedID
+		sandbox.HostNamespaceId = hostID
 		list = append(list, sandbox)
 	}
 	slices.SortFunc(list, func(x, y api.Sandbox) int {
 		return cmp.Or(cmp.Compare(x.Namespace, y.Namespace),
 			cmp.Compare(valueOf(x.DeletedNamespaceId), valueOf(y.DeletedNamespaceId)),
+			cmp.Compare(valueOf(x.HostNamespaceId), valueOf(y.HostNamespaceId)),
 			cmp.Compare(x.Name, y.Name))
 	})
 	return api.ListSandboxes200JSONResponse{Sandboxes: list}, nil
+}
+
+// ListSandboxHosts lists the host of the server, and the hosts of the
+// workers that manage the sandboxes of their host, to a caller who can see
+// the DAGs of a namespace.
+func (a *API) ListSandboxHosts(ctx context.Context, _ api.ListSandboxHostsRequestObject) (api.ListSandboxHostsResponseObject, error) {
+	if err := a.requireSandboxViewer(ctx); err != nil {
+		return nil, err
+	}
+	serverID, err := a.sandboxes.ID()
+	if err != nil {
+		return nil, err
+	}
+	name, err := os.Hostname()
+	if err != nil {
+		return nil, fmt.Errorf("read the name of the host of the server: %w", err)
+	}
+	server := api.SandboxHost{Id: serverID, Name: name, Server: true, Connected: true, Workers: []string{}}
+	resp := api.ListSandboxHosts200JSONResponse{Hosts: []api.SandboxHost{server}}
+	if a.workerSandboxes != nil {
+		workerHosts, err := a.workerSandboxes.Hosts(ctx)
+		if err != nil {
+			resp.WorkersError = new(err.Error())
+		}
+		for _, h := range workerHosts {
+			if h.ID == serverID {
+				// The workers share the folder of the server.
+				resp.Hosts[0].Workers = append(resp.Hosts[0].Workers, h.Workers...)
+				continue
+			}
+			resp.Hosts = append(resp.Hosts, api.SandboxHost{
+				Id: h.ID, Name: h.Name, Ready: &h.Ready, Connected: h.Connected, Workers: h.Workers,
+			})
+		}
+	}
+	return resp, nil
+}
+
+// sandboxHost returns the host of a worker whose ID is id, with the worker
+// that answers for it, or the host of the server and "" when id is nil.
+func (a *API) sandboxHost(ctx context.Context, id *string) (SandboxHost, string, error) {
+	switch {
+	case id == nil:
+		return a.sandboxes, "", nil
+	case a.workerSandboxes == nil:
+		return nil, "", sandboxHostError(fmt.Errorf("%w %q", ErrSandboxHostNotFound, *id))
+	}
+	host, worker, err := a.workerSandboxes.Host(ctx, *id)
+	if err != nil {
+		return nil, "", sandboxHostError(err)
+	}
+	return host, worker, nil
+}
+
+// requireSandboxViewer requires a caller who can see the DAGs of a
+// namespace.
+func (a *API) requireSandboxViewer(ctx context.Context) error {
+	visible, _, err := a.sandboxNamespaces(ctx)
+	if err != nil {
+		return err
+	}
+	if a.NamespacesEnabled() && len(visible) == 0 {
+		return errInsufficientPermissions
+	}
+	return nil
+}
+
+// sandboxHostError returns the API error of err, an error of a call to the
+// sandboxes of a worker, or err for another.
+func sandboxHostError(err error) error {
+	switch {
+	case errors.Is(err, ErrSandboxHostNotFound):
+		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
+	case errors.Is(err, coordinator.ErrSandboxCallNotTaken):
+		return &Error{HTTPStatus: http.StatusGatewayTimeout, Code: api.ErrorCodeTimeout, Message: err.Error()}
+	case errors.Is(err, ErrSandboxHostOffline), errors.Is(err, ErrSandboxCallFailed):
+		return &Error{HTTPStatus: http.StatusServiceUnavailable, Code: api.ErrorCodeInternalError, Message: err.Error()}
+	case errors.Is(err, ErrSandboxAnswerLost):
+		return &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: err.Error()}
+	}
+	return err
+}
+
+// isSandboxCallFailure reports whether err tells that a call to the
+// sandboxes of a worker failed, rather than what the worker answered.
+func isSandboxCallFailure(err error) bool {
+	return errors.Is(err, coordinator.ErrSandboxCallNotTaken) || errors.Is(err, ErrSandboxHostOffline) ||
+		errors.Is(err, ErrSandboxCallFailed) || errors.Is(err, ErrSandboxAnswerLost)
 }
 
 // sandboxNamespaces returns the IDs of the namespaces whose DAGs the caller
@@ -204,28 +372,32 @@ func toSandbox(info owner.Info) api.Sandbox {
 	return s
 }
 
-// CheckSandboxHost says what the host lacks to run a sandbox, to a caller
-// who can see the DAGs of a namespace.
-func (a *API) CheckSandboxHost(ctx context.Context, _ api.CheckSandboxHostRequestObject) (api.CheckSandboxHostResponseObject, error) {
-	visible, _, err := a.sandboxNamespaces(ctx)
+// CheckSandboxHost says what a host lacks to run a sandbox, and whether
+// this Dagu ever runs one there, to a caller who can see the DAGs of a
+// namespace.
+func (a *API) CheckSandboxHost(ctx context.Context, request api.CheckSandboxHostRequestObject) (api.CheckSandboxHostResponseObject, error) {
+	if err := a.requireSandboxViewer(ctx); err != nil {
+		return nil, err
+	}
+	host, _, err := a.sandboxHost(ctx, request.Params.Host)
 	if err != nil {
 		return nil, err
 	}
-	if a.NamespacesEnabled() && len(visible) == 0 {
-		return nil, errInsufficientPermissions
-	}
-	missing := []api.SandboxHostNeed{}
-	err = a.sandboxes.Check(ctx)
+	check := api.SandboxHostCheck{Supported: true, Missing: []api.SandboxHostNeed{}}
+	err = host.Check(ctx)
 	var hostErr *sandbox.HostError
 	switch {
 	case err == nil:
+	case isSandboxCallFailure(err):
+		return nil, sandboxHostError(err)
 	case errors.As(err, &hostErr):
+		check.Supported = !hostErr.Unsupported
 		for _, need := range hostErr.Missing {
 			n := api.SandboxHostNeed{What: need.What}
 			if need.Fix != "" {
 				n.Fix = &need.Fix
 			}
-			missing = append(missing, n)
+			check.Missing = append(check.Missing, n)
 		}
 	default:
 		return nil, &Error{
@@ -234,7 +406,7 @@ func (a *API) CheckSandboxHost(ctx context.Context, _ api.CheckSandboxHostReques
 			Message:    "Dagu could not check the host: " + err.Error(),
 		}
 	}
-	return api.CheckSandboxHost200JSONResponse{Missing: missing}, nil
+	return api.CheckSandboxHost200JSONResponse(check), nil
 }
 
 // StopSandbox stops a sandbox and keeps its files.
@@ -242,45 +414,80 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
 		return nil, err
 	}
-	ctx, ns, err := a.sandboxAccess(ctx, request.Namespace, request.Name, auth.Role.CanExecute, a.requireOperatorOrAbove)
+	host, worker, err := a.sandboxHost(ctx, request.Params.Host)
+	if err != nil {
+		return nil, err
+	}
+	ctx, ns, err := a.sandboxAccess(ctx, host, request.Namespace, request.Name, auth.Role.CanExecute, a.requireOperatorOrAbove)
 	if err != nil {
 		return nil, err
 	}
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	if err := a.sandboxes.Stop(ctx, ns, request.Name); err != nil {
-		return nil, sandboxError(request.Name, err)
+	err = host.Stop(ctx, ns, request.Name)
+	if err := a.auditSandboxAction(ctx, "sandbox_stop", request.Name, request.Params.Host, worker, err); err != nil {
+		return nil, err
 	}
-	a.logAudit(ctx, audit.CategorySandbox, "sandbox_stop", map[string]any{"sandbox": request.Name})
 	return api.StopSandbox204Response{}, nil
 }
 
 // DeleteSandbox deletes a sandbox and its files.
 func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxRequestObject) (api.DeleteSandboxResponseObject, error) {
-	ctx, ns, err := a.sandboxAccess(ctx, request.Namespace, request.Name, auth.Role.IsAdmin, a.requireAdmin)
+	host, worker, err := a.sandboxHost(ctx, request.Params.Host)
+	if err != nil {
+		return nil, err
+	}
+	ctx, ns, err := a.sandboxAccess(ctx, host, request.Namespace, request.Name, auth.Role.IsAdmin, a.requireAdmin)
 	if err != nil {
 		return nil, err
 	}
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	if err := a.sandboxes.Delete(ctx, ns, request.Name); err != nil {
-		return nil, sandboxError(request.Name, err)
+	err = host.Delete(ctx, ns, request.Name)
+	if err := a.auditSandboxAction(ctx, "sandbox_delete", request.Name, request.Params.Host, worker, err); err != nil {
+		return nil, err
 	}
-	a.logAudit(ctx, audit.CategorySandbox, "sandbox_delete", map[string]any{"sandbox": request.Name})
 	return api.DeleteSandbox204Response{}, nil
 }
 
+// auditSandboxAction audits action on the sandbox called name, which err
+// ended, and returns the API error of err. The audit log has an action
+// that was done, and one whose answer the worker lost as of an unknown
+// outcome, since the worker may have done it. Its entry names the host and
+// the worker of a sandbox of a worker.
+func (a *API) auditSandboxAction(ctx context.Context, action, name string, host *string, worker string, err error) error {
+	lost := errors.Is(err, ErrSandboxAnswerLost)
+	if err != nil && !lost {
+		return sandboxError(name, err)
+	}
+	details := map[string]any{"sandbox": name}
+	if worker != "" {
+		details["host"] = *host
+		details["worker"] = worker
+	}
+	if lost {
+		details["outcome"] = "unknown"
+	}
+	// A caller that left once the worker had the action is audited too.
+	a.logAudit(context.WithoutCancel(ctx), audit.CategorySandbox, action, details)
+	if lost {
+		return sandboxError(name, err)
+	}
+	return nil
+}
+
 // sandboxAccess requires a role that allowed accepts for the sandbox called
-// name of the namespace that ns names, and returns that namespace, with ctx,
-// which names it in the audit log. ns is the name of a namespace, in which
-// the role of the caller applies, or the ID of one that no longer exists,
-// in which the role of the caller in every namespace applies: a namespace
-// delete leaves the sandboxes of the namespace. While namespaces are off,
-// serverWide requires the role, and only the default namespace has
-// sandboxes.
-func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(auth.Role) bool, serverWide func(context.Context) error) (context.Context, owner.Namespace, error) {
+// name of the namespace that ns names on host, and returns that namespace,
+// with ctx, which names it in the audit log. ns is the name of a namespace,
+// in which the role of the caller applies, or the ID of one that the
+// registry of the server does not hold, in which the role of the caller in
+// every namespace applies: a namespace delete leaves the sandboxes of the
+// namespace, and the host of a worker can have those of its own. While
+// namespaces are off, serverWide requires the role, and only the default
+// namespace has sandboxes.
+func (a *API) sandboxAccess(ctx context.Context, host SandboxHost, ns, name string, allowed func(auth.Role) bool, serverWide func(context.Context) error) (context.Context, owner.Namespace, error) {
 	if !a.NamespacesEnabled() {
 		if err := serverWide(ctx); err != nil {
 			return nil, owner.Namespace{}, err
@@ -302,7 +509,7 @@ func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(a
 		role, audited = access.Role, access.Namespace
 	case errors.Is(err, namespace.ErrNotFound):
 		var deleted owner.Namespace
-		if role, deleted, err = a.deletedSandboxNamespace(ctx, ns); err != nil {
+		if role, deleted, err = a.deletedSandboxNamespace(ctx, host, ns); err != nil {
 			return nil, owner.Namespace{}, err
 		}
 		audited = namespace.Namespace{ID: deleted.ID, Name: deleted.Name}
@@ -318,19 +525,19 @@ func (a *API) sandboxAccess(ctx context.Context, ns, name string, allowed func(a
 	return withAuditNamespace(ctx, audited), owner.NamespaceOf(audited), nil
 }
 
-// deletedSandboxNamespace returns the namespace with the ID id, which no
-// longer exists, with the role of the caller in it: the role of the caller
-// in every namespace while sandboxes of the namespace stay on the host, and
-// otherwise auth.RoleNone. A caller with that role sees every namespace
-// that exists, so an ID reaches none of them.
-func (a *API) deletedSandboxNamespace(ctx context.Context, id string) (auth.Role, owner.Namespace, error) {
+// deletedSandboxNamespace returns the namespace with the ID id, which the
+// registry of the server does not hold, with the role of the caller in it:
+// the role of the caller in every namespace while sandboxes of the
+// namespace stay on host, and otherwise auth.RoleNone. A caller with that
+// role sees every namespace that exists, so an ID reaches none of them.
+func (a *API) deletedSandboxNamespace(ctx context.Context, host SandboxHost, id string) (auth.Role, owner.Namespace, error) {
 	visible, every, err := a.sandboxNamespaces(ctx)
 	if err != nil || !every.IsSet() || visible[id] {
 		return auth.RoleNone, owner.Namespace{}, err
 	}
-	infos, err := a.sandboxes.List(ctx)
+	infos, err := host.List(ctx)
 	if err != nil {
-		return auth.RoleNone, owner.Namespace{}, err
+		return auth.RoleNone, owner.Namespace{}, sandboxHostError(err)
 	}
 	i := slices.IndexFunc(infos, func(info owner.Info) bool { return info.Namespace.ID == id })
 	if i < 0 {
@@ -376,5 +583,5 @@ func sandboxError(name string, err error) error {
 			Message:    fmt.Sprintf("sandbox %q not found", name),
 		}
 	}
-	return err
+	return sandboxHostError(err)
 }

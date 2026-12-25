@@ -60,7 +60,7 @@ func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
 func loadNeedsDAG(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error) {
 	opts := []spec.LoadOption{
 		spec.WithName(task.Target), spec.WithoutEval(), spec.WithoutSchemaFetch(), spec.SkipSkillRead(),
-		spec.WithQueue(task.QueueName), spec.DeferQueue(), spec.AcceptSandbox(),
+		spec.WithQueue(task.QueueName), spec.DeferQueue(),
 	}
 	if task.BaseConfig != "" {
 		opts = append(opts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))

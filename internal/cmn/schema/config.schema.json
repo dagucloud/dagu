@@ -1563,7 +1563,7 @@
     },
     "SandboxDef": {
       "type": "object",
-      "description": "Experimental. Limits of the sandboxes in which sandboxed steps run on this host.",
+      "description": "Limits of the sandboxes in which sandboxed steps run on this host.",
       "additionalProperties": false,
       "properties": {
         "max_running": {

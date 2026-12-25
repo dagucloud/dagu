@@ -60,15 +60,22 @@ type vmKind struct {
 	programs vm.Programs
 }
 
-func newKind(string) (kind, error) {
+func unsupported() error {
+	return vm.Unsupported()
+}
+
+func systemKind(string) (kind, error) {
 	if self.err != nil {
 		return nil, self.err
 	}
 	return vmKind{programs: vm.ProgramsBeside(self.path)}, nil
 }
 
+// check returns what this Mac lacks to start a sandbox. It reads the
+// programs only when they changed since they last passed.
 func (k vmKind) check() error {
-	return vm.Check(k.programs, programsFix(self.path, self.build, k.programs, upgrade.DetectInstallMethod()))
+	_, verifyErr := k.verify("")
+	return vm.Check(verifyErr, programsFix(self.path, self.build, k.programs, upgrade.DetectInstallMethod()))
 }
 
 // ownerCmd runs the executable at its path, which macOS cannot run once a

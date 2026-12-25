@@ -41,25 +41,12 @@ const (
 	stepSandboxForms = "an object, true, false, or the name of a sandbox"
 )
 
-// checkSandboxEnabled returns an error for the key sandbox of the DAG or step
-// that location names when the configuration leaves sandboxes off and the load
-// does not accept the key. The key then reads as one that does not exist.
-func checkSandboxEnabled(ctx buildContext, location string) error {
-	if ctx.opts.Has(buildFlagAcceptSandbox) || ctx.ctx != nil && config.GetConfig(ctx.ctx).SandboxEnabled {
-		return nil
-	}
-	return &ir.ValidationError{Field: sandboxKey, Err: fmt.Errorf("%s: unknown field %q", location, sandboxKey), Located: true}
-}
-
 // buildSandbox reads the key sandbox of the DAG: the description of a sandbox,
 // or the name of one that the document describes. Both are empty without the
 // key.
-func buildSandbox(ctx buildContext, d *dag) (*ir.Sandbox, string, error) {
+func buildSandbox(d *dag) (*ir.Sandbox, string, error) {
 	if !d.sandboxSet {
 		return nil, "", nil
-	}
-	if err := checkSandboxEnabled(ctx, dagLocation("")); err != nil {
-		return nil, "", err
 	}
 	if d.Sandbox == false {
 		return nil, "", ir.NewValidationError(sandboxKey, nil,
@@ -69,14 +56,11 @@ func buildSandbox(ctx buildContext, d *dag) (*ir.Sandbox, string, error) {
 }
 
 // buildStepSandbox reads the key sandbox of the step.
-func buildStepSandbox(ctx stepBuildContext, s *step, result *ir.Step) error {
+func buildStepSandbox(_ stepBuildContext, s *step, result *ir.Step) error {
 	// A handler under a key in another letter case has no raw map, so only
 	// the decoded value tells that it has the key.
 	if s.Sandbox == nil && !s.sandboxSet {
 		return nil
-	}
-	if err := checkSandboxEnabled(ctx.buildContext, ctx.location); err != nil {
-		return err
 	}
 	if s.Sandbox == false {
 		result.SandboxOff = true
@@ -245,10 +229,10 @@ func (s *dagBuildState) resolveSandboxes() {
 		return
 	}
 	if s.ctx.opts.Has(buildFlagBaseDefinition) {
-		s.errs = append(s.errs, baseSandboxErrors(s.ctx, s.spec, s.result)...)
+		s.errs = append(s.errs, baseSandboxErrors(s.spec, s.result)...)
 		return
 	}
-	described, name, err := buildSandbox(s.ctx, s.spec)
+	described, name, err := buildSandbox(s.spec)
 	if err != nil {
 		s.errs = append(s.errs, err)
 		return
@@ -284,16 +268,13 @@ func (s *dagBuildState) resolveSandboxes() {
 
 // baseSandboxErrors refuses each place where d, a base config that builds to
 // built, has the key sandbox: d itself, and its steps and handlers.
-func baseSandboxErrors(ctx buildContext, d *dag, built *ir.DAG) ir.ErrorList {
+func baseSandboxErrors(d *dag, built *ir.DAG) ir.ErrorList {
 	var errs ir.ErrorList
 	refuse := func(path string) {
 		errs = append(errs, ir.NewValidationError(path, nil,
 			errors.New("a base config cannot have a sandbox; set it in the DAG that needs it")))
 	}
 	if d.sandboxSet {
-		if err := checkSandboxEnabled(ctx, dagLocation("")); err != nil {
-			return append(errs, err)
-		}
 		refuse(sandboxKey)
 	}
 	for _, ts := range sandboxSteps(built) {

@@ -20,6 +20,9 @@ const ProgramsDir = "dagu-sandbox"
 // HostError is the error of a host that cannot start a sandbox.
 type HostError struct {
 	Missing []Need
+	// Unsupported tells that this dagu never starts a sandbox on this host,
+	// whatever the host adds, as on Windows. Missing then says why.
+	Unsupported bool
 }
 
 // Need is something that a host lacks to start a sandbox, and how to add

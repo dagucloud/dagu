@@ -532,6 +532,22 @@ func TestDetectInstallMethodInKubernetes(t *testing.T) {
 	require.Equal(t, InstallMethodContainer, DetectInstallMethod())
 }
 
+// Without the variable of Kubernetes, a marker file that Docker or Podman
+// puts in each container tells a container: any of the two that Spec 108
+// names. The test points the markers at files of its own.
+func TestRunningInContainerMarkers(t *testing.T) {
+	t.Setenv("KUBERNETES_SERVICE_HOST", "")
+	require.Equal(t, []string{"/.dockerenv", "/run/.containerenv"}, containerMarkerFiles)
+
+	defaults := containerMarkerFiles
+	t.Cleanup(func() { containerMarkerFiles = defaults })
+	podman := filepath.Join(t.TempDir(), ".containerenv")
+	containerMarkerFiles = []string{filepath.Join(t.TempDir(), ".dockerenv"), podman}
+	require.False(t, RunningInContainer())
+	require.NoError(t, os.WriteFile(podman, nil, 0o600))
+	require.True(t, RunningInContainer())
+}
+
 // An install-owner marker next to the executable decides the install method
 // before any other sign, here SNAP. Other content leaves the marker without
 // effect.

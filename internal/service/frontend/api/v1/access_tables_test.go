@@ -132,11 +132,8 @@ func TestAccessTablesMatchHandlers(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			}))
 			t.Cleanup(edge.Close)
-			// experimental_sandbox is on, so that the server serves the
-			// sandbox endpoints.
 			server := setupBuiltinAuthServerWith(t,
 				test.WithConfigMutator(func(cfg *config.Config) {
-					sandboxesOn(cfg)
 					cfg.Server.RemoteNodes = []config.RemoteNode{{Name: "edge", APIBaseURL: edge.URL + "/api/v1"}}
 					cfg.Server.Permissions = map[config.Permission]bool{
 						config.PermissionWriteDAGs: slices.Contains(granted, config.PermissionWriteDAGs),
