@@ -249,6 +249,7 @@ export function sandboxFit(
   // names no type, and gives the built step its type.
   if (runs === 'inferredCommand') {
     const type = built?.executorConfig?.type;
+    if (type === 'container') return refused(REASON.dagContainer);
     if (isSet(dag.ssh) || type === 'ssh') return refused(REASON.ssh);
     if (isSet(dag.redis) || type === 'redis') return refused(REASON.redis);
   }

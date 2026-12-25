@@ -565,6 +565,17 @@ describe.skipIf(!realSchema)('Where it runs', () => {
       },
     ],
     [
+      'a run step under the container of a base config',
+      ['run: make'],
+      [],
+      'The steps of a workflow with a container cannot run in a sandbox.',
+      {
+        name: 'build',
+        executorConfig: { type: 'container' },
+        dagSandboxDefault: false,
+      },
+    ],
+    [
       'a harness.run step of a remote agent of a base config',
       ['action: harness.run', 'with: { provider: remote, prompt: hi }'],
       [],
