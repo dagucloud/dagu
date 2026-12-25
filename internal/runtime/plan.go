@@ -650,7 +650,8 @@ func (p *Plan) runGraph(ctx context.Context) *runGraph {
 			continueOnSkipped: node.ContinueOn().Skipped,
 		}
 		if s := node.State(); s.Status != ir.NodeNotStarted {
-			state[node.id] = stepState{started: true, outcome: nodeOutcome(ctx, node), notRoutedBy: s.NotRoutedBy}
+			kept := s.StartedAt.IsZero() && (s.Status == ir.NodeAborted || s.Status == ir.NodeSkipped)
+			state[node.id] = stepState{started: !kept, kept: kept, outcome: nodeOutcome(ctx, node), notRoutedBy: s.NotRoutedBy}
 		}
 	}
 	p.graph = newRunGraph(steps, state)
@@ -851,6 +852,7 @@ func (p *Plan) NodeData() []NodeData {
 			// Queueing and reserving a slot are in-memory scheduling
 			// decisions. Crash repair must see the last execution.
 			ret[i].State.Status = ir.NodeFailed
+			ret[i].State.RetryQueued = true
 		}
 	}
 	return ret

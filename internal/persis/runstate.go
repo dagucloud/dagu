@@ -65,16 +65,12 @@ func (s *runStateStore) BeginAttempt(ctx context.Context, req runstate.BeginAtte
 		}
 	}
 
-	begun := runStateAttempt{
+	return runStateAttempt{
 		Attempt:    attempt,
 		repository: s.repository,
 		workDirRef: workDirRef(req),
-	}
-	// A child run is stopped through its root.
-	if begun.workDirRef.RootDAGRun == begun.workDirRef.DAGRun {
-		begun.log = controlLogOf(attempt)
-	}
-	return begun, nil
+		log:        controlLogOf(attempt),
+	}, nil
 }
 
 func (s *runStateStore) OpenAttempt(ctx context.Context, ref ir.DAGRunRef) (runstate.Attempt, error) {
@@ -168,17 +164,22 @@ func (a runStateAttempt) RequestCancel(ctx context.Context) error {
 	return a.Abort(ctx)
 }
 
-func (a runStateAttempt) CancelRequested(ctx context.Context) (bool, error) {
+func (a runStateAttempt) Commands(ctx context.Context) (bool, []dagrun.Command, error) {
 	// Older versions, and a parent that stops its child run, only leave a flag.
-	aborting, err := a.IsAborting(ctx)
-	if aborting || a.log == nil {
-		return aborting, err
+	stop, err := a.IsAborting(ctx)
+	if a.log == nil {
+		return stop, nil, err
 	}
 	commands, logErr := a.log.Commands()
 	if logErr != nil {
 		logger.Warn(ctx, "Failed to read the commands of the DAG run", tag.Error(logErr))
 	}
-	return slices.ContainsFunc(commands, dagrun.Command.Stops), err
+	stop = stop || slices.ContainsFunc(commands, dagrun.Command.Stops)
+	return stop, slices.DeleteFunc(commands, dagrun.Command.Stops), err
+}
+
+func (a runStateAttempt) RemoveCommands(_ context.Context, commands []dagrun.Command) error {
+	return a.log.Remove(commands)
 }
 
 func (a runStateAttempt) MaterializeWorkDir(ctx context.Context) (string, error) {

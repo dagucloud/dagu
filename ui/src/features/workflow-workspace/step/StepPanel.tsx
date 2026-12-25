@@ -280,18 +280,16 @@ export function StepPanelActions({
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border px-2 py-1.5">
       {(retry || retryReason) && (
-        <span className="inline-flex" title={retryReason && ts(retryReason)}>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            disabled={!retry}
-            onClick={() => onStepCommand({ kind: 'retryStep', step })}
-          >
-            <RotateCcw aria-hidden="true" />
-            {ts('Retry step')}
-          </Button>
-        </span>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          disabled={!retry}
+          onClick={() => onStepCommand({ kind: 'retryStep', step })}
+        >
+          <RotateCcw aria-hidden="true" />
+          {ts('Retry step')}
+        </Button>
       )}
       {setStatus && (
         <Button
@@ -325,6 +323,11 @@ export function StepPanelActions({
         <Maximize2 aria-hidden="true" />
         {ts('Open step')}
       </Button>
+      {retryReason && (
+        <p className="basis-full text-xs text-muted-foreground">
+          {ts(retryReason)}
+        </p>
+      )}
     </div>
   );
 }

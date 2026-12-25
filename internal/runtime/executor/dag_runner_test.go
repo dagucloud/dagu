@@ -699,7 +699,7 @@ func TestSubDAGExecutor_Kill_FallbackRunStateStore(t *testing.T) {
 	err = executor.Kill(os.Interrupt)
 
 	assert.NoError(t, err)
-	cancelled, err := attempt.CancelRequested(context.Background())
+	cancelled, _, err := attempt.Commands(context.Background())
 	require.NoError(t, err)
 	assert.True(t, cancelled)
 }

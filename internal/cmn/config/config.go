@@ -857,6 +857,9 @@ type ExplicitPaths struct {
 	QueueDir        bool
 	SuspendFlagsDir bool
 	ProcDir         bool
+	// EventStoreDir ignores the path that a Dagu Desktop profile records,
+	// since the profile records it whether or not it was set.
+	EventStoreDir bool
 }
 
 // SecretsConfig holds global defaults for external secret providers.

@@ -10,11 +10,13 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -431,8 +433,10 @@ func setupRunner(t *testing.T, opts ...runnerOption) testHelper {
 	th := test.Setup(t)
 
 	cfg := &runtime.Config{
-		LogDir:   th.Config.Paths.LogDir,
-		DAGRunID: uuid.Must(uuid.NewV7()).String(),
+		LogDir:     th.Config.Paths.LogDir,
+		DAGRunID:   uuid.Must(uuid.NewV7()).String(),
+		AttemptID:  testAttemptID,
+		SaveStatus: func(context.Context) error { return nil },
 	}
 	for _, opt := range opts {
 		opt(cfg)
@@ -444,6 +448,34 @@ func setupRunner(t *testing.T, opts ...runnerOption) testHelper {
 		runner: r,
 		cfg:    cfg,
 	}
+}
+
+const testAttemptID = "attempt"
+
+// failureOf returns the name of the failure that a step ended with, or "".
+func failureOf(plan *runtime.Plan, step string) string {
+	state := plan.GetNodeByName(step).State()
+	if state.Status != ir.NodeFailed {
+		return ""
+	}
+	return ir.FailureID(testAttemptID, state.Epoch)
+}
+
+// rerun asks the running plan to run a failed step again until it decides, and
+// returns the answer.
+func (th testHelper) rerun(ctx context.Context, plan *runtime.Plan, step, failure string) ir.CommandAnswer {
+	cmd, err := dagrun.NewRerunCommand(dagrun.Target{Step: step, Failure: failure}, dagrun.RerunOptions{}, "", time.Now())
+	for err == nil && ctx.Err() == nil {
+		err := th.runner.AnswerCommand(ctx, plan, cmd)
+		if errors.Is(err, dagrun.ErrStepsEnded) {
+			break
+		}
+		if err == nil {
+			answers := th.runner.Answers()
+			return answers[slices.IndexFunc(answers, func(a ir.CommandAnswer) bool { return a.ID == cmd.ID })]
+		}
+	}
+	return ir.CommandAnswer{Verdict: ir.CommandRefused, Reason: dagrun.RefusedEnded}
 }
 
 func platformTestDuration(nonWindows, windows time.Duration) time.Duration {
