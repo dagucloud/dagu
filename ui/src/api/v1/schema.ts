@@ -13473,7 +13473,7 @@ export interface components {
             name: string;
             kind: components["schemas"]["InventoryNodeKind"];
             inventory?: components["schemas"]["InventoryRef"];
-            /** @description Host name or IP address. A worker node's is the host its worker reports, shown only */
+            /** @description Host name, IP address, or vsock/<CID>. A worker node's is the host its worker reports, shown only */
             host: string;
             port?: number;
             user?: string;

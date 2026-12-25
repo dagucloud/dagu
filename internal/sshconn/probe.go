@@ -91,6 +91,9 @@ var hostKeyAlgorithmSets = [][]string{
 // once the server presents its key. A bastion is reached as a connection
 // reaches it, with its host key checked and its credentials sent.
 func FindHostKey(ctx context.Context, cfg Config, fingerprint string) (ssh.PublicKey, error) {
+	if err := checkVsock(&cfg); err != nil {
+		return nil, err
+	}
 	timeout := defaultIfZero(cfg.Timeout, DefaultTimeout)
 	hostPort := net.JoinHostPort(cfg.Host, defaultIfEmpty(cfg.Port, "22"))
 	var bastion *ssh.Client
