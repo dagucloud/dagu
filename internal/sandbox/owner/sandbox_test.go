@@ -229,9 +229,9 @@ func TestLookUp(t *testing.T) {
 	assert.Equal(t, []string{"/bin/sh", "/bin/sh", "", shared, ""}, paths)
 }
 
-// TestShareTarget checks that a program cannot put anything in the folder
-// of shares, and that what it puts where a command with shares finds that
-// folder neither stops later shares nor points one at a file of the host.
+// TestShareTarget checks that no program can put anything in the folder of
+// shares, with or without a share of its own, so that none stops a later share
+// or points one at a file of the host.
 func TestShareTarget(t *testing.T) {
 	requireHost(t)
 	victim := filepath.Join(t.TempDir(), "victim")
@@ -243,10 +243,11 @@ func TestShareTarget(t *testing.T) {
 	sb := open(t, named("share-target"))
 	defer func() { _ = sb.Close() }()
 	plant := "mkdir /.dagu/shares/1 && ln -s " + victim + " /.dagu/shares/2"
-	out, err := sh(t, sb, plant)
-	require.Error(t, err)
-	assert.Contains(t, out, "Read-only file system")
-	mustSh(t, sb, plant, t.TempDir())
+	for _, shares := range [][]string{nil, {t.TempDir()}} {
+		out, err := sh(t, sb, plant, shares...)
+		require.Error(t, err)
+		assert.Contains(t, out, "Read-only file system")
+	}
 	assert.Equal(t, "folder file", mustSh(t, sb, "cat in "+file+" && echo changed > "+file, dir, file))
 	data, err := os.ReadFile(file)
 	require.NoError(t, err)

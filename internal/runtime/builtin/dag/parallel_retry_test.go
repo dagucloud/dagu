@@ -27,6 +27,27 @@ const (
 	longStep        = "long"
 )
 
+// A child that waits to retry gives up its slot, so the next child starts
+// before the wait ends.
+func TestParallelBackoffFreesSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := startFanout(t)
+
+		f.backOff()
+		f.requireStarted(t, f.target, f.sibling)
+
+		time.Sleep(childBackoff)
+		synctest.Wait()
+		f.requireStarted(t, f.target, f.sibling)
+		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
+		synctest.Wait()
+		f.requireStarted(t, f.target, f.sibling, f.target)
+		f.children.results <- ir.RunStatus{Status: ir.Succeeded}
+		require.NoError(t, <-f.done)
+		require.Equal(t, 1, f.children.snapshot().peak)
+	})
+}
+
 // The retried child waits for the only slot, runs once with the requested
 // options, and its result replaces the failure.
 func TestParallelRetry(t *testing.T) {
@@ -140,8 +161,8 @@ func TestParallelRetryRefusedAtDispatch(t *testing.T) {
 			f.children.setAttempt("replacement")
 		}
 
-		f.backOffSibling()
-		time.Sleep(2 * siblingBackoff)
+		f.backOff()
+		time.Sleep(2 * childBackoff)
 		synctest.Wait()
 		f.requireStarted(t, f.target, f.sibling)
 
@@ -160,7 +181,7 @@ func TestParallelRetryNotStarted(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := startFanout(t)
 		f.failTarget(t)
-		f.backOffSibling()
+		f.backOff()
 
 		f.children.refuse.Store(true)
 		f.requireAccepted(t)
@@ -184,7 +205,7 @@ func TestParallelRetryLostResult(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := startFanout(t)
 		f.failTarget(t)
-		f.backOffSibling()
+		f.backOff()
 
 		f.requireAccepted(t)
 		f.children.loseResult <- struct{}{}
@@ -260,7 +281,7 @@ func TestDecideChildWhenSaveFails(t *testing.T) {
 	}
 }
 
-const siblingBackoff = time.Second
+const childBackoff = time.Second
 
 // runningFanout is a root run whose parallel step calls two children, target
 // and then sibling, one at a time.
@@ -355,11 +376,11 @@ func (f *runningFanout) failTarget(t *testing.T) {
 	f.requireStarted(t, f.target, f.sibling)
 }
 
-// backOffSibling frees the slot of the sibling, which runs again after a while.
-func (f *runningFanout) backOffSibling() {
+// backOff frees the slot of the child that runs, which runs again after a while.
+func (f *runningFanout) backOff() {
 	f.children.results <- ir.RunStatus{
 		Status:             ir.Queued,
-		PendingStepRetries: []ir.PendingStepRetry{{StepName: retriedStep, Interval: siblingBackoff}},
+		PendingStepRetries: []ir.PendingStepRetry{{StepName: retriedStep, Interval: childBackoff}},
 	}
 	synctest.Wait()
 }
