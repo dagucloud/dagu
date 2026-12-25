@@ -60,11 +60,11 @@ configured.`,
 func holdCommand(held bool, command *cobra.Command) *cobra.Command {
 	command.Args = cobra.ExactArgs(1)
 	return NewCommand(command, holdFlags, func(ctx *Context, args []string) error {
-		return runSetHold(ctx, args[0], held)
+		return runSetHold(ctx, args[0], held, defaultChatDeps())
 	})
 }
 
-func runSetHold(ctx *Context, dagArg string, held bool) error {
+func runSetHold(ctx *Context, dagArg string, held bool, deps chatDeps) error {
 	runID, _ := ctx.StringParam("run-id")
 	stepName, _ := ctx.StringParam("step")
 	subRunID, _ := ctx.StringParam("sub-run-id")
@@ -93,21 +93,30 @@ func runSetHold(ctx *Context, dagArg string, held bool) error {
 	if err != nil {
 		return err
 	}
-	deps := defaultChatDeps()
 	service, resumer := newLocalChatService(ctx, dagArg, deps)
 	target := chatstep.Target{Root: ir.NewDAGRunRef(name, runID), SubDAGRunID: subRunID, Step: stepName}
 	result, err := service.SetHold(ctx, target, held, chatSubject(deps))
 	if err != nil {
 		return err
 	}
-	if resumed := resumer.outcome(); resumed != "" {
-		outcome += "; " + resumed
-	} else if result.Resumed {
-		outcome += "; the DAG-run resumes"
-	}
-	if _, err := fmt.Fprintln(ctx.Command.OutOrStdout(), outcome+"."); err != nil {
+	out := ctx.Command.OutOrStdout()
+	if resumer.pending == nil {
+		if resumed := resumer.outcome(); resumed != "" {
+			outcome += "; " + resumed
+		} else if result.Resumed {
+			outcome += "; the DAG-run resumes"
+		}
+		_, err = fmt.Fprintln(out, outcome+".")
 		return err
 	}
+	// A resume that does not start undoes the release, so the release counts
+	// only after it. The resume owns the DAG-run, so it runs even when the
+	// output fails.
+	_, startErr := fmt.Fprintln(out, "Releasing step "+stepName+"; the DAG-run resumes.")
 	runErr, err := resumer.launch(ctx)
-	return errors.Join(runErr, err)
+	if err != nil {
+		return errors.Join(startErr, err)
+	}
+	_, endErr := fmt.Fprintln(out, outcome+".")
+	return errors.Join(runErr, startErr, endErr)
 }

@@ -47,9 +47,9 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
   wait. Only a retry runs a failed or aborted step again. `dagu release` continues the run in the
   foreground, or leaves it to the scheduler when the queue of the DAG is configured.
 - The step that called a child run waits while a step of that child run is on hold.
-- When the run ends all the same, as after a stop, a step that was `on_hold` is `aborted`. A step
-  that an earlier step keeps from running is `aborted` or `skipped`, held or not. Both keep the
-  hold.
+- When the run ends all the same, as after a stop or when its process dies, a step that was
+  `on_hold` is `aborted`. A step that an earlier step keeps from running is `aborted` or `skipped`,
+  held or not. Both keep the hold.
 - `overlap_policy` treats the run as any other waiting run.
 
 ### Retry
