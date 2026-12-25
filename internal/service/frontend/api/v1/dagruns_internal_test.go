@@ -19,6 +19,7 @@ import (
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -1995,6 +1996,8 @@ func TestAgentActionRequiresExecute(t *testing.T) {
 				f := newAgentResumeFixture(t, action.child, false)
 				f.api.config.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
 				f.api.authService = struct{ AuthService }{}
+				audits := &restAuditStore{}
+				f.api.auditService = audit.New(audits)
 				ctx := auth.WithUser(t.Context(), &auth.User{Role: role})
 				before, err := cloneManualStatus(f.status)
 				require.NoError(t, err)
@@ -2005,10 +2008,13 @@ func TestAgentActionRequiresExecute(t *testing.T) {
 					require.ErrorIs(t, err, errInsufficientPermissions)
 					assert.Equal(t, before, f.status)
 					assert.Empty(t, f.recorder.dispatched)
+					assert.Empty(t, audits.entries)
 					return
 				}
 				require.NoError(t, err)
 				require.IsType(t, action.ok, response)
+				require.Len(t, audits.entries, 1)
+				assert.NotContains(t, audits.entries[0].Details, "yes", "the answer")
 			})
 		}
 	}
