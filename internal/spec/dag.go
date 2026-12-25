@@ -1702,6 +1702,7 @@ func composeBuildDAGContext(base, current *ir.DAG, currentSpec *dag) (*ir.DAG, e
 // apply to a shell that current chooses, even if that is the default one.
 func inheritShell(effective, base, current *ir.DAG, currentSpec *dag) {
 	if !currentSpec.Shell.IsZero() {
+		effective.Shell = current.Shell
 		effective.ShellDefaulted = current.ShellDefaulted
 		if !base.ShellDefaulted {
 			effective.ShellArgs = current.ShellArgs

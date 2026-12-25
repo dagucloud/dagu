@@ -2057,6 +2057,7 @@ func TestBaseConfigShell(t *testing.T) {
 
 	for _, tc := range []struct {
 		name, base, dag string
+		noHostShell     bool
 		shell           string
 		args            []string
 		defaulted       bool
@@ -2069,11 +2070,19 @@ func TestBaseConfigShell(t *testing.T) {
 		{name: "OwnShell", base: "shell: bash -eo pipefail", dag: "shell: sh", shell: "sh"},
 		{name: "OwnShellWithArgs", base: "shell: bash -eo pipefail", dag: "shell: sh -u", shell: "sh", args: []string{"-u"}},
 		{name: "OwnShellEmpty", base: "shell: bash -e", dag: `shell: ""`, shell: hostShell, defaulted: true},
+		// The default shell of a host without one is none, so the DAG has no
+		// shell rather than the one of the base config.
+		{name: "OwnShellEmptyWithoutHostShell", base: "shell: bash -e", dag: `shell: ""`, noHostShell: true, defaulted: true},
 		{name: "BaseHasOnlyArgs", base: "shell_args: [-e]", shell: hostShell, args: []string{"-e"}, defaulted: true},
 		{name: "OwnShellAndBaseHasOnlyArgs", base: "shell_args: [-e]", dag: "shell: bash", shell: "bash", args: []string{"-e"}},
 		{name: "NoShell", base: "env: [{A: b}]", shell: hostShell, defaulted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.noHostShell {
+				t.Setenv("DAGU_DEFAULT_SHELL", "")
+				t.Setenv("SHELL", "")
+				t.Setenv("PATH", t.TempDir())
+			}
 			dag, err := spec.LoadYAML(t.Context(), []byte(tc.dag+"\nsteps:\n  - run: echo ok\n"),
 				spec.WithBaseConfigContent([]byte(tc.base+"\n")))
 			require.NoError(t, err)
