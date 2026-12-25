@@ -1814,7 +1814,10 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		logger.Error(ctx, "Mail notification failed", tag.Error(err))
 	}
 
-	if err := a.writeStatus(ctx, attempt, finishedStatus); err != nil {
+	a.statusWriteMu.Lock()
+	err = a.writeStatus(ctx, attempt, finishedStatus)
+	a.statusWriteMu.Unlock()
+	if err != nil {
 		logger.Error(ctx, "Failed to persist terminal DAG-run status", tag.Error(err))
 		lastErr = errors.Join(lastErr, err)
 	}
@@ -2544,6 +2547,21 @@ func (a *Agent) recordCurrentStatus(ctx context.Context, attempt runstate.Attemp
 	return status, a.writeStatus(ctx, attempt, status)
 }
 
+// recordAnswer writes the current status for the answer to a command. The run is
+// running until its plan finishes, also while no step of it runs. The write after
+// that takes no more answers.
+func (a *Agent) recordAnswer(ctx context.Context, attempt runstate.Attempt) error {
+	a.statusWriteMu.Lock()
+	defer a.statusWriteMu.Unlock()
+
+	if a.plan.IsFinished() {
+		return dagrun.ErrStepsEnded
+	}
+	status := a.Status(ctx)
+	status.Status = ir.Running
+	return a.writeStatus(ctx, attempt, status)
+}
+
 // runConversations returns the conversations of the run of attempt, or nil
 // when it keeps none. A run whose status goes to the coordinator starts a
 // turn only once the coordinator holds a status of its attempt.
@@ -2936,10 +2954,7 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 	}
 	if attempt != nil {
 		cfg.AttemptID = a.dagRunAttemptID
-		cfg.SaveStatus = func(ctx context.Context) error {
-			_, err := a.recordCurrentStatus(ctx, attempt)
-			return err
-		}
+		cfg.SaveStatus = func(ctx context.Context) error { return a.recordAnswer(ctx, attempt) }
 		cfg.ChildRefusal = func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error) {
 			return rerun.ChildRefusal(ctx, cmd, func(runID string) (*ir.DAGRunStatus, error) {
 				return a.dagRunMgr.FindSubDAGRunStatus(ctx, a.rootDAGRun, runID)
