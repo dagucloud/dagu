@@ -30,14 +30,36 @@ steps:
     run: %q
 `
 
+// signInDAG is a DAG whose harness.run step runs on the worker of
+// TestSandboxOnWorker, in the named sandbox tools and the working directory
+// %q, the CLI of claude in the folder %q.
+const signInDAG = `worker_selector:
+  spec117: "true"
+sandbox: { name: tools, image: ` + alpine + ` }
+working_dir: %q
+env:
+  - PATH: %s:/usr/local/bin:/usr/bin:/bin
+steps:
+  - id: agent
+    action: harness.run
+    with: { provider: claude, prompt: Fix the tests. }
+`
+
+// signedOutClaude is a CLI of claude without a sign-in.
+const signedOutClaude = `#!/bin/sh
+echo "Not logged in · Please run /login"
+exit 1
+`
+
 // A DAG run of a namespace other than the default one runs its sandboxed
 // steps on a worker that shares no files with the server, in the named
 // sandbox of the namespace's ID on the worker's host, also with
 // experimental_sandbox off on the coordinator. A later run uses the same
 // sandbox, and a run of the default namespace a sandbox of the same name
-// of its own. The commands on the worker's host reach the sandbox by the
-// name of the namespace, which the worker's registry does not hold
-// (Spec 117, "Workers").
+// of its own. A CLI without a sign-in names the shell that signs it in and
+// the worker on whose host it runs. The commands on the worker's host reach
+// the sandbox by the name of the namespace, which the worker's registry
+// does not hold (Spec 117, "Workers").
 func TestSandboxOnWorker(t *testing.T) {
 	t.Parallel()
 
@@ -48,28 +70,36 @@ func TestSandboxOnWorker(t *testing.T) {
 	for name, command := range map[string]string{"install": "mkdir -p /opt && echo tool-v1 > /opt/tool", "use": "cat /opt/tool"} {
 		require.NoError(t, os.WriteFile(filepath.Join(namespaces, "team", name+".yaml"), fmt.Appendf(nil, workerDAG, command), 0o600))
 	}
+	work := t.TempDir()
+	stubs := filepath.Join(work, "stubs")
+	require.NoError(t, os.MkdirAll(stubs, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(stubs, "claude"), []byte(signedOutClaude), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(namespaces, "team", "sign-in.yaml"), fmt.Appendf(nil, signInDAG, work, stubs), 0o600))
 	workerEnv := startSandboxWorker(t, server)
 
 	look := filepath.Join(t.TempDir(), "look.yaml")
 	require.NoError(t, os.WriteFile(look, fmt.Appendf(nil, workerDAG, "cat /opt/tool 2>/dev/null || echo none"), 0o600))
-	// stdout runs a DAG to its end and returns the output of its one step.
-	stdout := func(dag ...string) string {
+	// run runs a DAG to its end, expects code as its exit code, and returns
+	// its one step, without the log of its stderr.
+	run := func(code int, dag ...string) step {
 		t.Helper()
 		result := server.dagu.RunWithEnv(server.env, append([]string{"start"}, dag...)...)
-		require.Equal(t, 0, result.ExitCode(), "stdout:\n%s\nstderr:\n%s", result.Stdout(), result.Stderr())
+		require.Equal(t, code, result.ExitCode(), "stdout:\n%s\nstderr:\n%s", result.Stdout(), result.Stderr())
 		status := server.dagu.RunWithEnv(server.env, append([]string{"status", "--format", "json"}, dag...)...)
 		status.ExpectExitCode(0)
 		var run struct {
-			Steps []struct{ Status, Stdout string }
+			Steps []struct{ Status, Error, Stdout string }
 		}
 		require.NoError(t, json.Unmarshal([]byte(status.Stdout()), &run))
 		require.Len(t, run.Steps, 1)
-		require.Equal(t, "succeeded", run.Steps[0].Status)
-		return readLog(t, run.Steps[0].Stdout)
+		return step{Status: run.Steps[0].Status, Error: run.Steps[0].Error, Stdout: readLog(t, run.Steps[0].Stdout)}
 	}
-	stdout("--namespace", "team", "install")
-	require.Equal(t, "tool-v1\n", stdout("--namespace", "team", "use"))
-	require.Equal(t, "none\n", stdout(look))
+	run(0, "--namespace", "team", "install")
+	require.Equal(t, step{Status: "succeeded", Stdout: "tool-v1\n"}, run(0, "--namespace", "team", "use"))
+	require.Equal(t, step{Status: "succeeded", Stdout: "none\n"}, run(0, look))
+	signIn := run(1, "--namespace", "team", "sign-in")
+	require.Equal(t, "failed", signIn.Status)
+	require.Contains(t, signIn.Error, `sign it in with "dagu sandbox shell --namespace team tools -- claude" on the host of the worker spec117-worker`)
 
 	ls := server.dagu.RunWithEnv(workerEnv, "sandbox", "ls", "--json")
 	ls.ExpectExitCode(0)
