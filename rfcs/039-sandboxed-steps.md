@@ -30,7 +30,8 @@ what is installed in it, so the next step, run, or DAG that names it finds its
 tools and caches in place.
 
 On Linux a sandbox is a gVisor sandbox. On a Mac it is a small Linux VM. The
-YAML is the same.
+YAML is the same. Dagu itself runs on that Linux host or Mac, as the server or as
+a worker, and not in a container.
 
 The author decides which steps run in a sandbox and which one they share. Dagu
 does the rest: it starts the sandbox, shares the working directory, stops the
@@ -64,8 +65,8 @@ image. On a Mac it also needs Docker Desktop or a replacement.
 1. An agent runs with full freedom inside a sandbox, and cannot reach the host
    beyond the step's working directory.
 2. Steps and DAGs share a sandbox by name.
-3. A sandbox works on an ordinary Linux server, in Dagu's container image, and
-   on a Mac, with no Docker daemon and no hardware virtualization on Linux.
+3. A sandbox works on an ordinary Linux server and on a Mac, with no Docker
+   daemon and no hardware virtualization on Linux.
 4. An unattended host does not fill up.
 
 ## Non-goals
@@ -76,6 +77,9 @@ image. On a Mac it also needs Docker Desktop or a replacement.
 - macOS or Windows programs, GPUs, and containers or VMs inside a sandbox.
 - Windows hosts. A Windows server can send the DAG to a worker.
 - Isolation with containers. The key `container` does that.
+- Sandboxes where Dagu runs in a container, on Docker or Kubernetes. There the
+  platform makes and scales the containers, and Dagu would not own the sandbox. That
+  is another design, for an RFC of its own.
 
 ## Guarantees
 
@@ -383,6 +387,8 @@ is reachable, and over vsock in the VM.
 | Linux, x86-64 or ARM64 | gVisor | Unprivileged user namespaces |
 | macOS on Apple silicon | A Linux VM, with the Virtualization framework | Nothing to set up |
 
+A Dagu in a container runs no sandbox, whatever the container allows.
+
 Programs in a sandbox are Linux programs of the host's CPU architecture. A host
 that cannot start a sandbox fails the step before its command runs, and names
 the reason and the fix. It never runs the step on the host or in a container
@@ -408,25 +414,6 @@ its own. It has no other device: no network card, no console, and no memory
 balloon, since the framework's balloon cannot return memory that the guest
 freed. Dagu builds the guest kernel from upstream Linux with only what the VM
 and the programs of a sandbox need.
-
-**Dagu in a container.** Docker's default profiles refuse the namespaces that
-gVisor needs. The container needs two options, and no privileged mode, device,
-or added capability:
-
-```sh
-docker run \
-  --security-opt seccomp=unconfined \
-  --security-opt apparmor=unconfined \
-  ghcr.io/dagucloud/dagu:latest
-```
-
-A host without AppArmor, such as Docker Desktop, does not need the second one.
-A host whose AppArmor restricts unprivileged user namespaces, as Ubuntu 24.04
-does, must also lift that restriction with the setting
-`kernel.apparmor_restrict_unprivileged_userns=0`. The options take a layer of
-protection from Dagu's own container, for the steps that run without a sandbox
-too. `dagu sandbox check` names the options and the setting when they are
-missing. The entrypoint of the image does not change.
 
 ### Image
 
@@ -534,9 +521,9 @@ that Dagu builds with the kernel.
 
 The packages of Dagu for a host that runs sandboxes hold these files, in
 `dagu-sandbox` beside `dagu`: the release archives, which the installer and
-`dagu upgrade` install, Homebrew, the `.deb` and `.rpm` packages, the container
-image, and Dagu Desktop on macOS. The npm package, Dagu Desktop on Linux, and
-the command line tool that Dagu Desktop installs do not. `dagu` uses only the
+`dagu upgrade` install, Homebrew, the `.deb` and `.rpm` packages, and Dagu
+Desktop on macOS. The container images, the npm package, Dagu Desktop on Linux,
+and the command line tool that Dagu Desktop installs do not. `dagu` uses only the
 versions of its own release, checks their digests before it runs them, and
 never takes a `runsc` from `PATH`. A `dagu` binary that was installed or
 upgraded alone lacks them. A sandboxed step then fails, and it and
@@ -686,9 +673,8 @@ A [prototype](https://github.com/dagucloud/dagu/tree/prototype-rfc039-sandbox/pr
 ran on Apple silicon, on x86-64 Ubuntu 22.04 and 24.04, and in Docker on both. It
 settled these points:
 
-- gVisor runs without root and without KVM, also in Dagu's image and in Docker
-  Desktop, with the settings that [What a sandbox is](#what-a-sandbox-is)
-  states.
+- gVisor runs without root and without KVM. In a container it also needs Docker's
+  seccomp profile turned off, and AppArmor's where the host has it.
 - One init and one virtual network serve gVisor and the VM. The network carries
   programs that have no proxy support, and refuses what is not allowed.
 - Both share a folder with the host. The VM takes another one while it runs.
@@ -737,7 +723,7 @@ in gVisor, or network disks.
   the next step works.
 - A Linux host without `/dev/kvm` runs a sandboxed step. One that refuses
   unprivileged user namespaces fails it, and nothing of it ran on the host.
-- Dagu's image with the two options runs a sandboxed step.
+- With Dagu in a container, a sandboxed step fails, and nothing of it ran there.
 - The example of this RFC runs with the same YAML on Linux and macOS.
 
 Conformance tests for macOS need Apple silicon runners.
@@ -761,6 +747,9 @@ Conformance tests for macOS need Apple silicon runners.
   again each time. A sandbox without a name still does this per run.
 - **Containers.** `container` stays for authors who want one. It shares the
   host's kernel and needs Docker.
+- **gVisor inside Dagu's container.** It works only with Docker's seccomp
+  profile off, and AppArmor's where the host has it, for the server and every step in that container. The baseline Pod Security
+  Standard of Kubernetes forbids that.
 - **No network by default.** Safer for the files in the working directory, but
   the first `npm install` fails, and most authors would open everything.
 
@@ -783,12 +772,10 @@ Conformance tests for macOS need Apple silicon runners.
    do not install.
 2. How well Dagu can hold `memory` in gVisor without root. gVisor reports what a
    sandbox uses but does not limit it, so Dagu must watch it and act.
-3. Whether Dagu can offer a narrower profile for Docker than turning two of its
-   protections off.
-4. Whether a sign-in in a sandbox keeps working over time, and whether vendors'
+3. Whether a sign-in in a sandbox keeps working over time, and whether vendors'
    terms allow it.
-5. Whether `exclude` needs more defaults, such as `target` or `vendor`.
-6. How often the guest kernel for macOS is rebuilt. Dagu builds it from a
+4. Whether `exclude` needs more defaults, such as `target` or `vendor`.
+5. How often the guest kernel for macOS is rebuilt. Dagu builds it from a
    pinned release of a long-term line of Linux, with the configuration in
    `internal/sandbox/vm/kernel`. A fix of that line that a step could use
    needs a new release of Dagu.
