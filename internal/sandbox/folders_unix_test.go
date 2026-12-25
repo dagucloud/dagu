@@ -441,13 +441,16 @@ func TestSweep(t *testing.T) {
 		require.NoError(t, os.Mkdir(dirs[i], 0o750))
 		share(t, folders, dirs[i])
 	}
+	// Made before the removals, since a new folder can get the inode of a removed one.
+	replacement := filepath.Join(tempDir(t), "replacement")
+	require.NoError(t, os.Mkdir(replacement, 0o750))
 	for _, dir := range dirs[:100] {
 		require.NoError(t, os.Remove(dir))
 	}
 	// The folder that took the path of a shared one keeps the entry of the
 	// path, but not the one of the identity.
 	require.NoError(t, os.Remove(dirs[100]))
-	require.NoError(t, os.Mkdir(dirs[100], 0o750))
+	require.NoError(t, os.Rename(replacement, dirs[100]))
 
 	removed, err := folders.Sweep()
 	require.NoError(t, err)
