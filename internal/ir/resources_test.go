@@ -5,6 +5,7 @@ package ir
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +24,7 @@ func TestParseCPULimit(t *testing.T) {
 		{name: "WholeCores", in: "2", want: 2000},
 		{name: "FractionalCores", in: "0.5", want: 500},
 		{name: "MilliPrecisionCores", in: "0.001", want: 1},
+		{name: "MaxInt64Millicores", in: "9223372036854775.807", want: math.MaxInt64},
 	}
 
 	for _, tt := range tests {
@@ -104,6 +106,8 @@ func TestParseMemoryLimit(t *testing.T) {
 		{name: "BinaryUnit", in: "1Gi", want: 1024 * 1024 * 1024},
 		{name: "DecimalUnit", in: "1G", want: 1_000_000_000},
 		{name: "FractionalBinaryUnit", in: "1.5Mi", want: 1572864},
+		// The largest float64 below 2^63.
+		{name: "LargestBelow2Pow63", in: "9223372036854774784", want: 9223372036854774784},
 	}
 
 	for _, tt := range tests {
@@ -113,6 +117,30 @@ func TestParseMemoryLimit(t *testing.T) {
 			got, err := ParseMemoryLimit(tt.in)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestResourceLimitsRejectOutOfRange(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		parse func(string) (int64, error)
+		in    string
+	}{
+		{name: "MemoryAt2Pow63", parse: ParseMemoryLimit, in: "8Ei"},
+		{name: "MemoryAt2Pow63Pi", parse: ParseMemoryLimit, in: "8192Pi"},
+		{name: "CPUPastMaxInt64", parse: ParseCPULimit, in: "9223372036854775.808"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := tt.parse(tt.in)
+			require.Error(t, err, "got %d", got)
+			assert.Contains(t, err.Error(), "too large")
 		})
 	}
 }
