@@ -120,7 +120,7 @@ func SandboxExitToProto(exit *guest.ExitError) *coordinatorv1.SandboxExit {
 		return &coordinatorv1.SandboxExit{}
 	}
 	return &coordinatorv1.SandboxExit{
-		Code:         int32(exit.Code),         //nolint:gosec // An exit code fits.
+		Code:         int32(exit.Code), //nolint:gosec // An exit code fits.
 		Signal:       exit.Signal,
 		SignalNumber: int32(exit.SignalNumber), //nolint:gosec // So does a signal number.
 		Limit:        exit.Limit,
