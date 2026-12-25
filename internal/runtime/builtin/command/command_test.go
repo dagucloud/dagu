@@ -2720,7 +2720,7 @@ func TestSandboxOpenFailureExitCode(t *testing.T) {
 		cmd, err := NewCommand(ctx, step)
 		require.NoError(t, err)
 
-		require.ErrorContains(t, cmd.Run(ctx), "experimental_sandbox")
+		require.ErrorContains(t, cmd.Run(ctx), "the sandbox of the DAG was not resolved before the step")
 		require.Equal(t, 1, cmd.(executor.ExitCoder).ExitCode(), "%d commands", len(commands))
 	}
 }

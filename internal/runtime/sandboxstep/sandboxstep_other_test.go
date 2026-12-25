@@ -22,8 +22,7 @@ import (
 // sandbox.
 func TestOpenRefusesHost(t *testing.T) {
 	ctx := config.WithConfig(context.Background(), &config.Config{
-		SandboxEnabled: true,
-		Sandbox:        config.SandboxConfig{MaxMemory: 8 << 30},
+		Sandbox: config.SandboxConfig{MaxMemory: 8 << 30},
 	})
 	step := ir.Step{Name: "build", Sandbox: &ir.Sandbox{Image: "alpine", CPUs: 1, Memory: 1 << 30, Disk: 1 << 30}}
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "host"}, "run-1", "")

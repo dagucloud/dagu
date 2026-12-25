@@ -13,15 +13,12 @@ import { node } from '../../data/__tests__/fixtures';
 import { StepSandbox } from '../StepSandbox';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn() }));
-const session = vi.hoisted(() => ({ admin: true, sandboxEnabled: true }));
+const session = vi.hoisted(() => ({ admin: true }));
 vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => session.admin,
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
-  useConfig: () => ({
-    terminalEnabled: true,
-    sandboxEnabled: session.sandboxEnabled,
-  }),
+  useConfig: () => ({ terminalEnabled: true }),
 }));
 vi.mock('@/contexts/NamespaceContext', () => ({
   useRequestNamespace: () => 'payments',
@@ -91,7 +88,6 @@ function renderSandbox(
 describe('StepSandbox', () => {
   beforeEach(() => {
     session.admin = true;
-    session.sandboxEnabled = true;
     useQueryMock.mockClear();
     serveHosts();
   });
@@ -226,28 +222,6 @@ describe('StepSandbox', () => {
         'dagu sandbox shell --namespace payments --image node:26 dev'
       )
     ).toHaveLength(2);
-  });
-
-  // While experimental_sandbox is off, the server lists no hosts, and the
-  // page asks for none.
-  it('gives the command of the shell for a run on a worker while the pages of sandboxes are off', () => {
-    session.sandboxEnabled = false;
-    renderSandbox(
-      { name: 'dev', image: 'node:26' },
-      NodeStatus.Failed,
-      harness,
-      'local',
-      'local',
-      'gpu-1'
-    );
-
-    expect(screen.queryByRole('link')).toBeNull();
-    expect(
-      screen.getByText(
-        'dagu sandbox shell --namespace payments --image node:26 dev'
-      )
-    ).toBeVisible();
-    expect(useQueryMock).not.toHaveBeenCalled();
   });
 
   it('offers no sandbox for a step that succeeded, ran no harness, or to another user', () => {

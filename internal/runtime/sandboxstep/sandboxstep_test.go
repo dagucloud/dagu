@@ -237,8 +237,7 @@ func TestOpenOnWorker(t *testing.T) {
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "build"}, "run-1", "", runtime.WithWorkerID("gpu-1"))
 
 	_, err := Open(ctx, io.Discard)
-	require.ErrorIs(t, err, errOff)
-	assert.EqualError(t, err, "on the host of the worker gpu-1: "+errOff.Error())
+	assert.EqualError(t, err, "on the host of the worker gpu-1: the sandbox of the DAG was not resolved before the step")
 }
 
 // The log names each refused destination once, and at most

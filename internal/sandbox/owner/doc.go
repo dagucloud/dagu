@@ -36,9 +36,8 @@
 //
 // # Use by the runtime
 //
-// Package sandboxstep of the runtime calls it for each step with
-// a sandbox when config.SandboxEnabled is set, and never runs such a step on
-// the host instead:
+// Package sandboxstep of the runtime calls it for each step with a sandbox,
+// and never runs such a step on the host instead:
 //
 //	sb, err := owner.Open(ctx, host, req)              // the step starts
 //	cmd, err := sb.Command(ctx, shares, name, arg...)  // each command

@@ -74,7 +74,7 @@ tags:
   - name: "nodes"
     description: "Node inventories: named lists of SSH hosts that steps select by label"
   - name: "sandboxes"
-    description: "Named sandboxes of the host that the server runs on (Spec 117). Absent while experimental_sandbox is off"
+    description: "Named sandboxes of the host that the server runs on (Spec 117)"
 
 paths:
   /health:

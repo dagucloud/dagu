@@ -19,34 +19,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestSandboxCommandOff checks that with experimental_sandbox off, dagu
-// sandbox and its commands, their help included, print what an unknown
-// command prints. It replaces how help ends the process, so it does not
-// run in parallel.
-func TestSandboxCommandOff(t *testing.T) {
+// dagu sandbox offers its commands.
+func TestSandboxHelp(t *testing.T) {
+	t.Parallel()
 	h := newNamespacesHome(t, false)
-	exitCode := 0
-	exitHiddenHelp = func(code int) { exitCode = code }
-	t.Cleanup(func() { exitHiddenHelp = os.Exit })
 
-	_, before, beforeErr := h.runDagu(t, []*cobra.Command{Version()}, "sandbox", "ls")
-	require.Error(t, beforeErr)
-	require.Contains(t, before, `unknown command "sandbox" for "dagu"`)
-	for _, args := range [][]string{{"sandbox"}, {"sandbox", "check"}, {"sandbox", "ls", "--json"}, {"sandbox", "shell", "dev"}, {"sandbox", "stop", "dev"}, {"sandbox", "rm", "dev"}} {
-		_, stderr, err := h.runDagu(t, []*cobra.Command{Version(), Sandbox()}, args...)
-		require.EqualError(t, err, beforeErr.Error(), args)
-		assert.Equal(t, before, stderr, args)
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox()}, "sandbox", "--help")
+	require.NoError(t, err)
+	_, list, found := strings.Cut(stdout, "Available Commands:\n")
+	require.True(t, found, stdout)
+	list, _, _ = strings.Cut(list, "\n\n")
+	var offered []string
+	for line := range strings.Lines(list) {
+		offered = append(offered, strings.Fields(line)[0])
 	}
-	for _, args := range [][]string{{"sandbox", "--help"}, {"sandbox", "shell", "--help"}} {
-		exitCode = 0
-		stdout, stderr, _ := h.runDagu(t, []*cobra.Command{Version(), Sandbox()}, args...)
-		assert.Equal(t, 1, exitCode, args)
-		assert.Equal(t, before, stderr, args)
-		assert.Empty(t, stdout, args)
-	}
-	root := &cobra.Command{Use: "dagu"}
-	root.AddCommand(Version(), Sandbox())
-	assert.NotContains(t, root.UsageString(), sandboxCommandName)
+	assert.Equal(t, []string{"check", "ls", "rm", "shell", "stop"}, offered)
 }
 
 // TestSandboxDeletedNamespace checks that a namespace created again under
@@ -61,7 +48,7 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
 	}
 	t.Parallel()
-	h := newSandboxesHome(t, true)
+	h := newNamespacesHome(t, true)
 	// dagu runs fresh commands, whose flags start unset.
 	dagu := func(args ...string) (string, error) {
 		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox(), Namespace()}, args...)
@@ -143,7 +130,7 @@ func TestSandboxWorkerNamespace(t *testing.T) {
 		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
 	}
 	t.Parallel()
-	h := newSandboxesHome(t, true)
+	h := newNamespacesHome(t, true)
 	dagu := func(args ...string) (string, error) {
 		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox()}, args...)
 		return stdout, err
@@ -199,7 +186,7 @@ func namespacesOf(t *testing.T, table string) []string {
 func TestSandboxCommands(t *testing.T) {
 	t.Parallel()
 	for _, namespaces := range []bool{false, true} {
-		h := newSandboxesHome(t, namespaces)
+		h := newNamespacesHome(t, namespaces)
 		commands := []*cobra.Command{Sandbox()}
 		of := ""
 		if namespaces {
@@ -225,17 +212,6 @@ func TestSandboxCommands(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(h.home, "data", "sandboxes", "named", "default", "dev"),
 			"a command for a sandbox that does not exist makes no folder")
 	}
-}
-
-// newSandboxesHome returns a home with experimental_sandbox on, and with
-// namespaces on if namespaces is set.
-func newSandboxesHome(t *testing.T, namespaces bool) namespacesHome {
-	t.Helper()
-	h := newNamespacesHome(t, namespaces)
-	content, err := os.ReadFile(h.config)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(h.config, append(content, "experimental_sandbox: true\n"...), 0o600))
-	return h
 }
 
 // makeSandbox makes the folder of a stopped sandbox name of the namespace

@@ -137,7 +137,7 @@ func TestHandleSandboxedTaskWithoutNamespaceName(t *testing.T) {
 		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
 	}
 	// The worker runs each task with its configuration.
-	cfg := &config.Config{SandboxEnabled: true, Paths: config.PathsConfig{DAGsDir: t.TempDir()}}
+	cfg := &config.Config{Paths: config.PathsConfig{DAGsDir: t.TempDir()}}
 	handler := NewRemoteTaskHandler(RemoteTaskHandlerConfig{
 		WorkerID:          "test-worker",
 		CoordinatorClient: client,
