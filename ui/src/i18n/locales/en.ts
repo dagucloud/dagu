@@ -11,6 +11,7 @@ import { connectionMessages } from '@/pages/connections/messages';
 import { libraryMessages } from '@/pages/library/messages';
 import { skillMessages } from '@/pages/skills/messages';
 import { sandboxMessages } from '@/pages/sandboxes/messages';
+import { terminalMessages } from '@/features/terminal/messages';
 import { gitSyncMessages } from '@/pages/git-sync/messages';
 import { namespaceMessages } from '@/pages/namespaces/messages';
 import { inventoryMessages } from '@/pages/nodes/inventories/messages';
@@ -3700,6 +3701,7 @@ export const english = {
   ...libraryMessages.en,
   ...skillMessages.en,
   ...sandboxMessages.en,
+  ...terminalMessages.en,
   ...gitSyncMessages.en,
   ...baseEnglish,
 } as const;

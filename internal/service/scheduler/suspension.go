@@ -131,3 +131,19 @@ func newSuspensionChecker(pauseStore schedulerstate.PauseStore, isSuspended IsSu
 		return isSuspended(ctx, dagName)
 	}
 }
+
+// newSuspensionSnapshot is newSuspensionChecker over one read of the pause
+// and of the suspend flags.
+func newSuspensionSnapshot(pauseStore schedulerstate.PauseStore, flags SuspensionSnapshotFunc) SuspensionSnapshotFunc {
+	isPaused := newPauseChecker(pauseStore)
+	return func(ctx context.Context) (IsSuspendedFunc, error) {
+		paused, err := isPaused(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if paused {
+			return func(context.Context, string) (bool, error) { return true, nil }, nil
+		}
+		return flags(ctx)
+	}
+}

@@ -140,15 +140,16 @@ func TestLimitDuringSave(t *testing.T) {
 	sb = open(t, req)
 	// Writers that grow at once reach twice the limit before a kill, which
 	// ends the sandbox at once.
-	require.ErrorContains(t, fillMemory(t, sb, 4, 200), "Dagu ended it")
+	out, err := fillMemory(t, sb, 4, 200)
+	require.ErrorContains(t, err, "Dagu ended it", out)
 	require.NoError(t, sb.Close())
 
 	var log syncBuffer
 	req.Log = &log
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Equal(t, "kept 2097152000 empty",
-		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) $(test -e /mnt/fill/1 || echo empty)"))
+	assert.Equal(t, "kept 2097152000 "+noSharedMemory,
+		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) "+sharedMemory))
 	assert.NotContains(t, log.String(), "may lack changes")
 }
 

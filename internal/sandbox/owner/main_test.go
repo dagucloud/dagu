@@ -55,6 +55,9 @@ var (
 // host is the host of every test, which shares its images.
 var host owner.Host
 
+// defaultNamespace is the namespace of the named sandboxes of the tests.
+var defaultNamespace = owner.Namespace{Name: "default"}
+
 func TestMain(m *testing.M) {
 	owner.SetIdleTimeout(testIdle)
 	owner.SetSaveDelay(testSaveDelay)
@@ -123,7 +126,7 @@ func requireHost(t *testing.T) {
 // defaults of Spec 117 but a smaller disk.
 func named(name string) owner.Request {
 	return owner.Request{
-		Namespace: "default",
+		Namespace: defaultNamespace,
 		Sandbox:   ir.Sandbox{Name: name, Image: alpine, CPUs: 2, Memory: 1 << 30, Disk: 256 << 20},
 		Log:       io.Discard,
 	}

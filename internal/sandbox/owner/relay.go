@@ -50,6 +50,8 @@ type session struct {
 	// memory and disk are the limits of the sandbox, which the limits that
 	// init reports name.
 	memory, disk int64
+	// releases end the shares of the command.
+	releases []func()
 }
 
 // startSession shares what the command of req needs, and relays its
@@ -81,21 +83,24 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 		fail(err)
 		return
 	}
+	s := &session{lease: l.id, conn: conn, client: wire.NewWriter(conn), memory: o.record.Settings.Memory, disk: o.record.Settings.Disk}
 	shares := make([]wire.Share, 0, len(req.Shares))
-	for _, s := range req.Shares {
-		share, err := o.share(s)
+	for _, sh := range req.Shares {
+		share, release, err := o.share(sh)
 		if err != nil {
+			s.release()
 			fail(err)
 			return
 		}
 		shares = append(shares, share)
+		s.releases = append(s.releases, release)
 	}
 	if err := writeFrame(conn, reply{Shares: &shares}); err != nil {
+		s.release()
 		_ = conn.Close()
 		return
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
-	s := &session{lease: l.id, conn: conn, client: wire.NewWriter(conn), memory: o.record.Settings.Memory, disk: o.record.Settings.Disk}
 	o.mu.Lock()
 	o.sessions[s] = struct{}{}
 	o.mu.Unlock()
@@ -106,17 +111,18 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 	go o.relay(s, o.machine, o.streams, saving, o.atLimit)
 }
 
-// share shares the folder or file at path with the sandbox. It opens the
-// path under the rule of sandbox.Folders, which the list of the host gets
-// a folder into first, and the sandbox shares what was opened.
-func (o *owner) share(s Share) (wire.Share, error) {
+// share shares the folder or file of s with the sandbox, until the returned
+// release is called. It opens the path under the rule of sandbox.Folders,
+// which the list of the host gets a folder into first, and the sandbox
+// shares what was opened.
+func (o *owner) share(s Share) (wire.Share, func(), error) {
 	// A path that init would refuse lists nothing.
 	if err := wire.CheckSharePath(s.Path); err != nil {
-		return wire.Share{}, fmt.Errorf("share %q: %w", s.Path, err)
+		return wire.Share{}, nil, fmt.Errorf("share %q: %w", s.Path, err)
 	}
 	file, err := sandbox.NewFolders(o.cfg.Host).Share(s.Path)
 	if err != nil {
-		return wire.Share{}, err
+		return wire.Share{}, nil, err
 	}
 	defer func() { _ = file.Close() }()
 	return o.machine.Share(s.Path, file, s.ReadOnly)
@@ -271,12 +277,23 @@ func (o *owner) started(s *session, group int) {
 	s.early = nil
 }
 
-// endSession forgets s, and closes its client.
+// endSession forgets s, ends its shares, and closes its client. Init took
+// the shares of the command from their paths before it told how the
+// command ended; a process that still holds one does not delay its end.
 func (o *owner) endSession(s *session) {
 	o.mu.Lock()
 	delete(o.sessions, s)
 	o.mu.Unlock()
+	s.release()
 	_ = s.conn.Close()
+}
+
+// release ends the shares of the command of s.
+func (s *session) release() {
+	for _, release := range s.releases {
+		release()
+	}
+	s.releases = nil
 }
 
 // flush sends the limits that wait for the client of s.

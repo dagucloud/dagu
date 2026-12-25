@@ -104,6 +104,9 @@ type Attempt struct {
 	paths runpath.Mapper
 	// maxSize is the file size above which compactIfLargeLocked compacts.
 	maxSize int64
+	// retryMarkers is where a write that makes the run a retry candidate
+	// marks it first.
+	retryMarkers retryMarkers
 }
 
 // AttemptOption configures an Attempt.
@@ -113,6 +116,13 @@ type AttemptOption func(*Attempt)
 func WithArtifactRoot(dir string) AttemptOption {
 	return func(att *Attempt) {
 		att.artifactRoot = dir
+	}
+}
+
+// withRetryMarkers sets where the attempt marks its run for retry.
+func withRetryMarkers(markers retryMarkers) AttemptOption {
+	return func(att *Attempt) {
+		att.retryMarkers = markers
 	}
 }
 
@@ -315,6 +325,15 @@ func (att *Attempt) Write(ctx context.Context, status ir.DAGRunStatus) error {
 	}
 
 	ir.NormalizeDAGRunConditions(&status)
+
+	// The marker goes first, so that a crash between the writes leaves a
+	// marker, which the scan judges from the stored status, and never a
+	// candidate without one.
+	if awaitsAutoRetry(status) {
+		if err := att.retryMarkers.mark(att.file); err != nil {
+			logger.Warn(ctx, "Failed to mark DAG-run for retry", tag.Error(err))
+		}
+	}
 
 	stored := storedPaths(att.paths, status)
 	att.parked = stored.Status.IsTerminal() || stored.Status == ir.Waiting

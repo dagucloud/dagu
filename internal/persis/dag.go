@@ -116,6 +116,10 @@ type DAGDefinitionStore interface {
 	MigrateSuspensionState(ctx context.Context) error
 	SetSuspended(ctx context.Context, id string, suspended bool) error
 	IsSuspended(ctx context.Context, id string) (bool, error)
+	// SuspensionSnapshot reads the suspensions once and returns a check that
+	// answers as IsSuspended would at that read, for a caller that checks
+	// many DAGs at once.
+	SuspensionSnapshot(ctx context.Context) (func(ctx context.Context, id string) (bool, error), error)
 	// CarrySuspension suspends the DAG newID since the same time when the DAG
 	// oldID is suspended, and resumes none. Rename does so itself.
 	CarrySuspension(ctx context.Context, oldID, newID string) error

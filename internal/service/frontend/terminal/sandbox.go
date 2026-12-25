@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 )
 
@@ -20,19 +21,19 @@ import (
 // host (Spec 117, "UI and REST API").
 type SandboxShells struct {
 	Sandboxes Sandboxes
-	// Namespace returns the name of the namespace called name, the default
-	// one when name is empty, if the user of ctx can see its DAGs. It returns
-	// an error that wraps namespace.ErrNotFound for a namespace that the
-	// user cannot see, as for one that does not exist.
-	Namespace func(ctx context.Context, name string) (string, error)
+	// Namespace returns the namespace called name, the default one when
+	// name is empty, if the user of ctx can see its DAGs. It returns an
+	// error that wraps namespace.ErrNotFound for a namespace that the user
+	// cannot see, as for one that does not exist.
+	Namespace func(ctx context.Context, name string) (namespace.Namespace, error)
 }
 
 // Sandboxes opens the named sandboxes of the host for shells.
 type Sandboxes interface {
-	// OpenShell opens the sandbox called name of namespace for a shell. If
-	// there is none, it makes one from image, or from the default image when
+	// OpenShell opens the sandbox called name of ns for a shell. If there
+	// is none, it makes one from image, or from the default image when
 	// image is empty. It writes what it does meanwhile to log.
-	OpenShell(ctx context.Context, namespace, name, image string, log io.Writer) (Sandbox, error)
+	OpenShell(ctx context.Context, ns namespace.Namespace, name, image string, log io.Writer) (Sandbox, error)
 }
 
 // Sandbox is a sandbox that a shell uses until Close.
@@ -51,7 +52,7 @@ const sandboxShellTerm = "TERM=xterm-256color"
 // sandboxTarget is the named sandbox that a session runs its shell in.
 type sandboxTarget struct {
 	sandboxes Sandboxes
-	namespace string
+	namespace namespace.Namespace
 	name      string
 	image     string
 }

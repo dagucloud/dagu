@@ -108,10 +108,11 @@ type Sandbox struct {
 	// stopped is what init said once it stopped the VM, or nil.
 	stopped *wire.Stopped
 	// requests and replies are the standard input and output of the
-	// helper, which carry the requests to share a folder, until it ended.
+	// helper, which carry the requests to share a folder and to end a
+	// share, until it ended.
 	requests, replyPipe *os.File
 	replies             *bufio.Reader
-	shared              map[shareKey]string
+	shared              map[shareKey]*share
 	shares              int
 }
 
@@ -166,7 +167,7 @@ func start(ctx context.Context, cfg Config, d disk) (*Sandbox, error) {
 		host:   host,
 		output: sandbox.NewTail(outputTail),
 		done:   make(chan struct{}),
-		shared: map[shareKey]string{},
+		shared: map[shareKey]*share{},
 	}
 	if err := s.launch(); err != nil {
 		_ = host.Close()

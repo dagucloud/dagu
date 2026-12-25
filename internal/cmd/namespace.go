@@ -265,7 +265,7 @@ func namespaceManagerOptions(cfg *config.Config, p namespace.Namespace) ([]runti
 	if !cfg.NamespacesEnabled {
 		return nil, nil
 	}
-	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p.Name)}
+	opts := []runtime.ManagerOption{runtime.WithManagerNamespace(p)}
 	if !strings.EqualFold(p.Name, namespace.DefaultName) {
 		dir, _, err := file.NamespaceWikiDir(cfg, p)
 		if err != nil {

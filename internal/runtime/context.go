@@ -78,6 +78,8 @@ var (
 	WithWorkerID = runctx.WithWorkerID
 	// WithNamespace sets the name of the run's namespace.
 	WithNamespace = runctx.WithNamespace
+	// WithNamespaceID sets the ID of the run's namespace.
+	WithNamespaceID = runctx.WithNamespaceID
 	// WithLibrary records that the run is a run of a library DAG.
 	WithLibrary = runctx.WithLibrary
 	// WithWikiDir sets the wiki directory of the run's namespace.

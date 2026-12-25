@@ -4,11 +4,16 @@
 package cmd
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,44 +49,101 @@ func TestSandboxCommandOff(t *testing.T) {
 	assert.NotContains(t, root.UsageString(), sandboxCommandName)
 }
 
-// TestSandboxDeletedNamespace checks that ls, stop, and rm reach a sandbox
-// whose namespace no longer exists, which a namespace delete leaves on the
-// host, by the exact name of the namespace and until its last sandbox is
-// deleted. A shell makes no sandbox in a namespace that does not exist.
+// TestSandboxDeletedNamespace checks that a namespace created again under
+// the name of a deleted one has none of its sandboxes, and that ls, stop,
+// and rm reach a sandbox of the deleted namespace, which a namespace delete
+// leaves on the host, by the ID that ls shows, until its last sandbox is
+// deleted. The ID of a namespace that exists reaches none, nor does the name
+// of the deleted namespace, and a shell makes no sandbox in a namespace that
+// does not exist.
 func TestSandboxDeletedNamespace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
 	}
 	t.Parallel()
 	h := newSandboxesHome(t, true)
-	box := makeSandbox(t, h, "gone", "old")
-	commands := []*cobra.Command{Sandbox()}
-
-	for _, refused := range []struct{ ns, name string }{
-		{".", "gone"},   // would be the folder of the namespace gone
-		{"GONE", "old"}, // would be the sandbox on macOS, which ignores case
-	} {
-		_, _, err := h.runDagu(t, commands, "sandbox", "rm", "--namespace", refused.ns, refused.name)
-		require.ErrorContains(t, err, `namespace "`+refused.ns+`" does not exist`)
-		require.DirExists(t, box)
+	// dagu runs fresh commands, whose flags start unset.
+	dagu := func(args ...string) (string, error) {
+		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox(), Namespace()}, args...)
+		return stdout, err
 	}
+	team := func() owner.Namespace {
+		_, err := dagu("namespace", "create", "team")
+		require.NoError(t, err)
+		p, err := namespaceregistry.New(filepath.Join(h.home, "data")).Get(context.Background(), "team")
+		require.NoError(t, err)
+		return owner.NamespaceOf(p)
+	}
+	deleted := team()
+	oldBox := makeSandbox(t, h, deleted, "dev")
+	_, err := dagu("namespace", "delete", "--yes", "team")
+	require.NoError(t, err)
+	// The name of the deleted namespace reaches none of its sandboxes, and
+	// the error tells where the ID that does is.
+	_, err = dagu("sandbox", "rm", "--namespace", "team", "dev")
+	require.EqualError(t, err, `namespace "team" does not exist; --namespace names it. A deleted namespace of that name has sandboxes on this host: run "dagu sandbox ls" to see its ID, which --namespace takes`)
+	assert.DirExists(t, oldBox)
+	created := team()
+	require.NotEqual(t, deleted.ID, created.ID)
+	newBox := makeSandbox(t, h, created, "dev")
+	label := "team (deleted, ID " + deleted.ID + ")"
 
-	stdout, _, err := h.runDagu(t, commands, "sandbox", "ls", "--namespace", "gone")
+	stdout, err := dagu("sandbox", "ls")
 	require.NoError(t, err)
-	assert.Contains(t, stdout, "gone       old")
-	stdout, _, err = h.runDagu(t, commands, "sandbox", "stop", "--namespace", "gone", "old")
+	assert.Equal(t, []string{"team", label}, namespacesOf(t, stdout))
+	stdout, err = dagu("sandbox", "ls", "--json")
 	require.NoError(t, err)
-	assert.Equal(t, "Stopped sandbox old of namespace gone.\n", stdout)
-	stdout, _, err = h.runDagu(t, commands, "sandbox", "rm", "--namespace", "gone", "old")
+	assert.JSONEq(t, `[
+		{"namespace": "team", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "kept": false, "uses": []},
+		{"namespace": "team", "deletedNamespaceId": "`+deleted.ID+`", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "kept": false, "uses": []}
+	]`, stdout)
+	stdout, err = dagu("sandbox", "ls", "--namespace", "team")
 	require.NoError(t, err)
-	assert.Equal(t, "Deleted sandbox old of namespace gone.\n", stdout)
-	assert.NoDirExists(t, box)
-	_, _, err = h.runDagu(t, commands, "sandbox", "ls", "--namespace", "gone")
-	assert.ErrorContains(t, err, `namespace "gone" does not exist`)
+	assert.Equal(t, []string{"team"}, namespacesOf(t, stdout))
+	stdout, err = dagu("sandbox", "ls", "--namespace", deleted.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{label}, namespacesOf(t, stdout))
+	_, err = dagu("sandbox", "rm", "--namespace", created.ID, "dev")
+	require.ErrorContains(t, err, `namespace "`+created.ID+`" does not exist`)
 
-	_, _, err = h.runDagu(t, commands, "sandbox", "shell", "--namespace", "gone", "dev", "--dagu-home="+h.home, "--config="+h.config, "--", "true")
-	assert.ErrorContains(t, err, `namespace "gone" does not exist`)
-	assert.NoDirExists(t, filepath.Join(filepath.Dir(box), "dev"), "a shell makes no sandbox in a namespace that does not exist")
+	stdout, err = dagu("sandbox", "stop", "--namespace", deleted.ID, "dev")
+	require.NoError(t, err)
+	assert.Equal(t, "Stopped sandbox dev of namespace "+label+".\n", stdout)
+	stdout, err = dagu("sandbox", "rm", "--namespace", deleted.ID, "dev")
+	require.NoError(t, err)
+	assert.Equal(t, "Deleted sandbox dev of namespace "+label+".\n", stdout)
+	assert.NoDirExists(t, oldBox)
+	assert.DirExists(t, newBox)
+	_, err = dagu("sandbox", "ls", "--namespace", deleted.ID)
+	assert.ErrorContains(t, err, `namespace "`+deleted.ID+`" does not exist`)
+
+	folders := func() []string {
+		entries, err := os.ReadDir(filepath.Join(h.home, "data", "sandboxes", "named"))
+		require.NoError(t, err)
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+	before := folders()
+	_, err = dagu("sandbox", "shell", "--namespace", deleted.ID, "dev", "--dagu-home="+h.home, "--config="+h.config, "--", "true")
+	assert.ErrorContains(t, err, `namespace "`+deleted.ID+`" does not exist`)
+	assert.Equal(t, before, folders(), "a shell makes no sandbox in a namespace that does not exist")
+}
+
+// namespacesOf returns the column NAMESPACE of the table that ls printed.
+func namespacesOf(t *testing.T, table string) []string {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(table), "\n")
+	require.True(t, strings.HasPrefix(lines[0], "NAMESPACE "), table)
+	var namespaces []string
+	for _, line := range lines[1:] {
+		ns, _, found := strings.Cut(line, "  ")
+		require.True(t, found, line)
+		namespaces = append(namespaces, ns)
+	}
+	return namespaces
 }
 
 // TestSandboxCommands checks what the commands print for a host without
@@ -129,11 +191,12 @@ func newSandboxesHome(t *testing.T, namespaces bool) namespacesHome {
 }
 
 // makeSandbox makes the folder of a stopped sandbox name of the namespace
-// ns in the home of h, and returns it.
-func makeSandbox(t *testing.T, h namespacesHome, ns, name string) string {
+// ns, other than the default one, in the home of h, and returns it.
+func makeSandbox(t *testing.T, h namespacesHome, ns owner.Namespace, name string) string {
 	t.Helper()
-	box := filepath.Join(h.home, "data", "sandboxes", "named", ns, name)
+	box := filepath.Join(h.home, "data", "sandboxes", "named", ns.ID, name)
 	require.NoError(t, os.MkdirAll(box, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(`{"settings":{"image":"alpine"}}`), 0o600))
+	record := fmt.Sprintf(`{"settings":{"image":"alpine"},"namespace":%q}`, ns.Name)
+	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(record), 0o600))
 	return box
 }
