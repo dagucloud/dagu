@@ -131,6 +131,10 @@ submit(cmd)                          park()
   the bell rings before anyone waits for it. Both sides wait for two seconds at
   most. The worst case is a command left on a parked run, which the next change
   of that run applies first.
+- **A command about a step is not applied at a park.** The process could not
+  follow it up anymore. The run refuses it as `waiting` or `ended` in the write
+  that parks it, and the sender, which still waits, then changes the parked run
+  itself.
 
 RFC 027 gave each request four states, a claim, and three timeouts, so that a
 retry never runs after the API said no. Here the API never says no on behalf of
@@ -403,7 +407,17 @@ Each step ships alone and removes the code that it replaces.
      a human task, or has `nodes`, and a call that repeats or has `nodes`, wait
      for the end of the root run.
 4. **Hold a step.** The test of this design: it should need one field, one
-   condition in `Next`, and a button. If it needs more, the core is wrong.
+   condition in `Next`, and a button. If it needs more, the core is wrong. It
+   needed that, and refuses what is hard:
+   - The field is `hold` on a step, with who set it and when. It marks a step
+     that is not started, and one that waits is on hold. A running run saves it
+     with the answer. The end of a run drops it.
+   - A release of a parked run takes the path of the end of a chat: the lock of
+     the DAG, a resume, and the undo of a resume that fails. So it continues a
+     run by the rules of an approval, until step 5 replaces both.
+   - A step of a waiting child run cannot be held or released while its root run
+     runs another step, as for a chat today.
+   - [Spec 118](../specs/118-step-hold.md) defines the behavior.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
    approval during a running branch, and #2839. Removes the outside writers.
 6. **Workers.** Until then, a run on a worker gets what it has today, and other
@@ -439,6 +453,4 @@ Holding a whole run is not planned until users ask for it.
 
 1. When a later step used the result, should the UI offer to run it again, or
    only explain the refusal? Proposed: offer it as an explicit choice.
-2. Should a hold have an optional end time?
-3. Does a run with a step on hold block the next scheduled run under
-   `overlap_policy: skip`? A waiting run is the closest case.
+2. Should a hold have an optional end time? Not in step 4.

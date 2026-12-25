@@ -1,0 +1,61 @@
+# Spec 118: Step Holds
+
+## Status
+
+Partially implemented: a run on a worker refuses a hold.
+
+`conformance/spec118_step_hold` checks a hold and its release with the CLI. Integration tests
+check child runs, a retry, a stop, and the REST API.
+
+## Scope
+
+This spec covers:
+
+- holding and releasing a step of a run, with `dagu hold` and `dagu release`
+- what a run does while a step is on hold
+- which requests are refused
+
+This spec does not define:
+
+- a hold of a whole run, an end time of a hold, or a hold in YAML
+- approvals and human tasks. [Spec 031](031-human-task.md) defines human tasks.
+
+## Behavior
+
+### Commands
+
+```sh
+dagu hold    --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
+```
+
+- `--sub-run-id` names the child run that has the step, under the root run of `--run-id`.
+- A hold applies to a step that has not started, in a run that is running or waiting.
+- Holding a held step, or releasing a step that is not on hold, succeeds and changes nothing.
+- The last accepted command decides.
+
+### Run
+
+- A held step does not start, and the steps after it wait. Other steps go on.
+- When nothing else is left to do, the run waits: its status is `waiting`, and its process exits.
+  The held step is `waiting` too, with who holds it.
+- A release before the run reaches the step leaves no trace.
+- A release in a waiting run continues it once no other step waits for a person, by the rules of
+  an approval. `dagu release` continues it in the foreground, or leaves it to the scheduler when
+  the queue of the DAG is configured.
+- The step that called a child run waits while a step of that child run is on hold.
+- A stop ends the run. A held step is then `aborted`.
+- A retry of another step in the running run keeps a hold. A retry of a run that has ended starts
+  without holds.
+- `overlap_policy` treats the run as any other waiting run.
+
+### Refusals
+
+The command fails with one sentence, and changes nothing, for:
+
+- a hold of a step that has started, or that an earlier step keeps from running
+- a run that is queued or has ended, or that is being stopped
+- a handler, a step of an agent DAG, and a run on a worker
+- a run that an older version of Dagu started and that still runs
+
+An approval, a push back, and the completion of a human task are refused for a step on hold.

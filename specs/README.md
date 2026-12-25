@@ -113,6 +113,7 @@ It must not be treated as product behavior until implementation catches up.
 | [115: MCP Sync Tool](115-mcp-sync-tool.md) | Implemented |
 | [116: Workload Identity](116-workload-identity.md) | Implemented |
 | [117: Sandboxed Steps](117-sandbox.md) | Partially implemented |
+| [118: Step Holds](118-step-hold.md) | Partially implemented |
 
 **Writing guidelines:**
 
