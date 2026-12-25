@@ -73,12 +73,6 @@ func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Acto
 		switch {
 		case errors.Is(err, dagrun.ErrStepsEnded):
 			// A run that waits next still runs its on_wait handler.
-			select {
-			case <-time.After(s.pollInterval()):
-				continue
-			case <-answerCtx.Done():
-				return Result{}, errHoldFinishing
-			}
 		case errors.Is(err, dagrun.ErrCommandPending):
 			s.audit(ctx, target, act, false)
 			return Result{}, ErrPending
@@ -94,7 +88,12 @@ func (s *Service) SetHold(ctx context.Context, target Target, held bool, by Acto
 		case answer.Reason == dagrun.RefusedStopping:
 			return Result{}, errHoldStopping
 		}
-		// The run waits or has ended meanwhile.
+		// The run waits or has ended, or is about to.
+		select {
+		case <-time.After(s.pollInterval()):
+		case <-answerCtx.Done():
+			return Result{}, errHoldFinishing
+		}
 	}
 }
 

@@ -24,6 +24,10 @@ import (
 // lost bell, after which the run looks at its control log every five seconds.
 const answerTimeout = 7 * time.Second
 
+// endInterval is how long Submit waits before it looks again at a run that ended
+// while it had the retry.
+const endInterval = 100 * time.Millisecond
+
 var (
 	// ErrRunEnded reports that the root run is not running anymore, so that a
 	// retry starts a new attempt of it.
@@ -149,6 +153,11 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 		}
 		// The run ended meanwhile, or the child run runs again, so another run or a
 		// new attempt takes the retry.
+		select {
+		case <-time.After(endInterval):
+		case <-ctx.Done():
+			return ErrPending
+		}
 	}
 }
 
