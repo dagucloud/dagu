@@ -542,6 +542,114 @@ steps:
 	dir.requireRan(t, "after-a", "after-b")
 }
 
+// No retry_policy runs a rejected child run again, whether the root runs or waits:
+// not that of its call, nor of a call further up, nor of the root run. A failed
+// child still runs again, and so does a rejected one when a person retries the run.
+func TestRejectionIsNotRetried(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	for _, parked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("parked=%t", parked), func(t *testing.T) {
+			server := test.SetupServer(t, test.WithCaptureLoggingOutput())
+			dir := decisionDir(t.TempDir())
+			defer dir.touch(t, "go")
+			if parked {
+				dir.touch(t, "go")
+			}
+			run := startLiveRun(t, server, "reject-retried", fmt.Sprintf(`type: graph
+retry_policy: {limit: 1, interval_sec: 1}
+handler_on:
+  failure:
+    run: echo failure >> %[1]s/runs
+steps:
+  - id: long
+    run: while [ ! -f %[1]s/go ]; do sleep 0.05; done
+  - id: plain
+    action: dag.run
+    with: {dag: reject-item, params: ITEM=plain}
+    retry_policy: {limit: 2, interval_sec: 0}
+  - id: group
+    action: dag.run
+    with: {dag: reject-item}
+    parallel:
+      items: [ITEM=group]
+    retry_policy: {limit: 2, interval_sec: 0}
+  - id: nested
+    action: dag.run
+    with: {dag: reject-middle}
+    retry_policy: {limit: 2, interval_sec: 0}
+  - id: running
+    action: dag.run
+    with: {dag: reject-item, params: ITEM=running}
+    retry_policy: {limit: 2, interval_sec: 0}
+  - id: failing
+    action: dag.run
+    with: {dag: reject-failing}
+    retry_policy: {limit: 2, interval_sec: 0}
+---
+name: reject-middle
+steps:
+  - id: inner
+    action: dag.run
+    with: {dag: reject-item, params: ITEM=nested}
+    retry_policy: {limit: 2, interval_sec: 0}
+---
+name: reject-item
+type: graph
+params:
+  - ITEM: none
+steps:
+  - id: gate
+    run: echo "${params.ITEM}" >> %[1]s/runs
+    approval: {}
+  - id: beside
+    run: while [ "${params.ITEM}" = running ] && [ ! -f %[1]s/go ]; do sleep 0.05; done
+---
+name: reject-failing
+steps:
+  - id: work
+    run: |
+      echo failing >> %[1]s/runs
+      [ "$(grep -c failing %[1]s/runs)" = 2 ]
+`, test.PosixQuote(string(dir))))
+			calls := []string{"plain", "group", "nested", "running"}
+			run.await(t, ir.NodeWaiting, "plain", "group", "nested")
+			run.await(t, ir.NodeSucceeded, "failing")
+			if parked {
+				run.awaitEnd(t, ir.Waiting)
+			}
+			children := []string{
+				run.child(t, 0, "plain"), run.child(t, 0, "group"), run.child(t, 0, "nested", "inner"), run.child(t, 0, "running"),
+			}
+			for _, child := range children {
+				run.awaitIn(t, child, ir.NodeWaiting, "gate")
+				run.requireDecided(t, child, "gate", "reject", nil)
+			}
+			run.await(t, ir.NodeFailed, "plain", "group", "nested")
+			dir.touch(t, "go")
+			run.awaitEnd(t, ir.Failed)
+			_, steps := run.read(t, "")
+			for _, call := range calls {
+				require.Equal(t, api.NodeStatus(ir.NodeFailed), steps[call].Status, call)
+				require.Zero(t, steps[call].RetryCount, call)
+			}
+			require.Eventually(t, func() bool {
+				data, _ := os.ReadFile(filepath.Join(string(dir), "runs"))
+				return strings.Contains(string(data), "failure")
+			}, 10*time.Second, 50*time.Millisecond, "the root run waits for an automatic retry")
+			ran := append(calls, "failing", "failing", "failure")
+			dir.requireRan(t, ran...)
+
+			if parked {
+				server.Client().Post(run.url()+"/retry", api.RetryDAGRunJSONRequestBody{DagRunId: run.id}).ExpectStatus(http.StatusOK).Send(t)
+				run.awaitEnd(t, ir.Waiting)
+				dir.requireRan(t, append(ran, calls...)...)
+			}
+		})
+	}
+}
+
 // A stop reaches a call whose child run was told to go on before the call gets a
 // slot. The decision is kept, and a retry of the root run goes on from it.
 func TestStopKeepsDecisionInChildRun(t *testing.T) {

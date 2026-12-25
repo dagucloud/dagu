@@ -516,7 +516,9 @@ These rules hold for a step of any kind.
 
 - The status selects the handler: `handler_on.failure` runs for `failed`, `handler_on.success` for `succeeded` and `partially_succeeded`, and `handler_on.abort` for `aborted`.
 
-- While a DAG-level `retry_policy` will still retry a failed root DAG-run, `handler_on.failure` waits. It runs once no automatic retry follows: after the last attempt fails, or when a failure is unsettled (Spec 074).
+- While a DAG-level `retry_policy` will still retry a failed root DAG-run, `handler_on.failure` waits. It runs once no automatic retry follows: after the last attempt fails, when a failure is unsettled (Spec 074), or when a person rejected a sub DAG-run.
+
+- No `retry_policy` runs a sub DAG-run again that a person rejected, neither that of the step that called it, nor of a step further up, nor of the root DAG-run. A step with several sub DAG-runs, one of which was rejected, is not retried for the others either. A person can still retry it.
 
 ### Validation Errors
 
