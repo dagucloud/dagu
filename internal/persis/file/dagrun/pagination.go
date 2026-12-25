@@ -6,6 +6,7 @@ package dagrun
 import (
 	"container/heap"
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -543,9 +544,60 @@ func effectiveTimeRange(from, to persis.TimeInUTC) (time.Time, time.Time) {
 	return start, end
 }
 
-func listDayPathsInRange(root DataRoot, from, to persis.TimeInUTC) ([]string, error) {
-	startDate, endDate := effectiveTimeRange(from, to)
+// shortRangeMonths is the most calendar months a range spans for its days to
+// be found by listing its months alone.
+const shortRangeMonths = 2
 
+// monthsSpanned returns the number of calendar months from start to end.
+func monthsSpanned(start, end time.Time) int {
+	return (end.Year()-start.Year())*12 + int(end.Month()) - int(start.Month()) + 1
+}
+
+// listDayPathsInRange returns the day directories of root from from to to,
+// newest first.
+func listDayPathsInRange(root DataRoot, from, to persis.TimeInUTC) ([]string, error) {
+	start, end := effectiveTimeRange(from, to)
+	if monthsSpanned(start, end) <= shortRangeMonths {
+		return listDayPathsByMonth(root, start, end)
+	}
+	return walkDayPaths(root, start, end)
+}
+
+// listDayPathsByMonth finds the days of a short range by listing only its
+// month directories, newest first. A missing month may be a miss that an NFS
+// client remembers for up to a minute, so the days are then found by a walk
+// from the top, as opening a directory to list it reads it afresh.
+func listDayPathsByMonth(root DataRoot, start, end time.Time) ([]string, error) {
+	first := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
+	last := time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.UTC)
+	var dayPaths []string
+	for month := last; !month.Before(first); month = month.AddDate(0, -1, 0) {
+		monthPath := filepath.Join(root.dagRunsDir, month.Format("2006"), month.Format("01"))
+		entries, err := fileutil.ReadDir(monthPath)
+		if errors.Is(err, os.ErrNotExist) {
+			return walkDayPaths(root, start, end)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("list days in %s: %w", monthPath, err)
+		}
+		for _, entry := range slices.Backward(entries) {
+			day := entry.Name()
+			if !entry.IsDir() || !reDay.MatchString(day) {
+				continue
+			}
+			dayInt, _ := strconv.Atoi(day)
+			if (month.Equal(first) && dayInt < start.Day()) || (month.Equal(last) && dayInt > end.Day()) {
+				continue
+			}
+			dayPaths = append(dayPaths, filepath.Join(monthPath, day))
+		}
+	}
+	return dayPaths, nil
+}
+
+// walkDayPaths finds the days of a range by listing its years, months and
+// days, newest first.
+func walkDayPaths(root DataRoot, startDate, endDate time.Time) ([]string, error) {
 	years, err := listDirsSorted(root.dagRunsDir, true, reYear)
 	if err != nil {
 		return nil, fmt.Errorf("list years in %s: %w", root.dagRunsDir, err)

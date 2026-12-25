@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -524,4 +525,70 @@ func TestQueryStatusesUnderGlobCharacters(t *testing.T) {
 	runs := root.listDAGRunsInRange(ctx,
 		persis.NewUTC(now.Add(-24*time.Hour)), persis.NewUTC(now.Add(24*time.Hour)), nil)
 	require.Len(t, runs, 1)
+}
+
+// runIDs returns the DAG and ID of each status.
+func runIDs(statuses []*ir.DAGRunStatus) []string {
+	ids := make([]string, 0, len(statuses))
+	for _, status := range statuses {
+		ids = append(ids, status.Name+"/"+status.DAGRunID)
+	}
+	return ids
+}
+
+// A DAG's first run of a day, of a year and of a month shows at the next list
+// of that day, after a list that found no directory for it.
+func TestQueryStatusesFindsTheFirstRunOfADay(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := th.DAG("daily").DAG
+	th.CreateAttemptWithDAG(t, time.Date(2025, 12, 30, 1, 0, 0, 0, time.UTC), "old", ir.Succeeded, dag)
+	for _, day := range []time.Time{
+		time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		query := persis.DAGRunStatusQuery{From: persis.NewUTC(day), To: persis.NewUTC(day.Add(24 * time.Hour)), Limit: 10}
+		page, err := th.Backend.QueryStatuses(th.Context, query)
+		require.NoError(t, err)
+		require.Empty(t, page.Items)
+
+		id := "first-" + day.Format("20060102")
+		th.CreateAttemptWithDAG(t, day.Add(time.Hour), id, ir.Succeeded, dag)
+		page, err = th.Backend.QueryStatuses(th.Context, query)
+		require.NoError(t, err)
+		require.Equal(t, []string{"daily/" + id}, runIDs(page.Items))
+	}
+}
+
+// The days of a short range found by listing its months are those that a walk
+// from the top finds, also around a missing month or year.
+func TestListDayPathsByMonthMatchesTheWalk(t *testing.T) {
+	t.Parallel()
+	rng := rand.New(rand.NewPCG(5650, 2))
+	root := newDataRoot(t.TempDir(), "daily", "")
+	first := time.Date(2025, 11, 1, 0, 0, 0, 0, time.UTC)
+	for day := first; day.Before(time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)); day = day.AddDate(0, 0, 1) {
+		// No runs in December, and runs on some other days only.
+		if day.Month() != time.December && rng.IntN(3) == 0 {
+			require.NoError(t, os.MkdirAll(filepath.Join(root.dagRunsDir, day.Format("2006/01/02")), 0o750))
+		}
+	}
+	for range 200 {
+		start := first.Add(time.Duration(rng.IntN(120*24)) * time.Hour)
+		end := start.Add(time.Duration(rng.IntN(40*24)) * time.Hour)
+		if monthsSpanned(start, end) > shortRangeMonths {
+			continue
+		}
+		byMonth, err := listDayPathsByMonth(root, start, end)
+		require.NoError(t, err)
+		walked, err := walkDayPaths(root, start, end)
+		require.NoError(t, err)
+		if len(walked) == 0 {
+			// No days come as nil or as an empty slice.
+			require.Empty(t, byMonth, "from %s to %s", start, end)
+			continue
+		}
+		require.Equal(t, walked, byMonth, "from %s to %s", start, end)
+	}
 }
