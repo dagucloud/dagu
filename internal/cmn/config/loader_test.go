@@ -253,7 +253,6 @@ func TestLoad_Env(t *testing.T) {
 		"DAGU_TUNNEL_TAILSCALE_FUNNEL":                     "false",
 		"DAGU_TUNNEL_TAILSCALE_HTTPS":                      "true",
 		"DAGU_TUNNEL_ALLOW_TERMINAL":                       "true",
-		"DAGU_TUNNEL_RATE_LIMITING_ENABLED":                "true",
 		"DAGU_TUNNEL_RATE_LIMITING_LOGIN_ATTEMPTS":         "10",
 		"DAGU_TUNNEL_RATE_LIMITING_WINDOW_SECONDS":         "600",
 		"DAGU_TUNNEL_RATE_LIMITING_BLOCK_DURATION_SECONDS": "1800",
@@ -478,8 +477,8 @@ func TestLoad_Env(t *testing.T) {
 				Funnel:   false,
 				HTTPS:    true,
 			},
+			// Off: the limit needs built-in authentication, and this test uses basic.
 			RateLimiting: TunnelRateLimitConfig{
-				Enabled:              true,
 				LoginAttempts:        10,
 				WindowSeconds:        600,
 				BlockDurationSeconds: 1800,
@@ -3906,6 +3905,17 @@ tunnel:
 `)
 		assert.False(t, cfg.Tunnel.Enabled)
 		assert.Empty(t, cfg.Tunnel.Tailscale.Hostname)
+	})
+
+	t.Run("TunnelInvalidAllowedIP", func(t *testing.T) {
+		err := loadWithErrorFromYAML(t, `
+tunnel:
+  enabled: true
+  allowed_ips:
+    - 100.64.0.0/10
+    - 10.0.0.0/33
+`)
+		require.ErrorContains(t, err, `tunnel.allowed_ips[1] "10.0.0.0/33"`)
 	})
 }
 
