@@ -2765,6 +2765,40 @@ func TestClientMetrics(t *testing.T) {
 	assert.Greater(t, metrics.FailCount, 0)
 }
 
+// A poll that its caller cancels while it waits, as a worker renews its polls,
+// counts as no failure of the coordinator.
+func TestClientCanceledPoll(t *testing.T) {
+	t.Parallel()
+
+	waiting := make(chan struct{})
+	mockCoord := &mockCoordinatorService{
+		pollFunc: func(ctx context.Context, _ *coordinatorv1.PollRequest) (*coordinatorv1.PollResponse, error) {
+			close(waiting)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	server, addr := startMockServer(t, mockCoord)
+	defer server.Stop()
+	host, port := parseHostPort(addr)
+	monitor := &mockServiceMonitor{
+		members: []serviceregistry.HostInfo{{Host: host, Port: port, Status: serviceregistry.ServiceStatusActive}},
+	}
+	client := coordinator.New(monitor, coordinator.DefaultConfig())
+
+	ctx, cancel := context.WithCancel(guardedContext(t))
+	go func() {
+		<-waiting
+		cancel()
+	}()
+	_, err := client.Poll(ctx, backoff.NewConstantBackoffPolicy(time.Millisecond), &coordinatorv1.PollRequest{WorkerId: "worker-1", PollerId: "poller-1"})
+	require.ErrorIs(t, err, context.Canceled)
+
+	metrics := client.Metrics()
+	assert.True(t, metrics.IsConnected)
+	assert.Zero(t, metrics.FailCount)
+}
+
 func TestClientCleanup(t *testing.T) {
 	t.Parallel()
 

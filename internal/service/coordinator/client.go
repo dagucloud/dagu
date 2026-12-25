@@ -614,6 +614,11 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 
 		// Create request
 		if err := callback(ctx, member, client); err != nil {
+			// A call that its caller canceled says nothing about the
+			// coordinator.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return err
+			}
 			logger.Debug(ctx, "Failed to dispatch to coordinator",
 				slog.String("coordinator-id", member.ID),
 				tag.Host(member.Host),
