@@ -6,6 +6,7 @@ package dagrun
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -896,3 +899,64 @@ func TestQueryStatusesReadsWhatIndexesMissAtOnce(t *testing.T) {
 	}
 }
 
+// The reads of one list call run at most listReadLimit at once in all, also
+// when the read of each DAG reads the runs of its day at once, and they do
+// run at once.
+func TestListReadsKeepTheBound(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	running, most := 0, 0
+	readRun := func(int) error {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		mu.Unlock()
+		time.Sleep(time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return nil
+	}
+	reads := newListReads()
+	err := reads.forEach(t.Context(), 20, func(int) error {
+		return reads.forEach(t.Context(), 20, readRun)
+	})
+	require.NoError(t, err)
+	require.LessOrEqual(t, most, listReadLimit)
+	require.Greater(t, most, 1)
+}
+
+// A list call that ends starts no read after that, returns its error and
+// leaves no helper running.
+func TestListReadsStopWhenCancelled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	reads := newListReads()
+	var started atomic.Int32
+	// Each read waits for the end of the call, which the last read that can
+	// start at once brings.
+	err := reads.forEach(ctx, 1000, func(i int) error {
+		started.Add(1)
+		if i == listReadLimit-1 {
+			cancel()
+		}
+		<-ctx.Done()
+		return nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, int32(listReadLimit), started.Load())
+	require.Zero(t, len(reads.slots))
+}
+
+// Of reads that fail, the list returns the error of the first, as reading one
+// at a time does.
+func TestListReadsReturnTheFirstError(t *testing.T) {
+	t.Parallel()
+	err := newListReads().forEach(t.Context(), 100, func(i int) error {
+		if i%10 == 3 {
+			return fmt.Errorf("read %d", i)
+		}
+		return nil
+	})
+	require.EqualError(t, err, "read 3")
+}
