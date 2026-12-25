@@ -921,7 +921,7 @@ The table lists the most common commands. The binary ships 36 in total, includin
 | `DAGU_IP_ACCESS_TRUSTED_PROXIES` | - | Comma-separated proxy addresses and CIDR ranges permitted to supply forwarded client IP headers. |
 | `DAGU_PUBLIC_URL` | - | External Web UI URL, base path included, used in generated links, including notification and incident DAG-run links and A2A agent URLs |
 | `DAGU_SERVER_METRICS` | `private` | Metrics endpoint access: `private` or `public` |
-| `DAGU_TERMINAL_ENABLED` | `false` | Enable the web-based terminal |
+| `DAGU_TERMINAL_ENABLED` | `false` | Let an admin open a shell on the server's host, with the rights of Dagu, in the web terminal. A shell in a sandbox needs no setting |
 | `DAGU_DEFAULT_SHELL` | `$SHELL`, then `sh` | Default shell for command steps |
 | `DAGU_ENV_PASSTHROUGH_PREFIXES` | - | Comma-separated env var prefixes forwarded to step execution |
 | `DAGU_DEBUG` | - | Enable debug mode |

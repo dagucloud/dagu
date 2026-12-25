@@ -2,10 +2,10 @@
 
 ## Status
 
-Partially implemented: a run on a worker refuses a hold.
+Partially implemented: a child run on a worker refuses a hold.
 
 `conformance/spec118_step_hold` checks a hold and its release with the CLI. Integration tests
-check child runs, a retry, a stop, and the REST API.
+check child runs, a retry, a stop, a run on a worker, and the REST API.
 
 ## Scope
 
@@ -45,7 +45,8 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
   `not_started` again.
 - A release in a waiting run continues it when a step can start then, also while other steps still
   wait. Only a retry runs a failed or aborted step again. `dagu release` continues the run in the
-  foreground, or leaves it to the scheduler when the queue of the DAG is configured.
+  foreground, or leaves it to the scheduler when the queue of the DAG is configured or the run
+  goes to a worker. It is refused when the scheduler is needed and none runs.
 - The step that called a child run waits while a step of that child run is on hold.
 - A step of a child run that waits is held and released at once, also while the root run runs another
   step. A release that lets a step start continues the child run and the steps that called it, and
@@ -54,6 +55,9 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
   `on_hold` is `aborted`. A step that an earlier step keeps from running is `aborted` or `skipped`,
   held or not. Both keep the hold.
 - `overlap_policy` treats the run as any other waiting run.
+- A run with a step on hold continues only on a worker that can hold steps, which one of an older
+  version cannot. Until one matches, the run stays queued, and its conditions say so. A run that
+  is bound to one worker fails when that worker is up and cannot hold steps.
 
 ### Retry
 
@@ -73,11 +77,16 @@ The command fails with one sentence, and changes nothing, for:
 - a hold of a step that has started, or that an earlier step keeps from running
 - a run that is queued or has ended, or that is being stopped. The hold of an ended run can only
   be removed by a retry of the step, or by a release once a retry of the run is running
-- a handler, a step of an agent DAG, and a run on a worker
+- a handler, a step of an agent DAG, and a step of a child run on a worker
 - a step of a child run that waits while its root run runs another step, if a call above it repeats
   or has `nodes`, if an agent or a handler called it, if the root run is on a worker, or if a later
   step has used the result of the call. Once the root run waits too, it is not refused
 - a run that an older version of Dagu started and that still runs
+- a run on a worker, if the worker or a coordinator is of an older version
+- a hold in a run that waits and ran on a worker, if no coordinator can be reached
+
+When a running run does not answer within seven seconds, as when the coordinator of its worker
+cannot be reached, the command fails and says so. The run can still apply it.
 
 A step on hold has not started, so an approval, a push back, a chat message, and the completion of a
 human task are refused for it. Its status cannot be set by hand to `on_hold`.

@@ -16,8 +16,8 @@ import (
 )
 
 // A set tells what the run or a step should be. That is a level: sending it again
-// changes nothing. A rerun and a settle name the execution that they are about, so
-// that sending them again changes nothing either.
+// changes nothing. The others name the execution that they are about, so that
+// sending them again changes nothing either.
 const (
 	commandSet   = "set"
 	desiredStop  = "stop"
@@ -26,6 +26,9 @@ const (
 	commandRerun = "rerun"
 	// commandSettle decides a step that waits for a person.
 	commandSettle = "settle"
+	// commandDeliver gives a message to a chat step, or an answer to an agent
+	// session, that waits for one.
+	commandDeliver = "deliver"
 )
 
 // Reasons of a refused command.
@@ -56,6 +59,9 @@ const (
 	RefusedWaiting = "waiting"
 	// RefusedUnsupported tells that the owner cannot apply the command.
 	RefusedUnsupported = "unsupported"
+	// RefusedAgentHost tells that the run was started with another agent server
+	// than the one that the command names.
+	RefusedAgentHost = "agent_host"
 )
 
 // RefusedError reports a command that the owner of a run refused.
@@ -91,9 +97,21 @@ type Command struct {
 	Desired string `json:"desired,omitempty"`
 	Target  Target `json:"target,omitzero"`
 	RerunOptions
-	Decision *Decision `json:"decision,omitempty"`
-	Actor    string    `json:"actor,omitempty"`
-	At       time.Time `json:"at"`
+	Decision *Decision       `json:"decision,omitempty"`
+	Message  *ir.ChatMessage `json:"message,omitempty"`
+	Answer   *AgentAnswer    `json:"answer,omitempty"`
+	// AgentHost is the ID of the agent server that the sender checked, for a step
+	// whose session goes on there. A running run refuses c when it was started with
+	// another one, whose connection it keeps.
+	AgentHost string    `json:"agentHost,omitempty"`
+	Actor     string    `json:"actor,omitempty"`
+	At        time.Time `json:"at"`
+}
+
+// WorkerCommandOps returns the operations of the commands that a DAG-run on a worker
+// takes. The coordinator passes on no other.
+func WorkerCommandOps() []string {
+	return []string{commandSet}
 }
 
 // Target names the step that a command is about.
@@ -104,7 +122,7 @@ type Target struct {
 	Path []RetryHop `json:"path,omitempty"`
 	Step string     `json:"step"`
 	// Failure is the ir.FailureID of the failure to retry, or of the execution
-	// that waits for the decision.
+	// that waits for the decision, the message, or the answer.
 	Failure string `json:"failure,omitempty"`
 	// Iteration is the push-back iteration of the execution that waits. A step that
 	// was pushed back and waits again has another one, even when Failure is the same.
@@ -158,6 +176,16 @@ func NewDecisionCommand(target Target, decision Decision, actor string, at time.
 	return newCommand(Command{Op: commandSettle, Target: target, Decision: &decision, Actor: actor, At: at})
 }
 
+// NewMessageCommand returns a command that gives message to a waiting chat step.
+func NewMessageCommand(target Target, message ir.ChatMessage, at time.Time) (Command, error) {
+	return newCommand(Command{Op: commandDeliver, Target: target, Message: &message, Actor: message.By, At: at})
+}
+
+// NewAnswerCommand returns a command that gives answer to a waiting agent session.
+func NewAnswerCommand(target Target, answer AgentAnswer, actor string, at time.Time) (Command, error) {
+	return newCommand(Command{Op: commandDeliver, Target: target, Answer: &answer, Actor: actor, At: at})
+}
+
 func newCommand(cmd Command) (Command, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -187,9 +215,15 @@ func (c Command) Settles() bool {
 	return c.Op == commandSettle && c.Decision != nil
 }
 
+// Delivers reports whether the command gives a message to a chat step, or an answer
+// to an agent session.
+func (c Command) Delivers() bool {
+	return c.Op == commandDeliver && (c.Message != nil || c.Answer != nil)
+}
+
 // ChangesWaiting reports whether the command can change a step of a run that waits.
 func (c Command) ChangesWaiting() bool {
-	return c.SetsHold() || c.Settles()
+	return c.SetsHold() || c.Settles() || c.Delivers()
 }
 
 // Hold returns the hold that c, which sets it, leaves on a step that has the hold
@@ -261,7 +295,7 @@ func AnswerCommands(status *ir.DAGRunStatus, commands []Command, now time.Time) 
 		switch {
 		case Answered(status.Answers, cmd):
 			continue
-		case cmd.Reruns() || cmd.SetsHold() || cmd.Settles():
+		case cmd.Reruns() || cmd.ChangesWaiting():
 			answer = RefuseParked(cmd, status.Status)
 		case !cmd.Stops():
 			answer.Verdict, answer.Reason = ir.CommandRefused, RefusedUnsupported

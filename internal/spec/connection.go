@@ -57,6 +57,9 @@ const (
 	// sandboxes, so SupportedConnectionConsumers leaves it out. A DAG uses
 	// it with or without a connection.
 	ConnectionConsumerSandbox = "sandbox"
+	// ConnectionConsumerHold is a held step (Spec 118), which a worker must not
+	// start. No DAG uses it, only a run that continues with such a step.
+	ConnectionConsumerHold = "hold"
 )
 
 // agentRunHarnessConsumer is the consumer of an agent.run step whose
@@ -79,11 +82,13 @@ var connectionStepConsumers = map[string]string{
 // coordinator, to chat.completion steps and to each CLI that reaches it, so
 // it runs ConnectionConsumerMCPServers and the consumer of each such CLI.
 // It runs the turns of chat steps through the coordinator, so it runs
-// ConnectionConsumerChat.
+// ConnectionConsumerChat. It keeps held steps from starting, so it runs
+// ConnectionConsumerHold.
 func SupportedConnectionConsumers() []string {
 	consumers := []string{
 		ConnectionConsumerAgentRun, agentRunHarnessConsumer, ConnectionConsumerHTTP, ConnectionConsumerMail, ConnectionConsumerMCP,
 		ConnectionConsumerModel, ConnectionConsumerSecret, ConnectionConsumerMCPServers, ConnectionConsumerChat,
+		ConnectionConsumerHold,
 	}
 	for _, cli := range agentcli.All() {
 		consumers = append(consumers, agentRunConsumer(cli.Name, agentcli.Provider{Name: cli.Name, CLI: cli}.Type()))

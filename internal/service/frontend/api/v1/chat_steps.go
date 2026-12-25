@@ -151,19 +151,22 @@ func (r apiChatResumer) ResumeRun(ctx context.Context, ref ir.DAGRunRef, status 
 
 func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.DAGRunRef, subDAGRunID, stepName string, action chatstep.TakenAction) error {
 	ctx = withTakenAction(ctx, action)
-	if action.Ended {
+	switch {
+	case action.Ended:
 		_, err := r.a.resumeSubDAGRunAncestors(ctx, root, subDAGRunID, stepName, dagrun.RetryLeafReuse)
 		return err
+	case action.Alone:
+		return r.a.resumeSubDAGRunAlone(ctx, root, subDAGRunID)
 	}
 	return r.a.resumeSubDAGRun(ctx, root, storageRoot, subDAGRunID, stepName)
 }
 
 // chatActionError maps an error of a chat action to its response: 404 for a
-// missing run or step, 409 for a run or step that does not wait for the
-// action and for a missing worker that the run cannot wait for, 502 for a
-// running run that did not answer, 503 for a resume that no scheduler would
-// take, and 400 for an action that the step refuses. Other errors, such as a
-// refused permission, pass through.
+// missing run, step, or question of an agent, 409 for a run or step that does
+// not wait for the action and for a missing worker that the run cannot wait
+// for, 502 for a running run that did not answer, 503 for a resume that no
+// scheduler would take, and 400 for an action that the step refuses. Other
+// errors, such as a refused permission, pass through.
 func chatActionError(err error) error {
 	wait, waits := errors.AsType[*pathresume.WorkerWait](err)
 	switch {
@@ -171,7 +174,7 @@ func chatActionError(err error) error {
 		return nil
 	case waits:
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "Nothing was saved: " + wait.Error()}
-	case errors.Is(err, chatstep.ErrRunNotFound), errors.Is(err, chatstep.ErrStepNotFound):
+	case errors.Is(err, chatstep.ErrRunNotFound), errors.Is(err, chatstep.ErrStepNotFound), errors.Is(err, dagrun.ErrInteractionNotFound):
 		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
 	case errors.Is(err, chatstep.ErrPending):
 		return &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: err.Error()}
@@ -180,7 +183,7 @@ func chatActionError(err error) error {
 	case errors.Is(err, queue.ErrNoScheduler):
 		return &Error{HTTPStatus: http.StatusServiceUnavailable, Code: api.ErrorCodeInternalError,
 			Message: "Nothing was saved: no scheduler is running to resume the DAG-run. Start one and try again."}
-	case errors.Is(err, chatstep.ErrConflict), errors.Is(err, dagrun.ErrChatNotWaiting):
+	case errors.Is(err, chatstep.ErrConflict):
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}
 	case errors.Is(err, dagrun.ErrNotChatStep), errors.Is(err, dagrun.ErrInvalidChatMessage):
 		return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: err.Error()}

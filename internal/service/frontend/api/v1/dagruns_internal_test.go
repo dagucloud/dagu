@@ -19,6 +19,7 @@ import (
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -368,39 +369,6 @@ func TestDeriveManualDAGRunStatusOfAgentDAG(t *testing.T) {
 	}, ir.Succeeded)
 
 	assert.Equal(t, ir.PartiallySucceeded, status)
-}
-
-func TestRollbackPushBackIgnoresCancellationAndPreservesConcurrentUnrelatedNodeChanges(t *testing.T) {
-	t.Parallel()
-
-	approvalStep := ir.Step{Name: "approval", Approval: &ir.ApprovalConfig{}}
-	humanStep := ir.Step{ID: "review", Name: "review", HumanTask: &ir.HumanTaskConfig{Prompt: "Review"}}
-	original := &ir.DAGRunStatus{
-		Name: "test", DAGRunID: "run-1", AttemptID: "attempt-1", AttemptKey: "key-1", Status: ir.Waiting,
-		Nodes: []*ir.Node{
-			{Step: approvalStep, Status: ir.NodeWaiting, StartedAt: "started"},
-			{Step: humanStep, Status: ir.NodeWaiting},
-		},
-	}
-	applied, err := cloneManualStatus(original)
-	require.NoError(t, err)
-	_, err = dagrun.ApplyPushBack(applied, applied.Nodes[0], dagrun.PushBack{TargetName: "approval"})
-	require.NoError(t, err)
-	current, err := cloneManualStatus(applied)
-	require.NoError(t, err)
-	current.Nodes[1].Status = ir.NodeSucceeded
-	current.Nodes[1].HumanTaskInput = json.RawMessage(`{"confirmed":true}`)
-
-	repository := &manualCASStore{status: current}
-	a := &API{dagRunRepository: persis.NewDAGRunRepository(repository, nil, persis.DAGRunRepositoryOptions{})}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	require.NoError(t, a.rollbackPushBack(ctx, current.DAGRun(), applied, original))
-
-	assert.Equal(t, ir.NodeWaiting, current.Nodes[0].Status)
-	assert.Equal(t, "started", current.Nodes[0].StartedAt)
-	assert.Equal(t, ir.NodeSucceeded, current.Nodes[1].Status)
-	assert.JSONEq(t, `{"confirmed":true}`, string(current.Nodes[1].HumanTaskInput))
 }
 
 // A manual resume must not replace state recorded after the approval, even
@@ -1849,6 +1817,15 @@ func TestStepLogLimitWithoutOffsetReadsFromBeginning(t *testing.T) {
 	require.True(t, result.HasMore)
 }
 
+func cloneManualStatus(status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
+	data, err := json.Marshal(status)
+	if err != nil {
+		return nil, err
+	}
+	var clone ir.DAGRunStatus
+	return &clone, json.Unmarshal(data, &clone)
+}
+
 // agentResumeFixture is a saved run whose agent step waits on a question while
 // an independent approval gate is unresolved.
 type agentResumeFixture struct {
@@ -1979,42 +1956,6 @@ func TestAgentRestartFinishedChild(t *testing.T) {
 	assert.True(t, f.recorder.dispatched[0].PreviousStatus.Resume)
 }
 
-// Agent actions on a run that is still executing must leave it untouched: a
-// resume would start a second execution beside the running sibling step.
-func TestAgentActionWhileRunning(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct {
-		name    string
-		child   bool
-		restart bool
-	}{
-		{name: "Response"},
-		{name: "Restart", restart: true},
-		{name: "ChildResponse", child: true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			f := newAgentResumeFixture(t, tt.child, false)
-			f.status.Status, f.status.FinishedAt = ir.Running, ""
-			f.status.Nodes = append(f.status.Nodes, &ir.Node{Step: ir.Step{Name: "sibling"}, Status: ir.NodeRunning})
-
-			var err error
-			if tt.restart {
-				_, err = f.api.restartAgentSession(t.Context(), f.root, "", "agent")
-			} else {
-				answers := [][]string{{"yes"}}
-				_, err = f.api.respondAgentInteraction(t.Context(), f.root, f.subRunID, "agent", "ask-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers})
-			}
-
-			require.Error(t, err)
-			assert.Equal(t, agentSessionActionConflict, classifyAgentSessionAction(err))
-			assert.Equal(t, ir.Running, f.status.Status)
-			assert.Equal(t, ir.NodeWaiting, f.status.Nodes[0].Status)
-			assert.Equal(t, ir.AgentInteractionPending, f.status.Nodes[0].AgentSession.Interactions[0].Status)
-			assert.Empty(t, f.recorder.dispatched)
-		})
-	}
-}
-
 // Answering an agent interaction or restarting an agent session changes run
 // state and can queue execution, so a viewer who can read the run is refused
 // while an operator succeeds.
@@ -2055,6 +1996,8 @@ func TestAgentActionRequiresExecute(t *testing.T) {
 				f := newAgentResumeFixture(t, action.child, false)
 				f.api.config.Server.Permissions = map[config.Permission]bool{config.PermissionRunDAGs: true}
 				f.api.authService = struct{ AuthService }{}
+				audits := &restAuditStore{}
+				f.api.auditService = audit.New(audits)
 				ctx := auth.WithUser(t.Context(), &auth.User{Role: role})
 				before, err := cloneManualStatus(f.status)
 				require.NoError(t, err)
@@ -2065,219 +2008,16 @@ func TestAgentActionRequiresExecute(t *testing.T) {
 					require.ErrorIs(t, err, errInsufficientPermissions)
 					assert.Equal(t, before, f.status)
 					assert.Empty(t, f.recorder.dispatched)
+					assert.Empty(t, audits.entries)
 					return
 				}
 				require.NoError(t, err)
 				require.IsType(t, action.ok, response)
+				require.Len(t, audits.entries, 1)
+				assert.NotContains(t, audits.entries[0].Details, "yes", "the answer")
 			})
 		}
 	}
-}
-
-func TestApplyAgentInteractionResponse(t *testing.T) {
-	t.Parallel()
-
-	node := &ir.Node{
-		Status: ir.NodeWaiting,
-		AgentSession: &ir.AgentSession{
-			Provider: "opencode",
-			State:    ir.AgentSessionWaiting,
-			Interactions: []ir.AgentInteraction{{
-				ID: "permission-1", Kind: ir.AgentInteractionPermission, Status: ir.AgentInteractionPending,
-				AllowForSessionPatterns: []string{"git status *"},
-			}},
-		},
-	}
-	decision := openapiv1.AgentInteractionResponseRequestDecision("session")
-	ctx := auth.WithUser(t.Context(), &auth.User{ID: "user-1", Username: "alice"})
-
-	err := applyAgentInteractionResponse(ctx, node, "permission-1", &openapiv1.AgentInteractionResponseRequest{Decision: &decision})
-
-	require.NoError(t, err)
-	assert.Equal(t, ir.NodeNotStarted, node.Status)
-	interaction := node.AgentSession.Interactions[0]
-	assert.Equal(t, ir.AgentInteractionAnswered, interaction.Status)
-	assert.Equal(t, "session", interaction.Decision)
-	assert.Equal(t, "alice", interaction.RespondedBy)
-	assert.Equal(t, "user-1", interaction.RespondedByID)
-}
-
-func TestApplyAgentQuestionResponseTrimsAnswers(t *testing.T) {
-	t.Parallel()
-
-	node := &ir.Node{
-		Status: ir.NodeWaiting,
-		AgentSession: &ir.AgentSession{State: ir.AgentSessionWaiting, Interactions: []ir.AgentInteraction{{
-			ID: "question-1", Kind: ir.AgentInteractionQuestion, Status: ir.AgentInteractionPending,
-			Questions: []ir.AgentQuestion{{Options: []ir.AgentQuestionOption{{Label: "A"}}}},
-		}}},
-	}
-	answers := [][]string{{" A "}}
-	require.NoError(t, applyAgentInteractionResponse(t.Context(), node, "question-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers}))
-	assert.Equal(t, [][]string{{"A"}}, node.AgentSession.Interactions[0].Answers)
-}
-
-func TestApplyAgentSessionRestart(t *testing.T) {
-	t.Parallel()
-
-	node := &ir.Node{
-		Status:       ir.NodeWaiting,
-		Error:        "unconfirmed action",
-		Unsettled:    true,
-		ChatMessages: []ir.LLMMessage{{Role: ir.LLMRoleAssistant, Content: "old"}},
-		AgentSession: &ir.AgentSession{
-			Provider: "opencode", SessionID: "session-old", Generation: 2,
-			OwnerWorkerID: "worker-a", State: ir.AgentSessionUnavailable, PromptSent: true, SessionOwned: true,
-			PromptMessageID: "message-old", Usage: ir.AgentUsage{TotalTokens: 100},
-			Interactions:     []ir.AgentInteraction{{ID: "old"}},
-			PermissionGrants: []ir.AgentPermissionGrant{{Permission: "bash", Patterns: []string{"git *"}}},
-		},
-	}
-
-	err := applyAgentSessionRestart(node)
-
-	require.NoError(t, err)
-	assert.Equal(t, ir.NodeNotStarted, node.Status)
-	assert.Empty(t, node.Error)
-	assert.False(t, node.Unsettled)
-	assert.Equal(t, 3, node.AgentSession.Generation)
-	assert.Empty(t, node.AgentSession.SessionID)
-	assert.Equal(t, "session-old", node.AgentSession.DiscardedSessionID)
-	assert.True(t, node.AgentSession.DiscardedOwned)
-	assert.Empty(t, node.AgentSession.OwnerWorkerID)
-	assert.False(t, node.AgentSession.PromptSent)
-	assert.Empty(t, node.AgentSession.PromptMessageID)
-	assert.True(t, node.AgentSession.RestartPending)
-	assert.Empty(t, node.AgentSession.Interactions)
-	assert.Empty(t, node.AgentSession.PermissionGrants)
-	assert.Zero(t, node.AgentSession.Usage)
-	assert.Empty(t, node.ChatMessages)
-}
-
-func TestApplyAgentSessionRestartAfterCompletion(t *testing.T) {
-	t.Parallel()
-
-	node := &ir.Node{
-		Status: ir.NodeSucceeded,
-		AgentSession: &ir.AgentSession{
-			Provider: "opencode", SessionID: "session-old", Generation: 1,
-			State: ir.AgentSessionSucceeded, SessionOwned: true,
-		},
-	}
-
-	require.NoError(t, applyAgentSessionRestart(node))
-	assert.Equal(t, ir.NodeNotStarted, node.Status)
-	assert.True(t, node.AgentSession.RestartPending)
-	assert.Equal(t, "session-old", node.AgentSession.DiscardedSessionID)
-}
-
-func TestValidateAgentQuestionResponse(t *testing.T) {
-	t.Parallel()
-
-	interaction := ir.AgentInteraction{
-		Kind: ir.AgentInteractionQuestion,
-		Questions: []ir.AgentQuestion{
-			{Multiple: true, Custom: true, Options: []ir.AgentQuestionOption{{Label: "A"}, {Label: "B"}}},
-			{Options: []ir.AgentQuestionOption{{Label: "Only"}}},
-		},
-	}
-	valid := [][]string{{"A", "custom"}, {"Only"}}
-	require.NoError(t, validateAgentInteractionResponse(interaction, &openapiv1.AgentInteractionResponseRequest{Answers: &valid}))
-
-	invalid := [][]string{{"A"}, {"Other"}}
-	err := validateAgentInteractionResponse(interaction, &openapiv1.AgentInteractionResponseRequest{Answers: &invalid})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not an offered option")
-
-	tests := []struct {
-		name        string
-		interaction ir.AgentInteraction
-		body        *openapiv1.AgentInteractionResponseRequest
-	}{
-		{name: "nil body", interaction: interaction},
-		{
-			name:        "session permission without scope",
-			interaction: ir.AgentInteraction{Kind: ir.AgentInteractionPermission},
-			body: func() *openapiv1.AgentInteractionResponseRequest {
-				decision := openapiv1.AgentInteractionResponseRequestDecisionSession
-				return &openapiv1.AgentInteractionResponseRequest{Decision: &decision}
-			}(),
-		},
-		{
-			name:        "unsupported permission decision",
-			interaction: ir.AgentInteraction{Kind: ir.AgentInteractionPermission},
-			body: func() *openapiv1.AgentInteractionResponseRequest {
-				decision := openapiv1.AgentInteractionResponseRequestDecision("always")
-				return &openapiv1.AgentInteractionResponseRequest{Decision: &decision}
-			}(),
-		},
-		{
-			name:        "skip of a permission other than a browser write",
-			interaction: ir.AgentInteraction{Kind: ir.AgentInteractionPermission, Permission: "edit"},
-			body: func() *openapiv1.AgentInteractionResponseRequest {
-				decision := openapiv1.AgentInteractionResponseRequestDecisionSkip
-				return &openapiv1.AgentInteractionResponseRequest{Decision: &decision}
-			}(),
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			require.Error(t, validateAgentInteractionResponse(test.interaction, test.body))
-		})
-	}
-}
-
-// A browser write may be skipped: the step goes on without running the
-// operation that would send it.
-func TestApplyAgentInteractionSkipsABrowserWrite(t *testing.T) {
-	t.Parallel()
-
-	node := &ir.Node{Status: ir.NodeWaiting, AgentSession: &ir.AgentSession{
-		State: ir.AgentSessionWaiting,
-		Interactions: []ir.AgentInteraction{{
-			ID: "ask-2-1", Kind: ir.AgentInteractionPermission, Status: ir.AgentInteractionPending,
-			Permission: ir.AgentPermissionBrowserWrite, Patterns: []string{"POST https://x/deals? {amount}"},
-		}},
-	}}
-	decision := openapiv1.AgentInteractionResponseRequestDecisionSkip
-	require.NoError(t, applyAgentInteractionResponse(t.Context(), node, "ask-2-1", &openapiv1.AgentInteractionResponseRequest{Decision: &decision}))
-	assert.Equal(t, ir.AgentInteractionAnswered, node.AgentSession.Interactions[0].Status)
-	assert.Equal(t, ir.AgentDecisionSkip, node.AgentSession.Interactions[0].Decision)
-	assert.Equal(t, ir.NodeNotStarted, node.Status, "the step runs again to apply the answer")
-}
-
-func TestApplyAgentInteractionRejectsPermission(t *testing.T) {
-	t.Parallel()
-
-	node := &ir.Node{Status: ir.NodeWaiting, AgentSession: &ir.AgentSession{
-		State: ir.AgentSessionWaiting,
-		Interactions: []ir.AgentInteraction{{
-			ID: "permission-1", Kind: ir.AgentInteractionPermission, Status: ir.AgentInteractionPending,
-		}},
-	}}
-	decision := openapiv1.AgentInteractionResponseRequestDecisionReject
-	require.NoError(t, applyAgentInteractionResponse(t.Context(), node, "permission-1", &openapiv1.AgentInteractionResponseRequest{Decision: &decision}))
-	assert.Equal(t, ir.AgentInteractionRejected, node.AgentSession.Interactions[0].Status)
-}
-
-func TestApplyAgentSessionRestartBrowser(t *testing.T) {
-	t.Parallel()
-
-	node := &ir.Node{
-		Status: ir.NodeWaiting,
-		AgentSession: &ir.AgentSession{
-			Provider: browserhost.AgentProvider, Generation: 1, State: ir.AgentSessionUnavailable,
-			PromptSent:   true,
-			Interactions: []ir.AgentInteraction{{ID: "ask-1-1"}},
-		},
-	}
-
-	require.NoError(t, applyAgentSessionRestart(node))
-	assert.Equal(t, ir.NodeNotStarted, node.Status)
-	assert.Equal(t, 2, node.AgentSession.Generation)
-	assert.Empty(t, node.AgentSession.Interactions)
-	last := node.AgentSession.Events[len(node.AgentSession.Events)-1]
-	assert.Equal(t, "Starting a clean browser session", last.Content)
 }
 
 // A waiting browser step can be answered only while its browser is open,
@@ -2325,23 +2065,6 @@ func TestBrowserSessionWaiting(t *testing.T) {
 	}
 }
 
-func TestApplyAgentSessionRestartComputer(t *testing.T) {
-	t.Parallel()
-
-	node := &ir.Node{
-		Status: ir.NodeWaiting,
-		AgentSession: &ir.AgentSession{
-			Provider: computerhost.AgentProvider, Generation: 1, State: ir.AgentSessionUnavailable,
-			Interactions: []ir.AgentInteraction{{ID: "ask-1-1"}},
-		},
-	}
-
-	require.NoError(t, applyAgentSessionRestart(node))
-	assert.Equal(t, ir.NodeNotStarted, node.Status)
-	assert.Equal(t, 2, node.AgentSession.Generation)
-	assert.Empty(t, node.AgentSession.Interactions)
-}
-
 // A paused computer step can be answered until its ask deadline.
 func TestComputerSessionWaiting(t *testing.T) {
 	t.Parallel()
@@ -2368,40 +2091,4 @@ func TestComputerSessionWaiting(t *testing.T) {
 			assert.Equal(t, test.want, waiting)
 		})
 	}
-}
-
-func TestApplyAgentSessionRestartGuards(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		node *ir.Node
-	}{
-		{
-			name: "running step",
-			node: &ir.Node{Status: ir.NodeRunning, AgentSession: &ir.AgentSession{Provider: "opencode"}},
-		},
-		{
-			name: "unsupported provider",
-			node: &ir.Node{Status: ir.NodeWaiting, AgentSession: &ir.AgentSession{Provider: "other"}},
-		},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			require.Error(t, applyAgentSessionRestart(test.node))
-		})
-	}
-}
-
-func TestAppendAgentAPIEventCapsHistory(t *testing.T) {
-	t.Parallel()
-
-	session := &ir.AgentSession{Generation: 1}
-	for range maxAgentSessionAPIEvents + 1 {
-		appendAgentAPIEvent(session, "lifecycle", "running", "Working")
-	}
-
-	require.Len(t, session.Events, maxAgentSessionAPIEvents)
-	assert.Equal(t, int64(2), session.Events[0].Sequence)
-	assert.Equal(t, int64(maxAgentSessionAPIEvents+1), session.Events[len(session.Events)-1].Sequence)
 }

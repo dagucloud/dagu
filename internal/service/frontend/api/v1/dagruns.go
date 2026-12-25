@@ -4399,11 +4399,6 @@ func (a *API) resumeManagedAttempt(ctx context.Context, dag *ir.DAG, status *ir.
 				return
 			}
 			logger.Error(ctx, "Manual resume process exited before claiming the run", tag.RunID(runID), tag.Error(exitErr))
-			if action.Undo != nil {
-				if err := action.Undo(context.WithoutCancel(ctx)); err != nil {
-					logger.Error(ctx, "Failed to undo the action of an unclaimed resume", tag.Error(err))
-				}
-			}
 		}
 	}
 	// The watch stays until the retry exits or a scheduler sees its claim.
@@ -4434,17 +4429,6 @@ func (a *API) resumeWatches(ctx context.Context) dagrun.ResumeWatchStore {
 		return nil
 	}
 	return a.dagRunRepository.ResumeWatches()
-}
-
-// watchManualResume watches the resume of an action on step of the waiting
-// run of status, which root's storage holds, and returns the context that
-// hands the watch to the retry. The caller ends the watch with Done.
-func (a *API) watchManualResume(ctx context.Context, root ir.DAGRunRef, status *ir.DAGRunStatus, step string, whenReady bool) (context.Context, *dagrun.WatchedResume) {
-	if root == status.DAGRun() {
-		root = ir.DAGRunRef{}
-	}
-	watch := dagrun.WatchResume(ctx, a.resumeWatches(ctx), status, dagrun.ResumeWatch{Step: step, Root: root, WhenReady: whenReady})
-	return withTakenAction(ctx, chatstep.TakenAction{Watch: watch}), watch
 }
 
 func (a *API) managedOpenCodeEnv(ctx context.Context, dag *ir.DAG) []string {

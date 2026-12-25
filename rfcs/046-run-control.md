@@ -191,6 +191,7 @@ Every operation of today is one of them:
 | Reject | `settle` as rejected |
 | Push back | `settle` as pushed back, which runs the rewind target and later steps again |
 | Chat message, answer to an agent | `deliver` |
+| Restart the agent session of a waiting step | `settle` as restarted, which runs the step again from its start |
 | **New:** hold and release a step | `set hold`, `set run` on the step |
 | **Later:** hold and release a run | `set hold`, `set run` |
 | **New:** stop one step | `set stop` on the step |
@@ -299,12 +300,26 @@ SSH session, or a lease cannot be frozen.
 
 No new RPC is needed.
 
-- Commands travel in the heartbeat response, where `cancelled_runs` is today.
-- Answers travel in `ReportStatus`, since they are part of the status.
+- The sender saves a command in the control log of the run, as for a local run.
+  Its bell is a status request to the coordinators that names the operation of
+  the command. The reply tells whether the worker of the run takes it.
+- Commands travel in the heartbeat response, where `cancelled_runs` is today. The
+  coordinator reads the log of a run only after a bell, and at the first
+  heartbeat that it sees of the run, since a bell can reach another coordinator
+  or one that restarts. It sends a command with each heartbeat until the saved
+  status has the answer. Heartbeats come each second, so an answer takes about
+  one second, well within the seven that a sender waits.
+- Answers travel in `ReportStatus`, since they are part of the status. When a
+  report fails, the worker cannot tell whether it was saved. It repeats the report
+  before it acts on the answer.
 - The coordinator holds the lock when a worker's run parks. If a command is
-  unanswered, it says so, and the worker continues.
-- A worker that does not announce support gets `stop` only. Other commands are
-  refused at once with `owner_too_old`.
+  unanswered, it saves nothing and returns the command. The worker refuses it, as
+  a local run does then, and reports again.
+- With each heartbeat of its runs, a worker names the operations that it takes. A
+  worker that does not announce support gets `stop` only. Other commands are
+  refused at once with a reason.
+- An older worker would start a held step. A run with one continues only on a
+  worker that announces `hold`.
 
 ### What the API and the UI show
 
@@ -382,7 +397,8 @@ or ended run.
   present flag. Other commands to it are refused.
 - Older binaries change a parked run under the lock of its DAG. While they are
   supported, a command to a parked run takes that lock, and never together with
-  the lock of the run.
+  the lock of the run. Only the coordinator takes both, the lock of the run first,
+  to save a worker's run that waits.
 - Before a downgrade, release held steps. An older binary cannot release them. It
   loses no data, but takes the step for one that has ended: when it continues the
   run, as after an approval on another branch, the run can end without the step,
@@ -433,7 +449,7 @@ Each step ships alone and removes the code that it replaces.
    - [Spec 118](../specs/118-step-hold.md) defines the behavior.
 5. **Settle and deliver.** Approvals, tasks, chats, and agent answers. Fixes
    approval during a running branch, and #2839. Removes the outside writers. It
-   ships in three parts:
+   ships in five parts:
    - **Decisions in a root run, and in a child run that runs or whose root is
      parked.** One function decides a step, for the owner of a running run and
      for whoever holds the lock of a parked one.
@@ -465,10 +481,43 @@ Each step ships alone and removes the code that it replaces.
        run goes on from it.
      - A call that repeats or has `nodes`, a child of an agent or a handler, and
        an owner on a worker are refused until the root waits too.
-   - **Deliver.** Chat messages, the end of a chat, agent answers, the restart
-     of a session, and a status set by hand.
-6. **Workers.** Until then, a run on a worker gets what it has today, and other
-   commands to it are refused with a reason.
+   - **Chats.** Messages, and the end of a chat.
+     - A message is a `deliver`, and the end of a chat a `settle`. Both take the
+       path of a decision and name the turn that waits. One that comes after
+       another turn has run is refused.
+     - The command file holds the text of a message until the answer is saved. The
+       status and the conversation then keep it as before. No answer, log line, or
+       audit entry holds it.
+     - A root no longer runs one turn at a time for all of its child runs. Turns
+       of a conversation that several runs share still cannot overlap, so a turn
+       waits until the active one ends.
+     - A message that the API has taken stays stored when the retry that resumes
+       the run exits early, like a decision. The scheduler tries again.
+   - **Agent sessions.** Answers to an agent, and the restart of a session.
+     - An answer is a `deliver` that also names the question. It takes the path of
+       a message. A second answer to the same question is refused.
+     - Whether the browser, desktop, or OpenCode server of the session is still
+       there is checked before the command is sent, since a run cannot tell. The
+       step still handles one that goes away later. A lost session is marked only
+       while no running run owns the status.
+     - A run keeps the connection to the OpenCode server that it was started with.
+       When that server was replaced, a running run takes neither an answer nor a
+       restart. It gets the new connection when it resumes.
+     - The restart of a step that has ended is a retry of its run, not a command. It
+       needs a run that does not run.
+     - A child run whose root has ended takes both and resumes alone, as before.
+   - **A status set by hand.** What a person may set while the run runs is not
+     decided yet.
+6. **Workers.** Until a part ships, its commands to a run on a worker are refused
+   with a reason. It ships in five parts:
+   - **The transport, with holds and releases** of steps of a root run on a worker.
+   - **Retries, decisions, and messages** to a root run on a worker.
+   - **Child runs that run on a worker.**
+   - **Child runs that wait below a run on a worker,** also when one of the two is
+     on another host. The owner cannot read or change such a child itself, since
+     the coordinator stores it.
+   - **Answers to an agent** whose browser, desktop, or OpenCode server is on the
+     worker, which must first tell whether it is still there.
 
 Holding a whole run is not planned until users ask for it.
 

@@ -30,6 +30,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/dagucloud/dagu/v2/internal/build"
+	"github.com/dagucloud/dagu/v2/internal/cmn/backoff"
 	"github.com/dagucloud/dagu/v2/internal/cmn/cmdutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -324,6 +325,8 @@ type Agent struct {
 	// chooseAttemptID gave the run.
 	// When set, the agent creates an attempt with this ID instead of generating a new one.
 	attemptID string
+	// newAttemptID is Options.NewAttemptID.
+	newAttemptID bool
 
 	// workDir is the per-run work directory (for DAG_RUN_WORK_DIR).
 	workDir string
@@ -499,6 +502,10 @@ type Options struct {
 	QueuedRun bool
 	// AttemptID uses a caller-assigned attempt identifier when non-empty.
 	AttemptID string
+	// NewAttemptID gives the run a new attempt identifier. A sub DAG-run in the
+	// process of its caller on a worker otherwise has its run ID as one, which
+	// all its executions would share.
+	NewAttemptID bool
 	// RunStateStore records execution state for this DAG run.
 	RunStateStore runstate.Store
 	// StateStore is the persistent state store shared across DAG runs.
@@ -704,6 +711,7 @@ func New(
 		schedulerLogWriter:       opts.SchedulerLogWriter,
 		queuedRun:                opts.QueuedRun,
 		attemptID:                opts.AttemptID,
+		newAttemptID:             opts.NewAttemptID,
 		triggerType:              opts.TriggerType,
 		triggerActor:             opts.TriggerActor,
 		parallelItem:             opts.ParallelItem,
@@ -2551,7 +2559,22 @@ func (a *Agent) recordAnswer(ctx context.Context, attempt runstate.Attempt) erro
 	}
 	status := a.Status(ctx)
 	status.Status = ir.Running
-	return a.writeStatus(ctx, attempt, status)
+	if a.statusPusher == nil {
+		return a.writeStatus(ctx, attempt, status)
+	}
+	// A push that failed can still have reached the coordinator, and the sender then
+	// reads the answer there. So the run acts on the answer, or drops it, only once it
+	// knows. It is stopped when it does not reach its coordinator for as long.
+	retryCtx, cancel := context.WithTimeout(ctx, dagrun.DefaultStaleLeaseThreshold)
+	defer cancel()
+	policy := backoff.NewExponentialBackoffPolicy(answerPushRetryInterval)
+	policy.MaxInterval = answerPushRetryMaxInterval
+	return backoff.Retry(retryCtx, func(context.Context) error {
+		return a.writeStatus(ctx, attempt, status)
+	}, policy, func(err error) bool {
+		var rejected runtime.AttemptRejected
+		return !errors.As(err, &rejected)
+	})
 }
 
 // runConversations returns the conversations of the run of attempt, or nil
@@ -2727,6 +2750,13 @@ const cancelRequestPollInterval = 5 * time.Second
 // the steps, until they stop or the cleanup time ends.
 const stopResendInterval = 5 * time.Second
 
+// answerPushRetryInterval and answerPushRetryMaxInterval pace the pushes of a status
+// with a new answer.
+const (
+	answerPushRetryInterval    = 100 * time.Millisecond
+	answerPushRetryMaxInterval = 2 * time.Second
+)
+
 var remoteStatusPushTimeout = 5 * time.Second
 var remoteTerminalStatusPushTimeout = 3 * time.Minute
 
@@ -2755,6 +2785,22 @@ func (a *Agent) takeCommands(ctx context.Context) error {
 	a.commandMu.Lock()
 	defer a.commandMu.Unlock()
 	return errors.Join(err, a.answerCommands(ctx, attempt, commands))
+}
+
+// TakeCommands answers commands that the coordinator of a run on a worker passes on.
+// It does not wait for the answers. While it still answers others, or the run is not
+// ready, it drops commands, since the coordinator sends them again.
+func (a *Agent) TakeCommands(ctx context.Context, commands []dagrun.Command) {
+	a.lock.RLock()
+	attempt, ready := a.attempt, a.attempt != nil && a.runner != nil && a.plan != nil
+	a.lock.RUnlock()
+	if !ready || !a.commandMu.TryLock() {
+		return
+	}
+	go execWithRecovery(ctx, func() {
+		defer a.commandMu.Unlock()
+		_ = a.answerCommands(ctx, attempt, commands)
+	})
 }
 
 // answerCommands answers the commands of the control log, and removes those
@@ -3782,6 +3828,7 @@ func (a *Agent) setupStepRetryPlan(nodes []*runtime.Node) (*runtime.Plan, error)
 		IncludeDownstream:   includeDownstream,
 		IncludeBlocked:      a.retryPath.Live,
 		BypassPreconditions: a.bypassPreconditions,
+		ContinuesCall:       a.retryPath.ContinuesRuns(),
 	})
 	if err != nil {
 		return nil, err

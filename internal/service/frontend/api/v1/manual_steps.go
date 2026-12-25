@@ -5,11 +5,9 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -21,8 +19,6 @@ import (
 )
 
 var errManualStepHumanTask = errors.New("human-task state requires the human-task completion API")
-
-const manualStepRollbackTimeout = 10 * time.Second
 
 func manualActionSubject(ctx context.Context) (name, id string) {
 	user, ok := auth.UserFromContext(ctx)
@@ -57,42 +53,6 @@ func (a *API) compareAndSwapManualStatus(
 		mutate,
 		options,
 	)
-}
-
-func cloneManualStatus(status *ir.DAGRunStatus) (*ir.DAGRunStatus, error) {
-	data, err := json.Marshal(status)
-	if err != nil {
-		return nil, err
-	}
-	var clone ir.DAGRunStatus
-	if err := json.Unmarshal(data, &clone); err != nil {
-		return nil, err
-	}
-	return &clone, nil
-}
-
-func (a *API) rollbackPushBack(
-	ctx context.Context,
-	mutationRef ir.DAGRunRef,
-	applied *ir.DAGRunStatus,
-	original *ir.DAGRunStatus,
-) error {
-	if applied == nil || original == nil {
-		return errors.New("push-back rollback status is nil")
-	}
-
-	rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), manualStepRollbackTimeout)
-	defer cancel()
-	_, swapped, err := a.compareAndSwapManualStatus(rollbackCtx, mutationRef, applied, func(latest *ir.DAGRunStatus) error {
-		return dagrun.RevertPushBack(latest, original, applied)
-	})
-	if err != nil {
-		return err
-	}
-	if !swapped {
-		return errors.New("DAG-run state changed before push-back could be rolled back")
-	}
-	return nil
 }
 
 // decideStep decides the approval gate of a step of a DAG-run, or of its sub

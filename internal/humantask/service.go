@@ -91,7 +91,7 @@ type processRepository interface {
 
 // runOwner reaches the process of a running DAG-run.
 type runOwner interface {
-	RingRun(ctx context.Context, dagRun ir.DAGRunRef) error
+	RingRun(ctx context.Context, run *ir.DAGRunStatus, cmd dagrun.Command) error
 	ResolveRootStatus(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus
 }
 
@@ -195,8 +195,9 @@ func (s *Service) decide(
 	if err != nil {
 		return nil, false, err
 	}
-	decided, err := s.DAGRunRepository.DecideStep(ctx, persis.StepDecision{
-		Decision: decision, Step: node.Step.Name, Actor: by, At: s.Now(),
+	at := s.Now()
+	decided, err := s.DAGRunRepository.DecideStep(ctx, node.Step.Name, func(target dagrun.Target) (dagrun.Command, error) {
+		return dagrun.NewDecisionCommand(target, decision, by, at)
 	}, persis.StepChange{
 		Find: func(ctx context.Context) (persis.StepRun, error) {
 			attempt, latest, err := s.findDecidable(ctx, target, check)

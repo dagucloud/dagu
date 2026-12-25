@@ -107,6 +107,8 @@ type executeInput struct {
 	Backfill backfillInput
 	// AddWorker holds the fields of the add_worker action.
 	AddWorker addWorkerInput
+	// Host is the ID of the worker host whose sandbox the action is on.
+	Host string
 	// Namespace names the namespace of the action while namespaces are on.
 	Namespace string
 	// Library addresses the library DAGs that run in the namespace.
@@ -119,8 +121,8 @@ func executeToolInputSchema() json.RawMessage {
 		"properties": {
 			"action": {
 				"type": "string",
-				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "send_message", "end_chat", "backfill", "backfill_resume", "backfill_cancel", "add_worker", "upgrade"],
-				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. send_message and end_chat act on a step whose chat waits: send_message sends message, which the step's next turn answers, and end_chat ends the chat, after which the step succeeds or waits for its approval. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name. upgrade, admin only, upgrades Dagu to the latest release and restarts it; it takes no other field."
+				"enum": ["start", "enqueue", "retry", "stop", "approve", "reject", "push_back", "send_message", "end_chat", "backfill", "backfill_resume", "backfill_cancel", "add_worker", "upgrade", "stop_sandbox", "delete_sandbox"],
+				"description": "Execution action. approve, reject, and push_back decide a step that waits for a person: an approval gate or a human task, as listed under the steps of dagu_read target=run. approve completes a human task; human tasks cannot be rejected. send_message and end_chat act on a step whose chat waits: send_message sends message, which the step's next turn answers, and end_chat ends the chat, after which the step succeeds or waits for its approval. backfill plans and submits runs of the DAG for past schedule slots, oldest first; backfill_resume runs again a backfill's slots that have not succeeded; backfill_cancel cancels one. add_worker, admin only, returns whether the coordinators accept workers from other hosts and what to change, and with address creates a worker invite once they do; it takes no name. upgrade, admin only, upgrades Dagu to the latest release and restarts it; it takes no other field. stop_sandbox and delete_sandbox act on the named sandbox called name, as dagu_read target=sandboxes lists it: a stop keeps its files, and delete_sandbox, admin only, deletes them with the tools and sign-ins in it."
 			},
 			"targetType": {
 				"type": "string",
@@ -129,7 +131,7 @@ func executeToolInputSchema() json.RawMessage {
 			},
 			"name": {
 				"type": "string",
-				"description": "DAG name. Required for every execution action except add_worker and upgrade."
+				"description": "DAG name, or the sandbox name for stop_sandbox and delete_sandbox. Required for every execution action except add_worker and upgrade."
 			},
 			"spec": {
 				"type": "string",
@@ -273,6 +275,10 @@ func executeToolInputSchema() json.RawMessage {
 				"type": "string",
 				"description": "For add_worker: how long the invite lasts, a positive Go duration such as 24h. Defaults to 24h for a single-use invite and none for a reusable one."
 			},
+			"host": {
+				"type": "string",
+				"description": "For stop_sandbox and delete_sandbox: the id of the worker host that has the sandbox, from dagu_read target=sandboxes. Omit it for the host of this server."
+			},
 			"waitTimeoutSeconds": {
 				"type": "integer",
 				"minimum": 1,
@@ -315,7 +321,7 @@ func (svc *Service) executeTool(ctx context.Context, req *mcpsdk.CallToolRequest
 	}
 
 	scoped, scopeErr := ctx, error(nil)
-	if !isServerAction(input.Action) {
+	if !isServerAction(input.Action) && !isSandboxAction(input.Action) {
 		scoped, scopeErr = svc.inNamespace(ctx, input.ref())
 	}
 	result, output, err := auditToolCall(scoped, svc.api, req, toolExecute, executeAuditMetadata(input), func(ctx context.Context) (*mcpsdk.CallToolResult, map[string]any, error) {
@@ -378,6 +384,9 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 	}
 	if input.Action == executeActionUpgrade {
 		return svc.startUpgrade(ctx)
+	}
+	if isSandboxAction(input.Action) {
+		return svc.actOnSandbox(ctx, input)
 	}
 
 	var (
@@ -494,9 +503,10 @@ func (svc *Service) executeToolImpl(ctx context.Context, input executeInput) (*m
 }
 
 // waitForRun polls the identified run until it reaches a terminal state, stops
-// at a waiting checkpoint, or the requested timeout elapses, records the
-// outcome in output, and returns the result message. Poll errors end the wait
-// but never fail the already successful execute action.
+// at a waiting checkpoint, has ended the turn that answers the message of input, or
+// the requested timeout elapses, records the outcome in output, and returns the
+// result message. Poll errors end the wait but never fail the already successful
+// execute action.
 func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID string, output map[string]any) string {
 	timeoutSeconds := input.WaitTimeoutSeconds
 	if timeoutSeconds <= 0 {
@@ -542,7 +552,7 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 			// checkpoint only once it has finished.
 			terminal := isTerminalStatus(int(run.Status))
 			waiting := ir.Status(run.Status).IsWaiting() && isSetTimestamp(run.FinishedAt) && hasWaitingStep(run, workerText != "")
-			if terminal || waiting {
+			if terminal || waiting || turnEnded(run, messagedStep) {
 				details, normalizeErr := svc.runDetails(waitCtx, result, addr, messagedStep)
 				if normalizeErr != nil {
 					output["waitError"] = normalizeErr.Error()
@@ -555,6 +565,9 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 						workerText = svc.recordSubRunWait(ctx, input, dagRunID, output)
 					}
 					return "Dagu execute action completed. The run is waiting for manual action; its waiting steps and their prompts are in the run details." + workerText
+				}
+				if !terminal {
+					return "Dagu execute action completed. The turn of step " + messagedStep + " has ended, and the run goes on; the reply is in the run details."
 				}
 				return "Dagu execute action completed. The run finished with status " + string(run.StatusLabel) + "."
 			}
@@ -574,6 +587,15 @@ func (svc *Service) waitForRun(ctx context.Context, input executeInput, dagRunID
 	}
 	return "Dagu execute action completed. The run did not reach a terminal state within " +
 		strconv.Itoa(timeoutSeconds) + "s; poll the " + uriField + " resource for completion." + workerText
+}
+
+// turnEnded reports whether the turn that answers a message to stepName has ended.
+// An accepted message leaves the step not started until that turn runs.
+func turnEnded(run daguapi.DAGRunDetails, stepName string) bool {
+	return slices.ContainsFunc(run.Nodes, func(node daguapi.Node) bool {
+		status := ir.NodeStatus(node.Status)
+		return node.Step.Name == stepName && (status == ir.NodeWaiting || status.IsDone())
+	})
 }
 
 // hasWaitingStep reports whether a run is parked on a step that needs manual
@@ -698,6 +720,8 @@ func parseExecuteToolInput(raw json.RawMessage, namespaces bool) (executeInput, 
 			input.AttemptID, parseErr = executeStringField(field, value)
 		case executeFieldFailureID:
 			input.FailureID, parseErr = executeStringField(field, value)
+		case executeFieldHost:
+			input.Host, parseErr = executeStringField(field, value)
 		case executeFieldBypassPreconditions:
 			input.BypassPreconditions, parseErr = executeBoolField(field, value)
 		case fieldNamespace:
@@ -783,6 +807,8 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		executeActionSendMessage, executeActionEndChat:
 	case executeActionBackfill, executeActionBackfillResume, executeActionBackfillCancel:
 		return validateBackfillInput(input, provided)
+	case executeActionStopSandbox, executeActionDeleteSandbox:
+		return validateSandboxInput(input, provided)
 	case executeActionAddWorker:
 		// The fields are checked after the caller's access, in addWorker.
 		input.AddWorker.Fields = provided
@@ -810,6 +836,9 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 		}
 		if isAddWorkerField(field) {
 			return executeInputError("The "+field+" field is only valid for add_worker.", field)
+		}
+		if field == executeFieldHost {
+			return executeInputError("The host field is only valid for stop_sandbox and delete_sandbox.", field)
 		}
 	}
 	waitingStep := isWaitingStepAction(input.Action)
@@ -1021,6 +1050,10 @@ func classifyExecuteToolError(input executeInput, err error) *executeToolError {
 		// add_worker takes no target, DAG, or run, so a value it refuses in
 		// one of those fields is not repeated.
 		out.TargetType, out.DAGName, out.DAGRunID = "", "", ""
+	}
+	if isSandboxAction(input.Action) {
+		// The name is that of a sandbox.
+		out.DAGName = ""
 	}
 
 	if executeErr, ok := errors.AsType[*executeToolError](err); ok {

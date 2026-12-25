@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -38,6 +39,8 @@ type memoryConversations struct {
 	active *dagrun.ActiveTurn
 	turns  []dagrun.ConversationTurn
 	nextID int
+	// tries counts the calls of StartTurn.
+	tries int
 }
 
 func (s *memoryConversations) Open(_ context.Context, name string) (dagrun.Conversation, error) {
@@ -70,6 +73,7 @@ func (s *memoryConversations) Head(context.Context) (dagrun.ConversationHead, er
 func (s *memoryConversations) StartTurn(ctx context.Context, req dagrun.StartTurnRequest) (dagrun.ConversationHead, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.tries++
 	if s.active != nil {
 		stale, err := req.Stale(ctx, *s.active)
 		if err != nil || !stale {
@@ -79,6 +83,12 @@ func (s *memoryConversations) StartTurn(ctx context.Context, req dagrun.StartTur
 	s.nextID++
 	s.active = &dagrun.ActiveTurn{ID: strings.Repeat("t", s.nextID), DAGRun: req.DAGRun, AttemptID: req.AttemptID, Step: req.Step, StartedAt: time.Now()}
 	return s.headLocked(), nil
+}
+
+func (s *memoryConversations) tried() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tries
 }
 
 func (s *memoryConversations) ReadFiles(_ context.Context, fn func(dagrun.ConversationFile, io.Reader) error) (dagrun.ConversationHead, error) {
@@ -518,27 +528,68 @@ func TestConversationStepTurn(t *testing.T) {
 	assert.Equal(t, "implement", turns[1].Step)
 }
 
-// A turn that finds the conversation's turn of another DAG-run active
-// fails, naming the conversation, while that turn's attempt runs, and
-// replaces the turn once its attempt has ended.
+// busyRun prepares a step of the conversation main, in which a turn of another
+// DAG-run is active.
+func busyRun(t *testing.T, alive bool) (*cliRun, *memoryConversations) {
+	t.Helper()
+	store := &memoryConversations{name: "main", files: map[string][]byte{}, active: &dagrun.ActiveTurn{
+		ID: "child-turn", DAGRun: ir.NewDAGRunRef("child", "child-1"), AttemptID: "attempt-1", Step: "review",
+	}}
+	return implementRun(t, store, runtime.WithAttemptLiveness(liveAttempts(alive))), store
+}
+
+// A turn waits, and says so once, while a turn of another DAG-run is active in its
+// conversation. It replaces one whose attempt has ended.
 func TestConversationStepBusy(t *testing.T) {
 	t.Parallel()
 	for _, alive := range []bool{true, false} {
-		store := &memoryConversations{name: "main", files: map[string][]byte{}, active: &dagrun.ActiveTurn{
-			ID: "child-turn", DAGRun: ir.NewDAGRunRef("child", "child-1"), AttemptID: "attempt-1", Step: "review",
-		}}
-		run := implementRun(t, store, runtime.WithAttemptLiveness(liveAttempts(alive)))
+		run, store := busyRun(t, alive)
 		if alive {
-			err := run.exec.Run(run.ctx)
-			require.ErrorIs(t, err, dagrun.ErrConversationBusy)
-			assert.ErrorContains(t, err, `the conversation "main"`)
-			continue
+			go func() {
+				for store.tried() < 3 {
+					time.Sleep(10 * time.Millisecond)
+				}
+				_ = store.ReleaseTurn(run.ctx, "child-turn")
+			}()
 		}
 		_, done := run.start(t, run.ctx)
 		run.finish(t, claudeResult, "0")
 		// The CLI wrote no file of the conversation.
 		require.ErrorContains(t, <-done, "wrote no file")
 		assert.Nil(t, store.active)
+		waits := 0
+		if alive {
+			waits = 1
+		}
+		assert.Equal(t, waits, strings.Count(run.stderr.String(), `waiting for the conversation "main"`))
+	}
+}
+
+// The wait for a conversation ends with a stop and with the step's timeout, and
+// names the conversation.
+func TestConversationWaitEnds(t *testing.T) {
+	t.Parallel()
+	for want, run := range map[error]func(*cliRun) error{
+		context.Canceled: func(run *cliRun) error {
+			go func() {
+				for !strings.Contains(run.stderr.String(), "waiting for") {
+					time.Sleep(10 * time.Millisecond)
+				}
+				_ = run.exec.Kill(syscall.SIGTERM)
+			}()
+			return run.exec.Run(run.ctx)
+		},
+		context.DeadlineExceeded: func(run *cliRun) error {
+			ctx, cancel := context.WithTimeout(run.ctx, 100*time.Millisecond)
+			defer cancel()
+			return run.exec.Run(ctx)
+		},
+	} {
+		step, _ := busyRun(t, true)
+		err := run(step)
+		require.ErrorIs(t, err, want)
+		require.ErrorIs(t, err, dagrun.ErrConversationBusy)
+		assert.ErrorContains(t, err, `the conversation "main"`)
 	}
 }
 

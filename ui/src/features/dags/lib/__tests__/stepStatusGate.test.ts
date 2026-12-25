@@ -204,13 +204,15 @@ describe('stepHoldAction', () => {
     expect(of(next, { status: Status.Waiting })).toBe('hold');
     expect(of({ ...next, hold })).toBe('release');
     expect(of({ ...node(NodeStatus.OnHold), hold })).toBe('release');
+    expect(of(next, { workerId: 'worker-1' })).toBe('hold');
   });
 
   it('offers nothing where the server refuses', () => {
     expect(of(node(NodeStatus.Running))).toBeUndefined();
     expect(of(node(NodeStatus.Waiting))).toBeUndefined();
     expect(of(next, { status: Status.Success })).toBeUndefined();
-    expect(of(next, { workerId: 'worker-1' })).toBeUndefined();
+    const ofChild = { rootDAGRunId: 'root', dagRunId: 'child' };
+    expect(of(next, { workerId: 'worker-1', ...ofChild })).toBeUndefined();
     expect(of(next, { nodes: [] })).toBeUndefined();
     const agent = { ...next, step: { name: '__agent__' } };
     expect(of(next, { nodes: [agent, next] })).toBeUndefined();

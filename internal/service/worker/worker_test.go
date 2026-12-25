@@ -870,6 +870,19 @@ func TestWorkerStopDeadline(t *testing.T) {
 	})
 }
 
+// A signal can stop a worker that has not finished its start.
+func TestStopWhileStarting(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	w := worker.NewWorker("test-worker", 1, newMockCoordinatorCli(), nil, &config.Config{}, nil)
+	w.SetHandler(&mockHandler{})
+	w.SetSandboxCheck(func() error { return w.Stop(ctx) })
+
+	require.NoError(t, w.Start(ctx))
+	require.NoError(t, ctx.Err(), "the worker went on after the stop")
+}
+
 // A worker that waits for its runs to end before it stops still reports the
 // host of its sandboxes, so it still answers the calls of the server to
 // them.

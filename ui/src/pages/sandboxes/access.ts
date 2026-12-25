@@ -45,10 +45,12 @@ export function useSandboxRights(): (sandbox: Sandbox) => SandboxRights {
 }
 
 /**
- * Why the web terminal cannot open a shell in a sandbox of a node: it is
- * off, or the node is remote, while the terminal opens on this server.
+ * Why the web terminal cannot open a shell in a sandbox of a node: the
+ * server has no built-in authentication, which tells apart the people who
+ * use the terminal, or the node is remote, while the terminal opens on this
+ * server.
  */
-export type TerminalBlock = 'off' | 'remote';
+export type TerminalBlock = 'no-builtin-auth' | 'remote';
 
 /**
  * How the user can get a shell in a sandbox: null when they may not, as
@@ -69,12 +71,13 @@ export function useShellAccess(
   namespace: string
 ): ShellAccess {
   const isAdmin = useIsAdmin();
-  const { terminalEnabled } = useConfig();
+  const { authMode } = useConfig();
   const { enabled: namespacesOn, namespaces } = useNamespaces();
   if (!isAdmin) return null;
   if (namespacesOn && !findNamespace(namespaces, namespace)) return null;
   if (remoteNode !== 'local') return 'remote';
-  return terminalEnabled ? 'open' : 'off';
+  // terminal.enabled governs only the shell of the host of the server.
+  return authMode === 'builtin' ? 'open' : 'no-builtin-auth';
 }
 
 /**

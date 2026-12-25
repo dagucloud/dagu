@@ -377,24 +377,28 @@ func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
 }
 
 // A session of a child resumes the root, which takes the outcome of the child.
-// It is refused while the root runs, or the root would wait for good, except
+// It is refused while the root runs on a worker, which takes no commands, except
 // that a root about to wait on the child gets a moment to. A child whose root
-// has ended resumes alone. All of it holds for a child on a worker too.
+// has ended resumes alone. All of it holds for a child on a worker too. A step
+// that has ended restarts only once neither its run nor the root runs.
 func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 	t.Parallel()
 	const rootRun, childRun = "root-run", "child-run"
 	for name, tc := range map[string]struct {
 		root      ir.Status
+		child     ir.Status // Of a child whose step has ended.
 		workerID  string
 		childEnds time.Duration // How long ago the child started to wait.
 		rootWaits bool          // The root starts to wait during the restart.
 		resumed   string        // The DAG-run that resumes, or "" when refused.
+		refusal   string
 	}{
 		"RootRuns":              {root: ir.Running, childEnds: time.Hour},
 		"RootOfDispatchedChild": {root: ir.Running, childEnds: time.Hour, workerID: "worker-1"},
-		"RootIsResumed":         {root: ir.Queued},
 		"RootAboutToWait":       {root: ir.Running, workerID: "worker-1", rootWaits: true, resumed: rootRun},
 		"RootHasEnded":          {root: ir.Failed, resumed: childRun},
+		"EndedStepRootRuns":     {root: ir.Running, child: ir.Failed, childEnds: time.Hour, refusal: "The root DAG-run is still working"},
+		"EndedStepRunRuns":      {root: ir.Running, child: ir.Running, refusal: "DAG-run is still running"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -407,7 +411,12 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 				status.Nodes[0].AgentSession = &ir.AgentSession{
 					Provider: computerhost.AgentProvider, Generation: 1, State: ir.AgentSessionWaiting,
 				}
+				if tc.child != ir.NotStarted {
+					status.Status, status.Nodes[0].Status = tc.child, ir.NodeFailed
+				}
 			})
+			before, err := fixture.childAttempt.ReadStatusUncached(t.Context())
+			require.NoError(t, err)
 			recorder := &retryCoordinatorRecorder{}
 			cfg := &config.Config{}
 			a := &API{
@@ -426,18 +435,19 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 				})
 			}
 
-			_, err := a.restartAgentSession(t.Context(), fixture.root, fixture.childID, "gate")
+			_, err = a.restartAgentSession(t.Context(), fixture.root, fixture.childID, "gate")
 			parked.Wait()
 
 			if tc.resumed == "" {
 				var apiErr *Error
 				require.ErrorAs(t, err, &apiErr)
 				assert.Equal(t, http.StatusConflict, apiErr.HTTPStatus)
+				assert.Contains(t, apiErr.Message, tc.refusal)
 				assert.Empty(t, recorder.dispatched)
 				child, err := fixture.childAttempt.ReadStatusUncached(t.Context())
 				require.NoError(t, err)
-				assert.Equal(t, ir.Waiting, child.Status)
-				assert.Equal(t, ir.NodeWaiting, child.Nodes[0].Status)
+				assert.Equal(t, before.Status, child.Status)
+				assert.Equal(t, before.Nodes[0].Status, child.Nodes[0].Status)
 				assert.Equal(t, 1, child.Nodes[0].AgentSession.Generation)
 				return
 			}
@@ -451,8 +461,8 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 // An answer looks up the session of a step under the run that holds the step:
 // the root, a parallel child whose sibling runs the same step, or a child of
 // a child. A session that is gone refuses the answer and is marked unavailable
-// in that run alone. The session of a worker is not looked up on this host, and
-// is gone with the worker.
+// in that run alone, unless a running run owns the status. The session of a worker
+// is not looked up on this host, and is gone with the worker.
 func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 	t.Parallel()
 	const step = "login"
@@ -493,10 +503,12 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 				// keeps reports whether this host keeps the session of ref.
 				keeps       func(ref ir.DAGRunRef) bool
 				dispatchErr error
+				rootRuns    bool
 				gone        bool
 			}{
 				{session: "Open", keeps: func(ref ir.DAGRunRef) bool { return ref == answered }},
 				{session: "Gone", keeps: func(ref ir.DAGRunRef) bool { return ref != answered }, gone: true},
+				{session: "GoneWhileRootRuns", keeps: keepsNone, rootRuns: true, gone: true},
 				{session: "OnWorker", owner: "worker-1", keeps: keepsNone},
 				{session: "OnLostWorker", owner: "worker-2", keeps: keepsNone, gone: true},
 				{session: "OnWorkerThatRefuses", owner: "worker-1", keeps: keepsNone, dispatchErr: grpcstatus.Error(codes.FailedPrecondition, "no worker"), gone: true},
@@ -520,6 +532,11 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 					nestedAttempt, err := repository.FindSubAttempt(t.Context(), root, nested.ID)
 					require.NoError(t, err)
 					rewriteStatus(t, nestedAttempt, func(status *ir.DAGRunStatus) { status.Parent = sibling })
+					if tc.rootRuns {
+						rootAttempt, err := repository.FindAttempt(t.Context(), root)
+						require.NoError(t, err)
+						rewriteStatus(t, rootAttempt, func(status *ir.DAGRunStatus) { status.Status = ir.Running })
+					}
 					cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
 					for _, ref := range runs {
 						if tc.keeps(ref) {
@@ -564,7 +581,7 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 						}
 						for _, ref := range runs {
 							want := ir.AgentSessionWaiting
-							if ref == answered {
+							if ref == answered && !tc.rootRuns {
 								want = ir.AgentSessionUnavailable
 							}
 							assert.Equal(t, want, sessionOf(ref).State, ref.ID)
@@ -582,25 +599,47 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 	}
 }
 
-// A second answer, as from an old browser tab, is refused once the step has
-// gone on, and leaves the session as it ended.
+// A second answer, as from an old browser tab, is refused as one wherever the step and
+// its run have got to. The first answer to a question that a dead run left open meets a
+// run that takes none. Neither changes the session, also when its host is gone.
 func TestAgentAnswerAfterSessionEnded(t *testing.T) {
 	t.Parallel()
-	for name, step := range map[string]ir.NodeStatus{"StepSucceeded": ir.NodeSucceeded, "StepWaitsForApproval": ir.NodeWaiting} {
+	const answered, open = ir.AgentInteractionAnswered, ir.AgentInteractionPending
+	for name, tc := range map[string]struct {
+		run      ir.Status
+		step     ir.NodeStatus
+		session  ir.AgentSessionState
+		question ir.AgentInteractionStatus
+		conflict bool
+	}{
+		"StepSucceeded":        {run: ir.Waiting, step: ir.NodeSucceeded, session: ir.AgentSessionSucceeded, question: answered},
+		"RunSucceeded":         {run: ir.Succeeded, step: ir.NodeSucceeded, session: ir.AgentSessionSucceeded, question: answered},
+		"StepWaitsForApproval": {run: ir.Waiting, step: ir.NodeWaiting, session: ir.AgentSessionSucceeded, question: answered},
+		"StepAsksNextQuestion": {run: ir.Waiting, step: ir.NodeWaiting, session: ir.AgentSessionWaiting, question: answered},
+		"RunDied":              {run: ir.Failed, step: ir.NodeFailed, session: ir.AgentSessionWaiting, question: open, conflict: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newAgentResumeFixture(t, true, false)
 			sessions := computerhost.NewStore(filepath.Join(f.api.config.Paths.DataDir, computerhost.DataDirName))
 			require.NoError(t, sessions.Delete(f.subRunID, "agent"))
+			f.status.Status = tc.run
 			node := f.status.Nodes[0]
-			node.Status, node.AgentSession.State = step, ir.AgentSessionSucceeded
+			node.Status, node.AgentSession.State = tc.step, tc.session
+			node.AgentSession.Interactions[0].Status = tc.question
 
 			answers := [][]string{{"yes"}}
 			_, err := f.api.respondAgentInteraction(t.Context(), f.root, f.subRunID, "agent", "ask-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers})
 
 			require.Error(t, err)
-			assert.Equal(t, agentSessionActionConflict, classifyAgentSessionAction(err))
-			assert.Equal(t, ir.AgentSessionSucceeded, f.status.Nodes[0].AgentSession.State)
+			if tc.conflict {
+				var refused *Error
+				require.ErrorAs(t, err, &refused)
+				assert.Equal(t, http.StatusConflict, refused.HTTPStatus)
+			} else {
+				assert.Equal(t, agentSessionActionBadRequest, classifyAgentSessionAction(err))
+			}
+			assert.Equal(t, tc.session, f.status.Nodes[0].AgentSession.State)
 		})
 	}
 }

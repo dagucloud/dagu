@@ -9,6 +9,8 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
+	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
@@ -17,29 +19,33 @@ import (
 // claims it.
 type taskNeeds struct {
 	// connectionConsumers are the connection consumers that the definition
-	// and its local DAGs use.
+	// and its local DAGs use, and that of the held steps of the run.
 	connectionConsumers []string
 }
 
-// loadTaskNeeds reads the needs of the definition of task. A definition that
-// fails to load needs nothing here, so the task is matched as before;
-// preparing its attempt reports the failure.
+// loadTaskNeeds reads the needs of the definition of task, and of the steps
+// that are held in the run that it continues. A definition that fails to load
+// needs nothing here, so the task is matched as before; preparing its attempt
+// reports the failure.
 func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
 	dag, err := loadNeedsDAG(ctx, task)
 	if err != nil {
 		return taskNeeds{}
 	}
-	return taskNeeds{connectionConsumers: runConnectionConsumers(dag, task.NodeStep)}
+	// It is nil for a task that continues no run.
+	previous, _ := convert.ProtoToDAGRunStatus(task.PreviousStatus)
+	return taskNeeds{connectionConsumers: runConnectionConsumers(dag, previous, task.NodeStep)}
 }
 
 // runConnectionConsumers returns the connection consumers that a run of dag
-// uses, or of its command step with nodes nodeStep when one is named. Such a
-// run has no agent.run or chat step, and a sandboxed one only when that step
-// is, so it needs no worker that runs what it lacks. The consumer of the key
-// identity stays, whichever step has the key, since the worker loads the
-// whole definition.
-func runConnectionConsumers(dag *ir.DAG, nodeStep string) []string {
-	consumers := spec.ConnectionConsumers(dag)
+// uses, which continues previous unless that is nil, or those of a run of its
+// command step with nodes nodeStep when one is named. Such a run has no
+// agent.run or chat step, and a sandboxed one only when that step is, so it
+// needs no worker that runs what it lacks. The consumer of the key identity
+// stays, whichever step has the key, since the worker loads the whole
+// definition.
+func runConnectionConsumers(dag *ir.DAG, previous *ir.DAGRunStatus, nodeStep string) []string {
+	consumers := queue.NewWorkerNeed(dag, previous, "", false).Consumers
 	if nodeStep == "" {
 		return consumers
 	}
@@ -69,12 +75,13 @@ func loadNeedsDAG(ctx context.Context, task *coordinatorv1.Task) (*ir.DAG, error
 }
 
 // apply records the needs on task, where a claim reads them. The consumers
-// of agent.run, of chat steps, and of sandboxed steps alone need no
-// connection token.
+// of agent.run, of chat steps, of sandboxed steps, and of held steps alone
+// need no connection token.
 func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers
 	task.NeedsConnectionTokens = slices.ContainsFunc(n.connectionConsumers, func(consumer string) bool {
-		return !spec.IsAgentRunConsumer(consumer) && consumer != spec.ConnectionConsumerChat && consumer != spec.ConnectionConsumerSandbox
+		return !spec.IsAgentRunConsumer(consumer) && consumer != spec.ConnectionConsumerChat &&
+			consumer != spec.ConnectionConsumerSandbox && consumer != spec.ConnectionConsumerHold
 	})
 }
 

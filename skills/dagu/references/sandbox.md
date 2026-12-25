@@ -2,7 +2,7 @@
 
 A sandbox is a Linux environment on the host that runs the DAG, with its own files, processes, and network. Of the host's files, a command in it sees and changes only the working directory and the run folders of its own step. A process that the command leaves running, such as a daemon, can keep a folder or file of them that it holds, such as its working directory, until the sandbox stops, with what the host adds there later. A program of another step in the same sandbox reaches them through the command's processes, also after the command ends, so steps that must not reach each other's folders need different sandboxes. A coding agent can run any command in it without asking. Dagu never runs a sandboxed step on the host instead: a host that cannot start a sandbox fails the step and says what it lacks.
 
-Sandboxes are in beta: the field `sandbox` and the commands of `dagu sandbox` can still change, and `exclude` does not yet hold against a command that sets out to cross it, since a process that the command leaves in a mount namespace of its own can reach the host's folder once the command ends (https://github.com/dagucloud/dagu/issues/5668).
+Sandboxes are in beta: the field `sandbox` and the commands of `dagu sandbox` can still change.
 
 ## Write One
 
@@ -103,5 +103,5 @@ The sandbox protects the host, not the secrets of the step. The hooks and the co
 
 - Linux on x86-64 or ARM64 with unprivileged user namespaces, and macOS on Apple silicon with the ARM64 build of Dagu and hardware virtualization, which a Mac that is itself a VM can lack. Other hosts, and a Dagu that runs in a container, such as the Docker image or a Kubernetes pod, cannot run a sandbox.
 - `dagu sandbox check` says whether the host can, and how to add what it lacks.
-- `dagu sandbox ls`, `shell NAME [-- COMMAND]`, `stop NAME`, and `rm NAME` list, open, stop, and delete named sandboxes. The page Sandboxes of the UI does the same.
+- `dagu sandbox ls`, `shell NAME [-- COMMAND]`, `stop NAME`, and `rm NAME` list, open, stop, and delete named sandboxes. The page Sandboxes of the UI does the same, and over MCP, `dagu_read` `target=sandboxes` lists them and `dagu_execute` `stop_sandbox` and `delete_sandbox` act on one. With built-in authentication, an admin opens a shell on that page without `terminal.enabled`, which turns on only a shell on the host of the server.
 - The server configuration limits them: `sandbox.max_running`, `max_memory`, `max_disk`, `keep_unused`, and `deny_network`.

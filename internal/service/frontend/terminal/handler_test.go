@@ -99,8 +99,8 @@ func TestTerminal_ServerShutdownDoesNotEmitTimeoutError(t *testing.T) {
 	}
 }
 
-// setupTerminalServer starts a server with the web terminal on, and opts
-// also applied, and returns the token of its admin.
+// setupTerminalServer starts a server whose web terminal runs a shell on its
+// host, with opts also applied, and returns the token of its admin.
 func setupTerminalServer(t *testing.T, maxSessions int, opts ...test.HelperOption) (test.Server, string) {
 	t.Helper()
 
@@ -151,8 +151,13 @@ func windowsTerminalShell(t *testing.T) string {
 
 func mustDialTerminal(t *testing.T, server test.Server, token string) *websocket.Conn {
 	t.Helper()
+	return mustDialTerminalWith(t, server, url.Values{"token": {token}})
+}
 
-	conn, resp, err := dialTerminal(server, token)
+func mustDialTerminalWith(t *testing.T, server test.Server, query url.Values) *websocket.Conn {
+	t.Helper()
+
+	conn, resp, err := dialTerminalWith(server, query)
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
@@ -165,6 +170,12 @@ func dialTerminal(server test.Server, token string) (*websocket.Conn, *http.Resp
 }
 
 func dialTerminalWith(server test.Server, query url.Values) (*websocket.Conn, *http.Response, error) {
+	return dialTerminalWithHeader(server, query, nil)
+}
+
+// dialTerminalWithHeader dials a session of query whose handshake also
+// carries header.
+func dialTerminalWithHeader(server test.Server, query url.Values, header http.Header) (*websocket.Conn, *http.Response, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -174,7 +185,7 @@ func dialTerminalWith(server test.Server, query url.Values) (*websocket.Conn, *h
 		server.Config.Server.Port,
 		query.Encode(),
 	)
-	return websocket.Dial(ctx, wsURL, nil)
+	return websocket.Dial(ctx, wsURL, &websocket.DialOptions{HTTPHeader: header})
 }
 
 func waitForTerminalSlot(t *testing.T, server test.Server, token string) {

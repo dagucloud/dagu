@@ -73,7 +73,10 @@ func TestEnd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(tc.approval))
+			// The step after another gate can start, as while an approval of that
+			// gate resumes the run.
+			ready := &ir.Node{Step: ir.Step{Name: "ready"}, Status: ir.NodeNotStarted}
+			f.writeRun(t, rootRef, ir.DAGRunRef{}, append(chatNodes(tc.approval), ready))
 
 			result, err := f.service.End(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, alice)
 			require.NoError(t, err)
@@ -138,8 +141,8 @@ func TestSubDAGRun(t *testing.T) {
 	assert.Equal(t, "sub_"+chatstep.AuditEnd, f.audits[1].action)
 }
 
-// The root runs the turn of a sub DAG-run and starts to wait a moment after
-// it. A message sent in between waits for the root, and one sent while the
+// A root that cannot give a message to its sub DAG-run starts to wait a moment
+// after it. A message sent in between waits for the root, and one sent while the
 // root is busy with something else is refused at once.
 func TestSubDAGRunBeforeRootWaits(t *testing.T) {
 	t.Parallel()
@@ -148,7 +151,7 @@ func TestSubDAGRunBeforeRootWaits(t *testing.T) {
 		refusal string
 	}{
 		"turn just ended":   {},
-		"turn ended before": {ago: time.Hour, refusal: "Another step of this run is still working. Try again when it finishes."},
+		"turn ended before": {ago: time.Hour, refusal: "While the root run is running, only a plain or parallel call can continue a child run that waits. Try again once the root run waits too."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -199,6 +202,18 @@ func TestEnqueuedSubDAGRun(t *testing.T) {
 	f.writeRun(t, childRef, ir.DAGRunRef{}, chatNodes(nil))
 	target := chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}
 
+	// The caller also needs the permission for the root.
+	denied := errors.New("denied")
+	f.service.Authorize = func(_ context.Context, status *ir.DAGRunStatus) error {
+		if status.DAGRun() == rootRef {
+			return denied
+		}
+		return nil
+	}
+	_, err := f.service.End(t.Context(), target, alice)
+	require.ErrorIs(t, err, denied)
+	f.service.Authorize = nil
+
 	result, err := f.service.End(t.Context(), target, alice)
 	require.NoError(t, err)
 
@@ -229,20 +244,20 @@ func TestRefused(t *testing.T) {
 		message string
 		want    error
 	}{
-		{"TurnRuns", running, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", dagrun.ErrChatNotWaiting},
-		{"Ended", ended, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", dagrun.ErrChatNotWaiting},
+		{"TurnRuns", running, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", chatstep.ErrConflict},
+		{"Ended", ended, true, chatstep.Target{Root: rootRef, Step: planStep}, "hi", chatstep.ErrConflict},
 		{"NotChatStep", chatNodes(nil), true, chatstep.Target{Root: rootRef, Step: nextStep}, "hi", dagrun.ErrNotChatStep},
 		{"EmptyMessage", chatNodes(nil), true, chatstep.Target{Root: rootRef, Step: planStep}, " ", dagrun.ErrInvalidChatMessage},
 		{"MissingStep", chatNodes(nil), true, chatstep.Target{Root: rootRef, Step: "none"}, "hi", chatstep.ErrStepNotFound},
 		{"MissingRun", chatNodes(nil), true, chatstep.Target{Root: ir.NewDAGRunRef("deploy", "none"), Step: planStep}, "hi", chatstep.ErrRunNotFound},
-		{"RunNotWaiting", chatNodes(nil), false, chatstep.Target{Root: rootRef, Step: planStep}, "hi", chatstep.ErrConflict},
+		{"RunEnded", chatNodes(nil), false, chatstep.Target{Root: rootRef, Step: planStep}, "hi", chatstep.ErrConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			status := f.writeRun(t, rootRef, ir.DAGRunRef{}, tc.nodes)
 			if !tc.runOK {
-				status.Status = ir.Running
+				status.Status = ir.Failed
 				f.write(t, rootRef, ir.DAGRunRef{}, status)
 			}
 
@@ -309,6 +324,69 @@ func TestHoldMeetsPark(t *testing.T) {
 			assert.Nil(t, plan.Hold)
 			assert.Equal(t, []string{"run " + rootRef.String()}, f.resumer.calls)
 			assert.Equal(t, chatstep.AuditRelease, f.audits[0].action)
+		})
+	}
+}
+
+// A step of a waiting run on a worker is held only when the coordinator keeps an
+// older worker, which would start the step, from continuing the run.
+func TestHoldWaitingOnWorker(t *testing.T) {
+	t.Parallel()
+	for _, unsupported := range []error{nil, dagrun.ErrCommandUnsupported} {
+		f := newFixture(t)
+		status := f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+		status.WorkerID = "worker-1"
+		f.write(t, rootRef, ir.DAGRunRef{}, status)
+		f.service.Owner = remoteOwner{err: unsupported}
+
+		_, err := f.service.SetHold(t.Context(), chatstep.Target{Root: rootRef, Step: nextStep}, true, alice)
+
+		stored, readErr := f.attempt(t, rootRef, ir.DAGRunRef{}).ReadStatus(t.Context())
+		require.NoError(t, readErr)
+		if unsupported != nil {
+			require.ErrorIs(t, err, chatstep.ErrConflict)
+			require.ErrorContains(t, err, "older version")
+			assert.Nil(t, stored.Nodes[1].Hold)
+			continue
+		}
+		require.NoError(t, err)
+		assert.NotNil(t, stored.Nodes[1].Hold)
+	}
+}
+
+// A run parks when a message reaches it. The message is applied to the parked run,
+// once, unless another turn of the chat has run since the person sent it.
+func TestSendMeetsPark(t *testing.T) {
+	t.Parallel()
+	for _, nextTurn := range []bool{false, true} {
+		t.Run(fmt.Sprintf("NextTurn_%t", nextTurn), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			nodes := chatNodes(nil)
+			f.writeParkingRun(t, nodes)
+			if nextTurn {
+				park := f.service.Owner
+				f.service.Owner = parkingOwner(func() {
+					nodes[0].Stdout = "turn-2.out"
+					_ = park.RingRun(t.Context(), nil, dagrun.Command{})
+				})
+			}
+
+			result, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "Take plan B.", alice)
+
+			node := f.node(t, rootRef, ir.DAGRunRef{})
+			if nextTurn {
+				require.ErrorIs(t, err, chatstep.ErrConflict)
+				require.EqualError(t, err, "step plan has changed since")
+				assert.Equal(t, ir.NodeWaiting, node.Status)
+				assert.Empty(t, f.resumer.calls)
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, result.Resumed)
+			require.NotNil(t, node.Chat.PendingMessage())
+			assert.Len(t, f.resumer.calls, 1)
+			assert.Len(t, f.audits, 1)
 		})
 	}
 }
@@ -437,7 +515,9 @@ func TestRefusedWhileCallWaits(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t)
 		root, _ := f.writeWaitingChild(t, gateNodes())
+		var answerTime time.Duration
 		f.service.Owner = parkingOwner(func() {
+			time.Sleep(answerTime)
 			commands := commandsOf(t, f.attempt(t, rootRef, ir.DAGRunRef{}))
 			root.Answers = []ir.CommandAnswer{{
 				ID: commands[len(commands)-1].ID, Verdict: ir.CommandRefused, Reason: dagrun.RefusedQueued, Blocker: "call",
@@ -447,7 +527,9 @@ func TestRefusedWhileCallWaits(t *testing.T) {
 		target := chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}
 
 		_, err := f.service.Decide(t.Context(), target, dagrun.Decision{Outcome: dagrun.OutcomeApproved}, alice)
-		require.EqualError(t, err, "step call, which calls the run, waits to run again, such as for a free slot; decide the step once it has started")
+		require.EqualError(t, err, "step call, which calls the run, waits to run again, such as for a free slot; try again once it has started")
+		// An answer still counts when the time runs out before it is read.
+		answerTime = 10 * time.Second
 		target.Step = nextStep
 		_, err = f.service.SetHold(t.Context(), target, true, alice)
 		require.EqualError(t, err, `Step "call", which calls the run, waits to run again, such as for a free slot. Try again once it has started.`)
@@ -455,26 +537,41 @@ func TestRefusedWhileCallWaits(t *testing.T) {
 	})
 }
 
-// Two people decide two gates at once, and the resume of one takes both.
-func TestDecideCarried(t *testing.T) {
+// Two people act on two steps at once, and the resume of one takes both.
+func TestActionCarried(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	status := f.writeRun(t, rootRef, ir.DAGRunRef{}, gateNodes())
-	f.resumer.err = queue.ErrRetryStaleLatest
-	f.resumer.before = func() {
-		latest, err := f.attempt(t, rootRef, ir.DAGRunRef{}).ReadStatus(t.Context())
-		require.NoError(t, err)
-		latest.Status = ir.Running
-		f.write(t, rootRef, ir.DAGRunRef{}, latest)
-	}
+	target := chatstep.Target{Root: rootRef, Step: planStep}
+	for name, tc := range map[string]struct {
+		nodes []*ir.Node
+		act   func(ctx context.Context, service *chatstep.Service) (chatstep.Result, error)
+		want  ir.NodeStatus
+	}{
+		"Decide": {gateNodes(), func(ctx context.Context, service *chatstep.Service) (chatstep.Result, error) {
+			return service.Decide(ctx, target, dagrun.Decision{Outcome: dagrun.OutcomeApproved}, alice)
+		}, ir.NodeSucceeded},
+		"Send": {chatNodes(nil), func(ctx context.Context, service *chatstep.Service) (chatstep.Result, error) {
+			return service.Send(ctx, target, "Take plan B.", alice)
+		}, ir.NodeNotStarted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.writeRun(t, rootRef, ir.DAGRunRef{}, tc.nodes)
+			f.resumer.err = queue.ErrRetryStaleLatest
+			f.resumer.before = func() {
+				latest, err := f.attempt(t, rootRef, ir.DAGRunRef{}).ReadStatus(t.Context())
+				require.NoError(t, err)
+				latest.Status = ir.Running
+				f.write(t, rootRef, ir.DAGRunRef{}, latest)
+			}
 
-	result, err := f.service.Decide(t.Context(), chatstep.Target{Root: rootRef, Step: planStep},
-		dagrun.Decision{Outcome: dagrun.OutcomeApproved}, alice)
-	require.NoError(t, err)
-	assert.True(t, result.Resumed)
-	assert.NoError(t, result.ResumeError)
-	assert.Equal(t, ir.NodeWaiting, status.Nodes[2].Status)
-	assert.Equal(t, ir.NodeSucceeded, f.node(t, rootRef, ir.DAGRunRef{}).Status)
+			result, err := tc.act(t.Context(), f.service)
+			require.NoError(t, err)
+			assert.True(t, result.Resumed)
+			assert.NoError(t, result.ResumeError)
+			assert.Equal(t, tc.want, f.node(t, rootRef, ir.DAGRunRef{}).Status)
+		})
+	}
 }
 
 // A run that cannot be resumed gets its step back as it was, waiting for a
@@ -492,6 +589,25 @@ func TestResumeFailure(t *testing.T) {
 	assert.Equal(t, ir.NodeWaiting, node.Status)
 	assert.Nil(t, node.Chat.PendingMessage())
 	assert.Empty(t, f.audits)
+}
+
+// Another action resumed the root first, so the message looks for its run again.
+func TestSendAfterOtherResume(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+	f.resumer.err = queue.ErrRetryStaleLatest
+	f.resumer.before = func() {
+		if len(f.resumer.calls) == 2 {
+			f.resumer.err = nil
+		}
+	}
+
+	result, err := f.service.Send(t.Context(), chatstep.Target{Root: rootRef, Step: planStep}, "hi", alice)
+	require.NoError(t, err)
+	assert.True(t, result.Resumed)
+	assert.NotNil(t, f.node(t, rootRef, ir.DAGRunRef{}).Chat.PendingMessage())
+	assert.Len(t, f.audits, 1)
 }
 
 // The undo that a resume gets restores the step as it was before the action,
@@ -809,7 +925,7 @@ func (r *fakeResumer) ResumeSubRun(_ context.Context, root, storageRoot ir.DAGRu
 // arrives.
 type parkingOwner func()
 
-func (park parkingOwner) RingRun(context.Context, ir.DAGRunRef) error {
+func (park parkingOwner) RingRun(context.Context, *ir.DAGRunStatus, dagrun.Command) error {
 	park()
 	return nil
 }
@@ -817,6 +933,15 @@ func (park parkingOwner) RingRun(context.Context, ir.DAGRunRef) error {
 func (parkingOwner) ResolveRootStatus(_ context.Context, _ dagrun.Attempt, status *ir.DAGRunStatus) *ir.DAGRunStatus {
 	return status
 }
+
+// remoteOwner is the coordinator of a DAG-run on a worker, which answers a ring with
+// err.
+type remoteOwner struct {
+	parkingOwner
+	err error
+}
+
+func (o remoteOwner) RingRun(context.Context, *ir.DAGRunStatus, dagrun.Command) error { return o.err }
 
 type deadProcesses struct{}
 

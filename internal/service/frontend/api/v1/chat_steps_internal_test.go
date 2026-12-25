@@ -29,8 +29,8 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 )
 
-// A resumed retry that exits before it claims the run undoes the message, so
-// the step waits for a message again instead of refusing every later one.
+// A resumed retry that exits before it claims the run leaves the message that the
+// API said it took, and the watch from which a scheduler resumes the run.
 func TestChatMessageRetryExitsEarly(t *testing.T) {
 	t.Parallel()
 	goExecutable, err := exec.LookPath("go")
@@ -63,18 +63,17 @@ func TestChatMessageRetryExitsEarly(t *testing.T) {
 	require.NoError(t, err)
 	require.IsType(t, openapiv1.SendDAGRunStepMessage200JSONResponse{}, response)
 
-	// The retry counts as running until the undo that follows its exit ends.
+	// The retry counts as running until the rollback that follows its exit ends.
 	<-processes.Idle()
 	latest, err := attempt.ReadStatusUncached(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, ir.Waiting, latest.Status)
 	node, err := latest.NodeByName("plan")
 	require.NoError(t, err)
-	require.Equal(t, ir.NodeWaiting, node.Status)
-	require.Nil(t, node.Chat.PendingMessage())
+	require.Equal(t, "Take plan B.", node.Chat.PendingMessage().Content)
 	watches, err := repository.ResumeWatches().List(t.Context())
 	require.NoError(t, err)
-	require.Empty(t, watches, "no resume is owed for an undone message")
+	require.Len(t, watches, 1)
 }
 
 // A message to a run that no worker can take is kept, and the answer names the
@@ -86,6 +85,7 @@ func TestChatMessageWaitsForWorker(t *testing.T) {
 		name      string
 		run       string
 		repeats   bool
+		earlier   bool
 		refusal   error
 		want      ir.Status
 		scheduled []string
@@ -95,10 +95,19 @@ func TestChatMessageWaitsForWorker(t *testing.T) {
 		{name: "SubRun", run: "child", want: ir.Waiting},
 		{name: "RefusedSubRun", run: "child", refusal: noWorkerRefusal, want: ir.Waiting},
 		{name: "SubRunOfRepeatedStep", run: "child", repeats: true, want: ir.Waiting},
+		{name: "EarlierSubRunOfRepeatedStep", run: "child", repeats: true, earlier: true, want: ir.Waiting},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newWorkerChatFixture(t, true, tc.repeats)
+			if tc.earlier {
+				root, err := f.api.dagRunRepository.FindAttempt(t.Context(), workerChatRoot)
+				require.NoError(t, err)
+				rewriteStatus(t, root, func(status *ir.DAGRunStatus) {
+					call := status.Nodes[1]
+					call.SubRunsRepeated, call.SubRuns = call.SubRuns, []ir.SubDAGRun{{DAGRunID: "later", DAGName: workerChatChild.Name}}
+				})
+			}
 			if tc.refusal != nil {
 				// The worker leaves between the check and the dispatch.
 				f.heartbeat(t)
@@ -124,8 +133,8 @@ func TestChatMessageWaitsForWorker(t *testing.T) {
 				require.Len(t, watches, 1)
 				require.False(t, watches[0].Due.After(time.Now()), "the scheduler resumes the run at once")
 				require.Equal(t, ir.Waiting, f.status(t, "run").Status)
-				// The sub-run of a repeating step resumes without its root.
-				require.Equal(t, tc.repeats, f.status(t, "run").WorkerWait() == nil)
+				// Only an earlier sub-run of a repeating step resumes without its root.
+				require.Equal(t, tc.earlier, f.status(t, "run").WorkerWait() == nil)
 			} else {
 				require.Empty(t, watches)
 			}

@@ -75,7 +75,11 @@ type Worker struct {
 	runSignals map[string]*runSignal
 	stopping   bool
 
-	// For graceful shutdown
+	// For graceful shutdown. Start holds startMu while it sets the fields below
+	// and starts the goroutines. It does neither once stopped is set, which Stop
+	// does first.
+	startMu     sync.Mutex
+	stopped     bool
 	stopOnce    sync.Once
 	stopPolling context.CancelFunc // Stops polling for new tasks
 	cancelPoll  context.CancelFunc // Ends the polls and their claim acknowledgments at once; pollersMu guards it
@@ -300,6 +304,7 @@ func (w *Worker) recheckSandboxes(ctx context.Context) {
 }
 
 // Start begins the worker's operation, launching multiple polling goroutines.
+// It returns nil at once when Stop was called before.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
 		return w.labelErr
@@ -312,6 +317,13 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 		return fmt.Errorf("worker task handler is not configured")
 	}
 	recheckSandboxes := w.sandboxCheck != nil && !w.checkSandboxes(ctx)
+
+	w.startMu.Lock()
+	started := sync.OnceFunc(w.startMu.Unlock)
+	defer started()
+	if w.stopped {
+		return nil
+	}
 
 	// Create an internal context that can be cancelled by Stop()
 	// This context is cancelled when either the parent context is done OR Stop() is called
@@ -435,6 +447,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 		wg.Wait()
 		close(w.stopDone)
 	}()
+	started()
 
 	// Block until all goroutines complete, or until a coordinator refuses
 	// the worker's certificate as revoked.
@@ -576,6 +589,9 @@ func (w *Worker) Stop(ctx context.Context) error {
 	var err error
 	w.stopOnce.Do(func() {
 		logger.Info(ctx, "Worker stopping", tag.WorkerID(w.id))
+		w.startMu.Lock()
+		w.stopped = true
+		w.startMu.Unlock()
 
 		// Stop polling, then ask running tasks to stop the way a local run
 		// handles SIGTERM. Their contexts stay live so cleanup, lifecycle
@@ -976,11 +992,7 @@ func (w *Worker) validateClaimedTask(ctx context.Context, owner serviceregistry.
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, ownerRunHeartbeatCallTimeout)
-	resp, err := w.coordinatorCli.RunHeartbeatTo(callCtx, owner, &coordinatorv1.RunHeartbeatRequest{
-		WorkerId:           w.id,
-		OwnerCoordinatorId: owner.ID,
-		RunningTasks:       []*coordinatorv1.RunningTask{task},
-	})
+	resp, err := w.coordinatorCli.RunHeartbeatTo(callCtx, owner, w.runHeartbeat(owner, []*coordinatorv1.RunningTask{task}))
 	cancel()
 	if err != nil {
 		return false, err
@@ -995,6 +1007,15 @@ func (w *Worker) validateClaimedTask(ctx context.Context, owner serviceregistry.
 		}
 	}
 	return false, nil
+}
+
+func (w *Worker) runHeartbeat(owner serviceregistry.HostInfo, tasks []*coordinatorv1.RunningTask) *coordinatorv1.RunHeartbeatRequest {
+	return &coordinatorv1.RunHeartbeatRequest{
+		WorkerId:           w.id,
+		OwnerCoordinatorId: owner.ID,
+		RunningTasks:       tasks,
+		CommandOps:         dagrun.WorkerCommandOps(),
+	}
 }
 
 // sendHeartbeats sends periodic heartbeats to the coordinator
@@ -1095,11 +1116,7 @@ func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 
 	for _, group := range groups {
 		callCtx, cancel := context.WithTimeout(ctx, ownerRunHeartbeatCallTimeout)
-		resp, err := w.coordinatorCli.RunHeartbeatTo(callCtx, group.owner, &coordinatorv1.RunHeartbeatRequest{
-			WorkerId:           w.id,
-			OwnerCoordinatorId: group.owner.ID,
-			RunningTasks:       group.tasks,
-		})
+		resp, err := w.coordinatorCli.RunHeartbeatTo(callCtx, group.owner, w.runHeartbeat(group.owner, group.tasks))
 		cancel()
 
 		if err != nil {
@@ -1111,6 +1128,7 @@ func (w *Worker) sendOwnerRunHeartbeats(ctx context.Context) {
 		if resp != nil && len(resp.CancelledRuns) > 0 {
 			w.processCancellations(ctx, resp.CancelledRuns, cancelByCoordinator)
 		}
+		w.passCommands(ctx, resp.GetCommands())
 	}
 }
 
@@ -1245,12 +1263,14 @@ func machineUsageOf(u *resource.Usage) *dispatch.MachineUsage {
 		Limited: u.Limited, InodesUsedPercent: u.InodesUsedPercent}
 }
 
-// runSignal forwards a worker shutdown signal to the run started for a task.
+// runSignal forwards a worker shutdown signal, and commands, to the run started
+// for a task.
 type runSignal struct {
-	mu      sync.Mutex
-	handler func(context.Context, os.Signal)
-	ctx     context.Context
-	sig     os.Signal
+	mu       sync.Mutex
+	handler  func(context.Context, os.Signal)
+	ctx      context.Context
+	sig      os.Signal
+	commands func([]dagrun.Command)
 }
 
 type runSignalKey struct{}
@@ -1268,6 +1288,46 @@ func onShutdownSignal(ctx context.Context, handler func(context.Context, os.Sign
 	s.mu.Unlock()
 	if sig != nil {
 		go handler(ctx, sig)
+	}
+}
+
+// onCommands registers handler to receive the commands for the run of the task
+// running under ctx. It must not block.
+func onCommands(ctx context.Context, handler func(context.Context, []dagrun.Command)) {
+	s, ok := ctx.Value(runSignalKey{}).(*runSignal)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.commands = func(commands []dagrun.Command) { handler(ctx, commands) }
+}
+
+// passCommands hands the commands of a run heartbeat to their runs. It drops one whose
+// run is not ready, since the coordinator sends each again until it has the answer.
+func (w *Worker) passCommands(ctx context.Context, sent []*coordinatorv1.RunCommand) {
+	commands := make(map[string][]dagrun.Command)
+	for _, p := range sent {
+		cmd, err := convert.ProtoToCommand(p)
+		if err != nil {
+			logger.Warn(ctx, "Failed to read a command for a DAG run", tag.AttemptKey(p.GetAttemptKey()), tag.Error(err))
+			continue
+		}
+		commands[p.AttemptKey] = append(commands[p.AttemptKey], cmd)
+	}
+	for attemptKey, commands := range commands {
+		w.pollersMu.Lock()
+		s := w.runSignals[attemptKey]
+		w.pollersMu.Unlock()
+		if s == nil {
+			continue
+		}
+		s.mu.Lock()
+		handler := s.commands
+		s.mu.Unlock()
+		if handler != nil {
+			handler(commands)
+		}
 	}
 }
 

@@ -463,8 +463,10 @@ type IPAccessConfig struct {
 
 // TerminalConfig contains configuration for the web-based terminal feature.
 type TerminalConfig struct {
-	Enabled     bool // Default: false
-	MaxSessions int  // Default: 5
+	// Enabled lets an admin open a shell on the host of the server. A shell
+	// in a sandbox needs no setting. Default: false.
+	Enabled     bool
+	MaxSessions int // Default: 5
 }
 
 // A2AConfig contains configuration for publishing workflows as A2A agents.

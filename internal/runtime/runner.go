@@ -658,11 +658,18 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				// Recover from panics and signal progress for status updates
 				defer r.recoverNodePanic(ctx, n, progressCh)
 
+				// The next write can be as far away as the end of a running step.
+				// Until then a retry of the step would count as still queued.
+				failSetup := func(ctx context.Context, err error) {
+					r.failNode(n, preferMaskedRead(ctx, n, err))
+					r.report(ctx, progressCh, n)
+				}
+
 				// Anything evaluated during Prepare must see the node's real pre-execution env.
 				var err error
 				ctx, err = r.setupVariables(ctx, plan, n)
 				if err != nil {
-					r.failNode(n, preferMaskedRead(ctx, n, err))
+					failSetup(ctx, err)
 					return
 				}
 				if n.Step().HumanTask != nil {
@@ -672,13 +679,13 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 				}
 				if !r.dry {
 					if err := validateBuildRuntimeRedirectAliases(ctx, plan, n); err != nil {
-						r.failNode(n, preferMaskedRead(ctx, n, err))
+						failSetup(ctx, err)
 						return
 					}
 				}
 
 				if err := r.prepareNode(ctx, n); err != nil {
-					r.failNode(n, preferMaskedRead(ctx, n, err))
+					failSetup(ctx, err)
 					return
 				}
 
@@ -1033,7 +1040,7 @@ ExecRepeat: // repeat execution
 				stagingPath = ""
 			}
 			node.resetForAttempt(declaredStep)
-			ctx, err = r.setupRepeatEnv(spanCtx, plan, node, buildSession)
+			ctx, err = r.setupRepeatEnv(withoutRetryPath(spanCtx), plan, node, buildSession)
 			if err != nil {
 				r.failNode(node, err)
 				return
@@ -2581,6 +2588,11 @@ func (r *Runner) finalizeFailedNode(ctx context.Context, node *Node, execErr err
 // shouldRepeatNode determines if a node should be repeated based on its repeat policy
 func (r *Runner) shouldRepeatNode(ctx context.Context, node *Node, execErr error) bool {
 	if r.isCanceled() || node.State().Status == ir.NodeAborted || errors.Is(execErr, context.DeadlineExceeded) || isMaskedRead(execErr) {
+		return false
+	}
+	// An execution that waits, as a call does with its child run, has not ended.
+	// The policy decides once it has.
+	if node.State().Status == ir.NodeWaiting {
 		return false
 	}
 	// A repeat is another attempt, which an unsettled failure never gets.
