@@ -26,7 +26,10 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   /** The run that holds the step. A child run retries through its root run. */
   dagRun: components['schemas']['DAGRunDetails'];
-  /** The root run of a child run is running, also when the child run ended. */
+  /**
+   * The root run of a child run is known to be running, also when the child run
+   * ended. The person chooses the scope while it is not known.
+   */
   rootRunning?: boolean;
   stepName: string;
   /** The failure to retry, so that a repeated request runs the step once. */

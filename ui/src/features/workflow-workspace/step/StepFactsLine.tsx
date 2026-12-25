@@ -6,9 +6,9 @@ import {
   Ban,
   CheckCircle2,
   Circle,
-  Hand,
   Loader2,
   MinusCircle,
+  Pause,
   PauseCircle,
   RotateCw,
   XCircle,
@@ -39,7 +39,7 @@ const ICONS: Record<NodeStatus, LucideIcon> = {
   [NodeStatus.Waiting]: PauseCircle,
   [NodeStatus.Rejected]: XCircle,
   [NodeStatus.Retrying]: RotateCw,
-  [NodeStatus.OnHold]: Hand,
+  [NodeStatus.OnHold]: Pause,
 };
 
 /**

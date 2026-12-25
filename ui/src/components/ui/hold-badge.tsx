@@ -1,7 +1,6 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Hand } from 'lucide-react';
 import type { components } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { useI18n } from '@/i18n/I18nProvider';
@@ -17,7 +16,6 @@ export function HoldBadge({
   if (!node.hold) return null;
   return (
     <Badge variant="hold" size="sm" title={holdText(node, ts)}>
-      <Hand aria-hidden="true" />
       {holdText({ status: node.status }, ts)}
     </Badge>
   );
