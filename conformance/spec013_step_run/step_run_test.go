@@ -4,10 +4,14 @@
 package spec013_step_run_test
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/conformance/harness"
+	"github.com/stretchr/testify/require"
 )
 
 // TestArrayFormMalformedEntriesAreRejected proves the "Field Shape" rules for
@@ -177,4 +181,27 @@ func TestStdinErrors(t *testing.T) {
 			result.ExpectNonZeroExitCode()
 		})
 	}
+}
+
+// TestRetriedCallContinuesSubDAG proves the "Failed Steps" rule for a step that
+// calls its sub DAG-run again: the new attempt goes on from the failed step, and
+// each attempt keeps its log.
+func TestRetriedCallContinuesSubDAG(t *testing.T) {
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_LOG_DIR=" + dagu.ProjectPath("logs")}
+	dagu.RunWithEnv(env, "start", "retried_sub_dag.yaml").ExpectExitCode(0)
+	dagu.ExpectTextFileContent("steps.out", "build\ndeploy\ndeploy\n")
+
+	var logs []string
+	require.NoError(t, filepath.WalkDir(dagu.ProjectPath("logs"), func(path string, _ fs.DirEntry, err error) error {
+		if step, _ := filepath.Match("deploy.*.out", filepath.Base(path)); err != nil || !step {
+			return err
+		}
+		log, err := os.ReadFile(path) // #nosec G304 -- the path is under the test project.
+		logs = append(logs, string(log))
+		return err
+	}))
+	require.ElementsMatch(t, []string{"deploy 1\n", "deploy 2\n"}, logs)
 }

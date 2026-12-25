@@ -1124,7 +1124,7 @@ func TestSubDAG_RetriedInRunningParent(t *testing.T) {
 		t.Skip("the steps are POSIX shell scripts")
 	}
 
-	runs := filepath.Join(t.TempDir(), "runs")
+	dir := t.TempDir()
 	f := newTestFixture(t, fmt.Sprintf(`
 worker_selector:
   test: "true"
@@ -1140,7 +1140,7 @@ steps:
 name: child
 steps:
   - id: build
-    run: echo built
+    run: echo run >> %[2]q; echo "build $(grep -c run %[2]q)"
   - id: nested
     depends: build
     action: dag.run
@@ -1154,7 +1154,7 @@ steps:
       echo run >> %[1]q
       echo "deploy $(grep -c run %[1]q)"
       [ "$(grep -c run %[1]q)" -gt 1 ]
-`, runs), withIsolatedWorker(), withLogPersistence())
+`, filepath.Join(dir, "deploys"), filepath.Join(dir, "builds")), withIsolatedWorker(), withLogPersistence())
 
 	_, err := f.dispatchDirect()
 	require.NoError(t, err)
@@ -1164,7 +1164,7 @@ steps:
 	root := ir.NewDAGRunRef(status.Name, status.DAGRunID)
 	child := readDistributedSubAttemptStatus(t, f, root, requireNodeByID(t, status, "call").SubRuns[0].DAGRunID)
 	require.Equal(t, ir.Succeeded, child.Status)
-	require.Equal(t, "built\n", getLogContent(t, requireNodeByID(t, *child, "build").Stdout))
+	require.Equal(t, "build 1\n", getLogContent(t, requireNodeByID(t, *child, "build").Stdout))
 	nested := readDistributedSubAttemptStatus(t, f, root, requireNodeByID(t, *child, "nested").SubRuns[0].DAGRunID)
 	require.Equal(t, ir.Succeeded, nested.Status)
 	require.Equal(t, "deploy 2\n", getLogContent(t, requireNodeByID(t, *nested, "deploy").Stdout))
