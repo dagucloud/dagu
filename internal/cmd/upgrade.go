@@ -104,11 +104,6 @@ func runUpgrade(ctx *Context, _ []string) error {
 		return fmt.Errorf("failed to get pre-release flag: %w", err)
 	}
 
-	upgradeStore, err := ctx.serverStores.UpgradeCheckStore()
-	if err != nil {
-		return fmt.Errorf("failed to create upgrade check store: %w", err)
-	}
-
 	opts := upgrade.Options{
 		TargetVersion:     targetVersion,
 		CheckOnly:         checkOnly,
@@ -125,7 +120,7 @@ func runUpgrade(ctx *Context, _ []string) error {
 
 	checkOpts := opts
 	checkOpts.DryRun = true
-	result, err := upgrade.UpgradeWithReleaseInfo(ctx, checkOpts, releaseInfo, upgradeStore)
+	result, err := upgrade.UpgradeWithReleaseInfo(ctx, checkOpts, releaseInfo, nil)
 	if err != nil {
 		return err
 	}
@@ -157,6 +152,12 @@ func runUpgrade(ctx *Context, _ []string) error {
 			fmt.Println("Upgrade cancelled.")
 			return nil
 		}
+	}
+
+	// Opening the store creates its directory, so only an install opens it.
+	upgradeStore, err := ctx.serverStores.UpgradeCheckStore()
+	if err != nil {
+		return fmt.Errorf("failed to create upgrade check store: %w", err)
 	}
 
 	opts.OnProgress = createProgressCallback()

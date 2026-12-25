@@ -351,6 +351,47 @@ func TestResolverReportsDedupedValueReferenceNotices(t *testing.T) {
 	}
 }
 
+// ReportNotices reports what String reports, with the scope String uses for
+// the field: a command of a sandbox does not see the tools of the DAG.
+func TestResolverReportNotices(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	scope := value.NewEnvScope(nil, false).
+		WithEntries(map[string]string{"TOOL_HOME": "/worker/tool"}, value.EnvSourceTools)
+	host := value.DirectCommandField("steps[0].run", value.CommandContext{})
+	sandbox := value.DirectCommandField("steps[0].run", value.CommandContext{Target: value.CommandTargetSandbox})
+
+	tests := []struct {
+		name  string
+		raw   string
+		field value.Field
+		want  []string
+	}{
+		{name: "unknown const", raw: "${consts.missing} ${consts.missing}", field: host, want: []string{"${consts.missing}"}},
+		{name: "tool on host", raw: "${env.TOOL_HOME}", field: host},
+		{name: "tool in sandbox", raw: "${env.TOOL_HOME}", field: sandbox, want: []string{"${env.TOOL_HOME}"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var resolved, reported value.ValueReferenceNoticeCollector
+			_, err := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope},
+				value.WithValueReferenceNotices(&resolved)).String(ctx, tt.raw, tt.field)
+			require.NoError(t, err)
+			value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope},
+				value.WithValueReferenceNotices(&reported)).ReportNotices(ctx, tt.raw, tt.field)
+
+			assert.Equal(t, resolved.Notices(), reported.Notices())
+			var tokens []string
+			for _, notice := range reported.Notices() {
+				tokens = append(tokens, notice.Token)
+			}
+			assert.Equal(t, tt.want, tokens)
+		})
+	}
+}
+
 func TestResolverPreservesUnsupportedSyntaxAsOrdinaryContent(t *testing.T) {
 	t.Parallel()
 
