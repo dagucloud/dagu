@@ -477,28 +477,33 @@ export function useStepRunActions(
       const { hold } = can(stepName);
       if (!details || !hold) return;
       const sub = isSubDAGRun(details);
-      const { error } = await client.PUT(
-        '/dag-runs/{name}/{dagRunId}/steps/{stepName}/hold',
-        {
-          params: {
-            path: {
-              name: sub ? details.rootDAGRunName : details.name,
-              dagRunId: sub ? details.rootDAGRunId : details.dagRunId,
-              stepName,
-            },
-            query: { remoteNode },
-          },
-          body: {
-            hold: hold === 'hold',
-            ...(sub ? { subDAGRunId: details.dagRunId } : {}),
-          },
-        }
-      );
-      if (error) {
+      const showFailure = (message?: string) =>
         showError(
-          error.message || ts('Failed to change the hold'),
+          message || ts('Failed to change the hold'),
           ts('Please try again or check the server connection.')
         );
+      try {
+        const { error } = await client.PUT(
+          '/dag-runs/{name}/{dagRunId}/steps/{stepName}/hold',
+          {
+            params: {
+              path: {
+                name: sub ? details.rootDAGRunName : details.name,
+                dagRunId: sub ? details.rootDAGRunId : details.dagRunId,
+                stepName,
+              },
+              query: { remoteNode },
+            },
+            body: {
+              hold: hold === 'hold',
+              ...(sub ? { subDAGRunId: details.dagRunId } : {}),
+            },
+          }
+        );
+        if (error) showFailure(error.message);
+      } catch {
+        // No answer, as after a timeout: the server may have changed the hold.
+        showFailure();
       }
       await refreshHolder();
     },
