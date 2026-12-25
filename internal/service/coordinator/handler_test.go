@@ -7882,7 +7882,8 @@ func TestReportStatusRecoversStatuslessSubAttempt(t *testing.T) {
 
 // A sub DAG-run in the process of its caller on a worker reports an attempt ID
 // that is not the one of its stored attempt. It can wait for a message, and a
-// later attempt of its caller reads its messages to continue it.
+// later attempt of its caller reads its messages to continue it. That is an
+// attempt of its own, which no late report of the one before can change.
 func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 	t.Parallel()
 
@@ -7914,20 +7915,25 @@ func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 	caller := lease(rootRef, root.ID())
 
 	messages := []ir.LLMMessage{{Role: ir.LLMRoleUser, Content: "Propose a plan."}, {Role: ir.LLMRoleAssistant, Content: "Plan A."}}
-	report := func(runStatus ir.Status, node *ir.Node) {
+	report := func(attemptID, retries string, runStatus ir.Status, node *ir.Node) *coordinatorv1.ReportStatusResponse {
 		t.Helper()
 		reported, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
 			Name: "child-dag", DAGRunID: "child-run", Root: rootRef, Parent: rootRef,
-			AttemptID: "child-run", ClaimKey: caller.AttemptKey, WorkerID: "worker-1", Status: runStatus, Nodes: []*ir.Node{node},
+			AttemptID: attemptID, ClaimKey: caller.AttemptKey, WorkerID: "worker-1", Status: runStatus, Nodes: []*ir.Node{node},
 		})
 		require.NoError(t, err)
-		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{Status: reported, WorkerId: "worker-1", ContinuesSubRuns: true})
+		resp, err := h.ReportStatus(ctx, &coordinatorv1.ReportStatusRequest{
+			Status: reported, WorkerId: "worker-1", ContinuesSubRuns: true, RetriesAttemptId: retries,
+		})
 		require.NoError(t, err)
-		require.True(t, resp.Accepted, resp.Error)
+		return resp
 	}
 	step := ir.Step{Name: "plan", Chat: true}
-	report(ir.Running, &ir.Node{Step: step, Status: ir.NodeRunning})
-	report(ir.Waiting, &ir.Node{Step: step, Status: ir.NodeWaiting, ChatMessages: messages})
+	running := &ir.Node{Step: step, Status: ir.NodeRunning}
+	resp := report("child-run", "", ir.Running, running)
+	require.True(t, resp.Accepted, resp.Error)
+	resp = report("child-run", "", ir.Waiting, &ir.Node{Step: step, Status: ir.NodeWaiting, ChatMessages: messages})
+	require.True(t, resp.Accepted, resp.Error)
 
 	read := func(caller *coordinatorv1.CallerAttempt, withMessages bool) (*ir.DAGRunStatus, error) {
 		resp, err := h.GetDAGRunStatus(ctx, &coordinatorv1.GetDAGRunStatusRequest{
@@ -7961,6 +7967,22 @@ func TestSubDAGRunInWorkerProcessWaits(t *testing.T) {
 		_, err := read(caller, true)
 		assert.Equal(t, codes.PermissionDenied, status.Code(err), "%s: %v", name, err)
 	}
+
+	succeeded := &ir.Node{Step: step, Status: ir.NodeSucceeded}
+	for _, retry := range []struct{ attemptID, retries string }{{"second", "child-run"}, {"third", "second"}} {
+		resp = report(retry.attemptID, retry.retries, ir.Running, running)
+		require.True(t, resp.Accepted, resp.Error)
+		resp = report(retry.attemptID, retry.retries, ir.Succeeded, succeeded)
+		require.True(t, resp.Accepted, resp.Error)
+	}
+	assert.False(t, report("second", "child-run", ir.Running, running).Accepted)
+	assert.False(t, report("child-run", "", ir.Running, running).Accepted)
+	require.NoError(t, leases.Delete(ctx, caller.AttemptKey))
+	assert.False(t, report("fourth", "third", ir.Running, running).Accepted, "the claim ended")
+	saved, err = read(nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, "third", saved.AttemptID)
+	assert.Equal(t, ir.Succeeded, saved.Status)
 }
 
 // An accepted status report names the attempt of the status the coordinator

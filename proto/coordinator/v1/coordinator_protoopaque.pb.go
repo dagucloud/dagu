@@ -7445,6 +7445,7 @@ type ReportStatusRequest struct {
 	xxx_hidden_Labels             string                 `protobuf:"bytes,5,opt,name=labels,proto3"`
 	xxx_hidden_Namespace          *NamespaceScope        `protobuf:"bytes,6,opt,name=namespace,proto3"`
 	xxx_hidden_ContinuesSubRuns   bool                   `protobuf:"varint,7,opt,name=continues_sub_runs,json=continuesSubRuns,proto3"`
+	xxx_hidden_RetriesAttemptId   string                 `protobuf:"bytes,9,opt,name=retries_attempt_id,json=retriesAttemptId,proto3"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
@@ -7523,6 +7524,13 @@ func (x *ReportStatusRequest) GetContinuesSubRuns() bool {
 	return false
 }
 
+func (x *ReportStatusRequest) GetRetriesAttemptId() string {
+	if x != nil {
+		return x.xxx_hidden_RetriesAttemptId
+	}
+	return ""
+}
+
 func (x *ReportStatusRequest) SetWorkerId(v string) {
 	x.xxx_hidden_WorkerId = v
 }
@@ -7549,6 +7557,10 @@ func (x *ReportStatusRequest) SetNamespace(v *NamespaceScope) {
 
 func (x *ReportStatusRequest) SetContinuesSubRuns(v bool) {
 	x.xxx_hidden_ContinuesSubRuns = v
+}
+
+func (x *ReportStatusRequest) SetRetriesAttemptId(v string) {
+	x.xxx_hidden_RetriesAttemptId = v
 }
 
 func (x *ReportStatusRequest) HasStatus() bool {
@@ -7586,6 +7598,9 @@ type ReportStatusRequest_builder struct {
 	// ended, from the status that the coordinator holds. A worker that sends
 	// false starts it again from its first step.
 	ContinuesSubRuns bool
+	// The attempt after which the worker runs the sub DAG run again, as the
+	// reported attempt. Every report of that attempt names it.
+	RetriesAttemptId string
 }
 
 func (b0 ReportStatusRequest_builder) Build() *ReportStatusRequest {
@@ -7599,6 +7614,7 @@ func (b0 ReportStatusRequest_builder) Build() *ReportStatusRequest {
 	x.xxx_hidden_Labels = b.Labels
 	x.xxx_hidden_Namespace = b.Namespace
 	x.xxx_hidden_ContinuesSubRuns = b.ContinuesSubRuns
+	x.xxx_hidden_RetriesAttemptId = b.RetriesAttemptId
 	return m0
 }
 
@@ -7608,6 +7624,7 @@ type ReportStatusResponse struct {
 	xxx_hidden_Accepted       bool                   `protobuf:"varint,1,opt,name=accepted,proto3"`
 	xxx_hidden_Error          string                 `protobuf:"bytes,2,opt,name=error,proto3"`
 	xxx_hidden_SavedAttemptId string                 `protobuf:"bytes,3,opt,name=saved_attempt_id,json=savedAttemptId,proto3"`
+	xxx_hidden_StoresRetries  bool                   `protobuf:"varint,5,opt,name=stores_retries,json=storesRetries,proto3"`
 	unknownFields             protoimpl.UnknownFields
 	sizeCache                 protoimpl.SizeCache
 }
@@ -7658,6 +7675,13 @@ func (x *ReportStatusResponse) GetSavedAttemptId() string {
 	return ""
 }
 
+func (x *ReportStatusResponse) GetStoresRetries() bool {
+	if x != nil {
+		return x.xxx_hidden_StoresRetries
+	}
+	return false
+}
+
 func (x *ReportStatusResponse) SetAccepted(v bool) {
 	x.xxx_hidden_Accepted = v
 }
@@ -7670,6 +7694,10 @@ func (x *ReportStatusResponse) SetSavedAttemptId(v string) {
 	x.xxx_hidden_SavedAttemptId = v
 }
 
+func (x *ReportStatusResponse) SetStoresRetries(v bool) {
+	x.xxx_hidden_StoresRetries = v
+}
+
 type ReportStatusResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -7678,6 +7706,10 @@ type ReportStatusResponse_builder struct {
 	// The attempt ID of the status the coordinator saved, when accepted.
 	// Coordinators that predate it leave it empty.
 	SavedAttemptId string
+	// The coordinator stores the attempt of a report that names
+	// retries_attempt_id. One that sends false knows a sub DAG run in the
+	// process of its caller only by the attempt it stored first.
+	StoresRetries bool
 }
 
 func (b0 ReportStatusResponse_builder) Build() *ReportStatusResponse {
@@ -7687,6 +7719,7 @@ func (b0 ReportStatusResponse_builder) Build() *ReportStatusResponse {
 	x.xxx_hidden_Accepted = b.Accepted
 	x.xxx_hidden_Error = b.Error
 	x.xxx_hidden_SavedAttemptId = b.SavedAttemptId
+	x.xxx_hidden_StoresRetries = b.StoresRetries
 	return m0
 }
 
@@ -19102,7 +19135,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x11parent_dag_run_id\x18\a \x01(\tR\x0eparentDagRunId\x12\x1f\n" +
 	"\vattempt_key\x18\b \x01(\tR\n" +
 	"attemptKey\x12<\n" +
-	"\tnamespace\x18\t \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"\xc4\x02\n" +
+	"\tnamespace\x18\t \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\"\xf2\x02\n" +
 	"\x13ReportStatusRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x129\n" +
 	"\x06status\x18\x02 \x01(\v2!.coordinator.v1.DAGRunStatusProtoR\x06status\x120\n" +
@@ -19111,11 +19144,13 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"sourceFile\x12\x16\n" +
 	"\x06labels\x18\x05 \x01(\tR\x06labels\x12<\n" +
 	"\tnamespace\x18\x06 \x01(\v2\x1e.coordinator.v1.NamespaceScopeR\tnamespace\x12,\n" +
-	"\x12continues_sub_runs\x18\a \x01(\bR\x10continuesSubRuns\"r\n" +
+	"\x12continues_sub_runs\x18\a \x01(\bR\x10continuesSubRuns\x12,\n" +
+	"\x12retries_attempt_id\x18\t \x01(\tR\x10retriesAttemptId\"\x99\x01\n" +
 	"\x14ReportStatusResponse\x12\x1a\n" +
 	"\baccepted\x18\x01 \x01(\bR\baccepted\x12\x14\n" +
 	"\x05error\x18\x02 \x01(\tR\x05error\x12(\n" +
-	"\x10saved_attempt_id\x18\x03 \x01(\tR\x0esavedAttemptId\"0\n" +
+	"\x10saved_attempt_id\x18\x03 \x01(\tR\x0esavedAttemptId\x12%\n" +
+	"\x0estores_retries\x18\x05 \x01(\bR\rstoresRetries\"0\n" +
 	"\x11DAGRunStatusProto\x12\x1b\n" +
 	"\tjson_data\x18\x01 \x01(\tR\bjsonData\"\xc0\x04\n" +
 	"\bLogChunk\x12\x1b\n" +
