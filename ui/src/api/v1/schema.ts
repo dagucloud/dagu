@@ -2749,7 +2749,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a waiting step in a sub DAG-run
-         * @description Approves a step that is in Waiting status within a sub DAG-run, optionally providing input parameters that will be available as environment variables in subsequent steps. A sub DAG-run that waits takes the approval at once, also while its root runs another step, and goes on when a step can start. While its root runs, the approval is refused if a call above it repeats or has nodes, if an agent or a handler called it, or if its root is on a worker.
+         * @description Approves a step that is in Waiting status within a sub DAG-run, optionally providing input parameters that will be available as environment variables in subsequent steps. A sub DAG-run that waits takes the approval at once, also while its root runs another step, and goes on when a step can start. While its root runs, the approval is refused if a call above it repeats or has nodes, or if an agent or a handler called it.
          */
         post: operations["approveSubDAGRunStep"];
         delete?: never;
@@ -2809,7 +2809,7 @@ export interface paths {
         put?: never;
         /**
          * Respond to a managed-agent interaction in a sub DAG-run
-         * @description Answers a question of a managed agent in a sub DAG-run, or decides on a permission that it asks for, as for a DAG-run. A sub DAG-run that waits takes the answer also while its root runs, and goes on when a step can start. One whose root has ended resumes alone.
+         * @description Answers a question of a managed agent in a sub DAG-run, or decides on a permission that it asks for, as for a DAG-run. A sub DAG-run that waits takes the answer also while its root runs, unless it or a run above it is on a worker, and goes on when a step can start. One whose root has ended resumes alone.
          */
         post: operations["respondSubDAGRunStepAgentInteraction"];
         delete?: never;

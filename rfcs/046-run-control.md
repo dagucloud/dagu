@@ -298,7 +298,9 @@ SSH session, or a lease cannot be frozen.
 
 ### Workers
 
-No new RPC is needed.
+Commands and answers need no new RPC. A child run that waits needs one,
+`ChangeChildRun`: the coordinator stores the child, and a report of its owner can
+only save the status of the owner.
 
 - The sender saves a command in the control log of the run, as for a local run.
   Its bell is a status request to the coordinators that names the operation of
@@ -316,6 +318,14 @@ No new RPC is needed.
 - Answers travel in `ReportStatus`, since they are part of the status. When a
   report fails, the worker cannot tell whether it was saved. It repeats the report
   before it acts on the answer.
+- For a child run that waits, the owner sends the coordinator the ID of the command
+  alone. The coordinator checks that the caller holds the claim of the owner, and
+  takes the command and the path to the child from its own store. It then does what
+  a local owner does: one write saves the effect, the answer, and the checkpoint of
+  the next attempt. The same request again changes nothing. When the owner parks
+  without the response, a scheduler continues the child, as after a process that
+  died. When the coordinator is too old for the RPC, the command is refused with a
+  reason.
 - The coordinator holds the lock when a worker's run parks. If a command is
   unanswered, it saves nothing and returns the command. The worker refuses it, as
   a local run does then, and reports again.
@@ -484,8 +494,8 @@ Each step ships alone and removes the code that it replaces.
        nothing runs.
      - A stop before the call has its slot keeps the change. A retry of the root
        run goes on from it.
-     - A call that repeats or has `nodes`, a child of an agent or a handler, and
-       an owner on a worker are refused until the root waits too.
+     - A call that repeats or has `nodes`, a child of an agent or a handler, and,
+       until step 6, an owner on a worker are refused until the root waits too.
    - **Chats.** Messages, and the end of a chat.
      - A message is a `deliver`, and the end of a chat a `settle`. Both take the
        path of a decision and name the turn that waits. One that comes after
@@ -514,7 +524,7 @@ Each step ships alone and removes the code that it replaces.
    - **A status set by hand.** What a person may set while the run runs is not
      decided yet.
 6. **Workers.** Until a part ships, its commands to a run on a worker are refused
-   with a reason. It ships in five parts:
+   with a reason. It ships in six parts:
    - **The transport, with holds and releases** of steps of a root run on a worker.
    - **Retries, decisions, and messages** to a root run on a worker.
      - A step can then run twice in one attempt, so the worker continues its log
@@ -524,9 +534,10 @@ Each step ships alone and removes the code that it replaces.
        hold the text of a message.
    - **Child runs that run on a worker,** in the process of their caller or with a
      task of their own.
-   - **Child runs that wait or have ended,** when one of them or of the runs above
-     them is on a worker. The owner cannot read or change such a child itself,
-     since the coordinator stores it.
+   - **Child runs that wait,** when one of them or of the runs above them is on a
+     worker.
+   - **Retries in child runs that have ended,** when one of them or of the runs
+     above them is on a worker.
    - **Answers to an agent** whose browser, desktop, or OpenCode server is on the
      worker, which must first tell whether it is still there.
 

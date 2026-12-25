@@ -77,9 +77,8 @@ The command fails with one sentence, and changes nothing, for:
   be removed by a retry of the step, or by a release once a retry of the run is running
 - a handler, and a step of an agent DAG
 - a step of a child run that waits while its root run runs another step, if a call above it repeats
-  or has `nodes`, if an agent or a handler called it, if the child run or a run above it is on a
-  worker, or if a later step has used the result of the call. Once the root run waits too, it is not
-  refused
+  or has `nodes`, if an agent or a handler called it, or if a later step has used the result of the
+  call. Once the root run waits too, it is not refused
 - a run that an older version of Dagu started and that still runs
 - a run on a worker, if the worker or a coordinator is of an older version
 - a hold in a run that waits and ran on a worker, if no coordinator can be reached
