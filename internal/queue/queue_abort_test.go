@@ -12,8 +12,11 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
+	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/testutil"
 	"github.com/stretchr/testify/assert"
@@ -160,6 +163,101 @@ func TestAbortQueuedDAGRun_RunsAbortedBeforeHiding(t *testing.T) {
 		return errCoordinator
 	}), errCoordinator)
 	assert.Equal(t, ir.Aborted, readRunStatus(t, ctx, repository, failed).Status)
+}
+
+// Dequeuing a retry undoes only the retry: the attempt it was queued on ran,
+// and stays with its result.
+func TestAbortQueuedDAGRun_UndoesQueuedRetry(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		outcome ir.Status
+		mutate  func(*ir.DAGRunStatus)
+		opts    queue.EnqueueRetryOptions
+		want    ir.Status
+		events  []eventstore.EventType
+	}{
+		"failed": {
+			outcome: ir.Failed, want: ir.Failed,
+			events: []eventstore.EventType{eventstore.TypeDAGRunUpdated},
+		},
+		"succeeded": {
+			outcome: ir.Succeeded, want: ir.Succeeded,
+			events: []eventstore.EventType{eventstore.TypeDAGRunUpdated},
+		},
+		// Left failed, the scheduler would queue the retry again.
+		"automatic retry": {
+			outcome: ir.Failed, want: ir.Aborted,
+			mutate: func(status *ir.DAGRunStatus) { status.AutoRetryLimit = 2 },
+			opts:   queue.EnqueueRetryOptions{AutoRetry: true},
+			events: []eventstore.EventType{eventstore.TypeDAGRunUpdated, eventstore.TypeDAGRunAborted},
+		},
+		"resume": {
+			outcome: ir.Waiting, want: ir.Aborted,
+			opts:   queue.EnqueueRetryOptions{Resume: true},
+			events: []eventstore.EventType{eventstore.TypeDAGRunUpdated, eventstore.TypeDAGRunAborted},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			events := &eventLog{}
+			ctx := eventstore.WithContext(context.Background(), eventstore.New(events), eventstore.Source{Service: "test"})
+			repository := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+			queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
+			dag := testQueueAbortDAG()
+			runRef := ir.NewDAGRunRef(dag.Name, "run-retry")
+
+			// The first attempt was retried from the queue before, so it still
+			// reads as queued. It must not come back.
+			writeAttemptStatus(t, ctx, repository, dag, runRef.ID, ir.Failed, persis.DAGRunCreateAttemptOptions{}, time.Now().Add(-time.Minute))
+			_, err := queue.EnqueueRetry(ctx, repository, queueStore, dag, readRunStatus(t, ctx, repository, runRef), queue.EnqueueRetryOptions{})
+			require.NoError(t, err)
+			writeAttemptStatus(t, ctx, repository, dag, runRef.ID, tc.outcome, persis.DAGRunCreateAttemptOptions{Retry: true}, time.Now(), func(status *ir.DAGRunStatus) {
+				status.TriggerType = ir.TriggerTypeManual
+				status.WorkerID = "worker-1"
+				status.Error = "step failed"
+				if tc.mutate != nil {
+					tc.mutate(status)
+				}
+			})
+			before := readRunStatus(t, ctx, repository, runRef)
+
+			actor := "someone-else"
+			tc.opts.TriggerActor = &actor
+			queued, err := queue.EnqueueRetry(ctx, repository, queueStore, dag, before, tc.opts)
+			require.NoError(t, err)
+			require.True(t, queued)
+			require.Equal(t, ir.Queued, readRunStatus(t, ctx, repository, runRef).Status)
+
+			events.types = nil
+			require.NoError(t, queue.AbortQueuedDAGRun(ctx, repository, runRef))
+
+			after := readRunStatus(t, ctx, repository, runRef)
+			assert.Equal(t, tc.want, after.Status)
+			assert.Equal(t, tc.events, events.types)
+			if tc.outcome == ir.Waiting {
+				assert.NotEmpty(t, after.FinishedAt)
+				after.FinishedAt = before.FinishedAt
+			}
+			after.Status = before.Status
+			assert.Equal(t, before, after)
+		})
+	}
+}
+
+// eventLog collects the types of emitted events.
+type eventLog struct {
+	types []eventstore.EventType
+}
+
+func (l *eventLog) Emit(_ context.Context, event *eventstore.Event) error {
+	l.types = append(l.types, event.Type)
+	return nil
+}
+
+func (l *eventLog) Query(context.Context, eventstore.QueryFilter) (*eventstore.QueryResult, error) {
+	return &eventstore.QueryResult{}, nil
 }
 
 func readRunStatus(t *testing.T, ctx context.Context, repository *persis.DAGRunRepository, ref ir.DAGRunRef) *ir.DAGRunStatus {

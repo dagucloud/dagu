@@ -381,6 +381,10 @@ type DAGRunCompareAndSwapOptions struct {
 	RootDAGRun ir.DAGRunRef
 	// ExpectedAttemptKey rejects an update when the persisted key differs.
 	ExpectedAttemptKey string
+	// Restored marks an update that gives the attempt back a status it had
+	// before. The event log records it as an update, so nobody is notified of
+	// the same outcome again.
+	Restored bool
 }
 
 // DAGRunRetentionOptions configures retention cleanup.

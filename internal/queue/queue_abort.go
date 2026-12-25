@@ -30,8 +30,10 @@ func (e *DAGRunNotQueuedError) Error() string {
 	return fmt.Sprintf("dag-run is not queued: %s", e.Status)
 }
 
-// AbortQueuedDAGRun marks the latest visible queued attempt as aborted, hides it,
-// and removes the dag-run record only when no visible attempts remain. A run
+// AbortQueuedDAGRun takes a queued run off its way to execution. When a retry
+// is queued on an attempt that ran, it only undoes the retry; see
+// dequeueRetry. Otherwise it marks the latest visible queued attempt as aborted,
+// hides it, and removes the dag-run record only when no visible attempts remain. A run
 // that a restart policy queued stays visible instead, with a stop request, so
 // the dequeue counts as an operator stop. A retry-disabled run stays visible
 // too, without a stop request. Each of aborted runs once the attempt is
@@ -50,6 +52,10 @@ func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepos
 	}
 	if status == nil || status.Status != ir.Queued {
 		return newDAGRunNotQueuedError(status)
+	}
+
+	if status.Retried != nil {
+		return dequeueRetry(ctx, dagRunRepository, status)
 	}
 
 	finishedAt := stringutil.FormatTime(time.Now().UTC())
@@ -116,6 +122,37 @@ func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepos
 		return err
 	}
 
+	return nil
+}
+
+// dequeueRetry gives the attempt that a retry was queued on its outcome back,
+// so the run keeps its history. Two outcomes would start the run again, so it
+// ends aborted as a stop ends it: a failure that the scheduler is about to
+// retry, and a waiting checkpoint that was about to resume. No worker holds
+// the run, as the coordinator takes a retry only in a new attempt.
+func dequeueRetry(ctx context.Context, dagRunRepository *persis.DAGRunRepository, queued *ir.DAGRunStatus) error {
+	status, swapped, err := dagRunRepository.CompareAndSwapLatestAttemptStatus(
+		ctx,
+		queued.DAGRun(),
+		queued.AttemptID,
+		ir.Queued,
+		func(latest *ir.DAGRunStatus) error {
+			latest.RestoreRetriedOutcome()
+			return nil
+		}, persis.DAGRunCompareAndSwapOptions{Restored: true},
+	)
+	if err != nil {
+		return err
+	}
+	if !swapped {
+		return newDAGRunNotQueuedError(status)
+	}
+	switch {
+	case status.Status == ir.Waiting:
+		return dagRunRepository.AbortWaitingRun(ctx, status, time.Now().UTC())
+	case dagrun.CanCancelFailedAutoRetryPendingRun(status):
+		return dagRunRepository.CancelFailedAutoRetryPendingRun(ctx, status)
+	}
 	return nil
 }
 

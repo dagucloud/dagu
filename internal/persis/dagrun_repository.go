@@ -331,7 +331,11 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 		return status, swapped, err
 	}
 	if !ephemeral && !status.Ephemeral {
-		r.emitStatusEventAfterSwap(ctx, root, dagRun, expectedStatus, status)
+		previousStatus := expectedStatus
+		if options.Restored {
+			previousStatus = status.Status
+		}
+		r.emitStatusEventAfterSwap(ctx, root, dagRun, previousStatus, status)
 	}
 	return status, true, nil
 }
