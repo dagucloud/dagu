@@ -80,8 +80,11 @@ The command fails with one sentence, and changes nothing, for:
   or has `nodes`, if an agent or a handler called it, if the root run is on a worker, or if a later
   step has used the result of the call. Once the root run waits too, it is not refused
 - a run that an older version of Dagu started and that still runs
-- a run on a worker, if the worker or a coordinator is of an older version, or if no coordinator
-  can be reached
+- a run on a worker, if the worker or a coordinator is of an older version
+- a hold in a run that waits and ran on a worker, if no coordinator can be reached
+
+When a running run does not answer within seven seconds, as when the coordinator of its worker
+cannot be reached, the command fails and says so. The run can still apply it.
 
 A step on hold has not started, so an approval, a push back, a chat message, and the completion of a
 human task are refused for it. Its status cannot be set by hand to `on_hold`.
