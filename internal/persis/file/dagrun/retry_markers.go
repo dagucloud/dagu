@@ -278,6 +278,12 @@ func (store *Store) judgeMarkedRun(ctx context.Context, name string, markerInfo 
 		if strings.HasPrefix(dir, ".") {
 			return judged, nil
 		}
+		// A dequeue during the scan renames an attempt listed here, which
+		// the attempt search then skipped as having no status. The caller
+		// leaves a run that changed during the scan to the next scan.
+		if _, err := os.Stat(filepath.Join(run.baseDir, dir)); err != nil {
+			return retryMarkerEntry{}, err
+		}
 		newer = true
 	}
 	// The info is taken before the read, so a status written during the read
