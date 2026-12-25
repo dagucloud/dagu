@@ -952,3 +952,26 @@ func TestTryLoadForDay_ContinuesAStoppedLoad(t *testing.T) {
 	require.True(t, fromIndex)
 	require.Equal(t, want, got)
 }
+
+// A stopped load leaves the fuller index that another load wrote meanwhile.
+func TestTryLoadForDay_StoppedLoadKeepsAFullerIndex(t *testing.T) {
+	dayDir := t.TempDir()
+	createDayDir(t, dayDir, 20, ir.Succeeded)
+	dirs := readDayDir(t, dayDir)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	ctx = WithReadEach(ctx, func(ctx context.Context, _ int, read func(int) error) error {
+		for i := range 12 {
+			require.NoError(t, read(i))
+		}
+		_, _, err := TryLoadForDay(t.Context(), dayDir, dirs)
+		require.NoError(t, err)
+		stop()
+		return ctx.Err()
+	})
+	_, _, err := TryLoadForDay(ctx, dayDir, dirs)
+	require.ErrorIs(t, err, context.Canceled)
+	idx, err := readIndex(filepath.Join(dayDir, IndexFileName))
+	require.NoError(t, err)
+	require.Len(t, idx.Entries, 20)
+}

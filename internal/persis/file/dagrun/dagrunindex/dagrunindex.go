@@ -137,7 +137,7 @@ type Entry struct {
 //   - (nil, false, nil) if the day has fewer than MinRunsForIndex runs
 //   - (nil, false, err) on unexpected I/O errors during rebuild, or when the
 //     ReadEach stops as ctx ends, after the finished runs read so far are
-//     saved to the index
+//     saved to the index, unless another load rewrote it meanwhile
 func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry) ([]Entry, bool, error) {
 	runDirs := filterDAGRunDirs(dagRunDirs)
 	if len(runDirs) < MinRunsForIndex {
@@ -218,7 +218,8 @@ func RebuildForDay(dayDir string, dagRunDirs []os.DirEntry) ([]Entry, bool, erro
 // not cover, through readEach. Passing a nil cache scans everything.
 // indexedCount is how many entries the on-disk index holds, so an unchanged
 // terminal subset can be detected and the rewrite skipped. When ctx ends the
-// reads, it saves the finished runs read so far and returns the error of ctx.
+// reads, it saves the finished runs read so far, unless another load rewrote
+// the index meanwhile, and returns the error of ctx.
 func rebuildForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry, cached map[string]Entry, indexedCount int, readEach ReadEach) ([]Entry, bool, error) {
 	runDirs := filterDAGRunDirs(dagRunDirs)
 	if len(runDirs) == 0 {
@@ -328,10 +329,14 @@ func rebuildForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry,
 		}
 	}
 	if stopped {
-		// One write and no more reads, so the call still ends at once. The
-		// next load reuses these entries and reads only the rest.
+		// No more runs are read, so the call still ends at once. The next load
+		// reuses these entries and reads only the rest. An index that another
+		// load wrote meanwhile may hold more, so it stays.
 		if len(terminal) > reused && len(terminal) >= MinRunsForIndex {
-			_ = writeIndex(dayDir, terminal)
+			idx, readErr := readIndex(filepath.Join(dayDir, IndexFileName))
+			if readErr != nil || len(idx.Entries) == indexedCount {
+				_ = writeIndex(dayDir, terminal)
+			}
 		}
 		return nil, false, err
 	}
