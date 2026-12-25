@@ -139,9 +139,7 @@ func TestUpgradeLeavesV2Profile(t *testing.T) {
 			}
 			before := profileFiles(t, home)
 
-			command := Upgrade()
-			command.SetArgs(append([]string{"--dagu-home", home, "--config", configFile, "--version", "a/b"}, args...))
-			err := command.ExecuteContext(t.Context())
+			err := executeUpgrade(t, append([]string{"--dagu-home", home, "--config", configFile, "--version", "a/b"}, args...)...)
 
 			require.ErrorContains(t, err, "contains path separator")
 			assert.Equal(t, before, profileFiles(t, home))
@@ -158,12 +156,20 @@ func TestUpgradeRefusesRemoteContext(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.Create(t.Context(), &cliContext{Name: "prod", ServerURL: "https://example.com", APIKey: "dagu_test"}))
 	require.NoError(t, store.Use(t.Context(), "prod"))
-	command := Upgrade()
-	command.SetArgs([]string{"--dagu-home", home, "--version", "a/b", "--check"})
 
-	err = command.ExecuteContext(t.Context())
+	err = executeUpgrade(t, "--dagu-home", home, "--version", "a/b", "--check")
 
 	require.ErrorContains(t, err, "only supports the local context")
+}
+
+// executeUpgrade runs dagu upgrade with args. It skips the check of how dagu
+// was installed, which refuses the test binary in a container.
+func executeUpgrade(t *testing.T, args ...string) error {
+	t.Helper()
+	command := Upgrade()
+	command.PreRunE = nil
+	command.SetArgs(args)
+	return command.ExecuteContext(t.Context())
 }
 
 // profileFiles returns the content of each file below home by its path, and
