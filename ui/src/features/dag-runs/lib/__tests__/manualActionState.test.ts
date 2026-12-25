@@ -30,6 +30,7 @@ describe('getManualActionState', () => {
       waitingSubRunNodes: [],
       waitingChatNodes: [],
       hasHumanTaskWork: false,
+      takesDecisions: false,
     });
   });
 
