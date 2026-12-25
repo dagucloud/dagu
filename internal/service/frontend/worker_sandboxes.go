@@ -212,7 +212,7 @@ func (h *workerSandboxHost) OpenShell(ctx context.Context, ns namespace.Namespac
 				return nil, err
 			}
 		case *coordinatorv1.SandboxReply_Opened:
-			return &workerShellSandbox{host: h, stream: stream, cancel: cancel}, nil
+			return &workerShellSandbox{host: h, stream: stream, cancel: cancel, log: log}, nil
 		case *coordinatorv1.SandboxReply_Error:
 			cancel()
 			return nil, convert.ProtoToSandboxError(kind.Error)
@@ -276,6 +276,9 @@ type workerShellSandbox struct {
 	host   *workerSandboxHost
 	stream coordinatorv1.CoordinatorService_CallSandboxClient
 	cancel context.CancelFunc
+	// log gets the notes of the sandbox after the open, as it got those of
+	// the open.
+	log io.Writer
 	// sendMu serializes the sends of the input, the size, and the signals,
 	// which come from goroutines of their own.
 	sendMu sync.Mutex
@@ -290,7 +293,9 @@ func (b *workerShellSandbox) send(request *coordinatorv1.SandboxRequest) error {
 	return b.stream.Send(request)
 }
 
-// StartShell starts the shell on the worker, and returns once it runs.
+// StartShell starts the shell on the worker, and returns once it runs. The
+// notes of the start, and output that the shell writes before the worker
+// says that it runs, pass on meanwhile.
 func (b *workerShellSandbox) StartShell(ctx context.Context, vars []string, size guest.TerminalSize, stdin io.Reader, stdout io.Writer) (terminal.Shell, error) {
 	context.AfterFunc(ctx, b.cancel)
 	if err := b.send(&coordinatorv1.SandboxRequest{Kind: &coordinatorv1.SandboxRequest_Start{Start: &coordinatorv1.SandboxShellStart{
@@ -299,20 +304,32 @@ func (b *workerShellSandbox) StartShell(ctx context.Context, vars []string, size
 	}}}); err != nil {
 		return nil, b.host.lost(err)
 	}
-	reply, err := b.stream.Recv()
-	switch {
-	case err != nil:
-		return nil, b.host.lost(err)
-	case reply.GetError() != nil:
-		return nil, convert.ProtoToSandboxError(reply.GetError())
-	case reply.GetStarted() == nil:
-		return nil, b.host.unexpected(reply)
+	for {
+		reply, err := b.stream.Recv()
+		if err != nil {
+			return nil, b.host.lost(err)
+		}
+		switch kind := reply.GetKind().(type) {
+		case *coordinatorv1.SandboxReply_Note:
+			if _, err := b.log.Write(kind.Note); err != nil {
+				return nil, err
+			}
+		case *coordinatorv1.SandboxReply_Output:
+			if _, err := stdout.Write(kind.Output); err != nil {
+				return nil, err
+			}
+		case *coordinatorv1.SandboxReply_Started:
+			shell := &workerShell{box: b, creditAdded: make(chan struct{}, 1), ended: make(chan struct{}), received: make(chan struct{})}
+			b.shell = shell
+			go shell.receive(stdout)
+			go shell.feed(stdin)
+			return shell, nil
+		case *coordinatorv1.SandboxReply_Error:
+			return nil, convert.ProtoToSandboxError(kind.Error)
+		default:
+			return nil, b.host.unexpected(reply)
+		}
 	}
-	shell := &workerShell{box: b, creditAdded: make(chan struct{}, 1), ended: make(chan struct{}), received: make(chan struct{})}
-	b.shell = shell
-	go shell.receive(stdout)
-	go shell.feed(stdin)
-	return shell, nil
 }
 
 // Close ends the call, and with it the shell on the worker if it still
@@ -356,6 +373,8 @@ func (s *workerShell) receive(stdout io.Writer) {
 			return
 		}
 		switch kind := reply.GetKind().(type) {
+		case *coordinatorv1.SandboxReply_Note:
+			_, _ = s.box.log.Write(kind.Note)
 		case *coordinatorv1.SandboxReply_Output:
 			if _, err := stdout.Write(kind.Output); err != nil {
 				// Nothing reads the shell: the call ends, which kills it.
