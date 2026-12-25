@@ -249,15 +249,11 @@ func runRetry(ctx *Context, args []string) error {
 			if err == nil {
 				logger.Info(ctx, "The running dag-run accepted the retry", tag.Step(requestedStep), tag.RunID(dagRunID))
 			}
-			if !errors.Is(err, rerun.ErrRunEnded) {
-				return err
+			if errors.Is(err, rerun.ErrRunEnded) {
+				// Every check above has to hold for what the run ended with.
+				return runRetry(ctx, args)
 			}
-			if attempt, err = ctx.Persistence.DAGRunRepository.FindAttempt(ctx, ref); err != nil {
-				return fmt.Errorf("failed to find the record for dag-run ID %s: %w", dagRunID, err)
-			}
-			if status, err = attempt.ReadStatusUncached(ctx); err != nil {
-				return fmt.Errorf("failed to read status: %w", err)
-			}
+			return err
 		}
 	}
 
