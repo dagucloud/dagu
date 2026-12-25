@@ -1,0 +1,21 @@
+working_dir: .
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: child
+    retry_policy:
+      limit: 1
+      interval_sec: 1
+---
+name: child
+working_dir: .
+steps:
+  - id: build
+    run: printf 'build\n' >> steps.out
+  - id: deploy
+    depends: build
+    run: |
+      printf 'deploy\n' >> steps.out
+      echo "deploy $(grep -c deploy steps.out)"
+      test "$(grep -c deploy steps.out)" -gt 1
