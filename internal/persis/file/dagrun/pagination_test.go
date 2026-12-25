@@ -6,7 +6,6 @@ package dagrun
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -18,8 +17,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -825,147 +822,4 @@ func TestListDayPathsByMonthMatchesTheWalk(t *testing.T) {
 		}
 		require.Equal(t, walked, byMonth, "from %s to %s", start, end)
 	}
-}
-
-// The first filtered list after new runs reads what the day indexes miss
-// several at a time, across DAGs and within the large day of one DAG, which
-// it holds back and loads after the others, and lists the rows and cursors
-// that reading one at a time lists. The days of some DAGs are too small for
-// an index, so several DAGs read through the status cache at once. A list
-// that then reads the large day lazily, also held back, lists the same.
-func TestQueryStatusesReadsWhatIndexesMissAtOnce(t *testing.T) {
-	t.Parallel()
-	seed := &oracleSeed{th: setupTestRepository(t)}
-	rng := rand.New(rand.NewPCG(5677, 1))
-	base := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
-	statuses := []ir.Status{ir.Succeeded, ir.Failed, ir.Succeeded, ir.Running}
-	write := func(name string, from, to int) {
-		for i := from; i < to; i++ {
-			seed.write(t, seededRun{
-				name:    name,
-				id:      fmt.Sprintf("%s-%03d", name, i),
-				created: base.Add(time.Duration(rng.IntN(300)) * time.Second),
-				status:  statuses[rng.IntN(len(statuses))],
-			}, false)
-		}
-	}
-	// The runs of each DAG written before its index and after it. There are
-	// more DAGs than reads at once, and every third has too few runs for an
-	// index.
-	type dagRuns struct {
-		name           string
-		indexed, added int
-	}
-	dags := []dagRuns{{name: "large", indexed: 40, added: 40}}
-	for d := range 12 {
-		dag := dagRuns{name: fmt.Sprintf("dag-%02d", d), indexed: 12, added: 3}
-		if d%3 == 0 {
-			dag.indexed, dag.added = 3, 1
-		}
-		dags = append(dags, dag)
-	}
-	for _, dag := range dags {
-		write(dag.name, 0, dag.indexed)
-	}
-	listAll(t, seed.th.Backend, persis.DAGRunStatusQuery{})
-	for _, dag := range dags {
-		write(dag.name, dag.indexed, dag.indexed+dag.added)
-	}
-	seed.th.Backend.listTuning.largeDayRuns = 50
-
-	requirePages := func(t *testing.T) {
-		t.Helper()
-		query := persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Succeeded, ir.Running}, Limit: 9}
-		want := seed.expectedRuns(t, query)
-		for start := 0; ; start += query.Limit {
-			page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
-			require.NoError(t, err)
-			end := min(start+query.Limit, len(want))
-			var wantKeys, gotKeys []string
-			for _, run := range want[start:end] {
-				wantKeys = append(wantKeys, listKey(run.name, run.id, run.status, run.attemptID, run.labels))
-			}
-			for _, status := range page.Items {
-				gotKeys = append(gotKeys, listKey(status.Name, status.DAGRunID, status.Status, status.AttemptID, status.Labels))
-			}
-			require.Equal(t, wantKeys, gotKeys, "page from %d", start)
-			if end == len(want) {
-				require.Empty(t, page.NextCursor)
-				return
-			}
-			last := want[end-1]
-			cursor, err := encodeQueryCursor(query, dagRunListKey{
-				Timestamp: last.created.UTC(), DAGDir: dagDirName(last.name), DAGRunID: last.id,
-			})
-			require.NoError(t, err)
-			require.Equal(t, cursor, page.NextCursor, "page from %d", start)
-			query.Cursor = page.NextCursor
-		}
-	}
-	requirePages(t)
-	seed.th.Backend.listTuning.minDayRuns = 50
-	seed.th.Backend.listTuning.pagesPerDay = 1
-	requirePages(t)
-}
-
-// The reads of one list call run at most listReadLimit at once in all, also
-// when the read of each DAG reads the runs of its day at once, and they do
-// run at once.
-func TestListReadsKeepTheBound(t *testing.T) {
-	t.Parallel()
-	var mu sync.Mutex
-	running, most := 0, 0
-	readRun := func(int) error {
-		mu.Lock()
-		running++
-		most = max(most, running)
-		mu.Unlock()
-		time.Sleep(time.Millisecond)
-		mu.Lock()
-		running--
-		mu.Unlock()
-		return nil
-	}
-	reads := newListReads()
-	err := reads.forEach(t.Context(), 20, func(int) error {
-		return reads.forEach(t.Context(), 20, readRun)
-	})
-	require.NoError(t, err)
-	require.LessOrEqual(t, most, listReadLimit)
-	require.Greater(t, most, 1)
-}
-
-// A list call that ends starts no read after that, returns its error and
-// leaves no helper running.
-func TestListReadsStopWhenCancelled(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(t.Context())
-	reads := newListReads()
-	var started atomic.Int32
-	// Each read waits for the end of the call, which the last read that can
-	// start at once brings.
-	err := reads.forEach(ctx, 1000, func(i int) error {
-		started.Add(1)
-		if i == listReadLimit-1 {
-			cancel()
-		}
-		<-ctx.Done()
-		return nil
-	})
-	require.ErrorIs(t, err, context.Canceled)
-	require.Equal(t, int32(listReadLimit), started.Load())
-	require.Zero(t, len(reads.slots))
-}
-
-// Of reads that fail, the list returns the error of the first, as reading one
-// at a time does.
-func TestListReadsReturnTheFirstError(t *testing.T) {
-	t.Parallel()
-	err := newListReads().forEach(t.Context(), 100, func(i int) error {
-		if i%10 == 3 {
-			return fmt.Errorf("read %d", i)
-		}
-		return nil
-	})
-	require.EqualError(t, err, "read 3")
 }

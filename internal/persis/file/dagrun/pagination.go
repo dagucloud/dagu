@@ -6,7 +6,6 @@ package dagrun
 import (
 	"container/heap"
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -15,7 +14,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
@@ -105,44 +103,20 @@ func (store *Store) listStatusesOrdered(
 		return nil, "", err
 	}
 
-	// One bound covers the reads of the whole call: the first days of its
-	// DAGs, read at once here, and the runs that a day index misses, read at
-	// once wherever the call loads a day. A large first day is held back and
-	// loaded after the others, one at a time, as a day load holds memory for
-	// each of its runs. Errors follow the order of the DAGs, as when reading
-	// one at a time. A DAG with no runs leaves its heap item empty.
-	reads := newListReads()
-	ctx = dagrunindex.WithReadEach(ctx, reads.forEach)
-	pq := make(dagRunIteratorHeap, len(iterators))
-	first := func(i int) error {
-		item, err := iterators[i].Next(ctx)
-		if item != nil {
-			pq[i] = dagRunHeapItem{Iterator: iterators[i], Item: *item}
-		}
-		return err
-	}
-	errs := make([]error, len(iterators))
-	stopped := reads.forEach(ctx, len(iterators), func(i int) error {
-		iterators[i].holdLargeDay = true
-		errs[i] = first(i)
-		iterators[i].holdLargeDay = false
-		if errors.Is(errs[i], errLargeDayHeld) {
-			return nil
-		}
-		return errs[i]
-	})
-	for i, err := range errs {
-		if errors.Is(err, errLargeDayHeld) {
-			err = first(i)
-		}
+	pq := make(dagRunIteratorHeap, 0, len(iterators))
+	for _, iterator := range iterators {
+		item, err := iterator.Next(ctx)
 		if err != nil {
 			return nil, "", err
 		}
+		if item == nil {
+			continue
+		}
+		pq = append(pq, dagRunHeapItem{
+			Iterator: iterator,
+			Item:     *item,
+		})
 	}
-	if stopped != nil {
-		return nil, "", stopped
-	}
-	pq = slices.DeleteFunc(pq, func(item dagRunHeapItem) bool { return item.Iterator == nil })
 	heap.Init(&pq)
 
 	statuses := make([]*ir.DAGRunStatus, 0, min(target, len(iterators)))
@@ -193,74 +167,6 @@ func (store *Store) pageStatus(ctx context.Context, item dagRunListItem, beyondP
 		cache = nil
 	}
 	return store.resolveStatus(ctx, item.whole, cache, nil, nil, nil, false)
-}
-
-// listReadLimit is the most reads that one list call makes at once: of the
-// first days of its DAGs, and of the runs that a day index misses.
-const listReadLimit = 8
-
-// listReads bounds the reads of one list call. The goroutine of the call
-// reads too, so its helpers hold one slot fewer than the limit. A helper
-// starts only on a free slot and no read waits for one, so a read may itself
-// read several at once.
-type listReads struct {
-	slots chan struct{}
-}
-
-func newListReads() *listReads {
-	return &listReads{slots: make(chan struct{}, listReadLimit-1)}
-}
-
-// forEach calls read for each index below n, in order, on the calling
-// goroutine and on helpers that free slots allow, and returns once all are
-// done. It starts no read after one fails or ctx ends. It returns the error
-// of the lowest index that failed, or the error of ctx when ctx ended before
-// every index was read.
-func (r *listReads) forEach(ctx context.Context, n int, read func(i int) error) error {
-	var (
-		mu       sync.Mutex
-		next     int
-		failedAt = n
-		failure  error
-		helpers  sync.WaitGroup
-	)
-	take := func() (int, bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		if next >= failedAt || ctx.Err() != nil {
-			return 0, false
-		}
-		next++
-		return next - 1, true
-	}
-	var work func()
-	work = func() {
-		for i, ok := take(); ok; i, ok = take() {
-			if i+1 < n {
-				select {
-				case r.slots <- struct{}{}:
-					helpers.Go(func() {
-						defer func() { <-r.slots }()
-						work()
-					})
-				default:
-				}
-			}
-			if err := read(i); err != nil {
-				mu.Lock()
-				if i < failedAt {
-					failedAt, failure = i, err
-				}
-				mu.Unlock()
-			}
-		}
-	}
-	work()
-	helpers.Wait()
-	if failure == nil && next < n {
-		return ctx.Err()
-	}
-	return failure
 }
 
 // statusIterOptions tunes how the iterators of one list call read days.
@@ -336,16 +242,7 @@ type dagRunStatusIterator struct {
 	// entries not listed yet, sorted by name, so the newest run is last.
 	runDay     string
 	runEntries []os.DirEntry
-	// holdLargeDay makes Next hold back a day of largeDayRuns runs or more
-	// that it would read, and return errLargeDayHeld. A day read lazily keeps
-	// its entries anyway, so it is held once its lazy read is set up. A later
-	// Next lists any other held day again: the entries of all such days
-	// together would grow with the runs.
-	holdLargeDay bool
 }
-
-// errLargeDayHeld tells that Next held back a large day.
-var errLargeDayHeld = errors.New("large day held back")
 
 // lazyDay reads one large day newest first, one group of runs created in the
 // same second at a time, so a page reads about as many runs as it lists.
@@ -366,8 +263,7 @@ type lazyDay struct {
 	rejected int
 }
 
-// statusListTuning decides when a list reads a day lazily and when it stops,
-// and which first days it loads alone.
+// statusListTuning decides when a list reads a day lazily and when it stops.
 type statusListTuning struct {
 	// minDayRuns is the fewest runs a day needs to be read lazily.
 	minDayRuns int
@@ -380,9 +276,6 @@ type statusListTuning struct {
 	// accepted, the rest of the day is read whole.
 	rejectFloor int
 	rejectRatio int
-	// largeDayRuns is the fewest runs of a first day that a list loads alone,
-	// after the first days of its other DAGs.
-	largeDayRuns int
 }
 
 // defaultStatusListTuning reads a day lazily only when it is large enough
@@ -393,7 +286,6 @@ var defaultStatusListTuning = statusListTuning{
 	resolveShare: 8,
 	rejectFloor:  64,
 	rejectRatio:  4,
-	largeDayRuns: 1024,
 }
 
 func newDAGRunStatusIterator(store *Store, root DataRoot, opts persis.DAGRunStatusQuery, iterOpts statusIterOptions, labelFilters []ir.LabelFilter) (*dagRunStatusIterator, error) {
@@ -492,23 +384,13 @@ func (it *dagRunStatusIterator) Next(ctx context.Context) (*dagRunListItem, erro
 			it.runEntries = entries
 			continue
 		}
-		runs := countDAGRunDirs(entries)
-		lazy := it.readsLazily(runs)
-		held := it.holdLargeDay && runs >= it.store.listTuning.largeDayRuns
-		if held && !lazy {
-			it.dayIndex--
-			return nil, errLargeDayHeld
-		}
-		if lazy {
+		if runs := countDAGRunDirs(entries); it.readsLazily(runs) {
 			it.day = &lazyDay{
 				path:    dayPath,
 				entries: entries,
 				pos:     len(entries),
 				runs:    runs,
 				index:   dagrunindex.NewDayIndex(dayPath, runs/it.store.listTuning.resolveShare),
-			}
-			if held {
-				return nil, errLargeDayHeld
 			}
 			continue
 		}
@@ -829,10 +711,6 @@ func walkDayPaths(root DataRoot, startDate, endDate time.Time) ([]string, error)
 
 func (store *Store) loadDayRuns(ctx context.Context, dayPath string, dayEntries []os.DirEntry, statusesFilter map[ir.Status]struct{}, hasStatusFilter bool) ([]*DAGRun, error) {
 	indexEntries, _, indexErr := dagrunindex.TryLoadForDay(ctx, dayPath, dayEntries)
-	if err := ctx.Err(); err != nil {
-		// A day that the end of the call stopped is not read run by run.
-		return nil, err
-	}
 	if indexErr == nil && indexEntries != nil && len(indexEntries) == countDAGRunDirs(dayEntries) {
 		runs := make([]*DAGRun, 0, len(indexEntries))
 		for _, indexEntry := range indexEntries {

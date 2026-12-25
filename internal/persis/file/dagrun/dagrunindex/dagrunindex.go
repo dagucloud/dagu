@@ -58,37 +58,6 @@ type dayLoadResult struct {
 	fromIndex bool
 }
 
-// ReadEach calls read for each index below n, possibly several at once. It
-// returns the error of the lowest index that failed, or the error of ctx when
-// ctx ends before every index is read.
-type ReadEach func(ctx context.Context, n int, read func(i int) error) error
-
-type readEachContextKey struct{}
-
-// WithReadEach returns a context under which a day load reads the runs that
-// its index misses through readEach.
-func WithReadEach(ctx context.Context, readEach ReadEach) context.Context {
-	return context.WithValue(ctx, readEachContextKey{}, readEach)
-}
-
-// readEachOf returns the ReadEach of ctx, or readOneByOne when it has none.
-func readEachOf(ctx context.Context) ReadEach {
-	if readEach, ok := ctx.Value(readEachContextKey{}).(ReadEach); ok {
-		return readEach
-	}
-	return readOneByOne
-}
-
-// readOneByOne reads each index in turn, to the end, whether ctx ends or not.
-func readOneByOne(_ context.Context, n int, read func(i int) error) error {
-	for i := range n {
-		if err := read(i); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // Entry holds a cached summary for a single DAG run.
 type Entry struct {
 	DagRunDir            string
@@ -127,17 +96,13 @@ type Entry struct {
 }
 
 // TryLoadForDay attempts to load and validate the index for a day directory.
-// dagRunDirs should be the result of os.ReadDir(dayDir). The runs that the
-// index misses are read through the ReadEach of ctx, set by WithReadEach, or
-// one at a time.
+// dagRunDirs should be the result of os.ReadDir(dayDir).
 //
 // Returns:
 //   - (entries, true, nil) if a valid index was loaded or rebuilt successfully
 //   - (entries, false, nil) if entries were computed but no index was written (active runs or <10 runs)
 //   - (nil, false, nil) if the day has fewer than MinRunsForIndex runs
-//   - (nil, false, err) on unexpected I/O errors during rebuild, or when the
-//     ReadEach stops as ctx ends, after the finished runs read so far are
-//     saved to the index, unless another load rewrote it meanwhile
+//   - (nil, false, err) on unexpected I/O errors during rebuild
 func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry) ([]Entry, bool, error) {
 	runDirs := filterDAGRunDirs(dagRunDirs)
 	if len(runDirs) < MinRunsForIndex {
@@ -147,7 +112,6 @@ func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry)
 		return runDirs[i].Name() < runDirs[j].Name()
 	})
 
-	readEach := readEachOf(ctx)
 	load := func() (dayLoadResult, error) {
 		indexPath := filepath.Join(dayDir, IndexFileName)
 		idx, readErr := readIndex(indexPath)
@@ -168,7 +132,7 @@ func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry)
 			indexedCount = len(idx.Entries)
 		}
 
-		entries, fromIndex, rebuildErr := rebuildForDay(ctx, dayDir, dagRunDirs, cached, indexedCount, readEach)
+		entries, fromIndex, rebuildErr := rebuildForDay(dayDir, dagRunDirs, cached, indexedCount)
 		if rebuildErr != nil {
 			return dayLoadResult{}, rebuildErr
 		}
@@ -189,81 +153,71 @@ func TryLoadForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry)
 		loadKey.WriteByte(0)
 		loadKey.WriteString(runDir.Name())
 	}
-	for {
-		value, err, _ := dayLoadGroup.Do(loadKey.String(), func() (any, error) {
-			return load()
-		})
-		if err != nil && ctx.Err() == nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
-			// The caller that loaded the day for the batch ended, and this one
-			// has not. The callers that waited load the day again, together.
-			continue
-		}
-		if err != nil {
-			return nil, false, err
-		}
-
-		result := value.(dayLoadResult)
-		return result.entries, result.fromIndex, nil
+	value, err, _ := dayLoadGroup.Do(loadKey.String(), func() (any, error) {
+		return load()
+	})
+	if err != nil {
+		return nil, false, err
 	}
+
+	result := value.(dayLoadResult)
+	return result.entries, result.fromIndex, nil
 }
 
 // RebuildForDay scans a day directory, discovers latest attempts, reads statuses,
 // and writes the index if all runs are terminal.
 func RebuildForDay(dayDir string, dagRunDirs []os.DirEntry) ([]Entry, bool, error) {
-	return rebuildForDay(context.Background(), dayDir, dagRunDirs, nil, 0, readOneByOne)
+	return rebuildForDay(dayDir, dagRunDirs, nil, 0)
 }
 
 // rebuildForDay scans a day directory, reusing the cached entries the caller has
 // already validated against disk and reading status only for the runs those do
-// not cover, through readEach. Passing a nil cache scans everything.
+// not cover. Passing a nil cache scans everything.
 // indexedCount is how many entries the on-disk index holds, so an unchanged
-// terminal subset can be detected and the rewrite skipped. When ctx ends the
-// reads, it saves the finished runs read so far, unless another load rewrote
-// the index meanwhile, and returns the error of ctx.
-func rebuildForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry, cached map[string]Entry, indexedCount int, readEach ReadEach) ([]Entry, bool, error) {
+// terminal subset can be detected and the rewrite skipped.
+func rebuildForDay(dayDir string, dagRunDirs []os.DirEntry, cached map[string]Entry, indexedCount int) ([]Entry, bool, error) {
 	runDirs := filterDAGRunDirs(dagRunDirs)
 	if len(runDirs) == 0 {
 		return nil, false, nil
 	}
 
-	// Each run fills its own entry, so runs read at once keep their order. A
-	// run with no readable status leaves its entry empty. Entries reused from
-	// the index are set first, so reads that stop midway still keep them.
-	entries := make([]Entry, len(runDirs))
-	for i, rd := range runDirs {
+	entries := make([]Entry, 0, len(runDirs))
+	terminal := make([]Entry, 0, len(runDirs))
+	reused := 0
+
+	for _, rd := range runDirs {
 		if cachedEntry, ok := cached[rd.Name()]; ok {
-			entries[i] = cachedEntry
-		}
-	}
-	err := readEach(ctx, len(runDirs), func(i int) error {
-		rd := runDirs[i]
-		if _, ok := cached[rd.Name()]; ok {
-			return nil
+			reused++
+			// Only terminal runs are ever written to the index, and the caller
+			// has confirmed this entry still matches disk.
+			entries = append(entries, cachedEntry)
+			terminal = append(terminal, cachedEntry)
+			continue
 		}
 
 		runDir := filepath.Join(dayDir, rd.Name())
 		runDirInfo, err := os.Stat(runDir)
 		if err != nil {
-			return nil
+			continue
 		}
 
 		latestAttemptDir, err := findLatestAttempt(runDir)
 		if err != nil {
-			return fmt.Errorf("failed to find latest attempt in %s: %w", runDir, err)
+			return nil, false, fmt.Errorf("failed to find latest attempt in %s: %w", runDir, err)
 		}
 		if latestAttemptDir == "" {
-			return nil
+			continue
 		}
 
 		statusPath := filepath.Join(runDir, latestAttemptDir, statusFile)
 		statusInfo, err := os.Stat(statusPath)
 		if err != nil {
-			return nil
+			continue
 		}
 		status, err := parseStatusFile(statusPath)
 		if err != nil {
 			// Skip runs with unreadable status files; they'll be served from filesystem.
-			return nil
+			continue
 		}
 
 		// Parse dag run ID from directory name.
@@ -273,7 +227,7 @@ func rebuildForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry,
 		startedAt := parseTimeToUnix(status.StartedAt)
 		finishedAt := parseTimeToUnix(status.FinishedAt)
 
-		entries[i] = Entry{
+		entry := Entry{
 			DagRunDir:            rd.Name(),
 			DagRunID:             dagRunID,
 			LatestAttemptDir:     latestAttemptDir,
@@ -308,37 +262,11 @@ func rebuildForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry,
 			latestStatusModTime:  statusInfo.ModTime().UnixNano(),
 			runDirModTime:        runDirInfo.ModTime().UnixNano(),
 		}
-		return nil
-	})
-	stopped := err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err())
-	if err != nil && !stopped {
-		return nil, false, err
-	}
-	entries = slices.DeleteFunc(entries, func(entry Entry) bool { return entry.DagRunDir == "" })
 
-	terminal := make([]Entry, 0, len(entries))
-	reused := 0
-	for _, entry := range entries {
-		if _, ok := cached[entry.DagRunDir]; ok {
-			reused++
-			// Only terminal runs are ever written to the index, and the caller
-			// has confirmed this entry still matches disk.
-			terminal = append(terminal, entry)
-		} else if !entry.Status.IsActive() {
+		entries = append(entries, entry)
+		if !status.Status.IsActive() {
 			terminal = append(terminal, entry)
 		}
-	}
-	if stopped {
-		// No more runs are read, so the call still ends at once. The next load
-		// reuses these entries and reads only the rest. An index that another
-		// load wrote meanwhile may hold more, so it stays.
-		if len(terminal) > reused && len(terminal) >= MinRunsForIndex {
-			idx, readErr := readIndex(filepath.Join(dayDir, IndexFileName))
-			if readErr != nil || len(idx.Entries) == indexedCount {
-				_ = writeIndex(dayDir, terminal)
-			}
-		}
-		return nil, false, err
 	}
 
 	// Persist the terminal subset. A day that still has active runs keeps an

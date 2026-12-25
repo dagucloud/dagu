@@ -5,18 +5,14 @@ package dagrunindex
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/dagrun/statusfile"
 	"github.com/dagucloud/dagu/v2/internal/persis/testutil"
 	indexv1 "github.com/dagucloud/dagu/v2/proto/index/v1"
@@ -861,117 +857,4 @@ func TestTryLoadForDay_RewritesIndexWhenAnotherRunFinishes(t *testing.T) {
 	idx, err = readIndex(filepath.Join(dayDir, IndexFileName))
 	require.NoError(t, err)
 	assert.Len(t, idx.Entries, 11, "a newly finished run is added to the index")
-}
-
-// Calls of a batch that waited for a load whose caller ended share one new
-// load.
-func TestTryLoadForDay_SharesTheLoadAfterItsCallerEnds(t *testing.T) {
-	dayDir := t.TempDir()
-	createDayDir(t, dayDir, MinRunsForIndex, ir.Succeeded)
-	dirs := readDayDir(t, dayDir)
-	synctest.Test(t, func(t *testing.T) {
-		batch := persis.WithDAGRunListReadBatch(t.Context(), persis.NewDAGRunListReadBatch())
-		// The loading call reads until it ends.
-		loader, end := context.WithCancel(WithReadEach(batch, func(ctx context.Context, _ int, _ func(int) error) error {
-			<-ctx.Done()
-			return ctx.Err()
-		}))
-		// A load by a waiting call takes a second, for the others to join it.
-		var loads atomic.Int32
-		waiting := WithReadEach(batch, func(ctx context.Context, n int, read func(int) error) error {
-			loads.Add(1)
-			time.Sleep(time.Second)
-			return readOneByOne(ctx, n, read)
-		})
-		go func() { _, _, _ = TryLoadForDay(loader, dayDir, dirs) }()
-		synctest.Wait()
-		for range 3 {
-			go func() {
-				entries, _, err := TryLoadForDay(waiting, dayDir, dirs)
-				assert.NoError(t, err)
-				assert.Len(t, entries, MinRunsForIndex)
-			}()
-		}
-		synctest.Wait()
-		end()
-		synctest.Wait()
-		require.Equal(t, int32(1), loads.Load())
-		time.Sleep(2 * time.Second)
-	})
-}
-
-// A load that the end of its call stops saves the finished runs it read
-// beside those the index held, so each later load reads only the rest, and
-// the day ends with the entries of a load that never stopped. A run read by a
-// stopped load is then changed behind the index, so a later load that read it
-// again would list the change.
-func TestTryLoadForDay_ContinuesAStoppedLoad(t *testing.T) {
-	dayDir := t.TempDir()
-	createDayDir(t, dayDir, 20, ir.Succeeded)
-	dirs := readDayDir(t, dayDir)
-	want, _, err := TryLoadForDay(t.Context(), dayDir, dirs)
-	require.NoError(t, err)
-	DeleteIndex(dayDir)
-
-	// stoppedLoad reads the runs at indexes, in that order, and then ends
-	// its call.
-	stoppedLoad := func(indexes ...int) {
-		ctx, stop := context.WithCancel(t.Context())
-		defer stop()
-		ctx = WithReadEach(ctx, func(ctx context.Context, _ int, read func(int) error) error {
-			for _, i := range indexes {
-				if err := read(i); err != nil {
-					return err
-				}
-			}
-			stop()
-			return ctx.Err()
-		})
-		_, _, err := TryLoadForDay(ctx, dayDir, dirs)
-		require.ErrorIs(t, err, context.Canceled)
-		for _, i := range indexes {
-			matches, err := filepath.Glob(filepath.Join(dayDir, dirs[i].Name(), "*", "status.jsonl"))
-			require.NoError(t, err)
-			require.Len(t, matches, 1)
-			info, err := os.Stat(matches[0])
-			require.NoError(t, err)
-			data, err := os.ReadFile(matches[0])
-			require.NoError(t, err)
-			// Same size and time, so the index still matches the run.
-			require.NoError(t, os.WriteFile(matches[0], bytes.ReplaceAll(data, []byte("env=prod"), []byte("env=read")), 0600))
-			require.NoError(t, os.Chtimes(matches[0], info.ModTime(), info.ModTime()))
-		}
-	}
-	// The oldest twelve, enough for an index, then five newer runs read
-	// before the load reaches those that the index holds.
-	stoppedLoad(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11)
-	stoppedLoad(19, 18, 17, 16, 15)
-
-	got, fromIndex, err := TryLoadForDay(t.Context(), dayDir, dirs)
-	require.NoError(t, err)
-	require.True(t, fromIndex)
-	require.Equal(t, want, got)
-}
-
-// A stopped load leaves the fuller index that another load wrote meanwhile.
-func TestTryLoadForDay_StoppedLoadKeepsAFullerIndex(t *testing.T) {
-	dayDir := t.TempDir()
-	createDayDir(t, dayDir, 20, ir.Succeeded)
-	dirs := readDayDir(t, dayDir)
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	ctx = WithReadEach(ctx, func(ctx context.Context, _ int, read func(int) error) error {
-		for i := range 12 {
-			require.NoError(t, read(i))
-		}
-		_, _, err := TryLoadForDay(t.Context(), dayDir, dirs)
-		require.NoError(t, err)
-		stop()
-		return ctx.Err()
-	})
-	_, _, err := TryLoadForDay(ctx, dayDir, dirs)
-	require.ErrorIs(t, err, context.Canceled)
-	idx, err := readIndex(filepath.Join(dayDir, IndexFileName))
-	require.NoError(t, err)
-	require.Len(t, idx.Entries, 20)
 }
