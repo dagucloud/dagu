@@ -5,6 +5,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -26,8 +27,13 @@ func RepairStaleLocalRun(
 	attempt dagrun.Attempt,
 	dag *ir.DAG,
 ) (*ir.DAGRunStatus, bool, error) {
-	// Another repair of the run may be going on, or have ended.
-	defer persis.LockRun(ctx, attempt)()
+	// Another repair of the run may be going on, or have ended. Without the lock
+	// this one could undo it, and a later one can still repair the run.
+	unlock, locked := persis.LockRun(ctx, attempt)
+	defer unlock()
+	if !locked {
+		return nil, false, errors.New("the DAG-run is locked")
+	}
 	fullStatus, err := attempt.ReadStatusUncached(ctx)
 	if err != nil {
 		return nil, false, fmt.Errorf("read full status: %w", err)

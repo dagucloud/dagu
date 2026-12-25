@@ -190,7 +190,7 @@ func (r *DAGRunRepository) stopParked(ctx context.Context, status *ir.DAGRunStat
 
 // ParkAttempt writes the last status of an attempt open for writing. The same
 // write answers the commands in its control log, which can change status. The
-// caller holds the lock of the run.
+// caller has called LockRun.
 func ParkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunStatus) error {
 	log := controlLogOf(attempt)
 	if log == nil {
@@ -211,26 +211,26 @@ func ParkAttempt(ctx context.Context, attempt dagrun.Attempt, status *ir.DAGRunS
 }
 
 // LockRun takes the lock of the run of attempt, which only one can park at a
-// time, and returns the function that releases it. It gives up after a few
-// seconds. A run that is out of time still needs the lock to end, so the end of
-// ctx does not matter.
-func LockRun(ctx context.Context, attempt dagrun.Attempt) func() {
+// time. It returns the function that releases the lock, and reports whether it
+// got the lock: it gives up after a few seconds. A run that is out of time still
+// needs the lock to end, so the end of ctx does not matter.
+func LockRun(ctx context.Context, attempt dagrun.Attempt) (unlock func(), locked bool) {
 	log := controlLogOf(attempt)
 	if log == nil {
-		return func() {}
+		return func() {}, true
 	}
 	lockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), runLockTimeout)
 	defer cancel()
-	unlock, err := log.Lock(lockCtx)
+	release, err := log.Lock(lockCtx)
 	if err != nil {
-		logger.Warn(ctx, "Continuing without the lock of the DAG run", tag.Error(err))
-		return func() {}
+		logger.Warn(ctx, "Failed to take the lock of the DAG run", tag.Error(err))
+		return func() {}, false
 	}
 	return func() {
-		if err := unlock(); err != nil {
+		if err := release(); err != nil {
 			logger.Warn(ctx, "Failed to release the lock of the DAG run", tag.Error(err))
 		}
-	}
+	}, true
 }
 
 // controlLogOf returns the control log of attempt, or nil when it has none.
