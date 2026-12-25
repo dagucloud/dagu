@@ -226,7 +226,7 @@ func TestRecordCurrentStatusWithheldForHandlerSecret(t *testing.T) {
 		plan:         plan,
 		runner:       runtime.New(&runtime.Config{}),
 		statusPusher: pusher,
-		runSecrets:   runctx.NewRunSecrets([]secretref.Ref{reg}, unusedStepSecrets{}),
+		runSecrets:   runctx.NewRunSecrets([]secretref.Ref{reg}, unusedStepSecrets{}, nil),
 	}
 
 	status, err := a.recordCurrentStatus(t.Context(), nil)

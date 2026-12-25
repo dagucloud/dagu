@@ -1587,7 +1587,7 @@ func TestAgentLoop_StepSecrets(t *testing.T) {
 				ch.secrets = ch.secrets[:1]
 				ch.runSecrets = func() *runctx.RunSecrets {
 					return runctx.NewRunSecrets(
-						[]secretref.Ref{{Name: "DEPLOY_TOKEN", Ref: "prod/deploy"}}, fixedStepSecret("deploy-secret"))
+						[]secretref.Ref{{Name: "DEPLOY_TOKEN", Ref: "prod/deploy"}}, fixedStepSecret("deploy-secret"), nil)
 				}
 			}
 
