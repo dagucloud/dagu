@@ -837,21 +837,24 @@ func TestQueryStatusesLivePageLeavesIndexedRunsBeyondIt(t *testing.T) {
 }
 
 // A retried run whose index entry no longer matches disk shows its new
-// attempt at once, in a live page and in a filtered list.
+// attempt at once, in a live page and in a filtered list, and neither keeps
+// its status in the shared cache.
 func TestQueryStatusesShowsARetriedIndexedRun(t *testing.T) {
 	t.Parallel()
 	seed := &oracleSeed{th: setupTestRepository(t)}
+	cache := fileutil.NewCache[*ir.DAGRunStatus]("test", 100, time.Hour)
+	store := NewStore(seed.th.TmpDir, WithHistoryFileCache(cache))
 	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	for i := range 20 {
 		seed.write(t, seededRun{name: "hourly", id: fmt.Sprintf("run-%02d", i), created: base.Add(time.Duration(i) * time.Minute), status: ir.Succeeded}, false)
 	}
 	live := persis.DAGRunStatusQuery{Limit: 5}
-	_, err := seed.th.Backend.QueryStatuses(seed.th.Context, live)
+	_, err := store.QueryStatuses(seed.th.Context, live)
 	require.NoError(t, err)
 	seed.write(t, seededRun{name: "hourly", id: "run-18", created: base.Add(30 * time.Minute), status: ir.Running}, true)
 
 	for _, query := range []persis.DAGRunStatusQuery{live, {Statuses: []ir.Status{ir.Running}}} {
-		page, err := seed.th.Backend.QueryStatuses(seed.th.Context, query)
+		page, err := store.QueryStatuses(seed.th.Context, query)
 		require.NoError(t, err)
 		want := seed.expected(t, query)
 		if query.Limit > 0 {
@@ -862,6 +865,7 @@ func TestQueryStatusesShowsARetriedIndexedRun(t *testing.T) {
 			got = append(got, listKey(status.Name, status.DAGRunID, status.Status, status.AttemptID, status.Labels))
 		}
 		require.Equal(t, want, got)
+		require.Zero(t, cache.Size())
 	}
 }
 
