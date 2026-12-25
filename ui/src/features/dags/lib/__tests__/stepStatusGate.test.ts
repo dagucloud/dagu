@@ -144,7 +144,7 @@ describe('canRetryStep', () => {
     'retries a failed step of a %s unless the server tells why not',
     (_, run, rootRunning) => {
       const p = { runDags: true, rootRunning };
-      const failed = node(NodeStatus.Failed);
+      const failed = { ...node(NodeStatus.Failed), failureId: 'attempt.1' };
       const retryRefusal = 'Later step "report" already used this result.';
 
       expect(canRetryStep(run, failed, p)).toEqual({
@@ -161,6 +161,16 @@ describe('canRetryStep', () => {
       ).toBe(true);
     }
   );
+
+  it('disables the step retry of a running run on an older server', () => {
+    const gate = canRetryStep(
+      { status: Status.Running },
+      node(NodeStatus.Failed),
+      { runDags: true, rootRunning: false }
+    );
+    expect(gate.disabled).toBe(true);
+    expect(gate.reason).toContain('older version');
+  });
 
   it('disables the step retry of a run that cannot be retried', () => {
     const gate = canRetryStep(

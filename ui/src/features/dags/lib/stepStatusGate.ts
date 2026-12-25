@@ -108,10 +108,14 @@ export function canRetryStep(
     };
   }
   if (p.rootRunning || run.status === Status.Running) {
-    const reason =
-      node.status === NodeStatus.Failed
+    let reason: string | undefined =
+      'Only a failed step can be retried while its run is running.';
+    if (node.status === NodeStatus.Failed) {
+      // Only a server that can retry a step of a running run sends failureId.
+      reason = node.failureId
         ? node.retryRefusal
-        : 'Only a failed step can be retried while its run is running.';
+        : 'This server runs an older version of Dagu, so the step can be retried once the run ends.';
+    }
     if (reason) return { ok: true, disabled: true, reason };
   }
   return { ok: true, disabled: false };

@@ -1950,6 +1950,8 @@ export const baseEnglish = {
   'Retry request accepted': 'Retry request accepted',
   'Only a failed step can be retried while its run is running.':
     'Only a failed step can be retried while its run is running.',
+  'This server runs an older version of Dagu, so the step can be retried once the run ends.':
+    'This server runs an older version of Dagu, so the step can be retried once the run ends.',
   'The steps that this failure blocked run after it.':
     'The steps that this failure blocked run after it.',
   'This retry is no longer available. Close this dialog and check the run.':
