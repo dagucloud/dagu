@@ -139,7 +139,13 @@ export default function SandboxesPage(): React.ReactElement {
     content = (
       <SandboxTable namespacesOn={namespacesOn}>
         {hosts.map((host) => (
-          <HostRows key={host.id} host={host} reads={reads} {...rowsProps} />
+          <HostRows
+            key={host.id}
+            host={host}
+            reads={reads}
+            onRetry={() => void reloadHosts()}
+            {...rowsProps}
+          />
         ))}
       </SandboxTable>
     );
@@ -297,13 +303,19 @@ type RowsProps = {
  * The rows of the sandboxes of host, under a row that names the host. They
  * read the sandboxes when they mount and each time reads counts up, and
  * say so when the worker of the host does not answer. A host whose workers
- * are not connected is not asked.
+ * are not connected is not asked. A retry calls onRetry too, which reads the
+ * hosts again: a worker that did not answer may be gone by then.
  */
 function HostRows({
   host,
   reads,
+  onRetry,
   ...props
-}: RowsProps & { host: SandboxHost; reads: number }): React.ReactElement {
+}: RowsProps & {
+  host: SandboxHost;
+  reads: number;
+  onRetry: () => void;
+}): React.ReactElement {
   const { ts } = useI18n();
   const id = hostID(host);
   const list = useQuery(
@@ -334,7 +346,10 @@ function HostRows({
         <HostLoadError
           error={list.error}
           host={host.name}
-          onRetry={() => void mutate()}
+          onRetry={() => {
+            onRetry();
+            void mutate();
+          }}
         />
       </NoteRow>
     );

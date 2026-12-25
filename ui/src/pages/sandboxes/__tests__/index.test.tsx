@@ -546,6 +546,34 @@ describe('SandboxesPage', () => {
     );
   });
 
+  // The server takes a worker that stopped for connected until its
+  // heartbeats are missed for some seconds.
+  it('shows on a retry that a worker that did not answer is gone', async () => {
+    let connected = true;
+    useQueryMock.mockImplementation((path: string, request: unknown) => {
+      const [, rerender] = React.useReducer((count: number) => count + 1, 0);
+      if (path === '/sandboxes/hosts') {
+        const hosts = [SERVER_HOST, host('gpu-1', { connected })];
+        const mutate = async () => {
+          connected = false;
+          rerender();
+        };
+        return { data: { hosts }, mutate };
+      }
+      if (path === '/sandboxes/check') {
+        return { data: { missing: [] }, mutate: vi.fn() };
+      }
+      return JSON.stringify(request).includes('gpu-1')
+        ? { error: { code: 'timeout', message: 'late' }, mutate: vi.fn() }
+        : { data: { sandboxes: [] }, mutate: vi.fn() };
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Not connected');
+    expect(screen.queryByText('gpu-1 did not answer in time.')).toBeNull();
+  });
+
   // The worker may have deleted the sandbox before its answer was lost, so
   // the dialog never sends the request again: the list shows the outcome.
   it('names the host of a deletion, and reports an answer that was lost', async () => {
