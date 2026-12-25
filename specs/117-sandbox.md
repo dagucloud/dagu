@@ -526,9 +526,15 @@ with its own configuration, as this spec says for the host of the server.
   `experimental_sandbox` on and whose host can start a sandbox. A step counts
   also in the body of `foreach`, as a handler, by the `sandbox` of the DAG, and
   in a local DAG of the file, which the run can run in its process. A child DAG
-  run that goes to a worker of its own counts with its own steps. The run of a
-  step with `nodes` on a worker node counts none, since that step runs as
-  without a sandbox.
+  run that goes to a worker of its own, as with `worker_selector`, counts with
+  its own steps. The run of a step with `nodes` on a worker node counts none,
+  since that step runs as without a sandbox.
+- The steps of a child DAG of another file that runs in the process of its
+  parent on a worker, as one without `worker_selector` does, do not count for
+  the parent. The child runs its sandboxed steps when that worker can run a
+  sandbox, and fails otherwise. A DAG that calls such a child gives it a
+  `worker_selector`, or makes it a local DAG of its own file, so that a worker
+  that can run a sandbox runs it.
 - A worker checks its host as it starts. While the host cannot start a
   sandbox, the worker checks it again each minute, takes every other run, and
   takes runs with sandboxed steps from the first check that passes. It logs
