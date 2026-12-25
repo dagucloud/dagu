@@ -398,8 +398,6 @@ func (store *Store) liveArtifactNames(ctx context.Context, shared []persis.DAGRu
 	}
 	live := liveSets{ids: map[string]struct{}{}, suffixes: map[string]struct{}{}}
 	for _, s := range stores {
-		// listRoot would skip a DAG root it cannot stat. Here such a root
-		// fails collectRunIDs instead, since its runs would look orphaned.
 		dirs, err := listDirsSorted(s.baseDir, false, nil)
 		if err != nil {
 			return liveSets{}, fmt.Errorf("failed to list DAG data roots: %w", err)

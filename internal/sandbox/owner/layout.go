@@ -34,6 +34,14 @@ import (
 //	named/<namespace>/<name>/   a named sandbox, where <namespace> is
 //	                            "default" for the default namespace, and
 //	                            the ID of any other
+//	programs/                   copies of the programs that run sandboxes
+//	                            on Linux, which owners run, and no upgrade
+//	                            replaces
+//	    copy.lock               held while a copy is checked or made, and
+//	                            while the copies that no owner runs are
+//	                            removed
+//	    <release>/              the programs of a release of dagu
+//	        use.lock            held shared by each owner that runs them
 //	runs.lock                   held while the folder of a run is made, and
 //	                            while the folders of ended runs are swept
 //	runs/<run>/                 the sandboxes of a DAG run
@@ -72,6 +80,7 @@ const (
 	clisDir       = "clis"
 	imagesDir     = "images"
 	namedDir      = "named"
+	programsDir   = "programs"
 	runsDir       = "runs"
 	runsLockFile  = "runs.lock"
 	trashDir      = "trash"

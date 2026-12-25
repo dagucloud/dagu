@@ -592,8 +592,9 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 		cancelProbe()
 		if err != nil {
 			lastErr = err
-			// A check the stop cut off says nothing about the coordinator.
-			if attemptsStopped(ctx) {
+			// A check that its caller canceled, or that the stop cut off,
+			// says nothing about the coordinator.
+			if errors.Is(ctx.Err(), context.Canceled) || attemptsStopped(ctx) {
 				continue
 			}
 			logger.Warn(ctx, "Failed to check coordinator health",
@@ -614,6 +615,11 @@ func (cli *clientImpl) attemptCall(ctx context.Context, members []serviceregistr
 
 		// Create request
 		if err := callback(ctx, member, client); err != nil {
+			// A call that its caller canceled says nothing about the
+			// coordinator.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return err
+			}
 			logger.Debug(ctx, "Failed to dispatch to coordinator",
 				slog.String("coordinator-id", member.ID),
 				tag.Host(member.Host),

@@ -1018,7 +1018,12 @@ type Task struct {
 	CalledFrom string     `protobuf:"bytes,59,opt,name=called_from,json=calledFrom,proto3" json:"called_from,omitempty"`
 	// Path of source_file in its DAG directory when links on it lead to
 	// source_file, or empty. It names the DAG in the subject of identity tokens.
-	IdentityFile  string `protobuf:"bytes,60,opt,name=identity_file,json=identityFile,proto3" json:"identity_file,omitempty"`
+	IdentityFile string `protobuf:"bytes,60,opt,name=identity_file,json=identityFile,proto3" json:"identity_file,omitempty"`
+	// Name of the namespace that namespace addresses, which a coordinator sets
+	// on each task that it hands to a worker. The worker's sandboxes of the run
+	// take it, and the worker runs no sandboxed step of another namespace's
+	// task without it.
+	NamespaceName string `protobuf:"bytes,61,opt,name=namespace_name,json=namespaceName,proto3" json:"namespace_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1454,6 +1459,13 @@ func (x *Task) GetIdentityFile() string {
 	return ""
 }
 
+func (x *Task) GetNamespaceName() string {
+	if x != nil {
+		return x.NamespaceName
+	}
+	return ""
+}
+
 func (x *Task) SetOperation(v Operation) {
 	x.Operation = v
 }
@@ -1686,6 +1698,10 @@ func (x *Task) SetIdentityFile(v string) {
 	x.IdentityFile = v
 }
 
+func (x *Task) SetNamespaceName(v string) {
+	x.NamespaceName = v
+}
+
 func (x *Task) HasPreviousStatus() bool {
 	if x == nil {
 		return false
@@ -1834,6 +1850,11 @@ type Task_builder struct {
 	// Path of source_file in its DAG directory when links on it lead to
 	// source_file, or empty. It names the DAG in the subject of identity tokens.
 	IdentityFile string
+	// Name of the namespace that namespace addresses, which a coordinator sets
+	// on each task that it hands to a worker. The worker's sandboxes of the run
+	// take it, and the worker runs no sandboxed step of another namespace's
+	// task without it.
+	NamespaceName string
 }
 
 func (b0 Task_builder) Build() *Task {
@@ -1898,6 +1919,7 @@ func (b0 Task_builder) Build() *Task {
 	x.Calls = b.Calls
 	x.CalledFrom = b.CalledFrom
 	x.IdentityFile = b.IdentityFile
+	x.NamespaceName = b.NamespaceName
 	return m0
 }
 
@@ -16371,7 +16393,7 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x0fDispatchRequest\x12(\n" +
 	"\x04task\x18\x01 \x01(\v2\x14.coordinator.v1.TaskR\x04task\x12>\n" +
 	"\x1badmission_reservation_token\x18\x02 \x01(\tR\x19admissionReservationToken\"\x12\n" +
-	"\x10DispatchResponse\"\xf1\x13\n" +
+	"\x10DispatchResponse\"\x98\x14\n" +
 	"\x04Task\x127\n" +
 	"\toperation\x18\x06 \x01(\x0e2\x19.coordinator.v1.OperationR\toperation\x12)\n" +
 	"\x11root_dag_run_name\x18\x01 \x01(\tR\x0erootDagRunName\x12%\n" +
@@ -16447,7 +16469,8 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x05calls\x18: \x03(\v2\x17.coordinator.v1.DAGCallR\x05calls\x12\x1f\n" +
 	"\vcalled_from\x18; \x01(\tR\n" +
 	"calledFrom\x12#\n" +
-	"\ridentity_file\x18< \x01(\tR\fidentityFile\x1aA\n" +
+	"\ridentity_file\x18< \x01(\tR\fidentityFile\x12%\n" +
+	"\x0enamespace_name\x18= \x01(\tR\rnamespaceName\x1aA\n" +
 	"\x13WorkerSelectorEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x18\n" +

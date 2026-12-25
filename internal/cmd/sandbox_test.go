@@ -132,6 +132,54 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 	assert.Equal(t, before, folders(), "a shell makes no sandbox in a namespace that does not exist")
 }
 
+// TestSandboxWorkerNamespace checks that on the host of a worker, whose
+// registry holds no namespace of the server, ls, stop, and rm reach the
+// sandboxes of a namespace whose runs on the worker made them by its name, and
+// do not call it deleted. A name of more than one such namespace, as a
+// namespace created again under the name of a deleted one has, reaches none,
+// and their IDs do.
+func TestSandboxWorkerNamespace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no sandbox exists on Windows, which moves no folder with a locked file in it")
+	}
+	t.Parallel()
+	h := newSandboxesHome(t, true)
+	dagu := func(args ...string) (string, error) {
+		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox()}, args...)
+		return stdout, err
+	}
+	ops := owner.Namespace{ID: "0b6f8f53-6f0e-4c34-9d43-8d5b1c1c6b6e", Name: "ops", Remote: true}
+	box := makeSandbox(t, h, ops, "dev")
+
+	stdout, err := dagu("sandbox", "ls")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ops"}, namespacesOf(t, stdout))
+	stdout, err = dagu("sandbox", "ls", "--json")
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"namespace": "ops", "name": "dev", "state": "stopped", "image": "alpine", "digest": "", "kept": false, "uses": []}]`, stdout)
+	stdout, err = dagu("sandbox", "ls", "--namespace", "ops")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ops"}, namespacesOf(t, stdout))
+	stdout, err = dagu("sandbox", "stop", "--namespace", "ops", "dev")
+	require.NoError(t, err)
+	assert.Equal(t, "Stopped sandbox dev of namespace ops.\n", stdout)
+	stdout, err = dagu("sandbox", "rm", "--namespace", "ops", "dev")
+	require.NoError(t, err)
+	assert.Equal(t, "Deleted sandbox dev of namespace ops.\n", stdout)
+	assert.NoDirExists(t, box)
+
+	old := owner.Namespace{ID: "5d1c0d39-1d0e-4d8c-8f3e-0f4c7c1f9a21", Name: "web", Remote: true}
+	current := owner.Namespace{ID: "9a7f3b9e-55c4-4f0e-a3f8-2c8d6d1b4e70", Name: "web", Remote: true}
+	oldBox, currentBox := makeSandbox(t, h, old, "dev"), makeSandbox(t, h, current, "dev")
+	_, err = dagu("sandbox", "rm", "--namespace", "web", "dev")
+	require.ErrorContains(t, err, `namespace "web", which --namespace names, is the name of more than one namespace`)
+	assert.DirExists(t, oldBox)
+	_, err = dagu("sandbox", "rm", "--namespace", old.ID, "dev")
+	require.NoError(t, err)
+	assert.NoDirExists(t, oldBox)
+	assert.DirExists(t, currentBox)
+}
+
 // namespacesOf returns the column NAMESPACE of the table that ls printed.
 func namespacesOf(t *testing.T, table string) []string {
 	t.Helper()
@@ -196,7 +244,7 @@ func makeSandbox(t *testing.T, h namespacesHome, ns owner.Namespace, name string
 	t.Helper()
 	box := filepath.Join(h.home, "data", "sandboxes", "named", ns.ID, name)
 	require.NoError(t, os.MkdirAll(box, 0o700))
-	record := fmt.Sprintf(`{"settings":{"image":"alpine"},"namespace":%q}`, ns.Name)
+	record := fmt.Sprintf(`{"settings":{"image":"alpine"},"namespace":%q,"remoteNamespace":%t}`, ns.Name, ns.Remote)
 	require.NoError(t, os.WriteFile(filepath.Join(box, "settings.json"), []byte(record), 0o600))
 	return box
 }

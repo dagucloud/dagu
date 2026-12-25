@@ -157,8 +157,10 @@ jobs:
 
       # The app ships the dagu that the release carries, signed as the
       # release signed it, with the notices that it carries; on macOS the
-      # two architectures make one binary. Paths stay relative: Git's tar
-      # on Windows reads "D:" as a host.
+      # two architectures make one binary, and the programs of sandboxes of
+      # the arm64 one, whose digests it pins, go beside it, unless the
+      # release is older than they are. Paths stay relative: Git's tar on
+      # Windows reads "D:" as a host.
       - name: Download the published dagu
         env:
           GH_TOKEN: ${{ github.token }}
@@ -179,6 +181,10 @@ jobs:
             lipo -create -output "$dir/dagu" "$dir/darwin_arm64/dagu" "$dir/darwin_amd64/dagu"
             # The universal dagu holds both, so their notices must agree.
             cmp "$dir/darwin_arm64/THIRD-PARTY-NOTICES.txt" "$dir/darwin_amd64/THIRD-PARTY-NOTICES.txt"
+            if tar -tzf "$dir/dagu_${VERSION}_darwin_arm64.tar.gz" dagu-sandbox >/dev/null 2>&1; then
+              tar -xzf "$dir/dagu_${VERSION}_darwin_arm64.tar.gz" -C "$dir/darwin_arm64" dagu-sandbox
+              echo "DAGU_SANDBOX_PROGRAMS=$PWD/$dir/darwin_arm64/dagu-sandbox" >> "$GITHUB_ENV"
+            fi
           else
             cp "$dir/$PLATFORM/$executable" "$dir/$executable"
           fi
@@ -272,7 +278,7 @@ jobs:
       - name: Check the signature
         if: runner.os == 'macOS'
         working-directory: desktop
-        run: sh packaging/macos/check-signature.sh src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg "$TEAM_ID"
+        run: sh packaging/macos/check-signature.sh src-tauri/target/"$TARGET"/release/bundle/dmg/*.dmg "$TEAM_ID" "${DAGU_SANDBOX_PROGRAMS:-}"
 
       # A broken or missing signature would ship the warning that signing is
       # meant to remove, so refuse to publish one.

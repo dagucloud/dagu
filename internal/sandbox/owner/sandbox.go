@@ -78,6 +78,10 @@ type Namespace struct {
 	// Name is the name of the namespace, which the record of a named
 	// sandbox keeps for people to read.
 	Name string `json:"name"`
+	// Remote is set for the namespace of a run on a worker that the
+	// registry of the host does not hold, so that the host does not take it
+	// for a deleted one.
+	Remote bool `json:"remote,omitempty"`
 }
 
 // NamespaceOf returns the namespace of the sandboxes of the registered
@@ -145,7 +149,7 @@ func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 
 // open opens the sandbox of req, for a shell with shell.
 func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, error) {
-	k, err := newKind()
+	k, err := newKind(host.Dir)
 	if err != nil {
 		return nil, err
 	}
@@ -384,10 +388,10 @@ func EndRun(ctx context.Context, host Host, ns Namespace, run ir.DAGRunRef, atte
 	})
 }
 
-// Check returns what this host lacks to start a sandbox, and how to add
-// it, or nil.
-func Check() error {
-	k, err := newKind()
+// Check returns what host lacks to start a sandbox, and how to add it, or
+// nil.
+func Check(host Host) error {
+	k, err := newKind(host.Dir)
 	if err != nil {
 		return err
 	}

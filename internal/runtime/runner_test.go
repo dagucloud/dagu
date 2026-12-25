@@ -5021,13 +5021,13 @@ func TestRerunJoin(t *testing.T) {
 			ctx := runtime.NewContext(r.Context, dag, r.cfg.DAGRunID, "")
 			done := make(chan error, 1)
 			go func() { done <- r.runner.Run(ctx, plan, nil) }()
+			join := plan.GetNodeByName("D")
 			var id string
+			// B shows its failure shortly before the steps that it blocks do.
 			require.Eventually(t, func() bool {
 				id = failureOf(plan, "B")
-				return id != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning
+				return id != "" && plan.GetNodeByName("C").Status() == ir.NodeRunning && join.Status() == tc.before
 			}, 5*time.Second, 10*time.Millisecond)
-			join := plan.GetNodeByName("D")
-			require.Equal(t, tc.before, join.Status())
 			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "fixed"), nil, 0600))
 			require.Empty(t, r.rerun(ctx, plan, "B", id).Reason)
 			require.Eventually(t, func() bool {

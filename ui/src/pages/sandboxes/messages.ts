@@ -50,6 +50,8 @@ export const sandboxMessages = defineMessages({
       'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:',
+    'The sandbox is on the host of the worker {worker}. On that host, run:':
+      'The sandbox is on the host of the worker {worker}. On that host, run:',
     'The web terminal is off. On the host of this server, run:':
       'The web terminal is off. On the host of this server, run:',
     'Set {setting} on the server to open the shell here.':
@@ -121,6 +123,8 @@ export const sandboxMessages = defineMessages({
       '留空则使用默认镜像，其中包含 Node.js、Python、git 和 C 编译器。',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'Web 终端只在此服务器上打开 shell，而不是在 {node} 上。请在 {node} 的主机上运行：',
+    'The sandbox is on the host of the worker {worker}. On that host, run:':
+      '沙箱位于 Worker {worker} 的主机上。请在该主机上运行：',
     'The web terminal is off. On the host of this server, run:':
       'Web 终端已关闭。请在此服务器的主机上运行：',
     'Set {setting} on the server to open the shell here.':
@@ -194,6 +198,8 @@ export const sandboxMessages = defineMessages({
       '空欄にすると既定のイメージを使います。Node.js、Python、git、C コンパイラが入っています。',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'Web ターミナルは {node} ではなく、このサーバーでシェルを開きます。{node} のホストで次を実行してください：',
+    'The sandbox is on the host of the worker {worker}. On that host, run:':
+      'サンドボックスはワーカー {worker} のホストにあります。そのホストで次を実行してください：',
     'The web terminal is off. On the host of this server, run:':
       'Web ターミナルはオフです。このサーバーのホストで次を実行してください：',
     'Set {setting} on the server to open the shell here.':
@@ -268,6 +274,8 @@ export const sandboxMessages = defineMessages({
       'Leer lassen für das Standard-Image mit Node.js, Python, git und einem C-Compiler.',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'Das Web-Terminal öffnet Shells auf diesem Server, nicht auf {node}. Führen Sie auf dem Host von {node} aus:',
+    'The sandbox is on the host of the worker {worker}. On that host, run:':
+      'Die Sandbox liegt auf dem Host des Workers {worker}. Führen Sie auf diesem Host aus:',
     'The web terminal is off. On the host of this server, run:':
       'Das Web-Terminal ist aus. Führen Sie auf dem Host dieses Servers aus:',
     'Set {setting} on the server to open the shell here.':
@@ -341,6 +349,8 @@ export const sandboxMessages = defineMessages({
       'Laissez vide pour l’image par défaut, avec Node.js, Python, git et un compilateur C.',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'Le terminal web ouvre des shells sur ce serveur, pas sur {node}. Sur l’hôte de {node}, exécutez\u00a0:',
+    'The sandbox is on the host of the worker {worker}. On that host, run:':
+      'Le bac à sable se trouve sur l’hôte du Worker {worker}. Sur cet hôte, exécutez\u00a0:',
     'The web terminal is off. On the host of this server, run:':
       'Le terminal web est désactivé. Sur l’hôte de ce serveur, exécutez\u00a0:',
     'Set {setting} on the server to open the shell here.':

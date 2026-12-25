@@ -234,12 +234,21 @@ func AnswerCommands(status *ir.DAGRunStatus, commands []Command, now time.Time) 
 			answer.Verdict, answer.Reason = ir.CommandRefused, RefusedUnsupported
 		case status.Status.IsSuccess():
 			answer.Verdict, answer.Reason = ir.CommandRefused, RefusedEnded
-		case status.Status == ir.Waiting:
-			AbortWaiting(status, stringutil.FormatTime(now))
-		case StopEndsParked(status):
-			status.Status = ir.Aborted
+		default:
+			StopParked(status, now)
 		}
 		status.Answers = AddAnswer(status.Answers, answer)
+	}
+}
+
+// StopParked applies a stop at now to status, a parked run. A run that the stop
+// changes, as StopEndsParked reports, ends aborted. Any other stays as it is.
+func StopParked(status *ir.DAGRunStatus, now time.Time) {
+	switch {
+	case status.Status == ir.Waiting:
+		AbortWaiting(status, stringutil.FormatTime(now))
+	case StopEndsParked(status):
+		status.Status = ir.Aborted
 	}
 }
 
