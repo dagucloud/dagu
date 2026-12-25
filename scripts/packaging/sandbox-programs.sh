@@ -6,7 +6,7 @@
 # executable of each target (Spec 117, "Hosts"), in
 # <out>/<target>/dagu-sandbox with their third-party notices, and the flags
 # of the linker that pin their digests in that executable, in
-# <out>/<target>/ldflags. .goreleaser.yaml and the Dockerfiles take both.
+# <out>/<target>/ldflags. .goreleaser.yaml takes both.
 #
 #   sandbox-programs.sh <out> <target>...
 #

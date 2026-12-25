@@ -11,14 +11,10 @@ on:
     paths:
       - Dockerfile
       - Dockerfile.alpine
-      - scripts/packaging/image-dagu.sh
-      - scripts/packaging/sandbox-programs.sh
-      - internal/sandbox/gvisor/programs.go
       - go.mod
       - go.sum
       - .github/workflows/image-security.yaml
       - .github/workflows/docker.yaml
-      - .trivyignore.yaml
       - scripts/ci/install-trivy.sh
   push:
     branches:
@@ -26,14 +22,10 @@ on:
     paths:
       - Dockerfile
       - Dockerfile.alpine
-      - scripts/packaging/image-dagu.sh
-      - scripts/packaging/sandbox-programs.sh
-      - internal/sandbox/gvisor/programs.go
       - go.mod
       - go.sum
       - .github/workflows/image-security.yaml
       - .github/workflows/docker.yaml
-      - .trivyignore.yaml
       - scripts/ci/install-trivy.sh
   workflow_dispatch:
   schedule:
@@ -95,7 +87,6 @@ jobs:
           ignore-unfixed: true
           vuln-type: os,library
           severity: HIGH,CRITICAL
-          trivyignores: .trivyignore.yaml
 
   scan-go-vulnerabilities:
     name: govulncheck
