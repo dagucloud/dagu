@@ -73,6 +73,8 @@ func (s *Service) decide(ctx context.Context, target Target, act action, newComm
 	case errors.Is(err, dagrun.ErrCommandPending):
 		s.audit(ctx, target, act, false)
 		return Result{}, ErrPending
+	case errors.Is(err, dagrun.ErrCommandUnsupported) && run.Owner != nil && run.ownerOnWorker():
+		return Result{}, dagrun.DecisionRefusal(errHoldWorker)
 	case errors.Is(err, dagrun.ErrCommandUnsupported) && run.Owner != nil:
 		return Result{}, act.notWaiting(rootRun, ir.Running)
 	case errors.Is(err, dagrun.ErrCommandUnsupported):
@@ -175,7 +177,7 @@ func (s *Service) findDecidable(ctx context.Context, target Target, act action) 
 	if i < 0 {
 		return run, fmt.Errorf("%w: step %s in DAG-run %s", ErrStepNotFound, target.Step, run.Status.DAGRunID)
 	}
-	if run, err = s.withOwner(ctx, run); err == nil && run.Owner != nil && run.Owner.Status.Status.IsTerminal() {
+	if run, err = s.withOwner(ctx, run, act.needsHost); err == nil && run.Owner != nil && run.Owner.Status.Status.IsTerminal() {
 		if !act.outlivesRoot {
 			return run, act.notWaiting(rootRun, run.Owner.Status.Status)
 		}

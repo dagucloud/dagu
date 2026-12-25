@@ -296,7 +296,7 @@ type Agent struct {
 	// subWorkflowRunnerFactory creates a runner for child workflows.
 	subWorkflowRunnerFactory SubWorkflowRunnerFactory
 	// commands is Options.Commands.
-	commands CommandSource
+	commands Commands
 
 	// logWriterFactory is used to create log writers for step output.
 	// When nil, logs are written to local filesystem.
@@ -436,9 +436,17 @@ type SubWorkflowRunnerFactory func(ctx context.Context) (runtimeexec.SubWorkflow
 // Returns nil, nil when the remote source does not have the DAG.
 type RemoteDAGLoader func(ctx context.Context, name string) (*ir.DAG, error)
 
-// CommandSource passes the commands for the attempt with attemptKey to take, which does
-// not block, until stop is called.
-type CommandSource func(ctx context.Context, attemptKey string, take func(context.Context, []dagrun.Command)) (stop func())
+// Commands connects a run on a worker with its coordinator, which gets the commands
+// for the run and stores its child runs.
+type Commands interface {
+	// Receive passes the commands for the attempt with attemptKey to take, which does
+	// not block, until stop is called.
+	Receive(ctx context.Context, attemptKey string, take func(context.Context, []dagrun.Command)) (stop func())
+	// ChildRefusal is rerun.ChildRefusal for cmd, a command of the DAG-run dagRunID.
+	ChildRefusal(ctx context.Context, dagRunID string, cmd dagrun.Command) (reason, blocker string, err error)
+	// ChangeChild is rerun.ChangeChild for cmd.
+	ChangeChild(ctx context.Context, dagRunID string, cmd dagrun.Command) (goesOn bool, reason string, err error)
+}
 
 // Options is the configuration for the Agent.
 type Options struct {
@@ -494,9 +502,9 @@ type Options struct {
 	StatusPusher StatusPusher
 	// SubWorkflowRunnerFactory creates a runner for child workflows.
 	SubWorkflowRunnerFactory SubWorkflowRunnerFactory
-	// Commands passes on the commands for the run from its coordinator. When nil, the
-	// run reads its control log.
-	Commands CommandSource
+	// Commands is set for a run on a worker. When nil, the run reads its control log
+	// and changes its child runs itself.
+	Commands Commands
 	// LogWriterFactory is used to create log writers for step output.
 	// When nil, logs are written to local filesystem.
 	LogWriterFactory runctx.LogWriterFactory
@@ -1047,7 +1055,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		return a.abortStartup(ctx, attempt)
 	}
 	if a.commands != nil {
-		defer a.commands(ctx, a.Status(ctx).AttemptKey, a.receiveCommands)()
+		defer a.commands.Receive(ctx, a.Status(ctx).AttemptKey, a.receiveCommands)()
 	}
 
 	// Create a new environment for the dag-run.
@@ -3018,6 +3026,14 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 			return rerun.ChangeChild(ctx, cmd, readChild(ctx), func(status *ir.DAGRunStatus, mutate func(*ir.DAGRunStatus) error) (bool, error) {
 				return a.dagRunMgr.ChangeSubDAGRun(ctx, a.rootDAGRun, status, mutate)
 			})
+		}
+		if a.commands != nil {
+			cfg.ChildRefusal = func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error) {
+				return a.commands.ChildRefusal(ctx, a.dagRunID, cmd)
+			}
+			cfg.ChangeChild = func(ctx context.Context, cmd dagrun.Command) (goesOn bool, reason string, err error) {
+				return a.commands.ChangeChild(ctx, a.dagRunID, cmd)
+			}
 		}
 		cfg.Decide = transform.Decide
 		cfg.CheckAttemptStop = func(ctx context.Context) (bool, error) {

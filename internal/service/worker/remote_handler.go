@@ -915,6 +915,9 @@ func (h *remoteTaskHandler) executeDAGRun(
 		return child, nil
 	})
 
+	commands := remoteCommands{client: h.coordinatorClient, owner: run.owner, caller: &coordinatorv1.CallerAttempt{
+		WorkerId: h.workerID, AttemptKey: task.AttemptKey, AttemptId: attemptID, ClaimToken: task.ClaimToken,
+	}}
 	subWorkflowRunnerFactory := coordinator.NewSubWorkflowRunnerFactory(coordinator.SubWorkflowRunnerConfig{
 		Dispatcher:         h.runClient(),
 		DAGRunMgr:          h.dagRunMgr,
@@ -940,7 +943,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		DAGRunArtifactDir:  h.namespaceDir(h.config.Paths.ArtifactDir),
 		EnqueueStoresFor:   refuseWorkerEnqueue,
 		ChildStatus:        h.childStatus(run, attemptID),
-		Commands:           onCommands,
+		Commands:           commands,
 	})
 
 	skillFiles, removeSkillFiles := h.skillFiles(run.owner, coordinator.WorkerAttempt{
@@ -993,7 +996,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		BoundNode:                task.BoundNode,
 		ServiceRegistry:          h.serviceRegistry,
 		SubWorkflowRunnerFactory: subWorkflowRunnerFactory,
-		Commands:                 onCommands,
+		Commands:                 commands,
 		RemoteDAGLoader:          remoteDAGLoader,
 		RootDAGRun:               run.root,
 		PeerConfig:               h.peerConfig,

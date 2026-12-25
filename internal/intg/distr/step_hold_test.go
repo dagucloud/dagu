@@ -334,23 +334,13 @@ steps:
 			answers := 5
 			if tc.review != "" {
 				answers += 2
-				owner := f.coord.DAGRunMgr.WithWorkerBell(func(ctx context.Context, run *ir.DAGRunStatus, op string) error {
-					return coordinator.RingRun(ctx, f.coordinatorClient, run, op)
-				})
-				steps := &chatstep.Service{DAGRunRepository: f.coord.DAGRunRepository, ProcRepository: f.coord.ProcRepository, Owner: &owner}
-				review := func(outcome dagrun.Outcome) {
-					t.Helper()
-					target := chatstep.Target{Root: run.DAGRun(), SubDAGRunID: childID, Step: "review"}
-					_, err := steps.Decide(f.coord.Context, target, dagrun.Decision{Outcome: outcome}, chatstep.Actor{Name: "alice"})
-					require.NoError(t, err)
-				}
 				waitForStep("review", is(ir.NodeWaiting))
-				review(dagrun.OutcomePushedBack)
+				f.decideReview(run.DAGRun(), childID, dagrun.OutcomePushedBack)
 				reviewed := waitForStep("review", func(node *ir.Node) bool {
 					return node.Status == ir.NodeWaiting && node.ApprovalIteration == 1
 				})
 				require.NotEqual(t, retried, attemptOfChecks(reviewed))
-				review(dagrun.OutcomeApproved)
+				f.decideReview(run.DAGRun(), childID, dagrun.OutcomeApproved)
 			}
 			touch("open")
 			waitForStep("verify", is(ir.NodeOnHold))
@@ -369,6 +359,152 @@ steps:
 			child := readDistributedSubAttemptStatus(t, f, run.DAGRun(), childID)
 			require.Equal(t, started.AttemptID, child.AttemptID)
 			require.Len(t, child.Answers, answers)
+		})
+	}
+}
+
+// decideReview decides the gate of the step review of a child run as the server does.
+func (f *testFixture) decideReview(root ir.DAGRunRef, childID string, outcome dagrun.Outcome) {
+	f.t.Helper()
+	owner := f.coord.DAGRunMgr.WithWorkerBell(func(ctx context.Context, run *ir.DAGRunStatus, op string) error {
+		return coordinator.RingRun(ctx, f.coordinatorClient, run, op)
+	})
+	steps := &chatstep.Service{DAGRunRepository: f.coord.DAGRunRepository, ProcRepository: f.coord.ProcRepository, Owner: &owner}
+	target := chatstep.Target{Root: root, SubDAGRunID: childID, Step: "review"}
+	_, err := steps.Decide(f.coord.Context, target, dagrun.Decision{Outcome: outcome}, chatstep.Actor{Name: "alice"})
+	require.NoError(f.t, err)
+}
+
+// A child run that waits, while the root run goes on, takes a hold, a chat message, an
+// approval, the end of the chat, and a release when it or a run above it is on a worker.
+// It continues in a new attempt, and the step that calls it takes its end. Only a child
+// run in the process of its caller can have an approval gate.
+func TestContinueWaitingChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell gates")
+	}
+	parallelUnlessWindows(t)
+
+	claude := buildFakeClaude(t)
+	const onWorker = "worker_selector: {type: test-worker}"
+	for name, tc := range map[string]struct {
+		root, middle, leaf string
+		nested             bool
+	}{
+		"InCallerProcess": {root: onWorker},
+		"Dispatched":      {root: onWorker, leaf: onWorker},
+		"LocalRoot":       {leaf: onWorker},
+		"Nested":          {root: onWorker, middle: onWorker, nested: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parallelUnlessWindows(t)
+			dir := t.TempDir()
+			defer func() { require.NoError(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0o600)) }()
+			called := "service"
+			if tc.nested {
+				called = "stage"
+			}
+			f := newTestFixture(t, fmt.Sprintf(`
+type: graph
+%[2]s
+steps:
+  - id: build
+    run: while [ ! -f %[1]s/go ]; do sleep 0.05; done
+  - id: call
+    action: dag.run
+    with:
+      dag: %[3]s
+  - id: notify
+    depends: call
+    run: "true"
+`, test.PosixQuote(dir), tc.root, called), withLabels(map[string]string{"type": "test-worker"}), withIsolatedWorker(), withCoordinatorEnabled(), withLogPersistence())
+			defer f.cleanup()
+			f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "stage", []byte(tc.middle+`
+steps:
+  - id: call
+    action: dag.run
+    with:
+      dag: service
+`))
+			review, gated := "", tc.leaf == ""
+			if gated {
+				review = `
+    approval: {}`
+			}
+			f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "service", fmt.Appendf(nil, `
+type: graph
+%[4]s
+env:
+  - PATH=%[2]s:${PATH}
+  - CLAUDE_CONFIG_DIR=%[3]s
+steps:
+  - id: plan
+    action: harness.run
+    with:
+      provider: claude
+      prompt: Propose a plan.
+      chat: true
+  - id: review
+    run: "true"%[5]s
+  - id: deploy
+    depends: [plan, review]
+    run: echo deploy >> %[1]s/runs
+`, test.PosixQuote(dir), claude, t.TempDir(), tc.leaf, review))
+
+			require.NoError(t, f.enqueue())
+			f.waitForQueued()
+			f.startScheduler(90 * time.Second)
+			run := f.waitForStatus(ir.Running, 20*time.Second)
+			// waitForStep returns the child run runID of root once it has status and its
+			// step is as want tells.
+			waitForStep := func(runID string, status ir.Status, step string, want func(*ir.Node) bool) (stored *ir.DAGRunStatus) {
+				t.Helper()
+				require.Eventually(t, func() bool {
+					attempt, err := f.coord.DAGRunRepository.FindAttempt(f.coord.Context, run.DAGRun())
+					if runID != run.DAGRunID {
+						attempt, err = f.coord.DAGRunRepository.FindSubAttempt(f.coord.Context, run.DAGRun(), runID)
+					}
+					if err != nil {
+						return false
+					}
+					stored, err = attempt.ReadStatus(f.coord.Context)
+					return err == nil && stored.Status == status && want(requireNodeByID(t, *stored, step))
+				}, distrTestTimeout(20*time.Second), 50*time.Millisecond, step)
+				return stored
+			}
+			is := func(status ir.NodeStatus) func(*ir.Node) bool {
+				return func(node *ir.Node) bool { return node.Status == status }
+			}
+			calls := func(node *ir.Node) bool { return len(node.SubRuns) > 0 }
+			childID := waitForStep(run.DAGRunID, ir.Running, "call", calls).Nodes[1].SubRuns[0].DAGRunID
+			if tc.nested {
+				childID = waitForStep(childID, ir.Waiting, "call", calls).Nodes[0].SubRuns[0].DAGRunID
+			}
+			inChild := "--sub-run-id=" + childID
+
+			first := waitForStep(childID, ir.Waiting, "plan", is(ir.NodeWaiting))
+			require.Equal(t, "worker-1", first.WorkerID)
+			f.runStepCommand(cmd.Hold(), run.DAGRunID, "deploy", inChild)
+			f.runChatCommand("send", run.DAGRunID, inChild, "Ship it.")
+			second := waitForStep(childID, ir.Waiting, "plan", func(node *ir.Node) bool {
+				return strings.Contains(f.runChatCommand("show", run.DAGRunID, inChild), `"result":"reply 2"`)
+			})
+			require.NotEqual(t, first.AttemptID, second.AttemptID)
+			answers := 4
+			if gated {
+				answers++
+				f.decideReview(run.DAGRun(), childID, dagrun.OutcomeApproved)
+			}
+			f.runChatCommand("end", run.DAGRunID, inChild)
+			waitForStep(childID, ir.Waiting, "deploy", is(ir.NodeOnHold))
+			f.runStepCommand(cmd.Release(), run.DAGRunID, "deploy", inChild)
+			waitForStep(childID, ir.Succeeded, "deploy", is(ir.NodeSucceeded))
+			owner := waitForStep(run.DAGRunID, ir.Running, "notify", is(ir.NodeSucceeded))
+			require.Equal(t, run.AttemptID, owner.AttemptID)
+			require.Len(t, owner.Answers, answers)
+			data, err := os.ReadFile(filepath.Join(dir, "runs"))
+			require.NoError(t, err)
+			require.Equal(t, "deploy\n", string(data))
 		})
 	}
 }
