@@ -177,6 +177,20 @@ service CoordinatorService {
   // WatchScreens streams the screens of workers that share theirs, for the
   // server. A slow reader gets the latest of each screen, not every frame.
   rpc WatchScreens (WatchScreensRequest) returns (stream ScreenFrame);
+
+  // CallSandbox carries a call of the server to the named sandboxes of the
+  // host of a worker (Spec 117, "Workers"). Its first message is the call.
+  // The coordinator hands the call to the worker in the answer of a
+  // heartbeat, and then joins this stream to the AnswerSandbox of the
+  // worker, whose messages it passes on both ways, the join first. A call
+  // that the worker did not take within 5 seconds ends with
+  // DEADLINE_EXCEEDED.
+  rpc CallSandbox (stream SandboxRequest) returns (stream SandboxReply);
+
+  // AnswerSandbox is the side of the worker of a call that a heartbeat
+  // handed it. Its first message is the join; the first that it gets is
+  // the action.
+  rpc AnswerSandbox (stream SandboxReply) returns (stream SandboxRequest);
 }
 
 // Request message for polling a task.
@@ -430,6 +444,7 @@ message WorkerInfo {
   // namespace's own DAGs.
   bool default_namespace_only = 17;
   bool shares_screen = 18; // As HeartbeatRequest.shares_screen
+  SandboxHost sandbox_host = 19; // As HeartbeatRequest.sandbox_host
 }
 
 // How a worker's heartbeat reaches the coordinator.
@@ -469,6 +484,21 @@ message HeartbeatRequest {
   reserved 11;
   reserved "sandbox_mode";
   bool shares_screen = 12; // The worker sends its screen when asked to
+  // The named sandboxes of the host of the worker, which it manages when the
+  // server asks; unset by a worker that does not.
+  SandboxHost sandbox_host = 13;
+}
+
+// SandboxHost is the folder of the named sandboxes of the host of a worker.
+message SandboxHost {
+  // The ID of the folder, which every process that shares it reports, also
+  // after a restart.
+  string id = 1;
+  // What people know the host by: the worker ID that was set, or the name
+  // of the machine.
+  string name = 2;
+  // The host passed its check, so that the worker runs sandboxed steps.
+  bool ready = 3;
 }
 
 // A reading of the resources of the machine a worker runs on, or of its
@@ -509,6 +539,18 @@ message HeartbeatResponse {
   repeated CancelledRun cancelled_runs = 1;
   bool namespaces = 2; // As PollResponse.namespaces
   ScreenWatch screen_watch = 3; // Set while someone watches the worker's screen
+  // The calls of CallSandbox that wait for the worker, for a worker that
+  // reports a sandbox host.
+  repeated SandboxTicket sandbox_calls = 4;
+}
+
+// SandboxTicket asks a worker to answer a call of CallSandbox, with
+// AnswerSandbox to the coordinator that holds the call.
+message SandboxTicket {
+  string call_id = 1;
+  string owner_coordinator_id = 2;
+  string owner_coordinator_host = 3;
+  int32 owner_coordinator_port = 4;
 }
 
 // ScreenWatch asks a worker for its screen.
@@ -538,6 +580,154 @@ message SendScreenResponse {
 message WatchScreensRequest {
   repeated string worker_ids = 1;
   int32 width = 2; // As ScreenWatch.width
+}
+
+// SandboxRequest is a message of the server to a worker about the named
+// sandboxes of its host.
+message SandboxRequest {
+  oneof kind {
+    // The first message, which the coordinator keeps: the call that waits
+    // for its worker.
+    SandboxCall call = 1;
+    // What the worker does, which the server sends once the worker took the
+    // call, and so never once the server gave up waiting.
+    SandboxAction action = 2;
+    SandboxShellStart start = 3;     // Starts the shell once its sandbox opened
+    bytes input = 4;                 // Input of the shell, within the credit of the worker
+    SandboxTerminalSize resize = 5;  // The new size of the terminal of the shell
+    SandboxSignal signal = 6;        // A signal for the shell
+  }
+}
+
+// SandboxSignal is a signal that the web terminal sends its shell.
+enum SandboxSignal {
+  SANDBOX_SIGNAL_UNSPECIFIED = 0;
+  SANDBOX_SIGNAL_HANGUP = 1;  // SIGHUP: the terminal closed
+  SANDBOX_SIGNAL_KILL = 2;    // SIGKILL
+}
+
+message SandboxCall {
+  string id = 1;         // The same on each coordinator that holds the call
+  string worker_id = 2;  // The worker that answers
+}
+
+// SandboxAction is what the server asks of the sandboxes of a worker.
+message SandboxAction {
+  SandboxOperation operation = 1;
+  // The namespace and the name of the sandbox, for stop, delete, and shell.
+  SandboxNamespace namespace = 2;
+  string name = 3;
+  string image = 4;      // The image of a sandbox that a shell makes; empty for the default
+}
+
+enum SandboxOperation {
+  SANDBOX_OPERATION_UNSPECIFIED = 0;
+  SANDBOX_OPERATION_LIST = 1;    // Answered with list
+  SANDBOX_OPERATION_CHECK = 2;   // Answered with check
+  SANDBOX_OPERATION_STOP = 3;    // Answered with done
+  SANDBOX_OPERATION_DELETE = 4;  // Answered with done
+  // Opens the sandbox, makes it when there is none, and runs a shell in it
+  // until it exits or the call ends.
+  SANDBOX_OPERATION_SHELL = 5;
+}
+
+// SandboxNamespace is the namespace of a named sandbox, by the ID with
+// which the server registered it.
+message SandboxNamespace {
+  string id = 1;  // Empty for the default namespace
+  string name = 2;
+  // Set in a list for a namespace that came with a run on the worker, and
+  // that the registry of the host of the worker does not hold.
+  bool remote = 3;
+}
+
+message SandboxShellStart {
+  SandboxTerminalSize size = 1;
+  repeated string variables = 2;  // NAME=value, added to those of the shell
+}
+
+message SandboxTerminalSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+// SandboxReply is a message of a worker to the server about the named
+// sandboxes of its host. An error, done, list, check, and exit end a call.
+message SandboxReply {
+  oneof kind {
+    SandboxJoin join = 1;       // The first message: the worker took the call
+    SandboxError error = 2;
+    SandboxDone done = 3;       // A stop or a deletion succeeded
+    SandboxList list = 4;
+    SandboxCheck check = 5;
+    bytes note = 6;             // A line of what the shell or the open of its sandbox does
+    SandboxDone opened = 7;     // The sandbox of the shell opened
+    SandboxDone started = 8;    // The shell started
+    bytes output = 9;           // Output of the shell
+    uint32 credit = 10;         // Bytes of input that the server may send more
+    SandboxExit exit = 11;      // The shell exited
+  }
+}
+
+message SandboxJoin {
+  string worker_id = 1;
+  string call_id = 2;
+}
+
+message SandboxDone {
+}
+
+message SandboxError {
+  SandboxErrorKind kind = 1;
+  string message = 2;
+}
+
+enum SandboxErrorKind {
+  SANDBOX_ERROR_KIND_UNSPECIFIED = 0;
+  SANDBOX_ERROR_KIND_IN_USE = 1;     // A step or a shell uses the sandbox, or waits for it
+  SANDBOX_ERROR_KIND_NOT_FOUND = 2;  // The namespace has no sandbox of the name
+}
+
+message SandboxList {
+  repeated SandboxInfo sandboxes = 1;
+}
+
+// SandboxInfo describes a named sandbox, as dagu sandbox ls does.
+message SandboxInfo {
+  SandboxNamespace namespace = 1;
+  string name = 2;
+  bool running = 3;
+  string image = 4;
+  string digest = 5;
+  int64 size = 6;       // Bytes, as measured last; 0 before the first measure
+  int64 last_used = 7;  // Unix milliseconds; 0 before the first use
+  bool kept = 8;        // A person opened a shell in it
+  repeated SandboxUse uses = 9;
+}
+
+// SandboxUse is a step that uses a sandbox now.
+message SandboxUse {
+  string dag_name = 1;
+  string dag_run_name = 2;  // The root DAG run of the run of the step
+  string dag_run_id = 3;
+  string step_name = 4;
+}
+
+message SandboxCheck {
+  repeated SandboxNeed needs = 1;  // What the host lacks; empty when it can run a sandbox
+}
+
+message SandboxNeed {
+  string what = 1;
+  string fix = 2;  // Empty when nothing on the host adds it
+}
+
+// SandboxExit tells how a shell ended, as guest.ExitError does.
+message SandboxExit {
+  int32 code = 1;           // -1 when a signal killed it
+  string signal = 2;        // The name of that signal, such as SIGKILL
+  int32 signal_number = 3;  // Its number in Linux
+  string limit = 4;         // The limit of the sandbox at which Dagu killed it, or empty
 }
 
 message AckTaskClaimRequest {

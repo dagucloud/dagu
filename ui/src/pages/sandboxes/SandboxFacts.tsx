@@ -58,6 +58,36 @@ export function DeletedNamespaceBadge(): React.ReactElement {
   );
 }
 
+/**
+ * Marks the namespace of a sandbox of the host of a worker that only the
+ * namespace registry of that host holds.
+ */
+export function HostNamespaceBadge(): React.ReactElement {
+  const { ts } = useI18n();
+  return (
+    <Badge
+      variant="outline"
+      size="sm"
+      title={ts(
+        'Only the host of the worker has this namespace, not this server. A run that the host started itself made the sandbox.'
+      )}
+    >
+      {ts('Host only')}
+    </Badge>
+  );
+}
+
+/** The badge of the namespace of sandbox, if it is not of the server. */
+export function NamespaceBadge({
+  sandbox,
+}: {
+  sandbox: Sandbox;
+}): React.ReactElement | null {
+  if (sandbox.deletedNamespaceId) return <DeletedNamespaceBadge />;
+  if (sandbox.hostNamespaceId) return <HostNamespaceBadge />;
+  return null;
+}
+
 /** The steps that use the sandbox now, each linked to its run. */
 export function SandboxUses({
   sandbox,

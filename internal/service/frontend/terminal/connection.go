@@ -592,11 +592,11 @@ func (c *Connection) logConnectionStart(auditSvc *audit.Service) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), auditTimeout)
 	defer cancel()
-	var namespace, sandbox, image string
-	if c.sandbox != nil {
-		namespace, sandbox, image = c.sandbox.namespace.Name, c.sandbox.name, c.sandbox.image
+	var sandbox *audit.TerminalSandbox
+	if t := c.sandbox; t != nil {
+		sandbox = &audit.TerminalSandbox{Namespace: t.namespace.Name, Name: t.name, Image: t.image, Host: t.host, Worker: t.worker}
 	}
-	_ = auditSvc.LogTerminalConnectionStart(ctx, c.User.ID, c.User.Username, c.ID, c.IPAddress, namespace, sandbox, image)
+	_ = auditSvc.LogTerminalConnectionStart(ctx, c.User.ID, c.User.Username, c.ID, c.IPAddress, sandbox)
 }
 
 func (c *Connection) logConnectionEnd(auditSvc *audit.Service, reason terminalEndReason) {

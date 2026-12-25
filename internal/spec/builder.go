@@ -117,7 +117,6 @@ const (
 	buildFlagSkipSkillRead  // A skills list gives names only; no folder is read
 	buildFlagGivenSkills    // A skills list takes buildOpts.Skills; no folder is read
 	buildFlagNoSchemaFetch  // A params schema that a path or URL names is not read
-	buildFlagAcceptSandbox  // The key sandbox is read whatever experimental_sandbox
 )
 
 // buildOpts is used to control the behavior of the builder.

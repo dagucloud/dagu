@@ -60,6 +60,9 @@ type Worker struct {
 	sandboxRecheck  time.Duration
 	sandboxes       context.Context
 	enableSandboxes context.CancelFunc
+	// sandboxCalls answers the calls of the server to the named sandboxes
+	// of the host; nil for a worker that does not manage them.
+	sandboxCalls *sandboxAnswerer
 
 	// For tracking poller states and heartbeats
 	pollersMu    sync.Mutex
@@ -256,12 +259,18 @@ func (w *Worker) namespacesEnabled() bool {
 }
 
 // checkSandboxes reports whether the host can start a sandbox, and lets the
-// worker take sandboxed steps when it can. A check hashes the sandbox
-// programs, and on Linux starts one, so no poll or heartbeat runs it. A host
-// that cannot is logged with what it lacks.
+// worker take sandboxed steps when it can. A check reads the sandbox
+// programs, and on Linux starts runsc, so no poll or heartbeat runs it. A
+// host that cannot is no fault of a worker whose DAGs use no sandbox, so it
+// logs one line of information that points to "dagu sandbox check". The
+// error of the check, with the commands that fix it, goes to debug: that
+// command runs in another process, which can pass where the worker fails,
+// as under a service manager that forbids user namespaces.
 func (w *Worker) checkSandboxes(ctx context.Context) bool {
 	if err := w.sandboxCheck(); err != nil {
-		logger.Warn(ctx, "The host of this worker cannot start a sandbox, so the worker takes no DAG run with a sandboxed step until it can",
+		logger.Info(ctx, `The host of this worker cannot run sandboxes, so the worker takes only DAG runs without sandboxed steps; "dagu sandbox check" on this host tells what it lacks`,
+			tag.WorkerID(w.id))
+		logger.Debug(ctx, "The sandbox check of this worker failed",
 			tag.WorkerID(w.id), tag.Error(err))
 		return false
 	}
@@ -410,6 +419,15 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	if recheckSandboxes {
 		wg.Go(func() {
 			w.recheckSandboxes(internalCtx)
+		})
+	}
+	if w.sandboxCalls != nil {
+		// The worker answers as long as its heartbeats report its host:
+		// while Stop waits for the runs too.
+		w.sandboxCalls.start(internalCtx)
+		wg.Go(func() {
+			<-internalCtx.Done()
+			w.sandboxCalls.stop()
 		})
 	}
 	// Wait for all goroutines to complete, then signal done
@@ -1170,6 +1188,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		Namespaces:          w.namespacesEnabled(),
 		SharesScreen:        w.screen != nil,
 	}
+	if w.sandboxCalls != nil {
+		req.SandboxHost = w.sandboxCalls.hostReport(w.sandboxes.Err() != nil)
+	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)
 	if err != nil {
@@ -1182,6 +1203,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 	}
 	if resp != nil && w.screen != nil {
 		w.screen.answer(ctx, resp.ScreenWatch)
+	}
+	if resp != nil && w.sandboxCalls != nil {
+		w.sandboxCalls.answer(resp.SandboxCalls)
 	}
 
 	return nil

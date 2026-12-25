@@ -121,6 +121,13 @@ const NAMESPACE_RESOURCE_PAGE =
  */
 export const DELETED_NAMESPACE_PARAM = 'deletedNamespace';
 
+/**
+ * The query parameter of the page of a sandbox of the host of a worker in a
+ * namespace that only the namespace registry of that host holds, which names
+ * that namespace by its ID.
+ */
+export const HOST_NAMESPACE_PARAM = 'hostNamespace';
+
 // The list page of each kind of resource page.
 const RESOURCE_LISTS: Record<string, string> = {
   dags: '/dags',
@@ -144,7 +151,7 @@ const ALL_ITEMS_VIEW = 'all';
  * Whether the page at pathname and search shows one resource of a namespace,
  * so that its address names the namespace. A list page that shows a saved
  * view does: the view is its namespace's. A page of a resource of a deleted
- * namespace does not.
+ * namespace, or of one that only the host of a worker holds, does not.
  */
 export function showsNamespaceResource(
   pathname: string,
@@ -152,7 +159,9 @@ export function showsNamespaceResource(
 ): boolean {
   const query = new URLSearchParams(search);
   if (NAMESPACE_RESOURCE_PAGE.test(pathname)) {
-    return !query.has(DELETED_NAMESPACE_PARAM);
+    return (
+      !query.has(DELETED_NAMESPACE_PARAM) && !query.has(HOST_NAMESPACE_PARAM)
+    );
   }
   if (!SAVED_VIEW_LIST_PAGE.test(pathname)) return false;
   const view = query.get('view')?.trim() ?? '';

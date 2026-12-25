@@ -1,0 +1,170 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package convert
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/opencontainers/go-digest"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
+)
+
+// SandboxNamespaceToProto converts the namespace of a named sandbox to the
+// wire shape.
+func SandboxNamespaceToProto(ns owner.Namespace) *coordinatorv1.SandboxNamespace {
+	return &coordinatorv1.SandboxNamespace{Id: ns.ID, Name: ns.Name, Remote: ns.Remote}
+}
+
+// ProtoToSandboxNamespace converts the namespace of a named sandbox to the
+// domain shape.
+func ProtoToSandboxNamespace(ns *coordinatorv1.SandboxNamespace) owner.Namespace {
+	return owner.Namespace{ID: ns.GetId(), Name: ns.GetName(), Remote: ns.GetRemote()}
+}
+
+// SandboxInfoToProto converts a named sandbox to the wire shape.
+func SandboxInfoToProto(info owner.Info) *coordinatorv1.SandboxInfo {
+	out := &coordinatorv1.SandboxInfo{
+		Namespace: SandboxNamespaceToProto(info.Namespace),
+		Name:      info.Name,
+		Running:   info.State == owner.StateRunning,
+		Image:     info.Image,
+		Digest:    info.Digest.String(),
+		Size:      info.Size,
+		Kept:      info.Kept,
+	}
+	if !info.LastUsed.IsZero() {
+		out.LastUsed = info.LastUsed.UnixMilli()
+	}
+	for _, use := range info.Uses {
+		out.Uses = append(out.Uses, &coordinatorv1.SandboxUse{
+			DagName: use.DAG, DagRunName: use.Run.Name, DagRunId: use.Run.ID, StepName: use.Step,
+		})
+	}
+	return out
+}
+
+// ProtoToSandboxInfo converts a named sandbox to the domain shape.
+func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
+	out := owner.Info{
+		Namespace: ProtoToSandboxNamespace(info.GetNamespace()),
+		Name:      info.GetName(),
+		State:     owner.StateStopped,
+		Image:     info.GetImage(),
+		Digest:    digest.Digest(info.GetDigest()),
+		Size:      info.GetSize(),
+		Kept:      info.GetKept(),
+	}
+	if info.GetRunning() {
+		out.State = owner.StateRunning
+	}
+	if info.GetLastUsed() != 0 {
+		out.LastUsed = time.UnixMilli(info.GetLastUsed())
+	}
+	for _, use := range info.GetUses() {
+		out.Uses = append(out.Uses, owner.Use{
+			DAG: use.GetDagName(), Run: ir.DAGRunRef{Name: use.GetDagRunName(), ID: use.GetDagRunId()}, Step: use.GetStepName(),
+		})
+	}
+	return out
+}
+
+// SandboxErrorToProto converts an error of the named sandboxes of a host to
+// the wire shape, with its kind and its text.
+func SandboxErrorToProto(err error) *coordinatorv1.SandboxError {
+	out := &coordinatorv1.SandboxError{Message: strings.ToValidUTF8(err.Error(), "\uFFFD")}
+	switch {
+	case errors.Is(err, owner.ErrInUse):
+		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_IN_USE
+	case errors.Is(err, owner.ErrNotFound):
+		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_NOT_FOUND
+	}
+	return out
+}
+
+// ProtoToSandboxError converts an error of the named sandboxes of a host to
+// the domain shape: an error with the text of the host, which wraps
+// owner.ErrInUse or owner.ErrNotFound for those kinds.
+func ProtoToSandboxError(e *coordinatorv1.SandboxError) error {
+	out := &sandboxError{message: e.GetMessage()}
+	switch e.GetKind() {
+	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_IN_USE:
+		out.kind = owner.ErrInUse
+	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_NOT_FOUND:
+		out.kind = owner.ErrNotFound
+	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_UNSPECIFIED:
+		// Any other error of the host wraps no kind.
+	}
+	return out
+}
+
+// sandboxError is an error of the named sandboxes of another host.
+type sandboxError struct {
+	kind    error
+	message string
+}
+
+func (e *sandboxError) Error() string { return e.message }
+
+func (e *sandboxError) Unwrap() error { return e.kind }
+
+// SandboxExitToProto converts the end of a shell, which Wait of guest.Cmd
+// returned as nil or a *guest.ExitError, to the wire shape.
+func SandboxExitToProto(exit *guest.ExitError) *coordinatorv1.SandboxExit {
+	if exit == nil {
+		return &coordinatorv1.SandboxExit{}
+	}
+	return &coordinatorv1.SandboxExit{
+		Code:         int32(exit.Code), //nolint:gosec // An exit code fits.
+		Signal:       exit.Signal,
+		SignalNumber: int32(exit.SignalNumber), //nolint:gosec // So does a signal number.
+		Limit:        exit.Limit,
+	}
+}
+
+// ProtoToSandboxExit converts the end of a shell to what Wait of guest.Cmd
+// returns: nil, or a *guest.ExitError.
+func ProtoToSandboxExit(exit *coordinatorv1.SandboxExit) error {
+	if exit.GetCode() == 0 && exit.GetSignal() == "" {
+		return nil
+	}
+	return &guest.ExitError{
+		Code:         int(exit.GetCode()),
+		Signal:       exit.GetSignal(),
+		SignalNumber: int(exit.GetSignalNumber()),
+		Limit:        exit.GetLimit(),
+	}
+}
+
+// SandboxCheckToProto converts what a host lacks to start a sandbox to the
+// wire shape: nothing for nil.
+func SandboxCheckToProto(lacks *sandbox.HostError) *coordinatorv1.SandboxCheck {
+	out := &coordinatorv1.SandboxCheck{}
+	if lacks == nil {
+		return out
+	}
+	for _, need := range lacks.Missing {
+		out.Needs = append(out.Needs, &coordinatorv1.SandboxNeed{What: need.What, Fix: need.Fix})
+	}
+	return out
+}
+
+// ProtoToSandboxCheck converts what a host lacks to start a sandbox to what
+// a check returns: nil when it lacks nothing, or a *sandbox.HostError.
+func ProtoToSandboxCheck(check *coordinatorv1.SandboxCheck) error {
+	if len(check.GetNeeds()) == 0 {
+		return nil
+	}
+	lacks := &sandbox.HostError{}
+	for _, need := range check.GetNeeds() {
+		lacks.Missing = append(lacks.Missing, sandbox.Need{What: need.GetWhat(), Fix: need.GetFix()})
+	}
+	return lacks
+}
