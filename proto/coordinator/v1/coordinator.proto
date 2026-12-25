@@ -336,9 +336,10 @@ message Task {
   // Path of source_file in its DAG directory when links on it lead to
   // source_file, or empty. It names the DAG in the subject of identity tokens.
   string identity_file = 60;
-  // Name of the namespace that namespace addresses, set by a coordinator on
-  // each task that it hands to a worker. The worker's sandboxes of the run take it,
-  // and it runs no sandboxed step of another namespace's task without it.
+  // Name of the namespace that namespace addresses, which a coordinator sets
+  // on each task that it hands to a worker. The worker's sandboxes of the run
+  // take it, and the worker runs no sandboxed step of another namespace's
+  // task without it.
   string namespace_name = 61;
 }
 

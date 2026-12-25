@@ -49,8 +49,8 @@ const (
 var (
 	errOff = errors.New("sandboxed steps need experimental_sandbox in the configuration of this host")
 	// errNoNamespace fails a sandboxed step of a run on a worker whose
-	// coordinator named no namespace of the run, as one of an older release.
-	errNoNamespace = errors.New("the coordinator did not name the namespace of this run on a worker, so its sandboxed steps do not run: upgrade the coordinator")
+	// coordinator did not name the namespace of the run.
+	errNoNamespace = errors.New("the coordinator did not name the namespace of this run, which a sandboxed step on a worker needs: upgrade the coordinator")
 )
 
 // Sandbox is the sandbox of one attempt of a step.
@@ -509,12 +509,11 @@ func EndRun(ctx context.Context) error {
 // namespaceKey carries the namespace of the sandboxes of a run on a worker.
 type namespaceKey struct{}
 
-// WithNamespace returns ctx whose run on a worker, and the child runs that it
-// runs in the process of the worker, have their sandboxes in the namespace
-// with the ID id, empty for the default one, and the name name. A worker
-// knows no namespace of the server, so the coordinator names it. The ID alone
-// decides which sandboxes those are; another namespace without a name has
-// none.
+// WithNamespace returns ctx for a DAG run on a worker, and the child runs
+// that it runs in the process of the worker: their named sandboxes belong
+// to the namespace that the coordinator gave with the run, by its ID id,
+// empty for the default namespace, and are recorded under its name name.
+// The registry of the worker's host need not hold that namespace.
 func WithNamespace(ctx context.Context, id, name string) context.Context {
 	ns := owner.Namespace{ID: id, Name: name, Remote: true}
 	if id == "" {
@@ -550,17 +549,19 @@ func HostOf(cfg *config.Config) owner.Host {
 }
 
 // namespaceOf returns the namespace of the sandboxes of the run of ctx: the
-// one of WithNamespace, or else that of the run on this host, the default one
-// with namespaces off. A run on a worker without one has no sandbox, since
-// the namespace of the worker's own runs is not that of the run.
+// one of WithNamespace, or else that of the run on this host, the default
+// one with namespaces off. A run on a worker without the namespace of
+// WithNamespace, or without its name, which a coordinator of an older
+// release does not give, gets errNoNamespace: the namespace of the worker's
+// own runs is not that of the run.
 func namespaceOf(ctx context.Context) (owner.Namespace, error) {
 	ns, given := ctx.Value(namespaceKey{}).(owner.Namespace)
 	rCtx := runtime.GetDAGContext(ctx)
 	switch {
-	case given && ns.Name == "", !given && dispatch.IsRemoteWorkerID(rCtx.WorkerID):
-		return owner.Namespace{}, errNoNamespace
-	case given:
+	case given && ns.Name != "":
 		return ns, nil
+	case given, dispatch.IsRemoteWorkerID(rCtx.WorkerID):
+		return owner.Namespace{}, errNoNamespace
 	}
 	return owner.Namespace{ID: rCtx.NamespaceID, Name: cmp.Or(rCtx.Namespace, namespace.DefaultName)}, nil
 }
