@@ -60,6 +60,9 @@ type Worker struct {
 	sandboxRecheck  time.Duration
 	sandboxes       context.Context
 	enableSandboxes context.CancelFunc
+	// sandboxCalls answers the calls of the server to the named sandboxes
+	// of the host; nil for a worker that does not manage them.
+	sandboxCalls *sandboxAnswerer
 
 	// For tracking poller states and heartbeats
 	pollersMu    sync.Mutex
@@ -410,6 +413,15 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	if recheckSandboxes {
 		wg.Go(func() {
 			w.recheckSandboxes(internalCtx)
+		})
+	}
+	if w.sandboxCalls != nil {
+		// The worker answers as long as its heartbeats report its host:
+		// while Stop waits for the runs too.
+		w.sandboxCalls.start(internalCtx)
+		wg.Go(func() {
+			<-internalCtx.Done()
+			w.sandboxCalls.stop()
 		})
 	}
 	// Wait for all goroutines to complete, then signal done
@@ -1170,6 +1182,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		Namespaces:          w.namespacesEnabled(),
 		SharesScreen:        w.screen != nil,
 	}
+	if w.sandboxCalls != nil {
+		req.SandboxHost = w.sandboxCalls.hostReport(w.sandboxes.Err() != nil)
+	}
 
 	resp, err := w.coordinatorCli.Heartbeat(ctx, req)
 	if err != nil {
@@ -1182,6 +1197,9 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 	}
 	if resp != nil && w.screen != nil {
 		w.screen.answer(ctx, resp.ScreenWatch)
+	}
+	if resp != nil && w.sandboxCalls != nil {
+		w.sandboxCalls.answer(resp.SandboxCalls)
 	}
 
 	return nil

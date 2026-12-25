@@ -37,6 +37,7 @@ const useQueryMock = useQuery as unknown as ReturnType<typeof vi.fn>;
 const useClientMock = useClient as unknown as ReturnType<typeof vi.fn>;
 
 type Sandbox = components['schemas']['Sandbox'];
+type SandboxHost = components['schemas']['SandboxHost'];
 type SandboxHostNeed = components['schemas']['SandboxHostNeed'];
 
 function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
@@ -75,6 +76,50 @@ function answer(
   });
   return mutateList;
 }
+
+// The hosts that the server lists: its own, and those of workers, with the
+// sandboxes of each by ID, or the error of the read of them. missing is
+// what the host of the server lacks, and workersError why the hosts of
+// some workers are missing.
+function answerHosts(
+  hosts: SandboxHost[],
+  lists: Record<string, Sandbox[] | { code: string; message: string }>,
+  missing: SandboxHostNeed[] = [],
+  workersError?: string
+) {
+  const mutate = vi.fn();
+  useQueryMock.mockImplementation(
+    (
+      path: string,
+      request: { params: { query: { host?: string } } } | null
+    ) => {
+      if (path === '/sandboxes/hosts') {
+        return { data: { hosts, workersError }, mutate };
+      }
+      if (path === '/sandboxes/check') return { data: { missing }, mutate };
+      if (request === null) return { mutate };
+      const read = lists[request.params.query.host ?? 'server'];
+      return Array.isArray(read)
+        ? { data: { sandboxes: read }, mutate }
+        : { error: read, mutate };
+    }
+  );
+  return mutate;
+}
+
+function host(id: string, overrides: Partial<SandboxHost> = {}): SandboxHost {
+  return {
+    id,
+    name: id,
+    server: false,
+    ready: true,
+    connected: true,
+    workers: [`${id}@100`],
+    ...overrides,
+  };
+}
+
+const SERVER_HOST = host('server', { server: true, ready: undefined });
 
 // The client of the New sandbox dialog, which reads the sandboxes again
 // before it makes one.
@@ -454,5 +499,218 @@ describe('SandboxesPage', () => {
     expect(
       within(dialog).getByText(`dagu sandbox shell --image 'it'\\''s; id' NAME`)
     ).toBeVisible();
+  });
+
+  // A worker that does not answer, or is not connected, hides neither the
+  // sandboxes of the server nor those of the other workers, and a host that
+  // is not connected is not asked.
+  it('lists the sandboxes of each host, and says which did not answer', () => {
+    answerHosts(
+      [
+        SERVER_HOST,
+        host('gpu-1'),
+        host('slow-1'),
+        host('off-1', { connected: false }),
+      ],
+      {
+        server: [sandbox('dev')],
+        'gpu-1': [sandbox('train', { state: SandboxState.running })],
+        'slow-1': { code: 'timeout', message: 'the worker did not answer' },
+      }
+    );
+    renderPage();
+
+    const groups = screen.getAllByRole('rowgroup').slice(1);
+    expect(groups).toHaveLength(4);
+    const [server, gpu, slow, off] = groups as HTMLElement[];
+    within(server!).getByText('This server');
+    expect(within(server!).getByRole('link', { name: 'dev' })).toHaveAttribute(
+      'href',
+      '/sandboxes/dev?remoteNode=local'
+    );
+    within(gpu!).getByText('gpu-1@100');
+    expect(within(gpu!).getByRole('link', { name: 'train' })).toHaveAttribute(
+      'href',
+      '/sandboxes/train?remoteNode=local&host=gpu-1'
+    );
+    expect(within(slow!).getByRole('alert')).toHaveTextContent(
+      'slow-1 did not answer in time.'
+    );
+    within(slow!).getByRole('button', { name: 'Try again' });
+    within(off!).getByText('Not connected');
+    within(off!).getByText('No worker of this host is connected.');
+    expect(useQueryMock).not.toHaveBeenCalledWith(
+      '/sandboxes',
+      { params: { query: { remoteNode: 'local', host: 'off-1' } } },
+      expect.anything()
+    );
+  });
+
+  // The server takes a worker that stopped for connected until its
+  // heartbeats are missed for some seconds.
+  it('shows on a retry that a worker that did not answer is gone', async () => {
+    let connected = true;
+    useQueryMock.mockImplementation((path: string, request: unknown) => {
+      const [, rerender] = React.useReducer((count: number) => count + 1, 0);
+      if (path === '/sandboxes/hosts') {
+        const hosts = [SERVER_HOST, host('gpu-1', { connected })];
+        const mutate = async () => {
+          connected = false;
+          rerender();
+        };
+        return { data: { hosts }, mutate };
+      }
+      if (path === '/sandboxes/check') {
+        return { data: { missing: [] }, mutate: vi.fn() };
+      }
+      return JSON.stringify(request).includes('gpu-1')
+        ? { error: { code: 'timeout', message: 'late' }, mutate: vi.fn() }
+        : { data: { sandboxes: [] }, mutate: vi.fn() };
+    });
+    renderPage();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Not connected');
+    expect(screen.queryByText('gpu-1 did not answer in time.')).toBeNull();
+  });
+
+  // The worker may have deleted the sandbox before its answer was lost, so
+  // the dialog never sends the request again: the list shows the outcome.
+  it('names the host of a deletion, and reports an answer that was lost', async () => {
+    const mutate = answerHosts([SERVER_HOST, host('gpu-1')], {
+      server: [],
+      'gpu-1': [sandbox('train')],
+    });
+    const DELETE = vi.fn().mockResolvedValue({
+      error: { code: 'bad_gateway', message: 'the answer was lost' },
+    });
+    useClientMock.mockReturnValue({ DELETE, POST: vi.fn() });
+    renderPage();
+
+    await openActions('train');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete sandbox train' });
+    within(dialog).getByText('It is on the host gpu-1.');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The answer of the worker was lost, so whether it happened is unknown.'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    ).toBeDisabled();
+    expect(DELETE).toHaveBeenCalledOnce();
+    expect(DELETE).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}', {
+      params: {
+        path: { namespace: 'default', name: 'train' },
+        query: { remoteNode: 'local', host: 'gpu-1' },
+      },
+    });
+    expect(mutate).toHaveBeenCalled();
+  });
+
+  // The hosts of the workers that a coordinator holds are missing while it
+  // does not answer, and the page says so.
+  it('says that the hosts of some workers are missing, and reads them again', async () => {
+    const mutate = answerHosts(
+      [SERVER_HOST, host('gpu-1')],
+      { server: [], 'gpu-1': [] },
+      [],
+      'a coordinator did not list its workers'
+    );
+    renderPage();
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent(
+      'The hosts of some workers are missing: a coordinator did not list its workers'
+    );
+    mutate.mockClear();
+    await userEvent.click(
+      within(alert).getByRole('button', { name: 'Try again' })
+    );
+    expect(mutate).toHaveBeenCalledOnce();
+  });
+
+  // Deletes the sandbox train of the host gpu-1, to which the server
+  // answers with error and status, and returns the dialog.
+  async function deleteOnWorker(error: unknown, status: number) {
+    answerHosts([SERVER_HOST, host('gpu-1')], {
+      server: [],
+      'gpu-1': [sandbox('train')],
+    });
+    const DELETE = vi.fn().mockResolvedValue({ error, response: { status } });
+    useClientMock.mockReturnValue({ DELETE, POST: vi.fn() });
+    renderPage();
+
+    await openActions('train');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete sandbox train' });
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    );
+    return dialog;
+  }
+
+  // A worker that did not take the request did nothing, so the person can
+  // send it again.
+  it('says that nothing changed when no worker of the host took the action', async () => {
+    const dialog = await deleteOnWorker(
+      { code: 'timeout', message: 'gpu-1 did not take the call' },
+      504
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Nothing changed on the host: gpu-1 did not take the call'
+    );
+    expect(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    ).toBeEnabled();
+  });
+
+  // A proxy in front of the server answers 504 also after it passed the
+  // request on, so only the answer of Dagu tells that nothing changed.
+  it('does not say that nothing changed for a 504 of a proxy', async () => {
+    const dialog = await deleteOnWorker(
+      '<html><body>504 Gateway Time-out</body></html>',
+      504
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      /^The request failed\.$/
+    );
+  });
+
+  // The server that cannot run a sandbox is no default for a new one.
+  it('makes a new sandbox on a host that can run it', async () => {
+    answerHosts(
+      [SERVER_HOST, host('off-1', { connected: false }), host('gpu-1')],
+      { server: [], 'gpu-1': [] },
+      [{ what: 'KVM' }]
+    );
+    serveList([]);
+    renderPage();
+
+    within(
+      screen.getByRole('region', {
+        name: 'The host server cannot run a sandbox',
+      })
+    ).getByText('KVM');
+    await userEvent.click(screen.getByRole('button', { name: 'New sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: 'New sandbox' });
+    expect(
+      within(dialog).getByRole('combobox', { name: 'Host' })
+    ).toHaveTextContent('gpu-1');
+    await userEvent.type(within(dialog).getByLabelText('Name'), 'build');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Create' })
+    );
+
+    expect(
+      await screen.findByRole('status', { name: 'location' })
+    ).toHaveTextContent(
+      '/sandboxes/build?remoteNode=local&host=gpu-1 {"createSandbox":{"image":""}}'
+    );
   });
 });

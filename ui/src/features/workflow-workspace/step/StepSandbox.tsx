@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { Box } from 'lucide-react';
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { NodeStatus, SandboxLimit, type components } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useConfig } from '@/contexts/ConfigContext';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { I18nTemplate } from '@/i18n/I18nTemplate';
@@ -14,6 +15,7 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { isHarnessStep } from '@/lib/harness-step';
 import { useShellAccess } from '@/pages/sandboxes/access';
 import { CopyableBlock } from '@/pages/sandboxes/CopyableBlock';
+import { hostID, useSandboxHosts } from '@/pages/sandboxes/hosts';
 import { sandboxPath } from '@/pages/sandboxes/paths';
 import { ShellCommand, shellCommand } from '@/pages/sandboxes/ShellCommand';
 import type { ApiNode } from '../contracts';
@@ -134,10 +136,13 @@ function RefusedList({ refused }: { refused: string[] }) {
 }
 
 /**
- * Links to the page of the sandbox on the node of the run, whose terminal
- * signs the CLI in. A run of a remote node, or of a worker, has its sandbox
- * on the host of that node or worker, where the command of the shell opens
- * it instead, and makes it from the image of the step if it is gone.
+ * Links to the page of the sandbox on the node of the run, or on the host
+ * of its worker, whose terminal signs the CLI in. A run of a remote node
+ * has its sandbox on the host of that node, where the command of the shell
+ * opens it instead, and makes it from the image of the step if it is gone;
+ * so has a run of a worker that is not connected, or that does not manage
+ * the sandboxes of its host, as one of an older release, and any run of a
+ * worker while the pages of sandboxes are off.
  */
 function SandboxSignIn({
   name,
@@ -149,24 +154,27 @@ function SandboxSignIn({
   workerId?: string;
 }) {
   const { ts } = useI18n();
+  const { sandboxEnabled } = useConfig();
   const remoteNode = useRemoteNode();
   const namespace = useRequestNamespace();
   const shell = useShellAccess(remoteNode, namespace);
   if (shell === null) return null;
   if (workerId && workerId !== LOCAL_WORKER) {
+    const command = (
+      <WorkerShellCommand
+        worker={workerId}
+        command={shellCommand(name, namespace, image)}
+      />
+    );
+    if (shell !== 'open' || sandboxEnabled !== true) return command;
     return (
-      <div className="space-y-1.5 pt-1 text-sm">
-        <p className="text-muted-foreground">
-          <I18nTemplate
-            text="The sandbox is on the host of the worker {worker}. On that host, run:"
-            values={{ worker: <code className="text-xs">{workerId}</code> }}
-          />
-        </p>
-        <CopyableBlock
-          text={shellCommand(name, namespace, image)}
-          label={ts('Copy the command')}
-        />
-      </div>
+      <WorkerSandboxLink
+        worker={workerId}
+        remoteNode={remoteNode}
+        name={name}
+        namespace={namespace}
+        fallback={command}
+      />
     );
   }
   if (shell === 'remote') {
@@ -186,9 +194,79 @@ function SandboxSignIn({
         <Link
           to={sandboxPath({
             remoteNode,
+            host: '',
             name,
             namespace,
             deletedNamespaceId: '',
+            hostNamespaceId: '',
+          })}
+        >
+          <Box aria-hidden="true" />
+          {ts('Open the sandbox to sign in')}
+        </Link>
+      </Button>
+    </div>
+  );
+}
+
+/** The command that opens the sandbox on the host of the worker worker. */
+function WorkerShellCommand({
+  worker,
+  command,
+}: {
+  worker: string;
+  command: string;
+}) {
+  const { ts } = useI18n();
+  return (
+    <div className="space-y-1.5 pt-1 text-sm">
+      <p className="text-muted-foreground">
+        <I18nTemplate
+          text="The sandbox is on the host of the worker {worker}. On that host, run:"
+          values={{ worker: <code className="text-xs">{worker}</code> }}
+        />
+      </p>
+      <CopyableBlock text={command} label={ts('Copy the command')} />
+    </div>
+  );
+}
+
+/**
+ * Links to the page of the sandbox on the host of the worker worker, while
+ * the worker is connected and manages the sandboxes of its host, or else
+ * shows fallback. It shows nothing while it reads the hosts.
+ */
+function WorkerSandboxLink({
+  worker,
+  remoteNode,
+  name,
+  namespace,
+  fallback,
+}: {
+  worker: string;
+  remoteNode: string;
+  name: string;
+  namespace: string;
+  fallback: ReactNode;
+}) {
+  const { ts } = useI18n();
+  const { hosts, loading } = useSandboxHosts(remoteNode);
+  if (loading) return null;
+  const host = hosts.find(
+    (item) => item.connected && item.workers.includes(worker)
+  );
+  if (!host) return fallback;
+  return (
+    <div className="pt-1">
+      <Button asChild variant="outline" size="xs">
+        <Link
+          to={sandboxPath({
+            remoteNode,
+            host: hostID(host),
+            name,
+            namespace,
+            deletedNamespaceId: '',
+            hostNamespaceId: '',
           })}
         >
           <Box aria-hidden="true" />

@@ -58,6 +58,7 @@ import (
 //	                            image
 //	trash/<name>/               a named sandbox that is being deleted
 //	shared/, shared.lock        the list of sandbox.Folders
+//	id                          the ID of this folder, which Host.ID makes
 //
 // The folder of a sandbox:
 //
@@ -101,6 +102,7 @@ const (
 	runningDir      = "running"
 	waitingDir      = "waiting"
 	diskLockFile    = "disk.lock"
+	idFile          = "id"
 
 	dirMode  = 0o700
 	fileMode = 0o600

@@ -587,14 +587,25 @@ func namespaceOf(ctx context.Context) (owner.Namespace, error) {
 
 // sandboxNamespace returns the namespace of namespaceOf, which is
 // Namespace.Remote for a run on a worker when the registry of this host
-// does not hold it: this host cannot tell when such a namespace is deleted.
+// does not hold it.
 func sandboxNamespace(ctx context.Context) (owner.Namespace, error) {
 	ns, err := namespaceOf(ctx)
 	worker, ok := ctx.Value(namespaceKey{}).(workerNamespace)
-	if err != nil || !ok || ns.ID == "" {
+	if err != nil || !ok {
 		return ns, err
 	}
-	_, err = worker.registry.GetByID(ctx, ns.ID)
+	return WorkerNamespace(ctx, ns, worker.registry)
+}
+
+// WorkerNamespace returns ns, a namespace that the coordinator or the
+// server gives a worker, as Namespace.Remote when registry, the namespace
+// registry of the host of the worker, does not hold it: this host cannot
+// tell when such a namespace is deleted.
+func WorkerNamespace(ctx context.Context, ns owner.Namespace, registry namespace.Registry) (owner.Namespace, error) {
+	if ns.ID == "" {
+		return ns, nil
+	}
+	_, err := registry.GetByID(ctx, ns.ID)
 	switch {
 	case errors.Is(err, namespace.ErrNotFound):
 		ns.Remote = true

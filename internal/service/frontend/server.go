@@ -210,6 +210,7 @@ type Server struct {
 	routeRegistrars      []RouteRegistrar
 	workspaceDeprecation deprecation.Sources
 	sandboxHost          SandboxHost // nil when the server serves no sandboxes
+	coordinatorClient    coordinator.Client
 
 	// notificationMonitorsDisabled leaves DAG-run notification and incident
 	// delivery to another service in the same process.
@@ -930,6 +931,7 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 
 	srv := &Server{
 		config:               cfg,
+		coordinatorClient:    cc,
 		builtinOIDCCfg:       builtinOIDCCfg,
 		trustedProxyCfg:      trustedProxyCfg,
 		connectEngine:        stores.Connect,
@@ -1005,6 +1007,9 @@ func NewServer(setup ServerConfig, opts ...ServerOption) (*Server, error) {
 	srv.funcsConfig.SandboxEnabled = srv.sandboxesOn()
 	if srv.sandboxesOn() {
 		apiOpts = append(apiOpts, apiv1.WithSandboxHost(srv.sandboxHost))
+		if workers := srv.workerSandboxes(); workers != nil {
+			apiOpts = append(apiOpts, apiv1.WithWorkerSandboxes(workers))
+		}
 	}
 
 	// Populate license checker and manager in funcsConfig after opts

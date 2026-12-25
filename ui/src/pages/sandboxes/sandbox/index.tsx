@@ -39,18 +39,30 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { formatBytes } from '@/lib/formatBytes';
 import {
   DELETED_NAMESPACE_PARAM,
+  HOST_NAMESPACE_PARAM,
   linkedNamespace,
   NAMESPACE_PARAM,
 } from '@/lib/namespace';
 import { type ShellAccess, useSandboxRights, useShellAccess } from '../access';
 import { CopyableBlock } from '../CopyableBlock';
 import { HostCheck } from '../HostCheck';
+import { HostLoadError } from '../HostLoadError';
+import {
+  goneHost,
+  hostOf,
+  type SandboxHost,
+  useSandboxHosts,
+  WORKER_HOST_READ,
+  workerHosts,
+} from '../hosts';
 import { NewSandboxDialog, type NewSandboxValues } from '../NewSandboxDialog';
 import {
   createRequestOf,
   isSandboxName,
   isSandboxOf,
+  SANDBOX_HOST_PARAM,
   sandboxesPath,
+  sandboxesQuery,
   type SandboxTarget,
   useCreateSandbox,
 } from '../paths';
@@ -59,8 +71,8 @@ import {
   SandboxActionDialog,
 } from '../SandboxActionDialog';
 import {
-  DeletedNamespaceBadge,
   KeptBadge,
+  NamespaceBadge,
   SandboxUses,
   StateBadge,
 } from '../SandboxFacts';
@@ -80,27 +92,48 @@ const OUTPUT_SETTLE_MS = 500;
 type TerminalSession = { id: number; image: string; ended: boolean };
 
 /**
- * Shows one named sandbox, stops and deletes it, and opens its terminal.
- * The page opens the terminal only on a click of the person, or at once
- * after the New sandbox dialog of Dagu asked for the sandbox. It reads the
- * sandboxes when it opens, after a stop or a deletion, while a terminal
- * opens, and when the terminal ends; it never polls.
+ * Shows one named sandbox, of the host of the server or of a worker, stops
+ * and deletes it, and opens its terminal. The page opens the terminal only
+ * on a click of the person, or at once after the New sandbox dialog of Dagu
+ * asked for the sandbox. It reads the sandboxes when it opens, after a stop
+ * or a deletion, while a terminal opens, and when the terminal ends; it
+ * never polls.
  */
 export default function SandboxPage(): React.ReactElement {
   const { name = '' } = useParams();
   const [searchParams] = useSearchParams();
   const remoteNode = useScopedRemoteNode();
   const { enabled: namespacesOn, namespace: selected } = useNamespaces();
+  const host = searchParams.get(SANDBOX_HOST_PARAM) ?? '';
   const deletedNamespaceId = searchParams.get(DELETED_NAMESPACE_PARAM) ?? '';
+  const hostNamespaceId = deletedNamespaceId
+    ? ''
+    : (searchParams.get(HOST_NAMESPACE_PARAM) ?? '');
   const linked = linkedNamespace(searchParams)?.trim() ?? '';
   const namespace =
-    namespacesOn && !deletedNamespaceId ? linked || selected : '';
-  // A terminal and its session belong to one sandbox of one node: the page
+    namespacesOn && !deletedNamespaceId && !hostNamespaceId
+      ? linked || selected
+      : '';
+  // A terminal and its session belong to one sandbox of one host: the page
   // of another starts afresh.
   return (
     <SandboxView
-      key={[remoteNode, namespace, deletedNamespaceId, name].join('\0')}
-      target={{ remoteNode, name, namespace, deletedNamespaceId }}
+      key={[
+        remoteNode,
+        host,
+        namespace,
+        deletedNamespaceId,
+        hostNamespaceId,
+        name,
+      ].join('\0')}
+      target={{
+        remoteNode,
+        host,
+        name,
+        namespace,
+        deletedNamespaceId,
+        hostNamespaceId,
+      }}
     />
   );
 }
@@ -119,10 +152,22 @@ function SandboxView({
   const rightsOf = useSandboxRights();
   const createSandbox = useCreateSandbox();
   const access = useShellAccess(remoteNode, target.namespace);
-  // No shell opens in a sandbox of a namespace that no longer exists, and
-  // none for a name that no sandbox can have, which an address may hold.
+  const { hosts, loading: hostsLoading } = useSandboxHosts(remoteNode);
+  // The page names the host of the sandbox while workers have sandboxes
+  // too: by its ID when no worker reports it any longer.
+  const namedHost =
+    hostsLoading || (workerHosts(hosts).length === 0 && !target.host)
+      ? undefined
+      : (hostOf(hosts, target.host) ?? goneHost(target.host));
+  // No shell opens in a sandbox of a namespace that the server does not
+  // hold, and none for a name that no sandbox can have, which an address
+  // may hold.
   const shell =
-    target.deletedNamespaceId || !isSandboxName(target.name) ? null : access;
+    target.deletedNamespaceId ||
+    target.hostNamespaceId ||
+    !isSandboxName(target.name)
+      ? null
+      : access;
   const [pending, setPending] = React.useState<PendingAction | null>(null);
   const [dialog, setDialog] = React.useState<NewSandboxValues | null>(null);
   const actionsHint = React.useId();
@@ -151,9 +196,13 @@ function SandboxView({
     );
   }, [location, navigate]);
 
-  const query = { params: { query: { remoteNode } } };
-  const list = useQuery('/sandboxes', query);
-  const check = useQuery('/sandboxes/check', query);
+  const query = {
+    params: { query: sandboxesQuery(remoteNode, target.host) },
+  };
+  // A person retries a read that the worker of the host did not answer.
+  const retry = target.host ? WORKER_HOST_READ : undefined;
+  const list = useQuery('/sandboxes', query, retry);
+  const check = useQuery('/sandboxes/check', query, retry);
   const sandboxes = list.data?.sandboxes ?? [];
   const sandbox = sandboxes.find((item) => isSandboxOf(item, target));
   const live = session !== null && !session.ended;
@@ -216,6 +265,7 @@ function SandboxView({
         pending={pending}
         remoteNode={remoteNode}
         onClose={() => setPending(null)}
+        onUnknown={() => void reload()}
         onDone={(done) => {
           setPending(null);
           if (done.kind === 'stop') {
@@ -241,6 +291,7 @@ function SandboxView({
         <NewSandboxDialog
           initial={dialog}
           remoteNode={remoteNode}
+          hosts={hosts}
           onClose={() => setDialog(null)}
           onCreate={create}
         />
@@ -248,18 +299,30 @@ function SandboxView({
     </>
   );
 
+  // A host of a worker that failed the read of the sandboxes says why once,
+  // and a retry asks it for both.
+  const hostFailed = !!target.host && !list.data && !!list.error;
   const hostCheck = (
     <HostCheck
       missing={check.data?.missing ?? []}
-      error={check.error}
+      error={hostFailed ? undefined : check.error}
       onRetry={() => void check.mutate()}
+      host={namedHost}
     />
   );
 
   let content: React.ReactNode;
   if (!sandbox && !session) {
     let body: React.ReactNode;
-    if (!list.data && list.error) {
+    if (hostFailed) {
+      body = (
+        <HostLoadError
+          error={list.error}
+          host={namedHost?.name ?? target.host}
+          onRetry={() => void Promise.all([reload(), check.mutate()])}
+        />
+      );
+    } else if (!list.data && list.error) {
       body = (
         <LoadErrorState
           title={ts("Couldn't load the sandboxes")}
@@ -274,9 +337,11 @@ function SandboxView({
         <MissingSandbox
           target={target}
           remoteNode={remoteNode}
+          host={namedHost}
           shell={shell}
           onCreate={() =>
             setDialog({
+              host: target.host,
               name: target.name,
               namespace: target.namespace,
               image: '',
@@ -319,7 +384,14 @@ function SandboxView({
                     size="sm"
                     disabled={live || sandbox.state !== SandboxState.running}
                     aria-describedby={live ? actionsHint : undefined}
-                    onClick={() => setPending({ kind: 'stop', sandbox })}
+                    onClick={() =>
+                      setPending({
+                        kind: 'stop',
+                        sandbox,
+                        host: target.host,
+                        hostName: namedHost?.name,
+                      })
+                    }
                   >
                     <Square className="h-4 w-4" />
                     {ts('Stop')}
@@ -331,7 +403,14 @@ function SandboxView({
                     variant="destructive"
                     disabled={live}
                     aria-describedby={live ? actionsHint : undefined}
-                    onClick={() => setPending({ kind: 'delete', sandbox })}
+                    onClick={() =>
+                      setPending({
+                        kind: 'delete',
+                        sandbox,
+                        host: target.host,
+                        hostName: namedHost?.name,
+                      })
+                    }
                   >
                     <Trash2 className="h-4 w-4" />
                     {ts('Delete')}
@@ -350,6 +429,7 @@ function SandboxView({
         {sandbox && (
           <SandboxDetails
             sandbox={sandbox}
+            host={namedHost}
             namespacesOn={namespacesOn}
             remoteNode={remoteNode}
           />
@@ -358,11 +438,13 @@ function SandboxView({
           target={target}
           sandbox={sandbox}
           remoteNode={remoteNode}
+          host={namedHost}
           shell={shell}
           session={session}
           onOpen={() => openTerminal(sandbox?.image ?? session?.image ?? '')}
           onRetry={() =>
             setDialog({
+              host: target.host,
               name: target.name,
               namespace: target.namespace,
               image: session?.image ?? '',
@@ -371,7 +453,7 @@ function SandboxView({
           onOutput={onOutput}
           onEnd={onEnd}
         />
-        {sandbox && !sandbox.deletedNamespaceId && (
+        {sandbox && !sandbox.deletedNamespaceId && !sandbox.hostNamespaceId && (
           <SandboxYAML sandbox={sandbox} namespace={target.namespace} />
         )}
       </>
@@ -393,19 +475,27 @@ function sameSandbox(a: SandboxTarget, b: SandboxTarget): boolean {
   return (
     !a.deletedNamespaceId &&
     !b.deletedNamespaceId &&
+    !a.hostNamespaceId &&
+    !b.hostNamespaceId &&
     a.remoteNode === b.remoteNode &&
+    a.host === b.host &&
     a.name === b.name &&
     a.namespace.toLowerCase() === b.namespace.toLowerCase()
   );
 }
 
-/** The facts of a sandbox, and the steps that use it now. */
+/**
+ * The facts of a sandbox, and the steps that use it now. host, set where
+ * the page names it, is the host of the sandbox.
+ */
 function SandboxDetails({
   sandbox,
+  host,
   namespacesOn,
   remoteNode,
 }: {
   sandbox: Sandbox;
+  host: SandboxHost | undefined;
   namespacesOn: boolean;
   remoteNode: string;
 }): React.ReactElement {
@@ -413,11 +503,23 @@ function SandboxDetails({
   return (
     <section className="card-obsidian p-3">
       <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[max-content_1fr]">
+        {host && (
+          <Detail label={ts('Host')}>
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <span className="break-all">{host.name}</span>
+              {host.server && (
+                <Badge variant="outline" size="sm">
+                  {ts('This server')}
+                </Badge>
+              )}
+            </span>
+          </Detail>
+        )}
         {namespacesOn && (
           <Detail label={ts('Namespace')}>
             <span className="inline-flex flex-wrap items-center gap-1.5">
               {sandbox.namespace}
-              {sandbox.deletedNamespaceId && <DeletedNamespaceBadge />}
+              <NamespaceBadge sandbox={sandbox} />
             </span>
           </Detail>
         )}
@@ -470,6 +572,7 @@ function TerminalSection({
   target,
   sandbox,
   remoteNode,
+  host,
   shell,
   session,
   onOpen,
@@ -480,6 +583,7 @@ function TerminalSection({
   target: SandboxTarget;
   sandbox: Sandbox | undefined;
   remoteNode: string;
+  host: SandboxHost | undefined;
   shell: ShellAccess;
   session: TerminalSession | null;
   onOpen: () => void;
@@ -495,11 +599,13 @@ function TerminalSection({
       <ShellCommand
         block={shell}
         remoteNode={remoteNode}
+        host={target.host ? (host?.name ?? target.host) : undefined}
         command={shellCommand(target.name, target.namespace)}
       />
     );
   } else if (session) {
     const params: Record<string, string> = { sandbox: target.name };
+    if (target.host) params[SANDBOX_HOST_PARAM] = target.host;
     if (target.namespace) params[NAMESPACE_PARAM] = target.namespace;
     if (session.image) params.image = session.image;
     body = (
@@ -586,16 +692,20 @@ function sandboxField(sandbox: Sandbox): string {
 function MissingSandbox({
   target,
   remoteNode,
+  host,
   shell,
   onCreate,
 }: {
   target: SandboxTarget;
   remoteNode: string;
+  host: SandboxHost | undefined;
   shell: ShellAccess;
   onCreate: () => void;
 }): React.ReactElement {
   const { ts } = useI18n();
-  let description = ts('This host has no sandbox of this name.');
+  let description = host
+    ? ts('The host {host} has no sandbox of this name.', { host: host.name })
+    : ts('This host has no sandbox of this name.');
   if (!isSandboxName(target.name)) {
     description = ts(
       'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.'
@@ -621,6 +731,7 @@ function MissingSandbox({
         <ShellCommand
           block={shell}
           remoteNode={remoteNode}
+          host={target.host ? (host?.name ?? target.host) : undefined}
           command={shellCommand(target.name, target.namespace)}
         />
       </div>

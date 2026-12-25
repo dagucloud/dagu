@@ -78,6 +78,36 @@ export const sandboxMessages = defineMessages({
       'Names of sandboxes have 1 to 63 lowercase letters, digits, and -, starting with a letter or a digit.',
     'Create sandbox {name}': 'Create sandbox {name}',
     'Open the sandbox to sign in': 'Open the sandbox to sign in',
+    'Named sandboxes on the host of this server and on the hosts of its workers. The DAGs that use them describe their settings.':
+      'Named sandboxes on the host of this server and on the hosts of its workers. The DAGs that use them describe their settings.',
+    'This server': 'This server',
+    'Cannot run sandboxes': 'Cannot run sandboxes',
+    'No worker of this host is connected.':
+      'No worker of this host is connected.',
+    'No sandboxes on this host': 'No sandboxes on this host',
+    '{host} did not answer in time.': '{host} did not answer in time.',
+    'The host {host} cannot run a sandbox':
+      'The host {host} cannot run a sandbox',
+    'Its workers take no sandboxed step until it has what is missing.':
+      'Its workers take no sandboxed step until it has what is missing.',
+    'The host {host} has no sandbox of this name.':
+      'The host {host} has no sandbox of this name.',
+    'It is on the host {host}.': 'It is on the host {host}.',
+    'It belongs to the namespace {namespace} of its host, which this server does not have.':
+      'It belongs to the namespace {namespace} of its host, which this server does not have.',
+    'Host only': 'Host only',
+    'Only the host of the worker has this namespace, not this server. A run that the host started itself made the sandbox.':
+      'Only the host of the worker has this namespace, not this server. A run that the host started itself made the sandbox.',
+    'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
+      'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.',
+    'Nothing changed on the host: {reason}':
+      'Nothing changed on the host: {reason}',
+    'The hosts of some workers are missing: {reason}':
+      'The hosts of some workers are missing: {reason}',
+    'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
+      'The web terminal opens shells on this server, not on {node}. On the host {host}, run:',
+    'The web terminal is off. On the host {host}, run:':
+      'The web terminal is off. On the host {host}, run:',
   },
   'zh-CN': {
     "Couldn't load the sandboxes": '无法加载沙箱',
@@ -150,6 +180,33 @@ export const sandboxMessages = defineMessages({
       '沙箱名称由 1 到 63 个小写字母、数字和 - 组成，以字母或数字开头。',
     'Create sandbox {name}': '创建沙箱 {name}',
     'Open the sandbox to sign in': '打开沙箱以登录',
+    'Named sandboxes on the host of this server and on the hosts of its workers. The DAGs that use them describe their settings.':
+      '此服务器所在主机及其 Worker 所在主机上的命名沙箱。它们的设置由使用它们的 DAG 描述。',
+    'This server': '此服务器',
+    'Cannot run sandboxes': '无法运行沙箱',
+    'No worker of this host is connected.': '此主机没有已连接的 Worker。',
+    'No sandboxes on this host': '此主机上没有沙箱',
+    '{host} did not answer in time.': '{host} 未能及时响应。',
+    'The host {host} cannot run a sandbox': '主机 {host} 无法运行沙箱',
+    'Its workers take no sandboxed step until it has what is missing.':
+      '在主机补齐缺少的内容之前，它的 Worker 不会接受沙箱步骤。',
+    'The host {host} has no sandbox of this name.':
+      '主机 {host} 上没有该名称的沙箱。',
+    'It is on the host {host}.': '它位于主机 {host} 上。',
+    'It belongs to the namespace {namespace} of its host, which this server does not have.':
+      '它属于其主机上的命名空间 {namespace}，此服务器没有该命名空间。',
+    'Host only': '仅限主机',
+    'Only the host of the worker has this namespace, not this server. A run that the host started itself made the sandbox.':
+      '只有该 Worker 的主机有此命名空间，此服务器没有。该沙箱由主机自行启动的运行创建。',
+    'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
+      'Worker 的响应丢失，因此无法确定操作是否已执行。列表现在显示主机上的实际情况。',
+    'Nothing changed on the host: {reason}': '主机上没有任何更改：{reason}',
+    'The hosts of some workers are missing: {reason}':
+      '部分 Worker 的主机未列出：{reason}',
+    'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
+      'Web 终端在此服务器上打开 shell，而不是在 {node} 上。请在主机 {host} 上运行：',
+    'The web terminal is off. On the host {host}, run:':
+      'Web 终端已关闭。请在主机 {host} 上运行：',
   },
   ja: {
     "Couldn't load the sandboxes": 'サンドボックスを読み込めませんでした',
@@ -226,6 +283,37 @@ export const sandboxMessages = defineMessages({
       'サンドボックスの名前は、小文字、数字、- の 1〜63 文字で、先頭は文字か数字です。',
     'Create sandbox {name}': 'サンドボックス {name} を作成',
     'Open the sandbox to sign in': 'サンドボックスを開いてサインイン',
+    'Named sandboxes on the host of this server and on the hosts of its workers. The DAGs that use them describe their settings.':
+      'このサーバーのホストと、そのワーカーのホストにある名前付きサンドボックスです。設定は、それを使う DAG に記述します。',
+    'This server': 'このサーバー',
+    'Cannot run sandboxes': 'サンドボックスを実行できません',
+    'No worker of this host is connected.':
+      'このホストのワーカーは接続されていません。',
+    'No sandboxes on this host': 'このホストにサンドボックスはありません',
+    '{host} did not answer in time.':
+      '{host} から時間内に応答がありませんでした。',
+    'The host {host} cannot run a sandbox':
+      'ホスト {host} ではサンドボックスを実行できません',
+    'Its workers take no sandboxed step until it has what is missing.':
+      '不足しているものをホストに追加するまで、そのワーカーはサンドボックスを使うステップを受け付けません。',
+    'The host {host} has no sandbox of this name.':
+      'ホスト {host} に、この名前のサンドボックスはありません。',
+    'It is on the host {host}.': 'ホスト {host} にあります。',
+    'It belongs to the namespace {namespace} of its host, which this server does not have.':
+      'このサンドボックスは、そのホストの名前空間 {namespace} のものです。このサーバーにその名前空間はありません。',
+    'Host only': 'ホストのみ',
+    'Only the host of the worker has this namespace, not this server. A run that the host started itself made the sandbox.':
+      'この名前空間はワーカーのホストにだけあり、このサーバーにはありません。ホスト自身が開始した実行がこのサンドボックスを作りました。',
+    'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
+      'ワーカーからの応答が失われたため、操作が行われたかどうかは不明です。一覧には現在のホストの状態が表示されます。',
+    'Nothing changed on the host: {reason}':
+      'ホストでは何も変更されていません：{reason}',
+    'The hosts of some workers are missing: {reason}':
+      '一部のワーカーのホストが表示されていません：{reason}',
+    'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
+      'Web ターミナルは {node} ではなく、このサーバーでシェルを開きます。ホスト {host} で次を実行してください：',
+    'The web terminal is off. On the host {host}, run:':
+      'Web ターミナルはオフです。ホスト {host} で次を実行してください：',
   },
   de: {
     "Couldn't load the sandboxes": 'Die Sandboxes konnten nicht geladen werden',
@@ -302,6 +390,37 @@ export const sandboxMessages = defineMessages({
       'Namen von Sandboxes haben 1 bis 63 Kleinbuchstaben, Ziffern und -, beginnend mit einem Buchstaben oder einer Ziffer.',
     'Create sandbox {name}': 'Sandbox {name} erstellen',
     'Open the sandbox to sign in': 'Sandbox zum Anmelden öffnen',
+    'Named sandboxes on the host of this server and on the hosts of its workers. The DAGs that use them describe their settings.':
+      'Benannte Sandboxes auf dem Host dieses Servers und auf den Hosts seiner Worker. Ihre Einstellungen beschreiben die DAGs, die sie verwenden.',
+    'This server': 'Dieser Server',
+    'Cannot run sandboxes': 'Kann keine Sandboxes ausführen',
+    'No worker of this host is connected.':
+      'Kein Worker dieses Hosts ist verbunden.',
+    'No sandboxes on this host': 'Keine Sandboxes auf diesem Host',
+    '{host} did not answer in time.':
+      '{host} hat nicht rechtzeitig geantwortet.',
+    'The host {host} cannot run a sandbox':
+      'Der Host {host} kann keine Sandbox ausführen',
+    'Its workers take no sandboxed step until it has what is missing.':
+      'Seine Worker nehmen keinen Schritt mit Sandbox an, bis er hat, was fehlt.',
+    'The host {host} has no sandbox of this name.':
+      'Der Host {host} hat keine Sandbox dieses Namens.',
+    'It is on the host {host}.': 'Sie liegt auf dem Host {host}.',
+    'It belongs to the namespace {namespace} of its host, which this server does not have.':
+      'Sie gehört zum Namespace {namespace} ihres Hosts, den dieser Server nicht hat.',
+    'Host only': 'Nur auf dem Host',
+    'Only the host of the worker has this namespace, not this server. A run that the host started itself made the sandbox.':
+      'Nur der Host des Workers hat diesen Namespace, nicht dieser Server. Ein Lauf, den der Host selbst gestartet hat, hat die Sandbox angelegt.',
+    'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
+      'Die Antwort des Workers ging verloren, daher ist unbekannt, ob es geschehen ist. Die Liste zeigt jetzt, was der Host hat.',
+    'Nothing changed on the host: {reason}':
+      'Auf dem Host hat sich nichts geändert: {reason}',
+    'The hosts of some workers are missing: {reason}':
+      'Die Hosts einiger Worker fehlen: {reason}',
+    'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
+      'Das Web-Terminal öffnet Shells auf diesem Server, nicht auf {node}. Führen Sie auf dem Host {host} aus:',
+    'The web terminal is off. On the host {host}, run:':
+      'Das Web-Terminal ist aus. Führen Sie auf dem Host {host} aus:',
   },
   fr: {
     "Couldn't load the sandboxes": 'Impossible de charger les bacs à sable',
@@ -377,5 +496,35 @@ export const sandboxMessages = defineMessages({
       'Les noms des bacs à sable ont 1 à 63 lettres minuscules, chiffres et -, en commençant par une lettre ou un chiffre.',
     'Create sandbox {name}': 'Créer le bac à sable {name}',
     'Open the sandbox to sign in': 'Ouvrir le bac à sable pour se connecter',
+    'Named sandboxes on the host of this server and on the hosts of its workers. The DAGs that use them describe their settings.':
+      'Bacs à sable nommés sur l’hôte de ce serveur et sur les hôtes de ses Workers. Les DAG qui les utilisent décrivent leurs réglages.',
+    'This server': 'Ce serveur',
+    'Cannot run sandboxes': 'Ne peut pas exécuter de bacs à sable',
+    'No worker of this host is connected.':
+      'Aucun Worker de cet hôte n’est connecté.',
+    'No sandboxes on this host': 'Aucun bac à sable sur cet hôte',
+    '{host} did not answer in time.': '{host} n’a pas répondu à temps.',
+    'The host {host} cannot run a sandbox':
+      'L’hôte {host} ne peut pas exécuter de bac à sable',
+    'Its workers take no sandboxed step until it has what is missing.':
+      'Ses Workers ne prennent aucune étape en bac à sable tant qu’il n’a pas ce qui manque.',
+    'The host {host} has no sandbox of this name.':
+      'L’hôte {host} n’a aucun bac à sable de ce nom.',
+    'It is on the host {host}.': 'Il se trouve sur l’hôte {host}.',
+    'It belongs to the namespace {namespace} of its host, which this server does not have.':
+      'Il appartient à l’espace de noms {namespace} de son hôte, que ce serveur n’a pas.',
+    'Host only': 'Hôte seul',
+    'Only the host of the worker has this namespace, not this server. A run that the host started itself made the sandbox.':
+      'Seul l’hôte du Worker a cet espace de noms, pas ce serveur. Une exécution que l’hôte a lancée lui-même a créé le bac à sable.',
+    'The answer of the worker was lost, so whether it happened is unknown. The list now shows what the host has.':
+      'La réponse du Worker a été perdue, on ne sait donc pas si l’action a eu lieu. La liste montre maintenant ce que l’hôte contient.',
+    'Nothing changed on the host: {reason}':
+      'Rien n’a changé sur l’hôte\u00a0: {reason}',
+    'The hosts of some workers are missing: {reason}':
+      'Les hôtes de certains Workers manquent\u00a0: {reason}',
+    'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
+      'Le terminal web ouvre des shells sur ce serveur, pas sur {node}. Sur l’hôte {host}, exécutez\u00a0:',
+    'The web terminal is off. On the host {host}, run:':
+      'Le terminal web est désactivé. Sur l’hôte {host}, exécutez\u00a0:',
   },
 });

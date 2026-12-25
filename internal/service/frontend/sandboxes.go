@@ -4,6 +4,9 @@
 package frontend
 
 import (
+	"context"
+	"fmt"
+
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
 )
@@ -11,7 +14,7 @@ import (
 // SandboxHost manages the named sandboxes of the host that the server runs
 // on, for the API and the web terminal.
 type SandboxHost interface {
-	apiv1.SandboxHost
+	apiv1.ServerSandboxHost
 	terminal.Sandboxes
 }
 
@@ -28,11 +31,34 @@ func (srv *Server) sandboxesOn() bool {
 	return srv.sandboxHost != nil && srv.config.SandboxEnabled
 }
 
+// workerSandboxes returns what reaches the sandboxes of the hosts of
+// workers, or nil without a coordinator.
+func (srv *Server) workerSandboxes() *workerSandboxes {
+	if srv.coordinatorClient == nil {
+		return nil
+	}
+	return &workerSandboxes{coordinator: srv.coordinatorClient}
+}
+
 // sandboxShells returns what lets a terminal session run its shell in a
 // sandbox, or nil while the server serves no sandboxes.
 func (srv *Server) sandboxShells() *terminal.SandboxShells {
 	if !srv.sandboxesOn() {
 		return nil
 	}
-	return &terminal.SandboxShells{Sandboxes: srv.sandboxHost, Namespace: srv.apiV1.SandboxNamespace}
+	workers := srv.workerSandboxes()
+	host := func(ctx context.Context, id string) (terminal.Sandboxes, string, error) {
+		switch {
+		case id == "":
+			return srv.sandboxHost, "", nil
+		case workers == nil:
+			return nil, "", fmt.Errorf("%w %q", apiv1.ErrSandboxHostNotFound, id)
+		}
+		host, err := workers.host(ctx, id)
+		if err != nil {
+			return nil, "", err
+		}
+		return host, host.worker, nil
+	}
+	return &terminal.SandboxShells{Host: host, Namespace: srv.apiV1.SandboxNamespace}
 }

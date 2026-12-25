@@ -29,8 +29,9 @@ Implemented so far, with the switch on:
   [Agents](#agents), and its errors.
 - `dagu dry` does not look for the shell and the commands of a sandboxed `run`
   step, nor the CLI of a sandboxed `harness.run` step, on the host.
-- [UI and REST API](#ui-and-rest-api), except that the details of a body step
-  of `foreach` show no sandbox.
+- [UI and REST API](#ui-and-rest-api), for the host of the server and the hosts
+  of workers, except that the details of a body step of `foreach` show no
+  sandbox.
 - [Workers](#workers), on Linux and on macOS.
 
 The sandbox programs of [Hosts](#hosts) ship beside `dagu`, also with the switch
@@ -71,14 +72,13 @@ This spec defines:
 - how an agent CLI of `harness.run` runs in a sandbox
 - the limits that an operator sets, and how disk space is bounded
 - the commands of `dagu sandbox`
-- how the UI and the REST API show and manage sandboxes
+- how the UI and the REST API show and manage sandboxes, of the host of the
+  server and of the hosts of workers
 
 This spec does not define:
 
 - `sandbox` on `agent.run`, and model connections and MCP servers in a sandbox,
   which are errors until a later version of this spec
-- how the UI and the REST API show and manage the sandboxes of the host of a
-  worker
 - the field `container`
 - sandboxes where Dagu runs in a container
 
@@ -584,6 +584,14 @@ with its own configuration, as this spec says for the host of the server.
   one there.
 - The step's log and its details show the sandbox of a step on a worker as of
   a step on the host of the server.
+- The `experimental_sandbox` of the server decides whether the UI and the REST
+  API show sandboxes at all: with it off, there is no page and no endpoint of
+  sandboxes, and the server asks no worker for its sandboxes. The
+  `experimental_sandbox` of a worker decides whether the server can manage
+  the sandboxes of the worker's host: a worker without it, on a system that
+  runs no sandbox, in a container, or of an older release reports no host, and
+  the UI shows nothing of the sandboxes of its host. A coordinator passes the requests of
+  the server whatever its own `experimental_sandbox`.
 
 ### Configuration
 
@@ -690,7 +698,8 @@ the command the signals that would end it on the host.
 
 ### UI and REST API
 
-The UI shows the named sandboxes of the host that the Dagu server runs on.
+The UI shows the named sandboxes of the host that the Dagu server runs on, and
+of the hosts of the workers that manage theirs, as [Workers](#workers) says.
 
 | Place | Content |
 | --- | --- |
@@ -725,17 +734,68 @@ commands of the same name:
   the web terminal on sessions and its audit log apply. A stop and a deletion are
   in the audit log too.
 - Where the web terminal cannot open the shell, because it is off or the
-  sandbox is on a remote node or on the host of a worker, the UI gives the
-  command of `dagu sandbox shell` that opens it on the host of the sandbox.
+  sandbox is on a remote node, the UI gives the command of
+  `dagu sandbox shell` that opens it on the host of the sandbox, which it
+  names.
 - The page of a sandbox says when its terminal ends, and shows the state of the
   sandbox after a terminal opens, a stop, and a deletion. It does not poll.
 - The details of a `harness.run` step that failed in a named sandbox lead to the
-  page of that sandbox, where a person can sign its CLI in. For a run on a
-  worker, they give the command of `dagu sandbox shell` instead, and name the
-  worker on whose host it opens the sandbox.
+  page of that sandbox, where a person can sign its CLI in, also for a run on a
+  worker that is connected and manages the sandboxes of its host. For a run on
+  another worker, they give the command of `dagu sandbox shell` instead, and
+  name the worker on whose host it opens the sandbox.
 - The UI changes the settings of no sandbox. The DAG describes them.
 - The REST API has what the page Sandboxes shows, and stop and delete, with the
-  same rights.
+  same rights. A request names the host of a worker by its ID, and the host of
+  the server without one.
+
+The sandboxes of the hosts of workers:
+
+- A host is the folder of sandboxes of a data directory, which has an ID of
+  its own. Workers that share it, and those that share the folder of the
+  server, are one host, which keeps its ID when they restart, so that the
+  address of the page of a sandbox outlives a restart. The UI names a host by
+  the ID set for a worker of it, or else by the name of its machine. The ID
+  names the folder and not the machine: machines that share a data
+  directory, as on a shared volume, are one host, and a request goes to a
+  connected worker of any of them.
+- The page Sandboxes shows the sandboxes of each host apart. Those of the
+  server show at once, those of a worker when the worker answers. The page
+  says so for a worker that does not take a request within 5 seconds and
+  for a host without a connected worker, and neither delays nor hides
+  another host. While no worker manages the sandboxes of its host, and while
+  no coordinator runs, the page looks as for the server alone. While the
+  workers of a coordinator cannot be read, the page shows the other hosts
+  and says that some are missing; the log of the server says why.
+- A person makes a sandbox on the host of the server or of a connected worker
+  that can run one, and the page of a sandbox and the confirmation of its
+  deletion name its host. The same name on two hosts names two sandboxes.
+- The server asks a worker only for what a person does on these pages. A
+  request starts at the next heartbeat of the worker, within about a second.
+  A worker that waits for its runs to end before it stops answers until it
+  stops.
+- A worker answers the requests to the host that its heartbeats report. Its
+  certificate binds neither its ID nor that host (Spec 116), so any worker
+  that the coordinators accept can answer for any host, terminals included.
+- The rights are those above, by the namespaces of the server. A sandbox of a
+  namespace that the server deleted is one of a namespace that no longer
+  exists, as above. A sandbox of a namespace that only the registry of the
+  host of the worker holds, as one of a run that the host started itself,
+  shows by the ID of that namespace, marked apart and not as deleted, only to
+  a person who can see the DAGs of every namespace, with the rights of such a
+  person above. No terminal opens in it.
+- A stop, a deletion, and the open of a terminal on a worker fail as on the
+  host of the worker, with the same error. A request that the worker did not
+  take did nothing, and the UI says so. One whose answer was lost may have
+  been done: the UI says that its outcome is unknown, reads the sandboxes
+  again, and does not send it again.
+- A terminal on a worker ends, with its shell and its use of the sandbox, when
+  the page closes, when a connection between the browser and the worker
+  breaks, and when the server, a coordinator between them, or the worker
+  stops. It says why.
+- The audit log names the host and the worker of each stop, deletion, and
+  terminal on a worker. It has a stop or a deletion whose answer was lost
+  too, as of an unknown outcome.
 
 ## Errors
 

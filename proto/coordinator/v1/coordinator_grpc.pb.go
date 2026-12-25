@@ -65,6 +65,8 @@ const (
 	CoordinatorService_KeepConversationTurn_FullMethodName        = "/coordinator.v1.CoordinatorService/KeepConversationTurn"
 	CoordinatorService_SendScreen_FullMethodName                  = "/coordinator.v1.CoordinatorService/SendScreen"
 	CoordinatorService_WatchScreens_FullMethodName                = "/coordinator.v1.CoordinatorService/WatchScreens"
+	CoordinatorService_CallSandbox_FullMethodName                 = "/coordinator.v1.CoordinatorService/CallSandbox"
+	CoordinatorService_AnswerSandbox_FullMethodName               = "/coordinator.v1.CoordinatorService/AnswerSandbox"
 )
 
 // CoordinatorServiceClient is the client API for CoordinatorService service.
@@ -205,6 +207,18 @@ type CoordinatorServiceClient interface {
 	// WatchScreens streams the screens of workers that share theirs, for the
 	// server. A slow reader gets the latest of each screen, not every frame.
 	WatchScreens(ctx context.Context, in *WatchScreensRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ScreenFrame], error)
+	// CallSandbox carries a call of the server to the named sandboxes of the
+	// host of a worker (Spec 117, "Workers"). Its first message is the call.
+	// The coordinator hands the call to the worker in the answer of a
+	// heartbeat, and then joins this stream to the AnswerSandbox of the
+	// worker, whose messages it passes on both ways, the join first. A call
+	// that the worker did not take within 5 seconds ends with
+	// DEADLINE_EXCEEDED.
+	CallSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SandboxRequest, SandboxReply], error)
+	// AnswerSandbox is the side of the worker of a call that a heartbeat
+	// handed it. Its first message is the join; the first that it gets is
+	// the action.
+	AnswerSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SandboxReply, SandboxRequest], error)
 }
 
 type coordinatorServiceClient struct {
@@ -699,6 +713,32 @@ func (c *coordinatorServiceClient) WatchScreens(ctx context.Context, in *WatchSc
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_WatchScreensClient = grpc.ServerStreamingClient[ScreenFrame]
 
+func (c *coordinatorServiceClient) CallSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SandboxRequest, SandboxReply], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[10], CoordinatorService_CallSandbox_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SandboxRequest, SandboxReply]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_CallSandboxClient = grpc.BidiStreamingClient[SandboxRequest, SandboxReply]
+
+func (c *coordinatorServiceClient) AnswerSandbox(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[SandboxReply, SandboxRequest], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &CoordinatorService_ServiceDesc.Streams[11], CoordinatorService_AnswerSandbox_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[SandboxReply, SandboxRequest]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_AnswerSandboxClient = grpc.BidiStreamingClient[SandboxReply, SandboxRequest]
+
 // CoordinatorServiceServer is the server API for CoordinatorService service.
 // All implementations must embed UnimplementedCoordinatorServiceServer
 // for forward compatibility.
@@ -837,6 +877,18 @@ type CoordinatorServiceServer interface {
 	// WatchScreens streams the screens of workers that share theirs, for the
 	// server. A slow reader gets the latest of each screen, not every frame.
 	WatchScreens(*WatchScreensRequest, grpc.ServerStreamingServer[ScreenFrame]) error
+	// CallSandbox carries a call of the server to the named sandboxes of the
+	// host of a worker (Spec 117, "Workers"). Its first message is the call.
+	// The coordinator hands the call to the worker in the answer of a
+	// heartbeat, and then joins this stream to the AnswerSandbox of the
+	// worker, whose messages it passes on both ways, the join first. A call
+	// that the worker did not take within 5 seconds ends with
+	// DEADLINE_EXCEEDED.
+	CallSandbox(grpc.BidiStreamingServer[SandboxRequest, SandboxReply]) error
+	// AnswerSandbox is the side of the worker of a call that a heartbeat
+	// handed it. Its first message is the join; the first that it gets is
+	// the action.
+	AnswerSandbox(grpc.BidiStreamingServer[SandboxReply, SandboxRequest]) error
 	mustEmbedUnimplementedCoordinatorServiceServer()
 }
 
@@ -975,6 +1027,12 @@ func (UnimplementedCoordinatorServiceServer) SendScreen(grpc.ClientStreamingServ
 }
 func (UnimplementedCoordinatorServiceServer) WatchScreens(*WatchScreensRequest, grpc.ServerStreamingServer[ScreenFrame]) error {
 	return status.Errorf(codes.Unimplemented, "method WatchScreens not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) CallSandbox(grpc.BidiStreamingServer[SandboxRequest, SandboxReply]) error {
+	return status.Errorf(codes.Unimplemented, "method CallSandbox not implemented")
+}
+func (UnimplementedCoordinatorServiceServer) AnswerSandbox(grpc.BidiStreamingServer[SandboxReply, SandboxRequest]) error {
+	return status.Errorf(codes.Unimplemented, "method AnswerSandbox not implemented")
 }
 func (UnimplementedCoordinatorServiceServer) mustEmbedUnimplementedCoordinatorServiceServer() {}
 func (UnimplementedCoordinatorServiceServer) testEmbeddedByValue()                            {}
@@ -1677,6 +1735,20 @@ func _CoordinatorService_WatchScreens_Handler(srv interface{}, stream grpc.Serve
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CoordinatorService_WatchScreensServer = grpc.ServerStreamingServer[ScreenFrame]
 
+func _CoordinatorService_CallSandbox_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).CallSandbox(&grpc.GenericServerStream[SandboxRequest, SandboxReply]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_CallSandboxServer = grpc.BidiStreamingServer[SandboxRequest, SandboxReply]
+
+func _CoordinatorService_AnswerSandbox_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(CoordinatorServiceServer).AnswerSandbox(&grpc.GenericServerStream[SandboxReply, SandboxRequest]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type CoordinatorService_AnswerSandboxServer = grpc.BidiStreamingServer[SandboxReply, SandboxRequest]
+
 // CoordinatorService_ServiceDesc is the grpc.ServiceDesc for CoordinatorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1868,6 +1940,18 @@ var CoordinatorService_ServiceDesc = grpc.ServiceDesc{
 			StreamName:    "WatchScreens",
 			Handler:       _CoordinatorService_WatchScreens_Handler,
 			ServerStreams: true,
+		},
+		{
+			StreamName:    "CallSandbox",
+			Handler:       _CoordinatorService_CallSandbox_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "AnswerSandbox",
+			Handler:       _CoordinatorService_AnswerSandbox_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
 		},
 	},
 	Metadata: "proto/coordinator/v1/coordinator.proto",

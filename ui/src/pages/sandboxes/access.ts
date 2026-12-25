@@ -16,8 +16,9 @@ export type SandboxRights = { stop: boolean; delete: boolean };
 /**
  * Returns what the user may do with each sandbox, as the server decides:
  * stop with the right to run the DAGs of its namespace, delete as its admin.
- * The sandboxes of a namespace that no longer exists, which only a user who
- * sees every namespace sees, take the role of the user in every namespace.
+ * The sandboxes of a namespace that no longer exists, or that only the host
+ * of a worker holds, which only a user who sees every namespace sees, take
+ * the role of the user in every namespace.
  */
 export function useSandboxRights(): (sandbox: Sandbox) => SandboxRights {
   const config = useConfig();
@@ -28,7 +29,7 @@ export function useSandboxRights(): (sandbox: Sandbox) => SandboxRights {
       return { stop: config.permissions.runDags, delete: true };
     }
     const existing =
-      namespacesOn && !sandbox.deletedNamespaceId
+      namespacesOn && !sandbox.deletedNamespaceId && !sandbox.hostNamespaceId
         ? findNamespace(namespaces, sandbox.namespace)
         : undefined;
     const everyNamespace =

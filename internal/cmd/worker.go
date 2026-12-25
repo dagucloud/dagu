@@ -182,6 +182,7 @@ func runWorker(ctx *Context, _ []string) error {
 		membership,
 	)
 
+	registry := namespaceregistry.New(ctx.Config.Paths.DataDir)
 	handlerCfg := worker.RemoteTaskHandlerConfig{
 		WorkerID:          workerID,
 		CoordinatorClient: coordinatorCli,
@@ -189,7 +190,7 @@ func runWorker(ctx *Context, _ []string) error {
 		Config:            ctx.Config,
 		SecretStore:       ctx.settings.SecretStore(ctx),
 		ProfileStore:      ctx.settings.ProfileStore(ctx),
-		NamespaceRegistry: namespaceregistry.New(ctx.Config.Paths.DataDir),
+		NamespaceRegistry: registry,
 	}
 	w.SetHandler(worker.NewRemoteTaskHandler(handlerCfg))
 	logger.Info(ctx, "Using remote task handler")
@@ -203,6 +204,16 @@ func runWorker(ctx *Context, _ []string) error {
 	if ctx.Config.SandboxEnabled && (goruntime.GOOS == "linux" || goruntime.GOOS == "darwin") && !upgrade.RunningInContainer() {
 		host := sandboxstep.HostOf(ctx.Config)
 		w.SetSandboxCheck(func() error { return owner.Check(host) })
+		// The server manages the named sandboxes of this host through the
+		// worker. The ID of their folder names the host, so that workers
+		// that share the folder, or restart, are one host to the server.
+		// Without an ID the worker still takes runs.
+		id, name, err := sandboxHostName(host, ctx.Config.Worker.ID)
+		if err != nil {
+			logger.Warn(ctx, "The server cannot manage the sandboxes of this host", tag.Error(err))
+		} else {
+			w.SetSandboxHost(id, name, workerSandboxHost{sandboxHost: sandboxHost{host: host}, registry: registry})
+		}
 	}
 
 	logger.Info(ctx, "Starting worker", tag.WorkerID(workerID), tag.MaxConcurrency(maxActiveRuns), slog.Any("labels", labels))

@@ -5,11 +5,21 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { components } from '@/api/v1/schema';
 import { useNamespaces } from '@/contexts/NamespaceContext';
-import { DELETED_NAMESPACE_PARAM, namespaceLink } from '@/lib/namespace';
+import {
+  DELETED_NAMESPACE_PARAM,
+  HOST_NAMESPACE_PARAM,
+  namespaceLink,
+} from '@/lib/namespace';
 
 type Sandbox = components['schemas']['Sandbox'];
 
 const SANDBOXES_PATH = '/sandboxes';
+
+/**
+ * The query parameter of the page of a sandbox of the host of a worker,
+ * which names the host by its ID.
+ */
+export const SANDBOX_HOST_PARAM = 'host';
 
 // The names of sandboxes (Spec 117, "The Field sandbox").
 const SANDBOX_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -21,13 +31,20 @@ export function isSandboxName(name: string): boolean {
 
 /** The named sandbox that a page shows. */
 export type SandboxTarget = {
-  /** The node on whose host the sandbox is. */
+  /** The node on whose host, or on the host of whose worker, it is. */
   remoteNode: string;
+  /** The ID of the host of a worker that has it; empty for the server's. */
+  host: string;
   name: string;
   /** The namespace that exists; empty while namespaces are off. */
   namespace: string;
   /** The ID of the namespace when it no longer exists; empty otherwise. */
   deletedNamespaceId: string;
+  /**
+   * The ID of the namespace when only the registry of the host of the
+   * worker holds it; empty otherwise.
+   */
+  hostNamespaceId: string;
 };
 
 /** The list of the sandboxes of remoteNode. */
@@ -36,48 +53,85 @@ export function sandboxesPath(remoteNode: string): string {
 }
 
 /**
- * The page of the sandbox of target. Its address names the node and the
- * namespace, so that it never opens the sandbox of the same name on
- * another node or in another namespace. The node is named even when local,
- * as the app bar may pick another.
+ * The page of the sandbox of target. Its address names the node, the host,
+ * and the namespace, so that it never opens the sandbox of the same name on
+ * another node, on another host, or in another namespace. The node is named
+ * even when local, as the app bar may pick another. The host is named by
+ * the ID of its folder of sandboxes, which stays when its workers restart.
  */
 export function sandboxPath(target: SandboxTarget): string {
   const path = `${SANDBOXES_PATH}/${encodeURIComponent(target.name)}`;
   const query = new URLSearchParams({ remoteNode: target.remoteNode });
+  if (target.host) query.set(SANDBOX_HOST_PARAM, target.host);
   if (target.deletedNamespaceId) {
     query.set(DELETED_NAMESPACE_PARAM, target.deletedNamespaceId);
+    return `${path}?${query}`;
+  }
+  if (target.hostNamespaceId) {
+    query.set(HOST_NAMESPACE_PARAM, target.hostNamespaceId);
     return `${path}?${query}`;
   }
   return namespaceLink(`${path}?${query}`, target.namespace);
 }
 
 /**
- * The target of the page of sandbox, as the list of the sandboxes of
- * remoteNode names it.
+ * The query of the requests for the sandboxes of host on remoteNode: the
+ * host of the server for an empty host.
+ */
+export function sandboxesQuery(
+  remoteNode: string,
+  host: string
+): { remoteNode: string; host?: string } {
+  return host ? { remoteNode, host } : { remoteNode };
+}
+
+/**
+ * The target of the page of sandbox, as the list of the sandboxes of host
+ * on remoteNode names it.
  */
 export function targetOf(
   sandbox: Sandbox,
   remoteNode: string,
+  host: string,
   namespacesOn: boolean
 ): SandboxTarget {
   return {
     remoteNode,
+    host,
     name: sandbox.name,
     namespace: namespacesOn ? sandbox.namespace : '',
     deletedNamespaceId: sandbox.deletedNamespaceId ?? '',
+    hostNamespaceId: sandbox.hostNamespaceId ?? '',
   };
 }
 
-/** Whether sandbox, of the list of the node of target, is the one of target. */
+/**
+ * Whether sandbox, of the list of the host of target, is the one of
+ * target.
+ */
 export function isSandboxOf(sandbox: Sandbox, target: SandboxTarget): boolean {
   if (sandbox.name !== target.name) return false;
   if (target.deletedNamespaceId) {
     return sandbox.deletedNamespaceId === target.deletedNamespaceId;
   }
+  if (target.hostNamespaceId) {
+    return sandbox.hostNamespaceId === target.hostNamespaceId;
+  }
   return (
     !sandbox.deletedNamespaceId &&
+    !sandbox.hostNamespaceId &&
     (!target.namespace ||
       sandbox.namespace.toLowerCase() === target.namespace.toLowerCase())
+  );
+}
+
+/**
+ * The namespace of sandbox as the path of a stop or a deletion names it:
+ * by its ID when the registry of the server does not hold it.
+ */
+export function pathNamespace(sandbox: Sandbox): string {
+  return (
+    sandbox.deletedNamespaceId ?? sandbox.hostNamespaceId ?? sandbox.namespace
   );
 }
 
