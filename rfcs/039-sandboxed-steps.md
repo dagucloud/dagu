@@ -556,12 +556,15 @@ first run. The commands need the rights of the Dagu user on that host.
 
 Most people use Dagu in a browser, often on a remote server. So the UI has a page
 Sandboxes with the same list and actions, and a page for each sandbox with its
-terminal, built on Dagu's web terminal and its rules: off by default, for
-administrators, with an audit log. A person makes a sandbox in the UI as `shell`
-does, and its terminal opens at once; a visit or a link opens none. The details of
-a step show its sandbox, the image digest, the refused destinations, and the limits
-that it reached. When an agent failed in a named sandbox, they lead to the page of
-that sandbox, to sign in.
+terminal, built on Dagu's web terminal and its rules: for administrators under
+built-in authentication, with its limit on sessions and its audit log. It needs no
+setting. `terminal.enabled`, off by default, turns on a shell on the host of the
+server, with the rights of Dagu; a shell in a sandbox is apart from the host, and a
+person should not have to turn on the first to use the second. A person makes a
+sandbox in the UI as `shell` does, and its terminal opens at once; a visit or a
+link opens none. The details of a step show its sandbox, the image digest, the
+refused destinations, and the limits that it reached. When an agent failed in a
+named sandbox, they lead to the page of that sandbox, to sign in.
 
 A worker has the sandboxes of its own host, which the server cannot read, and
 a worker only connects out. So the UI reaches them through the coordinator, as
