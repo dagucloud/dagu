@@ -823,3 +823,76 @@ func TestListDayPathsByMonthMatchesTheWalk(t *testing.T) {
 		require.Equal(t, walked, byMonth, "from %s to %s", start, end)
 	}
 }
+
+// The first filtered list after new runs reads what the day indexes miss
+// several at a time, across DAGs and within the large day of one DAG, and
+// lists the rows and cursors that reading one at a time lists. The days of
+// some DAGs are too small for an index, so several DAGs read through the
+// status cache at once.
+func TestQueryStatusesReadsWhatIndexesMissAtOnce(t *testing.T) {
+	t.Parallel()
+	seed := &oracleSeed{th: setupTestRepository(t)}
+	rng := rand.New(rand.NewPCG(5677, 1))
+	base := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	statuses := []ir.Status{ir.Succeeded, ir.Failed, ir.Succeeded, ir.Running}
+	write := func(name string, from, to int) {
+		for i := from; i < to; i++ {
+			seed.write(t, seededRun{
+				name:    name,
+				id:      fmt.Sprintf("%s-%03d", name, i),
+				created: base.Add(time.Duration(rng.IntN(300)) * time.Second),
+				status:  statuses[rng.IntN(len(statuses))],
+			}, false)
+		}
+	}
+	// The runs of each DAG written before its index and after it. There are
+	// more DAGs than reads at once, and every third has too few runs for an
+	// index.
+	type dagRuns struct {
+		name           string
+		indexed, added int
+	}
+	dags := []dagRuns{{name: "large", indexed: 40, added: 40}}
+	for d := range 12 {
+		dag := dagRuns{name: fmt.Sprintf("dag-%02d", d), indexed: 12, added: 3}
+		if d%3 == 0 {
+			dag.indexed, dag.added = 3, 1
+		}
+		dags = append(dags, dag)
+	}
+	for _, dag := range dags {
+		write(dag.name, 0, dag.indexed)
+	}
+	listAll(t, seed.th.Backend, persis.DAGRunStatusQuery{})
+	for _, dag := range dags {
+		write(dag.name, dag.indexed, dag.indexed+dag.added)
+	}
+
+	query := persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Succeeded, ir.Running}, Limit: 9}
+	want := seed.expectedRuns(t, query)
+	for start := 0; ; start += query.Limit {
+		page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
+		require.NoError(t, err)
+		end := min(start+query.Limit, len(want))
+		var wantKeys, gotKeys []string
+		for _, run := range want[start:end] {
+			wantKeys = append(wantKeys, listKey(run.name, run.id, run.status, run.attemptID, run.labels))
+		}
+		for _, status := range page.Items {
+			gotKeys = append(gotKeys, listKey(status.Name, status.DAGRunID, status.Status, status.AttemptID, status.Labels))
+		}
+		require.Equal(t, wantKeys, gotKeys, "page from %d", start)
+		if end == len(want) {
+			require.Empty(t, page.NextCursor)
+			break
+		}
+		last := want[end-1]
+		cursor, err := encodeQueryCursor(query, dagRunListKey{
+			Timestamp: last.created.UTC(), DAGDir: dagDirName(last.name), DAGRunID: last.id,
+		})
+		require.NoError(t, err)
+		require.Equal(t, cursor, page.NextCursor, "page from %d", start)
+		query.Cursor = page.NextCursor
+	}
+}
+
