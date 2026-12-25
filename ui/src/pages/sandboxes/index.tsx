@@ -1,7 +1,14 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Box, MoreHorizontal, Plus, Square, Trash2 } from 'lucide-react';
+import {
+  Box,
+  MoreHorizontal,
+  Plus,
+  Server,
+  Square,
+  Trash2,
+} from 'lucide-react';
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { SandboxState, type components } from '@/api/v1/schema';
@@ -10,6 +17,7 @@ import {
   LoadErrorState,
   PageLoading,
 } from '@/components/PageStates';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -38,12 +46,27 @@ import { formatBytes } from '@/lib/formatBytes';
 import { type SandboxRights, useSandboxRights } from './access';
 import { CopyableBlock } from './CopyableBlock';
 import { HostCheck } from './HostCheck';
+import { HostLoadError } from './HostLoadError';
+import {
+  defaultHost,
+  hostID,
+  NO_RETRY,
+  type SandboxHost,
+  useSandboxHosts,
+  workerHosts,
+} from './hosts';
 import { NewSandboxDialog } from './NewSandboxDialog';
-import { sandboxPath, targetOf, useCreateSandbox } from './paths';
+import {
+  pathNamespace,
+  sandboxesQuery,
+  sandboxPath,
+  targetOf,
+  useCreateSandbox,
+} from './paths';
 import { type PendingAction, SandboxActionDialog } from './SandboxActionDialog';
 import {
-  DeletedNamespaceBadge,
   KeptBadge,
+  NamespaceBadge,
   SandboxUses,
   StateBadge,
 } from './SandboxFacts';
@@ -58,9 +81,11 @@ export const FIRST_SANDBOX_YAML = `steps:
 
 /**
  * Lists the named sandboxes of the host of a node, with what the host lacks
- * to run one, and makes, stops, and deletes them. It reads them when
- * it opens, when the user refreshes, and after a stop or a deletion, and
- * never polls.
+ * to run one, and makes, stops, and deletes them. While workers manage the
+ * sandboxes of their hosts too, it lists those of each host apart: those of
+ * the server show at once, and those of a worker when it answers. It reads
+ * them when it opens, when the user refreshes, and after a stop or a
+ * deletion, and never polls.
  */
 export default function SandboxesPage(): React.ReactElement {
   const { t, ts } = useI18n();
@@ -72,6 +97,10 @@ export default function SandboxesPage(): React.ReactElement {
   const rights = useSandboxRights();
   const [pending, setPending] = React.useState<PendingAction | null>(null);
   const [creating, setCreating] = React.useState(false);
+  // Each refresh counts up, which has every host read its sandboxes again.
+  const [reads, setReads] = React.useState(0);
+  const { hosts, reload: reloadHosts } = useSandboxHosts(remoteNode);
+  const workers = workerHosts(hosts);
 
   const { setTitle } = appBar;
   React.useEffect(() => {
@@ -82,13 +111,31 @@ export default function SandboxesPage(): React.ReactElement {
   const list = useQuery('/sandboxes', query);
   const check = useQuery('/sandboxes/check', query);
   const sandboxes = list.data?.sandboxes ?? [];
+  const serverReady =
+    !!check.data && !check.error && check.data.missing.length === 0;
 
   const refresh = async () => {
-    await Promise.all([list.mutate(), check.mutate()]);
+    setReads((count) => count + 1);
+    await Promise.all([list.mutate(), check.mutate(), reloadHosts()]);
   };
 
+  const rowsProps = {
+    namespacesOn,
+    remoteNode,
+    rights,
+    multiHost: workers.length > 0,
+    onAction: setPending,
+  };
   let content: React.ReactNode;
-  if (!list.data && list.error) {
+  if (workers.length > 0) {
+    content = (
+      <SandboxTable namespacesOn={namespacesOn}>
+        {hosts.map((host) => (
+          <HostRows key={host.id} host={host} reads={reads} {...rowsProps} />
+        ))}
+      </SandboxTable>
+    );
+  } else if (!list.data && list.error) {
     content = (
       <LoadErrorState
         title={ts("Couldn't load the sandboxes")}
@@ -102,39 +149,11 @@ export default function SandboxesPage(): React.ReactElement {
     content = <FirstSandbox />;
   } else {
     content = (
-      <div className="card-obsidian overflow-auto">
-        <Table className="min-w-[760px] text-xs">
-          <TableHeader>
-            <TableRow>
-              <TableHead>{ts('Name')}</TableHead>
-              {namespacesOn && <TableHead>{ts('Namespace')}</TableHead>}
-              <TableHead className="w-[90px]">{ts('State')}</TableHead>
-              <TableHead>{ts('Image')}</TableHead>
-              <TableHead className="w-[80px] text-right">
-                {ts('Size')}
-              </TableHead>
-              <TableHead className="w-[110px]">{ts('Last use')}</TableHead>
-              <TableHead>{ts('Used by')}</TableHead>
-              <TableHead className="w-[48px]">
-                <span className="sr-only">{ts('Actions')}</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {sandboxes.map((sandbox) => (
-              <SandboxRow
-                key={`${sandbox.deletedNamespaceId ?? sandbox.namespace}/${sandbox.name}`}
-                sandbox={sandbox}
-                namespacesOn={namespacesOn}
-                remoteNode={remoteNode}
-                rights={rights(sandbox)}
-                onStop={() => setPending({ kind: 'stop', sandbox })}
-                onDelete={() => setPending({ kind: 'delete', sandbox })}
-              />
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+      <SandboxTable namespacesOn={namespacesOn}>
+        <TableBody>
+          <SandboxRows sandboxes={sandboxes} host="" {...rowsProps} />
+        </TableBody>
+      </SandboxTable>
     );
   }
 
@@ -144,9 +163,13 @@ export default function SandboxesPage(): React.ReactElement {
         <div className="min-w-0 flex-1 basis-64">
           <Title>{t('navigation.sandboxes')}</Title>
           <p className="text-sm text-muted-foreground">
-            {ts(
-              'Named sandboxes on the host of this server. The DAGs that use them describe their settings.'
-            )}
+            {workers.length > 0
+              ? ts(
+                  'Named sandboxes on the host of this server and on the hosts of its workers. The DAGs that use them describe their settings.'
+                )
+              : ts(
+                  'Named sandboxes on the host of this server. The DAGs that use them describe their settings.'
+                )}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -172,6 +195,7 @@ export default function SandboxesPage(): React.ReactElement {
         missing={check.data?.missing ?? []}
         error={check.error}
         onRetry={() => void check.mutate()}
+        host={workers.length > 0 ? hosts[0] : undefined}
       />
       {content}
       <SandboxActionDialog
@@ -180,17 +204,24 @@ export default function SandboxesPage(): React.ReactElement {
         onClose={() => setPending(null)}
         onDone={() => {
           setPending(null);
+          setReads((count) => count + 1);
+          void list.mutate();
+        }}
+        onUnknown={() => {
+          setReads((count) => count + 1);
           void list.mutate();
         }}
       />
       {creating && (
         <NewSandboxDialog
           initial={{
+            host: defaultHost(hosts, serverReady),
             name: '',
             namespace: namespacesOn ? selected : '',
             image: '',
           }}
           remoteNode={remoteNode}
+          hosts={hosts}
           onClose={() => setCreating(false)}
           onCreate={createSandbox}
         />
@@ -199,8 +230,216 @@ export default function SandboxesPage(): React.ReactElement {
   );
 }
 
+/** The table of sandboxes, whose bodies children give. */
+function SandboxTable({
+  namespacesOn,
+  children,
+}: {
+  namespacesOn: boolean;
+  children: React.ReactNode;
+}): React.ReactElement {
+  const { ts } = useI18n();
+  return (
+    <div className="card-obsidian overflow-auto">
+      <Table className="min-w-[760px] text-xs">
+        <TableHeader>
+          <TableRow>
+            <TableHead>{ts('Name')}</TableHead>
+            {namespacesOn && <TableHead>{ts('Namespace')}</TableHead>}
+            <TableHead className="w-[90px]">{ts('State')}</TableHead>
+            <TableHead>{ts('Image')}</TableHead>
+            <TableHead className="w-[80px] text-right">{ts('Size')}</TableHead>
+            <TableHead className="w-[110px]">{ts('Last use')}</TableHead>
+            <TableHead>{ts('Used by')}</TableHead>
+            <TableHead className="w-[48px]">
+              <span className="sr-only">{ts('Actions')}</span>
+            </TableHead>
+          </TableRow>
+        </TableHeader>
+        {children}
+      </Table>
+    </div>
+  );
+}
+
+/** What the rows of the sandboxes of each host share. */
+type RowsProps = {
+  namespacesOn: boolean;
+  remoteNode: string;
+  rights: (sandbox: Sandbox) => SandboxRights;
+  /** Whether the page shows more than one host. */
+  multiHost: boolean;
+  onAction: (action: PendingAction) => void;
+};
+
+/**
+ * The rows of the sandboxes of host, under a row that names the host. They
+ * read the sandboxes when they mount and each time reads counts up, and
+ * say so when the worker of the host does not answer. A host whose workers
+ * are not connected is not asked.
+ */
+function HostRows({
+  host,
+  reads,
+  ...props
+}: RowsProps & { host: SandboxHost; reads: number }): React.ReactElement {
+  const { ts } = useI18n();
+  const id = hostID(host);
+  const list = useQuery(
+    '/sandboxes',
+    host.connected
+      ? { params: { query: sandboxesQuery(props.remoteNode, id) } }
+      : null,
+    NO_RETRY
+  );
+  const { mutate } = list;
+  const readsSeen = React.useRef(reads);
+  React.useEffect(() => {
+    if (reads === readsSeen.current) return;
+    readsSeen.current = reads;
+    void mutate();
+  }, [reads, mutate]);
+  const columns = props.namespacesOn ? 8 : 7;
+  let body: React.ReactNode;
+  if (!host.connected) {
+    body = (
+      <NoteRow columns={columns}>
+        {ts('No worker of this host is connected.')}
+      </NoteRow>
+    );
+  } else if (list.error) {
+    body = (
+      <NoteRow columns={columns}>
+        <HostLoadError
+          error={list.error}
+          host={host.name}
+          onRetry={() => void mutate()}
+        />
+      </NoteRow>
+    );
+  } else if (!list.data) {
+    body = (
+      <NoteRow columns={columns}>
+        <span role="status">{ts('Loading…')}</span>
+      </NoteRow>
+    );
+  } else if (list.data.sandboxes.length === 0) {
+    body = (
+      <NoteRow columns={columns}>{ts('No sandboxes on this host')}</NoteRow>
+    );
+  } else {
+    body = (
+      <SandboxRows
+        sandboxes={list.data.sandboxes}
+        host={id}
+        hostName={host.name}
+        {...props}
+      />
+    );
+  }
+  return (
+    <TableBody>
+      <TableRow className="bg-muted/40 hover:bg-muted/40">
+        <th
+          scope="rowgroup"
+          colSpan={columns}
+          className="px-2 py-1.5 text-left font-medium"
+        >
+          <span className="flex flex-wrap items-center gap-2">
+            <Server
+              className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <span className="break-all">{host.name}</span>
+            {host.server && (
+              <Badge variant="outline" size="sm">
+                {ts('This server')}
+              </Badge>
+            )}
+            {!host.server && !host.connected && (
+              <Badge variant="warning" size="sm">
+                {ts('Not connected')}
+              </Badge>
+            )}
+            {!host.server && host.connected && !host.ready && (
+              <Badge variant="warning" size="sm">
+                {ts('Cannot run sandboxes')}
+              </Badge>
+            )}
+            {!host.server && (
+              <span className="break-all font-normal text-muted-foreground">
+                {host.workers.join(', ')}
+              </span>
+            )}
+          </span>
+        </th>
+      </TableRow>
+      {body}
+    </TableBody>
+  );
+}
+
+/** A row of the table that says something of a host. */
+function NoteRow({
+  columns,
+  children,
+}: {
+  columns: number;
+  children: React.ReactNode;
+}): React.ReactElement {
+  return (
+    <TableRow>
+      <TableCell
+        colSpan={columns}
+        className="whitespace-normal text-muted-foreground"
+      >
+        {children}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** The rows of sandboxes, of host: the ID of the host of a worker, or ''. */
+function SandboxRows({
+  sandboxes,
+  host,
+  hostName,
+  namespacesOn,
+  remoteNode,
+  rights,
+  multiHost,
+  onAction,
+}: RowsProps & {
+  sandboxes: Sandbox[];
+  host: string;
+  hostName?: string;
+}): React.ReactElement {
+  const named = multiHost ? hostName : undefined;
+  return (
+    <>
+      {sandboxes.map((sandbox) => (
+        <SandboxRow
+          key={`${pathNamespace(sandbox)}/${sandbox.name}`}
+          sandbox={sandbox}
+          host={host}
+          namespacesOn={namespacesOn}
+          remoteNode={remoteNode}
+          rights={rights(sandbox)}
+          onStop={() =>
+            onAction({ kind: 'stop', sandbox, host, hostName: named })
+          }
+          onDelete={() =>
+            onAction({ kind: 'delete', sandbox, host, hostName: named })
+          }
+        />
+      ))}
+    </>
+  );
+}
+
 function SandboxRow({
   sandbox,
+  host,
   namespacesOn,
   remoteNode,
   rights,
@@ -208,6 +447,7 @@ function SandboxRow({
   onDelete,
 }: {
   sandbox: Sandbox;
+  host: string;
   namespacesOn: boolean;
   remoteNode: string;
   rights: SandboxRights;
@@ -225,7 +465,7 @@ function SandboxRow({
             aria-hidden="true"
           />
           <Link
-            to={sandboxPath(targetOf(sandbox, remoteNode, namespacesOn))}
+            to={sandboxPath(targetOf(sandbox, remoteNode, host, namespacesOn))}
             className="break-words font-mono font-medium text-primary hover:underline"
           >
             {sandbox.name}
@@ -237,7 +477,7 @@ function SandboxRow({
         <TableCell className="whitespace-normal break-words text-muted-foreground">
           <div className="flex flex-wrap items-center gap-1.5">
             {sandbox.namespace}
-            {sandbox.deletedNamespaceId && <DeletedNamespaceBadge />}
+            <NamespaceBadge sandbox={sandbox} />
           </div>
         </TableCell>
       )}

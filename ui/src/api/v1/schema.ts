@@ -2914,10 +2914,30 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * List the named sandboxes of this host
-         * @description Lists the named sandboxes of the host that the server runs on, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves, each with deletedNamespaceId. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request.
+         * List the named sandboxes of a host
+         * @description Lists the named sandboxes of a host, that of the server unless host names another, in every namespace where the caller can see the DAGs, ordered by namespace and name. A caller who can see the DAGs of every namespace also sees the sandboxes of namespaces that no longer exist, which a namespace delete leaves, each with deletedNamespaceId, and on the host of a worker those of namespaces that only the registry of that host holds, each with hostNamespaceId. Their sizes are those that the last save or cleanup of each measured. The list reads the folder of each sandbox and nothing else; nothing refreshes it but another request. For the host of a worker, the worker reads it: a worker that does not answer within 5 seconds fails the request with 504.
          */
         get: operations["listSandboxes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sandboxes/hosts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the hosts of named sandboxes
+         * @description Lists the hosts whose named sandboxes the server manages: its own first, then each host of the workers that manage the named sandboxes of their host, once for each folder of sandboxes that they share. A worker that shares the folder of the server is on the host of the server. It reads what the coordinators know of the workers, and asks no worker. Any caller who can see the DAGs of a namespace.
+         */
+        get: operations["listSandboxHosts"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2934,8 +2954,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Say whether this host can run a sandbox
-         * @description Says what the host that the server runs on lacks to run a sandbox, and how to add it, as dagu sandbox check does. The check verifies the programs that run sandboxes and starts a probe, so it reads them on each request. Any caller who can see the DAGs of a namespace.
+         * Say whether a host can run a sandbox
+         * @description Says what a host, that of the server unless host names another, lacks to run a sandbox, and how to add it, as dagu sandbox check does. The check verifies the programs that run sandboxes and starts a probe, so it reads them on each request. Any caller who can see the DAGs of a namespace.
          */
         get: operations["checkSandboxHost"];
         put?: never;
@@ -2957,7 +2977,7 @@ export interface paths {
         put?: never;
         /**
          * Stop a named sandbox
-         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists. The audit log records it.
+         * @description Stops the sandbox and keeps its files, as dagu sandbox stop does. Needs the right to run the DAGs of the namespace, or of every namespace for a namespace that no longer exists or that only the registry of the host of a worker holds. The audit log records it. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not answer, so that nothing ran; 502 says that its answer was lost, so that the outcome is unknown.
          */
         post: operations["stopSandbox"];
         delete?: never;
@@ -2978,7 +2998,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a named sandbox
-         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin, in every namespace for a namespace that no longer exists. The audit log records it.
+         * @description Deletes the sandbox and its files, the tools installed in it and sign-ins included, as dagu sandbox rm does. The next step that names it makes it anew. Needs the role admin, in every namespace for a namespace that no longer exists or that only the registry of the host of a worker holds. The audit log records it. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not answer, so that nothing ran; 502 says that its answer was lost, so that the outcome is unknown.
          */
         delete: operations["deleteSandbox"];
         options?: never;
@@ -9985,12 +10005,32 @@ export interface components {
         SandboxesResponse: {
             sandboxes: components["schemas"]["Sandbox"][];
         };
-        /** @description A named sandbox of the host that the server runs on */
+        SandboxHostsResponse: {
+            hosts: components["schemas"]["SandboxHost"][];
+        };
+        /** @description A host whose named sandboxes the server manages */
+        SandboxHost: {
+            /** @description ID of the folder of the sandboxes of the host, which the host parameter takes. It stays when a worker restarts */
+            id: string;
+            /** @description What people know the host by: the name of the host of the server, or the ID that a worker of the host was given, or else the name of its machine */
+            name: string;
+            /** @description The host of the server */
+            server: boolean;
+            /** @description Set only for the host of a worker: a worker of the host found that it can run a sandbox, so that it runs sandboxed steps. The check of the host says what it lacks otherwise */
+            ready?: boolean;
+            /** @description A worker of the host sent a heartbeat within the last 15 seconds, or the host is that of the server */
+            connected: boolean;
+            /** @description The workers that manage the sandboxes of the host, by ID */
+            workers: string[];
+        };
+        /** @description A named sandbox of a host */
         Sandbox: {
             /** @description Name of the namespace that the sandbox belongs to */
             namespace: string;
             /** @description Set only when the namespace of the sandbox no longer exists: the ID of that namespace, which the paths of stop and delete take in place of its name. namespace is then the name that it had, which a namespace that exists may have too */
             deletedNamespaceId?: string;
+            /** @description Set only on the host of a worker for a namespace that the registry of the server does not hold and that of that host does, as one of runs that the host started itself: the ID of that namespace, which the paths of stop and delete take in place of its name. namespace is then its name on that host, which a namespace of the server may have too */
+            hostNamespaceId?: string;
             name: string;
             state: components["schemas"]["SandboxState"];
             /** @description The image that the sandbox was made from */
@@ -13829,8 +13869,10 @@ export interface components {
         NamespaceSearchSelector: string;
         /** @description A GitHub account's numeric ID, as listSyncGitHubAccounts returns it */
         GitHubAccountID: string;
-        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+        /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
         SandboxNamespace: string;
+        /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+        SandboxHostId: string;
         /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
         SandboxName: string;
         /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
@@ -23391,6 +23433,8 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+                host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
             path?: never;
@@ -23418,11 +23462,45 @@ export interface operations {
             };
         };
     };
+    listSandboxHosts: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hosts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxHostsResponse"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     checkSandboxHost: {
         parameters: {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+                host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
             path?: never;
@@ -23455,10 +23533,12 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+                host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
             path: {
-                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
                 namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];
@@ -23517,10 +23597,12 @@ export interface operations {
             query?: {
                 /** @description name of the remote node */
                 remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it; the host of the server when absent. One that no worker reports answers 404. */
+                host?: components["parameters"]["SandboxHostId"];
             };
             header?: never;
             path: {
-                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
+                /** @description Name of the namespace of a sandbox, as the list of sandboxes gives it: default while namespaces are off. A namespace that no longer exists keeps its sandboxes until a person deletes them, and is named by its ID, as deletedNamespaceId gives it: a namespace created again under its name has another ID. So is one that only the registry of the host of a worker holds, as hostNamespaceId gives it. One whose DAGs the caller cannot see answers 404, as a missing sandbox does. */
                 namespace: components["parameters"]["SandboxNamespace"];
                 /** @description Name of a sandbox: 1 to 63 lowercase letters, digits, and '-', starting with a letter or a digit */
                 name: components["parameters"]["SandboxName"];

@@ -28,31 +28,50 @@ export function shellCommand(
 
 /**
  * Says why the web terminal cannot open the shell, and gives the command
- * that opens it on the host of the sandbox instead.
+ * that opens it on the host of the sandbox instead: that of the node, or
+ * host, the name of the host of a worker.
  */
 export function ShellCommand({
   block,
   remoteNode,
   command,
+  host,
 }: {
   block: TerminalBlock;
   remoteNode: string;
   command: string;
+  host?: string;
 }): React.ReactElement {
   const { ts } = useI18n();
   const setting = <code className="text-xs">DAGU_TERMINAL_ENABLED=true</code>;
+  const node = <code className="text-xs">{remoteNode}</code>;
+  const hostName = host && <code className="text-xs">{host}</code>;
+  let why: React.ReactNode;
+  if (block === 'remote') {
+    why = hostName ? (
+      <I18nTemplate
+        text="The web terminal opens shells on this server, not on {node}. On the host {host}, run:"
+        values={{ node, host: hostName }}
+      />
+    ) : (
+      <I18nTemplate
+        text="The web terminal opens shells on this server, not on {node}. On the host of {node}, run:"
+        values={{ node }}
+      />
+    );
+  } else {
+    why = hostName ? (
+      <I18nTemplate
+        text="The web terminal is off. On the host {host}, run:"
+        values={{ host: hostName }}
+      />
+    ) : (
+      ts('The web terminal is off. On the host of this server, run:')
+    );
+  }
   return (
     <div className="space-y-1.5 text-sm">
-      <p className="text-muted-foreground">
-        {block === 'remote' ? (
-          <I18nTemplate
-            text="The web terminal opens shells on this server, not on {node}. On the host of {node}, run:"
-            values={{ node: <code className="text-xs">{remoteNode}</code> }}
-          />
-        ) : (
-          ts('The web terminal is off. On the host of this server, run:')
-        )}
-      </p>
+      <p className="text-muted-foreground">{why}</p>
       <CopyableBlock text={command} label={ts('Copy the command')} />
       {block === 'off' && (
         <p className="text-xs text-muted-foreground">

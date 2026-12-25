@@ -105,6 +105,49 @@ function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
   };
 }
 
+type SandboxHost = components['schemas']['SandboxHost'];
+
+const HOSTS: SandboxHost[] = [
+  {
+    id: 'host-of-server',
+    name: 'server',
+    server: true,
+    connected: true,
+    workers: [],
+  },
+  {
+    id: 'gpu',
+    name: 'gpu-1',
+    server: false,
+    ready: true,
+    connected: true,
+    workers: ['gpu-1@100'],
+  },
+];
+
+// The hosts of the server and of the worker gpu-1, whose host has the
+// sandboxes of read, or the error of its read. The host of the server has
+// none.
+function answerWorker(read: Sandbox[] | { code: string; message: string }) {
+  const mutate = vi.fn();
+  useQueryMock.mockImplementation(
+    (path: string, request?: { params?: { query?: { host?: string } } }) => {
+      if (path === '/sandboxes/hosts') {
+        return { data: { hosts: HOSTS }, mutate };
+      }
+      const onWorker = request?.params?.query?.host === 'gpu';
+      if (path === '/sandboxes/check') return { data: { missing: [] }, mutate };
+      if (!onWorker) return { data: { sandboxes: [] }, mutate };
+      return Array.isArray(read)
+        ? { data: { sandboxes: read }, mutate }
+        : { error: read, mutate };
+    }
+  );
+  const DELETE = vi.fn().mockResolvedValue({});
+  useClientMock.mockReturnValue({ GET: vi.fn(), POST: vi.fn(), DELETE });
+  return { mutate, DELETE };
+}
+
 // A request of the API client or of useQuery, with the node it addresses.
 type NodeRequest = { params?: { query?: { remoteNode?: string } } };
 
@@ -862,5 +905,66 @@ describe('SandboxPage', () => {
     expect(await screen.findByRole('heading', { name: 'dev' })).toBeVisible();
     expect(sockets.map(socketQuery)).toEqual(['?sandbox=dev&namespace=team']);
     expect(sockets[0]?.close).not.toHaveBeenCalled();
+  });
+
+  // The address names the host by the ID of its folder of sandboxes, which
+  // stays when its workers restart, and the terminal opens there.
+  it('shows a sandbox on the host of a worker, and opens its terminal there', async () => {
+    const { DELETE } = answerWorker([
+      sandbox('train', { state: SandboxState.running, kept: true }),
+    ]);
+    const sockets = recordSockets();
+    renderPage('/sandboxes/train?host=gpu');
+
+    const details = screen.getByText('Host').closest('dl') as HTMLElement;
+    within(details).getByText('gpu-1');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Open terminal' })
+    );
+    expect(socketQuery(sockets[0])).toBe(
+      '?sandbox=train&host=gpu&image=node%3A26'
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Close' }));
+    act(() => sockets[0]!.onclose?.({ code: 1000 }));
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const dialog = screen.getByRole('dialog', { name: 'Delete sandbox train' });
+    within(dialog).getByText('It is on the host gpu-1.');
+    await userEvent.click(
+      within(dialog).getByRole('button', { name: 'Delete' })
+    );
+    expect(DELETE).toHaveBeenCalledWith('/sandboxes/{namespace}/{name}', {
+      params: {
+        path: { namespace: 'default', name: 'train' },
+        query: { remoteNode: 'local', host: 'gpu' },
+      },
+    });
+  });
+
+  it('says when the worker of the host did not answer', () => {
+    answerWorker({ code: 'timeout', message: 'the worker did not answer' });
+    renderPage('/sandboxes/train?host=gpu');
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'gpu-1 did not answer in time.'
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeVisible();
+  });
+
+  // The server cannot tell such a namespace by name, so no shell opens in
+  // it, and no YAML of the server names it.
+  it('shows a sandbox of a namespace of the host alone without a shell or YAML', () => {
+    const hostNamespaceId = '7c1f2e3d-4b5a-6978-8a9b-0c1d2e3f4a5b';
+    answerWorker([
+      sandbox('dev', { namespace: 'lab', hostNamespaceId, image: 'lab:1' }),
+    ]);
+    renderPage(`/sandboxes/dev?host=gpu&hostNamespace=${hostNamespaceId}`, {
+      namespaces: namespacesOn,
+    });
+
+    expect(screen.getByText('lab:1')).toBeVisible();
+    expect(screen.getByText('Host only')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Terminal' })).toBeNull();
+    expect(screen.queryByText(/sandbox: \{/)).toBeNull();
   });
 });
