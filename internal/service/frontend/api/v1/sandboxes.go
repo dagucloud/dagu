@@ -91,7 +91,7 @@ var (
 	// ErrSandboxAnswerLost is the error of a call to the sandboxes of a
 	// worker that the worker took, and whose answer was lost, so that what
 	// it did is unknown.
-	ErrSandboxAnswerLost = errors.New("the answer of the worker was lost")
+	ErrSandboxAnswerLost = errors.New("lost the answer of the worker")
 )
 
 // WithSandboxHost sets the host of the server, whose sandboxes the API

@@ -171,7 +171,7 @@ func (a *sandboxAnswer) workerEnded(workerID string, err error) {
 		a.end(nil, nil)
 		return
 	}
-	a.end(status.Errorf(codes.Unavailable, "the worker %s left the call: %v", workerID, err), err)
+	a.end(status.Errorf(codes.Unavailable, "the worker %s left the call: %s", workerID, status.Convert(err).Message()), err)
 }
 
 // forward passes what recv receives to to, until recv fails or the call
@@ -287,7 +287,7 @@ func (h *Handler) AnswerSandbox(stream coordinatorv1.CoordinatorService_AnswerSa
 
 // ErrSandboxCallNotTaken is the error of a call of the server to the
 // sandboxes of a worker that the worker did not take in time.
-var ErrSandboxCallNotTaken = errors.New("the worker did not answer")
+var ErrSandboxCallNotTaken = errors.New("no answer from the worker")
 
 // CallSandbox makes call to the worker that it names through every
 // coordinator, since the worker takes it in the answer of a heartbeat to
@@ -325,7 +325,8 @@ func (cli *clientImpl) CallSandbox(ctx context.Context, call *coordinatorv1.Sand
 	}
 	guard := time.NewTimer(SandboxCallWait + sandboxCallGrace)
 	defer guard.Stop()
-	var notTaken, failure error
+	var failure error
+	notTaken := false
 	older := 0
 	for range members {
 		var a attempt
@@ -333,7 +334,7 @@ func (cli *clientImpl) CallSandbox(ctx context.Context, call *coordinatorv1.Sand
 		case a = <-attempts:
 		case <-guard.C:
 			cancelBut(-1)
-			return nil, fmt.Errorf("%w within %s", ErrSandboxCallNotTaken, SandboxCallWait)
+			return nil, notTakenError(call)
 		case <-ctx.Done():
 			cancelBut(-1)
 			return nil, ctx.Err()
@@ -344,7 +345,7 @@ func (cli *clientImpl) CallSandbox(ctx context.Context, call *coordinatorv1.Sand
 			cancelBut(a.member)
 			return a.stream, nil
 		case code == codes.DeadlineExceeded && ctx.Err() == nil:
-			notTaken = a.err
+			notTaken = true
 		case code == codes.Unimplemented:
 			older++
 		default:
@@ -353,12 +354,18 @@ func (cli *clientImpl) CallSandbox(ctx context.Context, call *coordinatorv1.Sand
 	}
 	cancelBut(-1)
 	switch {
-	case notTaken != nil:
-		return nil, fmt.Errorf("%w: %s", ErrSandboxCallNotTaken, status.Convert(notTaken).Message())
+	case notTaken:
+		return nil, notTakenError(call)
 	case older == len(members):
 		return nil, errors.New("the coordinators are of a release that cannot reach the sandboxes of workers; upgrade them")
 	}
 	return nil, failure
+}
+
+// notTakenError returns the error of call when its worker took it nowhere
+// in time.
+func notTakenError(call *coordinatorv1.SandboxCall) error {
+	return fmt.Errorf("%w %s within %s", ErrSandboxCallNotTaken, call.WorkerId, SandboxCallWait)
 }
 
 // callSandboxAt makes call through the coordinator member, and returns once

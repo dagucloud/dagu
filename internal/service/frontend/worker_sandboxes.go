@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
@@ -246,10 +247,12 @@ func (h *workerSandboxHost) call(ctx context.Context, action *coordinatorv1.Sand
 	stream, err := h.coordinator.CallSandbox(ctx, &coordinatorv1.SandboxCall{Id: uuid.NewString(), WorkerId: h.worker})
 	switch {
 	case err == nil:
-	case errors.Is(err, coordinator.ErrSandboxCallNotTaken), ctx.Err() != nil:
+	case errors.Is(err, coordinator.ErrSandboxCallNotTaken):
+		return nil, err
+	case ctx.Err() != nil:
 		return nil, fmt.Errorf("the worker %s: %w", h.worker, err)
 	default:
-		return nil, fmt.Errorf("%w %s: %w", apiv1.ErrSandboxCallFailed, h.worker, err)
+		return nil, fmt.Errorf("%w %s: %s", apiv1.ErrSandboxCallFailed, h.worker, status.Convert(err).Message())
 	}
 	if err := stream.Send(&coordinatorv1.SandboxRequest{Kind: &coordinatorv1.SandboxRequest_Action{Action: action}}); err != nil {
 		return nil, h.lost(err)
@@ -259,7 +262,7 @@ func (h *workerSandboxHost) call(ctx context.Context, action *coordinatorv1.Sand
 
 // lost returns the error of a call whose stream broke after its action.
 func (h *workerSandboxHost) lost(err error) error {
-	return fmt.Errorf("%w %s: %w", apiv1.ErrSandboxAnswerLost, h.worker, err)
+	return fmt.Errorf("%w %s: %s", apiv1.ErrSandboxAnswerLost, h.worker, status.Convert(err).Message())
 }
 
 // unexpected returns the error of a reply that the call did not expect.
