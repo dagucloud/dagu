@@ -156,6 +156,16 @@ describe('ChatStepConversation', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
+  it('takes a message while another branch of the run runs', () => {
+    renderConversation(
+      chatRun(chatNode(NodeStatus.Waiting), { status: Status.Running })
+    );
+
+    expect(
+      screen.getByRole('textbox', { name: 'Message to plan' })
+    ).toBeVisible();
+  });
+
   it('keeps what is written while a message is sent', async () => {
     let deliver = (_: unknown) => {};
     api.POST.mockReturnValue(new Promise((resolve) => (deliver = resolve)));
