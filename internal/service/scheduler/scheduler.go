@@ -362,6 +362,7 @@ func newWithScope(cfg *config.Config, deps Dependencies, sc scope) (*Scheduler, 
 		scheduler.notificationMonitor = newNotificationMonitor(cfg, deps, scheduler.namespaceName(), sc.displayName)
 		scheduler.incidentMonitor = newIncidentMonitor(cfg, deps, sc.namespaceID, scheduler.namespaceName())
 		scheduler.restartScanner.events = deps.EventService
+		scheduler.retryScanner.events = deps.EventService
 		if scheduler.backfills != nil {
 			scheduler.restartScanner.onRunEnd = scheduler.wakeBackfills
 			scheduler.restartScanner.followed = scheduler.backfills.OpenDAGs

@@ -58,9 +58,6 @@ type DataRoot struct {
 	paths       runpath.Mapper // How run records store their paths
 	prefix      string         // Sanitized prefix for directory names
 	dagRunsDir  string         // Path to the dag-runs directory
-
-	// retryMarkers is where status writes mark the runs that may be retried.
-	retryMarkers retryMarkers
 }
 
 // NewDataRoot creates a new DataRoot instance for managing a DAG's run history.
@@ -178,7 +175,7 @@ func (dr *DataRoot) FindByDAGRunID(ctx context.Context, dagRunID string) (*DAGRu
 					return nil, err
 				}
 				dayPath := filepath.Join(monthPath, day)
-				run, err := dr.findDAGRunInDay(ctx, dayPath, dagRunID)
+				run, err := findDAGRunInDay(ctx, dayPath, dagRunID, dr.artifactDir, dr.paths)
 				if err != nil {
 					return nil, fmt.Errorf("failed to scan day directory %s: %w", dayPath, err)
 				}
@@ -192,7 +189,7 @@ func (dr *DataRoot) FindByDAGRunID(ctx context.Context, dagRunID string) (*DAGRu
 	return nil, fmt.Errorf("%w: %s", dagrun.ErrDAGRunIDNotFound, dagRunID)
 }
 
-func (dr DataRoot) findDAGRunInDay(ctx context.Context, dayPath, dagRunID string) (*DAGRun, error) {
+func findDAGRunInDay(ctx context.Context, dayPath, dagRunID, artifactDir string, paths runpath.Mapper) (*DAGRun, error) {
 	entries, err := readDirUnsorted(dayPath)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -216,17 +213,7 @@ func (dr DataRoot) findDAGRunInDay(ctx context.Context, dayPath, dagRunID string
 	if newest == "" {
 		return nil, nil
 	}
-	return dr.dagRun(filepath.Join(dayPath, newest))
-}
-
-// dagRun opens the run in dir with the root's settings attached.
-func (dr DataRoot) dagRun(dir string) (*DAGRun, error) {
-	run, err := newDAGRun(dir, dr.artifactDir, dr.paths)
-	if err != nil {
-		return nil, err
-	}
-	run.retryMarkers = dr.retryMarkers
-	return run, nil
+	return newDAGRun(filepath.Join(dayPath, newest), artifactDir, paths)
 }
 
 // readDirUnsorted lists a directory in the order the file system returns it,
@@ -312,7 +299,7 @@ func (dr *DataRoot) CreateDAGRun(ts persis.TimeInUTC, dagRunID string) (*DAGRun,
 		return nil, fmt.Errorf("failed to create directory %s: %w", dir, err)
 	}
 
-	return dr.dagRun(dir)
+	return newDAGRun(dir, dr.artifactDir, dr.paths)
 }
 
 // Exists checks if the dag-runs directory exists in the file system.
@@ -597,7 +584,7 @@ SCAN:
 				if indexEntries != nil && len(indexEntries) == dagRunDirCount {
 					for _, ie := range indexEntries {
 						runPath := filepath.Join(dayPath, ie.DagRunDir)
-						run, err := dr.dagRun(runPath)
+						run, err := newDAGRun(runPath, dr.artifactDir, dr.paths)
 						if err != nil {
 							continue
 						}
@@ -623,7 +610,7 @@ SCAN:
 					}
 
 					if errs := processFilesParallel(files, func(filePath string) error {
-						run, err := dr.dagRun(filePath)
+						run, err := newDAGRun(filePath, dr.artifactDir, dr.paths)
 						if err != nil {
 							logger.Debug(ctx, "Failed to create run from file",
 								tag.File(filePath),
@@ -712,7 +699,7 @@ YEAR_LOOP:
 
 	var result []*DAGRun
 	for _, f := range founds {
-		run, err := dr.dagRun(f)
+		run, err := newDAGRun(f, dr.artifactDir, dr.paths)
 		if err != nil {
 			continue
 		}

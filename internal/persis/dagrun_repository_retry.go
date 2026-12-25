@@ -29,20 +29,28 @@ func (r *DAGRunRepository) ListRetryCandidates(ctx context.Context, from TimeInU
 	})
 }
 
-type dagRunMarkedRetryCandidateLister interface {
-	ListMarkedRetryCandidates(ctx context.Context, from TimeInUTC) ([]*ir.DAGRunStatus, error)
+type dagRunRetryStatusReader interface {
+	LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, attemptID string, from TimeInUTC) (*ir.DAGRunStatus, error)
 }
 
-// ListMarkedRetryCandidates returns the retry candidates with retries left
-// among the runs that writes marked for retry. It may miss a candidate that
-// has no marker, as after a failed marker write or a writer that marks no
-// run, which ListRetryCandidates finds. Without markers, it lists what
-// ListRetryCandidates lists.
-func (r *DAGRunRepository) ListMarkedRetryCandidates(ctx context.Context, from TimeInUTC) ([]*ir.DAGRunStatus, error) {
-	if lister, ok := r.store.(dagRunMarkedRetryCandidateLister); ok {
-		return lister.ListMarkedRetryCandidates(ctx, from)
+// LatestRetryStatus returns the status that decides whether the top-level run
+// ref gets an automatic retry: that of its latest attempt holding one. It
+// returns nil when a dequeue hid an attempt newer than that one, which
+// leaves the run no automatic retry. It returns dagrun.ErrDAGRunIDNotFound
+// when the run is gone or was created before from, and dagrun.ErrNoStatusData
+// when no attempt holds a status yet, or when attemptID, unless empty, names
+// an attempt that the run does not list or lists as newer than that one. A
+// store that keeps no hidden attempts returns the status of the run's latest
+// attempt, wherever the run's age and whatever attemptID.
+func (r *DAGRunRepository) LatestRetryStatus(ctx context.Context, ref ir.DAGRunRef, attemptID string, from TimeInUTC) (*ir.DAGRunStatus, error) {
+	if reader, ok := r.store.(dagRunRetryStatusReader); ok {
+		return reader.LatestRetryStatus(ctx, ref, attemptID, from)
 	}
-	return r.ListRetryCandidates(ctx, from)
+	attempt, err := r.store.FindAttempt(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return readRetryStatus(ctx, attempt)
 }
 
 // ResolveRetryPath resolves the ancestry of a persisted child DAG run.

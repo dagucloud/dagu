@@ -110,7 +110,7 @@ func (dr DataRoot) latestAttemptFromPointer(ctx context.Context, cache *fileutil
 	if err != nil {
 		return nil, err
 	}
-	run, err := dr.dagRun(info.runDir)
+	run, err := newDAGRun(info.runDir, dr.artifactDir, dr.paths)
 	if err != nil {
 		return nil, err
 	}

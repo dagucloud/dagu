@@ -229,6 +229,16 @@ func DAGRunEventID(eventType EventType, dagName, dagRunID, attemptID string) str
 	return "dag_" + stableID(string(eventType), dagName, dagRunID, attemptID)
 }
 
+// dagRunFailedEventID identifies one failure of an attempt. A retry that fails
+// before it starts fails the attempt that it was queued on again, so the ID
+// includes when the run was last queued.
+func dagRunFailedEventID(status *ir.DAGRunStatus) string {
+	if status.QueuedAt == "" {
+		return DAGRunEventID(TypeDAGRunFailed, status.Name, status.DAGRunID, status.AttemptID)
+	}
+	return "dag_" + stableID(string(TypeDAGRunFailed), status.Name, status.DAGRunID, status.AttemptID, status.QueuedAt)
+}
+
 // DAGRunWaitingEventID identifies a waiting occurrence represented by a status snapshot.
 func DAGRunWaitingEventID(status *ir.DAGRunStatus) string {
 	if status == nil {
@@ -285,6 +295,9 @@ func NewDAGRunEvent(source Source, eventType EventType, status *ir.DAGRunStatus,
 	source = normalizeSource(source)
 	recordedAt := time.Now().UTC()
 	eventID := DAGRunEventID(eventType, status.Name, status.DAGRunID, status.AttemptID)
+	if eventType == TypeDAGRunFailed {
+		eventID = dagRunFailedEventID(status)
+	}
 	if eventType == TypeDAGRunWaiting {
 		eventID = DAGRunWaitingEventID(status)
 	}
