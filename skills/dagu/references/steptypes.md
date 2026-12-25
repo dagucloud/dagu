@@ -287,7 +287,7 @@ dagu human-task complete --run-id=<run-id> --step=review --input window=morning 
 
 Use `--inputs-json` instead of repeated `--input` flags when input types must be preserved exactly.
 
-A task can be completed or pushed back while other steps of the run still run. Completing a human task in a waiting run resumes it when a step can start or no other step is waiting. A distributed run is re-queued, so its scheduler must be running.
+A task can be completed or pushed back while other steps of the run still run, with the limits of an approval gate for a run on a worker, an agent DAG, and a queued run. Completing a human task in a waiting run resumes it when a step can start or no other step is waiting. A distributed run is re-queued, so its scheduler must be running.
 
 Add `with.push_back` when the reviewer may request changes instead of completing:
 
@@ -316,7 +316,7 @@ steps:
 
 - `rewind_to` is required and must name a step the task depends on directly or transitively, by `id` or `name`. It cannot be the task itself.
 - `form` is optional and follows the `with.form` rules, but `additionalProperties` must stay `false`. Feedback properties never become step outputs.
-- A push-back resets `rewind_to` and every step that depends on it directly or transitively, including the task and, in `type: build` DAGs, steps that consume its output paths. The run is queued again when no other step is waiting, or when the rewind target can run, declares no build inputs, and no step is failed, aborted, rejected, or retrying. Otherwise it keeps waiting until those steps are resolved.
+- A push-back resets `rewind_to` and every step that depends on it directly or transitively, including the task and, in `type: build` DAGs, steps that consume its output paths. A running run goes on at once. A waiting run is queued again when a step can start or no other step is waiting, and otherwise keeps waiting. Failed steps of other branches do not matter.
 - Rewound steps receive `DAG_PUSHBACK`, `DAG_PUSHBACK_ITERATION`, `${context.pushback.iteration}`, and one environment variable per feedback property, even approval steps whose `approval.input` does not list it. `harness.run` and `chat.completion` also get the feedback in their prompt.
 - Feedback is limited to 16 KiB as JSON because it is passed as environment variables. `DAG_PUSHBACK` keeps the most recent history entries that fit in 30 KiB.
 - The task then opens again with its prompt re-resolved. It can be completed or pushed back again.
