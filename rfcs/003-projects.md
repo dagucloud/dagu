@@ -1,6 +1,6 @@
 # RFC 003: Replace Workspaces with Namespaces
 
-- **Status:** Accepted
+- **Status:** Implemented
 - **Date:** 2026-10-09, revised 2026-10-24, 2026-11-14, 2026-11-23, and
   2026-12-21
 - **Renamed:** This RFC called namespaces projects until 2026-12-21. Its

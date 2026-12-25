@@ -213,7 +213,7 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   an incident. `handler_on` steps still run.
 - When a backfill ends succeeded or failed, the scheduler sends one summary
   to the notification targets a run of its DAG with that outcome notifies:
-  its DAG's notification settings, else its workspace's routes. The summary
+  its DAG's notification settings, else its namespace's routes. The summary
   gives the slot counts, the time from submission to the end, up to 10
   groups of failed slots by step and error with a link to each group's
   first run, and a link to the backfill. Slack, Teams, Telegram, email, and
@@ -302,7 +302,7 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
     name keeps its own.
   - A run that is queued or runs while its DAG is renamed reports under the old
     name. Its alerts may miss the DAG's own notification settings and incident
-    policy, and then follow the workspace's or the global ones.
+    policy, and then follow the namespace's.
 - A DAG's latest run is its newest run that is not a backfill run, wherever
   the latest run is shown or checked: the DAG list, the DAG's details,
   `dagu status`, and the scheduler. A DAG whose only runs are backfill runs
@@ -320,8 +320,9 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
 - `POST /api/v1/backfills/{id}/dismissal` hides a failed backfill from
   `latestBackfill` and `GET /api/v1/dags` for everyone. An older unresolved,
   undismissed failure can then appear. Backfill history keeps the failed status.
-  The server returns 404 for missing backfills or hidden workspaces and 403
-  unless `run_dags` and workspace execute permission are granted. An open
+  The server returns 404 for missing backfills or a namespace the caller
+  cannot see, and 403 unless the server allows running DAGs and the caller
+  has an operator role or above in the backfill's namespace. An open
   backfill returns 409. Closed backfills return 204. Only a new dismissal
   records the time and actor and emits the DAG audit event `backfill_dismiss`
   with `dag_name` and `backfill_id`. Resume or retry clears the dismissal
@@ -390,7 +391,7 @@ dagu backfill start <DAG> (--from <time> [--to <time>] [--by <dates entry>] | --
   list dismisses nothing.
 - A user who may suspend the DAG may dismiss the notice: the server allows
   running DAGs, and the user has an operator role or above in the DAG's
-  workspace. Others see the notice without a Dismiss button, and the server
+  namespace. Others see the notice without a Dismiss button, and the server
   refuses their dismissal as it refuses their suspension; a user who cannot
   see the DAG gets not found.
   `POST /api/v1/dags/{fileName}/missed-slots/dismissal` records the server's

@@ -41,8 +41,9 @@ Rules:
 
 ### Input
 
-Tool input is a JSON object. Fields outside this table fail with
-`invalid_tool_input`.
+Tool input is a JSON object. Fields outside this table, other than the
+string `namespace` and the boolean `library` of [Namespaces](#namespaces), fail
+with `invalid_tool_input`.
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
@@ -95,9 +96,10 @@ Rules:
   `stepName` and `subDAGRunId` are valid only for `retry`, `approve`, `reject`,
   `push_back`, `send_message`, and `end_chat`; `attemptId` is valid only for
   those except `retry`; `message` is valid only for `send_message`;
-  `inputs` is valid only for `approve` and `push_back`; and `reason` is valid only for `reject`.
-- The backfill actions take only `action`, `name`, and their own fields above;
-  `backfill` also takes `params` and `profile`. Any other field fails with
+  `inputs` is valid only for `approve` and `push_back`; and `reason` is valid
+  only for `reject`.
+- The backfill actions take only `action`, `name`, `namespace`, and their own
+  fields above; `backfill` also takes `params` and `profile`. Any other field fails with
   `invalid_tool_input`, and a backfill field fails with `invalid_tool_input`
   for any other action, except `dryRun` for step `retry`.
 - `add_worker` takes only `action`, `address`, `reusable`, `expiresIn`, and
@@ -395,7 +397,8 @@ Structured output rules:
 
 ## Namespaces
 
-While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
+Runs belong to a namespace ([Spec 102](102-namespaces.md)), and actions
+address them as the API does:
 
 - Every action except `add_worker` and `upgrade` takes the optional string field
   `namespace`, a namespace name matched without regard to case, defaulting to
@@ -419,9 +422,6 @@ While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
   names them, so a read or subscription of the URI reaches the same run.
   A library start reports the run under the name its file gives the DAG,
   in `dagName` and the URIs, since the run keeps that name.
-
-While `experimental_namespaces` is off, `namespace` and `library` are unknown
-fields.
 
 ## Errors
 

@@ -13,8 +13,8 @@ lists nodes and inventories ([Spec 021](021-mcp-read-tool.md)). Worker
 nodes are listed and forgotten through the commands and the API, and
 conformance covers listing them; going offline and forgetting are
 covered by Go tests, since a worker goes offline only after the
-coordinator's detection interval. With namespaces on, each namespace's
-inventories and trusted host keys are reached over the API with `namespace`;
+coordinator's detection interval. Each namespace's inventories and trusted
+host keys are reached over the API with `namespace`;
 Go tests cover them, and conformance covers listing a worker node in a
 namespace. Git sync applies an inventory file, and Go tests cover it. Further
 sections are added as they land ([RFC 012](../rfcs/012-node-inventory.md)).
@@ -405,8 +405,8 @@ line per node as its test ends: `<name>  passed  <fingerprint>  <time>` or
 
 ### Namespaces
 
-With namespaces on ([Spec 102](102-namespaces.md)), inventories and trusted
-host keys belong to a namespace. Worker nodes belong to none: every namespace
+Inventories and trusted host keys belong to a namespace
+([Spec 102](102-namespaces.md)). Worker nodes belong to none: every namespace
 lists them beside its own inventory nodes.
 
 - The API paths of this spec, `/nodes`, `/node-labels`, `/inventories`,

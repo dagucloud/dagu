@@ -11,7 +11,7 @@ effects, and tool-level errors.
 This spec does not define the MCP endpoint, authentication, API-key surfaces,
 `dagu://` URI grammar, DAG YAML language semantics, `dagu_read`,
 `dagu_execute`, prompts, subscriptions, Web UI behavior, storage internals,
-workspace selection, or MCP SDK internals.
+or MCP SDK internals.
 
 Related specs:
 
@@ -43,8 +43,8 @@ Rules:
 
 ### Input
 
-Tool input is a JSON object. Fields outside this table fail with
-`invalid_tool_input`.
+Tool input is a JSON object. Fields that neither this table nor
+[Namespaces](#namespaces) names fail with `invalid_tool_input`.
 
 | Field | Type | Required rule | Meaning |
 | --- | --- | --- | --- |
@@ -297,7 +297,8 @@ Rules:
 
 ### Namespaces
 
-While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
+DAGs, DAG settings, and Wiki pages belong to a namespace
+([Spec 102](102-namespaces.md)), and changes address them as the API does:
 
 - Every change type takes the optional string field `namespace`, a namespace
   name matched without regard to case, defaulting to `default`. The change
@@ -315,8 +316,6 @@ While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
   name.
 - `dagUri`, `newDagUri`, and the resource links carry `?namespace=<name>` when
   the change names a namespace.
-
-While `experimental_namespaces` is off, `namespace` is an unknown field.
 
 ## Errors
 

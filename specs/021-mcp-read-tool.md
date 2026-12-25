@@ -40,8 +40,8 @@ Rules:
 
 ### Input
 
-Tool input is a JSON object. Fields outside this table fail with
-`invalid_tool_input`.
+Tool input is a JSON object. Fields outside this table and the table of
+[Namespaces](#namespaces) fail with `invalid_tool_input`.
 
 | Field | Type | Allowed in mode | Required rule | Meaning |
 | --- | --- | --- | --- | --- |
@@ -53,7 +53,6 @@ Tool input is a JSON object. Fields outside this table fail with
 | `item` | string | Target mode only. | Required for `foreach_item` and `sync_item`; optional for `step_log`, where it requires `bodyStepName`; forbidden for all other targets. | Foreach item path: the item index, or for an item of a nested foreach the `foreachParent` a body step reports followed by `.` and the index. For `sync_item`, the git sync item ID. |
 | `bodyStepName` | string | Target mode only. | Optional for `step_log`, where it requires `item`; forbidden for all other targets. | Body step name or ID inside the foreach item. |
 | `query` | string | Target mode only. | Optional only for `dags`, `wiki`, `runs`, `run_logs`, `step_log`, `foreach_items`, `nodes`, and `connections`; forbidden for all other targets. | URL query string without a leading `?`. |
-| `workspace` | string | Target mode only. | Required for `wiki_page`, where `all` is not allowed; optional for `wiki`, `wiki_search`, and `dag_search`, defaulting to `all`; optional for `connections` and `connection`, defaulting to `global`, the connections of DAGs without a workspace label; forbidden for all other targets. | Workspace selector. For `connections` and `connection`, `global` or a workspace name. |
 | `path` | string | Target mode only. | Required for `wiki_page`, `workbook`, and `skill_file`; forbidden for all other targets. | Wiki page path without the `.md` extension, for `workbook` a file path on the server, or for `skill_file` the path of a file of the skill, such as `references/guide.md`. |
 | `password` | string | Target mode only. | Optional for `workbook`; forbidden for all other targets. | Password of a protected workbook, kept exactly as supplied. It is not recorded in the audit log. |
 | `search` | string | Target mode only. | Required for `wiki_search` and `dag_search`; forbidden for all other targets. | Search text. |
@@ -62,8 +61,9 @@ Tool input is a JSON object. Fields outside this table fail with
 | `limit` | integer | Target mode only. | Optional for `wiki_search`, `dag_search`, and `sync`, from `1` through `50`; forbidden for all other targets. | Maximum number of search results, or of `sync` items, which default to `50`. |
 | `uri` | string | URI mode only. | Required for URI mode. | Direct `dagu://` resource URI. Query parameters for URI mode live inside this value. |
 
-Supported fields other than `limit`, when present and not `null`, must be
-strings, and `limit` must be an integer. `null` is treated as absent. String
+Supported fields other than `limit` and `library`, when present and not
+`null`, must be strings, `limit` must be an integer, and `library` must be a
+boolean. `null` is treated as absent. String
 field values other than `password` are trimmed of leading and trailing
 whitespace. The trimmed value is the effective value used for mode selection,
 resource lookup, returned `target`, returned `uri`, and error fields. A string
@@ -96,8 +96,8 @@ Rules:
   - `dagu://reference/{topic}` resolves to `reference`.
   - `dagu://dags` resolves to `dags`.
   - `dagu://dags/{name}/spec` resolves to `dag_spec`.
-  - `dagu://wiki` and `dagu://wiki/{workspace}` resolve to `wiki`.
-  - `dagu://wiki/{workspace}/{path}` resolves to `wiki_page`.
+  - `dagu://wiki` and `dagu://wiki/{namespace}` resolve to `wiki`.
+  - `dagu://wiki/{namespace}/{path}` resolves to `wiki_page`.
   - `dagu://runs` resolves to `runs`.
   - `dagu://runs/{name}/{dagRunId}` resolves to `run`.
   - `dagu://runs/{name}/{dagRunId}/logs` resolves to `run_logs`.
@@ -127,10 +127,10 @@ Rules:
 | `dags` | None. | `query`. | Omitted in target mode; `dagu://dags` plus query in URI mode. | DAG collection model. |
 | `dag` | `name`. | None. | Omitted. Spec 020 does not define a DAG-details resource URI. | DAG detail model. |
 | `dag_spec` | `name`. | None. | `dagu://dags/{name}/spec`. | DAG spec model. |
-| `dag_search` | `search`. | `workspace`, `cursor`, `limit`. | Omitted. | DAG search model. |
-| `wiki` | None. | `workspace`, `query`, `prefix`. | `dagu://wiki` or `dagu://wiki/{workspace}`, plus query when present. | Wiki collection model. |
-| `wiki_page` | `workspace`, `path`. | None. | `dagu://wiki/{workspace}/{path}`. | Wiki page model. |
-| `wiki_search` | `search`. | `workspace`, `prefix`, `cursor`, `limit`. | Omitted. | Wiki search model. |
+| `dag_search` | `search`. | `cursor`, `limit`. | Omitted. | DAG search model. |
+| `wiki` | None. | `query`, `prefix`. | `dagu://wiki` or `dagu://wiki/{namespace}`, plus query when present. | Wiki collection model. |
+| `wiki_page` | `path`. | None. | `dagu://wiki/{namespace}/{path}`. | Wiki page model. |
+| `wiki_search` | `search`. | `prefix`, `cursor`, `limit`. | Omitted. | Wiki search model. |
 | `workbook` | `path`. | `password`. | Omitted. | Workbook model. The output also carries `path` as supplied. |
 | `skills` | None. | None. | Omitted. | Skill collection model. |
 | `skill` | `name`. | None. | Omitted. | Skill model. |
@@ -148,8 +148,8 @@ Rules:
 | `node` | `name`. | None. | Omitted. | Node model. |
 | `inventories` | None. | None. | Omitted. | Inventory collection model. |
 | `upgrade` | None. | None. | Omitted. | Upgrade state model. Admin only. |
-| `connections` | None. | `workspace`, `query`. | Omitted. | Connection collection model. |
-| `connection` | `name`. | `workspace`. | Omitted. | Connection model. |
+| `connections` | None. | `query`. | Omitted. | Connection collection model. |
+| `connection` | `name`. | None. | Omitted. | Connection model. |
 
 Minimum `data` models:
 
@@ -157,7 +157,7 @@ Minimum `data` models:
 | --- | --- |
 | Reference collection | `data.items` is an array. Each item has `name` string, `uri` string, and `mimeType` string. The array includes `authoring`, `tools`, `read-tool`, `change-tool`, `execute-tool`, `watch-tool`, `sync-tool`, and `notifications`. |
 | Reference topic | `data.mimeType` is `text/markdown`; `data.text` is the Markdown content string. |
-| DAG collection | `data.items` is an array. Each item has `name` string, `uri` string, and `suspended` boolean. `uri` is the canonical `dagu://dags/{name}/spec` URI for that DAG. `data.pagination` is an object describing the returned page. The collection includes DAGs defined under `paths.alt_dags_dir` in addition to those discovered under `paths.dags_dir`. |
+| DAG collection | `data.items` is an array. Each item has `name` string, `uri` string, and `suspended` boolean. `uri` is the canonical `dagu://dags/{name}/spec` URI for that DAG. `data.pagination` is an object describing the returned page. The collection holds the DAGs of the namespace, or of the library, as [Namespaces](#namespaces) states. |
 | DAG detail | `data.name` is the DAG name string. `data.specUri` is the canonical `dagu://dags/{name}/spec` URI. `data.suspended` is a boolean. When the DAG has run at least once, `data.latestRun` is an object with `dagRunId` string, `status` number, and `statusLabel` string. |
 | DAG spec | `data.name` is the DAG name string. `data.mimeType` is `application/yaml`. `data.spec` is the YAML document string. `data.errors` is an array of strings. |
 | Run collection | `data.items` is an array. Each item has `name` string, `dagRunId` string, `uri` string, `status` number, and `statusLabel` string. `uri` is the canonical `dagu://runs/{name}/{dagRunId}` URI. An item carries `startedAt` and `finishedAt` strings once those timestamps are recorded. When another page is available, `data.nextCursor` is an opaque cursor string. |
@@ -173,15 +173,15 @@ Minimum `data` models:
 | Node | The node as `GET /nodes/{name}` returns it ([Spec 088](088-node-inventory.md)): `data.name`, `data.kind`, and `data.host` strings, `data.labels` array of strings, and `data.disabled` boolean. An inventory node, of kind `ssh`, has its inventory's defaults applied, and also has `data.timeout` string, `data.port` number, `data.inventory` object with `id` and `name` strings, and `data.auth` object. `data.auth` holds only key paths and secret names, as `keyPath`, `keySecret`, `passwordSecret`, and `passphraseSecret` strings, never a secret value. A worker node, of kind `worker`, also has `data.online` boolean and `data.lastSeenAt` string. `node` matches `name` without case. |
 | Inventory collection | `data.items` is an array in name order. Each item has `id` and `name` strings, `nodeCount` and `version` numbers, and `createdAt` and `updatedAt` strings, and carries `description` when the inventory has one. |
 | Upgrade state | `data.available` is a boolean: this Dagu can upgrade itself, as `dagu_execute` `action=upgrade` does ([Spec 036](036-mcp-execute-tool.md) §Upgrade). When it cannot, `data.unavailableReason` is a string that says why and how to update the install instead. `data.currentVersion` is the running version string, and `data.latestVersion` the latest release string that the last update check found, when one is known. While `available` is true, `data.restartStopsRuns` is a boolean: the restart that ends the upgrade also ends runs in progress, as the service is set up now. `data.state` is `idle`, `downloading`, `installing`, `restarting`, or `failed`. `data.targetVersion` is the release string once known, `data.downloadedBytes` and `data.totalBytes` are numbers once the download reports them, and `data.error` is a string with `state` `failed`. The state is the running process's: after the restart, `state` is `idle` and `currentVersion` is the new version. |
-| Connection collection | `connections` and `connection` exist while `experimental_connections` is on, as it is by default ([Spec 107](107-connections.md)); otherwise both are `unsupported_read_target` and the input schema does not list them. `data.items` is an array of connection models in name order, without `tools` or `toolsOmitted`: one page of the connections of one workspace, as `GET /connections` lists them, with the same roles ([Spec 107](107-connections.md)). `data.pagination` is an object describing the returned page. Only the page's connections have their status read. |
-| Connection | `data.name`, `data.workspace`, `data.provider`, and `data.status` strings, `data.services` array of objects with `name` and `access` strings and `missingScopes` array of strings, `data.boundHosts` array of strings, and `data.account`, `data.resource`, and `data.statusReason` strings when known. A step's `with.url` beside `with.connection` must be on the hosts of the services, `boundHosts`, or `resource`. For `developer` or above in the connection's workspace, `data.tools` is an array with one object per MCP service: `server` string, `tools` array of tools with `name` string and `inputSchema` object, `listedAt` string, and `error` string when no catalog was saved. The tools come from the saved catalog, whatever its age; the read lists no server. For other roles, `data.toolsOmitted` is a string and `data.tools` is absent. No field holds a token, client secret, or key. |
-| Skill collection | `data.items` is an array of the skills of the skills directory of [Spec 096](096-skills.md), in name order, as `GET /skills` lists them, the skills that break the format included. Each item has `name`, `description`, and `hash` strings, `valid` boolean, `errors` and `warnings` arrays of issues, and `fileCount` and `totalBytes` numbers. An issue has `severity`, `rule`, and `message` strings, and `file` when one file has it. `data.truncated` is `true` when the directory holds more skills than the list. A step refuses a skill that is not valid. |
+| Connection collection | `connections` and `connection` exist while `experimental_connections` is on, as it is by default ([Spec 107](107-connections.md)); otherwise both are `unsupported_read_target` and the input schema does not list them. `data.items` is an array of connection models in name order, without `tools` or `toolsOmitted`: one page of the connections of the namespace, as `GET /connections` lists them, with the same roles ([Spec 107](107-connections.md)). `data.pagination` is an object describing the returned page. Only the page's connections have their status read. |
+| Connection | `data.name`, `data.namespace`, `data.provider`, and `data.status` strings, `data.services` array of objects with `name` and `access` strings and `missingScopes` array of strings, `data.boundHosts` array of strings, and `data.account`, `data.resource`, and `data.statusReason` strings when known. A step's `with.url` beside `with.connection` must be on the hosts of the services, `boundHosts`, or `resource`. For `developer` or above in the connection's namespace, `data.tools` is an array with one object per MCP service: `server` string, `tools` array of tools with `name` string and `inputSchema` object, `listedAt` string, and `error` string when no catalog was saved. The tools come from the saved catalog, whatever its age; the read lists no server. For other roles, `data.toolsOmitted` is a string and `data.tools` is absent. No field holds a token, client secret, or key. |
+| Skill collection | `data.items` is an array of the skills of the namespace's skills directory of [Spec 096](096-skills.md), in name order, as `GET /skills` lists them, the skills that break the format included. Each item has `name`, `description`, and `hash` strings, `valid` boolean, `errors` and `warnings` arrays of issues, and `fileCount` and `totalBytes` numbers. An issue has `severity`, `rule`, and `message` strings, and `file` when one file has it. `data.truncated` is `true` when the directory holds more skills than the list. A step refuses a skill that is not valid. |
 | Skill | `data.name`, `data.description`, and `data.hash` strings, `data.content`, the text of `SKILL.md`, with `data.mimeType` `text/markdown`, `data.valid` boolean, `data.errors` and `data.warnings` arrays of issues, and `data.files`, an array with `path` string, `size` number, `sha256` string, and `text` boolean for each file. |
 | Skill file | `data.name`, `data.path`, `data.content`, the text of the file, and `data.hash`, the hash of the skill. A file that is not UTF-8 text fails with `invalid_tool_input` on `path`. |
 | Git sync | `data.enabled` boolean. While git sync is on, `data.repository`, `data.branch`, and `data.summary` strings, `data.counts` object of status counts, and `data.items`, one page of the items that are not synced, in ID order, each with `id`, `kind`, `status`, and `revision` strings; `data.nextCursor` is an opaque cursor string when another page is available, and that page starts after the last item of this one, also when items before it were published since. `data.lastSyncAt`, `data.lastSyncCommit`, `data.lastError`, and `data.pendingPath` are present when git sync records them. While git sync is off, `data.enabled` is `false` and the other fields are absent. The caller needs the access the git sync page needs to read status. |
 | Git sync item | `data.id`, `data.kind`, `data.status`, and `data.revision` strings. `data.revision` names the content the file has now, `deleted` for a missing item; it is the revision `dagu_sync` takes ([Spec 115](115-mcp-sync-tool.md)). `data.local` is the local text unless the item is missing, and `data.remote` the text on the branch unless the item is untracked or the remote deleted it, as `data.remoteDeleted` `true` says. For a conflict, also a local deletion in conflict, `data.remoteCommit`, `data.remoteAuthor`, and `data.remoteMessage` describe the remote change, `data.remote` is its text, and `data.base` is the text both sides started from when the server can read it. A binary item has `data.binary` `true` and `data.localSize` and `data.remoteSize` numbers instead of text. While git sync is off, the read fails with `resource_unavailable`; an ID that names no item fails with `resource_not_found` on `item`. |
-| Wiki collection | `data.pagination` is an object describing the returned page. Tree mode returns `data.tree`, and flat mode returns `data.items`; entries carry `id` strings and canonical `dagu://wiki/{workspace}/{path}` URIs for pages. |
-| Wiki page | `data.id` is the page path string. `data.content` is the Markdown string. `data.mimeType` is `text/markdown`. `data.uri` is the canonical `dagu://wiki/{workspace}/{path}` URI. |
+| Wiki collection | `data.pagination` is an object describing the returned page. Tree mode returns `data.tree`, and flat mode returns `data.items`; entries carry `id` strings and canonical `dagu://wiki/{namespace}/{path}` URIs for pages. |
+| Wiki page | `data.id` is the page path string. `data.content` is the Markdown string. `data.mimeType` is `text/markdown`. `data.uri` is the canonical `dagu://wiki/{namespace}/{path}` URI. |
 | Wiki search | `data.results` is an array. Each result has `id` string, `uri` string, `matches` array of snippets, and `hasMoreMatches` boolean. `data.hasMore` is a boolean, and `data.nextCursor` is an opaque cursor string when another page is available. |
 
 Every `startedAt` and `finishedAt` value in these models is an RFC 3339 string with millisecond precision, for example `2026-10-27T08:02:02.158Z`. A run that an older version stored can have second precision, with no fraction.
@@ -351,8 +351,8 @@ Rules:
 - For every other target, the success text is exactly `Dagu read completed.`.
 - `step_log`, `foreach_items`, and `foreach_item` results additionally echo
   `name`, `dagRunId`, and `stepName` at the top level, plus `subRunId`,
-  `item`, and `bodyStepName` when supplied; Wiki results echo `workspace`,
-  `path`, and `prefix` when supplied.
+  `item`, and `bodyStepName` when supplied; Wiki results echo `path` and
+  `prefix` when supplied.
 - A result with `uri` has exactly two content items: `content[0]` is a text
   content item with the target-specific success text, and `content[1]` is a
   resource-link content item for that URI.
@@ -381,14 +381,14 @@ such as `title` and `description`, may be present.
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `dag_run_foreach_item` | `application/json` |
 | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/logs` | `dag_run_foreach_step_log` | `application/json` |
 | The three foreach shapes under `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `sub_dag_run_foreach_items`, `sub_dag_run_foreach_item`, `sub_dag_run_foreach_step_log` | `application/json` |
-| `dagu://wiki` and `dagu://wiki/{workspace}` | `wiki` | `application/json` |
-| `dagu://wiki/{workspace}/{path}` | `wiki_page` | `text/markdown` |
+| `dagu://wiki` and `dagu://wiki/{namespace}` | `wiki` | `application/json` |
+| `dagu://wiki/{namespace}/{path}` | `wiki_page` | `text/markdown` |
 
 ### Namespaces
 
-While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)), the
-input takes two more fields, and the tool reads each target as the API path
-it reads does:
+DAGs, runs, and Wiki pages belong to a namespace
+([Spec 102](102-namespaces.md)). The input takes two more fields, and the
+tool reads each target as the API path it reads does:
 
 | Field | Type | Allowed in mode | Required rule | Meaning |
 | --- | --- | --- | --- | --- |
@@ -409,11 +409,10 @@ Rules:
   `library`, `dag_search` searches the library through the namespace and marks
   each result `library`. A cursor continues only the search that made it, as
   Spec 102 "Search" states.
-- `workspace` is forbidden for `wiki`, `wiki_page`, `wiki_search`,
-  `dag_search`, `connections`, and `connection`, and the error says to name
-  the namespace instead. A page of a v2 workspace in the default namespace is
-  read by its path, such as `ops/runbook`. A namespace owns its connections
-  ([Spec 107](107-connections.md)).
+- No target takes `workspace`, and its error says to name the namespace
+  instead. The pages of a v2 workspace belong to the namespace that migration
+  made of it, as Spec 102 "Wiki of Migrated Namespaces" states. A namespace
+  owns its connections ([Spec 107](107-connections.md)).
 - A DAG target for a DAG the namespace lacks fails with `resource_not_found`,
   and the message names the namespaces the caller can see that have a DAG of
   that name.
@@ -425,9 +424,6 @@ Rules:
   carries `namespace` and `library` as the read named them, and a search
   result of every namespace carries its own namespace. The output echoes
   `namespace` and `library` when the input names them.
-
-While `experimental_namespaces` is off, `namespace` and `library` are unknown
-fields and fail with `invalid_tool_input`.
 
 ## Errors
 

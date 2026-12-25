@@ -168,7 +168,7 @@ steps:
 
 An `identity` replaces the whole `identity` of the layer before it, and never
 merges with it. The layers are the base config of the server, that of the
-namespace or workspace, and the DAG.
+namespace, and the DAG.
 
 A step that a later layer changes keeps its `identity`, `false` included, as
 long as it keeps its command. A layer that writes another command for the
@@ -317,8 +317,7 @@ The subject follows the identity's scope. Each form is a prefix of the next:
 | `namespace` | `server:<server-id>:namespace:<namespace>` |
 | `dag` | `server:<server-id>:namespace:<namespace>:<source>:<path>` |
 
-- `<namespace>` is the run's namespace. While namespaces are off, it is the
-  workspace of the DAG's file, or `default` for a file without one.
+- `<namespace>` is the run's namespace.
 - `<source>` and `<path>` say where the DAG's code comes from:
 
 | `<source>` | `<path>` | When |
@@ -359,10 +358,7 @@ admitted:
 - A backfilled run takes the file that the backfill's definition was read from.
   A backfill that an earlier version recorded names no file, so its runs are
   `inline`.
-- While namespaces are off, the workspace of a file is that of the first DAG
-  in it, and every DAG in the file has it. An action's DAG has the workspace
-  of the DAG that runs it. A run whose `workspace` label names another one,
-  whether its own DAG or its start gave the label, gets no token.
+- A `workspace` label chooses no namespace and changes no claim.
 
 A run with an identity fails before it reads a secret or starts a step, and
 its error names the connection, the setting, or the limit, when:
@@ -493,20 +489,16 @@ A dispatch names the DAG's file and its definition, and a worker can dispatch
 too: a child run of its run goes through its coordinator. So for a DAG that
 uses an identity, the coordinator records what its own records show:
 
-- The run gets the file and the workspace of the DAG that the coordinator
+- The run gets the file of the DAG that the coordinator
   recorded for the run before, with the same definition, or that its
   [calls](#calls-on-workers) find. When its caller runs on a worker and the
   calls find none, the dispatch is refused.
 - A run of a [backfill](086-backfill.md) keeps the file of the text that the
   backfill pinned, and so do its retries and the runs of the DAGs in that text.
 - A caller on the server's host may compute the name. When that name does not
-  find the definition, the child run is `inline` and has the workspace of its
-  caller, as for an action's DAG. A `workspace` label in the dispatch or in its
-  base config gives it no other.
+  find the definition, the child run is `inline`, as for an action's DAG.
 - Without such a record, a root run gets the file that the dispatch names, if
-  it holds the definition, and the workspace of the definition. A file that
-  was edited since the dispatch gives the run no token while namespaces are
-  off. A spec without a file is `inline` in its own workspace.
+  it holds the definition. A spec without a file is `inline`.
 - `root_dag` of a root run whose DAG uses no identity is `inline` once the
   DAG's file no longer holds the definition that the run recorded.
 
@@ -518,7 +510,7 @@ What a worker can reach depends on how it joined:
   coordinator can mint.** All of them hold the same credential, which is also
   that of the server and the scheduler. A worker that is taken over can start
   any DAG and be given the run. It can also start an inline spec in any
-  namespace, or with any `workspace` label, and get tokens for it. A
+  namespace and get tokens for it. A
   coordinator that accepts calls without the token trusts everyone who reaches
   its port in the same way. `coordinator.require_token` limits who may call
   it.
@@ -719,7 +711,7 @@ key only when the admin uploads it.
 | `<dag>` | The DAG, by the name of its file. For the `name` in a DAG's definition, the error gives the file, and for a path the command to run instead |
 | `--identity` | Which of the DAG's identities, when it has several: the name of a connection, or the target, such as the ARN of a role. Targets that differ in another setting alone, and those of `oidc`, have the provider and all their settings as the name, defaults included, as in `oidc:audience=<audience>,scope=dag`. A value that holds `,`, `=`, or `"` is quoted there. The error for a DAG with several lists the names |
 | `--library` | The DAG is one of the library |
-| `--namespace`, or `--workspace` while namespaces are off | As for `dagu connection` |
+| `--namespace` | As for `dagu connection` |
 
 - The provider, the settings, the scope, and the audience are always those of
   the identity in the DAG.
@@ -919,10 +911,10 @@ Rules:
   provider gave. Of an answer that is not in the provider's format, such as a
   web page, they hold the status alone.
 - The token is as good as a run's, so the endpoint takes a test only from who
-  could write and run the DAG: developer or above in its workspace or namespace,
+  could write and run the DAG: developer or above in its namespace,
   on a server whose `write_dags` and `run_dags` permissions are on and whose DAGs
-  git sync does not keep read-only. While namespaces are on, only an admin writes
-  a library DAG, so only an admin tests one. It answers 403 otherwise.
+  git sync does not keep read-only. Only an admin writes a
+  library DAG, so only an admin tests one. It answers 403 otherwise.
 - An external policy is asked for `connections.write` in the namespace, and for
   `workflows.write` and `runs.start` of the DAG, or in the namespace when the
   request names no DAG. The right to run a DAG does not suffice: who also writes
@@ -933,7 +925,7 @@ Rules:
 - The audit log records each test that minted a token, as `identity_test` of the
   category `system`: the identity's name, its provider and target, such as the
   ARN of a role, the host that the token goes to, the DAG, if the request names
-  one, the namespace or workspace, the `sub`, the `aud`, and the outcome.
+  one, the namespace, the `sub`, the `aud`, and the outcome.
 - The token goes only to the target of an identity that a DAG or a connection
   holds. No request names a target of its own.
 
@@ -1326,7 +1318,7 @@ arguments are those of the [CLI](#cli).
 #### Setup API
 
 `POST /identity/setup` returns the setup of one identity. It needs viewer or
-above in the workspace or the namespace, as reading a connection does.
+above in the namespace, as reading a connection does.
 
 | Request field | Value |
 | --- | --- |
@@ -1338,13 +1330,11 @@ above in the workspace or the namespace, as reading a connection does.
 - The query parameter `library` with `true` finds the DAG in the library. The
   error for a library DAG without it names it.
 - With `dag`, the `sub` and the connection are those of that DAG's runs.
-  Without it, they are of the namespace that the request addresses, or, while
-  namespaces are off, of the query parameter `workspace`.
+  Without it, they are of the namespace that the request addresses.
 - A request that finds no identity, or several, answers 400. The error says what
   to add to the DAG, or lists the names to choose from. So does a connection of
   the scope `dag` without a DAG.
-- A `workspace` other than the DAG's, or any while namespaces are on, answers
-  400. A DAG or a connection that does not exist, or that the caller may not
+- A DAG or a connection that does not exist, or that the caller may not
   see, answers 404.
 - On a file system that ignores case, the `sub` has the name of the DAG's
   file or link as its directory lists it, however `dag` spells it.
@@ -1370,7 +1360,7 @@ above in the workspace or the namespace, as reading a connection does.
 - `oidc` has no form and no `error`. Its relying party must require the
   `issuer`, the `subject`, and the audience.
 - A setup for Google Cloud or Vault holds the server's keys. While there are
-  none, only a caller who may create connections in the workspace or the
+  none, only a caller who may create connections in the
   namespace creates the first one. For anyone else, the answer is 200 with the
   claims, and `error` says that there is no key and who can create it.
 - For AWS and Azure, the endpoint [sends the keys](#dagu-cloud) to Dagu Cloud

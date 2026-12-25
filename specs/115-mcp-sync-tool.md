@@ -216,20 +216,18 @@ Structured output:
 | `suspended` | `pull` apply that found a suspended DAG renamed. | The IDs of the new DAGs, which it suspended. |
 | `notSuspended` | `pull` apply that found a suspended DAG renamed to a name that another DAG in the DAG directory has. | The IDs of the new DAGs, which are not suspended, since the other DAG would be suspended too. |
 | `leftWebhooks` | `pull` apply that found a DAG with a webhook renamed. | Objects with the item IDs `from`, the old DAG, which the webhook still points to, and `to`, the new one. |
-| `namespace` | While namespaces are on and the call names one. | The namespace. |
+| `namespace` | When the call names one. | The namespace. |
 
 Implementations may add fields. Conformance tests must not require absence of
 additional fields.
 
 ## Namespaces
 
-While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)), the
-input takes the optional string `namespace`, a namespace name matched without
-regard to case, defaulting to `default`. The call addresses that namespace's
-git sync with the caller's role in it. A namespace the caller cannot see
-fails with `resource_not_found`, as one that does not exist.
-
-While `experimental_namespaces` is off, `namespace` is an unknown field.
+The input takes the optional string `namespace`
+([Spec 102](102-namespaces.md)), a namespace name matched without regard
+to case, defaulting to `default`. The call addresses that namespace's git
+sync with the caller's role in it. A namespace the caller cannot see fails
+with `resource_not_found`, as one that does not exist.
 
 ## Errors
 
