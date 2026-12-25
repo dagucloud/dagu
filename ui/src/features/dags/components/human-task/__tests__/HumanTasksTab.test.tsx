@@ -414,13 +414,7 @@ describe('HumanTasksTab', () => {
 
   // Completing another task can resume the run while this one stays open. The
   // draft stays on screen, read-only, until the run takes a completion again.
-  it.each([
-    { name: 'queued', run: { status: Status.Queued } },
-    {
-      name: 'running on a worker',
-      run: { status: Status.Running, workerId: 'worker-1' },
-    },
-  ])('keeps a read-only draft while the run is $name', async ({ run }) => {
+  it('keeps a read-only draft while the run is queued', async () => {
     const waitingRun = humanTaskRun({
       type: 'object',
       properties: {
@@ -437,7 +431,10 @@ describe('HumanTasksTab', () => {
     });
 
     rerender(
-      <HumanTasksTab dagRun={{ ...waitingRun, ...run }} onChanged={vi.fn()} />
+      <HumanTasksTab
+        dagRun={{ ...waitingRun, status: Status.Queued }}
+        onChanged={vi.fn()}
+      />
     );
     expect(screen.getByLabelText(/Replica count/)).toBeDisabled();
     expect(
