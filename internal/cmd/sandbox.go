@@ -70,13 +70,12 @@ func Sandbox() *cobra.Command {
 
 func sandboxesOn(cfg *config.Config) bool { return cfg.SandboxEnabled }
 
-// reachesDeletedNamespaces reports whether commandName names a command of
-// sandboxes that also takes the ID of a namespace that no longer exists:
-// deleting a namespace leaves its sandboxes, which only a person deletes.
-// The command finds its namespace with sandboxNamespace.
-func reachesDeletedNamespaces(commandName string) bool {
+// findsSandboxNamespace reports whether commandName names a command of
+// sandboxes that finds its namespace with sandboxNamespace, and so also
+// takes one that the registry of this host does not hold.
+func findsSandboxNamespace(commandName string) bool {
 	switch commandName {
-	case "sandbox ls", "sandbox stop", "sandbox rm":
+	case "sandbox ls", "sandbox shell", "sandbox stop", "sandbox rm":
 		return true
 	default:
 		return false
@@ -84,12 +83,18 @@ func reachesDeletedNamespaces(commandName string) bool {
 }
 
 // sandboxNamespace returns the namespace of the sandboxes that a command of
-// reachesDeletedNamespaces addresses, as other commands find it, and whether
-// it no longer exists. --namespace or DAGU_NAMESPACE may also give the ID of
-// a namespace that no longer exists while sandboxes of it stay on this host:
-// a namespace created again under its name has another ID. The name of such
-// a namespace fails with an error that tells where its ID is.
-func sandboxNamespace(ctx *Context) (ns owner.Namespace, deleted bool, err error) {
+// findsSandboxNamespace addresses, as other commands find it, and whether it
+// no longer exists. --namespace or DAGU_NAMESPACE may also name a namespace
+// that the registry of this host does not hold while sandboxes of it stay on
+// this host:
+//
+//   - With takesDeleted, the ID of a deleted namespace: deleting a namespace
+//     leaves its sandboxes, which only a person deletes, and a namespace
+//     created again under its name has another ID. The name of such a
+//     namespace fails with an error that tells where its ID is.
+//   - The name or the ID of a namespace whose run on a worker made a sandbox
+//     here, which the registry of a worker does not hold.
+func sandboxNamespace(ctx *Context, takesDeleted bool) (ns owner.Namespace, deleted bool, err error) {
 	if !ctx.Config.NamespacesEnabled {
 		return owner.Namespace{Name: namespace.DefaultName}, false, nil
 	}
@@ -111,16 +116,41 @@ func sandboxNamespace(ctx *Context) (ns owner.Namespace, deleted bool, err error
 	if err != nil {
 		return owner.Namespace{}, false, err
 	}
-	i := slices.IndexFunc(infos, func(info owner.Info) bool { return info.Namespace.ID == name })
-	if i >= 0 && !exists[name] {
-		return infos[i].Namespace, true, nil
+	unknown := slices.DeleteFunc(infos, func(info owner.Info) bool {
+		return info.Namespace.ID == "" || exists[info.Namespace.ID] || !info.Namespace.Remote && !takesDeleted
+	})
+	if i := slices.IndexFunc(unknown, func(info owner.Info) bool { return info.Namespace.ID == name }); i >= 0 {
+		return unknown[i].Namespace, !unknown[i].Namespace.Remote, nil
 	}
-	if slices.ContainsFunc(infos, func(info owner.Info) bool {
-		return info.Namespace.ID != "" && !exists[info.Namespace.ID] && strings.EqualFold(info.Namespace.Name, name)
-	}) {
+	var remote []owner.Namespace
+	for _, info := range unknown {
+		if info.Namespace.Remote && strings.EqualFold(info.Namespace.Name, name) && !slices.Contains(remote, info.Namespace) {
+			remote = append(remote, info.Namespace)
+		}
+	}
+	switch {
+	case len(remote) == 1:
+		return remote[0], false, nil
+	case len(remote) > 1:
+		return owner.Namespace{}, false, sharedNameError(ctx.Command, name, remote)
+	case slices.ContainsFunc(unknown, func(info owner.Info) bool { return strings.EqualFold(info.Namespace.Name, name) }):
 		return owner.Namespace{}, false, deletedNamespaceError(ctx.Command, name)
 	}
 	return owner.Namespace{}, false, unknownNamespaceError(ctx.Command, name)
+}
+
+// sharedNameError is the error of a command of sandboxes that gives a name of
+// more than one of namespaces, whose runs on workers made sandboxes on this
+// host, as a namespace created again under the name of a deleted one has.
+// The command reaches them by their IDs alone.
+func sharedNameError(cmd *cobra.Command, name string, namespaces []owner.Namespace) error {
+	_, source := namespaceSource(cmd)
+	ids := make([]string, len(namespaces))
+	for i, ns := range namespaces {
+		ids[i] = ns.ID
+	}
+	return fmt.Errorf("namespace %q, which %s names, is the name of more than one namespace whose runs on workers made sandboxes on this host, with the IDs %s; %s takes the ID of the one meant",
+		name, source, strings.Join(ids, ", "), source)
 }
 
 // deletedNamespaceError is the error of a command of sandboxes that gives the
@@ -172,7 +202,7 @@ func sandboxCheckCommand() *cobra.Command {
 		Long: `Say whether this host can run sandboxes. If it cannot, list what it lacks,
 with the commands that add it, and exit with 1.`,
 	}, nil, cobra.NoArgs, func(ctx *Context, _ []string) error {
-		if err := owner.Check(); err != nil {
+		if err := owner.Check(sandboxstep.HostOf(ctx.Config)); err != nil {
 			return err
 		}
 		_, err := fmt.Fprintln(ctx.Command.OutOrStdout(), "This host can run sandboxes.")
@@ -205,7 +235,7 @@ func runSandboxLs(ctx *Context, _ []string) error {
 	}
 	var scope string
 	if !ctx.Config.NamespacesEnabled || namedNamespace(ctx.Command) != "" {
-		ns, deleted, err := sandboxNamespace(ctx)
+		ns, deleted, err := sandboxNamespace(ctx, true)
 		if err != nil {
 			return err
 		}
@@ -219,7 +249,7 @@ func runSandboxLs(ctx *Context, _ []string) error {
 		}
 	}
 	deletedID := func(ns owner.Namespace) string {
-		if ns.ID == "" || exists[ns.ID] {
+		if ns.ID == "" || exists[ns.ID] || ns.Remote {
 			return ""
 		}
 		return ns.ID
@@ -370,7 +400,11 @@ func runSandboxShell(ctx *Context, args []string) error {
 		return err
 	}
 	name := args[0]
-	ns := owner.NamespaceOf(ctx.namespace)
+	// A shell opens in a namespace that exists, and in no deleted one.
+	ns, _, err := sandboxNamespace(ctx, false)
+	if err != nil {
+		return err
+	}
 	sb, err := sandboxstep.OpenShell(ctx, sandboxstep.HostOf(ctx.Config), owner.ShellRequest{
 		Namespace: ns,
 		Name:      name,
@@ -479,7 +513,7 @@ func sandboxStopCommand() *cobra.Command {
 		Long: `Stop the named sandbox and keep its files. It fails, and changes nothing, while
 a step or a shell uses the sandbox or waits for it.`,
 	}, nil, cobra.ExactArgs(1), func(ctx *Context, args []string) error {
-		ns, deleted, err := sandboxNamespace(ctx)
+		ns, deleted, err := sandboxNamespace(ctx, true)
 		if err != nil {
 			return err
 		}
@@ -500,7 +534,7 @@ func sandboxRmCommand() *cobra.Command {
 uses the name makes the sandbox again. It fails, and changes nothing, while a
 step or a shell uses the sandbox or waits for it.`,
 	}, nil, cobra.ExactArgs(1), func(ctx *Context, args []string) error {
-		ns, deleted, err := sandboxNamespace(ctx)
+		ns, deleted, err := sandboxNamespace(ctx, true)
 		if err != nil {
 			return err
 		}

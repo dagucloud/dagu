@@ -8,6 +8,7 @@
       "files": {
         "Helpers/Dagu Desktop Service.app": "gen/service/Dagu Desktop Service.app",
         "MacOS/dagu": "gen/service/dagu",
+        "Resources/dagu-sandbox": "gen/service/dagu-sandbox",
         "Resources/install-owner": "gen/service/install-owner",
         "Resources/THIRD-PARTY-NOTICES.txt": "gen/notices/THIRD-PARTY-NOTICES.txt"
       }

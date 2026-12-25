@@ -182,13 +182,14 @@ func TestSandboxFailsClosed(t *testing.T) {
 }
 
 // unfitHost is part of the error of a step on a host that cannot start a
-// sandbox: on Windows that none runs there, and elsewhere how to build dagu
-// with the programs of sandboxes.
+// sandbox: on Windows that none runs there, and elsewhere the head of the
+// list of what the host lacks. The list itself depends on whether the build
+// of dagu pins the programs of sandboxes, and on how dagu was installed.
 func unfitHost() string {
 	if goruntime.GOOS == "windows" {
 		return "sandboxes do not run on windows"
 	}
-	return "make sandbox"
+	return "this host cannot start a sandbox:"
 }
 
 // dagu dry does not look up the commands of sandboxed run steps, nor the CLI
@@ -225,22 +226,27 @@ func TestSandboxCommandsNone(t *testing.T) {
 	}
 }
 
-// On a host that lacks what sandboxes need, here the programs beside
-// dagu, dagu sandbox check says what it lacks and how to add it, and exits
-// with 1.
+// On an install of Dagu that does not carry the programs of sandboxes, here
+// the npm package, dagu sandbox check says that the install lacks them and
+// how to get them, and exits with 1. The fix for npm depends neither on
+// whether the build of dagu pins the programs nor on whether it runs in a
+// container, so it is the same for every build that the test runs.
 func TestSandboxCheckLacking(t *testing.T) {
 	t.Parallel()
 
-	dagu := harness.NewRunner(t)
-	alone := dagu.WithBinary(harness.CopyBinary(t, t.TempDir()))
-	result := alone.RunWithEnv([]string{switchOn}, "sandbox", "check")
+	// npm installs dagu in node_modules.
+	pkg := filepath.Join(t.TempDir(), "node_modules", "@dagucloud", "dagu")
+	require.NoError(t, os.MkdirAll(pkg, 0o700))
+	npm := harness.NewRunner(t).WithBinary(harness.CopyBinary(t, pkg))
+	result := npm.RunWithEnv([]string{switchOn}, "sandbox", "check")
 	result.ExpectExitCode(1)
 	if goruntime.GOOS == "windows" {
 		result.ExpectStderrContains("sandboxes do not run on windows")
 		return
 	}
 	result.ExpectStderrContains("this host cannot start a sandbox:",
-		"Install the programs beside dagu, or build them with: make sandbox")
+		"The npm package of Dagu does not carry them. Install Dagu with the installer script, which does:",
+		"curl -fsSL https://raw.githubusercontent.com/dagucloud/dagu/main/scripts/installer.sh | bash")
 }
 
 // The switch hides the commands of sandboxes.

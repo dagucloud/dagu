@@ -39,19 +39,32 @@ func (e *HostError) Error() string {
 	return b.String()
 }
 
-// VerifyFile checks that the file at path has the SHA-256 digest want, in
-// hex.
-func VerifyFile(path, want string) error {
+// OpenProgram opens the program at path to read. Its error says when the
+// program is missing.
+func OpenProgram(path string) (*os.File, error) {
 	f, err := os.Open(path) //nolint:gosec // a program that runs sandboxes
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%s is missing", path)
+	}
+	return f, err
+}
+
+// VerifyFile checks that the program at path has the SHA-256 digest want,
+// in hex.
+func VerifyFile(path, want string) error {
+	f, err := OpenProgram(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%s is missing", path)
-		}
 		return err
 	}
 	defer func() { _ = f.Close() }()
+	return CheckDigest(f, path, want)
+}
+
+// CheckDigest reads r, the content of the program at path, to its end, and
+// checks that it has the SHA-256 digest want, in hex.
+func CheckDigest(r io.Reader, path, want string) error {
 	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	if _, err := io.Copy(h, r); err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {

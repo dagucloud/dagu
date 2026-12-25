@@ -754,18 +754,23 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 
 // signInHint adds to err, the failure of an attempt in the sandbox of the
 // step, how to sign its CLI in, when the CLI said that it has no sign-in
-// and no key.
+// and no key. The shell opens on the host of the sandbox, which is that of
+// the worker of a run on a worker.
 func (e *harnessExecutor) signInHint(cfg providerConfig, err error) error {
 	if cfg.cli == nil || cfg.cli.Sandbox == nil || cfg.cli.Sandbox.NotSignedIn == "" || !strings.Contains(err.Error(), cfg.cli.Sandbox.NotSignedIn) {
 		return err
 	}
 	name, key := cfg.binaryName(), cfg.cli.Sandbox.KeyEnv
-	if shell := e.sandbox.SignInCommand(name); shell != "" {
-		return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: sign it in with %q, or give the step its API key in %s, in env or secrets",
-			err, name, shell, key)
+	var where string
+	if worker := e.sandbox.Worker(); worker != "" {
+		where = " on the host of the worker " + worker
 	}
-	return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: give the step its API key in %s, in env or secrets, or name the sandbox and sign %s in with \"dagu sandbox shell NAME -- %s\"",
-		err, name, key, name, name)
+	if shell := e.sandbox.SignInCommand(name); shell != "" {
+		return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: sign it in with %q%s, or give the step its API key in %s, in env or secrets",
+			err, name, shell, where, key)
+	}
+	return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: give the step its API key in %s, in env or secrets, or name the sandbox and sign %s in with \"dagu sandbox shell NAME -- %s\"%s",
+		err, name, key, name, name, where)
 }
 
 // hostStart returns the start of the CLI of attempt at on the host, with

@@ -4,9 +4,11 @@
 package spec_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -261,4 +263,99 @@ steps:
     with: { provider: opencode, managed: true, prompt: Fix it. }
 `)
 	require.Equal(t, "node:22", dag.Steps[0].Sandbox.Image)
+}
+
+// A run of a DAG uses the sandbox consumer when one of its steps runs in a
+// sandbox: a step, a step of a foreach body, a handler, or a step that the
+// sandbox of the DAG takes, also in a local DAG, which can run in the process
+// of its caller. A sandbox of the DAG that no step takes, and a step that
+// sets sandbox: false, use none. The snapshot of a run uses the same.
+func TestSandboxConsumer(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		yaml string
+		want bool
+	}{
+		"step": {yaml: `
+steps:
+  - sandbox: true
+    run: ls
+`, want: true},
+		"foreach body": {yaml: `
+steps:
+  - id: each
+    foreach:
+      items: [a]
+      steps:
+        - sandbox: { name: dev }
+          run: ls
+`, want: true},
+		"handler": {yaml: `
+steps:
+  - run: ls
+handler_on:
+  exit:
+    sandbox: true
+    run: ls
+`, want: true},
+		"sandbox of the DAG": {yaml: `
+sandbox: { name: dev }
+steps:
+  - run: ls
+`, want: true},
+		"local DAG": {yaml: `
+steps:
+  - action: dag.run
+    with: { dag: child }
+---
+name: child
+steps:
+  - sandbox: true
+    run: ls
+`, want: true},
+		"sandbox of the DAG that no step takes": {yaml: `
+sandbox: true
+steps:
+  - action: http.request
+    with: { method: GET, url: "https://example.com" }
+`},
+		"sandbox false": {yaml: `
+sandbox: true
+steps:
+  - sandbox: false
+    run: ls
+`},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dag := loadSandboxed(t, tt.yaml)
+			require.Equal(t, tt.want, slices.Contains(spec.ConnectionConsumers(dag), spec.ConnectionConsumerSandbox))
+
+			data, err := json.Marshal(dag)
+			require.NoError(t, err)
+			var snapshot ir.DAG
+			require.NoError(t, json.Unmarshal(data, &snapshot))
+			require.Equal(t, tt.want, slices.Contains(spec.ConnectionConsumers(&snapshot), spec.ConnectionConsumerSandbox), "snapshot")
+		})
+	}
+}
+
+// With the switch off, the key sandbox does not exist, unless the load accepts
+// it, as the coordinator's load of a run that a scheduler dispatched does.
+func TestAcceptSandbox(t *testing.T) {
+	t.Parallel()
+
+	yaml := []byte(`
+steps:
+  - sandbox: true
+    run: ls
+`)
+	_, err := spec.LoadYAML(t.Context(), yaml)
+	require.ErrorContains(t, err, `unknown field "sandbox"`)
+
+	dag, err := spec.LoadYAML(t.Context(), yaml, spec.AcceptSandbox())
+	require.NoError(t, err)
+	require.True(t, dag.HasSandboxedStep())
 }

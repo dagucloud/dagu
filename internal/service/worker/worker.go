@@ -52,6 +52,14 @@ type Worker struct {
 	// screen sends the worker's screen to those who watch it; nil keeps it
 	// private.
 	screen *screenSharer
+	// sandboxCheck returns what the host lacks to start a sandbox, or nil;
+	// nil leaves sandboxed steps off. sandboxes is done once a check passed,
+	// which calls enableSandboxes, and sandboxRecheck is the time between
+	// checks until then.
+	sandboxCheck    func() error
+	sandboxRecheck  time.Duration
+	sandboxes       context.Context
+	enableSandboxes context.CancelFunc
 
 	// For tracking poller states and heartbeats
 	pollersMu    sync.Mutex
@@ -141,6 +149,10 @@ type Machine interface {
 // use.
 const machineCPUWindow = time.Minute
 
+// sandboxRecheckInterval is the time between the checks of a host that could
+// not start a sandbox.
+const sandboxRecheckInterval = time.Minute
+
 // SetHandler sets a custom task executor for testing or custom execution logic
 func (w *Worker) SetHandler(executor TaskHandler) {
 	w.handler = executor
@@ -158,6 +170,13 @@ func (w *Worker) SetHealthServer(server *healthcheck.Server) {
 // machine. Call it before Start.
 func (w *Worker) SetMachine(machine Machine) {
 	w.machine = machine
+}
+
+// SetSandboxCheck makes the worker run sandboxed steps once check, which
+// returns what the host lacks to start a sandbox, passes. Call it before
+// Start.
+func (w *Worker) SetSandboxCheck(check func() error) {
+	w.sandboxCheck = check
 }
 
 // SetAfterTaskAckHook installs a hook that runs after a task claim has been
@@ -214,7 +233,9 @@ func NewWorker(
 		removed:        make(chan struct{}),
 		healthServer:   healthcheck.NewServer("worker", healthPort),
 		openCodeHost:   opencodehost.New(context.Background(), openCodeConfig),
+		sandboxRecheck: sandboxRecheckInterval,
 	}
+	w.sandboxes, w.enableSandboxes = context.WithCancel(context.Background())
 	w.healthServer.SetReadyFunc(w.ready.Load)
 	if cfg != nil && cfg.Worker.ShareScreen {
 		w.screen = &screenSharer{workerID: workerID, open: desktop.OpenViewer, send: coordinatorClient.SendScreenTo}
@@ -234,6 +255,41 @@ func (w *Worker) namespacesEnabled() bool {
 	return w.cfg != nil && w.cfg.NamespacesEnabled
 }
 
+// checkSandboxes reports whether the host can start a sandbox, and lets the
+// worker take sandboxed steps when it can. A check hashes the sandbox
+// programs, and on Linux starts one, so no poll or heartbeat runs it. A host
+// that cannot is logged with what it lacks.
+func (w *Worker) checkSandboxes(ctx context.Context) bool {
+	if err := w.sandboxCheck(); err != nil {
+		logger.Warn(ctx, "The host of this worker cannot start a sandbox, so the worker takes no DAG run with a sandboxed step until it can",
+			tag.WorkerID(w.id), tag.Error(err))
+		return false
+	}
+	w.enableSandboxes()
+	return true
+}
+
+// recheckSandboxes checks the host again every sandboxRecheck until a check
+// passes or ctx ends, so that a host repaired while the worker runs takes
+// sandboxed steps without a restart.
+func (w *Worker) recheckSandboxes(ctx context.Context) {
+	ticker := time.NewTicker(w.sandboxRecheck)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		if w.sandboxCheck() == nil {
+			w.enableSandboxes()
+			logger.Info(ctx, "The host of this worker can start a sandbox now, so the worker takes DAG runs with sandboxed steps",
+				tag.WorkerID(w.id))
+			return
+		}
+	}
+}
+
 // Start begins the worker's operation, launching multiple polling goroutines.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
@@ -246,6 +302,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.handler == nil {
 		return fmt.Errorf("worker task handler is not configured")
 	}
+	recheckSandboxes := w.sandboxCheck != nil && !w.checkSandboxes(ctx)
 
 	// Create an internal context that can be cancelled by Stop()
 	// This context is cancelled when either the parent context is done OR Stop() is called
@@ -330,6 +387,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
 			poller.namespaces = w.namespacesEnabled()
+			poller.sandboxes = w.sandboxes
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -349,6 +407,11 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	wg.Go(func() {
 		w.cleanupAgentSessions(pollCtx)
 	})
+	if recheckSandboxes {
+		wg.Go(func() {
+			w.recheckSandboxes(internalCtx)
+		})
+	}
 	// Wait for all goroutines to complete, then signal done
 	go func() {
 		wg.Wait()
@@ -1102,7 +1165,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		// The remote task handler asks the coordinator for connection
 		// tokens, so the worker may run a DAG that declares connections.
 		ConnectionTokens:    true,
-		ConnectionConsumers: connectionConsumers(),
+		ConnectionConsumers: connectionConsumers(w.sandboxes.Err() != nil),
 		Environment:         coordinator.ProcessEnvironment(),
 		Namespaces:          w.namespacesEnabled(),
 		SharesScreen:        w.screen != nil,

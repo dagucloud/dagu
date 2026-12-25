@@ -81,10 +81,6 @@ var (
 	currentPIDStartedAtValue int64
 )
 
-// errSandboxOnWorker fails a DAG run with a sandboxed step on a worker, where
-// sandboxes do not run yet (Spec 117, "Hosts").
-var errSandboxOnWorker = errors.New("a worker does not run a DAG run with a sandboxed step yet")
-
 // Agent is responsible for running the DAG and handling communication
 // via the unix socket. The agent performs the following tasks:
 // 1. Start the DAG.
@@ -1391,10 +1387,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 	if startup.connectionErr != nil {
 		initErr = startup.connectionErr
-		return initErr
-	}
-	if dispatch.IsRemoteWorkerID(a.workerID) && a.dag.HasSandboxedStep() {
-		initErr = errSandboxOnWorker
 		return initErr
 	}
 

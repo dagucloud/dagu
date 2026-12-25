@@ -223,6 +223,16 @@ func WithoutSchemaFetch() LoadOption {
 	}
 }
 
+// AcceptSandbox reads the key sandbox whatever the switch
+// experimental_sandbox of the process. It serves a load of a definition that
+// another process admitted and that this one runs no step of, such as the
+// coordinator's load of a dispatched run.
+func AcceptSandbox() LoadOption {
+	return func(o *buildOpts) {
+		o.Flags |= buildFlagAcceptSandbox
+	}
+}
+
 // SkipSkillRead keeps the names of a skills list and reads no skill folder:
 // each skill holds its name only. It serves a load whose skills come from the
 // DAG of a stored run, or that never runs the steps.

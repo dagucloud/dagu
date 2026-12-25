@@ -9,9 +9,11 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
+import { I18nTemplate } from '@/i18n/I18nTemplate';
 import { useI18n } from '@/i18n/I18nProvider';
 import { isHarnessStep } from '@/lib/harness-step';
 import { useShellAccess } from '@/pages/sandboxes/access';
+import { CopyableBlock } from '@/pages/sandboxes/CopyableBlock';
 import { sandboxPath } from '@/pages/sandboxes/paths';
 import { ShellCommand, shellCommand } from '@/pages/sandboxes/ShellCommand';
 import type { ApiNode } from '../contracts';
@@ -22,19 +24,24 @@ type NodeSandbox = components['schemas']['NodeSandbox'];
 const REFUSED_SHOWN = 5;
 // The characters of a digest shown after its algorithm.
 const DIGEST_SHOWN = 12;
+// The worker ID of a run on the node itself, which runs no worker.
+const LOCAL_WORKER = 'local';
 
 /**
  * The sandbox of the latest attempt of a step: its name, its image and the
  * digest of that, each limit that it reached, and the destinations that it
  * refused. A `harness.run` step that failed in a named sandbox offers an
- * admin the page of that sandbox, whose terminal signs its CLI in.
+ * admin the page of that sandbox, whose terminal signs its CLI in. workerId
+ * is the worker of the run, on whose host the sandbox is.
  */
 export function StepSandbox({
   node,
   sandbox,
+  workerId,
 }: {
   node: ApiNode;
   sandbox: NodeSandbox;
+  workerId?: string;
 }) {
   const { ts } = useI18n();
   const limits = sandbox.limits ?? [];
@@ -75,7 +82,11 @@ export function StepSandbox({
       {sandbox.name &&
         isHarnessStep(node.step) &&
         node.status === NodeStatus.Failed && (
-          <SandboxSignIn name={sandbox.name} image={sandbox.image ?? ''} />
+          <SandboxSignIn
+            name={sandbox.name}
+            image={sandbox.image ?? ''}
+            workerId={workerId}
+          />
         )}
     </section>
   );
@@ -124,16 +135,40 @@ function RefusedList({ refused }: { refused: string[] }) {
 
 /**
  * Links to the page of the sandbox on the node of the run, whose terminal
- * signs the CLI in. A run of a remote node has its sandbox on the host of
- * that node, where the command of the shell opens it instead, and makes it
- * from the image of the step if it is gone.
+ * signs the CLI in. A run of a remote node, or of a worker, has its sandbox
+ * on the host of that node or worker, where the command of the shell opens
+ * it instead, and makes it from the image of the step if it is gone.
  */
-function SandboxSignIn({ name, image }: { name: string; image: string }) {
+function SandboxSignIn({
+  name,
+  image,
+  workerId,
+}: {
+  name: string;
+  image: string;
+  workerId?: string;
+}) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
   const namespace = useRequestNamespace();
   const shell = useShellAccess(remoteNode, namespace);
   if (shell === null) return null;
+  if (workerId && workerId !== LOCAL_WORKER) {
+    return (
+      <div className="space-y-1.5 pt-1 text-sm">
+        <p className="text-muted-foreground">
+          <I18nTemplate
+            text="The sandbox is on the host of the worker {worker}. On that host, run:"
+            values={{ worker: <code className="text-xs">{workerId}</code> }}
+          />
+        </p>
+        <CopyableBlock
+          text={shellCommand(name, namespace, image)}
+          label={ts('Copy the command')}
+        />
+      </div>
+    );
+  }
   if (shell === 'remote') {
     return (
       <div className="pt-1">

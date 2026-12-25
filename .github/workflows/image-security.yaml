@@ -11,6 +11,9 @@ on:
     paths:
       - Dockerfile
       - Dockerfile.alpine
+      - scripts/packaging/image-dagu.sh
+      - scripts/packaging/sandbox-programs.sh
+      - internal/sandbox/gvisor/programs.go
       - go.mod
       - go.sum
       - .github/workflows/image-security.yaml
@@ -23,6 +26,9 @@ on:
     paths:
       - Dockerfile
       - Dockerfile.alpine
+      - scripts/packaging/image-dagu.sh
+      - scripts/packaging/sandbox-programs.sh
+      - internal/sandbox/gvisor/programs.go
       - go.mod
       - go.sum
       - .github/workflows/image-security.yaml

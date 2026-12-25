@@ -395,9 +395,11 @@ no root and no `/dev/kvm`, so it also runs on servers that are themselves VMs.
 A few Linux features are missing, and programs that use them fail in the
 sandbox.
 
-Where AppArmor restricts unprivileged user namespaces, as on Ubuntu 24.04, a
-profile must allow them for gVisor. A package that installs as root adds the
-profile. After any other install, `dagu sandbox check` prints it and the command
+Where AppArmor restricts unprivileged user namespaces, as Ubuntu does since
+23.10, a profile for `dagu` must allow them. No package adds it. Every program
+that `dagu` runs, gVisor and also the command of a step on the host, stays
+under that profile and can make user namespaces too, so the operator who turns
+sandboxes on decides. `dagu sandbox check` prints the profile and the command
 that loads it.
 
 **macOS.** The VM has the image, a disk of its own, the shared folders, vsock,
@@ -511,14 +513,18 @@ time and loses no result. `worker_selector` keeps a DAG on one worker.
 
 A worker reports whether it can start a sandbox, and the coordinator sends a DAG
 that uses `sandbox` only to one that can. If no matching worker can, the run
-waits and shows the reason.
+waits and shows the reason. The worker checks its host when it starts, and then
+each minute only while the host cannot, so that a repair needs no restart. It
+does not check on each poll, since a check hashes the sandbox programs, and on
+Linux starts one. A worker knows no namespace of the server, so the coordinator
+gives it the namespace of each run, whose ID its named sandboxes belong to.
 
 ### What Dagu ships
 
 | Host | Files beside `dagu` |
 | --- | --- |
 | Linux | gVisor and init |
-| macOS | A signed helper that starts VMs, the guest kernel, and init with `mke2fs` |
+| macOS | A signed helper that starts VMs, the guest kernel, and a RAM disk with init and `mke2fs` |
 
 gVisor adds tens of megabytes to a Linux package. macOS lets only a program with
 the virtualization entitlement start a VM. The helper has it, so `dagu` needs
@@ -526,13 +532,26 @@ neither the entitlement nor cgo. macOS has no tool to format a Linux disk, so
 init formats the disk of a new sandbox at its first start, with an `mke2fs`
 that Dagu builds with the kernel.
 
-Every package of Dagu holds these files: the installer, Homebrew, the container
-image, and Dagu Desktop. `dagu` uses only the versions of its own release,
-checks their digests before it runs them, and never takes a `runsc` from
-`PATH`. A `dagu` binary that was installed or upgraded alone lacks them. A
-sandboxed step then fails, and `dagu sandbox check` says how to get them. Dagu
-releases an update when gVisor or the guest kernel fixes a flaw that a step can
-use.
+The packages of Dagu for a host that runs sandboxes hold these files, in
+`dagu-sandbox` beside `dagu`: the release archives, which the installer and
+`dagu upgrade` install, Homebrew, the `.deb` and `.rpm` packages, the container
+image, and Dagu Desktop on macOS. The npm package, Dagu Desktop on Linux, and
+the command line tool that Dagu Desktop installs do not. `dagu` uses only the
+versions of its own release, checks their digests before it runs them, and
+never takes a `runsc` from `PATH`. A `dagu` binary that was installed or
+upgraded alone lacks them. A sandboxed step then fails, and it and
+`dagu sandbox check` say how to get them, in the words of the install.
+`dagu upgrade` replaces nothing unless the new `dagu` runs from the folder of
+the old one and reports its release. An upgrade puts the new programs in place
+before the new `dagu`, so an interrupted one leaves a `dagu` that refuses them
+instead of running them. A sandbox that runs keeps the programs of its release
+until it stops: on Linux, its owner runs a copy of them in the data directory,
+which no upgrade replaces or removes, and on a Mac, a VM starts with the files
+that its owner checked, or not at all. A Dagu process
+whose `dagu` an upgrade replaced opens no sandbox, and its error says to
+restart Dagu. Each release offers the source code of the guest kernel and
+`mke2fs` beside its archives, as their license asks. Dagu releases an update
+when gVisor or the guest kernel fixes a flaw that a step can use.
 
 ### CLI and UI
 
@@ -652,11 +671,12 @@ does not report sandbox support. No existing DAG changes.
 
 Phases:
 
-1. Commands, scripts, and `harness.run`, on Linux and on macOS, with names,
-   shared folders, the network, the disk limits, and the page and the terminal in
-   the UI. An agent uses an API key or its own sign-in.
+1. Commands, scripts, and `harness.run`, on Linux and on macOS, on the host of
+   the server and on workers, with names, shared folders, the network, the disk
+   limits, and the page and the terminal in the UI. An agent uses an API key or
+   its own sign-in.
 2. Model connections, `agent.run`, and MCP servers.
-3. Workers, also in the UI.
+3. The sandboxes of workers in the UI.
 
 No release accepts the key before phase 1 is complete.
 

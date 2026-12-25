@@ -78,3 +78,27 @@ func TestTaskNeedsIdentity(t *testing.T) {
 		assert.Equal(t, tc.want, !needs.metByRecord(dispatch.WorkerHeartbeatRecord{}), name)
 	}
 }
+
+// A definition with a sandboxed step goes only to a worker that can run a
+// sandbox, whatever the switch of the coordinator, and needs no connection
+// token. The run of a step with nodes that is not sandboxed needs none.
+func TestTaskNeedsSandbox(t *testing.T) {
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	const definition = "steps:\n  - id: code\n    sandbox: true\n    run: ls\n  - id: clean\n    nodes: web\n    run: ls\n"
+	for name, tc := range map[string]struct {
+		nodeStep string
+		want     bool
+	}{
+		"run":       {"", true},
+		"node step": {"clean", false},
+	} {
+		task := &coordinatorv1.Task{Target: "needs", Definition: definition, NodeStep: tc.nodeStep}
+		_, err := loadNeedsDAG(t.Context(), task)
+		require.NoError(t, err, name)
+		needs := loadTaskNeeds(t.Context(), task)
+		assert.Equal(t, tc.want, slices.Contains(needs.connectionConsumers, spec.ConnectionConsumerSandbox), name)
+		needs.apply(task)
+		assert.False(t, task.NeedsConnectionTokens, name)
+	}
+}
