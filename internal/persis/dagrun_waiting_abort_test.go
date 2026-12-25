@@ -173,6 +173,8 @@ func TestStopLeftOnWaitingRun(t *testing.T) {
 		ir.DAGRunStatus{
 			Name: ref.Name, DAGRunID: ref.ID, Status: ir.Waiting,
 			Nodes: []*ir.Node{{Step: step, Status: ir.NodeWaiting}},
+			Conditions: []ir.DAGRunCondition{ir.NewDAGRunCondition(ir.DAGRunConditionRunnable,
+				ir.DAGRunConditionStatusFalse, "Waits", "waits for a worker", time.Now())},
 		})
 	cmd, err := dagrun.NewStopCommand(time.Now())
 	require.NoError(t, err)
@@ -187,6 +189,7 @@ func TestStopLeftOnWaitingRun(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, swapped)
 	require.Equal(t, ir.Aborted, latest.Status)
+	require.Empty(t, latest.Conditions)
 
 	saved := readRootStatus(t, ctx, repository, ref)
 	require.Equal(t, ir.Aborted, saved.Status)

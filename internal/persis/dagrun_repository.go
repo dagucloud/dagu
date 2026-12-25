@@ -331,6 +331,7 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 	if !isSubDAG {
 		req.Answer = func(status *ir.DAGRunStatus, commands []dagrun.Command) bool {
 			dagrun.AnswerCommands(status, commands, time.Now())
+			ir.NormalizeDAGRunConditions(status)
 			answered = status.Status != expectedStatus
 			return answered
 		}
