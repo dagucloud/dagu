@@ -321,7 +321,7 @@ func (p *Plan) UsedBy(ctx context.Context, stepName string) string {
 
 // answerCommand answers cmd and returns the step that it queues, if any. Only
 // the graph loop calls it.
-func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Command, queued map[*Node]*queuedStepRetry, enqueue func(*Node)) (*Node, error) {
+func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Command, queued map[*Node]*queuedStepRetry, progressCh chan ProgressUpdate, enqueue func(*Node)) (*Node, error) {
 	if r.isAnswered(cmd) {
 		return nil, r.saveStatus(ctx)
 	}
@@ -340,6 +340,8 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 		refusal, blocker = dagrun.RefusedStopping, ""
 	case cmd.SetsHold() && node != nil && !plan.IsAgent():
 		return nil, r.answerHold(ctx, plan, node, cmd, enqueue)
+	case cmd.Settles() && node != nil && !plan.IsAgent():
+		return nil, r.answerDecision(ctx, plan, node, cmd, progressCh, enqueue)
 	case !cmd.Reruns():
 		refusal = dagrun.RefusedUnsupported
 	case refusal != "":
@@ -348,7 +350,7 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 	case queued[node] != nil && !inChild:
 		refusal = dagrun.RefusedQueued
 	case (inChild && node.Status() != ir.NodeNotStarted || node.Status() == ir.NodeFailed) &&
-		plan.runGraph(ctx).state[node.id].outcome == outcomeNone:
+		!plan.runGraph(ctx).state[node.id].ended():
 		return nil, errStepNotEnded
 	default:
 		refusal, blocker = plan.RerunRefusal(ctx, cmd.Target)
@@ -438,8 +440,7 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 	// The step reads its fields again, against the current environment.
 	node.SetStep(retry.step)
 	resetStepRetryNode(node, retry.step, false)
-	node.cmdEvaluated.Store(false)
-	node.setRepeatCheck(nil)
+	node.forgetExecution()
 	node.start(inChild)
 	node.setEpoch(max(previous.Epoch, 1) + 1)
 	if !inChild {
@@ -449,14 +450,10 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 	}
 	// Those of a call were checked before the retry was accepted.
 	node.SetBypassPreconditions(retry.BypassPreconditions || inChild)
-	node.mu.Lock()
 	if filepath.Dir(previous.Stdout) == r.logDir {
+		node.mu.Lock()
 		node.retryLog = strings.TrimSuffix(previous.Stdout, filepath.Ext(previous.Stdout))
+		node.mu.Unlock()
 	}
-	node.continueOnStart = -1
-	node.cmd = nil
-	node.cmdReturned = false
-	node.done.Store(false)
-	node.mu.Unlock()
 	return true
 }

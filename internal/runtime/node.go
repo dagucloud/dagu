@@ -1621,7 +1621,7 @@ func (n *Node) keepChildRuns(previous NodeState) {
 // starting. The graph does not read it back.
 func (n *Node) showBlocked(state stepState) {
 	switch state.blockedBy {
-	case outcomeNone, outcomePassed:
+	case outcomeNone, outcomeWaiting, outcomePassed:
 		if state.held {
 			n.SetStatus(ir.NodeWaiting)
 		} else if !state.started && n.Status() == ir.NodeWaiting {
@@ -1673,6 +1673,19 @@ func (n *Node) ResetForRerun(step ir.Step) {
 	n.ClearState(step)
 	n.cmdEvaluated.Store(false)
 	n.setRepeatCheck(nil)
+}
+
+// forgetExecution drops what the latest execution left on the node besides its
+// state, so that the next one evaluates and runs the step anew.
+func (n *Node) forgetExecution() {
+	n.cmdEvaluated.Store(false)
+	n.setRepeatCheck(nil)
+	n.done.Store(false)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.continueOnStart = -1
+	n.cmd = nil
+	n.cmdReturned = false
 }
 
 // resetForAttempt restores the declared step so that the next execution

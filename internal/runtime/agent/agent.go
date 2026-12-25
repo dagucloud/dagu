@@ -2945,6 +2945,7 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 				return a.dagRunMgr.FindSubDAGRunStatus(ctx, a.rootDAGRun, runID)
 			})
 		}
+		cfg.Decide = transform.Decide
 		cfg.CheckAttemptStop = func(ctx context.Context) (bool, error) {
 			stopped, _, err := attempt.Commands(ctx)
 			if stopped {
