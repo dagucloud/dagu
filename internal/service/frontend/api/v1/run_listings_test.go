@@ -388,7 +388,8 @@ func TestRunListOutsideALiveTopicReadsEachTime(t *testing.T) {
 // an embedded engine or a host that shares only the data directory, makes a
 // change that shows at the latest when the kept listing expires. Once no run
 // event reported it within runListingSettle, the server reads the runs at
-// each refetch, so later such changes show at the next one.
+// each refetch, so later such changes show at the next one, until
+// runListingUnreportedOff passes.
 func TestLiveRunListReadsEachTimeOnceARunChangesUnreported(t *testing.T) {
 	t.Parallel()
 	changes := map[string]func(f *liveListFixture, ctx context.Context){
@@ -433,6 +434,12 @@ func TestLiveRunListReadsEachTimeOnceARunChangesUnreported(t *testing.T) {
 				})
 				f.follow(30 * time.Second)
 				assert.Contains(t, f.liveRuns("limit=100"), "c-1 succeeded")
+
+				f.follow(runListingUnreportedOff)
+				f.liveRuns("limit=100")
+				listed := f.runs.lists.Load()
+				f.liveRuns("limit=100")
+				assert.Equal(t, listed, f.runs.lists.Load(), "the reuse did not resume")
 			})
 		}
 	}

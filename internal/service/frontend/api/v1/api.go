@@ -368,6 +368,10 @@ func WithEventService(es *eventstore.Service) APIOption {
 func WithRunListingReuse(ctx context.Context) APIOption {
 	return func(a *API) {
 		a.runListings.reuse = true
+		a.runListings.logUnreported = func() {
+			logger.Warn(ctx, "A run changed without a run event that this server reads; live run lists read the runs at each refetch for a while",
+				slog.Duration("for", runListingUnreportedOff))
+		}
 		context.AfterFunc(ctx, a.runListings.close)
 	}
 }

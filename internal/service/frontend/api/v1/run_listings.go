@@ -34,6 +34,10 @@ const (
 	// runListingMaxBytes bounds the approximate bytes that the kept listings
 	// hold in all. A listing over it is not kept.
 	runListingMaxBytes = 1 << 20
+	// runListingUnreportedOff is how long no listing is reused once a read
+	// showed a change that no run event reported. It also ends what a normal
+	// server meets, such as a run that another process removed.
+	runListingUnreportedOff = time.Hour
 	// runListingSettle is how long after a change of the runs no listing is
 	// kept. A client of shared storage such as NFS caches file attributes and
 	// directory listings, by default for up to 60 seconds, so a read soon
@@ -54,12 +58,16 @@ const (
 // the same query that differs from it shows a change that no run event
 // reported, as from a process that writes the runs but records their events
 // elsewhere or not at all. Unless a run event follows within
-// runListingSettle, as one that was only late, no listing is reused again.
+// runListingSettle, as one that was only late, no listing is reused for
+// runListingUnreportedOff.
 type runListings struct {
 	// reuse reports whether the run events that the API follows report the
 	// changes that this server makes to its runs, so that listings may be
 	// reused.
 	reuse bool
+	// logUnreported logs that no listing is reused for
+	// runListingUnreportedOff; nil logs nothing.
+	logUnreported func()
 	// now is the clock; nil means time.Now.
 	now func() time.Time
 	// afterFunc calls f after d unless the returned stop is called first; nil
@@ -81,9 +89,9 @@ type runListings struct {
 	// unseenAt is when a read showed a change that no run event reported, or
 	// zero. Nothing is reused or kept meanwhile.
 	unseenAt time.Time
-	// unreported reports that the run events missed a change of the runs, so
-	// nothing is reused or kept again.
-	unreported bool
+	// unreportedUntil is when listings may be reused again, once the run
+	// events missed a change of the runs.
+	unreportedUntil time.Time
 	// entries holds the kept listings and digests by key, all read at version.
 	entries map[string]*keptListing
 	// bytes approximates the bytes that entries hold, keys included.
@@ -187,15 +195,20 @@ func (l *runListings) release() {
 // change of the runs as far as is known, and the last change settled.
 func (l *runListings) current() (uint64, time.Time, bool) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	now := l.clock()
 	following := l.followingAt(now)
-	if following && !l.unseenAt.IsZero() && now.Sub(l.unseenAt) >= runListingSettle {
-		l.unreported = true
+	unreported := following && !l.unseenAt.IsZero() && now.Sub(l.unseenAt) >= runListingSettle
+	if unreported {
+		l.unreportedUntil = now.Add(runListingUnreportedOff)
 		l.unseenAt = time.Time{}
 	}
-	reusable := following && !l.unreported && l.unseenAt.IsZero() && now.Sub(l.changedAt) >= runListingSettle
-	return l.version, now, reusable
+	reusable := following && !now.Before(l.unreportedUntil) && l.unseenAt.IsZero() && now.Sub(l.changedAt) >= runListingSettle
+	version := l.version
+	l.mu.Unlock()
+	if unreported && l.logUnreported != nil {
+		l.logUnreported()
+	}
+	return version, now, reusable
 }
 
 // followingAt reports whether the run events were read so lately at now that
@@ -225,7 +238,7 @@ func (l *runListings) keep(key string, version uint64, readAt time.Time, bytes i
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.clock()
-	if l.closed || l.unreported || !l.unseenAt.IsZero() || version != l.version || !l.followingAt(now) {
+	if l.closed || now.Before(l.unreportedUntil) || !l.unseenAt.IsZero() || version != l.version || !l.followingAt(now) {
 		return
 	}
 	if kept, ok := l.entries[key]; ok && kept.digest != digest {
