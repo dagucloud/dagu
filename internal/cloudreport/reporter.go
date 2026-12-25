@@ -26,14 +26,15 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/license"
-	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/resource"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 )
 
 const (
-	reportPath      = "/api/v1/servers/report"
-	protocolVersion = 2
+	reportPath = "/api/v1/servers/report"
+	// protocolVersion is the report protocol, whose runs name their
+	// namespace. Protocol 3 named it project.
+	protocolVersion = 4
 
 	defaultInterval = time.Minute
 	minInterval     = 30 * time.Second
@@ -69,7 +70,7 @@ type Reporter struct {
 	monitoring  *Monitoring
 	// events is nil when reports carry no runs.
 	events *eventFeed
-	// namespaces is set while namespaces are on; reports then speak protocol 4.
+	// namespaces lists the namespaces, and false until they are known.
 	namespaces func() ([]Namespace, bool)
 	scheduler  Scheduler
 	queues     Queues
@@ -151,9 +152,8 @@ type Reporter struct {
 // after a restart. When Dagu Console answers that the server's license
 // changed, refresh checks in for it, at most every five minutes.
 //
-// While namespaces are on, namespaces lists them, and false until they are
-// known: reports then speak protocol 4, read each namespace's run events, and
-// name each run's namespace. namespaces is nil while namespaces are off. A report
+// namespaces lists the namespaces, and false until they are known: reports
+// read each namespace's run events and name each run's namespace. A report
 // that Dagu Console refuses is logged once, and monitoring shows why until a
 // report is accepted.
 //
@@ -237,7 +237,7 @@ func newReporter(
 		credentials: credentials,
 		registry:    registry,
 		monitoring:  monitoring,
-		client:      &http.Client{Timeout: requestTimeout},
+		client:      license.NewHTTPClient(requestTimeout),
 		startedAt:   processStartedAt,
 		after:       time.After,
 		random:      rand.Float64,
@@ -459,7 +459,7 @@ func (r *Reporter) report(ctx context.Context) time.Duration {
 		r.monitoring.recordRefusal(r.now(), res.status, res.message())
 		if r.changed(outcome{kind: outcomeRejected, status: res.status}) {
 			logger.Warn(ctx, "Dagu Console rejected the server report",
-				slog.Int("status", res.status), slog.Int("protocol", r.protocol()), tag.Error(res.message()))
+				slog.Int("status", res.status), slog.Int("protocol", protocolVersion), tag.Error(res.message()))
 		}
 		return r.jitter(r.interval)
 
@@ -774,18 +774,10 @@ func (r *response) message() string {
 	return strings.TrimSpace(string(r.body))
 }
 
-// protocol is the report protocol the server speaks.
-func (r *Reporter) protocol() int {
-	if r.namespaces != nil {
-		return namespacesProtocolVersion
-	}
-	return protocolVersion
-}
-
 // send sends a report at level.
 func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, level config.ReportLevel) (*response, error) {
 	report := reportRequest{
-		Protocol:  r.protocol(),
+		Protocol:  protocolVersion,
 		LicenseID: creds.LicenseID,
 		ServerID:  creds.ServerID,
 		Level:     level,
@@ -820,7 +812,7 @@ func (r *Reporter) send(ctx context.Context, creds license.CloudCredentials, lev
 		}
 		r.events.fill(ctx, &report)
 		if level.ReportsRuns() && r.events.reports() {
-			report.Schedules, report.SchedulesTotal = r.readSchedules(ctx, state, read, now)
+			report.Schedules, report.SchedulesTotal = r.readSchedules(ctx, now)
 		}
 		if level.ReportsRuns() && r.events.reports() {
 			report.ServiceDAGs, report.ServiceDAGsTotal = r.events.serviceDAGs(ctx, level == config.ReportErrors, now)
@@ -886,18 +878,10 @@ func gzipped(data []byte) (*bytes.Buffer, error) {
 	return &body, nil
 }
 
-// readSchedules lists the scheduled DAGs for a report: those of state, as
-// read, while namespaces are off, and else those of every namespace, read at
-// most every namespaceSchedulesEvery. It returns nil while they cannot be
-// read.
-func (r *Reporter) readSchedules(ctx context.Context, state *schedulerstate.State, read bool, now time.Time) ([]schedule, *int) {
-	if r.namespaces == nil {
-		if !read {
-			return nil, nil
-		}
-		schedules, total := schedulesOf(state, now)
-		return schedules, &total
-	}
+// readSchedules lists the scheduled DAGs of every namespace for a report,
+// read at most every namespaceSchedulesEvery. It returns nil while they
+// cannot be read.
+func (r *Reporter) readSchedules(ctx context.Context, now time.Time) ([]schedule, *int) {
 	if r.scheduleRead.at.IsZero() || now.Sub(r.scheduleRead.at) >= namespaceSchedulesEvery {
 		namespaces, ok := r.namespaces()
 		if !ok {

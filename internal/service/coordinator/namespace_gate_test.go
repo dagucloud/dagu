@@ -19,8 +19,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// newNamespaceGateHandler returns a handler with namespaces on that serves
-// namespace weather, and dispatches a weather task with dispatch.
+// newNamespaceGateHandler returns a handler that serves namespace weather, and
+// dispatches a weather task with dispatch.
 func newNamespaceGateHandler(t *testing.T) (*Handler, func(dagRunID string) error) {
 	t.Helper()
 	registerCommandExecutorCapsForCoordinatorTest()
@@ -64,7 +64,7 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	require.NoError(t, err)
 	err = dispatchTask("run-1")
 	require.Equal(t, codes.FailedPrecondition, status.Code(err), err)
-	assert.Contains(t, err.Error(), "no matching worker has namespaces on: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
+	assert.Contains(t, err.Error(), "no matching worker supports namespaces: older (a Dagu version that reports none); upgrade them to Dagu "+config.Version)
 
 	_, err = h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Namespaces: true})
 	require.NoError(t, err)
@@ -89,39 +89,18 @@ func TestHandlerGivesOlderWorkersDefaultTasks(t *testing.T) {
 	assert.Equal(t, map[string]bool{"older": true, "current": false}, defaultOnly)
 }
 
-// A coordinator without namespaces does not list a worker with namespaces as
-// available: the worker takes no task from it.
-func TestHandlerWithoutNamespacesSkipsNamespaceWorkers(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	h := NewHandler(HandlerConfig{WorkerHeartbeatStore: newTestWorkerHeartbeatStore(t.TempDir())})
-	t.Cleanup(func() { h.Close(context.Background()) })
-
-	resp, err := h.Heartbeat(ctx, &coordinatorv1.HeartbeatRequest{WorkerId: "current", Namespaces: true})
-	require.NoError(t, err)
-	assert.False(t, resp.Namespaces)
-	workers, err := h.GetWorkers(ctx, &coordinatorv1.GetWorkersRequest{})
-	require.NoError(t, err)
-	assert.Empty(t, workers.Workers)
-}
-
-// The worker list says whether the coordinator serves namespaces, as a poll
-// does, whether it keeps worker heartbeats in memory or in a store, so the
-// check of a worker with namespaces on reads it there.
-func TestGetWorkersSaysWhetherItServesNamespaces(t *testing.T) {
+// The worker list says that the coordinator serves namespaces, as a poll
+// does, whether it keeps worker heartbeats in memory or in a store, so a
+// worker's check reads it there.
+func TestGetWorkersSaysItServesNamespaces(t *testing.T) {
 	t.Parallel()
 
 	for name, cfg := range map[string]HandlerConfig{
-		"InMemory": {},
-		"Store":    {WorkerHeartbeatStore: newTestWorkerHeartbeatStore(t.TempDir())},
+		"InMemory": {Namespaces: stubNamespaces{}},
+		"Store":    {Namespaces: stubNamespaces{}, WorkerHeartbeatStore: newTestWorkerHeartbeatStore(t.TempDir())},
 	} {
 		h := NewHandler(cfg)
 		resp, err := h.GetWorkers(t.Context(), &coordinatorv1.GetWorkersRequest{})
-		require.NoError(t, err, name)
-		assert.False(t, resp.Namespaces, name)
-
-		h.namespaces = stubNamespaces{}
-		resp, err = h.GetWorkers(t.Context(), &coordinatorv1.GetWorkersRequest{})
 		require.NoError(t, err, name)
 		assert.True(t, resp.Namespaces, name)
 		h.Close(context.Background())

@@ -123,7 +123,7 @@ func (r *webhookRuns) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG
 	profileName, err := r.dagExecutor.defaultProfileName(ctx, wh.DAGName, dag)
 	switch {
 	case errors.Is(err, profile.ErrInvalidName), errors.Is(err, profile.ErrNotFound),
-		errors.Is(err, profile.ErrDisabled), errors.Is(err, errInvalidWorkspaceLabel):
+		errors.Is(err, profile.ErrDisabled):
 		return fmt.Errorf("%w: %w", publicwebhook.ErrInvalidRun, err)
 	case err != nil:
 		return fmt.Errorf("failed to resolve DAG profile: %w", err)
@@ -135,7 +135,6 @@ func (r *webhookRuns) Enqueue(ctx context.Context, wh *auth.Webhook, dag *ir.DAG
 		r.scope.logDir,
 		r.scope.artifactDir,
 		r.scope.baseConfig,
-		r.scope.workspaceBaseConfigDir,
 		r.scope.dagsDir,
 		wh.DAGName,
 		dag,

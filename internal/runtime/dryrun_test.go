@@ -17,6 +17,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/stretchr/testify/require"
 )
 
@@ -112,6 +113,46 @@ func TestCheckDryRunStep(t *testing.T) {
 		err := checkDryRun(t, t.TempDir(), step, nil)
 		require.NoError(t, err)
 	})
+
+	t.Run("Sandboxed", func(t *testing.T) {
+		step := newStep("1", withCommand(missing+"-command"), withShell(missing+"-shell"))
+		step.InheritsSandbox = true
+
+		// A sandbox looks the shell and the command up in its own files.
+		err := checkDryRun(t, t.TempDir(), step, nil)
+		require.NoError(t, err)
+	})
+}
+
+// A sandboxed step of a foreach body whose action does not run in a sandbox
+// fails the foreach step when the run starts it, so the foreach step reports
+// each one, at any depth, by name. A sandboxed run step is not reported.
+func TestCheckDryRunStepReportsSandboxedForeachBody(t *testing.T) {
+	const hostOnly = "dry-host-only-test-5c1e8a"
+	registry.RegisterExecutorCapabilities(hostOnly, registry.ExecutorCapabilities{})
+	sandboxed := func(name string) ir.Step {
+		step := newStep(name)
+		step.ExecutorConfig.Type = hostOnly
+		step.InheritsSandbox = true
+		return step
+	}
+	foreach := func(name string, body ...ir.Step) ir.Step {
+		step := newStep(name)
+		step.ExecutorConfig.Type = ir.ExecutorTypeForeach
+		step.Foreach = &ir.ForeachConfig{Steps: body}
+		return step
+	}
+	host := newStep("host", withCommand("true"))
+	run := newStep("run", withCommand("true"))
+	run.InheritsSandbox = true
+	each := foreach("each", foreach("inner", host, sandboxed("deep")), run, sandboxed("body"))
+
+	err := checkDryRun(t, t.TempDir(), each, nil)
+	refusal := executor.ErrNoSandbox.Error()
+	require.Equal(t, []runtime.DryRunCheck{
+		{Step: "each", Field: "sandbox", Message: `step "deep": ` + refusal},
+		{Step: "each", Field: "sandbox", Message: `step "body": ` + refusal},
+	}, runtime.DryRunChecksFor("each", err))
 }
 
 // checkDryRun runs the dry-run executable check for step with workDir as the

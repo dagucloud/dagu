@@ -53,7 +53,7 @@ vi.mock('../useEditorConnections', async () => {
   return { useEditorConnections: () => NO_CONNECTIONS };
 });
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanWriteForWorkspace: () => true,
+  useCanWrite: () => true,
 }));
 vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: mocks.showError }),

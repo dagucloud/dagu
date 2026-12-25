@@ -711,8 +711,7 @@ A CLI step reaches the gateway of its attempt through one listener.
   request of the gateway. A connection that another consumer of the DAG
   also names keeps that consumer's token answers, as Spec 107
   [Workers](107-connections.md#workers) states.
-- The coordinator calls the server directly, never through the egress
-  proxy. It may reach a private address, since a manager entered
+- The coordinator calls the server directly, never through a proxy. It may reach a private address, since a manager entered
   `resource`. It refuses a request that dials a loopback or unspecified
   address, with `connection_forbidden`.
 - The coordinator answers a listing or a call of a worker only when all

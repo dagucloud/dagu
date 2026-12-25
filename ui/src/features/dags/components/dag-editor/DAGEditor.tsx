@@ -154,8 +154,8 @@ function DAGEditor({
   // schema right only in the form that the registration builds.
   const { schema: dagSchema } = useSchema();
   const effectiveSchema = schema ?? dagSchema;
-  // The fingerprint serialises the whole schema: build it when an input
-  // changes, not at each render.
+  // The fingerprint reads the whole schema: build it when an input changes,
+  // not at each render.
   const nextSchemaRegistration = useMemo(
     () =>
       buildSchemaRegistration(
@@ -408,7 +408,7 @@ function DAGEditor({
     onEditorMountRef.current?.(editor);
 
     if (!readOnly) {
-      editor.addAction({
+      const suggest = editor.addAction({
         id: 'dagu.triggerSuggest',
         label: 'Trigger Autocomplete',
         precondition:
@@ -422,6 +422,8 @@ function DAGEditor({
           await activeEditor.getAction('editor.action.triggerSuggest')?.run();
         },
       });
+      // Monaco keeps an action after its editor, and the action keeps the page.
+      editor.onDidDispose(() => suggest.dispose());
     }
 
     // Prevent 'f' key from propagating to prevent fullscreen shortcuts

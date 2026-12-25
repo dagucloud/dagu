@@ -108,6 +108,11 @@ type Step struct {
 	RetryPolicy RetryPolicy `json:"retryPolicy,omitzero"`
 	// RepeatPolicy contains the repeat policy for the step.
 	RepeatPolicy RepeatPolicy `json:"repeatPolicy,omitzero"`
+	// RepeatPolicyIgnored indicates the step was written with repeat policy
+	// settings that never repeat it.
+	RepeatPolicyIgnored bool `json:"-"`
+	// RepeatPolicyOff indicates the step was written with repeat: false.
+	RepeatPolicyOff bool `json:"-"`
 	// MailOnError is the flag to send mail on error.
 	MailOnError bool `json:"mailOnError,omitempty"`
 	// Preconditions contains the conditions to be met before running the step.
@@ -135,6 +140,15 @@ type Step struct {
 	// If set, the step runs in its own container instead of the DAG-level container.
 	// This uses the same configuration format as the DAG-level container field.
 	Container *Container `json:"container,omitempty"`
+	// Sandbox is the sandbox that the step names itself (Spec 117), or nil.
+	Sandbox *Sandbox `json:"sandbox,omitempty"`
+	// InheritsSandbox is true when the step runs in DAG.Sandbox.
+	InheritsSandbox bool `json:"inheritsSandbox,omitempty"`
+	// SandboxRef is the name that the step was written with as its sandbox,
+	// before the build gives Sandbox the description of that name.
+	SandboxRef string `json:"-"`
+	// SandboxOff indicates the step was written with sandbox: false.
+	SandboxOff bool `json:"-"`
 	// LLM contains the configuration for LLM-based executors.
 	// Used with explicit type: chat.
 	LLM *LLMConfig `json:"llm,omitempty"`
@@ -150,6 +164,13 @@ type Step struct {
 	// Chat makes the step a chat step (RFC 040): after each turn it waits for
 	// a person's message, and it succeeds when a person ends the chat.
 	Chat bool `json:"chat,omitempty"`
+	// AskUser gives the agent of the step the tool ask_user (RFC 040): a
+	// turn that asks waits for the person's answer, and a turn that does
+	// not ends the step.
+	AskUser bool `json:"askUser,omitempty"`
+	// Conversation names the conversation of the root DAG-run that the step
+	// continues (RFC 040), or is empty.
+	Conversation string `json:"conversation,omitempty"`
 	// HumanTask configures a processless step completed by a local operator.
 	HumanTask *HumanTaskConfig `json:"humanTask,omitempty"`
 	// AgentRun is the compiled form of a step that was written as action
@@ -157,6 +178,12 @@ type Step struct {
 	AgentRun *AgentRun `json:"agentRun,omitempty"`
 	// Secrets lists the names of the DAG secrets that the step gets (Spec 103).
 	Secrets []string `json:"secrets,omitempty"`
+	// Identities are the workload identities that the step names (Spec 116):
+	// nil without the key, and empty with identity: false.
+	Identities []Identity `json:"identities,omitzero"`
+	// InheritsIdentity is true when the step has no key identity and gets
+	// the identities of the DAG. DAG.IdentitiesOf applies it.
+	InheritsIdentity bool `json:"inheritsIdentity,omitempty"`
 }
 
 const (
@@ -185,6 +212,10 @@ const (
 // absolute paths of the files it downloaded, in the order they finished.
 // An extract schema may not list a property of that name.
 const BrowserOutputDownloads = "downloads"
+
+// BrowserShareScopeLane is the browser.share_scope under which every lane of
+// a foreach step keeps a shared browser of its own.
+const BrowserShareScopeLane = "lane"
 
 // StepOutputEntry defines one structured object-form output entry.
 type StepOutputEntry struct {
@@ -383,6 +414,19 @@ func (s Step) HasStdoutOutputs() bool {
 // HasDeclaredOutputs reports whether the step declares named outputs.
 func (s Step) HasDeclaredOutputs() bool {
 	return len(s.Outputs) > 0
+}
+
+// TalksWithPerson reports whether the step can wait for a person between
+// its turns: a chat step or a step with ask_user.
+func (s Step) TalksWithPerson() bool {
+	return s.Chat || s.AskUser
+}
+
+// HoldsConversation reports whether Dagu keeps the conversation of the step
+// across its turns: a step that talks with a person, or one that names a
+// conversation.
+func (s Step) HoldsConversation() bool {
+	return s.TalksWithPerson() || s.Conversation != ""
 }
 
 // HasOutputSchema reports whether the step validates stdout JSON with an output schema.

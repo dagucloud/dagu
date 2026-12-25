@@ -5,7 +5,6 @@ import { useCallback } from 'react';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
-import { sanitizeWorkspaceName } from '@/lib/workspace';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
 
 /**
@@ -14,7 +13,7 @@ import { useWorkspaceUrl } from '../state/workspaceUrl';
  * and a sub-run of that run that the link opens on the sub-run stack.
  * A run link names the run by its DAG name, as the run links of the server
  * do, and always names its node: it opens the same run for anyone, also
- * after the file is renamed. While namespaces are on, it names the namespace.
+ * after the file is renamed. It names the namespace when requests name one.
  */
 export function useWorkflowShare(fileName: string) {
   const config = useConfig();
@@ -23,15 +22,12 @@ export function useWorkflowShare(fileName: string) {
   const [url] = useWorkspaceUrl();
 
   const scopedRemote = !!url.carry.remoteNode || remoteNode !== 'local';
-  // As the page reads it: an invalid workspace name scopes nothing.
-  const scopedWorkspace = sanitizeWorkspaceName(url.carry.workspace ?? '');
 
   const getRunLink = useCallback(
     (run?: { name: string; dagRunId: string }, subRunId?: string) => {
       const basePrefix = config.basePath === '/' ? '' : (config.basePath ?? '');
       const query = new URLSearchParams();
       if (scopedRemote || run) query.set('remoteNode', remoteNode);
-      if (scopedWorkspace) query.set('workspace', scopedWorkspace);
       if (namespace) query.set('namespace', namespace);
       if (run) query.set('run', run.dagRunId);
       if (run && subRunId) query.set('subRun', subRunId);
@@ -39,14 +35,7 @@ export function useWorkflowShare(fileName: string) {
       const path = `/dags/${encodeURIComponent(run?.name ?? fileName)}`;
       return `${window.location.origin}${basePrefix}${path}${search ? `?${search}` : ''}`;
     },
-    [
-      config.basePath,
-      fileName,
-      namespace,
-      remoteNode,
-      scopedRemote,
-      scopedWorkspace,
-    ]
+    [config.basePath, fileName, namespace, remoteNode, scopedRemote]
   );
   const getPageLink = useCallback(() => getRunLink(), [getRunLink]);
 

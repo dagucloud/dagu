@@ -113,16 +113,13 @@ Structured output rules:
 
 ## Namespaces
 
-While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
+DAGs and runs belong to a namespace ([Spec 102](102-namespaces.md)):
 
 - `namespace` names the namespace of the target, as for `dagu_read`. A namespace the
   caller cannot see fails with `resource_not_found`, as one that does not
   exist. DAG and run URIs take `?namespace=<name>`.
 - `library`, as a field or in a URI, fails with `invalid_tool_input`: live
   updates do not follow library DAGs and their runs.
-
-While `experimental_namespaces` is off, `namespace` and `library` are unknown
-fields.
 
 ## Errors
 

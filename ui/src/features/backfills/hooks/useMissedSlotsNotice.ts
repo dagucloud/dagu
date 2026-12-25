@@ -20,7 +20,7 @@ export const GAP_TO_PARAM = 'gapTo';
 
 /**
  * Whether an SWR key reads the missed slots of fileName on remoteNode, in
- * namespace ('' while namespaces are off).
+ * namespace ('' when requests name none).
  */
 const readsMissedSlotsOf =
   (fileName: string, remoteNode: string, namespace: string) =>
@@ -45,13 +45,12 @@ const readsMissedSlotsOf =
  * dismissal that fails is only logged.
  */
 export function useDismissMissedSlotsOnStart(
-  fileName: string,
   remoteNode: string
-): () => Promise<void> {
+): (fileName: string) => Promise<void> {
   const client = useClient();
   const namespace = useRequestNamespace();
   const { mutate } = useSWRConfig();
-  return async () => {
+  return async (fileName) => {
     try {
       const { error } = await client.POST(
         '/dags/{fileName}/missed-slots/dismissal',

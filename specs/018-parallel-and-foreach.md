@@ -95,9 +95,10 @@ An item run is one represented child DAG run or enqueue request created by
   body, in every item source form, and never adds `parallel` or `foreach` to a
   step.
 
-- The nearest `defaults.max_concurrent` wins: the DAG, then the workspace base
-  configuration, then the global base configuration. Setting other `defaults`
-  fields does not reset an inherited `max_concurrent`.
+- The nearest `defaults.max_concurrent` wins: the DAG, then the base
+  configuration of its run's namespace
+  ([Spec 102](102-namespaces.md#base-config)). Setting other
+  `defaults` fields does not reset an inherited `max_concurrent`.
 
 - `max_concurrent` does not limit normal top-level graph scheduling outside the
   owning expansion step.
@@ -355,6 +356,9 @@ Rules:
 #### Aggregate Outputs
 
 When a `parallel` step writes an aggregate output, the payload is JSON.
+A dependent step reads the payload through the string-form `output` variable or
+`${<id>.output}`. `${<id>.outputs}` holds the published array described below,
+not the payload.
 
 For `action: dag.run`, the payload object has these required fields:
 
@@ -650,6 +654,11 @@ Rules:
 - Each item body runs the same `foreach.steps` graph with that item's scope.
 
 - Item body execution order is not guaranteed.
+
+- Each item has child runs of its own: items whose body steps call the same
+  child DAG with the same params start one child run each. A retry of the
+  parent step finds an item's child runs by its item key, and in a nested
+  `foreach` also by the keys of the enclosing items.
 
 - The parent `foreach` step does not finish until every item body has reached a
   terminal status, unless the parent step is aborted or times out.

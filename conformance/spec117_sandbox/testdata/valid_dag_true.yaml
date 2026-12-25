@@ -1,0 +1,4 @@
+sandbox: true
+steps:
+  - id: test
+    run: npm test

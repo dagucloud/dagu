@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 var (
@@ -65,12 +66,12 @@ client and the client ID that a Workspace admin may have to trust. After
 consent, it asks to confirm the account and checks each service.`,
 		Example: `  dagu connection add google work-google --services gmail,calendar --agent \
       --client-file ~/Downloads/client_secret_123.json
-  dagu connection add google team-google --workspace ops --services gmail \
+  dagu connection add google team-google --namespace ops --services gmail \
       --agent --app google-agent --no-browser`,
 		Args: cobra.MaximumNArgs(1),
 	}, []commandLineFlag{
 		connectionServicesFlag, connectionAgentFlag, connectionAppFlag, connectionClientFileFlag,
-		connectionNoBrowserFlag, connectionWorkspaceFlag,
+		connectionNoBrowserFlag,
 	}, func(ctx *Context, c *connectionCLI, args []string) error {
 		req, err := googleAddRequestOf(ctx, args)
 		if err != nil {
@@ -81,6 +82,9 @@ consent, it asks to confirm the account and checks each service.`,
 	cmd.AddCommand(connectionAddOAuth2Command())
 	cmd.AddCommand(connectionAddMCPCommand())
 	cmd.AddCommand(connectionAddModelCommand())
+	for _, provider := range ir.IdentityProviders() {
+		cmd.AddCommand(connectionAddIdentityCommand(provider))
+	}
 	return cmd
 }
 
@@ -93,7 +97,7 @@ or gains a service. The previous tokens stay live until the account is
 confirmed. When the same account signs in, it is confirmed without asking.
 A client_credentials connection fetches the client's token again instead.`,
 		Args: cobra.ExactArgs(1),
-	}, []commandLineFlag{connectionNoBrowserFlag, connectionWorkspaceFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
+	}, []commandLineFlag{connectionNoBrowserFlag}, func(ctx *Context, c *connectionCLI, args []string) error {
 		noBrowser, err := ctx.Command.Flags().GetBool(connectionNoBrowserFlag.name)
 		if err != nil {
 			return err
@@ -114,6 +118,9 @@ func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bo
 		return fmt.Errorf("connection %s is a model connection, which signs in no account; replace its key with '%s'",
 			conn.Name, c.command("rotate", conn.Name))
 	}
+	if conn.Grant == api.ConnectionGrantWorkloadIdentity {
+		return c.identityHasNoAccount(conn)
+	}
 	if conn.Grant == api.ConnectionGrantClientCredentials {
 		fetched, err := c.client.fetchConnectionToken(ctx, c.owner, name)
 		if isRemoteStatus(err, http.StatusBadGateway) {
@@ -130,6 +137,13 @@ func (c *connectionCLI) reconnect(ctx context.Context, name string, noBrowser bo
 		return fmt.Errorf("failed to read the OAuth app of connection %s: %w", conn.Name, err)
 	}
 	return c.connect(ctx, conn, app, connectOptions{noBrowser: noBrowser, expectedAccount: derefString(conn.Account)})
+}
+
+// identityHasNoAccount refuses to sign in or rotate conn, an identity
+// connection, and says what checks it instead.
+func (c *connectionCLI) identityHasNoAccount(conn *api.Connection) error {
+	return fmt.Errorf("connection %s is an identity connection, which has no account and no key; check it with 'dagu identity test <dag> --identity %s%s'",
+		conn.Name, conn.Name, c.ownerFlags())
 }
 
 // googleAddRequest is what 'connection add google' was given. The wizard

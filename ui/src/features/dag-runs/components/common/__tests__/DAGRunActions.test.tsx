@@ -38,14 +38,12 @@ const h = vi.hoisted(() => ({
   client: { POST: vi.fn(), GET: vi.fn() },
   showError: vi.fn(),
   showToast: vi.fn(),
-  // The workspaces that the user may run DAGs in; null for every workspace.
-  executeWorkspaces: null as string[] | null,
+  // Whether the user may run DAGs in the namespace.
+  canExecute: true,
 }));
 
 vi.mock('../../../../../contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: (workspace?: string | null) =>
-    h.executeWorkspaces === null ||
-    h.executeWorkspaces.includes(workspace ?? ''),
+  useCanExecute: () => h.canExecute,
 }));
 
 vi.mock('../../../../../hooks/api', () => ({
@@ -66,7 +64,7 @@ vi.mock('@/components/ui/simple-toast', () => ({
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.executeWorkspaces = null;
+  h.canExecute = true;
   h.client.POST.mockResolvedValue({ data: {} });
   h.client.GET.mockResolvedValue({ data: {} });
 });
@@ -254,23 +252,12 @@ describe('DAGRunActions', () => {
   // toast shows nothing, so the stop is confirmed with a note.
   // A viewer may read a run but not stop or retry it; the server refuses.
   it('shows no actions to a user who cannot run the DAG', () => {
-    h.executeWorkspaces = ['ops'];
-    render(
-      <>
-        <DAGRunActions
-          dagRun={{ ...runningRun, workspace: 'billing' }}
-          name="etl"
-          displayMode="full"
-        />
-        <DAGRunActions
-          dagRun={{ ...runningRun, workspace: 'ops' }}
-          name="etl"
-          displayMode="full"
-        />
-      </>
-    );
+    h.canExecute = false;
+    render(<DAGRunActions dagRun={runningRun} name="etl" displayMode="full" />);
 
-    expect(screen.getAllByRole('button', { name: 'Stop' })).toHaveLength(1);
+    expect(
+      screen.queryByRole('button', { name: 'Stop' })
+    ).not.toBeInTheDocument();
   });
 
   it('confirms a sent stop with a note', async () => {
@@ -345,6 +332,37 @@ describe('DAGRunActions', () => {
 
     expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  });
+
+  it('does not open the reject dialog again for the next approval', () => {
+    const actions = (waitingStep?: string) => (
+      <DAGRunActions
+        dagRun={
+          {
+            ...waitingRun,
+            nodes: waitingStep
+              ? [
+                  {
+                    step: { name: waitingStep, approval: {} },
+                    status: NodeStatus.Waiting,
+                  },
+                ]
+              : [],
+          } as unknown as ComponentProps<typeof DAGRunActions>['dagRun']
+        }
+        name="etl"
+        displayMode="full"
+      />
+    );
+    const { rerender } = render(actions('gate-a'));
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(screen.getByRole('dialog', { name: 'Reject run' })).toBeVisible();
+
+    // Another person approves gate-a, then the run reaches gate-b.
+    rerender(actions());
+    rerender(actions('gate-b'));
+
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('disables Retry on a terminal run that cannot be retried', () => {

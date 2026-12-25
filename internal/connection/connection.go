@@ -8,18 +8,15 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/secret"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// Key identifies a connection. A name is unique in its owner.
+// Key identifies a connection. A name is unique in its namespace.
 type Key struct {
-	// Workspace is the owner: a workspace name, or secret.GlobalWorkspace
-	// for the connections of DAGs without a workspace label, or, while
-	// namespaces are on, a namespace name as the registry spells it. It is
-	// empty for the notification connection.
-	Workspace string
+	// Namespace is the namespace, as the registry spells it, that owns the
+	// connection. It is empty for the notification connection.
+	Namespace string
 	Name      string
 }
 
@@ -28,7 +25,7 @@ type Key struct {
 const NotificationName = "notifications"
 
 // NotificationKey returns the key of the notification connection, which
-// belongs to no workspace.
+// belongs to no namespace.
 func NotificationKey() Key {
 	return Key{Name: NotificationName}
 }
@@ -38,13 +35,15 @@ func NotificationKey() Key {
 type Connection struct {
 	// ID tells a connection apart from an earlier one with the same Key.
 	// The store assigns it when the connection is created.
-	ID        string
-	Workspace string
+	ID string
+	// Namespace is the namespace, as the registry spells it, that owns the
+	// connection. It is empty for the notification connection.
+	Namespace string
 	Name      string
 	Provider  Provider
 	// App is the ID of the App that holds the client, or the shared key of a
 	// model connection. It is empty for a model connection with its own key
-	// or none, and for a static mcp connection.
+	// or none, for a static mcp connection, and for an identity connection.
 	App      string
 	Grant    Grant
 	Services []Service
@@ -58,8 +57,11 @@ type Connection struct {
 	Resource         string
 	AllowTokenExport bool
 	// Model is set only for ProviderModel.
-	Model  *ModelSettings
-	Holder Holder
+	Model *ModelSettings
+	// Identity is what an identity connection reaches. It is set only for a
+	// provider with WorkloadIdentity.
+	Identity *ir.IdentityTarget
+	Holder   Holder
 	// CloudAccount is the account that Dagu Cloud keys a cloud-held
 	// connection by: a GitHub account's numeric ID.
 	CloudAccount string
@@ -74,7 +76,7 @@ type Service struct {
 }
 
 // Grant is the OAuth grant a connection obtains its tokens with, or how a
-// model connection holds its key.
+// connection without OAuth authorizes its requests.
 type Grant string
 
 const (
@@ -88,6 +90,9 @@ const (
 	GrantNone Grant = "none"
 	// GrantStatic is an mcp connection with a fixed token or headers.
 	GrantStatic Grant = "static"
+	// GrantWorkloadIdentity is an identity connection, whose target trusts
+	// the tokens this server signs.
+	GrantWorkloadIdentity Grant = "workload_identity"
 )
 
 // Access is the level of access a connection asks of a service.
@@ -115,7 +120,7 @@ var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // Key returns the key that identifies c.
 func (c *Connection) Key() Key {
-	return Key{Workspace: c.Workspace, Name: c.Name}
+	return Key{Namespace: c.Namespace, Name: c.Name}
 }
 
 // Validate reports whether the connection can be stored. A reserved holder
@@ -133,9 +138,16 @@ func (c *Connection) Validate() error {
 	if c.CloudAccount != "" {
 		return invalidf("a cloud account is set only for a connection Dagu Cloud holds")
 	}
+	if c.Identity != nil && !c.Provider.WorkloadIdentity() {
+		return invalidf("identity settings are set only for an identity connection, not for %s", c.Provider)
+	}
 	switch {
 	case c.Provider.HoldsModelKey():
 		if err := c.validateModel(); err != nil {
+			return err
+		}
+	case c.Provider.WorkloadIdentity():
+		if err := c.validateIdentity(); err != nil {
 			return err
 		}
 	case c.Grant == GrantStatic:
@@ -152,6 +164,10 @@ func (c *Connection) Validate() error {
 	case GrantAPIKey, GrantNone:
 		if !c.Provider.HoldsModelKey() {
 			return invalidf("the %s grant is only for %s", c.Grant, ProviderModel)
+		}
+	case GrantWorkloadIdentity:
+		if !c.Provider.WorkloadIdentity() {
+			return invalidf("the %s grant is only for an identity connection, not for %s", c.Grant, c.Provider)
 		}
 	default:
 		return invalidf("unknown grant %q", c.Grant)
@@ -186,8 +202,8 @@ func (c *Connection) validateCloudHeld() error {
 	if c.CloudAccount == "" {
 		return invalidf("a cloud account is required")
 	}
-	if c.App != "" || c.Grant != "" || len(c.Scopes) > 0 || len(c.BoundHosts) > 0 || c.Resource != "" || c.Model != nil {
-		return invalidf("a %s connection sets no app, grant, scopes, hosts, resource, or model", c.Provider)
+	if c.App != "" || c.Grant != "" || len(c.Scopes) > 0 || len(c.BoundHosts) > 0 || c.Resource != "" || c.Model != nil || c.Identity != nil {
+		return invalidf("a %s connection sets no app, grant, scopes, hosts, resource, model, or identity", c.Provider)
 	}
 	if c.AllowTokenExport {
 		return invalidf("a %s connection's token cannot be exported", c.Provider)
@@ -242,13 +258,11 @@ func (c *Connection) validateResource() error {
 }
 
 // Validate reports whether k names a connection, failing with ErrInvalid
-// when it does not.
+// when it does not. Its namespace is empty or a valid namespace name.
 func (k Key) Validate() error {
-	switch k.Workspace {
-	case "", secret.GlobalWorkspace, namespace.DefaultName:
-	default:
-		if err := workspace.ValidateName(k.Workspace); err != nil && namespace.ValidateName(k.Workspace) != nil {
-			return invalidf("workspace: %v", err)
+	if k.Namespace != "" && k.Namespace != namespace.DefaultName {
+		if err := namespace.ValidateName(k.Namespace); err != nil {
+			return invalidf("namespace: %v", err)
 		}
 	}
 	return ValidateName(k.Name)

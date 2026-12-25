@@ -7,6 +7,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 	"github.com/stretchr/testify/assert"
@@ -42,5 +44,37 @@ func TestTaskNeedsLoadsWhatAdmissionAccepts(t *testing.T) {
 			consumers := loadTaskNeeds(t.Context(), task).connectionConsumers
 			assert.Equal(t, want, slices.Contains(consumers, spec.ConnectionConsumerAgentRun), name)
 		}
+	}
+}
+
+// A definition with the key identity goes only to a worker that can read the
+// key, also when nothing uses the identity. The run of one step with nodes
+// needs such a worker too, since the worker loads the whole definition.
+func TestTaskNeedsIdentity(t *testing.T) {
+	registerCommandExecutorCapsForCoordinatorTest()
+
+	const (
+		nodeStep = "  - id: clean\n    nodes: web\n    run: ls\n"
+		secret   = "secrets: [{name: A, provider: vault, key: kv/a, options: {identity: vault-ops}}]\nsteps:\n"
+	)
+	for name, tc := range map[string]struct {
+		definition, nodeStep string
+		want                 bool
+	}{
+		"inline":                    {"steps:\n  - identity: {oidc: a}\n    run: ls\n", "", true},
+		"connection":                {"identity: backup-s3\nsteps:\n  - run: ls\n", "", true},
+		"secret":                    {secret + "  - run: ls\n", "", true},
+		"none":                      {"steps:\n  - run: ls\n", "", false},
+		"node step":                 {"steps:\n  - identity: {oidc: a}\n    run: ls\n" + nodeStep, "clean", true},
+		"unused":                    {"identity: backup-s3\nsteps:\n  - identity: false\n    run: ls\n", "", true},
+		"node step, DAG's identity": {"identity: backup-s3\nsteps:\n" + nodeStep, "clean", true},
+		"node step, secret":         {secret + nodeStep, "clean", true},
+	} {
+		task := &coordinatorv1.Task{Target: "needs", Definition: tc.definition, NodeStep: tc.nodeStep}
+		_, err := loadNeedsDAG(t.Context(), task)
+		require.NoError(t, err, name)
+		needs := loadTaskNeeds(t.Context(), task)
+		assert.True(t, needs.metByRecord(dispatch.WorkerHeartbeatRecord{ConnectionConsumers: []string{connection.ConsumerIdentity}}), name)
+		assert.Equal(t, tc.want, !needs.metByRecord(dispatch.WorkerHeartbeatRecord{}), name)
 	}
 }

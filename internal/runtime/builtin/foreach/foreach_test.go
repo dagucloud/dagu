@@ -7,13 +7,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	cmnconfig "github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logpath"
 	"github.com/dagucloud/dagu/v2/internal/cmn/runenv"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
@@ -378,6 +383,115 @@ func TestBodyStepsKnowTheirItem(t *testing.T) {
 	assert.ElementsMatch(t, first, run(), "a body keeps its item from run to run")
 }
 
+// callExecutor stands for a body step that calls a child DAG, and reports the
+// item and the ID of the child run.
+type callExecutor struct{ itemExecutor }
+
+func (e *callExecutor) Run(ctx context.Context) error {
+	id := runtime.GenerateSubDAGRunIDForTarget(ctx, "child", "", false)
+	e.report(fmt.Sprintf("%v %s", runtime.GetEnv(ctx).Foreach["item"], id))
+	return nil
+}
+
+// Every item, of a nested foreach too, gets a child run of its own for the
+// same call. A retry finds it by the item's key, wherever the item is then.
+func TestChildRunIDPerItem(t *testing.T) {
+	executorType := "test-foreach-call"
+	var mu sync.Mutex
+	var calls []string
+	runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+		return &callExecutor{itemExecutor{report: func(call string) {
+			mu.Lock()
+			defer mu.Unlock()
+			calls = append(calls, call)
+		}}}, nil
+	}, nil, registry.ExecutorCapabilities{})
+	t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+	call := ir.Step{Name: "call", ID: "call", ExecutorConfig: ir.ExecutorConfig{Type: executorType}}
+	inner := ir.Step{
+		Name: "inner", ID: "inner", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeForeach},
+		Foreach: &ir.ForeachConfig{Items: []any{"x", "y"}, As: "item", Steps: []ir.Step{call}},
+	}
+	run := func(items ...any) []string {
+		t.Helper()
+		calls = nil
+		e := &foreachExecutor{step: ir.Step{
+			Name:    "each",
+			Foreach: &ir.ForeachConfig{Items: items, As: "item", Key: "${foreach.item}", Steps: []ir.Step{call, inner}},
+		}}
+		e.SetStdout(io.Discard)
+		ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "", runtime.WithDAGRunLogDir(t.TempDir()))
+		require.NoError(t, e.Run(ctx))
+		return slices.Clone(calls)
+	}
+
+	first := run("a", "b")
+	ids := map[string]bool{}
+	for _, made := range first {
+		_, id, _ := strings.Cut(made, " ")
+		ids[id] = true
+	}
+	assert.Len(t, ids, 6, "a run for each item and each item of its inner foreach: %q", first)
+	assert.ElementsMatch(t, first, run("b", "a"))
+}
+
+// laneExecutor reports the lane it runs in and stays there for a moment.
+type laneExecutor struct{ itemExecutor }
+
+func (e *laneExecutor) Run(ctx context.Context) error {
+	lane := runtime.GetEnv(ctx).ForeachLane
+	e.report("+" + lane)
+	time.Sleep(20 * time.Millisecond)
+	e.report("-" + lane)
+	return nil
+}
+
+// A foreach runs one item at a time in each of its lanes, and no more lanes
+// than browser.max_open when each keeps a browser open.
+func TestItemsRunInLanes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		browser map[string]any
+		nested  bool
+		lanes   int
+	}{
+		"max_concurrent":     {browser: map[string]any{"share": "shop"}, lanes: 3},
+		"a browser per lane": {browser: map[string]any{"share": "shop", "share_scope": "lane"}, lanes: 2},
+		"nested":             {browser: map[string]any{"share": "shop", "share_scope": "lane"}, nested: true, lanes: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			executorType := "test-foreach-lane"
+			var mu sync.Mutex
+			running, seen := map[string]bool{}, map[string]bool{}
+			runtimeexec.RegisterExecutor(executorType, func(context.Context, ir.Step) (runtimeexec.Executor, error) {
+				return &laneExecutor{itemExecutor{report: func(event string) {
+					mu.Lock()
+					defer mu.Unlock()
+					lane, starts := event[1:], event[0] == '+'
+					assert.NotEqual(t, starts, running[lane], "lane %s runs one item at a time", lane)
+					running[lane], seen[lane] = starts, true
+				}}}, nil
+			}, nil, registry.ExecutorCapabilities{})
+			t.Cleanup(func() { runtimeexec.UnregisterExecutor(executorType) })
+
+			body := []ir.Step{{Name: "add", ID: "add", ExecutorConfig: ir.ExecutorConfig{Type: executorType, Config: map[string]any{"browser": tc.browser}}}}
+			if tc.nested {
+				body = []ir.Step{{Name: "inner", ID: "inner", ExecutorConfig: ir.ExecutorConfig{Type: ir.ExecutorTypeForeach},
+					Foreach: &ir.ForeachConfig{Items: []any{"x", "y", "z"}, MaxConcurrent: 3, Steps: body}}}
+			}
+			e := &foreachExecutor{step: ir.Step{Name: "each", Foreach: &ir.ForeachConfig{
+				Items: []any{"a", "b", "c", "d", "e", "f", "g"}, MaxConcurrent: 3, Steps: body,
+			}}}
+			e.SetStdout(io.Discard)
+			e.SetStderr(io.Discard)
+			ctx := cmnconfig.WithConfig(context.Background(), &cmnconfig.Config{Browser: cmnconfig.BrowserConfig{MaxOpen: 2}})
+			ctx = runtime.NewContext(ctx, &ir.DAG{Name: "each"}, "run-1", "", runtime.WithDAGRunLogDir(t.TempDir()))
+			require.NoError(t, e.Run(ctx))
+			assert.Len(t, seen, tc.lanes)
+		})
+	}
+}
+
 // A body step has a span of its own, so the trace context of the foreach
 // step's span must not reach it as a value the step set itself.
 func TestBodyStepsDropForeachTraceContext(t *testing.T) {
@@ -431,4 +545,131 @@ func TestExpandItemsWithoutSecrets(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	assert.Equal(t, "git-value", items[0].value, "a DAG without step scope keeps Spec 069")
+}
+
+// Integers past 2^53 must keep every digit. Two nearby ids round to one
+// float64, so a key taken from the id is reported as a duplicate and both
+// bodies would otherwise see the rounded value. A retry reads the DAG back
+// from JSON and must expand the same items.
+func TestExpandItemsKeepsIntegersPastFloat64(t *testing.T) {
+	t.Parallel()
+
+	const (
+		first  = "1234567890123456789"
+		second = "1234567890123456788"
+	)
+	left, err := strconv.ParseFloat(first, 64)
+	require.NoError(t, err)
+	right, err := strconv.ParseFloat(second, 64)
+	require.NoError(t, err)
+	require.Equal(t, left, right, "the two ids must collapse to one float64")
+	n1, err := strconv.ParseInt(first, 10, 64)
+	require.NoError(t, err)
+	n2, err := strconv.ParseInt(second, 10, 64)
+	require.NoError(t, err)
+
+	ids := []string{first, second}
+	tests := []struct {
+		name  string
+		cfg   ir.ForeachConfig
+		field string // the field of an object item that holds the id; empty for a scalar item
+	}{
+		{
+			name:  "json objects",
+			field: "id",
+			cfg: ir.ForeachConfig{
+				As:        "row",
+				ItemsExpr: `[{"id":` + first + `},{"id":` + second + `}]`,
+				Key:       "${foreach.row.id}",
+			},
+		},
+		{
+			name: "json scalars",
+			cfg: ir.ForeachConfig{
+				As:        "item",
+				ItemsExpr: `[` + first + `,` + second + `]`,
+				Key:       "${foreach.item}",
+			},
+		},
+		{
+			name:  "literal objects",
+			field: "id",
+			cfg: ir.ForeachConfig{
+				As:    "row",
+				Items: []any{map[string]any{"id": n1}, map[string]any{"id": n2}},
+				Key:   "${foreach.row.id}",
+			},
+		},
+		{
+			name: "literal scalars",
+			cfg: ir.ForeachConfig{
+				As:    "item",
+				Items: []any{n1, n2},
+				Key:   "${foreach.item}",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, stored := range []bool{false, true} {
+			name := tt.name
+			if stored {
+				name = "stored " + name
+			}
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				cfg := tt.cfg
+				dag := &ir.DAG{Name: "each", Steps: []ir.Step{{Name: "each", Foreach: &cfg}}}
+				if stored {
+					data, err := json.Marshal(dag)
+					require.NoError(t, err)
+					dag = &ir.DAG{}
+					require.NoError(t, json.Unmarshal(data, dag))
+				}
+				step := dag.Steps[0]
+				ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
+				ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+
+				items, err := (&foreachExecutor{step: step}).expandItems(ctx)
+				require.NoError(t, err)
+				require.Len(t, items, 2)
+				assert.Equal(t, ids, []string{items[0].key, items[1].key})
+
+				for i, item := range items {
+					want := any(json.Number(ids[i]))
+					label := ids[i]
+					if tt.field != "" {
+						want = map[string]any{tt.field: want}
+						label = `{"` + tt.field + `":` + ids[i] + `}`
+					}
+					assert.Equal(t, want, item.value)
+					assert.Equal(t, label, foreachItemLabel(item, false))
+
+					// The key expression is the reference a body uses to read the id.
+					itemCtx, err := contextWithItemScope(ctx, step.Name, cfg.As, item.index, item.key, item.value)
+					require.NoError(t, err)
+					got, err := resolveStringValue(itemCtx, cfg.Key, "body")
+					require.NoError(t, err)
+					assert.Equal(t, ids[i], got)
+				}
+			})
+		}
+	}
+}
+
+// A number a float64 holds stays a float64.
+func TestExpandItemsKeepsFloat64Numbers(t *testing.T) {
+	t.Parallel()
+
+	step := ir.Step{Name: "each", Foreach: &ir.ForeachConfig{
+		As: "item", ItemsExpr: `[7,0]`, Key: "${foreach.item}",
+	}}
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "each"}, "run-1", "")
+	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
+	items, err := (&foreachExecutor{step: step}).expandItems(ctx)
+	require.NoError(t, err)
+	require.Len(t, items, 2)
+	assert.Equal(t, []string{"7", "0"}, []string{items[0].key, items[1].key})
+	assert.Equal(t, float64(7), items[0].value)
+	assert.Equal(t, "7", foreachItemLabel(items[0], false))
 }

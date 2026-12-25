@@ -383,6 +383,28 @@ describe('StepLog', () => {
     expect(screen.getByText('Showing 1 of 1 lines')).toBeVisible();
   });
 
+  it('keeps a total one past the shown lines when more are available', () => {
+    logs.data = {
+      content: 'one\ntwo',
+      lineCount: 2,
+      totalLines: 3,
+      hasMore: true,
+    };
+    render(
+      <StepLog
+        dagName="example"
+        dagRunId="run"
+        stepName="build"
+        node={{ status: NodeStatus.Running } as never}
+        stream={Stream.stderr}
+      />,
+      {
+        wrapper: UserPreferencesProvider,
+      }
+    );
+    expect(screen.getByText(/^Showing 2 of 3 lines/)).toBeVisible();
+  });
+
   it('retains streamed output while reconnecting and accepts fresh REST output', () => {
     logs.connected = true;
     logs.sse = {
@@ -517,6 +539,26 @@ describe('ExecutionLog line count', () => {
     expect(count.closest('.sr-only')).toBeInTheDocument();
     // A live run changes the count often: it is no live region.
     expect(count.closest('[role="status"]')).toBeNull();
+  });
+
+  // With more lines behind the page, a total one past the shown lines is
+  // real, not a trailing-newline artifact.
+  it('keeps a total one past the shown lines when more are available', () => {
+    logs.data = {
+      content: 'one\ntwo',
+      totalLines: 3,
+      lineCount: 2,
+      hasMore: true,
+    };
+    render(
+      <ExecutionLog
+        name="example"
+        dagRunId="run"
+        dagRun={{ name: 'example', dagRunId: 'run' } as never}
+      />,
+      { wrapper: UserPreferencesProvider }
+    );
+    expect(screen.getByText('3 lines')).toBeInTheDocument();
   });
 });
 
@@ -1082,6 +1124,29 @@ describe('log pagination controls', () => {
 
     expect(onPageSizeChange).toHaveBeenCalledWith(applied);
     expect(input).toHaveValue(applied);
+  });
+});
+
+describe('log download failure', () => {
+  it.each([
+    ['run', <ExecutionLog key="run" name="example" dagRunId="run" />],
+    [
+      'step',
+      <StepLog key="step" dagName="example" dagRunId="run" stepName="a" />,
+    ],
+  ])('says why the %s log was not downloaded', async (_, viewer) => {
+    vi.mocked(downloadFile).mockRejectedValue(
+      new Error('Download failed: Forbidden')
+    );
+    render(viewer, { wrapper: UserPreferencesProvider });
+
+    fireEvent.click(screen.getByTitle('Download full log'));
+
+    await vi.waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith('Download failed: Forbidden', {
+        variant: 'error',
+      })
+    );
   });
 });
 

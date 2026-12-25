@@ -93,8 +93,8 @@ func TestValidate(t *testing.T) {
 
 			dagu := harness.NewRunner(t)
 
-			// A caller can pass these at start time, so validation stays quiet
-			// about them by default.
+			// The flag also lists the references that only a run can resolve,
+			// which validation leaves out by default.
 			result := dagu.Run("validate", "--show-unresolved", tc.file)
 			result.ExpectExitCode(0)
 			result.ExpectStdout("")

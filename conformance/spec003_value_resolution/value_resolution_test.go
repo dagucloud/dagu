@@ -199,6 +199,28 @@ func TestDefectAndRuntimeOnlyNoticeClassification(t *testing.T) {
 		result.ExpectStderrContains("${consts.unknown_host}", "ssh.host")
 	})
 
+	t.Run("defect: mistyped references are reported without --show-unresolved", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("validate", "notice_defect_mistyped_references.yaml")
+		result.ExpectExitCode(0)
+		result.ExpectStderrContains(
+			"${build.output} in steps[1].run", "missing_dependency",
+			"${params.evn} in steps[2].run", "Did you mean ${params.env}?", "unknown_param_name",
+			"${biuld.output} in steps[2].run", "Did you mean ${build.output}?", "unknown_step_id",
+		)
+	})
+
+	t.Run("short step references that a run may resolve stay silent", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("validate", "--show-unresolved", "notice_uncertain_references.yaml")
+		result.ExpectExitCode(0)
+		result.ExpectStderr("")
+	})
+
 	t.Run("step-output reference without depends is an inferred dependency, not a notice", func(t *testing.T) {
 		t.Parallel()
 
@@ -226,6 +248,24 @@ func TestDefectAndRuntimeOnlyNoticeClassification(t *testing.T) {
 		result.ExpectExitCode(0)
 		result.ExpectStderrContains("${params.environment}")
 	})
+
+	t.Run("runtime-only: unknown step property stays quiet by default", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("validate", "notice_unknown_step_property.yaml")
+		result.ExpectExitCode(0)
+		result.ExpectStderr("")
+	})
+
+	t.Run("runtime-only: unknown step property names the captured output under --show-unresolved", func(t *testing.T) {
+		t.Parallel()
+
+		dagu := harness.NewRunner(t)
+		result := dagu.Run("validate", "--show-unresolved", "notice_unknown_step_property.yaml")
+		result.ExpectExitCode(0)
+		result.ExpectStderrContains("${get_pvc.summary.succeeded}", "steps[1].run", "${get_pvc.output.summary.succeeded}")
+	})
 }
 
 // TestStepWorkingDirResolvesStepOutput proves that steps[].working_dir is
@@ -238,4 +278,62 @@ func TestStepWorkingDirResolvesStepOutput(t *testing.T) {
 	result := dagu.Run("start", "step_output_working_dir.yaml")
 	result.ExpectExitCode(0)
 	dagu.ExpectFileContent("worktree/marker.txt", "resolved\n")
+}
+
+// A run evaluates a param's eval once, as it starts: the command that queues
+// the run evaluates nothing. The eval reads the process env, and neither the
+// root env nor a dotenv file, which resolve after it.
+func TestParamEvalRunsOnceInTheRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the DAG uses POSIX commands")
+	}
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	dagu.WriteFile("param_eval.env", "FROM_DOTENV=dotenv\n")
+	env := []string{"DAGU_HOME=" + t.TempDir(), "DECLARED=process", "FROM_DOTENV=process"}
+
+	dagu.RunWithEnv(env, "enqueue", "param_eval_once.yaml").ExpectExitCode(0)
+	dagu.ExpectNoFile("evals.txt")
+
+	dagu.RunWithEnv(env, "start", "param_eval_once.yaml").ExpectExitCode(0)
+	dagu.ExpectFileContent("evals.txt", "job\n")
+	dagu.ExpectFileContent("id.txt", "id=job-process-process env=job-process-process\n")
+}
+
+// The run gives a param its computed value and keeps the params that its caller
+// gave: a value without a name stays the value of its own param, and a JSON
+// payload keeps its types.
+func TestParamEvalKeepsTheGivenParams(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the DAG uses POSIX commands")
+	}
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	env := []string{"DAGU_HOME=" + t.TempDir()}
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{want: `computed bee 1 {"2":"bee","count":"1","id":"computed"}`},
+		{args: []string{"--", "given", "sea"}, want: `given sea 1 {"2":"sea","count":"1","id":"given"}`},
+		{args: []string{"--params", `{"count": 3}`}, want: `computed bee 3 {"count": 3}`},
+	} {
+		dagu.RunWithEnv(env, append([]string{"start", "param_eval_given.yaml"}, tt.args...)...).ExpectExitCode(0)
+		dagu.ExpectFileContent("params.txt", tt.want)
+	}
+}
+
+// A queue that reads a param places the run before it starts, so the command
+// that queues the run evaluates the param.
+func TestParamEvalForTheQueueRunsAsTheRunIsQueued(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the DAG uses POSIX commands")
+	}
+	t.Parallel()
+
+	dagu := harness.NewRunner(t)
+	dagu.RunWithEnv([]string{"DAGU_HOME=" + t.TempDir()}, "enqueue", "param_eval_queue.yaml").ExpectExitCode(0)
+	dagu.ExpectFileContent("evals.txt", "placed\n")
 }

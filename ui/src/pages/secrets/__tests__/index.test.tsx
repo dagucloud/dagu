@@ -23,41 +23,9 @@ vi.mock('@/contexts/AuthContext', async (importOriginal) => ({
 }));
 
 describe('SecretRefsSection', () => {
-  // While namespaces are on, the selected namespace's secrets stand in for
-  // Global ones.
-  it('names the selected namespace while namespaces are on', () => {
-    render(
-      <AppBarContext.Provider
-        value={
-          {
-            selectedRemoteNode: 'local',
-            workspaceSelection: { kind: 'all' },
-            workspaces: [],
-          } as never
-        }
-      >
-        <WithNamespacesOn>
-          <SecretRefsSection />
-        </WithNamespacesOn>
-      </AppBarContext.Provider>
-    );
-
-    expect(screen.getByLabelText('Secret scope')).toHaveTextContent(
-      'Payments namespace'
-    );
-  });
-
   it('names the namespace a new secret ref belongs to', () => {
     render(
-      <AppBarContext.Provider
-        value={
-          {
-            selectedRemoteNode: 'local',
-            workspaceSelection: { kind: 'all' },
-            workspaces: [],
-          } as never
-        }
-      >
+      <AppBarContext.Provider value={{ selectedRemoteNode: 'local' } as never}>
         <WithNamespacesOn>
           <SecretRefsSection />
         </WithNamespacesOn>

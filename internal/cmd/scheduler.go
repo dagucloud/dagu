@@ -59,8 +59,8 @@ This process runs continuously in the foreground until terminated.
 var schedulerFlags = []commandLineFlag{dagsFlag, namespacesDirFlag, legacyNamespacesDirFlag}
 
 // newScheduler builds the scheduler of every namespace: the default one from
-// the command's stores and deps, and, while namespaces are on, each other
-// namespace that namespaces holds from its own stores.
+// the command's stores and deps, and each other namespace that namespaces
+// holds from its own stores.
 func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisfile.NamespaceStoreCache) (*scheduler.Scheduler, error) {
 	if deps.DAGSettingsStore == nil {
 		return nil, errors.New("DAG settings store is not configured")
@@ -78,16 +78,13 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 		ctx.Config,
 		runtime.WithLatestStatusAllHistory(),
 	)
-	// While namespaces are on, the entry readers of every namespace share one
-	// file watcher, so the number of namespaces does not count against the
-	// host's limit on inotify instances.
-	var watchers *filenotify.Shared
-	if namespaces != nil {
-		watchers = filenotify.NewShared(newFileWatcher)
-	}
+	// The entry readers of every namespace share one file watcher, so the
+	// number of namespaces does not count against the host's limit on
+	// inotify instances.
+	watchers := filenotify.NewShared(newFileWatcher)
 	if deps.EntryReader == nil {
 		deps.EntryReader = newEntryReader(ctx, ctx.Config.Paths.DAGsDir, ctx.Persistence.DAGRepository,
-			ctx.Config.Paths.BaseConfig, ctx.Config.WorkspaceBaseConfigDir(),
+			ctx.Config.Paths.BaseConfig,
 			ctx.settings.DAGChangeMarkerPath(), watchers)
 	}
 	deps.DAGRepository = ctx.Persistence.DAGRepository
@@ -106,28 +103,25 @@ func newScheduler(ctx *Context, deps scheduler.Dependencies, namespaces *persisf
 	deps.LeaseReleases = ctx.Persistence.LeaseReleases
 	deps.DispatchTaskStore = ctx.Persistence.DispatchTaskStore
 	deps.WorkerHeartbeatStore = ctx.Persistence.WorkerHeartbeatStore
+	deps.WorkerCertificates = ctx.workerCertificateStore()
 	deps.LicenseManager = ctx.LicenseManager
 	deps.LibraryDAGRunRepository, deps.LibraryProcRepository = ctx.namespaceStores.LibraryRuns()
-	if namespaces != nil {
-		deps.LibraryDAG = libraryDAG(ctx)
-	}
+	deps.LibraryDAG = libraryDAG(ctx)
 	if inventories := ctx.serviceInventoryStore(); inventories != nil {
 		deps.Nodes = inventory.NewNamespaceNodes(inventories, ctx.runtimeWorkerNodeStore())
 	}
 	addPublicWebhooks(ctx, &deps)
-	if namespaces != nil {
-		deps.Namespaces = namespaces
-		deps.ServerQueues = ctx.serverStores.QueueStore
-		// Every unit shares the process's notification broker, so the
-		// process keeps one cache of the notification connection's tokens.
-		notificationConnections := deps.NotificationConnections
-		deps.OpenNamespace = func(c context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (scheduler.Dependencies, error) {
-			unit, err := unitDependencies(ctx.WithContext(c), p, stores, watchers)
-			unit.NotificationConnections = notificationConnections
-			return unit, err
-		}
-		deps.InPlace = namespaceregistry.New(ctx.Config.Paths.DataDir).InPlace(ctx.Config.Paths.NamespacesDir)
+	deps.Namespaces = namespaces
+	deps.ServerQueues = ctx.serverStores.QueueStore
+	// Every unit shares the process's notification broker, so the
+	// process keeps one cache of the notification connection's tokens.
+	notificationConnections := deps.NotificationConnections
+	deps.OpenNamespace = func(c context.Context, p namespace.Namespace, stores *persisfile.NamespaceStores) (scheduler.Dependencies, error) {
+		unit, err := unitDependencies(ctx.WithContext(c), p, stores, watchers)
+		unit.NotificationConnections = notificationConnections
+		return unit, err
 	}
+	deps.InPlace = namespaceregistry.New(ctx.Config.Paths.DataDir).InPlace(ctx.Config.Paths.NamespacesDir)
 	return scheduler.New(ctx.Config, deps)
 }
 
@@ -147,7 +141,7 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 	if err != nil {
 		return scheduler.Dependencies{}, err
 	}
-	baseConfig, workspaceDir := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	server := ctx.serverStores
 	readerOpts := []filedag.EntryReaderOption{filedag.CheckBaseConfigFallback(stores.BaseConfigFallback()...)}
 	// Only migration records files that run in place.
@@ -155,7 +149,7 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 		readerOpts = append(readerOpts, filedag.IncludeFilesInPlace())
 	}
 	deps.EntryReader = newEntryReader(ctx, stores.Paths.DAGsDir, stores.DAGRepository,
-		baseConfig, workspaceDir, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
+		baseConfig, stores.DAGChangeMarkerPath(), watchers, readerOpts...)
 	managerOpts, err := namespaceManagerOptions(ctx.Config, p)
 	if err != nil {
 		return scheduler.Dependencies{}, err
@@ -180,6 +174,7 @@ func unitDependencies(ctx *Context, p namespace.Namespace, stores *persisfile.Na
 	deps.DAGRunLeaseStore = ownLeases(server.DAGRunLeaseStore, scope)
 	deps.DispatchTaskStore = server.DispatchTaskStore
 	deps.WorkerHeartbeatStore = server.WorkerHeartbeatStore
+	deps.WorkerCertificates = ctx.workerCertificateStore()
 	// A queued run bound to a worker node is checked against the namespace's
 	// nodes when it is dispatched (Spec 089).
 	if inventories, err := stores.CachedInventoryStore(); err != nil {
@@ -299,7 +294,7 @@ func unitEventDedupeBytes(ctx *Context) int {
 // newEntryReader returns the reader of the DAG files in dagsDir that the
 // scheduler schedules. A non-nil watchers gives it a share of that file
 // watcher rather than one of its own.
-func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, workspaceDir, changeMarker string, watchers *filenotify.Shared, extra ...filedag.EntryReaderOption) scheduler.EntryReader {
+func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, baseConfig, changeMarker string, watchers *filenotify.Shared, extra ...filedag.EntryReaderOption) scheduler.EntryReader {
 	opts := append([]filedag.EntryReaderOption{
 		filedag.WithChangeMarker(changeMarker, 0),
 		filedag.WatchCalendars(ctx.Config.Paths.CalendarsDir),
@@ -309,7 +304,7 @@ func newEntryReader(ctx *Context, dagsDir string, dags *persis.DAGRepository, ba
 	if watchers != nil {
 		opts = append(opts, filedag.WithWatcher(watchers.Watcher))
 	}
-	return filedag.NewFileEntryReader(dagsDir, dags, ctx.Config.DAGDiscovery.Recursive, baseConfig, workspaceDir, opts...)
+	return filedag.NewFileEntryReader(dagsDir, dags, ctx.Config.DAGDiscovery.Recursive, baseConfig, opts...)
 }
 
 // newFileWatcher opens a file watcher, polling every minute where the
@@ -380,6 +375,7 @@ func runScheduler(ctx *Context, _ []string) error {
 	schedulerCtx := ctx.WithEventSource(eventstore.SourceServiceScheduler)
 	namespaces := ctx.newNamespaceStoreCache()
 	startBrowserReaper(schedulerCtx, ctx.Config.Paths.DataDir, runRepositoryOf(ctx.Persistence.DAGRunRepository, namespaces))
+	sweepAgentTurns(ctx, agentTurnsWait)
 	scheduler, err := newScheduler(schedulerCtx, deps, namespaces)
 	if err != nil {
 		return fmt.Errorf("failed to initialize scheduler: %w", err)

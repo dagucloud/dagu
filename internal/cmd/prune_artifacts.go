@@ -98,14 +98,12 @@ func runPruneArtifacts(ctx *Context, _ []string) error {
 		OlderThan:     persis.NewUTC(time.Now().UTC().Add(-dur)),
 		DryRun:        dryRun,
 	}
-	if ctx.Config.NamespacesEnabled {
-		// A DAG's artifacts.dir can put the runs of any namespace under the root.
-		shared, err := everyNamespaceRunStore(ctx)
-		if err != nil {
-			return err
-		}
-		req.SharedStores = shared
+	// A DAG's artifacts.dir can put the runs of any namespace under the root.
+	shared, err := everyNamespaceRunStore(ctx)
+	if err != nil {
+		return err
 	}
+	req.SharedStores = shared
 	repo := ctx.Persistence.DAGRunRepository
 
 	if !dryRun && !skipConfirm {

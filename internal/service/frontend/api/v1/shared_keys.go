@@ -146,33 +146,16 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	if err != nil {
 		return nil, err
 	}
-	owners, err := a.shareOwners(names)
+	owners, err := shareOwners(names)
 	if err != nil {
 		return nil, err
 	}
-	// Workspace deletes and renames hold the write lock while they check
-	// for connections, and the store does not know workspaces, so each is
-	// checked here and stays until the share ends. The store checks
-	// namespaces.
-	a.workspaceWikiMu.RLock()
-	defer a.workspaceWikiMu.RUnlock()
-	if !a.sharesWithNamespaces() {
-		for _, owner := range owners {
-			if err := a.requireWorkspaceExists(ctx, owner); err != nil {
-				return nil, err
-			}
-		}
-	}
 	created, err := a.connectionStore.ShareApp(ctx, app.ID, owners, all)
 	if conflict, ok := errors.AsType[*connection.ShareConflictError](err); ok {
-		taken := make([]string, len(conflict.Owners))
-		for i, owner := range conflict.Owners {
-			taken[i] = a.ownerToAPI(owner)
-		}
 		return nil, &Error{
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeAlreadyExists,
-			Message:    fmt.Sprintf("Connection %q already exists in %s. Remove it there first, or rename the shared key", app.Name, strings.Join(taken, ", ")),
+			Message:    fmt.Sprintf("Connection %q already exists in %s. Remove it there first, or rename the shared key", app.Name, strings.Join(conflict.Owners, ", ")),
 		}
 	}
 	if errors.Is(err, connection.ErrAppNotFound) {
@@ -186,17 +169,11 @@ func (a *API) ShareOAuthApp(ctx context.Context, request api.ShareOAuthAppReques
 	}
 	resp := api.ShareOAuthApp200JSONResponse{Namespaces: make([]string, len(created))}
 	for i, conn := range created {
-		resp.Namespaces[i] = a.ownerToAPI(conn.Workspace)
+		resp.Namespaces[i] = conn.Namespace
 	}
 	resp.Projects = resp.Namespaces
 	details := sharedKeyAuditDetails(app)
-	// While namespaces are off, the list holds workspaces under the key that
-	// audit readers of earlier releases expect.
-	if a.sharesWithNamespaces() {
-		details["namespaces"] = resp.Namespaces
-	} else {
-		details["projects"] = resp.Namespaces
-	}
+	details["namespaces"] = resp.Namespaces
 	details["all"] = all
 	a.logAudit(ctx, audit.CategoryConnection, "oauth_app_share", details)
 	return resp, nil
@@ -222,10 +199,7 @@ func (a *API) ListOAuthAppShares(ctx context.Context, request api.ListOAuthAppSh
 	if err != nil {
 		return nil, fmt.Errorf("failed to list the shares of shared key %q: %w", app.Name, err)
 	}
-	namespaces := make([]string, 0, len(owners))
-	for _, owner := range owners {
-		namespaces = append(namespaces, a.ownerToAPI(owner))
-	}
+	namespaces := append([]string{}, owners...)
 	slices.Sort(namespaces)
 	return api.ListOAuthAppShares200JSONResponse{All: all, Namespaces: namespaces, Projects: namespaces}, nil
 }
@@ -245,19 +219,12 @@ func (a *API) sharedKey(ctx context.Context, id string) (*connection.App, error)
 	return app, nil
 }
 
-// shareOwners returns the connection owners that names give, without
-// repeats: namespaces while namespaces are on, and otherwise workspaces, global
-// for DAGs without a workspace label.
-func (a *API) shareOwners(names []string) ([]string, error) {
+// shareOwners returns the namespaces that names give, without repeats.
+func shareOwners(names []string) ([]string, error) {
 	owners := make([]string, 0, len(names))
 	for _, name := range names {
 		owner := strings.TrimSpace(name)
-		if !a.sharesWithNamespaces() {
-			var err error
-			if owner, err = parseConnectionWorkspace(&owner); err != nil {
-				return nil, err
-			}
-		} else if owner == "" {
+		if owner == "" {
 			return nil, badConnectionRequest("a namespace name is empty")
 		}
 		if !slices.Contains(owners, owner) {
@@ -265,23 +232,6 @@ func (a *API) shareOwners(names []string) ([]string, error) {
 		}
 	}
 	return owners, nil
-}
-
-// ownerToAPI names owner as requests name it: a namespace while namespaces are
-// on, and otherwise a workspace, or global.
-func (a *API) ownerToAPI(owner string) string {
-	if a.sharesWithNamespaces() {
-		return owner
-	}
-	return connectionWorkspaceToAPI(owner)
-}
-
-// sharesWithNamespaces reports whether a shared key is shared with namespaces,
-// which own the connections while namespaces are on, rather than workspaces.
-// The share routes serve no namespace of their own, so the request's namespace
-// does not tell.
-func (a *API) sharesWithNamespaces() bool {
-	return a.config != nil && a.config.NamespacesEnabled
 }
 
 // setSharedKeyFields sets what resp shows of app when it is a shared key:

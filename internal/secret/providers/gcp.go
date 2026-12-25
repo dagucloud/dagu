@@ -4,6 +4,7 @@
 package providers
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,7 +17,9 @@ import (
 	secretmanager "cloud.google.com/go/secretmanager/apiv1"
 	"cloud.google.com/go/secretmanager/apiv1/secretmanagerpb"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	secretref "github.com/dagucloud/dagu/v2/internal/secret/ref"
+	"golang.org/x/oauth2/google/externalaccount"
 	"google.golang.org/api/option"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -36,6 +39,9 @@ type gcpSecretManagerResolver struct {
 	mu            sync.Mutex
 	clientFactory func(context.Context, string) (gcpSecretManagerClient, error)
 	clients       map[string]gcpSecretManagerClient
+	// identityOptions are added to those of a client with an identity in
+	// tests.
+	identityOptions []option.ClientOption
 }
 
 type gcpSecretReference struct {
@@ -66,23 +72,50 @@ func (r *gcpSecretManagerResolver) Resolve(ctx context.Context, ref secretref.Re
 	if err != nil {
 		return "", err
 	}
-	response, err := client.AccessSecretVersion(ctx, &secretmanagerpb.AccessSecretVersionRequest{Name: parsed.resource})
+	return readGCPSecret(ctx, client, parsed.resource, ref.Options["field"])
+}
+
+func (r *gcpSecretManagerResolver) resolveAs(ctx context.Context, token *identity.Token, ref secretref.Ref) (string, error) {
+	cfg := config.GetConfig(ctx).Secrets.GCP
+	project := cmp.Or(token.Target.GCP.Project, cfg.ProjectID)
+	parsed, err := parseGCPSecretReference(ref, project, cfg.Location, false)
+	if err != nil {
+		return "", err
+	}
+	client, err := newGCPIdentityClient(ctx, parsed.location, token, r.identityOptions...)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = client.Close() }()
+	value, err := readGCPSecret(ctx, client, parsed.resource, ref.Options["field"])
+	// The trade tells whether the subject may use the service account. Without
+	// one, only the read tells whether the subject has a role.
+	if token.Target.GCP.ServiceAccount == "" && status.Code(err) == codes.PermissionDenied {
+		err = refusal(token, err)
+	}
+	return value, err
+}
+
+// readGCPSecret returns the value of the secret version resource, or of its
+// JSON field when field is set.
+func readGCPSecret(ctx context.Context, client gcpSecretManagerClient, resource, field string) (string, error) {
+	response, err := client.AccessSecretVersion(ctx, &secretmanagerpb.AccessSecretVersionRequest{Name: resource})
 	if err != nil {
 		if status.Code(err) == codes.NotFound {
-			return "", fmt.Errorf("GCP Secret Manager secret %q was not found: %w", parsed.resource, err)
+			return "", fmt.Errorf("GCP Secret Manager secret %q was not found: %w", resource, err)
 		}
-		return "", fmt.Errorf("failed to read GCP Secret Manager secret %q: %w", parsed.resource, err)
+		return "", fmt.Errorf("failed to read GCP Secret Manager secret %q: %w", resource, err)
 	}
 	if response == nil || response.Payload == nil {
-		return "", fmt.Errorf("GCP Secret Manager secret %q has no payload", parsed.resource)
+		return "", fmt.Errorf("GCP Secret Manager secret %q has no payload", resource)
 	}
 	if checksum := response.Payload.DataCrc32C; checksum != nil {
 		actual := crc32.Checksum(response.Payload.Data, crc32.MakeTable(crc32.Castagnoli))
 		if int64(actual) != *checksum {
-			return "", fmt.Errorf("GCP Secret Manager secret %q failed CRC32C verification", parsed.resource)
+			return "", fmt.Errorf("GCP Secret Manager secret %q failed CRC32C verification", resource)
 		}
 	}
-	return selectJSONField(string(response.Payload.Data), ref.Options["field"])
+	return selectJSONField(string(response.Payload.Data), field)
 }
 
 func (r *gcpSecretManagerResolver) CheckAccessibility(ctx context.Context, ref secretref.Ref) error {
@@ -247,10 +280,61 @@ type gcpSDKSecretManagerClient struct {
 }
 
 func newGCPSecretManagerClient(ctx context.Context, location string) (gcpSecretManagerClient, error) {
-	var options []option.ClientOption
+	return newGCPClient(ctx, location)
+}
+
+const (
+	// gcpUniverse is the domain of Google Cloud's public endpoints, where
+	// workload identity pools are.
+	gcpUniverse = "googleapis.com"
+	// gcpTokenType is the type of an identity token in Google's token
+	// exchange.
+	gcpTokenType = "urn:ietf:params:oauth:token-type:jwt" //nolint:gosec // a token type, not a credential
+)
+
+// newGCPIdentityClient returns a client with the credentials that Google gives
+// the target of token.
+func newGCPIdentityClient(ctx context.Context, location string, token *identity.Token, options ...option.ClientOption) (gcpSecretManagerClient, error) {
+	target := token.Target.GCP
+	account := externalaccount.Config{
+		Audience:             "//iam." + gcpUniverse + "/" + target.PoolProvider,
+		SubjectTokenType:     gcpTokenType,
+		TokenURL:             "https://sts." + gcpUniverse + "/v1/token",
+		Scopes:               secretmanager.DefaultAuthScopes(),
+		SubjectTokenSupplier: gcpIdentityToken(token.Value),
+	}
+	if target.ServiceAccount != "" {
+		account.ServiceAccountImpersonationURL = "https://iamcredentials." + gcpUniverse +
+			"/v1/projects/-/serviceAccounts/" + target.ServiceAccount + ":generateAccessToken"
+	}
+	source, err := externalaccount.NewTokenSource(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := source.Token(); err != nil {
+		return nil, refusal(token, err)
+	}
+	return newGCPClient(ctx, location, append([]option.ClientOption{
+		option.WithTokenSource(source),
+		// GOOGLE_CLOUD_UNIVERSE_DOMAIN of the process would send the
+		// credentials to another cloud.
+		option.WithUniverseDomain(gcpUniverse),
+	}, options...)...)
+}
+
+// gcpIdentityToken gives the SDK an identity token from memory.
+type gcpIdentityToken string
+
+func (t gcpIdentityToken) SubjectToken(context.Context, externalaccount.SupplierOptions) (string, error) {
+	return string(t), nil
+}
+
+// newGCPClient returns a client of the regional endpoint of location, or of
+// the global one when it is empty.
+func newGCPClient(ctx context.Context, location string, options ...option.ClientOption) (gcpSecretManagerClient, error) {
 	if location != "" {
 		endpoint := fmt.Sprintf("secretmanager.%s.rep.googleapis.com:443", location)
-		options = append(options, option.WithEndpoint(endpoint))
+		options = append([]option.ClientOption{option.WithEndpoint(endpoint)}, options...)
 	}
 	client, err := secretmanager.NewClient(ctx, options...)
 	if err != nil {

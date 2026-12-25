@@ -151,7 +151,6 @@ export function mcpRequest(
  * in place of the server's choice, or a static token or headers, or none.
  */
 export function MCPConnectionStep({
-  workspace,
   name,
   nameValid,
   taken,
@@ -166,7 +165,6 @@ export function MCPConnectionStep({
   onRetryApps,
   redirects,
 }: {
-  workspace: string;
   name: string;
   nameValid: boolean;
   taken: boolean;
@@ -228,7 +226,6 @@ export function MCPConnectionStep({
   return (
     <div className="space-y-3">
       <NameField
-        workspace={workspace}
         name={name}
         nameValid={nameValid}
         taken={taken}

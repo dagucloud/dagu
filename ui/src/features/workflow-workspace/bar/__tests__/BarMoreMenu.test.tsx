@@ -65,7 +65,6 @@ function renderMenu(pinned?: boolean) {
               <BarMoreMenu
                 fileName="etl"
                 dag={{ name: 'etl' } as ApiDAGDetails}
-                workspaceName={null}
                 pinned={pinned}
               />
               <Location />

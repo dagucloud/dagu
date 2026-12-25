@@ -67,7 +67,7 @@ var legacyArtifactDirPattern = regexp.MustCompile(`^[0-9]{4}$`)
 // DAG name of keys keys in the stores on from, paired with where the stores
 // on to keep it: its runs, ephemeral runs, run work directories, logs,
 // artifacts, queue, the DAG state it keeps for itself and for its sub-DAG
-// runs, and slot index. Both are a namespace's paths while namespaces are on.
+// runs, and slot index. Both are a namespace's paths.
 // A path that does not exist is left out. DAGFileStatePaths returns the
 // state that a DAG's file name keys.
 func DAGStatePaths(from, to config.NamespacePaths, keys DAGStateKeys) ([]DAGStatePath, error) {
@@ -165,7 +165,7 @@ func DAGRunPaths(
 	dest func(labels []string) (config.NamespacePaths, bool),
 ) ([]DAGStatePath, error) {
 	runsRoot := filepath.Join(from.DAGRunsDir, filedagrun.DAGDirName(from.DAGRunsDir, name))
-	runDirs, err := filepath.Glob(filepath.Join(runsRoot, "dag-runs", "*", "*", "*", filedagrun.DAGRunDirPrefix+"*"))
+	runDirs, err := fileutil.GlobIn(runsRoot, "dag-runs/*/*/*/"+filedagrun.DAGRunDirPrefix+"*")
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +411,7 @@ func webhookIDOf(ctx context.Context, dir, name string) (string, error) {
 // sidecar moves.
 func datedArtifactPaths(fromDir, toDir, name string) ([]DAGStatePath, error) {
 	segment := artifactpath.DAGNameSegment(name)
-	days, err := filepath.Glob(filepath.Join(fromDir, "[0-9][0-9][0-9][0-9]", "[0-9][0-9]", "[0-9][0-9]"))
+	days, err := fileutil.GlobIn(fromDir, "[0-9][0-9][0-9][0-9]/[0-9][0-9]/[0-9][0-9]")
 	if err != nil {
 		return nil, err
 	}

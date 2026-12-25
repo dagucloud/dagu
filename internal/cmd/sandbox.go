@@ -1,0 +1,514 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+	"golang.org/x/term"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+)
+
+// sandboxCommandName names the command group of sandboxes (Spec 117,
+// "Commands"). It stays hidden while sandboxes are experimental.
+const sandboxCommandName = "sandbox"
+
+var (
+	sandboxJSONFlag = commandLineFlag{
+		name:   "json",
+		usage:  "Print the sandboxes as JSON",
+		isBool: true,
+	}
+	sandboxImageFlag = commandLineFlag{
+		name:  "image",
+		usage: "Image to make the sandbox from when there is none; a sandbox made from another image is refused",
+	}
+)
+
+// shellSignals are the signals that dagu sandbox shell passes on to its
+// command: those that would end it on the host.
+var shellSignals = []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}
+
+// Sandbox returns the command group that checks this host for sandboxes,
+// and lists, opens, stops, and deletes its named sandboxes. While
+// experimental_sandbox is off, each of its commands answers as a command
+// that does not exist.
+func Sandbox() *cobra.Command {
+	cmd := newSandboxCommand(&cobra.Command{
+		Use:    sandboxCommandName,
+		Short:  "Check this host for sandboxes, and list, open, stop, and delete them",
+		Hidden: true,
+	}, nil, cobra.NoArgs, func(ctx *Context, _ []string) error {
+		return ctx.Command.Help()
+	})
+	hideHelp(cmd, sandboxesOn, unknownSandboxCommand)
+	cmd.AddCommand(sandboxCheckCommand(), sandboxLsCommand(), sandboxShellCommand(), sandboxStopCommand(), sandboxRmCommand())
+	return cmd
+}
+
+func sandboxesOn(cfg *config.Config) bool { return cfg.SandboxEnabled }
+
+// reachesDeletedNamespaces reports whether commandName names a command of
+// sandboxes that also takes the ID of a namespace that no longer exists:
+// deleting a namespace leaves its sandboxes, which only a person deletes.
+// The command finds its namespace with sandboxNamespace.
+func reachesDeletedNamespaces(commandName string) bool {
+	switch commandName {
+	case "sandbox ls", "sandbox stop", "sandbox rm":
+		return true
+	default:
+		return false
+	}
+}
+
+// sandboxNamespace returns the namespace of the sandboxes that a command of
+// reachesDeletedNamespaces addresses, as other commands find it, and whether
+// it no longer exists. --namespace or DAGU_NAMESPACE may also give the ID of
+// a namespace that no longer exists while sandboxes of it stay on this host:
+// a namespace created again under its name has another ID. The name of such
+// a namespace fails with an error that tells where its ID is.
+func sandboxNamespace(ctx *Context) (ns owner.Namespace, deleted bool, err error) {
+	name := namedNamespace(ctx.Command)
+	if name == "" {
+		p, err := addressedNamespace(ctx, ctx.Command, ctx.Config, ctx.serverStores.DAGOwners())
+		return owner.NamespaceOf(p), false, err
+	}
+	registry := namespaceregistry.New(ctx.Config.Paths.DataDir)
+	p, err := registeredNamespace(ctx, registry, name)
+	if !errors.Is(err, namespace.ErrNotFound) {
+		return owner.NamespaceOf(p), false, err
+	}
+	exists, err := namespaceIDs(ctx, registry)
+	if err != nil {
+		return owner.Namespace{}, false, err
+	}
+	infos, err := owner.List(ctx, sandboxstep.HostOf(ctx.Config))
+	if err != nil {
+		return owner.Namespace{}, false, err
+	}
+	i := slices.IndexFunc(infos, func(info owner.Info) bool { return info.Namespace.ID == name })
+	if i >= 0 && !exists[name] {
+		return infos[i].Namespace, true, nil
+	}
+	if slices.ContainsFunc(infos, func(info owner.Info) bool {
+		return info.Namespace.ID != "" && !exists[info.Namespace.ID] && strings.EqualFold(info.Namespace.Name, name)
+	}) {
+		return owner.Namespace{}, false, deletedNamespaceError(ctx.Command, name)
+	}
+	return owner.Namespace{}, false, unknownNamespaceError(ctx.Command, name)
+}
+
+// deletedNamespaceError is the error of a command of sandboxes that gives the
+// name of a deleted namespace whose sandboxes stay on this host. The command
+// reaches them by the ID of that namespace alone.
+func deletedNamespaceError(cmd *cobra.Command, name string) error {
+	_, source := namespaceSource(cmd)
+	return fmt.Errorf("namespace %q does not exist; %s names it. A deleted namespace of that name has sandboxes on this host: run \"dagu sandbox ls\" to see its ID, which %s takes", name, source, source)
+}
+
+// namespaceIDs returns the IDs of the namespaces of registry.
+func namespaceIDs(ctx context.Context, registry namespace.Registry) (map[string]bool, error) {
+	list, err := registry.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make(map[string]bool, len(list))
+	for _, p := range list {
+		ids[p.ID] = true
+	}
+	return ids, nil
+}
+
+// unknownSandboxCommand prints and returns the error of a command that does
+// not exist.
+func unknownSandboxCommand(cmd *cobra.Command) error {
+	return unknownCommand(cmd, sandboxCommandName)
+}
+
+// newSandboxCommand returns a command that, while sandboxes are off,
+// answers as for a command that does not exist, whatever its arguments.
+func newSandboxCommand(cmd *cobra.Command, flags []commandLineFlag, args cobra.PositionalArgs, run func(*Context, []string) error) *cobra.Command {
+	cmd.Args = cobra.ArbitraryArgs
+	return NewCommand(cmd, flags, func(ctx *Context, values []string) error {
+		if !ctx.Config.SandboxEnabled {
+			return unknownSandboxCommand(ctx.Command)
+		}
+		if err := withUsageLine(ctx.Command, args(ctx.Command, values)); err != nil {
+			return err
+		}
+		return run(ctx, values)
+	})
+}
+
+func sandboxCheckCommand() *cobra.Command {
+	return newSandboxCommand(&cobra.Command{
+		Use:   "check",
+		Short: "Say whether this host can run sandboxes",
+		Long: `Say whether this host can run sandboxes. If it cannot, list what it lacks,
+with the commands that add it, and exit with 1.`,
+	}, nil, cobra.NoArgs, func(ctx *Context, _ []string) error {
+		if err := owner.Check(); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintln(ctx.Command.OutOrStdout(), "This host can run sandboxes.")
+		return err
+	})
+}
+
+func sandboxLsCommand() *cobra.Command {
+	return newSandboxCommand(&cobra.Command{
+		Use:   "ls",
+		Short: "List the named sandboxes of this host",
+		Long: `List the named sandboxes of this host, with their states, images, sizes, and
+last use. It lists those of every namespace unless --namespace or
+DAGU_NAMESPACE names one; the current directory does not narrow it.
+
+--json prints a list, empty when there is no sandbox, with the image digest,
+whether a person opened a shell in each, and the steps that use it now.`,
+	}, []commandLineFlag{sandboxJSONFlag}, cobra.NoArgs, runSandboxLs)
+}
+
+func runSandboxLs(ctx *Context, _ []string) error {
+	asJSON, err := ctx.Command.Flags().GetBool(sandboxJSONFlag.name)
+	if err != nil {
+		return err
+	}
+	infos, err := owner.List(ctx, sandboxstep.HostOf(ctx.Config))
+	if err != nil {
+		return err
+	}
+	var scope string
+	if namedNamespace(ctx.Command) != "" {
+		ns, deleted, err := sandboxNamespace(ctx)
+		if err != nil {
+			return err
+		}
+		infos = slices.DeleteFunc(infos, func(info owner.Info) bool { return info.Namespace.ID != ns.ID })
+		scope = namespaceLabel(ns, deleted)
+	}
+	exists, err := namespaceIDs(ctx, namespaceregistry.New(ctx.Config.Paths.DataDir))
+	if err != nil {
+		return err
+	}
+	deletedID := func(ns owner.Namespace) string {
+		if ns.ID == "" || exists[ns.ID] {
+			return ""
+		}
+		return ns.ID
+	}
+	slices.SortFunc(infos, func(x, y owner.Info) int {
+		return cmp.Or(cmp.Compare(x.Namespace.Name, y.Namespace.Name),
+			cmp.Compare(deletedID(x.Namespace), deletedID(y.Namespace)),
+			cmp.Compare(x.Name, y.Name))
+	})
+	out := ctx.Command.OutOrStdout()
+	if asJSON {
+		return writeSandboxesJSON(out, infos, deletedID)
+	}
+	if len(infos) == 0 {
+		if ctx.Quiet {
+			return nil
+		}
+		message := "No sandboxes"
+		if scope != "" {
+			message += " in namespace " + scope
+		}
+		_, err := fmt.Fprintln(out, message)
+		return err
+	}
+	return writeSandboxesTable(out, infos, deletedID)
+}
+
+// writeSandboxesJSON writes infos as a list. Each item names its namespace,
+// and has the ID that deletedID returns for one that no longer exists.
+func writeSandboxesJSON(out io.Writer, infos []owner.Info, deletedID func(owner.Namespace) string) error {
+	type use struct {
+		DAG          string `json:"dag"`
+		Step         string `json:"step"`
+		RootDAG      string `json:"rootDag"`
+		RootDAGRunID string `json:"rootDagRunId"`
+	}
+	type item struct {
+		Namespace string `json:"namespace"`
+		// DeletedNamespaceID is the ID of a namespace that no longer exists,
+		// which --namespace takes.
+		DeletedNamespaceID string `json:"deletedNamespaceId,omitempty"`
+		Name               string `json:"name"`
+		State              string `json:"state"`
+		Image              string `json:"image"`
+		Digest             string `json:"digest"`
+		// Size and LastUsed are left out before Dagu measured or used the
+		// sandbox.
+		Size     int64  `json:"size,omitempty"`
+		LastUsed string `json:"lastUsed,omitempty"`
+		Kept     bool   `json:"kept"`
+		Uses     []use  `json:"uses"`
+	}
+	items := make([]item, 0, len(infos))
+	for _, info := range infos {
+		it := item{
+			Namespace:          info.Namespace.Name,
+			DeletedNamespaceID: deletedID(info.Namespace),
+			Name:               info.Name,
+			State:              string(info.State),
+			Image:              info.Image,
+			Digest:             info.Digest.String(),
+			Size:               info.Size,
+			Kept:               info.Kept,
+			Uses:               make([]use, 0, len(info.Uses)),
+		}
+		if !info.LastUsed.IsZero() {
+			it.LastUsed = info.LastUsed.UTC().Format(time.RFC3339)
+		}
+		for _, u := range info.Uses {
+			it.Uses = append(it.Uses, use{DAG: u.DAG, Step: u.Step, RootDAG: u.Run.Name, RootDAGRunID: u.Run.ID})
+		}
+		items = append(items, it)
+	}
+	encoder := json.NewEncoder(out)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(items)
+}
+
+// writeSandboxesTable writes infos as a table. The column NAMESPACE also
+// gives the ID that deletedID returns for a namespace that no longer exists.
+func writeSandboxesTable(out io.Writer, infos []owner.Info, deletedID func(owner.Namespace) string) error {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	if _, err := fmt.Fprintln(w, "NAMESPACE\tNAME\tSTATE\tIMAGE\tSIZE\tLAST USED"); err != nil {
+		return err
+	}
+	for _, info := range infos {
+		size, used := "-", "-"
+		if info.Size > 0 {
+			size = sandbox.FormatSize(info.Size)
+		}
+		if !info.LastUsed.IsZero() {
+			used = info.LastUsed.Local().Format(time.DateTime)
+		}
+		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", namespaceLabel(info.Namespace, deletedID(info.Namespace) != ""),
+			info.Name, info.State, info.Image, size, used); err != nil {
+			return err
+		}
+	}
+	return w.Flush()
+}
+
+func sandboxShellCommand() *cobra.Command {
+	return newSandboxCommand(&cobra.Command{
+		Use:   "shell <name> [-- <command>...]",
+		Short: "Run a shell, or a command, in a sandbox",
+		Long: `Run the shell of root, or the command, in the named sandbox, in /root, and exit
+with its exit code, or 128 and the number of the signal that ended it. On a
+terminal it gets a terminal of its own, which follows the size of this one;
+otherwise its input, output, and error output are those of dagu.
+
+If there is no sandbox of the name, it makes one with the defaults of the field
+sandbox, from the image of --image if it is given, and says so. It takes a
+sandbox that runs or is stopped with the settings that it has, but
+sandbox.deny_network of this host. Dagu never deletes a sandbox by itself once a
+person opened a shell in it.
+
+The shell finds the agent CLIs that Dagu downloaded on this host, after the
+programs of the image. A command that is the program of an agent CLI whose build
+Dagu knows, such as claude, gets that build when the sandbox lacks the CLI, as a
+step does, so that a person can sign the CLI in, also before a step used the
+sandbox:
+
+  dagu sandbox shell dev -- claude`,
+	}, []commandLineFlag{sandboxImageFlag}, sandboxShellArgs, runSandboxShell)
+}
+
+// sandboxShellArgs requires the name of the sandbox before the command.
+func sandboxShellArgs(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 || cmd.ArgsLenAtDash() == 0 {
+		return errors.New("requires the name of the sandbox before the command")
+	}
+	return nil
+}
+
+func runSandboxShell(ctx *Context, args []string) error {
+	image, err := ctx.StringParam(sandboxImageFlag.name)
+	if err != nil {
+		return err
+	}
+	name := args[0]
+	ns := owner.NamespaceOf(ctx.namespace)
+	sb, err := sandboxstep.OpenShell(ctx, sandboxstep.HostOf(ctx.Config), owner.ShellRequest{
+		Namespace: ns,
+		Name:      name,
+		Image:     image,
+		Log:       ctx.Command.ErrOrStderr(),
+	})
+	if err != nil {
+		return fmt.Errorf("open sandbox %s: %w", sandboxLabel(ns, false, name), err)
+	}
+	defer func() { _ = sb.Close() }()
+	err = runShell(ctx, sb, args[1:], os.Stdin, os.Stdout, os.Stderr)
+	if exit, ok := errors.AsType[*guest.ExitError](err); ok {
+		// The command told what failed, as on the host.
+		ctx.Command.SilenceErrors = true
+		status := exit.Code
+		if exit.Signal != "" {
+			status = 128 + exit.SignalNumber
+		}
+		return &exitStatusError{code: status, err: err}
+	}
+	return err
+}
+
+// runShell runs args, or the shell of root, in sb. It gives the command a
+// terminal when stdin and stdout are terminals, and holds stdin in raw mode
+// until the command ended, and otherwise passes them as they are. It passes
+// on the signals that would end the command on the host.
+func runShell(ctx context.Context, sb *sandboxstep.ShellSandbox, args []string, stdin, stdout, stderr *os.File) error {
+	in, out := int(stdin.Fd()), int(stdout.Fd())
+	tty := term.IsTerminal(in) && term.IsTerminal(out)
+	var vars []string
+	if tty {
+		vars = append(vars, "TERM="+cmp.Or(os.Getenv("TERM"), "xterm-256color"))
+	}
+	cmd, err := sb.Shell(ctx, vars, args...)
+	if err != nil {
+		return err
+	}
+	cmd.Stdin, cmd.Stdout = stdin, stdout
+	// Raw mode needs a carriage return before each new line.
+	newline := "\n"
+	if tty {
+		size, err := terminalSize(out)
+		if err != nil {
+			return err
+		}
+		cmd.Terminal = &size
+		newline = "\r\n"
+	} else {
+		cmd.Stderr = stderr
+	}
+	cmd.Limited = func(l guest.Limit) { _, _ = fmt.Fprint(stderr, l.Text, newline) }
+	cmd.Refused = func(r guest.Refusal) {
+		_, _ = fmt.Fprintf(stderr, "The sandbox refused a connection to %s:%d: %s%s", r.Host, r.Port, r.Reason, newline)
+	}
+	notify := slices.Clone(shellSignals)
+	if tty {
+		notify = append(notify, resizeSignals...)
+	}
+	// One place for each signal, so that none waits behind another.
+	signals := make(chan os.Signal, len(notify))
+	signal.Notify(signals, notify...)
+	defer signal.Stop(signals)
+	if tty {
+		state, err := term.MakeRaw(in)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = term.Restore(in, state) }()
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case sig := <-signals:
+			if !slices.Contains(resizeSignals, sig) {
+				_ = cmd.Signal(sig)
+			} else if size, err := terminalSize(out); err == nil {
+				_ = cmd.Resize(size)
+			}
+		}
+	}
+}
+
+// terminalSize returns the size of the terminal fd.
+func terminalSize(fd int) (guest.TerminalSize, error) {
+	cols, rows, err := term.GetSize(fd)
+	switch {
+	case err != nil:
+		return guest.TerminalSize{}, fmt.Errorf("read the size of the terminal: %w", err)
+	case rows < 1 || cols < 1:
+		return guest.TerminalSize{}, fmt.Errorf("the terminal reports no size, but %d rows and %d columns", rows, cols)
+	}
+	return guest.TerminalSize{Rows: uint16(min(rows, math.MaxUint16)), Cols: uint16(min(cols, math.MaxUint16))}, nil //nolint:gosec // bounded above
+}
+
+func sandboxStopCommand() *cobra.Command {
+	return newSandboxCommand(&cobra.Command{
+		Use:   "stop <name>",
+		Short: "Stop a sandbox and keep its files",
+		Long: `Stop the named sandbox and keep its files. It fails, and changes nothing, while
+a step or a shell uses the sandbox or waits for it.`,
+	}, nil, cobra.ExactArgs(1), func(ctx *Context, args []string) error {
+		ns, deleted, err := sandboxNamespace(ctx)
+		if err != nil {
+			return err
+		}
+		label := sandboxLabel(ns, deleted, args[0])
+		if err := owner.Stop(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
+			return fmt.Errorf("stop sandbox %s: %w", label, err)
+		}
+		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Stopped sandbox %s.\n", label)
+		return err
+	})
+}
+
+func sandboxRmCommand() *cobra.Command {
+	return newSandboxCommand(&cobra.Command{
+		Use:   "rm <name>",
+		Short: "Delete a sandbox and its files",
+		Long: `Delete the named sandbox and its files, sign-ins included. The next step that
+uses the name makes the sandbox again. It fails, and changes nothing, while a
+step or a shell uses the sandbox or waits for it.`,
+	}, nil, cobra.ExactArgs(1), func(ctx *Context, args []string) error {
+		ns, deleted, err := sandboxNamespace(ctx)
+		if err != nil {
+			return err
+		}
+		label := sandboxLabel(ns, deleted, args[0])
+		if err := owner.Delete(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
+			return fmt.Errorf("delete sandbox %s: %w", label, err)
+		}
+		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Deleted sandbox %s.\n", label)
+		return err
+	})
+}
+
+// sandboxLabel names the sandbox name of the namespace ns, with the
+// namespace.
+func sandboxLabel(ns owner.Namespace, deleted bool, name string) string {
+	return name + " of namespace " + namespaceLabel(ns, deleted)
+}
+
+// namespaceLabel names the namespace ns, and a deleted one also by its ID,
+// which tells it from a namespace of the same name and which --namespace
+// takes.
+func namespaceLabel(ns owner.Namespace, deleted bool) string {
+	if deleted {
+		return fmt.Sprintf("%s (deleted, ID %s)", ns.Name, ns.ID)
+	}
+	return ns.Name
+}

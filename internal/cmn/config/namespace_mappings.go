@@ -14,8 +14,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
-// Keys of the role mappings of OIDC and proxy authentication. While namespaces
-// are on, each workspace key is read as its namespace key until v3.1.
+// Keys of the role mappings of OIDC and proxy authentication. Each workspace
+// key is read as its namespace key until v3.1.
 const (
 	oidcRoleMappingKey        = "auth.oidc.role_mapping."
 	proxyRoleMappingKey       = "auth.proxy.role_mapping."
@@ -32,19 +32,11 @@ const (
 )
 
 // readNamespaceAccess sets the namespace mappings and default namespace access of
-// OIDC and proxy authentication. While namespaces are off, both stay empty.
-// While they are on, a workspace key that is set is read as its namespace
-// key, with a warning, and setting both keys is an error.
+// OIDC and proxy authentication. A workspace key that is set is read as its
+// namespace key, with a warning, and setting both keys is an error.
 func (l *ConfigLoader) readNamespaceAccess(cfg *Config) error {
 	oidc := &cfg.Server.Auth.OIDC.RoleMapping
 	proxy := &cfg.Server.Auth.Proxy.RoleMapping
-	if !cfg.NamespacesEnabled {
-		oidc.NamespaceMappings, oidc.DefaultNamespaceAccess, oidc.DefaultAccessFromWorkspaceKey = nil, "", false
-		proxy.NamespaceMappings, proxy.DefaultNamespaceAccess, proxy.DefaultAccessFromWorkspaceKey = nil, "", false
-		proxy.DefaultAccessBuiltIn = false
-		return nil
-	}
-
 	warnings, err := l.readOIDCNamespaceAccess(oidc)
 	if err != nil {
 		return err
@@ -92,7 +84,7 @@ func (l *ConfigLoader) readNamespaceAccess(cfg *Config) error {
 }
 
 // readOIDCNamespaceAccess sets the namespace mappings and default namespace access
-// of OIDC authentication while namespaces are on, and returns a warning for
+// of OIDC authentication, and returns a warning for
 // each workspace key read in place of its namespace key.
 func (l *ConfigLoader) readOIDCNamespaceAccess(mapping *OIDCRoleMapping) ([]string, error) {
 	aliases, err := workspaceAliases(oidcRoleMappingKey, l.v.IsSet)
@@ -239,16 +231,6 @@ func cloneNamespaceMappings(mappings map[string][]NamespaceMappingGrant) map[str
 		cloned[group] = slices.Clone(grants)
 	}
 	return cloned
-}
-
-// validateOIDCMappings checks the workspace mappings while namespaces are off,
-// and the namespace mappings, which hold any workspace mappings read in their
-// place, while namespaces are on.
-func validateOIDCMappings(mapping OIDCRoleMapping, namespaces bool) error {
-	if !namespaces {
-		return validateOIDCWorkspaceMappings(mapping)
-	}
-	return validateOIDCNamespaceMappings(mapping)
 }
 
 func validateOIDCNamespaceMappings(mapping OIDCRoleMapping) error {

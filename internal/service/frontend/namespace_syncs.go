@@ -33,7 +33,7 @@ import (
 )
 
 // namespaceSyncs runs the git sync of each namespace other than the default
-// one, and git_sync, while namespaces are on. It follows the store cache:
+// one, and git_sync. It follows the store cache:
 //
 //	namespace's stores open    -> read its git sync settings; when enabled,
 //	                            start its service in the background
@@ -416,7 +416,10 @@ func (p *namespaceSyncs) startLocked(ns namespace.Namespace, running *namespaceS
 		running.err = errDAGDirMissing
 		return
 	}
-	opts := []gitsync.ServiceOption{gitsync.WithDAGFileLocks(running.stores.DAGRepository.WithFileLocks)}
+	opts := []gitsync.ServiceOption{
+		gitsync.WithDAGFileLocks(running.stores.DAGRepository.WithFileLocks),
+		gitsync.WithDAGData(running.stores.DAGRepository),
+	}
 	if inventories, err := running.stores.InventoryStore(); err == nil {
 		opts = append(opts, gitsync.WithInventories(inventories))
 	} else {

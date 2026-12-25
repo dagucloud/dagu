@@ -87,7 +87,7 @@ type recording struct {
 	// actions never use, such as an item its list already showed, so the
 	// recording replays only where they still hold; see unfit.
 	Assumed *agentstep.Assumed `json:"assumed,omitempty"`
-	// System is the system the recording was made on, windows or macos,
+	// System is the system the recording was made on, windows, macos, or linux,
 	// which keys its pinned form. SavedAt is when the run that made it ran.
 	System  string    `json:"system,omitempty"`
 	SavedAt time.Time `json:"saved_at,omitzero"`

@@ -37,12 +37,14 @@ These rules apply to `ssh.run`, `sftp.upload`, `sftp.download`, and DAG-level
 - `key` is a path, `{ file: <path> }`, or `{ secret: <ref> }`. It holds a
   private key, or the public key of a key that ssh-agent holds.
 - A relative `key`, `bastion.key`, or `known_host_file` path under a step's
-  `with` names a file under the step working directory.
+  `with` names a file under the step working directory. Environment
+  variables in the path expand first, so a path that is absolute or starts
+  with `~` after expansion is not joined to the working directory.
 - `password` and `passphrase` are a string or `{ secret: <ref> }`.
 - `<ref>` names a Dagu-managed secret in the registry and follows the ref
   grammar of [Spec 069: Secrets Providers](069-secrets-providers.md). It
-  resolves in the DAG's workspace, then in the global workspace. It is
-  literal: Dagu never resolves references inside it.
+  resolves in the run's namespace only ([Spec 102](102-namespaces.md#settings)).
+  It is literal: Dagu never resolves references inside it.
 - Each hop authenticates with one method. A set `key` is used alone, with
   its `passphrase`. Otherwise a set `password` is used. Otherwise the hop
   offers the default key files (`~/.ssh/id_rsa`, `id_ecdsa`, `id_ed25519`,

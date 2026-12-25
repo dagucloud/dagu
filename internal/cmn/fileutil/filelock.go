@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -59,6 +60,26 @@ func TryLockFile(ctx context.Context, path string, perm os.FileMode) (*FileLock,
 // Unlock releases the lock.
 func (l *FileLock) Unlock() error {
 	return errors.Join(unlockFile(l.file), l.file.Close())
+}
+
+// Contents returns the content of the locked file. On Windows, only the
+// holder of the lock reads the first byte.
+func (l *FileLock) Contents() ([]byte, error) {
+	return io.ReadAll(io.NewSectionReader(l.file, 0, math.MaxInt64))
+}
+
+// Append writes data at the end of the locked file.
+func (l *FileLock) Append(data []byte) error {
+	if _, err := l.file.Seek(0, io.SeekEnd); err != nil {
+		return err
+	}
+	_, err := l.file.Write(data)
+	return err
+}
+
+// Sync commits the content of the locked file to stable storage.
+func (l *FileLock) Sync() error {
+	return Sync(l.file)
 }
 
 // RecordHolder records the process ID of this process in the locked file,

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"sync"
@@ -42,9 +43,10 @@ func (a *API) ListConnectionProviders(ctx context.Context, _ api.ListConnectionP
 	resp.Providers = []api.ConnectionProvider{}
 	for _, provider := range connection.Providers() {
 		p := toConnectionProvider(provider, a.connectEngine.Guide(provider))
-		// A model connection holds a key and signs in no one, so every
-		// server with connections creates one.
-		p.Available = new(provider.HoldsModelKey() || slices.Contains(available, provider))
+		// A model connection holds a key, and an identity connection its
+		// settings. Neither signs anyone in, so every server with
+		// connections creates one.
+		p.Available = new(provider.HoldsModelKey() || provider.WorkloadIdentity() || slices.Contains(available, provider))
 		resp.Providers = append(resp.Providers, p)
 	}
 	return resp, nil
@@ -68,12 +70,12 @@ func (a *API) ListConnectionTemplates(_ context.Context, request api.ListConnect
 // StoredConnectionTools returns the tools that each MCP service of the
 // named connection listed when its catalog was last saved, without
 // listing any server. A service without a saved catalog has an error and
-// no tools. It needs developer or above in the connection's workspace.
-func (a *API) StoredConnectionTools(ctx context.Context, name string, workspace *string) ([]api.ConnectionToolServer, error) {
+// no tools. It needs developer or above in the connection's namespace.
+func (a *API) StoredConnectionTools(ctx context.Context, name string) ([]api.ConnectionToolServer, error) {
 	if a.connectionStore == nil || a.toolCatalog == nil {
 		return nil, errConnectionsUnavailable
 	}
-	conn, err := a.getConnection(ctx, name, workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -91,14 +93,19 @@ func (a *API) StoredConnectionTools(ctx context.Context, name string, workspace 
 
 // TestConnection probes each of a connection's services with its live
 // token, or a static mcp connection's server with its stored credential. A
-// model connection reads its models instead.
+// model connection reads its models instead. An identity connection is refused,
+// since TestIdentity tests it.
 func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequestObject) (api.TestConnectionResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}
 	if conn.Provider.HoldsModelKey() {
 		return a.testModelConnection(ctx, conn)
+	}
+	if conn.Provider.WorkloadIdentity() {
+		return nil, badConnectionRequest(fmt.Sprintf(
+			"Connection %q is an identity connection. Test it for a DAG with 'dagu identity test <dag> --identity %s'", conn.Name, conn.Name))
 	}
 	probes, err := a.connectEngine.Test(ctx, conn)
 	if err != nil {
@@ -110,7 +117,7 @@ func (a *API) TestConnection(ctx context.Context, request api.TestConnectionRequ
 // ListConnectionTools reads the tool catalog of each MCP service of a
 // connection, or of the one that the request names.
 func (a *API) ListConnectionTools(ctx context.Context, request api.ListConnectionToolsRequestObject) (api.ListConnectionToolsResponseObject, error) {
-	conn, err := a.getConnection(ctx, request.Name, request.Params.Workspace, auth.Role.CanWrite)
+	conn, err := a.getConnection(ctx, request.Name, auth.Role.CanWrite)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +191,9 @@ func toConnectionProvider(provider connection.Provider, guide connect.Guide) api
 	}
 	if provider.HoldsModelKey() {
 		resp.ModelPresets = new(toModelPresets(connection.ModelPresets()))
+	}
+	if provider.WorkloadIdentity() {
+		resp.IdentityFields = new(toIdentityFields(provider))
 	}
 	return resp
 }

@@ -17,10 +17,7 @@ import { ConnectionStatus } from '@/api/v1/schema';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
-import {
-  useNamespaces,
-  useRequestNamespace,
-} from '@/contexts/NamespaceContext';
+import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import {
   connectionFits,
   NO_CONNECTIONS,
@@ -300,15 +297,8 @@ const ACTION_CLASS =
 
 /** Why a user who cannot manage the connections has no action on them. */
 function ManagersOnly(): ReactElement {
-  const { enabled: namespaces } = useNamespaces();
   return (
-    <I18nText
-      text={
-        namespaces
-          ? 'Only a manager of this namespace adds or reconnects connections.'
-          : 'Only a manager of this workspace adds or reconnects connections.'
-      }
-    />
+    <I18nText text="Only a manager of this namespace adds or reconnects connections." />
   );
 }
 
@@ -497,8 +487,8 @@ function ConnectionPicker({
   const { ts } = useI18n();
   const valueId = useId();
   const namespace = useRequestNamespace();
-  const { workspace, list } = connections;
-  const { canManage } = useConnectionAccess(workspace);
+  const { list } = connections;
+  const { canManage } = useConnectionAccess();
   const manages = canManage && !locked;
   const picker = useRef<SearchPickerHandle>(null);
   const actions = useConnectionActions({
@@ -509,8 +499,7 @@ function ConnectionPicker({
     select: onChange,
     accepts: model ? (name) => modelAccepts(model, name) : undefined,
   });
-  const page = (name: string) =>
-    namespaceLink(connectionPath(name, workspace), namespace);
+  const page = (name: string) => namespaceLink(connectionPath(name), namespace);
 
   const fits = (connection: EditorConnectionHint) =>
     connectionFits(use, connection.provider) &&

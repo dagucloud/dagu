@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/agentsession"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
@@ -45,6 +46,9 @@ type NamespaceStores struct {
 	AgentSessionCleanupQueue *agentsession.CleanupQueue
 	// EventService records the events of the namespace's runs.
 	EventService *eventstore.Service
+	// IdentitySigner signs the identity tokens of the runs on workers (Spec
+	// 116).
+	IdentitySigner *identity.Signer
 	// SkillsDir is the skills directory of the namespace whose runs these are
 	// (Spec 090, "Skill files"). Every read of a skill stays inside it. Empty
 	// serves no skill.
@@ -84,9 +88,6 @@ func (h *Handler) inNamespace(ctx context.Context, scope dispatch.NamespaceScope
 		return ctx, nil
 	}
 	if scope != (dispatch.NamespaceScope{}) {
-		if h.namespaces == nil {
-			return ctx, status.Error(codes.FailedPrecondition, "this coordinator serves only the default namespace's own DAGs")
-		}
 		stores, err := h.namespaces.Stores(ctx, scope)
 		if err != nil {
 			return ctx, status.Error(codes.Unavailable, err.Error())

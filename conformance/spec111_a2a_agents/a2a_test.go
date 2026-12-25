@@ -88,8 +88,8 @@ func startIn(t *testing.T, home string, enabled bool, extraEnv ...string) *insta
 			require.FailNowf(t, "the server exited", "%s", server.FailureOutput())
 		default:
 		}
-		// A first start with namespaces on reports that it migrates state
-		// before the server serves requests.
+		// A fresh home first migrates state to namespaces, and health answers
+		// "migrating" until it is done.
 		if code, body := in.do(t, http.MethodGet, "/api/v1/health", "", ""); code == http.StatusOK && strings.Contains(body, `"status":"healthy"`) {
 			return in
 		}
@@ -264,7 +264,7 @@ func TestAICatalog(t *testing.T) {
 	}
 	code, body := in.do(t, http.MethodGet, path, agentKey, "")
 	require.Equal(t, http.StatusOK, code, body)
-	card := "https://dagu.example.test/dagu/a2a/agents/hello/.well-known/agent-card.json"
+	card := "https://dagu.example.test/dagu/a2a/agents/default/hello/.well-known/agent-card.json"
 	require.Contains(t, body, `"specVersion":"0.9"`)
 	require.Contains(t, body, `"identifier":"`+card+`"`)
 	require.Contains(t, body, `"type":"application/a2a-agent-card+json"`)
@@ -289,7 +289,7 @@ func TestAgentLifecycle(t *testing.T) {
 	}
 	code, body := in.do(t, http.MethodGet, card, agentKey, "")
 	require.Equal(t, http.StatusOK, code, body)
-	require.Contains(t, body, `"url":"https://dagu.example.test/dagu/a2a/agents/hello"`)
+	require.Contains(t, body, `"url":"https://dagu.example.test/dagu/a2a/agents/default/hello"`)
 	require.Contains(t, body, "urn:dagu:a2a:workflow:v1")
 	code, _ = in.do(t, http.MethodGet, "/a2a/agents/missing/.well-known/agent-card.json", agentKey, "")
 	require.Equal(t, http.StatusNotFound, code)
@@ -527,14 +527,13 @@ func TestSharedDAGNamePublishesNothing(t *testing.T) {
 	require.Equal(t, first.ID, got.ID)
 }
 
-// TestNamespaces proves Spec 111 "Namespaces" with namespaces on. Namespace
-// billing publishes its own hello from its own folder: it is served at
-// billing's paths and runs its DAG in billing, while the paths without a
-// namespace reach the default namespace's hello. A key with a grant on
-// billing alone finds no agent of the default namespace, and the AI Catalog
-// lists the agents of the namespaces a key can see, by namespace. A
-// publishing file that names a library DAG publishes nothing, and the server
-// log says why.
+// TestNamespaces proves Spec 111 "Namespaces". Namespace billing publishes its
+// own hello from its own folder: it is served at billing's paths and runs
+// its DAG in billing, while the paths without a namespace reach the default
+// namespace's hello. A key with a grant on billing alone finds no agent of
+// the default namespace, and the AI Catalog lists the agents of the namespaces
+// a key can see, by namespace. A publishing file that names a library DAG
+// publishes nothing, and the server log says why.
 func TestNamespaces(t *testing.T) {
 	t.Parallel()
 	home := newHome(t)
@@ -546,10 +545,10 @@ func TestNamespaces(t *testing.T) {
 	writeFile(t, home, "namespaces/billing/a2a/hello.yaml", "dag: hello\ntext_param: PROMPT\n")
 	writeFile(t, home, "library/shared.yaml", helloDAG)
 	writeFile(t, home, "namespaces/billing/a2a/shared.yaml", "dag: shared\n")
-	in := startIn(t, home, true, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_ALT_DAGS_DIR="+filepath.Join(home, "library"))
+	in := startIn(t, home, true, "DAGU_ALT_DAGS_DIR="+filepath.Join(home, "library"))
 	in.login(t)
 	key := in.key(t, "agent", "a2a")
-	billing := in.createKey(t, "/api/v1/api-keys", `{"name":"billing","role":"viewer","workspaceAccess":{"all":false,"grants":[]},`+
+	billing := in.createKey(t, "/api/v1/api-keys", `{"name":"billing",`+
 		`"namespaceGrants":[{"namespace":"billing","role":"operator"}],"allowedSurfaces":["a2a"],`+
 		`"attributionClass":"service_account","serviceAccountName":"billing"}`).secret
 	card := func(path string) string { return "/a2a/agents/" + path + "/.well-known/agent-card.json" }

@@ -43,9 +43,9 @@ import (
 const (
 	materializationsDirName = "materializations"
 	monitorStateFileName    = "monitor-state.json"
-	// ephemeralRunsDirName holds a namespace's ephemeral runs while namespaces
-	// are on. Beside a runs directory set apart, as v2 keeps them, they
-	// could take the name of another namespace's runs directory.
+	// ephemeralRunsDirName holds a namespace's ephemeral runs. Beside a runs
+	// directory set apart, as v2 keeps them, they could take the name of
+	// another namespace's runs directory.
 	ephemeralRunsDirName = "dag-runs-ephemeral"
 	// namespaceWikiDirName is the wiki directory in a namespace's DAG directory.
 	namespaceWikiDirName = "wiki"
@@ -74,17 +74,16 @@ type NamespaceStores struct {
 	// namespace, with their logs, artifacts, processes, queues, and DAG
 	// state, apart from the namespace's DAGs of the same names. Its Paths are
 	// the namespace's library paths; its other stores and its settings are
-	// the namespace's. It is nil while namespaces are off, and in library
-	// itself.
+	// the namespace's. It is nil in library itself.
 	library *NamespaceStores
 	// namespaceState and libraryState hold the namespace's DAG state and its
-	// library's. libraryState is nil while namespaces are off.
+	// library's.
 	namespaceState dagrun.StateStore
 	libraryState   dagrun.StateStore
 	// namespace is the namespace's stores in Library, and nil in the namespace's.
 	namespace *NamespaceStores
 	// ownQueues holds the namespace's own queues. QueueStore adds the shared
-	// ones to them while namespaces are on.
+	// ones to them.
 	ownQueues *store.QueueStore
 }
 
@@ -106,8 +105,6 @@ type NamespaceSettings struct {
 	cfg     *config.Config
 	server  *ServerStores
 	backend *Backend
-	// v2Dirs reports that Paths are the directories v2 uses.
-	v2Dirs bool
 }
 
 // NewNamespaceStores opens the stores of p on its paths. Only the default
@@ -132,34 +129,25 @@ func NewNamespaceStores(
 		paths:     paths,
 		calendars: server.Calendars,
 		records:   backend.Collection(persis.CollectionSchedulerState),
+		data:      store.NewDAGData(backend, true),
 		library:   cfg.Paths.AltDAGsDir,
+		namespace: p.Name,
+		owners:    server.owners,
 		// Creating a namespace makes its DAG directory, and only the default
 		// namespace's gets example DAGs. A directory gone later marks the
 		// namespace missing, so no repository of its DAGs makes it again.
 		unseeded: !isDefault,
 	}
-	if cfg.NamespacesEnabled {
-		dags.namespace, dags.owners = p.Name, server.owners
+	if dags.baseConfig, err = cfg.NamespaceBaseConfig(p.Name); err != nil {
+		return nil, err
 	}
-	switch {
-	case cfg.NamespacesEnabled:
-		if dags.baseConfig, err = cfg.NamespaceBaseConfig(p.Name); err != nil {
-			return nil, err
-		}
-		if !isDefault && p.MigratedFrom != "" {
-			dags.baseConfigFallback = migratedBaseConfig(cfg, p.MigratedFrom)
-		}
-	case isDefault:
-		dags.baseConfig = cfg.Paths.BaseConfig
-		dags.workspaceBaseConfigDir = workspace.BaseConfigDir(paths.DAGsDir)
+	if !isDefault && p.MigratedFrom != "" {
+		dags.baseConfigFallback = migratedBaseConfig(cfg, p.MigratedFrom)
 	}
 
 	// A new namespace has no runs from v2.
 	runPaths := runPaths(cfg, paths, isDefault || p.MigratedFrom != "")
-	ephemeralDir := EphemeralDAGRunsDir(paths.DAGRunsDir)
-	if !settings.v2Dirs {
-		ephemeralDir = filepath.Join(paths.OtherStateDir, ephemeralRunsDirName)
-	}
+	ephemeralDir := filepath.Join(paths.OtherStateDir, ephemeralRunsDirName)
 	schedulerState := backend.Collection(persis.CollectionSchedulerState)
 	s := &NamespaceStores{
 		NamespaceSettings:   settings,
@@ -181,18 +169,16 @@ func NewNamespaceStores(
 	if s.DAGRepository, err = s.OpenDAGRepository(WithDAGFileCache(opts.DAGCache)); err != nil {
 		return nil, fmt.Errorf("open the DAG store of namespace %s: %w", p.Name, err)
 	}
-	if cfg.NamespacesEnabled {
-		if err := s.openLibrary(cfg, p.Name, opts); err != nil {
-			return nil, fmt.Errorf("open the library stores of namespace %s: %w", p.Name, err)
-		}
+	if err := s.openLibrary(cfg, p.Name, opts); err != nil {
+		return nil, fmt.Errorf("open the library stores of namespace %s: %w", p.Name, err)
 	}
 	logger.Debug(ctx, "Opened namespace stores", tag.Name(p.Name), tag.Dir(paths.StateDir))
 	return s, nil
 }
 
 // shareQueues makes the queues defined in config.yaml, in s's queue store,
-// the server-wide ones that every namespace shares while namespaces are on. A
-// run of the default namespace records no namespace.
+// the server-wide ones that every namespace shares. A run of the default
+// namespace records no namespace.
 func (s *NamespaceStores) shareQueues(cfg *config.Config, server *ServerStores, p namespace.Namespace) {
 	if server.QueueStore == nil {
 		return
@@ -204,14 +190,14 @@ func (s *NamespaceStores) shareQueues(cfg *config.Config, server *ServerStores, 
 	s.QueueStore = server.QueueStore.ForNamespace(id, s.ownQueues, serverQueueNames(cfg))
 }
 
-// OwnQueueStore returns the namespace's own queues. While namespaces are on, it
-// leaves out the queues config.yaml defines, which every namespace shares.
+// OwnQueueStore returns the namespace's own queues. It leaves out the queues
+// config.yaml defines, which every namespace shares.
 func (s *NamespaceStores) OwnQueueStore() *store.QueueStore {
 	return s.ownQueues
 }
 
 // serverQueueNames names the queues defined in config.yaml, which every
-// namespace shares while namespaces are on.
+// namespace shares.
 func serverQueueNames(cfg *config.Config) []string {
 	if !cfg.Queues.Enabled {
 		return nil
@@ -276,7 +262,7 @@ func (s *NamespaceStores) openLibrary(cfg *config.Config, name string, opts Name
 
 // RunStores returns the stores that record a run of the DAG file at path
 // that starts in the namespace: Library for a library DAG, else the
-// namespace's. It returns s while namespaces are off.
+// namespace's.
 func (s *NamespaceStores) RunStores(ctx context.Context, path string) (*NamespaceStores, error) {
 	namespace := s
 	if s.namespace != nil {
@@ -297,7 +283,7 @@ func (s *NamespaceStores) RunStores(ctx context.Context, path string) (*Namespac
 }
 
 // LibraryRuns returns the run and process stores of the library DAGs that
-// run in the namespace. Both are nil while namespaces are off.
+// run in the namespace. Both are nil in Library itself.
 func (s *NamespaceStores) LibraryRuns() (*persis.DAGRunRepository, *persis.ProcRepository) {
 	if s.library == nil {
 		return nil, nil
@@ -307,7 +293,7 @@ func (s *NamespaceStores) LibraryRuns() (*persis.DAGRunRepository, *persis.ProcR
 
 // Library returns the stores that record the runs of the library DAGs that
 // run in the namespace. Their settings are the namespace's settings. It returns
-// nil while namespaces are off, and in Library itself.
+// nil in Library itself.
 func (s *NamespaceStores) Library() *NamespaceStores {
 	return s.library
 }
@@ -321,7 +307,7 @@ func (s *NamespaceStores) InLibrary() bool {
 // path uses in a run whose root s records. State that a DAG's name
 // namespaces, scope dag by the step's DAG and scope root_dag by the root's,
 // is the library's when that DAG is a library DAG. Any other state is the
-// namespace's. It returns StateStore while namespaces are off.
+// namespace's.
 func (s *NamespaceStores) StateStoreFor(ctx context.Context, path string) (dagrun.StateStore, error) {
 	if s.libraryState == nil {
 		return s.StateStore, nil
@@ -355,10 +341,9 @@ func (s *NamespaceStores) isLibraryDAG(ctx context.Context, path string) (bool, 
 	return owner.Library, nil
 }
 
-// BaseConfig returns the namespace's base config file and the directory of
-// the base configs of its v2 workspaces. Each is empty when none applies.
-func (s *NamespaceStores) BaseConfig() (file, workspaceDir string) {
-	return s.dags.baseConfig, s.dags.workspaceBaseConfigDir
+// BaseConfig returns the namespace's base config file.
+func (s *NamespaceStores) BaseConfig() string {
+	return s.dags.baseConfig
 }
 
 // BaseConfigFallback returns the base config files that apply, each over
@@ -392,14 +377,14 @@ func (s *NamespaceStores) OpenDAGRepository(opts ...DAGRepositoryOption) (*persi
 
 // LibraryDAGRepository opens a repository of the library's DAG files alone,
 // loaded with the namespace's base config and skills. It follows no symbolic
-// link out of the library. It fails while namespaces are off.
+// link out of the library. It fails when no library is set.
 func (s *NamespaceStores) LibraryDAGRepository() (*persis.DAGRepository, error) {
 	namespace := s
 	if s.namespace != nil {
 		namespace = s.namespace
 	}
 	if namespace.library == nil || s.dags.library == "" {
-		return nil, errors.New("the library is served only while namespaces are on")
+		return nil, errors.New("no library is set: set paths.alt_dags_dir")
 	}
 	src := namespace.dags
 	src.paths = namespace.library.Paths
@@ -408,8 +393,9 @@ func (s *NamespaceStores) LibraryDAGRepository() (*persis.DAGRepository, error) 
 	src.loadDir = namespace.dags.paths.DAGsDir
 	src.library, src.namespace, src.owners = "", "", nil
 	src.confined = true
-	// Renames and deletes of library DAGs move no scheduler record.
+	// A library DAG has no scheduler record.
 	src.records = nil
+	src.data = libraryDAGData{DAGData: store.NewDAGData(namespace.backend, false), namespace: namespace}
 	return newDAGRepository(s.cfg, src,
 		WithDAGSkipExamples(true),
 		WithDAGSkipDirectoryCreation(true),
@@ -419,8 +405,7 @@ func (s *NamespaceStores) LibraryDAGRepository() (*persis.DAGRepository, error) 
 // CheckStart refuses an explicit start of the library DAG file at path in
 // the namespace when the namespace has a DAG of the same name, since the name
 // there addresses the namespace's own DAG, and a start of a file that does
-// not load until its workspace label is settled. Any other file passes. It
-// passes everything while namespaces are off.
+// not load until its workspace label is settled. Any other file passes.
 func (s *NamespaceStores) CheckStart(ctx context.Context, path string) error {
 	if s.dags.owners == nil {
 		return nil
@@ -454,11 +439,48 @@ func (s *NamespaceStores) CheckStart(ctx context.Context, path string) error {
 	return fmt.Errorf("library DAG %s cannot start in namespace %q, which has a DAG named %s", path, s.dags.namespace, name)
 }
 
+// hasOwnDAG reports whether the namespace has a DAG file called name that is
+// not the library's, also one that does not load. What is kept by the name is
+// then that DAG's.
+func (s *NamespaceStores) hasOwnDAG(ctx context.Context, name string) (bool, error) {
+	path, err := s.DAGRepository.Locate(ctx, name)
+	switch {
+	case errors.Is(err, persis.ErrDAGBlocked):
+		return true, nil
+	case errors.Is(err, persis.ErrDAGNotFound):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	library, err := s.isLibraryDAG(ctx, path)
+	return !library, err
+}
+
+// libraryDAGData moves the data that a namespace keeps for a library DAG. The
+// data of a name that the namespace has a DAG of its own for stays.
+type libraryDAGData struct {
+	persis.DAGData
+	namespace *NamespaceStores
+}
+
+func (d libraryDAGData) Rename(ctx context.Context, oldName, newName string, rename func() error) error {
+	for _, name := range []string{oldName, newName} {
+		own, err := d.namespace.hasOwnDAG(ctx, name)
+		if err != nil {
+			return fmt.Errorf("find the DAG that the data of %s is kept for: %w", name, err)
+		}
+		if own {
+			return rename()
+		}
+	}
+	return d.DAGData.Rename(ctx, oldName, newName, rename)
+}
+
 // NewNamespaceSettings returns the settings of the namespace called name, for a
 // process that opens no run store of the namespace. It does not access the
 // filesystem.
 func NewNamespaceSettings(cfg *config.Config, server *ServerStores, name string) (*NamespaceSettings, error) {
-	paths, v2Dirs, err := namespacePaths(cfg, name)
+	paths, err := cfg.NamespacePaths(name)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +489,6 @@ func NewNamespaceSettings(cfg *config.Config, server *ServerStores, name string)
 		cfg:     cfg,
 		server:  server,
 		backend: NewNamespaceBackend(paths),
-		v2Dirs:  v2Dirs,
 	}, nil
 }
 
@@ -475,8 +496,7 @@ func NewNamespaceSettings(cfg *config.Config, server *ServerStores, name string)
 // called name open on. A process that watches a namespace's state watches
 // these directories.
 func NamespaceStorePaths(cfg *config.Config, name string) (config.NamespacePaths, error) {
-	paths, _, err := namespacePaths(cfg, name)
-	return paths, err
+	return cfg.NamespacePaths(name)
 }
 
 // NamespaceWikiDir returns the directory that holds the wiki pages of p, a
@@ -510,14 +530,6 @@ func NamespaceSchedulerStateDir(p config.NamespacePaths) string {
 		return ""
 	}
 	return filepath.Join(p.OtherStateDir, schedulerStateDirName)
-}
-
-// namespacePaths returns the directories that the stores of the namespace
-// called name open on, and whether they are the ones v2 uses. Every store
-// of a namespace, in every process, opens on these directories.
-func namespacePaths(cfg *config.Config, name string) (config.NamespacePaths, bool, error) {
-	paths, err := cfg.NamespacePaths(name)
-	return paths, !cfg.NamespacesEnabled, err
 }
 
 // SecretStore opens the namespace's secrets, encrypted with the server's key.

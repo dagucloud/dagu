@@ -2,6 +2,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -10,6 +11,7 @@ import { Check, RotateCcw, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { components } from '../../../../api/v1/schema';
 import PushBackHistory from '../common/PushBackHistory';
+import { useI18n } from '@/i18n/I18nProvider';
 import { I18nProps } from '@/i18n/I18nProps';
 import { I18nText } from '@/i18n/I18nText';
 
@@ -33,6 +35,7 @@ export function StepReviewModal({
   onApprove,
   onPushBack,
 }: Props) {
+  const { ts } = useI18n();
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -62,10 +65,10 @@ export function StepReviewModal({
 
   const handleAction = async (
     action: (inputs: Record<string, string>) => Promise<void>,
-    errorLabel: string
+    failure: string
   ) => {
     if (!isValid) {
-      setError('Please fill in all required fields');
+      setError(ts('Please fill in all required fields'));
       return;
     }
     setLoading(true);
@@ -75,7 +78,7 @@ export function StepReviewModal({
       dismissModal();
     } catch (e) {
       const err = e as { message?: string };
-      setError(err.message || `Failed to ${errorLabel} step`);
+      setError(err.message || failure);
     } finally {
       setLoading(false);
     }
@@ -83,20 +86,30 @@ export function StepReviewModal({
 
   const handleSubmit = () => {
     if (onApprove) {
-      handleAction(onApprove, 'approve');
+      handleAction(onApprove, ts('Failed to approve step'));
     } else if (onPushBack) {
-      handleAction(onPushBack, 'retry');
+      handleAction(onPushBack, ts('Failed to retry step'));
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey && !loading) {
-      e.preventDefault();
-      handleSubmit();
-    }
+    // Enter also confirms the text of an input method.
+    if (
+      e.key !== 'Enter' ||
+      e.shiftKey ||
+      e.nativeEvent.isComposing ||
+      e.keyCode === 229 ||
+      loading
+    )
+      return;
+    e.preventDefault();
+    handleSubmit();
   };
 
+  const title = onApprove ? 'Approve: {step}' : 'Retry: {step}';
   const actionLabel = onApprove ? 'Approve' : 'Retry';
+  const loadingLabel = onApprove ? 'Approving...' : 'Retrying...';
+  const rewindTo = step.approval?.rewindTo;
   const actionIcon = onApprove ? (
     <Check className="h-4 w-4" />
   ) : (
@@ -109,8 +122,24 @@ export function StepReviewModal({
       <DialogContent className="sm:max-w-[450px]">
         <DialogHeader>
           <DialogTitle className="text-base">
-            {actionLabel}: {step.name}
+            <I18nText text={title} values={{ step: step.name }} />
           </DialogTitle>
+          {onPushBack && (
+            <DialogDescription>
+              {rewindTo && rewindTo !== step.name ? (
+                <I18nText
+                  text={
+                    'Runs {step} and every step that depends on it again, then waits for approval again.'
+                  }
+                  values={{ step: rewindTo }}
+                />
+              ) : (
+                <I18nText
+                  text={'Runs this step again, then waits for approval again.'}
+                />
+              )}
+            </DialogDescription>
+          )}
         </DialogHeader>
 
         <div className="py-2 space-y-3" onKeyDown={handleKeyDown}>
@@ -146,7 +175,7 @@ export function StepReviewModal({
                         }))
                       }
                       className="w-full px-3 py-1 text-sm border border-border rounded bg-background focus:outline-none focus:border-ring"
-                      placeholder={`Enter ${field}`}
+                      placeholder={ts('Enter {field}', { field })}
                     />
                   </div>
                 );
@@ -178,7 +207,7 @@ export function StepReviewModal({
             disabled={loading || (!isValid && requiredFields.length > 0)}
           >
             {actionIcon}
-            {loading ? `${actionLabel}...` : actionLabel}
+            <I18nText text={loading ? loadingLabel : actionLabel} />
           </Button>
         </DialogFooter>
       </DialogContent>

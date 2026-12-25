@@ -1,0 +1,10 @@
+# Each reference may resolve during a run: string-form output can hold any
+# JSON, and a dotenv entry can hold the JSON named config.
+type: graph
+steps:
+  - id: build
+    run: "true"
+    output: IMAGE
+  - id: deploy
+    depends: build
+    run: echo "${build.output.digest}" "${config.output}"

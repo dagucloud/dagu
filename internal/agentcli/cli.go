@@ -41,6 +41,9 @@ type CLI struct {
 	// Conversation keeps a conversation of the CLI across turns, or is nil
 	// when the CLI cannot hold one.
 	Conversation *Conversation
+	// Sandbox is how harness.run runs the CLI in a sandbox, or nil when the
+	// CLI needs nothing there that differs from the host.
+	Sandbox *Sandbox
 }
 
 // SkillAgent is the agent of a CLI in the pinned skills installer.
@@ -80,6 +83,12 @@ func define(c CLI) {
 	if v := c.Conversation; v != nil && ((v.NewID == nil) == (v.FindID == nil) || v.Place == nil || v.Files == nil ||
 		len(v.Refused) == 0 || v.Args == nil && c.Agent == nil) {
 		panic(fmt.Sprintf("agentcli: the conversation adapter of CLI %q is incomplete", c.Name))
+	}
+	if s := c.Sandbox; s != nil && (len(s.Unattended) > 0) != (len(s.Permission) > 0) {
+		panic(fmt.Sprintf("agentcli: the sandbox of CLI %q has unattended options without the options that they replace, or the reverse", c.Name))
+	}
+	if s := c.Sandbox; s != nil && (s.NotSignedIn == "") != (s.KeyEnv == "") {
+		panic(fmt.Sprintf("agentcli: the sandbox of CLI %q tells when the CLI has no sign-in without the variable of its key, or the reverse", c.Name))
 	}
 	if _, dup := registry[c.Name]; dup {
 		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))

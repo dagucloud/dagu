@@ -38,7 +38,7 @@ type Provider struct {
 
 // New creates a new Gemini provider.
 func New(cfg llm.Config) (llm.Provider, error) {
-	if cfg.APIKey == "" {
+	if cfg.APIKey == "" && cfg.MissingKey == nil {
 		return nil, llm.ErrNoAPIKey
 	}
 
@@ -91,6 +91,14 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 		if err := resp.PromptFeedback.blockError(); err != nil {
 			// A blocked call is billed, but only answered calls report
 			// their usage on return.
+			if resp.UsageMetadata != nil {
+				llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.UsageMetadata.llm()})
+			}
+			return nil, err
+		}
+	}
+	if len(resp.Candidates) > 0 && len(resp.Candidates[0].Content.Parts) == 0 {
+		if err := blockedCandidateError(resp.Candidates[0].FinishReason); err != nil {
 			if resp.UsageMetadata != nil {
 				llm.RecordUsage(ctx, llm.UsageRecord{Provider: providerName, Model: req.Model, Usage: resp.UsageMetadata.llm()})
 			}
@@ -296,9 +304,11 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 			// Gemini uses functionResponse part for tool results
 			// The response should be a map or the raw content
 			var response any = map[string]string{"result": m.Content}
-			// Try to parse as JSON
-			var jsonResponse map[string]any
-			if err := json.Unmarshal([]byte(m.Content), &jsonResponse); err == nil && jsonResponse != nil {
+			// Try to parse as JSON. Raw values go out as written, so invalid
+			// UTF-8 is replaced first to keep the request valid.
+			var jsonResponse map[string]json.RawMessage
+			text := strings.ToValidUTF8(m.Content, "\uFFFD")
+			if err := json.Unmarshal([]byte(text), &jsonResponse); err == nil && jsonResponse != nil {
 				response = jsonResponse
 			}
 			name := m.Name
@@ -504,6 +514,9 @@ func (p *Provider) doRequest(ctx context.Context, endpoint string, body []byte) 
 }
 
 func (p *Provider) authHeaders() map[string]string {
+	if p.config.APIKey == "" {
+		return nil
+	}
 	return map[string]string{
 		"x-goog-api-key": p.config.APIKey,
 	}
@@ -516,6 +529,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	var usage *llm.Usage
+	var answered bool
 
 	for scanner.Scan() {
 		select {
@@ -565,6 +579,7 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 		// Extract text content
 		if len(chunk.Candidates) > 0 {
 			candidate := chunk.Candidates[0]
+			answered = answered || len(candidate.Content.Parts) > 0
 			for _, part := range candidate.Content.Parts {
 				if part.Text != "" {
 					events <- llm.StreamEvent{Delta: part.Text}
@@ -573,7 +588,11 @@ func (p *Provider) streamResponse(ctx context.Context, body io.ReadCloser, event
 
 			// Check for completion
 			if candidate.FinishReason != "" && candidate.FinishReason != "UNSPECIFIED" {
-				events <- llm.StreamEvent{Done: true, Usage: usage, FinishReason: candidate.FinishReason}
+				event := llm.StreamEvent{Done: true, Usage: usage, FinishReason: candidate.FinishReason}
+				if !answered {
+					event.Error = blockedCandidateError(candidate.FinishReason)
+				}
+				events <- event
 				return
 			}
 		}
@@ -715,4 +734,14 @@ func (f *promptFeedback) blockError() error {
 		return nil
 	}
 	return llm.WrapError(providerName, fmt.Errorf("blocked: %s", f.BlockReason))
+}
+
+// blockedCandidateError returns an error for a finish reason that means a
+// safety or policy filter withheld the answer.
+func blockedCandidateError(finishReason string) error {
+	switch finishReason {
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+		return llm.WrapError(providerName, fmt.Errorf("blocked: %s", finishReason))
+	}
+	return nil
 }

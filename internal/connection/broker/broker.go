@@ -100,7 +100,8 @@ var (
 // connection.ErrModelConnection. Its key is handed out only by the
 // Broker's ModelKey, which is not part of Source. Likewise a static mcp
 // connection fails with connection.ErrStaticConnection; only the connect
-// engine sends its values.
+// engine sends its values. An identity connection fails with
+// connection.ErrIdentityConnection.
 type Source interface {
 	// Token returns an access token of conn, valid at resource, that stays
 	// valid for at least minTTL, and how long it stays valid. An empty
@@ -286,8 +287,8 @@ func (b *Broker) token(ctx context.Context, conn *connection.Connection, resourc
 	if !conn.Provider.Known() {
 		return "", 0, fmt.Errorf("connection %q: provider %q is not supported; remove the connection", conn.Name, conn.Provider)
 	}
-	if conn.Provider.HoldsModelKey() {
-		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrModelConnection)
+	if err := conn.Provider.NoToken(); err != nil {
+		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, err)
 	}
 	if conn.Grant == connection.GrantStatic {
 		return "", 0, fmt.Errorf("connection %q: %w", conn.Name, connection.ErrStaticConnection)
@@ -904,8 +905,8 @@ func fetchesTokens(grant connection.Grant) bool {
 	switch grant {
 	case connection.GrantAuthorizationCode, connection.GrantDeviceCode, connection.GrantClientCredentials:
 		return true
-	case connection.GrantAPIKey, connection.GrantNone, connection.GrantStatic:
-		// A model or static mcp connection has no token.
+	case connection.GrantAPIKey, connection.GrantNone, connection.GrantStatic, connection.GrantWorkloadIdentity:
+		// A model, static mcp, or identity connection has no token.
 		return false
 	}
 	return false

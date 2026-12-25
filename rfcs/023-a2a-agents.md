@@ -146,6 +146,7 @@ Rules:
   Removing or moving the file revokes the agent.
 - Each DAG has at most one publishing file.
 - Unknown fields are invalid.
+- A UTF-8 byte order mark at the start of the file is ignored.
 - `dagu validate` checks a publishing file: the DAG exists, no other file
   publishes it, and `text_param` names one of its parameters.
 

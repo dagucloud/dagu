@@ -47,12 +47,7 @@ export function usePinChanged(): () => void {
  * and description buttons need a bar of 672px (@2xl): in a narrower bar they
  * hide before the name is cut.
  */
-export function DAGIdentity({
-  fileName,
-  dag,
-  workspaceName,
-  pinned,
-}: DAGIdentityProps) {
+export function DAGIdentity({ fileName, dag, pinned }: DAGIdentityProps) {
   const { ts } = useI18n();
   const onPinChanged = usePinChanged();
   const standalone = useStandaloneRun() !== null;
@@ -72,7 +67,6 @@ export function DAGIdentity({
             fileName={fileName}
             name={name}
             pinned={pinned}
-            workspace={workspaceName ?? ''}
             onChanged={onPinChanged}
           />
         </div>
@@ -84,12 +78,7 @@ export function DAGIdentity({
         {name}
       </h1>
       {/* A run without its workflow file has no file to rename. */}
-      {!standalone && (
-        <WorkflowRenameButton
-          fileName={fileName}
-          workspaceName={workspaceName}
-        />
-      )}
+      {!standalone && <WorkflowRenameButton fileName={fileName} />}
       <div
         data-testid="ww-identity-secondary"
         className="hidden shrink-0 items-center @2xl:flex"

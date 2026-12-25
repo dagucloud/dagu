@@ -49,20 +49,25 @@ func TestNamespaceParam_SettingsStayInNamespace(t *testing.T) {
 	assert.Empty(t, baseConfigSpec(t, server, token, "/api/v1/settings/base-config?namespace=payments"))
 
 	value := "s3cret"
-	server.Client().Post("/api/v1/secrets?namespace=infra", api.CreateSecretJSONRequestBody{
+	created := server.Client().Post("/api/v1/secrets?namespace=infra", api.CreateSecretJSONRequestBody{
 		Ref:          "db-password",
 		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
 		Value:        &value,
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	// A secret belongs to the namespace the request addresses, not to a
+	// workspace.
+	var createdJSON map[string]any
+	created.Unmarshal(t, &createdJSON)
+	assert.NotContains(t, createdJSON, "workspace")
 	assert.Equal(t, []string{"db-password"}, secretRefs(t, server, token, "/api/v1/secrets?namespace=infra"))
 	assert.Empty(t, secretRefs(t, server, token, "/api/v1/secrets"))
 
-	server.Client().Put("/api/v1/notification-routes/global?namespace=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+	server.Client().Put("/api/v1/notification-routes/namespace?namespace=infra", api.UpdateNamespaceNotificationRoutesJSONRequestBody{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{},
 	}).WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
-	assert.NotNil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/global?namespace=infra"))
-	assert.Nil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/global"),
+	assert.NotNil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/namespace?namespace=infra"))
+	assert.Nil(t, savedRouteSetID(t, server, token, "/api/v1/notification-routes/namespace"),
 		"the default namespace's routes stay unsaved")
 }
 
@@ -117,7 +122,7 @@ func TestNamespaceParam_SettingsNeedNamespaceRole(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, createSecret(developer.Key, "infra"))
 
 	assert.Equal(t, "", baseConfigSpec(t, server, developer.Key, "/api/v1/settings/base-config?namespace=infra"))
-	server.Client().Get("/api/v1/profiles/_global?namespace=infra").WithBearerToken(developer.Key).
+	server.Client().Get("/api/v1/profiles/_defaults?namespace=infra").WithBearerToken(developer.Key).
 		ExpectStatus(http.StatusOK).Send(t)
 	server.Client().Get("/api/v1/profiles?namespace=infra").WithBearerToken(developer.Key).
 		ExpectStatus(http.StatusForbidden).Send(t)
@@ -153,38 +158,6 @@ func TestNamespaceParam_ViewsInNamespace(t *testing.T) {
 	server.Client().Delete("/api/v1/views/" + created.Id + "?namespace=infra").
 		WithBearerToken(developer).ExpectStatus(http.StatusNoContent).Send(t)
 	assert.Empty(t, viewNames(t, server, developer, "/api/v1/views?namespace=infra"))
-}
-
-// A view saved for a workspace, which migration keeps in the default
-// namespace, keeps the access that workspace gives: a caller with only the
-// default namespace's viewer grant that migration adds does not see it, and
-// the workspace's developer still changes it. In another namespace, the role
-// there decides, whatever the workspace.
-func TestNamespaceParam_WorkspaceViewStaysScoped(t *testing.T) {
-	t.Parallel()
-	server, adminToken := setupNamespaceDAGsServer(t)
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
-		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
-	workspace := "ops"
-	var scoped api.View
-	server.Client().Post("/api/v1/views", api.ViewSpec{Name: "Ops", IntervalDays: 1, Workspace: &workspace}).
-		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &scoped)
-	server.Client().Post("/api/v1/views", api.ViewSpec{Name: "All", IntervalDays: 1}).
-		WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t)
-	fallback := createAPIKey(t, server, adminToken, newNamespaceAPIKeyRequest("default-viewer",
-		api.NamespaceGrant{Namespace: "default", Role: api.UserRoleViewer})).Key
-	request := newNamespaceAPIKeyRequest("ops-developer",
-		api.NamespaceGrant{Namespace: "default", Role: api.UserRoleViewer},
-		api.NamespaceGrant{Namespace: "infra", Role: api.UserRoleViewer})
-	request.WorkspaceAccess.Grants = []api.WorkspaceGrant{{Workspace: "ops", Role: api.UserRoleDeveloper}}
-	developer := createAPIKey(t, server, adminToken, request).Key
-
-	assert.Equal(t, []string{"All"}, viewNames(t, server, fallback, "/api/v1/views"))
-	assert.ElementsMatch(t, []string{"Ops", "All"}, viewNames(t, server, developer, "/api/v1/views"))
-	server.Client().Put("/api/v1/views/"+scoped.Id, api.ViewSpec{Name: "Ops nightly", IntervalDays: 1, Workspace: &workspace}).
-		WithBearerToken(developer).ExpectStatus(http.StatusOK).Send(t)
-	server.Client().Post("/api/v1/views?namespace=infra", api.ViewSpec{Name: "Ops", IntervalDays: 1, Workspace: &workspace}).
-		WithBearerToken(developer).ExpectStatus(http.StatusForbidden).Send(t)
 }
 
 func viewNames(t *testing.T, server test.Server, token, path string) []string {
@@ -347,7 +320,7 @@ func TestNamespaceParam_ChannelsUsedByNamespace(t *testing.T) {
 		Enabled: true,
 		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
-	server.Client().Put("/api/v1/notification-routes/global?namespace=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+	server.Client().Put("/api/v1/notification-routes/namespace?namespace=infra", api.UpdateNamespaceNotificationRoutesJSONRequestBody{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{{ChannelId: channel.Id, Enabled: true}},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)
@@ -366,8 +339,7 @@ func TestNamespaceParam_ChannelsUsedByNamespace(t *testing.T) {
 	assert.Contains(t, errorMessage(t, resp), "namespace infra")
 }
 
-// A webhook is never made for a library DAG, which no webhook URL reaches,
-// and a namespace's secret takes no workspace, which its runs never read.
+// A webhook is never made for a library DAG, which no webhook URL reaches.
 func TestNamespaceParam_RefusesUnreachableSettings(t *testing.T) {
 	t.Parallel()
 	library := t.TempDir()
@@ -378,14 +350,6 @@ func TestNamespaceParam_RefusesUnreachableSettings(t *testing.T) {
 
 	server.Client().Post("/api/v1/dags/shared/webhook?namespace=infra", nil).WithBearerToken(token).
 		ExpectStatus(http.StatusNotFound).Send(t)
-
-	value, workspace := "v", "ops"
-	server.Client().Post("/api/v1/secrets?namespace=infra", api.CreateSecretJSONRequestBody{
-		Ref:          "scoped",
-		ProviderType: api.CreateSecretRequestProviderTypeDaguManaged,
-		Value:        &value,
-		Workspace:    &workspace,
-	}).WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
 }
 
 // A missing namespace, one with no DAG directory and no DAG running in place,
@@ -570,7 +534,7 @@ func TestNamespaceParam_ChannelDeleteNeedsReadableRoutes(t *testing.T) {
 		Enabled: true,
 		Webhook: &api.NotificationWebhookTargetInput{Url: new("https://hooks.example.com/T000/secret")},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusCreated).Send(t).Unmarshal(t, &channel)
-	server.Client().Put("/api/v1/notification-routes/global?namespace=infra", api.UpdateGlobalNotificationRoutesJSONRequestBody{
+	server.Client().Put("/api/v1/notification-routes/namespace?namespace=infra", api.UpdateNamespaceNotificationRoutesJSONRequestBody{
 		Enabled: true,
 		Routes:  []api.NotificationRouteInput{},
 	}).WithBearerToken(adminToken).ExpectStatus(http.StatusOK).Send(t)

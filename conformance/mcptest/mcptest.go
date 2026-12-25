@@ -143,7 +143,7 @@ func (s *Server) CreateAPIKey(t *testing.T, name string, surfaces ...api.CreateA
 	token := s.adminToken(t)
 	resp := s.server.Client().Post("/api/v1/api-keys", api.CreateAPIKeyRequest{
 		Name:             name,
-		Role:             api.UserRoleViewer,
+		Role:             new(api.UserRoleViewer),
 		AllowedSurfaces:  surfaces,
 		AttributionClass: api.CreateAPIKeyRequestAttributionClassServiceAccount,
 	}).WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
@@ -164,8 +164,8 @@ func (s *Server) ImportInventories(t *testing.T, inventories []map[string]any) {
 }
 
 // CreateConnection registers an OAuth app with clientSecret and creates the
-// pending connection name on it, for DAGs without a workspace label, as
-// the administrator of a server from NewAuthServer.
+// pending connection name on it, in the default namespace, as the
+// administrator of a server from NewAuthServer.
 func (s *Server) CreateConnection(t *testing.T, name, clientSecret string) {
 	t.Helper()
 
@@ -200,6 +200,17 @@ func (s *Server) CreateDAG(t *testing.T, name, spec string) {
 	t.Cleanup(func() {
 		_ = s.server.Client().Delete("/api/v1/dags/" + name).Send(t)
 	})
+}
+
+// UpdateDAG saves spec as the DAG called name through the REST API, as the
+// web editor does.
+func (s *Server) UpdateDAG(t *testing.T, name, spec string) {
+	t.Helper()
+
+	var body api.UpdateDAGSpec200JSONResponse
+	s.server.Client().Put("/api/v1/dags/"+name+"/spec", api.UpdateDAGSpecJSONRequestBody{Spec: spec}).
+		ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &body)
+	require.Empty(t, body.Errors)
 }
 
 func (s *Server) StartDAG(t *testing.T, name string) string {

@@ -1,0 +1,8 @@
+steps:
+  - id: remote
+    identity: backup-s3
+    action: ssh.run
+    with:
+      user: deploy
+      host: host.example.com
+      command: ./load.sh

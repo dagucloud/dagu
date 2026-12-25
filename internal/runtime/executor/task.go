@@ -79,10 +79,11 @@ func WithParallelItem(item string) TaskOption {
 	}
 }
 
-// WithSourceFile sets the original DAG source file path for provenance-aware flows.
-func WithSourceFile(sourceFile string) TaskOption {
+// WithSourceFile sets the original DAG source file path for provenance-aware
+// flows, and the DAG's IdentityFile, which is empty when that path names the DAG.
+func WithSourceFile(sourceFile, identityFile string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
-		task.SourceFile = sourceFile
+		task.SourceFile, task.IdentityFile = sourceFile, identityFile
 	}
 }
 
@@ -113,6 +114,13 @@ func WithBoundNode(node, nodeStep string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
 		task.BoundNode = node
 		task.NodeStep = nodeStep
+	}
+}
+
+// WithCallPath sets how the run comes about, for a child run.
+func WithCallPath(path ir.CallPath) TaskOption {
+	return func(task *dispatch.DispatchTask) {
+		task.CallPath = path
 	}
 }
 
@@ -209,12 +217,11 @@ func WithTriggerType(triggerType ir.TriggerType) TaskOption {
 	}
 }
 
-// WithBaseConfig sets the effective base configuration and optional workspace provenance.
+// WithBaseConfig sets the effective base configuration.
 // This allows workers to apply base config without needing local base config files.
-func WithBaseConfig(content string, workspace *string) TaskOption {
+func WithBaseConfig(content string) TaskOption {
 	return func(task *dispatch.DispatchTask) {
 		task.BaseConfig = content
-		task.BaseConfigWorkspace = workspace
 	}
 }
 

@@ -53,13 +53,11 @@ func calls(t *testing.T, client coordinatorv1.CoordinatorServiceClient) map[stri
 }
 
 // assertServed fails the test unless the coordinator serves client's calls.
-// The test coordinator streams no logs, so FailedPrecondition shows that the
-// stream passed the credential check.
 func assertServed(t *testing.T, client coordinatorv1.CoordinatorServiceClient) {
 	t.Helper()
 	errs := calls(t, client)
 	assert.NoError(t, errs["unary"])
-	assert.Equal(t, codes.FailedPrecondition, status.Code(errs["stream"]), "%v", errs["stream"])
+	assert.NoError(t, errs["stream"])
 }
 
 func assertRemoved(t *testing.T, client coordinatorv1.CoordinatorServiceClient) {

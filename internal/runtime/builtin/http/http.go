@@ -23,6 +23,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	"github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -252,7 +253,7 @@ func (e *http) writeJSONResult(rsp *resty.Response, body []byte) error {
 	} else if noContentStatus(rsp.StatusCode()) && len(body) == 0 {
 		// 204 and 205 have no message body, so there is no JSON value to parse.
 	} else {
-		if err = json.Unmarshal(body, &httpJSONResultData.Body); err != nil {
+		if httpJSONResultData.Body, err = value.DecodeJSON(body); err != nil {
 			// Only a successful response must carry JSON; a failed one keeps
 			// its body as text so the step reports the status failure.
 			if e.succeeded(rsp) {

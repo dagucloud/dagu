@@ -181,7 +181,7 @@ func TestConnectionAttentionInNamespace(t *testing.T) {
 	assert.Contains(t, string(readTestMessage(t, reader).data), `"namespace":"a"`)
 
 	source := eventstore.Source{Service: eventstore.SourceServiceServer, Instance: "test"}
-	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Workspace: "a", Name: "work"}}}
+	change := eventstore.ConnectionChange{Connections: []eventstore.ConnectionName{{Namespace: "a", Name: "work"}}}
 	wakeForConnectionEvents(defaultRunWakes(mux), []*eventstore.Event{
 		eventstore.NewConnectionEvent(source, eventstore.TypeConnectionNeedsAttention, change, time.Now()),
 	}, nil)

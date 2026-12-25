@@ -50,8 +50,7 @@ function location(): string {
 function renderLink(path: string, state?: unknown, selected = 'default') {
   const selectNamespace = vi.fn();
   const value: NamespaceContextValue = {
-    enabled: true,
-    namespaces: [DEFAULT, INFRA],
+    namespaces: selected ? [DEFAULT, INFRA] : [],
     loaded: true,
     error: null,
     namespace: selected,
@@ -127,6 +126,20 @@ describe('NamespaceLinkSync', () => {
     );
   });
 
+  // A sandbox of the same name in another namespace is another sandbox.
+  it('names the selected namespace in the address of a sandbox', async () => {
+    renderLink('/sandboxes/dev');
+    await waitFor(() =>
+      expect(location()).toBe('/sandboxes/dev?namespace=default')
+    );
+  });
+
+  // The namespace of the same name is not the deleted one.
+  it('keeps the address of a sandbox of a deleted namespace', () => {
+    renderLink('/sandboxes/dev?deletedNamespace=0b6d1a3e');
+    expect(location()).toBe('/sandboxes/dev?deletedNamespace=0b6d1a3e');
+  });
+
   // A saved view belongs to its namespace too.
   it('names the selected namespace in the address of a saved view', async () => {
     renderLink('/views/v1');
@@ -164,5 +177,15 @@ describe('NamespaceLinkSync', () => {
   it('leaves the address of a list page as it is', () => {
     renderLink('/dags?view=all&labels=nightly');
     expect(location()).toBe('/dags?view=all&labels=nightly');
+  });
+
+  it('ignores a link on a node that lists no namespaces', () => {
+    const { selectNamespace } = renderLink(
+      '/dags/etl?namespace=infra',
+      undefined,
+      ''
+    );
+    expect(selectNamespace).not.toHaveBeenCalled();
+    expect(showToast).not.toHaveBeenCalled();
   });
 });

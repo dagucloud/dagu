@@ -9,7 +9,7 @@
 //
 //	./etl/dag-run_.../dag-run_....log   relative to the namespace's log or
 //	                                    artifact directory; written only
-//	                                    while namespaces are on
+//	                                    in a namespace's run records
 //	/srv/dagu/logs/etl/...              absolute; read under the namespace's
 //	                                    directory when it lies under a v2
 //	                                    directory
@@ -124,7 +124,7 @@ func (r root) resolve(path string) string {
 		return path
 	}
 	// A namespace directory may lie inside its v2 directory, as
-	// <log_dir>/.namespaces/<name> does in <log_dir>.
+	// <log_dir>/namespaces/<name> does in <log_dir>.
 	if _, ok := within(r.dir, path); ok {
 		return path
 	}

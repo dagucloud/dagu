@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cloudreport"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
@@ -36,6 +38,21 @@ type cloudReportServices struct {
 }
 
 var _ cloudreport.ServiceDAGs = (*cloudReportServices)(nil)
+
+// namespaceReportServices reads the service DAGs of namespace ns, whose
+// stores are given, with the restart backoff the scheduler keeps for it.
+func namespaceReportServices(ctx *Context, ns namespace.Namespace, stores *persisfile.NamespaceStores) *cloudReportServices {
+	services := &cloudReportServices{
+		dags: stores.DAGRepository, runs: stores.DAGRunRepository, history: ctx.DAGRunMgr,
+		backoff: ctx.Persistence.RestartBackoffStore, pause: ctx.Persistence.SchedulerPauseStore,
+	}
+	if ns.Name != namespace.DefaultName {
+		services.history = runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, ctx.Config,
+			runtime.WithManagerNamespace(ns))
+		services.backoff = ctx.serverStores.RestartBackoffStore.ForNamespace(ns.ID)
+	}
+	return services
+}
 
 // List returns the service DAGs by name with their state. What cannot be
 // read of the restart backoff or of a pause only leaves out when the next
@@ -81,11 +98,6 @@ func (s *cloudReportServices) List(ctx context.Context) ([]cloudreport.ServiceDA
 		out = append(out, dag)
 	}
 	return out, nil
-}
-
-// Names returns the names of the service DAGs.
-func (s *cloudReportServices) Names(ctx context.Context) ([]string, error) {
-	return s.dags.ServiceDAGNames(ctx)
 }
 
 // HistoryDir returns the directory of a service DAG's run history.

@@ -55,7 +55,7 @@ func TestHTTPRequestWithConnection(t *testing.T) {
 	home := apiConnection(t, u.Host, tokens.URL, true)
 
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(append(home.env, apiEnv...), "start", "http_request.yaml")
+	result := dagu.RunWithEnv(append(home.env, apiEnv...), inOps("start", "http_request.yaml")...)
 	result.ExpectExitCode(0)
 	// The step's output masker replaces each token; expectNoToken below
 	// shows neither remains in any file.
@@ -79,7 +79,7 @@ func TestHTTPRequestReconnectRequired(t *testing.T) {
 
 	home := apiConnection(t, "127.0.0.1:9", "https://auth.example.com/token", false)
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(home.env, "start", "http_request_pending.yaml")
+	result := dagu.RunWithEnv(home.env, inOps("start", "http_request_pending.yaml")...)
 	result.ExpectNonZeroExitCode()
 	dagu.ExpectFileContains("executed.txt", "executed")
 	expectRecorded(t, `"connection":{"name":"work-api","failure":"reconnect_required"}`, home.dir, dagu.ProjectPath("."))
@@ -95,7 +95,7 @@ func TestHTTPRequestWhileOff(t *testing.T) {
 	// The later entry overrides the switch that newHome turns on.
 	env := append(home.env, "DAGU_EXPERIMENTAL_CONNECTIONS=false")
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(env, "start", "http_request_pending.yaml")
+	result := dagu.RunWithEnv(env, inOps("start", "http_request_pending.yaml")...)
 	result.ExpectNonZeroExitCode()
 	result.ExpectStderrContains(`connection "work-api": connections are not enabled`)
 	dagu.ExpectNoFile("executed.txt")
@@ -108,7 +108,7 @@ func TestHTTPRequestReferencedURL(t *testing.T) {
 
 	home := apiConnection(t, "127.0.0.1:9", "https://auth.example.com/token", true)
 	dagu := harness.NewRunner(t)
-	result := dagu.RunWithEnv(home.env, "start", "http_request_reference.yaml")
+	result := dagu.RunWithEnv(home.env, inOps("start", "http_request_reference.yaml")...)
 	result.ExpectNonZeroExitCode()
 	dagu.ExpectFileContains("executed.txt", "executed")
 	expectRecorded(t, "the token is sent only over HTTPS to the connection's bound hosts, and http://127.0.0.1:9 is not one", home.dir, dagu.ProjectPath("."))

@@ -8,7 +8,7 @@ Conformance covers direct provider references declared on a DAG's `secrets:`
 field, build-time validation of that field, live resolution for the
 `env`, `file`, `aws`, and `connection` providers, and a retry that fails a step reading an
 output stored masked while it reuses outputs the step does not read. It does
-not cover the workspace-managed secret registry (`ref:`-style references),
+not cover the namespace secret registry (`ref:`-style references),
 which requires a running Dagu server and its secrets management API.
 
 ## Scope
@@ -24,13 +24,13 @@ provider (`provider:` plus `key:`), independent of any registry. It covers:
 
 It does not define:
 
-- The workspace secret registry, its API, or `ref:`-style entries.
+- The namespace secret registry, its API, or `ref:`-style entries.
 - Live network resolution for `gcp`, `azure`, `alibaba`, `kubernetes`, or
   `vault`. Each of these providers only accepts a server address or
-  credential file through `options.*` or workspace configuration, neither of
-  which a DAG's `secrets:` field can set dynamically (`key` and `options`
-  values are used literally and are not expanded like `with:` or `env:`
-  values). `vault` also falls back to the standard `VAULT_ADDR`,
+  credential file through `options.*` or Dagu's configuration, neither of
+  which a DAG's `secrets:` field can set dynamically (`key` and
+  `options` values are used literally and are not expanded like `with:` or
+  `env:` values). `vault` also falls back to the standard `VAULT_ADDR`,
   `VAULT_TOKEN`, and other `VAULT_*` variables when its Dagu settings are
   unset. `aws` is the exception: its client honors `AWS_ENDPOINT_URL` and
   the AWS credential environment variables directly, which lets a process
@@ -73,10 +73,12 @@ An unregistered `provider` fails with `unknown secret provider: <name>`.
 Every resolved secret value is masked wherever Dagu writes run output: the
 step's stdout/stderr log files on disk, the rendered status tree, and stored
 run status (error messages, output variables, outputs a step publishes, step
-configuration). Published outputs include values written to
-`DAGU_OUTPUT_FILE`. In stored run status, a secret that appears in escaped
-form inside JSON text, such as a value containing `"`, `\`, `<`, `>`, `&`, or
-a newline, is masked too. The mask replaces the literal value with `*******`.
+configuration, and the params and `parallel` items that a step lists for its
+child runs). The child run itself stores its params as it gets them. Published
+outputs include values written to `DAGU_OUTPUT_FILE`. In stored run status, a
+secret that appears in escaped form inside JSON text, such as a value
+containing `"`, `\`, `<`, `>`, `&`, or a newline, is masked too. The mask
+replaces the literal value with `*******`.
 
 Masking does not change the values steps exchange within a run. A later step
 of the same run reads a published output with the secret intact.
@@ -186,6 +188,10 @@ Provider-specific behavior covered here:
   malformed reference (for example, `kubernetes` requires `key` to be
   `secret-name/data-key` or for `options.secret_name` to be set).
 
+[Spec 116](116-workload-identity.md#secrets) defines `options.identity` of the
+`aws`, `gcp`, `azure`, and `vault` providers, and the identity that they read a
+secret with.
+
 ## Errors
 
 Build-time validation failures exit `dagu validate` (and `dagu start`)
@@ -219,8 +225,6 @@ steps:
 ```
 
 ```yaml
-labels:
-  - workspace=ops
 secrets:
   - name: GOOGLE_TOKEN
     provider: connection

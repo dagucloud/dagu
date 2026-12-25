@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -115,7 +116,7 @@ func NoConnectionWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 
 // NoNamespaceWorkerConditions are the conditions a run of a namespace other
 // than the default one waits under when every matching worker runs a Dagu
-// version without namespaces, or has namespaces off. The scheduler's queue and
+// version without namespaces. The scheduler's queue and
 // the coordinator write the same pair.
 func NoNamespaceWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	return []DAGRunCondition{
@@ -140,6 +141,25 @@ func NoAgentRunWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoChatWorkerConditions are the conditions a run of a DAG with a chat step
+// waits under when its matching workers run every other consumer of the DAG
+// but not chat steps, as a worker of an older release does. The scheduler's
+// queue and the coordinator write the same pair.
+func NoChatWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoChatWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoChatWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoChatWorkerConditions.
+const (
+	NoChatWorkerRunnableMessage = "The DAG-run cannot start because it has a chat step, and no healthy matching worker runs chat steps. Upgrade the matching workers."
+	NoChatWorkerReadyMessage    = "No healthy matching worker runs chat steps. Upgrade the matching workers."
+)
+
 // Messages of NoAgentRunWorkerConditions.
 const (
 	NoAgentRunWorkerRunnableMessage = "The DAG-run cannot start because it has an agent.run step, and no healthy matching worker runs agent.run. Upgrade the matching workers."
@@ -148,8 +168,8 @@ const (
 
 // Messages of NoNamespaceWorkerConditions.
 const (
-	NoNamespaceWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another namespace than the default one, and every healthy matching worker runs a Dagu version without namespaces, or has namespaces off. Upgrade the matching workers and turn namespaces on."
-	NoNamespaceWorkerReadyMessage    = "No healthy matching worker runs other namespaces' runs. Upgrade the matching workers and turn namespaces on."
+	NoNamespaceWorkerRunnableMessage = "The DAG-run cannot start because it belongs to another namespace than the default one, and every healthy matching worker runs a Dagu version without namespaces. Upgrade the matching workers."
+	NoNamespaceWorkerReadyMessage    = "No healthy matching worker runs other namespaces' runs. Upgrade the matching workers."
 )
 
 // Messages of NoConnectionWorkerConditions.
@@ -176,6 +196,44 @@ type DAGRunCondition struct {
 	Reason    string `json:"reason"`
 	Message   string `json:"message"`
 	CheckedAt string `json:"checkedAt"`
+	// WorkerSelector is set on a WorkerReady condition: the labels of the
+	// worker that the DAG-run waits for.
+	WorkerSelector map[string]string `json:"workerSelector,omitempty"`
+}
+
+// WithWorkerSelector returns conditions with selector set on the WorkerReady
+// one.
+func WithWorkerSelector(conditions []DAGRunCondition, selector map[string]string) []DAGRunCondition {
+	conditions = slices.Clone(conditions)
+	for i := range conditions {
+		if conditions[i].Type == DAGRunConditionWorkerReady {
+			conditions[i].WorkerSelector = selector
+		}
+	}
+	return conditions
+}
+
+// SameDAGRunConditions reports whether a and b tell the same, whenever each
+// was checked.
+func SameDAGRunConditions(a, b []DAGRunCondition) bool {
+	return slices.EqualFunc(a, b, func(x, y DAGRunCondition) bool {
+		return x.Type == y.Type && x.Status == y.Status && x.Reason == y.Reason && x.Message == y.Message &&
+			maps.Equal(x.WorkerSelector, y.WorkerSelector)
+	})
+}
+
+// WorkerWait returns the condition that tells why no worker can take the
+// DAG-run of st, or nil when the DAG-run does not wait for a worker.
+func (st *DAGRunStatus) WorkerWait() *DAGRunCondition {
+	if !holdsConditions(st.Status) {
+		return nil
+	}
+	for i := range st.Conditions {
+		if st.Conditions[i].Type == DAGRunConditionWorkerReady && st.Conditions[i].Status == DAGRunConditionStatusFalse {
+			return &st.Conditions[i]
+		}
+	}
+	return nil
 }
 
 // NewDAGRunCondition creates a runtime condition for a DAG-run.
@@ -306,6 +364,9 @@ type DAGRunStatus struct {
 	A2AContextID string `json:"a2aContextId,omitempty"`
 	// A2AContextKey identifies the authenticated A2A context. Later attempts keep it.
 	A2AContextKey string `json:"a2aContextKey,omitempty"`
+	// Incomplete marks an aborted run that nothing stopped: a retry left steps
+	// aborted. Error then starts with IncompleteRunError of those steps.
+	Incomplete bool `json:"incomplete,omitempty"`
 	// RetryDisabled refuses any retry of the run once it is terminal.
 	// Later attempts keep it.
 	RetryDisabled  bool   `json:"retryDisabled,omitempty"`
@@ -358,6 +419,9 @@ type DAGRunStatus struct {
 	// for a run that is not narrowed, and for a child run.
 	NodeList *NodeListRecord `json:"nodeList,omitempty"`
 
+	// Answers holds the answers to the commands sent to the run.
+	Answers []CommandAnswer `json:"answers,omitempty"`
+
 	// Ephemeral marks a run that leaves no trace: it is stored apart from the
 	// history, is not listed, emits no events, and is removed after it ends.
 	Ephemeral bool `json:"ephemeral,omitempty"`
@@ -370,6 +434,42 @@ type DAGRunStatus struct {
 	// ReusedInputs records, for each skipped step of a selected-steps run,
 	// where its carried outputs come from. The order is the DAG step order.
 	ReusedInputs []ReusedInput `json:"reusedInputs,omitempty"`
+}
+
+// CommandVerdict is what became of a command sent to a DAG-run.
+type CommandVerdict string
+
+const (
+	// CommandApplied marks a command whose effect the same status holds.
+	CommandApplied CommandVerdict = "applied"
+	// CommandRefused marks a command that changed nothing.
+	CommandRefused CommandVerdict = "refused"
+)
+
+// CommandAnswer is the answer to one command sent to a DAG-run.
+type CommandAnswer struct {
+	ID      string         `json:"id"`
+	Verdict CommandVerdict `json:"verdict"`
+	// Reason tells why the command was refused.
+	Reason string `json:"reason,omitempty"`
+	// Blocker names the later step that used the result which the command
+	// would replace.
+	Blocker string `json:"blocker,omitempty"`
+}
+
+// FailureID names the failure of a step: its execution epoch in the attempt
+// attemptID. A step that runs again gets another one.
+func FailureID(attemptID string, epoch int) string {
+	return fmt.Sprintf("%s.%d", attemptID, max(epoch, 1))
+}
+
+// FailureID returns the name of the failure of node, a step of the run, or ""
+// when the step has not failed.
+func (st *DAGRunStatus) FailureID(node *Node) string {
+	if node.Status != NodeFailed {
+		return ""
+	}
+	return FailureID(st.AttemptID, node.Epoch)
 }
 
 // NodeListRecord is what the steps with nodes of a narrowed run did with its
@@ -461,12 +561,20 @@ func (s DAGRunStatus) EffectiveClaimKey() string {
 	return s.AttemptKey
 }
 
-// NormalizeDAGRunConditions clears runtime conditions from non-queued statuses.
+// holdsConditions reports whether a DAG-run of status can wait for something
+// that its conditions tell: a queued one, and a waiting one whose resume
+// finds no worker.
+func holdsConditions(status Status) bool {
+	return status == Queued || status == Waiting
+}
+
+// NormalizeDAGRunConditions clears the runtime conditions of a DAG-run that
+// neither is queued nor waits.
 func NormalizeDAGRunConditions(status *DAGRunStatus) {
 	if status == nil {
 		return
 	}
-	if status.Status == Queued {
+	if holdsConditions(status.Status) {
 		if len(status.Conditions) > 0 {
 			status.Conditions = MergeDAGRunConditions(nil, status.Conditions...)
 		}
@@ -569,6 +677,16 @@ func (st *DAGRunStatus) ErrorText() string {
 		text = strings.Join(stepErrors, "\n")
 	}
 	return stringutil.StripANSI(text)
+}
+
+// IncompleteRunError returns the error of an incomplete run, given the names of
+// its aborted steps. It is empty when there are none.
+func IncompleteRunError(steps []string) string {
+	if len(steps) == 0 {
+		return ""
+	}
+	return "the run is incomplete, steps not completed: " + strings.Join(steps, ", ") +
+		"; to run them, retry the run, or retry a step together with its downstream steps (--downstream)"
 }
 
 // ConnectionCause returns the connections that caused a failed run: the

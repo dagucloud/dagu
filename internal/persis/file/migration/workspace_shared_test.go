@@ -227,7 +227,7 @@ func TestRunKeepsWorkspaceLogsOnLinkedDisk(t *testing.T) {
 		left func(disk string) string
 	}{
 		{name: "First", left: func(string) string { return "" }},
-		{name: "KilledBeforeTarget", left: func(disk string) string { return filepath.Join(disk, ".namespaces", "billing") }},
+		{name: "KilledBeforeTarget", left: func(disk string) string { return filepath.Join(disk, "namespaces", "billing") }},
 		{name: "LeadingNowhere", left: func(disk string) string { return filepath.Join(disk, "gone") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,7 +252,7 @@ func TestRunKeepsWorkspaceLogsOnLinkedDisk(t *testing.T) {
 			require.NoError(t, m.Run(context.Background()))
 
 			assert.FileExists(t, filepath.Join(billing, "invoices", "dag-run_1", "run.log"))
-			assert.FileExists(t, filepath.Join(disk, ".namespaces", "billing", "invoices", "dag-run_1", "run.log"),
+			assert.FileExists(t, filepath.Join(disk, "namespaces", "billing", "invoices", "dag-run_1", "run.log"),
 				"the logs stay on their disk")
 		})
 	}

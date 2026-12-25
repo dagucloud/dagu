@@ -246,6 +246,18 @@ describe('SkillPage', () => {
     ).toBeVisible();
   });
 
+  it('hides valid front matter prefixed with a UTF-8 BOM', async () => {
+    h.detail = detail({
+      content: '\uFEFF---\r\nname: pdf\r\n---\r\n# Body',
+    });
+    renderPage();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Preview' })
+    );
+    expect(await screen.findByRole('heading', { name: 'Body' })).toBeVisible();
+    expect(screen.queryByText(/name: pdf/)).not.toBeVisible();
+  });
+
   it('previews skill diagrams as code and remote images as alt text', async () => {
     renderPage();
     const editor = await screen.findByRole('textbox', { name: 'Editor' });

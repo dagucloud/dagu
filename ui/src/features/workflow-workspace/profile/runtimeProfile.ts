@@ -6,7 +6,7 @@ import { RuntimeProfileEntryKind, type components } from '@/api/v1/schema';
 type Entry = components['schemas']['RuntimeProfileEntryResponse'];
 
 /** A layer of the environment of a run, from the weakest to the strongest. */
-export type ProfileLayerKind = 'global' | 'workspace' | 'profile';
+export type ProfileLayerKind = 'global' | 'profile';
 
 export interface ProfileLayer {
   kind: ProfileLayerKind;
@@ -50,7 +50,7 @@ export function mergeProfileLayers(
   return [...merged.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-export type ProfileSelectionSource = 'workflow' | 'workspace' | 'none';
+export type ProfileSelectionSource = 'workflow' | 'namespace' | 'none';
 
 export interface ProfileSelection {
   name: string;
@@ -59,13 +59,13 @@ export interface ProfileSelection {
 
 /**
  * The profile that a run without an explicit choice uses: the default of the
- * workflow, else the default of its workspace.
+ * workflow, else the default of its namespace.
  */
 export function selectProfile(
   workflowDefault: string | undefined,
-  workspaceDefault: string | undefined
+  namespaceDefault: string | undefined
 ): ProfileSelection {
   if (workflowDefault) return { name: workflowDefault, source: 'workflow' };
-  if (workspaceDefault) return { name: workspaceDefault, source: 'workspace' };
+  if (namespaceDefault) return { name: namespaceDefault, source: 'namespace' };
   return { name: '', source: 'none' };
 }

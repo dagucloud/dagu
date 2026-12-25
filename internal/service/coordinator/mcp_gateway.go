@@ -441,8 +441,12 @@ func (h *Handler) recheckMCP(ctx context.Context, auth *mcpAuth) error {
 // or a handler that the status lacks or has not started, one that waits to
 // retry, or an action of an agent DAG, which its agent can run again. A
 // foreach body records its items on the worker alone, so a step of a body
-// runs while the foreach step that holds it runs.
+// runs while the foreach step that holds it runs. Any step can still start in
+// an attempt that no worker reported.
 func mcpStepState(dag *ir.DAG, runStatus *ir.DAGRunStatus, name string) (running, pending bool) {
+	if !reportedByWorker(runStatus) {
+		return false, true
+	}
 	pending = dag.IsAgent() && slices.ContainsFunc(dag.Steps, func(s ir.Step) bool { return s.Name == name })
 	found := false
 	nodes := append(slices.Clone(runStatus.Nodes),
@@ -554,11 +558,7 @@ func (h *Handler) authorizeMCP(ctx context.Context, id relayIdentity, connName, 
 	if err := h.awaitMCPStep(ctx, auth); err != nil {
 		return ctx, nil, mcpStatusRefusal(err)
 	}
-	owner, ok := h.connectionOwner(ctx, dag)
-	if !ok {
-		return ctx, nil, mcpRefusal(runctx.MCPConnectionForbidden, "connection %q: the DAG's workspace labels name no single valid workspace", connName)
-	}
-	conn, err := h.connectionStore.Get(ctx, connection.Key{Workspace: owner, Name: connName})
+	conn, err := h.connectionStore.Get(ctx, connection.Key{Namespace: h.connectionNamespace(ctx), Name: connName})
 	switch {
 	case pinned != "" && (errors.Is(err, connection.ErrNotFound) || err == nil && conn.ID != pinned):
 		return ctx, nil, mcpConnectionChanged(connName)

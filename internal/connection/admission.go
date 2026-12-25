@@ -11,28 +11,24 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-
-	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
 // ErrDisabled refuses a connection that a run declares while the
 // experimental_connections switch is off.
 var ErrDisabled = errors.New("connections are not enabled; set experimental_connections: true to use them")
 
-// Admit checks that a run of a DAG in workspace may use the connection
-// named name from consumers, calling servers through it as MCP servers and
-// sending its token to origins, each a URL or its scheme and host. It fails
-// with an error that names the connection when the workspace has no such
-// connection, or when Connection.Admit fails.
-//
-// An empty workspace is that of DAGs without a workspace label, whose
-// connections are in secret.GlobalWorkspace. No other workspace falls back
-// to it.
-func Admit(ctx context.Context, store Store, workspace, name string, consumers []Consumer, servers, origins []string) error {
-	key := Key{Workspace: secret.NormalizeWorkspace(workspace), Name: name}
-	conn, err := store.Get(ctx, key)
+// Admit checks that a run in namespace may use the connection named name
+// from consumers, calling servers through it as MCP servers and sending its
+// token to origins, each a URL or its scheme and host. It fails with an
+// error that names the connection when the namespace has no such connection,
+// or when Connection.Admit fails. A run in no namespace has no connection.
+func Admit(ctx context.Context, store Store, namespace, name string, consumers []Consumer, servers, origins []string) error {
+	if namespace == "" {
+		return fmt.Errorf("%w: %q", ErrNotFound, name)
+	}
+	conn, err := store.Get(ctx, Key{Namespace: namespace, Name: name})
 	if errors.Is(err, ErrNotFound) {
-		return fmt.Errorf("%w: %q in %s", ErrNotFound, name, describeWorkspace(key.Workspace))
+		return fmt.Errorf("%w: %q in namespace %q", ErrNotFound, name, namespace)
 	}
 	if err != nil {
 		return fmt.Errorf("connection %q: %w", name, err)
@@ -54,8 +50,11 @@ func Admit(ctx context.Context, store Store, workspace, name string, consumers [
 // A connection of another provider fails with ErrNotModelConnection for a
 // model consumer. A static mcp connection takes only mcp_servers: it fails
 // with ErrStaticConnection for any other consumer, or none. mcp_servers
-// takes only an mcp connection. A connection that Dagu Cloud holds serves
-// git sync and no run.
+// takes only an mcp connection. An identity connection takes only the
+// consumer identity: it fails with ErrIdentityConnection for any other
+// consumer, or none, and a connection of another provider fails with
+// ErrNotIdentityConnection for that consumer. A connection that Dagu Cloud
+// holds serves git sync and no run.
 //
 // Admit reads c's app from store only for the agent check, and reads no
 // token: a connection that is pending, needs reconnecting, or uses an
@@ -65,6 +64,13 @@ func (c *Connection) Admit(ctx context.Context, store Store, consumers []Consume
 	// Dagu Cloud hands out such a connection's tokens to git sync alone.
 	if c.Provider.CloudHeld() {
 		return fmt.Errorf("connection %q: a %s connection serves only git sync", name, c.Provider)
+	}
+	if err := c.admitIdentity(consumers); err != nil {
+		return err
+	}
+	// The consumer identity names no server and sends to no URL.
+	if c.Provider.WorkloadIdentity() {
+		return nil
 	}
 	if c.Grant == GrantStatic {
 		return c.admitStatic(consumers)
@@ -141,13 +147,6 @@ func (c *Connection) needsAgent(service string) bool {
 	}
 	p, ok := LookupPreset(c.Provider, service)
 	return ok && p.MCPURL != ""
-}
-
-func describeWorkspace(workspace string) string {
-	if workspace == secret.GlobalWorkspace {
-		return "the connections of DAGs without a workspace label"
-	}
-	return fmt.Sprintf("workspace %q", workspace)
 }
 
 func serviceNames(services []Service) string {

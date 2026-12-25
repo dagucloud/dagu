@@ -107,7 +107,6 @@ func TestPlaceRunOtherNamespace(t *testing.T) {
 	t.Parallel()
 
 	ctx := placementContext(t, true, config.ExecutionModeLocal, false)
-	ctx.Config.NamespacesEnabled = true
 	ctx.namespace = namespace.Namespace{Name: "weather"}
 
 	placement, err := placeRun(ctx, &ir.DAG{WorkerSelector: map[string]string{"gpu": "true"}}, nil, "")

@@ -1,6 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+import { useChatPanel } from '../../canvas/ChatPanelContext';
 import {
   useCallback,
   useEffect,
@@ -36,6 +37,7 @@ import {
   useOpenSubRun,
   type SubRunStackEntry,
 } from '@/features/dags/components/common/SubRunStackModal';
+import { RunError } from '@/features/dags/components/common/RunSummaryBlocks';
 import ExecutionLog from '@/features/dags/components/dag-execution/ExecutionLog';
 import { HumanTaskResumeAlert } from '@/features/dags/components/human-task/HumanTaskResumeAlert';
 import { HumanTasksTab } from '@/features/dags/components/human-task/HumanTasksTab';
@@ -220,9 +222,20 @@ function stepHasNoOutput(run: RunTabProps['run'], step: string): boolean {
 }
 
 /**
- * The outputs of one step that ran. Only a root run has the route; a sub-run
- * (and a step that no hook can ask for) shows the list of the run.
+ * The Output tab of a step of a sub-run. The API has no route for the
+ * outputs of one step of a sub-run, and the list of the run holds the
+ * outputs of other steps.
  */
+export function SubRunStepOutputs() {
+  const { ts } = useI18n();
+  return (
+    <PanelMessage tone="muted" align="start" className="p-0">
+      {ts('The outputs of a step of a sub-run are not available here.')}
+    </PanelMessage>
+  );
+}
+
+/** The outputs of one step that ran. Only a root run has the route. */
 function StepOutputsBody({
   details,
   step,
@@ -257,15 +270,7 @@ function StepOutputsBody({
     step,
     data,
   });
-  if (!readable) {
-    // The API has no route for the outputs of one step of a sub-run, and the
-    // list of the run holds the outputs of other steps.
-    return (
-      <PanelMessage tone="muted" align="start" className="p-0">
-        {ts('The outputs of a step of a sub-run are not available here.')}
-      </PanelMessage>
-    );
-  }
+  if (!readable) return <SubRunStepOutputs />;
   if (error && !data) {
     return (
       <PanelMessage tone="error" align="start" className="p-0">
@@ -356,6 +361,7 @@ function ArtifactsBody({ details, dag, step }: RunTabProps) {
 /** Human tasks and approval gates of the run, as one tab. */
 function ActionsBody({ run, details, step }: RunTabProps) {
   const { ts } = useI18n();
+  const chatPanel = useChatPanel();
   const {
     hasHumanTaskWork,
     waitingApprovalNodes,
@@ -420,13 +426,37 @@ function ActionsBody({ run, details, step }: RunTabProps) {
           onChanged={() => void run.refresh()}
         />
       )}
-      {waitingChatNodes.length > 0 && (
-        <WaitingChatSteps
-          dagRun={details}
-          bare
-          onChanged={() => void run.refresh()}
-        />
-      )}
+      {/* A chat has one place: the right column where the page has it. */}
+      {chatPanel.available &&
+        !isSubDAGRun(details) &&
+        waitingChatNodes.map((node) => (
+          <div
+            key={node.step.name}
+            className="flex items-center justify-between gap-2 text-sm"
+          >
+            <span>
+              {ts('{step} is waiting for your reply.', {
+                step: node.step.name,
+              })}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => chatPanel.open(node.step.name)}
+            >
+              {ts('Reply')}
+            </Button>
+          </div>
+        ))}
+      {(!chatPanel.available || isSubDAGRun(details)) &&
+        waitingChatNodes.length > 0 && (
+          <WaitingChatSteps
+            dagRun={details}
+            bare
+            onChanged={() => void run.refresh()}
+          />
+        )}
       {/* The actions that wait in the runs that the steps called. */}
       {waitingSubRunNodes.map((node) => (
         <WaitingSubRuns
@@ -690,6 +720,13 @@ function LogBody({ run, details, step, fileName, selectTab }: RunTabProps) {
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {/* A run that failed outside its steps has its reason here only: no
+          step names it, and the log can be empty. */}
+      {details.error && (
+        <div className="max-h-[50%] shrink-0 overflow-auto px-3 pt-2">
+          <RunError error={details.error} />
+        </div>
+      )}
       {/* The padding keeps the first row clear of the panel edges; the log
           scrolls inside this box. The facts of the run are in the run
           header. */}

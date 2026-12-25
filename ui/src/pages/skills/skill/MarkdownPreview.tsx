@@ -116,7 +116,10 @@ export default function MarkdownPreview({
             },
           }}
         >
-          {content.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, '')}
+          {content.replace(
+            /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/,
+            ''
+          )}
         </ReactMarkdown>
       </div>
     </SWRConfig>

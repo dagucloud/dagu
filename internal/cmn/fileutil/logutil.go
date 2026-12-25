@@ -266,7 +266,8 @@ func ReadLogLines(filePath string, options LogReadOptions) (*LogResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		// A tail that reaches the start of the file has counted every line.
+		// A tail that reaches the start of the file has counted every line, as
+		// has a head or a range that reaches its end.
 		result.IsEstimate = isEstimate && result.HasMore
 		return result, nil
 	}
@@ -277,7 +278,7 @@ func ReadLogLines(filePath string, options LogReadOptions) (*LogResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		result.IsEstimate = isEstimate
+		result.IsEstimate = isEstimate && result.HasMore
 		return result, nil
 	}
 
@@ -291,7 +292,7 @@ func ReadLogLines(filePath string, options LogReadOptions) (*LogResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		result.IsEstimate = isEstimate
+		result.IsEstimate = isEstimate && result.HasMore
 		return result, nil
 	}
 
@@ -304,7 +305,7 @@ func ReadLogLines(filePath string, options LogReadOptions) (*LogResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	result.IsEstimate = isEstimate
+	result.IsEstimate = isEstimate && result.HasMore
 	return result, nil
 }
 
@@ -414,40 +415,7 @@ func countLinesExact(filePath string) (int, error) {
 
 // readFirstLines reads the first n lines from a file
 func readFirstLines(filePath string, n int, totalLines int, decoder lineDecoder) (*LogResult, error) {
-	file, err := os.Open(filePath) //nolint:gosec
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		_ = file.Close()
-	}()
-
-	scanner := bufio.NewScanner(decoder.reader(file))
-	ConfigureScanner(scanner)
-	lines := make([]string, 0, n)
-	lineCount := 0
-
-	for scanner.Scan() && lineCount < n {
-		lines = append(lines, decoder.text(scanner.Bytes()))
-		lineCount++
-	}
-
-	if err := scanner.Err(); err != nil {
-		if errors.Is(err, bufio.ErrTooLong) {
-			return &LogResult{
-				Lines: []string{"Error: Line too long to read."},
-			}, nil
-		}
-		return nil, err
-	}
-
-	return &LogResult{
-		Lines:      lines,
-		LineCount:  lineCount,
-		TotalLines: totalLines,
-		HasMore:    lineCount < totalLines,
-		IsEstimate: false, // Will be set by the caller
-	}, nil
+	return readLinesRange(filePath, 1, n, totalLines, decoder)
 }
 
 // readLastLines reads the last n lines from a file. HasMore reports exactly
@@ -611,7 +579,9 @@ func readLastLinesForward(file *os.File, n int, totalLines int, decoder lineDeco
 	}, nil
 }
 
-// readLinesRange reads a range of lines from a file
+// readLinesRange reads a range of lines from a file. HasMore reports exactly
+// whether later lines exist; TotalLines is exact when it is false and
+// otherwise at least one more than the last line returned.
 func readLinesRange(filePath string, offset, limit int, totalLines int, decoder lineDecoder) (*LogResult, error) {
 	file, err := os.Open(filePath) //nolint:gosec
 	if err != nil {
@@ -625,15 +595,6 @@ func readLinesRange(filePath string, offset, limit int, totalLines int, decoder 
 	if offset < 1 {
 		offset = 1
 	}
-	if offset > totalLines {
-		return &LogResult{
-			Lines:      []string{},
-			LineCount:  0,
-			TotalLines: totalLines,
-			HasMore:    false,
-			IsEstimate: false, // Will be set by the caller
-		}, nil
-	}
 
 	scanner := bufio.NewScanner(decoder.reader(file))
 	ConfigureScanner(scanner)
@@ -646,9 +607,21 @@ func readLinesRange(filePath string, offset, limit int, totalLines int, decoder 
 	}
 
 	// Read lines from offset to offset+limit
-	for lineNum <= totalLines && len(lines) < limit && scanner.Scan() {
+	for len(lines) < limit && scanner.Scan() {
 		lines = append(lines, decoder.text(scanner.Bytes()))
 		lineNum++
+	}
+
+	// totalLines may be an underestimate, so look for a line after a full
+	// page. One that is too long to read is still there.
+	if lineNum >= offset && len(lines) == limit && (scanner.Scan() || errors.Is(scanner.Err(), bufio.ErrTooLong)) {
+		return &LogResult{
+			Lines:      lines,
+			LineCount:  len(lines),
+			TotalLines: max(totalLines, lineNum),
+			HasMore:    true,
+			IsEstimate: false, // Will be set by the caller
+		}, nil
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -661,8 +634,8 @@ func readLinesRange(filePath string, offset, limit int, totalLines int, decoder 
 	return &LogResult{
 		Lines:      lines,
 		LineCount:  len(lines),
-		TotalLines: totalLines,
-		HasMore:    offset+len(lines)-1 < totalLines,
+		TotalLines: lineNum - 1,
+		HasMore:    false,
 		IsEstimate: false, // Will be set by the caller
 	}, nil
 }

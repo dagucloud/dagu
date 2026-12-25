@@ -29,6 +29,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/proc"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,7 +45,7 @@ type namespacesHome struct {
 	dags   string
 }
 
-func newNamespacesHome(t *testing.T, switchOn bool) namespacesHome {
+func newNamespacesHome(t *testing.T) namespacesHome {
 	t.Helper()
 	home := t.TempDir()
 	dags := filepath.Join(home, "dags")
@@ -50,9 +53,6 @@ func newNamespacesHome(t *testing.T, switchOn bool) namespacesHome {
 		"  dags_dir: " + strconv.Quote(dags) + "\n" +
 		"  namespaces_dir: " + strconv.Quote(filepath.Join(dags, "namespaces")) + "\n" +
 		"  alt_dags_dir: " + strconv.Quote(filepath.Join(dags, "library")) + "\n"
-	if switchOn {
-		content += "experimental_namespaces: true\n"
-	}
 	configPath := filepath.Join(home, "config.yaml")
 	require.NoError(t, os.WriteFile(configPath, []byte(content), 0o600))
 	registry := namespaceregistry.New(filepath.Join(home, "data"))
@@ -99,7 +99,7 @@ func (h namespacesHome) write(t *testing.T, rel, content string) string {
 // directory, then the default namespace. It sets the environment and the
 // working directory, so it does not run in parallel.
 func TestAddressedNamespace(t *testing.T) {
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	weatherDir := filepath.Join(h.dags, "namespaces", "weather")
 	require.NoError(t, os.MkdirAll(filepath.Join(weatherDir, "etl"), 0o750))
 	require.NoError(t, os.MkdirAll(filepath.Join(h.dags, "namespaces", "stray"), 0o750))
@@ -152,13 +152,13 @@ func TestAddressedNamespace(t *testing.T) {
 	})
 }
 
-// TestPsEveryNamespace proves that dagu ps covers the host while namespaces are
-// on: the runs of every namespace and of the library DAGs that run in each,
-// whatever the current directory. --namespace or DAGU_NAMESPACE narrows it to
+// TestPsEveryNamespace proves that dagu ps covers the host: the runs of every
+// namespace and of the library DAGs that run in each, whatever the current
+// directory. --namespace or DAGU_NAMESPACE narrows it to
 // one namespace. It sets the environment and the working directory, so it
 // does not run in parallel.
 func TestPsEveryNamespace(t *testing.T) {
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	t.Setenv(runenv.EnvKeyNamespace, "")
 	acquire := func(namespaceName string, library bool, dagName string) {
 		t.Helper()
@@ -215,42 +215,11 @@ func TestPsEveryNamespace(t *testing.T) {
 	assert.Equal(t, "No running processes in namespace weather\n", ps("--namespace", "weather", "--dag", "nowhere"))
 }
 
-// TestNamespacesOff proves the dark rule: with namespaces off, --namespace is the
-// unknown flag it was, DAGU_NAMESPACE and the current directory change
-// nothing, and runs bind to no namespace.
-func TestNamespacesOff(t *testing.T) {
-	h := newNamespacesHome(t, false)
-	t.Setenv(runenv.EnvKeyNamespace, "nowhere")
-	t.Chdir(filepath.Join(h.dags, "namespaces", "weather"))
-
-	_, err := NewContext(h.command(t, "status", "weather"), nil)
-	require.ErrorIs(t, err, errNamespaceFlagUnknown)
-	assert.EqualError(t, err, "unknown flag: --namespace")
-
-	ctx, err := NewContext(h.command(t, "status", ""), nil)
-	require.NoError(t, err)
-	assert.Empty(t, ctx.DAGRunMgr.Namespace())
-	assert.Equal(t, h.dags, ctx.namespacePaths().DAGsDir)
-	require.NoError(t, ctx.checkDAGFile([]string{h.file(t, "namespaces/weather/forecast.yaml")}))
-
-	// A child that a parent started while namespaces were on still names the
-	// default namespace.
-	ctx, err = NewContext(h.command(t, "status", "default"), nil)
-	require.NoError(t, err)
-	assert.Empty(t, ctx.DAGRunMgr.Namespace())
-
-	// Each command keeps its own handling of a flag error.
-	_, _, err = h.runDagu(t, []*cobra.Command{Test()}, "test", "--namespace", "weather")
-	var exit *exitStatusError
-	require.ErrorAs(t, err, &exit)
-	assert.Equal(t, testExitInvalid, exit.ExitStatus())
-}
-
 // TestNamespaceCommandsAddressNoNamespace proves that DAGU_NAMESPACE naming a
 // namespace not created yet does not keep dagu namespace from creating it. It
 // sets the environment, so it does not run in parallel.
 func TestNamespaceCommandsAddressNoNamespace(t *testing.T) {
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	t.Setenv(runenv.EnvKeyNamespace, "ops")
 
 	for _, args := range [][]string{{"namespace", "create", "ops"}, {"namespace", "list"}} {
@@ -263,11 +232,11 @@ func TestNamespaceCommandsAddressNoNamespace(t *testing.T) {
 }
 
 // TestLegacyNamespaceNames proves that --project, DAGU_PROJECT, and dagu
-// project keep their meaning while namespaces are on, each with a warning,
-// and that --project beside --namespace is refused. It sets the
-// environment, so it does not run in parallel.
+// project keep their meaning, each with a warning, and that --project beside
+// --namespace is refused. It sets the environment, so it does not run in
+// parallel.
 func TestLegacyNamespaceNames(t *testing.T) {
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	legacyFlag := func(t *testing.T, value string) *cobra.Command {
 		t.Helper()
 		command := h.command(t, "status", "")
@@ -313,28 +282,11 @@ func TestLegacyNamespaceNames(t *testing.T) {
 	}
 }
 
-// TestLegacyNamespaceFlagOff proves that --project stays the unknown flag it
-// was while namespaces are off, except for the default namespace.
-func TestLegacyNamespaceFlagOff(t *testing.T) {
-	t.Parallel()
-	h := newNamespacesHome(t, false)
-	command := h.command(t, "status", "")
-	require.NoError(t, command.Flags().Set(legacyNamespaceFlag.name, "weather"))
-	_, err := NewContext(command, nil)
-	require.ErrorIs(t, err, errLegacyNamespaceFlagUnknown)
-	assert.EqualError(t, err, "unknown flag: --project")
-
-	command = h.command(t, "status", "")
-	require.NoError(t, command.Flags().Set(legacyNamespaceFlag.name, "default"))
-	_, err = NewContext(command, nil)
-	require.NoError(t, err)
-}
-
 // TestNamespaceEnqueue proves that a run queued in a namespace other than the
 // default one waits in that namespace's queue and not in the default one's.
 func TestNamespaceEnqueue(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	h.file(t, "namespaces/weather/forecast.yaml")
 
 	_, _, err := h.runDagu(t, []*cobra.Command{Enqueue()}, "enqueue", "--namespace", "weather", "forecast")
@@ -348,23 +300,26 @@ func TestNamespaceEnqueue(t *testing.T) {
 	}
 }
 
-func TestNamespaceFlagHidden(t *testing.T) {
+// Commands that address a namespace take --namespace and list it in usage.
+func TestNamespaceFlag(t *testing.T) {
 	t.Parallel()
 
-	for _, command := range []*cobra.Command{Start(), Status(), Test(), Validate(), Server()} {
-		flag := command.Flags().Lookup(namespaceFlag.name)
-		require.NotNil(t, flag, command.Name())
-		assert.True(t, flag.Hidden, command.Name())
-		assert.NotContains(t, command.UsageString(), "--"+namespaceFlag.name, command.Name())
+	for _, command := range []*cobra.Command{Start(), Status(), Test(), Validate()} {
+		require.NotNil(t, command.Flags().Lookup(namespaceFlag.name), command.Name())
+		assert.Contains(t, command.UsageString(), "--"+namespaceFlag.name, command.Name())
 	}
 }
 
+// TestNamespaceFlagRefusedByServices checks that a command serving every
+// namespace refuses --namespace and leaves it out of its help.
 func TestNamespaceFlagRefusedByServices(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 
 	for _, name := range []string{"server", "scheduler", "coordinator", "start-all", "worker"} {
-		_, err := NewContext(h.command(t, name, "weather"), nil)
+		command := h.command(t, name, "weather")
+		assert.NotContains(t, command.UsageString(), "--"+namespaceFlag.name, name)
+		_, err := NewContext(command, nil)
 		require.ErrorContains(t, err, "serves every namespace", name)
 	}
 }
@@ -374,7 +329,7 @@ func TestNamespaceFlagRefusedByServices(t *testing.T) {
 // library or in no namespace's DAG directory runs in the addressed namespace.
 func TestCheckDAGFile(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	ctx, err := NewContext(h.command(t, "start", "weather"), nil)
 	require.NoError(t, err)
 
@@ -453,7 +408,7 @@ func (h namespacesHome) block(t *testing.T, paths ...string) {
 // label.
 func TestNamespaceBlockedDAGArgument(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	path := h.blockedDAG(t, "typo")
 
 	for _, args := range [][]string{
@@ -483,7 +438,7 @@ func TestNamespaceBlockedDAGArgument(t *testing.T) {
 // which it reads only the DAG name.
 func TestNamespaceBlockedDAGReplay(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	path := h.labelledDAG(t, "typo")
 	_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id=saved", "typo")
 	require.NoError(t, err)
@@ -501,7 +456,7 @@ func TestNamespaceBlockedDAGReplay(t *testing.T) {
 // one that does not load, and the error names the label.
 func TestNamespaceBlockedDAGFiles(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	tested, untested := h.labelledDAG(t, "typo"), h.labelledDAG(t, "untested")
 	h.block(t, tested, untested)
 	require.NoError(t, os.WriteFile(filepath.Join(h.dags, "typo.test.yaml"), []byte("cases:\n  - name: runs\n    expect:\n      status: succeeded\n"), 0o600))
@@ -541,7 +496,7 @@ func TestNamespaceBlockedDAGFiles(t *testing.T) {
 // namespace's, and a test file given by path runs in its own namespace.
 func TestNamespaceTestFiles(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	own := h.file(t, "ops/cleanup.test.yaml")
 	weather := h.file(t, "namespaces/weather/forecast.test.yaml")
 	h.file(t, "library/abc.test.yaml")
@@ -574,10 +529,10 @@ func TestNamespaceTestFiles(t *testing.T) {
 // A DAG name that the addressed namespace lacks fails every command that
 // resolves it, naming the other namespaces that have a DAG of that name, as
 // the API's 404 does, and the --namespace to use. A library DAG's name says
-// to give its file. A name nothing has fails as it did.
+// to give its file. A name nothing has is reported as no workflow's.
 func TestNamespaceDAGNameElsewhere(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	h.file(t, "namespaces/weather/forecast.yaml")
 	h.file(t, "namespaces/weather/report.yaml")
 	h.file(t, "namespaces/intraday/report.yaml")
@@ -611,8 +566,12 @@ func TestNamespaceDAGNameElsewhere(t *testing.T) {
 	for _, name := range []string{"nowhere", "base", "daily", "README"} {
 		err := run("start", name)
 		assert.NotContains(t, err.Error(), "not found in namespace", name)
-		assert.ErrorContains(t, err, name+".yaml")
+		assert.ErrorContains(t, err, "no workflow named "+name+" exists in "+h.dags)
 	}
+	// The command that lists the workflows addresses the same namespace.
+	assert.EqualError(t, run("start", "--namespace", "weather", "nowhere"),
+		"no workflow named nowhere exists in "+filepath.Join(h.dags, "namespaces", "weather")+
+			`. Run "dagu ls --namespace weather" to list workflows`)
 }
 
 // dagu validate reports a dag.run target given by the path of another
@@ -622,7 +581,7 @@ func TestNamespaceDAGNameElsewhere(t *testing.T) {
 // and a path to nothing stay unreported, as before.
 func TestValidateChildInOtherNamespace(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	forecast := h.file(t, "namespaces/weather/forecast.yaml")
 	h.file(t, "namespaces/weather/README")
 	dir := filepath.Join(h.dags, "namespaces", "intraday")
@@ -676,7 +635,7 @@ func TestValidateChildInOtherNamespace(t *testing.T) {
 // with that base config, so a step type it defines resolves.
 func TestNamespaceBaseConfigNotSelected(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	intraday := filepath.Join(h.dags, "namespaces", "intraday")
 	forecast := filepath.Join(intraday, "forecast.yaml")
 	require.NoError(t, os.WriteFile(forecast, []byte("steps:\n  - type: greet\n"), 0o600))
@@ -712,42 +671,51 @@ func (h namespacesHome) runDagu(t *testing.T, commands []*cobra.Command, args ..
 	return out.String(), errOut.String(), err
 }
 
-// TestNamespaceCommandOff proves the dark rule for dagu namespace: with namespaces
-// off, the root help does not list it, and running it prints what an
-// unknown command prints.
-// It replaces how help ends the process, so it does not run in parallel.
-func TestNamespaceCommandOff(t *testing.T) {
-	h := newNamespacesHome(t, false)
-	exitCode := 0
-	exitNamespaceHelp = func(code int) { exitCode = code }
-	t.Cleanup(func() { exitNamespaceHelp = os.Exit })
+// The sync commands only know the default namespace's git sync, so one that
+// addresses another namespace fails before it reads or writes a DAG file.
+func TestNamespaceSync(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t)
+	remote := t.TempDir()
+	repo, err := git.PlainInitWithOptions(remote, &git.PlainInitOptions{
+		InitOptions: git.InitOptions{DefaultBranch: plumbing.NewBranchReferenceName("main")},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(remote, "daily.yaml"), []byte("steps:\n  - run: echo ok\n"), 0o600))
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+	_, err = worktree.Add("daily.yaml")
+	require.NoError(t, err)
+	_, err = worktree.Commit("add daily", &git.CommitOptions{Author: &object.Signature{Name: "test", Email: "test@example.com"}})
+	require.NoError(t, err)
+	content, err := os.ReadFile(h.config)
+	require.NoError(t, err)
+	content = append(content, "git_sync:\n  enabled: true\n  branch: main\n  repository: "+strconv.Quote(remote)+"\n  auth:\n    type: token\n    token: unused\n"...)
+	require.NoError(t, os.WriteFile(h.config, content, 0o600))
 
-	_, before, beforeErr := h.runDagu(t, []*cobra.Command{Version()}, "namespace", "list")
-	require.Error(t, beforeErr)
-	require.Contains(t, before, `unknown command "namespace" for "dagu"`)
-	for _, args := range [][]string{{"namespace"}, {"namespace", "list"}, {"namespace", "create", "ops"}, {"namespace", "delete", "weather"}} {
-		_, stderr, err := h.runDagu(t, []*cobra.Command{Version(), Namespace()}, args...)
-		require.EqualError(t, err, beforeErr.Error(), args)
-		assert.Equal(t, before, stderr, args)
+	for _, args := range [][]string{
+		{"status"},
+		{"pull"},
+		{"publish", "--all"},
+		{"discard", "daily", "--yes"},
+		{"forget", "daily", "--yes"},
+		{"cleanup", "--yes"},
+		{"delete", "daily", "--yes"},
+		{"mv", "daily", "nightly", "--yes"},
+	} {
+		_, _, err := h.runDagu(t, []*cobra.Command{Sync()}, append(append([]string{"sync"}, args...), "--namespace=weather")...)
+		assert.ErrorContains(t, err, `works on the default namespace only, and this command addresses "weather"`, args[0])
 	}
-	for _, args := range [][]string{{"namespace", "--help"}, {"namespace", "create", "--help"}} {
-		exitCode = 0
-		stdout, stderr, _ := h.runDagu(t, []*cobra.Command{Version(), Namespace()}, args...)
-		assert.Equal(t, 1, exitCode, args)
-		assert.Equal(t, before, stderr, args)
-		assert.Empty(t, stdout, args)
-	}
+	assert.NoFileExists(t, filepath.Join(h.dags, "daily.yaml"))
 
-	root := &cobra.Command{Use: "dagu"}
-	root.AddCommand(Version(), Namespace())
-	assert.NotContains(t, root.UsageString(), namespaceCommandName)
-	assert.NoDirExists(t, filepath.Join(h.dags, "namespaces", "ops"))
-	assert.DirExists(t, filepath.Join(h.dags, "namespaces", "weather"))
+	_, _, err = h.runDagu(t, []*cobra.Command{Sync()}, "sync", "pull", "--namespace=default")
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(h.dags, "daily.yaml"))
 }
 
 func TestNamespaceCommands(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	commands := []*cobra.Command{Namespace()}
 
 	stdout, _, err := h.runDagu(t, commands, "namespace", "create", "ops")
@@ -796,7 +764,7 @@ func TestNamespaceCommands(t *testing.T) {
 // deletes, as the OS user who ran the command.
 func TestNamespaceDeleteAuditsAccounts(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	ctx, err := NewContext(h.command(t, "namespace", ""), nil)
 	require.NoError(t, err)
 	weather, err := namespaceregistry.New(ctx.Config.Paths.DataDir).Get(ctx, "weather")
@@ -833,7 +801,7 @@ func TestNamespaceDeleteAuditsAccounts(t *testing.T) {
 // directory in its place.
 func TestNamespaceListInPlaceNamespace(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	file := h.file(t, "invoices.yaml")
 	real, err := filepath.EvalSymlinks(file)
 	require.NoError(t, err)
@@ -859,9 +827,8 @@ func TestNamespaceListInPlaceNamespace(t *testing.T) {
 }
 
 // TestStartGivesStepsTheNamespace proves Spec 102 "Steps": each step of a run
-// gets DAGU_NAMESPACE set to the run's namespace while namespaces are on, and
-// none while they are off. It sets the environment, so it does not run in
-// parallel.
+// gets DAGU_NAMESPACE set to the run's namespace, the default one included. It
+// sets the environment, so it does not run in parallel.
 func TestStartGivesStepsTheNamespace(t *testing.T) {
 	t.Setenv(runenv.EnvKeyNamespace, "")
 	out := t.TempDir()
@@ -885,7 +852,7 @@ func TestStartGivesStepsTheNamespace(t *testing.T) {
 		return string(data)
 	}
 
-	on := newNamespacesHome(t, true)
+	on := newNamespacesHome(t)
 	forecast := writeDAG(t, on, "namespaces/weather/forecast.yaml")
 	cleanup := writeDAG(t, on, "cleanup.yaml")
 	_, stderr, err := on.runDagu(t, []*cobra.Command{Start()}, "start", "--namespace", "weather", "forecast")
@@ -910,21 +877,15 @@ func TestStartGivesStepsTheNamespace(t *testing.T) {
 	_, stderr, err = on.runDagu(t, []*cobra.Command{Start()}, "start", "cleanup")
 	require.NoError(t, err, stderr)
 	assert.Equal(t, "default", readOut(t, cleanup))
-
-	off := newNamespacesHome(t, false)
-	cleanup = writeDAG(t, off, "cleanup.yaml")
-	_, stderr, err = off.runDagu(t, []*cobra.Command{Start()}, "start", "cleanup")
-	require.NoError(t, err, stderr)
-	assert.Empty(t, readOut(t, cleanup))
 }
 
 // TestStartGivesStepsTheNamespaceWiki proves Spec 102 "Steps": a step gets
 // DAG_WIKI_DIR in the wiki of its run's namespace. A namespace that migration
 // made from a workspace has its wiki in the workspace's folder of the
 // default wiki directory until its own wiki directory exists. A step of
-// the default namespace, and any step while namespaces are off, gets the
-// directory it got before namespaces, under the folder its workspace label
-// names. It sets the environment, so it does not run in parallel.
+// the default namespace gets the directory it got before namespaces, under the
+// folder its workspace label names. It sets the environment, so it does
+// not run in parallel.
 func TestStartGivesStepsTheNamespaceWiki(t *testing.T) {
 	t.Setenv(runenv.EnvKeyNamespace, "")
 	out := t.TempDir()
@@ -959,7 +920,7 @@ func TestStartGivesStepsTheNamespaceWiki(t *testing.T) {
 	}
 	const labelled = "labels: [workspace=ops]\n"
 
-	on := newNamespacesHome(t, true)
+	on := newNamespacesHome(t)
 	forecast := writeDAG(t, on, "namespaces/weather/forecast.yaml", "")
 	cleanup := writeDAG(t, on, "cleanup.yaml", labelled)
 	// Migration leaves the workspace's files in place, with their labels.
@@ -978,10 +939,6 @@ func TestStartGivesStepsTheNamespaceWiki(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(onPaths.NamespacesDir, "billing", "wiki"), 0o750))
 	assert.Equal(t, filepath.Join(onPaths.NamespacesDir, "billing", "wiki", "invoices"),
 		wikiDirOf(t, on, invoices, "--namespace", "billing", invoicesFile))
-
-	off := newNamespacesHome(t, false)
-	cleanup = writeDAG(t, off, "cleanup.yaml", labelled)
-	assert.Equal(t, filepath.Join(paths(t, off).WikiDir, "ops", "cleanup"), wikiDirOf(t, off, cleanup, "cleanup"))
 }
 
 // A run sent to a worker carries the namespace the command addresses, so the
@@ -989,7 +946,7 @@ func TestStartGivesStepsTheNamespaceWiki(t *testing.T) {
 // default namespace's runs carry no namespace, as they did before namespaces.
 func TestNamespaceDispatch(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	stop := errors.New("stop after dispatch")
 	defaultBase := "env:\n  - FROM_DEFAULT_BASE: \"1\"\n"
 	require.NoError(t, os.WriteFile(filepath.Join(h.home, "base.yaml"), []byte(defaultBase), 0o600))
@@ -1014,12 +971,45 @@ func TestNamespaceDispatch(t *testing.T) {
 	}
 }
 
+// dagu config prints the paths of the namespace it addresses beside the
+// server's: a namespace's base config, DAG and wiki directories, and run
+// state are its own, not the default namespace's.
+func TestConfigPrintsAddressedNamespace(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t)
+
+	stdout, _, err := h.runDagu(t, []*cobra.Command{Config()}, "config", "--namespace", "weather")
+	require.NoError(t, err)
+
+	got := make(map[string]string)
+	for line := range strings.SplitSeq(stdout, "\n") {
+		// A label has no colon, so the first one ends it.
+		if label, value, ok := strings.Cut(line, ":"); ok {
+			got[label] = strings.TrimSpace(value)
+		}
+	}
+	weather := filepath.Join(h.dags, "namespaces", "weather")
+	state := filepath.Join(h.home, "data", "namespaces", "weather")
+	for label, want := range map[string]string{
+		"Namespace":            "weather",
+		"Base config":          filepath.Join(weather, "base.yaml"),
+		"DAGs directory":       weather,
+		"Namespaces directory": filepath.Join(h.dags, "namespaces"),
+		"Library":              filepath.Join(h.dags, "library"),
+		"Wiki directory":       filepath.Join(weather, "wiki"),
+		"DAG runs":             filepath.Join(state, "runs"),
+		"Log directory":        filepath.Join(state, "logs"),
+	} {
+		assert.Equal(t, want, got[label], "%s; output:\n%s", label, stdout)
+	}
+}
+
 // A retry, a restart, or a start from a past run refreshes SMTP from the
 // base config of the run's namespace: base.yaml in a namespace's DAG directory,
 // and paths.base_config only in the default namespace.
 func TestRestoreRunDAGUsesNamespaceBaseConfig(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	for path, host := range map[string]string{
 		filepath.Join(h.home, "base.yaml"):                          "server.example",
 		filepath.Join(h.dags, "namespaces", "weather", "base.yaml"): "weather.example",
@@ -1048,7 +1038,7 @@ func TestRestoreRunDAGUsesNamespaceBaseConfig(t *testing.T) {
 // DAG counts the runs of every namespace.
 func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	h.file(t, "namespaces/weather/forecast.yaml")
 	shared := h.file(t, "library/shared.yaml")
 	namespaceID := func(name string) string {
@@ -1087,7 +1077,7 @@ func TestRmDefinitionWithActiveDistributedRun(t *testing.T) {
 // validating the namespace's directory does not read them as DAGs.
 func TestNamespaceValidateSkipsPublishingFolder(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	f, err := os.OpenFile(h.config, os.O_APPEND|os.O_WRONLY, 0o600)
 	require.NoError(t, err)
 	_, err = f.WriteString("dag_discovery:\n  recursive: true\n")
@@ -1114,7 +1104,7 @@ func TestNamespaceValidateSkipsPublishingFolder(t *testing.T) {
 // validating them for another namespace still resolves there.
 func TestNamespaceValidatePublishingResolvesDefaultDAGs(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	h.write(t, "work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
 	h.write(t, "namespaces/weather/work.yaml", "steps:\n  - run: echo ok\n")
 	agent := h.write(t, "a2a/agent.yaml", "dag: work\ntext_param: PROMPT\n")
@@ -1128,7 +1118,7 @@ func TestNamespaceValidatePublishingResolvesDefaultDAGs(t *testing.T) {
 // the command addresses. One that names a library DAG is invalid.
 func TestNamespaceValidatePublishingFolder(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	h.write(t, "work.yaml", "steps:\n  - run: echo ok\n")
 	h.write(t, "namespaces/weather/work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
 	library, err := filepath.EvalSymlinks(h.file(t, "library/shared.yaml"))
@@ -1158,7 +1148,7 @@ func TestNamespaceValidatePublishingFolder(t *testing.T) {
 // shell that changed into the folder.
 func TestNamespaceValidateLinkedPublishingFolder(t *testing.T) {
 	t.Parallel()
-	h := newNamespacesHome(t, true)
+	h := newNamespacesHome(t)
 	h.write(t, "namespaces/weather/work.yaml", "params:\n  - PROMPT: hi\nsteps:\n  - run: echo ok\n")
 	target := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(target, "agent.yaml"), []byte("dag: work\ntext_param: PROMPT\n"), 0o600))

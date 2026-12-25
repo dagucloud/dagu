@@ -52,7 +52,7 @@ func (a *API) SubmitBackfill(ctx context.Context, request api.SubmitBackfillRequ
 	if err != nil {
 		return nil, err
 	}
-	profile, err := a.backfillProfile(ctx, request.FileName, dag, valueOf(request.Body.Profile))
+	profile, err := a.backfillProfile(ctx, request.FileName, valueOf(request.Body.Profile))
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (a *API) SubmitBackfill(ctx context.Context, request api.SubmitBackfillRequ
 	result, err := a.backfillService(store).Submit(ctx, backfill.SubmitRequest{
 		Plan:     planReq,
 		Options:  options,
-		DAGFile:  dag.Location,
+		DAGFile:  dag.SubjectFile(),
 		Actor:    triggerActorFromContext(ctx),
 		DryRun:   dryRun,
 		Revision: valueOf(body.Revision),
@@ -114,7 +114,7 @@ func (a *API) ListDAGSlots(ctx context.Context, request api.ListDAGSlotsRequestO
 	}
 	// The slot list names no profile. It shows the slots the scheduler
 	// would run, under the DAG's default profile.
-	sched.Profile, err = a.defaultRunProfileName(ctx, request.FileName, dagWorkspaceName(dag))
+	sched.Profile, err = a.defaultRunProfileName(ctx, request.FileName)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +297,7 @@ func (a *API) slotSchedule(ctx context.Context, fileName string, dag *ir.DAG) (b
 	var profile string
 	if slices.ContainsFunc(dag.Schedule, func(s ir.Schedule) bool { return s.Profile != "" }) {
 		var err error
-		if profile, err = a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag)); err != nil {
+		if profile, err = a.defaultRunProfileName(ctx, fileName); err != nil {
 			return backfill.SlotSchedule{}, err
 		}
 	}
@@ -621,9 +621,9 @@ func (a *API) ResumeBackfill(ctx context.Context, request api.ResumeBackfillRequ
 // single run. A requested profile needs an administrator when it is
 // protected. An empty request is the DAG's saved default, the profile the
 // scheduler uses, which needs none.
-func (a *API) backfillProfile(ctx context.Context, fileName string, dag *ir.DAG, requested string) (string, error) {
+func (a *API) backfillProfile(ctx context.Context, fileName string, requested string) (string, error) {
 	if strings.TrimSpace(requested) == "" {
-		return a.defaultRunProfileName(ctx, fileName, dagWorkspaceName(dag))
+		return a.defaultRunProfileName(ctx, fileName)
 	}
 	return a.ensureRunnableRuntimeProfile(ctx, requested)
 }

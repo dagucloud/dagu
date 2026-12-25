@@ -105,17 +105,16 @@ func SetupCoordinator(t *testing.T, opts ...HelperOption) *Coordinator {
 	require.NoError(t, err)
 	cfg.ConnectionTokens = tokens
 	cfg.ConnectionsEnabled = helper.Config.ConnectionsEnabled
+	cfg.IdentitySigner = serverStores.IdentitySigner(helper.DAGRunRepository)
 	cfg.WorkerNodeStore, err = store.NewWorkerNodeStore(helper.Backend.Collection(persis.CollectionWorkerNodes), helper.WorkerHeartbeatStore)
 	require.NoError(t, err)
 	cfg.DispatchTaskStore = helper.DispatchTaskStore
 	cfg.WorkerHeartbeatStore = helper.WorkerHeartbeatStore
 	cfg.DAGRunLeaseStore = helper.DAGRunLeaseStore
 	cfg.ActiveDistributedRunStore = helper.ActiveDistributedRunStore
-	if helper.Config.NamespacesEnabled {
-		// A coordinator with namespaces on serves every namespace, as the
-		// command's does; this one has no namespace other than the default.
-		cfg.Namespaces = defaultNamespaceOnly{}
-	}
+	// A coordinator serves every namespace, as the command's does; this one
+	// has no namespace other than the default.
+	cfg.Namespaces = defaultNamespaceOnly{}
 
 	coord := &Coordinator{
 		Helper:        helper,
@@ -285,9 +284,10 @@ func (c *Coordinator) Handler() *coordinator.Handler {
 	return c.handler
 }
 
-// LogDir returns the log directory path for verifying log persistence
+// LogDir returns the log directory path for verifying log persistence: the
+// default namespace's, where the coordinator writes the logs of its runs.
 func (c *Coordinator) LogDir() string {
-	return c.Config.Paths.LogDir
+	return c.NamespacePaths.LogDir
 }
 
 // WithCoordinatorConfig creates a coordinator configuration option

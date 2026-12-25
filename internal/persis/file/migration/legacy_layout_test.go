@@ -76,7 +76,7 @@ func TestRunRenamesLegacyLayout(t *testing.T) {
 			assert.FileExists(t, filepath.Join(dataDir, "namespaces", "ops", "namespace.json"))
 			assert.FileExists(t, filepath.Join(dataDir, "namespaces", "default", "runs", "a", "f"))
 			assert.FileExists(t, filepath.Join(dataDir, "namespaces-removing", "id1"))
-			assert.FileExists(t, filepath.Join(logDir, ".namespaces", "ops", "namespace.json"))
+			assert.FileExists(t, filepath.Join(logDir, "namespaces", "ops", "namespace.json"))
 			for _, legacy := range []string{
 				filepath.Join(dataDir, "projects.json"),
 				filepath.Join(dataDir, "projects"),

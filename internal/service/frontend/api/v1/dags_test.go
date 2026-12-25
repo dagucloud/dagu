@@ -25,16 +25,13 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
-	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/store"
 	persistestutil "github.com/dagucloud/dagu/v2/internal/persis/testutil"
-	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/scheduler"
 	"github.com/dagucloud/dagu/v2/internal/test"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1555,57 +1552,6 @@ steps:
 	}, dagRunEventuallyTimeout(5*time.Second), 50*time.Millisecond)
 }
 
-func TestExternalDAGFileSymlinkAPI(t *testing.T) {
-	t.Parallel()
-	server := test.SetupServer(t, test.WithConfigMutator(func(cfg *config.Config) {
-		cfg.DAGDiscovery.Symlinks = true
-	}))
-
-	targetDir := t.TempDir()
-	targetPath := filepath.Join(targetDir, "resolved-target-name-that-is-not-the-entry.yaml")
-	dagSpec := fmt.Sprintf(`
-steps:
-  - %s
-`, test.ShellQuote("exit 0"))
-	require.NoError(t, os.WriteFile(targetPath, []byte(dagSpec), 0600))
-	if err := os.Symlink(targetPath, filepath.Join(server.Config.Paths.DAGsDir, "external-link.yaml")); err != nil {
-		t.Skipf("symlink creation is unavailable: %v", err)
-	}
-
-	resp := server.Client().Get("/api/v1/dags?name=external-link").
-		ExpectStatus(http.StatusOK).Send(t)
-	var listBody api.ListDAGs200JSONResponse
-	resp.Unmarshal(t, &listBody)
-	require.Len(t, listBody.Dags, 1)
-	assert.Equal(t, "external-link", listBody.Dags[0].Dag.Name)
-
-	resp = server.Client().Get("/api/v1/dags/external-link").
-		ExpectStatus(http.StatusOK).Send(t)
-	var details api.GetDAGDetails200JSONResponse
-	resp.Unmarshal(t, &details)
-	require.NotNil(t, details.Dag)
-	assert.Equal(t, "external-link", details.Dag.Name)
-
-	resp = server.Client().Post(
-		"/api/v1/dags/external-link/enqueue",
-		api.EnqueueDAGDAGRunJSONRequestBody{},
-	).ExpectStatus(http.StatusOK).Send(t)
-	var enqueueBody api.EnqueueDAGDAGRun200JSONResponse
-	resp.Unmarshal(t, &enqueueBody)
-	require.NotEmpty(t, enqueueBody.DagRunId)
-
-	resp = server.Client().Put("/api/v1/dags/external-link/spec", api.UpdateDAGSpecJSONRequestBody{
-		Spec: dagSpec,
-	}).ExpectStatus(http.StatusForbidden).Send(t)
-	var errorBody api.Error
-	resp.Unmarshal(t, &errorBody)
-	assert.Equal(t, api.ErrorCodeForbidden, errorBody.Code)
-	assert.Contains(t, errorBody.Message, "external file symlink")
-
-	server.Client().Delete("/api/v1/dags/external-link").
-		ExpectStatus(http.StatusForbidden).Send(t)
-}
-
 type stubSchedulerStateStore struct {
 	state *schedulerstate.State
 }
@@ -2361,43 +2307,6 @@ func TestUpdateDAGSuspensionState_RecordsPeriodBeforeResume(t *testing.T) {
 	assert.False(t, ended[0].To.Before(retried), "the period ends at %s, before the retry", ended[0].To)
 }
 
-func TestLegacySuspensionViaAPI(t *testing.T) {
-	t.Parallel()
-	helper := test.Setup(t, test.WithStatusPersistence())
-	dag := helper.DAG(t, "name: legacy-suspended\nsteps: []\n")
-	legacy := helper.Config.Paths.SuspendFlagsDirLegacy
-	require.NoError(t, os.MkdirAll(legacy, 0o750))
-	flag := filepath.Join(legacy, dag.FileName()+".suspend")
-	require.NoError(t, os.WriteFile(flag, nil, 0o600))
-	apiImpl := localapi.New(
-		helper.DAGRepository, helper.DAGRunRepository, helper.QueueStore,
-		helper.ProcRepository, helper.DAGRunMgr, helper.Config,
-		nil, helper.ServiceRegistry, nil, nil,
-	)
-	ctx := context.Background()
-	for _, suspended := range []bool{true, false} {
-		if !suspended {
-			resp, err := apiImpl.UpdateDAGSuspensionState(ctx, api.UpdateDAGSuspensionStateRequestObject{
-				FileName: dag.FileName(),
-				Body:     &api.UpdateDAGSuspensionStateJSONRequestBody{Suspend: false},
-			})
-			require.NoError(t, err)
-			require.IsType(t, api.UpdateDAGSuspensionState200Response{}, resp)
-		}
-		resp, err := apiImpl.ListDAGs(ctx, api.ListDAGsRequestObject{})
-		require.NoError(t, err)
-		list, ok := resp.(*api.ListDAGs200JSONResponse)
-		require.True(t, ok)
-		require.Len(t, list.Dags, 1)
-		assert.Equal(t, suspended, list.Dags[0].Suspended)
-	}
-	require.NoFileExists(t, flag)
-	require.NoError(t, helper.DAGRepository.MigrateSuspensionState(ctx))
-	suspended, err := helper.DAGRepository.IsSuspended(ctx, dag.FileName())
-	require.NoError(t, err)
-	assert.False(t, suspended)
-}
-
 func TestGetDAGDetails_EditorHintsIncludeInheritedLegacyDefinitions(t *testing.T) {
 	t.Parallel()
 
@@ -2751,61 +2660,6 @@ func TestGetDAGDetails_NonExistent_Returns404(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, 404, apiErr.HTTPStatus)
 	require.Equal(t, api.ErrorCodeNotFound, apiErr.Code)
-}
-
-func TestGetDAGsListDataIncludingAltDirs(t *testing.T) {
-	t.Parallel()
-	t.Run("lists DAGs from both directories with query filters applied to the combined set", func(t *testing.T) {
-		baseDir := t.TempDir()
-		altDir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(altDir, "alt-dag.yaml"), []byte("name: alt-dag\nsteps: []\n"), 0600))
-		require.NoError(t, os.WriteFile(filepath.Join(baseDir, "main-dag.yaml"), []byte("name: main-dag\nsteps: []\n"), 0600))
-
-		cfg := &config.Config{}
-		cfg.Paths.DAGsDir = baseDir
-		cfg.Paths.AltDAGsDir = altDir
-		cfg.Core.SkipExamples = true
-
-		repo, err := persisfile.NewDAGRepository(cfg, persisfile.WithDAGSearchPaths([]string{altDir}))
-		require.NoError(t, err)
-		apiImpl := localapi.New(repo, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
-
-		raw, err := apiImpl.GetDAGsListDataIncludingAltDirs(context.Background(), "")
-		require.NoError(t, err)
-		resp, ok := raw.(api.ListDAGs200JSONResponse)
-		require.True(t, ok)
-		var names []string
-		for _, dag := range resp.Dags {
-			names = append(names, dag.FileName)
-		}
-		require.ElementsMatch(t, []string{"alt-dag", "main-dag"}, names)
-
-		rawFiltered, err := apiImpl.GetDAGsListDataIncludingAltDirs(context.Background(), "name=alt-dag")
-		require.NoError(t, err)
-		filtered, ok := rawFiltered.(api.ListDAGs200JSONResponse)
-		require.True(t, ok)
-		var filteredNames []string
-		for _, dag := range filtered.Dags {
-			filteredNames = append(filteredNames, dag.FileName)
-		}
-		require.Equal(t, []string{"alt-dag"}, filteredNames)
-	})
-
-	t.Run("matches regular listing when no alternate directory is configured", func(t *testing.T) {
-		cfg := &config.Config{}
-		cfg.Paths.DAGsDir = t.TempDir()
-		cfg.Core.SkipExamples = true
-
-		repo, err := persisfile.NewDAGRepository(cfg)
-		require.NoError(t, err)
-		apiImpl := localapi.New(repo, nil, nil, nil, runtime.Manager{}, cfg, nil, nil, prometheus.NewRegistry(), nil)
-
-		raw, err := apiImpl.GetDAGsListDataIncludingAltDirs(context.Background(), "")
-		require.NoError(t, err)
-		resp, ok := raw.(api.ListDAGs200JSONResponse)
-		require.True(t, ok)
-		require.Empty(t, resp.Dags)
-	})
 }
 
 func TestGetDAGDetailsAndSpecIncludeNextRun(t *testing.T) {

@@ -119,14 +119,14 @@ func (w *webhookNamespaces) target(ctx context.Context, p namespace.Namespace) (
 	if err != nil {
 		return nil, fmt.Errorf("open the DAG settings of namespace %s: %w", p.Name, err)
 	}
-	baseConfig, _ := stores.BaseConfig()
+	baseConfig := stores.BaseConfig()
 	target := &apiv1.WebhookNamespace{
 		Name:             p.Name,
 		Webhooks:         webhooks,
 		DAGRepository:    stores.DAGRepository,
 		DAGRunRepository: stores.DAGRunRepository,
 		DAGRunManager: runtime.NewManager(stores.DAGRunRepository, stores.ProcRepository, w.cfg,
-			runtime.WithManagerNamespace(p.Name)),
+			runtime.WithManagerNamespace(p)),
 		QueueStore:       stores.QueueStore,
 		ProfileStore:     stores.ProfileStore(ctx),
 		DAGSettingsStore: settings,

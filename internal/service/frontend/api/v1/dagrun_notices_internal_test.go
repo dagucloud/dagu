@@ -4,13 +4,18 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
 
 	openapiv1 "github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/eventstore"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
+	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -54,24 +59,55 @@ func TestRunNoticesKeepChangesNewestFirst(t *testing.T) {
 	assert.Greater(t, read.Changes[1].ChangedAt, read.Changes[2].ChangedAt)
 }
 
-// A change names the workspace of its DAG, from its workspace label, so a
-// client can tell the runs of a workspace apart; a DAG without one names
-// none.
-func TestRunNoticesNameTheWorkspace(t *testing.T) {
+// A change to waiting names the step that waits; the later end of the run
+// names none.
+func TestRunNoticesNameTheWaitingStep(t *testing.T) {
 	t.Parallel()
 	notices := &runNotices{}
-	inOps := runEvent("etl", "etl-1", ir.Failed, noticesStart)
-	inOps.Labels = []string{"workspace=ops", "team=data"}
+	waiting := runEvent("deploy", "deploy-1", ir.Waiting, noticesStart)
+	waiting.Nodes = []eventstore.DAGRunNodeSnapshot{
+		{StepName: "build", Status: ir.NodeSucceeded},
+		{StepName: "approve-prod", Status: ir.NodeWaiting},
+	}
 
 	notices.record([]*eventstore.DAGRunStatusSnapshot{
-		inOps,
-		runEvent("report", "report-1", ir.Failed, noticesStart),
+		waiting,
+		runEvent("deploy", "deploy-1", ir.Succeeded, noticesStart),
 	})
 
 	read := notices.read(everyone)
 	require.Len(t, read.Changes, 2)
-	assert.Nil(t, read.Changes[0].Workspace)
-	assert.Equal(t, "ops", valueOf(read.Changes[1].Workspace))
+	assert.Nil(t, read.Changes[0].Run.WaitingStep)
+	assert.Equal(t, "approve-prod", valueOf(read.Changes[1].Run.WaitingStep))
+}
+
+// A change names the namespace that the request addresses, by its name and
+// by the display name that text shows, so a client can tell the runs of a
+// namespace apart; a request that names none addresses the default namespace.
+func TestRunNoticesNameTheNamespace(t *testing.T) {
+	t.Parallel()
+	a := &API{dagRepository: persis.NewDAGRepository(noServiceDAGs{}, persis.DAGRepositoryOptions{})}
+	a.runNotices.record([]*eventstore.DAGRunStatusSnapshot{runEvent("etl", "etl-1", ir.Failed, noticesStart)})
+
+	weather := namespaceaccess.Access{Namespace: namespace.Namespace{Name: "weather", DisplayName: "Weather Team"}, Role: auth.RoleViewer}
+	read := a.dagRunNotices(withNamespaceScope(t.Context(), weather))
+	require.Len(t, read.Changes, 1)
+	assert.Equal(t, "weather", read.Changes[0].Namespace)
+	assert.Equal(t, "Weather Team", read.Changes[0].NamespaceDisplayName)
+
+	read = a.dagRunNotices(t.Context())
+	require.Len(t, read.Changes, 1)
+	assert.Equal(t, namespace.DefaultName, read.Changes[0].Namespace)
+	assert.Equal(t, namespace.DefaultName, read.Changes[0].NamespaceDisplayName)
+}
+
+// noServiceDAGs is a DAG store that holds no service DAG.
+type noServiceDAGs struct {
+	persis.DAGDefinitionStore
+}
+
+func (noServiceDAGs) ServiceDAGNames(context.Context) ([]string, error) {
+	return nil, nil
 }
 
 // The notices keep the latest changes only, and a caller sees only the runs

@@ -28,6 +28,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/connection/broker"
 	"github.com/dagucloud/dagu/v2/internal/connection/oauthrefresh"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/runctx"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	rtagent "github.com/dagucloud/dagu/v2/internal/runtime/agent"
@@ -159,7 +160,10 @@ func (c *remoteConnections) InheritedConnection(ctx context.Context, name string
 	if err != nil {
 		return nil, err
 	}
-	conn := bindingConnection(name, resp.GetBinding())
+	conn, err := bindingConnection(name, resp.GetBinding())
+	if err != nil {
+		return nil, err
+	}
 	if conn.Provider.HoldsModelKey() && conn.Model == nil {
 		return nil, fmt.Errorf("connection %q: %w", name, errNoModelRelay)
 	}
@@ -516,10 +520,10 @@ func (g relayGateway) Transport(step string, conn *connection.Connection, protoc
 	}, conn, protocol, stepLog)
 }
 
-// CheckConnection asks the coordinator to check ref. The coordinator reads
-// the workspace from the run's DAG snapshot, which the workspace given here
-// also comes from. Under a coordinator that cannot check connections, the
-// check is skipped, and a step that uses ref fails when it asks for a token.
+// CheckConnection asks the coordinator to check ref in the namespace of the
+// run's attempt, which the namespace given here also names. Under a
+// coordinator that cannot check connections, the check is skipped, and a
+// step that uses ref fails when it asks for a token.
 func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref ir.ConnectionRef) error {
 	// A coordinator that does not serve the MCP gateway denies a connection
 	// that the DAG names only in mcp_servers, so it is not asked; each step
@@ -538,7 +542,7 @@ func (c *remoteConnections) CheckConnection(ctx context.Context, _ string, ref i
 }
 
 // Connections returns c: the coordinator resolves each name in the run's
-// workspace.
+// namespace.
 func (c *remoteConnections) Connections(string) runtime.Connections {
 	return c
 }
@@ -627,8 +631,12 @@ func (c *remoteConnections) call(ctx context.Context, req *coordinatorv1.Resolve
 		return nil, err
 	}
 	if binding := resp.GetBinding(); binding != nil {
+		conn, err := bindingConnection(req.GetConnection(), binding)
+		if err != nil {
+			return nil, err
+		}
 		c.mu.Lock()
-		c.bindings[req.GetConnection()] = bindingConnection(req.GetConnection(), binding)
+		c.bindings[req.GetConnection()] = conn
 		// A check-only answer carries no account, so it keeps a known one.
 		if account := binding.GetAccount(); account != "" {
 			c.accounts[req.GetConnection()] = account
@@ -650,9 +658,10 @@ func (c *remoteConnections) send(ctx context.Context, req *coordinatorv1.Resolve
 }
 
 // bindingConnection returns the connection named name that binding
-// describes. Its workspace is left empty: the coordinator resolves the name
-// in the run's workspace.
-func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) *connection.Connection {
+// describes. Its namespace is left empty: the coordinator resolves the name
+// in the run's namespace. It fails for the settings of an identity that this
+// build does not know.
+func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) (*connection.Connection, error) {
 	conn := &connection.Connection{
 		Name:             name,
 		Provider:         connection.Provider(binding.GetProvider()),
@@ -671,7 +680,14 @@ func bindingConnection(name string, binding *coordinatorv1.ConnectionBinding) *c
 			conn.Model.Protocols[connection.Protocol(protocol)] = connection.ModelProtocol{}
 		}
 	}
-	return conn
+	if binding.GetIdentity() != nil {
+		target, err := convert.ProtoToIdentityTarget(binding.GetIdentity())
+		if err != nil {
+			return nil, fmt.Errorf("connection %q: the coordinator answered settings that this worker cannot use: %w", name, err)
+		}
+		conn.Identity = &target
+	}
+	return conn, nil
 }
 
 // connectionTokenError restores the kind of a coordinator's error, so a

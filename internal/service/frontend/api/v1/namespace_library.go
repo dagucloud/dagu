@@ -164,7 +164,7 @@ func (a *API) loadLibraryFile(ctx context.Context, path string) (*ir.DAG, error)
 // a library run is recorded apart, and only a request with library=true
 // starts one.
 func (a *API) checkNamespaceDAGRun(ctx context.Context, name string, dag *ir.DAG) error {
-	if a.namespaceRequests == nil || inLibraryScope(ctx) || a.config.Paths.AltDAGsDir == "" ||
+	if inLibraryScope(ctx) || a.config.Paths.AltDAGsDir == "" ||
 		dag.Location == "" || !a.inLibraryDir(dag.Location) {
 		return nil
 	}
@@ -209,13 +209,19 @@ func (a *API) inLibraryDir(path string) bool {
 	return owner != "" && owner == paths.AltDAGsDir
 }
 
+// isLibraryDAG reports whether the stored DAG called name is a library DAG.
+func (a *API) isLibraryDAG(ctx context.Context, name string) bool {
+	path, err := a.dagRepository.Locate(ctx, name)
+	return err == nil && path != "" && a.inLibraryDir(path)
+}
+
 // requireLibraryWrite requires an admin to change, rename, or delete dag,
-// called name, when its file is in the library while namespaces are on, and
-// the external policy to allow the change when the external authorization
-// hook is on. A library DAG is shared by every namespace, so a role or grant
-// in one namespace does not cover it.
+// called name, when its file is in the library, and the external policy to
+// allow the change when the external authorization hook is on. A library
+// DAG is shared by every namespace, so a role or grant in one namespace does
+// not cover it.
 func (a *API) requireLibraryWrite(ctx context.Context, name string, dag *ir.DAG) error {
-	if !a.NamespacesEnabled() || dag == nil || dag.Location == "" || !a.inLibraryDir(dag.Location) {
+	if dag == nil || dag.Location == "" || !a.inLibraryDir(dag.Location) {
 		return nil
 	}
 	if err := a.requireAdmin(ctx); err != nil {

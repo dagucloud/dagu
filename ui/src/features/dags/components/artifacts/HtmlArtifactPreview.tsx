@@ -29,7 +29,9 @@ export function HtmlArtifactPreview({
       referrerPolicy="no-referrer"
       srcDoc={srcDoc}
       className={cn(
-        'w-full rounded-md border border-border bg-white',
+        // With the inherited dark scheme, a dark artifact has no canvas of its
+        // own and shows its light text on the white background.
+        'w-full rounded-md border border-border bg-white scheme-light',
         fillHeight ? 'h-full min-h-[24rem]' : 'h-[32rem]',
         className
       )}

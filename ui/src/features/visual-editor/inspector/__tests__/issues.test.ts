@@ -36,6 +36,14 @@ describe('plainIssueMessage', () => {
       "field 'steps': field 'with': with.filter is required (value: map[a:b])",
       'with.filter is required',
     ],
+    [
+      `Step "a": field 'with': with.url must be a non-empty string`,
+      'Step "a": with.url must be a non-empty string',
+    ],
+    [
+      `handler_on.failure foreach: Step "a \\"b\\"": field 'with': with.url is required`,
+      'handler_on.failure foreach: Step "a \\"b\\"": with.url is required',
+    ],
     ['step command is empty (value: )', 'step command is empty'],
     ['an ordinary message', 'an ordinary message'],
     ['field steps: ', 'field steps: '],

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,12 +48,11 @@ func TestLaunchRecordAndReport(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("http://127.0.0.1:%d", port), *report.URL)
 	assert.Empty(t, report.TCPError)
 	assert.NotEmpty(t, report.StoreKeyFingerprint)
-	var health struct {
-		InstanceID string `json:"instanceId"`
-		Admission  string `json:"admission"`
-	}
+	// On a new data folder the service reports while it migrates, with
+	// admission closed, and opens admission once healthy.
 	socket := socketClient(filepath.Join(install.folder, runtimeFolder, p.key(t)+".sock"))
-	require.Equal(t, http.StatusOK, send(t, socket, http.MethodGet, socketOrigin+"/api/v1/health", "", nil, &health))
+	health := pollHealth(t, service, socket, socketOrigin+"/api/v1",
+		func(h migrationHealth) bool { return h.Status == "healthy" })
 	assert.Equal(t, health.InstanceID, report.InstanceID)
 	assert.Equal(t, "open", health.Admission)
 	record := filepath.Join(install.folder, runtimeFolder, p.key(t)+".launch-1.launch.json")

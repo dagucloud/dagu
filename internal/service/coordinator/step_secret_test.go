@@ -57,7 +57,6 @@ func newStepSecretFixtureOf(t *testing.T, edit func(*ir.DAG)) *stepSecretFixture
 	require.NoError(t, err)
 	now := time.Now().UTC()
 	sec, err := secretpkg.New(secretpkg.CreateInput{
-		Workspace:    "payments",
 		Ref:          "prod/git-token",
 		ProviderType: secretpkg.ProviderDaguManaged,
 		CreatedBy:    "test",
@@ -199,6 +198,22 @@ func TestStepSecretAfterTheAttempt(t *testing.T) {
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
 	assert.Contains(t, err.Error(), "the attempt has the final status succeeded")
 	assert.NotContains(t, err.Error(), stepSecretValue)
+}
+
+// The steps in the status of a retry that no worker reported yet are those of
+// the retried run, so the final status of one ends no access.
+func TestStepSecretOfUnreportedRetry(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newStepSecretFixture(t)
+
+	dispatched := f.status
+	dispatched.Status = ir.NotStarted
+	require.NoError(t, f.attempt.Write(ctx, dispatched))
+
+	resp, err := f.handler.ResolveSecretReference(ctx, f.request("done", false))
+	require.NoError(t, err)
+	assert.Equal(t, stepSecretValue, resp.GetValue())
 }
 
 // A registry secret that a DAG-level field that only Dagu reads refers to, such

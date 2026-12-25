@@ -83,6 +83,16 @@ func enqueue(t *testing.T, s *store.QueueStore, queueName, dagName, runID string
 	require.NoError(t, s.Enqueue(context.Background(), queueName, queue.QueuePriorityLow, ir.NewDAGRunRef(dagName, runID)))
 }
 
+// defaultQueues reads the queues of own as the default namespace's own, with
+// its runs on the server's processes in procs and its queued runs in runs.
+// A nil procs or runs leaves out what it tells.
+func defaultQueues(t *testing.T, own QueueStore, procs ProcLister, runs RunFinder) Queues {
+	t.Helper()
+	return Queues{Store: newTestQueueStore(t), namespaces: listedNamespaces(Namespace{
+		ID: inDefault.ID, Name: inDefault.Name, DisplayName: inDefault.DisplayName, Queues: own, Procs: procs, Runs: runs,
+	})}
+}
+
 // A read lists each queue that holds queued or running runs, with the runs
 // in progress on the server and on distributed workers, each counted once,
 // and how many may run at once. A queue whose next run waits for a worker
@@ -100,23 +110,19 @@ func TestQueuesListWhatWaitsAndRuns(t *testing.T) {
 		"e1": {Conditions: ir.NoMatchingWorkerConditions(now)},
 		"b1": {},
 	}}
-	q := Queues{
-		Store: s,
-		Procs: fakeProcs{"busy": {ir.NewDAGRunRef("busy", "u1")}, "idle": {ir.NewDAGRunRef("idle", "i1")}},
-		Leases: fakeLeases{
-			{DAGRun: ir.NewDAGRunRef("report", "b0"), AttemptKey: "b0-a1", QueueName: "batch", LastHeartbeatAt: now.UnixMilli()},
-			{DAGRun: ir.NewDAGRunRef("report", "b0"), AttemptKey: "b0-a2", QueueName: "batch", LastHeartbeatAt: now.UnixMilli()},
-			{DAGRun: ir.NewDAGRunRef("etl", "e0"), QueueName: "etl", LastHeartbeatAt: now.Add(-time.Hour).UnixMilli()},
-			{DAGRun: ir.NewDAGRunRef("busy", "u1"), QueueName: "busy", LastHeartbeatAt: now.UnixMilli()},
-			{DAGRun: ir.NewDAGRunRef("other", "i1"), QueueName: "other", LastHeartbeatAt: now.UnixMilli()},
-		},
-		Runs: runs,
-		Capacity: func(name string) int {
-			if name == "batch" {
-				return 2
-			}
-			return 1
-		},
+	q := defaultQueues(t, s, fakeProcs{"busy": {ir.NewDAGRunRef("busy", "u1")}, "idle": {ir.NewDAGRunRef("idle", "i1")}}, runs)
+	q.Leases = fakeLeases{
+		{DAGRun: ir.NewDAGRunRef("report", "b0"), AttemptKey: "b0-a1", QueueName: "batch", LastHeartbeatAt: now.UnixMilli()},
+		{DAGRun: ir.NewDAGRunRef("report", "b0"), AttemptKey: "b0-a2", QueueName: "batch", LastHeartbeatAt: now.UnixMilli()},
+		{DAGRun: ir.NewDAGRunRef("etl", "e0"), QueueName: "etl", LastHeartbeatAt: now.Add(-time.Hour).UnixMilli()},
+		{DAGRun: ir.NewDAGRunRef("busy", "u1"), QueueName: "busy", LastHeartbeatAt: now.UnixMilli()},
+		{DAGRun: ir.NewDAGRunRef("other", "i1"), QueueName: "other", LastHeartbeatAt: now.UnixMilli()},
+	}
+	q.Capacity = func(name string) int {
+		if name == "batch" {
+			return 2
+		}
+		return 1
 	}
 
 	read, ok := q.read(context.Background(), now, nil)
@@ -133,11 +139,11 @@ func TestQueuesListWhatWaitsAndRuns(t *testing.T) {
 		queues[i].next, queues[i].nextAt = "", time.Time{}
 	}
 	assert.Equal(t, []queueHealth{
-		{Name: "etl", Queued: 2, MaxActive: 1, NextQueuedAt: "set", BlockedReason: ir.DAGRunReasonNoMatchingWorker},
-		{Name: "batch", Queued: 1, Running: 1, MaxActive: 2, NextQueuedAt: "set"},
-		{Name: "busy", Queued: 1, Running: 1, MaxActive: 1, NextQueuedAt: "set"},
-		{Name: "idle", Running: 1, MaxActive: 1},
-		{Name: "other", Running: 1, MaxActive: 1},
+		{Namespace: inDefault, Name: "etl", Queued: 2, MaxActive: 1, NextQueuedAt: "set", BlockedReason: ir.DAGRunReasonNoMatchingWorker},
+		{Namespace: inDefault, Name: "batch", Queued: 1, Running: 1, MaxActive: 2, NextQueuedAt: "set"},
+		{Namespace: inDefault, Name: "busy", Queued: 1, Running: 1, MaxActive: 1, NextQueuedAt: "set"},
+		{Namespace: inDefault, Name: "idle", Running: 1, MaxActive: 1},
+		{Namespace: inDefault, Name: "other", Running: 1, MaxActive: 1},
 	}, queues, "a stale lease counts no run; a run counts once, on the server or across its attempts' leases, "+
 		"and another DAG's run of the same ID counts")
 	assert.ElementsMatch(t, []string{"e1", "b1"}, runs.opened, "only queues with room are asked why they wait")
@@ -150,7 +156,10 @@ func TestQueuesRunAtLeastOneAtOnce(t *testing.T) {
 	s := newTestQueueStore(t)
 	enqueue(t, s, "batch", "report", "b1")
 
-	read, ok := Queues{Store: s, Capacity: func(string) int { return 0 }}.read(context.Background(), time.Now(), nil)
+	q := defaultQueues(t, s, nil, nil)
+	q.Capacity = func(string) int { return 0 }
+
+	read, ok := q.read(context.Background(), time.Now(), nil)
 
 	require.True(t, ok)
 	require.Len(t, read.queues, 1)
@@ -164,9 +173,11 @@ func TestQueuesFailWhenTheRunsInProgressCannotBeRead(t *testing.T) {
 	s := newTestQueueStore(t)
 	enqueue(t, s, "etl", "etl", "e1")
 
+	unreadLeases := defaultQueues(t, s, nil, nil)
+	unreadLeases.Leases = failingLeases{}
 	for name, q := range map[string]Queues{
-		"processes": {Store: s, Procs: failingProcs{}},
-		"leases":    {Store: s, Leases: failingLeases{}},
+		"processes": defaultQueues(t, s, failingProcs{}, nil),
+		"leases":    unreadLeases,
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, ok := q.read(context.Background(), time.Now(), nil)
@@ -191,7 +202,7 @@ func TestQueuesAskOfWaitingQueuesInTurn(t *testing.T) {
 	last := fmt.Sprintf("q%02d", maxQueueReasons+1)
 	statuses["r"+last] = &ir.DAGRunStatus{Conditions: ir.NoMatchingWorkerConditions(time.Now())}
 	runs := &fakeRuns{statuses: statuses}
-	q := Queues{Store: s, Runs: runs}
+	q := defaultQueues(t, s, nil, runs)
 	start := time.Now().Add(reasonAfter)
 	blocked := func(read queueRead) string {
 		for _, h := range read.queues {
@@ -244,11 +255,14 @@ func TestQueuesAskOfTiedQueuesByName(t *testing.T) {
 	// Listed in reverse name order, so only explain puts them in name order.
 	var queues []queueHealth
 	for _, summary := range slices.Backward(summaries) {
-		queues = append(queues, queueHealth{Name: summary.Name, Queued: 1, MaxActive: 1, next: summary.Next, nextAt: queued})
+		queues = append(queues, queueHealth{Namespace: inDefault, Name: summary.Name, Queued: 1, MaxActive: 1,
+			next: summary.Next, nextAt: queued})
 	}
 	runs := &fakeRuns{statuses: map[string]*ir.DAGRunStatus{}}
+	lines, ok := defaultQueues(t, s, nil, runs).lines()
+	require.True(t, ok)
 
-	queueLines{Queues: Queues{Store: s, Runs: runs}}.explain(context.Background(), queues, queued.Add(reasonAfter), nil)
+	lines.explain(context.Background(), queues, queued.Add(reasonAfter), nil)
 
 	require.Len(t, runs.opened, maxQueueReasons)
 	assert.Equal(t, "rq00", runs.opened[0])
@@ -262,7 +276,7 @@ func TestQueuesAskWhyOnlyAfterAWait(t *testing.T) {
 	enqueue(t, s, "etl", "etl", "e1")
 	runs := &fakeRuns{}
 
-	read, ok := Queues{Store: s, Runs: runs}.read(context.Background(), time.Now().Add(reasonAfter/2), nil)
+	read, ok := defaultQueues(t, s, nil, runs).read(context.Background(), time.Now().Add(reasonAfter/2), nil)
 
 	require.True(t, ok)
 	require.Len(t, read.queues, 1)
@@ -280,7 +294,7 @@ func TestQueuesListAtMostTheLimit(t *testing.T) {
 	}
 	enqueue(t, s, strings.Repeat("x", maxQueueNameLen+1), "long", "r-long")
 
-	read, ok := Queues{Store: s}.read(context.Background(), time.Now(), nil)
+	read, ok := defaultQueues(t, s, nil, nil).read(context.Background(), time.Now(), nil)
 
 	require.True(t, ok)
 	assert.Len(t, read.queues, maxQueues)
@@ -288,17 +302,16 @@ func TestQueuesListAtMostTheLimit(t *testing.T) {
 	assert.Equal(t, "q000", read.queues[0].Name, "the longest wait first")
 }
 
-// listedNamespaces lists namespaces, as while namespaces are on.
+// listedNamespaces lists namespaces as a reporter reads them.
 func listedNamespaces(namespaces ...Namespace) func() ([]Namespace, bool) {
 	return func() ([]Namespace, bool) { return namespaces, true }
 }
 
-// While namespaces are on, a queue config.yaml defines is listed once with
-// what waits and runs in it in every namespace, and each namespace's own queues
-// carry the namespace. Runs count once per namespace; the default namespace's
-// leases and queued runs carry no namespace ID, and a lease of a namespace not
-// listed counts in no namespace's own queue. A shared queue's next run is read
-// in its namespace.
+// A queue config.yaml defines is listed once with what waits and runs in it
+// in every namespace, and each namespace's own queues carry the namespace. Runs
+// count once per namespace; the default namespace's leases and queued runs
+// carry no namespace ID, and a lease of a namespace not listed counts in no
+// namespace's own queue. A shared queue's next run is read in its namespace.
 func TestQueuesAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -356,7 +369,6 @@ func TestQueuesAcrossNamespaces(t *testing.T) {
 		}
 		queues[i].next, queues[i].nextAt = "", time.Time{}
 	}
-	inDefault := reportedNamespace{ID: "id-default", Name: "default", DisplayName: "Default"}
 	inSales := reportedNamespace{ID: "id-sales", Name: "sales", DisplayName: "Sales"}
 	assert.Equal(t, []queueHealth{
 		{Name: "batch", Queued: 2, Running: 2, MaxActive: 3, NextQueuedAt: "set", BlockedReason: ir.DAGRunReasonNoMatchingWorker},
@@ -369,8 +381,8 @@ func TestQueuesAcrossNamespaces(t *testing.T) {
 	assert.Equal(t, []string{"s1"}, salesRuns.openedRuns())
 }
 
-// While namespaces are on, the limit applies to every namespace's queues in
-// one order, and the total counts them all.
+// The limit applies to every namespace's queues in one order, and the total
+// counts them all.
 func TestQueuesListAtMostTheLimitAcrossNamespaces(t *testing.T) {
 	t.Parallel()
 	own := []*store.QueueStore{newTestQueueStore(t), newTestQueueStore(t)}

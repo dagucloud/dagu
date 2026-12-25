@@ -81,7 +81,7 @@ vi.mock('@/hooks/api', () => ({
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
-  useCanExecuteForWorkspace: () => true,
+  useCanExecute: () => true,
 }));
 
 vi.mock('@/contexts/ConfigContext', () => ({

@@ -8,7 +8,6 @@ import (
 	"maps"
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
-	"github.com/goccy/go-yaml"
 )
 
 // PrepareDAGSnapshot returns a copy without SMTP inherited from base configuration.
@@ -22,7 +21,7 @@ func PrepareDAGSnapshot(dag *ir.DAG) (*ir.DAG, error) {
 		}
 		if _, ok := base.values["smtp"]; ok {
 			delete(base.values, "smtp")
-			data, err := yaml.Marshal(base.values)
+			data, err := marshalDefinitionYAML(base.values)
 			if err != nil {
 				return nil, fmt.Errorf("encode snapshot base config: %w", err)
 			}
@@ -62,48 +61,24 @@ func RefreshBaseSMTP(dag *ir.DAG, opts ...LoadOption) (*ir.DAG, error) {
 	if err != nil {
 		return nil, err
 	}
-	return refreshBaseSMTP(dag, options, base, "")
+	return refreshBaseSMTP(dag, base)
 }
 
-func refreshBaseSMTP(dag *ir.DAG, opts buildOpts, base *baseConfigSource, inheritedWorkspace string) (*ir.DAG, error) {
-	workspaceName := inheritedWorkspace
-	if dag.BaseConfigWorkspace != nil {
-		workspaceName = *dag.BaseConfigWorkspace
-	} else if len(dag.YamlData) > 0 {
-		docs, err := decodeDocuments(dag.YamlData)
-		if err != nil {
-			return nil, fmt.Errorf("decode snapshot workspace: %w", err)
-		}
-		if len(docs) > 0 {
-			if name := workspaceNameFromDocument(docs[0].data); name != "" {
-				workspaceName = name
-			}
-		}
-	}
-	workspaceBase, err := readWorkspaceBaseDefinitionData(opts, map[string]any{
-		"labels": map[string]any{"workspace": workspaceName},
-	})
-	if err != nil {
-		return nil, err
-	}
+func refreshBaseSMTP(dag *ir.DAG, base *baseConfigSource) (*ir.DAG, error) {
 	current := make(map[string]any)
-	for _, source := range []*baseConfigSource{base, workspaceBase} {
-		if source == nil {
-			continue
+	if base != nil {
+		if base.err != nil {
+			return nil, fmt.Errorf("decode current base config: %w", base.err)
 		}
-		if source.err != nil {
-			return nil, fmt.Errorf("decode current base config: %w", source.err)
-		}
-		values := source.values
+		values := base.values
 		if len(dag.BaseConfigData) > 0 {
-			smtp, ok := values["smtp"]
-			if !ok {
-				continue
+			values = make(map[string]any)
+			if smtp, ok := base.values["smtp"]; ok {
+				values["smtp"] = smtp
 			}
-			values = map[string]any{"smtp": smtp}
 		}
-		current, err = mergeDefinitionMaps(current, values)
-		if err != nil {
+		var err error
+		if current, err = mergeDefinitionMaps(current, values); err != nil {
 			return nil, err
 		}
 	}
@@ -118,16 +93,16 @@ func refreshBaseSMTP(dag *ir.DAG, opts buildOpts, base *baseConfigSource, inheri
 	delete(values, "smtp")
 	maps.Copy(values, current)
 	copy := *dag
-	copy.BaseConfigWorkspace = &workspaceName
-	if len(dag.BaseConfigData) > 0 || base != nil || workspaceBase != nil {
-		copy.BaseConfigData, err = yaml.Marshal(values)
+	if len(dag.BaseConfigData) > 0 || base != nil {
+		var err error
+		copy.BaseConfigData, err = marshalDefinitionYAML(values)
 		if err != nil {
 			return nil, fmt.Errorf("encode runtime base config: %w", err)
 		}
 	}
 	copy.LocalDAGs = maps.Clone(dag.LocalDAGs)
 	for name, child := range dag.LocalDAGs {
-		refreshed, err := refreshBaseSMTP(child, opts, base, workspaceName)
+		refreshed, err := refreshBaseSMTP(child, base)
 		if err != nil {
 			return nil, err
 		}

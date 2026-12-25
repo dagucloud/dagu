@@ -3,7 +3,7 @@
 
 import { History, X } from 'lucide-react';
 import { useState } from 'react';
-import { useCanExecuteForWorkspace } from '@/contexts/AuthContext';
+import { useCanExecute } from '@/contexts/AuthContext';
 import { Link } from 'react-router-dom';
 import { BackfillStatus, type components } from '@/api/v1/schema';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
@@ -12,7 +12,6 @@ import { useDismissBackfill } from '../hooks/useBackfillNotice';
 import { backfillPath } from '../lib/backfillLinks';
 
 type Props = {
-  workspace?: string;
   refresh?: () => void;
   backfill: components['schemas']['DAGBackfillSummary'];
 };
@@ -22,10 +21,10 @@ type Props = {
  * one that ended failed, in red until its failed slots succeed or someone
  * dismisses it. It opens the backfill's page.
  */
-export function DAGBackfillChip({ backfill, workspace, refresh }: Props) {
+export function DAGBackfillChip({ backfill, refresh }: Props) {
   const { ts } = useI18n();
   const remoteNode = useRemoteNode();
-  const canDismiss = useCanExecuteForWorkspace(workspace);
+  const canDismiss = useCanExecute();
   const dismiss = useDismissBackfill(remoteNode);
   const [pending, setPending] = useState(false);
   const [dismissed, setDismissed] = useState<Props['backfill']>();

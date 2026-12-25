@@ -68,13 +68,15 @@ type ReportNamespace struct {
 	// BaseConfigV2Order reports that the namespace reads its base config in
 	// v2's order, until its own base.yaml exists.
 	BaseConfigV2Order bool `json:"baseConfigV2Order"`
-	// Secrets, ProfileDefaults, NotificationRoutes, and IncidentPolicies
-	// count the workspace's own settings that move into the namespace. The
-	// global settings the namespace gets a copy of are listed apart.
+	// Secrets, ProfileDefaults, NotificationRoutes, IncidentPolicies, and
+	// Views count the workspace's own settings and saved views that move
+	// into the namespace. The global settings the namespace gets a copy of are
+	// listed apart.
 	Secrets            int `json:"secrets"`
 	ProfileDefaults    int `json:"profileDefaults"`
 	NotificationRoutes int `json:"notificationRoutes"`
 	IncidentPolicies   int `json:"incidentPolicies"`
+	Views              int `json:"views"`
 	// StateDir holds the namespace's state. RunsDir, LogDir, ArtifactDir, and
 	// RunWorkDir hold its runs, their logs, their artifacts, and their
 	// working directories; a path set in config.yaml places each of these
@@ -137,7 +139,7 @@ const (
 	attentionSharedQueue        = "shared-queue"
 )
 
-// Preview returns what the first start with namespaces on would do to the
+// Preview returns what the first start would do to the
 // install of cfg, and changes nothing on disk. liveRuns names the runs whose
 // process is live now, which the first start cancels. It fails once a
 // migration has made moves, as when one is done or was interrupted.
@@ -240,7 +242,8 @@ func (m *Migrator) logReport(ctx context.Context) {
 			slog.Int("secrets", p.Secrets),
 			slog.Int("profile-defaults", p.ProfileDefaults),
 			slog.Int("notification-routes", p.NotificationRoutes),
-			slog.Int("incident-policies", p.IncidentPolicies))
+			slog.Int("incident-policies", p.IncidentPolicies),
+			slog.Int("views", p.Views))
 	}
 	for _, group := range report.Attention {
 		logger.Warn(ctx, "Needs attention after the migration to namespaces: "+group.Title,
@@ -271,7 +274,7 @@ func refuseStarted(cfg *config.Config) error {
 		return fmt.Errorf("the state in %s is already migrated to namespaces", cfg.Paths.DataDir)
 	case planned || status.Version >= firstPlanVersion:
 		return fmt.Errorf("a migration to namespaces started in %s and has not finished; "+
-			"the next start with namespaces on finishes it", cfg.Paths.DataDir)
+			"the next start finishes it", cfg.Paths.DataDir)
 	}
 	return nil
 }
@@ -308,7 +311,7 @@ func buildReport(ctx context.Context, cfg *config.Config, runs AttentionGroup) (
 		}
 	}
 	add(attentionPathOverlap, "Paths that stop v3.0 from starting",
-		"Set each DAG directory to a directory of its own, outside paths.data_dir and the state directories, before the upgrade.",
+		"Set the first path of each item to a directory of its own, outside paths.data_dir and the state directories, before the upgrade.",
 		cfg.PathOverlaps())
 	add(runs.Kind, runs.Title, runs.Action, runs.Items)
 	add(attentionRenamed, "Workspaces whose names change",
@@ -461,6 +464,7 @@ func stateMoves(cfg *config.Config) ([]ReportMove, error) {
 	} {
 		settings[filepath.Join(to.SettingsDir, name)] = true
 	}
+	settings[filepath.Clean(to.ViewsDir)] = true
 	for i, dir := range dirs {
 		info, err := os.Lstat(dir.V2)
 		switch {

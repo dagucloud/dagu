@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	filedag "github.com/dagucloud/dagu/v2/internal/persis/file/dag"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -27,8 +26,10 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/launcher"
+	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	persiststore "github.com/dagucloud/dagu/v2/internal/persis/store"
 	"github.com/dagucloud/dagu/v2/internal/queue"
 	"github.com/dagucloud/dagu/v2/internal/schedulerstate"
@@ -211,12 +212,14 @@ type testFixture struct {
 	coordinatorClient   coordinator.Client
 	workerMaxActiveRuns int
 	workers             []*worker.Worker
-	scheduler           *scheduler.Scheduler
-	schedulerCancel     context.CancelFunc
-	schedulerCtx        context.Context
-	schedulerErrCh      chan error
-	schedulerErr        error
-	schedulerErrSet     bool
+	// workerDataDirs are the data directories of the isolated workers.
+	workerDataDirs  []string
+	scheduler       *scheduler.Scheduler
+	schedulerCancel context.CancelFunc
+	schedulerCtx    context.Context
+	schedulerErrCh  chan error
+	schedulerErr    error
+	schedulerErrSet bool
 	// schedulerLog holds what the schedulers log, with withSchedulerLog.
 	schedulerLog *logBuffer
 }
@@ -335,6 +338,7 @@ func (f *testFixture) setupWorkerMode(
 		cfgCopy := *workerConfig
 		pathsCopy := cfgCopy.Paths
 		workerDataDir := filepath.Join(f.t.TempDir(), workerID)
+		f.workerDataDirs = append(f.workerDataDirs, workerDataDir)
 		pathsCopy.DataDir = workerDataDir
 		pathsCopy.LogDir = filepath.Join(workerDataDir, "logs")
 		pathsCopy.ArtifactDir = filepath.Join(workerDataDir, "artifacts")
@@ -430,12 +434,12 @@ func (f *testFixture) startSchedulerWithOptions(
 ) {
 	f.t.Helper()
 
+	server := file.NewServerStores(f.coord.Config)
 	em := filedag.NewFileEntryReader(
 		f.coord.Config.Paths.DAGsDir,
 		f.coord.DAGRepository,
 		f.coord.Config.DAGDiscovery.Recursive,
 		f.coord.Config.Paths.BaseConfig,
-		workspace.BaseConfigDir(f.coord.Config.Paths.DAGsDir),
 	)
 
 	schedulerInst, err := scheduler.New(f.coord.Config, scheduler.Dependencies{
@@ -454,6 +458,11 @@ func (f *testFixture) startSchedulerWithOptions(
 		WorkerStaleAfter:     f.coord.StaleHeartbeatThreshold,
 		LeaseStaleAfter:      f.coord.StaleLeaseThreshold,
 		Nodes:                f.namespaceNodes(),
+		// As dagu scheduler does, the scheduler admits the runs of the
+		// queues config.yaml defines, which every namespace shares.
+		Namespaces:    f.namespaceStores(server),
+		OpenNamespace: openNoOtherNamespace,
+		ServerQueues:  server.QueueStore,
 	})
 	require.NoError(f.t, err)
 	if clock != nil {
@@ -526,16 +535,53 @@ func (f *testFixture) startSchedulerWithOptions(
 	require.NoError(f.t, startErr)
 }
 
+// namespaceStores follows the namespaces of the registry, which holds the
+// default namespace alone, until the test ends.
+func (f *testFixture) namespaceStores(server *file.ServerStores) *file.NamespaceStoreCache {
+	f.t.Helper()
+	open := func(ctx context.Context, p namespace.Namespace) (*file.NamespaceStores, error) {
+		return file.NewNamespaceStores(ctx, f.coord.Config, server, p, file.NamespaceStoreOptions{})
+	}
+	defaults, err := open(f.coord.Context, namespace.Namespace{Name: namespace.DefaultName})
+	require.NoError(f.t, err)
+	cache := file.NewNamespaceStoreCache(namespaceregistry.New(f.coord.Config.Paths.DataDir), defaults, open, server.NamespaceReleases)
+	ctx, cancel := context.WithCancel(f.coord.Context)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cache.Run(ctx)
+	}()
+	f.t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	return cache
+}
+
+// openNoOtherNamespace refuses to schedule a namespace other than the default
+// one, which no test registers.
+func openNoOtherNamespace(context.Context, namespace.Namespace, *file.NamespaceStores) (scheduler.Dependencies, error) {
+	return scheduler.Dependencies{}, errors.New("no namespace other than the default one is registered")
+}
+
 // namespaceNodes returns the nodes of the installation: those of its
 // inventories and its worker nodes.
 func (f *testFixture) namespaceNodes() inventory.NamespaceNodes {
 	f.t.Helper()
-	inventories, err := persiststore.NewInventoryStore(f.coord.Backend.Collection(persis.CollectionInventories),
-		f.coord.Backend.Lock(persis.CollectionInventories), nil)
-	require.NoError(f.t, err)
 	workers, err := persiststore.NewWorkerNodeStore(f.coord.Backend.Collection(persis.CollectionWorkerNodes), f.coord.WorkerHeartbeatStore)
 	require.NoError(f.t, err)
-	return inventory.NewNamespaceNodes(inventories, workers)
+	return inventory.NewNamespaceNodes(f.inventories(), workers)
+}
+
+// inventories returns the node inventories of the default namespace, where
+// the test's dagu commands read them.
+func (f *testFixture) inventories() inventory.Store {
+	f.t.Helper()
+	settings, err := file.NewNamespaceSettings(f.coord.Config, file.NewServerStores(f.coord.Config), namespace.DefaultName)
+	require.NoError(f.t, err)
+	inventories, err := settings.InventoryStore()
+	require.NoError(f.t, err)
+	return inventories
 }
 
 func (f *testFixture) enqueue() error {
@@ -579,7 +625,7 @@ func (f *testFixture) enqueueDirect() error {
 		return err
 	}
 
-	logFile := filepath.Join(f.coord.Config.Paths.LogDir, dagCopy.Name, runID+".log")
+	logFile := filepath.Join(f.logDir(), dagCopy.Name, runID+".log")
 	if err := os.MkdirAll(filepath.Dir(logFile), 0755); err != nil {
 		return err
 	}
@@ -626,10 +672,9 @@ func (f *testFixture) enqueueCatchup(scheduleTime time.Time) (string, error) {
 		f.coord.Context,
 		f.coord.DAGRunRepository,
 		f.coord.QueueStore,
-		f.coord.Config.Paths.LogDir,
-		f.coord.Config.Paths.ArtifactDir,
+		f.logDir(),
+		f.artifactDir(),
 		f.coord.Config.Paths.BaseConfig,
-		"",
 		f.coord.Config.Paths.DAGsDir,
 		f.dagWrapper.FileName(),
 		f.dagWrapper.DAG,
@@ -873,12 +918,18 @@ func (f *testFixture) assertWorkerID(status ir.DAGRunStatus, expected string) {
 	require.Equal(f.t, expected, status.WorkerID, "unexpected worker ID")
 }
 
+// logDir returns the log directory of the default namespace, whose runs the
+// test starts.
 func (f *testFixture) logDir() string {
 	return f.coord.LogDir()
 }
 
+// artifactDir returns the artifact directory of the default namespace.
 func (f *testFixture) artifactDir() string {
-	return f.coord.Config.Paths.ArtifactDir
+	f.t.Helper()
+	paths, err := f.coord.Config.NamespacePaths(namespace.DefaultName)
+	require.NoError(f.t, err)
+	return paths.ArtifactDir
 }
 
 func findLogFiles(t *testing.T, logDir, dagName, dagRunID, stepName, suffix string) []string {

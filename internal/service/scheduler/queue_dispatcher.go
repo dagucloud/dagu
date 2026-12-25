@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"log/slog"
 	osexec "os/exec"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -26,7 +25,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/launcher"
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	queuedomain "github.com/dagucloud/dagu/v2/internal/queue"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -180,8 +178,6 @@ const (
 	queuedConditionReasonAssignmentUnavailable     = "AssignmentUnavailable"
 	queuedConditionReasonAttemptIdentityMissing    = "AttemptIdentityMissing"
 	queuedConditionReasonDAGSnapshotUnavailable    = "DAGSnapshotUnavailable"
-	queuedConditionReasonNoMatchingWorker          = ir.DAGRunReasonNoMatchingWorker
-	queuedConditionReasonNoAvailableWorker         = ir.DAGRunReasonNoAvailableWorker
 	queuedConditionReasonWorkerDispatchUnavailable = ir.DAGRunReasonWorkerDispatchUnavailable
 	queuedConditionReasonLaunchFailed              = "LaunchFailed"
 	queuedConditionReasonExecutableMissing         = "ExecutableMissing"
@@ -191,6 +187,10 @@ const (
 
 	queuedConditionRefreshInterval   = time.Minute
 	queuedConditionRefreshBatchLimit = 100
+
+	// boundWorkerSilentAfter is the age of its last heartbeat after which the
+	// worker of a bound run may be restarting. A worker sends one every second.
+	boundWorkerSilentAfter = 5 * time.Second
 )
 
 var (
@@ -275,76 +275,6 @@ var (
 			status:        dagRunConditionStatusFalse,
 			reason:        queuedConditionReasonDAGSnapshotUnavailable,
 			message:       "The queued attempt exists, but its DAG snapshot is unavailable.",
-		},
-	}
-	noMatchingWorkerConditionDefs = []queuedConditionDef{
-		{
-			conditionType: dagRunConditionRunnable,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       "The DAG-run cannot start because no healthy worker matches the required selector.",
-		},
-		{
-			conditionType: dagRunConditionWorkerReady,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       "No healthy worker matches the required worker selector.",
-		},
-	}
-	noConnectionWorkerConditionDefs = []queuedConditionDef{
-		{
-			conditionType: dagRunConditionRunnable,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoConnectionWorkerRunnableMessage,
-		},
-		{
-			conditionType: dagRunConditionWorkerReady,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoConnectionWorkerReadyMessage,
-		},
-	}
-	noAgentRunWorkerConditionDefs = []queuedConditionDef{
-		{
-			conditionType: dagRunConditionRunnable,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoAgentRunWorkerRunnableMessage,
-		},
-		{
-			conditionType: dagRunConditionWorkerReady,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoAgentRunWorkerReadyMessage,
-		},
-	}
-	noNamespaceWorkerConditionDefs = []queuedConditionDef{
-		{
-			conditionType: dagRunConditionRunnable,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoNamespaceWorkerRunnableMessage,
-		},
-		{
-			conditionType: dagRunConditionWorkerReady,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoMatchingWorker,
-			message:       ir.NoNamespaceWorkerReadyMessage,
-		},
-	}
-	noAvailableWorkerConditionDefs = []queuedConditionDef{
-		{
-			conditionType: dagRunConditionRunnable,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoAvailableWorker,
-			message:       "The DAG-run cannot start because no healthy distributed worker is available.",
-		},
-		{
-			conditionType: dagRunConditionWorkerReady,
-			status:        dagRunConditionStatusFalse,
-			reason:        queuedConditionReasonNoAvailableWorker,
-			message:       "No healthy distributed worker is available.",
 		},
 	}
 	workerDispatchUnavailableConditionDefs = []queuedConditionDef{
@@ -622,6 +552,15 @@ func (s *queuedConditionStage) observe(defs ...queuedConditionDef) {
 		))
 	}
 	s.observations = ir.MergeDAGRunConditions(s.observations, observations...)
+}
+
+// observeShortfall records that no worker can take the run of dag because of
+// shortfall.
+func (s *queuedConditionStage) observeShortfall(shortfall queuedomain.WorkerShortfall, dag *ir.DAG) {
+	if s == nil || s.flushed {
+		return
+	}
+	s.observations = ir.MergeDAGRunConditions(s.observations, shortfall.Conditions(dag.WorkerSelector, time.Now())...)
 }
 
 func (s *queuedConditionStage) flush(ctx context.Context) {
@@ -1152,8 +1091,9 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 			return false, nil
 		}
 		// A run bound to a worker node fails when it cannot reach its worker,
-		// rather than waiting for it (RFC 013 §Matching).
-		if isWorkerNodeUnreachable(err) {
+		// or the worker cannot run it, rather than waiting for it (RFC 013
+		// §Matching).
+		if isWorkerNodeUnreachable(err) || d.boundWorkerLacks(ctx, dag, dagStatus, err) {
 			logger.Warn(ctx, "Queued DAG run cannot reach its worker node; marking run failed",
 				tag.DAG(runRef.Name),
 				tag.Error(err),
@@ -1168,7 +1108,11 @@ func (d *queueDispatcher) dispatchAndWaitForStartupWithConditions(
 		}
 		logger.Warn(ctx, "Failed to dispatch DAG; leaving it queued for the next scan", tag.Error(err))
 		if shouldRecordStartupCondition(err) {
-			conditionStage.observe(queuedDispatchCondition(err)...)
+			if shortfall := queuedomain.RefusedShortfall(err); shortfall != queuedomain.NoShortfall {
+				conditionStage.observeShortfall(shortfall, dag)
+			} else {
+				conditionStage.observe(workerDispatchUnavailableConditionDefs...)
+			}
 			conditionStage.flush(ctx)
 		}
 		return false, err
@@ -1634,11 +1578,12 @@ func (d *queueDispatcher) selectRunnableQueueItemsInQueue(
 		}
 		if d.workerHeartbeatStore != nil {
 			recordCondition := len(conditionStages) < queuedConditionRefreshBatchLimit
-			eligible, conditionStage := d.queueItemHasEligibleWorker(
+			eligible, silent, conditionStage := d.queueItemHasEligibleWorker(
 				ctx, queueName, item, *runRef, workerSnapshot, recordCondition,
 			)
 			if !eligible {
 				outcome.waitsForWorker = true
+				outcome.retryScan = outcome.retryScan || silent
 				if conditionStage != nil {
 					conditionStages = append(conditionStages, conditionStage)
 				}
@@ -1697,6 +1642,8 @@ func (d *queueDispatcher) readQueuedRun(ctx context.Context, runRef ir.DAGRunRef
 	return &queuedRun{attempt: attempt, status: status, dag: dag}
 }
 
+// queueItemHasEligibleWorker reports whether a worker can take the queued
+// run, and otherwise whether only one that is silent for a while could.
 func (d *queueDispatcher) queueItemHasEligibleWorker(
 	ctx context.Context,
 	queueName string,
@@ -1704,39 +1651,45 @@ func (d *queueDispatcher) queueItemHasEligibleWorker(
 	runRef ir.DAGRunRef,
 	workerSnapshot *workerHeartbeatSnapshot,
 	recordCondition bool,
-) (bool, *queuedConditionStage) {
+) (eligible, silent bool, _ *queuedConditionStage) {
 	run := d.readQueuedRun(ctx, runRef)
 	if run == nil {
-		return true, nil
+		return true, false, nil
 	}
 	// A run bound to a worker node is not held for its worker: its dispatch
 	// fails at once while the worker is offline.
 	if worker, err := d.dagExecutor.boundWorker(ctx, run.dag, run.status); worker != "" || err != nil {
-		return true, nil
+		return true, false, nil
 	}
 	if !d.dagExecutor.IsDistributed(run.dag) {
-		return true, nil
+		return true, false, nil
 	}
 
 	records, err := workerSnapshot.load(ctx, d.workerHeartbeatStore)
-	var conditionDefs []queuedConditionDef
-	if err != nil {
-		conditionDefs = assignmentUnavailableConditionDefs
-	} else {
-		available, defs := workerAvailableInSnapshot(records, workerSnapshot.observedAt, d.workerStaleAfter, run.dag, run.status,
+	shortfall := queuedomain.NoShortfall
+	if err == nil {
+		need := queuedomain.NewWorkerNeed(run.dag, ir.RetryAgentOwnerWorkerID(run.status, "", false),
 			d.dispatchScope != (dispatch.NamespaceScope{}))
-		if available {
-			return true, nil
+		shortfall = need.Shortfall(records, workerSnapshot.observedAt, d.workerStaleAfter)
+		if shortfall == queuedomain.NoShortfall {
+			// The coordinator would keep a run for a worker that stopped, and
+			// the run its slot, so one that waits already goes on waiting.
+			wait := run.status.WorkerWait()
+			eligible = wait == nil || need.Ends(wait, records, workerSnapshot.observedAt)
+			return eligible, !eligible, nil
 		}
-		conditionDefs = defs
 	}
 	if !recordCondition {
-		return false, nil
+		return false, false, nil
 	}
 
 	conditionStage := d.newQueuedConditionStage(runRef, queueName, item.ID(), run.attempt, run.status)
-	conditionStage.observe(conditionDefs...)
-	return false, conditionStage
+	if err != nil {
+		conditionStage.observe(assignmentUnavailableConditionDefs...)
+	} else {
+		conditionStage.observeShortfall(shortfall, run.dag)
+	}
+	return false, false, conditionStage
 }
 
 func flushQueuedConditionStages(
@@ -1751,61 +1704,6 @@ func flushQueuedConditionStages(
 	}
 }
 
-func workerAvailableInSnapshot(
-	records []dispatch.WorkerHeartbeatRecord,
-	now time.Time,
-	staleThreshold time.Duration,
-	dag *ir.DAG,
-	status *ir.DAGRunStatus,
-	otherNamespace bool,
-) (bool, []queuedConditionDef) {
-	targetWorkerID := ir.RetryAgentOwnerWorkerID(status, "", false)
-	consumers := spec.ConnectionConsumers(dag)
-	// The consumers other than agent.run tell a worker that lacks only
-	// agent.run from one that lacks more.
-	others := slices.DeleteFunc(slices.Clone(consumers), func(consumer string) bool {
-		return spec.IsAgentRunConsumer(consumer)
-	})
-	healthyWorkers := 0
-	tooOld, withoutAgentRun, withoutNamespaces := false, false, false
-	for _, record := range records {
-		if !dispatch.WorkerHeartbeatFresh(record, now, staleThreshold) {
-			continue
-		}
-		healthyWorkers++
-		if !dispatch.WorkerHeartbeatMatches(record, dag.WorkerSelector, targetWorkerID) {
-			continue
-		}
-		// Only a worker that runs each connection consumer of the DAG runs
-		// it, and only one with namespaces runs another namespace's run, as only
-		// such a worker claims it.
-		if !dispatch.RunsConnectionConsumers(record.ConnectionConsumers, consumers) {
-			if dispatch.RunsConnectionConsumers(record.ConnectionConsumers, others) {
-				withoutAgentRun = true
-			} else {
-				tooOld = true
-			}
-			continue
-		}
-		if otherNamespace && !record.Namespaces {
-			withoutNamespaces = true
-			continue
-		}
-		return true, nil
-	}
-	switch {
-	case withoutNamespaces:
-		return false, noNamespaceWorkerConditionDefs
-	case withoutAgentRun:
-		return false, noAgentRunWorkerConditionDefs
-	case tooOld:
-		return false, noConnectionWorkerConditionDefs
-	case healthyWorkers == 0 && len(dag.WorkerSelector) == 0 && targetWorkerID == "":
-		return false, noAvailableWorkerConditionDefs
-	}
-	return false, noMatchingWorkerConditionDefs
-}
-
 func dispatchAdmissionWaitingCondition(decision *dispatch.DispatchAdmissionDecision) []queuedConditionDef {
 	if decision == nil {
 		return assignmentPendingConditionDefs
@@ -1818,62 +1716,6 @@ func dispatchAdmissionWaitingCondition(decision *dispatch.DispatchAdmissionDecis
 	default:
 		return assignmentPendingConditionDefs
 	}
-}
-
-func queuedDispatchCondition(err error) []queuedConditionDef {
-	if isNoNamespaceWorker(err) {
-		return noNamespaceWorkerConditionDefs
-	}
-	if isNoConnectionWorker(err) {
-		return noConnectionWorkerConditionDefs
-	}
-	if isNoAgentRunWorker(err) {
-		return noAgentRunWorkerConditionDefs
-	}
-	if isNoMatchingWorker(err) {
-		return noMatchingWorkerConditionDefs
-	}
-	if isNoAvailableWorker(err) {
-		return noAvailableWorkerConditionDefs
-	}
-	return workerDispatchUnavailableConditionDefs
-}
-
-func isNoMatchingWorker(err error) bool {
-	st, ok := status.FromError(err)
-	if ok && st.Code() == codes.FailedPrecondition && strings.Contains(st.Message(), "no workers match the required selector") {
-		return true
-	}
-	return strings.Contains(strings.ToLower(errorMessage(err)), "no workers match the required selector")
-}
-
-// isNoNamespaceWorker reports the coordinator's refusal of another namespace's
-// run when every matching worker lacks namespaces. A coordinator of a release
-// with projects words it with projects.
-func isNoNamespaceWorker(err error) bool {
-	message := errorMessage(err)
-	return strings.Contains(message, "no matching worker has namespaces on") ||
-		strings.Contains(message, "no matching worker has projects on")
-}
-
-// isNoConnectionWorker reports the coordinator's refusal of a DAG that
-// declares connections when no matching worker supports them.
-func isNoConnectionWorker(err error) bool {
-	return strings.Contains(errorMessage(err), "the DAG declares connections, which no matching worker supports")
-}
-
-// isNoAgentRunWorker reports the coordinator's refusal of a DAG with an
-// agent.run step when no matching worker runs agent.run.
-func isNoAgentRunWorker(err error) bool {
-	return strings.Contains(errorMessage(err), "no worker runs agent.run")
-}
-
-func isNoAvailableWorker(err error) bool {
-	st, ok := status.FromError(err)
-	if ok && st.Code() == codes.Unavailable && strings.Contains(st.Message(), "no available workers") {
-		return true
-	}
-	return strings.Contains(strings.ToLower(errorMessage(err)), "no available workers")
 }
 
 // dispatchAdmissionLostMessage is the coordinator's message when it refuses
@@ -1926,16 +1768,49 @@ func handoffOutcomeUnknown(err error) bool {
 
 // isWorkerNodeUnreachable reports a dispatch of a run bound to a worker node
 // that no coordinator can reach, whose node no longer names its worker, or
-// that the coordinator refused because the worker is offline, being
-// removed, or without namespaces for another namespace's run.
+// that the coordinator refused because the worker is offline or being removed.
 func isWorkerNodeUnreachable(err error) bool {
 	if errors.Is(err, intake.ErrNoCoordinator) || errors.Is(err, intake.ErrWorkerNodeChanged) {
 		return true
 	}
 	message := errorMessage(err)
-	return strings.Contains(message, `worker node "`) &&
-		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`) ||
-			isNoNamespaceWorker(err) || isNoAgentRunWorker(err))
+	return namesWorkerNode(err) &&
+		(strings.Contains(message, `" is offline`) || strings.Contains(message, `" is being removed`))
+}
+
+// boundWorkerLacks reports whether refusal is that of a run bound to a worker
+// node whose worker, which is up, does not support something that the run
+// needs. A worker that fell silent may be restarting in a version that does,
+// so its run stays queued until the worker is back or counts as offline.
+func (d *queueDispatcher) boundWorkerLacks(ctx context.Context, dag *ir.DAG, status *ir.DAGRunStatus, refusal error) bool {
+	// The shortfalls after NoMatchingWorker are those of a worker that matches.
+	if !namesWorkerNode(refusal) || queuedomain.RefusedShortfall(refusal) <= queuedomain.NoMatchingWorker {
+		return false
+	}
+	if d.workerHeartbeatStore == nil {
+		return true
+	}
+	worker, err := d.dagExecutor.boundWorker(ctx, dag, status)
+	if err != nil {
+		return false
+	}
+	record, err := d.workerHeartbeatStore.Get(ctx, worker)
+	if err != nil {
+		return false
+	}
+	// The refusal may be about an older heartbeat, from before an upgrade. The
+	// coordinator's clock sets the time of a heartbeat, so one that is far in
+	// the future does not tell that the worker is up.
+	now := time.Now()
+	need := queuedomain.NewWorkerNeed(dag, worker, d.dispatchScope != (dispatch.NamespaceScope{}))
+	return record.LastHeartbeatTime().Before(now.Add(boundWorkerSilentAfter)) &&
+		need.Shortfall([]dispatch.WorkerHeartbeatRecord{*record}, now, boundWorkerSilentAfter) > queuedomain.NoMatchingWorker
+}
+
+// namesWorkerNode reports whether err is the coordinator's refusal of a run
+// bound to a worker node.
+func namesWorkerNode(err error) bool {
+	return strings.Contains(errorMessage(err), `worker node "`)
 }
 
 func errorMessage(err error) string {

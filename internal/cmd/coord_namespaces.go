@@ -47,11 +47,8 @@ type openedNamespaceStores struct {
 }
 
 // coordinatorNamespaceSource returns the coordinator's source of the stores
-// that cache holds, or nil while namespaces are off and there is no cache.
+// that cache holds.
 func coordinatorNamespaceSource(cfg *config.Config, cache *file.NamespaceStoreCache) coordinator.NamespaceSource {
-	if cache == nil {
-		return nil
-	}
 	return &coordinatorNamespaces{cfg: cfg, cache: cache, opened: make(map[dispatch.NamespaceScope]openedNamespaceStores)}
 }
 
@@ -155,6 +152,7 @@ func openCoordinatorStores(ctx context.Context, cfg *config.Config, name string,
 		ProfileStore:             namespace.ProfileStore(ctx),
 		AgentSessionCleanupQueue: runs.AgentSessionCleanupQueue,
 		EventService:             newEventService(ctx, cfg, namespace.Paths.EventStoreDir),
+		IdentitySigner:           runs.IdentitySigner(),
 		// A library DAG reads the skills of the namespace that runs it.
 		SkillsDir: filepath.Join(namespace.Paths.DAGsDir, spec.SkillsDirName),
 	}

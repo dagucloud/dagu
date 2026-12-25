@@ -10,12 +10,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/workspace"
 )
 
 const (
@@ -43,18 +41,18 @@ type NamespaceGrantConfig struct {
 
 // Config defines group-based authorization mapping.
 type Config struct {
-	DefaultRole            auth.Role
-	GroupMappings          map[string]auth.Role
-	WorkspaceMappings      map[string][]WorkspaceGrantConfig
-	DefaultWorkspaceAccess string
-	Strict                 bool
-	// Namespaces turns namespace mapping on. NamespaceMappings and
-	// DefaultNamespaceAccess then replace WorkspaceMappings and
-	// DefaultWorkspaceAccess, and each Map resolves namespace names through
-	// Namespaces. DefaultNamespaceAccess takes the values of
-	// DefaultWorkspaceAccess.
-	Namespaces             namespace.Registry
-	NamespaceMappings      map[string][]NamespaceGrantConfig
+	DefaultRole   auth.Role
+	GroupMappings map[string]auth.Role
+	// WorkspaceMappings marks NamespaceMappings as read from
+	// workspace_mappings, whose names are v2 workspace names.
+	WorkspaceMappings map[string][]WorkspaceGrantConfig
+	Strict            bool
+	// Namespaces resolves the namespace names of NamespaceMappings. It is
+	// required.
+	Namespaces        namespace.Registry
+	NamespaceMappings map[string][]NamespaceGrantConfig
+	// DefaultNamespaceAccess is DefaultWorkspaceAccessAll, the default, or
+	// DefaultWorkspaceAccessNone.
 	DefaultNamespaceAccess string
 	// DefaultAccessFromWorkspaceKey reports that DefaultNamespaceAccess was
 	// read from default_workspace_access, whose "none" kept v2's meaning:
@@ -67,7 +65,7 @@ type Result struct {
 	Role            auth.Role
 	WorkspaceAccess *auth.WorkspaceAccess
 	// NamespaceGrants are the grants the groups give on registered namespaces,
-	// ordered by namespace ID. They are empty unless namespace mapping is on.
+	// ordered by namespace ID.
 	NamespaceGrants []auth.NamespaceGrant
 	// UnknownNamespaces are the sorted names of mapped namespaces that the
 	// registry lacks. They give no grant.
@@ -77,9 +75,8 @@ type Result struct {
 
 // Mapper is an immutable, compiled group authorization mapper.
 type Mapper struct {
-	defaultRole       auth.Role
-	groupMappings     map[string]auth.Role
-	workspaceMappings map[string][]auth.WorkspaceGrant
+	defaultRole   auth.Role
+	groupMappings map[string]auth.Role
 	// workspaceNames reports that the namespace mappings were read from
 	// workspace_mappings, whose names are v2 workspace names.
 	workspaceNames bool
@@ -88,8 +85,7 @@ type Mapper struct {
 	legacyDefault     bool
 	namespaces        namespace.Registry
 	namespaceMappings map[string][]NamespaceGrantConfig
-	// defaultAccess is the default workspace access, or the default namespace
-	// access while namespace mapping is on.
+	// defaultAccess is the default namespace access.
 	defaultAccess string
 	strict        bool
 }
@@ -99,33 +95,27 @@ func New(config Config) (*Mapper, error) {
 	if !config.DefaultRole.Valid() {
 		return nil, fmt.Errorf("invalid default role %q", config.DefaultRole)
 	}
+	if config.Namespaces == nil {
+		return nil, errors.New("namespace registry is required")
+	}
 
 	mapper := &Mapper{defaultRole: config.DefaultRole, namespaces: config.Namespaces, strict: config.Strict}
-	defaultAccess, accessKind := config.DefaultWorkspaceAccess, "workspace"
-	if config.Namespaces != nil {
-		defaultAccess, accessKind = config.DefaultNamespaceAccess, "namespace"
-	}
+	defaultAccess := config.DefaultNamespaceAccess
 	if defaultAccess == "" {
 		defaultAccess = DefaultWorkspaceAccessAll
 	}
 	if defaultAccess != DefaultWorkspaceAccessAll && defaultAccess != DefaultWorkspaceAccessNone {
-		return nil, fmt.Errorf("invalid default %s access %q: must be all or none", accessKind, defaultAccess)
+		return nil, fmt.Errorf("invalid default namespace access %q: must be all or none", defaultAccess)
 	}
 	mapper.defaultAccess = defaultAccess
 
-	var err error
-	if config.Namespaces != nil {
-		mapper.namespaceMappings, err = compileNamespaceMappings(config.NamespaceMappings)
-		// The workspace keys and the namespace keys are never both set, so
-		// workspace mappings beside namespace mapping are their source.
-		mapper.workspaceNames = len(config.WorkspaceMappings) > 0
-		mapper.legacyDefault = config.DefaultAccessFromWorkspaceKey
-	} else {
-		mapper.workspaceMappings, err = compileWorkspaceMappings(config.WorkspaceMappings)
-	}
+	namespaceMappings, err := compileNamespaceMappings(config.NamespaceMappings)
 	if err != nil {
 		return nil, err
 	}
+	mapper.namespaceMappings = namespaceMappings
+	mapper.workspaceNames = len(config.WorkspaceMappings) > 0
+	mapper.legacyDefault = config.DefaultAccessFromWorkspaceKey
 
 	mapper.groupMappings = make(map[string]auth.Role, len(config.GroupMappings))
 	for group, role := range config.GroupMappings {
@@ -135,46 +125,6 @@ func New(config Config) (*Mapper, error) {
 		mapper.groupMappings[group] = role
 	}
 	return mapper, nil
-}
-
-func compileWorkspaceMappings(input map[string][]WorkspaceGrantConfig) (map[string][]auth.WorkspaceGrant, error) {
-	groups := make([]string, 0, len(input))
-	for group := range input {
-		groups = append(groups, group)
-	}
-	sort.Strings(groups)
-
-	compiled := make(map[string][]auth.WorkspaceGrant, len(input))
-	for _, group := range groups {
-		grants := input[group]
-		if strings.TrimSpace(group) == "" {
-			return nil, errors.New("workspace mapping group must not be blank")
-		}
-		if len(grants) == 0 {
-			return nil, fmt.Errorf("workspace mapping for group %q must contain at least one grant", group)
-		}
-
-		mapped := make([]auth.WorkspaceGrant, 0, len(grants))
-		seenWorkspaces := make(map[string]struct{}, len(grants))
-		for _, grant := range grants {
-			if err := workspace.ValidateName(grant.Workspace); err != nil {
-				return nil, fmt.Errorf("invalid workspace mapping for group %q: workspace %q: %w", group, grant.Workspace, err)
-			}
-			if _, ok := seenWorkspaces[grant.Workspace]; ok {
-				return nil, fmt.Errorf("duplicate workspace %q in mapping for group %q", grant.Workspace, group)
-			}
-			seenWorkspaces[grant.Workspace] = struct{}{}
-			if !grant.Role.Valid() {
-				return nil, fmt.Errorf("invalid workspace mapping for group %q and workspace %q: invalid role %q", group, grant.Workspace, grant.Role)
-			}
-			if grant.Role == auth.RoleAdmin {
-				return nil, fmt.Errorf("invalid workspace mapping for group %q and workspace %q: admin cannot be scoped to a workspace", group, grant.Workspace)
-			}
-			mapped = append(mapped, auth.WorkspaceGrant{Workspace: grant.Workspace, Role: grant.Role})
-		}
-		compiled[group] = mapped
-	}
-	return compiled, nil
 }
 
 func compileNamespaceMappings(input map[string][]NamespaceGrantConfig) (map[string][]NamespaceGrantConfig, error) {
@@ -207,11 +157,9 @@ func compileNamespaceMappings(input map[string][]NamespaceGrantConfig) (map[stri
 	return compiled, nil
 }
 
-// Map selects global and workspace authorization for groups. While namespace
-// mapping is on, it selects namespace grants in place of workspace access.
+// Map selects the global role and the namespace grants for groups.
 func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 	var bestGlobal auth.Role
-	mergedGrants := make(map[string]auth.Role)
 	// namespaceGrants holds the strongest grant on each namespace name as
 	// written. Names that differ in case only meet when they resolve.
 	namespaceGrants := make(map[string]NamespaceGrantConfig)
@@ -223,15 +171,6 @@ func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 			matched = true
 			if role.Outranks(bestGlobal) {
 				bestGlobal = role
-			}
-		}
-		if grants, ok := m.workspaceMappings[group]; ok {
-			matched = true
-			for _, grant := range grants {
-				current, exists := mergedGrants[grant.Workspace]
-				if !exists || grant.Role.Outranks(current) {
-					mergedGrants[grant.Workspace] = grant.Role
-				}
 			}
 		}
 		if grants, ok := m.namespaceMappings[group]; ok {
@@ -247,43 +186,14 @@ func (m *Mapper) Map(ctx context.Context, groups []string) (Result, error) {
 			matchCount++
 		}
 	}
-	if m.namespaces != nil {
-		return m.mapNamespaces(ctx, bestGlobal, namespaceGrants, matchCount)
-	}
-
-	if bestGlobal.Valid() {
-		return Result{Role: bestGlobal, WorkspaceAccess: auth.AllWorkspaceAccess(), MatchCount: matchCount}, nil
-	}
-	if len(mergedGrants) > 0 {
-		grants := make([]auth.WorkspaceGrant, 0, len(mergedGrants))
-		for workspaceName, role := range mergedGrants {
-			grants = append(grants, auth.WorkspaceGrant{Workspace: workspaceName, Role: role})
-		}
-		sort.Slice(grants, func(i, j int) bool { return grants[i].Workspace < grants[j].Workspace })
-		return Result{
-			Role:            auth.RoleViewer,
-			WorkspaceAccess: &auth.WorkspaceAccess{Grants: grants},
-			MatchCount:      matchCount,
-		}, nil
-	}
-	if m.strict {
-		return Result{MatchCount: matchCount}, ErrNoMatch
-	}
-	if m.defaultAccess == DefaultWorkspaceAccessNone {
-		return Result{
-			Role:            auth.RoleViewer,
-			WorkspaceAccess: &auth.WorkspaceAccess{Grants: []auth.WorkspaceGrant{}},
-			MatchCount:      matchCount,
-		}, nil
-	}
-	return Result{Role: m.defaultRole, WorkspaceAccess: auth.AllWorkspaceAccess(), MatchCount: matchCount}, nil
+	return m.mapNamespaces(ctx, bestGlobal, namespaceGrants, matchCount)
 }
 
-// mapNamespaces selects authorization while namespace mapping is on. A matched
-// global role keeps the namespace grants, since a user's role in a namespace is
-// the higher of the two. Without one, the user has no server-wide role:
-// RoleViewer limited to no workspace, which namespace access reads as no role
-// outside the grants.
+// mapNamespaces selects authorization from the matched global role and
+// namespace grants. A matched global role keeps the namespace grants, since a
+// user's role in a namespace is the higher of the two. Without one, the user
+// has no server-wide role: RoleViewer limited to no workspace, which namespace
+// access reads as no role outside the grants.
 func (m *Mapper) mapNamespaces(ctx context.Context, bestGlobal auth.Role, named map[string]NamespaceGrantConfig, matchCount int) (Result, error) {
 	if !bestGlobal.Valid() && len(named) == 0 && m.strict {
 		return Result{MatchCount: matchCount}, ErrNoMatch
@@ -400,8 +310,8 @@ func (m *Mapper) MapRole(groups []string) (auth.Role, error) {
 	return m.defaultRole, nil
 }
 
-// WorkspaceAccessPolicyActive reports whether mapping controls workspace
-// access, or namespace grants while namespace mapping is on.
+// WorkspaceAccessPolicyActive reports whether mapping controls namespace
+// grants.
 func (m *Mapper) WorkspaceAccessPolicyActive() bool {
-	return len(m.workspaceMappings) > 0 || len(m.namespaceMappings) > 0 || m.defaultAccess == DefaultWorkspaceAccessNone
+	return len(m.namespaceMappings) > 0 || m.defaultAccess == DefaultWorkspaceAccessNone
 }

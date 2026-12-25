@@ -18,8 +18,9 @@ All paths are under the server's base path.
 
 | Method and path | Purpose |
 | --- | --- |
-| `GET /a2a/agents/{id}/.well-known/agent-card.json` | Agent Card |
-| `POST /a2a/agents/{id}` | A2A 1.0 JSON-RPC |
+| `GET /a2a/agents/{namespace}/{id}/.well-known/agent-card.json` | Agent Card |
+| `POST /a2a/agents/{namespace}/{id}` | A2A 1.0 JSON-RPC |
+| `GET /a2a/agents/{id}/.well-known/agent-card.json`, `POST /a2a/agents/{id}` | the same, for an agent of the default namespace |
 | `GET /.well-known/ai-catalog.json` | AI Catalog v0.9 |
 
 - While `a2a.enabled` is false, every path under `/a2a/` and the AI Catalog path answer HTTP 404, not the UI.
@@ -40,7 +41,7 @@ All paths are under the server's base path.
 | Operation | Needs |
 | --- | --- |
 | Agent Card, AI Catalog entry, `SendMessage` | permission to run the agent's DAG, as REST enqueue |
-| `GetTask`, `SubscribeToTask` | the run's `triggerSubject` equals the subject, and access to the run's workspace |
+| `GetTask`, `SubscribeToTask` | the run's `triggerSubject` equals the subject, and access to the run's namespace |
 | `CancelTask` | the run's `triggerSubject` equals the subject, and permission to run the DAG |
 
 - A card, `SendMessage`, or any request other than a single `GetTask`, `SubscribeToTask`, or `CancelTask` without permission to run the DAG answers HTTP 404 (a batch or malformed body included). A body over 1 MiB answers 413 and an unreadable one 400.
@@ -51,7 +52,7 @@ All paths are under the server's base path.
 
 The card is `application/json` with `Cache-Control: private, no-store`. A retired agent has none (HTTP 404).
 
-- One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + `/a2a/agents/{id}`. `public_url` includes the base path, as in every link Dagu generates.
+- One JSON-RPC interface, protocol version `1.0`, at the absolute URL `public_url` + `/a2a/agents/{namespace}/{id}`, as [Namespaces](#namespaces) defines it. `public_url` includes the base path, as in every link Dagu generates.
 - `version` is a short digest of the publication fields, the DAG's parameter schema, its output types, and its YAML, so any change to the DAG other than leading or trailing whitespace changes it.
 - One skill with the agent's ID, name, description, and tags. Name and description default to those of the DAG. Tags come only from the publishing file and are empty when it sets none.
 - `defaultInputModes` is `application/json`, plus `text/plain` only when the publication sets `text_param`. `defaultOutputModes` is `application/json`, plus `text/plain` only when the publication sets `text_output`.
@@ -63,9 +64,9 @@ The card is `application/json` with `Cache-Control: private, no-store`. A retire
 `GET /.well-known/ai-catalog.json` (under the base path) answers an AI Catalog v0.9 document as `application/json` with `Cache-Control: private, no-store`. It needs the same credentials as the Agent Card.
 
 - The document is `{"specVersion":"0.9","host":{"displayName":"Dagu"},"entries":[...]}`. `entries` is `[]` when there is none, never null.
-- Each entry has `identifier` and `url`, both the absolute Agent Card URL (`public_url` + `/a2a/agents/{id}/.well-known/agent-card.json`), `type` `application/a2a-agent-card+json`, `displayName` and `description` as on the card, and `tags` (`[]` when none). Entries are ordered by agent ID.
+- Each entry has `identifier` and `url`, both the absolute Agent Card URL (`public_url` + `/a2a/agents/{namespace}/{id}/.well-known/agent-card.json`), `type` `application/a2a-agent-card+json`, `displayName` and `description` as on the card, and `tags` (`[]` when none). Entries are ordered by namespace name, then by agent ID.
 - It lists only agents the caller may run. A retired agent, an invalid or missing-DAG publishing file, and an agent the caller may not run are left out. Invalid files are never reported to the client; the server logs a warning once for each problem of a file, and again when the problem changes.
-- An unreadable publishing directory answers HTTP 500.
+- A namespace whose publishing folder cannot be read is left out, as [Namespaces](#namespaces) defines it.
 - A request that ends while the publishing files and their DAGs are read, as on server shutdown, answers HTTP 503 and logs no invalid file.
 
 ### SendMessage
@@ -74,7 +75,7 @@ Admission rules: A new message answers `UnsupportedOperationError` while the DAG
 
 1. **Validate.** The message has `messageId`, role `ROLE_USER`, and exactly one part. A data part holds a JSON object and becomes the params, as compact JSON. Numbers in a data part pass through the SDK's JSON decoder as 64-bit floats, so an integer beyond 2^53 loses precision; send such values as strings. A text part becomes `{"<text_param>": "<text>"}` and is invalid when the publication has no `text_param`. `taskId` answers `UnsupportedOperationError`. `referenceTaskIds` is ignored. `messageId` and `contextId` are at most 256 characters. Any other failure, including params that fail ordinary enqueue validation, answers `InvalidParamsError` and starts no run. A refusal by ordinary enqueue validation names no cause, since parameter evaluators may print private output.
 2. **Run ID.** The run ID is the base62 form of the UUIDv5 over the JSON array `[subject type, subject ID, messageId]`, 22 characters. Run IDs are scoped to the DAG.
-3. **Admit.** The run is enqueued as REST enqueue does, with `triggerType: a2a`, `triggerSubject`, `retryDisabled: true`, and `a2aContextId`: the message's `contextId`, else the run ID. The run also records `a2aContextKey`, the lowercase hexadecimal SHA-256 digest of the JSON string array `[subject type, subject ID, namespace ID, agent ID, effective context ID]`. The namespace ID is the registered immutable UUID, or the empty string while namespaces are off. The agent ID is the publishing file's ID. Every attempt of the run keeps this key. Other messages in the same authenticated context derive the same key, independent of the credential or process. Workflows read it as `${context.a2a.context_key}` (Spec 017); it is not an authorization credential. Enabling namespaces changes the identity of the default namespace for new admissions.
+3. **Admit.** The run is enqueued as REST enqueue does, with `triggerType: a2a`, `triggerSubject`, `retryDisabled: true`, and `a2aContextId`: the message's `contextId`, else the run ID. The run also records `a2aContextKey`, the lowercase hexadecimal SHA-256 digest of the JSON string array `[subject type, subject ID, namespace ID, agent ID, effective context ID]`. The namespace ID is the registered immutable UUID. The agent ID is the publishing file's ID. Every attempt of the run keeps this key. Other messages in the same authenticated context derive the same key, independent of the credential or process. Workflows read it as `${context.a2a.context_key}` (Spec 017); it is not an authorization credential. Enabling namespaces changes the identity of the default namespace for new admissions.
 4. **Duplicate.** When the run ID exists, its stored `triggerSubject` must equal the subject, and the resolved params of the message must equal the stored ones. Equal params answer with the existing task. Params resolve against the DAG as it is when the replay arrives, so a replay after the DAG's parameter defaults changed, or one whose parameter default is computed when the DAG loads (an `eval`), can read as other params. Params the run computes as it starts (deferred params, dates) are left out of the comparison. Other params answer `InvalidParamsError`. A replay never enqueues a run. A replay that finds a run still being admitted waits up to 5 seconds for its status, then answers `InternalError`. A crash after the queued status was written but before the queue item was inserted leaves a run that replays as its submitted task and never starts; only an attempt with no status at all answers `InternalError`. An attempt left with no status is never enqueued again: the replay answers `InternalError` with no cause in the message, and so does every later replay of that message.
 5. **Retired agent.** A matching replay answers as above. A new message answers `UnsupportedOperationError` and starts no run.
 6. **Answer.** The answer is always the task variant. With `returnImmediately: true` it answers at once. Otherwise it polls the run's status (100 ms, doubling to 2 s) until the task is terminal or waits for a person, or `a2a.max_wait` passes, and answers with the task as it is. It stops when the client disconnects. Answering a task that is still running at the limit deviates from A2A 1.0, which expects a blocking call to wait. The response write deadline is extended to `a2a.max_wait` plus 15 seconds.
@@ -152,7 +153,7 @@ A request refused with HTTP 401 records the entry REST records for its own refus
 
 ### Namespaces
 
-While namespaces are on ([Spec 102](102-namespaces.md)), each namespace publishes its own agents from its own folder, and its agents run its DAGs.
+Each namespace ([Spec 102](102-namespaces.md)) publishes its own agents from its own folder, and its agents run its DAGs.
 
 ```text
 paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
@@ -161,7 +162,7 @@ paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
 ```
 
 - **Folder.** A namespace's publishing folder is `a2a` in its DAG directory, so the namespace's git sync syncs it with the namespace's DAG files. The default namespace's is `paths.a2a_dir`, so a configured path keeps working. `dagu validate` checks a namespace's folder, and each file directly in it, as that namespace's publishing files, against its DAGs, whatever namespace the command addresses.
-- **Endpoints.** The Agent Card is at `GET /a2a/agents/{namespace}/{id}/.well-known/agent-card.json`, and JSON-RPC at `POST /a2a/agents/{namespace}/{id}`. `{namespace}` matches a namespace's name without regard to case. The paths without `{namespace}` reach the default namespace's agents, so v2 clients keep working. While namespaces are off, a path with `{namespace}` answers 404.
+- **Endpoints.** The Agent Card is at `GET /a2a/agents/{namespace}/{id}/.well-known/agent-card.json`, and JSON-RPC at `POST /a2a/agents/{namespace}/{id}`. `{namespace}` matches a namespace's name without regard to case. The paths without `{namespace}` reach the default namespace's agents, so v2 clients keep working.
 - **IDs.** An agent ID is unique within its namespace. Two namespaces may each publish an agent of the same ID; they are two agents with their own tasks.
 - **Access.** A card, a catalog entry, and `SendMessage` need permission to run the DAG in the agent's namespace: the caller's role there, from a server-wide role or a grant on the namespace, as REST enqueue checks it for a request that names the namespace. `GetTask` and `SubscribeToTask` need a role in the namespace. The `a2a` surface of a key reaches the namespaces the key's access reaches.
 - A namespace the caller cannot see, one that does not exist, and one marked deleting answer HTTP 404 on every path, as an unknown agent does. A namespace whose stores are not open yet answers HTTP 503.
@@ -186,5 +187,5 @@ paths.a2a_dir/hello.yaml               ──▶  /a2a/agents/default/hello
 ## Verification
 
 - `internal/a2ainbound` tests: run-ID derivation, message validation, state mapping, output projection, endpoints, concurrent duplicates, unsupported methods, both streams, and tool progress.
-- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with the `contextId` a step reads and a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, and concurrent duplicates. With namespaces on: an agent of a namespace and its run there, one agent ID in two namespaces, a namespace the caller cannot see, and the AI Catalog of the namespaces a key can see.
-- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, both streams, the tool progress of a real ACP agent, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`. With namespaces on: the namespace endpoints and the paths without a namespace, a run in the agent's namespace, a namespace hidden from a key, the AI Catalog by namespace, and a library DAG that publishes nothing.
+- `internal/intg` `TestA2A*`: disabled routes, the credential matrix and its audit entries, the task lifecycle against real runs with the `contextId` a step reads and a replay after the run ended, closed admission, cancellation of queued and active runs, ownership with narrowed permissions, failed tasks, retirement and deletion, the body limit, concurrent duplicates, an agent of a namespace and its run there, one agent ID in two namespaces, a namespace the caller cannot see, and the AI Catalog of the namespaces a key can see.
+- `conformance/spec111_a2a_agents`: against the binary, the endpoints, the credential matrix, the AI Catalog, the task lifecycle, both streams, the tool progress of a real ACP agent, retirement and deletion, two publishing files whose DAGs share a name, and a task that a second key of the same service account reads and cancels, also after the first key is deleted, while a key of another account gets `TaskNotFoundError`, the namespace endpoints and the paths without a namespace, a run in the agent's namespace, a namespace hidden from a key, the AI Catalog by namespace, and a library DAG that publishes nothing.

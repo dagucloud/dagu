@@ -81,7 +81,8 @@ This spec does not define:
 - the meaning of `peer.cert_file`, `peer.key_file`, `peer.client_ca_file`,
   and `peer.skip_tls_verify`, which stays as it is
 - the peer token itself and `coordinator.require_token`, which stay as they
-  are, except that an unrevoked worker certificate counts as the peer token
+  are, except that an unrevoked worker certificate and a client certificate
+  that `peer.client_ca_file` verified count as the peer token
 - Web UI and API HTTPS, and the HTTP health endpoints
 - reaching a coordinator behind NAT
 - the default listen address of the coordinator
@@ -199,6 +200,17 @@ A client picks its transport from the first row that matches:
   invite worker that holds a worker certificate. Every other client on
   built-in TLS presents none and sends the peer token.
 - A worker's run processes use the worker's transport and credential.
+
+#### Local Coordinator
+
+- `start-all`, and each run it launches, connects to the coordinator of that
+  `start-all` at the address the coordinator listens on, on loopback when it
+  listens on all interfaces. The host need not resolve the address the
+  coordinator advertises.
+- When that address does not accept a connection, the client connects to the
+  advertised address.
+- Everything else follows the advertised address: the service registry
+  entry, workers, and the name TLS verifies.
 
 #### Built-in TLS Sources
 
@@ -472,11 +484,26 @@ dagu peer init --out <dir>
 - TLS requests a client certificate and accepts a connection without one. A
   client certificate that does not chain to the peer CA fails the
   handshake.
+- `coordinator.require_token: true` limits who may call the coordinator to
+  callers with the peer token or a certificate that counts as it. The default
+  is `false`.
 - The peer token rules, including `coordinator.require_token`, apply alike
   to calls over TLS and h2c.
 - A call over TLS with an unrevoked worker certificate counts as a call with
   the peer token, including under `coordinator.require_token`, except for
-  the calls that [Coordinator Calls](#coordinator-calls) restrict.
+  the calls that [Coordinator Calls](#coordinator-calls) restrict. On a
+  coordinator with own certificates, so does a call with a client certificate
+  that `peer.client_ca_file` verified, until the certificate expires.
+- On a coordinator with a peer CA, the refusal of any other call for its peer
+  token names the command that lets a worker join. The command has the address
+  that the caller dialed, an IPv6 address in double quotes, or `<host:port>`
+  when a worker on another host cannot dial that address, such as a loopback
+  one:
+
+  ```text
+  the coordinator requires a peer token: set peer.token. A worker can join with an invite instead: run 'dagu worker invite --address 192.168.1.20:50055' on the coordinator's host
+  ```
+
 - A coordinator with own certificates serves TLS only, and checks client
   certificates against `peer.client_ca_file` when it is set. It serves no
   h2c, no built-in TLS, and no invite or enrollment calls.
@@ -686,12 +713,14 @@ retry as a new certificate.
   that accepted it: a status report, a run heartbeat, a log or artifact
   stream, a request for a secret, connection token, node, or runtime
   profile, and a read of DAG state, a DAG definition, or a run status that
-  names the attempt it acts for. A call with another worker certificate that names the run's
+  names the attempt it acts for. A request for an identity token is one too
+  (Spec 116 §Tokens on Workers). A call with another worker certificate that names the run's
   worker is refused: a request with `PermissionDenied`, the others as for a
   superseded attempt. A call on the peer token acts for any run, as before
   this spec, since every worker on it shares one credential. A connection
-  token request is the exception: on the peer token it acts only for the
-  attempt whose claim token it carries (Spec 107 §Workers).
+  token request and an identity token request are the exceptions: on the peer
+  token they act only for the attempt whose claim token they carry (Spec 107
+  §Workers).
 - A lease written again names the certificate that accepted the run: the
   one that reported the status it is written from, or else the one the
   run's status records. A lease that the stale-run check writes again for
@@ -1311,11 +1340,10 @@ dagu worker invite --address <host:port> [--reusable] [--expires <duration>]
   of [Messages](#messages).
 - A coordinator that does not answer within the dial timeout gets that
   message, not a transport error.
-- A worker with namespaces on fails a coordinator that answers its call
-  without namespaces, as one older than the worker does, with the reason the
-  worker logs when it takes no task from it. The call's answer says whether
-  the coordinator serves namespaces; a worker that does not read it checks
-  as before.
+- A worker fails a coordinator that answers its call without namespaces,
+  with the reason the worker logs when it takes no task from it. The call's
+  answer says whether the coordinator serves namespaces; a worker that does
+  not read it checks as before.
 - It never enrolls, never consumes an invite, registers no worker, takes no
   task, and opens or ends no h2c window. Over h2c, the coordinator lists the
   host among its [h2c callers](#h2c-callers), as for any call that is not a
@@ -1391,6 +1419,9 @@ and prints the message:
 
 ### Bring Your Own Certificates
 
+- Every certificate that `peer.client_ca_file` verifies counts as the peer
+  token, as [One Port](#one-port) states, so use a CA that signs for Dagu
+  only.
 - A coordinator with own certificates exits with code 1 at start when the
   key does not match the certificate, naming both files.
 - It warns at start when the certificate does not name the address it

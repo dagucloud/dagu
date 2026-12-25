@@ -56,7 +56,6 @@ export function renderInspectorForm(
   const { namespace } = options;
   const namespaces: NamespaceContextValue | null = namespace
     ? {
-        enabled: true,
         namespaces: [],
         loaded: true,
         error: null,

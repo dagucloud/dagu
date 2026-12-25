@@ -2,13 +2,7 @@
 
 ## Status
 
-Not implemented.
-
-Until v3.0, the behavior of this spec sits behind an undocumented switch
-that is off by default ([Decisions](#decisions)). With the switch off, Dagu
-reads and writes the same files, and serves the same API, CLI, and UI, as it
-does without this spec. Conformance tests for this spec turn the switch on.
-From v3.0, namespaces are always on and the switch is gone.
+Implemented.
 
 ## Scope
 
@@ -84,7 +78,9 @@ Some cases need a step, and the preview lists each before the upgrade:
 | ID | Closed | Decision |
 | --- | --- | --- |
 | GI | 2026-11-24 | Incident providers stay server-wide, and only admins change them, as with notification channels. A namespace's incident policies name providers. See [Settings](#settings). |
-| GL | 2026-11-24 | The behavior of this spec lands on `main` behind an undocumented switch that is off by default. v3.0 turns namespaces on and removes the switch. See [Status](#status). |
+| GL | 2026-11-24 | The behavior of this spec landed on `main` behind an undocumented switch that was off by default. v3.0 turned namespaces on and removed the switch. |
+| GP | 2026-12-09 | A namespace's profile defaults keep v2's default profile, so a migrated DAG runs with the profile it ran with on v2. See [Settings](#settings). |
+| GR | 2026-12-09 | The namespace's routes, policies, and profile defaults move to `/notification-routes/namespace`, `/incident-policies/namespace`, and `/profiles/_defaults`. The v2 paths answer `404`, with no aliases. See [API](#api). |
 
 ## Related Specs
 
@@ -124,12 +120,12 @@ A namespace's DAG directory is the directory that holds its DAG files. See
 [Layout](#layout).
 
 A namespace's state directory is `<data_dir>/namespaces/<name>/`. Its state
-directories are that directory and each `.namespaces/<name>/` and
-`.namespaces/<name>.library/` directory under a
+directories are that directory and each `namespaces/<name>/` and
+`namespaces/<name>.library/` directory under a
 [path set apart](#paths-set-apart).
 
 A namespace's library directories are `library/` in its state directory and
-each `.namespaces/<name>.library/` directory under a path set apart. They hold
+each `namespaces/<name>.library/` directory under a path set apart. They hold
 the runs of the library DAGs that run in the namespace. See
 [Runs of Library DAGs](#runs-of-library-dags).
 
@@ -217,7 +213,9 @@ Rules:
 - Records that outlive a request refer to a namespace by ID: grants, audit
   entries, dispatch tasks, leases, and status reports.
 - `--namespace`, `DAGU_NAMESPACE`, the API's `namespace` parameter, and
-  `namespace_mappings` take a name and resolve it to an ID.
+  `namespace_mappings` take a name and resolve it to an ID. The commands and
+  endpoints of named sandboxes also take the ID of a namespace that no longer
+  exists ([Spec 117](117-sandbox.md)).
 - Namespace IDs never appear in the UI.
 
 ### Registry
@@ -328,12 +326,12 @@ $DAGU_HOME/
 - When `paths.log_dir`, `paths.artifact_dir`, `paths.dag_runs_dir`, or
   `paths.dag_run_work_dir` is set, by `config.yaml`, the environment, or a
   flag, each namespace's logs, artifacts, runs, or run work directories live
-  under that path in `.namespaces/<name>/`, instead of in the state directory.
+  under that path in `namespaces/<name>/`, instead of in the state directory.
 - The logs, artifacts, runs, or run work directories of the library DAGs
   that run in the namespace live under that path in
-  `.namespaces/<name>.library/`. A namespace name has no `.`, so no namespace
+  `namespaces/<name>.library/`. A namespace name has no `.`, so no namespace
   has that directory.
-- Each such `.namespaces/<name>/` and `.namespaces/<name>.library/` directory
+- Each such `namespaces/<name>/` and `namespaces/<name>.library/` directory
   is one of the namespace's state directories and records the namespace's ID
   and name.
 
@@ -375,7 +373,8 @@ start, and says which paths overlap, when:
 
 - a DAG root is `<data_dir>` or contains it;
 - a DAG root is, contains, or lies inside a state root;
-- two DAG roots are the same directory.
+- two DAG roots are the same directory;
+- a [path set apart](#paths-set-apart) is `<data_dir>`.
 
 Any other directory inside `<data_dir>` may hold a DAG root.
 
@@ -393,8 +392,10 @@ The v3.0 Helm chart sets it.
 `paths.dag_state_dir`, `paths.webhooks_dir`, `paths.views_dir`, and
 `paths.event_store_dir` place stores that belong to a namespace. They tell
 migration where v2 kept that data, and the server does not use them.
-When `paths.queue_dir`, `paths.suspend_flags_dir`, or `paths.proc_dir` is
-set, the server logs a warning at startup.
+When `paths.queue_dir`, `paths.suspend_flags_dir`, `paths.proc_dir`, or
+`paths.event_store_dir` is set, the server logs a warning at startup. A Dagu
+Desktop profile records `paths.event_store_dir` even when nothing sets it, so
+the profile's value causes no warning.
 
 #### File Systems
 
@@ -445,6 +446,8 @@ Rules:
   incident policies in its namespace, whether it is started, retried, queued,
   or a sub-DAG run. A DAG's `workspace` label adds no layer of any of them,
   and chooses no default profile for its runs.
+- A namespace's profile defaults may select a default profile. A run that
+  selects no profile uses its DAG's default profile, else the namespace's.
 - A change to one namespace's settings never changes what another namespace's
   DAGs run with, except as
   [Base Config of Migrated Namespaces](#base-config-of-migrated-namespaces)
@@ -457,8 +460,7 @@ Rules:
 - The dedup key that Dagu sends a provider for a DAG's incident names the
   DAG's namespace by ID, unless that is the default namespace, so DAGs of one
   name in two namespaces open two incidents, and renaming a namespace keeps
-  its keys. The default namespace's keys are those that the DAG had while
-  namespaces were off.
+  its keys. The default namespace's keys are those that the DAG had in v2.
 - A namespace's users see a channel's or a provider's name and type, never its
   URL, secret, or credentials. Of the notification settings they see whether
   SMTP and its secrets are set and the OAuth provider, never the SMTP host,
@@ -547,6 +549,8 @@ Rules:
   the server's, so the child reads the same `config.yaml`.
 - `dagu server`, `dagu scheduler`, `dagu coordinator`, `dagu start-all`,
   and `dagu worker` serve every namespace and refuse `--namespace`.
+- `dagu sync` works on the default namespace's git sync only. When it
+  addresses another namespace, it fails and changes nothing.
 - `dagu ps` lists the runs in progress on the host: those of every namespace
   and of the library DAGs that run in each, with each run's namespace, and a
   library DAG's run marked as one. `--namespace` or `DAGU_NAMESPACE` narrows it
@@ -611,6 +615,14 @@ Rules:
   notification routes, or incident policies addresses one namespace. No path
   addresses them outside a namespace, so a client that writes v2's global
   entries gets an error and writes nothing.
+- A namespace's notification routes are at `/notification-routes/namespace`,
+  its incident policies at `/incident-policies/namespace`, and its profile
+  defaults at `/profiles/_defaults`. They replace
+  `/notification-routes/global`, `/incident-policies/global`, and
+  `/profiles/_global`. These v2 paths, `/workspaces*`,
+  `/settings/workspaces/*`, `/notification-routes/workspaces/*`,
+  `/incident-policies/workspaces/*`, and `/profiles/_workspaces/*` answer
+  `404`, and the `workspace` parameter is not read.
 - `/namespaces` lists the namespaces the caller can see, the default namespace
   first, then by name, each with the caller's role in it and its state:
   `active`, `missing`, or `deleting`. For an admin, it also lists the
@@ -619,7 +631,6 @@ Rules:
   which only admins make.
 - `/namespaces/migration-report` returns the [migration report](#report) to
   admins, and `404` when the install has none.
-- While namespaces are off, `/namespaces` answers `404` to every request.
 
 #### MCP
 
@@ -641,8 +652,10 @@ Rules:
 
 - The event stream `/events/stream` takes `namespace`, as the API does, with
   the default namespace as the default. Every topic of a stream belongs to
-  its namespace, except the connection attention topic, which shows
-  server-wide state.
+  its namespace, but `dagrunnotices:allnamespaces`. That topic tells of the
+  latest changes of the runs of every namespace the caller can see, the
+  newest 100, and each change names its namespace. A stream admits it, and
+  ends it, as it does its namespace topics.
 - `/events/stream/topics` adds and removes topics in the namespace of the
   session's stream. A request that names another namespace gets `400`.
 - A stream whose namespace the caller cannot see, or that does not exist,
@@ -660,9 +673,11 @@ Rules:
   stream stops sending that topic.
 - The stream does not take `library`: a request that names it refuses its
   namespace topics.
-- A namespace's file changes and run events wake only that namespace's topics.
-  The server watches a namespace's files and reads its run events only
-  while a stream has a topic of it.
+- A namespace's file changes and run events wake only that namespace's topics,
+  and its run events also wake `dagrunnotices:allnamespaces`. The server
+  watches a namespace's files only while a stream has a topic of it, and
+  reads its run events only while a stream has a topic of it or the
+  `dagrunnotices:allnamespaces` topic.
 - A change of a queue defined in `config.yaml` wakes the queue topics of
   every namespace a stream has a topic of, since each namespace's queue pages
   show that queue. A queue topic is also read again at least every 30
@@ -879,7 +894,7 @@ namespaces/day-ahead   day-ahead DAG ──dag.run──┘
 #### Library Definitions
 
 - Library DAGs are not listed among a namespace's DAGs and are not scheduled.
-  Validation warns when a library DAG has a `schedule`.
+  `dagu validate` and `dagu_change` warn when a library DAG has a `schedule`.
 - Every user can read library DAG definitions, through every namespace.
   Through the API, the request names a namespace the caller can see, since
   a namespace the caller cannot see gets `404` on every path.
@@ -981,10 +996,10 @@ Rules:
 - Delete is refused when a live process has not released the namespace
   within 45 seconds. A process that ended without leaving the service
   registry stops counting as live within 30 seconds.
-- Each server, scheduler, and coordinator process, while namespaces are on,
-  is listed in the service registry, where it records the namespaces it has
-  released. One that cannot be listed does not start. Each mark is new, so a release recorded for an earlier delete
-  does not count.
+- Each server, scheduler, and coordinator process is listed in the service
+  registry, where it records the namespaces it has released. One that cannot
+  be listed does not start. Each mark is new, so a release recorded for an
+  earlier delete does not count.
 - The checks above run again once every process has released the namespace,
   right before anything is removed.
 - One create or delete of a namespace runs at a time, across every process
@@ -1020,7 +1035,7 @@ Rules:
 - A DAG directory renamed outside Dagu is not a namespace until an admin
   creates a namespace of its new name. The old namespace is missing.
 - An unattached state directory, one in `<data_dir>/namespaces/` or in the
-  `.namespaces/` folder of a path set apart that records a namespace the
+  `namespaces/` folder of a path set apart that records a namespace the
   registry lacks, is listed for admins to restore or delete.
   It is never attached to a namespace by its name.
 - A restore registers the namespace again under the ID its state directories
@@ -1159,19 +1174,22 @@ Rules:
   a step's `dependencies` (Spec 035).
 - A worker's own `dags_dir` and `alt_dags_dir` serve only default-namespace
   tasks.
-- A v3.0 coordinator gives a worker older than v3.0 only default-namespace
-  tasks. A v3.0 worker does not connect to a coordinator older than v3.0.
-  Each says why in its log, and the workers page shows it.
+- A v3.0 coordinator gives a worker that does not serve namespaces only
+  default-namespace tasks; it logs why, and the workers page marks the
+  worker. A v3.0 worker takes no task from a coordinator that does not serve
+  namespaces; it logs why, and once it has its credential,
+  [`dagu worker --check`](108-peer-transport.md#dagu-worker---check)
+  reports it. Before v3.0, only v2.29 and later serve namespaces, and only
+  with the switch on.
 - The workers page names the namespace of each run a worker runs, and opens
   the run in that namespace. It leaves out the runs of the namespaces the
   caller cannot see.
 - A namespace's runs wait in their queues until a worker that can take them
   connects. Default-namespace runs keep running on older workers.
-- Every coordinator that shares a data directory has the same namespaces
-  setting, and while namespaces are on, every one of them is v3.0 or later.
-  A coordinator older than v3.0 sharing the data directory of one with
-  namespaces on is not supported: migration waits for such coordinators to
-  stop, and afterwards they read a layout that no longer exists.
+- Every coordinator that shares a data directory is v3.0 or later. A
+  coordinator older than v3.0 sharing the data directory of a v3.0 one is
+  not supported: migration waits for such coordinators to stop, and
+  afterwards they read a layout that no longer exists.
 - The scheduler sends a namespace's scheduled and queued runs to workers as
   that namespace's. Queue limits count the runs on workers of each namespace's
   queue apart from another namespace's queue of the same name.
@@ -1187,9 +1205,9 @@ Rules:
 - A wiki link resolves in the page's namespace. Backlinks of a page list only
   pages of its namespace.
 - A user without a role in a namespace gets `404` for its wiki pages.
-- A role in a namespace covers its whole wiki. A page under a v2 workspace's
-  directory of the default namespace's wiki is listed, read, and written by
-  its path, such as `ops/runbook`, without `workspace`.
+- A role in a namespace covers its whole wiki. No request takes
+  `workspace`: the pages of a v2 workspace belong to the namespace that
+  migration made of it.
 - A namespace that migration made reads its wiki from its v2 directory until
   `<namespaces_dir>/<name>/wiki/` exists. See
   [Wiki of Migrated Namespaces](#wiki-of-migrated-namespaces).
@@ -1240,9 +1258,7 @@ Rules:
   the name is taken. The connection reads repositories, or writes when
   the request asks. A later request to write raises the namespace's
   connection to the account, and nothing lowers it. Each change is
-  audited. On a server without namespaces, the default namespace's
-  connections are those of the global workspace. These paths answer `503`
-  on a server without connections.
+  audited. These paths answer `503` on a server without connections.
 - The settings dialog starts from where the repository is: GitHub, first
   on a server connected to Dagu Cloud, or a Git URL with a token or an SSH
   key. For GitHub the admin picks an account, then one of its
@@ -1408,16 +1424,14 @@ Rules:
 ### Releases That Named It Project
 
 Releases before the rename called a namespace a project. An install that
-turned the switch on under its old name keeps working, and each old name
-below is read as its new one. While namespaces are on, a config key, flag,
-variable, or command read under its old name logs a warning that it is read
-so until v3.1. A config key set under both names is an error, except
-`paths.namespaces_dir`: there the source of higher precedence wins (a flag,
-Dagu Desktop's profile, a variable, then a config file), and both names
-from the same kind of source are an error.
+turned them on under that name keeps working, and each old name below is
+read as its new one. A config key, flag, variable, or command read under its
+old name logs a warning that it is read so until v3.1. A config key set
+under both names is an error, except `paths.namespaces_dir`: there the
+source of higher precedence wins (a flag, Dagu Desktop's profile, a
+variable, then a config file), and both names from the same kind of source
+are an error.
 
-- The switch `experimental_projects` and `DAGU_EXPERIMENTAL_PROJECTS` are
-  read as `experimental_namespaces`.
 - `paths.projects_dir`, `DAGU_PROJECTS_DIR`, and `--projects-dir` are read
   as `paths.namespaces_dir`. While `paths.namespaces_dir` is not set and its
   default folder does not exist, an existing `projects` folder beside it is
@@ -1442,10 +1456,6 @@ from the same kind of source are an error.
   key's share request reads `projects` as `namespaces`, and the share
   responses repeat the list under `projects`. A request that gives both
   names with different values gets `400`.
-- While namespaces are off, the external authorization hook names a
-  namespace as releases with projects did: the resource type `project`,
-  the resource property `project`, and the actions `projects.read` and
-  `projects.write`. While they are on, it sends the new names.
 - MCP tools read a `project` field, a resource URI's `?project=`, and a
   prompt's `project` argument as `namespace`. A tool call whose `project`
   and `namespace` differ is refused; a prompt given both uses `namespace`.
@@ -1460,7 +1470,7 @@ from the same kind of source are an error.
   `<data_dir>/projects.json`, `<data_dir>/projects/`, each `project.json`
   in it, `<data_dir>/projects-removing/`, and `.projects/` under each path
   set apart become `namespaces.json`, `namespaces/`, `namespace.json`,
-  `namespaces-removing/`, and `.namespaces/`. The DAG directories of
+  `namespaces-removing/`, and `namespaces/`. The DAG directories of
   namespaces stay where they are.
 - A worker keeps using the `@project-<id>` directory of a namespace's runs
   that a release with projects made, until it is renamed `@namespace-<id>`.
@@ -1479,6 +1489,15 @@ from the same kind of source are an error.
   distributed dispatch records and worker heartbeats, the `project` key of
   a browser session record, the `project` and `projects` keys of Dagu Cloud
   report state, and the lock file `project-git-sync.lock`.
+
+The switch and the external authorization names are not read.
+`experimental_projects` and `DAGU_EXPERIMENTAL_PROJECTS`, like
+`experimental_namespaces`, are ignored, as namespaces are always on. The
+external authorization hook sends only the new names: the resource type
+`namespace`, the resource property `namespace`, and the actions
+`namespaces.read` and `namespaces.write`. A policy written for the names of
+releases with projects, `project`, `projects.read`, and `projects.write`,
+must be renamed for v3.0.
 
 ### Migration
 
@@ -1505,6 +1524,8 @@ the default namespace's state moves too.
   run it waits for. A run on a worker is marked cancelled, and the
   coordinator stops it when the worker next connects.
 - A process killed during migration resumes it on its next start.
+- Migration logs at info level only when it moves something, so the first
+  command on a new install prints its own output alone.
 - While migration waits or runs, the health endpoint of every v3.0 process,
   one that waits for another to migrate included, answers `200` and reports
   progress. Every other request gets `503`.
@@ -1512,6 +1533,9 @@ the default namespace's state moves too.
   checks free space there. When there is not enough, it moves nothing and
   waits: the health endpoint names the path and the space it needs, and
   migration starts once there is room. The process does not exit.
+- The embedded engine of the root Go package has no namespaces and does not
+  migrate. It refuses a data directory whose migration has finished, since
+  a server would not see the runs it records there.
 - Downgrading after migration is not supported. Going back to v2 means
   restoring `<data_dir>` and the DAG directories from a backup taken before
   the upgrade.
@@ -1607,8 +1631,11 @@ Rules:
   The state stays where the link leads, and the namespace's stores reach it
   through the link. When such a directory also holds state that stays, as
   the log directory holds the admin logs, the namespace's state moves within
-  the link's target into `.namespaces/default/`, and the namespace's directory
+  the link's target into `namespaces/default/`, and the namespace's directory
   is a link to it.
+- In a [path set apart](#paths-set-apart), a DAG named `namespaces` shares
+  its v2 folder with the namespaces' directories. What the DAG keeps there
+  moves into `namespaces/default/namespaces/`, and the directories stay.
 - Server-wide state that v2 keeps beside namespace state stays where it is:
   the admin logs in the log directory, and the notification channels,
   incident providers, and the scheduler's lock, pause flag, and restart
@@ -1681,6 +1708,8 @@ Rules:
 - An entry of `X`'s own with the same name stays as it is: a secret of the
   same ref, a profile of the same name, or a profile default of the same
   key.
+- `X`'s profile defaults select the default profile that workspace `X`
+  selected on v2.
 - v2 chose a whole route set and a whole policy set. When `X`'s set
   inherited the global one, or `X` had none, `X` gets the global routes or
   policies; `X`'s own routes and policies, which v2 never applied, are
@@ -1688,6 +1717,9 @@ Rules:
 - Both inheritance flags are then dropped.
 - The routes and incident policies of a single DAG move with its DAG
   settings, as [What Moves](#what-moves) says.
+- A saved view of `X` moves to namespace `X`, where it serves the whole
+  namespace. A view of every workspace, or of the DAGs without one, stays in
+  the default namespace.
 - A later change to a default-namespace entry does not reach its copies.
 - `X`'s settings leave the default namespace's stores.
 
@@ -1768,7 +1800,7 @@ Rules:
   authentication keeps v2's meaning, `viewer` on the default namespace,
   beside `workspace_mappings`, and, when no mappings are set, on a data
   directory migrated from v2. Beside `namespace_mappings`, and on a data
-  directory created with namespaces on, it gives no role. OIDC
+  directory created by v3.0 or later, it gives no role. OIDC
   authentication's built-in default is `all` either way.
 - The server warns at startup for each workspace key it reads, and names
   the namespace key and value to use instead. It does not suggest renaming
@@ -1871,8 +1903,8 @@ moved and each item that needs attention:
 - each namespace's files that run in place, and whether the namespace reads its
   base config in v2's order
 - the number of each kind of setting that moved into each namespace from its
-  workspace: secrets, profile defaults, notification routes, and incident
-  policies
+  workspace: secrets, profile defaults, notification routes, incident
+  policies, and saved views
 - each global entry copied into a workspace's namespace
 - each workspace whose name broke the name rules, with its namespace's name
 - each `dag.run` target that lands in another namespace
@@ -1950,7 +1982,6 @@ needs attention:
   recorded, or says that the install is migrated when it has none, and
   changes nothing. While a migration that has moved state has not
   finished, it refuses, since the next start finishes that migration.
-- While namespaces are off, the command does not exist.
 - Like every local command, it refuses a context other than the local one,
   whether `--context` or the current context selects it.
 - It shows the names and display names of the namespaces, the moves, each
@@ -2057,11 +2088,12 @@ delete of a namespace runs for more than 10 seconds.
 
 - The coordinator refuses a call without a namespace ID for a task of a
   namespace other than the default namespace.
-- A v3.0 coordinator gives a worker older than v3.0 no task of a namespace
-  other than the default namespace. Both log why, and the workers page shows
-  it.
-- A v3.0 worker does not connect to a coordinator older than v3.0, and logs
-  why.
+- A v3.0 coordinator gives a worker that does not serve namespaces no task
+  of a namespace other than the default namespace. The coordinator logs
+  why, and the workers page shows it.
+- A v3.0 worker takes no task from a coordinator that does not serve
+  namespaces. It logs why, and once it has its credential,
+  `dagu worker --check` reports it.
 
 ### Git Sync
 
@@ -2123,15 +2155,13 @@ The error names the conflict and how to fix it.
   start and names the paths.
 - When `<namespaces_dir>` and `<dags_dir>` are on different file systems, the
   server logs a warning.
-- When `paths.queue_dir`, `paths.suspend_flags_dir`, or `paths.proc_dir`
-  is set, the server logs a warning. It uses no path that only migration
-  reads. See
+- When `paths.queue_dir`, `paths.suspend_flags_dir`, `paths.proc_dir`, or
+  `paths.event_store_dir` is set, the server logs a warning. It uses no path
+  that only migration reads. See
   [Paths That Only Migration Reads](#paths-that-only-migration-reads).
 
 ### Migration
 
-- A process with namespaces off on a `<data_dir>` that migration finished
-  logs a warning at startup: it does not see the migrated state.
 - While migration waits or runs, the health endpoint answers `200` with
   progress, and every other request gets `503`.
 - When free space is short, migration moves nothing and waits, and the
@@ -2167,13 +2197,13 @@ The state directories are `/srv/dagu/data/namespaces/default/`,
 name. Nothing is written under `/srv/dagu/namespaces/`.
 
 With `paths.log_dir: /var/log/dagu`, the logs of `intraday` are under
-`/var/log/dagu/.namespaces/intraday/`, and that directory records the ID and
+`/var/log/dagu/namespaces/intraday/`, and that directory records the ID and
 name of `intraday`.
 
 The library DAGs that run in `intraday` keep their runs in
 `/srv/dagu/data/namespaces/intraday/library/`, and, with
 `paths.log_dir: /var/log/dagu`, their logs in
-`/var/log/dagu/.namespaces/intraday.library/`.
+`/var/log/dagu/namespaces/intraday.library/`.
 
 `forecast` runs with `/srv/dagu/namespaces/intraday/base.yaml`, then
 `forecast.yaml`. `auction` runs with no base config. `cleanup` runs with

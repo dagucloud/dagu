@@ -14,10 +14,10 @@ with nodes through `dagu retry`, and a run started bound to a worker node
 through `dagu start-all` and a worker. Bound runs and steps with nodes on
 SSH nodes run on workers too, worker nodes match as SSH nodes do, and a
 run bound to a worker node runs on that worker, whether it is a child or
-was started bound to the node; Go integration tests cover these. With
-namespaces on, conformance covers a step of another namespace's DAG on a worker
-node, started through the API. Further sections are added as RFC 013
-lands.
+was started bound to the node; Go integration tests cover these.
+Conformance also covers a step of a DAG in a namespace other than the
+default namespace on a worker node, started through the API. Further
+sections are added as RFC 013 lands.
 
 ## Scope
 
@@ -181,6 +181,12 @@ worker:
   run at once, with `worker node "tokyo-gw" is offline`, rather than
   waiting for it. A start, a retry, a restart, or a resume fails before any
   attempt exists, a request with 409, and a queued run fails.
+- A worker that is up but does not support something that the run needs, such as
+  connections, an identity, `agent.run`, chat steps, or namespaces, fails the
+  run at once in the same way, with what the worker lacks (`worker node
+  "tokyo-gw": no worker runs agent.run: upgrade the matching workers`). A worker
+  that sent no heartbeat for 5 seconds may be restarting in a newer version, so
+  a queued run stays queued until that worker is back or offline.
 - A run already handed to the coordinator, which waits for its worker to
   poll, does not wait for a worker that is gone. Once the worker has sent no
   heartbeat, and the run's task has waited, for the coordinator's
@@ -220,10 +226,9 @@ coordinator serves it no nodes and no registry secret, neither a
 `secrets:` entry that uses `ref` nor an SSH `{secret: ...}` credential: it
 serves those only to a run's DAG and the child DAGs the run names as
 written, in its steps, `foreach` bodies, and handlers. Such a child that
-needs either fails. Its runtime profile is served for no workspace, or for
-the workspace of a DAG the run reaches by names as written that runs a
-child whose name holds a reference; a child that names another workspace
-fails. A `secrets:` entry that uses `provider` resolves on the worker.
+needs either fails. Its runtime profile comes from its run's namespace
+([Spec 102](102-namespaces.md#distributed-execution)). A `secrets:` entry
+that uses `provider` resolves on the worker.
 A child named as written, a child dispatched to a worker, such as one with
 `worker_selector` or bound to a worker node, and a child whose parent runs
 on the Dagu host read both. Each child run reads its own node again, so a
@@ -279,10 +284,7 @@ and a mistake fails the request:
 A narrowed run is dispatched as any run is, and a run dispatched to a
 worker carries its list there. A run of any namespace may name a worker
 node, since every namespace shares them; it may not name another namespace's
-inventory node (`node "web1" is not a node of the namespace`). The scheduler
-does not yet send a queued run of a namespace other than the default one to
-a worker, so such a run bound to a worker node fails when it leaves the
-queue.
+inventory node (`node "web1" is not a node of the namespace`).
 
 The run keeps the list, spelled as the inventory spells the names, in its
 status. Queued runs, retries, edit-and-retry runs, and `dagu restart` keep
@@ -417,9 +419,6 @@ this version has no rows and no counts.
 - `node` has a value other than `required`;
 - a `node: required` DAG sets `ssh`, `container`, or `worker_selector`
   (`local` included), or has a step with `nodes`;
-- a DAG with a `workspace` label sets `node: required` or has a step with
-  `nodes`, since inventories belong to the installation's one namespace until
-  workspaces become namespaces.
 - a command step in a `foreach` body sets `nodes`, since each node's child
   run finds its step by name among the DAG's steps and handlers; a `dag.run`
   step there may set `nodes`;

@@ -17,35 +17,31 @@ import (
 // TestOverlappingPathsRefuseStart proves Spec 102 "Overlapping Paths". The
 // install keeps paths.data_dir at its Dagu home, as the Helm chart does, so
 // the default paths.namespaces_dir is <data_dir>/namespaces, which holds
-// namespace state. With namespaces on, a CLI command and the scheduler
-// refuse to start and name both paths. Moving paths.namespaces_dir lets the
-// command start, and with namespaces off the same install starts as before.
-// The old variables of the switch and the directory still work, each with a
-// warning.
+// namespace state. A CLI command and the scheduler refuse to start, name both
+// paths, and name the setting that ends the overlap. Moving
+// paths.namespaces_dir lets the command start, and the old variable of the
+// directory still moves it, with a warning.
 func TestOverlappingPathsRefuseStart(t *testing.T) {
 	t.Parallel()
 
 	dagu := harness.NewRunner(t)
 	home := filepath.Join(t.TempDir(), "dagu")
 	env := []string{"DAGU_HOME=" + home, "DAGU_DATA_DIR=" + home}
-	namespacesOn := append(slices.Clone(env), "DAGU_EXPERIMENTAL_NAMESPACES=true")
 	overlap := "paths.namespaces_dir " + strconv.Quote(filepath.Join(home, "namespaces")) + " is <data_dir>/namespaces"
+	fix := "Set paths.namespaces_dir (DAGU_NAMESPACES_DIR) to a directory apart from state"
 
 	for _, args := range [][]string{{"validate", "noop.yaml"}, {"scheduler"}} {
-		result := dagu.RunWithEnv(namespacesOn, args...)
+		result := dagu.RunWithEnv(env, args...)
 		result.ExpectNonZeroExitCode()
 		result.ExpectStderrContains(overlap)
+		result.ExpectStderrContains(fix)
 	}
 
-	moved := append(slices.Clone(namespacesOn), "DAGU_NAMESPACES_DIR="+filepath.Join(t.TempDir(), "namespaces"))
+	moved := append(slices.Clone(env), "DAGU_NAMESPACES_DIR="+filepath.Join(t.TempDir(), "namespaces"))
 	dagu.RunWithEnv(moved, "validate", "noop.yaml").ExpectExitCode(0)
-	dagu.RunWithEnv(env, "validate", "noop.yaml").ExpectExitCode(0)
 
-	// The directory warns only while the switch turns namespaces on, and the
-	// command starts only when the directory moves.
-	legacy := append(slices.Clone(env), "DAGU_EXPERIMENTAL_PROJECTS=true", "DAGU_PROJECTS_DIR="+filepath.Join(t.TempDir(), "projects"))
+	legacy := append(slices.Clone(env), "DAGU_PROJECTS_DIR="+filepath.Join(t.TempDir(), "projects"))
 	result := dagu.RunWithEnv(legacy, "validate", "noop.yaml")
 	result.ExpectExitCode(0)
-	result.ExpectStderrContains("DAGU_EXPERIMENTAL_PROJECTS is read as experimental_namespaces until v3.1; rename it")
 	result.ExpectStderrContains("DAGU_PROJECTS_DIR is read as paths.namespaces_dir until v3.1; rename it")
 }

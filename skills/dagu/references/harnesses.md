@@ -8,7 +8,7 @@ Use `action: harness.run` to invoke external coding agents from DAG steps. Dagu 
 |----------|--------|------------|---------------------|
 | `aider` | `aider` | `aider --message "<prompt>" [flags]` | Folded into the prompt |
 | `amp` | `amp` | `amp -x "<prompt>" [flags]` | Piped to stdin |
-| `claude` | `claude` | `claude -p "<prompt>" [flags]` | Piped to stdin |
+| `claude` | `claude` | `claude -p [flags]`, with the prompt on stdin | Folded into the prompt |
 | `cline` | `cline` | `cline " " [flags]`, with the prompt on stdin | Folded into the prompt |
 | `codex` | `codex` | `codex exec "<prompt>" [flags]` | Piped to stdin |
 | `copilot` | `copilot` | `copilot -p "<prompt>" [flags]` | Piped to stdin |
@@ -34,6 +34,8 @@ pi attaches the file that a prompt starting with `@` names and runs the command 
 
 The `deepseek` adapter targets the official DeepSeek Harness `dsh` CLI and its headless profile. It does not select DeepSeek as the model backend for another harness.
 
+With the default `--input-format text`, Claude reads the prompt to the end of stdin, so a prompt that starts with `-` or names a subcommand is never read as one. With `--input-format` other than `text`, Claude reads stdin as messages and ignores the prompt: Dagu passes the prompt after `-p` and `with.stdin` alone on stdin, so the instructions must be in the messages of `with.stdin`.
+
 Claude's `bare` flag skips keychain reads among other things, so a subscription login is invisible to the step and the run fails with `Not logged in`. Set it only when the credential comes from `ANTHROPIC_API_KEY` in the step environment.
 
 For host subprocess runs, built-in provider adapters resolve binaries through `PATH`. Host custom harnesses can use a binary name or an explicit path; relative paths with a path separator are resolved from the step working directory. For containerized runs, the binary is executed inside the selected container and must be valid there.
@@ -46,7 +48,7 @@ For host subprocess runs, built-in provider adapters resolve binaries through `P
 - Custom providers must be declared under top-level `harnesses:`. A non-null custom definition shadows a built-in provider with the same name; deleting the custom definition exposes the built-in again.
 - `fallback` is an ordered list of provider configs. Dagu tries the next config only when the previous attempt fails and the run context is still active. Fallback configs cannot contain another `fallback`. A step with `mcp_servers` runs no fallback after a `gateway_unavailable` failure, such as an ACP agent without HTTP MCP support or one that makes no gateway request.
 - `provider` may use value references only if they resolve to a concrete provider string before executor creation. If `${...}` remains unresolved at runtime, the harness fails with an unresolved provider template error.
-- `provider`, `fallback`, `skills`, and `mcp_servers` are harness control keys, and so is `connection` on a CLI with a model adapter, one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`. They are not passed as CLI flags.
+- `provider`, `fallback`, `skills`, `mcp_servers`, `chat`, `ask_user`, and `conversation` are harness control keys, and so is `connection` on a CLI with a model adapter, one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`. They are not passed as CLI flags.
 
 ### Managed OpenCode Sessions
 
@@ -77,6 +79,10 @@ OpenCode persists managed conversations in the Dagu service user's OpenCode data
 
 The managed server is a shared service-identity boundary for trusted workflows. Use separate Dagu workers or containerized CLI execution when workflows require isolation from one another. Managed compatibility is capability-checked at startup; OpenCode v1.18.11 and v2.1.4 are tested releases. Install v2 with `npm install -g @opencode/cli@2.1.4`; the v1 package is `opencode-ai`. Dagu selects the managed HTTP protocol from the server version. V2 message history is paginated, and pending permissions and question forms are reconciled while a step runs. For v2, specify `model` when using the separate `variant` option, or use `model: provider/model#variant`. CLI-only options must match the installed OpenCode version; v2 no longer accepts the v1 `--variant` and `--command` flags. Use managed mode for Dagu’s `variant` and `command` options. A managed v2 command must submit a prompt to the current session, as configured template commands do; callbacks that only change settings or launch a separate subagent do not produce a harness result. The existing question interface handles OpenCode’s built-in question forms.
 
+### Chat Steps
+
+`with.chat: true`, `with.ask_user: true`, and `with.conversation` work on `provider: claude` only in `harness.run` (`codex` holds a conversation only in `agent.run`). Dagu keeps the session with the root run and passes `--session-id` on the first turn and `--resume` on later ones. A chat, ask_user, or conversation step refuses `session`, `fallback`, a container, a session option such as `--resume`, `--continue`, `--session-id`, `--fork-session`, `--no-session-persistence`, or `--worktree`, a short option in `args`, an option value that starts with `-`, and `--input-format` other than `text`. See the chat steps section of `references/steptypes.md`.
+
 ## How `with` Works
 
 Harness supports built-in provider adapters and named custom harness definitions:
@@ -93,7 +99,7 @@ For CLI provider adapters and local ACP startup, non-reserved `with` keys are pa
 - Arrays repeat the flag once per item
 - Built-in provider adapters also normalize `snake_case` keys to kebab-case flags, so `max_turns` becomes `--max-turns`
 
-Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, `managed`, `skills`, and `mcp_servers`, and `connection` for a provider with a model adapter (one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`).
+Reserved keys are `prompt`, `stdin`, `provider`, `fallback`, `managed`, `skills`, `mcp_servers`, `chat`, `ask_user`, and `conversation`, and `connection` for a provider with a model adapter (one with protocols in the table of the built-in agent CLIs in `references/steptypes.md`).
 
 ## Custom Harness Registry
 
@@ -307,7 +313,7 @@ steps:
 
 ## Agent Skills
 
-`with.skills` installs Agent Skills into the step's working directory before each provider attempt, fallbacks included, so the agent finds them through its own skill discovery.
+`with.skills` installs Agent Skills into the step's working directory before each provider attempt, fallbacks included, so the agent finds them through its own skill discovery. `skills` may be a variable such as `skills: ${params.skills}` holding a JSON array, e.g. `[{"source":"owner/repo","name":"tdd"}]`; items must be `{source, name}` objects (skills of the skills directory need a literal list); it is validated at run time and Node.js is inferred for the DAG.
 
 ```yaml
 working_dir: /srv/repo
@@ -395,7 +401,6 @@ Container rules:
 ## Pattern 1: Checkout a Repository and Run a Harness
 
 ```yaml
-name: review-repository
 type: graph
 
 params:
@@ -625,7 +630,7 @@ Kilo runs as `kilo run --auto -- "<prompt>"` by default for unattended execution
 3. **Timeouts** — Set `timeout_sec:` (300-600s+) on harness steps. External CLI providers can run for minutes.
 4. **Retry on transient failures** — Add `retry_policy: { limit: 3, interval_sec: 30 }` to handle rate limits and network errors.
 5. **Working directory** — Use `working_dir:` on the step. The CLI operates relative to this directory.
-6. **Output capture** — Use string-form `output: VAR_NAME` for small flat values, declared `outputs:` for explicit `${steps.<step_id>.outputs.<name>}` values, object-form `output:` for structured `${step_id.output.*}` access, and `stdout.artifact` / `stderr.artifact` when large provider output, reports, JSON, Markdown, or logs should be stored as DAG-run artifacts. Use `${step_id.stdout}` only when a downstream step needs the stdout log file path.
+6. **Output capture** — Use a step-level `output_schema` for typed values: Dagu adds the schema to the prompt, asks at most once for a correction of a reply that does not match, and publishes each listed property as `${steps.<step_id>.outputs.<name>}`. An option such as `--output-format json` turns the first two off (see `harness.run` in `references/steptypes.md`). Use string-form `output: VAR_NAME` for small flat values, declared `outputs:` for explicit `${steps.<step_id>.outputs.<name>}` values, object-form `output:` for structured `${step_id.output.*}` access, and `stdout.artifact` / `stderr.artifact` when large provider output, reports, JSON, Markdown, or logs should be stored as DAG-run artifacts. Use `${step_id.stdout}` only when a downstream step needs the stdout log file path.
 7. **Exit codes** — `0` means success. Provider process or container failures keep the provider's exit code when available; setup and internal errors use `1`; timeouts use `124`. Explicit ACP Stop uses the signal exit code (normally `143`, or `137` when forced).
 8. **Failure output** — Recent stderr is included in the error message on failure. When failed stdout exists, Dagu also includes a recent stdout tail and writes that tail to stderr.
 9. **Fallback behavior** — If the primary harness config fails and the context is still active, fallback entries are tried in order. Failed-attempt stdout is not emitted to step stdout; its recent tail may be written to stderr and included in failure diagnostics. Stderr from failed attempts remains visible in logs.

@@ -90,7 +90,7 @@ describe('useDAGRunActivity', () => {
   });
 
   it('streams a live window only while the tab is visible', () => {
-    renderHook(() => useDAGRunActivity({ kind: 'live' }, {}, 'local'));
+    renderHook(() => useDAGRunActivity({ kind: 'live' }, 'local'));
     expect(lastSSEEnabled()).toBe(true);
 
     act(() => setVisibility('hidden'));
@@ -102,7 +102,7 @@ describe('useDAGRunActivity', () => {
 
   it('reads a fixed window once without streaming', () => {
     renderHook(() =>
-      useDAGRunActivity({ kind: 'fixed', from: 1, to: 2 }, {}, 'local')
+      useDAGRunActivity({ kind: 'fixed', from: 1, to: 2 }, 'local')
     );
 
     expect(lastSSEEnabled()).toBe(false);
@@ -114,7 +114,7 @@ describe('useDAGRunActivity', () => {
   it('stops streaming and polling a node without the endpoint until refreshed', () => {
     queryResult = { error: { status: 404, message: 'not found' } };
     const { result } = renderHook(() =>
-      useDAGRunActivity({ kind: 'live' }, {}, 'old-node')
+      useDAGRunActivity({ kind: 'live' }, 'old-node')
     );
 
     expect(result.current.unavailable).toBe(true);
@@ -132,7 +132,7 @@ describe('useDAGRunActivity', () => {
   it('keeps a live window streaming through a transient read error', () => {
     queryResult = { error: { status: 503, message: 'unavailable' } };
     const { result } = renderHook(() =>
-      useDAGRunActivity({ kind: 'live' }, {}, 'local')
+      useDAGRunActivity({ kind: 'live' }, 'local')
     );
 
     expect(result.current.unavailable).toBe(false);
@@ -141,7 +141,7 @@ describe('useDAGRunActivity', () => {
 
   // A service DAG restarts without end; the summary reads it from the service DAG list.
   it('leaves the runs of service DAGs out of the live window', () => {
-    renderHook(() => useDAGRunActivity({ kind: 'live' }, {}, 'local'));
+    renderHook(() => useDAGRunActivity({ kind: 'live' }, 'local'));
 
     expect(
       useSSEMock.mock.calls[useSSEMock.mock.calls.length - 1]?.[0]
@@ -159,7 +159,7 @@ describe('useDAGRunActivity', () => {
     queryResult = { data: page([run('new')], 'cursor-1') };
     getMock.mockResolvedValue({ data: page([run('old')], 'cursor-2') });
     const { result } = renderHook(() =>
-      useDAGRunActivity({ kind: 'fixed', from: 100, to: 200 }, {}, 'local')
+      useDAGRunActivity({ kind: 'fixed', from: 100, to: 200 }, 'local')
     );
 
     await act(() => result.current.loadMore());
@@ -187,7 +187,7 @@ describe('useDAGRunActivity', () => {
     queryResult = { data: page([run('b')], 'cursor-1') };
     getMock.mockResolvedValue({ data: page([run('a')]) });
     const { result, rerender } = renderHook(() =>
-      useDAGRunActivity({ kind: 'live' }, {}, 'local')
+      useDAGRunActivity({ kind: 'live' }, 'local')
     );
     await act(() => result.current.loadMore());
 
@@ -209,7 +209,7 @@ describe('useDAGRunActivity', () => {
     getMock.mockResolvedValue({ data: page([run('a')]) });
     const { result, rerender } = renderHook(
       ({ window }: { window: ActivityWindow }) =>
-        useDAGRunActivity(window, {}, 'local'),
+        useDAGRunActivity(window, 'local'),
       { initialProps: { window: { kind: 'live' } as ActivityWindow } }
     );
     await act(() => result.current.loadMore());

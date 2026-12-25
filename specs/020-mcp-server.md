@@ -147,8 +147,8 @@ Supported resource families:
 | Foreach item | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}` | `application/json` | One foreach item with the status of each body step. |
 | Foreach step log | `dagu://runs/{name}/{dagRunId}/steps/{stepName}/foreach/{item}/steps/{bodyStepName}/logs` | `application/json` | Current stdout and stderr data for one body step of a foreach item. |
 | Child foreach items, item, and step log | The three foreach shapes under `dagu://runs/{name}/{dagRunId}/sub/{subRunId}` | `application/json` | The same for a foreach step of a child run. |
-| Wiki collection | `dagu://wiki` and `dagu://wiki/{workspace}` | `application/json` | Wiki pages visible to the caller. |
-| Wiki page | `dagu://wiki/{workspace}/{path}` | `text/markdown` | Current Markdown content for the named Wiki page. |
+| Wiki collection | `dagu://wiki` and `dagu://wiki/{namespace}` | `application/json` | Wiki pages visible to the caller. |
+| Wiki page | `dagu://wiki/{namespace}/{path}` | `text/markdown` | Current Markdown content for the named Wiki page. |
 
 ### Resource Content
 
@@ -175,9 +175,8 @@ Rules:
 
 ### Namespaces
 
-While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)), DAGs,
-runs, and Wiki pages belong to a namespace, and MCP addresses them as the
-API does:
+DAGs, runs, and Wiki pages belong to a namespace
+([Spec 102](102-namespaces.md)), and MCP addresses them as the API does:
 
 - Every DAG and run resource takes the `namespace` query parameter, a namespace
   name matched without regard to case, and `library=true` for the library
@@ -190,18 +189,15 @@ API does:
   its own namespace.
 - Wiki URIs are `dagu://wiki/{namespace}` for a namespace's page tree and
   `dagu://wiki/{namespace}/{path}` for a page. `dagu://wiki` is the default
-  namespace's page tree. No workspace narrows a namespace's Wiki: a page of a
-  v2 workspace in the default namespace is addressed by its path, such as
-  `ops/runbook`.
+  namespace's page tree. No workspace narrows a namespace's Wiki: the pages
+  of a v2 workspace belong to the namespace that migration made of it, as
+  Spec 102 "Wiki of Migrated Namespaces" states.
 - A resource of a namespace the caller cannot see is not found, as for a
   namespace that does not exist. A resource of a namespace whose stores are not
   open fails as unavailable.
 - Reference resources and skills belong to no namespace.
 - The tool descriptions, the tool reference topics, and the prompts state
   these rules.
-
-While `experimental_namespaces` is off, no URI takes `namespace` or `library`,
-and the first segment of a Wiki URI names a workspace.
 
 ### Skills
 

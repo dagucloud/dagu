@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +18,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/inventory"
 	"github.com/dagucloud/dagu/v2/internal/ir"
@@ -205,6 +209,7 @@ func TestDispatchHoldsUntilMatchingWorker(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, ir.DAGRunConditionStatusFalse, workerReady.Status)
 	assert.Equal(t, ir.DAGRunReasonNoMatchingWorker, workerReady.Reason)
+	assert.Equal(t, map[string]string{"type": "cpu"}, workerReady.WorkerSelector)
 
 	// The worker that does not match is not handed it.
 	f.pollNone(t, "worker-gpu", map[string]string{"type": "gpu"})
@@ -244,14 +249,17 @@ func TestDispatchHoldsWhenNoWorkerIsAvailable(t *testing.T) {
 
 // Once the wait passes with no claim, the run fails naming the selector and
 // the task is gone, so a worker arriving later does not start a run its
-// owner already saw fail.
+// owner already saw fail. Neither does retry_policy, whose retry would wait in
+// the queue without a limit.
 func TestDispatchHoldDeadlineFailsAttempt(t *testing.T) {
 	t.Parallel()
 
 	f := newHoldFixture(t, holdWait)
 	ctx := t.Context()
 
-	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: cpuTask("run-late")})
+	task := cpuTask("run-late")
+	task.Definition = "retry_policy: {limit: 3, interval_sec: 1}\n" + task.Definition
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
 	assert.Equal(t, ir.Queued, f.status(t, "run-late").Status)
 
@@ -264,6 +272,7 @@ func TestDispatchHoldDeadlineFailsAttempt(t *testing.T) {
 	assert.Equal(t, ir.Failed, runStatus.Status)
 	assert.Equal(t, "no worker matched the selector {type: cpu} within 1m0s", runStatus.Error)
 	assert.NotEmpty(t, runStatus.FinishedAt)
+	assert.False(t, runStatus.AwaitsAutoRetry())
 
 	f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
 	f.pollNone(t, "worker-cpu", map[string]string{"type": "cpu"})
@@ -536,6 +545,141 @@ func TestDispatchAgentRunTaskWaitsForAgentRunWorker(t *testing.T) {
 	assert.Equal(t, `worker node "worker-gpu": no worker runs agent.run: upgrade the matching workers`, status.Convert(err).Message())
 }
 
+// A run with a chat step goes only to a worker that runs chat steps. A
+// worker of an older release reports every other consumer but not chat, so
+// it gets no such run: the run waits under the chat conditions, or is
+// refused with the hold off.
+func TestDispatchChatTaskWaitsForChatWorker(t *testing.T) {
+	t.Parallel()
+
+	cpu := map[string]string{"type": "cpu"}
+	older := slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+		return consumer == spec.ConnectionConsumerChat
+	})
+	chatTask := func(runID string) *coordinatorv1.Task {
+		task := cpuTask(runID)
+		task.Definition = "steps:\n  - name: plan\n    action: chat.completion\n" +
+			"    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n"
+		return task
+	}
+	heartbeatOlder := func(f *holdFixture) {
+		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+			WorkerID: "worker-old", Labels: cpu, LastHeartbeatAt: time.Now().UnixMilli(),
+			ConnectionTokens: true, ConnectionConsumers: older,
+		}))
+	}
+
+	f := newHoldFixture(t, time.Hour)
+	ctx := t.Context()
+	heartbeatOlder(f)
+	_, err := f.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: chatTask("run-chat")})
+	require.NoError(t, err)
+	workerReady, ok := conditionOf(f.status(t, "run-chat").Conditions, ir.DAGRunConditionWorkerReady)
+	require.True(t, ok)
+	assert.Equal(t, ir.NoChatWorkerReadyMessage, workerReady.Message)
+	f.pollNoneWith(t, &coordinatorv1.PollRequest{
+		WorkerId: "worker-old", PollerId: "p-old", Labels: cpu, ConnectionTokens: true, ConnectionConsumers: older,
+	})
+
+	polled, err := f.h.Poll(ctx, &coordinatorv1.PollRequest{
+		WorkerId: "worker-new", PollerId: "p1", Labels: cpu, ConnectionTokens: true,
+		ConnectionConsumers: spec.SupportedConnectionConsumers(),
+	})
+	require.NoError(t, err)
+	require.NotNil(t, polled.Task)
+	assert.Equal(t, "run-chat", polled.Task.DagRunId)
+
+	refused := newHoldFixture(t, 0)
+	heartbeatOlder(refused)
+	_, err = refused.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: chatTask("run-refused")})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Equal(t, "no worker runs chat steps: upgrade the matching workers", status.Convert(err).Message())
+}
+
+// The waiting run, its error once the wait passes, and a refusal name the same
+// thing that the matching workers lack. They speak of connections only when the
+// workers lack a consumer that needs one, which an inline identity does not.
+func TestDispatchNamesWhatWorkersLack(t *testing.T) {
+	t.Parallel()
+
+	const (
+		identity = "identity:\n  aws: arn:aws:iam::111122223333:role/dagu-etl\n"
+		chat     = "steps:\n  - name: plan\n    action: chat.completion\n    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n"
+		mcp      = "steps:\n  - name: read\n    action: mcp.call\n    with: {connection: work, tool: search}\n"
+
+		noMatch = "no worker matched the selector {type: cpu} within 1m0s; "
+		refused = "no workers match the required selector: "
+	)
+	lacksIdentity := [3]string{
+		"No healthy matching worker supports identities. Upgrade the matching workers.",
+		refused + "the DAG uses an identity, which no matching worker supports; upgrade the matching workers",
+		noMatch + "the DAG uses an identity, so the matching workers must support it: upgrade older ones",
+	}
+	withoutChat := func(consumers []string) []string {
+		return slices.DeleteFunc(consumers, func(consumer string) bool { return consumer == spec.ConnectionConsumerChat })
+	}
+	ctx := t.Context()
+	for name, tc := range map[string]struct {
+		definition string
+		runs       []string
+		// The condition of the waiting run, the refusal, and the error of the
+		// run once its wait passed.
+		want [3]string
+	}{
+		"Identity": {identity + "steps:\n  - name: load\n    run: ./load.sh\n", spec.SupportedConnectionConsumers(), lacksIdentity},
+		// As a worker of v2.31.1, which runs neither.
+		"IdentityAndChat":          {identity + chat, withoutChat(spec.SupportedConnectionConsumers()), lacksIdentity},
+		"IdentityBesideConnection": {identity + mcp, spec.SupportedConnectionConsumers(), lacksIdentity},
+		"IdentityAndConnection": {identity + mcp, nil, [3]string{
+			ir.NoConnectionWorkerReadyMessage,
+			refused + "the DAG declares connections, which no matching worker supports; upgrade the matching workers",
+			noMatch + "the DAG declares connections, so the matching workers must support them: upgrade older ones",
+		}},
+		"AgentRunAndChat": {chat + strings.TrimPrefix(agentRunDefinition, "steps:\n"), withoutChat(olderConsumers()), [3]string{
+			ir.NoAgentRunWorkerReadyMessage,
+			"no worker runs agent.run: upgrade the matching workers",
+			"no worker runs agent.run: upgrade the matching workers",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := func(wait time.Duration) *holdFixture {
+				f := newHoldFixture(t, wait)
+				require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+					WorkerID: "worker-old", Labels: map[string]string{"type": "cpu"}, LastHeartbeatAt: time.Now().UnixMilli(),
+					ConnectionTokens: true, ConnectionConsumers: tc.runs,
+				}))
+				return f
+			}
+			task := func(runID string) *coordinatorv1.Task {
+				task := cpuTask(runID)
+				task.Definition = tc.definition
+				return task
+			}
+
+			held := fixture(holdWait)
+			_, err := held.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task("run-held")})
+			require.NoError(t, err)
+			workerReady, ok := conditionOf(held.status(t, "run-held").Conditions, ir.DAGRunConditionWorkerReady)
+			require.True(t, ok)
+			assert.Equal(t, tc.want[0], workerReady.Message)
+			ExpireHeldDispatchesForTest(held.h, time.Now().Add(2*holdWait))
+			assert.Equal(t, tc.want[2], held.status(t, "run-held").Error)
+
+			refusing := fixture(0)
+			_, err = refusing.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: task("run-refused")})
+			assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+			assert.Equal(t, tc.want[1], status.Convert(err).Message())
+
+			bound := task("run-bound")
+			bound.WorkerSelector = nil
+			bound.TargetWorkerId, bound.BoundNode = "worker-old", "worker-old"
+			_, err = refusing.h.Dispatch(ctx, &coordinatorv1.DispatchRequest{Task: bound})
+			assert.Equal(t, `worker node "worker-old": `+tc.want[1], status.Convert(err).Message())
+		})
+	}
+}
+
 // A run whose claude CLI has mcp_servers goes only to a worker that reports
 // the consumer mcp_servers.claude, and not to one that serves the MCP gateway
 // of chat.completion steps alone (Spec 095 "On a Worker").
@@ -581,6 +725,29 @@ func TestDispatchNodeStepOfAgentRunDAGToOlderWorker(t *testing.T) {
 	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
 	task.Target, task.NodeStep = "rollout", "deploy"
 	task.Definition = "name: rollout\nsteps:\n  - name: review\n    action: agent.run\n    with: {prompt: hello, provider: claude, connection: anthropic-main, model: claude-sonnet-4-6}\n" +
+		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+}
+
+// A command step with nodes of a DAG that also has a chat step goes to its
+// bound worker node though that worker does not run chat steps.
+func TestDispatchNodeStepOfChatDAGToOlderWorker(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, 0)
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "tokyo-gw", LastHeartbeatAt: time.Now().UnixMilli(), ConnectionTokens: true,
+		ConnectionConsumers: slices.DeleteFunc(spec.SupportedConnectionConsumers(), func(consumer string) bool {
+			return consumer == spec.ConnectionConsumerChat
+		}),
+	}))
+	task := boundTask("run-deploy")
+	task.RootDagRunName, task.RootDagRunId = "rollout", "run-parent"
+	task.ParentDagRunName, task.ParentDagRunId = "rollout", "run-parent"
+	task.Target, task.NodeStep = "rollout", "deploy"
+	task.Definition = "name: rollout\nsteps:\n  - name: plan\n    action: chat.completion\n" +
+		"    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n" +
 		"  - name: deploy\n    run: echo deploy\n    nodes: web\n"
 	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err)
@@ -649,15 +816,23 @@ func TestTaskNeedsReadsNoSkill(t *testing.T) {
 	assert.Equal(t, []string{spec.ConnectionConsumerMCP}, loadTaskNeeds(t.Context(), task).connectionConsumers)
 }
 
-// A held run whose wait passes says that the matching workers must support
-// the DAG's connections.
+// A held run whose wait passes while no worker matches says what a matching
+// one must support, also for a task without consumers, which an older
+// coordinator wrote.
 func TestHeldDispatchFailureNamesConnections(t *testing.T) {
 	t.Parallel()
 
+	h := &Handler{workerWaitTimeout: time.Minute}
+	none := func() ([]dispatch.WorkerHeartbeatRecord, error) { return nil, nil }
 	task := &dispatch.DispatchTask{WorkerSelector: map[string]string{"type": "gpu"}, NeedsConnectionTokens: true}
 	assert.Equal(t,
 		"no worker matched the selector {type: gpu} within 1m0s; the DAG declares connections, so the matching workers must support them: upgrade older ones",
-		heldDispatchFailure(task, time.Minute))
+		h.heldDispatchError(task, none))
+
+	task.ConnectionConsumers = []string{connection.ConsumerIdentity, spec.ConnectionConsumerChat}
+	assert.Equal(t,
+		"no worker matched the selector {type: gpu} within 1m0s; the DAG uses an identity, so the matching workers must support it: upgrade older ones",
+		h.heldDispatchError(task, none))
 }
 
 // A held run of another namespace, or of a library DAG, whose only matching
@@ -724,6 +899,316 @@ func TestDispatchToOfflineWorkerNodeRefused(t *testing.T) {
 	f.heartbeat(t, "tokyo-gw", nil)
 	_, err = f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
 	require.NoError(t, err, "accepted once the worker is online")
+}
+
+// A sub DAG-run that resumes goes on from a queued status but is in no queue,
+// so its dispatch is held for a worker. When none comes in time it waits
+// again, with its caller, and a scheduler resumes both later. Its other waiting
+// steps and the person's action stay as they are.
+func TestHeldSubRunResumeWaitsAgain(t *testing.T) {
+	t.Parallel()
+
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	checkpoint := &ir.DAGRunStatus{
+		Name: "routed", DAGRunID: "child-run", AttemptID: "first", Status: ir.Queued, Resume: true,
+		Root: rootRef, Parent: rootRef, Params: "TOPIC=plans",
+		Nodes: []*ir.Node{
+			{Step: ir.Step{Name: "gate"}, Status: ir.NodeWaiting},
+			{Step: ir.Step{Name: "plan"}, Status: ir.NodeNotStarted},
+		},
+	}
+	hold := func(t *testing.T, targetWorker string) *holdFixture {
+		t.Helper()
+		f := newHoldFixture(t, time.Minute)
+		f.dispatchResume(t, rootRef, checkpoint, targetWorker)
+		return f
+	}
+	read := func(t *testing.T, f *holdFixture) *ir.DAGRunStatus {
+		t.Helper()
+		attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, checkpoint.DAGRunID)
+		require.NoError(t, err)
+		runStatus, err := attempt.ReadStatus(t.Context())
+		require.NoError(t, err)
+		return runStatus
+	}
+
+	t.Run("AnyWorker", func(t *testing.T) {
+		f := hold(t, "")
+		held := read(t, f)
+		assert.Equal(t, ir.Queued, held.Status)
+		assert.NotEmpty(t, held.Conditions)
+
+		now := time.Now().Add(2 * time.Minute)
+		f.h.expireHeldDispatches(t.Context(), now)
+
+		waiting := read(t, f)
+		assert.Equal(t, ir.Waiting, waiting.Status)
+		assert.False(t, waiting.Resume)
+		assert.Equal(t, held.AttemptID, waiting.AttemptID)
+		assert.Equal(t, held.AttemptKey, waiting.AttemptKey)
+		assert.Equal(t, rootRef, waiting.Parent)
+		assert.Equal(t, checkpoint.Params, waiting.Params)
+		require.Len(t, waiting.Nodes, 2)
+		assert.Equal(t, ir.NodeWaiting, waiting.Nodes[0].Status)
+		assert.Equal(t, ir.NodeNotStarted, waiting.Nodes[1].Status)
+		watches, err := f.runs.repository.ResumeWatches().List(t.Context())
+		require.NoError(t, err)
+		require.Len(t, watches, 1)
+		assert.Equal(t, dagrun.ResumeWatch{
+			ID: watches[0].ID, DAGRun: waiting.DAGRun(), Root: rootRef, AttemptID: waiting.AttemptID, Step: "plan", Due: watches[0].Due,
+		}, watches[0])
+		assert.False(t, watches[0].Due.After(now))
+
+		f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
+		f.pollNone(t, "worker-cpu", map[string]string{"type": "cpu"})
+	})
+
+	// A worker that stops right after the dispatch leaves the task pending
+	// without a deadline. One that is only busy keeps the task.
+	t.Run("WorkerStops", func(t *testing.T) {
+		labels := map[string]string{"type": "cpu"}
+		f := newHoldFixture(t, holdWait)
+		f.heartbeat(t, "worker-cpu", labels)
+		f.dispatchResume(t, rootRef, checkpoint, "")
+		later := time.Now().Add(2 * holdWait)
+
+		f.h.expireGoneWorkerDispatches(t.Context(), later)
+		assert.Equal(t, ir.NotStarted, read(t, f).Status)
+
+		require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+			WorkerID: "worker-cpu", Labels: labels, LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+		}))
+		f.h.expireGoneWorkerDispatches(t.Context(), later)
+		assert.Equal(t, ir.Waiting, read(t, f).Status)
+		watches, err := f.runs.repository.ResumeWatches().List(t.Context())
+		require.NoError(t, err)
+		require.Len(t, watches, 1)
+
+		f.heartbeat(t, "worker-cpu", labels)
+		f.pollNone(t, "worker-cpu", labels)
+	})
+
+	// The session that the resume continues may be gone with its worker.
+	t.Run("OneWorker", func(t *testing.T) {
+		f := hold(t, "worker-cpu")
+		f.h.expireHeldDispatches(t.Context(), time.Now().Add(2*time.Minute))
+		assert.Equal(t, ir.Failed, read(t, f).Status)
+	})
+}
+
+// A sub DAG-run on the way to the one that a person acted on is retried along
+// the path to that one. When no worker takes it, it waits again too, instead of
+// failing its root, and the watch lets a scheduler resume the run acted on.
+func TestCallerOfResumedSubRunWaitsAgain(t *testing.T) {
+	t.Parallel()
+
+	labels := map[string]string{"type": "cpu"}
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	for _, tc := range []struct {
+		name string
+		// started tells that a worker was up at the dispatch and stopped after.
+		started bool
+		leaf    dagrun.RetryLeaf
+		status  ir.Status
+		node    ir.NodeStatus
+	}{
+		{name: "Held", leaf: dagrun.RetryLeafResume, status: ir.Queued, node: ir.NodeNotStarted},
+		{name: "WorkerStops", started: true, leaf: dagrun.RetryLeafResume, status: ir.Queued, node: ir.NodeNotStarted},
+		{name: "Rejected", leaf: dagrun.RetryLeafReuse, status: ir.Rejected, node: ir.NodeRejected},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newHoldFixture(t, holdWait)
+			if tc.started {
+				f.heartbeat(t, "worker-cpu", labels)
+			}
+			acted := &ir.DAGRunStatus{
+				Name: "acted", DAGRunID: "acted-run", AttemptID: "acted-attempt", Root: rootRef, Parent: ir.NewDAGRunRef("routed", "caller-run"),
+				Status: tc.status, Resume: tc.status == ir.Queued,
+				Nodes: []*ir.Node{{Step: ir.Step{Name: "gate"}, Status: ir.NodeWaiting}, {Step: ir.Step{Name: "plan"}, Status: tc.node}},
+			}
+			f.runs.addSubAttempt(rootRef, acted.DAGRunID, acted)
+			f.dispatchRetry(t, rootRef, &ir.DAGRunStatus{
+				Name: "routed", DAGRunID: "caller-run", AttemptID: "first", Root: rootRef, Parent: rootRef, Status: ir.Waiting, ClaimKey: "caller-claim",
+				Nodes: []*ir.Node{{
+					Step: ir.Step{Name: "call"}, Status: ir.NodeWaiting,
+					SubRuns: []ir.SubDAGRun{{DAGRunID: acted.DAGRunID, DAGName: acted.Name}},
+				}},
+			}, func(task *coordinatorv1.Task) {
+				task.Step = "call"
+				task.RetryPath = dagrun.RetryPath{Hops: []dagrun.RetryHop{{Step: "call", RunID: acted.DAGRunID}}, Leaf: tc.leaf}.Encode()
+			})
+			if tc.started {
+				require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+					WorkerID: "worker-cpu", Labels: labels, LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+				}))
+			}
+
+			later := time.Now().Add(2 * holdWait)
+			f.h.expireGoneWorkerDispatches(t.Context(), later)
+			f.h.expireHeldDispatches(t.Context(), later)
+
+			attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, "caller-run")
+			require.NoError(t, err)
+			caller, err := attempt.ReadStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, ir.Waiting, caller.Status, caller.Error)
+			assert.Equal(t, "caller-claim", caller.ClaimKey)
+			require.Len(t, caller.Nodes, 1)
+			assert.Equal(t, ir.NodeWaiting, caller.Nodes[0].Status)
+			watches, err := f.runs.repository.ResumeWatches().List(t.Context())
+			require.NoError(t, err)
+			require.Len(t, watches, 1)
+			assert.Equal(t, dagrun.ResumeWatch{
+				ID: watches[0].ID, DAGRun: acted.DAGRun(), Root: rootRef, AttemptID: acted.AttemptID, Step: "plan",
+				WhenReady: tc.status == ir.Rejected, Due: watches[0].Due,
+			}, watches[0])
+			f.pollNone(t, "worker-cpu", labels)
+		})
+	}
+}
+
+// A pass over the pending resumes of sub DAG-runs lists the heartbeats once,
+// however many there are.
+func TestGoneWorkerPassListsHeartbeatsOnce(t *testing.T) {
+	t.Parallel()
+	f := newHoldFixture(t, holdWait)
+	labels := map[string]string{"type": "cpu"}
+	f.heartbeat(t, "worker-cpu", labels)
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	children := []string{"child-1", "child-2"}
+	for _, id := range children {
+		f.dispatchResume(t, rootRef, &ir.DAGRunStatus{
+			Name: "routed", DAGRunID: id, AttemptID: "attempt-" + id, Root: rootRef, Parent: rootRef, Status: ir.Queued, Resume: true,
+			Nodes: []*ir.Node{{Step: ir.Step{Name: "plan"}, Status: ir.NodeNotStarted}},
+		}, "")
+	}
+	require.NoError(t, f.heartbeats.Upsert(t.Context(), dispatch.WorkerHeartbeatRecord{
+		WorkerID: "worker-cpu", Labels: labels, LastHeartbeatAt: time.Now().Add(-time.Hour).UnixMilli(),
+	}))
+	heartbeats := &countingHeartbeatStore{WorkerHeartbeatStore: f.heartbeats}
+	f.h.workerHeartbeatStore = heartbeats
+
+	f.h.expireGoneWorkerDispatches(t.Context(), time.Now().Add(2*holdWait))
+
+	for _, id := range children {
+		attempt, err := f.runs.repository.FindSubAttempt(t.Context(), rootRef, id)
+		require.NoError(t, err)
+		runStatus, err := attempt.ReadStatus(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, ir.Waiting, runStatus.Status)
+	}
+	assert.EqualValues(t, 1, heartbeats.lists.Load())
+}
+
+// countingHeartbeatStore counts the listings of heartbeats.
+type countingHeartbeatStore struct {
+	dispatch.WorkerHeartbeatStore
+	lists atomic.Int32
+}
+
+func (s *countingHeartbeatStore) List(ctx context.Context) ([]dispatch.WorkerHeartbeatRecord, error) {
+	s.lists.Add(1)
+	return s.WorkerHeartbeatStore.List(ctx)
+}
+
+// dispatchResume dispatches the resume of the sub DAG-run of checkpoint, whose
+// root runs.
+func (f *holdFixture) dispatchResume(t *testing.T, root ir.DAGRunRef, checkpoint *ir.DAGRunStatus, targetWorker string) {
+	t.Helper()
+	f.dispatchRetry(t, root, checkpoint, func(task *coordinatorv1.Task) { task.TargetWorkerId = targetWorker })
+}
+
+// dispatchRetry dispatches the retry of the sub DAG-run of status, as set
+// changes it, whose root runs.
+func (f *holdFixture) dispatchRetry(t *testing.T, root ir.DAGRunRef, status *ir.DAGRunStatus, set func(*coordinatorv1.Task)) {
+	t.Helper()
+	f.runs.addAttempt(root, &ir.DAGRunStatus{Name: root.Name, DAGRunID: root.ID, Status: ir.Running})
+	f.runs.addSubAttempt(root, status.DAGRunID, status)
+	task := resumeTask(t, status)
+	task.RootDagRunName, task.RootDagRunId = root.Name, root.ID
+	task.ParentDagRunName, task.ParentDagRunId = root.Name, root.ID
+	set(task)
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+}
+
+// A root that resumes through a sub DAG-run with no worker for it is refused,
+// so that the process that resumes it restores both runs.
+func TestRootResumeWithoutWorkerRefused(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, time.Minute)
+	rootRef := ir.NewDAGRunRef("routed", "root-run")
+	checkpoint := &ir.DAGRunStatus{Name: rootRef.Name, DAGRunID: rootRef.ID, AttemptID: "first", Status: ir.Queued, Resume: true}
+	f.runs.addAttempt(rootRef, checkpoint)
+	task := resumeTask(t, checkpoint)
+	task.RetryPath = `{"hops":[{"step":"call","runId":"child-run"}],"leaf":"resume"}`
+
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+
+	require.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	assert.Equal(t, checkpoint, f.status(t, rootRef.ID))
+}
+
+// resumeTask returns the task that continues checkpoint.
+func resumeTask(t *testing.T, checkpoint *ir.DAGRunStatus) *coordinatorv1.Task {
+	t.Helper()
+	previous, err := convert.DAGRunStatusToProto(checkpoint)
+	require.NoError(t, err)
+	task := cpuTask(checkpoint.DAGRunID)
+	task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+	task.PreviousStatus = previous
+	return task
+}
+
+// A resume that never reaches a worker fails with the steps it was to go on
+// with, so that a retry runs them again. The completed steps keep their results.
+func TestUndeliveredResumeFailsUnfinishedSteps(t *testing.T) {
+	t.Parallel()
+
+	previous, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{Name: "routed", DAGRunID: "run-resumed", Nodes: []*ir.Node{
+		{Step: ir.Step{Name: "build"}, Status: ir.NodeSucceeded},
+		{Step: ir.Step{Name: "call"}, Status: ir.NodeWaiting},
+	}})
+	require.NoError(t, err)
+	resume := func() *coordinatorv1.DispatchRequest {
+		task := cpuTask("run-resumed")
+		task.Operation = coordinatorv1.Operation_OPERATION_RETRY
+		task.PreviousStatus = previous
+		return &coordinatorv1.DispatchRequest{Task: task}
+	}
+	assertFailed := func(t *testing.T, runStatus *ir.DAGRunStatus) {
+		t.Helper()
+		assert.Equal(t, ir.Failed, runStatus.Status)
+		require.Len(t, runStatus.Nodes, 2)
+		assert.Equal(t, ir.NodeSucceeded, runStatus.Nodes[0].Status)
+		assert.Equal(t, ir.NodeFailed, runStatus.Nodes[1].Status)
+	}
+
+	t.Run("NoWorkerInTime", func(t *testing.T) {
+		f := newHoldFixture(t, time.Minute)
+		_, err := f.h.Dispatch(t.Context(), resume())
+		require.NoError(t, err)
+		require.Equal(t, ir.NodeWaiting, f.status(t, "run-resumed").Nodes[1].Status)
+
+		f.h.expireHeldDispatches(t.Context(), time.Now().Add(2*time.Minute))
+		assertFailed(t, f.status(t, "run-resumed"))
+	})
+
+	t.Run("HandoffFails", func(t *testing.T) {
+		f := newHoldFixture(t, 0)
+		f.heartbeat(t, "worker-cpu", map[string]string{"type": "cpu"})
+		h := NewHandler(HandlerConfig{
+			DAGRunRepository:     f.runs.repository,
+			DispatchTaskStore:    &failingDispatchTaskStore{enqueueErr: errors.New("disk full")},
+			WorkerHeartbeatStore: f.heartbeats,
+		})
+		t.Cleanup(func() { h.Close(context.Background()) })
+		_, err := h.Dispatch(t.Context(), resume())
+		require.Error(t, err)
+		assertFailed(t, f.status(t, "run-resumed"))
+	})
 }
 
 // Cancelling a held run aborts it and drops the task.
@@ -1054,6 +1539,29 @@ func TestBoundDispatchGraceUsesExactLocalHeartbeat(t *testing.T) {
 
 	f.h.expireGoneWorkerDispatches(t.Context(), now)
 	assert.Equal(t, ir.NotStarted, f.status(t, "run-local").Status)
+}
+
+// Without a shared heartbeat store, a bound run still names what its worker
+// lacks.
+func TestBoundDispatchNamesLackOfLocalWorker(t *testing.T) {
+	t.Parallel()
+
+	f := newHoldFixture(t, holdWait)
+	f.heartbeat(t, "tokyo-gw", nil)
+	task := boundTask("run-chat")
+	task.Definition = "steps:\n  - name: plan\n    action: chat.completion\n    with: {provider: local, model: m, base_url: 'http://localhost:1', prompt: hi, chat: true}\n"
+	_, err := f.h.Dispatch(t.Context(), &coordinatorv1.DispatchRequest{Task: task})
+	require.NoError(t, err)
+
+	f.h.workerHeartbeatStore = nil
+	f.h.startedAt = time.Now().Add(-2 * holdWait)
+	now := time.Now().Add(2 * holdWait)
+	f.h.mu.Lock()
+	f.h.heartbeats["tokyo-gw"] = &heartbeatInfo{workerID: "tokyo-gw", lastHeartbeatAt: now}
+	f.h.mu.Unlock()
+
+	f.h.expireGoneWorkerDispatches(t.Context(), now)
+	assert.Equal(t, `worker node "tokyo-gw": no worker runs chat steps: upgrade the matching workers`, f.status(t, "run-chat").Error)
 }
 
 // The stale heartbeat pass drops a heartbeat record well before the grace

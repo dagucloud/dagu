@@ -16,23 +16,21 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/test"
 )
 
-// While namespaces are on, the connections API addresses the connections of
-// the namespace a request names. A connection created in a namespace is listed
-// there alone, under the workspace global, and is kept in the namespace's
-// settings. A request that names a workspace is refused.
+// The connections API addresses the connections of the namespace a request
+// names. A connection created in a namespace is listed there alone, names
+// the namespace, and is kept in the namespace's settings. A workspace that a
+// request names is not read.
 func TestConnectionsInNamespaces(t *testing.T) {
 	t.Parallel()
 	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true }, "weather")
 	token := getAdminToken(t, server)
 	body := gmailConnectionRequest(t, server, token, "work")
 
-	server.Client().Post("/api/v1/connections?namespace=weather&workspace=ops", body).
-		WithBearerToken(token).ExpectStatus(http.StatusBadRequest).Send(t)
-	resp := server.Client().Post("/api/v1/connections?namespace=weather", body).
+	resp := server.Client().Post("/api/v1/connections?namespace=weather&workspace=ops", body).
 		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
 	var created api.Connection
 	resp.Unmarshal(t, &created)
-	assert.Equal(t, "global", created.Workspace)
+	assert.Equal(t, "weather", created.Namespace)
 	assert.FileExists(t, filepath.Join(server.Config.Paths.DataDir, "namespaces", "weather", "settings", "connections", "work.json"))
 
 	list := func(namespace string) []string {
@@ -56,8 +54,9 @@ func TestConnectionsInNamespaces(t *testing.T) {
 		WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t)
 }
 
-// While namespaces are on, dagu_read reads the connections of the namespace it
-// names, and refuses a workspace.
+// dagu_read reads the connections of the namespace it names, and refuses a
+// workspace.
+
 func TestMCPReadsNamespaceConnections(t *testing.T) {
 	t.Parallel()
 	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true }, "weather")
@@ -82,6 +81,7 @@ func TestMCPReadsNamespaceConnections(t *testing.T) {
 	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "connections", "namespace": "weather", "workspace": "ops"})
 	assert.True(t, failed, output)
 	assert.Equal(t, "workspace", output["field"])
+	assert.Contains(t, output["message"], "name it with namespace")
 }
 
 // gmailConnectionRequest creates an OAuth app as the holder of token, and
@@ -98,8 +98,8 @@ func gmailConnectionRequest(t *testing.T, server test.Server, token, name string
 	}
 }
 
-// While namespaces are on, a manager of some namespace reads the OAuth apps
-// its connections use, and a viewer does not.
+// A manager of some namespace reads the OAuth apps its connections use, and
+// a viewer does not.
 func TestOAuthAppsReadByNamespaceManager(t *testing.T) {
 	t.Parallel()
 	server := setupNamespacesAuthServerWith(t, func(cfg *config.Config) { cfg.ConnectionsEnabled = true }, "weather")

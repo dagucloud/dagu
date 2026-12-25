@@ -60,7 +60,7 @@ func CmdCoordinator() *cobra.Command {
 
 The coordinator server provides a central point for distributed workers to:
 - Poll for tasks to execute
-- Fetch DAG definitions and workspace bundles
+- Fetch DAG definitions and file-dependency bundles
 - Report task execution status, logs, artifacts, and persistent state
 - Send heartbeats, task-claim acknowledgements, and cancellation requests
 
@@ -158,7 +158,7 @@ func runCoordinator(ctx *Context, _ []string) error {
 
 // newCoordinator constructs the coordinator service and handler with peerCA,
 // from prepareCoordinatorPeerCA. The given stores are the default namespace's;
-// namespaces, nil while namespaces are off, holds the others'.
+// namespaces holds the others'.
 func newCoordinator(
 	ctx *Context,
 	peerCA preparedPeerCA,
@@ -216,6 +216,9 @@ func newCoordinator(
 	serverOpts = append(serverOpts,
 		grpc.MaxRecvMsgSize(grpcMaxMsgSize),
 		grpc.MaxSendMsgSize(grpcMaxMsgSize),
+		// Recovery comes first, so it also covers the other interceptors.
+		grpc.ChainUnaryInterceptor(recoverUnary(ctx)),
+		grpc.ChainStreamInterceptor(recoverStream(ctx)),
 	)
 
 	peerAuth, err := coordinatorPeerAuth(ctx, cfg)
@@ -238,8 +241,8 @@ func newCoordinator(
 	if err != nil {
 		return nil, nil, err
 	}
-	// h2c callers come first, so the list also holds the calls that
-	// coordinator.require_tls refuses.
+	// h2c callers come before the transport's interceptors, so the list also
+	// holds the calls that coordinator.require_tls refuses.
 	h2cCallers := coordinator.NewH2CCallers()
 	serverOpts = append(serverOpts,
 		grpc.ChainUnaryInterceptor(h2cCallers.UnaryInterceptor()),
@@ -312,11 +315,11 @@ func newCoordinator(
 		ConnectionStore:           connections,
 		ConnectionTokens:          tokens,
 		ConnectionsEnabled:        cfg.ConnectionsEnabled,
+		IdentitySigner:            ctx.namespaceStores.IdentitySigner(),
 		ModelGateway:              models,
 		MCPGateway:                mcp,
 		SkillsDir:                 ctx.namespaceSkillsDir(),
 		Namespaces:                coordinatorNamespaceSource(cfg, namespaces),
-		NamespacesEnabled:         cfg.NamespacesEnabled,
 		NodeInventory:             nodeInventory,
 		TrustedHostKeys:           hostKeys,
 		AgentSessionCleanupQueue:  persistence.AgentSessionCleanupQueue,
@@ -501,7 +504,7 @@ func coordinatorConnections(ctx *Context) (connection.Store, broker.Source, *aig
 // coordinatorPeerAuth checks the peer token on coordinator calls: the
 // configured peer.token, or the token generated in the data directory. When the
 // generated token cannot be prepared and no token is required, the coordinator
-// still starts and accepts calls with a warning, as it did before peer tokens.
+// still starts, without a token.
 func coordinatorPeerAuth(ctx *Context, cfg *config.Config) (*coordinator.PeerTokenAuth, error) {
 	require := cfg.Coordinator.RequireToken
 	if token := cfg.Core.Peer.Token; token != "" {

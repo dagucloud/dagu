@@ -61,13 +61,21 @@ func stepMissingConnections(dag *ir.DAG, step ir.Step) []error {
 
 // agentRunMissingConnections returns an error for run, an agent.run step of
 // dag, whose provider has no model adapter, so its CLI runs on its own
-// sign-in. The load gives a step of a provider with an adapter its
-// connection.
+// sign-in, and one for each such entry of its fallback. The load gives an
+// attempt of a provider with an adapter its connection.
 func agentRunMissingConnections(dag *ir.DAG, run ir.AgentRun) []error {
-	if agentcli.Resolve(run.Provider, dag.Harnesses).Model() != nil {
-		return nil
+	var errs []error
+	for i, provider := range run.Providers() {
+		if agentcli.Resolve(provider, dag.Harnesses).Model() != nil {
+			continue
+		}
+		field := "with.connection"
+		if i > 0 {
+			field = fmt.Sprintf("with.fallback[%d].connection", i-1)
+		}
+		errs = append(errs, connectionRequired(field, fmt.Sprintf("%s has no adapter that runs it on a model connection", provider)))
 	}
-	return []error{connectionRequired("with.connection", fmt.Sprintf("%s has no adapter that runs it on a model connection", run.Provider))}
+	return errs
 }
 
 // chatMissingConnections returns an error for a chat.completion step on the

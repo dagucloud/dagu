@@ -1,0 +1,4 @@
+steps:
+  - id: load
+    identity: {vault: {address: "http://127.0.0.1:8200", role: etl, audience: vault}}
+    run: ./load.sh

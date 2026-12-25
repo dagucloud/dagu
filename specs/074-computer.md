@@ -63,8 +63,19 @@ duration such as `30s`; the default is five minutes.
 ### Where steps run
 
 A computer step operates the primary display of the desktop session the Dagu
-process runs in, on macOS or Windows. On other systems the step fails with
-`desktop automation is supported on macOS and Windows only`.
+process runs in, on macOS, Windows, or Linux. On other systems the step fails
+with `desktop automation is supported on macOS, Windows, and Linux only`.
+
+On Linux the desktop is the X display `DISPLAY` names. It may be a virtual
+one, such as Xvfb provides, so one host can hold many desktops, each with a
+Dagu worker of its own. A window manager must run on it, or the step fails with
+the problem `no_window_manager`. A Wayland session, whose X display shows only
+part of it, is refused as `unsupported`. Elements are read over AT-SPI, which
+needs `at-spi2-core` and one D-Bus session shared by Dagu and the
+applications. A field with no name of its own, and every combo box, takes the
+name of its label. Elements are acted on with the pointer and the keyboard, so
+under `input: direct` only setting the text of a GTK field leaves them alone.
+A window's application is its window class.
 
 The process must run in a logged-in user session: on Windows not as a service
 in session 0, with the screen unlocked, and, in a Remote Desktop or child
@@ -100,13 +111,14 @@ Accessibility prompts for the permissions that are missing. With
 `--format json` it prints one object with `os`, `width`, `height`, `ready`, and
 `problems`, each problem with a `message` and one of these `code`s:
 `unsupported`, `load_failed`, `no_session`, `other_session`, `no_display`,
-`screen_locked`, `screen_recording`, `accessibility`, `service_session`, or
-`session_disconnected`. `width` and `height` are 0 when the display size is
+`screen_locked`, `screen_recording`, `accessibility`, `service_session`,
+`session_disconnected`, or `no_window_manager`. `width` and `height` are 0 when the display size is
 unknown.
 
 Computer DAGs are routed to such hosts with a DAG-level `worker_selector`.
 
-One computer step at a time holds a user's desktop, across every Dagu
+One computer step at a time holds a user's desktop, which on Linux is one X
+display, across every Dagu
 process that user runs on the host, whatever their data directories, and
 only a step that holds it sends pointer or key input or moves a window or
 the focus. An operation holds the desktop from the look at the screen its
@@ -219,7 +231,7 @@ and earlier `ask` answers, which validation checks as it does for an
 `act`; a selector's `id` and `app` are identifiers and stay as written. An
 exact check never reaches the model, so the secret check does not apply to
 it, and its values are masked in the timeline as typed values are. Exact
-checks need macOS or 64-bit Windows; elsewhere the step fails at the first
+checks need macOS, 64-bit Windows, or Linux; elsewhere the step fails at the first
 one.
 
 ### Model
@@ -665,9 +677,17 @@ the step execution, leaving the desktop as it is. Answering the question from
 the Web UI or REST API resumes the step on the same host at the operation
 after the `ask`, with the answer available as `%<as>%` and the outputs
 extracted before the pause. Rejecting the question fails the step. An answer
-after `ask.timeout` (default one hour) fails the step. The pending question
-carries that deadline as `expiresAt`. Restarting the session runs the step
-from its first operation.
+after `ask.timeout` (default one hour) fails a step on a worker. The pending
+question carries that deadline as `expiresAt`. Restarting the session runs the
+step from its first operation.
+
+A step in a sub DAG-run, at any depth, is answered in the same way, and the
+runs that wait on the sub DAG-run resume with it (Spec 114). Each run has its
+own question, so an answer reaches only the run it names, also when parallel
+sub DAG-runs run the same step.
+
+An answer for a step on the server's own host that can no longer be resumed,
+also after `ask.timeout`, is refused with `409` and leaves the step waiting.
 
 ### Extract binding
 
@@ -705,12 +725,12 @@ the model read it.
 A recording lives on the device that learned it. To run a step on every
 device of a system with no first-time learning, an act takes `recorded` and
 an extract takes `fields`, written into the step and keyed by system
-(`windows` or `macos`). A device whose system matches runs them ahead of its
-own recording; a block for another system is ignored. The system is the
-host's: Windows runs the `windows` block, macOS the `macos` block. A host
-that cannot read elements, such as a Windows host that cannot open UI
-Automation, misses a pin rather than failing, and `on_miss` hands the act to
-the model while `never` reports the miss.
+(`windows`, `macos`, or `linux`). A device whose system matches runs them
+ahead of its own recording; a block for another system is ignored. The system
+is the host's: Windows runs the `windows` block, macOS the `macos` block, and
+Linux the `linux` block. A host that cannot read elements, such as a Windows
+host that cannot open UI Automation, misses a pin rather than failing, and
+`on_miss` hands the act to the model while `never` reports the miss.
 
 `recorded` is a list of steps, each exactly one of: `click`, `double_click`,
 `right_click` (a selector); `type` (`{into, text}`, where `text` keeps its

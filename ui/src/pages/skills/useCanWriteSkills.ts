@@ -5,13 +5,12 @@ import { UserRole } from '@/api/v1/schema';
 import { useAuth } from '@/contexts/AuthContext';
 import { useConfig } from '@/contexts/ConfigContext';
 import { useNamespaceRole } from '@/contexts/NamespaceContext';
-import { roleAtLeast } from '@/lib/workspaceAccess';
+import { roleAtLeast } from '@/lib/roles';
 
 /**
  * Whether the user may change the skills of the namespace that requests here
  * address, as the server decides: the DAG write permission and the developer
- * role in that namespace, or the global role while namespaces are off. A
- * workspace grant does not count: skills belong to a namespace.
+ * role in that namespace.
  */
 export function useCanWriteSkills(): boolean {
   const config = useConfig();

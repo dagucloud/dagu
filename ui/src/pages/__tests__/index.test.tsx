@@ -15,7 +15,6 @@ import {
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import { PeekContext } from '@/features/peek/PeekContext';
-import { WorkspaceKind } from '@/lib/workspace';
 import {
   type DAGRunActivityState,
   useDAGRunActivity,
@@ -117,7 +116,6 @@ function makeConfig(overrides: Partial<Config> = {}): Config {
     version: 'test',
     maxDashboardPageLimit: 100,
     remoteNodes: 'local,remote-a',
-    initialWorkspaces: [],
     authMode: 'none',
     setupRequired: false,
     oidcEnabled: false,
@@ -179,9 +177,6 @@ function pageTree(config: Partial<Config> = {}) {
             setRemoteNodes: () => undefined,
             selectedRemoteNode: 'local',
             selectRemoteNode: () => undefined,
-            workspaces: [],
-            workspaceSelection: { kind: WorkspaceKind.all },
-            selectWorkspace: () => undefined,
           }}
         >
           <DashboardPage />
@@ -784,7 +779,6 @@ describe('DashboardPage', () => {
     renderPage();
 
     expect(screen.getByText('Create your first workflow')).toBeVisible();
-    // All workspaces, the default selection, still allows creating one.
     expect(
       screen.getByRole('button', { name: 'Create new DAG' })
     ).toBeVisible();

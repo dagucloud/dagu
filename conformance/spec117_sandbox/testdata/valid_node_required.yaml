@@ -1,0 +1,8 @@
+node: required
+sandbox: { image: node:22 }
+steps:
+  - id: on_node
+    run: ls
+  - id: fix
+    action: harness.run
+    with: { provider: codex, prompt: Fix the failing tests. }

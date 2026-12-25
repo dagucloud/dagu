@@ -127,7 +127,7 @@ ${steps.step_id.outputs.name}
 
 - Braced text that does not match a supported reference form is not interpreted by Dagu.
 - Dagu preserves unsupported braced text as ordinary string content.
-- Unsupported braced text does not produce a passive notice.
+- Unsupported braced text does not produce a passive notice, except as "Unknown Step Properties" and "Short Step References" below define.
 
 - Escaped supported-looking text is not a Dagu-owned reference.
 - Escape behavior is defined by "Escaped Dagu References" below.
@@ -138,7 +138,7 @@ ${steps.step_id.outputs.name}
 
 - `$consts.name`, `$params.name`, `$env.NAME`, and `$steps.step_id.outputs.name` are ordinary string content.
 
-- Unsupported reference-looking text is preserved silently.
+- Unsupported reference-looking text is preserved silently, except as "Unknown Step Properties" and "Short Step References" below define.
 
 ### Namespace Registry
 
@@ -149,7 +149,7 @@ runtime but produce inspection-only passive notices.
 | Namespace | Owner | Path grammar | Missing behavior | Descendants reserved |
 | --- | --- | --- | --- | --- |
 | `consts` | Spec 004 | `consts.<name>` | Preserve with passive notice. | No |
-| `params` | Spec 005 | `params.<name>` | Preserve with passive notice. | No |
+| `params` | Spec 005 | `params.<name>` | Preserve with passive notice, a defect when no run can pass the name. | No |
 | `env` | Spec 006 | `env.<NAME>` | Preserve with passive notice. | No |
 | `steps` | Spec 007 | `steps.<step_id>.outputs.<name>` | Preserve with reason-specific passive notice. | No |
 | `foreach` | Spec 018 | `foreach.index`, `foreach.key`, `foreach.<as>`, or `foreach.<as>.<field>` | Preserve with passive notice when item scope is unavailable or the item field is missing. | Yes |
@@ -291,6 +291,7 @@ Dagu-owned references are supported only in value-resolved fields and dynamic-ev
 | `preconditions[].eval` | Dynamic-evaluated | Before checking the precondition | Root precondition eval strings are allowed only with `expected`. Dagu resolves Dagu-owned references, then runs dynamic evaluation as defined by Spec 011. |
 | `preconditions[].expected` numeric comparison number | Value-resolved | Before checking the precondition | Only the number of a `num:` comparison resolves Dagu-owned references, and it must be exactly one whole reference. Every other form of `expected`, including literal and `re:` patterns, stays literal. Command substitution is never executed. |
 | `container` | Value-resolved | Before root container settings are used | Root container string form resolves Dagu-owned references. In object form, `exec`, `image`, `name`, `user`, `working_dir`, `network`, `volumes[]`, `ports[]`, `env` values, `env_file[]`, `command[]`, and `shell[]` resolve Dagu-owned references. |
+| `sandbox` | Value-resolved | Before root sandbox settings are used | In object form, `image` and `name` resolve Dagu-owned references. The string form and the other keys stay literal. Spec 117 defines the field. |
 | `ssh` | Value-resolved | Before the DAG-level SSH connection is configured | `user`, `host`, `port`, `key`, `password`, `passphrase`, `known_host_file`, `shell`, and the `bastion` `host`, `port`, `user`, `key`, `password`, and `passphrase` strings resolve Dagu-owned references with the `steps[].with` rules, as does the path of a `key` given as `{ file: <path> }`. The `secret` value of a credential, `timeout`, and `strict_host_key` stay literal. |
 | `steps[].run` | Value-resolved | Step start | The string `run` value and each array-form `run` entry resolve Dagu-owned references. Dagu leaves shell syntax for the selected shell or script interpreter. |
 | `steps[].with` | Value-resolved | Step start | Nested string values under the step `with` object resolve Dagu-owned references unless a more specific row or owning action or executor spec defines another evaluation mode. This includes action inputs and run-step shell settings. Action inputs listed in "Path Fields" are path fields. The `secret` value of an SSH or SFTP credential stays literal, as Spec 042 defines. |
@@ -302,7 +303,7 @@ Dagu-owned references are supported only in value-resolved fields and dynamic-ev
 | `steps[].retry_policy.limit` and `steps[].retry_policy.interval_sec` string forms | Value-resolved | Before the retry policy uses the value | Step retry policy string numeric fields resolve Dagu-owned references. Other retry policy fields remain literal unless an owning spec opts in. |
 | `steps[].repeat_policy.condition` | Value-resolved | Before checking the repeat policy | Repeat condition strings resolve Dagu-owned references. |
 | `steps[].repeat_policy.limit`, `steps[].repeat_policy.interval_sec`, and `steps[].repeat_policy.max_interval_sec` string forms | Value-resolved | Before the repeat policy uses the value | Step repeat policy string numeric fields resolve Dagu-owned references. Other repeat policy fields remain literal unless an owning spec opts in. |
-| Sub-DAG invocation target and params | Value-resolved | Before the sub-DAG run or enqueue request is created | Canonical `dag.run` and `dag.enqueue` `with.dag` resolves Dagu-owned references. Scalar string `with.params` resolves as one value. Nested string leaves under object-form or array-form `with.params` resolve individually. Accepted legacy `call` and legacy `params` follow the same target and params rules. |
+| Sub-DAG invocation target and params | Value-resolved | Before the sub-DAG run or enqueue request is created | Canonical `dag.run` and `dag.enqueue` `with.dag` resolves Dagu-owned references. Each param of `with.params` resolves individually, in every form. In string form, an item without a name can hold several params, as "String Insertion" defines. Accepted legacy `call` and legacy `params` follow the same target and params rules. |
 | `steps[].parallel` | Value-resolved | Before expanding the parallel step | `variable`, `items[]`, `items[].value`, and `items[].params.*` string values resolve Dagu-owned references. |
 | `steps[].foreach` | Value-resolved | Before and during the foreach step | `items`, `key`, value-resolved string fields inside `foreach.steps`, and `collect` values resolve Dagu-owned references. Spec 018 defines the scoped `foreach` namespace available to those fields. |
 | `steps[].stdin` | Value-resolved | Step start | Standard input file path strings resolve Dagu-owned references as path fields. A path that resolves to an empty value, or that still carries a supported reference, fails the step. |
@@ -312,6 +313,7 @@ Dagu-owned references are supported only in value-resolved fields and dynamic-ev
 | `steps[].stdout.outputs.fields.*` | Value-resolved | Output publication | Literal string values under field entries resolve Dagu-owned references. Selection and decode metadata remain literal unless an owning spec opts in. |
 | `steps[].output.*` | Value-resolved | Output publication | Literal string values and `path` strings under structured step `output` entries resolve Dagu-owned references. |
 | `steps[].container` | Value-resolved | Step start | Step container string form resolves Dagu-owned references. In object form, `exec`, `image`, `name`, `user`, `working_dir`, `network`, `volumes[]`, `ports[]`, `env` values, `env_file[]`, `command[]`, and `shell[]` resolve Dagu-owned references. |
+| `steps[].sandbox` | Value-resolved | Step start | In object form, `image` and `name` resolve Dagu-owned references. The string form and the other keys stay literal. Spec 117 defines the field. |
 | `steps[].messages[].content` | Value-resolved | Step start | Message content strings resolve Dagu-owned references. |
 | LLM prompt, selection, and endpoint text fields | Value-resolved | Step start | For LLM-capable steps, `steps[].llm.system`, `steps[].llm.provider`, string-form `steps[].llm.model`, `steps[].llm.base_url`, and array-form `steps[].llm.model[].provider`, `steps[].llm.model[].name`, and `steps[].llm.model[].base_url` resolve Dagu-owned references. A provider name that carries a reference is checked against the supported provider list after resolution, at step start rather than at load time. When a step inherits root LLM settings, the inherited fields follow the same rule. |
 | `queue` | Value-resolved | DAG build, after base-config composition | Top-level queue name resolves Dagu-owned references (`params`, `env`, `consts`), including values inherited from base config. A queue override given with the run replaces the field, which then does not resolve. A literal name is checked at load. An empty resolved value, an unresolved `${...}` reference, `.` or `..`, a path separator, or a control character is rejected. A `${params.NAME}` that no run can pass is rejected at load, also when the load resolves no value: the DAG declares named params, or an inline schema that allows no other property, and `NAME` is neither one of them, a name a `patternProperties` pattern matches, a base-config param, nor a param Dagu passes itself, such as `WEBHOOK_PAYLOAD`. An unknown `$NAME` stays as written. |
@@ -395,8 +397,14 @@ Rules:
 - A parameter value selected from an earlier declaration is available to later `params[].eval` expressions.
 - A `params[].eval` expression cannot resolve its own computed value.
 - A `params[].eval` expression cannot resolve a later computed or default value that has not been selected yet.
-- A `params[].eval` expression that references the `dates` or `context` namespace waits for the run, and so does every `params[].eval` after it. Dagu evaluates them when the run starts, after its slot and dates resolve and before root `env`, with the run's dates (Spec 097) and the context it has at creation (Spec 017). Until then the parameter has no value: a load that starts no run leaves it unset.
-- A run the scheduler queues itself, a catch-up, webhook, watched-file, or backfill run, evaluates every `params[].eval` when it starts, in its own process. The scheduler runs no `eval`, and the queued run records only the params it was given. A DAG whose map-form `worker_selector` or top-level `queue` reads a value is the exception: those fields route the run, so the scheduler evaluates the params as it queues the run. When a queue is configured, it also evaluates them for a scheduled run of a DAG whose `queue` reads a value, to decide whether the run waits for a configured queue.
+- Dagu evaluates each `params[].eval` once per run: when the run starts, on the host that runs it, after its slot and dates resolve and before root `env`. The expression can read the run's dates (Spec 097) and the context the run has at creation (Spec 017). A retry reuses the values the run recorded. When the run failed before it recorded them, as when an `eval` fails, a retry evaluates every `params[].eval` again.
+- A `params[].eval` expression reads the process environment of the run. It reads no root `env` entry and no dotenv value, whatever started the run.
+- A run that carries steps of another run takes the values that run recorded for its `params[].eval`, as Computed Parameters in Spec 013 defines.
+- What starts, queues, schedules, or dispatches a run evaluates no `params[].eval`, and neither does a load that starts no run, except `dagu dry`, which evaluates them as the run would. Until the run starts, the parameter has no value: a queued run records and shows only the parameters it was given. A positional value keeps its parameter although an earlier one has no value yet. A run that does not wait in a queue gets the parameters as the caller wrote them, so a JSON payload keeps the types of its values.
+- A root `env` entry or a `dotenv` path that reads a parameter without a value resolves when the run starts too. No process hands the run an unresolved reference as a value.
+- A DAG whose top-level `queue` or map-form `worker_selector` reads a value outside `consts` is the exception, because those fields place the run before it starts. So is a DAG whose `working_dir` does and whose steps name files that Dagu sends to a worker (Spec 035). The process that places the run evaluates the parameters, and the run keeps those values. There too, an expression that references the `dates` or `context` namespace waits for the run, and so does every `params[].eval` after it.
+- A run is recorded only after its `queue` and `worker_selector` were resolved with its parameters. A start that did not resolve them fails.
+- The `queue` and `worker_selector` of a local sub-DAG resolve when the file loads. One that reads a parameter still to be computed resolves when a step calls the sub-DAG, with the parameters of that call.
 - Dagu does not topologically sort parameter declarations and does not retry preserved parameter references after later declarations are processed.
 - If parameter declarations form a reference cycle, at least one reference in that cycle cannot resolve under the source-order rule and follows the unresolved-reference rules.
 
@@ -421,15 +429,15 @@ That condition is a passive notice for explicit inspection surfaces.
 It is not a validation or execution error by itself.
 Dagu must keep the original reference text in the field value.
 This rule applies only to unescaped supported reference forms.
-Escaped supported-looking text and unsupported braced text must not produce passive notices.
+Escaped supported-looking text and unsupported braced text must not produce passive notices, except as "Unknown Step Properties" and "Short Step References" below define for unescaped braced text.
 
 The notice must identify the owning field and the original reference text.
 
 Each notice must carry a class.
 A notice is a defect when the spec statically cannot resolve the reference. This
 includes a reference that names a step, output, context field, or const the spec
-does not define, and a reference in a field whose owning spec does not provide
-the required lookup scope.
+does not define, a param that no run can pass, and a reference in a field whose
+owning spec does not provide the required lookup scope.
 A notice is runtime-only when the reference is well-formed and its availability
 depends on runtime values or lifecycle scope.
 
@@ -441,7 +449,7 @@ A defect names something no run can resolve, so `dagu validate` must report it
 by default and may present it at warning level.
 Neither class changes the exit code: a notice is still not a validation error.
 Inspection surfaces that render notices must let a reader tell the two apart.
-Current inspection surfaces are `dagu validate`, the DAG spec inspection API response, and the Web UI spec editor.
+Current inspection surfaces are `dagu validate`, the DAG spec inspection API response, the Web UI spec editor, and the `warnings` of `dagu_change` ([Spec 022](022-mcp-change-tool.md)), which hold defects only.
 Normal run execution must stay silent.
 Dagu must not write these notices to run logs, workflow events, status files, history files, artifacts, or DAG-run detail responses.
 Other specs that mention passive notices follow this inspection-only behavior.
@@ -451,12 +459,120 @@ This rule applies to these misses:
 - Unknown const.
 - Unknown date.
 - Missing param value.
+- Undeclared param, as "Undeclared Params" below defines.
 - Unavailable env value.
 - Missing step output.
 - Namespace unavailable in the current phase.
 - Step-output reference that cannot resolve because of ordering or ownership.
 
 If a typed field later consumes the preserved text, that field may still fail because the literal text is not valid for that field type.
+
+### Unknown Step Properties
+
+A step property is `stdout`, `stderr`, `exit_code`, `exitCode`, `output`, or `outputs`.
+Braced `${<id>.<field>}` text, alone or followed by a longer path, where `<id>` is the id of a top-level step and `<field>` is not a step property, does not read that step.
+Dagu preserves it unless the run binds a JSON value named `<id>`.
+
+Inspection reports a runtime-only passive notice with reason `unknown_step_property` for that text when all of these hold:
+
+- Dagu resolves the field and then hands its text to a shell or script interpreter, as for a step `run` string or array entry, or a `condition` that is a command check. A `js` or `template` script, which Dagu passes on as written, gets no notice.
+- The field has no `foreach` item scope.
+- No param, declared secret, `env` entry in the field's scope, `env` entry of the container the step runs in, or string-form step `output` variable is named `<id>`.
+
+The notice follows the class and visibility rules of "Unresolved Supported References".
+It is runtime-only because a value the run supplies, such as a dotenv entry named `<id>`, may still resolve the text.
+
+When step `<id>` is not the owning step and stores captured output through string-form `output`, object-form `output`, or `output_schema`, the notice names `${<id>.output.<field>}`, keeping any longer path, which reads that output.
+It names no replacement when the path contains `:`, as in `${<id>.<field>:0:3}` or `${<id>.<field>:-word}`, because a path into captured output supports no such modifier.
+It also names none in a DAG-level field or the `init` handler, which resolve before any step runs.
+
+```yaml
+steps:
+  - id: get_pvc
+    run: echo '{"summary":{"succeeded":2}}'
+    output: PVC
+  - id: read
+    depends: get_pvc
+    run: echo "${get_pvc.summary.succeeded}"
+```
+
+`dagu validate --show-unresolved` reports `${get_pvc.summary.succeeded}` in `steps[1].run` and names `${get_pvc.output.summary.succeeded}`.
+
+### Undeclared Params
+
+A run refuses a param that the DAG does not take, so `${params.NAME}` can be a mistake that validation sees.
+Inspection reports it as a defect with reason `unknown_param_name` when the DAG declares at least one named param, in a params list or map or in an inline schema that allows no other property, and `NAME` is none of these:
+
+- a param the DAG declares
+- a param its base config declares
+- a param Dagu passes itself, such as `WEBHOOK_PAYLOAD`
+
+Otherwise the notice of `${params.NAME}` is runtime-only.
+That includes a DAG that declares no named param, an external schema, and an inline schema with `patternProperties` or that composes its properties.
+A reference in `params[].eval` keeps its runtime-only notice.
+
+The notice names the declared param that is close to `NAME`, if any.
+A `queue` that reads such a param is a load error instead, as the field matrix states.
+
+### Short Step References
+
+`${<id>.<property>}`, alone or followed by a longer path, where `<property>` is a step property, is the short form of a step reference.
+It reads the captured output, the published outputs, the exit code, or a log path of a step that the owning step depends on, directly or transitively.
+A handler other than `init` reads every step.
+Otherwise the text reads the JSON value bound to the name `<id>`, and without one Dagu preserves it.
+
+The short form creates no inferred dependency; [Spec 007](007-value-resolution-steps.md) gives one only to `${steps.<id>.outputs.<name>}`.
+
+Because the text can also belong to a value that only a run supplies, inspection reports it only where a mistake is nearly certain.
+Each of these notices is a defect:
+
+| Reason | Reported when |
+| --- | --- |
+| `unknown_step_id` | No step has the name or id `<id>`, and `<id>` is close to the id of a top-level step other than the owning step. The notice names the reference with that id. |
+| `unknown_output_name` | Step `<id>` exists, and the field after `.output` or `.outputs` is not among the fields it publishes. The notice names the close field, if any. |
+| `missing_dependency` | Step `<id>` exists, and the owning top-level step does not depend on it. The notice says to add the dependency, or that the step runs later. |
+
+When more than one reason applies, inspection reports the first in table order.
+
+The fields that a step publishes are known in these cases only:
+
+- `.output` of object-form `output`, or of `output_schema` that lists `properties`, sets `additionalProperties: false`, and has no `patternProperties`
+- `.outputs` of a step with declared or derived output names, unless only a run reveals its names, as Spec 007 defines
+
+String-form `output` may hold any JSON, so a field of it is never reported.
+
+Inspection reports none of these notices when:
+
+- The field has no owning step, belongs to the `init` handler, or is a `js` or `template` script, which Dagu passes on as written.
+- `<id>` is the owning step.
+- A param, declared secret, `env` entry in the field's scope, `env` entry of the container the step runs in, or string-form step `output` variable is named `<id>`.
+
+It reports no `unknown_step_id` in a field with `foreach` item scope.
+It reports no `missing_dependency` in a handler, in `foreach.key` or `foreach.collect`, in an agent DAG, whose agent picks the order, or in a build DAG, whose matching file paths add dependencies when a run is planned.
+
+A name is close to another when it is within two edits, an adjacent transposition counting as one, and the edits are at most a third of the length of the name as written.
+
+```yaml
+type: graph
+params:
+  - name: env
+    type: string
+steps:
+  - id: build
+    run: ./build.sh
+    output: IMAGE
+  - id: test
+    run: ./test.sh "${build.output}"
+  - id: deploy
+    depends: build
+    run: ./deploy.sh "${params.evn}" "${biuld.output}"
+```
+
+`dagu validate` warns about three references:
+
+- `${build.output}` in `steps[1].run`, because `test` does not depend on `build`
+- `${params.evn}` in `steps[2].run`, naming `${params.env}`
+- `${biuld.output}` in `steps[2].run`, naming `${build.output}`
 
 ### Resolution Timing
 
@@ -506,6 +622,14 @@ If a typed field later consumes the preserved text, that field may still fail be
 
 - Dagu does not shell-escape, JSON-escape, URL-escape, or otherwise quote inserted values.
 - The owning field and any later runtime interpret the resulting text.
+
+- The params of a sub-DAG invocation keep an inserted value whole.
+- When a reference stands in a param value, the child receives the inserted value with its quotes, backslashes, and line breaks, as part of that one param.
+- A value that a Dagu-owned reference inserts, such as `${params.text}`, does not expand further. In a value that another reference inserts, such as `$TEXT` or `${TEXT}`, environment variable references can expand in turn.
+- This holds for a param with a name, and for each item of params given as an array.
+- A reference with a space in it, such as `${NAME:-a b}`, resolves as one, also in params given as a string or an array. The result is not defined when it also holds an apostrophe or another `${...}`, as in `${NAME:-by ${USER}}`, or when it stands in an item without a name and holds `=`.
+- In params given as a string, an item without a name that holds no space, tab, line break, or double quote is read as params after its references resolve. It can then hold several params. Any other item without a name keeps the value whole.
+- Double quotes around an item within that string only delimit it. They are not part of the item.
 
 - In shell-backed fields, inserted whitespace, quotes, command separators, command substitutions, redirects, glob characters, and other shell-significant text remain part of the shell input.
 - Workflow authors must use the quoting, escaping, environment passing, files, or direct-argument execution surface appropriate for the later runtime when inserted data must be treated as data.
@@ -570,7 +694,7 @@ steps:
 Dagu passes `${steps.build.outputs.image}` to the later PHP interpreter as code text.
 The PHP single-quoted string then treats it as literal text.
 
-Step output references require an authored dependency and wait for the producing step:
+A step output reference waits for the producing step:
 
 ```yaml
 steps:
@@ -587,8 +711,7 @@ steps:
     run: ./deploy.sh "$IMAGE"
 ```
 
-Dagu does not create the `depends: build` relationship from the value reference.
-Without that dependency, the reference is preserved and inspection surfaces report a passive notice.
+Without `depends: build`, Dagu infers the dependency from the reference, as Spec 007 defines.
 
 Parameter value from dynamic evaluation:
 

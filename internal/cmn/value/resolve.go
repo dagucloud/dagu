@@ -233,7 +233,11 @@ func (r *resolver) resolveReference(ctx context.Context, varName, path string) (
 	}
 	// Any path into a masked variable counts, whatever part it selects.
 	r.maskedReads.noteEntry(r.scopeEntry(varName, jsonStr))
-	return resolveJSONPath(ctx, varName, jsonStr, path)
+	value, ok := resolveJSONPath(ctx, varName, jsonStr, path)
+	if ok {
+		r.shield.noteSelected(jsonStr, value)
+	}
+	return value, ok
 }
 
 // resolveJSONSource looks up a variable's raw value for JSON path resolution.

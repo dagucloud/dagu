@@ -94,7 +94,9 @@ a built-in CLI provider name or a name defined under the DAG's top-level
 `with.chat: true` makes the step a chat step of
 [Spec 114](114-agent-conversations.md); it passes to the CLI as no flag, and
 a turn that answers a message gets neither the prompt nor `with.stdin` of
-the step.
+the step. `with.conversation` names a conversation of the root DAG-run that
+the step continues ([Spec 114](114-agent-conversations.md#conversations-across-steps));
+it passes to the CLI as no flag either.
 
 The file form accepts one or more literal paths relative to the authored DAG
 directory (not the agent's working directory). Files are read as UTF-8 text
@@ -165,8 +167,12 @@ steps:
       args: ["--max-turns", "5", "--verbose"]
 ```
 
-runs `claude -p "Summarize the open issues." --model sonnet --max-turns 5
---verbose`. `deepseek` reads its launcher options, such as `--patch`, only
+runs `claude -p --model sonnet --max-turns 5 --verbose` with
+`Summarize the open issues.` on stdin. `claude` reads its prompt from stdin,
+then `with.stdin` after a blank line, so a prompt is never read as an
+option or a subcommand. With `--input-format` other than `text`, as a key
+or in `args`, claude reads `with.stdin` as messages and ignores the
+prompt; the prompt then follows `-p`, and `with.stdin` alone is the stdin. `deepseek` reads its launcher options, such as `--patch`, only
 before its other options, so for it the arguments come right after the
 flags of its launcher options, before the other flags.
 
@@ -174,7 +180,8 @@ A config with `args`, which is the step's `with`, a `fallback` entry, or
 the DAG-level `harness:` defaults, holds no option of the CLI beside it.
 Its other keys are keys of `harness.run`: `prompt_files`, `provider`,
 `fallback`, `skills`, `mcp_servers`, `managed`, `acp_permission`,
-`connection`, `model`, `effort`, `session`, `session_config`, and `chat`,
+`connection`, `model`, `effort`, `session`, `session_config`, `chat`, and
+`conversation`,
 and in the step's `with` its inputs `prompt` and `stdin`. In a `fallback` entry or
 the defaults, `prompt` and `stdin` pass to the CLI as flags, so a config
 with `args` there cannot hold them. The rule applies to each config as
@@ -220,6 +227,35 @@ off when it turns off an option that the CLI gets by default. A key that
 the managed server of `opencode` takes, such as `agent`, gets no warning in
 an attempt whose `managed` is not `false`, since `args` has no form for it.
 No warning prints a value.
+
+### Typed reply
+
+A `harness.run` step with `output_schema` asks for its reply in that shape:
+
+- The prompt of each attempt ends with a `## Reply Format` section, which
+  holds the schema as one line of JSON.
+- A reply that is one JSON value, with nothing around it but one code fence or
+  a `</think>` block before it, and that matches the schema is the reply of
+  the step. Its stdout then holds the JSON alone.
+- Any other reply gets one correction: Dagu runs the CLI of the attempt once
+  more, with the same options. The prompt holds the rejected reply, the
+  reason, and the schema. It does not hold the prompt or `with.stdin` of the
+  step, so the agent does not repeat the task, and the run has no
+  `mcp_servers`. In a step with `conversation`, the correction is a turn of
+  that conversation. A line in the step's stderr says why the reply was
+  rejected.
+- When the correction fails or gives no match, the step's stdout holds the
+  first reply, and the step fails as it does for any stdout that does not
+  match `output_schema`. This starts no `fallback` attempt, since the agent
+  did the task.
+- A reply above 1 MiB is not read, and one above 64 KiB gets no correction.
+  The check of `output_schema` alone decides on them.
+
+An attempt whose CLI writes JSON of its own form to stdout gets neither the
+section nor a correction, and its stdout must match the schema as it is. That
+is an attempt with an option named `json`, `json-schema`, or `output-schema`,
+or with an option whose value is `json`, `jsonl`, or `stream-json`, such as
+`--output-format json`. The `prefix_args` of a `harnesses:` entry count too.
 
 ### Model output in shell commands
 
@@ -316,7 +352,28 @@ explicit empty list clears skills that a handler would otherwise inherit. A
 handler that a DAG writes with its own list replaces the inherited list,
 names included.
 
-Within a DAG, a skill name has one source: a skill of the skills directory and
+`with.skills` may instead be a variable reference such as
+`skills: ${params.skills}` whose value is a JSON-encoded array of the same
+items, so one reusable DAG can take its skills from its caller. The value is
+validated when the step runs, before the provider is invoked, and `[]` means
+no skills. Its items must be `{source, name}` objects; a skill of the skills
+directory is named only in a literal list, and a name string in a variable's
+value is refused. At load, such a step is assumed to need skills from GitHub: Dagu
+infers Node.js for the DAG and applies the host-local check; the duplicate
+and one-source-per-name checks run against the resolved value of the step
+only.
+
+A variable value moves the choice of GitHub skill sources to whoever supplies
+the parameter, so a DAG that forwards an untrusted parameter into
+`with.skills` lets that caller choose which skill content the agent loads.
+Forward only trusted parameters. Concurrent runs, and steps of one DAG
+that share a working directory, naming one skill from different sources are
+not detected, as for literal sources of different DAGs, and a
+publication interrupted before its ownership record is written needs a manual
+cleanup of the skill directory.
+
+Within a DAG, a skill name has one source, checked at load for literal lists
+only: a skill of the skills directory and
 a skill from GitHub, or two different GitHub sources, cannot share a name.
 
 `dagu validate` reads each named skill of the skills directory as `chat.completion`
@@ -408,8 +465,8 @@ The step fails before its first attempt starts when:
   as `-c`, of a CLI that refuses any name, since it cannot tell which
   setting a short option names. The error asks for the long form.
 - a string value of an option of an attempt other than `args`, or a string
-  in its list, starts with `-`, or the prompt does, since the CLI can read
-  it as an option of its own
+  in its list, starts with `-`, or the prompt does for a CLI that takes it
+  as an argument, since the CLI can read it as an option of its own
 
 `dagu validate` checks the option values as written, and the step checks
 them again, with the prompt, after references resolve.
@@ -450,7 +507,8 @@ binary, unlike a remote action's schema. It checks:
   Supplying both sources, or an invalid or empty file list, is also a validation error.
 - `with.provider` missing, or naming neither a built-in provider nor a
   defined `harnesses:` entry: `config.provider is required` or `unknown
-  provider "<name>"`.
+  provider "<name>"`. The error names the step, and the provider that a
+  mistyped name may mean ([Spec 002](002-yaml-schema.md#command)).
 - `with.binary` or `with.prompt_args` present: both are rejected outright
   (`config.binary is not supported...` / `config.prompt_args is not
   supported...`) -- a custom CLI must be defined under `harnesses:` and
@@ -461,7 +519,9 @@ binary, unlike a remote action's schema. It checks:
 - A `harnesses:` entry's `prompt_flag` set when `prompt_mode` is not
   `flag`, or unset when it is: `prompt_flag is only valid when prompt_mode
   is flag` / `prompt_flag is required when prompt_mode is flag`.
-- `with.skills` not an array of `{source, name}` objects, with an invalid
+- `with.skills` not an array of skill names and `{source, name}` objects
+  (`dagu validate`), or, for a variable reference, not a JSON-encoded array of
+  `{source, name}` objects once the step runs, with an invalid
   source (an abbreviated commit included) or name, or with a duplicate name:
   for example `skills[0].source must be GitHub owner/repo, optionally
   followed by @<tag> or @<full commit SHA>`.

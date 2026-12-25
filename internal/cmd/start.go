@@ -20,6 +20,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
+	"github.com/dagucloud/dagu/v2/internal/connection/identity"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/intake"
@@ -89,13 +90,14 @@ Examples:
 
 This command parses the DAG definition, resolves parameters, and initiates the DAG-run execution.
 `,
-			Args: cobra.MinimumNArgs(1),
+			Args:       cobra.MinimumNArgs(1),
+			SuggestFor: []string{"run"},
 		}, startFlags, runStart,
 	)
 }
 
 // Command line flags for the start command
-var startFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, fromRunIDFlag, parentDAGRunFlag, rootDAGRunFlag, workerLabelFlag, nodeFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, startWorkerIDFlag, attemptIDFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, sourceFileFlag, noReuseFlag, onlyFlag, outputsFromFlag, outputFromFlag, outputFlag, allowChangedFlag, reuseFromFlag, recursiveOutputFlag}
+var startFlags = []commandLineFlag{paramsFlag, paramsStdinFlag, nameFlag, dagRunIDFlag, fromRunIDFlag, parentDAGRunFlag, rootDAGRunFlag, workerLabelFlag, nodeFlag, labelsFlag, tagsFlag, defaultWorkingDirFlag, profileFlag, startWorkerIDFlag, attemptIDFlag, triggerTypeFlag, triggerActorFlag, scheduleTimeFlag, scheduledAtFlag, sourceFileFlag, entryFileFlag, noReuseFlag, onlyFlag, outputsFromFlag, outputFromFlag, outputFlag, allowChangedFlag, reuseFromFlag, recursiveOutputFlag}
 
 var fromRunIDFlag = commandLineFlag{
 	name:  "from-run-id",
@@ -172,6 +174,14 @@ var scheduledAtFlag = commandLineFlag{
 var sourceFileFlag = commandLineFlag{
 	name:   "source-file",
 	usage:  "Original DAG source file path for provenance-aware worker execution",
+	hidden: true,
+}
+
+// entryFileFlag names the path in the DAG directory of a file that the server
+// gives by where its symbolic links lead.
+var entryFileFlag = commandLineFlag{
+	name:   "entry-file",
+	usage:  "Path of the DAG file in its DAG directory",
 	hidden: true,
 }
 
@@ -292,7 +302,11 @@ func runStart(ctx *Context, args []string) error {
 		}
 
 		// Load parameters and DAG
-		dag, params, err = loadDAGWithParams(ctx, args, isSubDAGRun)
+		var loadOpts []spec.LoadOption
+		if len(selection.steps) > 0 || selection.reuseFrom != "" {
+			loadOpts = append(loadOpts, spec.DeferAllParamEvals())
+		}
+		dag, params, err = loadDAGWithParams(ctx, args, isSubDAGRun, loadOpts...)
 		if err != nil {
 			return err
 		}
@@ -527,6 +541,11 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	if defaultWorkingDir != "" {
 		loadOpts = append(loadOpts, spec.WithDefaultWorkingDir(defaultWorkingDir))
 	}
+	entryFile, err := ctx.StringParam(entryFileFlag.name)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to get entry-file: %w", err)
+	}
+	loadOpts = append(loadOpts, spec.WithEntryFile(entryFile))
 	presolvedBuildEnv, err := buildenv.Load()
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to load presolved build env: %w", err)
@@ -574,9 +593,9 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 	}
 
 	// The file is checked before a full load, which may evaluate its
-	// parameters. With namespaces off the check passes every file.
+	// parameters.
 	checked := false
-	if !isSubDAGRun && ctx.Config.NamespacesEnabled {
+	if !isSubDAGRun {
 		meta, err := ctx.loadDAGArg(args[0], spec.OnlyMetadata(), spec.WithoutEval(), spec.SkipSchemaValidation())
 		if err == nil {
 			if err := ctx.namespaceStores.CheckStart(ctx, meta.Location); err != nil {
@@ -601,6 +620,11 @@ func loadDAGWithParams(ctx *Context, args []string, isSubDAGRun bool, extraOpts 
 			return nil, "", fmt.Errorf("failed to get source file override: %w", err)
 		}
 		dag.SourceFile = sourceFile
+		// The loaded file is a copy of a text of the source file, which had
+		// the entry when it was read.
+		if dag.Location != sourceFile {
+			dag.IdentityFile = entryFile
+		}
 	}
 
 	return dag, params, nil
@@ -741,12 +765,13 @@ func executeDAGRun(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions) er
 
 // withDAGRunAgent opens the log file of a DAG run, builds the agent that runs
 // it, and calls run with both.
-func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, run func(*agent.Agent, *os.File) error) error {
+func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, run func(*agent.Agent, *os.File) error) (err error) {
 	logFile, err := ctx.OpenLogFile(d, dagRunID)
 	if err != nil {
 		return fmt.Errorf("failed to initialize log file for DAG %s: %w", d.Name, err)
 	}
 	defer func() {
+		ctx.runFailed(err, logFile)
 		_ = logFile.Close()
 	}()
 
@@ -758,7 +783,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 	}
 
 	dr, err := ctx.dagRepository(dagRepositoryConfig{
-		SearchPaths:           []string{filepath.Dir(d.Location)},
+		SearchPaths:           d.ChildDirs(),
 		SkipDirectoryCreation: opts.workerID != "local",
 	})
 	if err != nil {
@@ -769,7 +794,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 	queuedRun := opts.workerID != "local"
 
 	as := ctx.runtimeStores()
-	extraEnvs, err := opts.prepareTools(ctx, d)
+	toolEnvs, err := opts.prepareTools(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -790,7 +815,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 		opts.withTestOptions(agent.Options{
 			ParentDAGRun:             opts.parent,
 			ProgressDisplay:          shouldEnableProgress(ctx),
-			ExtraEnvs:                extraEnvs,
+			ToolEnvs:                 toolEnvs,
 			WorkerID:                 opts.workerID,
 			AttemptID:                agentAttemptID(opts.attemptID, opts.preparedAttempt),
 			QueuedRun:                queuedRun,
@@ -802,6 +827,7 @@ func withDAGRunAgent(ctx *Context, d *ir.DAG, dagRunID string, opts runOptions, 
 			SecretStore:              as.SecretStore,
 			SecretReferenceResolver:  as.SecretResolver,
 			ConnectionChecker:        as.connectionsFor(opts.workerID),
+			IdentitySource:           as.identitySource(opts.workerID, identity.Run{DAG: d, ID: dagRunID, Root: opts.root}),
 			ProfileStore:             as.ProfileStore,
 			ProfileResolver:          as.ProfileResolver,
 			NodeSelector:             as.Nodes,
@@ -914,7 +940,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	)
 
 	taskOpts := []executor.TaskOption{
-		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.namespaceBaseConfigFile()), d.BaseConfigWorkspace),
+		executor.WithBaseConfig(executor.ResolveBaseConfig(d.BaseConfigData, ctx.namespaceBaseConfigFile())),
 	}
 	if len(d.WorkerSelector) > 0 {
 		taskOpts = append(taskOpts, executor.WithWorkerSelector(d.WorkerSelector))
@@ -923,7 +949,7 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 		taskOpts = append(taskOpts, executor.WithLabels(strings.Join(d.Labels.Strings(), ",")))
 	}
 	if d.SourceFile != "" {
-		taskOpts = append(taskOpts, executor.WithSourceFile(d.SourceFile))
+		taskOpts = append(taskOpts, executor.WithSourceFile(d.SourceFile, d.IdentityFile))
 	}
 	if opts.scheduleTime != "" {
 		taskOpts = append(taskOpts,
@@ -959,10 +985,10 @@ func dispatchToCoordinatorAndWait(ctx *Context, d *ir.DAG, dagRunID string, opts
 	case opts.retried != nil:
 		operation = dispatch.DispatchOperationRetry
 		taskOpts = append(taskOpts, retryTaskOptions(opts)...)
-	case len(d.Params) > 0:
+	default:
 		// The worker loads the definition again, so a new run carries the
 		// params it was started with.
-		taskOpts = append(taskOpts, executor.WithTaskParams(strings.Join(spec.QuoteRuntimeParams(d.Params, d.ParamDefs), " ")))
+		taskOpts = append(taskOpts, executor.WithTaskParams(spec.StartParams(d)))
 	}
 
 	task := executor.CreateTask(

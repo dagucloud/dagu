@@ -1,0 +1,4 @@
+handler_on:
+  exit:
+    sandbox: false
+    run: echo done

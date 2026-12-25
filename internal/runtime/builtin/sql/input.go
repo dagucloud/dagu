@@ -7,11 +7,15 @@ import (
 	"bufio"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
+
+	"github.com/dagucloud/dagu/v2/internal/cmn/textenc"
 )
 
 // Scanner buffer sizes for JSONL reading
@@ -88,19 +92,23 @@ func DetectFormat(path string) string {
 
 // CSVReader implements InputReader for CSV/TSV formatted input.
 type CSVReader struct {
+	src        *bufio.Reader
 	r          *csv.Reader
 	columns    []string
 	hasHeader  bool
 	nullValues map[string]bool
 	headerRead bool
+	started    bool
 }
 
 // NewCSVReader creates a new CSV/TSV reader.
 func NewCSVReader(r io.Reader, opts InputOptions) *CSVReader {
-	csvReader := csv.NewReader(r)
+	src := bufio.NewReader(r)
+	csvReader := csv.NewReader(src)
 	csvReader.Comma = opts.Delimiter
 	csvReader.LazyQuotes = true
-	csvReader.TrimLeadingSpace = true
+	// With a tab as the delimiter, trimming would also drop empty fields.
+	csvReader.TrimLeadingSpace = !unicode.IsSpace(opts.Delimiter)
 
 	nullValues := make(map[string]bool)
 	for _, v := range opts.NullValues {
@@ -108,6 +116,7 @@ func NewCSVReader(r io.Reader, opts InputOptions) *CSVReader {
 	}
 
 	return &CSVReader{
+		src:        src,
 		r:          csvReader,
 		hasHeader:  opts.HasHeader,
 		nullValues: nullValues,
@@ -126,7 +135,7 @@ func (r *CSVReader) ReadHeader() ([]string, error) {
 		return r.columns, nil
 	}
 
-	record, err := r.r.Read()
+	record, err := r.read()
 	if err != nil {
 		return nil, fmt.Errorf("failed to read CSV header: %w", err)
 	}
@@ -144,7 +153,7 @@ func (r *CSVReader) ReadRow() ([]any, error) {
 		}
 	}
 
-	record, err := r.r.Read()
+	record, err := r.read()
 	if err != nil {
 		return nil, err // includes io.EOF
 	}
@@ -162,6 +171,22 @@ func (r *CSVReader) ReadRow() ([]any, error) {
 	return row, nil
 }
 
+// read returns the next record. Before the first one it drops a byte
+// order mark, which Excel and some Windows editors write at the start of
+// a file and which would otherwise become part of the first field.
+func (r *CSVReader) read() ([]string, error) {
+	if !r.started {
+		r.started = true
+		mark, err := r.src.Peek(len(textenc.UTF8BOM))
+		if string(mark) == textenc.UTF8BOM {
+			_, _ = r.src.Discard(len(mark))
+		} else if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+	}
+	return r.r.Read()
+}
+
 // Close is a no-op for CSVReader (underlying reader should be closed by caller).
 func (r *CSVReader) Close() error {
 	return nil
@@ -173,6 +198,7 @@ type JSONLReader struct {
 	columns      []string
 	nullValues   map[string]bool
 	headerRead   bool
+	started      bool  // Whether the first line has been read
 	firstRow     []any // Preserved first row when columns are auto-detected
 	firstRowRead bool  // Whether the preserved first row has been returned
 }
@@ -209,20 +235,16 @@ func (r *JSONLReader) ReadHeader() ([]string, error) {
 	}
 
 	// Read first line to determine column order
-	if !r.scanner.Scan() {
-		if err := r.scanner.Err(); err != nil {
-			return nil, fmt.Errorf("failed to read JSONL: %w", err)
-		}
-		return nil, io.EOF
+	line, err := r.nextLine()
+	if err != nil {
+		return nil, err
 	}
-
-	line := r.scanner.Text()
 	if line == "" {
 		return nil, fmt.Errorf("empty first line in JSONL")
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(line), &obj); err != nil {
+	obj, err := decodeJSONLObject(line)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSONL header line: %w", err)
 	}
 
@@ -258,21 +280,18 @@ func (r *JSONLReader) ReadRow() ([]any, error) {
 	// Read lines until we get a non-empty one (iterative, not recursive)
 	var line string
 	for {
-		if !r.scanner.Scan() {
-			if err := r.scanner.Err(); err != nil {
-				return nil, fmt.Errorf("failed to read JSONL: %w", err)
-			}
-			return nil, io.EOF
+		var err error
+		if line, err = r.nextLine(); err != nil {
+			return nil, err
 		}
-		line = r.scanner.Text()
 		if line != "" {
 			break
 		}
 		// Skip empty lines and continue loop
 	}
 
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(line), &obj); err != nil {
+	obj, err := decodeJSONLObject(line)
+	if err != nil {
 		return nil, fmt.Errorf("failed to parse JSONL row: %w", err)
 	}
 
@@ -294,6 +313,71 @@ func (r *JSONLReader) ReadRow() ([]any, error) {
 	}
 
 	return row, nil
+}
+
+// nextLine returns the next line, or io.EOF at the end of the input. It drops
+// a byte order mark at the start of the input, as CSVReader.read does.
+func (r *JSONLReader) nextLine() (string, error) {
+	if !r.scanner.Scan() {
+		if err := r.scanner.Err(); err != nil {
+			return "", fmt.Errorf("failed to read JSONL: %w", err)
+		}
+		return "", io.EOF
+	}
+	line := r.scanner.Text()
+	if !r.started {
+		r.started = true
+		line = strings.TrimPrefix(line, textenc.UTF8BOM)
+	}
+	return line, nil
+}
+
+// decodeJSONLObject decodes one line as a JSON object. An integer becomes an
+// int64, so the database receives every digit and no decimal point. Other
+// numbers, and integers outside the int64 range, become a float64.
+func decodeJSONLObject(line string) (map[string]any, error) {
+	decoder := json.NewDecoder(strings.NewReader(line))
+	decoder.UseNumber()
+	var obj map[string]any
+	if err := decoder.Decode(&obj); err != nil {
+		return nil, err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("unexpected data after the JSON object")
+	}
+	if _, err := convertJSONNumbers(obj); err != nil {
+		return nil, err
+	}
+	return obj, nil
+}
+
+// convertJSONNumbers replaces each json.Number in v, also in nested arrays and
+// objects, which are changed in place.
+func convertJSONNumbers(v any) (any, error) {
+	switch v := v.(type) {
+	case json.Number:
+		if integer, err := v.Int64(); err == nil {
+			return integer, nil
+		}
+		return v.Float64()
+	case []any:
+		for i, val := range v {
+			converted, err := convertJSONNumbers(val)
+			if err != nil {
+				return nil, err
+			}
+			v[i] = converted
+		}
+	case map[string]any:
+		for key, val := range v {
+			converted, err := convertJSONNumbers(val)
+			if err != nil {
+				return nil, err
+			}
+			v[key] = converted
+		}
+	}
+	return v, nil
 }
 
 // Close is a no-op for JSONLReader.

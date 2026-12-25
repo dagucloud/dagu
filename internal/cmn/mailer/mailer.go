@@ -331,15 +331,16 @@ func (m *Client) tlsConfig() (*tls.Config, error) {
 	return cfg, nil
 }
 
-// authenticate tries LOGIN auth first, then falls back to PLAIN auth.
-// LOGIN auth is more commonly supported for "basic authentication" scenarios.
+// authenticate signs in with LOGIN auth, or with PLAIN auth when the server
+// offers PLAIN but not LOGIN.
 func (m *Client) authenticate(ctx context.Context, c *smtp.Client) error {
 	if m.token != nil {
 		return m.authenticateOAuth(ctx, c)
 	}
 
 	// Check if server advertises AUTH extension
-	if ok, _ := c.Extension("AUTH"); !ok {
+	ok, mechanisms := c.Extension("AUTH")
+	if !ok {
 		// Server doesn't advertise AUTH - this is unusual for servers requiring auth
 		// but we'll let the mail commands fail naturally if auth was actually required
 		logger.Debug(ctx, "SMTP server does not advertise AUTH extension",
@@ -347,32 +348,31 @@ func (m *Client) authenticate(ctx context.Context, c *smtp.Client) error {
 		return nil
 	}
 
-	// Try LOGIN auth first (more widely supported for "basic auth")
-	loginAuth := &loginAuth{
-		username: m.username,
-		password: m.password,
-	}
-	loginErr := c.Auth(loginAuth)
-	if loginErr == nil {
+	// smtp.Client ends the session when an authentication fails, so the
+	// mechanism is chosen up front instead of by trying one after the other.
+	if !advertisesMechanism(mechanisms, "LOGIN") && advertisesMechanism(mechanisms, "PLAIN") {
+		if err := c.Auth(smtp.PlainAuth("", m.username, m.password, m.host)); err != nil {
+			return fmt.Errorf("PLAIN auth failed: %w", err)
+		}
 		return nil
 	}
-
-	// Fall back to PLAIN auth if LOGIN fails
-	plainAuth := smtp.PlainAuth("", m.username, m.password, m.host)
-	plainErr := c.Auth(plainAuth)
-	if plainErr == nil {
-		return nil
+	if err := c.Auth(&loginAuth{username: m.username, password: m.password}); err != nil {
+		return fmt.Errorf("LOGIN auth failed: %w", err)
 	}
+	return nil
+}
 
-	// Both failed - return a combined error message
-	return fmt.Errorf("LOGIN auth failed: %v; PLAIN auth failed: %v", loginErr, plainErr)
+// advertisesMechanism reports whether mechanisms, the parameters of the
+// server's AUTH extension, lists name.
+func advertisesMechanism(mechanisms, name string) bool {
+	return slices.ContainsFunc(strings.Fields(mechanisms), func(mechanism string) bool {
+		return strings.EqualFold(mechanism, name)
+	})
 }
 
 func (m *Client) authenticateOAuth(ctx context.Context, c *smtp.Client) error {
 	ok, mechanisms := c.Extension("AUTH")
-	if !ok || !slices.ContainsFunc(strings.Fields(mechanisms), func(mechanism string) bool {
-		return strings.EqualFold(mechanism, "XOAUTH2")
-	}) {
+	if !ok || !advertisesMechanism(mechanisms, "XOAUTH2") {
 		return errors.New("SMTP server does not advertise AUTH XOAUTH2 after STARTTLS")
 	}
 	token, err := m.token(ctx)

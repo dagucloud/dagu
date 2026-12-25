@@ -56,12 +56,12 @@ type Store interface {
 	// with all, one in every namespace, and marks the key SharedWithAll, so
 	// each namespace created later gets one too. It refuses the whole share
 	// before any write: with ErrAppNotFound, with ErrInvalid for an app
-	// that is no shared key, for an owner that does not exist, or for all
-	// while namespaces are off, and with a *ShareConflictError naming each
-	// owner that has a connection of the key's name. A create that fails
-	// removes the connections created before it. It returns the created
-	// connections. No share or delete of the key, and no create or delete
-	// of a namespace, runs at the same time.
+	// that is no shared key, or for an owner that does not exist, and with
+	// a *ShareConflictError naming each owner that has a connection of the
+	// key's name. A create that fails removes the connections created
+	// before it. It returns the created connections. No share or delete of
+	// the key, and no create or delete of a namespace, runs at the same
+	// time.
 	ShareApp(ctx context.Context, id string, owners []string, all bool) ([]*Connection, error)
 	// SharedKeyOwners returns the owners that have a connection on the
 	// shared key with id, sorted, and whether the key is shared with all
@@ -73,17 +73,19 @@ type Store interface {
 	// HolderLocal, and returns it. It returns ErrAlreadyExists when the key
 	// is taken, and ErrAppNotFound for a connection on a shared key that
 	// does not exist. The connection starts with pending token state, or
-	// connected on a shared key, whose status stands for its own, and no
-	// catalogs, replacing any left under its key.
+	// connected on a shared key, whose status stands for its own, or none
+	// for an identity connection, and no catalogs, replacing any left under
+	// its key.
 	Create(ctx context.Context, conn *Connection) (*Connection, error)
 	// Get returns the connection with key, or ErrNotFound. Get and the
 	// lists give a connection on a shared key the preset, protocols, and
 	// models URL of the key (Connection.UseSharedKey), which its record
 	// does not hold.
 	Get(ctx context.Context, key Key) (*Connection, error)
-	// List returns the connections of one workspace, ordered by name.
-	List(ctx context.Context, workspace string) ([]*Connection, error)
-	// ListAll returns the connections of every workspace and the
+	// List returns the connections of namespace, ordered by name. An empty
+	// namespace lists the notification connection.
+	List(ctx context.Context, namespace string) ([]*Connection, error)
+	// ListAll returns the connections of every namespace and the
 	// notification connection. Unlike List, it fails when a record cannot
 	// be read.
 	ListAll(ctx context.Context) ([]*Connection, error)
@@ -97,14 +99,16 @@ type Store interface {
 	// TokenState returns the token state of conn. When the state is missing
 	// or belongs to another connection with the same key, it returns
 	// pending state without tokens. State that cannot be decoded or
-	// decrypted fails with ErrCorrupt, as it does in UpdateTokenState.
+	// decrypted fails with ErrCorrupt, as it does in UpdateTokenState. An
+	// identity connection has none and always reads as connected.
 	TokenState(ctx context.Context, conn *Connection) (*TokenState, error)
 	// UpdateTokenState applies fn to the token state of conn and stores the
 	// result only when no other write came between the read and the write;
 	// otherwise it reads again and reapplies fn. An error from fn stores
 	// nothing and is returned. It never creates token state: it returns
-	// ErrNotFound when the state is missing, or when conn was removed or
-	// replaced by a connection with the same key.
+	// ErrNotFound when the state is missing, as an identity connection's
+	// is, or when conn was removed or replaced by a connection with the same
+	// key.
 	UpdateTokenState(ctx context.Context, conn *Connection, fn func(*TokenState) error) (*TokenState, error)
 
 	// Catalog returns the catalog of service that was saved for conn, or

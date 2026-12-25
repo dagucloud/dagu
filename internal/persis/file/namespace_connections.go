@@ -28,7 +28,7 @@ import (
 
 // The directories of the connection collections: in paths.data_dir for
 // the OAuth apps and the notification connection, and in each namespace's
-// settings directory for its connections while namespaces are on.
+// settings directory for its connections.
 const (
 	connectionsDirName        = "connections"
 	connectionTokensDirName   = "connection-tokens"
@@ -38,15 +38,15 @@ const (
 var _ connection.Store = (*namespaceConnections)(nil)
 
 // namespaceConnections keeps each namespace's connections in the namespace's
-// settings directory, while namespaces are on:
+// settings directory:
 //
 //	OAuth apps, notification connection ──▶ paths.data_dir
 //	connection whose owner is namespace P ──▶ <data_dir>/namespaces/P/settings/
 //	                                         connections/  connection-tokens/
 //	                                         connection-catalogs/
 //
-// A key names its namespace as the registry spells it. An owner that names
-// no namespace, such as a v2 workspace, holds no connection.
+// A key names its namespace as the registry spells it. A key of a namespace
+// that the registry lacks names no connection.
 type namespaceConnections struct {
 	// server keeps the OAuth apps and the notification connection.
 	server   *store.ConnectionStore
@@ -194,8 +194,8 @@ func (s *namespaceConnections) SharedKeyOwners(ctx context.Context, id string) (
 		}
 		all, owners = app.SharedWithAll, []string{}
 		for _, conn := range conns {
-			if conn.App == id && conn.Workspace != "" {
-				owners = append(owners, conn.Workspace)
+			if conn.App == id && conn.Namespace != "" {
+				owners = append(owners, conn.Namespace)
 			}
 		}
 		slices.Sort(owners)
@@ -305,7 +305,7 @@ func (s *namespaceConnections) createAll(ctx context.Context, conns []*connectio
 			c, err = s.create(ctx, conn)
 		}
 		if errors.Is(err, connection.ErrAlreadyExists) {
-			err = &connection.ShareConflictError{Name: conn.Name, Owners: []string{conn.Workspace}}
+			err = &connection.ShareConflictError{Name: conn.Name, Owners: []string{conn.Namespace}}
 		}
 		if err != nil {
 			return nil, errors.Join(err, s.removeAll(ctx, created))
@@ -323,12 +323,12 @@ func (s *namespaceConnections) removeAll(ctx context.Context, conns []*connectio
 	defer cancel()
 	var errs []error
 	for _, conn := range conns {
-		st, err := s.storeOf(ctx, conn.Workspace, false)
+		st, err := s.storeOf(ctx, conn.Namespace, false)
 		if err == nil && st != nil {
 			err = st.DeleteConnection(ctx, conn)
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("remove connection %q of namespace %s: %w", conn.Name, conn.Workspace, err))
+			errs = append(errs, fmt.Errorf("remove connection %q of namespace %s: %w", conn.Name, conn.Namespace, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -389,18 +389,18 @@ func (s *namespaceConnections) create(ctx context.Context, conn *connection.Conn
 	if conn == nil {
 		return s.server.Create(ctx, conn)
 	}
-	st, err := s.storeOf(ctx, conn.Workspace, true)
+	st, err := s.storeOf(ctx, conn.Namespace, true)
 	if err != nil {
 		return nil, err
 	}
 	if st == nil {
-		return nil, fmt.Errorf("%w: namespace %q does not exist", connection.ErrInvalid, conn.Workspace)
+		return nil, fmt.Errorf("%w: namespace %q does not exist", connection.ErrInvalid, conn.Namespace)
 	}
 	return st.Create(ctx, conn)
 }
 
 func (s *namespaceConnections) Get(ctx context.Context, key connection.Key) (*connection.Connection, error) {
-	st, err := s.storeOf(ctx, key.Workspace, false)
+	st, err := s.storeOf(ctx, key.Namespace, false)
 	if err != nil || st == nil {
 		return nil, notFound(err, connection.ErrNotFound)
 	}
@@ -457,7 +457,7 @@ func (s *namespaceConnections) ListAll(ctx context.Context) ([]*connection.Conne
 }
 
 func (s *namespaceConnections) Update(ctx context.Context, key connection.Key, fn func(*connection.Connection) error) (*connection.Connection, error) {
-	st, err := s.storeOf(ctx, key.Workspace, false)
+	st, err := s.storeOf(ctx, key.Namespace, false)
 	if err != nil || st == nil {
 		return nil, notFound(err, connection.ErrNotFound)
 	}
@@ -465,7 +465,7 @@ func (s *namespaceConnections) Update(ctx context.Context, key connection.Key, f
 }
 
 func (s *namespaceConnections) Delete(ctx context.Context, key connection.Key) error {
-	st, err := s.storeOf(ctx, key.Workspace, false)
+	st, err := s.storeOf(ctx, key.Namespace, false)
 	if err != nil || st == nil {
 		return notFound(err, connection.ErrNotFound)
 	}
@@ -536,7 +536,7 @@ func (s *namespaceConnections) connStore(ctx context.Context, conn *connection.C
 	if conn == nil {
 		return s.server, nil
 	}
-	return s.storeOf(ctx, conn.Workspace, false)
+	return s.storeOf(ctx, conn.Namespace, false)
 }
 
 // notFound returns err, or missing when err is nil.
@@ -550,15 +550,11 @@ func notFound(err, missing error) error {
 // V2ConnectionDirs returns the directories where v2 keeps the connections
 // of each workspace, with their token state and tool catalogs, each paired
 // with where the store of the namespace that namespaceOf names for the
-// workspace keeps them while namespaces are on. The workspace
-// secret.GlobalWorkspace holds the connections of DAGs without a workspace
-// label. The notification connection, and the connections of a workspace
-// that namespaceOf names no namespace for, are left out. It is empty while
-// namespaces are off.
+// workspace keeps them. The workspace secret.GlobalWorkspace holds the
+// connections of DAGs without a workspace label. The notification
+// connection, and the connections of a workspace that namespaceOf names no
+// namespace for, are left out.
 func V2ConnectionDirs(cfg *config.Config, namespaceOf func(workspace string) (string, bool)) ([]V2StateDir, error) {
-	if !cfg.NamespacesEnabled {
-		return nil, nil
-	}
 	dataDir := cfg.Paths.DataDir
 	// A connection's records are named <workspace segment>/<name>, so the
 	// workspace of a segment is the one its connections name. A linked

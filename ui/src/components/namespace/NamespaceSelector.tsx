@@ -116,6 +116,8 @@ export function NamespaceSelector({
     }
   };
 
+  // A node that lists no namespaces for the user serves its default namespace.
+  if (!namespace) return null;
   if (error) {
     if (compact) return null;
     return (

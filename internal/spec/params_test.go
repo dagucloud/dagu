@@ -610,6 +610,19 @@ func TestParseMapParams(t *testing.T) {
 		assert.Equal(t, []paramPair{{Name: "debug", Value: "true"}}, result)
 	})
 
+	t.Run("FloatValueInDecimalForm", func(t *testing.T) {
+		t.Parallel()
+		input := []any{
+			map[string]any{"budget": 2500000.5, "rate": 0.00001},
+		}
+		result, err := parseMapParams(ctx, input)
+		require.NoError(t, err)
+		assert.Equal(t, []paramPair{
+			{Name: "budget", Value: "2500000.5"},
+			{Name: "rate", Value: "0.00001"},
+		}, result)
+	})
+
 	t.Run("InvalidType", func(t *testing.T) {
 		t.Parallel()
 		input := []any{123}

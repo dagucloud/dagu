@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/persis/file/namespacerecord"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -24,7 +25,7 @@ func v2Install(root string) *config.Config {
 	data := filepath.Join(root, "data")
 	logs := filepath.Join(root, "logs")
 	admin := filepath.Join(logs, "admin")
-	cfg := &config.Config{NamespacesEnabled: true}
+	cfg := &config.Config{}
 	cfg.Queues.Config = []config.QueueConfig{{Name: "shared"}}
 	cfg.Paths = config.PathsConfig{
 		DAGsDir:               filepath.Join(root, "dags"),
@@ -150,7 +151,7 @@ func TestRunMovesV2State(t *testing.T) {
 }
 
 // With paths.log_dir set, the default namespace's logs move into
-// <log_dir>/.namespaces/default/, and the library's directory set apart
+// <log_dir>/namespaces/default/, and the library's directory set apart
 // there stays.
 func TestRunMovesWithinSetApartDir(t *testing.T) {
 	t.Parallel()
@@ -158,13 +159,39 @@ func TestRunMovesWithinSetApartDir(t *testing.T) {
 	cfg := v2Install(root)
 	cfg.Paths.Explicit.LogDir = true
 	writeFile(t, filepath.Join(root, "logs", "etl", "run_1.log"))
-	writeFile(t, filepath.Join(root, "logs", ".namespaces", "default.library", "lib", "run.log"))
+	writeFile(t, filepath.Join(root, "logs", "namespaces", "default.library", "lib", "run.log"))
 
 	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
 
-	assert.FileExists(t, filepath.Join(root, "logs", ".namespaces", "default", "etl", "run_1.log"))
-	assert.FileExists(t, filepath.Join(root, "logs", ".namespaces", "default.library", "lib", "run.log"))
+	assert.FileExists(t, filepath.Join(root, "logs", "namespaces", "default", "etl", "run_1.log"))
+	assert.FileExists(t, filepath.Join(root, "logs", "namespaces", "default.library", "lib", "run.log"))
 	assert.NoDirExists(t, filepath.Join(root, "logs", "etl"))
+}
+
+// A DAG named like the folder of namespaces in a path set apart keeps its
+// state, which moves out of that folder. The namespaces' state there stays.
+func TestRunMovesDAGNamedNamespaces(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	cfg := v2Install(root)
+	cfg.Paths.Explicit.LogDir = true
+	cfg.Paths.Explicit.DAGRunsDir = true
+	runs := cfg.Paths.DAGRunsDir
+	run := filepath.Join("namespaces", "dag-runs", "2026", "01", "02", "run_1", "status.jsonl")
+	writeFile(t, filepath.Join(runs, run))
+	writeFile(t, filepath.Join(cfg.Paths.LogDir, "namespaces", "dag-run_1", "run.log"))
+	library := filepath.Join(runs, "namespaces", "default.library", "lib", "status.jsonl")
+	writeFile(t, library)
+	other := filepath.Join(runs, "namespaces", "ops")
+	require.NoError(t, namespacerecord.Write(other, namespacerecord.Record{ID: "0f8e2c1a-5b7d-4e2f-9a61-3c4d5e6f7a8b", Name: "ops"}))
+
+	require.NoError(t, newStateMigrator(t, cfg).Run(context.Background()))
+
+	assert.FileExists(t, filepath.Join(runs, "namespaces", "default", run))
+	assert.NoFileExists(t, filepath.Join(runs, run))
+	assert.FileExists(t, filepath.Join(cfg.Paths.LogDir, "namespaces", "default", "namespaces", "dag-run_1", "run.log"))
+	assert.FileExists(t, library)
+	assert.DirExists(t, other)
 }
 
 // A v2 directory that is a symbolic link to another disk moves as a link,
@@ -232,6 +259,7 @@ func TestRunKeepsSplitLinkedDirOnItsDisk(t *testing.T) {
 	cfg := v2Install(root)
 	disk := filepath.Join(root, "disk", "logs")
 	writeFile(t, filepath.Join(disk, "etl", "run_1.log"))
+	writeFile(t, filepath.Join(disk, "namespaces", "run_2.log"))
 	writeFile(t, filepath.Join(disk, "admin", "audit", "a.jsonl"))
 	require.NoError(t, os.Symlink(disk, cfg.Paths.LogDir))
 
@@ -239,7 +267,8 @@ func TestRunKeepsSplitLinkedDirOnItsDisk(t *testing.T) {
 
 	logs := filepath.Join(cfg.Paths.DataDir, "namespaces", "default", "logs")
 	assert.FileExists(t, filepath.Join(logs, "etl", "run_1.log"))
-	assert.FileExists(t, filepath.Join(disk, ".namespaces", "default", "etl", "run_1.log"), "the logs stay on their disk")
+	assert.FileExists(t, filepath.Join(logs, "namespaces", "run_2.log"), "a DAG named namespaces keeps its logs")
+	assert.FileExists(t, filepath.Join(disk, "namespaces", "default", "etl", "run_1.log"), "the logs stay on their disk")
 	assert.FileExists(t, filepath.Join(cfg.Paths.LogDir, "admin", "audit", "a.jsonl"))
 	assert.NoDirExists(t, filepath.Join(disk, "etl"))
 }

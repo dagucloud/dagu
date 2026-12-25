@@ -306,6 +306,47 @@ steps:
 	require.Equal(t, ir.Succeeded, result.Status)
 }
 
+// A child whose status another host records continues from that status, with
+// an artifact directory on this host.
+func TestLocalRunContinuesRecordedChild(t *testing.T) {
+	t.Parallel()
+
+	th := test.Setup(t)
+	child := th.DAG(t, `name: recorded-child
+artifacts:
+  enabled: true
+steps:
+  - name: done
+    run: exit 1
+  - name: failed
+    depends: done
+    run: echo ok
+`)
+	root := ir.NewDAGRunRef("root", uuid.Must(uuid.NewV7()).String())
+	runID := uuid.Must(uuid.NewV7()).String()
+	runner := subflow.NewLocal(th.DAGRunMgr, th.DAGRepository, subflow.WithLocalChildStatus(
+		func(_ context.Context, gotRoot ir.DAGRunRef, name, gotRunID string) (*ir.DAGRunStatus, error) {
+			require.Equal(t, root, gotRoot)
+			require.Equal(t, runID, gotRunID)
+			return &ir.DAGRunStatus{
+				Name: name, DAGRunID: runID, Root: root, Parent: root, Status: ir.Failed,
+				ArchiveDir: filepath.Join(th.Config.Paths.ArtifactDir, "of-another-host"),
+				Nodes: []*ir.Node{
+					{Step: child.Steps[0], Status: ir.NodeSucceeded},
+					{Step: child.Steps[1], Status: ir.NodeFailed},
+				},
+			}, nil
+		}))
+
+	result, err := runner.Run(th.Context, executor.SubWorkflowRequest{
+		DAG: child.DAG, RootDAGRun: root, ParentDAGRun: root, RunID: runID,
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, ir.Succeeded, result.Status, "the step that succeeded does not run again")
+	require.NoDirExists(t, filepath.Join(th.Config.Paths.ArtifactDir, "of-another-host"))
+}
+
 func TestLocalRunPreservesDAGBaseConfigWithWorkspace(t *testing.T) {
 	t.Parallel()
 
@@ -336,13 +377,11 @@ steps:
 
 	root := ir.NewDAGRunRef("parent", uuid.Must(uuid.NewV7()).String())
 	childRunID := uuid.Must(uuid.NewV7()).String()
-	parentWorkspace := "ops"
-	parent := &ir.DAG{Name: root.Name, BaseConfigWorkspace: &parentWorkspace}
+	parent := &ir.DAG{Name: root.Name}
 	rootAttempt, err := th.DAGRunRepository.CreateAttempt(th.Context, parent, time.Now(), root.ID, persis.DAGRunCreateAttemptOptions{})
 	require.NoError(t, err)
 	require.NoError(t, rootAttempt.Open(th.Context))
 	require.NoError(t, rootAttempt.Close(th.Context))
-	dag.BaseConfigWorkspace = nil
 	runner := subflow.NewLocal(th.DAGRunMgr, th.DAGRepository, subflow.WithLocalDAGRunRepository(th.DAGRunRepository))
 	result, err := runner.Run(th.Context, executor.SubWorkflowRequest{
 		DAG:          dag,
@@ -362,11 +401,6 @@ steps:
 	content, err := os.ReadFile(outputFile)
 	require.NoError(t, err)
 	require.Equal(t, "base", string(content))
-	attempt, err := th.DAGRunRepository.FindSubAttempt(th.Context, root, childRunID)
-	require.NoError(t, err)
-	snapshot, err := attempt.ReadDAG(th.Context)
-	require.NoError(t, err)
-	require.Equal(t, &parentWorkspace, snapshot.BaseConfigWorkspace)
 }
 
 func TestLocalRunPreservesBuildPathBaseFromCopiedDefinition(t *testing.T) {
@@ -828,6 +862,31 @@ func (s *localDAGRunStore) FindSubAttempt(_ context.Context, root ir.DAGRunRef, 
 		return nil, dagrun.ErrDAGRunIDNotFound
 	}
 	return s.subAttempt, nil
+}
+
+// A child that is read again from its file is named by its entry in the DAG
+// directory for the text it was resolved to, and for another text only while
+// the entry leads to the file.
+func TestLoadInProcessDAGIdentityFile(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	source, entry := filepath.Join(dir, "job.yaml"), filepath.Join(dir, "gone.yaml")
+	load := func(text string) string {
+		require.NoError(t, os.WriteFile(source, []byte(text), 0o600))
+		dag, err := subflow.LoadInProcessDAG(context.Background(), executor.SubWorkflowRequest{
+			DAG: &ir.DAG{
+				Name: "job", Location: source, SourceFile: source, IdentityFile: entry,
+				YamlData: []byte("steps:\n  - run: echo hi\n"), BaseConfigData: []byte("{}\n"),
+			},
+			RunID:      "child-1",
+			RootDAGRun: ir.NewDAGRunRef("parent", "run-1"),
+		})
+		require.NoError(t, err)
+		return dag.IdentityFile
+	}
+	require.Equal(t, entry, load("steps:\n  - run: echo hi\n"))
+	require.Empty(t, load("steps:\n  - run: echo edited\n"))
 }
 
 // An in-memory child definition with the file it was written at loads with the

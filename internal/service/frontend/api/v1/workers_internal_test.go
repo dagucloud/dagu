@@ -101,6 +101,16 @@ func (s *stubCoordinatorClient) GetDAG(_ context.Context, _ string) (string, err
 	return "", errors.New("not implemented")
 }
 
+// serveDefaultNamespace gives api the namespace access of a server whose only
+// namespace is the default one.
+func serveDefaultNamespace(t *testing.T, api *API) {
+	t.Helper()
+	registry := namespaceregistry.New(t.TempDir())
+	_, err := registry.EnsureDefault(t.Context())
+	require.NoError(t, err)
+	api.namespaceRequests = namespaceaccess.New(registry)
+}
+
 func TestAPIGetWorkers_ReturnsPartialResultsWithErrors(t *testing.T) {
 	t.Parallel()
 
@@ -116,6 +126,7 @@ func TestAPIGetWorkers_ReturnsPartialResultsWithErrors(t *testing.T) {
 		},
 	}
 
+	serveDefaultNamespace(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 
@@ -146,7 +157,9 @@ func TestAPIGetWorkers_NamesWhyNoCoordinatorListed(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			resp, err := (&API{coordinatorCli: tt.client}).GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
+			api := &API{coordinatorCli: tt.client}
+			serveDefaultNamespace(t, api)
+			resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 			require.NoError(t, err)
 
 			okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
@@ -171,6 +184,7 @@ func TestAPIGetWorkers_ReturnsWorkerVersion(t *testing.T) {
 		},
 	}
 
+	serveDefaultNamespace(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 
@@ -183,9 +197,9 @@ func TestAPIGetWorkers_ReturnsWorkerVersion(t *testing.T) {
 	require.Equal(t, openapiv1.WorkerVersionDriftUnknown, okResp.Workers[1].VersionDrift)
 }
 
-// While namespaces are on, each running task names the namespace of its run, so
-// the page opens the run there, and the tasks of the namespaces the caller
-// cannot see are left out.
+// Each running task names the namespace of its run, so the page opens the
+// run there, and the tasks of the namespaces the caller cannot see are left
+// out.
 func TestAPIGetWorkers_NamesTaskNamespaces(t *testing.T) {
 	t.Parallel()
 
@@ -273,6 +287,7 @@ func TestAPIGetWorkers_ReturnsConnection(t *testing.T) {
 		},
 	}
 
+	serveDefaultNamespace(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 	okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
@@ -319,6 +334,7 @@ func TestAPIGetWorkers_ReturnsCertificate(t *testing.T) {
 		},
 	}
 
+	serveDefaultNamespace(t, api)
 	resp, err := api.GetWorkers(context.Background(), openapiv1.GetWorkersRequestObject{})
 	require.NoError(t, err)
 	okResp, ok := resp.(openapiv1.GetWorkers200JSONResponse)
@@ -341,4 +357,12 @@ func TestAPIGetWorkers_ReturnsCertificate(t *testing.T) {
 	assert.Nil(t, earlier.InviteId)
 	assert.Nil(t, earlier.Removing)
 	assert.Nil(t, earlier.Environment)
+}
+
+func (*stubCoordinatorClient) SendScreenTo(context.Context, *coordinatorv1.ScreenWatch) (coordinatorv1.CoordinatorService_SendScreenClient, error) {
+	return nil, nil
+}
+
+func (*stubCoordinatorClient) WatchScreens(context.Context, *coordinatorv1.WatchScreensRequest, func(*coordinatorv1.ScreenFrame) error) error {
+	return nil
 }

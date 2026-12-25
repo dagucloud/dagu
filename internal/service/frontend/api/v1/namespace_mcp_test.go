@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
+	"github.com/dagucloud/dagu/v2/internal/spec"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -257,8 +258,7 @@ func TestNamespaceParam_MCPSkills(t *testing.T) {
 func TestNamespaceParam_MCPWorkspaceWikiPage(t *testing.T) {
 	t.Parallel()
 	server, token := setupNamespaceDAGsServer(t)
-	server.Client().Post("/api/v1/workspaces", api.CreateWorkspaceRequest{Name: "ops"}).
-		WithBearerToken(token).ExpectStatus(http.StatusCreated).Send(t)
+	createWorkspace(t, server, "ops")
 	session := connectMCP(t, server, token)
 
 	output, failed := callMCP(t, session, "dagu_change", map[string]any{
@@ -372,15 +372,24 @@ func TestNamespaceParam_MCPLibraryWriteNeedsAdmin(t *testing.T) {
 	assert.Equal(t, libraryTestDAG, string(data))
 }
 
-// While namespaces are off, namespace is not a field of the tools.
-func TestNamespaceParam_MCPIgnoredWhileNamespacesOff(t *testing.T) {
+// An upsert warns about a schedule on a library DAG, as dagu validate does,
+// and not on a namespace's own DAG.
+func TestNamespaceParam_MCPLibraryScheduleWarning(t *testing.T) {
 	t.Parallel()
-	server := test.SetupServer(t)
-	dags := server.Config.Paths.DAGsDir
-	require.NoError(t, os.WriteFile(filepath.Join(dags, "cleanup.yaml"), []byte(namespaceTestDAG), 0o600))
-	session := connectMCP(t, server, "")
+	server, token := setupLibraryServer(t)
+	require.NoError(t, os.WriteFile(filepath.Join(server.Config.Paths.AltDAGsDir, "shared.yaml"),
+		[]byte(libraryTestDAG), 0o600))
+	session := connectMCP(t, server, token)
 
-	output, failed := callMCP(t, session, "dagu_read", map[string]any{"target": "dags", "namespace": "infra"})
-	require.True(t, failed)
-	assert.Equal(t, "Unknown field namespace.", output["message"])
+	for name, want := range map[string]any{
+		"shared": []any{map[string]any{"code": "warning", "message": spec.LibraryScheduleWarning}},
+		"report": nil,
+	} {
+		output, failed := callMCP(t, session, "dagu_change", map[string]any{
+			"name": name, "namespace": "infra", "spec": "schedule: \"0 1 * * *\"\n" + namespaceTestDAG,
+		})
+		require.False(t, failed, output)
+		assert.Equal(t, true, output["valid"], output)
+		assert.Equal(t, want, output["warnings"], name)
+	}
 }

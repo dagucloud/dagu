@@ -20,6 +20,12 @@ import (
 
 const queueIndexVersion = 1
 
+// queueIndexCheckInterval is how long a store trusts a queue's index before
+// it checks the index against the queue's items again. A writer that stops
+// between writing an item and indexing it leaves the index record as it was,
+// so only such a check finds the item.
+const queueIndexCheckInterval = 30 * time.Second
+
 type queueReadIndex struct {
 	Version  int      `json:"version"`
 	Revision int64    `json:"revision"`
@@ -392,15 +398,54 @@ func queuePriorityFromItemID(itemID string) queue.QueuePriority {
 	return queue.QueuePriorityLow
 }
 
+// loadOrRebuildQueueIndexLocked returns the named queue's index, built again
+// from the queue's items when it is missing, unusable, or found on a due
+// check to list other items than the queue holds.
 func (s *QueueStore) loadOrRebuildQueueIndexLocked(ctx context.Context, name string) (*queueReadIndex, error) {
-	idx, ok, err := s.loadQueueIndexLocked(ctx, name)
+	idx, usable, err := s.loadQueueIndexLocked(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if ok {
+	if usable && time.Since(s.indexCheckedAt[name]) < queueIndexCheckInterval {
 		return idx, nil
 	}
-	return s.rebuildQueueIndexLocked(ctx, name)
+	matches := false
+	if usable {
+		if matches, err = s.queueIndexMatchesItems(ctx, name, idx); err != nil {
+			return nil, err
+		}
+	}
+	if !matches {
+		if idx, err = s.rebuildQueueIndexLocked(ctx, name); err != nil {
+			return nil, err
+		}
+	}
+	// An empty queue stores no index, so its next read builds one anyway.
+	if idx.total() == 0 {
+		delete(s.indexCheckedAt, name)
+	} else {
+		s.indexCheckedAt[name] = time.Now()
+	}
+	return idx, nil
+}
+
+// queueIndexMatchesItems reports whether idx lists exactly the named queue's
+// items.
+func (s *QueueStore) queueIndexMatchesItems(ctx context.Context, name string, idx *queueReadIndex) (bool, error) {
+	ids, err := s.queueRecordIDs(ctx, queueItemPrefix(name))
+	if err != nil {
+		return false, err
+	}
+	if len(ids) != idx.total() {
+		return false, nil
+	}
+	for _, id := range ids {
+		_, itemID, ok := splitQueueRecordID(id)
+		if !ok || idx.findItemOffset(itemID) < 0 {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // loadQueueIndexLocked returns the named queue's stored index, and false

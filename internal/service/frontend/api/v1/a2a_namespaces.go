@@ -21,8 +21,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/service/namespaceaccess"
 )
 
-// A2ANamespaces returns the namespaces whose agents A2A requests reach. While
-// namespaces are off, it serves the API's own DAGs. While they are on, it
+// A2ANamespaces returns the namespaces whose agents A2A requests reach. It
 // serves each namespace the caller can see through that namespace's API, with
 // the caller's role there.
 func (a *API) A2ANamespaces() a2ainbound.Namespaces {
@@ -36,12 +35,6 @@ type a2aNamespaces struct {
 
 func (p a2aNamespaces) Get(ctx context.Context, name string) (a2ainbound.Namespace, error) {
 	a := p.api
-	if a.namespaceRequests == nil {
-		if name != "" {
-			return a2ainbound.Namespace{}, a2ainbound.ErrAgentNotFound
-		}
-		return p.namespace(a, nil)
-	}
 	access, err := a.namespaceAccessFor(ctx, cmp.Or(name, namespace.DefaultName))
 	var apiErr *Error
 	switch {
@@ -57,13 +50,6 @@ func (p a2aNamespaces) Get(ctx context.Context, name string) (a2ainbound.Namespa
 
 func (p a2aNamespaces) List(ctx context.Context) ([]a2ainbound.Namespace, error) {
 	a := p.api
-	if a.namespaceRequests == nil {
-		agents, err := p.namespace(a, nil)
-		if err != nil {
-			return nil, err
-		}
-		return []a2ainbound.Namespace{agents}, nil
-	}
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
 		return nil, err
@@ -89,28 +75,18 @@ func (p a2aNamespaces) List(ctx context.Context) ([]a2ainbound.Namespace, error)
 }
 
 // open returns the agents of the namespace of access, served by the namespace's
-// API.
+// API with the caller's access there.
 func (p a2aNamespaces) open(access namespaceaccess.Access) (a2ainbound.Namespace, error) {
 	target, ok := p.api.namespaceAPIs(access.Namespace)
 	if !ok {
 		return a2ainbound.Namespace{}, fmt.Errorf("namespace %s is not open yet", access.Namespace.Name)
 	}
-	return p.namespace(target, &access)
-}
-
-// namespace returns the agents that target serves. access is the caller's
-// access to target's namespace while namespaces are on, and nil otherwise.
-func (p a2aNamespaces) namespace(target *API, access *namespaceaccess.Access) (a2ainbound.Namespace, error) {
 	registry, err := target.a2aRegistry()
 	if err != nil {
 		return a2ainbound.Namespace{}, err
 	}
-	var name string
-	if access != nil {
-		name = access.Namespace.Name
-	}
 	return a2ainbound.Namespace{
-		Name:     name,
+		Name:     access.Namespace.Name,
 		Registry: registry,
 		Backend:  a2aBackend{api: target, access: access, admitting: p.admitting},
 	}, nil
@@ -146,14 +122,14 @@ func (a *API) a2aRegistry() (*a2apub.Registry, error) {
 }
 
 // loadA2ADAG loads the DAG that a publishing file names, as a REST enqueue
-// loads it. While namespaces are on, a library DAG publishes nothing, since
-// its runs cannot be queued.
+// loads it. A library DAG publishes nothing, since its runs cannot be
+// queued.
 func (a *API) loadA2ADAG(ctx context.Context, name string) (*ir.DAG, error) {
 	dag, err := a.dagRepository.GetDetails(ctx, name, persis.DAGLoadOptions{})
 	if err != nil {
 		return nil, err
 	}
-	if a.namespaceRequests != nil && a.config.Paths.AltDAGsDir != "" && dag.Location != "" && a.inLibraryDir(dag.Location) {
+	if a.config.Paths.AltDAGsDir != "" && dag.Location != "" && a.inLibraryDir(dag.Location) {
 		return nil, a2apub.LibraryDAGError(dag.Location)
 	}
 	return dag, nil

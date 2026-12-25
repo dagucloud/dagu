@@ -22,6 +22,7 @@ import (
 const (
 	systemWindows = "windows"
 	systemMacOS   = "macos"
+	systemLinux   = "linux"
 )
 
 // hostSystem is the system whose pinned steps and fields this device runs,
@@ -32,6 +33,8 @@ func hostSystem() string {
 		return systemWindows
 	case "darwin":
 		return systemMacOS
+	case "linux":
+		return systemLinux
 	default:
 		return ""
 	}
@@ -201,7 +204,7 @@ func (f pinnedField) validate() error {
 
 // validSystem reports whether a pin's system key is one the engine knows.
 func validSystem(system string) bool {
-	return system == systemWindows || system == systemMacOS
+	return system == systemWindows || system == systemMacOS || system == systemLinux
 }
 
 // validateRecorded checks an act's pinned steps: a known system, at least
@@ -209,7 +212,7 @@ func validSystem(system string) bool {
 func validateRecorded(recorded map[string][]pinnedStep) error {
 	for system, steps := range recorded {
 		if !validSystem(system) {
-			return fmt.Errorf("recorded has an unknown system %q; use windows or macos", system)
+			return fmt.Errorf("recorded has an unknown system %q; use windows, macos, or linux", system)
 		}
 		if len(steps) == 0 {
 			return fmt.Errorf("recorded.%s has no steps", system)
@@ -230,7 +233,7 @@ func validateFields(fields map[string]map[string]pinnedField, schema map[string]
 	properties := schemaProperties(schema)
 	for system, byName := range fields {
 		if !validSystem(system) {
-			return fmt.Errorf("fields has an unknown system %q; use windows or macos", system)
+			return fmt.Errorf("fields has an unknown system %q; use windows, macos, or linux", system)
 		}
 		for name, field := range byName {
 			if err := field.validate(); err != nil {

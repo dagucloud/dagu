@@ -26,6 +26,9 @@ jobs:
             dockerfile: Dockerfile.dev
           - name: alpine
             dockerfile: Dockerfile.alpine
+          - name: desktop
+            dockerfile: Dockerfile
+            target: desktop
         platform:
           - value: linux/amd64
             runner: ubuntu-latest
@@ -80,6 +83,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.image.dockerfile }}
+          target: ${{ matrix.image.target }}
           platforms: ${{ matrix.platform.value }}
           outputs: type=image,name=${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           build-args: |
@@ -123,6 +127,9 @@ jobs:
           - name: alpine
             tag_suffix: "-alpine"
             channel_tag: alpine
+          - name: desktop
+            tag_suffix: "-desktop"
+            channel_tag: desktop
     steps:
       - name: Extract version from tag
         run: |
@@ -206,6 +213,8 @@ jobs:
             tag_suffix: "-dev"
           - name: alpine
             tag_suffix: "-alpine"
+          - name: desktop
+            tag_suffix: "-desktop"
     steps:
       - name: Check out code
         timeout-minutes: 5

@@ -1,0 +1,23 @@
+type: chain
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+steps:
+  - id: shebang
+    run: |
+      #!/bin/ash
+      echo "shebang ran"
+  - id: list
+    run:
+      - echo one
+      - echo two
+  - id: stdin
+    stdin: run_stdin.txt
+    run: cat
+  - id: timeout
+    timeout_sec: 2
+    run: sleep 60
+    continue_on: { failure: true }
+  - id: bash
+    run: echo bash ran
+    with:
+      shell: bash

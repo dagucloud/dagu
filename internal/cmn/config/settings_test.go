@@ -85,18 +85,10 @@ func TestSettingsAutomaticEnv(t *testing.T) {
 	assert.Equal(t, Setting{Key: "metrics", Value: "public", Source: "env:DAGU_METRICS"}, settings["metrics"])
 }
 
-// Keys for namespaces stay out of the report while namespaces are off, so the
-// report reads as it does without them.
+// The report lists the keys for namespaces with their sources.
 func TestSettingsNamespaceKeys(t *testing.T) {
-	t.Run("Off", func(t *testing.T) {
-		settings := loadSettings(t, "")
-		assert.NotContains(t, settings, "paths.namespaces_dir")
-	})
-
-	t.Run("On", func(t *testing.T) {
-		settings := loadSettings(t, "experimental_namespaces: true\npaths:\n  namespaces_dir: /srv/namespaces\n")
-		assert.Equal(t, Setting{Key: "paths.namespaces_dir", Value: "/srv/namespaces", Source: SourceFile}, settings["paths.namespaces_dir"])
-	})
+	settings := loadSettings(t, "paths:\n  namespaces_dir: /srv/namespaces\n")
+	assert.Equal(t, Setting{Key: "paths.namespaces_dir", Value: "/srv/namespaces", Source: SourceFile}, settings["paths.namespaces_dir"])
 }
 
 // A deprecated key that Load applies in place of a listed setting is

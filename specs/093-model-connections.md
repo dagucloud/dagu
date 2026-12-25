@@ -116,7 +116,8 @@ Implemented so far:
   CLI's own sign-in, of a custom harness, or of a provider that is a
   reference, fail admission with `connection_required` at the start of a
   run, in steps, foreach bodies, handlers, and local DAGs. The editor
-  warns on each, and `dagu validate` rejects each. A run uses the
+  warns on each, and `dagu validate` and the MCP tool `dagu_change`
+  ([Spec 022](022-mcp-change-tool.md)) reject each. A run uses the
   configuration of the process that runs it, a worker's on a worker.
   Under the policy of the process that runs the step, step 2 of the CLI
   order of [Keys](#keys) applies: an attempt of a CLI with an adapter that
@@ -133,8 +134,7 @@ Implemented so far:
   DAG's other uses of the connection.
 - `GET /model-choices` ([REST API](#rest-api)), for whoever may edit the
   DAG and read its connections ([Permissions](#permissions)): the model
-  connections of the DAG's namespace, or of its workspace while namespaces
-  are off, for a consumer of
+  connections of the DAG's namespace, for a consumer of
   [Choosing the Protocol](#choosing-the-protocol). A connection that
   serves none of the consumer's protocols is listed disabled, with the
   reason. Each other one lists the effort levels that the CLI accepts on
@@ -158,13 +158,12 @@ Implemented so far:
   connection through the same Add.
 - Shared key and Share on the [Connections Page](#connections-page), for
   an admin only: Add of the Connections page offers Shared key, which
-  creates the key and shares it with picked namespaces, or all namespaces,
-  or workspaces while namespaces are off; a refused share keeps the key and
-  names the namespaces, and a pick shares it again. The page lists the
-  shared keys with their preset, origins, when the key was set, and
-  status, and a key's dialog shows where it is shared, with Share, Rotate
-  key, and Delete, which a key in use refuses with the connections that
-  use it. A connection on a shared key shows the key's name, has no
+  creates the key and shares it with picked namespaces, or all namespaces;
+  a refused share keeps the key and names the namespaces, and a pick
+  shares it again. The page lists the shared keys with their preset,
+  origins, when the key was set, and status, and a key's dialog shows
+  where it is shared, with Share, Rotate key, and Delete, which a key in
+  use refuses with the connections that use it. A connection on a shared key shows the key's name, has no
   Rotate key, and keeps Remove for a manager of its namespace.
 - The [Step Forms](#step-forms) of the visual editor, from `GET
   /model-choices`: the Agent CLI, Connection, Model, and Effort fields of
@@ -180,13 +179,11 @@ Implemented so far:
 - [Shared Keys](#shared-keys): `POST /oauth-apps` with `provider: model`,
   `PATCH /oauth-apps/{id}` for its name, key, `protocols`, and
   `models_url`, `POST /oauth-apps/{id}/shares` with picked namespaces, or
-  with all namespaces while namespaces are on, and `GET
-  /oauth-apps/{id}/shares`, the share list, all admin only. While
-  namespaces are off, a share picks workspaces. A connection on the key is
-  `connected` at once, shows the key's name and status, and serves the
-  key lookup, its catalog, which all its connections share, Test, and
-  `GET /model-choices`. A rejection of the key sets the app's status, and
-  a new key sets it back.
+  with all namespaces, and `GET /oauth-apps/{id}/shares`, the share list,
+  all admin only. A connection on the key is `connected` at once, shows
+  the key's name and status, and serves the key lookup, its catalog,
+  which all its connections share, Test, and `GET /model-choices`. A
+  rejection of the key sets the app's status, and a new key sets it back.
 
 Not implemented yet: the items 4 and 6 of the
 adapter [Contract](#contract), the item 5 for `harness.run` and for an
@@ -246,7 +243,6 @@ This spec does not define:
 - MCP servers. See Spec 095 and RFC 026.
 - the other keys of `chat.completion` (Spec 059), `harness.run`
   (Spec 067), and `agent.run` (Spec 091).
-- the egress proxy and its key injection. See Spec 105.
 
 ## Goal
 

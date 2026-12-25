@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { components } from '@/api/v1/schema';
+import { usePageVisible } from '@/hooks/usePageVisible';
 import { Button } from '@/components/ui/button';
 import { useIsRaisedLayer } from '@/components/ui/dialog';
 import { IconButton } from '@/components/ui/icon-button';
@@ -125,6 +126,7 @@ export function SubRunStackModal({
     components['schemas']['DAGRunDetails'] | null
   >(null);
 
+  const visible = usePageVisible();
   const { data, refresh, isValidating } = useBoundedDAGRunDetails({
     target: top
       ? {
@@ -137,7 +139,7 @@ export function SubRunStackModal({
         }
       : null,
     enabled: !!top,
-    pollIntervalMs: top ? 2000 : 0,
+    pollIntervalMs: top && visible ? 2000 : 0,
   });
 
   const fresh = data?.dagRunId === top?.dagRunId ? data : null;

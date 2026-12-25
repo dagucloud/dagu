@@ -619,7 +619,6 @@ func TestConfigSchemaNamespaces(t *testing.T) {
 		{
 			name: "Valid",
 			spec: `
-experimental_namespaces: true
 paths:
   namespaces_dir: /srv/dagu/namespaces
 auth:

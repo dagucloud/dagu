@@ -85,7 +85,7 @@ export function useSyncReconcile({
         showError(response.error.message || 'Move failed');
         return false;
       }
-      showToast(`Moved ${itemId} to ${newItemId}`);
+      showToast(response.data?.message || `Moved ${itemId} to ${newItemId}`);
       onSuccess();
       return true;
     } catch (err) {

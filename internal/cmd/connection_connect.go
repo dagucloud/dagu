@@ -407,13 +407,8 @@ func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, sessio
 		if err != nil {
 			return nil, err
 		}
-		// The API reports a namespace's connection under the workspace global.
-		owner := conn.Workspace
-		if c.owner.namespace != "" {
-			owner = c.owner.namespace
-		}
 		for _, dup := range derefStringSlice(status.Duplicates) {
-			c.term.printf("Warning: %s in %s already holds %s on this client.\n", dup, owner, account)
+			c.term.printf("Warning: %s in %s already holds %s on this client.\n", dup, conn.Namespace, account)
 		}
 		live, err := c.client.confirmAuthorization(ctx, c.owner, conn.Name, session)
 		if err != nil {
@@ -436,9 +431,11 @@ func (c *connectionCLI) settle(ctx context.Context, conn *api.Connection, sessio
 		}
 		in.conn, in.refreshTokenExpiresAt = live, live.RefreshTokenExpiresAt
 		c.term.printf("Signed in as %s, the expected account.\n", printable(derefString(live.Account)))
-		if in.probes, err = c.client.testConnection(ctx, c.owner, conn.Name); err != nil {
+		tested, err := c.client.testConnection(ctx, c.owner, conn.Name)
+		if err != nil {
 			return in, fmt.Errorf("connection %s is connected, but its test failed: %w", conn.Name, err)
 		}
+		in.probes = tested.Services
 		return in, nil
 	case api.ConnectionAuthorizationPhaseFailed:
 		return nil, sessionFailed{fmt.Errorf("sign-in failed: %s", derefString(status.Reason))}

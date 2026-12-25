@@ -1,0 +1,17 @@
+type: chain
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+params:
+  - HOST_IP: ""
+steps:
+  - id: refused
+    run: |
+      wget -q -T 5 -O /dev/null http://169.254.169.254/ || echo metadata refused
+      wget -q -T 5 -O /dev/null http://169.254.169.254/ || echo metadata refused again
+      wget -q -T 5 -O /dev/null http://10.255.255.1:8080/ || echo private refused
+      wget -q -T 5 -O /dev/null "http://$HOST_IP:8080/" || echo host refused
+  - id: none
+    sandbox: { image: mirror.gcr.io/library/alpine:3.22, network: [] }
+    run: |
+      wget -q -T 5 -O /dev/null https://example.com/ || echo name refused
+      wget -q -T 5 -O /dev/null https://1.1.1.1/ || echo address refused

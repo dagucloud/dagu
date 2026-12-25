@@ -71,12 +71,11 @@ var activityQueueScan = queueScan{total: 200, perQueue: 5, running: 200}
 func (a *API) GetDAGRunActivity(ctx context.Context, request api.GetDAGRunActivityRequestObject) (api.GetDAGRunActivityResponseObject, error) {
 	params := request.Params
 	query, err := a.newActivityQuery(ctx, activityParams{
-		hours:     params.Hours,
-		fromDate:  params.FromDate,
-		toDate:    params.ToDate,
-		labels:    params.Labels,
-		workspace: params.Workspace,
-		cursor:    params.Cursor,
+		hours:    params.Hours,
+		fromDate: params.FromDate,
+		toDate:   params.ToDate,
+		labels:   params.Labels,
+		cursor:   params.Cursor,
 
 		excludeServiceDAGRuns: params.ExcludeServiceDAGRuns != nil && *params.ExcludeServiceDAGRuns,
 	}, time.Now())
@@ -134,17 +133,15 @@ func (a *API) activityQueryFromString(ctx context.Context, queryString string) (
 		}
 		params.excludeServiceDAGRuns = exclude
 	}
-	params.workspace = workspaceParamFromValues(values)
 	return a.newActivityQuery(ctx, params, time.Now())
 }
 
 type activityParams struct {
-	hours     *int
-	fromDate  *int64
-	toDate    *int64
-	labels    *string
-	workspace *api.Workspace
-	cursor    *string
+	hours    *int
+	fromDate *int64
+	toDate   *int64
+	labels   *string
+	cursor   *string
 	// excludeServiceDAGRuns leaves out the runs of the service DAGs.
 	excludeServiceDAGRuns bool
 }
@@ -209,11 +206,7 @@ func (a *API) newActivityQuery(ctx context.Context, params activityParams, now t
 	if params.cursor != nil {
 		query.cursor = *params.cursor
 	}
-	filter, err := a.workspaceFilterForParams(ctx, params.workspace)
-	if err != nil {
-		return activityQuery{}, err
-	}
-	query.workspaceFilter = filter
+	query.workspaceFilter = a.workspaceFilterForContext(ctx)
 	query.excludeServiceDAGRuns = params.excludeServiceDAGRuns
 	return query, nil
 }
@@ -430,7 +423,8 @@ func (a *API) activityDiskUsedPercent(ctx context.Context) *int {
 }
 
 // toActivityRun summarizes a run. A run that has not started reports its
-// queue time, or its creation time, as startedAt.
+// queue time, or its creation time, as startedAt. A waiting run names the
+// step that waits.
 func toActivityRun(status *ir.DAGRunStatus) api.DAGRunActivityRun {
 	result := api.DAGRunActivityRun{
 		Name:     status.Name,
@@ -446,6 +440,11 @@ func toActivityRun(status *ir.DAGRunStatus) api.DAGRunActivityRun {
 	}
 	if finished, err := stringutil.ParseTime(status.FinishedAt); err == nil && !finished.IsZero() {
 		result.FinishedAt = new(finished.Unix())
+	}
+	if status.Status == ir.Waiting {
+		if step := firstWaitingStep(status); step != "" {
+			result.WaitingStep = &step
+		}
 	}
 	return result
 }
@@ -501,6 +500,16 @@ func firstFailure(status *ir.DAGRunStatus) (string, string) {
 		}
 	}
 	return "", shortError(status.Error)
+}
+
+// firstWaitingStep returns the first step in run order that waits, or "".
+func firstWaitingStep(status *ir.DAGRunStatus) string {
+	for _, node := range status.NodesInRunOrder() {
+		if node != nil && node.Status == ir.NodeWaiting {
+			return node.Step.Name
+		}
+	}
+	return ""
 }
 
 func shortError(message string) string {

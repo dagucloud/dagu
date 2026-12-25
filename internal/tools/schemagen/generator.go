@@ -41,10 +41,6 @@ var parts = []part{
 	{pointer: "/definitions/agentRunProviderRules/allOf", value: providerRules, expand: 2},
 }
 
-// outputSchemaKey is the key of agent.run that belongs to the step, not to
-// its with.
-const outputSchemaKey = "output_schema"
-
 // WriteFile writes the generated parts of the DAG schema at path.
 func WriteFile(path string) error {
 	doc, err := os.ReadFile(path) //nolint:gosec // path is the schema file that the developer passes in
@@ -88,22 +84,15 @@ func providerRules() any {
 	var rules []any
 	for _, cli := range agentcli.All() {
 		provider := agentcli.Resolve(cli.Name, nil)
-		var with, step object
+		var with object
 		_, lacks := spec.AgentRunKeys(provider)
 		for _, key := range lacks {
-			if key == outputSchemaKey {
-				step = append(step, member{key, false})
-			} else {
-				with = append(with, member{key, false})
-			}
+			with = append(with, member{key, false})
 		}
 		if builtin := builtinRule(provider.Driver()); len(builtin) > 0 {
 			with = append(with, member{"tools", object{{"properties", object{{"builtin", builtin}}}}})
 		}
-		if len(with) > 0 {
-			step = append(object{{"with", object{{"properties", with}}}}, step...)
-		}
-		if len(step) == 0 {
+		if len(with) == 0 {
 			continue
 		}
 		rules = append(rules, object{
@@ -114,7 +103,7 @@ func providerRules() any {
 				}}}},
 				{"required", []any{"with"}},
 			}},
-			{"then", object{{"properties", step}}},
+			{"then", object{{"properties", object{{"with", object{{"properties", with}}}}}}},
 		})
 	}
 	return rules

@@ -1,0 +1,4 @@
+steps:
+  - id: a
+    sandbox: { image: node:22, exclude: [../other] }
+    run: ls

@@ -59,7 +59,8 @@ func TestNodeConnectionWithOverrides(t *testing.T) {
 }
 
 // A relative key under a step's with names a file under the step working
-// directory. An empty with.key keeps the node's key as the inventory sets it.
+// directory. An empty with.key keeps the node's key as the inventory sets it,
+// while a key set to an unset variable still replaces it.
 func TestNodeConnectionRelativeKey(t *testing.T) {
 	t.Parallel()
 
@@ -76,6 +77,7 @@ func TestNodeConnectionRelativeKey(t *testing.T) {
 	}{
 		{name: "StepKey", key: filepath.Join("keys", "step_key"), want: filepath.Join(workDir, "keys", "step_key")},
 		{name: "NodeKey", key: "", want: filepath.Join("keys", "node_key")},
+		{name: "UnsetVariable", key: "${DAGU_TEST_UNSET_SSH_PATH}", want: "${DAGU_TEST_UNSET_SSH_PATH}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

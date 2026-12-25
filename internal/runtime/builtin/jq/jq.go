@@ -18,6 +18,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/cmn/jsonutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/executor/registry"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
@@ -65,7 +66,7 @@ func newJQ(ctx context.Context, step ir.Step) (executor.Executor, error) {
 		if err != nil {
 			return nil, fmt.Errorf("jq: reading input file %q: %w", inputPath, err)
 		}
-		if err := json.Unmarshal(data, &input); err != nil {
+		if input, err = cmnvalue.DecodeJSON(data); err != nil {
 			return nil, fmt.Errorf("jq: parsing JSON from input file %q: %w", inputPath, err)
 		}
 	case step.Script != "":
@@ -75,11 +76,12 @@ func newJQ(ctx context.Context, step ir.Step) (executor.Executor, error) {
 			if err != nil {
 				return nil, fmt.Errorf("jq: reading input file %q: %w", after, err)
 			}
-			if err := json.Unmarshal(data, &input); err != nil {
+			if input, err = cmnvalue.DecodeJSON(data); err != nil {
 				return nil, fmt.Errorf("jq: parsing JSON from file %q: %w", after, err)
 			}
 		} else {
-			if err := json.Unmarshal([]byte(step.Script), &input); err != nil {
+			var err error
+			if input, err = cmnvalue.DecodeJSON([]byte(step.Script)); err != nil {
 				return nil, err
 			}
 		}

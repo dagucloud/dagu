@@ -35,7 +35,7 @@ func decodeDefaults(raw any) (*defaults, error) {
 		return nil, nil
 	}
 	if rawMap, ok := raw.(map[string]any); ok {
-		if err := rejectStepTrustKeys("defaults", rawMap, "defaults", "set it on each step"); err != nil {
+		if err := rejectStepTrustKeys("defaults", rawMap, "defaults", defaultsTrustHints); err != nil {
 			return nil, err
 		}
 	}

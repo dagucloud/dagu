@@ -46,7 +46,6 @@ func (t reportTime) MarshalJSON() ([]byte, error) {
 // activeRun is a top-level DAG-run attempt in progress: queued, running, or
 // waiting.
 type activeRun struct {
-	// Namespace is zero while namespaces are off.
 	Namespace   reportedNamespace `json:"namespace,omitzero"`
 	Workflow    string            `json:"workflow"`
 	DAGRunID    string            `json:"dag_run_id"`

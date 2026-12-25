@@ -1,0 +1,39 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cmd
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/dagucloud/dagu/v2/internal/audit"
+	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
+)
+
+// newIdentityUploader returns what keeps Dagu Cloud's copy of the server's
+// identity keys current.
+func newIdentityUploader(ctx *Context, entries audit.Store) (*cloudidentity.Uploader, error) {
+	uploader, err := ctx.serverStores.IdentityUploader(ctx, entries)
+	if err != nil {
+		return nil, fmt.Errorf("publish the identity keys through Dagu Cloud: %w", err)
+	}
+	if ctx.LicenseManager != nil {
+		ctx.LicenseManager.OnChange(uploader.LicenseChanged)
+	}
+	return uploader, nil
+}
+
+// startIdentityUploader runs uploader until the returned function stops it.
+func startIdentityUploader(ctx *Context, uploader *cloudidentity.Uploader) (stop func()) {
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		uploader.Run(runCtx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
+}

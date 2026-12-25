@@ -254,8 +254,7 @@ type SyncSettingsDialogProps = {
   configError: unknown;
   onRetry: () => void;
   remoteNode: string;
-  /** The display name of the namespace the settings belong to, or empty
-   * while namespaces are off. */
+  /** The display name of the namespace the settings belong to. */
   namespaceName: string;
   onClose: () => void;
   onSaved: (config: SyncConfig) => void;

@@ -165,8 +165,6 @@ func TestNamespaceServedOnceCreated(t *testing.T) {
 		Send(t)
 }
 
-// TestNamespacesOff proves that /namespaces answers as a path that does not
-// exist while namespaces are off, a body that does not decode included.
 // A server whose DAGs are read-only deletes no namespace, since a delete
 // removes the namespace's DAG directory.
 func TestDeleteNamespaceNeedsDAGWrites(t *testing.T) {
@@ -182,33 +180,6 @@ func TestDeleteNamespaceNeedsDAGWrites(t *testing.T) {
 		Send(t)
 	_, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(context.Background(), "payments")
 	require.NoError(t, err)
-}
-
-func TestNamespacesOff(t *testing.T) {
-	t.Parallel()
-	server := setupBuiltinAuthServer(t)
-	adminToken := getAdminToken(t, server)
-	absent := server.Client().Get("/api/v1/no-such-path").WithBearerToken(adminToken).Send(t)
-	require.Equal(t, http.StatusNotFound, absent.Response.StatusCode())
-
-	for _, request := range []*test.Request{
-		server.Client().Get("/api/v1/namespaces"),
-		server.Client().Post("/api/v1/namespaces", api.CreateNamespaceRequest{Name: "ops"}),
-		server.Client().Post("/api/v1/namespaces", "not an object"),
-		server.Client().Patch("/api/v1/namespaces/ops", api.UpdateNamespaceRequest{DisplayName: new("Ops")}),
-		server.Client().Delete("/api/v1/namespaces/ops"),
-		server.Client().Get("/api/v1/namespaces/migration-report"),
-		// The paths of releases with projects stay closed too, also for a
-		// remote node, as they were before the rename.
-		server.Client().Get("/api/v1/projects?remoteNode=edge"),
-		server.Client().Delete("/api/v1/projects/ops?remoteNode=edge"),
-	} {
-		resp := request.WithBearerToken(adminToken).Send(t)
-		assert.Equal(t, absent.Response.StatusCode(), resp.Response.StatusCode())
-		assert.Equal(t, absent.Body, resp.Body)
-		assert.Equal(t, absent.Response.Header().Get("Content-Type"), resp.Response.Header().Get("Content-Type"))
-	}
-	assert.NoDirExists(t, filepath.Join(server.Config.Paths.NamespacesDir, "ops"))
 }
 
 // TestNamespacesMigrationReport proves that the report the migration recorded

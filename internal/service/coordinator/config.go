@@ -41,9 +41,13 @@ type Config struct {
 	// directory. The published CA certificate selects built-in TLS only
 	// while it lists a coordinator that serves built-in TLS.
 	LocalRegistry serviceregistry.ServiceRegistry
-	// Namespaces reports a worker with namespaces on, which takes no task from
-	// a coordinator that answers without namespaces. Check fails such a
-	// coordinator.
+	// LocalAddress, when set, returns the address to dial in place of the
+	// advertised address of a coordinator on this host, or "" for any other
+	// address.
+	LocalAddress func(advertised string) string
+	// Namespaces reports a worker that runs every namespace's tasks, which takes
+	// no task from a coordinator that answers without namespaces. Check fails
+	// such a coordinator.
 	Namespaces bool
 
 	// invite is the worker.invite of an invite worker that holds no worker

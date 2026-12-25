@@ -135,7 +135,8 @@ func (b *fakeBackend) Audit(_ context.Context, action string, _ a2apub.Entry, id
 	b.mu.Unlock()
 }
 
-// oneNamespace serves the agents of one namespace, as while namespaces are off.
+// oneNamespace serves the agents of one namespace at the paths that name no
+// namespace.
 type oneNamespace struct{ Namespace }
 
 func (p oneNamespace) Get(_ context.Context, name string) (Namespace, error) {

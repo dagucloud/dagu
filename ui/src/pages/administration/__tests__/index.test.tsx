@@ -7,10 +7,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import { ConfigContext, type Config } from '@/contexts/ConfigContext';
-import {
-  NamespaceProvider,
-  type NamespaceContextValue,
-} from '@/contexts/NamespaceContext';
 import AdministrationPage from '..';
 
 const config = {
@@ -18,28 +14,14 @@ const config = {
   terminalEnabled: true,
 } as Config;
 
-function renderPage(
-  configOverride: Partial<Config> = {},
-  namespacesEnabled = false
-) {
+function renderPage(configOverride: Partial<Config> = {}) {
   const setTitle = vi.fn();
-  const namespaces = {
-    enabled: namespacesEnabled,
-    namespaces: [],
-    loaded: true,
-    error: null,
-    namespace: namespacesEnabled ? 'default' : '',
-    selectNamespace: vi.fn(),
-    refresh: vi.fn(),
-  } satisfies NamespaceContextValue;
 
   render(
     <MemoryRouter>
       <ConfigContext.Provider value={{ ...config, ...configOverride }}>
         <AppBarContext.Provider value={{ setTitle } as never}>
-          <NamespaceProvider value={namespaces}>
-            <AdministrationPage />
-          </NamespaceProvider>
+          <AdministrationPage />
         </AppBarContext.Provider>
       </ConfigContext.Provider>
     </MemoryRouter>
@@ -83,16 +65,11 @@ describe('AdministrationPage', () => {
     expect(setTitle).toHaveBeenCalledWith('Administration');
   });
 
-  it('links the namespaces page only while namespaces are on', () => {
-    renderPage({}, true);
+  it('links the namespaces page', () => {
+    renderPage();
     expect(screen.getByRole('link', { name: /^namespaces/i })).toHaveAttribute(
       'href',
       '/namespaces'
     );
-  });
-
-  it('leaves the namespaces page out while namespaces are off', () => {
-    renderPage();
-    expect(screen.queryByRole('link', { name: /^namespaces/i })).toBeNull();
   });
 });
