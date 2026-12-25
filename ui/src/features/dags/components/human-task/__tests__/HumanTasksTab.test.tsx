@@ -413,11 +413,14 @@ describe('HumanTasksTab', () => {
   });
 
   // Completing another task can resume the run while this one stays open. The
-  // draft stays on screen, read-only, until the run is waiting again.
+  // draft stays on screen, read-only, until the run takes a completion again.
   it.each([
-    { name: 'queued', status: Status.Queued },
-    { name: 'running', status: Status.Running },
-  ])('keeps a read-only draft while the run is $name', async ({ status }) => {
+    { name: 'queued', run: { status: Status.Queued } },
+    {
+      name: 'running on a worker',
+      run: { status: Status.Running, workerId: 'worker-1' },
+    },
+  ])('keeps a read-only draft while the run is $name', async ({ run }) => {
     const waitingRun = humanTaskRun({
       type: 'object',
       properties: {
@@ -434,7 +437,7 @@ describe('HumanTasksTab', () => {
     });
 
     rerender(
-      <HumanTasksTab dagRun={{ ...waitingRun, status }} onChanged={vi.fn()} />
+      <HumanTasksTab dagRun={{ ...waitingRun, ...run }} onChanged={vi.fn()} />
     );
     expect(screen.getByLabelText(/Replica count/)).toBeDisabled();
     expect(
@@ -454,7 +457,7 @@ describe('HumanTasksTab', () => {
     );
   });
 
-  it('disables completing a task without a form while the run is running', () => {
+  it('completes a task while the run is running', () => {
     render(
       <HumanTasksTab
         dagRun={{ ...humanTaskRun(), status: Status.Running }}
@@ -462,9 +465,8 @@ describe('HumanTasksTab', () => {
       />
     );
 
-    expect(
-      screen.getByRole('button', { name: 'Complete task' })
-    ).toBeDisabled();
+    expect(screen.queryByText(runExecutingNotice)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Complete task' })).toBeEnabled();
   });
 
   // A completion that raced another task's resume is rejected; the stale
@@ -482,7 +484,7 @@ describe('HumanTasksTab', () => {
 
     rerender(
       <HumanTasksTab
-        dagRun={{ ...waitingRun, status: Status.Running }}
+        dagRun={{ ...waitingRun, status: Status.Queued }}
         onChanged={vi.fn()}
       />
     );
@@ -799,9 +801,9 @@ describe('HumanTasksTab push-back', () => {
       status: Status.Waiting,
     },
     {
-      name: 'while the run is running',
+      name: 'while the run is queued',
       canExecute: true,
-      status: Status.Running,
+      status: Status.Queued,
     },
   ])('disables push-back $name', ({ canExecute, status }) => {
     vi.mocked(useCanExecuteForWorkspace).mockReturnValue(canExecute);
@@ -856,10 +858,10 @@ describe('HumanTasksTab output without a step filter', () => {
     ).toHaveLength(2);
   });
 
-  it('renders the running notice', () => {
+  it('renders the notice of a queued run', () => {
     render(
       <HumanTasksTab
-        dagRun={{ ...humanTaskRun(), status: Status.Running }}
+        dagRun={{ ...humanTaskRun(), status: Status.Queued }}
         onChanged={vi.fn()}
       />
     );

@@ -196,6 +196,7 @@ describe('getManualActionState', () => {
     } as DAGRunDetails);
 
     expect(state.isWaiting).toBe(false);
+    expect(state.takesDecisions).toBe(status === Status.Running);
     expect(state.hasHumanTaskWork).toBe(true);
     expect(getManualActionState(approvalOnly).hasHumanTaskWork).toBe(false);
   });
