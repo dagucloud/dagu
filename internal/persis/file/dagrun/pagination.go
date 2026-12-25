@@ -235,7 +235,8 @@ type dagRunStatusIterator struct {
 	preferFull bool
 	// deferred lists runs from the names of their directories and leaves
 	// each status to be read once its run reaches the page. A page of at
-	// most pageOnlyLimit runs does so when no filter needs a status.
+	// most pageOnlyLimit runs does so when no filter needs a status and it
+	// does not ask for whole statuses.
 	deferred bool
 	// runDay is the day that deferred listing reads, and runEntries are its
 	// entries not listed yet, sorted by name, so the newest run is last.
@@ -315,15 +316,16 @@ func newDAGRunStatusIterator(store *Store, root DataRoot, opts persis.DAGRunStat
 		labelFilters:    labelFilters,
 		statusesFilter:  statusesFilter,
 		hasStatusFilter: len(statusesFilter) > 0,
-		deferred:        opts.Limit > 0 && opts.Limit <= pageOnlyLimit && !filtersByStatus(opts, labelFilters),
+		deferred:        opts.Limit > 0 && opts.Limit <= pageOnlyLimit && !opts.FullStatus && !filtersByStatus(opts, labelFilters),
 	}, nil
 }
 
 // pageOnlyLimit is the largest page that reads the statuses of its own runs
-// alone. Each of them is parsed on every call, which costs a live page of 100
-// runs a few milliseconds. A larger page, such as a metrics scrape of 1,000,
-// reads whole days as before: from the day index, without parsing, where the
-// day has one.
+// alone. Each of them is parsed on every call, a cost that grows with the
+// size of a status. A larger page, such as a metrics scrape of 1,000, reads
+// whole days: from the day index, without parsing, where the day has one,
+// and through the status cache otherwise. A page of whole statuses does the
+// same and keeps them in the cache, so a refetch parses none.
 const pageOnlyLimit = 100
 
 // filtersByStatus reports whether the query keeps or drops a run by what

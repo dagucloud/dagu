@@ -398,9 +398,22 @@ func TestQueryStatusesOverIndexedDay(t *testing.T) {
 		require.Equal(t, 10, cache.Size())
 	})
 
-	// A page larger than a live one, such as a metrics scrape, reads the day
-	// as main does: its rows are the summaries of the index, which have no
-	// nodes, and no status goes into the cache.
+	// A page of whole statuses keeps them in the cache, also with no filter,
+	// so that a refetch of the history of a DAG parses none of them.
+	t.Run("FullStatusKeepsThePage", func(t *testing.T) {
+		store, cache := newStore(t)
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10, FullStatus: true})
+		require.NoError(t, err)
+		require.Len(t, page.Items, 10)
+		for _, item := range page.Items {
+			require.Len(t, item.Nodes, 1, item.DAGRunID)
+		}
+		require.Equal(t, 10, cache.Size())
+	})
+
+	// A page larger than a live one, such as a metrics scrape, takes its rows
+	// from the summaries of the day index, which have no nodes, and puts no
+	// status into the cache.
 	t.Run("LargePageUsesIndex", func(t *testing.T) {
 		store, cache := newStore(t)
 		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 1000})
