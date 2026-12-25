@@ -453,7 +453,7 @@ type CommandAnswer struct {
 	// Reason tells why the command was refused.
 	Reason string `json:"reason,omitempty"`
 	// Blocker names the step in the way: the later step that used the result which
-	// the command would replace, or the call that already waits to run again.
+	// the command would replace, or the call that cannot run again now.
 	Blocker string `json:"blocker,omitempty"`
 }
 

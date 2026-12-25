@@ -60,6 +60,8 @@ type Node struct {
 	// retryOf is the earlier end of a node that waits to run again, which stays
 	// visible until dispatch, or NodeNotStarted. Guarded by the plan lock.
 	retryOf ir.NodeStatus
+	// inBackoff reports that the node waits for its retry_policy to run it again.
+	inBackoff atomic.Bool
 	// retryLog keeps the original log files for a step retry.
 	retryLog string
 	// bypassPreconditions skips step precondition evaluation for this node.

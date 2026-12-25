@@ -188,8 +188,8 @@ steps:
 }
 
 // A failed step of an ended child run is retried while the parallel step that
-// called it still runs. A used result is refused, and a call whose preconditions
-// are not met anymore keeps the failure, both as for a call that has ended.
+// called it still runs. A used result and a call whose preconditions are not met
+// anymore are refused, which changes nothing, whether the call runs or has ended.
 func TestRetryParallelChildStep(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -231,6 +231,7 @@ steps:
       items:
         - ITEM: fail
         - ITEM: hold
+    output: RESULT
 %[4]s  - id: hold
     run: while [ ! -f %[1]s/finish ]; do sleep 0.05; done
 ---
@@ -273,14 +274,34 @@ steps:
 			require.Equal(t, scenario.initial, state)
 			_, other := readChildRun(t, server.Helper, root, sibling)
 			release("retry")
-			submit := func(failure string, expected int) {
-				server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", root.Name, root.ID), map[string]any{
+			submit := func(failure string, expected int) string {
+				return server.Client().Post(fmt.Sprintf("/api/v1/dag-runs/%s/%s/retry", root.Name, root.ID), map[string]any{
 					"dagRunId": root.ID, "stepName": "work", "failureId": ir.FailureID(failure, 0), "subDAGRunId": target,
-				}).ExpectStatus(expected).Send(t)
+				}).ExpectStatus(expected).Send(t).Body
 			}
 			submit("stale", http.StatusConflict)
 			if scenario.name == "used" {
 				submit(original, http.StatusConflict)
+				return
+			}
+			if scenario.name == "gated" {
+				require.Contains(t, submit(original, http.StatusConflict), unmetRefusal("fanout"))
+				release("release")
+				require.Eventually(t, func() bool { return status().Nodes[0].Status == ir.NodeFailed }, 15*time.Second, 50*time.Millisecond)
+				ended := status().Nodes[0]
+				require.Contains(t, ended.Error, "parallel execution failed")
+				result, _ := ended.OutputVariables.Load("RESULT")
+				require.Contains(t, result, `"succeeded": 1`)
+				require.Contains(t, submit(original, http.StatusConflict), unmetRefusal("fanout"))
+				refused := status().Nodes[0]
+				ended.FinishedAt = refused.FinishedAt // The status shows it from the next write on.
+				before, err := json.Marshal(ended)
+				require.NoError(t, err)
+				after, err := json.Marshal(refused)
+				require.NoError(t, err)
+				require.JSONEq(t, string(before), string(after))
+				_, latest := readChildRun(t, server.Helper, root, target)
+				require.Equal(t, original, latest)
 				return
 			}
 			submit(original, http.StatusOK)
@@ -292,12 +313,6 @@ steps:
 				s := status()
 				return s != nil && s.Status == ir.Running && s.Nodes[0].Status != ir.NodeRunning
 			}, 15*time.Second, 50*time.Millisecond)
-			if scenario.name == "gated" {
-				require.Equal(t, ir.NodeFailed, status().Nodes[0].Status)
-				_, latest := readChildRun(t, server.Helper, root, target)
-				require.Equal(t, original, latest)
-				return
-			}
 			submit(original, http.StatusConflict)
 			release("finish")
 			require.Eventually(t, func() bool {
@@ -428,6 +443,11 @@ steps:
 	}, 15*time.Second, 50*time.Millisecond)
 }
 
+// unmetRefusal is how the API says that the preconditions of a call are not met.
+func unmetRefusal(call string) string {
+	return fmt.Sprintf(`Step \"%s\" does not meet its preconditions now.`, call)
+}
+
 // liveRun is a run that a test starts and watches through the API.
 type liveRun struct {
 	server test.Server
@@ -528,6 +548,7 @@ handler_on:
     run: echo failure >> %[1]s/runs
 steps:
   - id: group
+    preconditions: test ! -f %[1]s/closed
     action: dag.run
     with:
       dag: leaf
@@ -548,12 +569,6 @@ steps:
   - id: after_single
     depends: single
     run: echo after_single >> %[1]s/runs
-  - id: gated
-    preconditions: test ! -f %[1]s/closed
-    action: dag.run
-    with:
-      dag: leaf
-      params: ITEM=gated
   - id: hold
     run: while [ ! -f %[1]s/finish ]; do sleep 0.05; done
 ---
@@ -561,6 +576,7 @@ name: middle
 type: graph
 steps:
   - id: inner
+    preconditions: test -d %[1]s
     action: dag.run
     with:
       dag: leaf
@@ -583,31 +599,30 @@ steps:
     depends: work
     run: echo "after ${params.ITEM}" >> %[1]s/runs
 `, test.PosixQuote(dir)))
-	run.await(t, ir.NodeFailed, "group", "single", "gated")
+	run.await(t, ir.NodeFailed, "group", "single")
 	root, steps := run.read(t, "")
 	bad, good, worse := run.child(t, 0, "group"), run.child(t, 1, "group"), run.child(t, 2, "group")
-	gated, deep := run.child(t, 0, "gated"), run.child(t, 0, "single", "inner")
+	deep := run.child(t, 0, "single", "inner")
 	kept, _ := run.read(t, good)
 	touch("fixed")
 
-	// The new execution of a call checks its preconditions, and one that does not
-	// pass them leaves the failure as it was.
+	// A call whose preconditions are not met is not touched, and a retry that
+	// bypasses them does so for itself only.
 	touch("closed")
-	failed, children := run.read(t, gated)
-	require.Nil(t, children["work"].RetryRefusal)
-	run.retry(t, gated, false, http.StatusOK)
-	require.Eventually(t, func() bool {
-		_, now := run.read(t, "")
-		return now["gated"].FailureId != nil && *now["gated"].FailureId != *steps["gated"].FailureId
-	}, 20*time.Second, 50*time.Millisecond)
-	unchanged, _ := run.read(t, gated)
-	require.Equal(t, failed.AttemptId, unchanged.AttemptId)
-
-	run.retry(t, gated, true, http.StatusOK)
-	run.retry(t, bad, false, http.StatusOK)
+	require.Contains(t, run.retry(t, bad, false, http.StatusConflict), unmetRefusal("group"))
+	_, unchanged := run.read(t, "")
+	require.Equal(t, steps["group"], unchanged["group"])
+	run.retry(t, bad, true, http.StatusOK)
+	require.Contains(t, run.retry(t, worse, false, http.StatusConflict), unmetRefusal("group"))
+	require.NoError(t, os.Remove(filepath.Join(dir, "closed")))
 	run.retry(t, worse, false, http.StatusOK)
-	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{"retry", "--run-id=" + run.id, "--sub-run-id=" + deep, "--step=work", run.name}})
-	run.await(t, ir.NodeSucceeded, "gated", "group", "after_group", "single", "after_single")
+
+	// Only the child run itself could check the preconditions of a call in it.
+	require.Contains(t, run.retry(t, deep, false, http.StatusConflict), `The preconditions of step \"inner\" cannot be checked`)
+	th.RunCommand(t, cmd.Retry(), test.CmdTest{Args: []string{
+		"retry", "--run-id=" + run.id, "--sub-run-id=" + deep, "--step=work", "--bypass-preconditions", run.name,
+	}})
+	run.await(t, ir.NodeSucceeded, "group", "after_group", "single", "after_single")
 	run.awaitEnd(t, ir.Running)
 	touch("finish")
 	run.awaitEnd(t, ir.Succeeded)
@@ -631,7 +646,6 @@ steps:
 		"before good", "work good", "after good",
 		"before worse", "work worse", "work worse", "after worse",
 		"before deep", "work deep", "work deep", "after deep", "after_inner", "after_single",
-		"before gated", "work gated", "work gated", "after gated",
 		"success",
 	}, strings.Split(strings.TrimSpace(string(runs)), "\n"))
 }

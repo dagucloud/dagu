@@ -27,8 +27,8 @@ func RetriesChildSteps(step ir.Step) bool {
 type ChildStepRetry struct {
 	dagrun.Command
 	// Confirm returns an error unless the retry may start: its answer is saved,
-	// the failure is still the latest result of the child, the preconditions of
-	// the call are met, and the run does not stop.
+	// the failure is still the latest result of the child, and the run does not
+	// stop.
 	Confirm func(ctx context.Context) error
 }
 
@@ -43,12 +43,20 @@ type ChildStepRetrier interface {
 
 var (
 	errStepNotEnded     = errors.New("the step has not ended yet")
+	errCallNotChecked   = errors.New("the preconditions of the call are not checked yet")
 	errChildRetryUnsafe = errors.New("the failure is no longer the latest result of a running run")
 )
 
 type commandRequest struct {
 	cmd   dagrun.Command
 	reply chan error
+}
+
+// callCheck is the check of the routes and preconditions of a call for one
+// command.
+type callCheck struct {
+	done chan struct{}
+	err  error // nil when they are met; set before done is closed
 }
 
 type queuedStepRetry struct {
@@ -78,13 +86,13 @@ func inChildRerun(ctx context.Context, node *Node) bool {
 // nothing. An error means that cmd has no saved answer: it is
 // dagrun.ErrStepsEnded once no step of the run can start anymore.
 func (r *Runner) AnswerCommand(ctx context.Context, plan *Plan, cmd dagrun.Command) error {
+	if plan.IsFinished() {
+		return dagrun.ErrStepsEnded
+	}
 	if cmd.Reruns() && cmd.Target.InChild() {
 		if answered, err := r.answerChildRerun(ctx, plan, cmd); answered || err != nil {
 			return err
 		}
-	}
-	if plan.IsFinished() {
-		return dagrun.ErrStepsEnded
 	}
 	r.mu.RLock()
 	done := r.stepsDone
@@ -124,29 +132,44 @@ func (r *Runner) saveAnswer(ctx context.Context, cmd dagrun.Command, reason, blo
 	r.mu.Unlock()
 	logger.Info(ctx, "Command answered", tag.Step(cmd.Target.Step), slog.String("verdict", string(answer.Verdict)), tag.Reason(reason))
 	err := r.saveStatus(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if err != nil {
-		r.mu.Lock()
 		r.answers = previous
-		r.mu.Unlock()
+	} else {
+		delete(r.callChecks, cmd.ID)
 	}
 	return err
 }
 
-// answerChildRerun hands cmd, for a step of an ended child run, to the call above
-// it while that still runs. Otherwise it does not answer cmd, since a call that has
-// ended needs its next execution, which only the graph loop can start.
+// answerChildRerun refuses cmd, for a step of an ended child run, when the call
+// above it cannot run again, or hands cmd to that call while it still runs.
+// Otherwise it does not answer cmd, since a call that has ended needs its next
+// execution, which only the graph loop can start.
 func (r *Runner) answerChildRerun(ctx context.Context, plan *Plan, cmd dagrun.Command) (answered bool, err error) {
 	node := plan.GetNodeByName(cmd.Target.OwnStep())
-	if node == nil || r.isAnswered(cmd) {
+	if node == nil || !RetriesChildSteps(node.Step()) || r.isAnswered(cmd) {
 		return false, nil
 	}
-	retrier := node.runningChildRetrier()
-	if retrier == nil {
-		return false, nil
-	}
-	refusal, blocker, err := r.childRefusal(ctx, cmd.Target)
+	refusal, blocker, err := r.childRefusal(ctx, cmd)
 	if err != nil {
 		return false, err
+	}
+	if refusal == "" && node.inBackoff.Load() {
+		refusal, blocker = dagrun.RefusedQueued, node.Name()
+	}
+	if refusal == "" && !cmd.BypassPreconditions && plan.IsConditional(node.Name()) {
+		// Decided before the call changes. What is met now counts for the retry,
+		// also when it then waits for a slot.
+		switch err := r.checkCall(ctx, plan, node, cmd); {
+		case errors.Is(err, errCallNotChecked):
+			return false, err
+		case errors.Is(err, errConditionInterrupted):
+			return false, nil // The steps stop or have ended, which the graph loop tells.
+		case err != nil:
+			logger.Info(ctx, "Child step not retried", tag.Step(node.Name()), tag.Error(err))
+			refusal, blocker = dagrun.RefusedUnmet, node.Name()
+		}
 	}
 	if r.stopRequested(ctx, plan) {
 		refusal, blocker = dagrun.RefusedStopping, ""
@@ -154,10 +177,13 @@ func (r *Runner) answerChildRerun(ctx context.Context, plan *Plan, cmd dagrun.Co
 	if refusal != "" {
 		return true, r.saveAnswer(ctx, cmd, refusal, blocker)
 	}
+	retrier := node.runningChildRetrier()
+	if retrier == nil {
+		return false, nil
+	}
 	saved := make(chan struct{})
 	defer close(saved)
 	var saveErr error
-	met := cmd.BypassPreconditions
 	confirm := func(ctx context.Context) error {
 		select {
 		case <-saved:
@@ -167,14 +193,7 @@ func (r *Runner) answerChildRerun(ctx context.Context, plan *Plan, cmd dagrun.Co
 		if saveErr != nil {
 			return saveErr
 		}
-		if !met {
-			err, readErr := evalPreconditions(ctx, node, plan.routes(node), r.scriptedPrecondition(ctx, node))
-			if err := errors.Join(err, readErr); err != nil {
-				return err
-			}
-			met = true
-		}
-		if refusal, _, err := r.childRefusal(ctx, cmd.Target); err != nil || refusal != "" || r.stopRequested(ctx, plan) {
+		if refusal, _, err := r.childRefusal(ctx, cmd); err != nil || refusal != "" || r.stopRequested(ctx, plan) {
 			return errors.Join(errChildRetryUnsafe, err)
 		}
 		return nil
@@ -185,6 +204,64 @@ func (r *Runner) answerChildRerun(ctx context.Context, plan *Plan, cmd dagrun.Co
 	}
 	saveErr = r.saveAnswer(ctx, cmd, refusal, "")
 	return true, saveErr
+}
+
+// IsConditional reports whether a step has preconditions, or a router that can
+// pass it over.
+func (p *Plan) IsConditional(stepName string) bool {
+	node := p.GetNodeByName(stepName)
+	return len(node.Step().Preconditions) > 0 || len(p.routes(node)) > 0
+}
+
+// checkCall returns nil when the routes and preconditions of a call are met for
+// cmd. They are checked once per command. Only the first look at cmd waits for
+// that, so that a slow check does not hold up other commands, and until it is done
+// the error is errCallNotChecked. A stop interrupts it.
+func (r *Runner) checkCall(ctx context.Context, plan *Plan, node *Node, cmd dagrun.Command) error {
+	r.mu.Lock()
+	checkCtx := r.callCheckCtx
+	check, seen := r.callChecks[cmd.ID]
+	if !seen && checkCtx != nil {
+		check = &callCheck{done: make(chan struct{})}
+		r.callChecks[cmd.ID] = check
+	}
+	r.mu.Unlock()
+	if check == nil {
+		return errCallNotChecked
+	}
+	if !seen {
+		go func() {
+			defer close(check.done)
+			check.err = r.evalCall(logger.WithValues(checkCtx, tag.Step(node.Name())), plan, node)
+			if checkCtx.Err() != nil {
+				check.err = errConditionInterrupted
+			}
+		}()
+		select {
+		case <-check.done:
+		case <-ctx.Done():
+		}
+	}
+	select {
+	case <-check.done:
+		return check.err
+	default:
+		return errCallNotChecked
+	}
+}
+
+// evalCall evaluates the routes and preconditions of node as its next execution
+// would. It works on a copy, since node shows its latest end.
+func (r *Runner) evalCall(ctx context.Context, plan *Plan, node *Node) error {
+	next := NewNode(declaredStep(ctx, node.Name(), node), node.State())
+	next.id = node.id
+	ctx, err := r.setupVariables(ctx, plan, next)
+	if err != nil {
+		return err
+	}
+	ctx = r.setupNodeExecutionEnv(ctx, next)
+	err, readErr := evalPreconditions(ctx, next, plan.routes(node), r.scriptedPrecondition(ctx, next))
+	return errors.Join(err, readErr, maskedReadError(ctx, next))
 }
 
 // runningChildRetrier returns the running command of the node when it can
@@ -254,7 +331,7 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 		// Only this loop can start a call that has ended, so what the child runs
 		// show now holds until it does.
 		var err error
-		if refusal, blocker, err = r.childRefusal(ctx, cmd.Target); err != nil {
+		if refusal, blocker, err = r.childRefusal(ctx, cmd); err != nil {
 			return nil, err
 		}
 	}
@@ -349,7 +426,8 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 		// retry_policy started the attempt.
 		node.SetRetriedAt(previous.RetriedAt)
 	}
-	node.SetBypassPreconditions(retry.BypassPreconditions)
+	// Those of a call were checked before the retry was accepted.
+	node.SetBypassPreconditions(retry.BypassPreconditions || inChild)
 	node.mu.Lock()
 	if filepath.Dir(previous.Stdout) == r.logDir {
 		node.retryLog = strings.TrimSuffix(previous.Stdout, filepath.Ext(previous.Stdout))

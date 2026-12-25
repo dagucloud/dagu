@@ -2939,8 +2939,8 @@ func (a *Agent) newRunner(attempt runstate.Attempt) *runtime.Runner {
 			_, err := a.recordCurrentStatus(ctx, attempt)
 			return err
 		}
-		cfg.ChildRefusal = func(ctx context.Context, target dagrun.Target) (reason, blocker string, err error) {
-			return rerun.ChildRefusal(ctx, target, func(runID string) (*ir.DAGRunStatus, error) {
+		cfg.ChildRefusal = func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error) {
+			return rerun.ChildRefusal(ctx, cmd, func(runID string) (*ir.DAGRunStatus, error) {
 				return a.dagRunMgr.FindSubDAGRunStatus(ctx, a.rootDAGRun, runID)
 			})
 		}

@@ -63,6 +63,10 @@ func refusal(reason, blocker string) Refusal {
 			return Refusal(fmt.Sprintf("Step %q already waits to run again.", blocker))
 		}
 		return "The step already waits to run again."
+	case dagrun.RefusedUnmet:
+		return Refusal(fmt.Sprintf("Step %q does not meet its preconditions now. Bypass them to retry anyway.", blocker))
+	case dagrun.RefusedUnchecked:
+		return Refusal(fmt.Sprintf("The preconditions of step %q cannot be checked while the root run is running. Bypass them to retry anyway.", blocker))
 	case dagrun.RefusedStale:
 		return ErrRetried
 	case dagrun.RefusedStopping:
@@ -262,12 +266,13 @@ func ChildRefusals(ctx context.Context, runs *persis.DAGRunRepository, root, chi
 	return refusals, nil
 }
 
-// ChildRefusal tells why the ended child runs that lead to the step of target
-// keep it from running again, with the step that is in the way if one is. read
-// returns the status of a child run. The reason is empty when the step can.
+// ChildRefusal tells why the ended child runs that lead to the step of cmd keep
+// it from running again, with the step that is in the way if one is. read returns
+// the status of a child run. The reason is empty when the step can.
 func ChildRefusal(
-	ctx context.Context, target dagrun.Target, read func(runID string) (*ir.DAGRunStatus, error),
+	ctx context.Context, cmd dagrun.Command, read func(runID string) (*ir.DAGRunStatus, error),
 ) (reason, blocker string, err error) {
+	target := cmd.Target
 	var views []*runView
 	for _, call := range target.Path {
 		run, err := read(call.RunID)
@@ -277,10 +282,19 @@ func ChildRefusal(
 		views = append(views, viewOf(run))
 	}
 	reason, blocker = childRefusal(ctx, target, views)
-	return reason, blocker, nil
+	if reason != "" || cmd.BypassPreconditions {
+		return reason, blocker, nil
+	}
+	for i, call := range target.Path[1:] {
+		if plan, err := views[i].plan(); err == nil && plan.IsConditional(call.Step) {
+			return dagrun.RefusedUnchecked, call.Step, nil
+		}
+	}
+	return "", "", nil
 }
 
-// childRefusal is ChildRefusal for runs, which target.Path names.
+// childRefusal tells the same for runs, which target.Path names, without the
+// preconditions of the calls in them.
 func childRefusal(ctx context.Context, target dagrun.Target, runs []*runView) (reason, blocker string) {
 	for i, run := range runs {
 		inRun := dagrun.Target{Path: target.Path[i+1:], Step: target.Step}

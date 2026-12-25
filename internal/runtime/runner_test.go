@@ -5244,6 +5244,54 @@ func TestRerunDropped(t *testing.T) {
 	require.ErrorIs(t, p.GetNodeByName("D").Error(), runtime.ErrUpstreamFailed)
 }
 
+// The preconditions of a call are checked once for a retry in its child run,
+// however often the run looks at the command. A slow check changes nothing and
+// holds up neither other commands nor a stop.
+func TestRerunSlowCallCheck(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	r := setupRunner(t, withTimeout(10*time.Second), func(cfg *runtime.Config) {
+		cfg.ChildRefusal = func(context.Context, dagrun.Command) (reason, blocker string, err error) { return "", "", nil }
+	})
+	call := newStep("call", withPrecondition(&ir.Condition{Condition: "test ! -f closed || { echo check >> checks; sleep 60; }"}))
+	call.SubDAG = &ir.SubDAG{Name: "missing"}
+	steps := []ir.Step{call, failStep("other"), newStep("hold", withScript("sleep 60"))}
+	p := r.newPlan(t, steps...)
+	ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "slow", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+	done := make(chan error, 1)
+	go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+	require.Eventually(t, func() bool {
+		return !p.GetNodeByName("call").State().FinishedAt.IsZero() && failureOf(p.Plan, "other") != "" &&
+			p.GetNodeByName("hold").Status() == ir.NodeRunning
+	}, 5*time.Second, 10*time.Millisecond)
+	failed := p.GetNodeByName("call").NodeData()
+	require.Equal(t, ir.NodeFailed, failed.State.Status)
+	require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "closed"), nil, 0600))
+
+	cmd, err := dagrun.NewRerunCommand(dagrun.Target{
+		Path: []dagrun.RetryHop{{Step: "call", RunID: "child"}}, Step: "work", Failure: "child.1",
+	}, dagrun.RerunOptions{}, "", time.Now())
+	require.NoError(t, err)
+	look := func() error {
+		ctx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		return r.runner.AnswerCommand(ctx, p.Plan, cmd)
+	}
+	require.Error(t, look())
+	require.Eventually(t, func() bool { return fileutil.FileExists(filepath.Join(p.workDir, "checks")) }, 5*time.Second, 10*time.Millisecond)
+	require.Error(t, look())
+	require.Empty(t, r.rerun(ctx, p.Plan, "other", failureOf(p.Plan, "other")).Reason)
+	require.Equal(t, failed, p.GetNodeByName("call").NodeData())
+
+	r.runner.Signal(ctx, p.Plan, syscall.SIGTERM, nil, false)
+	<-done
+	require.Equal(t, ir.Aborted, r.runner.Status(ctx, p.Plan))
+	checks, err := os.ReadFile(filepath.Join(p.workDir, "checks"))
+	require.NoError(t, err)
+	require.Equal(t, "check\n", string(checks))
+}
+
 func TestRerunStep(t *testing.T) {
 	if windowsShellTest() {
 		t.Skip("uses POSIX shell file gates")

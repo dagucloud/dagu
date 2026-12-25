@@ -250,9 +250,9 @@ func startFanout(t *testing.T) *runningFanout {
 			return f.stopRecorded, nil
 		},
 		SaveStatus: func(context.Context) error { return nil },
-		ChildRefusal: func(_ context.Context, target dagrun.Target) (reason, blocker string, err error) {
+		ChildRefusal: func(_ context.Context, cmd dagrun.Command) (reason, blocker string, err error) {
 			f.beforeRead()
-			if target.Failure != ir.FailureID(f.children.snapshot().attempt, 0) {
+			if cmd.Target.Failure != ir.FailureID(f.children.snapshot().attempt, 0) {
 				return dagrun.RefusedStale, "", nil
 			}
 			return "", "", nil

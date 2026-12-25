@@ -36,6 +36,12 @@ const (
 	RefusedQueued = "queued"
 	// RefusedConsumed tells that a later step used the result of the step.
 	RefusedConsumed = "consumed"
+	// RefusedUnmet tells that a call that has to run again does not meet its
+	// preconditions, or that a router does not pick it.
+	RefusedUnmet = "unmet"
+	// RefusedUnchecked tells that a call inside a child run has preconditions,
+	// which the run that gets the command cannot check.
+	RefusedUnchecked = "unchecked"
 	// RefusedStopping tells that the run is being stopped, or was.
 	RefusedStopping = "stopping"
 	// RefusedWaiting tells that the run waits for a person.

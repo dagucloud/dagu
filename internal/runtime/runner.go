@@ -102,8 +102,9 @@ type Runner struct {
 	attemptID        string
 	checkAttemptStop func(context.Context) (bool, error)
 	saveStatus       func(context.Context) error
-	childRefusal     func(ctx context.Context, target dagrun.Target) (reason, blocker string, err error)
+	childRefusal     func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
 	commands         chan commandRequest
+	callChecks       map[string]*callCheck // by command ID
 
 	canceled      int32
 	failed        int32
@@ -113,8 +114,10 @@ type Runner struct {
 	nodeErrors    []nodeFailure
 	answers       []ir.CommandAnswer
 	preconditions []ir.ConditionResult
-	// preconditionCancel interrupts the running DAG-level precondition check.
+	// preconditionCancel interrupts the running DAG-level precondition check, and
+	// the checks of calls once the steps run.
 	preconditionCancel context.CancelFunc
+	callCheckCtx       context.Context // nil before the steps run
 	forceCancel        context.CancelFunc
 	forcedStop         bool
 	stepsDone          chan struct{}
@@ -178,6 +181,7 @@ func New(cfg *Config) *Runner {
 		saveStatus:           cfg.SaveStatus,
 		childRefusal:         cfg.ChildRefusal,
 		commands:             make(chan commandRequest),
+		callChecks:           make(map[string]*callCheck),
 	}
 }
 
@@ -235,10 +239,10 @@ type Config struct {
 	CheckAttemptStop func(context.Context) (bool, error)
 	// SaveStatus saves the current status of the run. Only a runner that gets
 	// commands needs it, and ChildRefusal, which tells why the ended child runs
-	// above the step of target keep it from running again, as RerunRefusal does
-	// for this run.
+	// above the step of cmd keep it from running again, as RerunRefusal does for
+	// this run.
 	SaveStatus   func(context.Context) error
-	ChildRefusal func(ctx context.Context, target dagrun.Target) (reason, blocker string, err error)
+	ChildRefusal func(ctx context.Context, cmd dagrun.Command) (reason, blocker string, err error)
 }
 
 // Run runs the plan of steps.
@@ -341,11 +345,14 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	stepsDone := make(chan struct{})
+	callCheckCtx, stopCallChecks := r.watchPreconditionStop(executionCtx)
 	r.mu.Lock()
 	r.stepsDone = stepsDone
+	r.callCheckCtx = callCheckCtx
 	r.mu.Unlock()
 	func() {
 		defer close(stepsDone)
+		defer stopCallChecks()
 		if rCtx.DAG.IsAgent() {
 			r.runAgentLoop(executionCtx, plan, progressCh)
 		} else {
@@ -2241,6 +2248,8 @@ func (r *Runner) shouldRetryNode(ctx context.Context, node *Node, execErr error)
 // to running so that it is retried. It reports false, with the node aborted,
 // when the run stops during the wait.
 func (r *Runner) waitForRetry(ctx context.Context, node *Node, execErr error) bool {
+	node.inBackoff.Store(true)
+	defer node.inBackoff.Store(false)
 	interval := ir.CalculateBackoffInterval(
 		node.Step().RetryPolicy.Interval,
 		node.Step().RetryPolicy.Backoff,
@@ -2428,12 +2437,6 @@ func (r *Runner) meetsPreconditions(ctx context.Context, plan *Plan, node *Node,
 	}
 	if err != nil {
 		if errors.Is(err, ErrConditionNotMet) {
-			if inChildRerun(ctx, node) {
-				// The failure of the child run stands, and a skip would hide it.
-				r.failNode(node, fmt.Errorf("child DAG-run not retried: %w", err))
-				r.report(ctx, progressCh, node)
-				return false, nil
-			}
 			if notRouted, ok := errors.AsType[*notRoutedError](err); ok {
 				node.markNotRouted(notRouted.routers)
 			} else {
