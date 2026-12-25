@@ -82,8 +82,8 @@ func (o *attemptOwnership) statusDecision(
 	if claimKey == "" {
 		claimKey = latest.EffectiveClaimKey()
 	}
-	// A sub DAG-run in the process of its caller keeps its attempt ID when a
-	// later attempt of the caller, which holds another claim, runs it again.
+	// An older worker keeps the attempt ID of a sub DAG-run in its process when
+	// a later attempt of the caller, which holds another claim, runs it again.
 	laterClaim := claimKey != latest.EffectiveClaimKey()
 	if !opts.ContinuesSubRuns && isSubDAGStatus(incoming) && claimKey != incoming.AttemptKey &&
 		(incoming.Status == ir.Waiting || latest.Status == ir.Waiting || latest.Status == ir.Queued) {
