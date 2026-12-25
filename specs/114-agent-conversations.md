@@ -450,12 +450,15 @@ Rules:
   conversation may run on different hosts.
 - Steps of different DAG-runs of one root are not ordered when the DAG
   loads. A turn that starts while a turn of another DAG-run of the
-  conversation is active fails, naming the conversation, while the attempt
-  of that turn runs. Once that attempt no longer runs, the new turn
-  replaces the active one. An active turn of the turn's own DAG-run is
-  always replaced: its steps run turns one at a time.
-- A message to a step of a conversation is refused with `409` while a turn of
-  another DAG-run of the conversation is active, since its turn would fail.
+  conversation is active waits, and tries again about once per second. Once
+  the attempt of the active turn no longer runs, the new turn replaces it. An
+  active turn of the turn's own DAG-run is always replaced: its steps run
+  turns one at a time.
+- A turn that waits is `running` and holds the slot of its step, and its step
+  log says once that it waits. It ends at once when the step is stopped. The
+  wait counts toward `timeout_sec`, and the error of a step that times out
+  meanwhile names the conversation. When several turns wait, any of them may
+  start next.
 - The host that starts a turn tells whether the attempt of the active turn
   runs. The server's host runs it while that attempt is the latest of its
   DAG-run and its status, with a stale local run repaired, is `running`.
