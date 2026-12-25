@@ -45,12 +45,6 @@ Not implemented yet:
 - The error of [Agents](#agents) that names the next steps for a CLI without a
   sign-in, for the CLIs but Claude Code, Codex, and Gemini: their own error
   stands.
-- The rule of [Excluded Folders](#excluded-folders) that the host's folder is
-  neither visible nor changed, for a process outside the mount namespace of a
-  command that holds a folder of its working directory, such as a process that
-  moved to a mount namespace of its own, or one of another step that opened the
-  folder through a process of the command: it finds the host's folder there
-  once no process is left in the mount namespace of the command (#5668).
 - The sandbox programs in the npm package, in Dagu Desktop on Linux, and beside
   the command line tool that Dagu Desktop installs. A step and
   `dagu sandbox check` there say that this install lacks them, and how to get

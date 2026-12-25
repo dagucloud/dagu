@@ -101,7 +101,10 @@ func (h *Handler) runCommands(ctx context.Context, task *coordinatorv1.RunningTa
 	if status.AttemptKey != task.AttemptKey {
 		return nil
 	}
-	open, answered := loggedCommands(ctx, attempt, status.Answers)
+	open, answered, err := loggedCommands(ctx, attempt, status.Answers)
+	if err != nil {
+		h.commandBells.ring(task.AttemptKey, ops[0])
+	}
 	removeCommands(ctx, attempt, answered)
 	open = slices.DeleteFunc(open, func(cmd dagrun.Command) bool { return !slices.Contains(ops, cmd.Op) })
 	if len(open) == 0 {
@@ -117,11 +120,12 @@ func (h *Handler) runCommands(ctx context.Context, task *coordinatorv1.RunningTa
 
 // loggedCommands returns the oldest commands in the control log of attempt, those that
 // answers does not answer and the others. They are no more than a status has answers,
-// so that one report can answer them all.
-func loggedCommands(ctx context.Context, attempt dagrun.Attempt, answers []ir.CommandAnswer) (open, answered []dagrun.Command) {
+// so that one report can answer them all. With an error, commands that cannot be read
+// are missing.
+func loggedCommands(ctx context.Context, attempt dagrun.Attempt, answers []ir.CommandAnswer) (open, answered []dagrun.Command, err error) {
 	log := controlLogOf(attempt)
 	if log == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	commands, err := log.Commands()
 	if err != nil {
@@ -134,7 +138,7 @@ func loggedCommands(ctx context.Context, attempt dagrun.Attempt, answers []ir.Co
 			open = append(open, cmd)
 		}
 	}
-	return open, answered
+	return open, answered, err
 }
 
 // removeCommands deletes commands whose answers are saved.

@@ -129,8 +129,8 @@ type Cmd struct {
 	Shares []Share
 	// Exclude are folders of Dir, as relative paths, at which the command
 	// sees a folder that the sandbox keeps for Dir, instead of the shared
-	// one (Spec 117, "Excluded Folders"). Each must be a folder before
-	// Start, which fails otherwise.
+	// one (Spec 117, "Excluded Folders"). Each must be a folder of a share
+	// before Start, which fails otherwise.
 	Exclude []string
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Stdout then gets all output.

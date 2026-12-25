@@ -87,6 +87,11 @@ func TestSharesRefuse(t *testing.T) {
 		})
 		assert.Error(t, err, "%+v", share)
 	}
+	_, err := s.enter([]wire.Share{{Name: "1", Path: work}}, dir, []string{"elsewhere"}, func() error {
+		t.Error("the command with an excluded path in no share started")
+		return errors.New("started")
+	})
+	assert.ErrorContains(t, err, "lies in no share")
 	assert.NoDirExists(t, work)
 	assert.NoDirExists(t, filepath.Join(dir, "elsewhere", "work"), "a folder was made through a link")
 }
@@ -97,8 +102,9 @@ func TestBindExcludedRefuses(t *testing.T) {
 	dir, keep := tempDir(t), tempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "file"), nil, 0o600))
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(dir, "link")))
+	root := rootDir(t)
 	for _, entry := range []string{"file", "link"} {
-		assert.ErrorContains(t, bindExcluded(keep, dir, []string{entry}), "is a file or a symbolic link", entry)
+		assert.ErrorContains(t, bindExcluded(root, keep, dir, []string{entry}), "is a file or a symbolic link", entry)
 	}
 	kept, err := os.ReadDir(keep)
 	require.NoError(t, err)
@@ -213,8 +219,21 @@ func hiddenShares(t *testing.T, root string) (*shares, func(name string) string)
 	require.NoError(t, unix.Mount("tmpfs", root, "tmpfs", 0, ""))
 	s := newShares(root, filepath.Join(filepath.Dir(root), "keep"))
 	require.NoError(t, s.hide())
-	t.Cleanup(func() { closeFD(s.fd) })
+	t.Cleanup(func() {
+		for _, fd := range []int{s.stage, s.fd, s.slots} {
+			closeFD(fd)
+		}
+	})
 	return s, func(name string) string { return filepath.Join(fdPath(s.fd), name) }
+}
+
+// rootDir returns the root folder as O_PATH.
+func rootDir(t *testing.T) int {
+	t.Helper()
+	fd, err := openDir("/", false)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeFD(fd) })
+	return fd
 }
 
 // mountCount returns how many mounts the namespace of the calling thread
@@ -256,10 +275,11 @@ func TestShares(t *testing.T) {
 	// A file in a folder of its own, as the VM on a Mac shares a file.
 	require.NoError(t, os.Mkdir(host("file1"), 0o755))
 	require.NoError(t, os.WriteFile(host("file1/file"), nil, 0o600))
-	// The same folder under another name, and a folder below it.
+	// The same folder under another name, and a folder below it. Init finds
+	// the shares on the stage.
 	for name, source := range map[string]string{"same": "1", "below": "1/out"} {
 		require.NoError(t, os.Mkdir(host(name), 0o755))
-		require.NoError(t, unix.Mount(host(source), host(name), "", unix.MS_BIND, ""))
+		require.NoError(t, s.onStage(func() error { return unix.Mount(host(source), host(name), "", unix.MS_BIND, "") }))
 	}
 	require.NoError(t, os.Mkdir(host("other"), 0o755))
 	require.NoError(t, os.WriteFile(host("other/secret"), nil, 0o600))
@@ -405,6 +425,71 @@ func TestExcludedAfterEnd(t *testing.T) {
 	}
 }
 
+// TestExcludedHeldOutside checks that a process outside the view of a
+// command, which holds the working directory of the command, finds the
+// folder of the sandbox at an excluded path also once the view ended, and
+// not the host's. The process holds the folder as one that the command left
+// in a user and mount namespace of its own does.
+func TestExcludedHeldOutside(t *testing.T) {
+	if !inPrivateMounts(t) {
+		return
+	}
+	root := fileSystem(t)
+	s, host := hiddenShares(t, filepath.Join(root, "shares"))
+	require.NoError(t, os.MkdirAll(host("1/node_modules"), 0o755))
+	require.NoError(t, os.WriteFile(host("1/node_modules/host"), nil, 0o600))
+	work := filepath.Join(root, "work")
+	sleep, err := exec.LookPath("sleep")
+	require.NoError(t, err)
+	var p *proc
+	var viewNS string
+	v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, work, []string{"node_modules"}, func() error {
+		var err error
+		if viewNS, err = os.Readlink("/proc/thread-self/ns/mnt"); err != nil {
+			return err
+		}
+		held, err := os.Open(work)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = held.Close() }()
+		p, err = testServer.procs.start(func() (int, error) {
+			return syscall.ForkExec(sleep, []string{"sleep", "1000"}, &syscall.ProcAttr{
+				Files: []uintptr{0, 1, 2, held.Fd()},
+				Sys:   &syscall.SysProcAttr{Setpgid: true, Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS},
+			})
+		})
+		return err
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		testServer.procs.signal(p, syscall.SIGKILL)
+		<-p.exited
+	})
+	excluded := fmt.Sprintf("/proc/%d/fd/3/node_modules", p.pid)
+	require.NoError(t, os.WriteFile(filepath.Join(excluded, "sandbox"), nil, 0o600))
+
+	s.leave(v)
+	// The view ends with the last thread in it.
+	require.Eventually(t, func() bool { return !inNamespace(t, viewNS) }, 5*time.Second, 10*time.Millisecond)
+	assert.FileExists(t, filepath.Join(excluded, "sandbox"), "the process lost the folder of the sandbox")
+	assert.NoFileExists(t, filepath.Join(excluded, "host"), "the process finds the host's folder")
+}
+
+// inNamespace reports whether a thread of the process is in the mount
+// namespace ns, as /proc names it.
+func inNamespace(t *testing.T, ns string) bool {
+	t.Helper()
+	tasks, err := os.ReadDir("/proc/self/task")
+	require.NoError(t, err)
+	for _, task := range tasks {
+		if link, err := os.Readlink("/proc/self/task/" + task.Name() + "/ns/mnt"); err == nil && link == ns {
+			return true
+		}
+	}
+	return false
+}
+
 // TestSharesRemoved checks that a share of a folder or a file that the
 // host removed fails, and leaves nothing made for it.
 func TestSharesRemoved(t *testing.T) {
@@ -423,7 +508,7 @@ func TestSharesRemoved(t *testing.T) {
 			require.NoError(t, os.WriteFile(removed, nil, 0o600))
 			require.NoError(t, os.WriteFile(host(name), nil, 0o600))
 		}
-		require.NoError(t, unix.Mount(removed, host(name), "", unix.MS_BIND, ""))
+		require.NoError(t, s.onStage(func() error { return unix.Mount(removed, host(name), "", unix.MS_BIND, "") }))
 		require.NoError(t, os.Remove(removed))
 		_, err := s.enter([]wire.Share{{Name: name, Path: filepath.Join(sandbox, "work", name)}}, "", nil, func() error {
 			t.Error("the command started")
@@ -441,9 +526,9 @@ func TestBindExcluded(t *testing.T) {
 	if !inPrivateMounts(t) {
 		return
 	}
-	root := fileSystem(t)
-	keep := filepath.Join(root, "keep")
-	work, other := filepath.Join(root, "work"), filepath.Join(root, "other")
+	dir := fileSystem(t)
+	keep, root := filepath.Join(dir, "keep"), rootDir(t)
+	work, other := filepath.Join(dir, "work"), filepath.Join(dir, "other")
 	for _, dir := range []string{work, other} {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "node_modules"), 0o755))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "node_modules", "host"), nil, 0o600))
@@ -452,17 +537,17 @@ func TestBindExcluded(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = host.Close() }()
 
-	require.NoError(t, bindExcluded(keep, work, []string{"node_modules"}))
+	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
 	assert.NoFileExists(t, filepath.Join(work, "node_modules", "host"))
 	require.NoError(t, os.WriteFile(filepath.Join(work, "node_modules", "left"), nil, 0o600))
 	names, err := host.Readdirnames(-1)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"host"}, names, "the host's folder changed")
 
-	require.NoError(t, bindExcluded(keep, other, []string{"node_modules"}))
+	require.NoError(t, bindExcluded(root, keep, other, []string{"node_modules"}))
 	assert.NoFileExists(t, filepath.Join(other, "node_modules", "left"))
 
 	require.NoError(t, unix.Unmount(filepath.Join(work, "node_modules"), 0))
-	require.NoError(t, bindExcluded(keep, work, []string{"node_modules"}))
+	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
 	assert.FileExists(t, filepath.Join(work, "node_modules", "left"))
 }

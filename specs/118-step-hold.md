@@ -45,7 +45,8 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
   `not_started` again.
 - A release in a waiting run continues it when a step can start then, also while other steps still
   wait. Only a retry runs a failed or aborted step again. `dagu release` continues the run in the
-  foreground, or leaves it to the scheduler when the queue of the DAG is configured.
+  foreground, or leaves it to the scheduler when the queue of the DAG is configured or the run
+  goes to a worker. It is refused when the scheduler is needed and none runs.
 - The step that called a child run waits while a step of that child run is on hold.
 - A step of a child run that waits is held and released at once, also while the root run runs another
   step. A release that lets a step start continues the child run and the steps that called it, and
@@ -55,7 +56,8 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
   held or not. Both keep the hold.
 - `overlap_policy` treats the run as any other waiting run.
 - A run with a step on hold continues only on a worker that can hold steps, which one of an older
-  version cannot. Until one matches, the run stays queued, and its conditions say so.
+  version cannot. Until one matches, the run stays queued, and its conditions say so. A run that
+  is bound to one worker fails when that worker is up and cannot hold steps.
 
 ### Retry
 

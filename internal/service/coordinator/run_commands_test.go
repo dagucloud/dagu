@@ -5,7 +5,10 @@ package coordinator_test
 
 import (
 	"context"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,6 +96,20 @@ func TestRunCommands(t *testing.T) {
 	for range 2 {
 		assert.Len(t, heartbeat(dagrun.WorkerCommandOps()), 1)
 	}
+	// A log that cannot be read is read again without a ring.
+	var file string
+	require.NoError(t, filepath.WalkDir(baseDir, func(path string, _ fs.DirEntry, err error) error {
+		if strings.Contains(filepath.Base(path), cmd.ID) {
+			file = path
+		}
+		return err
+	}))
+	command, err := os.ReadFile(file)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(file, []byte("{"), 0600))
+	assert.Empty(t, heartbeat(dagrun.WorkerCommandOps()))
+	require.NoError(t, os.WriteFile(file, command, 0600))
+	assert.Len(t, heartbeat(dagrun.WorkerCommandOps()), 1)
 	assert.Equal(t, coordinatorv1.CommandSupport_COMMAND_SUPPORT_TAKEN, ring(cmd.Op))
 
 	for range dagrun.MaxAnswers {
