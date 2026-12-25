@@ -416,12 +416,11 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 		})
 	}
 	if w.sandboxCalls != nil {
-		// The calls end once Stop begins, without waiting for runs.
-		callsCtx, endCalls := context.WithCancel(internalCtx)
-		context.AfterFunc(pollingStopped, endCalls)
-		w.sandboxCalls.start(callsCtx)
+		// The worker answers as long as its heartbeats report its host:
+		// while Stop waits for the runs too.
+		w.sandboxCalls.start(internalCtx)
 		wg.Go(func() {
-			<-callsCtx.Done()
+			<-internalCtx.Done()
 			w.sandboxCalls.stop()
 		})
 	}
