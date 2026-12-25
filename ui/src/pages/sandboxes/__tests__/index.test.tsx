@@ -24,7 +24,7 @@ import SandboxesPage, { FIRST_SANDBOX_YAML } from '..';
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn(), useClient: vi.fn() }));
 const session = vi.hoisted(() => ({
   role: 'admin' as string,
-  terminalEnabled: true,
+  authMode: 'builtin' as string,
   sandboxSupported: true,
   runDags: true,
 }));
@@ -34,8 +34,10 @@ vi.mock('@/contexts/AuthContext', () => ({
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({
-    authMode: 'builtin',
-    terminalEnabled: session.terminalEnabled,
+    authMode: session.authMode,
+    // The shell of the host stays off, as by default: a shell in a sandbox
+    // needs no setting (Spec 117).
+    terminalEnabled: false,
     sandboxSupported: session.sandboxSupported,
     permissions: { runDags: session.runDags },
   }),
@@ -195,7 +197,7 @@ describe('SandboxesPage', () => {
     useQueryMock.mockReset();
     useClientMock.mockReset();
     session.role = UserRole.admin;
-    session.terminalEnabled = true;
+    session.authMode = 'builtin';
     session.sandboxSupported = true;
     session.runDags = true;
   });
@@ -561,8 +563,9 @@ describe('SandboxesPage', () => {
     );
   });
 
-  it('gives the command that makes the sandbox while the web terminal is off', async () => {
-    session.terminalEnabled = false;
+  // Without built-in authentication, the server opens no web terminal.
+  it('gives the command that makes the sandbox without built-in authentication', async () => {
+    session.authMode = 'basic';
     answer([]);
     renderPage();
 
@@ -572,6 +575,11 @@ describe('SandboxesPage', () => {
     await userEvent.type(within(dialog).getByLabelText('Image'), 'alpine:3');
 
     expect(
+      within(dialog).getByText(
+        'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:'
+      )
+    ).toBeVisible();
+    expect(
       within(dialog).getByText('dagu sandbox shell --image alpine:3 build')
     ).toBeVisible();
     expect(within(dialog).queryByRole('button', { name: 'Create' })).toBeNull();
@@ -580,7 +588,7 @@ describe('SandboxesPage', () => {
   // A pasted command runs in the shell of the host, so each value stays one
   // word of it, and a name that no sandbox can have stays out.
   it('keeps each value of the command one word of the shell', async () => {
-    session.terminalEnabled = false;
+    session.authMode = 'basic';
     answer([]);
     renderPage();
 

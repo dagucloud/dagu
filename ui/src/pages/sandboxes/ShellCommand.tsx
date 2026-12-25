@@ -43,7 +43,6 @@ export function ShellCommand({
   host?: string;
 }): React.ReactElement {
   const { ts } = useI18n();
-  const setting = <code className="text-xs">DAGU_TERMINAL_ENABLED=true</code>;
   const node = <code className="text-xs">{remoteNode}</code>;
   const hostName = host && <code className="text-xs">{host}</code>;
   let why: React.ReactNode;
@@ -62,25 +61,19 @@ export function ShellCommand({
   } else {
     why = hostName ? (
       <I18nTemplate
-        text="The web terminal is off. On the host {host}, run:"
+        text="The web terminal opens only with built-in authentication, which tells people apart. On the host {host}, run:"
         values={{ host: hostName }}
       />
     ) : (
-      ts('The web terminal is off. On the host of this server, run:')
+      ts(
+        'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:'
+      )
     );
   }
   return (
     <div className="space-y-1.5 text-sm">
       <p className="text-muted-foreground">{why}</p>
       <CopyableBlock text={command} label={ts('Copy the command')} />
-      {block === 'off' && (
-        <p className="text-xs text-muted-foreground">
-          <I18nTemplate
-            text="Set {setting} on the server to open the shell here."
-            values={{ setting }}
-          />
-        </p>
-      )}
     </div>
   );
 }

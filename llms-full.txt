@@ -3536,7 +3536,7 @@ The sandbox protects the host, not the secrets of the step. The hooks and the co
 
 - Linux on x86-64 or ARM64 with unprivileged user namespaces, and macOS on Apple silicon with the ARM64 build of Dagu and hardware virtualization, which a Mac that is itself a VM can lack. Other hosts, and a Dagu that runs in a container, such as the Docker image or a Kubernetes pod, cannot run a sandbox.
 - `dagu sandbox check` says whether the host can, and how to add what it lacks.
-- `dagu sandbox ls`, `shell NAME [-- COMMAND]`, `stop NAME`, and `rm NAME` list, open, stop, and delete named sandboxes. The page Sandboxes of the UI does the same, and over MCP, `dagu_read` `target=sandboxes` lists them and `dagu_execute` `stop_sandbox` and `delete_sandbox` act on one.
+- `dagu sandbox ls`, `shell NAME [-- COMMAND]`, `stop NAME`, and `rm NAME` list, open, stop, and delete named sandboxes. The page Sandboxes of the UI does the same, and over MCP, `dagu_read` `target=sandboxes` lists them and `dagu_execute` `stop_sandbox` and `delete_sandbox` act on one. With built-in authentication, an admin opens a shell on that page without `terminal.enabled`, which turns on only a shell on the host of the server.
 - The server configuration limits them: `sandbox.max_running`, `max_memory`, `max_disk`, `keep_unused`, and `deny_network`.
 
 ---
