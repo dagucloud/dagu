@@ -138,6 +138,7 @@ func ParseMemoryLimit(value string) (int64, error) {
 		return 0, fmt.Errorf("unknown suffix %q", suffix)
 	}
 	bytes := amount * multiplier
+	// float64(math.MaxInt64) rounds up to 2^63, which int64 cannot hold.
 	if bytes >= float64(math.MaxInt64) {
 		return 0, fmt.Errorf("value is too large")
 	}
