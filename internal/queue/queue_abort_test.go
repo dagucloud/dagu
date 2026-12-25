@@ -195,7 +195,7 @@ func TestAbortQueuedDAGRun_UndoesQueuedRetry(t *testing.T) {
 		"resume": {
 			outcome: ir.Waiting, want: ir.Aborted,
 			opts:   queue.EnqueueRetryOptions{Resume: true},
-			events: []eventstore.EventType{eventstore.TypeDAGRunUpdated, eventstore.TypeDAGRunAborted},
+			events: []eventstore.EventType{eventstore.TypeDAGRunAborted},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -244,6 +244,55 @@ func TestAbortQueuedDAGRun_UndoesQueuedRetry(t *testing.T) {
 			assert.Equal(t, before, after)
 		})
 	}
+}
+
+// Dequeuing the resume of a root that waits on a sub-DAG-run ends both, as a
+// stop of the wait does: the sub-DAG-run cannot resume without its root.
+func TestAbortQueuedDAGRun_EndsWaitingSubRunOfResume(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	repository := testutil.NewFileDAGRunRepository(filepath.Join(t.TempDir(), "dag-runs"), persis.DAGRunRepositoryOptions{LatestStatusToday: true})
+	queueStore := store.NewQueueStore(file.NewCollection(t.TempDir()))
+	dag := testQueueAbortDAG()
+	runRef := ir.NewDAGRunRef(dag.Name, "run-resume")
+
+	callStep := ir.Step{Name: "call-child", SubDAG: &ir.SubDAG{Name: "child"}}
+	writeAttemptStatus(t, ctx, repository, dag, runRef.ID, ir.Waiting, persis.DAGRunCreateAttemptOptions{}, time.Now(), func(status *ir.DAGRunStatus) {
+		status.Nodes = []*ir.Node{{
+			Step:    callStep,
+			Status:  ir.NodeWaiting,
+			SubRuns: []ir.SubDAGRun{{DAGRunID: "child-run", DAGName: "child"}},
+		}}
+	})
+	approveStep := ir.Step{Name: "approve", Approval: &ir.ApprovalConfig{}}
+	child := &ir.DAG{Name: "child", Steps: []ir.Step{approveStep}}
+	attempt, err := repository.CreateAttempt(ctx, child, time.Now(), "child-run", persis.DAGRunCreateAttemptOptions{RootDAGRun: runRef})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(ctx))
+	require.NoError(t, attempt.Write(ctx, ir.DAGRunStatus{
+		Root:      runRef,
+		Parent:    runRef,
+		Name:      child.Name,
+		DAGRunID:  "child-run",
+		AttemptID: attempt.ID(),
+		Status:    ir.Waiting,
+		Nodes:     []*ir.Node{{Step: approveStep, Status: ir.NodeWaiting}},
+	}))
+	require.NoError(t, attempt.Close(ctx))
+
+	queued, err := queue.EnqueueRetry(ctx, repository, queueStore, dag, readRunStatus(t, ctx, repository, runRef), queue.EnqueueRetryOptions{Resume: true})
+	require.NoError(t, err)
+	require.True(t, queued)
+
+	require.NoError(t, queue.AbortQueuedDAGRun(ctx, repository, runRef))
+
+	assert.Equal(t, ir.Aborted, readRunStatus(t, ctx, repository, runRef).Status)
+	subAttempt, err := repository.FindSubAttempt(ctx, runRef, "child-run")
+	require.NoError(t, err)
+	subStatus, err := subAttempt.ReadStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, ir.Aborted, subStatus.Status)
 }
 
 // eventLog collects the types of emitted events.

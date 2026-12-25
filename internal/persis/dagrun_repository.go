@@ -318,7 +318,7 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 		ExpectedAttemptKey: options.ExpectedAttemptKey,
 		ExpectedStatus:     expectedStatus,
 		Mutate: func(status *ir.DAGRunStatus) error {
-			if options.Restored && status.Retried != nil {
+			if options.FromRetriedOutcome && status.Retried != nil {
 				previousStatus = status.Retried.Status
 			}
 			if err := mutate(status); err != nil {
@@ -347,7 +347,7 @@ func (r *DAGRunRepository) CompareAndSwapLatestAttemptStatus(
 	if !ephemeral && !status.Ephemeral {
 		r.emitStatusEventAfterSwap(ctx, root, dagRun, previousStatus, status)
 	}
-	if answered && expectedStatus == ir.Waiting {
+	if (answered || options.FromRetriedOutcome) && previousStatus == ir.Waiting && status.Status == ir.Aborted {
 		r.abortWaitingSubRuns(ctx, status)
 	}
 	return status, swapped, nil

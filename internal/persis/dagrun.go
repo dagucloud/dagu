@@ -385,10 +385,12 @@ type DAGRunCompareAndSwapOptions struct {
 	RootDAGRun ir.DAGRunRef
 	// ExpectedAttemptKey rejects an update when the persisted key differs.
 	ExpectedAttemptKey string
-	// Restored marks an update that undoes a queued retry. Its event is the
-	// step from the outcome that the retry replaced, not from queued, so
-	// nobody is notified of that outcome again.
-	Restored bool
+	// FromRetriedOutcome makes the update count as a change from the outcome
+	// that a queued retry replaced, as ir.DAGRunStatus.Retried holds it, rather
+	// than from the expected status. So its event does not announce that
+	// outcome again, and a root that it ends from a wait has the sub-DAG-runs
+	// that wait with it ended, as a stop of the wait ends them.
+	FromRetriedOutcome bool
 }
 
 // DAGRunRetentionOptions configures retention cleanup.

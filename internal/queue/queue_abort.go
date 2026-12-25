@@ -125,12 +125,15 @@ func AbortQueuedDAGRun(ctx context.Context, dagRunRepository *persis.DAGRunRepos
 	return nil
 }
 
-// dequeueRetry gives the attempt that a retry was queued on its outcome back,
-// so the run keeps its history. Two outcomes would start the run again, so it
-// ends aborted as a stop ends it: a failure that the scheduler is about to
-// retry, and a waiting checkpoint that was about to resume. No worker holds
-// the run, as the coordinator takes a retry only in a new attempt.
+// dequeueRetry gives the attempt that a retry was queued on back the outcome
+// it had, so the run keeps its history. An outcome that would start the run
+// again by itself, a wait or a failure that an automatic retry awaits, is
+// stopped in the same write, so nothing starts the run in between.
+//
+// No worker hold is released: the coordinator holds no queued retry for a
+// worker, and refuses to start a retry whose attempt has ended.
 func dequeueRetry(ctx context.Context, dagRunRepository *persis.DAGRunRepository, queued *ir.DAGRunStatus) error {
+	stoppedAt := time.Now()
 	status, swapped, err := dagRunRepository.CompareAndSwapLatestAttemptStatus(
 		ctx,
 		queued.DAGRun(),
@@ -138,22 +141,15 @@ func dequeueRetry(ctx context.Context, dagRunRepository *persis.DAGRunRepository
 		ir.Queued,
 		func(latest *ir.DAGRunStatus) error {
 			latest.RestoreRetriedOutcome()
-			// In the same write, so the scheduler never sees the failure it
-			// would retry.
-			if dagrun.CanCancelFailedAutoRetryPendingRun(latest) {
-				latest.Status = ir.Aborted
-			}
+			dagrun.StopParked(latest, stoppedAt)
 			return nil
-		}, persis.DAGRunCompareAndSwapOptions{Restored: true},
+		}, persis.DAGRunCompareAndSwapOptions{FromRetriedOutcome: true},
 	)
 	if err != nil {
 		return err
 	}
 	if !swapped {
 		return newDAGRunNotQueuedError(status)
-	}
-	if status.Status == ir.Waiting {
-		return dagRunRepository.AbortWaitingRun(ctx, status, time.Now().UTC())
 	}
 	return nil
 }
