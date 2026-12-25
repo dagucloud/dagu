@@ -128,10 +128,11 @@ submit(cmd)                          park()
 - **Parking is the last write.** The five-second wait for a process to settle,
   which approvals make today, is not needed.
 - **A stuck lock does not hold a run.** Only who parks a run holds its lock, and
-  the bell rings before anyone waits for it. Both sides wait for two seconds at
-  most. A repair then leaves the run to the next one, as it could undo another.
-  The worst case is a command left on a parked run, which the next change
-  of that run applies first.
+  the coordinator while it changes a waiting child for an owner on a worker, so that
+  the owner cannot park or end meanwhile. The bell rings before anyone waits for it.
+  Both sides wait for two seconds at most. A repair then leaves the run to the next
+  one, as it could undo another. The worst case is a command left on a parked run,
+  which the next change of that run applies first.
 - **A command about a step is not applied at a park.** The process could not
   follow it up anymore. The run refuses it as `waiting` or `ended` in the write
   that parks it, and the sender, which still waits, then changes the parked run
@@ -416,8 +417,9 @@ or ended run.
   present flag. Other commands to it are refused.
 - Older binaries change a parked run under the lock of its DAG. While they are
   supported, a command to a parked run takes that lock, and never together with
-  the lock of the run. Only the coordinator takes both, the lock of the run first,
-  to save a worker's run that waits.
+  the lock of the run. Only the coordinator takes both, the lock of the run first:
+  to save a worker's run that waits, and to change a waiting child of such a run,
+  with the lock of the owner and that of the child's DAG.
 - Before a downgrade, release held steps. An older binary cannot release them. It
   loses no data, but takes the step for one that has ended: when it continues the
   run, as after an approval on another branch, the run can end without the step,

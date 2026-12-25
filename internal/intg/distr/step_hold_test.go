@@ -384,10 +384,10 @@ func (f *testFixture) decideReview(root ir.DAGRunRef, childID string, outcome da
 
 // A child run that waits, while the root run goes on, takes a hold, a chat message, an
 // approval, the end of the chat, and a release when it or a run above it is on a worker.
-// It continues in a new attempt, and the step that calls it takes its end. Once the child
-// run has failed, a retry of the failed step runs it again, with the step that the
-// failure blocked. Only a child run in the process of its caller can have an approval
-// gate.
+// It continues in a new attempt, and the step that calls it takes its end. The calls that
+// lead to it do not check their preconditions again. Once the child run has failed, a
+// retry of the failed step runs it again, with the step that the failure blocked. Only a
+// child run in the process of its caller can have an approval gate.
 func TestContinueChild(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -433,8 +433,16 @@ steps:
   - id: call
     action: dag.run
     with:
-      dag: service
+      dag: mid
 `))
+			f.coord.CreateDAGFile(t, f.coord.Config.Paths.DAGsDir, "mid", fmt.Appendf(nil, `
+steps:
+  - id: call
+    preconditions: test ! -f %s/closed
+    action: dag.run
+    with:
+      dag: service
+`, test.PosixQuote(dir)))
 			review, gated := "", tc.leaf == ""
 			if gated {
 				review = `
@@ -490,7 +498,10 @@ steps:
 			calls := func(node *ir.Node) bool { return len(node.SubRuns) > 0 }
 			childID := waitForStep(run.DAGRunID, ir.Running, "call", calls).Nodes[1].SubRuns[0].DAGRunID
 			if tc.nested {
-				childID = waitForStep(childID, ir.Waiting, "call", calls).Nodes[0].SubRuns[0].DAGRunID
+				for range 2 {
+					childID = waitForStep(childID, ir.Waiting, "call", calls).Nodes[0].SubRuns[0].DAGRunID
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "closed"), nil, 0o600))
 			}
 			inChild := "--sub-run-id=" + childID
 
@@ -498,7 +509,7 @@ steps:
 			require.Equal(t, "worker-1", first.WorkerID)
 			f.runStepCommand(cmd.Hold(), run.DAGRunID, "deploy", inChild)
 			f.runChatCommand("send", run.DAGRunID, inChild, "Ship it.")
-			second := waitForStep(childID, ir.Waiting, "plan", func(node *ir.Node) bool {
+			second := waitForStep(childID, ir.Waiting, "plan", func(*ir.Node) bool {
 				return strings.Contains(f.runChatCommand("show", run.DAGRunID, inChild), `"result":"reply 2"`)
 			})
 			require.NotEqual(t, first.AttemptID, second.AttemptID)
@@ -518,6 +529,7 @@ steps:
 				return dagrun.ErrCommandUnsupported
 			})
 			retry := rerun.Request{Root: run.DAGRun(), ChildRunID: childID, Step: "deploy", Actor: "alice"}
+			retry.BypassPreconditions = tc.nested
 			require.ErrorContains(t, rerun.Submit(f.coord.Context, f.coord.DAGRunRepository, older, retry), "older version")
 			require.NoError(t, rerun.Submit(f.coord.Context, f.coord.DAGRunRepository, f.runOwner(), retry))
 			retried := waitForStep(childID, ir.Succeeded, "verify", is(ir.NodeSucceeded))

@@ -273,8 +273,9 @@ func (c Command) RetryPath() RetryPath {
 // ControlLog holds the commands sent to the run of an attempt until their
 // answers are saved.
 type ControlLog interface {
-	// Lock takes the lock of the run, which is held while the run parks, and
-	// returns the function that releases it.
+	// Lock takes the lock of the run and returns the function that releases it. It
+	// is held while the run parks, and while a child run that waits is changed on
+	// behalf of the run, which then neither parks nor ends.
 	Lock(ctx context.Context) (func() error, error)
 	// AwaitUnlock waits until nobody holds the lock of the run.
 	AwaitUnlock(ctx context.Context) error

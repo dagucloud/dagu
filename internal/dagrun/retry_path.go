@@ -27,7 +27,8 @@ type RetryPath struct {
 	// Live reports what a person asked for while the root run is running. In every
 	// run on the path, the steps that the failure blocked follow. The task for a worker
 	// holds it and Actor, since only some workers can take them. A path with a Leaf has
-	// no failure, and works without them.
+	// no failure. That its calls do not check their preconditions again is part of the
+	// request to retry them, not of the path.
 	Live bool `json:"-"`
 	// Actor is who asked for a Live retry. The runs above the last one keep their
 	// actor, since a call can pass it on and name its child run by it.
