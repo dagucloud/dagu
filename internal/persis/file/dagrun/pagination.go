@@ -80,7 +80,7 @@ func (store *Store) listStatusesOrdered(
 	ctx context.Context,
 	opts persis.DAGRunStatusQuery,
 ) ([]*ir.DAGRunStatus, string, error) {
-	cursorKey, err := decodeQueryCursor(opts.Cursor, opts)
+	cursorKey, err := decodeQueryCursor(opts.Cursor, opts, store.baseDir)
 	if err != nil {
 		return nil, "", err
 	}

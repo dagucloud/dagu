@@ -45,7 +45,9 @@ func encodeQueryCursor(opts persis.DAGRunStatusQuery, key dagRunListKey) (string
 	return base64.RawURLEncoding.EncodeToString(data), nil
 }
 
-func decodeQueryCursor(cursor string, opts persis.DAGRunStatusQuery) (dagRunListKey, error) {
+// decodeQueryCursor returns the list key that cursor names. A version 3
+// cursor names a DAG, whose directory in baseDir it takes.
+func decodeQueryCursor(cursor string, opts persis.DAGRunStatusQuery, baseDir string) (dagRunListKey, error) {
 	if cursor == "" {
 		return dagRunListKey{}, nil
 	}
@@ -76,7 +78,7 @@ func decodeQueryCursor(cursor string, opts persis.DAGRunStatusQuery) (dagRunList
 
 	dagDir := payload.Name
 	if payload.Version == dagNameCursorVersion {
-		dagDir = dagDirName(payload.Name)
+		dagDir = existingDAGDirName(baseDir, payload.Name)
 	}
 	return dagRunListKey{
 		Timestamp: ts.UTC(),
