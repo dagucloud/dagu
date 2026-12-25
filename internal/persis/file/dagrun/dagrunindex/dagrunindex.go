@@ -184,7 +184,8 @@ var dayUpdateGroup singleflight.Group
 
 // UpdateForDay adds to the index of a day the runs that finished since it was
 // written, and returns the entries of the day's runs. It reads only the runs
-// that the index does not name. dagRunDirs should be the result of
+// that the index does not name, and the failed runs awaiting an automatic
+// retry whose entries no longer match disk. dagRunDirs should be the result of
 // os.ReadDir(dayDir). It returns nil when the day has fewer than
 // MinRunsForIndex runs.
 func UpdateForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry) *DayEntries {
@@ -204,14 +205,16 @@ func UpdateForDay(ctx context.Context, dayDir string, dagRunDirs []os.DirEntry) 
 				listed[runDir.Name()] = struct{}{}
 			}
 			for _, entry := range protoToEntries(idx.Entries) {
-				if _, ok := listed[entry.DagRunDir]; ok {
+				// A failed run that awaits an automatic retry is checked, so that
+				// its retry is read here and not by each filtered list.
+				if _, ok := listed[entry.DagRunDir]; ok && (!awaitsAutoRetry(entry) || entryMatchesDisk(dayDir, entry)) {
 					day.indexed[entry.DagRunDir] = entry
 				}
 			}
 		}
-		// The entries of the index are kept unchecked, as every use of an
-		// index entry checks it against disk. Counted as the whole index, they
-		// get the index written only once a run finished since.
+		// The other entries of the index are kept unchecked, as every use of
+		// an index entry checks it against disk. Counted as the whole index,
+		// they get the index written only once a run finished since.
 		entries, _, err := rebuildForDay(dayDir, runDirs, day.indexed, len(day.indexed))
 		if err != nil {
 			// The runs not in the index then list from their status files.
@@ -243,6 +246,12 @@ func (d *DayEntries) Lookup(runDir string) (Entry, bool) {
 	}
 	entry, ok := d.indexed[runDir]
 	return entry, ok && entryMatchesDisk(d.dayDir, entry)
+}
+
+// awaitsAutoRetry reports whether the run of entry failed with automatic
+// retries left, so that a retry may still change it.
+func awaitsAutoRetry(entry Entry) bool {
+	return entry.Status == ir.Failed && entry.AutoRetryCount < entry.AutoRetryLimit
 }
 
 // RebuildForDay scans a day directory, discovers latest attempts, reads statuses,

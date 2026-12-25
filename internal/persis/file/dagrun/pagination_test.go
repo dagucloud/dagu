@@ -865,6 +865,44 @@ func TestQueryStatusesShowsARetriedIndexedRun(t *testing.T) {
 	}
 }
 
+// A live page rereads a failed run that awaits an automatic retry once its
+// index entry no longer matches disk, also beyond the page, so the index
+// holds the result of the retry for the lists that follow.
+func TestQueryStatusesLivePageReindexesAnAutoRetriedRun(t *testing.T) {
+	t.Parallel()
+	th := setupTestRepository(t)
+	dag := th.DAG("hourly").DAG
+	dag.RetryPolicy = &ir.DAGRetryPolicy{Limit: 1}
+	runDirs := writeRuns(t, th, dag, 0, 20, ir.Failed)
+	live := persis.DAGRunStatusQuery{Limit: 5}
+	_, err := th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+
+	attempt, err := th.Backend.CreateAttempt(th.Context, persis.DAGRunCreateAttemptRequest{
+		DAG:       dag,
+		Timestamp: time.Date(2026, 3, 1, 1, 0, 0, 0, time.UTC),
+		DAGRunID:  "run-010",
+		Retry:     true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, attempt.Open(th.Context))
+	status := ir.InitialStatus(dag)
+	status.DAGRunID = "run-010"
+	status.AttemptID = attempt.ID()
+	status.Status = ir.Succeeded
+	status.AutoRetryCount = 1
+	require.NoError(t, attempt.Write(th.Context, status))
+	require.NoError(t, attempt.Close(th.Context))
+
+	_, err = th.Backend.QueryStatuses(th.Context, live)
+	require.NoError(t, err)
+	run, err := NewDAGRun(runDirs[10])
+	require.NoError(t, err)
+	entry, ok := dagrunindex.NewDayIndex(filepath.Dir(runDirs[10]), len(runDirs)).Lookup(filepath.Base(runDirs[10]), run.timestamp)
+	require.True(t, ok, "the index holds no current entry of the retried run")
+	require.Equal(t, ir.Succeeded, entry.Status)
+}
+
 // A DAG's first run of a day, of a year and of a month shows at the next list
 // of that day, after a list that found no directory for it.
 func TestQueryStatusesFindsTheFirstRunOfADay(t *testing.T) {
