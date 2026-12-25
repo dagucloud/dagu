@@ -355,6 +355,7 @@ func TestSendMessageWaitWhileRunning(t *testing.T) {
 	status, err := attempt.ReadStatus(ctx)
 	require.NoError(t, err)
 	require.NoError(t, attempt.Open(ctx))
+	t.Cleanup(func() { require.NoError(t, attempt.Close(context.Background())) })
 	plan, fix := status.Nodes[0], status.Nodes[1]
 	status.Status, status.FinishedAt = ir.Running, ""
 	// A run on a worker needs no process here.
@@ -455,7 +456,7 @@ func TestSendMessageWaitsForWorker(t *testing.T) {
 }
 
 // An approval in a sub DAG-run tells the worker that this run waits for when
-// its root tells none, as for the sub DAG-run of a repeating step.
+// its root tells none, as for a sub DAG-run that resumes alone.
 func TestSubRunApprovalWaitsForWorker(t *testing.T) {
 	t.Parallel()
 

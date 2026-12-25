@@ -174,17 +174,16 @@ type Conversation struct {
 
 // action is a person's action on a waiting chat step.
 type action struct {
-	// audit names the action in the audit log. The caller audits one without a name.
-	audit   string
-	details map[string]any
+	// audit names the action in the audit log, which the caller writes if
+	// callerAudits is set.
+	audit        string
+	callerAudits bool
+	details      map[string]any
 	// awaits is what a DAG-run that can take the action waits for.
 	awaits string
 	// needsRoot reports that the caller must be allowed to act on the root of a
 	// sub DAG-run too.
 	needsRoot bool
-	// check, if set, refuses the action for what node is, before the state of its
-	// DAG-run can.
-	check func(node ir.Node) error
 	// apply changes node, a step of the latest status, or more of status.
 	apply func(status *ir.DAGRunStatus, node *ir.Node) error
 	// whenReady reports that the run resumes only when the action lets it go
@@ -245,7 +244,9 @@ func (s *Service) End(ctx context.Context, target Target, by Actor) (Result, err
 		awaits:    "a message",
 		needsRoot: true,
 		whenReady: true,
-		resume:    func(status *ir.DAGRunStatus, _ *ir.Node) bool { return rerun.CanContinue(status) },
+		resume: func(status *ir.DAGRunStatus, node *ir.Node) bool {
+			return node.Status == ir.NodeSucceeded && rerun.CanContinue(status)
+		},
 	}, func(target dagrun.Target) (dagrun.Command, error) {
 		return dagrun.NewDecisionCommand(target, dagrun.Decision{Outcome: dagrun.OutcomeChatEnded, ActorID: by.ID}, by.Name, at)
 	})
@@ -368,6 +369,8 @@ func (s *Service) applyTo(ctx context.Context, target Target, storageRoot ir.DAG
 				// The action stays stored, so its watch stays too.
 				watch.Keep()
 				logger.Error(ctx, "Failed to roll back the action", tag.Error(rollbackErr))
+			} else if errors.Is(err, queue.ErrRetryStaleLatest) {
+				return Result{}, fmt.Errorf("%w: another action resumed the DAG-run first", ErrConflict)
 			}
 			return Result{}, fmt.Errorf("failed to resume DAG-run after the action: %w", err)
 		}
@@ -549,7 +552,7 @@ func (s *Service) authorize(ctx context.Context, status *ir.DAGRunStatus) error 
 }
 
 func (s *Service) audit(ctx context.Context, target Target, act action, resumed bool) {
-	if s.Audit == nil || act.audit == "" {
+	if s.Audit == nil || act.callerAudits {
 		return
 	}
 	details := map[string]any{

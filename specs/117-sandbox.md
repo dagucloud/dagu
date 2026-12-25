@@ -710,7 +710,7 @@ commands of the same name:
 | See the pages | The right to see the DAGs of the namespace |
 | Stop | The right to run the DAGs of the namespace |
 | Delete | The role `admin` |
-| Make a sandbox, and open a terminal in one | The role `admin`, and the web terminal turned on with `terminal.enabled` |
+| Make a sandbox, and open a terminal in one | The role `admin` and built-in authentication. No setting: `terminal.enabled` governs only the shell of the host of the server |
 
 - The page Sandboxes shows the sandboxes of a namespace that no longer exists to
   a person who can see the DAGs of every namespace, marked apart from those of a
@@ -728,10 +728,10 @@ commands of the same name:
   open, and Dagu never deletes that sandbox by itself from then on. The limits of
   the web terminal on sessions and its audit log apply. A stop and a deletion are
   in the audit log too.
-- Where the web terminal cannot open the shell, because it is off or the
-  sandbox is on a remote node, the UI gives the command of
-  `dagu sandbox shell` that opens it on the host of the sandbox, which it
-  names.
+- Where the web terminal cannot open the shell, because the server has no
+  built-in authentication or the sandbox is on a remote node, the UI gives the
+  command of `dagu sandbox shell` that opens it on the host of the sandbox,
+  which it names.
 - The page of a sandbox says when its terminal ends, and shows the state of the
   sandbox after a terminal opens, a stop, and a deletion. It does not poll.
 - The details of a `harness.run` step that failed in a named sandbox lead to the
@@ -743,6 +743,8 @@ commands of the same name:
 - The REST API has what the page Sandboxes shows, and stop and delete, with the
   same rights. A request names the host of a worker by its ID, and the host of
   the server without one.
+- The MCP tools read the same ([Spec 021](021-mcp-read-tool.md)) and stop and
+  delete with the same rights ([Spec 036](036-mcp-execute-tool.md)).
 
 The sandboxes of the hosts of workers:
 

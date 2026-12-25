@@ -1965,11 +1965,11 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Enable the web-based terminal. Default: false."
+          "description": "Let an admin open a shell on the host of the server, with the rights of Dagu. A shell in a sandbox needs no setting. Default: false."
         },
         "max_sessions": {
           "type": "integer",
-          "description": "Maximum concurrent terminal sessions. Default: 5.",
+          "description": "Maximum concurrent terminal sessions, on the host and in sandboxes. Default: 5.",
           "minimum": 1,
           "default": 5
         }

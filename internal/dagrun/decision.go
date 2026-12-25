@@ -71,7 +71,7 @@ func (c Command) Decide(status *ir.DAGRunStatus) ([]*ir.Node, error) {
 	}
 	if c.Delivers() {
 		if c.Answer != nil {
-			return []*ir.Node{node}, AnswerAgent(node, *c.Answer, c.Actor, c.At)
+			return []*ir.Node{node}, answerAgent(node, *c.Answer, c.Actor, c.At)
 		}
 		return []*ir.Node{node}, SendChatMessage(node, *c.Message)
 	}
