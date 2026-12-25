@@ -2,8 +2,9 @@
 
 ## Status
 
-Partially implemented. Each part updates this status and adds conformance
-tests for what the binary shows.
+Partially implemented, and in beta: the field `sandbox`, the commands of
+`dagu sandbox`, and the REST API of sandboxes can still change. Each part
+updates this status and adds conformance tests for what the binary shows.
 
 Implemented so far:
 

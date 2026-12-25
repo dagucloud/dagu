@@ -184,7 +184,10 @@ export default function SandboxesPage(): React.ReactElement {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1 basis-64">
-          <Title>{t('navigation.sandboxes')}</Title>
+          <div className="flex items-center gap-2">
+            <Title>{t('navigation.sandboxes')}</Title>
+            <Badge variant="outline">{ts('Beta')}</Badge>
+          </div>
           <p className="text-sm text-muted-foreground">
             {workers.length > 0
               ? ts(

@@ -2,6 +2,8 @@
 
 A sandbox is a Linux environment on the host that runs the DAG, with its own files, processes, and network. Of the host's files, a command in it sees and changes only the working directory and the run folders of its own step. A process that the command leaves running, such as a daemon, can keep a folder or file of them that it holds, such as its working directory, until the sandbox stops, with what the host adds there later. A program of another step in the same sandbox reaches them through the command's processes, also after the command ends, so steps that must not reach each other's folders need different sandboxes. A coding agent can run any command in it without asking. Dagu never runs a sandboxed step on the host instead: a host that cannot start a sandbox fails the step and says what it lacks.
 
+Sandboxes are in beta: the field `sandbox` and the commands of `dagu sandbox` can still change, and `exclude` does not yet hold against a command that sets out to cross it, since a process that the command leaves in a mount namespace of its own can reach the host's folder once the command ends (https://github.com/dagucloud/dagu/issues/5668).
+
 ## Write One
 
 ```yaml
@@ -41,7 +43,6 @@ steps:
 
 - A name has 1 to 63 lowercase letters, digits, and `-`, and starts with a letter or a digit. `image` and `name` take `${...}` references; the other keys are literal.
 - Run `dagu validate` after adding `sandbox`: it names each step that cannot have one, but not the steps that the DAG's `sandbox` leaves out (below).
-- `exclude` does not yet hold against a command that sets out to cross it: a process that the command leaves in a mount namespace of its own can reach the host's folder once the command ends (https://github.com/dagucloud/dagu/issues/5668).
 
 ## Which Sandbox A Step Uses
 

@@ -6,6 +6,7 @@ import { defineMessages } from '@/features/workflow-workspace/messages/define';
 /** The static messages of the Sandboxes page and of the sandbox of a step. */
 export const sandboxMessages = defineMessages({
   en: {
+    Beta: 'Beta',
     "Couldn't load the sandboxes": "Couldn't load the sandboxes",
     Image: 'Image',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
@@ -111,6 +112,7 @@ export const sandboxMessages = defineMessages({
       'The web terminal is off. On the host {host}, run:',
   },
   'zh-CN': {
+    Beta: 'Beta',
     "Couldn't load the sandboxes": '无法加载沙箱',
     Image: '镜像',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
@@ -211,6 +213,7 @@ export const sandboxMessages = defineMessages({
       'Web 终端已关闭。请在主机 {host} 上运行：',
   },
   ja: {
+    Beta: 'ベータ',
     "Couldn't load the sandboxes": 'サンドボックスを読み込めませんでした',
     Image: 'イメージ',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
@@ -320,6 +323,7 @@ export const sandboxMessages = defineMessages({
       'Web ターミナルはオフです。ホスト {host} で次を実行してください：',
   },
   de: {
+    Beta: 'Beta',
     "Couldn't load the sandboxes": 'Die Sandboxes konnten nicht geladen werden',
     Image: 'Image',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
@@ -429,6 +433,7 @@ export const sandboxMessages = defineMessages({
       'Das Web-Terminal ist aus. Führen Sie auf dem Host {host} aus:',
   },
   fr: {
+    Beta: 'Bêta',
     "Couldn't load the sandboxes": 'Impossible de charger les bacs à sable',
     Image: 'Image',
     'Named sandboxes on the host of this server. The DAGs that use them describe their settings.':
