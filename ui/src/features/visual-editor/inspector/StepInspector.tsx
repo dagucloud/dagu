@@ -408,12 +408,7 @@ export function StepInspector(props: StepInspectorProps): ReactElement {
       count={counts.sandbox}
       revealKey={revealKey('sandbox')}
     >
-      <SandboxSection
-        {...common}
-        model={props.model}
-        catalog={props.catalog}
-        schema={props.schema}
-      />
+      <SandboxSection {...common} model={props.model} schema={props.schema} />
     </Section>
   );
   const flowSection = (

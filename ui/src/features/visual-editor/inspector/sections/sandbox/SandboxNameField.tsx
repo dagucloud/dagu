@@ -8,13 +8,19 @@ import { cn } from '@/lib/utils';
 import type { ValidationIssue } from '../../../contracts';
 import { FieldIssues } from '../../FieldIssues';
 import { SearchPicker } from '../../SearchPicker';
-import { SANDBOX_KEY, type WorkflowSandboxes } from './stepSandbox';
+import {
+  SANDBOX_KEY,
+  type SandboxOwner,
+  type WorkflowSandboxes,
+} from './stepSandbox';
 import type { ServerSandboxes } from './useServerSandboxes';
 
 /** A name that the list offers: of the workflow, of the server, or typed. */
 interface NameRow {
   name: string;
   inWorkflow: boolean;
+  /** The place that describes the name, whose settings a pick takes. */
+  owner?: SandboxOwner;
   /** The image of the sandbox of the name on the server. */
   image?: string;
   typed?: boolean;
@@ -29,9 +35,12 @@ function NameLine({ row }: { row: NameRow }): ReactElement {
       </span>
     );
   }
-  const detail = [row.inWorkflow ? ts('In this workflow') : '', row.image]
-    .filter(Boolean)
-    .join(' · ');
+  let place = row.inWorkflow ? ts('In this workflow') : '';
+  if (row.owner?.kind === 'dag') place = ts('Settings of the workflow');
+  else if (row.owner) {
+    place = ts('Settings of the step {step}', { step: row.owner.label });
+  }
+  const detail = [place, row.image].filter(Boolean).join(' · ');
   return (
     <>
       <span className="min-w-0 truncate font-medium text-foreground">
@@ -50,6 +59,8 @@ export interface SandboxNameFieldProps {
   /** The name of the sandbox of the step, '' for one without a name. */
   name: string;
   workflow: WorkflowSandboxes;
+  /** The place other than the step that describes a name, or null. */
+  describedBy(name: string): SandboxOwner | null;
   server: ServerSandboxes;
   locked: boolean;
   issues?: ValidationIssue[];
@@ -62,11 +73,14 @@ export interface SandboxNameFieldProps {
 /**
  * The name of the sandbox of a step. The list offers the names that the
  * workflow uses, then the named sandboxes of the server, and takes a typed
- * name as it is. Without a name, the step has a sandbox of its run.
+ * name as it is. A name that another place describes says so, since a
+ * pick takes the settings of that place. Without a name, the step has a
+ * sandbox of its run.
  */
 export function SandboxNameField({
   name,
   workflow,
+  describedBy,
   server,
   locked,
   issues,
@@ -85,8 +99,13 @@ export function SandboxNameField({
         known ? { ...known, image: known.image ?? row.image } : row
       );
     };
-    if (name) add({ name, inWorkflow: workflow.names.includes(name) });
-    for (const used of workflow.names) add({ name: used, inWorkflow: true });
+    const named = (used: string, inWorkflow: boolean) => ({
+      name: used,
+      inWorkflow,
+      owner: describedBy(used) ?? undefined,
+    });
+    if (name) add(named(name, workflow.names.includes(name)));
+    for (const used of workflow.names) add(named(used, true));
     if (server.state === 'ready') {
       for (const sandbox of server.sandboxes) {
         add({ name: sandbox.name, inWorkflow: false, image: sandbox.image });

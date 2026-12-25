@@ -12,7 +12,6 @@ import { ConfigContext, type Config } from '@/contexts/ConfigContext';
 import type { DagEditOp, ValidationIssue } from '../../contracts';
 import { parseDagDocLenient, resolveStepNames } from '../../doc';
 import { useEditSession, type EditSession } from '../../useEditSession';
-import { buildActionCatalog } from '../catalog';
 import { SandboxSection } from '../sections/sandbox/SandboxSection';
 import { realSchema } from './realSchema';
 
@@ -56,7 +55,6 @@ interface Options {
  */
 function setup(text: string, options: Options = {}) {
   const doc = { text, session: null as EditSession | null };
-  const catalog = buildActionCatalog(realSchema!, []);
   function Editor() {
     const [shown, setShown] = useState(text);
     doc.text = shown;
@@ -72,7 +70,6 @@ function setup(text: string, options: Options = {}) {
       <SandboxSection
         step={step}
         model={model}
-        catalog={catalog}
         schema={realSchema!}
         readOnly={options.readOnly ?? false}
         onEdit={onEdit}
@@ -105,6 +102,22 @@ const choose = (select: HTMLSelectElement, label: string) => {
 };
 const network = () =>
   screen.getByRole<HTMLSelectElement>('combobox', { name: 'Network' });
+const excluded = () =>
+  screen.getByRole<HTMLSelectElement>('combobox', {
+    name: 'Excluded folders',
+  });
+const labels = (select: HTMLSelectElement) =>
+  Array.from(select.options).map((item) => item.textContent);
+
+/** A DAG of one step, build, with lines below its name, after top lines. */
+const dagOf = (step: string[], top: string[] = []) =>
+  [
+    ...top,
+    'steps:',
+    '  - name: build',
+    ...step.map((line) => `    ${line}`),
+    '',
+  ].join('\n');
 
 /** Types text into the field with label and leaves it. */
 function commit(label: string, text: string) {
@@ -162,8 +175,11 @@ describe.skipIf(!realSchema)('Where it runs', () => {
 
     commit('Image', 'python:3.13');
     choose(network(), 'Only these destinations');
-    // A choice of a list writes nothing until it has an entry.
-    expect(text()).toContain('    sandbox:\n      image: python:3.13\n');
+    // The document is never wider than the choice: no destination yet.
+    expect(text()).toContain(
+      '    sandbox:\n      image: python:3.13\n      network: []\n'
+    );
+    expect(network().value).toBe('list');
     commit('Destinations', 'pypi.org\nfiles.pythonhosted.org');
     fireEvent.click(screen.getByText('More settings'));
     commit('Memory', '8GiB');
@@ -218,7 +234,12 @@ describe.skipIf(!realSchema)('Where it runs', () => {
       { step: 'test' }
     );
 
-    pickName(/^dev/);
+    // The row says whose settings a pick takes.
+    fireEvent.click(screen.getByRole('button', { name: /^Name/ }));
+    expect(screen.getByRole('option', { name: /^dev/ })).toHaveTextContent(
+      'Settings of the step setup'
+    );
+    fireEvent.click(screen.getByRole('option', { name: /^dev/ }));
     expect(text()).toContain(
       '  - name: test\n    run: npm test\n    sandbox: dev\n'
     );
@@ -305,7 +326,7 @@ describe.skipIf(!realSchema)('Where it runs', () => {
       Array.from(whereItRuns().options).map((item) => item.textContent)
     ).toEqual([
       "In the workflow's sandbox (work)",
-      'In another sandbox',
+      'In a sandbox that the step describes',
       'On the host',
     ]);
     expect(whereItRuns().value).toBe('absent');
@@ -429,5 +450,252 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     expect(screen.getByRole('button', { name: /^Name/ })).toBeDisabled();
     expect(screen.getByLabelText('Image')).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Clear the name' })).toBeNull();
+  });
+
+  // The forms of a command and of a harness step that the server sandboxes.
+  it.each([
+    [
+      'a harness.run step',
+      ['action: harness.run', 'with: { provider: claude, prompt: hi }'],
+    ],
+    ['an exec step', ['action: exec', 'with: { command: ls }']],
+    [
+      'a legacy harness step',
+      ['type: harness', 'with: { provider: claude }', 'command: hi'],
+    ],
+    ['a legacy command step', ['type: command', 'command: make']],
+  ])('offers a sandbox to %s', (_, step) => {
+    const { text } = setup(dagOf([...step, 'sandbox: true']));
+
+    expect(labels(whereItRuns())).toEqual(['On the host', 'In a sandbox']);
+    expect(whereItRuns().value).toBe('own');
+    choose(whereItRuns(), 'On the host');
+    expect(text()).toBe(dagOf(step));
+  });
+
+  // Under a sandbox of the DAG, none of these says that it runs there.
+  it.each([
+    [
+      'redis.hset',
+      ['action: redis.hset'],
+      [],
+      'Only run and harness.run steps can run in a sandbox.',
+    ],
+    [
+      'a remote action',
+      ['action: checkout@v1'],
+      [],
+      'Only run and harness.run steps can run in a sandbox.',
+    ],
+    [
+      'a legacy http step',
+      ['type: http', 'command: GET https://example.com'],
+      [],
+      'Only run and harness.run steps can run in a sandbox.',
+    ],
+    [
+      'a step with nodes',
+      ['run: make', 'nodes: web'],
+      [],
+      'A step with nodes runs on other hosts, so it cannot run in a sandbox.',
+    ],
+    [
+      'a run step of a DAG with ssh',
+      ['run: make'],
+      ['ssh: { user: deploy, host: web1 }'],
+      "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.",
+    ],
+    [
+      'a run step of a DAG bound to a node',
+      ['run: make'],
+      ['node: required'],
+      'This command runs on the node that the run is bound to, so it cannot run in a sandbox.',
+    ],
+    [
+      'a harness.run step of a remote agent',
+      ['action: harness.run', 'with: { provider: remote, prompt: hi }'],
+      [
+        'harnesses:',
+        '  remote: { protocol: acp, transport: websocket, url: wss://agent.example.com, cwd: /work }',
+      ],
+      'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.',
+    ],
+  ])('refuses %s as the server does', (_, step, top, reason) => {
+    setup(dagOf(step, ['sandbox: { name: work }', ...top]));
+
+    expect(screen.getByText(reason)).toBeVisible();
+    expect(
+      screen.queryByRole('combobox', { name: 'Where it runs' })
+    ).toBeNull();
+  });
+
+  // A transport of the DAG takes no step that names its type.
+  it('offers a sandbox to a typed command of a DAG with ssh', () => {
+    setup(dagOf(['type: command', 'command: make'], ['ssh: { host: web1 }']));
+
+    expect(labels(whereItRuns())).toEqual(['On the host', 'In a sandbox']);
+  });
+
+  it('leaves where a custom action runs to the action', () => {
+    const { text } = setup(
+      dagOf(
+        ['action: deploy.site', 'sandbox: false'],
+        [
+          'sandbox: true',
+          'actions:',
+          '  deploy.site:',
+          '    input_schema: { type: object }',
+          '    template: { run: make deploy }',
+        ]
+      )
+    );
+
+    expect(labels(whereItRuns())).toEqual([
+      'As its action decides',
+      'In a sandbox',
+      'Without a sandbox',
+    ]);
+    expect(whereItRuns().value).toBe('false');
+    choose(whereItRuns(), 'In a sandbox');
+    expect(text()).toContain('    action: deploy.site\n    sandbox: true\n');
+  });
+
+  it('reads a sandbox that a merge key gives, and edits it in YAML only', () => {
+    const text = [
+      'sandbox: { name: work }',
+      'steps:',
+      '  - &base',
+      '    name: lint',
+      '    run: make lint',
+      '    sandbox: { name: dev, network: [] }',
+      '  - <<: *base',
+      '    name: build',
+      '',
+    ].join('\n');
+    setup(text, { step: 'build' });
+
+    expect(
+      screen.getByText(
+        'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.'
+      )
+    ).toBeVisible();
+    expect(whereItRuns().value).toBe('own');
+    expect(whereItRuns()).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Name/ })).toHaveTextContent(
+      'dev'
+    );
+    expect(network().value).toBe('empty');
+    expect(network()).toBeDisabled();
+  });
+
+  it.each(['deploy', 'check'])(
+    'reads the false that %s takes from other YAML',
+    (step) => {
+      setup(
+        [
+          'sandbox: { name: work }',
+          'steps:',
+          '  - &host',
+          '    name: test',
+          '    run: make test',
+          '    sandbox: &off false',
+          '  - <<: *host',
+          '    name: deploy',
+          '    run: make deploy',
+          '  - name: check',
+          '    run: make check',
+          '    sandbox: *off',
+          '',
+        ].join('\n'),
+        { step }
+      );
+
+      expect(whereItRuns().value).toBe('false');
+      expect(whereItRuns()).toBeDisabled();
+    }
+  );
+
+  it('keeps the comment of each destination with it', () => {
+    const lines = (...entries: string[]) =>
+      dagOf([
+        'run: make',
+        'sandbox:',
+        '  network:',
+        ...entries.map((entry) => `    - ${entry}`),
+      ]);
+    const { text } = setup(
+      lines('registry.npmjs.org # npm', 'github.com # git')
+    );
+
+    commit('Destinations', 'registry.npmjs.org\ngithub.com\npypi.org');
+    expect(text()).toBe(
+      lines('registry.npmjs.org # npm', 'github.com # git', 'pypi.org')
+    );
+    // The first entry goes with its comment; the others keep theirs.
+    commit('Destinations', 'github.com\npypi.org\nfiles.pythonhosted.org');
+    expect(text()).toBe(
+      lines('github.com # git', 'pypi.org', 'files.pythonhosted.org')
+    );
+    commit('Destinations', 'pypi.org');
+    expect(text()).toBe(lines('pypi.org'));
+  });
+
+  it('shows and writes a sandbox that excludes no folder', () => {
+    const { text } = setup(dagOf(['run: make', 'sandbox:', '  exclude: []']));
+
+    expect(excluded().value).toBe('empty');
+    expect(
+      screen.getByText(
+        'The sandbox shares every folder of the working directory with the host.'
+      )
+    ).toBeVisible();
+
+    choose(excluded(), 'The defaults (node_modules, .venv)');
+    expect(text()).toBe(dagOf(['run: make', 'sandbox: true']));
+    choose(excluded(), 'These folders');
+    expect(text()).toBe(
+      dagOf([
+        'run: make',
+        'sandbox:',
+        '  exclude:',
+        '    - node_modules',
+        '    - .venv',
+      ])
+    );
+    // A list without entries leaves the defaults.
+    commit('Folders', '');
+    expect(text()).toBe(dagOf(['run: make', 'sandbox: true']));
+    choose(excluded(), 'None');
+    expect(text()).toBe(dagOf(['run: make', 'sandbox:', '  exclude: []']));
+  });
+
+  it('reads the sandboxes of the server for a step that names its own', () => {
+    setup(dagOf(['run: make', 'sandbox: { name: cache }']));
+
+    expect(sandboxesApi.reads).toContainEqual({
+      params: { query: { remoteNode: 'local' } },
+    });
+    expect(screen.getByLabelText('Image')).toHaveAttribute(
+      'placeholder',
+      'python:3.13'
+    );
+  });
+
+  it('reads a foreach body that holds its own step', () => {
+    setup(
+      [
+        'steps:',
+        '  - &loop',
+        '    name: build',
+        '    foreach:',
+        '      items: [1]',
+        '      steps: [*loop]',
+        '',
+      ].join('\n')
+    );
+
+    expect(
+      screen.getByText('Only run and harness.run steps can run in a sandbox.')
+    ).toBeVisible();
   });
 });

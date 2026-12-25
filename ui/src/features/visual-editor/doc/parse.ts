@@ -153,10 +153,6 @@ function buildModel(
   };
   const defaults = modelDefaultsOf(doc);
   if (defaults) model.modelDefaults = defaults;
-  if (isMap(doc.contents) && doc.contents.has('sandbox')) {
-    const node = doc.contents.get('sandbox', true);
-    model.sandbox = isNode(node) ? node.toJS(doc) : node;
-  }
   if (original) model.sanitizedText = text;
   return model;
 }

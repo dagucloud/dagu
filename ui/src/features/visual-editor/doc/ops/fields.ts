@@ -310,6 +310,19 @@ export function stepValueMerged(
   // An alias entry reads like the node it refers to.
   const node = step?.target ?? step?.node;
   if (!node) return null;
+  return mapValue(doc, node);
+}
+
+/**
+ * The plain value of the DAG of document 0 with its merge keys applied, as
+ * the loader reads it, or null when the YAML gives no map.
+ */
+export function dagValueMerged(text: string): Record<string, unknown> | null {
+  const doc = parseDocumentAsServer(text, { merge: true });
+  return isNode(doc.contents) ? mapValue(doc, doc.contents) : null;
+}
+
+function mapValue(doc: Document, node: Node): Record<string, unknown> | null {
   try {
     const value: unknown = node.toJS(doc);
     return value !== null && typeof value === 'object' && !Array.isArray(value)

@@ -29,7 +29,10 @@ const READ_ONCE = { ...PREFETCH_OPTIONS, shouldRetryOnError: false } as const;
  */
 export function useServerSandboxes(enabled: boolean): ServerSandboxes {
   const remoteNode = useRemoteNode();
-  const namespace = useRequestNamespace() || DEFAULT_NAMESPACE_NAME;
+  // Namespace names are unique without regard to case (Spec 102).
+  const namespace = (
+    useRequestNamespace() || DEFAULT_NAMESPACE_NAME
+  ).toLowerCase();
   const { data, error } = useQuery(
     '/sandboxes',
     whenEnabled(enabled, { params: { query: { remoteNode } } }),
@@ -44,7 +47,7 @@ export function useServerSandboxes(enabled: boolean): ServerSandboxes {
         // host of a worker holds, belong to no namespace of the page.
         sandboxes: data.sandboxes.filter(
           (sandbox) =>
-            sandbox.namespace === namespace &&
+            sandbox.namespace.toLowerCase() === namespace &&
             !sandbox.deletedNamespaceId &&
             !sandbox.hostNamespaceId
         ),

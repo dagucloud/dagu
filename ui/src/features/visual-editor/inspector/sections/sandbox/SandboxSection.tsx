@@ -9,13 +9,16 @@ import { I18nText } from '@/i18n/I18nText';
 import { useHostSupported } from '@/pages/sandboxes/access';
 import { isSandboxName } from '@/pages/sandboxes/paths';
 import type {
-  ActionCatalogEntry,
   DagDocModel,
   DagEditOp,
   JSONSchema,
   ValidationIssue,
 } from '../../../contracts';
-import { stepFieldMerged, stepFieldShared } from '../../../doc';
+import {
+  dagValueMerged,
+  stepFieldsInYaml,
+  stepValueMerged,
+} from '../../../doc';
 import { FieldIssues } from '../../FieldIssues';
 import { issuesUnder } from '../../issues';
 import { TextField } from '../../TextField';
@@ -28,10 +31,11 @@ import {
   DEFAULT_SANDBOX_IMAGE,
   nameEdit,
   ownerElsewhere,
+  readBuiltinNames,
   readStepSandbox,
   SANDBOX_KEY,
+  sandboxFit,
   sandboxName,
-  sandboxRefusal,
   settingEdit,
   workflowSandboxes,
   type SandboxChoice,
@@ -96,53 +100,60 @@ function otherIssues(
 }
 
 /** The default of each setting, as the schema of the DAG gives it. */
-function settingDefaults(schema: JSONSchema): Record<string, string> {
+function settingDefaults(schema: JSONSchema): Record<string, unknown> {
   const object = schema.definitions?.[SANDBOX_KEY]?.oneOf?.find(
     (variant) => variant.type === 'object'
   );
   return Object.fromEntries(
-    Object.entries(object?.properties ?? {}).flatMap(([key, property]) => {
-      const value = property.default;
-      if (value === undefined) return [];
-      return [[key, textList(value)?.join('\n') ?? shownText(value)]];
-    })
+    Object.entries(object?.properties ?? {}).flatMap(([key, property]) =>
+      property.default === undefined ? [] : [[key, property.default]]
+    )
   );
 }
 
 export interface SandboxSectionProps extends SectionProps {
   model: DagDocModel;
-  catalog: ActionCatalogEntry[];
   schema: JSONSchema;
 }
 
 /**
  * Where a step runs (Spec 117, "UI and REST API"): on the host, in the
  * sandbox of the DAG, or in a sandbox of its own, with its name, image,
- * network, and, folded, its other settings. Each change is one edit of the
- * key `sandbox`. A step that cannot have a sandbox of its own says why. A
+ * network, and, folded, its other settings. It reads the step and the DAG
+ * as the loader does, with their merge keys applied. Each change is one
+ * edit of the key `sandbox`. A step that cannot have a sandbox says why. A
  * value that the form cannot show stays as written, and one that YAML
  * nodes share is edited in YAML.
  */
 export function SandboxSection(props: SandboxSectionProps): ReactElement {
-  const { step, model, catalog, readOnly, onEdit } = props;
-  const workflow = useMemo(() => workflowSandboxes(model), [model]);
+  const { step, model, schema, readOnly, onEdit } = props;
+  const text = model.sanitizedText ?? model.text;
+  const dag = useMemo(() => dagValueMerged(text) ?? {}, [text]);
+  const value = useMemo(
+    () => stepValueMerged(text, step.key) ?? step.value,
+    [text, step.key, step.value]
+  );
+  const workflow = useMemo(() => workflowSandboxes(model, dag), [model, dag]);
+  const builtins = useMemo(() => readBuiltinNames(schema), [schema]);
   const shared = useMemo(
     () =>
-      stepFieldShared(model.text, step.key, [SANDBOX_KEY]) ||
-      stepFieldMerged(model.text, step.key, [SANDBOX_KEY]),
-    [model.text, step.key]
+      stepFieldsInYaml(text, step.key, [[SANDBOX_KEY]]).some(
+        (field) => field.shared || field.merged
+      ),
+    [text, step.key]
   );
   const locked = readOnly || shared;
   const parts: PartProps = {
     ...props,
-    sandbox: readStepSandbox(step),
+    written: value[SANDBOX_KEY],
+    sandbox: readStepSandbox(value),
     workflow,
     locked,
     edit: (op) => {
       if (op && !locked) onEdit(op);
     },
   };
-  const refusal = sandboxRefusal(step, catalog);
+  const fit = sandboxFit(value, dag, builtins);
 
   return (
     <div className="space-y-3">
@@ -151,16 +162,18 @@ export function SandboxSection(props: SandboxSectionProps): ReactElement {
           <I18nText text="This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML." />
         </p>
       )}
-      {refusal ? (
-        <RefusedSandbox {...parts} refusal={refusal} />
+      {fit.kind === 'refused' ? (
+        <RefusedSandbox {...parts} reason={fit.reason} />
       ) : (
-        <OwnSandbox {...parts} />
+        <OwnSandbox {...parts} known={fit.kind === 'fits'} />
       )}
     </div>
   );
 }
 
 interface PartProps extends SandboxSectionProps {
+  /** The value of the key sandbox, with the merge keys of the step applied. */
+  written: unknown;
   sandbox: StepSandbox;
   workflow: WorkflowSandboxes;
   locked: boolean;
@@ -168,20 +181,21 @@ interface PartProps extends SandboxSectionProps {
 }
 
 /**
- * A step of another action. Its key sandbox, other than false, is an
- * error that it can remove. Without the key, only the sandbox of the DAG
- * gives the field an issue: the step cannot run in it, and false runs it
- * on the host.
+ * A step that cannot have a sandbox. Its key sandbox, other than false, is
+ * an error that it can remove. Without the key, the sandbox of the DAG
+ * gives the field an issue only where it is the default of the step, which
+ * then runs on the host with false.
  */
 function RefusedSandbox({
   step,
-  refusal,
+  reason,
+  written,
   sandbox,
   workflow,
   locked,
   edit,
   fieldIssues,
-}: PartProps & { refusal: string }): ReactElement {
+}: PartProps & { reason: string }): ReactElement {
   const issues = issuesUnder(fieldIssues, SANDBOX_KEY);
   const removable = sandbox.form !== 'absent' && sandbox.form !== 'false';
   const toHost =
@@ -189,12 +203,12 @@ function RefusedSandbox({
   return (
     <div className="space-y-1" data-field-path={SANDBOX_KEY}>
       <p className="text-xs text-muted-foreground">
-        <I18nText text={refusal} />
+        <I18nText text={reason} />
       </p>
       {removable && (
         <div className="flex items-center gap-2 text-xs">
           <span className="min-w-0 flex-1 truncate font-mono">
-            {JSON.stringify(step.value[SANDBOX_KEY])}
+            {JSON.stringify(written)}
           </span>
           {!locked && (
             <Button
@@ -221,9 +235,13 @@ function RefusedSandbox({
   );
 }
 
-/** A run or harness.run step: where it runs, and the sandbox of its own. */
-function OwnSandbox(props: PartProps): ReactElement {
-  const { step, sandbox, workflow, locked, edit, fieldIssues } = props;
+/**
+ * A step that can have a sandbox: where it runs, and the sandbox of its
+ * own. Where its custom action decides (known is false), the form does not
+ * tell where it runs without the key.
+ */
+function OwnSandbox(props: PartProps & { known: boolean }): ReactElement {
+  const { step, sandbox, workflow, locked, edit, fieldIssues, known } = props;
   const { ts } = useI18n();
   const [listOpen, setListOpen] = useState(false);
   const name = sandboxName(sandbox);
@@ -234,29 +252,40 @@ function OwnSandbox(props: PartProps): ReactElement {
   );
   const choice = shownChoice(sandbox);
   const dag = workflow.dag;
-  const options: { value: ShownChoice; label: string }[] = dag
-    ? [
-        {
-          value: 'absent',
-          label: dag.name
-            ? ts("In the workflow's sandbox ({name})", { name: dag.name })
-            : ts("In the workflow's sandbox"),
-        },
-        { value: 'own', label: ts('In another sandbox') },
-        { value: 'false', label: ts('On the host') },
-      ]
-    : [
-        // Without a sandbox of the DAG, false runs on the host as no key does.
-        {
-          value: choice === 'false' ? 'false' : 'absent',
-          label: ts('On the host'),
-        },
-        { value: 'own', label: ts('In a sandbox') },
-      ];
+  let options: { value: ShownChoice; label: string }[];
+  if (!known) {
+    options = [
+      { value: 'absent', label: ts('As its action decides') },
+      { value: 'own', label: ts('In a sandbox') },
+      { value: 'false', label: ts('Without a sandbox') },
+    ];
+  } else if (dag) {
+    options = [
+      {
+        value: 'absent',
+        label: dag.name
+          ? ts("In the workflow's sandbox ({name})", { name: dag.name })
+          : ts("In the workflow's sandbox"),
+      },
+      // An unnamed object equal to that of the DAG shares its sandbox.
+      { value: 'own', label: ts('In a sandbox that the step describes') },
+      { value: 'false', label: ts('On the host') },
+    ];
+  } else {
+    options = [
+      // Without a sandbox of the DAG, false runs on the host as no key does.
+      {
+        value: choice === 'false' ? 'false' : 'absent',
+        label: ts('On the host'),
+      },
+      { value: 'own', label: ts('In a sandbox') },
+    ];
+  }
   if (choice === 'other') {
     options.push({ value: 'other', label: ts('Another value') });
   }
-  const inSandbox = choice === 'own' || (choice === 'absent' && dag !== null);
+  const inSandbox =
+    choice === 'own' || (choice === 'absent' && known && dag !== null);
   const shown = [
     ...(choice === 'own' ? ['name'] : []),
     ...(describes ? SETTINGS : []),
@@ -298,6 +327,7 @@ function OwnSandbox(props: PartProps): ReactElement {
         <SandboxNameField
           name={name}
           workflow={workflow}
+          describedBy={(picked) => ownerElsewhere(workflow, picked, step.key)}
           server={server}
           locked={locked}
           issues={issuesUnder(fieldIssues, settingPath('name'))}
@@ -334,8 +364,9 @@ function OwnSandbox(props: PartProps): ReactElement {
 }
 
 /**
- * On a server whose host cannot run a sandbox, that a worker that can runs
- * the workflow (Spec 117, "Hosts").
+ * On the server of this page, where its host cannot run a sandbox, that a
+ * worker that can runs the workflow (Spec 117, "Hosts"). A remote node
+ * would have to start a probe to tell, so it gets no note.
  */
 function HostNote(): ReactElement | null {
   const remoteNode = useRemoteNode();
@@ -369,8 +400,10 @@ function SandboxSettings({
   named,
   imagePlaceholder,
 }: PartProps & { named: boolean; imagePlaceholder: string }): ReactElement {
+  const { ts } = useI18n();
   const object = sandbox.form === 'object' ? sandbox.object : {};
   const defaults = useMemo(() => settingDefaults(schema), [schema]);
+  const excluded = textList(defaults.exclude) ?? [];
   const set = (setting: string, value: unknown) =>
     edit(settingEdit(step.key, sandbox, setting, value));
   const issuesOf = (setting: string) =>
@@ -395,7 +428,7 @@ function SandboxSettings({
       <TextField
         label={<I18nText text={label} />}
         value={shownText(object[setting])}
-        placeholder={defaults[setting]}
+        placeholder={shownText(defaults[setting])}
         readOnly={locked}
         issues={issuesOf(setting)}
         onCommit={(draft) => set(setting, toValue(draft))}
@@ -421,8 +454,22 @@ function SandboxSettings({
           </p>
         )}
       </div>
-      <NetworkField
+      <ListChoiceField
+        setting="network"
+        label="Network"
+        options={{
+          absent: ts('The Internet'),
+          list: ts('Only these destinations'),
+          empty: ts('No network'),
+        }}
         value={object.network}
+        // A list is a restriction from the moment it is chosen.
+        start={[]}
+        cleared={[]}
+        listLabel="Destinations"
+        hint="One per line, such as github.com, *.npmjs.org, or host.internal:5432."
+        placeholder={'github.com\n*.npmjs.org'}
+        separator={/[\s,]+/}
         locked={locked}
         issues={issuesOf('network')}
         onChange={(value) => set('network', value)}
@@ -436,20 +483,29 @@ function SandboxSettings({
           <I18nText text="More settings" />
         </summary>
         <div className="space-y-2 px-2 pb-2">
-          <div data-field-path={settingPath('exclude')}>
-            <ListField
-              label="Excluded folders"
-              hint="Folders of the working directory that the sandbox keeps apart from the host, one per line."
-              value={object.exclude}
-              placeholder={defaults.exclude}
-              locked={locked}
-              issues={issuesOf('exclude')}
-              separator={/\n/}
-              onCommit={(list) =>
-                set('exclude', list.length > 0 ? list : undefined)
-              }
-            />
-          </div>
+          <ListChoiceField
+            setting="exclude"
+            label="Excluded folders"
+            options={{
+              absent: ts('The defaults ({folders})', {
+                folders: excluded.join(', '),
+              }),
+              list: ts('These folders'),
+              empty: ts('None'),
+            }}
+            value={object.exclude}
+            start={excluded}
+            // A list without entries leaves the defaults, not every folder
+            // shared.
+            cleared={undefined}
+            emptyNote="The sandbox shares every folder of the working directory with the host."
+            listLabel="Folders"
+            hint="Folders of the working directory that the sandbox keeps apart from the host, one per line."
+            separator={/\n/}
+            locked={locked}
+            issues={issuesOf('exclude')}
+            onChange={(value) => set('exclude', value)}
+          />
           <div className="grid grid-cols-3 gap-2">
             {field('cpus', 'CPUs', numberOrText)}
             {field('memory', 'Memory', trimmed)}
@@ -461,67 +517,90 @@ function SandboxSettings({
   );
 }
 
-type NetworkChoice = 'internet' | 'list' | 'none' | 'other';
+/** How a list setting is written: absent, with entries, empty, or other. */
+type ListChoice = 'absent' | 'list' | 'empty' | 'other';
 
-/**
- * The network of a sandbox: the Internet without the key, only the
- * destinations of a list, or none for an empty list. The choice of a list
- * writes nothing until the list has an entry.
- */
-function NetworkField({
-  value,
-  locked,
-  issues,
-  onChange,
-}: {
+interface ListChoiceFieldProps {
+  setting: string;
+  label: string;
+  /** The labels of the choices, translated. */
+  options: Record<Exclude<ListChoice, 'other'>, string>;
   value: unknown;
+  /** What the choice of a list writes. */
+  start: string[];
+  /** What the list writes when its last entry goes. */
+  cleared: string[] | undefined;
+  /** A line under the choice of an empty list. */
+  emptyNote?: string;
+  listLabel: string;
+  hint: string;
+  placeholder?: string;
+  /** What cuts the text of the list into entries. */
+  separator: RegExp;
   locked: boolean;
   issues: ValidationIssue[];
   onChange(value: string[] | undefined): void;
-}): ReactElement {
+}
+
+/**
+ * A list setting of a sandbox as a choice: its default without the key,
+ * only the entries of a list, or none for an empty list. The entries are
+ * edited as one text. A value of another shape shows as it is written.
+ */
+function ListChoiceField({
+  setting,
+  label,
+  options,
+  value,
+  start,
+  cleared,
+  emptyNote,
+  listLabel,
+  hint,
+  placeholder,
+  separator,
+  locked,
+  issues,
+  onChange,
+}: ListChoiceFieldProps): ReactElement {
   const { ts } = useI18n();
   const entries = textList(value);
-  const written: NetworkChoice =
+  const written: ListChoice =
     value === undefined
-      ? 'internet'
+      ? 'absent'
       : entries === null
         ? 'other'
         : entries.length === 0
-          ? 'none'
+          ? 'empty'
           : 'list';
-  // The choice of a list before it has an entry, until the value changes.
+  // A list that is chosen without entries is written empty, as none.
   const [listing, setListing] = useState(false);
-  const valueText = JSON.stringify(value);
-  const [seenValue, setSeenValue] = useState(valueText);
-  if (valueText !== seenValue) {
-    setSeenValue(valueText);
-    setListing(false);
-  }
-  const choice = listing ? 'list' : written;
-  const options: { value: NetworkChoice; label: string }[] = [
-    { value: 'internet', label: ts('The Internet') },
-    { value: 'list', label: ts('Only these destinations') },
-    { value: 'none', label: ts('No network') },
+  const choice = listing && written === 'empty' ? 'list' : written;
+  const shownOptions: { value: ListChoice; label: string }[] = [
+    { value: 'absent', label: options.absent },
+    { value: 'list', label: options.list },
+    { value: 'empty', label: options.empty },
   ];
   if (written === 'other') {
-    options.push({ value: 'other', label: ts('Another value') });
+    shownOptions.push({ value: 'other', label: ts('Another value') });
   }
   return (
-    <div className="space-y-1" data-field-path={settingPath('network')}>
+    <div className="space-y-1" data-field-path={settingPath(setting)}>
       <label className="block space-y-0.5 text-xs font-medium text-muted-foreground">
-        <I18nText text="Network" />
+        <I18nText text={label} />
         <select
           className={SELECT_CLASS}
           value={choice}
           disabled={locked}
           onChange={(event) => {
-            const next = event.target.value as NetworkChoice;
-            setListing(next === 'list' && written !== 'list');
-            if (next === 'internet') onChange(undefined);
-            else if (next === 'none') onChange([]);
+            const next = event.target.value as ListChoice;
+            setListing(next === 'list');
+            if (next === 'absent') onChange(undefined);
+            else if (next === 'empty') onChange([]);
+            else if (next === 'list' && written !== 'list') onChange(start);
           }}
         >
-          {options.map((option) => (
+          {shownOptions.map((option) => (
             <option key={option.value} value={option.value}>
               {option.label}
             </option>
@@ -529,84 +608,35 @@ function NetworkField({
         </select>
       </label>
       {written === 'other' && <WrittenValue value={value} />}
+      {choice === 'empty' && emptyNote && (
+        <p className="text-xs text-muted-foreground">
+          <I18nText text={emptyNote} />
+        </p>
+      )}
       {choice === 'list' ? (
-        <ListField
-          label="Destinations"
-          hint="One per line, such as github.com, *.npmjs.org, or host.internal:5432."
-          // A list chosen in place of another value starts empty.
-          value={written === 'list' ? value : undefined}
-          placeholder={'github.com\n*.npmjs.org'}
-          locked={locked}
-          issues={issues}
-          separator={/[\s,]+/}
-          // Clearing the entries of a list leaves no destination.
-          onCommit={(list) => {
-            if (list.length > 0 || written === 'list') onChange(list);
-          }}
-        />
+        <div className="space-y-0.5">
+          <TextField
+            label={<I18nText text={listLabel} />}
+            value={(entries ?? []).join('\n')}
+            multiline
+            placeholder={placeholder}
+            readOnly={locked}
+            issues={issues}
+            onCommit={(draft) => {
+              const list = draft
+                .split(separator)
+                .map((item) => item.trim())
+                .filter(Boolean);
+              onChange(list.length > 0 ? list : cleared);
+            }}
+          />
+          <p className="text-xs text-muted-foreground">
+            <I18nText text={hint} />
+          </p>
+        </div>
       ) : (
         <FieldIssues issues={issues} />
       )}
-    </div>
-  );
-}
-
-/**
- * A list of texts, edited as one text that separator cuts into entries. A
- * value of another shape shows as it is written.
- */
-function ListField({
-  label,
-  hint,
-  value,
-  placeholder,
-  locked,
-  issues,
-  separator,
-  onCommit,
-}: {
-  label: string;
-  hint: string;
-  value: unknown;
-  placeholder?: string;
-  locked: boolean;
-  issues: ValidationIssue[];
-  separator: RegExp;
-  onCommit(list: string[]): void;
-}): ReactElement {
-  const entries = value === undefined ? [] : textList(value);
-  if (entries === null) {
-    return (
-      <div className="space-y-0.5">
-        <span className="block text-xs font-medium text-muted-foreground">
-          <I18nText text={label} />
-        </span>
-        <WrittenValue value={value} />
-        <FieldIssues issues={issues} />
-      </div>
-    );
-  }
-  return (
-    <div className="space-y-0.5">
-      <TextField
-        label={<I18nText text={label} />}
-        value={entries.join('\n')}
-        multiline
-        placeholder={placeholder}
-        readOnly={locked}
-        issues={issues}
-        onCommit={(draft) =>
-          onCommit(
-            draft
-              .split(separator)
-              .map((item) => item.trim())
-              .filter(Boolean)
-          )
-        }
-      />
-      <p className="text-xs text-muted-foreground">
-        <I18nText text={hint} />
-      </p>
     </div>
   );
 }

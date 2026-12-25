@@ -10,7 +10,8 @@ export default defineMessages({
     'Where it runs': 'Where it runs',
     'On the host': 'On the host',
     'In a sandbox': 'In a sandbox',
-    'In another sandbox': 'In another sandbox',
+    'In a sandbox that the step describes':
+      'In a sandbox that the step describes',
     "In the workflow's sandbox": "In the workflow's sandbox",
     "In the workflow's sandbox ({name})": "In the workflow's sandbox ({name})",
     'Another value': 'Another value',
@@ -52,12 +53,35 @@ export default defineMessages({
     Disk: 'Disk',
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.',
+    'As its action decides': 'As its action decides',
+    'Without a sandbox': 'Without a sandbox',
+    'A step with a container cannot run in a sandbox.':
+      'A step with a container cannot run in a sandbox.',
+    'The steps of a workflow with a container cannot run in a sandbox.':
+      'The steps of a workflow with a container cannot run in a sandbox.',
+    'A step with nodes runs on other hosts, so it cannot run in a sandbox.':
+      'A step with nodes runs on other hosts, so it cannot run in a sandbox.',
+    "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.":
+      "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.",
+    "The workflow's redis makes this command a Redis command, so it cannot run in a sandbox.":
+      "The workflow's redis makes this command a Redis command, so it cannot run in a sandbox.",
+    'This command runs on the node that the run is bound to, so it cannot run in a sandbox.':
+      'This command runs on the node that the run is bound to, so it cannot run in a sandbox.',
+    'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
+      'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.',
+    'Settings of the workflow': 'Settings of the workflow',
+    'Settings of the step {step}': 'Settings of the step {step}',
+    'The defaults ({folders})': 'The defaults ({folders})',
+    'These folders': 'These folders',
+    Folders: 'Folders',
+    'The sandbox shares every folder of the working directory with the host.':
+      'The sandbox shares every folder of the working directory with the host.',
   },
   'zh-CN': {
     'Where it runs': '运行位置',
     'On the host': '在主机上',
     'In a sandbox': '在沙箱中',
-    'In another sandbox': '在另一个沙箱中',
+    'In a sandbox that the step describes': '在步骤描述的沙箱中',
     "In the workflow's sandbox": '在工作流的沙箱中',
     "In the workflow's sandbox ({name})": '在工作流的沙箱中（{name}）',
     'Another value': '其他值',
@@ -99,12 +123,36 @@ export default defineMessages({
     Disk: '磁盘',
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       '此沙箱通过锚点、别名或合并键共享 YAML。请在 YAML 中编辑。',
+    'As its action decides': '由其动作决定',
+    'Without a sandbox': '不使用沙箱',
+    'A step with a container cannot run in a sandbox.':
+      '带有 container 的步骤不能在沙箱中运行。',
+    'The steps of a workflow with a container cannot run in a sandbox.':
+      '带有 container 的工作流中的步骤不能在沙箱中运行。',
+    'A step with nodes runs on other hosts, so it cannot run in a sandbox.':
+      '带有 nodes 的步骤在其他主机上运行，因此不能在沙箱中运行。',
+    "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.":
+      '工作流的 ssh 会在另一台主机上运行此命令，因此它不能在沙箱中运行。',
+    "The workflow's redis makes this command a Redis command, so it cannot run in a sandbox.":
+      '工作流的 redis 会使此命令成为 Redis 命令，因此它不能在沙箱中运行。',
+    'This command runs on the node that the run is bound to, so it cannot run in a sandbox.':
+      '此命令在运行所绑定的节点上运行，因此不能在沙箱中运行。',
+    'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
+      '它的提供方或某个 fallback 条目是远程代理，在另一台主机上运行，因此不能在沙箱中运行。',
+    'Settings of the workflow': '工作流的设置',
+    'Settings of the step {step}': '步骤 {step} 的设置',
+    'The defaults ({folders})': '默认值（{folders}）',
+    'These folders': '这些文件夹',
+    Folders: '文件夹',
+    'The sandbox shares every folder of the working directory with the host.':
+      '沙箱与主机共享工作目录中的所有文件夹。',
   },
   ja: {
     'Where it runs': '実行場所',
     'On the host': 'ホスト上',
     'In a sandbox': 'サンドボックス内',
-    'In another sandbox': '別のサンドボックス内',
+    'In a sandbox that the step describes':
+      'ステップが記述するサンドボックス内',
     "In the workflow's sandbox": 'ワークフローのサンドボックス内',
     "In the workflow's sandbox ({name})":
       'ワークフローのサンドボックス内（{name}）',
@@ -147,12 +195,36 @@ export default defineMessages({
     Disk: 'ディスク',
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       'このサンドボックスはアンカー、エイリアス、マージキーで YAML を共有しています。YAML で編集してください。',
+    'As its action decides': 'アクションの定義に従う',
+    'Without a sandbox': 'サンドボックスなし',
+    'A step with a container cannot run in a sandbox.':
+      'container を持つステップはサンドボックスで実行できません。',
+    'The steps of a workflow with a container cannot run in a sandbox.':
+      'container を持つワークフローのステップはサンドボックスで実行できません。',
+    'A step with nodes runs on other hosts, so it cannot run in a sandbox.':
+      'nodes を持つステップは他のホストで実行されるため、サンドボックスで実行できません。',
+    "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.":
+      'ワークフローの ssh がこのコマンドを別のホストで実行するため、サンドボックスで実行できません。',
+    "The workflow's redis makes this command a Redis command, so it cannot run in a sandbox.":
+      'ワークフローの redis によりこのコマンドは Redis コマンドになるため、サンドボックスで実行できません。',
+    'This command runs on the node that the run is bound to, so it cannot run in a sandbox.':
+      'このコマンドは実行が紐づくノードで実行されるため、サンドボックスで実行できません。',
+    'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
+      'プロバイダーまたは fallback のエントリがリモートエージェントで、別のホストで実行されるため、サンドボックスで実行できません。',
+    'Settings of the workflow': 'ワークフローの設定',
+    'Settings of the step {step}': 'ステップ {step} の設定',
+    'The defaults ({folders})': '既定値（{folders}）',
+    'These folders': 'これらのフォルダー',
+    Folders: 'フォルダー',
+    'The sandbox shares every folder of the working directory with the host.':
+      'サンドボックスは作業ディレクトリのすべてのフォルダーをホストと共有します。',
   },
   de: {
     'Where it runs': 'Ausführungsort',
     'On the host': 'Auf dem Host',
     'In a sandbox': 'In einer Sandbox',
-    'In another sandbox': 'In einer anderen Sandbox',
+    'In a sandbox that the step describes':
+      'In einer Sandbox, die der Schritt beschreibt',
     "In the workflow's sandbox": 'In der Sandbox des Workflows',
     "In the workflow's sandbox ({name})":
       'In der Sandbox des Workflows ({name})',
@@ -195,12 +267,36 @@ export default defineMessages({
     Disk: 'Datenträger',
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       'Diese Sandbox teilt YAML über einen Anker, einen Alias oder einen Merge-Schlüssel. Bearbeiten Sie sie in YAML.',
+    'As its action decides': 'Wie seine Aktion es festlegt',
+    'Without a sandbox': 'Ohne Sandbox',
+    'A step with a container cannot run in a sandbox.':
+      'Ein Schritt mit einem Container kann nicht in einer Sandbox laufen.',
+    'The steps of a workflow with a container cannot run in a sandbox.':
+      'Die Schritte eines Workflows mit einem Container können nicht in einer Sandbox laufen.',
+    'A step with nodes runs on other hosts, so it cannot run in a sandbox.':
+      'Ein Schritt mit nodes läuft auf anderen Hosts und kann daher nicht in einer Sandbox laufen.',
+    "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.":
+      'Das ssh des Workflows führt diesen Befehl auf einem anderen Host aus, daher kann er nicht in einer Sandbox laufen.',
+    "The workflow's redis makes this command a Redis command, so it cannot run in a sandbox.":
+      'Durch das redis des Workflows wird dieser Befehl ein Redis-Befehl, daher kann er nicht in einer Sandbox laufen.',
+    'This command runs on the node that the run is bound to, so it cannot run in a sandbox.':
+      'Dieser Befehl läuft auf dem Knoten, an den der Lauf gebunden ist, daher kann er nicht in einer Sandbox laufen.',
+    'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
+      'Sein Anbieter oder ein Fallback-Eintrag ist ein entfernter Agent, der auf einem anderen Host läuft, daher kann er nicht in einer Sandbox laufen.',
+    'Settings of the workflow': 'Einstellungen des Workflows',
+    'Settings of the step {step}': 'Einstellungen des Schritts {step}',
+    'The defaults ({folders})': 'Die Standardwerte ({folders})',
+    'These folders': 'Diese Ordner',
+    Folders: 'Ordner',
+    'The sandbox shares every folder of the working directory with the host.':
+      'Die Sandbox teilt jeden Ordner des Arbeitsverzeichnisses mit dem Host.',
   },
   fr: {
     'Where it runs': 'Lieu d’exécution',
     'On the host': 'Sur l’hôte',
     'In a sandbox': 'Dans un bac à sable',
-    'In another sandbox': 'Dans un autre bac à sable',
+    'In a sandbox that the step describes':
+      'Dans un bac à sable que l’étape décrit',
     "In the workflow's sandbox": 'Dans le bac à sable du workflow',
     "In the workflow's sandbox ({name})":
       'Dans le bac à sable du workflow ({name})',
@@ -243,5 +339,28 @@ export default defineMessages({
     Disk: 'Disque',
     'This sandbox shares YAML through an anchor, alias or merge key. Edit it in YAML.':
       'Ce bac à sable partage du YAML par une ancre, un alias ou une clé de fusion. Modifiez-le dans le YAML.',
+    'As its action decides': 'Selon son action',
+    'Without a sandbox': 'Sans bac à sable',
+    'A step with a container cannot run in a sandbox.':
+      'Une étape avec un conteneur ne peut pas s’exécuter dans un bac à sable.',
+    'The steps of a workflow with a container cannot run in a sandbox.':
+      'Les étapes d’un workflow avec un conteneur ne peuvent pas s’exécuter dans un bac à sable.',
+    'A step with nodes runs on other hosts, so it cannot run in a sandbox.':
+      'Une étape avec nodes s’exécute sur d’autres hôtes, elle ne peut donc pas s’exécuter dans un bac à sable.',
+    "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.":
+      'Le ssh du workflow exécute cette commande sur un autre hôte, elle ne peut donc pas s’exécuter dans un bac à sable.',
+    "The workflow's redis makes this command a Redis command, so it cannot run in a sandbox.":
+      'Le redis du workflow fait de cette commande une commande Redis, elle ne peut donc pas s’exécuter dans un bac à sable.',
+    'This command runs on the node that the run is bound to, so it cannot run in a sandbox.':
+      'Cette commande s’exécute sur le nœud auquel l’exécution est liée, elle ne peut donc pas s’exécuter dans un bac à sable.',
+    'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.':
+      'Son fournisseur ou une entrée de fallback est un agent distant, qui s’exécute sur un autre hôte, l’étape ne peut donc pas s’exécuter dans un bac à sable.',
+    'Settings of the workflow': 'Réglages du workflow',
+    'Settings of the step {step}': 'Réglages de l’étape {step}',
+    'The defaults ({folders})': 'Les valeurs par défaut ({folders})',
+    'These folders': 'Ces dossiers',
+    Folders: 'Dossiers',
+    'The sandbox shares every folder of the working directory with the host.':
+      'Le bac à sable partage chaque dossier du répertoire de travail avec l’hôte.',
   },
 });

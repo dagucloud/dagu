@@ -3,15 +3,18 @@
 
 import { isSandboxName } from '@/pages/sandboxes/paths';
 import type {
-  ActionCatalogEntry,
   DagDocModel,
   DagEditOp,
+  JSONSchema,
   StepKey,
-  StepView,
 } from '../../../contracts';
-import { diffFormData } from '../../formDiff';
+import {
+  builtinActionNames,
+  builtinStepTypes,
+  readActionRules,
+} from '../../actionRules';
+import { sameValue } from '../../formDiff';
 import { isPlainObject } from '../../paramsForm';
-import { isRunStep } from '../Action';
 
 // Spec 117, "The Field sandbox", "Which Steps Run in a Sandbox", and "Which
 // Sandbox a Step Uses".
@@ -24,12 +27,6 @@ export const SANDBOX_KEY = 'sandbox';
  */
 export const DEFAULT_SANDBOX_IMAGE = 'node:26';
 
-/** Why a step that is neither a run nor a harness.run step has no sandbox. */
-export const ONLY_RUN_STEPS =
-  'Only run and harness.run steps can run in a sandbox.';
-
-const HARNESS_ACTION = 'harness.run';
-
 /** The key `sandbox` of a step, by the form in which it is written. */
 export type StepSandbox =
   | { form: 'absent' }
@@ -41,11 +38,12 @@ export type StepSandbox =
   /** A value of another type, which the validation reports. */
   | { form: 'other'; value: unknown };
 
-export function readStepSandbox(step: StepView): StepSandbox {
-  if (!Object.prototype.hasOwnProperty.call(step.value, SANDBOX_KEY)) {
+/** Reads the key `sandbox` of the plain value of a step. */
+export function readStepSandbox(step: Record<string, unknown>): StepSandbox {
+  if (!Object.prototype.hasOwnProperty.call(step, SANDBOX_KEY)) {
     return { form: 'absent' };
   }
-  const value = step.value[SANDBOX_KEY];
+  const value = step[SANDBOX_KEY];
   if (value === false) return { form: 'false' };
   if (value === true) return { form: 'true' };
   if (typeof value === 'string') return { form: 'name', name: value };
@@ -82,10 +80,13 @@ export interface WorkflowSandboxes {
 }
 
 /**
- * Reads the sandboxes of the DAG, its steps, its handlers, and their
- * foreach bodies.
+ * Reads the sandboxes of the DAG, whose plain value is dag, and of the
+ * steps and handlers of model and their foreach bodies.
  */
-export function workflowSandboxes(model: DagDocModel): WorkflowSandboxes {
+export function workflowSandboxes(
+  model: DagDocModel,
+  dag: Record<string, unknown>
+): WorkflowSandboxes {
   const owners = new Map<string, SandboxOwner[]>();
   const names = new Set<string>();
   const visit = (value: unknown, owner: SandboxOwner) => {
@@ -96,24 +97,33 @@ export function workflowSandboxes(model: DagDocModel): WorkflowSandboxes {
       owners.set(name, [...(owners.get(name) ?? []), owner]);
     }
   };
-  visit(model.sandbox, { kind: 'dag' });
+  const value = dag[SANDBOX_KEY];
+  visit(value, { kind: 'dag' });
+  // An alias can put a step in its own foreach body.
+  const walking = new Set<Record<string, unknown>>();
   for (const step of [...model.steps, ...model.handlers]) {
     const key = step.key;
-    const walk = (value: Record<string, unknown>, label: string) => {
-      visit(value[SANDBOX_KEY], { kind: 'step', key, label });
-      const body = isPlainObject(value.foreach) ? value.foreach.steps : null;
-      for (const item of Array.isArray(body) ? body : []) {
-        if (isPlainObject(item)) walk(item, stepLabel(item) ?? label);
+    const walk = (item: Record<string, unknown>, label: string) => {
+      if (walking.has(item)) return;
+      walking.add(item);
+      visit(item[SANDBOX_KEY], { kind: 'step', key, label });
+      const body = isPlainObject(item.foreach) ? item.foreach.steps : null;
+      for (const entry of Array.isArray(body) ? body : []) {
+        if (isPlainObject(entry)) walk(entry, stepLabel(entry) ?? label);
       }
+      walking.delete(item);
     };
     walk(step.value, step.explicitName ?? step.id ?? key);
   }
-  const value = model.sandbox;
-  const dag =
-    value === true || typeof value === 'string' || isPlainObject(value)
-      ? { name: isPlainObject(value) ? textOf(value.name) : textOf(value) }
-      : null;
-  return { dag, owners, names: [...names] };
+  const described =
+    value === true || typeof value === 'string' || isPlainObject(value);
+  return {
+    dag: described
+      ? { name: textOf(isPlainObject(value) ? value.name : value) }
+      : null,
+    owners,
+    names: [...names],
+  };
 }
 
 function stepLabel(value: Record<string, unknown>): string | undefined {
@@ -144,22 +154,168 @@ export function ownerElsewhere(
   );
 }
 
+/** The built-in actions and legacy step types that the schema names. */
+export interface BuiltinNames {
+  actions: ReadonlySet<string>;
+  /** The open families of actions, such as `redis.<command>`. */
+  actionPatterns: readonly RegExp[];
+  types: ReadonlySet<string>;
+}
+
+export function readBuiltinNames(schema: JSONSchema): BuiltinNames {
+  return {
+    actions: new Set(builtinActionNames(schema)),
+    actionPatterns: readActionRules(schema).flatMap((rule) =>
+      rule.pattern ? [rule.pattern] : []
+    ),
+    types: new Set(builtinStepTypes(schema)),
+  };
+}
+
 /**
- * Why the step cannot have a sandbox of its own, or null when it can: a
- * run step, a harness.run step, or a custom action, which can expand to
- * either. The validation of the document reports the rules that depend on
- * the other fields of the step and of the DAG.
+ * Whether a step can run in a sandbox, by the rules of Spec 117, "Which
+ * Steps Run in a Sandbox", that the document of the DAG decides:
+ *
+ * - fits: a run or harness.run step on the host that runs the DAG; the
+ *   sandbox of the DAG is its default.
+ * - refused: a step that cannot have one, which runs as without the
+ *   sandbox of the DAG or fails with it; reason says why.
+ * - unknown: a step of a custom action or of a legacy definition, whose
+ *   expansion decides.
+ *
+ * The validation of the DAG reports what this leaves out: the rules of the
+ * agents of a harness.run step, and the keys that a base config sets.
  */
-export function sandboxRefusal(
-  step: StepView,
-  catalog: readonly ActionCatalogEntry[]
-): string | null {
-  if (isRunStep(step)) return null;
-  const action = step.action?.trim() ?? '';
-  if (action === HARNESS_ACTION) return null;
-  const builtin =
-    catalog.find((entry) => entry.name === action)?.source === 'builtin';
-  return action !== '' && !builtin ? null : ONLY_RUN_STEPS;
+export type SandboxFit =
+  | { kind: 'fits' }
+  | { kind: 'refused'; reason: string }
+  | { kind: 'unknown' };
+
+const FITS: SandboxFit = { kind: 'fits' };
+const UNKNOWN: SandboxFit = { kind: 'unknown' };
+
+const refused = (reason: string): SandboxFit => ({ kind: 'refused', reason });
+
+/** The reasons of a refusal, as the form shows them. */
+const REASON = {
+  action: 'Only run and harness.run steps can run in a sandbox.',
+  container: 'A step with a container cannot run in a sandbox.',
+  dagContainer:
+    'The steps of a workflow with a container cannot run in a sandbox.',
+  nodes:
+    'A step with nodes runs on other hosts, so it cannot run in a sandbox.',
+  ssh: "The workflow's ssh runs this command on another host, so it cannot run in a sandbox.",
+  redis:
+    "The workflow's redis makes this command a Redis command, so it cannot run in a sandbox.",
+  boundNode:
+    'This command runs on the node that the run is bound to, so it cannot run in a sandbox.',
+  remoteAgent:
+    'Its provider or a fallback entry is a remote agent, which runs on another host, so it cannot run in a sandbox.',
+} as const;
+
+/** The value of the key node of a DAG that binds its runs to a node. */
+const BOUND_NODE = 'required';
+const REMOTE_TRANSPORTS = ['websocket', 'http'];
+
+/**
+ * The step and dag are plain values as the loader reads them, with their
+ * merge keys applied.
+ */
+export function sandboxFit(
+  step: Record<string, unknown>,
+  dag: Record<string, unknown>,
+  builtins: BuiltinNames
+): SandboxFit {
+  if (isSet(step.container)) return refused(REASON.container);
+  if (isSet(dag.container)) return refused(REASON.dagContainer);
+  if (isSet(step.nodes)) return refused(REASON.nodes);
+  const runs = whatStepRuns(step, builtins);
+  if (runs === 'custom') return UNKNOWN;
+  if (runs === 'other') return refused(REASON.action);
+  if (runs === 'harness') {
+    return reachesRemoteAgent(step, dag) ? refused(REASON.remoteAgent) : FITS;
+  }
+  // A transport of the DAG takes a command step that names no type.
+  if (runs === 'inferredCommand') {
+    if (isSet(dag.ssh)) return refused(REASON.ssh);
+    if (isSet(dag.redis)) return refused(REASON.redis);
+  }
+  return dag.node === BOUND_NODE ? refused(REASON.boundNode) : FITS;
+}
+
+const EXEC_ACTION = 'exec';
+const HARNESS_ACTION = 'harness.run';
+const HARNESS_TYPE = 'harness';
+const COMMAND_TYPES = ['command', 'shell'];
+const COMMAND_KEYS = ['run', 'command', 'script', 'exec'];
+const OTHER_KEYS = ['call', 'parallel', 'foreach'];
+
+/**
+ * What a step runs, by its action, its legacy type, or its keys: a
+ * command, with or without a type that names it; a harness; something
+ * else; or what a custom action or legacy definition expands to.
+ */
+function whatStepRuns(
+  step: Record<string, unknown>,
+  builtins: BuiltinNames
+): 'inferredCommand' | 'typedCommand' | 'harness' | 'other' | 'custom' {
+  const action = trimmed(step.action);
+  if (action !== '') {
+    if (action === EXEC_ACTION) return 'inferredCommand';
+    if (action === HARNESS_ACTION) return 'harness';
+    // A versioned reference names a remote action.
+    if (action.includes('@') || action.startsWith('source:')) return 'other';
+    const builtin =
+      builtins.actions.has(action) ||
+      builtins.actionPatterns.some((pattern) => pattern.test(action));
+    return builtin ? 'other' : 'custom';
+  }
+  const type = trimmed(step.type);
+  if (type !== '') {
+    if (COMMAND_TYPES.includes(type)) return 'typedCommand';
+    if (type === HARNESS_TYPE) return 'harness';
+    return builtins.types.has(type) ? 'other' : 'custom';
+  }
+  if (OTHER_KEYS.some((key) => isSet(step[key]))) return 'other';
+  return COMMAND_KEYS.some((key) => isSet(step[key]))
+    ? 'inferredCommand'
+    : 'other';
+}
+
+/**
+ * Whether the provider of a harness step, or one of its fallback entries,
+ * is a remote agent of the harnesses of the DAG. A step without its own
+ * provider or fallback takes those of the harness block of the DAG.
+ */
+function reachesRemoteAgent(
+  step: Record<string, unknown>,
+  dag: Record<string, unknown>
+): boolean {
+  const own = [step.with, step.config].find(isPlainObject) ?? {};
+  const inherited = isPlainObject(dag.harness) ? dag.harness : {};
+  const definitions = isPlainObject(dag.harnesses) ? dag.harnesses : {};
+  const fallback = 'fallback' in own ? own.fallback : inherited.fallback;
+  const providers = [
+    trimmed(own.provider) || trimmed(inherited.provider),
+    ...(Array.isArray(fallback) ? fallback : []).map((entry) =>
+      isPlainObject(entry) ? trimmed(entry.provider) : ''
+    ),
+  ];
+  return providers.some((provider) => {
+    const definition = provider === '' ? undefined : definitions[provider];
+    return (
+      isPlainObject(definition) &&
+      REMOTE_TRANSPORTS.includes(textOf(definition.transport))
+    );
+  });
+}
+
+function isSet(value: unknown): boolean {
+  return value !== undefined && value !== null;
+}
+
+function trimmed(value: unknown): string {
+  return textOf(value).trim();
 }
 
 function setSandbox(key: StepKey, value: unknown): DagEditOp {
@@ -168,7 +324,7 @@ function setSandbox(key: StepKey, value: unknown): DagEditOp {
 
 /**
  * Where a step runs, as a choice of the form: as the DAG says, without the
- * key; on the host, by `false`; or in a sandbox of its own.
+ * key; without a sandbox, by `false`; or in a sandbox of its own.
  */
 export type SandboxChoice = 'absent' | 'false' | 'own';
 
@@ -183,8 +339,8 @@ export function choiceEdit(key: StepKey, choice: SandboxChoice): DagEditOp {
 /**
  * The edit that sets one key of the sandbox that the step describes, or
  * removes it for undefined, or null when nothing changes. A list keeps the
- * nodes of the entries that stay in place. The last key that goes leaves
- * `true`, a sandbox with the defaults.
+ * node of each entry that stays, with its comments. The last key that goes
+ * leaves `true`, a sandbox with the defaults.
  */
 export function settingEdit(
   key: StepKey,
@@ -197,13 +353,16 @@ export function settingEdit(
   }
   if (sandbox.form !== 'object') return null;
   const { object } = sandbox;
+  if (sameValue(object[setting], value)) return null;
   if (value === undefined && Object.keys(object).every((k) => k === setting)) {
-    return setting in object ? setSandbox(key, true) : null;
+    return setSandbox(key, true);
   }
-  const fields = diffFormData(object[setting], value, [SANDBOX_KEY, setting]);
-  return fields.length > 0
-    ? { kind: 'setStepFields', step: key, fields }
-    : null;
+  return {
+    kind: 'setStepField',
+    step: key,
+    path: [SANDBOX_KEY, setting],
+    value,
+  };
 }
 
 /**
