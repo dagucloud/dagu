@@ -414,12 +414,6 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 	}
 	defer func() { _ = os.RemoveAll(tempDir) }()
 
-	// Create internal backup of current binary (for restore on verify failure)
-	internalBackupPath := filepath.Join(tempDir, "dagu.prev")
-	if err := copyFile(execPath, internalBackupPath); err != nil {
-		return nil, fmt.Errorf("failed to create internal backup: %w", err)
-	}
-
 	archivePath := filepath.Join(tempDir, info.Asset.Name)
 
 	// Download archive
@@ -432,7 +426,7 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 		return nil, fmt.Errorf("download failed: %w", err)
 	}
 
-	// Install (extract + replace)
+	// Install (extract + verify + replace)
 	installResult, err := Install(ctx, InstallOptions{
 		ArchivePath:     archivePath,
 		TargetPath:      execPath,
@@ -445,20 +439,6 @@ func UpgradeWithReleaseInfo(ctx context.Context, opts Options, info *ReleaseInfo
 
 	result.WasUpgraded = installResult.Installed
 	result.BackupPath = installResult.BackupPath
-
-	// Verify the installed binary
-	if err := VerifyBinary(execPath, info.Release.TagName); err != nil {
-		// Prefer user backup when available; fall back to internal backup
-		restoreSrc := internalBackupPath
-		if result.BackupPath != "" {
-			restoreSrc = result.BackupPath
-		}
-		restoreErr := copyFile(restoreSrc, execPath)
-		if restoreErr == nil {
-			return nil, fmt.Errorf("upgrade verification failed (restored backup): %w", err)
-		}
-		return nil, fmt.Errorf("upgrade verification failed (restore also failed: %v): %w", restoreErr, err)
-	}
 
 	// Update cache with new version info
 	if store != nil {

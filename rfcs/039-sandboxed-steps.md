@@ -540,13 +540,14 @@ the command line tool that Dagu Desktop installs do not. `dagu` uses only the
 versions of its own release, checks their digests before it runs them, and
 never takes a `runsc` from `PATH`. A `dagu` binary that was installed or
 upgraded alone lacks them. A sandboxed step then fails, and it and
-`dagu sandbox check` say how to get them, in the words of the install. An
-upgrade puts the new programs in place before the new `dagu`, so an
-interrupted one leaves a `dagu` that refuses them instead of running them. A
-sandbox that runs keeps the programs of its release until it stops: on Linux,
-its owner runs a copy of them in the data directory, which no upgrade replaces
-or removes, and on a Mac, a VM starts with the files that its owner checked, or
-not at all. A Dagu process
+`dagu sandbox check` say how to get them, in the words of the install.
+`dagu upgrade` replaces nothing unless the new `dagu` runs from the folder of
+the old one and reports its release. An upgrade puts the new programs in place
+before the new `dagu`, so an interrupted one leaves a `dagu` that refuses them
+instead of running them. A sandbox that runs keeps the programs of its release
+until it stops: on Linux, its owner runs a copy of them in the data directory,
+which no upgrade replaces or removes, and on a Mac, a VM starts with the files
+that its owner checked, or not at all. A Dagu process
 whose `dagu` an upgrade replaced opens no sandbox, and its error says to
 restart Dagu. Each release offers the source code of the guest kernel and
 `mke2fs` beside its archives, as their license asks. Dagu releases an update

@@ -31,7 +31,7 @@ var installers = map[string]func(t *testing.T, release, target string) error{
 	"dagu upgrade": func(t *testing.T, release, target string) error {
 		archive := filepath.Join(t.TempDir(), "dagu_1.30.3_linux_amd64.tar.gz")
 		writeArchive(t, archive, release)
-		_, err := Install(context.Background(), InstallOptions{ArchivePath: archive, TargetPath: target})
+		_, err := Install(context.Background(), InstallOptions{ArchivePath: archive, TargetPath: target, ExpectedVersion: "v1.30.3"})
 		return err
 	},
 	"installer.sh": func(_ *testing.T, release, target string) error {
@@ -61,7 +61,7 @@ func TestInstallPrograms(t *testing.T) {
 			require.NoError(t, install(t, newRelease(t), target))
 
 			assert.Equal(t, map[string]string{
-				"dagu":                                  "-rwxr-xr-x new dagu",
+				"dagu":                                  "-rwxr-xr-x " + newDagu,
 				"dagu-sandbox":                          "drwxr-xr-x",
 				"dagu-sandbox/THIRD-PARTY-NOTICES.txt":  "-rw-r--r-- new notices",
 				"dagu-sandbox/gvisor-bin":               "drwxr-xr-x",
@@ -94,6 +94,27 @@ func TestInstallProgramsInterrupted(t *testing.T) {
 	}
 }
 
+// TestInstallRejectedBinary checks that dagu upgrade replaces nothing, neither
+// dagu nor the programs of sandboxes, and leaves no file behind, when the
+// dagu of the release fails or reports another version.
+func TestInstallRejectedBinary(t *testing.T) {
+	for name, dagu := range map[string]string{
+		"fails":         "#!/bin/sh\nexit 1\n",
+		"other version": "#!/bin/sh\necho 'dagu version 1.30.2'\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := oldInstall(t)
+			release := newRelease(t)
+			writeFiles(t, release, map[string]testFile{"dagu": {0o700, dagu}})
+			before := tree(t, filepath.Dir(target))
+
+			require.ErrorContains(t, installers["dagu upgrade"](t, release, target), "nothing replaced")
+
+			assert.Equal(t, before, tree(t, filepath.Dir(target)))
+		})
+	}
+}
+
 // testFile is a file of a test, with its mode and content.
 type testFile struct {
 	mode    os.FileMode
@@ -113,13 +134,16 @@ func oldInstall(t *testing.T) string {
 	return filepath.Join(dir, "dagu")
 }
 
+// newDagu is the dagu of the release that newRelease writes, 1.30.3.
+const newDagu = "#!/bin/sh\necho 'dagu version 1.30.3'\n"
+
 // newRelease writes the extracted archive of a release, with the modes that
 // an extraction under a strict umask gives, and returns its folder.
 func newRelease(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]testFile{
-		"dagu":                                  {0o700, "new dagu"},
+		"dagu":                                  {0o700, newDagu},
 		"dagu-sandbox/THIRD-PARTY-NOTICES.txt":  {0o600, "new notices"},
 		"dagu-sandbox/gvisor-bin/gvisor_sentry": {0o700, "new sentry"},
 		"dagu-sandbox/runsc":                    {0o700, "new runsc"},
