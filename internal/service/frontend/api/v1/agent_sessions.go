@@ -7,34 +7,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	api "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/browserhost"
+	"github.com/dagucloud/dagu/v2/internal/chatstep"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/computerhost"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/opencodehost"
 	"github.com/dagucloud/dagu/v2/internal/pathresume"
-	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 )
 
 const (
 	managedAgentOwnerStaleThreshold = 30 * time.Second
-	maxAgentSessionAPIEvents        = 1000
 	openCodeAgentProvider           = "opencode"
 )
-
-var errAgentSessionNotWaiting = errors.New("managed-agent session is not waiting for input")
 
 type agentSessionActionClass uint8
 
@@ -203,25 +200,19 @@ func (a *API) loadAgentStatus(ctx context.Context, root ir.DAGRunRef, subDAGRunI
 	return mutationRef, status, nil
 }
 
-// requireAgentRunStopped rejects agent actions on a run that is still
-// executing; resuming it would start a second execution.
-func requireAgentRunStopped(status *ir.DAGRunStatus) error {
-	if status.Status == ir.Running {
-		return &agentSessionActionError{conflict: true, message: "DAG-run is still running; try again after its running steps finish"}
-	}
-	return nil
-}
-
 // requireAgentOwnerAvailable verifies that the host that owns the agent session
-// of a step of status can resume it. ref is the run that status is stored
+// of a waiting step of status can resume it. ref is the run that status is stored
 // under: a sub DAG-run is stored under its root.
 func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName string) error {
 	node, err := agentSessionNode(status, stepName)
 	if err != nil {
 		return err
 	}
+	if node.Status != ir.NodeWaiting {
+		return nil
+	}
 	session := node.AgentSession
-	label := agentProviderLabel(session.Provider)
+	label := dagrun.AgentProviderLabel(session.Provider)
 	workerID := session.OwnerWorkerID
 	if workerID == "" || workerID == "local" {
 		switch session.Provider {
@@ -244,12 +235,12 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 				return nil
 			}
 		}
-		_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
+		a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 		return &agentSessionActionError{conflict: true, message: message}
 	}
 	message := fmt.Sprintf("The worker that owns this %s session is unavailable; the interaction remains pending", label)
 	if a.workerHeartbeatStore == nil {
-		_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
+		a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 		return &agentSessionActionError{conflict: true, message: message}
 	}
 	record, heartbeatErr := a.workerHeartbeatStore.Get(ctx, workerID)
@@ -259,7 +250,7 @@ func (a *API) requireAgentOwnerAvailable(ctx context.Context, ref ir.DAGRunRef, 
 	if heartbeatErr != nil && !errors.Is(heartbeatErr, dispatch.ErrWorkerHeartbeatNotFound) {
 		return &agentSessionActionError{conflict: true, message: "The owning worker could not be verified; the interaction remains pending"}
 	}
-	_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
+	a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 	return &agentSessionActionError{conflict: true, message: message}
 }
 
@@ -274,7 +265,7 @@ func (a *API) requireLocalBrowserSession(ctx context.Context, ref ir.DAGRunRef, 
 	if waiting {
 		return nil
 	}
-	_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
+	a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 	return &agentSessionActionError{conflict: true, message: message}
 }
 
@@ -310,7 +301,7 @@ func (a *API) requireLocalComputerSession(ctx context.Context, ref ir.DAGRunRef,
 	if waiting {
 		return nil
 	}
-	_ = a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
+	a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
 	return &agentSessionActionError{conflict: true, message: message}
 }
 
@@ -337,18 +328,6 @@ func agentSessionProvider(status *ir.DAGRunStatus, stepName string) string {
 	return node.AgentSession.Provider
 }
 
-// agentProviderLabel names a managed-agent provider in messages.
-func agentProviderLabel(provider string) string {
-	switch provider {
-	case openCodeAgentProvider:
-		return "OpenCode"
-	case "":
-		return "managed-agent"
-	default:
-		return provider
-	}
-}
-
 // agentProviderRestartable reports whether a provider's session can start
 // over in a new generation.
 func agentProviderRestartable(provider string) bool {
@@ -356,33 +335,29 @@ func agentProviderRestartable(provider string) bool {
 }
 
 // markAgentSessionUnavailable marks the agent session of a step of status,
-// which is stored under ref, unavailable because of message. A session that no
-// longer waits for input keeps its state, as after a second answer to a step
-// that finished meanwhile.
-func (a *API) markAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName, message string) error {
-	_, swapped, err := a.compareAndSwapManualStatus(ctx, ref, status, func(latest *ir.DAGRunStatus) error {
-		node, nodeErr := agentSessionNode(latest, stepName)
-		if nodeErr != nil {
-			return nodeErr
+// which is stored under ref, unavailable because of message, unless a running run
+// owns status. A session that no longer waits for input keeps its state, as after a
+// second answer to a step that finished meanwhile.
+func (a *API) markAgentSessionUnavailable(ctx context.Context, ref ir.DAGRunRef, status *ir.DAGRunStatus, stepName, message string) {
+	owner := status
+	if ref != status.DAGRun() {
+		var err error
+		if owner, err = a.dagRunMgr.GetSavedStatus(ctx, ref); err != nil {
+			return
 		}
-		if !agentSessionWaiting(node) {
-			return errAgentSessionNotWaiting
+	}
+	if status.Status == ir.Running || owner.Status == ir.Running {
+		return
+	}
+	if _, _, err := a.compareAndSwapManualStatus(ctx, ref, status, func(latest *ir.DAGRunStatus) error {
+		node, err := agentSessionNode(latest, stepName)
+		if err != nil {
+			return err
 		}
-		node.AgentSession.State = ir.AgentSessionUnavailable
-		node.AgentSession.LastError = message
-		appendAgentAPIEvent(node.AgentSession, "lifecycle", "unavailable", message)
-		return nil
-	})
-	if errors.Is(err, errAgentSessionNotWaiting) {
-		return nil
+		return dagrun.MarkAgentUnavailable(node, message, time.Now())
+	}); err != nil {
+		logger.Debug(ctx, "Agent session not marked unavailable", tag.Step(stepName), tag.Error(err))
 	}
-	if err != nil {
-		return err
-	}
-	if !swapped {
-		return errors.New("DAG-run state changed while marking the managed-agent owner unavailable")
-	}
-	return nil
 }
 
 func isAgentOwnerDispatchUnavailable(err error) bool {
@@ -394,160 +369,77 @@ func isAgentOwnerDispatchUnavailable(err error) bool {
 }
 
 func (a *API) respondAgentInteraction(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName, interactionID string, body *api.AgentInteractionResponseRequest) (api.AgentInteractionResponse, error) {
-	mutationRef, status, err := a.loadAgentStatus(ctx, root, subDAGRunID)
+	if body == nil {
+		return api.AgentInteractionResponse{}, errors.New("interaction response is required")
+	}
+	ref, status, err := a.loadAgentStatus(ctx, root, subDAGRunID)
 	if err != nil {
 		return api.AgentInteractionResponse{}, err
 	}
-	if err := requireAgentRunStopped(status); err != nil {
+	if err := a.requireAgentOwnerAvailable(ctx, ref, status, stepName); err != nil {
 		return api.AgentInteractionResponse{}, err
 	}
-	if err := a.requireAgentOwnerAvailable(ctx, mutationRef, status, stepName); err != nil {
-		return api.AgentInteractionResponse{}, err
+	target := chatstep.Target{Root: root, SubDAGRunID: subDAGRunID, Step: stepName}
+	result, err := a.chatStepService(ctx).AnswerAgent(a.withEventContext(ctx), target, dagrun.AgentAnswer{
+		InteractionID: interactionID, Decision: string(valueOf(body.Decision)), Answers: valueOf(body.Answers),
+	}, chatActor(ctx))
+	if isAgentOwnerDispatchUnavailable(err) {
+		message := fmt.Sprintf("The worker that owns this %s session is unavailable", dagrun.AgentProviderLabel(agentSessionProvider(status, stepName)))
+		a.markAgentSessionUnavailable(ctx, ref, status, stepName, message)
+		return api.AgentInteractionResponse{}, &agentSessionActionError{conflict: true, message: message + "; the response remains pending"}
 	}
-	original, err := cloneManualStatus(status)
+	a.logAgentAudit(ctx, "dag_agent_interaction_respond", target, err, "interaction_id", interactionID)
 	if err != nil {
-		return api.AgentInteractionResponse{}, err
+		return api.AgentInteractionResponse{}, chatActionError(err)
 	}
-	ctx, watch := a.watchManualResume(ctx, mutationRef, status, stepName, true)
-	defer watch.Done(ctx)
-	updated, swapped, err := a.compareAndSwapManualStatus(ctx, mutationRef, status, func(latest *ir.DAGRunStatus) error {
-		node, err := agentSessionNode(latest, stepName)
-		if err != nil {
-			return err
-		}
-		return applyAgentInteractionResponse(ctx, node, interactionID, body)
-	})
-	if err != nil {
-		return api.AgentInteractionResponse{}, err
-	}
-	if !swapped {
-		return api.AgentInteractionResponse{}, &agentSessionActionError{conflict: true, message: "DAG-run state changed before the interaction response could be stored"}
-	}
-	applied, err := cloneManualStatus(updated)
-	if err != nil {
-		return api.AgentInteractionResponse{}, err
-	}
-	resumed := rerun.CanContinue(updated)
-	if resumed {
-		if subDAGRunID == "" {
-			err = a.resumeWaitingDAGRun(ctx, root, updated)
-		} else {
-			err = a.resumeAgentSubDAGRun(ctx, root, mutationRef, applied, stepName)
-		}
-		if err != nil {
-			if rollbackErr := a.rollbackPushBack(ctx, mutationRef, applied, original); rollbackErr != nil {
-				watch.Keep()
-			}
-			if isAgentOwnerDispatchUnavailable(err) {
-				label := agentProviderLabel(agentSessionProvider(applied, stepName))
-				_ = a.markAgentSessionUnavailable(ctx, mutationRef, original, stepName, fmt.Sprintf("The worker that owns this %s session is unavailable", label))
-				return api.AgentInteractionResponse{}, &agentSessionActionError{conflict: true, message: fmt.Sprintf("The worker that owns this %s session is unavailable; the response remains pending", label)}
-			}
-			return api.AgentInteractionResponse{}, fmt.Errorf("resume managed-agent session: %w", err)
-		}
-	}
-	a.logAudit(ctx, audit.CategoryDAG, "dag_agent_interaction_respond", map[string]any{
-		"dag_name": root.Name, "dag_run_id": root.ID, "sub_dag_run_id": subDAGRunID,
-		"step": stepName, "interaction_id": interactionID,
-	})
 	return api.AgentInteractionResponse{
 		DagRunId: responseDAGRunID(root.ID, subDAGRunID), StepName: stepName, InteractionId: interactionID,
-		Resumed: resumed, SubDAGRunId: optionalAgentSubRunID(subDAGRunID),
+		Resumed: result.Resumed, SubDAGRunId: optionalAgentSubRunID(subDAGRunID),
 	}, nil
 }
 
 func (a *API) restartAgentSession(ctx context.Context, root ir.DAGRunRef, subDAGRunID, stepName string) (api.AgentSessionRestartResponse, error) {
-	mutationRef, status, err := a.loadAgentStatus(ctx, root, subDAGRunID)
+	_, status, err := a.loadAgentStatus(ctx, root, subDAGRunID)
 	if err != nil {
 		return api.AgentSessionRestartResponse{}, err
 	}
-	if err := requireAgentRunStopped(status); err != nil {
-		return api.AgentSessionRestartResponse{}, err
-	}
-	original, err := cloneManualStatus(status)
+	node, err := agentSessionNode(status, stepName)
 	if err != nil {
 		return api.AgentSessionRestartResponse{}, err
 	}
-	var watch *dagrun.WatchedResume
-	if status.Status == ir.Waiting {
-		// The scheduler resumes only a run that waits.
-		ctx, watch = a.watchManualResume(ctx, mutationRef, status, stepName, false)
-		defer watch.Done(ctx)
+	provider := node.AgentSession.Provider
+	if !agentProviderRestartable(provider) {
+		return api.AgentSessionRestartResponse{}, fmt.Errorf("%s sessions cannot be restarted", dagrun.AgentProviderLabel(provider))
 	}
-	updated, swapped, err := a.compareAndSwapManualStatus(ctx, mutationRef, status, func(latest *ir.DAGRunStatus) error {
-		node, err := agentSessionNode(latest, stepName)
-		if err != nil {
-			return err
-		}
-		if err := applyAgentSessionRestart(node); err != nil {
-			return err
-		}
-		dagrun.ReopenBlocked(latest, stepName)
-		return nil
-	})
+	generation := max(node.AgentSession.Generation, 1) + 1
+	target := chatstep.Target{Root: root, SubDAGRunID: subDAGRunID, Step: stepName}
+	result, err := a.chatStepService(ctx).RestartAgent(a.withEventContext(ctx), target, chatActor(ctx))
+	if isAgentOwnerDispatchUnavailable(err) {
+		return api.AgentSessionRestartResponse{}, &agentSessionActionError{conflict: true, message: fmt.Sprintf("No eligible worker is available to start a clean %s session", dagrun.AgentProviderLabel(provider))}
+	}
+	if err == nil {
+		generation = result.Generation
+	}
+	a.logAgentAudit(ctx, "dag_agent_session_restart", target, err, "generation", generation)
 	if err != nil {
-		return api.AgentSessionRestartResponse{}, err
+		return api.AgentSessionRestartResponse{}, chatActionError(err)
 	}
-	if !swapped {
-		return api.AgentSessionRestartResponse{}, &agentSessionActionError{conflict: true, message: "DAG-run state changed before the agent session could be restarted"}
-	}
-	applied, err := cloneManualStatus(updated)
-	if err != nil {
-		return api.AgentSessionRestartResponse{}, err
-	}
-	node, err := agentSessionNode(updated, stepName)
-	if err != nil {
-		return api.AgentSessionRestartResponse{}, err
-	}
-	if subDAGRunID == "" {
-		err = a.resumeWaitingDAGRun(ctx, root, updated)
-	} else {
-		err = a.resumeAgentSubDAGRun(ctx, root, mutationRef, applied, stepName)
-	}
-	if err != nil {
-		if rollbackErr := a.rollbackPushBack(ctx, mutationRef, applied, original); rollbackErr != nil {
-			watch.Keep()
-		}
-		if isAgentOwnerDispatchUnavailable(err) {
-			return api.AgentSessionRestartResponse{}, &agentSessionActionError{conflict: true, message: fmt.Sprintf("No eligible worker is available to start a clean %s session", agentProviderLabel(node.AgentSession.Provider))}
-		}
-		return api.AgentSessionRestartResponse{}, fmt.Errorf("restart managed-agent session: %w", err)
-	}
-	a.logAudit(ctx, audit.CategoryDAG, "dag_agent_session_restart", map[string]any{
-		"dag_name": root.Name, "dag_run_id": root.ID, "sub_dag_run_id": subDAGRunID,
-		"step": stepName, "generation": node.AgentSession.Generation,
-	})
 	return api.AgentSessionRestartResponse{
-		DagRunId: responseDAGRunID(root.ID, subDAGRunID), StepName: stepName, Generation: node.AgentSession.Generation,
-		Resumed: true, SubDAGRunId: optionalAgentSubRunID(subDAGRunID),
+		DagRunId: responseDAGRunID(root.ID, subDAGRunID), StepName: stepName, Generation: generation,
+		Resumed: result.Resumed, SubDAGRunId: optionalAgentSubRunID(subDAGRunID),
 	}, nil
 }
 
-// resumeAgentSubDAGRun resumes the sub-run of status as resumeSubDAGRun does.
-// It waits for a root that is about to wait on the sub-run. A sub-run whose
-// root has ended resumes alone, and one whose root still runs is refused: the
-// root would never take its outcome.
-func (a *API) resumeAgentSubDAGRun(ctx context.Context, rootRef, mutationRef ir.DAGRunRef, status *ir.DAGRunStatus, stepName string) error {
-	if mutationRef == rootRef {
-		root, err := a.dagRunMgr.GetSavedStatus(ctx, rootRef)
-		if err == nil {
-			root, err = pathresume.AwaitRoot(ctx, a.dagRunRepository, rootRef, root, status, manualStepSettleTimeout, manualStepSettlePollInterval)
-		}
-		if err != nil {
-			return fmt.Errorf("read root DAG-run status: %w", err)
-		}
-		if root.Status.IsTerminal() {
-			// The scheduler resumes no sub-run of such a root, so this one
-			// is not left to it when no worker is up.
-			return a.resumeSubDAGRunAlone(ctx, rootRef, status.DAGRunID)
-		}
+// logAgentAudit records action on target with the detail key, unless it failed with
+// err. A running run that has not answered in time can still apply it.
+func (a *API) logAgentAudit(ctx context.Context, action string, target chatstep.Target, err error, key string, value any) {
+	if err != nil && !errors.Is(err, chatstep.ErrPending) {
+		return
 	}
-	err := a.resumeSubDAGRun(ctx, rootRef, mutationRef, status.DAGRunID, stepName)
-	if errors.Is(err, pathresume.ErrRootNotWaiting) {
-		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict,
-			Message: "Another step of this run is still working. Try again when it finishes."}
-	}
-	return err
+	a.logAudit(ctx, audit.CategoryDAG, action, map[string]any{
+		"dag_name": target.Root.Name, "dag_run_id": target.Root.ID, "sub_dag_run_id": target.SubDAGRunID,
+		"step": target.Step, key: value,
+	})
 }
 
 func agentSessionNode(status *ir.DAGRunStatus, stepName string) (*ir.Node, error) {
@@ -563,155 +455,6 @@ func agentSessionNode(status *ir.DAGRunStatus, stepName string) (*ir.Node, error
 		return nil, &agentSessionActionError{notFound: true, message: fmt.Sprintf("step %s has no managed-agent session", stepName)}
 	}
 	return node, nil
-}
-
-// agentSessionWaiting reports whether the agent session of node waits for
-// input. A finished session whose step waits for its approval does not.
-func agentSessionWaiting(node *ir.Node) bool {
-	return node.Status == ir.NodeWaiting && node.AgentSession.State == ir.AgentSessionWaiting
-}
-
-func applyAgentInteractionResponse(ctx context.Context, node *ir.Node, interactionID string, body *api.AgentInteractionResponseRequest) error {
-	if !agentSessionWaiting(node) {
-		return errAgentSessionNotWaiting
-	}
-	for i := range node.AgentSession.Interactions {
-		interaction := &node.AgentSession.Interactions[i]
-		if interaction.ID != interactionID {
-			continue
-		}
-		if interaction.Status != ir.AgentInteractionPending {
-			return errors.New("managed-agent interaction has already been answered")
-		}
-		if err := validateAgentInteractionResponse(*interaction, body); err != nil {
-			return err
-		}
-		if body.Decision != nil {
-			interaction.Decision = string(*body.Decision)
-		}
-		if body.Answers != nil {
-			interaction.Answers = cloneAgentAnswers(*body.Answers)
-		}
-		if interaction.Decision == "reject" {
-			interaction.Status = ir.AgentInteractionRejected
-		} else {
-			interaction.Status = ir.AgentInteractionAnswered
-		}
-		interaction.RespondedAt = time.Now().UTC().Format(time.RFC3339Nano)
-		interaction.RespondedBy, interaction.RespondedByID = manualActionSubject(ctx)
-		node.Status = ir.NodeNotStarted
-		node.Error = ""
-		node.Unsettled = false
-		node.FinishedAt = "-"
-		appendAgentAPIEvent(node.AgentSession, "interaction.response", "answered", "Managed-agent interaction answered")
-		return nil
-	}
-	return &agentSessionActionError{notFound: true, message: fmt.Sprintf("interaction %s not found", interactionID)}
-}
-
-func validateAgentInteractionResponse(interaction ir.AgentInteraction, body *api.AgentInteractionResponseRequest) error {
-	if body == nil {
-		return errors.New("interaction response is required")
-	}
-	switch interaction.Kind {
-	case ir.AgentInteractionPermission:
-		if body.Decision == nil {
-			return errors.New("permission response requires a decision")
-		}
-		decision := string(*body.Decision)
-		if decision == ir.AgentDecisionSkip && interaction.Permission == ir.AgentPermissionBrowserWrite {
-			return nil
-		}
-		if decision != "once" && decision != "session" && decision != "reject" {
-			return errors.New("permission decision must be once, session, or reject")
-		}
-		if decision == "session" && len(interaction.AllowForSessionPatterns) == 0 {
-			return errors.New("OpenCode did not provide a session permission scope")
-		}
-	case ir.AgentInteractionQuestion:
-		if body.Decision != nil {
-			if string(*body.Decision) == "reject" {
-				return nil
-			}
-			return errors.New("question responses accept answers or reject")
-		}
-		if body.Answers == nil || len(*body.Answers) != len(interaction.Questions) {
-			return errors.New("question response must include one answer set per question")
-		}
-		for i, question := range interaction.Questions {
-			answers := (*body.Answers)[i]
-			if len(answers) == 0 {
-				return fmt.Errorf("question %d requires an answer", i+1)
-			}
-			if !question.Multiple && len(answers) != 1 {
-				return fmt.Errorf("question %d accepts one answer", i+1)
-			}
-			for _, answer := range answers {
-				answer = strings.TrimSpace(answer)
-				if answer == "" {
-					return fmt.Errorf("question %d contains an empty answer", i+1)
-				}
-				if !question.Custom && !agentQuestionHasOption(question, answer) {
-					return fmt.Errorf("question %d answer %q is not an offered option", i+1, answer)
-				}
-			}
-		}
-	default:
-		return errors.New("unsupported managed-agent interaction")
-	}
-	return nil
-}
-
-func agentQuestionHasOption(question ir.AgentQuestion, answer string) bool {
-	for _, option := range question.Options {
-		if option.Label == answer {
-			return true
-		}
-	}
-	return false
-}
-
-func applyAgentSessionRestart(node *ir.Node) error {
-	if node.Status != ir.NodeWaiting && !node.Status.IsDone() {
-		return errors.New("managed-agent step is still running")
-	}
-	session := node.AgentSession
-	if !agentProviderRestartable(session.Provider) {
-		return fmt.Errorf("%s sessions cannot be restarted", agentProviderLabel(session.Provider))
-	}
-	session.StartNewGeneration()
-	node.ChatMessages = nil
-	node.Status = ir.NodeNotStarted
-	node.Error = ""
-	node.Unsettled = false
-	node.FinishedAt = "-"
-	appendAgentAPIEvent(session, "lifecycle", "restarting", fmt.Sprintf("Starting a clean %s session", agentProviderLabel(session.Provider)))
-	return nil
-}
-
-func appendAgentAPIEvent(session *ir.AgentSession, eventType, status, content string) {
-	sequence := int64(1)
-	if len(session.Events) > 0 {
-		sequence = session.Events[len(session.Events)-1].Sequence + 1
-	}
-	session.Events = append(session.Events, ir.AgentSessionEvent{
-		Sequence: sequence, ID: fmt.Sprintf("dagu-%d-%d", session.Generation, sequence),
-		Type: eventType, Status: status, Content: content, Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-	})
-	if len(session.Events) > maxAgentSessionAPIEvents {
-		session.Events = append([]ir.AgentSessionEvent(nil), session.Events[len(session.Events)-maxAgentSessionAPIEvents:]...)
-	}
-}
-
-func cloneAgentAnswers(answers [][]string) [][]string {
-	cloned := make([][]string, len(answers))
-	for i := range answers {
-		cloned[i] = make([]string, len(answers[i]))
-		for j := range answers[i] {
-			cloned[i][j] = strings.TrimSpace(answers[i][j])
-		}
-	}
-	return cloned
 }
 
 func optionalAgentSubRunID(value string) *string {

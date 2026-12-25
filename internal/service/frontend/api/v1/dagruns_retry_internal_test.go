@@ -377,7 +377,7 @@ func TestResumeSubDAGRunOfRunningRoot(t *testing.T) {
 }
 
 // A session of a child resumes the root, which takes the outcome of the child.
-// It is refused while the root runs, or the root would wait for good, except
+// It is refused while the root runs on a worker, which takes no commands, except
 // that a root about to wait on the child gets a moment to. A child whose root
 // has ended resumes alone. All of it holds for a child on a worker too.
 func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
@@ -392,7 +392,6 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 	}{
 		"RootRuns":              {root: ir.Running, childEnds: time.Hour},
 		"RootOfDispatchedChild": {root: ir.Running, childEnds: time.Hour, workerID: "worker-1"},
-		"RootIsResumed":         {root: ir.Queued},
 		"RootAboutToWait":       {root: ir.Running, workerID: "worker-1", rootWaits: true, resumed: rootRun},
 		"RootHasEnded":          {root: ir.Failed, resumed: childRun},
 	} {
@@ -451,8 +450,8 @@ func TestAgentRestartInChildOfBusyRoot(t *testing.T) {
 // An answer looks up the session of a step under the run that holds the step:
 // the root, a parallel child whose sibling runs the same step, or a child of
 // a child. A session that is gone refuses the answer and is marked unavailable
-// in that run alone. The session of a worker is not looked up on this host, and
-// is gone with the worker.
+// in that run alone, unless a running run owns the status. The session of a worker
+// is not looked up on this host, and is gone with the worker.
 func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 	t.Parallel()
 	const step = "login"
@@ -493,10 +492,12 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 				// keeps reports whether this host keeps the session of ref.
 				keeps       func(ref ir.DAGRunRef) bool
 				dispatchErr error
+				rootRuns    bool
 				gone        bool
 			}{
 				{session: "Open", keeps: func(ref ir.DAGRunRef) bool { return ref == answered }},
 				{session: "Gone", keeps: func(ref ir.DAGRunRef) bool { return ref != answered }, gone: true},
+				{session: "GoneWhileRootRuns", keeps: keepsNone, rootRuns: true, gone: true},
 				{session: "OnWorker", owner: "worker-1", keeps: keepsNone},
 				{session: "OnLostWorker", owner: "worker-2", keeps: keepsNone, gone: true},
 				{session: "OnWorkerThatRefuses", owner: "worker-1", keeps: keepsNone, dispatchErr: grpcstatus.Error(codes.FailedPrecondition, "no worker"), gone: true},
@@ -520,6 +521,11 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 					nestedAttempt, err := repository.FindSubAttempt(t.Context(), root, nested.ID)
 					require.NoError(t, err)
 					rewriteStatus(t, nestedAttempt, func(status *ir.DAGRunStatus) { status.Parent = sibling })
+					if tc.rootRuns {
+						rootAttempt, err := repository.FindAttempt(t.Context(), root)
+						require.NoError(t, err)
+						rewriteStatus(t, rootAttempt, func(status *ir.DAGRunStatus) { status.Status = ir.Running })
+					}
 					cfg := &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}}
 					for _, ref := range runs {
 						if tc.keeps(ref) {
@@ -564,7 +570,7 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 						}
 						for _, ref := range runs {
 							want := ir.AgentSessionWaiting
-							if ref == answered {
+							if ref == answered && !tc.rootRuns {
 								want = ir.AgentSessionUnavailable
 							}
 							assert.Equal(t, want, sessionOf(ref).State, ref.ID)
@@ -586,20 +592,26 @@ func TestAgentAnswerFindsSessionOfRun(t *testing.T) {
 // gone on, and leaves the session as it ended.
 func TestAgentAnswerAfterSessionEnded(t *testing.T) {
 	t.Parallel()
-	for name, step := range map[string]ir.NodeStatus{"StepSucceeded": ir.NodeSucceeded, "StepWaitsForApproval": ir.NodeWaiting} {
+	for name, tc := range map[string]struct {
+		step  ir.NodeStatus
+		class agentSessionActionClass
+	}{
+		"StepSucceeded":        {ir.NodeSucceeded, agentSessionActionBadRequest},
+		"StepWaitsForApproval": {ir.NodeWaiting, agentSessionActionConflict},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newAgentResumeFixture(t, true, false)
 			sessions := computerhost.NewStore(filepath.Join(f.api.config.Paths.DataDir, computerhost.DataDirName))
 			require.NoError(t, sessions.Delete(f.subRunID, "agent"))
 			node := f.status.Nodes[0]
-			node.Status, node.AgentSession.State = step, ir.AgentSessionSucceeded
+			node.Status, node.AgentSession.State = tc.step, ir.AgentSessionSucceeded
 
 			answers := [][]string{{"yes"}}
 			_, err := f.api.respondAgentInteraction(t.Context(), f.root, f.subRunID, "agent", "ask-1", &openapiv1.AgentInteractionResponseRequest{Answers: &answers})
 
 			require.Error(t, err)
-			assert.Equal(t, agentSessionActionConflict, classifyAgentSessionAction(err))
+			assert.Equal(t, tc.class, classifyAgentSessionAction(err))
 			assert.Equal(t, ir.AgentSessionSucceeded, f.status.Nodes[0].AgentSession.State)
 		})
 	}
