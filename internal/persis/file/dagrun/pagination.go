@@ -6,7 +6,6 @@ package dagrun
 import (
 	"container/heap"
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -626,9 +625,11 @@ func listDayPathsInRange(root DataRoot, from, to persis.TimeInUTC) ([]string, er
 }
 
 // listDayPathsByMonth finds the days of a short range by listing only its
-// month directories, newest first. A missing month may be a miss that an NFS
-// client remembers for up to a minute, so the days are then found by a walk
-// from the top, as opening a directory to list it reads it afresh.
+// month directories, newest first. When a month cannot be listed, the days
+// are found by a walk from the top instead. A missing month may be a miss
+// that an NFS client remembers for up to a minute, and the walk reads each
+// directory afresh as it opens it to list it. It also skips an entry that is
+// no directory, such as a file in place of a month.
 func listDayPathsByMonth(root DataRoot, start, end time.Time) ([]string, error) {
 	first := time.Date(start.Year(), start.Month(), 1, 0, 0, 0, 0, time.UTC)
 	last := time.Date(end.Year(), end.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -636,11 +637,8 @@ func listDayPathsByMonth(root DataRoot, start, end time.Time) ([]string, error) 
 	for month := last; !month.Before(first); month = month.AddDate(0, -1, 0) {
 		monthPath := filepath.Join(root.dagRunsDir, month.Format("2006"), month.Format("01"))
 		entries, err := fileutil.ReadDir(monthPath)
-		if errors.Is(err, os.ErrNotExist) {
-			return walkDayPaths(root, start, end)
-		}
 		if err != nil {
-			return nil, fmt.Errorf("list days in %s: %w", monthPath, err)
+			return walkDayPaths(root, start, end)
 		}
 		for _, entry := range slices.Backward(entries) {
 			day := entry.Name()

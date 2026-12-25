@@ -788,7 +788,8 @@ func TestQueryStatusesResumesAnEarlierCursor(t *testing.T) {
 }
 
 // The days of a short range found by listing its months are those that a walk
-// from the top finds, also around a missing month or year.
+// from the top finds, also around a missing month, a missing year, and a file
+// in place of a month.
 func TestListDayPathsByMonthMatchesTheWalk(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(5650, 2))
@@ -800,6 +801,8 @@ func TestListDayPathsByMonthMatchesTheWalk(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(root.dagRunsDir, day.Format("2006/01/02")), 0o750))
 		}
 	}
+	// A file where the directory of December would be is no month.
+	require.NoError(t, os.WriteFile(filepath.Join(root.dagRunsDir, "2025", "12"), nil, 0o600))
 	for range 200 {
 		start := first.Add(time.Duration(rng.IntN(120*24)) * time.Hour)
 		end := start.Add(time.Duration(rng.IntN(40*24)) * time.Hour)
