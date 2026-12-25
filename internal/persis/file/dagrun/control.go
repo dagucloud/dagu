@@ -76,7 +76,7 @@ func (l controlLog) Append(cmd dagrun.Command) error {
 		return fmt.Errorf("encode command: %w", err)
 	}
 	path := l.path(cmd)
-	if err := fileutil.MkdirAll(filepath.Dir(path), 0750); err != nil {
+	if err := fileutil.MkdirAllDurable(filepath.Dir(path), 0750); err != nil {
 		return fmt.Errorf("create control log: %w", err)
 	}
 	return fileutil.WriteFileAtomic(path, data, 0600)
