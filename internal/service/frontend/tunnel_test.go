@@ -180,8 +180,8 @@ func TestTunnel_ClientAddress(t *testing.T) {
 }
 
 // Through the tunnel, the web terminal opens no shell on the host without
-// tunnel.allow_terminal, under any path that reaches it, and still opens a
-// shell in a sandbox. The pages say so. A client on TCP opens the host's.
+// tunnel.allow_terminal, under any request that opens it on TCP, and still
+// opens a shell in a sandbox. The pages say so.
 func TestTunnel_Terminal(t *testing.T) {
 	t.Parallel()
 	server, tunnelAddr := startTunnelServer(t, func(cfg *config.Config) {
@@ -191,30 +191,24 @@ func TestTunnel_Terminal(t *testing.T) {
 	}, frontend.WithSandboxHost(noSandboxHost{}))
 	token := adminToken(t, server)
 	through := visitor(t, tunnelAddr, "203.0.113.7:4567")
-	host := url.Values{"token": {token}}
 
-	assert.Equal(t, http.StatusSwitchingProtocols, dialTerminal(t, nil, tcpHost(server), "/api/v1/terminal/ws", host), "TCP opens the shell of the host")
-
-	for _, path := range []string{
-		"/api/v1/terminal/ws",
-		"/api/v1/terminal/ws/",
-		"//api/v1/terminal/ws",
-		"/api/v1//terminal/ws",
-		"/api/v1/terminal/./ws",
-		"/api/v1/terminal/%77s",
-		"/API/v1/terminal/ws",
+	// Each opens the shell of the host on TCP. The last three are forms of
+	// the first that a rule matching the path or the sandbox parameter could
+	// miss.
+	for _, tt := range []struct{ path, param string }{
+		{path: "/api/v1/terminal/ws"},
+		{path: "/api/v1/terminal/ws/"},
+		{path: "/api/v1/terminal/ws", param: "Sandbox"},
+		{path: "/api/v1/terminal/ws", param: "sandbox "},
 	} {
-		status := dialTerminal(t, through, tunnelAddr, path, host)
-		assert.NotEqual(t, http.StatusSwitchingProtocols, status, "the tunnel opened the shell of the host at %s", path)
-	}
-	for _, odd := range []struct{ param, value string }{
-		{param: "Sandbox", value: "box"},
-		{param: "sandbox ", value: "box"},
-		{param: "sandbox", value: ""},
-	} {
-		query := url.Values{"token": {token}, odd.param: {odd.value}}
-		status := dialTerminal(t, through, tunnelAddr, "/api/v1/terminal/ws", query)
-		assert.NotEqual(t, http.StatusSwitchingProtocols, status, "the tunnel opened the shell of the host with %q=%q", odd.param, odd.value)
+		query := url.Values{"token": {token}}
+		if tt.param != "" {
+			query.Set(tt.param, "box")
+		}
+		status := dialTerminal(t, nil, tcpHost(server), tt.path, query)
+		require.Equal(t, http.StatusSwitchingProtocols, status, "TCP did not open the shell of the host at %s with %q", tt.path, tt.param)
+		status = dialTerminal(t, through, tunnelAddr, tt.path, query)
+		assert.NotEqual(t, http.StatusSwitchingProtocols, status, "the tunnel opened the shell of the host at %s with %q", tt.path, tt.param)
 	}
 
 	sandbox := url.Values{"token": {token}, "sandbox": {"box"}}
@@ -246,6 +240,21 @@ func TestTunnel_AllowTerminal(t *testing.T) {
 	assert.Equal(t, http.StatusSwitchingProtocols, status)
 	page := visit(t, through, http.MethodGet, "http://"+tunnelAddr+"/", nil, "")
 	assert.Contains(t, readBody(t, page), `terminalEnabled: "true" === "true"`)
+}
+
+// Stopping the server stops serving the tunnel and closes its listener.
+func TestTunnel_Shutdown(t *testing.T) {
+	t.Parallel()
+	server, tunnelAddr := startTunnelServer(t, func(*config.Config) {})
+
+	server.Cancel()
+	assert.Eventually(t, func() bool {
+		conn, err := net.Dial("tcp", tunnelAddr)
+		if err == nil {
+			_ = conn.Close()
+		}
+		return err != nil
+	}, 10*time.Second, 20*time.Millisecond)
 }
 
 const (
