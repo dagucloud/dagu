@@ -337,9 +337,10 @@ type dagRunStatusIterator struct {
 	runDay     string
 	runEntries []os.DirEntry
 	// holdLargeDay makes Next hold back a day of largeDayRuns runs or more
-	// that it would load, and return errLargeDayHeld. A later Next lists the
-	// day again: the entries of all held days together would grow with the
-	// runs.
+	// that it would read, and return errLargeDayHeld. A day read lazily keeps
+	// its entries anyway, so it is held once its lazy read is set up. A later
+	// Next lists any other held day again: the entries of all such days
+	// together would grow with the runs.
 	holdLargeDay bool
 }
 
@@ -492,17 +493,22 @@ func (it *dagRunStatusIterator) Next(ctx context.Context) (*dagRunListItem, erro
 			continue
 		}
 		runs := countDAGRunDirs(entries)
-		if it.holdLargeDay && runs >= it.store.listTuning.largeDayRuns {
+		lazy := it.readsLazily(runs)
+		held := it.holdLargeDay && runs >= it.store.listTuning.largeDayRuns
+		if held && !lazy {
 			it.dayIndex--
 			return nil, errLargeDayHeld
 		}
-		if it.readsLazily(runs) {
+		if lazy {
 			it.day = &lazyDay{
 				path:    dayPath,
 				entries: entries,
 				pos:     len(entries),
 				runs:    runs,
 				index:   dagrunindex.NewDayIndex(dayPath, runs/it.store.listTuning.resolveShare),
+			}
+			if held {
+				return nil, errLargeDayHeld
 			}
 			continue
 		}

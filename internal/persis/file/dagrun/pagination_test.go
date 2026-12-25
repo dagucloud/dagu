@@ -831,7 +831,8 @@ func TestListDayPathsByMonthMatchesTheWalk(t *testing.T) {
 // several at a time, across DAGs and within the large day of one DAG, which
 // it holds back and loads after the others, and lists the rows and cursors
 // that reading one at a time lists. The days of some DAGs are too small for
-// an index, so several DAGs read through the status cache at once.
+// an index, so several DAGs read through the status cache at once. A list
+// that then reads the large day lazily, also held back, lists the same.
 func TestQueryStatusesReadsWhatIndexesMissAtOnce(t *testing.T) {
 	t.Parallel()
 	seed := &oracleSeed{th: setupTestRepository(t)}
@@ -872,32 +873,39 @@ func TestQueryStatusesReadsWhatIndexesMissAtOnce(t *testing.T) {
 	}
 	seed.th.Backend.listTuning.largeDayRuns = 50
 
-	query := persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Succeeded, ir.Running}, Limit: 9}
-	want := seed.expectedRuns(t, query)
-	for start := 0; ; start += query.Limit {
-		page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
-		require.NoError(t, err)
-		end := min(start+query.Limit, len(want))
-		var wantKeys, gotKeys []string
-		for _, run := range want[start:end] {
-			wantKeys = append(wantKeys, listKey(run.name, run.id, run.status, run.attemptID, run.labels))
+	requirePages := func(t *testing.T) {
+		t.Helper()
+		query := persis.DAGRunStatusQuery{Statuses: []ir.Status{ir.Succeeded, ir.Running}, Limit: 9}
+		want := seed.expectedRuns(t, query)
+		for start := 0; ; start += query.Limit {
+			page, err := seed.th.Backend.QueryStatuses(t.Context(), query)
+			require.NoError(t, err)
+			end := min(start+query.Limit, len(want))
+			var wantKeys, gotKeys []string
+			for _, run := range want[start:end] {
+				wantKeys = append(wantKeys, listKey(run.name, run.id, run.status, run.attemptID, run.labels))
+			}
+			for _, status := range page.Items {
+				gotKeys = append(gotKeys, listKey(status.Name, status.DAGRunID, status.Status, status.AttemptID, status.Labels))
+			}
+			require.Equal(t, wantKeys, gotKeys, "page from %d", start)
+			if end == len(want) {
+				require.Empty(t, page.NextCursor)
+				return
+			}
+			last := want[end-1]
+			cursor, err := encodeQueryCursor(query, dagRunListKey{
+				Timestamp: last.created.UTC(), DAGDir: dagDirName(last.name), DAGRunID: last.id,
+			})
+			require.NoError(t, err)
+			require.Equal(t, cursor, page.NextCursor, "page from %d", start)
+			query.Cursor = page.NextCursor
 		}
-		for _, status := range page.Items {
-			gotKeys = append(gotKeys, listKey(status.Name, status.DAGRunID, status.Status, status.AttemptID, status.Labels))
-		}
-		require.Equal(t, wantKeys, gotKeys, "page from %d", start)
-		if end == len(want) {
-			require.Empty(t, page.NextCursor)
-			break
-		}
-		last := want[end-1]
-		cursor, err := encodeQueryCursor(query, dagRunListKey{
-			Timestamp: last.created.UTC(), DAGDir: dagDirName(last.name), DAGRunID: last.id,
-		})
-		require.NoError(t, err)
-		require.Equal(t, cursor, page.NextCursor, "page from %d", start)
-		query.Cursor = page.NextCursor
 	}
+	requirePages(t)
+	seed.th.Backend.listTuning.minDayRuns = 50
+	seed.th.Backend.listTuning.pagesPerDay = 1
+	requirePages(t)
 }
 
 // The reads of one list call run at most listReadLimit at once in all, also
