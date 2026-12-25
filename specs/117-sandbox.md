@@ -156,7 +156,9 @@ steps:
 ### Which Steps Run in a Sandbox
 
 `sandbox` on a step is valid for a step with `run` and for `harness.run`, when
-the step runs on the host that runs the DAG.
+the step runs on the host that runs the DAG. A `run` step here is also one of
+the other forms of a command: `action: exec`, `command`, `script`, and
+`exec`.
 
 `sandbox` on a DAG is the default of these steps, lifecycle handlers and the
 steps of `foreach` included. A step's own `sandbox` replaces it whole. These
@@ -736,17 +738,31 @@ commands of the same name:
   name the worker on whose host it opens the sandbox.
 - The pages of sandboxes change the settings of no sandbox. The DAG describes
   them, and the form of a step writes the field `sandbox` of that step.
-- The form of a step offers a sandbox only to a `run` or `harness.run` step,
-  and says so for a step of another action. For the name, it suggests those
-  that the DAG uses and the named sandboxes of the namespace on the host of the
-  server, which it reads once when a person opens the list, and takes any
-  other. It writes a name that another part of the DAG describes in the string
-  form, and says where its settings are.
-- The form writes the field as a person writes it in YAML, and keeps comments,
-  references, and values that it cannot show. The field `sandbox` of the DAG
-  itself is written in YAML.
-- Where the host of the server cannot run a sandbox, the form still offers one,
-  and says that a worker that can must run the DAG.
+- The form of a step offers a sandbox to a step that
+  [can have one](#which-steps-run-in-a-sandbox), and says why another step
+  cannot. It names the sandbox of the DAG as the place of a step only where the
+  DAG makes it the default of the step, and leaves the place of a step of a
+  custom action to the action. The validation of the DAG reports the rules
+  that depend on agents or on a base config.
+- The form reads the step and the DAG as the loader does, merge keys included,
+  and leaves a value that YAML shares through an anchor, an alias, or a merge
+  key to YAML.
+- For the name, the form suggests those that the DAG uses and the named
+  sandboxes of the namespace on the host of the server. It reads these when a
+  person opens the list, or when it shows a step that describes a named
+  sandbox, for its image, and never polls them. It takes any other name. It
+  writes a name that another part of the DAG describes in the string form,
+  which takes the settings of that part, and says so before and after the
+  pick.
+- Otherwise the form writes the field as a person writes it in YAML, and keeps
+  comments, references, and values that it cannot show. An entry of a list
+  keeps its comment. The field `sandbox` of the DAG itself is written in YAML.
+- The form shows each setting as the field gives it, a default as the default
+  and an empty list as none, and no choice gives the sandbox more of the
+  network or of the host than the form shows.
+- The form offers a sandbox also where the host of the server cannot run one.
+  For a DAG of the server itself, not of a remote node, it then says that a
+  worker that can must run the DAG.
 - The REST API has what the page Sandboxes shows, and stop and delete, with the
   same rights. A request names the host of a worker by its ID, and the host of
   the server without one.
