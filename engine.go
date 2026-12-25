@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/connection"
 	iengine "github.com/dagucloud/dagu/v2/internal/engine"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -462,7 +464,8 @@ func filePersistenceFactory(ctx context.Context, cfg *config.Config) (iengine.Pe
 	// The engine records no run events, so a server that shares the data
 	// directory must not reuse what it read of the runs.
 	if err := file.MarkRunsWithoutEvents(cfg); err != nil {
-		return iengine.Persistence{}, fmt.Errorf("record runs without events: %w", err)
+		logger.Warn(ctx, "Could not record that this engine writes runs without run events; "+
+			"a server that shares its data directory may show these runs up to 5 min 30 s late", tag.Error(err))
 	}
 	dagRunRepository := file.NewDAGRunRepository(cfg, file.WithDAGRunLatestStatusToday(false))
 

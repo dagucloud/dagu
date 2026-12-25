@@ -4,6 +4,7 @@
 package file
 
 import (
+	"fmt"
 	"path/filepath"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
@@ -27,7 +28,10 @@ func MarkRunsWithoutEvents(cfg *config.Config) error {
 	if fileutil.FileExists(path) {
 		return nil
 	}
-	return fileutil.WriteFileAtomic(path, []byte(runsWithoutEventsNote), 0o600)
+	if err := fileutil.WriteFileAtomic(path, []byte(runsWithoutEventsNote), 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
 }
 
 // RunsWithoutEvents returns a function that reports whether a process

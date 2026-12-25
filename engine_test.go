@@ -4,8 +4,10 @@
 package dagu_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -93,6 +95,32 @@ func TestEngineRecordsRunsWithoutEvents(t *testing.T) {
 		require.NoError(t, engine.Close(context.Background()))
 	}()
 	require.True(t, file.RunsWithoutEvents(cfg)())
+}
+
+// An engine still starts in a data directory that it may not write, as it
+// did before, and warns that it could not leave the record.
+func TestEngineStartsWhenItCannotRecordRunsWithoutEvents(t *testing.T) {
+	home := t.TempDir()
+	dataDir := filepath.Join(home, "data")
+	// What New creates in the data directory is there already.
+	for _, dir := range []string{"dag-state", "artifacts"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dataDir, dir), 0o750))
+	}
+	require.NoError(t, os.Chmod(dataDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dataDir, 0o750) })
+	if probe, err := os.CreateTemp(dataDir, "probe"); err == nil {
+		_ = probe.Close()
+		t.Skip("the data directory stays writable, as on Windows or for root")
+	}
+
+	var logs bytes.Buffer
+	engine, err := dagu.New(t.Context(), dagu.Options{
+		HomeDir: home, DataDir: dataDir, Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	require.NoError(t, err, "New()")
+	require.NoError(t, engine.Close(context.Background()))
+	require.Contains(t, logs.String(), "level=WARN")
+	require.Contains(t, logs.String(), filepath.Join(dataDir, "runs-without-events"))
 }
 
 func TestEngineRunFileParamHelper(t *testing.T) {
