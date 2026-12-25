@@ -78,6 +78,7 @@ export type Config = {
   oidcButtonLabel: string;
   proxyEnabled: boolean;
   proxyButtonLabel: string;
+  /** Whether the web terminal opens a shell on the host of the server. */
   terminalEnabled: boolean;
   gitSyncEnabled: boolean;
   /** Whether the server's experimental_connections switch is on. */

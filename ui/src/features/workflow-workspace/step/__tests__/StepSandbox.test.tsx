@@ -19,7 +19,7 @@ vi.mock('@/contexts/AuthContext', () => ({
 }));
 vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({
-    terminalEnabled: true,
+    authMode: 'builtin',
     sandboxSupported: session.sandboxSupported,
   }),
 }));

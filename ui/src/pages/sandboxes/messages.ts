@@ -54,10 +54,8 @@ export const sandboxMessages = defineMessages({
       'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
       'The sandbox is on the host of the worker {worker}. On that host, run:',
-    'The web terminal is off. On the host of this server, run:':
-      'The web terminal is off. On the host of this server, run:',
-    'Set {setting} on the server to open the shell here.':
-      'Set {setting} on the server to open the shell here.',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:':
+      'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:',
     'Back to sandboxes': 'Back to sandboxes',
     'Not created yet': 'Not created yet',
     'Close the terminal to stop or delete the sandbox.':
@@ -108,8 +106,8 @@ export const sandboxMessages = defineMessages({
       'The hosts of some workers are missing: {reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'The web terminal opens shells on this server, not on {node}. On the host {host}, run:',
-    'The web terminal is off. On the host {host}, run:':
-      'The web terminal is off. On the host {host}, run:',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host {host}, run:':
+      'The web terminal opens only with built-in authentication, which tells people apart. On the host {host}, run:',
   },
   'zh-CN': {
     Beta: 'Beta',
@@ -159,10 +157,8 @@ export const sandboxMessages = defineMessages({
       'Web 终端只在此服务器上打开 shell，而不是在 {node} 上。请在 {node} 的主机上运行：',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
       '沙箱位于 Worker {worker} 的主机上。请在该主机上运行：',
-    'The web terminal is off. On the host of this server, run:':
-      'Web 终端已关闭。请在此服务器的主机上运行：',
-    'Set {setting} on the server to open the shell here.':
-      '在服务器上设置 {setting} 后即可在此打开 shell。',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:':
+      'Web 终端仅在使用内置认证时打开，内置认证可以区分每个人。请在此服务器的主机上运行：',
     'Back to sandboxes': '返回沙箱',
     'Not created yet': '尚未创建',
     'Close the terminal to stop or delete the sandbox.':
@@ -209,8 +205,8 @@ export const sandboxMessages = defineMessages({
       '部分 Worker 的主机未列出：{reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'Web 终端在此服务器上打开 shell，而不是在 {node} 上。请在主机 {host} 上运行：',
-    'The web terminal is off. On the host {host}, run:':
-      'Web 终端已关闭。请在主机 {host} 上运行：',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host {host}, run:':
+      'Web 终端仅在使用内置认证时打开，内置认证可以区分每个人。请在主机 {host} 上运行：',
   },
   ja: {
     Beta: 'ベータ',
@@ -264,10 +260,8 @@ export const sandboxMessages = defineMessages({
       'Web ターミナルは {node} ではなく、このサーバーでシェルを開きます。{node} のホストで次を実行してください：',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
       'サンドボックスはワーカー {worker} のホストにあります。そのホストで次を実行してください：',
-    'The web terminal is off. On the host of this server, run:':
-      'Web ターミナルはオフです。このサーバーのホストで次を実行してください：',
-    'Set {setting} on the server to open the shell here.':
-      'ここでシェルを開くには、サーバーで {setting} を設定してください。',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:':
+      'Web ターミナルは、利用者を区別できる組み込み認証でのみ開きます。このサーバーのホストで次を実行してください：',
     'Back to sandboxes': 'サンドボックス一覧に戻る',
     'Not created yet': '未作成',
     'Close the terminal to stop or delete the sandbox.':
@@ -319,8 +313,8 @@ export const sandboxMessages = defineMessages({
       '一部のワーカーのホストが表示されていません：{reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'Web ターミナルは {node} ではなく、このサーバーでシェルを開きます。ホスト {host} で次を実行してください：',
-    'The web terminal is off. On the host {host}, run:':
-      'Web ターミナルはオフです。ホスト {host} で次を実行してください：',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host {host}, run:':
+      'Web ターミナルは、利用者を区別できる組み込み認証でのみ開きます。ホスト {host} で次を実行してください：',
   },
   de: {
     Beta: 'Beta',
@@ -374,10 +368,8 @@ export const sandboxMessages = defineMessages({
       'Das Web-Terminal öffnet Shells auf diesem Server, nicht auf {node}. Führen Sie auf dem Host von {node} aus:',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
       'Die Sandbox liegt auf dem Host des Workers {worker}. Führen Sie auf diesem Host aus:',
-    'The web terminal is off. On the host of this server, run:':
-      'Das Web-Terminal ist aus. Führen Sie auf dem Host dieses Servers aus:',
-    'Set {setting} on the server to open the shell here.':
-      'Setzen Sie {setting} auf dem Server, um die Shell hier zu öffnen.',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:':
+      'Das Web-Terminal öffnet sich nur mit der integrierten Authentifizierung, die Personen unterscheidet. Führen Sie auf dem Host dieses Servers aus:',
     'Back to sandboxes': 'Zurück zu den Sandboxes',
     'Not created yet': 'Noch nicht erstellt',
     'Close the terminal to stop or delete the sandbox.':
@@ -429,8 +421,8 @@ export const sandboxMessages = defineMessages({
       'Die Hosts einiger Worker fehlen: {reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'Das Web-Terminal öffnet Shells auf diesem Server, nicht auf {node}. Führen Sie auf dem Host {host} aus:',
-    'The web terminal is off. On the host {host}, run:':
-      'Das Web-Terminal ist aus. Führen Sie auf dem Host {host} aus:',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host {host}, run:':
+      'Das Web-Terminal öffnet sich nur mit der integrierten Authentifizierung, die Personen unterscheidet. Führen Sie auf dem Host {host} aus:',
   },
   fr: {
     Beta: 'Bêta',
@@ -483,10 +475,8 @@ export const sandboxMessages = defineMessages({
       'Le terminal web ouvre des shells sur ce serveur, pas sur {node}. Sur l’hôte de {node}, exécutez\u00a0:',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
       'Le bac à sable se trouve sur l’hôte du Worker {worker}. Sur cet hôte, exécutez\u00a0:',
-    'The web terminal is off. On the host of this server, run:':
-      'Le terminal web est désactivé. Sur l’hôte de ce serveur, exécutez\u00a0:',
-    'Set {setting} on the server to open the shell here.':
-      'Définissez {setting} sur le serveur pour ouvrir le shell ici.',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host of this server, run:':
+      'Le terminal web ne s’ouvre qu’avec l’authentification intégrée, qui distingue les personnes. Sur l’hôte de ce serveur, exécutez\u00a0:',
     'Back to sandboxes': 'Retour aux bacs à sable',
     'Not created yet': 'Pas encore créé',
     'Close the terminal to stop or delete the sandbox.':
@@ -537,7 +527,7 @@ export const sandboxMessages = defineMessages({
       'Les hôtes de certains Workers manquent\u00a0: {reason}',
     'The web terminal opens shells on this server, not on {node}. On the host {host}, run:':
       'Le terminal web ouvre des shells sur ce serveur, pas sur {node}. Sur l’hôte {host}, exécutez\u00a0:',
-    'The web terminal is off. On the host {host}, run:':
-      'Le terminal web est désactivé. Sur l’hôte {host}, exécutez\u00a0:',
+    'The web terminal opens only with built-in authentication, which tells people apart. On the host {host}, run:':
+      'Le terminal web ne s’ouvre qu’avec l’authentification intégrée, qui distingue les personnes. Sur l’hôte {host}, exécutez\u00a0:',
   },
 });
