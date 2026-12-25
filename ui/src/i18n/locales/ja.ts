@@ -1970,24 +1970,19 @@ export const baseJapanese = {
   'Retry loading more': 'さらに読み込むのを再試行',
   'Retry queue': '再試行キュー',
   'Retry request accepted': '再試行リクエストが承認されました',
-  'Blocked steps can start once their dependencies are satisfied.':
-    '依存条件が満たされると、ブロックされたステップを開始できます。',
-  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
-    '実行中は失敗したステップのみ再試行できます。前提条件は引き続き適用されます。外部への影響は取り消されません。',
-  'Retry not confirmed. Check the run before trying again.':
-    '再試行を確認できませんでした。もう一度試す前に実行を確認してください。',
+  'Only a failed step can be retried while its run is running.':
+    '実行中は失敗したステップのみ再試行できます。',
+  'This server runs an older version of Dagu, so the step can be retried once the run ends.':
+    'このサーバーは古いバージョンの Dagu を実行しているため、ステップは実行の終了後に再試行できます。',
+  'The steps that this failure blocked run after it.':
+    'この失敗でブロックされたステップは、その後に実行されます。',
   'This retry is no longer available. Close this dialog and check the run.':
     'この再試行は利用できなくなりました。このダイアログを閉じて実行を確認してください。',
-  'Step retry accepted': 'ステップの再試行が受け付けられました',
   'Retry scope': '再試行範囲',
   'Retry selected': '選択項目を再試行',
   'Retry step': 'ステップを再試行',
   'Retry: {step}': '再試行: {step}',
   'Retry this step?': 'このステップを再試行しますか？',
-  'Retry unavailable while the DAG run is running.':
-    'DAG 実行が実行中のため再試行できません。',
-  'Retry unavailable while the root DAG run is running.':
-    '最上位の DAG 実行が実行中のため再試行できません。',
   'Retrying...': '再試行中...',
   'Reuse previous output': '前回の出力を再利用',
   Revert: '元に戻す',

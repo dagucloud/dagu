@@ -2653,37 +2653,33 @@ steps:
 	require.Equal(t, "alice", status.TriggerActor)
 }
 
-func TestAttemptRetryAfterCompletion(t *testing.T) {
+// A request that names a failure which is no longer the result of its step
+// starts nothing, also once the run has ended.
+func TestRetryDAGRunRefusesStaleFailure(t *testing.T) {
+	t.Parallel()
 	server := test.SetupServer(t)
 	dag := server.DAG(t, `
-name: retry_attempt
+name: stale_failure_dag
 steps:
   - name: main
     run: echo hi
 `)
-	for _, run := range []string{"finished", "no-socket", "disabled", "wrong-attempt"} {
-		state := ir.Running
-		if run == "finished" {
-			state = ir.Failed
-		}
-		ref := seedLatestDAGRunStatus(t, server, dag.DAG, run, state, seedDAGRunStatusOptions{retryDisabled: run == "disabled"})
-		attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
-		require.NoError(t, err)
-		id := attempt.ID()
-		if run == "wrong-attempt" {
-			id = "stale"
-		}
-		server.Client().Post("/api/v1/dag-runs/retry_attempt/"+run+"/attempts/"+id+"/retry", api.RetryAttemptJSONRequestBody{
-			StepName: "main", FailureId: "stale",
-		}).ExpectStatus(http.StatusConflict).Send(t)
-		after, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
-		require.NoError(t, err)
-		require.Equal(t, attempt.ID(), after.ID())
-	}
-	server.Config.Server.Permissions[config.PermissionRunDAGs] = false
-	server.Client().Post("/api/v1/dag-runs/retry_attempt/no-socket/attempts/attempt/retry", api.RetryAttemptJSONRequestBody{
-		StepName: "main", FailureId: "stale",
-	}).ExpectStatus(http.StatusForbidden).Send(t)
+	ref := seedLatestDAGRunStatus(t, server, dag.DAG, "ended", ir.Failed, seedDAGRunStatusOptions{})
+	attempt, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
+	require.NoError(t, err)
+
+	step, stale := "main", "stale"
+	path := "/api/v1/dag-runs/" + ref.Name + "/" + ref.ID + "/retry"
+	server.Client().Post(path, api.RetryDAGRunJSONRequestBody{
+		DagRunId: ref.ID, StepName: &step, FailureId: &stale,
+	}).ExpectStatus(http.StatusConflict).Send(t)
+	server.Client().Post(path, api.RetryDAGRunJSONRequestBody{
+		DagRunId: ref.ID, FailureId: &stale,
+	}).ExpectStatus(http.StatusBadRequest).Send(t)
+
+	after, err := server.DAGRunRepository.FindAttempt(server.Context, ref)
+	require.NoError(t, err)
+	require.Equal(t, attempt.ID(), after.ID())
 }
 
 func TestRetryDAGRunRefusesRetryDisabledRun(t *testing.T) {

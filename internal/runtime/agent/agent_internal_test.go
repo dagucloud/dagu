@@ -36,7 +36,6 @@ func TestAttemptStopBeforeCleanup(t *testing.T) {
 	a.requestStop(t.Context(), syscall.SIGTERM, true)
 	require.ErrorIs(t, startup.Err(), context.Canceled)
 	require.Equal(t, ir.Aborted, r.Status(t.Context(), p))
-	require.Nil(t, a.runningAttemptLocked())
 }
 
 func TestMailerConfigFromSMTP(t *testing.T) {

@@ -1150,7 +1150,9 @@ describe('NodeStatusTableRow', () => {
         screen.getByRole('menuitem', { name: 'Retry step' })
       ).toHaveAttribute('data-disabled');
       expect(
-        screen.getByText('Retry unavailable while the root DAG run is running.')
+        screen.getByText(
+          'Only a failed step can be retried while its run is running.'
+        )
       ).toBeVisible();
     }
   );

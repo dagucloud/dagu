@@ -57,6 +57,11 @@ type NodeState struct {
 	FinishedAt time.Time
 	// RetryCount is the number of retries happened based on the retry policy.
 	RetryCount int
+	// Epoch is the number of the node's execution in the attempt once the node
+	// ran again on request, and 0 before.
+	Epoch int
+	// RetryQueued reports that the failed node waits to run again.
+	RetryQueued bool
 	// RetriedAt is the time when the node was retried last time.
 	RetriedAt time.Time
 	// DoneCount is the number of times the node was executed.
@@ -1006,6 +1011,12 @@ func (d *Data) endConversation(at time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.inner.State.Chat = &ir.NodeChat{EndedAt: stringutil.FormatTime(at)}
+}
+
+func (d *Data) setEpoch(epoch int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.inner.State.Epoch = epoch
 }
 
 func (d *Data) MarkError(err error) {

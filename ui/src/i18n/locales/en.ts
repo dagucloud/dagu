@@ -1949,24 +1949,19 @@ export const baseEnglish = {
   'Retry loading more': 'Retry loading more',
   'Retry queue': 'Retry queue',
   'Retry request accepted': 'Retry request accepted',
-  'Blocked steps can start once their dependencies are satisfied.':
-    'Blocked steps can start once their dependencies are satisfied.',
-  'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.':
-    'Only the failed step can be retried while the run is active. Preconditions still apply. External side effects are not rolled back.',
-  'Retry not confirmed. Check the run before trying again.':
-    'Retry not confirmed. Check the run before trying again.',
+  'Only a failed step can be retried while its run is running.':
+    'Only a failed step can be retried while its run is running.',
+  'This server runs an older version of Dagu, so the step can be retried once the run ends.':
+    'This server runs an older version of Dagu, so the step can be retried once the run ends.',
+  'The steps that this failure blocked run after it.':
+    'The steps that this failure blocked run after it.',
   'This retry is no longer available. Close this dialog and check the run.':
     'This retry is no longer available. Close this dialog and check the run.',
-  'Step retry accepted': 'Step retry accepted',
   'Retry scope': 'Retry scope',
   'Retry selected': 'Retry selected',
   'Retry step': 'Retry step',
   'Retry: {step}': 'Retry: {step}',
   'Retry this step?': 'Retry this step?',
-  'Retry unavailable while the DAG run is running.':
-    'Retry unavailable while the DAG run is running.',
-  'Retry unavailable while the root DAG run is running.':
-    'Retry unavailable while the root DAG run is running.',
   'Retrying...': 'Retrying...',
   'Reuse previous output': 'Reuse previous output',
   Revert: 'Revert',

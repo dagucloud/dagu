@@ -452,6 +452,24 @@ type CommandAnswer struct {
 	Verdict CommandVerdict `json:"verdict"`
 	// Reason tells why the command was refused.
 	Reason string `json:"reason,omitempty"`
+	// Blocker names the later step that used the result which the command
+	// would replace.
+	Blocker string `json:"blocker,omitempty"`
+}
+
+// FailureID names the failure of a step: its execution epoch in the attempt
+// attemptID. A step that runs again gets another one.
+func FailureID(attemptID string, epoch int) string {
+	return fmt.Sprintf("%s.%d", attemptID, max(epoch, 1))
+}
+
+// FailureID returns the name of the failure of node, a step of the run, or ""
+// when the step has not failed.
+func (st *DAGRunStatus) FailureID(node *Node) string {
+	if node.Status != NodeFailed {
+		return ""
+	}
+	return FailureID(st.AttemptID, node.Epoch)
 }
 
 // NodeListRecord is what the steps with nodes of a narrowed run did with its

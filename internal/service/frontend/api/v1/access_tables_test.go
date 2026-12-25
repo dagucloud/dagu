@@ -60,7 +60,7 @@ const anyQuery = "?name=demo&path=demo&session=demo&version=1"
 // the seeded run, so a retry starts nothing.
 func requestBody(operation *openapi3.Operation) string {
 	values := map[string]any{
-		"content": "demo", "failureId": "demo", "files": []any{map[string]any{"path": "demo", "content": "demo"}},
+		"content": "demo", "files": []any{map[string]any{"path": "demo", "content": "demo"}},
 		"intervalDays": 1, "name": "demo", "names": []string{"demo"}, "paths": []string{"demo"}, "provider": "google",
 		"spec": "demo", "stepName": "none", "steps": []string{"none"},
 	}
