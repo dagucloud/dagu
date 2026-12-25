@@ -132,8 +132,8 @@ steps:
 		return err == nil && replaced.InstanceID != first.InstanceID
 	}, 20*time.Second, 50*time.Millisecond)
 	for _, id := range []string{late, beside} {
-		require.Contains(t, answer(id, http.StatusConflict), "is gone")
-		require.Contains(t, post(id, "agent-session/restart", nil, http.StatusConflict), "is gone")
+		require.Contains(t, answer(id, http.StatusConflict), "cannot reach the agent session")
+		require.Contains(t, post(id, "agent-session/restart", nil, http.StatusConflict), "cannot reach the agent session")
 		require.Equal(t, api.AgentSessionStateWaiting, session(id).State)
 	}
 	run.await(t, ir.NodeRunning, "long", "mixed")

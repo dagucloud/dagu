@@ -77,6 +77,7 @@ type Runner struct {
 	onFailure        *ir.Step
 	onAbort          *ir.Step
 	dagRunID         string
+	workerID         string
 	messagesHandler  ChatMessagesHandler
 	stepExecutor     *StepExecutor
 	onWait           *ir.Step
@@ -106,7 +107,7 @@ type Runner struct {
 	changeChild      func(ctx context.Context, cmd dagrun.Command) (goesOn bool, reason string, err error)
 	decide           func(cmd dagrun.Command, nodes []NodeData) (map[string]NodeState, error)
 	commands         chan commandRequest
-	callChecks       map[string]*callCheck // by command ID
+	commandChecks    map[string]*commandCheck // by command ID
 
 	canceled      int32
 	failed        int32
@@ -117,9 +118,9 @@ type Runner struct {
 	answers       []ir.CommandAnswer
 	preconditions []ir.ConditionResult
 	// preconditionCancel interrupts the running DAG-level precondition check, and
-	// the checks of calls once the steps run.
+	// the checks for commands once the steps run.
 	preconditionCancel context.CancelFunc
-	callCheckCtx       context.Context // nil before the steps run
+	commandCheckCtx    context.Context // nil before the steps run
 	forceCancel        context.CancelFunc
 	forcedStop         bool
 	stepsDone          chan struct{}
@@ -163,6 +164,7 @@ func New(cfg *Config) *Runner {
 		onFailure:            cfg.OnFailure,
 		onAbort:              cfg.OnAbort,
 		dagRunID:             cfg.DAGRunID,
+		workerID:             cfg.WorkerID,
 		messagesHandler:      cfg.MessagesHandler,
 		stepExecutor:         &StepExecutor{override: cfg.ExecutorOverride},
 		conditions:           cfg.ConditionOverride,
@@ -185,7 +187,7 @@ func New(cfg *Config) *Runner {
 		changeChild:          cfg.ChangeChild,
 		decide:               cfg.Decide,
 		commands:             make(chan commandRequest),
-		callChecks:           make(map[string]*callCheck),
+		commandChecks:        make(map[string]*commandCheck),
 	}
 }
 
@@ -204,6 +206,7 @@ type Config struct {
 	OnFailure            *ir.Step
 	OnAbort              *ir.Step
 	DAGRunID             string
+	WorkerID             string // The worker that runs the run, if one does
 	MessagesHandler      ChatMessagesHandler
 	OnWait               *ir.Step
 	ForcedStatus         *ir.Status
@@ -356,14 +359,14 @@ func (r *Runner) Run(ctx context.Context, plan *Plan, progressCh chan ProgressUp
 	}
 
 	stepsDone := make(chan struct{})
-	callCheckCtx, stopCallChecks := r.watchPreconditionStop(executionCtx)
+	commandCheckCtx, stopCommandChecks := r.watchPreconditionStop(executionCtx)
 	r.mu.Lock()
 	r.stepsDone = stepsDone
-	r.callCheckCtx = callCheckCtx
+	r.commandCheckCtx = commandCheckCtx
 	r.mu.Unlock()
 	func() {
 		defer close(stepsDone)
-		defer stopCallChecks()
+		defer stopCommandChecks()
 		if rCtx.DAG.IsAgent() {
 			r.runAgentLoop(executionCtx, plan, progressCh)
 		} else {

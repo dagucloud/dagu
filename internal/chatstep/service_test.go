@@ -354,8 +354,8 @@ func TestHoldWaitingOnWorker(t *testing.T) {
 	}
 }
 
-// A message goes to a run that runs on a worker, also to a sub DAG-run, and an older
-// worker refuses it. The restart of an agent session, which is on that worker, does not.
+// A message and the restart of an agent session go to a run that runs on a worker, also
+// to a sub DAG-run. An older worker refuses them.
 func TestRunningOnWorker(t *testing.T) {
 	t.Parallel()
 	send := func(f *fixture, target chatstep.Target) error {
@@ -363,29 +363,30 @@ func TestRunningOnWorker(t *testing.T) {
 		return err
 	}
 	restart := func(f *fixture, target chatstep.Target) error {
-		_, err := f.service.RestartAgent(t.Context(), target, "", alice)
+		_, err := f.service.RestartAgent(t.Context(), target, alice)
 		return err
 	}
 	for name, tc := range map[string]struct {
 		inChild bool
 		act     func(*fixture, chatstep.Target) error
-		rings   bool
 	}{
-		"Message":        {act: send, rings: true},
+		"Message":        {act: send},
 		"Restart":        {act: restart},
-		"MessageInChild": {act: send, inChild: true, rings: true},
+		"MessageInChild": {act: send, inChild: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			target := chatstep.Target{Root: rootRef, Step: planStep}
+			nodes := chatNodes(nil)
+			nodes[0].AgentSession = &ir.AgentSession{Provider: "opencode"}
 			if tc.inChild {
-				_, child := f.writeWaitingChild(t, chatNodes(nil))
+				_, child := f.writeWaitingChild(t, nodes)
 				child.Status, child.WorkerID = ir.Running, "worker-1"
 				f.write(t, childRef, rootRef, child)
 				target.SubDAGRunID = childRef.ID
 			} else {
-				status := f.writeRun(t, rootRef, ir.DAGRunRef{}, chatNodes(nil))
+				status := f.writeRun(t, rootRef, ir.DAGRunRef{}, nodes)
 				status.Status, status.WorkerID = ir.Running, "worker-1"
 				f.write(t, rootRef, ir.DAGRunRef{}, status)
 			}
@@ -393,14 +394,13 @@ func TestRunningOnWorker(t *testing.T) {
 			f.service.Owner = owner
 
 			require.ErrorIs(t, tc.act(f, target), chatstep.ErrConflict)
-			assert.Equal(t, tc.rings, owner.rings > 0)
+			assert.Positive(t, owner.rings)
 		})
 	}
 }
 
 // The root run on a worker changes its waiting child run, unless its coordinator is an
-// older one. The restart of an agent session waits for the root run, since the child
-// run could continue where the session is not.
+// older one.
 func TestWaitingChildOnWorker(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -418,10 +418,7 @@ func TestWaitingChildOnWorker(t *testing.T) {
 	})
 	target := chatstep.Target{Root: rootRef, SubDAGRunID: childRef.ID, Step: planStep}
 
-	_, err := f.service.RestartAgent(t.Context(), target, "", alice)
-	require.ErrorContains(t, err, "agent session can continue only once the root run waits too")
-	assert.Zero(t, rings)
-	_, err = f.service.Send(t.Context(), target, "Ship it.", alice)
+	_, err := f.service.Send(t.Context(), target, "Ship it.", alice)
 	require.ErrorContains(t, err, "older version")
 	target.Step = nextStep
 	_, err = f.service.SetHold(t.Context(), target, true, alice)
