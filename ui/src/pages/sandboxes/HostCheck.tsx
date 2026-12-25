@@ -15,16 +15,19 @@ type SandboxHostNeed = components['schemas']['SandboxHostNeed'];
 /**
  * The answer of the check of a host: what the host lacks to run a sandbox,
  * with the commands that add it, or the error of the check. Nothing while
- * the host can run one. host, set where the page shows more than one host,
- * names the host.
+ * the host can run one. unsupported tells a host where Dagu never starts a
+ * sandbox, whatever it adds. host, set where the page shows more than one
+ * host, names the host.
  */
 export function HostCheck({
   missing,
+  unsupported,
   error,
   onRetry,
   host,
 }: {
   missing: SandboxHostNeed[];
+  unsupported: boolean;
   error: unknown;
   onRetry: () => void;
   host?: SandboxHost;
@@ -37,22 +40,31 @@ export function HostCheck({
     );
   }
   if (missing.length === 0) return null;
-  return <MissingNeeds missing={missing} host={host} />;
+  return (
+    <MissingNeeds missing={missing} unsupported={unsupported} host={host} />
+  );
 }
 
-/** What the host lacks to run a sandbox, with the commands that add it. */
+/**
+ * What the host lacks to run a sandbox, with the commands that add it. On a
+ * host where Dagu never starts one, nothing that it adds helps.
+ */
 function MissingNeeds({
   missing,
+  unsupported,
   host,
 }: {
   missing: SandboxHostNeed[];
+  unsupported: boolean;
   host?: SandboxHost;
 }): React.ReactElement {
   const { ts } = useI18n();
   let effect = ts(
     'Each sandboxed step fails here until the host has what is missing.'
   );
-  if (host && !host.server) {
+  if (unsupported) {
+    effect = ts('Each sandboxed step fails here.');
+  } else if (host && !host.server) {
     effect = ts(
       'Its workers take no sandboxed step until it has what is missing.'
     );

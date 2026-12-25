@@ -8,7 +8,6 @@ package sandboxstep
 import (
 	"context"
 	"io"
-	goruntime "runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 // A sandboxed step fails before its command on a system that runs no
@@ -29,5 +29,7 @@ func TestOpenRefusesHost(t *testing.T) {
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
 
 	_, err := Open(ctx, io.Discard)
-	require.EqualError(t, err, "sandboxes do not run on "+goruntime.GOOS+"; they run on Linux and on macOS")
+	var hostErr *sandbox.HostError
+	require.ErrorAs(t, err, &hostErr)
+	require.True(t, hostErr.Unsupported, err.Error())
 }

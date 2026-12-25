@@ -46,9 +46,14 @@ var (
 // command: those that would end it on the host.
 var shellSignals = []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}
 
+// sandboxCheckShort is what dagu sandbox check does.
+const sandboxCheckShort = "Say whether this host can run sandboxes"
+
 // Sandbox returns the command group that checks this host for sandboxes,
 // and lists, opens, stops, and deletes its named sandboxes (Spec 117,
-// "Commands").
+// "Commands"). Where this dagu never starts a sandbox, as on Windows, the
+// group offers check alone, which says why. The other commands are left out
+// of the help there, and still answer as on any host.
 func Sandbox() *cobra.Command {
 	cmd := NewCommand(&cobra.Command{
 		Use:   "sandbox",
@@ -57,7 +62,15 @@ func Sandbox() *cobra.Command {
 	}, nil, func(ctx *Context, _ []string) error {
 		return ctx.Command.Help()
 	})
-	cmd.AddCommand(sandboxCheckCommand(), sandboxLsCommand(), sandboxShellCommand(), sandboxStopCommand(), sandboxRmCommand())
+	manage := []*cobra.Command{sandboxLsCommand(), sandboxShellCommand(), sandboxStopCommand(), sandboxRmCommand()}
+	if owner.Unsupported() != nil {
+		cmd.Short = sandboxCheckShort
+		for _, c := range manage {
+			c.Hidden = true
+		}
+	}
+	cmd.AddCommand(sandboxCheckCommand())
+	cmd.AddCommand(manage...)
 	return cmd
 }
 
@@ -168,7 +181,7 @@ func namespaceIDs(ctx context.Context, registry namespace.Registry) (map[string]
 func sandboxCheckCommand() *cobra.Command {
 	return NewCommand(&cobra.Command{
 		Use:   "check",
-		Short: "Say whether this host can run sandboxes",
+		Short: sandboxCheckShort,
 		Long: `Say whether this host can run sandboxes. If it cannot, list what it lacks,
 with the commands that add it, and exit with 1.`,
 		Args: cobra.NoArgs,

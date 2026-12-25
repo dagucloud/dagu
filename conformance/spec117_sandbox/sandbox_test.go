@@ -219,11 +219,14 @@ func unfitHost() string {
 	case upgrade.RunningInContainer():
 		return inContainer
 	case goruntime.GOOS == "windows":
-		return "sandboxes do not run on windows"
+		return unsupportedSystem
 	default:
 		return "this host cannot start a sandbox:"
 	}
 }
+
+// unsupportedSystem is part of what a host says on which no sandbox runs.
+const unsupportedSystem = "Sandboxes do not run on this operating system."
 
 // dagu dry does not look up the commands of sandboxed run steps, nor the CLI
 // of sandboxed harness.run steps, on this host.

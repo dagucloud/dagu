@@ -34,14 +34,23 @@ func OwnerAttr() *syscall.SysProcAttr {
 	}
 }
 
+// Unsupported returns a *sandbox.HostError when gVisor does not run on the
+// CPU architecture of this host, or nil.
+func Unsupported() error {
+	if _, err := GVisorFiles(runtime.GOARCH); err != nil {
+		return &sandbox.HostError{Missing: []sandbox.Need{{What: err.Error(), Fix: "Run the sandboxed steps on a host with amd64 or arm64."}}, Unsupported: true}
+	}
+	return nil
+}
+
 // Check returns a *sandbox.HostError that lists what this host lacks to
 // start a sandbox with the programs p, run by the executable exe, or nil.
 // fix says how to get the programs when they fail. An owner runs its copy
 // of them from the folder runFrom. Check runs runsc only once it verified
 // the programs.
 func Check(p Programs, exe, fix, runFrom string) error {
-	if _, err := GVisorFiles(runtime.GOARCH); err != nil {
-		return &sandbox.HostError{Missing: []sandbox.Need{{What: err.Error(), Fix: "Run the sandboxed steps on a host with amd64 or arm64."}}}
+	if err := Unsupported(); err != nil {
+		return err
 	}
 	var missing []sandbox.Need
 	verifyErr := p.Verify()

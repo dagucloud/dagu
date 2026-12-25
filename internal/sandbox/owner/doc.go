@@ -47,7 +47,8 @@
 //	err = owner.EndRun(ctx, host, ns, run, attempt)    // the run ends
 //
 // Check says what the host lacks to start a sandbox, for "dagu sandbox
-// check".
+// check". Unsupported tells, without that check, whether this dagu never
+// starts one on this host, where "dagu sandbox" offers only check.
 //
 // # Use by the commands
 //

@@ -27,6 +27,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/upgrade"
 )
 
 // OwnerCommand is the hidden command of dagu that runs Serve.
@@ -396,6 +397,18 @@ func Check(host Host) error {
 		return err
 	}
 	return k.check()
+}
+
+// Unsupported returns a *sandbox.HostError when this dagu never starts a
+// sandbox on this host, whatever the host adds: in a container (Spec 117,
+// "Hosts"), and on a system or CPU without sandboxes, as on Windows.
+// Otherwise it returns nil. Unlike Check, it starts no program and reads no
+// file, and only looks for the marks of a container.
+func Unsupported() error {
+	if upgrade.RunningInContainer() {
+		return errInContainer
+	}
+	return unsupported()
 }
 
 // settingsOf returns the settings of sb, and checks them.

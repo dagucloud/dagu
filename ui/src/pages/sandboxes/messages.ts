@@ -22,6 +22,7 @@ export const sandboxMessages = defineMessages({
     'This host cannot run a sandbox': 'This host cannot run a sandbox',
     'Each sandboxed step fails here until the host has what is missing.':
       'Each sandboxed step fails here until the host has what is missing.',
+    'Each sandboxed step fails here.': 'Each sandboxed step fails here.',
     'Copy the commands': 'Copy the commands',
     'No sandboxes yet': 'No sandboxes yet',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':
@@ -125,6 +126,7 @@ export const sandboxMessages = defineMessages({
     'This host cannot run a sandbox': '此主机无法运行沙箱',
     'Each sandboxed step fails here until the host has what is missing.':
       '在主机补齐缺少的内容之前，这里的每个沙箱步骤都会失败。',
+    'Each sandboxed step fails here.': '这里的每个沙箱步骤都会失败。',
     'Copy the commands': '复制命令',
     'No sandboxes yet': '还没有沙箱',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':
@@ -226,6 +228,8 @@ export const sandboxMessages = defineMessages({
       'このホストではサンドボックスを実行できません',
     'Each sandboxed step fails here until the host has what is missing.':
       '不足しているものをホストに追加するまで、サンドボックスを使うステップはここですべて失敗します。',
+    'Each sandboxed step fails here.':
+      'サンドボックスを使うステップはここですべて失敗します。',
     'Copy the commands': 'コマンドをコピー',
     'No sandboxes yet': 'サンドボックスはまだありません',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':
@@ -333,6 +337,8 @@ export const sandboxMessages = defineMessages({
       'Dieser Host kann keine Sandbox ausführen',
     'Each sandboxed step fails here until the host has what is missing.':
       'Jeder Schritt mit Sandbox schlägt hier fehl, bis der Host hat, was fehlt.',
+    'Each sandboxed step fails here.':
+      'Jeder Schritt mit Sandbox schlägt hier fehl.',
     'Copy the commands': 'Befehle kopieren',
     'No sandboxes yet': 'Noch keine Sandboxes',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':
@@ -440,6 +446,8 @@ export const sandboxMessages = defineMessages({
       'Cet hôte ne peut pas exécuter de bac à sable',
     'Each sandboxed step fails here until the host has what is missing.':
       'Chaque étape en bac à sable échoue ici tant que l’hôte n’a pas ce qui manque.',
+    'Each sandboxed step fails here.':
+      'Chaque étape en bac à sable échoue ici.',
     'Copy the commands': 'Copier les commandes',
     'No sandboxes yet': 'Aucun bac à sable pour l’instant',
     'A step that names a sandbox makes it when it first runs, and the steps that name it later share it:':

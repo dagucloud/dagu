@@ -153,6 +153,7 @@ func TestSandboxes_Actions(t *testing.T) {
 	var check api.SandboxHostCheck
 	resp.Unmarshal(t, &check)
 	fix := "sudo modprobe kvm"
+	assert.True(t, check.Supported)
 	assert.Equal(t, []api.SandboxHostNeed{{What: "KVM", Fix: &fix}, {What: "the programs that run sandboxes"}}, check.Missing)
 
 	server.Client().Post("/api/v1/sandboxes/default/dev/stop", nil).WithBearerToken(viewer).ExpectStatus(http.StatusForbidden).Send(t)
@@ -200,6 +201,32 @@ type failingCheckHost struct{ *fakeSandboxHost }
 
 func (failingCheckHost) Check(context.Context) error {
 	return errors.New("probe: input/output error")
+}
+
+// The host check tells a host where this Dagu never starts a sandbox, and
+// why, from one that lacks something that it can add.
+func TestSandboxes_Unsupported(t *testing.T) {
+	t.Parallel()
+	host := &unsupportedHost{fakeSandboxHost: newFakeSandboxHost()}
+	apiImpl := newDAGPinAPIWithStore(test.Setup(t), nil, localapi.WithSandboxHost(host), localapi.WithAuthService(stubAuthService{}))
+
+	resp, err := apiImpl.CheckSandboxHost(context.Background(), api.CheckSandboxHostRequestObject{})
+	require.NoError(t, err)
+	fix := "Run the sandboxed steps on Linux, or on a Mac with Apple silicon."
+	assert.Equal(t, api.CheckSandboxHost200JSONResponse{
+		Supported: false,
+		Missing:   []api.SandboxHostNeed{{What: "Sandboxes do not run on this operating system.", Fix: &fix}},
+	}, resp)
+}
+
+// unsupportedHost is a host where this Dagu never starts a sandbox.
+type unsupportedHost struct{ *fakeSandboxHost }
+
+func (unsupportedHost) Check(context.Context) error {
+	return &sandbox.HostError{Unsupported: true, Missing: []sandbox.Need{{
+		What: "Sandboxes do not run on this operating system.",
+		Fix:  "Run the sandboxed steps on Linux, or on a Mac with Apple silicon.",
+	}}}
 }
 
 // While namespaces are off, a caller whose access covers some workspaces

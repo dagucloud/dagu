@@ -1,7 +1,13 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import React from 'react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -58,7 +64,8 @@ function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
 // of the list, which shows the sandboxes that it is given.
 function answer(
   sandboxes: Sandbox[] | undefined,
-  missing: SandboxHostNeed[] = []
+  missing: SandboxHostNeed[] = [],
+  supported = true
 ) {
   const list = { sandboxes, rerenders: new Set<() => void>() };
   const mutateList = vi.fn(async (data?: { sandboxes: Sandbox[] }) => {
@@ -67,7 +74,9 @@ function answer(
   });
   useQueryMock.mockImplementation((path: string) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
-    if (path !== '/sandboxes') return { data: { missing }, mutate: vi.fn() };
+    if (path !== '/sandboxes') {
+      return { data: { supported, missing }, mutate: vi.fn() };
+    }
     list.rerenders.add(rerender);
     return {
       data: list.sandboxes && { sandboxes: list.sandboxes },
@@ -258,6 +267,51 @@ describe('SandboxesPage', () => {
     expect(
       within(check).getAllByRole('button', { name: 'Copy the commands' })
     ).toHaveLength(1);
+  });
+
+  it('offers neither a new sandbox nor a first one where none ever runs', () => {
+    answer(
+      [],
+      [
+        {
+          what: 'Sandboxes do not run on windows.',
+          fix: 'Run the sandboxed steps on Linux, or on a Mac with Apple silicon.',
+        },
+      ],
+      false
+    );
+    renderPage();
+
+    const check = screen.getByRole('region', {
+      name: 'This host cannot run a sandbox',
+    });
+    expect(
+      within(check).getByText('Each sandboxed step fails here.')
+    ).toBeVisible();
+    expect(
+      within(check).getByText('Sandboxes do not run on windows.')
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+    expect(screen.queryByText('No sandboxes yet')).toBeNull();
+  });
+
+  // Until the check answers, the page cannot tell whether a sandbox ever
+  // runs on the host.
+  it('offers a new sandbox and a first one once the host check answers', () => {
+    useQueryMock.mockImplementation((path: string) =>
+      path === '/sandboxes'
+        ? { data: { sandboxes: [] }, mutate: vi.fn() }
+        : { data: undefined, mutate: vi.fn() }
+    );
+    renderPage();
+    expect(screen.queryByRole('button', { name: 'New sandbox' })).toBeNull();
+    expect(screen.queryByText('No sandboxes yet')).toBeNull();
+
+    cleanup();
+    answer([]);
+    renderPage();
+    expect(screen.getByRole('button', { name: 'New sandbox' })).toBeVisible();
+    expect(screen.getByText('No sandboxes yet')).toBeVisible();
   });
 
   it('says that tools and sign-ins go before it deletes a sandbox', async () => {

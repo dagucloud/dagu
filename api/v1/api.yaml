@@ -24792,11 +24792,15 @@ components:
       type: object
       description: "What the host lacks to run a sandbox; nothing when it can run one"
       properties:
+        supported:
+          type: boolean
+          description: "false when this Dagu never starts a sandbox on this host, whatever the host adds: on an operating system other than Linux and macOS, on Linux with a CPU other than x86-64 and ARM64, and with the build of Dagu for Intel Macs. missing then says why"
         missing:
           type: array
           items:
             $ref: "#/components/schemas/SandboxHostNeed"
       required:
+        - supported
         - missing
 
     SandboxHostNeed:

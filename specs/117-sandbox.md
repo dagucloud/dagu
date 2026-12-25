@@ -521,6 +521,11 @@ Dagu runs in a container when `KUBERNETES_SERVICE_HOST` is set, or `/.dockerenv`
 or `/run/.containerenv` exists, as for the environment that a worker reports in
 [Spec 108](108-peer-transport.md#environment). The error there names only that.
 
+In a container, on a host of the row Other, and with the x86-64 build of Dagu
+on macOS, Dagu never starts a sandbox, whatever the host adds. There,
+`dagu sandbox` offers only `check` in its help, and the page Sandboxes offers
+neither a terminal nor how to describe a first sandbox.
+
 Dagu uses only the sandbox programs of its own release. If they are missing or are
 not the ones of the release, a step or a shell fails and says so before Dagu pulls
 an image or makes a sandbox. When the cause is that an upgrade replaced `dagu`

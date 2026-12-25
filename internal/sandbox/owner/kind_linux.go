@@ -67,6 +67,10 @@ func (h *heldCopy) check() error {
 	return err
 }
 
+func unsupported() error {
+	return gvisor.Unsupported()
+}
+
 // systemKind returns the kind of the sandboxes in the folder host.
 func systemKind(host string) (kind, error) {
 	programs, err := gvisor.FindPrograms()

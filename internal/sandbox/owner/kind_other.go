@@ -5,13 +5,17 @@
 
 package owner
 
-import (
-	"fmt"
-	"runtime"
-)
+import "github.com/dagucloud/dagu/v2/internal/sandbox"
 
 // errUnsupported is the error of each sandbox on this system.
-var errUnsupported = fmt.Errorf("sandboxes do not run on %s; they run on Linux and on macOS", runtime.GOOS)
+var errUnsupported = &sandbox.HostError{Missing: []sandbox.Need{{
+	What: "Sandboxes do not run on this operating system. They run on Linux, and on Macs with Apple silicon.",
+	Fix:  "Run the sandboxed steps on Linux, or on a Mac with Apple silicon.",
+}}, Unsupported: true}
+
+func unsupported() error {
+	return errUnsupported
+}
 
 func systemKind(string) (kind, error) {
 	return nil, errUnsupported

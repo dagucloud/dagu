@@ -17,9 +17,12 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
-// dagu sandbox offers its commands.
+// dagu sandbox offers check on every host, and the commands that manage
+// sandboxes only where this dagu starts them, unlike on Windows.
 func TestSandboxHelp(t *testing.T) {
 	t.Parallel()
 	h := newNamespacesHome(t, false)
@@ -33,7 +36,11 @@ func TestSandboxHelp(t *testing.T) {
 	for line := range strings.Lines(list) {
 		offered = append(offered, strings.Fields(line)[0])
 	}
-	assert.Equal(t, []string{"check", "ls", "rm", "shell", "stop"}, offered)
+	want := []string{"check"}
+	if owner.Unsupported() == nil {
+		want = append(want, "ls", "rm", "shell", "stop")
+	}
+	assert.Equal(t, want, offered)
 }
 
 // TestSandboxDeletedNamespace checks that a namespace created again under

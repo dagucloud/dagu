@@ -88,7 +88,8 @@ export const FIRST_SANDBOX_YAML = `steps:
  * sandboxes of their hosts too, it lists those of each host apart: those of
  * the server show at once, and those of a worker when it answers. It reads
  * them when it opens, when the user refreshes, and after a stop or a
- * deletion, and never polls.
+ * deletion, and never polls. On a host where Dagu never starts a sandbox, it
+ * offers neither a new sandbox nor the YAML of a first one.
  */
 export default function SandboxesPage(): React.ReactElement {
   const { t, ts } = useI18n();
@@ -121,6 +122,9 @@ export default function SandboxesPage(): React.ReactElement {
   // A new sandbox goes to the server unless its check says it cannot run
   // one, also while the check runs.
   const serverUnable = !!check.error || (check.data?.missing.length ?? 0) > 0;
+  // What the host can do is known once the check answered or failed.
+  const checked = !!check.data || !!check.error;
+  const unsupported = check.data?.supported === false;
 
   const refresh = async () => {
     setReads((count) => count + 1);
@@ -157,10 +161,10 @@ export default function SandboxesPage(): React.ReactElement {
         onRetry={() => void list.mutate()}
       />
     );
-  } else if (!list.data) {
+  } else if (!list.data || (sandboxes.length === 0 && !checked)) {
     content = <PageLoading />;
   } else if (sandboxes.length === 0) {
-    content = <FirstSandbox />;
+    content = unsupported ? null : <FirstSandbox />;
   } else {
     content = (
       <SandboxTable namespacesOn={namespacesOn}>
@@ -187,7 +191,7 @@ export default function SandboxesPage(): React.ReactElement {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {isAdmin && (
+          {isAdmin && checked && !unsupported && (
             <Button
               size="sm"
               variant="primary"
@@ -207,6 +211,7 @@ export default function SandboxesPage(): React.ReactElement {
       </div>
       <HostCheck
         missing={check.data?.missing ?? []}
+        unsupported={unsupported}
         error={check.error}
         onRetry={() => void check.mutate()}
         host={workers.length > 0 ? hosts[0] : undefined}

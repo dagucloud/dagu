@@ -159,15 +159,6 @@ function SandboxView({
     hostsLoading || (workerHosts(hosts).length === 0 && !target.host)
       ? undefined
       : (hostOf(hosts, target.host) ?? goneHost(target.host));
-  // No shell opens in a sandbox of a namespace that the server does not
-  // hold, and none for a name that no sandbox can have, which an address
-  // may hold.
-  const shell =
-    target.deletedNamespaceId ||
-    target.hostNamespaceId ||
-    !isSandboxName(target.name)
-      ? null
-      : access;
   const [pending, setPending] = React.useState<PendingAction | null>(null);
   const [dialog, setDialog] = React.useState<NewSandboxValues | null>(null);
   const actionsHint = React.useId();
@@ -205,6 +196,17 @@ function SandboxView({
   const check = useQuery('/sandboxes/check', query, retry);
   const sandboxes = list.data?.sandboxes ?? [];
   const sandbox = sandboxes.find((item) => isSandboxOf(item, target));
+  const unsupported = check.data?.supported === false;
+  // No shell opens in a sandbox of a namespace that the server does not
+  // hold, none for a name that no sandbox can have, which an address may
+  // hold, and none on a host where Dagu never starts a sandbox.
+  const shell =
+    target.deletedNamespaceId ||
+    target.hostNamespaceId ||
+    !isSandboxName(target.name) ||
+    unsupported
+      ? null
+      : access;
   const live = session !== null && !session.ended;
 
   // The list shows the sandbox of an open shell running and kept. Until it
@@ -305,6 +307,7 @@ function SandboxView({
   const hostCheck = (
     <HostCheck
       missing={check.data?.missing ?? []}
+      unsupported={unsupported}
       error={hostFailed ? undefined : check.error}
       onRetry={() => void check.mutate()}
       host={namedHost}
@@ -453,7 +456,10 @@ function SandboxView({
           onOutput={onOutput}
           onEnd={onEnd}
         />
-        {sandbox && !sandbox.deletedNamespaceId && !sandbox.hostNamespaceId && (
+        {sandbox &&
+          !sandbox.deletedNamespaceId &&
+          !sandbox.hostNamespaceId &&
+          !unsupported && (
           <SandboxYAML sandbox={sandbox} namespace={target.namespace} />
         )}
       </>
