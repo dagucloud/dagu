@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,6 +47,9 @@ func TestVerifyPrograms(t *testing.T) {
 		assert.NoError(t, p.Verify())
 	})
 	t.Run("replaced after open", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows refuses to replace a file that is open")
+		}
 		pinDigests(t, digests[p.Helper()], digests[p.Kernel()], digests[p.Initrd()])
 		o, err := p.Open()
 		require.NoError(t, err)
