@@ -204,9 +204,9 @@ func TestRunPathsRemoveRun(t *testing.T) {
 	assert.NoDirExists(t, status.ArchiveDir)
 }
 
-// A filtered listing built from the day index, which copies a record's
-// stored artifact directory, still names the directory, and a listing of
-// whole statuses names every path.
+// A listing built from the day index, which copies a record's stored
+// artifact directory, still names the directory, and a listing of whole
+// statuses names every path.
 func TestRunPathsListing(t *testing.T) {
 	t.Parallel()
 
@@ -217,7 +217,7 @@ func TestRunPathsListing(t *testing.T) {
 		writeRun(t, repo, f.status(f.namespace, fmt.Sprintf("run-%d", i)))
 	}
 
-	opts := persis.DAGRunListOptions{AllHistory: true, DAGRunID: "run-0", Statuses: []ir.Status{ir.Succeeded}, Limit: 20}
+	opts := persis.DAGRunListOptions{AllHistory: true, DAGRunID: "run-0", Limit: 20}
 	// The first listing builds the index; the second reads it.
 	_, err := repo.ListStatusesPage(context.Background(), opts)
 	require.NoError(t, err)

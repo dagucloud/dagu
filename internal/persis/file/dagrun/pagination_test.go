@@ -370,13 +370,13 @@ func TestQueryStatusesOverIndexedDay(t *testing.T) {
 		return NewStore(th.TmpDir, WithHistoryFileCache(cache)), cache
 	}
 
-	// A lazy read of a filtered list takes finished runs from the day's
-	// index, so a page of them reads no status from disk, including runs
-	// created in the same second.
+	// A lazy read lists finished runs from the day's index, so a page of
+	// them reads no status from disk, including runs created in the same
+	// second.
 	t.Run("LazyReadUsesIndex", func(t *testing.T) {
 		store, cache := newStore(t)
 		store.listTuning = statusListTuning{minDayRuns: 1, resolveShare: 1, rejectFloor: math.MaxInt, rejectRatio: 1}
-		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10, Statuses: []ir.Status{ir.Succeeded}})
+		page, err := store.QueryStatuses(th.Context, persis.DAGRunStatusQuery{Limit: 10})
 		require.NoError(t, err)
 		require.Len(t, page.Items, 10)
 		require.Equal(t, "run-39", page.Items[0].DAGRunID)
