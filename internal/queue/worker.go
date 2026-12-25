@@ -72,6 +72,8 @@ const (
 	NoAgentRunWorker
 	// NoChatWorker means that no matching worker runs chat steps.
 	NoChatWorker
+	// NoSandboxWorker means that no matching worker can run a sandbox.
+	NoSandboxWorker
 	// NoNamespaceWorker means that no matching worker runs the DAG-runs of
 	// other namespaces.
 	NoNamespaceWorker
@@ -136,6 +138,8 @@ func (n WorkerNeed) lackedBy(record dispatch.WorkerHeartbeatRecord) WorkerShortf
 			lacked = append(lacked, NoAgentRunWorker)
 		case consumer == spec.ConnectionConsumerChat:
 			lacked = append(lacked, NoChatWorker)
+		case consumer == spec.ConnectionConsumerSandbox:
+			lacked = append(lacked, NoSandboxWorker)
 		default:
 			lacked = append(lacked, NoConnectionWorker)
 		}
@@ -170,6 +174,8 @@ func RefusedShortfall(err error) WorkerShortfall {
 		return NoAgentRunWorker
 	case strings.Contains(message, "no worker runs chat steps"):
 		return NoChatWorker
+	case strings.Contains(message, "no matching worker can run a sandbox"):
+		return NoSandboxWorker
 	case strings.Contains(message, "no workers match the required selector"):
 		return NoMatchingWorker
 	case strings.Contains(message, "no available workers"):
@@ -202,6 +208,8 @@ func (s WorkerShortfall) Conditions(selector map[string]string, checkedAt time.T
 		conditions = ir.NoAgentRunWorkerConditions(checkedAt)
 	case NoChatWorker:
 		conditions = ir.NoChatWorkerConditions(checkedAt)
+	case NoSandboxWorker:
+		conditions = ir.NoSandboxWorkerConditions(checkedAt)
 	case NoNamespaceWorker:
 		conditions = ir.NoNamespaceWorkerConditions(checkedAt)
 	}

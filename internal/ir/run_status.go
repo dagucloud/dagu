@@ -154,6 +154,26 @@ func NoChatWorkerConditions(checkedAt time.Time) []DAGRunCondition {
 	}
 }
 
+// NoSandboxWorkerConditions are the conditions a run of a DAG with a
+// sandboxed step waits under when its matching workers run every other
+// consumer of the DAG but cannot run a sandbox, as a worker on a host that
+// lacks what a sandbox needs, or of an older release. The scheduler's queue
+// and the coordinator write the same pair.
+func NoSandboxWorkerConditions(checkedAt time.Time) []DAGRunCondition {
+	return []DAGRunCondition{
+		NewDAGRunCondition(DAGRunConditionRunnable, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerRunnableMessage, checkedAt),
+		NewDAGRunCondition(DAGRunConditionWorkerReady, DAGRunConditionStatusFalse, DAGRunReasonNoMatchingWorker,
+			NoSandboxWorkerReadyMessage, checkedAt),
+	}
+}
+
+// Messages of NoSandboxWorkerConditions.
+const (
+	NoSandboxWorkerRunnableMessage = `The DAG-run cannot start because it has a sandboxed step, and no healthy matching worker can run a sandbox. "dagu sandbox check" on the host of a worker tells what it lacks.`
+	NoSandboxWorkerReadyMessage    = `No healthy matching worker can run a sandbox. "dagu sandbox check" on the host of a worker tells what it lacks.`
+)
+
 // Messages of NoChatWorkerConditions.
 const (
 	NoChatWorkerRunnableMessage = "The DAG-run cannot start because it has a chat step, and no healthy matching worker runs chat steps. Upgrade the matching workers."

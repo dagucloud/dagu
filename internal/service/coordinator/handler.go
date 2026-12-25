@@ -143,6 +143,7 @@ var (
 	errNoNamespaceWorkers           = fmt.Errorf("%w: the run belongs to another namespace than the default one, and no matching worker has namespaces on", errNoMatchingWorkers)
 	errNoAgentRunWorkers            = noMatchError("no worker runs agent.run: upgrade the matching workers")
 	errNoChatWorkers                = noMatchError("no worker runs chat steps: upgrade the matching workers")
+	errNoSandboxWorkers             = noMatchError(`no matching worker can run a sandbox; "dagu sandbox check" on the host of a worker tells what it lacks`)
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
@@ -897,7 +898,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	}
 	if shortfall != nil && req.Task.BoundNode != "" {
 		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoIdentityWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
-			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoNamespaceWorkers) {
+			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoNamespaceWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
 		return nil, status.Errorf(codes.FailedPrecondition, "worker node %q is offline", req.Task.BoundNode)
@@ -1100,6 +1101,7 @@ func taskDefinitionLoadOptions(task *coordinatorv1.Task) []spec.LoadOption {
 		spec.WithName(task.Target),
 		spec.WithSourceFile(task.SourceFile),
 		spec.WithSkills(convert.SkillsFromTask(task)),
+		spec.AcceptSandbox(),
 	}
 	if task.BaseConfig != "" {
 		loadOpts = append(loadOpts, spec.WithBaseConfigContent([]byte(task.BaseConfig)))
@@ -2189,6 +2191,8 @@ func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[
 		return errNoAgentRunWorkers
 	case queue.NoChatWorker:
 		return errNoChatWorkers
+	case queue.NoSandboxWorker:
+		return errNoSandboxWorkers
 	}
 	return errNoConnectionWorkers
 }
@@ -2539,7 +2543,7 @@ func (h *Handler) heldDispatchError(task *dispatch.DispatchTask, workers healthy
 	// What a worker without any consumer lacks is what the DAG needs of one.
 	needed := connectionShortfall([]dispatch.WorkerHeartbeatRecord{{LastHeartbeatAt: time.Now().UnixMilli()}}, nil, "", task.ConnectionConsumers)
 	switch {
-	case errors.Is(shortfall, errNoAgentRunWorkers), errors.Is(shortfall, errNoChatWorkers):
+	case errors.Is(shortfall, errNoAgentRunWorkers), errors.Is(shortfall, errNoChatWorkers), errors.Is(shortfall, errNoSandboxWorkers):
 		return shortfall.Error()
 	case errors.Is(shortfall, errNoNamespaceWorkers):
 		return reason + "; the run needs a worker that supports namespaces, and the matching workers do not: upgrade them"

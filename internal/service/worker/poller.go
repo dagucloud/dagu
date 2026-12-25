@@ -40,6 +40,9 @@ type Poller struct {
 	// namespaces is set for a worker with namespaces on: it claims the tasks
 	// of every namespace, from coordinators that serve every namespace.
 	namespaces bool
+	// sandboxes is set for a worker whose host can start a sandbox: it
+	// claims the tasks with a sandboxed step.
+	sandboxes bool
 }
 
 // NewPoller creates a new poller instance
@@ -207,10 +210,15 @@ func isRetryableTaskClaimAckError(err error) bool {
 	return code == codes.Unavailable || code == codes.DeadlineExceeded
 }
 
-// connectionConsumers returns the connection consumers that a worker runs. The
-// coordinator gives a worker no run that needs another.
-func connectionConsumers() []string {
-	return append(spec.SupportedConnectionConsumers(), connection.ConsumerIdentity)
+// connectionConsumers returns the connection consumers that a worker runs,
+// with sandboxed steps when sandboxes is set. The coordinator gives a worker
+// no run that needs another.
+func connectionConsumers(sandboxes bool) []string {
+	consumers := append(spec.SupportedConnectionConsumers(), connection.ConsumerIdentity)
+	if sandboxes {
+		consumers = append(consumers, spec.ConnectionConsumerSandbox)
+	}
+	return consumers
 }
 
 // pollForTask polls the coordinator for a task with retry on failure
@@ -227,7 +235,7 @@ func (p *Poller) pollForTask(ctx context.Context, policy backoff.RetryPolicy) (*
 		// The remote task handler asks the coordinator for connection
 		// tokens, for each consumer the DAG loader recognizes.
 		ConnectionTokens:    true,
-		ConnectionConsumers: connectionConsumers(),
+		ConnectionConsumers: connectionConsumers(p.sandboxes),
 		Namespaces:          p.namespaces,
 	}
 

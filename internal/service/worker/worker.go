@@ -52,6 +52,11 @@ type Worker struct {
 	// screen sends the worker's screen to those who watch it; nil keeps it
 	// private.
 	screen *screenSharer
+	// sandboxCheck returns what the host lacks to start a sandbox, or nil;
+	// nil leaves sandboxed steps off. sandboxes is set when it passed at
+	// Start.
+	sandboxCheck func() error
+	sandboxes    bool
 
 	// For tracking poller states and heartbeats
 	pollersMu    sync.Mutex
@@ -160,6 +165,13 @@ func (w *Worker) SetMachine(machine Machine) {
 	w.machine = machine
 }
 
+// SetSandboxCheck makes the worker run sandboxed steps while check, which
+// returns what the host lacks to start a sandbox, passes when the worker
+// starts. Call it before Start.
+func (w *Worker) SetSandboxCheck(check func() error) {
+	w.sandboxCheck = check
+}
+
 // SetAfterTaskAckHook installs a hook that runs after a task claim has been
 // acknowledged but before the worker registers or executes the task. Returning
 // true abandons execution for that claimed task. This is intended for tests.
@@ -234,6 +246,22 @@ func (w *Worker) namespacesEnabled() bool {
 	return w.cfg != nil && w.cfg.NamespacesEnabled
 }
 
+// checkSandboxes reports whether the host can start a sandbox. The check
+// reads the sandbox programs and starts one of them, so it runs once: a host
+// repaired later takes sandboxed steps after a restart of the worker. A
+// host that cannot is logged with what it lacks.
+func (w *Worker) checkSandboxes(ctx context.Context) bool {
+	if w.sandboxCheck == nil {
+		return false
+	}
+	if err := w.sandboxCheck(); err != nil {
+		logger.Warn(ctx, `The host of this worker cannot start a sandbox, so the worker takes no DAG run with a sandboxed step. Restart it once "dagu sandbox check" passes`,
+			tag.WorkerID(w.id), tag.Error(err))
+		return false
+	}
+	return true
+}
+
 // Start begins the worker's operation, launching multiple polling goroutines.
 func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.labelErr != nil {
@@ -246,6 +274,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 	if w.handler == nil {
 		return fmt.Errorf("worker task handler is not configured")
 	}
+	w.sandboxes = w.checkSandboxes(ctx)
 
 	// Create an internal context that can be cancelled by Stop()
 	// This context is cancelled when either the parent context is done OR Stop() is called
@@ -330,6 +359,7 @@ func (w *Worker) Start(ctx context.Context) (err error) {
 			poller := NewPoller(w.id, w.coordinatorCli, wrappedHandler, pollerIndex, w.labels)
 			poller.removal = w.removal
 			poller.namespaces = w.namespacesEnabled()
+			poller.sandboxes = w.sandboxes
 			poller.Run(pollCtx)
 		}(i)
 	}
@@ -1102,7 +1132,7 @@ func (w *Worker) sendHeartbeat(ctx context.Context) error {
 		// The remote task handler asks the coordinator for connection
 		// tokens, so the worker may run a DAG that declares connections.
 		ConnectionTokens:    true,
-		ConnectionConsumers: connectionConsumers(),
+		ConnectionConsumers: connectionConsumers(w.sandboxes),
 		Environment:         coordinator.ProcessEnvironment(),
 		Namespaces:          w.namespacesEnabled(),
 		SharesScreen:        w.screen != nil,
