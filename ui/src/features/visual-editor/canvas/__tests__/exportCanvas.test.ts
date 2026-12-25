@@ -243,6 +243,7 @@ describe('buildExportSvg', () => {
         [NodeStatus.Failed, colors.error],
         [NodeStatus.Running, colors.running],
         [NodeStatus.Waiting, colors.warning],
+        [NodeStatus.OnHold, colors.hold],
         [NodeStatus.Aborted, colors.aborted],
         [NodeStatus.NotStarted, colors.neutral],
       ];

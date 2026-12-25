@@ -7,6 +7,8 @@ import {
   isActiveNodeStatus,
   isLiveNodeStatus,
   isLiveRunStatus,
+  isUnstartedNodeStatus,
+  nodeStateText,
   nodeStatusText,
   runStatusText,
   statusLabelText,
@@ -30,6 +32,26 @@ describe('status-utils', () => {
     expect(isLiveNodeStatus(NodeStatus.Waiting)).toBe(true);
     expect(isLiveNodeStatus(NodeStatus.Retrying)).toBe(true);
     expect(isLiveNodeStatus(NodeStatus.Success)).toBe(false);
+  });
+
+  // Nothing happens in a step on hold: no clock and no pulse.
+  it('gives a step on hold a calm yellow', () => {
+    expect(isLiveNodeStatus(NodeStatus.OnHold)).toBe(false);
+    expect(isUnstartedNodeStatus(NodeStatus.OnHold)).toBe(true);
+    expect(getStatusColors(NodeStatus.OnHold)).toMatchObject({
+      bgClass: 'bg-[var(--status-hold)]',
+      animation: '',
+    });
+  });
+
+  it('tells the hold of a step with its status', () => {
+    const ts = (text: string, values?: { name: string }) =>
+      text.replace('{name}', values?.name ?? '');
+    const hold = { by: 'alice', at: '2026-01-01T00:00:00Z' };
+    const text = (status: NodeStatus) => nodeStateText({ status, hold }, ts);
+    expect(text(NodeStatus.NotStarted)).toBe('Hold set by alice');
+    expect(text(NodeStatus.OnHold)).toBe('On hold by alice');
+    expect(text(NodeStatus.Aborted)).toBe('Aborted · Hold set by alice');
   });
 
   it('exposes a distinct retrying icon', () => {

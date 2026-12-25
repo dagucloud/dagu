@@ -122,9 +122,7 @@ function StepConversation({
   const open = isOpenChat(node);
   // The server takes a message only while the run waits, as the step does.
   const stepWaits =
-    dagRun.status === Status.Waiting &&
-    node.status === NodeStatus.Waiting &&
-    !node.hold;
+    dagRun.status === Status.Waiting && node.status === NodeStatus.Waiting;
   const waiting = open && stepWaits;
   // An ended chat takes a message until its approval is decided.
   const atGate = !open && stepWaits && node.step.approval !== undefined;

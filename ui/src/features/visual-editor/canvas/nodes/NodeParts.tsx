@@ -348,7 +348,7 @@ export function RunStatus({
         </span>
       )}
       {!noBadge && <HoldBadge node={run} />}
-      {!noBadge && run.status === NodeStatus.Waiting && !run.hold && (
+      {!noBadge && run.status === NodeStatus.Waiting && (
         <Badge
           variant="warning"
           size="sm"

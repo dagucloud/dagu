@@ -39,6 +39,7 @@ const ICONS: Record<NodeStatus, LucideIcon> = {
   [NodeStatus.Waiting]: PauseCircle,
   [NodeStatus.Rejected]: XCircle,
   [NodeStatus.Retrying]: RotateCw,
+  [NodeStatus.OnHold]: Hand,
 };
 
 /**
@@ -70,7 +71,7 @@ export function StepFactsLine({
 function FactsLine({ node, testRun }: { node: ApiNode; testRun: boolean }) {
   const { ts } = useI18n();
   const duration = useStepElapsed(node);
-  const Icon = node.hold ? Hand : (ICONS[node.status] ?? Circle);
+  const Icon = ICONS[node.status] ?? Circle;
   const exitCode = exitCodeOf(node);
   const repeat = useMemo(
     () => readRepeatPolicy(node.step.repeatPolicy),

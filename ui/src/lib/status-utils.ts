@@ -18,6 +18,7 @@ const STATUS_LABEL_TEXT: Record<StatusLabel | NodeStatusLabel, string> = {
   rejected: 'Rejected',
   skipped: 'Skipped',
   retrying: 'Retrying',
+  on_hold: 'On hold',
 };
 
 /**
@@ -53,6 +54,7 @@ const NODE_STATUS_LABELS: Record<NodeStatus, NodeStatusLabel> = {
   [NodeStatus.Waiting]: NodeStatusLabel.waiting,
   [NodeStatus.Rejected]: NodeStatusLabel.rejected,
   [NodeStatus.Retrying]: NodeStatusLabel.retrying,
+  [NodeStatus.OnHold]: NodeStatusLabel.on_hold,
 };
 
 /** Returns the English display text for a DAG-run status. */
@@ -70,9 +72,9 @@ export function nodeStatusText(status: NodeStatus): string {
 type NodeState = Pick<components['schemas']['Node'], 'status' | 'hold'>;
 type Translate = (text: string, values?: { name: string }) => string;
 
-/** Tells who holds a held step, which waits once the run reaches it. */
+/** Tells who holds a held step, which is on hold once the run reaches it. */
 export function holdText({ status, hold }: NodeState, ts: Translate): string {
-  const text = status === NodeStatus.Waiting ? 'On hold' : 'Hold set';
+  const text = status === NodeStatus.OnHold ? 'On hold' : 'Hold set';
   return hold?.by ? ts(`${text} by {name}`, { name: hold.by }) : ts(text);
 }
 
@@ -80,10 +82,13 @@ export function holdText({ status, hold }: NodeState, ts: Translate): string {
 export function nodeStateText(node: NodeState, ts: Translate): string {
   const status = ts(nodeStatusText(node.status));
   if (!node.hold) return status;
-  const ended =
-    node.status !== NodeStatus.NotStarted && node.status !== NodeStatus.Waiting;
   const hold = holdText(node, ts);
-  return ended ? `${status} · ${hold}` : hold;
+  return isUnstartedNodeStatus(node.status) ? hold : `${status} · ${hold}`;
+}
+
+/** A step that has not started: the run did not reach it, or it is on hold. */
+export function isUnstartedNodeStatus(status?: NodeStatus): boolean {
+  return status === NodeStatus.NotStarted || status === NodeStatus.OnHold;
 }
 
 export function isActiveNodeStatus(status?: NodeStatus): boolean {
@@ -145,6 +150,9 @@ export function getStatusClass(status?: Status | NodeStatus): string {
     case Status.Aborted:
     case NodeStatus.Aborted:
       return 'status-aborted';
+
+    case NodeStatus.OnHold:
+      return 'status-hold';
 
     default:
       return 'status-muted';
@@ -216,6 +224,14 @@ export function getStatusColors(status?: Status | NodeStatus): {
         bgClass: 'bg-[var(--status-aborted)]',
         textClass: 'text-[var(--status-aborted)]',
         borderClass: 'border-[var(--status-aborted)]',
+        animation: '',
+      };
+
+    case 'status-hold':
+      return {
+        bgClass: 'bg-[var(--status-hold)]',
+        textClass: 'text-[var(--status-hold-text)]',
+        borderClass: 'border-[var(--status-hold)]',
         animation: '',
       };
 

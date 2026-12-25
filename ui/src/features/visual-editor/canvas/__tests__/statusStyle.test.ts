@@ -44,6 +44,7 @@ describe('status classes', () => {
     [NodeStatus.Retrying, '--graph-warning'],
     [NodeStatus.Waiting, '--graph-warning'],
     [NodeStatus.PartialSuccess, '--graph-warning'],
+    [NodeStatus.OnHold, '--graph-hold'],
     [NodeStatus.Failed, '--graph-error'],
     [NodeStatus.Rejected, '--graph-error'],
     // parity:graph-status-colors parity:dup-23
@@ -95,6 +96,13 @@ describe('statusCardClass', () => {
     );
   });
 
+  // The tint of the other statuses would look white in yellow.
+  it('tints the card of a step on hold more', () => {
+    expect(statusCardClass(NodeStatus.OnHold)).toContain(
+      'bg-[color-mix(in_srgb,var(--graph-hold)_20%,var(--card))]'
+    );
+  });
+
   it.each([NodeStatus.NotStarted, NodeStatus.Skipped])(
     'keeps the plain card of a step that did not run (%s)',
     (status) => {
@@ -134,6 +142,13 @@ describe('edgeTintStatus', () => {
         statusStrokeClass(NodeStatus.Skipped)
       );
     }
+  });
+
+  // The run reached the step on hold and stopped there.
+  it('tints the edge into a step on hold', () => {
+    expect(edgeTintStatus(NodeStatus.Success, NodeStatus.OnHold)).toBe(
+      NodeStatus.Success
+    );
   });
 
   it('has no tint without a run', () => {

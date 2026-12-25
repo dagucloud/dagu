@@ -39,6 +39,13 @@ const CANVAS_COLOR: Record<StatusTone, CanvasColor> = {
     stroke: 'stroke-[var(--graph-warning)]',
     tint: 'bg-[color-mix(in_srgb,var(--graph-warning)_10%,var(--card))]',
   },
+  // A tenth of yellow looks white.
+  hold: {
+    border: 'border-[var(--graph-hold)] dark:border-[var(--graph-hold)]',
+    ring: 'ring-[var(--graph-hold)]',
+    stroke: 'stroke-[var(--graph-hold)]',
+    tint: 'bg-[color-mix(in_srgb,var(--graph-hold)_20%,var(--card))]',
+  },
   aborted: {
     border: 'border-[var(--graph-aborted)] dark:border-[var(--graph-aborted)]',
     ring: 'ring-[var(--graph-aborted)]',
@@ -94,8 +101,9 @@ export function statusStrokeClass(status: NodeStatus): string {
 /**
  * The run status that tints an edge: the one of its source step, except for
  * an edge into a target that was skipped or did not start, which stays
- * neutral. Undefined without a run, and into a step that is not in the run,
- * such as one added since.
+ * neutral. The run reached a step on hold, so the edge into it is tinted.
+ * Undefined without a run, and into a step that is not in the run, such as one
+ * added since.
  */
 export function edgeTintStatus(
   source: NodeStatus | undefined,

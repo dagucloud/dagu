@@ -14,10 +14,13 @@ import { components, NodeStatus, Status, Stream } from '@/api/v1/schema';
 import { Button } from '@/components/ui/button';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
 import { useI18n } from '@/i18n/I18nProvider';
-import { isActiveNodeStatus } from '@/lib/status-utils';
 import { cn } from '@/lib/utils';
 import StepLog from './StepLog';
-import { statusLabelText } from '@/lib/status-utils';
+import {
+  isActiveNodeStatus,
+  isUnstartedNodeStatus,
+  statusLabelText,
+} from '@/lib/status-utils';
 
 type Node = components['schemas']['Node'];
 type Props = {
@@ -37,7 +40,7 @@ function initialNode(nodes: Node[]): Node | undefined {
     nodes.find((node) => isActiveNodeStatus(node.status)) ||
     nodes.find(
       (node) =>
-        node.status !== NodeStatus.NotStarted &&
+        !isUnstartedNodeStatus(node.status) &&
         node.status !== NodeStatus.Skipped
     )
   );
@@ -331,7 +334,7 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
             }
             className="h-[clamp(24rem,55vh,42rem)] min-w-0"
           >
-            {selected && selected.status !== NodeStatus.NotStarted ? (
+            {selected && !isUnstartedNodeStatus(selected.status) ? (
               <StepLog
                 dagName={dagRun.name}
                 dagRunId={dagRun.dagRunId}
@@ -350,7 +353,7 @@ function RunOutputPanel({ dagRun, onInspect }: Props) {
               >
                 {dagRun.status === Status.Queued ||
                 dagRun.status === Status.NotStarted ||
-                selected?.status === NodeStatus.NotStarted
+                isUnstartedNodeStatus(selected?.status)
                   ? ts('Waiting for execution...')
                   : ts('No output recorded.')}
               </div>

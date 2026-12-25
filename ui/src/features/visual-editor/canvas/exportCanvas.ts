@@ -109,6 +109,8 @@ function statusColor(status: NodeStatus, palette: Palette): string {
     case NodeStatus.Waiting:
     case NodeStatus.PartialSuccess:
       return palette.warning;
+    case NodeStatus.OnHold:
+      return palette.hold;
     case NodeStatus.Failed:
     case NodeStatus.Rejected:
       return palette.error;
