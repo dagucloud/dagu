@@ -351,9 +351,8 @@ func TestHoldWaitingOnWorker(t *testing.T) {
 	}
 }
 
-// A message goes to a root run that runs on a worker, which an older worker refuses.
-// The restart of an agent session, which is on that worker, does not, and nothing goes
-// to a sub DAG-run there.
+// A message goes to a run that runs on a worker, also to a sub DAG-run, and an older
+// worker refuses it. The restart of an agent session, which is on that worker, does not.
 func TestRunningOnWorker(t *testing.T) {
 	t.Parallel()
 	send := func(f *fixture, target chatstep.Target) error {
@@ -371,7 +370,7 @@ func TestRunningOnWorker(t *testing.T) {
 	}{
 		"Message":        {act: send, rings: true},
 		"Restart":        {act: restart},
-		"MessageInChild": {act: send, inChild: true},
+		"MessageInChild": {act: send, inChild: true, rings: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

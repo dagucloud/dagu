@@ -213,10 +213,9 @@ describe('getManualActionState', () => {
 
     expect(state.isWaiting).toBe(false);
     expect(state.takesDecisions).toBe(status === Status.Running);
-    const onWorker = { ...run, workerId: 'worker-1' };
+    const child = { rootDAGRunId: 'root', dagRunId: 'child' };
+    const onWorker = { ...run, ...child, workerId: 'worker-1' };
     expect(getManualActionState(onWorker)).toEqual(state);
-    const child = { ...onWorker, rootDAGRunId: 'root', dagRunId: 'child' };
-    expect(getManualActionState(child).takesDecisions).toBe(false);
     expect(state.hasHumanTaskWork).toBe(true);
     expect(getManualActionState(approvalOnly).hasHumanTaskWork).toBe(false);
   });

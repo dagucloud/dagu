@@ -36,7 +36,6 @@ const (
 	errHoldFinishing conflictError = "The run has nothing left to run now, but has not finished. Try again in a moment."
 	errHoldOldOwner  conflictError = "An older version of Dagu started the run, so its steps cannot be held."
 	errHoldWorker    conflictError = "The worker of the run or the coordinator cannot do this: one of them runs an older version of Dagu, or the coordinator is not reachable."
-	errHoldChild     conflictError = "The child run is on a worker, so its steps cannot be held."
 	errHoldAgent     conflictError = "Steps of an agent DAG cannot be held."
 	errHoldHandler   conflictError = "A handler cannot be held."
 )
@@ -212,8 +211,6 @@ func (s *Service) findHoldable(ctx context.Context, target Target) (ownedRun, er
 		return run, errHoldHandler
 	case status.Status != ir.Running && status.Status != ir.Waiting:
 		return run, errHoldNotActive
-	case dispatch.IsRemoteWorkerID(status.WorkerID) && run.root != nil:
-		return run, errHoldChild
 	case slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool { return node.Step.Name == ir.AgentStepName }):
 		return run, errHoldAgent
 	}
