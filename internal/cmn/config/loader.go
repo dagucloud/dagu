@@ -2614,8 +2614,12 @@ func selectRenamedPath(canonical, legacy string) (string, bool, error) {
 }
 
 // eventStoreApart reports whether the run storage of paths lies outside the
-// Dagu home while the event store keeps its default inside it.
+// Dagu home while the event store is not set and keeps its default inside it.
 func (l *ConfigLoader) eventStoreApart(paths PathsConfig) bool {
+	const key = "paths.event_store_dir"
+	if _, legacy := l.legacySettings[key]; legacy || l.setBySource(key) {
+		return false
+	}
 	home := l.homePaths
 	return paths.EventStoreDir == fileutil.ResolvePathOrBlank(home.EventStoreDir) &&
 		!pathWithinDir(fileutil.ResolvePathOrBlank(filepath.Dir(home.DataDir)), paths.DAGRunsDir)

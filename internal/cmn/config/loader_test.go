@@ -1780,6 +1780,14 @@ paths:
   event_store_dir: /shared/events
 `).Paths.EventStoreApart)
 	})
+
+	t.Run("EventStoreDirSetToItsDefault", func(t *testing.T) {
+		cfg := loadInHome(t, func(home string) {
+			t.Setenv("DAGU_DATA_DIR", filepath.Join(t.TempDir(), "shared"))
+			t.Setenv("DAGU_EVENT_STORE_DIR", filepath.Join(home, "logs", "admin", "events"))
+		})
+		assert.False(t, cfg.Paths.EventStoreApart)
+	})
 }
 
 func TestLoad_WikiDirectoryCompatibility(t *testing.T) {

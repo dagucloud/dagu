@@ -840,9 +840,9 @@ type PathsConfig struct {
 	// leaving to their defaults.
 	Explicit ExplicitPaths
 	// EventStoreApart reports that the run storage lies outside the Dagu
-	// home while EventStoreDir keeps its default inside it, so other
-	// processes that write those runs may record their run events in
-	// another event store.
+	// home while EventStoreDir is not set and keeps its default inside it,
+	// so other processes that write those runs may record their run events
+	// in another event store.
 	EventStoreApart bool
 }
 
