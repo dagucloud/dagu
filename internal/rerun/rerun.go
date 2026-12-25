@@ -56,10 +56,10 @@ const (
 	refusedStepsEnded = Refusal("All steps of the run have ended, so they cannot be retried until the run itself ends.")
 	refusedOldOwner   = Refusal("An older version of Dagu started the run, so its steps can be retried once it ends.")
 	refusedOldWorker  = Refusal("The worker of the run or a coordinator runs an older version of Dagu, so its steps can be retried once it ends.")
-	refusedRemote     = Refusal("The child run or a run above it is on a worker, so its steps can be retried once the root run ends.")
+	refusedRemote     = Refusal("A run above the child run is on a worker, so the steps of the child run can be retried once the root run ends.")
 
 	refusedCall       = Refusal("While the root run is running, only a plain or parallel call can continue a child run that waits. Try again once the root run waits too.")
-	refusedRemoteCall = Refusal("The root run is on a worker, so a child run that waits can continue only once the root run waits too.")
+	refusedRemoteCall = Refusal("The child run or a run above it is on a worker, so it can continue only once the root run waits too.")
 )
 
 // refusal returns the text for a reason of a refused command, with the step that
@@ -311,11 +311,11 @@ func WaitingChild(ctx context.Context, runs *persis.DAGRunRepository, root persi
 	}
 	owner := c.runs[c.owner()]
 	child.Owner, child.Path = &owner, c.calls[c.owner():]
-	if dispatch.IsRemoteWorkerID(owner.Status.WorkerID) {
-		return child, refusedRemoteCall
-	}
 	var views []*runView
 	for _, run := range c.runs[c.owner():] {
+		if dispatch.IsRemoteWorkerID(run.Status.WorkerID) {
+			return child, refusedRemoteCall
+		}
 		views = append(views, viewOf(run.Status))
 	}
 	target := dagrun.Target{Path: child.Path}
@@ -518,7 +518,7 @@ func (v *runView) refusal(ctx context.Context, target dagrun.Target) Refusal {
 	switch {
 	case err != nil:
 		return ErrRetried
-	case dispatch.IsRemoteWorkerID(v.WorkerID) && (target.InChild() || !v.Parent.Zero()):
+	case dispatch.IsRemoteWorkerID(v.WorkerID) && target.InChild():
 		return refusedRemote
 	case node.RetryQueued && target.InChild():
 		return refusal(dagrun.RefusedQueued, node.Step.Name)

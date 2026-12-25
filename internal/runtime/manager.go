@@ -92,9 +92,9 @@ func WithManagerLibrary() ManagerOption {
 }
 
 // WithWorkerBell returns a Manager that rings the runs on workers with bell, which
-// tells their coordinator that the control log of dagRun holds a command with the
+// tells their coordinator that the control log of run holds a command with the
 // operation op.
-func (m Manager) WithWorkerBell(bell func(ctx context.Context, dagRun ir.DAGRunRef, op string) error) Manager {
+func (m Manager) WithWorkerBell(bell func(ctx context.Context, run *ir.DAGRunStatus, op string) error) Manager {
 	m.workerBell = bell
 	return m
 }
@@ -143,7 +143,7 @@ type Manager struct {
 	// of its namespace.
 	library bool
 	// workerBell rings a run on a worker. It is nil when no coordinator is known.
-	workerBell func(ctx context.Context, dagRun ir.DAGRunRef, op string) error
+	workerBell func(ctx context.Context, run *ir.DAGRunStatus, op string) error
 	// dataDir is the data directory of the install, which keeps the control
 	// sockets of its runs apart from those of other installs on the host.
 	dataDir string
@@ -678,7 +678,7 @@ func (m *Manager) RingRun(ctx context.Context, status *ir.DAGRunStatus, cmd dagr
 		if m.workerBell == nil {
 			return dagrun.ErrCommandUnsupported
 		}
-		return m.workerBell(ctx, status.DAGRun(), cmd.Op)
+		return m.workerBell(ctx, status, cmd.Op)
 	}
 	err := sock.ErrNotSent
 	for _, addr := range m.stopSocketCandidates(status.DAGRun(), nil) {

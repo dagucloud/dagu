@@ -7213,8 +7213,8 @@ func (b0 RunHeartbeatRequest_builder) Build() *RunHeartbeatRequest {
 type RunHeartbeatResponse struct {
 	state         protoimpl.MessageState `protogen:"hybrid.v1"`
 	CancelledRuns []*CancelledRun        `protobuf:"bytes,1,rep,name=cancelled_runs,json=cancelledRuns,proto3" json:"cancelled_runs,omitempty"`
-	// Commands for the running tasks. Each comes again until the coordinator
-	// has saved a status with its answer.
+	// Commands for the running tasks and the child runs in their process. Each
+	// comes again until the coordinator has saved a status with its answer.
 	Commands      []*RunCommand `protobuf:"bytes,2,rep,name=commands,proto3" json:"commands,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -7271,8 +7271,8 @@ type RunHeartbeatResponse_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	CancelledRuns []*CancelledRun
-	// Commands for the running tasks. Each comes again until the coordinator
-	// has saved a status with its answer.
+	// Commands for the running tasks and the child runs in their process. Each
+	// comes again until the coordinator has saved a status with its answer.
 	Commands []*RunCommand
 }
 
@@ -7289,7 +7289,7 @@ func (b0 RunHeartbeatResponse_builder) Build() *RunHeartbeatResponse {
 // person, so no log may show it.
 type RunCommand struct {
 	state         protoimpl.MessageState `protogen:"hybrid.v1"`
-	AttemptKey    string                 `protobuf:"bytes,1,opt,name=attempt_key,json=attemptKey,proto3" json:"attempt_key,omitempty"` // The attempt of the running task
+	AttemptKey    string                 `protobuf:"bytes,1,opt,name=attempt_key,json=attemptKey,proto3" json:"attempt_key,omitempty"` // The attempt of the DAG run that takes it
 	JsonData      string                 `protobuf:"bytes,2,opt,name=json_data,json=jsonData,proto3" json:"json_data,omitempty"`       // JSON-serialized dagrun.Command
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

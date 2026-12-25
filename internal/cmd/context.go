@@ -857,14 +857,14 @@ func (c *Context) runOwner() *runtime.Manager {
 // workerBell returns a bell for runtime.Manager.WithWorkerBell. A command rings
 // until its run answers, so all rings share a client, which lives as long as the
 // command.
-func (c *Context) workerBell() func(ctx context.Context, dagRun ir.DAGRunRef, op string) error {
+func (c *Context) workerBell() func(ctx context.Context, run *ir.DAGRunStatus, op string) error {
 	coordinatorClient := sync.OnceValues(c.coordinatorClient)
-	return func(ctx context.Context, dagRun ir.DAGRunRef, op string) error {
+	return func(ctx context.Context, run *ir.DAGRunStatus, op string) error {
 		client, err := coordinatorClient()
 		if err != nil {
 			return err
 		}
-		return coordinator.RingRun(ctx, client, dagRun, op)
+		return coordinator.RingRun(ctx, client, run, op)
 	}
 }
 

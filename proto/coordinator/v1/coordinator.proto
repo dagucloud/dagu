@@ -781,15 +781,15 @@ message RunHeartbeatRequest {
 
 message RunHeartbeatResponse {
   repeated CancelledRun cancelled_runs = 1;
-  // Commands for the running tasks. Each comes again until the coordinator
-  // has saved a status with its answer.
+  // Commands for the running tasks and the child runs in their process. Each
+  // comes again until the coordinator has saved a status with its answer.
   repeated RunCommand commands = 2;
 }
 
 // A command for a running DAG run (RFC 046). It can hold the message of a
 // person, so no log may show it.
 message RunCommand {
-  string attempt_key = 1; // The attempt of the running task
+  string attempt_key = 1; // The attempt of the DAG run that takes it
   string json_data = 2;   // JSON-serialized dagrun.Command
 }
 

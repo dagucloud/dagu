@@ -72,6 +72,8 @@ type SubWorkflowRunnerConfig struct {
 	// process continues from, in place of this process's stores. It returns
 	// dagrun.ErrDAGRunIDNotFound for a child that has not run.
 	ChildStatus func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)
+	// Commands, when set, passes on the commands for each child run in this process.
+	Commands rtagent.CommandSource
 	// EnqueueStoresFor, when set, finds from a DAG's file the stores and
 	// directories that record a run of it that dag.enqueue admits, in place
 	// of DAGRunRepository, QueueStore, and the DAG-run directories.
@@ -103,6 +105,7 @@ func NewSubWorkflowRunnerFactory(cfg SubWorkflowRunnerConfig) func(context.Conte
 				subflow.WithLocalStateStore(cfg.StateStore),
 				subflow.WithLocalStateStoreFor(cfg.StateStoreFor),
 				subflow.WithLocalChildStatus(cfg.ChildStatus),
+				subflow.WithLocalCommands(cfg.Commands),
 				subflow.WithLocalEnqueueStoresFor(cfg.EnqueueStoresFor),
 				subflow.WithLocalSecretStore(cfg.SecretStore),
 				subflow.WithLocalSecretResolver(cfg.SecretResolver),

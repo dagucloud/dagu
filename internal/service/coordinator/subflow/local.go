@@ -61,6 +61,7 @@ type Local struct {
 	logWriterFactory         runctx.LogWriterFactory
 	artifactFinalizer        runtime.ArtifactFinalizer
 	childStatus              func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)
+	commands                 rtagent.CommandSource
 	subWorkflowRunnerFactory rtagent.SubWorkflowRunnerFactory
 	remoteDAGLoader          rtagent.RemoteDAGLoader
 	workerID                 string
@@ -129,6 +130,13 @@ func WithLocalStateStoreFor(pick func(ctx context.Context, path string) (dagrun.
 func WithLocalChildStatus(read func(ctx context.Context, root ir.DAGRunRef, name, runID string) (*ir.DAGRunStatus, error)) LocalOption {
 	return func(r *Local) {
 		r.childStatus = read
+	}
+}
+
+// WithLocalCommands sets what passes commands on to the child workflow agents.
+func WithLocalCommands(source rtagent.CommandSource) LocalOption {
+	return func(r *Local) {
+		r.commands = source
 	}
 }
 
@@ -703,6 +711,7 @@ func (r *Local) newAgent(
 	opts.InheritedEnvs = inheritedEnvForLocalRunner(rCtx.InheritedEnvs())
 	opts.WorkerID = r.workerID
 	opts.SubWorkflowRunnerFactory = r.subWorkflowRunnerFactory
+	opts.Commands = r.commands
 	opts.RemoteDAGLoader = r.remoteDAGLoader
 	opts.LogWriterFactory = r.logWriterFactory
 	opts.RunStateStore = r.runStateStoreFromContext(ctx)

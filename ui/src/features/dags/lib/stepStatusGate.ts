@@ -80,22 +80,18 @@ type LiveRun = Partial<Run> & Pick<Run, 'status'>;
 
 /**
  * Whether a person can change steps of the run while it is live: not those of
- * an agent DAG, or of a child run on a worker.
+ * an agent DAG.
  */
 export function changesLiveSteps(run: LiveRun): boolean {
-  const onWorker = !!run.workerId && run.workerId !== 'local';
-  const isChild = !!run.rootDAGRunId && run.rootDAGRunId !== run.dagRunId;
   return (
     (run.status === Status.Running || run.status === Status.Waiting) &&
-    !run.nodes?.some((n) => n.step.name === AGENT_RUN_STEP) &&
-    !(onWorker && isChild)
+    !run.nodes?.some((n) => n.step.name === AGENT_RUN_STEP)
   );
 }
 
 /**
  * What a person can do with a step that has not started. Undefined for any other
- * step, a handler, and a step of a child run that is on a worker, of an agent
- * DAG, or of a run that is not live.
+ * step, a handler, and a step of an agent DAG or of a run that is not live.
  */
 export function stepHoldAction(
   run: (Partial<Run> & Pick<Run, 'status'>) | null,

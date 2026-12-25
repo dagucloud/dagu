@@ -944,6 +944,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		DAGRunArtifactDir:  h.namespaceDir(h.config.Paths.ArtifactDir),
 		EnqueueStoresFor:   refuseWorkerEnqueue,
 		ChildStatus:        h.childStatus(run, attemptID),
+		Commands:           onCommands,
 	})
 
 	skillFiles, removeSkillFiles := h.skillFiles(run.owner, coordinator.WorkerAttempt{
@@ -996,6 +997,7 @@ func (h *remoteTaskHandler) executeDAGRun(
 		BoundNode:                task.BoundNode,
 		ServiceRegistry:          h.serviceRegistry,
 		SubWorkflowRunnerFactory: subWorkflowRunnerFactory,
+		Commands:                 onCommands,
 		RemoteDAGLoader:          remoteDAGLoader,
 		RootDAGRun:               run.root,
 		PeerConfig:               h.peerConfig,
@@ -1031,7 +1033,6 @@ func (h *remoteTaskHandler) executeDAGRun(
 	)
 
 	onShutdownSignal(ctx, agentInstance.Signal)
-	onCommands(ctx, agentInstance.TakeCommands)
 
 	// Run the agent
 	if err := agentInstance.Run(ctx); err != nil {

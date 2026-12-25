@@ -199,37 +199,48 @@ func TestStopLeftOnWaitingRun(t *testing.T) {
 	require.Empty(t, left)
 }
 
-// The process of a run can die while the run has a message whose sender gave up. The
-// end of the run answers the message and removes its text.
+// The process of a run can die while the run, or a child run in it, has a message whose
+// sender gave up. The end of the run answers the message and removes its text.
 func TestMessageLeftOnDeadRun(t *testing.T) {
 	ctx := context.Background()
-	repository := newRetryPathRepository(filepath.Join(t.TempDir(), "dag-runs"))
-	ref := ir.NewDAGRunRef("root", "root-run")
-	step := ir.Step{Name: "plan"}
-	attempt := createRetryTestAttempt(t, ctx, repository, &ir.DAG{Name: ref.Name, Steps: []ir.Step{step}}, ref.ID, ir.DAGRunRef{},
-		ir.DAGRunStatus{
-			Name: ref.Name, DAGRunID: ref.ID, Status: ir.Running, WorkerID: "worker-1",
-			Nodes: []*ir.Node{{Step: step, Status: ir.NodeWaiting}},
+	root := ir.NewDAGRunRef("root", "root-run")
+	for name, ref := range map[string]ir.DAGRunRef{"Root": root, "Child": ir.NewDAGRunRef("child", "child-run")} {
+		t.Run(name, func(t *testing.T) {
+			repository := newRetryPathRepository(filepath.Join(t.TempDir(), "dag-runs"))
+			step := ir.Step{Name: "plan"}
+			create := func(run, root ir.DAGRunRef) dagrun.Attempt {
+				return createRetryTestAttempt(t, ctx, repository, &ir.DAG{Name: run.Name, Steps: []ir.Step{step}}, run.ID, root,
+					ir.DAGRunStatus{
+						Name: run.Name, DAGRunID: run.ID, Root: root, Status: ir.Running, WorkerID: "worker-1",
+						Nodes: []*ir.Node{{Step: step, Status: ir.NodeWaiting}},
+					})
+			}
+			attempt := create(root, ir.DAGRunRef{})
+			if ref != root {
+				attempt = create(ref, root)
+			}
+			cmd, err := dagrun.NewMessageCommand(dagrun.Target{Step: step.Name}, ir.ChatMessage{Content: "Ship it."}, time.Now())
+			require.NoError(t, err)
+			log := attempt.(interface{ ControlLog() dagrun.ControlLog }).ControlLog()
+			require.NoError(t, log.Append(cmd))
+
+			_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(ctx, ref, attempt.ID(), ir.Running,
+				func(status *ir.DAGRunStatus) error {
+					status.Status = ir.Failed
+					return nil
+				}, persis.DAGRunCompareAndSwapOptions{RootDAGRun: root})
+			require.NoError(t, err)
+			require.True(t, swapped)
+
+			saved, err := attempt.ReadStatusUncached(ctx)
+			require.NoError(t, err)
+			require.Equal(t, ir.Failed, saved.Status)
+			require.Equal(t, []ir.CommandAnswer{{ID: cmd.ID, Verdict: ir.CommandRefused, Reason: dagrun.RefusedEnded}}, saved.Answers)
+			left, err := log.Commands()
+			require.NoError(t, err)
+			require.Empty(t, left)
 		})
-	cmd, err := dagrun.NewMessageCommand(dagrun.Target{Step: step.Name}, ir.ChatMessage{Content: "Ship it."}, time.Now())
-	require.NoError(t, err)
-	log := attempt.(interface{ ControlLog() dagrun.ControlLog }).ControlLog()
-	require.NoError(t, log.Append(cmd))
-
-	_, swapped, err := repository.CompareAndSwapLatestAttemptStatus(ctx, ref, attempt.ID(), ir.Running,
-		func(status *ir.DAGRunStatus) error {
-			status.Status = ir.Failed
-			return nil
-		}, persis.DAGRunCompareAndSwapOptions{})
-	require.NoError(t, err)
-	require.True(t, swapped)
-
-	saved := readRootStatus(t, ctx, repository, ref)
-	require.Equal(t, ir.Failed, saved.Status)
-	require.Equal(t, []ir.CommandAnswer{{ID: cmd.ID, Verdict: ir.CommandRefused, Reason: dagrun.RefusedEnded}}, saved.Answers)
-	left, err := log.Commands()
-	require.NoError(t, err)
-	require.Empty(t, left)
+	}
 }
 
 func stopRoot(t *testing.T, ctx context.Context, repository *persis.DAGRunRepository, ref ir.DAGRunRef, at time.Time) error {

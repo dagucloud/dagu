@@ -2,7 +2,7 @@
 
 ## Status
 
-Partially implemented: a child run on a worker refuses a hold.
+Implemented.
 
 `conformance/spec118_step_hold` checks a hold and its release with the CLI. Integration tests
 check child runs, a retry, a stop, a run on a worker, and the REST API.
@@ -58,6 +58,9 @@ dagu release --run-id=<id> [--sub-run-id=<id>] --step=<step> <dag-name-or-file>
 - A run with a step on hold continues only on a worker that can hold steps, which one of an older
   version cannot. Until one matches, the run stays queued, and its conditions say so. A run that
   is bound to one worker fails when that worker is up and cannot hold steps.
+  This does not look at the child runs in the process of the run: when only a step of such a child
+  run is on hold, a worker that cannot continue child runs in its process fails the run, and a retry
+  on a newer worker keeps the hold.
 
 ### Retry
 
@@ -77,10 +80,11 @@ The command fails with one sentence, and changes nothing, for:
 - a hold of a step that has started, or that an earlier step keeps from running
 - a run that is queued or has ended, or that is being stopped. The hold of an ended run can only
   be removed by a retry of the step, or by a release once a retry of the run is running
-- a handler, a step of an agent DAG, and a step of a child run on a worker
+- a handler, and a step of an agent DAG
 - a step of a child run that waits while its root run runs another step, if a call above it repeats
-  or has `nodes`, if an agent or a handler called it, if the root run is on a worker, or if a later
-  step has used the result of the call. Once the root run waits too, it is not refused
+  or has `nodes`, if an agent or a handler called it, if the child run or a run above it is on a
+  worker, or if a later step has used the result of the call. Once the root run waits too, it is not
+  refused
 - a run that an older version of Dagu started and that still runs
 - a run on a worker, if the worker or a coordinator is of an older version
 - a hold in a run that waits and ran on a worker, if no coordinator can be reached
