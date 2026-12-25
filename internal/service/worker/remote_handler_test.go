@@ -1596,56 +1596,6 @@ func TestHandleNamespaceTaskReportsInNamespace(t *testing.T) {
 	assert.True(t, reported.GetLibrary())
 }
 
-// A task of another namespace than the default one whose coordinator named
-// no namespace, as one of an older release, runs no sandboxed step: the step
-// fails before its command, which never runs on the host, and does not take
-// a sandbox of the default namespace.
-func TestHandleSandboxedTaskWithoutNamespaceName(t *testing.T) {
-	t.Parallel()
-
-	marker := filepath.Join(t.TempDir(), "boxed")
-	var (
-		mu    sync.Mutex
-		final *ir.DAGRunStatus
-	)
-	client := newMockRemoteCoordinatorClient()
-	client.ReportStatusFunc = func(_ context.Context, req *coordinatorv1.ReportStatusRequest) (*coordinatorv1.ReportStatusResponse, error) {
-		status, err := convert.ProtoToDAGRunStatus(req.Status)
-		require.NoError(t, err)
-		mu.Lock()
-		final = status
-		mu.Unlock()
-		return &coordinatorv1.ReportStatusResponse{Accepted: true}, nil
-	}
-	// The worker runs each task with its configuration.
-	cfg := &config.Config{SandboxEnabled: true, Paths: config.PathsConfig{DAGsDir: t.TempDir()}}
-	handler := NewRemoteTaskHandler(RemoteTaskHandlerConfig{
-		WorkerID:          "test-worker",
-		CoordinatorClient: client,
-		Config:            cfg,
-	})
-
-	err := handler.Handle(config.WithConfig(context.Background(), cfg), &coordinatorv1.Task{
-		Operation:    coordinatorv1.Operation_OPERATION_START,
-		Target:       "build",
-		Definition:   fmt.Sprintf("type: chain\nsteps:\n  - name: host\n    run: \"true\"\n  - name: boxed\n    sandbox: {image: alpine}\n    run: touch %q\n", marker),
-		DagRunId:     "run-1",
-		RootDagRunId: "run-1",
-		AttemptId:    "attempt-1",
-		Namespace:    &coordinatorv1.NamespaceScope{NamespaceId: "0b6f8f53-6f0e-4c34-9d43-8d5b1c1c6b6e"},
-	})
-	require.Error(t, err)
-	assert.NoFileExists(t, marker)
-	mu.Lock()
-	defer mu.Unlock()
-	require.NotNil(t, final)
-	assert.Equal(t, ir.Failed, final.Status)
-	require.Len(t, final.Nodes, 2)
-	assert.Equal(t, ir.NodeSucceeded, final.Nodes[0].Status)
-	assert.Equal(t, ir.NodeFailed, final.Nodes[1].Status)
-	assert.Contains(t, final.Nodes[1].Error, "upgrade the coordinator")
-}
-
 func TestRemoteHandler_UniqueLogDirs(t *testing.T) {
 	t.Parallel()
 

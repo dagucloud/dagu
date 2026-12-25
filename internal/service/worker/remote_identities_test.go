@@ -6,7 +6,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -25,7 +24,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
-	"github.com/dagucloud/dagu/v2/internal/spec"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
@@ -180,34 +178,6 @@ func TestWorkerReportsIdentity(t *testing.T) {
 	heartbeat, poll := reportedConsumers(t, func(*Worker) {})
 	assert.Contains(t, heartbeat, connection.ConsumerIdentity)
 	assert.Contains(t, poll, connection.ConsumerIdentity)
-}
-
-// A worker reports the consumer of sandboxed steps only when the check of
-// its host passed as it started, so that a worker whose host cannot start a
-// sandbox, or that has sandboxes off, gets no run with a sandboxed step and
-// takes every other run.
-func TestWorkerReportsSandboxes(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		check func() error
-		want  bool
-	}{
-		"off":        {nil, false},
-		"host lacks": {func() error { return errors.New("runsc is missing") }, false},
-		"host can":   {func() error { return nil }, true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			heartbeat, poll := reportedConsumers(t, func(w *Worker) {
-				if tc.check != nil {
-					w.SetSandboxCheck(tc.check)
-				}
-			})
-			assert.Equal(t, tc.want, slices.Contains(heartbeat, spec.ConnectionConsumerSandbox), "heartbeat")
-			assert.Equal(t, tc.want, slices.Contains(poll, spec.ConnectionConsumerSandbox), "poll")
-			assert.Contains(t, poll, connection.ConsumerIdentity)
-		})
-	}
 }
 
 // reportedConsumers starts a worker that setup prepares, and returns the

@@ -192,7 +192,7 @@ func runWorker(ctx *Context, _ []string) error {
 
 	w.SetMachine(machine)
 	w.SetHealthServer(health)
-	// With sandboxes on, the worker runs sandboxed steps while its host can
+	// With sandboxes on, the worker runs sandboxed steps once its host can
 	// start a sandbox. Sandboxes run on Linux and macOS alone, so a worker on
 	// another system takes no such run and says nothing of it.
 	if ctx.Config.SandboxEnabled && (goruntime.GOOS == "linux" || goruntime.GOOS == "darwin") {
