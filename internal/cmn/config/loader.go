@@ -2617,7 +2617,7 @@ func selectRenamedPath(canonical, legacy string) (string, bool, error) {
 // Dagu home while the event store is not set and keeps its default inside it.
 func (l *ConfigLoader) eventStoreApart(paths PathsConfig) bool {
 	const key = "paths.event_store_dir"
-	if _, legacy := l.legacySettings[key]; legacy || l.setBySource(key) {
+	if _, legacy := l.legacySettings[key]; legacy || (l.setBySource(key) && l.v.GetString(key) != "") {
 		return false
 	}
 	home := l.homePaths

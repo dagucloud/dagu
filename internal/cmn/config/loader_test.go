@@ -1788,6 +1788,16 @@ paths:
 		})
 		assert.False(t, cfg.Paths.EventStoreApart)
 	})
+
+	t.Run("EmptyEventStoreDir", func(t *testing.T) {
+		// An empty value, from any source, leaves the event store unset.
+		assert.True(t, loadWithEnv(t, `
+event_store_dir: ""
+paths:
+  data_dir: /shared/data
+  event_store_dir: ""
+`, map[string]string{"DAGU_EVENT_STORE_DIR": "", "DAGU__EVENT_STORE_DIR": ""}).Paths.EventStoreApart)
+	})
 }
 
 func TestLoad_WikiDirectoryCompatibility(t *testing.T) {
