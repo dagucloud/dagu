@@ -56,7 +56,6 @@ const (
 	refusedStepsEnded = Refusal("All steps of the run have ended, so they cannot be retried until the run itself ends.")
 	refusedOldOwner   = Refusal("An older version of Dagu started the run, so its steps can be retried once it ends.")
 	refusedOldWorker  = Refusal("The worker of the run or a coordinator runs an older version of Dagu, so its steps can be retried once it ends.")
-	refusedRemote     = Refusal("A run above the child run is on a worker, so the steps of the child run can be retried once the root run ends.")
 
 	refusedCall = Refusal("While the root run is running, only a plain or parallel call can continue a child run that waits. Try again once the root run waits too.")
 )
@@ -141,6 +140,16 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 		if err != nil {
 			return err
 		}
+		if target.InChild() && dispatch.IsRemoteWorkerID(run.WorkerID) {
+			// The child run can go to a worker again, and an older coordinator would not
+			// pass on that the steps that the failure blocked follow.
+			switch err := mgr.RingRun(ctx, run, cmd); {
+			case errors.Is(err, dagrun.ErrCommandUnsupported):
+				return refusedOldWorker
+			case err != nil:
+				return err
+			}
+		}
 		answer, err := runs.SubmitStepCommand(ctx, owner.Attempt, cmd, func() error {
 			return mgr.RingRun(ctx, owner.Status, cmd)
 		})
@@ -157,6 +166,8 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 			return err
 		case answer.Verdict == ir.CommandApplied:
 			return nil
+		case answer.Reason == dagrun.RefusedUnsupported && !callQueued && target.InChild() && dispatch.IsRemoteWorkerID(owner.Status.WorkerID):
+			return refusedOldWorker // The checks above leave no other reason for it.
 		case answer.Reason != dagrun.RefusedEnded:
 			return refusal(answer.Reason, answer.Blocker)
 		}
@@ -165,7 +176,7 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 		select {
 		case <-time.After(endInterval):
 		case <-ctx.Done():
-			return ErrPending
+			return refusal(answer.Reason, answer.Blocker)
 		}
 	}
 }
@@ -464,7 +475,7 @@ func childRefusal(ctx context.Context, target dagrun.Target, runs []*runView, re
 			return dagrun.RefusedQueued, ""
 		case !waits && !ended:
 			return dagrun.RefusedEnded, ""
-		case reruns && dispatch.IsRemoteWorkerID(run.WorkerID) || ended && (run.RetryDisabled || run.Ephemeral):
+		case ended && (run.RetryDisabled || run.Ephemeral):
 			if reruns {
 				return dagrun.RefusedEnded, ""
 			}
@@ -514,8 +525,6 @@ func (v *runView) refusal(ctx context.Context, target dagrun.Target) Refusal {
 	switch {
 	case err != nil:
 		return ErrRetried
-	case dispatch.IsRemoteWorkerID(v.WorkerID) && target.InChild():
-		return refusedRemote
 	case node.RetryQueued && target.InChild():
 		return refusal(dagrun.RefusedQueued, node.Step.Name)
 	case node.RetryQueued:

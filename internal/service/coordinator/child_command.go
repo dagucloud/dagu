@@ -15,6 +15,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
+	"github.com/dagucloud/dagu/v2/internal/proto/convert"
 	"github.com/dagucloud/dagu/v2/internal/rerun"
 	"github.com/dagucloud/dagu/v2/internal/serviceregistry"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -24,8 +25,9 @@ import (
 
 const childRunDenied = "change of the child run denied"
 
-// ChildRunClient changes the child runs that wait below a DAG run on a worker. An
-// error from the coordinator keeps its gRPC status.
+// ChildRunClient changes the child runs that wait below a DAG run on a worker, and
+// checks whether a step of an ended one can be retried. An error from the coordinator
+// keeps its gRPC status.
 type ChildRunClient interface {
 	// ChangeChildRun sends req to owner, or to any coordinator when owner is empty.
 	ChangeChildRun(ctx context.Context, owner serviceregistry.HostInfo, req *coordinatorv1.ChangeChildRunRequest) (*coordinatorv1.ChangeChildRunResponse, error)
@@ -43,7 +45,8 @@ func (cli *clientImpl) ChangeChildRun(ctx context.Context, owner serviceregistry
 
 // ChangeChildRun does for a DAG run on a worker what the run does itself on the
 // server's host. The caller proves that it runs the DAG run now. Everything else,
-// the command included, comes from the records of the coordinator.
+// the command included, comes from the records of the coordinator. Only a retry is the
+// caller's, since it changes nothing here.
 func (h *Handler) ChangeChildRun(ctx context.Context, req *coordinatorv1.ChangeChildRunRequest) (*coordinatorv1.ChangeChildRunResponse, error) {
 	caller := req.GetCaller()
 	lease, err := h.dispatchLease(ctx, relayIdentity{
@@ -75,16 +78,25 @@ func (h *Handler) ChangeChildRun(ctx context.Context, req *coordinatorv1.ChangeC
 		return nil, status.Error(codes.PermissionDenied, childRunDenied)
 	}
 
-	open, _, err := loggedCommands(ctx, attempt, run.Answers)
-	i := slices.IndexFunc(open, func(cmd dagrun.Command) bool { return cmd.ID == req.GetCommandId() })
-	if i < 0 && err != nil {
-		return nil, status.Error(codes.Unavailable, "the commands of the DAG run cannot be read now")
+	var cmd dagrun.Command
+	if req.GetRetry() != nil {
+		if cmd, err = convert.ProtoToCommand(req.GetRetry()); err != nil || !cmd.Reruns() || !cmd.Target.InChild() {
+			return nil, status.Error(codes.InvalidArgument, "the retry names no step of a child run")
+		}
+	} else {
+		open, _, readErr := loggedCommands(ctx, attempt, run.Answers)
+		i := slices.IndexFunc(open, func(cmd dagrun.Command) bool { return cmd.ID == req.GetCommandId() })
+		if i < 0 && readErr != nil {
+			return nil, status.Error(codes.Unavailable, "the commands of the DAG run cannot be read now")
+		}
+		if i < 0 {
+			// Its sender has withdrawn it.
+			return &coordinatorv1.ChangeChildRunResponse{Refusal: dagrun.RefusedStale}, nil
+		}
+		if cmd = open[i]; !cmd.Target.InChild() || !cmd.ChangesWaiting() {
+			return &coordinatorv1.ChangeChildRunResponse{Refusal: dagrun.RefusedUnsupported}, nil
+		}
 	}
-	if i < 0 || !open[i].Target.InChild() || !open[i].ChangesWaiting() {
-		// Its sender has withdrawn it.
-		return &coordinatorv1.ChangeChildRunResponse{Refusal: dagrun.RefusedStale}, nil
-	}
-	cmd := open[i]
 	if err := h.checkChildPath(ctx, root, run, cmd.Target.Path); err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
@@ -93,7 +105,7 @@ func (h *Handler) ChangeChildRun(ctx context.Context, req *coordinatorv1.ChangeC
 	read := func(runID string) (*ir.DAGRunStatus, error) { return readChildRun(ctx, repo, root, runID) }
 	resp := &coordinatorv1.ChangeChildRunResponse{}
 	resp.Refusal, resp.Blocker, err = rerun.ChildRefusal(ctx, cmd, read)
-	if err == nil && resp.Refusal == "" && !req.GetCheckOnly() {
+	if err == nil && resp.Refusal == "" && !req.GetCheckOnly() && !cmd.Reruns() {
 		childKey := h.runKey(ctx, cmd.Target.Path[len(cmd.Target.Path)-1].RunID)
 		held := h.runLocks.lock(childKey)
 		defer h.runLocks.unlock(childKey, held)

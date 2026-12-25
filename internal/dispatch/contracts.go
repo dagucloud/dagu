@@ -120,6 +120,10 @@ type DispatchTask struct {
 	IncludeDownstream   bool
 	BypassPreconditions bool
 	RetryPath           string
+	// LiveRetry and LiveRetryActor are Live and Actor of the dagrun.RetryPath that
+	// leads to the step to retry.
+	LiveRetry      bool   `json:",omitempty"`
+	LiveRetryActor string `json:",omitempty"`
 
 	WorkspaceBundleDigest      string
 	WorkspaceBundleSize        int64

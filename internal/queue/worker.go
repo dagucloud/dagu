@@ -82,6 +82,9 @@ const (
 	NoSandboxWorker
 	// NoHoldWorker means that no matching worker keeps held steps from starting.
 	NoHoldWorker
+	// NoLiveRetryWorker means that no matching worker takes a retry of a step in a
+	// child run while the root run is running.
+	NoLiveRetryWorker
 	// NoNamespaceWorker means that no matching worker runs the DAG-runs of
 	// other namespaces.
 	NoNamespaceWorker
@@ -150,6 +153,8 @@ func (n WorkerNeed) lackedBy(record dispatch.WorkerHeartbeatRecord) WorkerShortf
 			lacked = append(lacked, NoSandboxWorker)
 		case consumer == spec.ConnectionConsumerHold:
 			lacked = append(lacked, NoHoldWorker)
+		case consumer == spec.ConnectionConsumerLiveRetry:
+			lacked = append(lacked, NoLiveRetryWorker)
 		default:
 			lacked = append(lacked, NoConnectionWorker)
 		}
@@ -188,6 +193,8 @@ func RefusedShortfall(err error) WorkerShortfall {
 		return NoSandboxWorker
 	case strings.Contains(message, "no matching worker can hold steps"):
 		return NoHoldWorker
+	case strings.Contains(message, "no matching worker can retry a step of a child run"):
+		return NoLiveRetryWorker
 	case strings.Contains(message, "no workers match the required selector"):
 		return NoMatchingWorker
 	case strings.Contains(message, "no available workers"):
@@ -228,6 +235,13 @@ func (s WorkerShortfall) Conditions(selector map[string]string, checkedAt time.T
 				"The DAG-run cannot continue because one of its steps is on hold, and no healthy matching worker can hold steps. Upgrade the matching workers.", checkedAt),
 			ir.NewDAGRunCondition(ir.DAGRunConditionWorkerReady, ir.DAGRunConditionStatusFalse, ir.DAGRunReasonNoMatchingWorker,
 				"No healthy matching worker can hold steps. Upgrade the matching workers.", checkedAt),
+		}
+	case NoLiveRetryWorker:
+		conditions = []ir.DAGRunCondition{
+			ir.NewDAGRunCondition(ir.DAGRunConditionRunnable, ir.DAGRunConditionStatusFalse, ir.DAGRunReasonNoMatchingWorker,
+				"The retry cannot start because no healthy matching worker can retry a step of a child run while the root run is running. Upgrade the matching workers.", checkedAt),
+			ir.NewDAGRunCondition(ir.DAGRunConditionWorkerReady, ir.DAGRunConditionStatusFalse, ir.DAGRunReasonNoMatchingWorker,
+				"No healthy matching worker can take this retry. Upgrade the matching workers.", checkedAt),
 		}
 	case NoNamespaceWorker:
 		conditions = ir.NoNamespaceWorkerConditions(checkedAt)

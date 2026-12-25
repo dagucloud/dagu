@@ -19,6 +19,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/rerun"
+	dagruntime "github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/spf13/cobra"
@@ -374,12 +375,17 @@ steps:
 	}
 }
 
+// runOwner reaches the running DAG-runs as the server does.
+func (f *testFixture) runOwner() dagruntime.Manager {
+	return f.coord.DAGRunMgr.WithWorkerBell(func(ctx context.Context, run *ir.DAGRunStatus, op string) error {
+		return coordinator.RingRun(ctx, f.coordinatorClient, run, op)
+	})
+}
+
 // decideReview decides the gate of the step review of a child run as the server does.
 func (f *testFixture) decideReview(root ir.DAGRunRef, childID string, outcome dagrun.Outcome) {
 	f.t.Helper()
-	owner := f.coord.DAGRunMgr.WithWorkerBell(func(ctx context.Context, run *ir.DAGRunStatus, op string) error {
-		return coordinator.RingRun(ctx, f.coordinatorClient, run, op)
-	})
+	owner := f.runOwner()
 	steps := &chatstep.Service{DAGRunRepository: f.coord.DAGRunRepository, ProcRepository: f.coord.ProcRepository, Owner: &owner}
 	target := chatstep.Target{Root: root, SubDAGRunID: childID, Step: "review"}
 	_, err := steps.Decide(f.coord.Context, target, dagrun.Decision{Outcome: outcome}, chatstep.Actor{Name: "alice"})
@@ -389,9 +395,10 @@ func (f *testFixture) decideReview(root ir.DAGRunRef, childID string, outcome da
 // A child run that waits, while the root run goes on, takes a hold, a chat message, an
 // approval, the end of the chat, and a release when it or a run above it is on a worker.
 // It continues in a new attempt, and the step that calls it takes its end. The calls that
-// lead to it do not check their preconditions again. Only a child run in the process of
-// its caller can have an approval gate.
-func TestContinueWaitingChild(t *testing.T) {
+// lead to it do not check their preconditions again. Once the child run has failed, a
+// retry of the failed step runs it again, with the step that the failure blocked. Only a
+// child run in the process of its caller can have an approval gate.
+func TestContinueChild(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
 	}
@@ -467,7 +474,10 @@ steps:
     run: "true"%[5]s
   - id: deploy
     depends: [plan, review]
-    run: echo deploy >> %[1]s/runs
+    run: test -f %[1]s/fixed && echo deploy >> %[1]s/runs
+  - id: verify
+    depends: deploy
+    run: echo verify >> %[1]s/runs
 `, test.PosixQuote(dir), claude, t.TempDir(), tc.leaf, review))
 
 			// A root on this host has a process of its own, which goes on after the test
@@ -525,7 +535,7 @@ steps:
 				return strings.Contains(f.runChatCommand("show", run.DAGRunID, inChild), `"result":"reply 2"`)
 			})
 			require.NotEqual(t, first.AttemptID, second.AttemptID)
-			answers := 4
+			answers := 5
 			if gated {
 				answers++
 				f.decideReview(run.DAGRun(), childID, dagrun.OutcomeApproved)
@@ -533,13 +543,26 @@ steps:
 			f.runChatCommand("end", run.DAGRunID, inChild)
 			waitForStep(childID, ir.Waiting, "deploy", is(ir.NodeOnHold))
 			f.runStepCommand(cmd.Release(), run.DAGRunID, "deploy", inChild)
-			waitForStep(childID, ir.Succeeded, "deploy", is(ir.NodeSucceeded))
+			failed := waitForStep(childID, ir.Failed, "deploy", is(ir.NodeFailed))
+			waitForStep(run.DAGRunID, ir.Running, "call", is(ir.NodeFailed))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "fixed"), nil, 0o600))
+			// An older coordinator would not run the step verify.
+			older := f.coord.DAGRunMgr.WithWorkerBell(func(context.Context, *ir.DAGRunStatus, string) error {
+				return dagrun.ErrCommandUnsupported
+			})
+			retry := rerun.Request{Root: run.DAGRun(), ChildRunID: childID, Step: "deploy", Actor: "alice"}
+			retry.BypassPreconditions = tc.nested
+			require.ErrorContains(t, rerun.Submit(f.coord.Context, f.coord.DAGRunRepository, older, retry), "older version")
+			require.NoError(t, rerun.Submit(f.coord.Context, f.coord.DAGRunRepository, f.runOwner(), retry))
+			retried := waitForStep(childID, ir.Succeeded, "verify", is(ir.NodeSucceeded))
+			require.NotEqual(t, failed.AttemptID, retried.AttemptID)
+			require.Equal(t, "alice", retried.TriggerActor)
 			owner := waitForStep(run.DAGRunID, ir.Running, "notify", is(ir.NodeSucceeded))
 			require.Equal(t, run.AttemptID, owner.AttemptID)
 			require.Len(t, owner.Answers, answers)
 			data, err := os.ReadFile(filepath.Join(dir, "runs"))
 			require.NoError(t, err)
-			require.Equal(t, "deploy\n", string(data))
+			require.Equal(t, "deploy\nverify\n", string(data))
 		})
 	}
 }

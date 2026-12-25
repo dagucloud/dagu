@@ -25,8 +25,8 @@ type RetryPath struct {
 	Step string     `json:"step"`
 	Leaf RetryLeaf  `json:"leaf,omitempty"`
 	// Live reports what a person asked for while the root run is running. In every
-	// run on the path, the steps that the failure blocked follow. It is not encoded,
-	// so a path to a Step stays in the process of the caller. A path with a Leaf has
+	// run on the path, the steps that the failure blocked follow. The task for a worker
+	// holds it and Actor, since only some workers can take them. A path with a Leaf has
 	// no failure. That its calls do not check their preconditions again is part of the
 	// request to retry them, not of the path.
 	Live bool `json:"-"`

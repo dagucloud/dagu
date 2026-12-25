@@ -82,7 +82,7 @@ func TestRunnerShouldRun(t *testing.T) {
 			want: false,
 		},
 		{
-			name:   "retry under a running parent stays local",
+			name:   "retry under a running parent uses distributed path",
 			runner: subflow.New(dispatcher, config.ExecutionModeDistributed),
 			req: runtimeexec.SubWorkflowRequest{
 				DAG:        validReq.DAG,
@@ -90,7 +90,7 @@ func TestRunnerShouldRun(t *testing.T) {
 				RunID:      validReq.RunID,
 				RetryPath:  dagrun.RetryPath{Live: true, Step: "work"},
 			},
-			want: false,
+			want: true,
 		},
 		{
 			name:   "force local wins over distributed mode and selector",

@@ -34,7 +34,11 @@ func loadTaskNeeds(ctx context.Context, task *coordinatorv1.Task) taskNeeds {
 	}
 	// It is nil for a task that continues no run.
 	previous, _ := convert.ProtoToDAGRunStatus(task.PreviousStatus)
-	return taskNeeds{connectionConsumers: runConnectionConsumers(dag, previous, task.NodeStep)}
+	needs := taskNeeds{connectionConsumers: runConnectionConsumers(dag, previous, task.NodeStep)}
+	if task.LiveRetry {
+		needs.connectionConsumers = append(needs.connectionConsumers, spec.ConnectionConsumerLiveRetry)
+	}
+	return needs
 }
 
 // runConnectionConsumers returns the connection consumers that a run of dag
@@ -81,7 +85,8 @@ func (n taskNeeds) apply(task *coordinatorv1.Task) {
 	task.ConnectionConsumers = n.connectionConsumers
 	task.NeedsConnectionTokens = slices.ContainsFunc(n.connectionConsumers, func(consumer string) bool {
 		return !spec.IsAgentRunConsumer(consumer) && consumer != spec.ConnectionConsumerChat &&
-			consumer != spec.ConnectionConsumerSandbox && consumer != spec.ConnectionConsumerHold
+			consumer != spec.ConnectionConsumerSandbox && consumer != spec.ConnectionConsumerHold &&
+			consumer != spec.ConnectionConsumerLiveRetry
 	})
 }
 

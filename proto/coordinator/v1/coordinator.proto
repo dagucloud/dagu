@@ -360,6 +360,12 @@ message Task {
   // take it, and the worker runs no sandboxed step of another namespace's
   // task without it.
   string namespace_name = 61;
+  // Set when a person asked for the retry of step while the root run was running. In
+  // each run on retry_path, the steps that the failure blocked follow. Only a worker
+  // with the connection consumer live_retry claims the task.
+  bool live_retry = 62;
+  // Who asked for a live retry, for the run that holds the step.
+  string live_retry_actor = 63;
 }
 
 // DAGCall is how a step of a run starts a child run.
@@ -1017,13 +1023,18 @@ message GetDAGRunStatusResponse {
   CommandSupport command_support = 4; // The reply to command_op
 }
 
-// Request message for changing a waiting child run. It names the command only: the
-// coordinator reads it, and the child runs that it is about, from its own records.
+// Request message for changing a waiting child run, or for checking whether a step of
+// an ended one can be retried. The coordinator takes the command, and the child runs
+// that it is about, from its own records.
 message ChangeChildRunRequest {
   CallerAttempt caller = 1; // The task whose process runs the DAG run
   string dag_run_id = 2;    // The DAG run that got the command
   string command_id = 3;
   bool check_only = 4;      // Only tell whether something refuses the command
+  // The command itself when it retries a step. The coordinator then only checks it.
+  // The retry can start long after the answer, which removes the command from the
+  // records.
+  RunCommand retry = 5;
 }
 
 message ChangeChildRunResponse {

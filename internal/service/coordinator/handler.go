@@ -147,6 +147,7 @@ var (
 	errNoChatWorkers                = noMatchError("no worker runs chat steps: upgrade the matching workers")
 	errNoSandboxWorkers             = noMatchError(`no matching worker can run a sandbox; "dagu sandbox check" on the host of a worker tells what it lacks`)
 	errNoHoldWorkers                = noMatchError("no matching worker can hold steps, and a step of the run is on hold: upgrade the matching workers")
+	errNoLiveRetryWorkers           = noMatchError("no matching worker can retry a step of a child run while the root run is running: upgrade the matching workers")
 	errRunHeartbeatRepairSkipped    = errors.New("run heartbeat repair skipped")
 	errManualActionCheckpointChange = errors.New("completed manual action checkpoint changed")
 )
@@ -913,7 +914,7 @@ func (h *Handler) Dispatch(ctx context.Context, req *coordinatorv1.DispatchReque
 	if shortfall != nil && req.Task.BoundNode != "" {
 		if errors.Is(shortfall, errNoConnectionWorkers) || errors.Is(shortfall, errNoIdentityWorkers) || errors.Is(shortfall, errNoAgentRunWorkers) ||
 			errors.Is(shortfall, errNoChatWorkers) || errors.Is(shortfall, errNoSandboxWorkers) || errors.Is(shortfall, errNoHoldWorkers) ||
-			errors.Is(shortfall, errNoNamespaceWorkers) {
+			errors.Is(shortfall, errNoLiveRetryWorkers) || errors.Is(shortfall, errNoNamespaceWorkers) {
 			return nil, status.Errorf(codes.FailedPrecondition, "worker node %q: %v", req.Task.BoundNode, shortfall)
 		}
 		return nil, status.Errorf(codes.FailedPrecondition, "worker node %q is offline", req.Task.BoundNode)
@@ -1894,6 +1895,7 @@ func stepRetryPlan(task *coordinatorv1.Task, retryPath dagrun.RetryPath, dag *ir
 	return runtime.CreateStepRetryPlanWithOptions(dag, nodes, task.Step, runtime.StepRetryPlanOptions{
 		// In a retry of a child run's step, the steps after it are the child's.
 		IncludeDownstream: task.IncludeDownstream && len(retryPath.Hops) == 0,
+		IncludeBlocked:    task.LiveRetry,
 	})
 }
 
@@ -2207,6 +2209,8 @@ func connectionShortfall(workers []dispatch.WorkerHeartbeatRecord, selector map[
 		return errNoSandboxWorkers
 	case queue.NoHoldWorker:
 		return errNoHoldWorkers
+	case queue.NoLiveRetryWorker:
+		return errNoLiveRetryWorkers
 	}
 	return errNoConnectionWorkers
 }
@@ -2558,7 +2562,7 @@ func (h *Handler) heldDispatchError(task *dispatch.DispatchTask, workers healthy
 	needed := connectionShortfall([]dispatch.WorkerHeartbeatRecord{{LastHeartbeatAt: time.Now().UnixMilli()}}, nil, "", task.ConnectionConsumers)
 	switch {
 	case errors.Is(shortfall, errNoAgentRunWorkers), errors.Is(shortfall, errNoChatWorkers), errors.Is(shortfall, errNoSandboxWorkers),
-		errors.Is(shortfall, errNoHoldWorkers):
+		errors.Is(shortfall, errNoHoldWorkers), errors.Is(shortfall, errNoLiveRetryWorkers):
 		return shortfall.Error()
 	case errors.Is(shortfall, errNoNamespaceWorkers):
 		return reason + "; the run needs a worker that supports namespaces, and the matching workers do not: upgrade them"
@@ -3323,20 +3327,37 @@ func restoreStaleLeaseFailure(status *ir.DAGRunStatus, lease *dispatch.DAGRunLea
 	status.WorkerID = workerID
 	status.AttemptID = lease.AttemptID
 	status.AttemptKey = lease.AttemptKey
+	unfinished := make(map[string]bool, len(status.Nodes))
+	resume := func(node *ir.Node, status ir.NodeStatus, finishedAt string) {
+		node.Status, node.FinishedAt, node.Error, node.Unsettled = status, finishedAt, "", false
+		unfinished[node.Step.Name] = true
+	}
 	for _, node := range status.Nodes {
-		if node == nil || node.Status != ir.NodeFailed || node.Error != reason {
-			continue
-		}
-		if node.StartedAt != "" && node.StartedAt != "-" {
-			node.Status = ir.NodeRunning
-			node.FinishedAt = ""
-		} else {
-			node.Status = ir.NodeNotStarted
+		switch {
+		case node == nil:
+		case node.Status == ir.NodeAborted && node.Hold != nil && node.Error == "":
+			resume(node, ir.NodeOnHold, "-")
+		case node.Status != ir.NodeFailed || node.Error != reason:
+		case node.StartedAt != "" && node.StartedAt != "-":
+			resume(node, ir.NodeRunning, "")
+		default:
 			node.StartedAt = "-"
-			node.FinishedAt = "-"
+			resume(node, ir.NodeNotStarted, "-")
 		}
-		node.Error = ""
-		node.Unsettled = false
+	}
+	// The run itself aborted the steps after its own failures, and these stay so.
+	for resumed := true; resumed; {
+		resumed = false
+		for _, node := range status.Nodes {
+			if node == nil || node.Status != ir.NodeAborted ||
+				node.Error != runtime.ErrUpstreamFailed.Error() && node.Error != runtime.ErrUpstreamAborted.Error() ||
+				!slices.ContainsFunc(node.Step.AllDepends(), func(name string) bool { return unfinished[name] }) {
+				continue
+			}
+			node.StartedAt = "-"
+			resume(node, ir.NodeNotStarted, "-")
+			resumed = true
+		}
 	}
 }
 
@@ -5403,10 +5424,9 @@ func withdrawAutoRetry(runStatus *ir.DAGRunStatus) {
 	runStatus.AutoRetryLimit = 0
 }
 
-// failUnfinishedRun ends runStatus as failed for reason. Its unfinished steps
-// fail with it, so a retry runs them again, and the others keep their results.
-// A step on hold never started: it is aborted and keeps its hold. The function
-// replaces the steps that it changes, since other readers may share them.
+// failUnfinishedRun ends runStatus as failed for reason. Its unfinished steps end
+// with it, as runtime.FailUnfinishedSteps tells, so a retry runs them again, and the
+// others keep their results.
 func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time) {
 	finishedAt := stringutil.FormatTime(now)
 	if runStatus.Status == ir.Queued {
@@ -5416,25 +5436,7 @@ func failUnfinishedRun(runStatus *ir.DAGRunStatus, reason string, now time.Time)
 	runStatus.Status = ir.Failed
 	runStatus.FinishedAt = finishedAt
 	runStatus.Error = reason
-	runStatus.Nodes = slices.Clone(runStatus.Nodes)
-	for i, node := range runStatus.Nodes {
-		if node == nil {
-			continue
-		}
-		switch node.Status {
-		case ir.NodeRunning, ir.NodeNotStarted, ir.NodeRetrying, ir.NodeWaiting:
-			failed := *node
-			failed.Status = ir.NodeFailed
-			failed.FinishedAt = finishedAt
-			failed.Error = reason
-			runStatus.Nodes[i] = &failed
-		case ir.NodeOnHold:
-			aborted := *node
-			aborted.Status = ir.NodeAborted
-			runStatus.Nodes[i] = &aborted
-		case ir.NodeFailed, ir.NodeAborted, ir.NodeSucceeded, ir.NodeSkipped, ir.NodePartiallySucceeded, ir.NodeRejected:
-		}
-	}
+	runStatus.Nodes = runtime.FailUnfinishedSteps(runStatus.Nodes, reason, finishedAt)
 }
 
 func (h *Handler) failCurrentRemoteAttempt(
