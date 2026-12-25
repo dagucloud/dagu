@@ -74,6 +74,19 @@ func stepSSHConfig(path string, cfg map[string]any) (*ir.SSHConfig, error) {
 	return result, nil
 }
 
+// validateSSHBastion returns an error when the DAG-level ssh of dag reaches a
+// vsock host through a bastion. A host that is a variable as a whole is
+// checked when the client is created.
+func validateSSHBastion(dag *ir.DAG) ir.ErrorList {
+	if dag.SSH == nil || dag.SSH.Bastion == nil {
+		return nil
+	}
+	if _, vsock, _ := ir.ParseVsockHost(dag.SSH.Host); !vsock {
+		return nil
+	}
+	return ir.ErrorList{ir.NewValidationError("ssh.bastion", nil, ir.ErrVsockBastion)}
+}
+
 // inheritSSHAuth sets the effective SSH credentials of a DAG built on a base.
 // The field-by-field merge would mix a credential's forms across layers.
 func inheritSSHAuth(effective, base, current *ir.DAG) {

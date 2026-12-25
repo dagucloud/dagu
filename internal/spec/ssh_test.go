@@ -312,6 +312,24 @@ steps:
 			wantErr: "field 'ssh.key': set either secret or file, not both",
 		},
 		{
+			name: "DAGLevelVsockThroughBastion",
+			yaml: `
+ssh: {host: vsock/3, bastion: {host: jump}}
+steps:
+  - run: "true"
+`,
+			wantErr: "field 'ssh.bastion': a vsock host connects directly",
+		},
+		{
+			name: "DAGLevelVsockVarThroughBastion",
+			yaml: `
+ssh: {host: "vsock/${CID}", bastion: {host: jump}}
+steps:
+  - run: "true"
+`,
+			wantErr: "field 'ssh.bastion': a vsock host connects directly",
+		},
+		{
 			name: "StepVsockThroughBastion",
 			yaml: `
 steps:
@@ -346,10 +364,11 @@ func TestSSHVsockInheritance(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name    string
-		base    string
-		dag     string
-		wantErr string
+		name        string
+		base        string
+		dag         string
+		wantBastion string
+		wantErr     string
 	}{
 		{
 			name: "VsockOverridesHostWithInheritedBastion",
@@ -392,6 +411,22 @@ ssh:
 ssh:
   host: 192.0.2.10
 `,
+			wantBastion: "vsock/3",
+		},
+		{
+			name: "TCPHostReplacesVsockHostOfBase",
+			base: `
+ssh:
+  user: deploy
+  host: vsock/3
+  bastion:
+    host: jump.example.com
+`,
+			dag: `
+ssh:
+  host: 192.0.2.10
+`,
+			wantBastion: "jump.example.com",
 		},
 	}
 	for _, tt := range tests {
@@ -413,7 +448,7 @@ ssh:
 			require.NotNil(t, dag.SSH)
 			require.NotNil(t, dag.SSH.Bastion)
 			assert.Equal(t, "192.0.2.10", dag.SSH.Host)
-			assert.Equal(t, "vsock/3", dag.SSH.Bastion.Host)
+			assert.Equal(t, tt.wantBastion, dag.SSH.Bastion.Host)
 		})
 	}
 }

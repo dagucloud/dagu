@@ -1573,22 +1573,6 @@ func TestBuildSSH(t *testing.T) {
 				StrictHostKey: true,
 			},
 		},
-		{
-			name: "VsockThroughBastion",
-			input: &ssh{
-				Host:    "vsock/3",
-				Bastion: &bastion{Host: "jump"},
-			},
-			expectErr: true,
-		},
-		{
-			name: "VsockVarThroughBastion",
-			input: &ssh{
-				Host:    "vsock/${CID}",
-				Bastion: &bastion{Host: "jump"},
-			},
-			expectErr: true,
-		},
 	}
 
 	for _, tt := range tests {
