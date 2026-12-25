@@ -695,6 +695,7 @@ of the hosts of the workers that manage theirs, as [Workers](#workers) says.
 | The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs. If the host cannot run a sandbox, what is missing and the commands that add it |
 | The page of a sandbox | What the page Sandboxes shows of it, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
 | The details of a step | The name of its sandbox, the image and its digest, the refused destinations, and each limit that the sandbox reached while the step ran |
+| The form of a step in the editor of a DAG | Where the step runs: on the host, in the sandbox of the DAG, or in one of its own, with its name, image, network, excluded folders, and limits |
 
 A person can do this with a sandbox on these pages, with the results of the
 commands of the same name:
@@ -733,7 +734,19 @@ commands of the same name:
   worker that is connected and manages the sandboxes of its host. For a run on
   another worker, they give the command of `dagu sandbox shell` instead, and
   name the worker on whose host it opens the sandbox.
-- The UI changes the settings of no sandbox. The DAG describes them.
+- The pages of sandboxes change the settings of no sandbox. The DAG describes
+  them, and the form of a step writes the field `sandbox` of that step.
+- The form of a step offers a sandbox only to a `run` or `harness.run` step,
+  and says so for a step of another action. For the name, it suggests those
+  that the DAG uses and the named sandboxes of the namespace on the host of the
+  server, which it reads once when a person opens the list, and takes any
+  other. It writes a name that another part of the DAG describes in the string
+  form, and says where its settings are.
+- The form writes the field as a person writes it in YAML, and keeps comments,
+  references, and values that it cannot show. The field `sandbox` of the DAG
+  itself is written in YAML.
+- Where the host of the server cannot run a sandbox, the form still offers one,
+  and says that a worker that can must run the DAG.
 - The REST API has what the page Sandboxes shows, and stop and delete, with the
   same rights. A request names the host of a worker by its ID, and the host of
   the server without one.
