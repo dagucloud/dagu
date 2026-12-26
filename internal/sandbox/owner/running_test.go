@@ -330,12 +330,14 @@ type fakeKind struct {
 	last    *fakeMachine
 	scratch int64
 	// holdStart holds each start until release, or until the start is
-	// canceled, and holdStop each stop until release, or until the sandbox
-	// is killed. Nil holds nothing.
-	holdStart, holdStop chan struct{}
-	released            sync.Once
-	// refuse returns the error of a start with cfg, or nil.
-	refuse func(cfg machineConfig) error
+	// canceled, holdSave each save and holdStop each stop until release,
+	// or until the sandbox ended, and holdKilled the end of a stop of a
+	// sandbox that was killed until release. Nil holds nothing.
+	holdStart, holdSave, holdStop, holdKilled chan struct{}
+	released                                  sync.Once
+	// refuse returns the error of a start with cfg, or nil, and
+	// failRecorded that of a start with cfg once it recorded its settings.
+	refuse, failRecorded func(cfg machineConfig) error
 }
 
 func (k *fakeKind) check() error                  { return nil }
@@ -359,7 +361,12 @@ func (k *fakeKind) start(ctx context.Context, cfg machineConfig) (machine, error
 	if err := cfg.Started(); err != nil {
 		return nil, err
 	}
-	m := &fakeMachine{done: make(chan struct{}), scratch: k.scratch, cfg: cfg, holdStop: k.holdStop}
+	if k.failRecorded != nil {
+		if err := k.failRecorded(cfg); err != nil {
+			return nil, err
+		}
+	}
+	m := &fakeMachine{done: make(chan struct{}), scratch: k.scratch, cfg: cfg, holdSave: k.holdSave, holdStop: k.holdStop, holdKilled: k.holdKilled}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.last = m
@@ -369,7 +376,7 @@ func (k *fakeKind) start(ctx context.Context, cfg machineConfig) (machine, error
 // release ends what holdStart and holdStop hold.
 func (k *fakeKind) release() {
 	k.released.Do(func() {
-		for _, hold := range []chan struct{}{k.holdStart, k.holdStop} {
+		for _, hold := range []chan struct{}{k.holdStart, k.holdSave, k.holdStop, k.holdKilled} {
 			if hold != nil {
 				close(hold)
 			}
@@ -391,13 +398,30 @@ func (k *fakeKind) lastConfig() machineConfig {
 	return k.last.cfg
 }
 
+// lastMachine returns the last sandbox that started.
+func (k *fakeKind) lastMachine() *fakeMachine {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.last
+}
+
 type fakeMachine struct {
-	once     sync.Once
-	done     chan struct{}
-	stopped  atomic.Bool
-	scratch  int64
-	cfg      machineConfig
-	holdStop chan struct{}
+	once    sync.Once
+	done    chan struct{}
+	stopped atomic.Bool
+	// err is how the sandbox ended by itself, set before done is closed.
+	err                            error
+	scratch                        int64
+	cfg                            machineConfig
+	holdSave, holdStop, holdKilled chan struct{}
+}
+
+// fail ends the sandbox by itself with err, as a crash does.
+func (m *fakeMachine) fail(err error) {
+	m.once.Do(func() {
+		m.err = err
+		close(m.done)
+	})
 }
 
 func (m *fakeMachine) Accept() (net.Conn, error) {
@@ -409,13 +433,25 @@ func (m *fakeMachine) Share(string, *os.File, bool) (wire.Share, func(), error) 
 	return wire.Share{}, nil, errors.New("no shares")
 }
 
-func (m *fakeMachine) Save(context.Context) error { return nil }
+func (m *fakeMachine) Save(context.Context) error {
+	if m.holdSave != nil {
+		select {
+		case <-m.holdSave:
+		case <-m.done:
+			return errors.New("the sandbox ended")
+		}
+	}
+	return nil
+}
 
 func (m *fakeMachine) Stop(context.Context) error {
 	if m.holdStop != nil {
 		select {
 		case <-m.holdStop:
 		case <-m.done:
+			if m.holdKilled != nil {
+				<-m.holdKilled
+			}
 			return errors.New("the sandbox was killed")
 		}
 	}
@@ -428,7 +464,7 @@ func (m *fakeMachine) Stop(context.Context) error {
 
 func (m *fakeMachine) Kill()                             { m.once.Do(func() { close(m.done) }) }
 func (m *fakeMachine) Done() <-chan struct{}             { return m.done }
-func (m *fakeMachine) Err() error                        { return nil }
+func (m *fakeMachine) Err() error                        { return m.err }
 func (m *fakeMachine) Restored() bool                    { return false }
 func (m *fakeMachine) Discarded() error                  { return nil }
 func (m *fakeMachine) FullDisk(time.Time) (string, bool) { return "", false }

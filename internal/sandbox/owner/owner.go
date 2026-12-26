@@ -193,8 +193,8 @@ type task struct {
 	// owner ended before it.
 	dropped func()
 	cancel  context.CancelFunc
-	// done is closed once the end of the task ran in the loop, or the
-	// owner ended.
+	// done is closed once the loop took the end of the task, which it runs
+	// before any later event, or once the owner ended.
 	done chan struct{}
 }
 
@@ -214,11 +214,18 @@ type exit struct {
 	// remove deletes the files of the sandbox, or is nil for an exit that
 	// saves them.
 	remove func() error
-	// askers are the connections of the clients that asked for the stop or
-	// the deletion.
-	askers []net.Conn
-	// unsaved is the error of the save of the stop, or nil.
+	// askers are the clients that asked for the stop or the deletion.
+	askers []asker
+	// unsaved is why the files that the stop keeps may lack changes of
+	// steps, as when its save failed, or nil.
 	unsaved error
+}
+
+// asker is a client that asked for the end of the owner, over conn, and
+// whether for a deletion.
+type asker struct {
+	conn   net.Conn
+	delete bool
 }
 
 // pull gets the image of a new sandbox, for the lease that makes it with
@@ -937,15 +944,23 @@ func (o *owner) beginStart(want settings, note func(string), ended func(error)) 
 }
 
 // startEnded keeps the sandbox m of the start s, unless the start failed
-// with err, and grants the leases that waited.
+// with err, and grants the leases that waited. A start that failed after
+// it recorded its settings, as when a grown disk did not take the place of
+// the old one, records those of the last start again.
 func (o *owner) startEnded(s *start, m machine, err error) {
-	if s.recorded {
-		o.record = &s.record
-	}
 	if err != nil {
+		if s.recorded {
+			if rerr := o.writeRecord(o.record); rerr != nil {
+				o.record = &s.record
+				err = errors.Join(err, fmt.Errorf("record the settings of the last start again: %w", rerr))
+			}
+		}
 		s.ended(withCheck(o.kind, fmt.Errorf("start the sandbox: %w", err)))
 		o.advance()
 		return
+	}
+	if s.recorded {
+		o.record = &s.record
 	}
 	if err := m.Discarded(); err != nil {
 		s.note(fmt.Sprintf("Dagu discarded the kept files of the sandbox and made it anew from its image: %v", err))
@@ -1010,6 +1025,11 @@ func (o *owner) machineEnded(m machine) {
 		o.log.Print(err)
 		if o.unsaved {
 			o.recordUnsaved(err.Error())
+			if o.exit != nil {
+				// The stop that the owner agreed to fails with it: nothing
+				// saves the changes now.
+				o.exit.unsaved = err
+			}
 		}
 	}
 	o.measure()
@@ -1275,10 +1295,15 @@ func (o *owner) proceedExit() {
 	case e.remove == nil && e.unsaved != nil:
 		rep = reply{Error: fmt.Sprintf("the sandbox stopped, but Dagu could not save its files, which may lack the changes of steps since the last save: %v", e.unsaved)}
 	}
-	for _, conn := range e.askers {
-		_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
-		_ = writeFrame(conn, rep)
-		_ = conn.Close()
+	for _, a := range e.askers {
+		told := rep
+		if err == nil && e.remove != nil && !a.delete {
+			// A deletion took the place of the stop: the sandbox is gone.
+			told = reply{Stopped: &stopped{Missing: true}}
+		}
+		_ = a.conn.SetWriteDeadline(time.Now().Add(requestTimeout))
+		_ = writeFrame(a.conn, told)
+		_ = a.conn.Close()
 	}
 }
 
@@ -1298,26 +1323,30 @@ func (o *owner) terminate() {
 }
 
 // stopFor agrees to stop the sandbox, and with req.Delete to delete its
-// files, unless a step or a shell uses it or waits for it. It stops nothing
-// for a client that left before it heard that the owner agreed: a step
-// that waits for a place among sandbox.max_running may have asked another
-// sandbox meanwhile. Once the owner agreed, it ends whatever the client
-// does, and tells the client how that went; a step that asks meanwhile
-// waits, and starts another owner. A stop that comes as the owner ends
-// joins that end, and so does a deletion, which then kills the sandbox
-// rather than save it.
+// files, unless a step or a shell uses it or waits for it, also as the
+// owner ends. It stops nothing for a client that left before it heard that
+// the owner agreed: a step that waits for a place among
+// sandbox.max_running may have asked another sandbox meanwhile. Once the
+// owner agreed, it ends whatever the client does, and tells the client how
+// that went; a step that asks meanwhile waits, and starts another owner. A
+// stop or a deletion that comes as the owner ends joins that end, and a
+// deletion then kills the sandbox rather than save it. A stop finds no
+// sandbox once the owner deletes it.
 func (o *owner) stopFor(conn net.Conn, req *stopRequest) {
 	answer := func(rep reply) error {
 		_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
 		return writeFrame(conn, rep)
 	}
-	joins := o.exit != nil && (!req.Delete || o.exit.remove != nil)
-	if !joins {
-		if users := o.users(); users != "" {
-			_ = answer(reply{Stopped: &stopped{InUse: users}})
-			_ = conn.Close()
-			return
-		}
+	deleting := o.exit != nil && o.exit.remove != nil
+	if !req.Delete && deleting {
+		_ = answer(reply{Stopped: &stopped{Missing: true}})
+		_ = conn.Close()
+		return
+	}
+	if users := o.users(); users != "" {
+		_ = answer(reply{Stopped: &stopped{InUse: users}})
+		_ = conn.Close()
+		return
 	}
 	if o.record == nil {
 		// The folder holds no sandbox, and the owner ends before the client
@@ -1332,7 +1361,7 @@ func (o *owner) stopFor(conn net.Conn, req *stopRequest) {
 		return
 	}
 	switch {
-	case req.Delete && (o.exit == nil || o.exit.remove == nil):
+	case req.Delete && !deleting:
 		o.removeWith(func() error {
 			if err := removeFiles(o.cfg.Dir); err != nil {
 				return fmt.Errorf("delete the files of the sandbox: %w", err)
@@ -1342,7 +1371,7 @@ func (o *owner) stopFor(conn net.Conn, req *stopRequest) {
 	case o.exit == nil:
 		o.beginExit(&exit{})
 	}
-	o.exit.askers = append(o.exit.askers, conn)
+	o.exit.askers = append(o.exit.askers, asker{conn: conn, delete: req.Delete})
 }
 
 // removeWith makes the end of the owner, which begins unless it began,
@@ -1402,13 +1431,14 @@ type status struct {
 	Uses  []Use `json:"uses,omitempty"`
 }
 
-// state tells whether the sandbox runs, stops, or is stopped.
+// state tells whether the sandbox runs, stops, or is stopped. It stops
+// from the moment the owner agreed to end, also while it still starts.
 func (o *owner) state() State {
 	switch {
-	case o.machine == nil:
-		return StateStopped
 	case o.exit != nil, o.ending(), o.task != nil && o.task.what == stopping:
 		return StateStopping
+	case o.machine == nil:
+		return StateStopped
 	}
 	return StateRunning
 }

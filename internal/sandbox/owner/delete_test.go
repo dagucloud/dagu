@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +19,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
 // TestRemoveFolderWhileStarting checks a deletion of a sandbox without an
@@ -94,6 +98,65 @@ func TestDeleteWaitsForDiskLock(t *testing.T) {
 	require.NoError(t, lock.Unlock())
 	require.NoError(t, receive(t, deleted))
 	assert.NoDirExists(t, dir)
+}
+
+// A deletion of a sandbox without an owner agrees once the folder of the
+// sandbox left its place, and its Ending tells how the removal of the
+// files went, which can take longer than a caller waits.
+func TestDeleteRemovesAfterAgreement(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes the files of a folder that it may not write")
+	}
+	host := Host{Dir: tempDir(t)}
+	dir := writeNamed(t, host, Namespace{Name: "default"}, "dev")
+	locked := filepath.Join(dir, sandboxDir, "locked")
+	require.NoError(t, os.MkdirAll(locked, dirMode))
+	require.NoError(t, os.WriteFile(filepath.Join(locked, "file"), nil, fileMode))
+	require.NoError(t, os.Chmod(locked, 0o500))
+	t.Cleanup(func() {
+		_ = filepath.WalkDir(host.Dir, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				_ = os.Chmod(path, dirMode)
+			}
+			return nil
+		})
+	})
+
+	removal, err := Delete(t.Context(), host, Namespace{Name: "default"}, "dev")
+	require.NoError(t, err)
+	assert.NoDirExists(t, dir)
+	require.ErrorContains(t, removal.Wait(t.Context()), "remove the files of the deleted sandbox")
+}
+
+// A stop waits for the answer of the owner only until its context ends.
+func TestStopEndsWithContext(t *testing.T) {
+	host := Host{Dir: tempDir(t)}
+	dir := writeNamed(t, host, Namespace{Name: "default"}, "dev")
+	// An owner that takes connections and never answers.
+	listener, err := sandbox.ListenUnix(dir, socketFile)
+	require.NoError(t, err)
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		select {
+		case conn := <-accepted:
+			_ = conn.Close()
+		default:
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	began := time.Now()
+	_, err = Stop(ctx, host, Namespace{Name: "default"}, "dev")
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(began), requestTimeout/2)
 }
 
 // TestNamespaceByID checks that the named sandboxes of a namespace belong

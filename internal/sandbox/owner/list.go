@@ -54,9 +54,10 @@ type Info struct {
 	Kept bool
 	// Uses are the steps that use the sandbox now.
 	Uses []Use
-	// Unsaved tells why the kept files of a stopped sandbox may lack
-	// changes that steps made, as when its last save failed, or is empty.
-	// The step that starts the sandbox next hears it too.
+	// Unsaved tells in one line why the kept files of a stopped sandbox
+	// may lack changes that steps made, as when its last save failed, or
+	// is empty. The step that starts the sandbox next hears it in full,
+	// and the log of the owner has it too.
 	Unsaved string
 }
 
@@ -178,7 +179,8 @@ func readInfo(dir string) (Info, error) {
 	why, err := os.ReadFile(filepath.Join(dir, unsavedFile)) //nolint:gosec // in the folder of a sandbox
 	switch {
 	case err == nil:
-		info.Unsaved = string(why)
+		// The error of a sandbox that ended quotes what it printed last.
+		info.Unsaved, _, _ = strings.Cut(strings.TrimSpace(string(why)), "\n")
 	case !errors.Is(err, fs.ErrNotExist):
 		return Info{}, err
 	}

@@ -877,7 +877,8 @@ func TestSmallerDisk(t *testing.T) {
 }
 
 // TestLargerDisk checks that a sandbox restarted with a larger disk keeps
-// its files, and writes past its disk before.
+// its files, and writes past its disk before. The larger disk stays: the
+// next start finds what the sandbox wrote on it.
 func TestLargerDisk(t *testing.T) {
 	requireHost(t)
 	req := named("larger-disk")
@@ -888,8 +889,13 @@ func TestLargerDisk(t *testing.T) {
 
 	req.Sandbox.Disk = 256 << 20
 	sb = open(t, req)
-	defer func() { _ = sb.Close() }()
 	assert.Equal(t, "67108864", mustSh(t, sb, "stat -c %s /root/big && dd if=/dev/zero of=/root/more bs=1M count=128 2>/dev/null"))
+	require.NoError(t, sb.Close())
+
+	require.NoError(t, owner.StopAndWait(context.Background(), host, defaultNamespace, "larger-disk"))
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	assert.Equal(t, "67108864 134217728", mustSh(t, sb, "stat -c %s /root/big /root/more | xargs"))
 }
 
 // TestUnstartedCommand checks that a command that a step does not start

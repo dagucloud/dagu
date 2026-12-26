@@ -195,8 +195,9 @@ A stop saves the files of the sandbox first, which can take minutes. Meanwhile
 Dagu answers every other request: a step or a shell that needs the sandbox waits
 until it stopped and then starts it again, and its log says why it waits. A
 cancel of such a step ends its wait at once. A deletion during a stop ends the
-save. Once Dagu agreed to a stop or a deletion, it happens whatever its caller
-does.
+save, and that stop then fails as for a sandbox that does not exist, as does a
+stop during a deletion. Once Dagu agreed to a stop or a deletion, it happens
+whatever its caller does.
 
 A stop keeps the files. The next step finds what earlier steps installed, with the
 same owners and modes, and does not find what they deleted. A sandbox that ends at
