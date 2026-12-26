@@ -986,10 +986,11 @@ func validateExecuteInput(input *executeInput, provided map[string]bool) *execut
 	if input.Reason != "" && input.Action != executeActionReject {
 		return executeInputError("The reason field is only valid for reject.", executeFieldReason)
 	}
-	for _, field := range []string{executeFieldStatus, executeFieldOutputs} {
-		if provided[field] && input.Action != executeActionSetStatus {
-			return executeInputError("The "+field+" field is only valid for set_status.", field)
-		}
+	if input.Status != "" && input.Action != executeActionSetStatus {
+		return executeInputError("The status field is only valid for set_status.", executeFieldStatus)
+	}
+	if provided[executeFieldOutputs] && input.Action != executeActionSetStatus {
+		return executeInputError("The outputs field is only valid for set_status.", executeFieldOutputs)
 	}
 	if provided[executeFieldMessage] && input.Action != executeActionSendMessage {
 		return executeInputError("The message field is only valid for send_message.", executeFieldMessage)

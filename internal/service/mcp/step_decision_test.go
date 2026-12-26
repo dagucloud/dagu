@@ -359,7 +359,7 @@ func TestRemoteDecisionNeedsApprovalsAndAttempt(t *testing.T) {
 	failed, output := approve(map[string]any{"attemptId": fixture.attemptID})
 	require.True(t, failed)
 	require.Equal(t, executeErrorUnauthorized, output["code"])
-	require.Contains(t, output["message"], "from Dagu Cloud is off")
+	require.Contains(t, output["message"], "from Dagu Cloud are off")
 
 	approvals = true
 	failed, output = approve(map[string]any{})
