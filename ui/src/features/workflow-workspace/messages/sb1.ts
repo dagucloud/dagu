@@ -360,7 +360,7 @@ export default defineMessages({
     'More settings': 'Autres réglages',
     'Excluded folders': 'Dossiers exclus',
     'Folders that the sandbox keeps apart from the host, one per line: a name, such as node_modules, for each folder of that name in the working directory, or a path, such as ./build, for that folder only.':
-      'Dossiers que le bac à sable garde à part de l’hôte, un par ligne : un nom, comme node_modules, pour chaque dossier de ce nom dans le répertoire de travail, ou un chemin, comme ./build, pour ce seul dossier.',
+      'Dossiers que le bac à sable garde à part de l’hôte, un par ligne : un nom, comme node_modules, pour chaque dossier de ce nom dans le répertoire de travail, ou un chemin, comme ./build, pour ce seul dossier.',
     CPUs: 'Processeurs',
     Memory: 'Mémoire',
     Disk: 'Disque',
