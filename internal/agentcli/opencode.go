@@ -61,9 +61,42 @@ func init() {
 		Sandbox: &Sandbox{
 			Unattended: map[string]any{"auto": true},
 			Permission: Refusal{"auto"},
+			Release:    &openCodeRelease,
 		},
 	})
 }
+
+// openCodeRelease is the Linux builds of opencode that Anomaly publishes,
+// with the digests of its release. The baseline builds run on every x86-64
+// CPU.
+var openCodeRelease = Release{
+	Version: openCodeVersion,
+	Builds: []Build{
+		{
+			Arch: "amd64", Libc: LibcGNU, URL: openCodeBuildURL + "opencode-linux-x64-baseline.tar.gz", Program: "opencode",
+			SHA256: "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217",
+		},
+		{
+			Arch: "amd64", Libc: LibcMusl, URL: openCodeBuildURL + "opencode-linux-x64-baseline-musl.tar.gz", Program: "opencode",
+			SHA256: "18c3cc58bf2b81da9722d435e7af45609d194b3a504dc2cbf5806785176451a6",
+		},
+		{
+			Arch: "arm64", Libc: LibcGNU, URL: openCodeBuildURL + "opencode-linux-arm64.tar.gz", Program: "opencode",
+			SHA256: "0dfa90d9c80b232d017b6d14432306e47ed491eb9e99efdf2a8c2b4e261ee184",
+		},
+		{
+			Arch: "arm64", Libc: LibcMusl, URL: openCodeBuildURL + "opencode-linux-arm64-musl.tar.gz", Program: "opencode",
+			SHA256: "5395ecbc685f6ead39d783c8fbb9cbdd0fbbd09b6435283e1ca7cb15f96074cc",
+		},
+	},
+}
+
+const (
+	// openCodeVersion is the version of openCodeRelease.
+	openCodeVersion = "2.6.7"
+	// openCodeBuildURL is the address of the files of openCodeRelease.
+	openCodeBuildURL = "https://github.com/anomalyco/opencode/releases/download/v" + openCodeVersion + "/"
+)
 
 // openCodeHarness is how harness.run runs opencode.
 var openCodeHarness = Invocation{

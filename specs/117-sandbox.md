@@ -538,8 +538,9 @@ and shares it with the sandbox read-only. The step's log tells of the download
 as of the pull of an [image](#images). In a sandbox with musl, such as one of
 Alpine, Dagu takes the build for musl or a static one. Otherwise the step fails
 and names the CLI. The CLI of the host is never used. Dagu knows the builds of
-Claude Code, Codex, and goose. On Linux, a build shared read-only needs Linux
-5.12 or later; on an older kernel the step fails and says so.
+Claude Code, Codex, GitHub Copilot CLI, goose, and OpenCode. On Linux, a build
+shared read-only needs Linux 5.12 or later; on an older kernel the step fails and
+says so.
 
 The CLI finds its API key in the variables of the step. Dagu copies no sign-in and
 no configuration of the host's CLI into the sandbox. A person signs a CLI in with
@@ -604,11 +605,11 @@ A sandbox changes where the CLI of `agent.run` runs, not what the step grants it
   step of another DAG that uses the same name can. A step that must not depend on
   them needs a sandbox of its own.
 
-When Claude Code, Codex, or Gemini says that it has no sign-in and no key, the
-error of the step names the variable in which the CLI finds its key, and
-`dagu sandbox shell NAME -- CLI`, with the name of the sandbox and the program of
-the CLI, as the next steps. For a run on a worker, it names the worker on whose
-host the command runs. The error of any other CLI stands as it is.
+When Claude Code, Codex, Gemini, or GitHub Copilot CLI says that it has no sign-in
+and no key, the error of the step names the variable in which the CLI finds its
+key, and `dagu sandbox shell NAME -- CLI`, with the name of the sandbox and the
+program of the CLI, as the next steps. For a run on a worker, it names the worker
+on whose host the command runs. The error of any other CLI stands as it is.
 
 An agent in a sandbox reaches what Dagu serves its step as it does on the host:
 its model through a [model connection](093-model-connections.md), the servers of
