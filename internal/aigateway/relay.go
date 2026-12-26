@@ -17,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +55,7 @@ type Relay struct {
 	stepLog      io.Writer
 	secret       string
 	secretSum    [sha256.Size]byte
-	port         string
+	port         int
 
 	cancel context.CancelFunc
 	server *http.Server
@@ -109,7 +110,6 @@ func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport 
 	if err != nil {
 		return nil, fmt.Errorf("the model relay cannot listen on 127.0.0.1: %w", err)
 	}
-	_, port, _ := net.SplitHostPort(listener.Addr().String())
 
 	serveCtx, cancel := context.WithCancel(ctx)
 	r := &Relay{
@@ -118,7 +118,7 @@ func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport 
 		stepLog:      stepLog,
 		secret:       secret,
 		secretSum:    sha256.Sum256([]byte(secret)),
-		port:         port,
+		port:         listener.Addr().(*net.TCPAddr).Port,
 		turns:        turns,
 		onUsage:      onUsage,
 		cancel:       cancel,
@@ -143,7 +143,10 @@ func StartRelay(ctx context.Context, protocol connection.Protocol, newTransport 
 
 // URL returns the base URL of the relay, http://127.0.0.1:<port>. It holds
 // no secret.
-func (r *Relay) URL() string { return "http://127.0.0.1:" + r.port }
+func (r *Relay) URL() string { return "http://127.0.0.1:" + strconv.Itoa(r.port) }
+
+// Port returns the port of 127.0.0.1 at which the relay listens.
+func (r *Relay) Port() int { return r.port }
 
 // Secret returns the secret of the attempt, which the CLI sends as its key.
 // It must not enter a log, an error, or the arguments of a process.
@@ -314,8 +317,8 @@ func (r *Relay) check(req *http.Request) *Failure {
 	if req.URL.IsAbs() || req.URL.Host != "" || !strings.HasPrefix(req.RequestURI, "/") {
 		return Fail(ReasonHostNotAllowed, "the relay serves the origin form only")
 	}
-	switch strings.ToLower(req.Host) {
-	case "127.0.0.1:" + r.port, "localhost:" + r.port:
+	switch port := strconv.Itoa(r.port); strings.ToLower(req.Host) {
+	case "127.0.0.1:" + port, "localhost:" + port:
 	default:
 		return Fail(ReasonHostNotAllowed, "the Host header is not the address of the relay")
 	}

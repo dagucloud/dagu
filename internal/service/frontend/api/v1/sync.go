@@ -229,7 +229,7 @@ func (a *API) SyncPublishAll(ctx context.Context, req api.SyncPublishAllRequestO
 		if gitsync.IsNotEnabled(err) {
 			return nil, errSyncNotConfigured
 		}
-		if errors.Is(err, gitsync.ErrPathPullPending) {
+		if errors.Is(err, gitsync.ErrPullPending) {
 			return api.SyncPublishAll409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
 		}
 		var validationErr *gitsync.ValidationError
@@ -460,7 +460,7 @@ func (a *API) PublishSyncItem(ctx context.Context, req api.PublishSyncItemReques
 	message, force := extractPublishOptions(req.Body)
 
 	result, err := a.syncService.Publish(ctx, req.ItemId, message, force)
-	if errors.Is(err, gitsync.ErrPathPullPending) {
+	if errors.Is(err, gitsync.ErrPullPending) {
 		return api.PublishSyncItem409JSONResponse{ItemId: req.ItemId, Message: err.Error()}, nil
 	}
 	if err != nil {
@@ -491,6 +491,13 @@ func (a *API) DiscardSyncItemChanges(ctx context.Context, req api.DiscardSyncIte
 				Code:    api.ErrorCodeNotFound,
 				Message: err.Error(),
 			}, nil
+		}
+		if errors.Is(err, gitsync.ErrPullPending) {
+			return nil, &Error{
+				Code:       api.ErrorCodeConflict,
+				Message:    err.Error(),
+				HTTPStatus: http.StatusConflict,
+			}
 		}
 		return nil, internalError(err)
 	}
@@ -584,7 +591,7 @@ func (a *API) DeleteSyncItem(ctx context.Context, req api.DeleteSyncItemRequestO
 	}
 
 	if err := a.syncService.Delete(ctx, req.ItemId, message, force); err != nil {
-		if errors.Is(err, gitsync.ErrPathPullPending) {
+		if errors.Is(err, gitsync.ErrPullPending) {
 			return api.DeleteSyncItem409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
 		}
 		if gitsync.IsDAGNotFound(err) {
@@ -635,7 +642,7 @@ func (a *API) SyncDeleteMissing(ctx context.Context, req api.SyncDeleteMissingRe
 
 	deleted, err := a.syncService.DeleteAllMissing(ctx, message)
 	if err != nil {
-		if errors.Is(err, gitsync.ErrPathPullPending) {
+		if errors.Is(err, gitsync.ErrPullPending) {
 			return api.SyncDeleteMissing409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
 		}
 		if _, ok := errors.AsType[*gitsync.ValidationError](err); ok || errors.Is(err, gitsync.ErrPushDisabled) {
@@ -688,7 +695,7 @@ func (a *API) SyncDeleteBatch(ctx context.Context, req api.SyncDeleteBatchReques
 
 	deleted, err := a.syncService.DeleteBatch(ctx, req.Body.ItemIds, message, force)
 	if err != nil {
-		if errors.Is(err, gitsync.ErrPathPullPending) {
+		if errors.Is(err, gitsync.ErrPullPending) {
 			return api.SyncDeleteBatch409JSONResponse{Code: api.ErrorCodeConflict, Message: err.Error()}, nil
 		}
 		if gitsync.IsDAGNotFound(err) {
@@ -758,7 +765,7 @@ func (a *API) MoveSyncItem(ctx context.Context, req api.MoveSyncItemRequestObjec
 
 	result, err := a.syncService.Move(ctx, req.ItemId, req.Body.NewItemId, message, force)
 	if err != nil {
-		if errors.Is(err, gitsync.ErrPathPullPending) {
+		if errors.Is(err, gitsync.ErrPullPending) {
 			return api.MoveSyncItem409JSONResponse{ItemId: req.ItemId, Message: err.Error()}, nil
 		}
 		if gitsync.IsDAGNotFound(err) {

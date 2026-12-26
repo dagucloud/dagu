@@ -138,6 +138,7 @@ func toolForm(cli *agentcli.CLI, server string) agenttools.ToolForm {
 // its tool bridge or its MCP gateway.
 type loopbackListener interface {
 	URL() string
+	Port() int
 	Secret() string
 	ToolNames() []string
 	Reached() bool

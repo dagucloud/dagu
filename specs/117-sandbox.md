@@ -38,8 +38,6 @@ error of a sandboxed step names the profile that does.
 
 Not implemented yet:
 
-- The usage of the models of a `harness.run` step in a sandbox: Dagu reads
-  none, as for a step in a container.
 - The options of [Agents](#agents) with which a CLI works without asking, for
   the providers `amp`, `deepseek`, `goose`, and `omp`: Dagu adds none.
 - The error of [Agents](#agents) that names the next steps for a CLI without a
@@ -65,8 +63,7 @@ This spec defines:
 
 This spec does not define:
 
-- `sandbox` on `agent.run`, and model connections and MCP servers in a sandbox,
-  which are errors until a later version of this spec
+- `sandbox` on `agent.run`, which is an error until a later version of this spec
 - the field `container`
 - sandboxes where Dagu runs in a container
 
@@ -472,15 +469,31 @@ the variable in which the CLI finds its key, and `dagu sandbox shell NAME -- CLI
 with the name of the sandbox and the program of the CLI, as the next steps. For
 a run on a worker, it names the worker on whose host the command runs.
 
+An agent in a sandbox reaches what Dagu serves its step as it does on the host:
+its model through a [model connection](093-model-connections.md), the servers of
+[`mcp_servers`](095-mcp-servers.md), and the receiver of its token usage. The key
+of the connection and the credentials of the servers stay on the host.
+
+- Each is at a port of `127.0.0.1` in the sandbox, only while the CLI runs. The
+  ports are not destinations of `network`: they work with an empty list, and
+  `sandbox.deny_network` does not refuse them. If a program of the sandbox uses
+  such a port already, the step fails and names the port.
+- Each takes only a secret of its attempt. The programs of a sandbox all run as
+  root, so another one can read the secret while the CLI runs, such as one of
+  another step, or one that an earlier step left. A step that must not use the
+  connection or the servers of another needs a sandbox of its own.
+- Spec 093 does not allow a connection while the host has a configuration that can
+  change what the CLI does. The CLI in the sandbox does not read that one, so Dagu
+  does not look for it. It does not look for one in the sandbox either, where the
+  image and earlier steps decide what is there.
+
 `fallback` entries run in the same sandbox. These steps cannot have a sandbox:
 
 - a step whose provider or a `fallback` entry is an ACP agent
 - a step whose provider or a `fallback` entry sets `managed: true`, which runs
   OpenCode in the managed server of the host
 - a step with `skills`, which Dagu installs on the host
-- a step with `chat`, `ask_user`, `conversation`, or `mcp_servers`
-- a step that uses a model connection: its own, or under
-  `ai.require_connections` the one of the DAG
+- a step with `chat`, `ask_user`, or `conversation`
 
 ### Images
 
@@ -938,6 +951,7 @@ Cases for conformance tests:
 | The host has `node_modules/a`; the step writes `node_modules/b` | The host has only `a`, and the next step sees only `b` |
 | A step connects to `169.254.169.254`, a private address, and the host | Each is refused, and the log names it |
 | `network: []` | Every connection is refused |
+| An agent with `network: []` uses a model connection and `mcp_servers` | It reaches both, and the key of the connection is not in the sandbox |
 | `network: ["host.internal:5432"]`, and the host listens on port 5432 of its loopback | The step connects to it at `host.internal`, and to nothing else |
 | A second DAG uses the name with another image | Its step fails and names both images; what the first installed is still there |
 | A second DAG uses the name without `image` | Its step runs in the sandbox that is there |

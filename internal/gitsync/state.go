@@ -287,6 +287,35 @@ func (s *SyncItemState) inConflict() bool {
 	return s.Status == StatusConflict || (s.Status == StatusMissing && s.PreviousStatus == string(StatusConflict))
 }
 
+// neverSynced reports whether the item has never been in sync with the
+// remote, so that the two share no version of it. A nil record is of a file
+// that Git Sync does not know yet.
+func (s *SyncItemState) neverSynced() bool {
+	return s == nil || s.Status == StatusUntracked || s.LastSyncedAt == nil
+}
+
+// syncedVersion reports whether a file with the content hash and execute bit
+// given is the version of the item last synced.
+func (s *SyncItemState) syncedVersion(hash string, executable bool) bool {
+	return !s.neverSynced() && s.LastSyncedHash == hash && (!isFileKind(s.Kind) || s.LastSyncedExecutable == executable)
+}
+
+// endConflict records that the remote holds the last synced version again. What
+// is left of a conflict is the local edit or deletion.
+func (s *SyncItemState) endConflict() {
+	if !s.inConflict() {
+		return
+	}
+	if s.Status == StatusMissing {
+		s.PreviousStatus = string(StatusModified)
+	} else {
+		s.Status = StatusModified
+		s.ModifiedAt = new(time.Now())
+	}
+	s.RemoteCommit, s.RemoteAuthor, s.RemoteMessage = "", "", ""
+	s.RemoteExecutable, s.RemoteDeleted, s.ConflictDetectedAt = false, false, nil
+}
+
 // StateManager manages the sync state persistence.
 type StateManager struct {
 	statePath string

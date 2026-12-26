@@ -629,9 +629,6 @@ func (s *serviceImpl) planChanges(state *State, items []ItemRevision, read itemR
 	if len(items) == 0 {
 		return nil, &ValidationError{Field: "items", Message: "at least one sync item is required"}
 	}
-	if err := s.loadRepoWikiDir(); err != nil {
-		return nil, err
-	}
 
 	var tracked map[string][]string
 	trackedPaths := func() (map[string][]string, error) {
@@ -763,11 +760,16 @@ func (s *serviceImpl) PlanChanges(ctx context.Context, changes ChangeSet) (*Chan
 		return nil, err
 	}
 
+	head, err := s.gitClient.GetHeadCommit()
+	if err != nil {
+		return nil, err
+	}
+
 	plan := &ChangePlan{Branch: s.cfg.Branch, Repository: DisplayURL(s.cfg.Repository)}
 	for _, change := range planned {
 		item := plannedItem(change.item, change.operation)
 		if change.operation != ItemOperationUnchanged {
-			before, beforeSize, err := s.clonePreview(change.item.kind, s.gitClient.GetFilePath(change.repoPath))
+			before, beforeSize, err := s.commitPreview(change.item.kind, change.repoPath, head)
 			if err != nil {
 				return nil, err
 			}
@@ -781,10 +783,6 @@ func (s *serviceImpl) PlanChanges(ctx context.Context, changes ChangeSet) (*Chan
 		plan.Items = append(plan.Items, item)
 	}
 
-	head, err := s.gitClient.GetHeadCommit()
-	if err != nil {
-		return nil, err
-	}
 	remote, paths, err := s.gitClient.FetchChanges(ctx)
 	if err != nil {
 		plan.RemoteError = err.Error()
@@ -894,13 +892,8 @@ func (s *serviceImpl) readyForChanges() (*State, error) {
 	if err := s.requirePulledPath(state); err != nil {
 		return nil, err
 	}
-	if err := s.gitClient.Open(); err != nil {
+	if err := s.openClone(state); err != nil {
 		return nil, err
-	}
-	if state.LastSyncCommit == "" {
-		// A first pull that cloned the branch and then failed synced
-		// nothing, so the clone is no base for a change yet.
-		return nil, ErrRepoNotCloned
 	}
 	return state, nil
 }
@@ -1007,22 +1000,22 @@ func (s *serviceImpl) pinnedDeletion(state *State, item *localItem) error {
 	return nil
 }
 
-// clonePreview returns the size of the clone's file at fullPath, an item of
-// kind, and its content when a preview can show it: 0 and nil when the
-// clone has no such file.
-func (s *serviceImpl) clonePreview(kind SyncItemKind, fullPath string) ([]byte, int64, error) {
-	info, err := safeFileInfoWithinBase(s.gitClient.repoPath, fullPath)
-	if errors.Is(err, fs.ErrNotExist) {
+// commitPreview returns the size of the file at repoPath of commit, an item
+// of kind, and its content when a preview can show it: 0 and nil when the
+// commit has no such file.
+func (s *serviceImpl) commitPreview(kind SyncItemKind, repoPath, commit string) ([]byte, int64, error) {
+	file, err := s.gitClient.fileAtCommit(repoPath, commit)
+	if errors.Is(err, object.ErrFileNotFound) {
 		return nil, 0, nil
 	}
 	if err != nil {
 		return nil, 0, err
 	}
-	if kind == SyncItemKindWikiPageAsset || info.Size() > PreviewContentLimit {
-		return nil, info.Size(), nil
+	if kind == SyncItemKindWikiPageAsset || file.Size > PreviewContentLimit {
+		return nil, file.Size, nil
 	}
-	content, err := safeReadFileWithinBase(s.gitClient.repoPath, fullPath)
-	return content, int64(len(content)), err
+	content, err := file.Contents()
+	return []byte(content), file.Size, err
 }
 
 // plannedItem returns the planned operation of item.
@@ -1073,9 +1066,6 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 	if err != nil {
 		return nil, err
 	}
-	if err := s.loadRepoWikiDir(); err != nil {
-		return nil, err
-	}
 
 	read := readRevision
 	if dryRun {
@@ -1121,7 +1111,7 @@ func (s *serviceImpl) DiscardItems(ctx context.Context, items []ItemRevision, dr
 				var after []byte
 				var afterSize int64
 				if !restore.remove {
-					if after, afterSize, err = s.clonePreview(item.kind, restore.repoFile); err != nil {
+					if after, afterSize, err = s.commitPreview(item.kind, restore.repoPath, restore.commit); err != nil {
 						return nil, err
 					}
 				}
@@ -1199,14 +1189,15 @@ func (s *serviceImpl) PreviewPull(ctx context.Context) (*PullPreview, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !s.gitClient.IsCloned() || state.LastSyncCommit == "" {
+	err = s.openClone(state)
+	if errors.Is(err, ErrPullPending) {
 		// Only a pull clones, and publishes need the clone a pull made, so
 		// a preview leaves the first pull to that pull. A pull that cloned
 		// and then failed has synced nothing either.
 		preview.FirstPull = true
 		return preview, nil
 	}
-	if err := s.ensureRepoReady(ctx); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	head, err := s.gitClient.GetHeadCommit()
@@ -1328,15 +1319,13 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 	case StatusSynced:
 		// A pull writes the remote version over an unedited file.
 		return false, nil
-	case StatusConflict:
-		return true, nil
 	case StatusMissing:
 		if !keepsDeletions(item.kind) {
 			// A pull restores the file when it keeps no local deletion,
 			// and keeps the deletion otherwise.
 			return false, nil
 		}
-	case StatusModified, StatusUntracked:
+	case StatusModified, StatusUntracked, StatusConflict:
 		// A local change, compared with the remote's version below.
 	}
 	file, err := s.gitClient.fileAtCommit(repoItem.repoPath, remote)
@@ -1344,7 +1333,7 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 		// A pull keeps a tracked edit of a deleted file as a conflict,
 		// forgets an item deleted on both sides, and leaves an untracked
 		// file alone.
-		return item.status == StatusModified, nil
+		return item.status == StatusModified || item.status == StatusConflict, nil
 	}
 	if err != nil {
 		return false, err
@@ -1355,12 +1344,11 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 	}
 	remoteHash := ComputeContentHash([]byte(content))
 	remoteExecutable := file.Mode == filemode.Executable
-	if item.status == StatusMissing {
-		synced := item.recorded
-		return remoteHash != synced.LastSyncedHash ||
-			(isFileKind(item.kind) && remoteExecutable != synced.LastSyncedExecutable), nil
+	if item.recorded.syncedVersion(remoteHash, remoteExecutable) {
+		// The remote is back at the synced version, which ends a conflict.
+		return false, nil
 	}
-	if remoteHash != item.hash {
+	if item.status == StatusMissing || remoteHash != item.hash {
 		return true, nil
 	}
 	if !isFileKind(item.kind) {

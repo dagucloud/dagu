@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/auth"
@@ -116,7 +115,7 @@ func serveSocketUser(w http.ResponseWriter, r *http.Request, socketUser SocketUs
 				return
 			case <-ticker.C:
 				current, _, err := socketUser(ctx, generation)
-				if err != nil || !sameAccess(current, user) {
+				if err != nil || !auth.SameAccess(current, user) {
 					cancel()
 					return
 				}
@@ -124,12 +123,4 @@ func serveSocketUser(w http.ResponseWriter, r *http.Request, socketUser SocketUs
 		}
 	}()
 	next.ServeHTTP(w, r.WithContext(auth.WithUser(ctx, user)))
-}
-
-// sameAccess reports whether a and b are one user with the same role and
-// grants.
-func sameAccess(a, b *auth.User) bool {
-	return a.ID == b.ID && a.Role == b.Role &&
-		auth.WorkspaceAccessEqual(a.WorkspaceAccess, b.WorkspaceAccess) &&
-		slices.Equal(a.NamespaceGrants, b.NamespaceGrants)
 }

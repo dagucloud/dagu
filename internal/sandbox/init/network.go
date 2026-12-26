@@ -190,7 +190,7 @@ func (n *network) forward(r *tcp.ForwarderRequest) {
 		host = name
 	}
 	port := int(id.LocalPort)
-	stream, err := n.connect(host, port)
+	stream, err := openStream(n.dial, wire.KindNetwork, wire.Dial{Host: host, Port: port})
 	if err != nil {
 		// The commands hear of a refusal before the program sees the reset,
 		// after which its command can end.
@@ -218,15 +218,15 @@ type refusalError struct{ reason error }
 
 func (e refusalError) Error() string { return e.reason.Error() }
 
-// connect asks the host for a connection to host and port, and returns the
-// stream that carries it.
-func (n *network) connect(host string, port int) (net.Conn, error) {
-	stream, err := n.dial(wire.KindNetwork)
+// openStream opens a stream of a kind to the host with dial, asks for a
+// connection with request, and returns the stream that carries it.
+func openStream(dial func(wire.Kind) (net.Conn, error), kind wire.Kind, request wire.Message) (net.Conn, error) {
+	stream, err := dial(kind)
 	if err != nil {
 		return nil, err
 	}
 	m, err := func() (wire.Message, error) {
-		if err := wire.NewWriter(stream).Write(wire.Dial{Host: host, Port: port}); err != nil {
+		if err := wire.NewWriter(stream).Write(request); err != nil {
 			return nil, err
 		}
 		return wire.NewInitReader(stream).Read()
