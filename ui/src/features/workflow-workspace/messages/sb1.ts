@@ -423,7 +423,7 @@ export default defineMessages({
     'Settings of the workflow': 'Réglages du workflow',
     'Settings of the step {step}': 'Réglages de l’étape {step}',
     'The default of the host (macOS: {folders}; Linux: none)':
-      'La valeur par défaut de l’hôte (macOS : {folders} ; Linux : aucun)',
+      'La valeur par défaut de l’hôte (macOS : {folders} ; Linux : aucun)',
     'These folders': 'Ces dossiers',
     Folders: 'Dossiers',
     'The sandbox shares every folder of the working directory with the host.':
