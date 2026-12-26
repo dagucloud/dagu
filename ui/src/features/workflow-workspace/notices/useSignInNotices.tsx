@@ -12,7 +12,11 @@ import { useI18n } from '@/i18n/I18nProvider';
 import { SignInDialog } from '@/pages/sandboxes/SignInDialog';
 import type { SignInTarget } from '@/pages/sandboxes/useSignIns';
 import { useWorkspaceEditor } from '../canvas/WorkspaceEditorContext';
-import type { ApiDAGDetails, WorkspaceNotice } from '../contracts';
+import type {
+  ApiDAGDetails,
+  WorkspaceEditorHandle,
+  WorkspaceNotice,
+} from '../contracts';
 import { useWorkspaceData } from '../data/context';
 import { useWorkspacePermissions } from '../data/useWorkspacePermissions';
 import { RUN_NOTICE_PRIORITY } from './useWorkspaceNotices';
@@ -25,17 +29,19 @@ const HINT_READ = { shouldRetryOnError: false };
 const HARNESS_ACTION = 'harness.run';
 const CONNECTION_FIELD = 'with.connection';
 
+const NO_FORMS: ReadonlySet<string> = new Set();
+
 /**
  * The lines of the agent CLIs that a run of the workflow runs without a
  * model connection, a credential of its own, or a sign-in on the host of
  * the server, one for each CLI, for a person who can run it, with the
- * dialog that signs a CLI in (Spec 117, "UI and REST API"). A line offers
- * the model connection of its step where that connection serves the CLI,
- * the saved YAML gives the step a form that takes one, and the editor can
- * open it. Like the line, this reads the saved workflow. The sign-ins are
- * read when the page opens, again when the saved workflow changes or the
- * dialog closes, and never for a workflow whose details tell that no step
- * can lack one.
+ * dialog that signs a CLI in (Spec 117, "UI and REST API"). The line
+ * describes the saved workflow. It offers the model connection of its step
+ * where that connection serves the CLI, the YAML in the editor, unsaved
+ * changes included, gives the step a form that takes one, and the editor
+ * can open it. The sign-ins are read when the page opens, again when the
+ * saved workflow changes or the dialog closes, and never for a workflow
+ * whose details tell that no step can lack one.
  */
 export function useSignInNotices(): {
   notices: WorkspaceNotice[];
@@ -71,11 +77,7 @@ export function useSignInNotices(): {
     state?.editable && state.hasVisualEditor && !state.frozen ? handle : null;
   const offersConnection =
     !!editor && !!data?.missing.some((missing) => missing.connection);
-  const saved = dagData.dag;
-  const forms = useMemo(
-    () => (offersConnection && spec ? connectionForms(spec, saved) : null),
-    [offersConnection, spec, saved]
-  );
+  const forms = useConnectionForms(offersConnection ? editor : null);
 
   const notices = useMemo<WorkspaceNotice[]>(() => {
     if (!enabled || !data) return [];
@@ -91,7 +93,7 @@ export function useSignInNotices(): {
         run: () => setTarget({ remoteNode, host: '', namespace, cli }),
       },
       secondaryAction:
-        connection && editor && forms?.has(step)
+        connection && editor && forms.has(step)
           ? {
               label: ts('Use a connection'),
               run: () => editor.openForm(step, CONNECTION_FIELD),
@@ -113,6 +115,35 @@ export function useSignInNotices(): {
     />
   );
   return { notices, dialog };
+}
+
+/**
+ * The names of the steps and handlers whose form in editor takes a model
+ * connection, in the YAML that the editor holds, as openForm finds a step
+ * there. They are read again after each change of the editor, and change
+ * only when the names do: an edit that keeps them renders nothing.
+ */
+function useConnectionForms(
+  editor: WorkspaceEditorHandle | null
+): ReadonlySet<string> {
+  const [forms, setForms] = useState(NO_FORMS);
+  useEffect(() => {
+    if (!editor) {
+      setForms(NO_FORMS);
+      return;
+    }
+    const read = () => {
+      const next = connectionForms(editor.getBuffer(), editor.getDag());
+      setForms((prev) =>
+        prev.size === next.size && [...next].every((name) => prev.has(name))
+          ? prev
+          : next
+      );
+    };
+    read();
+    return editor.subscribe(read);
+  }, [editor]);
+  return forms;
 }
 
 /**

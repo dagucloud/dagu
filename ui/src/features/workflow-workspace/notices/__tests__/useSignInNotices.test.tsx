@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '@/api/v1/schema';
@@ -22,10 +22,31 @@ const session = vi.hoisted(() => ({ canRunDags: true }));
 vi.mock('../../data/useWorkspacePermissions', () => ({
   useWorkspacePermissions: () => session,
 }));
-const editor = vi.hoisted(() => ({
-  state: { editable: true, hasVisualEditor: true, frozen: false },
-  handle: { openForm: vi.fn((_name: string, _field?: string) => true) },
-}));
+// The editor holds the text of doc, and tells its listeners when an edit
+// changes it.
+const editor = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  const doc = { text: '' };
+  return {
+    state: { editable: true, hasVisualEditor: true, frozen: false },
+    doc,
+    handle: {
+      openForm: vi.fn((_name: string, _field?: string) => true),
+      getBuffer: () => doc.text,
+      getDag: () => undefined,
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    },
+    edit: (text: string) => {
+      doc.text = text;
+      listeners.forEach((listener) => listener());
+    },
+  };
+});
 vi.mock('../../canvas/WorkspaceEditorContext', () => ({
   useWorkspaceEditor: () => ({ handle: editor.handle, state: editor.state }),
 }));
@@ -77,8 +98,9 @@ function Lines() {
   );
 }
 
-// The saved YAML: a step and a handler whose form takes a model connection,
-// and a step in the body of a foreach step, which has no form of its own.
+// The saved YAML, which the editor holds: a step and a handler whose form
+// takes a model connection, and a step in the body of a foreach step, which
+// has no form of its own.
 const DOCUMENT = `steps:
   - name: review
     action: harness.run
@@ -136,6 +158,7 @@ describe('useSignInNotices', () => {
   beforeEach(() => {
     session.canRunDags = true;
     editor.state = { editable: true, hasVisualEditor: true, frozen: false };
+    editor.doc.text = DOCUMENT;
     answer = {
       host: 'build-1',
       missing: [
@@ -239,6 +262,30 @@ describe('useSignInNotices', () => {
     expect(
       screen.queryByRole('button', { name: 'Use a connection' })
     ).toBeNull();
+  });
+
+  // The button opens the form in the editor, so an unsaved change that
+  // renames the step takes the button away until it is undone.
+  it('offers a connection by the YAML in the editor', () => {
+    renderLines({ sandboxSignIns: true });
+    expect(
+      screen.getAllByRole('button', { name: 'Use a connection' })
+    ).toHaveLength(2);
+
+    act(() => editor.edit(DOCUMENT.replace('name: review', 'name: check')));
+    expect(
+      screen.getAllByRole('button', { name: 'Use a connection' })
+    ).toHaveLength(1);
+    expect(
+      screen.getByText(
+        'claude has no model connection, API key, or sign-in on build-1.'
+      )
+    ).toBeVisible();
+
+    act(() => editor.edit(DOCUMENT));
+    expect(
+      screen.getAllByRole('button', { name: 'Use a connection' })
+    ).toHaveLength(2);
   });
 
   it('offers no connection where the editor cannot change the workflow', () => {
