@@ -1,280 +1,276 @@
-# Spec: MCP Sync Tool
+# Spec 115: MCP Sync Tool
 
-Status: Implemented.
+`dagu_sync` is the MCP tool with which an AI client puts its changes into a Git repository. It can also bring
+changes from the repository into Dagu, and undo edits that are not in the repository.
 
 ## Scope
 
-This spec defines the `dagu_sync` MCP tool-call contract: input fields, item
-revisions, publish, pull, and discard behavior, successful output, and
-tool-level errors.
+This spec defines, for each action of the tool:
 
-This spec does not define the MCP endpoint, authentication, API-key surfaces,
-git sync settings, how a pull merges remote changes, the git sync page, the
-`dagu_read` targets `sync` and `sync_item`, storage internals, or MCP SDK
-internals.
+- what it does to the files in Dagu and to the repository
+- who can use it
+- its fields, its result and its errors
 
-Related specs: [020: MCP Server](020-mcp-server.md) defines the MCP endpoint
-and authentication. [021: MCP Read Tool](021-mcp-read-tool.md) defines the
-`sync` and `sync_item` targets that report item revisions.
-[022: MCP Change Tool](022-mcp-change-tool.md) defines the `git` field that a
-change returns. [102: Namespaces](102-namespaces.md) defines namespaces, each
-with its own git sync.
+It also defines what a pull does with a file that was deleted in Dagu.
+
+Other specs define these neighbouring topics:
+
+| Topic | Spec |
+| --- | --- |
+| The MCP endpoint and sign-in | [Spec 020](020-mcp-server.md) |
+| `dagu_read`, whose targets `sync` and `sync_item` show the state of Git sync | [Spec 021](021-mcp-read-tool.md#git-sync) |
+| `dagu_change`, which changes DAGs, Wiki pages and skills, and returns the changed files in `git` | [Spec 022](022-mcp-change-tool.md#git-items) |
+| `dagu_execute`, which starts, stops and retries runs | [Spec 036](036-mcp-execute-tool.md) |
+| The settings of Git sync, and which files a pull changes | [Spec 102](102-namespaces.md#git-sync) |
+| Node inventories that come from the repository | [Spec 088](088-node-inventory.md#git-sync) |
+| What a DAG keeps when a pull renames it | [Spec 086](086-backfill.md#renamed-dags) |
 
 ## Goal
 
-An MCP client that writes DAGs, Wiki pages, or skills can commit exactly the
-changes it made, in one commit, without publishing edits it did not see and
-without overwriting a change made after it read a file.
+When an agent changes a DAG, a Wiki page or a skill with `dagu_change`, only the file in Dagu changes. With
+`dagu_sync`, the agent commits exactly the files that it changed, in one commit. It cannot publish an edit that
+it has not seen, or overwrite a change that somebody made after it read the file.
 
-## Behavior
+### Example: change a DAG and publish it
 
-### Tool Identity
+**1. Change the DAG.** The agent calls `dagu_change`:
 
-Rules:
+```json
+{
+  "type": "upsert_dag",
+  "mode": "apply",
+  "name": "etl",
+  "spec": "steps:\n  - id: extract\n    run: ./extract.sh\n    retry_policy:\n      limit: 3\n      interval_sec: 60\n"
+}
+```
 
-- The tool name is `dagu_sync`.
-- The tool writes: `publish` commits and pushes to the git sync repository,
-  `pull` changes local files, and `discard` restores them. Its annotations
-  mark it destructive and open-world.
+Among other fields, the result has `git`. It lists the changed file with a revision, which stands for the
+content that the agent wrote:
 
-### Items and Revisions
+```json
+{
+  "git": {
+    "items": [
+      {
+        "id": "etl",
+        "revision": "sha256:40622319357993844358d4f22df14597a7e96bc200d7101fc26dca0ab1ca5882",
+        "status": "modified"
+      }
+    ]
+  }
+}
+```
 
-Rules:
+**2. Look at the commit first.** The agent passes the items on as they are, and adds a commit message:
 
-- A git sync item is one file the repository tracks, named by its item ID,
-  as the git sync page names it: a DAG by its name, a Wiki page by `wiki/`
-  and its path, a skill file by `skills/`, the skill name, and the file's
-  path.
-- A revision is an opaque string that names an item's content, and for a
-  file that keeps its execute bit, that bit. A missing item has the revision
-  `deleted`. `dagu_change` returns revisions in `git.items`, and `dagu_read`
-  targets `sync` and `sync_item` return them.
-- A call lists items with the revision the client read. When an item's file
-  no longer has that revision, the call fails with `stale_revision` and
-  changes nothing.
-- An item listed as `deleted` that neither a file nor git sync holds any
-  longer counts as synced.
-- A conflict stays a conflict when its file is deleted and written again.
+```json
+{
+  "action": "publish",
+  "mode": "preview",
+  "items": [
+    {
+      "id": "etl",
+      "revision": "sha256:40622319357993844358d4f22df14597a7e96bc200d7101fc26dca0ab1ca5882",
+      "status": "modified"
+    }
+  ],
+  "message": "Retry the extract step"
+}
+```
 
-### Input
+Nothing changes. The result shows what the commit would be:
 
-Tool input is a JSON object. Fields outside this table fail with
-`invalid_tool_input`.
+```json
+{
+  "action": "publish",
+  "mode": "preview",
+  "applied": false,
+  "repository": "https://github.com/acme/workflows",
+  "branch": "main",
+  "message": "Retry the extract step\n\nDagu-Actor: service-account:release-bot\nDagu-Via: mcp (claude-code)\n",
+  "items": [
+    {
+      "id": "etl",
+      "kind": "dag",
+      "status": "modified",
+      "revision": "sha256:40622319357993844358d4f22df14597a7e96bc200d7101fc26dca0ab1ca5882",
+      "operation": "write"
+    }
+  ],
+  "diff": "--- a/etl\n+++ b/etl\n@@ -1,3 +1,6 @@\n steps:\n   - id: extract\n     run: ./extract.sh\n+    retry_policy:\n+      limit: 3\n+      interval_sec: 60\n",
+  "remote": {
+    "commit": "981b9d1c2d27326563ab5216974747b8d87e753a",
+    "behind": false,
+    "changedItems": []
+  }
+}
+```
 
-| Field | Type | Required rule | Meaning |
-| --- | --- | --- | --- |
-| `action` | string | Required. One of `publish`, `pull`, `discard`. | What the call does. |
-| `mode` | string | Optional. `preview` (default) or `apply`. | `preview` changes nothing. |
-| `items` | array | Required for `publish` and `discard`, 1 through 500 entries; forbidden for `pull`. | Each entry has `id` and `revision` strings and, for `publish`, an optional `resolves` string. `status` and `kind` strings are ignored, so the items `dagu_change` and `dagu_read` return pass as they are. Other entry fields fail. |
-| `message` | string | Required for `publish`; forbidden for `pull` and `discard`. | Commit message. |
-
-Rules:
-
-- `null` field values are treated as absent. String values are trimmed of
-  leading and trailing whitespace.
-- An item ID listed twice fails with `invalid_tool_input`.
-- `message` may not hold a line whose key, before a colon, is `Dagu-Actor` or
-  `Dagu-Via` in any case.
-
-### Publish
-
-Rules:
-
-- `publish` with `mode: apply` commits every listed item in one commit and
-  pushes it, or changes nothing. A `modified` or `untracked` item is written,
-  a `missing` item is deleted, and a `synced` item is left as it is. When no
-  listed item differs from the branch, no commit is made.
-- Items the call does not list stay as they are, even when they changed too.
-- The commit message is `message` followed by trailers: `Dagu-Actor`, which
-  names the caller (a user name, or `service-account:` and the account's
-  name), when the request is authenticated, and `Dagu-Via`, which names the
-  surface and the MCP client, such as `mcp (claude-code)`. The trailers join
-  a trailer block that `message` ends with. The commit author is the one the
-  git sync settings name.
-- An item in conflict publishes only when its entry has `resolves` equal to
-  the remote commit of the conflict. Without it, or with another commit, the
-  call fails with `conflict`. `resolves` on an item without a conflict fails
-  with `invalid_tool_input`. A missing item whose deletion left a conflict
-  counts as in conflict.
-- A publish starts from the commit of the last pull or publish that
-  finished. What a pull that failed fetched still counts as commits the
-  clone lacks, and what an interrupted publish left in the clone is dropped.
-- When the remote branch has commits the clone lacks, the push is refused,
-  the clone is rolled back, and the call fails with `remote_ahead`. After a
-  pull, the same call succeeds unless the pull turned a listed item into a
-  conflict or changed its revision.
-- After a publish, each written item is `synced` at the new commit, and each
-  deleted item is gone from git sync.
-- A publish reads each written file when it stages it, one at a time, and
-  refuses the call with `stale_revision` when the file no longer has its
-  revision; the clone is then rolled back.
-- `publish` with `mode: preview` checks the call as an apply does, and
-  returns the message with its trailers, the operation of each item, and a
-  unified diff of the changed text items. An item larger than 256 KiB on
-  either side is named with its sizes instead of diffed. It fetches the
-  branch, which changes no local file, to report whether the remote moved.
-
-### Pull
-
-Rules:
-
-- `pull` with `mode: apply` pulls the branch as the git sync page does. The
-  clone follows the remote branch, also after its history was rewritten.
-- While publishing is on, a pull keeps the local deletion of a tracked
-  item, as it keeps a local edit: while the branch holds the version last
-  synced, the item stays `missing`, and when the branch changed it since,
-  in content or execute bit, the item becomes a deletion in conflict. A
-  pull therefore keeps the listed deletions of a call refused with
-  `remote_ahead`. While publishing is off, nothing could publish the
-  deletion, so a pull writes the branch's file back, as `pull` preview
-  lists it.
-- A pull keeps a local deletion only while the item's local directory
-  (the DAGs, Wiki, calendars, or A2A directory) is present: it, or an item
-  directory that contains it, still holds, in it or below, the file of
-  some tracked item of the git sync. The Wiki and A2A directories lie in
-  the DAGs directory by default, so a deletion of the last page there
-  stays pending while the DAGs directory holds tracked files. A directory
-  that is not present was lost, as when it is absent or recreated empty
-  beside a kept data directory, so a pull writes the branch's files back
-  into it, as `pull` preview lists them, while publishing is on too.
-  Deleting every tracked file of an outermost directory on purpose
-  therefore needs a publish of the deletions before the next pull.
-- A deletion in conflict keeps the status `missing`, and the status counts
-  and summary count it as a conflict. `dagu_read` and `dagu_sync` report it
-  with the status `conflict` and the revision `deleted`. The git sync page lists it with the
-  conflicts and settles it with Discard, which restores the remote version,
-  or with a forced Delete.
-- `pull` with `mode: preview` fetches the branch and lists the items the
-  remote changed since the clone's commit, each marked when the pull would
-  keep it as a conflict: a local edit that differs from the remote version
-  in content or execute bit, or that the remote deleted, and a local
-  deletion of an item the remote changed. It also lists each file of the
-  branch that no local item holds or deletes, which the pull writes though
-  the branch did not change it. It changes no local file.
-- Until a pull completes, a preview reports `firstPull: true` and lists no
-  items: only a pull clones the branch, and a pull that cloned it and then
-  failed synced nothing.
-- With an inventory path, a preview reports `inventoriesChange: true` when
-  the pull would change the node inventories to match the branch's
-  inventory file, and fails as the pull would when that file is missing or
-  invalid.
-
-### Discard
-
-Rules:
-
-- `discard` with `mode: apply` restores each listed item from the branch: a
-  `modified` item to the version synced last, a `conflict` to the remote
-  version, and a `missing` item to its file. An item the remote deleted is
-  removed. A `synced` item is left as it is.
-- Every listed item is checked and read before any is written, and every
-  listed revision is checked again while the listed DAG files are locked
-  for the writes. A stale item fails the call with `stale_revision` and
-  nothing is written. A write that fails after others names, in its
-  error, the items restored before it.
-- An `untracked` item has no version on the branch and fails with
-  `invalid_tool_input`.
-- `discard` with `mode: preview` returns what each item would become and
-  changes nothing.
-
-### Permissions and Audit
-
-Rules:
-
-- `publish` and `discard` need the access the git sync page needs to publish
-  and discard: the right to write DAGs. `pull` needs the access to pull,
-  which read-only mode does not take away.
-- With the external authorization hook on, each action, preview or apply,
-  also asks the policy for `sync.read` and `sync.write` on the namespace, and
-  the git sync targets of `dagu_read` for `sync.read`, as the git sync REST
-  operations do. An action asks for `sync.read` too because its results
-  hold item content and revisions. The `mcp.use` that admits the request
-  does not grant them.
-- Each applied `publish`, `pull`, and `discard` records an audit entry in the
-  git sync category, with the item IDs, and for a publish the message and
-  the commit.
-
-## Output
-
-A successful result has a text content item that summarizes the result and
-says what to do next.
-
-Structured output:
-
-| Field | When | Meaning |
-| --- | --- | --- |
-| `action`, `mode` | Always. | The effective action and mode. |
-| `applied` | Always. | `true` for `mode: apply`. |
-| `repository`, `branch` | `publish`, and `pull` preview. | The repository as the git sync page displays it, and the branch. |
-| `items` | `publish`, `discard`, and `pull` preview. | For `publish` and `discard`, each listed item with `id`, `kind`, `status`, `revision`, and `operation` (`write`, `delete`, `unchanged`, or `restore`), and, in a preview, `binary` `true` when the content on either side is not text, which the preview then shows no diff of. For `pull` preview, each incoming item with `id` and `conflict` boolean. |
-| `message` | `publish` preview. | The commit message with its trailers. |
-| `diff` | `publish` and `discard` preview. | Unified diff of the changed text items, at most 64 KiB; `diffTruncated` is `true` when cut. An item larger than 256 KiB on either side has a line with its sizes instead. |
-| `remote` | `publish` preview, when the remote could be read. | `commit`, the commit the remote branch points at, `behind` boolean, whether the clone lacks it, and `changedItems`, the listed items that those commits change. |
-| `remoteError` | `publish` preview, when the remote could not be read. | Why. |
-| `committed` | `publish` apply. | Boolean. |
-| `commit`, `commitUrl` | `publish` apply that committed. | The commit, and its page for a repository on `github.com`. |
-| `headCommit`, `remoteCommit` | `pull` preview after the first pull. | The clone's commit and the remote branch's. |
-| `firstPull` | `pull` preview before a pull completed. | `true`. |
-| `inventoriesChange` | `pull` preview that would change the node inventories. | `true`. |
-| `synced`, `deleted`, `conflicts` | `pull` apply. | Arrays of item IDs. |
-| `suspended` | `pull` apply that found a suspended DAG renamed. | The IDs of the new DAGs, which it suspended. |
-| `notSuspended` | `pull` apply that found a suspended DAG renamed to a name that another DAG in the DAG directory has. | The IDs of the new DAGs, which are not suspended, since the other DAG would be suspended too. |
-| `leftWebhooks` | `pull` apply that found a DAG with a webhook renamed. | Objects with the item IDs `from`, the old DAG, which the webhook still points to, and `to`, the new one. |
-| `namespace` | While namespaces are on and the call names one. | The namespace. |
-
-Implementations may add fields. Conformance tests must not require absence of
-additional fields.
-
-## Namespaces
-
-While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)), the
-input takes the optional string `namespace`, a namespace name matched without
-regard to case, defaulting to `default`. The call addresses that namespace's
-git sync with the caller's role in it. A namespace the caller cannot see
-fails with `resource_not_found`, as one that does not exist.
-
-While `experimental_namespaces` is off, `namespace` is an unknown field.
-
-## Errors
-
-Failed tool calls return an MCP tool result with `isError=true`. The
-structured output has `code` and `message`, and `action`, `mode`, `field`,
-and `details` when they apply. Clients must branch on `code`, not parse
-`message`.
-
-| Condition | Code |
-| --- | --- |
-| Input is malformed, has an unknown field, lacks a required field, lists an item twice, or puts `resolves` where it does not apply; `message` holds a server trailer; a `discard` lists an untracked item. | `invalid_tool_input` |
-| Git sync is off for the namespace. | `sync_off` |
-| `publish` while push is off in the git sync settings. | `push_off` |
-| No pull has finished yet, or the configured sync path changed and no pull of it has finished. | `pull_pending` |
-| A listed item's file no longer has the listed revision. `details.items` holds each such item's `id`, `status`, and current `revision`. | `stale_revision` |
-| An item in conflict is published without `resolves` equal to its remote commit. `details` has `item`, `remoteCommit`, `remoteAuthor`, and `remoteMessage`. | `conflict` |
-| The remote branch has commits the clone lacks. `details.remoteCommit` names its commit. | `remote_ahead` |
-| The remote refused the push for another reason, such as branch protection. | `push_rejected` |
-| An item ID names no item. | `resource_not_found` |
-| The remote cannot be reached or refuses the credentials. | `resource_unavailable` |
-| The request has no valid authentication. | `unauthenticated` |
-| The caller lacks the access the action needs. | `unauthorized` |
-| Any other failure. | `internal_error` |
-
-A call that fails a check of its input, a revision, a conflict, or the
-remote changes no local file, state, or remote branch.
-
-## Examples
-
-Publish a DAG that `dagu_change` wrote:
+**3. Publish.** The agent sends the same call with `"mode": "apply"`. Dagu commits the file and pushes the
+commit:
 
 ```json
 {
   "action": "publish",
   "mode": "apply",
-  "items": [{"id": "etl", "revision": "3f2a9c41d0b7e2a8"}],
-  "message": "Retry the extract step on timeouts"
+  "applied": true,
+  "repository": "https://github.com/acme/workflows",
+  "branch": "main",
+  "committed": true,
+  "commit": "8e4fa8eb41c765961ff83b265c1a919c97713456",
+  "commitUrl": "https://github.com/acme/workflows/commit/8e4fa8eb41c765961ff83b265c1a919c97713456",
+  "items": [
+    {
+      "id": "etl",
+      "kind": "dag",
+      "status": "modified",
+      "revision": "sha256:40622319357993844358d4f22df14597a7e96bc200d7101fc26dca0ab1ca5882",
+      "operation": "write"
+    }
+  ]
 }
 ```
 
-Publish a rename and a merged conflict in one commit:
+## Terms
+
+- **MCP**: the Model Context Protocol, through which an AI client, such as Claude Code, calls the tools of a
+  server.
+- **DAG**: a workflow, written in a YAML file.
+- **Git sync**: the feature that keeps the files of Dagu and a branch of a Git repository in step.
+- **The branch**: the branch of the repository that the settings of Git sync name.
+- **Last sync**: the last pull or publish that finished.
+- **Publishing**: the setting that lets Dagu change the branch. While it is off, the DAGs are
+  [read-only](102-namespaces.md#settings-of-a-git-sync) and change only with a pull.
+
+## What the tool can do
+
+| Action | Files in Dagu | The branch |
+| --- | --- | --- |
+| `publish` | Stay as they are | Gets the listed files in one commit |
+| `pull` | Get what is new on the branch | Stays as it is |
+| `discard` | The listed files go back to the version of the branch | Stays as it is |
+
+Each action has two modes. `preview`, the default, shows what would happen and changes nothing. `apply` does it.
+
+The tool cannot turn Git sync on or change its settings. It also has no way to force a push.
+
+## Who can use it
+
+Git sync must be on, which is the work of an admin ([Spec 102](102-namespaces.md#settings-of-a-git-sync)). The
+caller then needs the right to edit DAGs, which the role `developer` and every higher role has. A preview needs
+the same right as an apply.
+
+While publishing is off, only `pull` works:
+
+| Action | While publishing is off |
+| --- | --- |
+| `publish` | Fails with `push_off` |
+| `pull` | Works |
+| `discard` | Fails with `unauthorized` |
+
+- **Namespaces.** While [namespaces](102-namespaces.md) are on, the role of the caller in the namespace counts.
+  While they are off, the caller also needs access to all workspaces.
+- **External authorization.** A server can ask an external service what a caller may do. That service must then
+  allow both `sync.read` and `sync.write` on the namespace, also for a preview. The permission to use MCP is not
+  enough. The targets `sync` and `sync_item` of `dagu_read` need `sync.read`.
+- **Approval in the client.** The tool is marked as one that can destroy data and that acts outside Dagu. A
+  client can use this mark to ask a person before each call.
+- **Audit log.** Each successful `publish`, `pull` and `discard` with `mode: apply` adds an entry with the item
+  IDs. The entry of a publish also has the message and the commit.
+
+## What can happen to your files
+
+- **A change is live before it is published.** `dagu_change` changes the file in Dagu at once. A publish only
+  brings it to the repository.
+- **A publish reaches other servers.** Every server that pulls the branch gets the change.
+- **Other edits stay out of the commit.** A publish leaves every file that the call does not list as it is, also
+  when somebody has edited it.
+- **A pull can change any file.** It brings everything that is new on the branch, not only the files that the
+  agent works on. A file that was edited in Dagu keeps its edit. If the branch changed it too, it becomes a
+  [conflict](#conflicts).
+- **A discard is final.** The edit was never in the repository, so Git sync cannot bring it back.
+
+## Items and revisions
+
+Git sync calls each file that it keeps an **item**. The ID of an item is the path of its file in the synced
+folder. Only the kinds `doc-asset`, `skill` and `file` keep the file extension in it.
+
+| File | `kind` | Example of an ID |
+| --- | --- | --- |
+| DAG | `dag` | `etl` |
+| Wiki page | `doc` | `wiki/ops/runbook` |
+| Attachment of a Wiki page | `doc-asset` | `wiki/.attachments/ops/runbook/plan.png` |
+| File of a skill | `skill` | `skills/review/SKILL.md` |
+| Business calendar | `calendar` | `calendars/holidays` |
+| Publishing file of an A2A agent | `a2a-publishing` | `a2a/support` |
+| Any other file that the repository has | `file` | `scripts/extract.sh` |
+
+A **revision** is a text that stands for the content of an item at one moment. When the content changes, the
+revision changes. For the kinds `skill` and `file`, it also covers whether the file is executable. A file that
+was deleted in Dagu has the revision `deleted`.
+
+A client passes a revision on exactly as it got it, and never builds or parses one. It gets revisions from:
+
+- `git.items` in the result of `dagu_change`
+- `dagu_read` with the target `sync` or `sync_item`
+- the error `stale_revision`
+
+### When to send a revision
+
+Every item in a `publish` or a `discard` needs the revision that the client has read. `pull` takes no items.
+
+When the file has another revision by then, the call fails with `stale_revision` and changes nothing. This also
+holds when somebody changes the file during the call. So a call only acts on content that the client knows. The
+client then reads the item again and decides again.
+
+### Status of an item
+
+The status tells how the file in Dagu differs from the branch at the last sync. It decides what an action does:
+
+| Status | Meaning | `publish` | `discard` |
+| --- | --- | --- | --- |
+| `synced` | The file is the same. | Does nothing | Does nothing |
+| `modified` | The file was edited in Dagu. | Writes the file to the branch | Restores the version of the last sync |
+| `untracked` | The file is new in Dagu. | Writes the file to the branch | Fails with `invalid_tool_input`, since the branch has no version |
+| `missing` | The file was deleted in Dagu. | Deletes the file on the branch | Restores the file |
+| `conflict` | The file changed in Dagu and on the branch. | Fails, unless the call [resolves the conflict](#conflicts) | Takes the version of the branch. If the branch deleted the file, Dagu deletes it too. |
+
+An item with the revision `deleted` that neither Dagu nor Git sync has any more counts as `synced`.
+
+## Calling the tool
+
+The input is a JSON object:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `action` | string | Required. `publish`, `pull` or `discard` |
+| `mode` | string | `preview` or `apply`. The default is `preview`. |
+| `items` | list | Required for `publish` and `discard`: 1 to 500 items. `pull` does not take it. |
+| `message` | string | Required for `publish`: the [commit message](#commit-message). `pull` and `discard` do not take it. |
+| `namespace` | string | The [namespace](#namespaces) |
+
+Each entry of `items` is an object:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id` | string | Required. The ID of the item. An ID can appear only once. |
+| `revision` | string | Required. The revision that the client has read |
+| `resolves` | string | Only for `publish` of an item in [conflict](#conflicts) |
+| `status`, `kind` | string | Ignored. So a client can pass on the items of `dagu_change` and `dagu_read` as they are. |
+
+- A field that the tool does not know, or that the action does not take, is an error.
+- `null` counts as not given. Spaces around a string are removed.
+
+## Publish
+
+`publish` puts the listed items on the branch in one commit. Either all of them get there, or nothing changes.
+
+Afterwards, each written item is `synced`, and a deleted one is no longer an item. When every listed item is
+already `synced`, Dagu makes no commit and returns `committed: false`. So the same publish, sent twice, makes
+only one commit.
+
+**Renames.** A renamed file is two items: the old one with the revision `deleted`, and the new one. This call
+publishes both in one commit:
 
 ```json
 {
@@ -282,19 +278,321 @@ Publish a rename and a merged conflict in one commit:
   "mode": "apply",
   "items": [
     {"id": "wiki/runbook", "revision": "deleted"},
-    {"id": "wiki/ops/runbook", "revision": "77c0e1a95b3d4f20"},
-    {"id": "etl", "revision": "a1b2c3d4e5f60718", "resolves": "9d8c7b6a5f4e3d2c1b0a99887766554433221100"}
+    {
+      "id": "wiki/ops/runbook",
+      "revision": "sha256:a0bd8567ec5da5c4c78ef8370994af0b34e5c83c1ebdd28359d297096f8efa75"
+    }
   ],
-  "message": "Move the runbook under ops and merge the etl change"
+  "message": "Move the runbook under ops"
 }
 ```
 
-Commit message of the first call, made by a service account through Claude
-Code:
+### Preview of a publish
+
+A preview checks the items and the message like an apply, and fails in the same cases. It then returns the
+operation for each item, the whole commit message and a diff.
+
+It also asks the repository whether the branch has new commits. The answer is in `remote`, or the reason why
+there is none is in `remoteError`. The preview succeeds in both cases, but an apply can then fail with
+[`remote_ahead`](#when-the-branch-has-new-commits) or `resource_unavailable`. A preview also cannot tell whether
+the repository will accept the push.
+
+### Commit message
+
+Dagu adds two lines to `message`, which tell who made the commit:
 
 ```text
-Retry the extract step on timeouts
+Retry the extract step
 
 Dagu-Actor: service-account:release-bot
 Dagu-Via: mcp (claude-code)
 ```
+
+- `Dagu-Actor` is the caller: the name of a user, or `service-account:` and the name of the service account. On
+  a server without a sign-in, it is `admin`.
+- `Dagu-Via` is `mcp`, with the name of the MCP client in parentheses when it is known.
+- When `message` already ends with such lines, for example `Co-authored-by`, the two lines join them.
+- `message` must not have a line that starts with one of the two names and a colon. Upper and lower case make no
+  difference. The call fails with `invalid_tool_input`.
+
+The author of the commit is the one that the settings of Git sync name, not the caller.
+
+### When the branch has new commits
+
+A publish builds on the last sync. When the branch has commits that Dagu has not pulled, the publish fails with
+`remote_ahead` and changes nothing. The client then does this:
+
+1. It calls `pull` with `mode: apply`.
+2. It sends the same publish again.
+
+The second publish succeeds, unless the pull changed a listed item or found a conflict in it. A pull that failed
+does not count.
+
+`publish` does not pull on its own, because a pull can change files that the call does not name.
+
+## Conflicts
+
+An item is in conflict when it changed both in Dagu and on the branch. A pull finds the conflict and leaves the
+file in Dagu as it is. A client can end the conflict in two ways:
+
+- **Take the version of the branch.** Call `discard` with the item.
+- **Publish a merged version.** Merge both versions, and name the change on the branch in `resolves`.
+
+A merge takes three calls:
+
+1. `dagu_read` with the target `sync_item` returns both versions as `local` and `remote`, and the text that both
+   started from as `base`, when it is known. It also returns `remoteCommit`, the commit of the version on the
+   branch.
+2. `dagu_change` writes the merged version, and returns the new revision.
+3. `dagu_sync` publishes it with this revision, and with `remoteCommit` as `resolves`:
+
+```json
+{
+  "action": "publish",
+  "mode": "apply",
+  "items": [
+    {
+      "id": "etl",
+      "revision": "sha256:6f0c8cd17145a94aaf4bf9db3c40e5980647e306977dd26055abdd0295303f3d",
+      "resolves": "190cccc25994ab74a5c06714919d6e69cb1beb75"
+    }
+  ],
+  "message": "Merge the change of the extract step"
+}
+```
+
+- Without `resolves`, or with another commit, the call fails with `conflict`. So a publish never overwrites a
+  change on the branch that the client does not name.
+- A later pull can bring a newer change of the same file. `remoteCommit` is then another one, and the client
+  merges again.
+- `resolves` on an item that is not in conflict fails with `invalid_tool_input`.
+- A conflict does not end when the file is deleted and written again.
+
+**Deleted files.** An item is also in conflict when the file was deleted in Dagu and changed on the branch. It
+has the status `conflict` and the revision `deleted`. A publish with `resolves` deletes the file on the branch,
+and a `discard` restores it with the version of the branch. A person can do the same on the Git sync page, with
+a forced Delete or with Discard.
+
+## Pull
+
+`pull` brings the whole branch into Dagu, like a pull on the Git sync page. [Spec
+102](102-namespaces.md#what-a-pull-does) defines which files change and which become conflicts. A pull also works
+after somebody has rewritten the history of the branch.
+
+### Preview of a pull
+
+A preview asks the repository for new commits, and lists each item that a pull would change. An item that would
+become a conflict has `conflict: true`. The list also has files of the branch that are gone in Dagu and that a
+pull would restore.
+
+- **First pull.** Until a pull has finished, the preview returns `firstPull: true` and no list. The first pull
+  brings every file of the branch.
+- **Node inventories.** `inventoriesChange: true` means that the pull would also change the [node
+  inventories](088-node-inventory.md#git-sync). When the inventory file is missing or wrong, the preview fails as
+  the pull would.
+
+### Files deleted in Dagu
+
+While publishing is on, a pull keeps a deletion like any other edit, so that a client can still publish it:
+
+| Case | What the pull does |
+| --- | --- |
+| The branch still has the version of the last sync. | The file stays deleted, and its item stays `missing`. |
+| The branch has changed the file. | The file stays deleted, and its item becomes a [conflict](#conflicts). |
+| The branch has deleted the file too. | The item is gone. |
+| Publishing is off. | The file comes back, since nobody could publish the deletion. |
+
+**When all files are gone.** When the [DAG directory](102-namespaces.md#dag-directory) has none of the synced
+files any more, a pull restores all of them, also while publishing is on. Dagu takes such a directory for lost,
+for example after a new disk was mounted. The same holds for a directory of Wiki pages, calendars or A2A files
+that lies outside the DAG directory.
+
+To delete all files on purpose, publish the deletions before the next pull.
+
+## Discard
+
+`discard` undoes the changes to the listed files in Dagu. The table in [Status of an item](#status-of-an-item)
+shows which version each file gets.
+
+```json
+{
+  "action": "discard",
+  "mode": "apply",
+  "items": [
+    {
+      "id": "etl",
+      "revision": "sha256:40622319357993844358d4f22df14597a7e96bc200d7101fc26dca0ab1ca5882"
+    }
+  ]
+}
+```
+
+A new file has the status `untracked` and cannot be discarded. Delete it with `dagu_change` instead.
+
+Dagu checks every item before it changes the first one. If it then fails to write a file, `message` of the error
+names the items that it had already restored.
+
+## Output
+
+A successful result has the fields below, and a text that says what happened and what to do next. A client must
+ignore fields that it does not know, since a later release can add some.
+
+### Fields of every result
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `action`, `mode` | string | The action and the mode that Dagu used |
+| `applied` | boolean | `true` for `mode: apply` |
+| `namespace` | string | The namespace, when the call has one |
+
+### Result of `publish`
+
+| Field | Mode | Meaning |
+| --- | --- | --- |
+| `repository`, `branch` | Both | The repository, without credentials, and the branch |
+| `items` | Both | The [listed items](#listed-items-in-a-result) |
+| `message` | `preview` | The commit message with the lines that Dagu adds |
+| `diff`, `diffTruncated` | `preview` | The changes as a [diff](#diff) |
+| `remote` | `preview` | The state of the branch, when Dagu could read it |
+| `remoteError` | `preview` | Why Dagu could not read the branch |
+| `committed` | `apply` | Whether Dagu made a commit |
+| `commit` | `apply` | The new commit, when there is one |
+| `commitUrl` | `apply` | The web page of the new commit, for a repository on `github.com` |
+
+`remote` has these fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `commit` | string | The newest commit of the branch |
+| `behind` | boolean | Whether the branch has commits that Dagu has not pulled |
+| `changedItems` | list | The IDs of the listed items that these commits change |
+
+### Result of `pull`
+
+A preview returns:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `repository`, `branch` | string | The repository, without credentials, and the branch |
+| `firstPull` | boolean | `true` when no pull has finished. The fields below are then absent. |
+| `headCommit` | string | The commit of the last sync |
+| `remoteCommit` | string | The newest commit of the branch |
+| `items` | list | The items that the pull would change, each with `id` and the boolean `conflict` |
+| `inventoriesChange` | boolean | `true` when the pull would change the node inventories. Otherwise absent |
+
+An apply returns:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `synced` | list | The IDs of items that now match the branch. The list can include items that the pull did not have to change. |
+| `deleted` | list | The IDs of items that the pull deleted in Dagu |
+| `conflicts` | list | The IDs of the items in conflict |
+| `inventoriesUpdated` | boolean | `true` when the pull changed the node inventories. Otherwise absent |
+
+When the pull brings a DAG under a new name, the result can have more fields. [Spec
+086](086-backfill.md#renamed-dags) tells what a renamed DAG keeps.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `suspended` | list | The IDs of new DAGs that are suspended, because the old DAG was |
+| `notSuspended` | list | The IDs of new DAGs that are not suspended although the old DAG was. Another DAG has the same name and would be suspended too. |
+| `leftWebhooks` | list | Webhooks that still start the old DAG. Each entry has the item IDs `from`, the old DAG, and `to`, the new one. |
+
+### Result of `discard`
+
+| Field | Mode | Meaning |
+| --- | --- | --- |
+| `items` | Both | The [listed items](#listed-items-in-a-result) |
+| `diff`, `diffTruncated` | `preview` | The changes as a [diff](#diff) |
+
+### Listed items in a result
+
+`publish` and `discard` return each item of the call with these fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `id`, `kind` | string | The ID and the [kind](#items-and-revisions) of the item |
+| `status`, `revision` | string | The status and the revision before the call. After a `discard`, read the item again to get the new revision. |
+| `operation` | string | `write` or `delete` for a change of the branch, `restore` for a change in Dagu, or `unchanged` |
+| `binary` | boolean | Only in a preview: `true` when the file is not text |
+
+### Diff
+
+`diff` is one text with a unified diff of each item that changes. Two kinds of files have a single line instead:
+
+- a file that is not text
+- a file that is larger than 256 KiB before or after the change. The line gives both sizes.
+
+The whole text has at most 64 KiB. `diffTruncated: true` means that it leaves some items out.
+
+## Namespaces
+
+While `experimental_namespaces` is on, each [namespace](102-namespaces.md) has its own Git sync. The field
+`namespace` names the one to use. Upper and lower case make no difference, and the default is `default`.
+
+- The role of the caller in the namespace decides what is allowed.
+- A namespace that the caller cannot see fails with `resource_not_found`, like one that does not exist.
+
+While `experimental_namespaces` is off, a call with `namespace` fails like a call with any unknown field.
+
+## Errors
+
+A failed call returns an MCP tool result with `isError: true` and an error object:
+
+```json
+{
+  "code": "stale_revision",
+  "message": "these sync items changed since their revisions were read: etl. Nothing changed. Read each with dagu_read target=sync_item, check what changed, then call again with the current revisions.",
+  "action": "publish",
+  "mode": "apply",
+  "details": {
+    "items": [
+      {
+        "id": "etl",
+        "status": "modified",
+        "revision": "sha256:1527d2a64aa32dffb46f29136b776beba81b5c6dc405f55128db6748df87a903"
+      }
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `code` | Always present. A client decides by this field. |
+| `message` | Always present. A text for the reader, which a client must not parse. |
+| `action`, `mode` | The action and the mode of the call. They can be missing when the input is wrong. |
+| `field` | The input field with the problem, when it is known |
+| `details` | More data for some codes, listed below |
+
+| Code | Cause | What to do |
+| --- | --- | --- |
+| `invalid_tool_input` | A field or an item breaks a rule of this spec. | Correct the call. |
+| `sync_off` | Git sync is off for the namespace. | An admin turns it on. |
+| `push_off` | `publish` while publishing is off | An admin turns publishing on. |
+| `pull_pending` | No pull has finished, or the settings name [another folder](102-namespaces.md#what-a-pull-does) since the last pull. | Pull, then send the call again. |
+| `stale_revision` | A file has another revision than the listed one. | Read the item again. |
+| `conflict` | An item in conflict has no `resolves`, or one with another commit. | [End the conflict](#conflicts). |
+| `remote_ahead` | The branch has commits that Dagu has not pulled. | [Pull, then publish again](#when-the-branch-has-new-commits). |
+| `push_rejected` | The repository refused the push for another reason, such as a protected branch. | Change the rules of the repository, or bring the change there in another way. |
+| `resource_not_found` | No item has the ID, or the namespace does not exist. | Read the items with `dagu_read`. |
+| `resource_unavailable` | Dagu cannot reach the repository, or the repository refuses the credentials. Or the [settings conflict with another namespace](102-namespaces.md#refused-settings). | An admin checks the settings. |
+| `unauthenticated` | The server needs a sign-in, and the call has none. | Sign in. |
+| `unauthorized` | The caller lacks the [right for the action](#who-can-use-it). | Ask an admin for the right. |
+| `internal_error` | Any other failure | Read `message`. |
+
+`details` has these fields:
+
+| Code | Fields |
+| --- | --- |
+| `stale_revision` | `items`: each outdated item with its `id`, its `status` and its current `revision` |
+| `conflict` | `item`, the ID, and `remoteCommit`, `remoteAuthor` and `remoteMessage` of the change on the branch |
+| `remote_ahead` | `remoteCommit`: the newest commit of the branch |
+
+### What a failed call leaves behind
+
+A call that fails because of its input, a revision, a conflict or a refused push has changed nothing, neither in
+Dagu nor on the branch.
+
+A `discard` or a `pull` that fails while it writes files can have changed some of them. Read the state with
+`dagu_read` before you go on.
