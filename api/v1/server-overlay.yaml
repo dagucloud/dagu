@@ -14,3 +14,9 @@ actions:
       x-go-type-skip-optional-pointer: true
       x-omitempty: false
       x-omitzero: true
+  # The sandbox of a new step is the YAML value of the key, which the server
+  # builds as a plain value.
+  - target: $.components.schemas.NewStepSandbox
+    update:
+      x-go-type: any
+      x-go-type-skip-optional-pointer: true

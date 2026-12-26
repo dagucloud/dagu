@@ -1808,6 +1808,12 @@ paths:
                       $ref: "#/components/schemas/ValueReferenceNotice"
                   referenceScope:
                     $ref: "#/components/schemas/ReferenceScope"
+                  newStepSandboxes:
+                    type: object
+                    description: "By action, the value of the key sandbox that the visual editor writes on a step of the action that it adds to this DAG, where a host of its runs can run a sandbox now (Spec 117, \"UI and REST API\"). An action whose new step gets none is not in it. A spec with errors has none."
+                    x-go-type-skip-optional-pointer: true
+                    additionalProperties:
+                      $ref: "#/components/schemas/NewStepSandbox"
                 required:
                   - valid
                   - errors
@@ -25039,6 +25045,21 @@ components:
         - dagRunName
         - dagRunId
         - stepName
+
+    NewStepSandbox:
+      description: "The value of the key sandbox of a new step: an object with the name of the sandbox, the name alone where another part of the DAG describes it with other settings, or true, a sandbox of the run, where the name of the DAG gives no name of a sandbox"
+      oneOf:
+        - type: object
+          properties:
+            name:
+              type: string
+              description: "Name of the sandbox"
+          required:
+            - name
+        - type: string
+          description: "Name of a sandbox that another part of the DAG describes"
+        - type: boolean
+          enum: [true]
 
     SandboxHostCheck:
       type: object

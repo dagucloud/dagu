@@ -10184,6 +10184,11 @@ export interface components {
             /** @description Name of the step */
             stepName: string;
         };
+        /** @description The value of the key sandbox of a new step: an object with the name of the sandbox, the name alone where another part of the DAG describes it with other settings, or true, a sandbox of the run, where the name of the DAG gives no name of a sandbox */
+        NewStepSandbox: {
+            /** @description Name of the sandbox */
+            name: string;
+        } | string | true;
         /** @description What the host lacks to run a sandbox; nothing when it can run one */
         SandboxHostCheck: {
             /** @description false when this Dagu never starts a sandbox on this host, whatever the host adds: in a container, on an operating system other than Linux and macOS, on Linux with a CPU other than x86-64 and ARM64, and with the build of Dagu for Intel Macs. missing then says why */
@@ -16396,6 +16401,10 @@ export interface operations {
                         /** @description Passive value-reference notices produced while loading this spec. These notices are not persisted. */
                         valueReferenceNotices: components["schemas"]["ValueReferenceNotice"][];
                         referenceScope?: components["schemas"]["ReferenceScope"];
+                        /** @description By action, the value of the key sandbox that the visual editor writes on a step of the action that it adds to this DAG, where a host of its runs can run a sandbox now (Spec 117, "UI and REST API"). An action whose new step gets none is not in it. A spec with errors has none. */
+                        newStepSandboxes?: {
+                            [key: string]: components["schemas"]["NewStepSandbox"];
+                        };
                     };
                 };
             };
