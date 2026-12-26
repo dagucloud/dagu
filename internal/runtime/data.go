@@ -193,6 +193,9 @@ type NodeState struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string
+	// ReplacedSubRuns tells that a push-back made the step start its child runs
+	// over, and which ones it had before.
+	ReplacedSubRuns *ir.ReplacedSubRuns
 	// Chat is the state of a chat step between its turns.
 	Chat *ir.NodeChat
 }
@@ -965,12 +968,13 @@ func (d *Data) SetWorkingDir(workingDir string) {
 }
 
 // ClearState resets the step for another execution. It keeps what the
-// step's earlier attempts spent on models, which the run still spent.
+// step's earlier attempts spent on models, which the run still spent, and
+// the child runs that push-backs replaced.
 func (d *Data) ClearState(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage}
+	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage, ReplacedSubRuns: d.inner.State.ReplacedSubRuns}
 
 	// Reset the state of the step
 	d.inner.Step = s
@@ -992,6 +996,7 @@ func (d *Data) clearStateForRetry(s ir.Step) {
 		PushBackInputs:         previous.PushBackInputs,
 		PushBackHistory:        previous.PushBackHistory,
 		PushBackPreviousStdout: previous.PushBackPreviousStdout,
+		ReplacedSubRuns:        previous.ReplacedSubRuns,
 		ModelUsage:             previous.ModelUsage,
 		RetryNodeRunsDir:       nodeRunsToRetry(d.inner.Step, previous),
 		Chat:                   chatToRetry(previous.Chat),

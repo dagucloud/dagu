@@ -184,6 +184,9 @@ type Node struct {
 	// PushBackPreviousStdout stores the stdout log path from the execution that
 	// was reset by the latest push-back.
 	PushBackPreviousStdout string `json:"pushBackPreviousStdout,omitempty"`
+	// ReplacedSubRuns is set by each push-back that resets the step. Nil means
+	// that the step goes on with the child runs that it has.
+	ReplacedSubRuns *ReplacedSubRuns `json:"replacedChildren,omitempty"`
 	// Chat is the state of a chat step between its turns.
 	Chat *NodeChat `json:"chat,omitempty"`
 	// ChatMessages stores the session messages for chat/LLM steps.
@@ -232,6 +235,25 @@ type Node struct {
 	// Only StoredStatus sets them; reading a node restores the value.
 	outputsValueFrom     string
 	stepOutputsValueFrom string
+}
+
+// ReplacedSubRuns tells that a push-back made a step start its child runs over.
+type ReplacedSubRuns struct {
+	// Iteration is the push-back iteration that the current child runs of the
+	// step belong to. It is part of their IDs, so they are new runs, which a
+	// retry within the iteration finds again.
+	Iteration int `json:"iteration"`
+	// SubRuns are the child runs of the iterations before, oldest first.
+	SubRuns []SubDAGRun `json:"children,omitempty"`
+}
+
+// EarlierSubRuns returns the child runs of the earlier executions of the step:
+// those that push-backs replaced, then those of its repeats.
+func (n *Node) EarlierSubRuns() []SubDAGRun {
+	if n.ReplacedSubRuns == nil {
+		return n.SubRunsRepeated
+	}
+	return slices.Concat(n.ReplacedSubRuns.SubRuns, n.SubRunsRepeated)
 }
 
 // StepHold tells who put a step on hold, and when.

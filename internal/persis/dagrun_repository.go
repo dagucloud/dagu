@@ -715,7 +715,7 @@ func childDAGRunIDs(nodes []*ir.Node) []string {
 		for _, child := range node.SubRuns {
 			ids = append(ids, child.DAGRunID)
 		}
-		for _, child := range node.SubRunsRepeated {
+		for _, child := range node.EarlierSubRuns() {
 			ids = append(ids, child.DAGRunID)
 		}
 	}

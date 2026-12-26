@@ -9055,6 +9055,8 @@ export interface components {
             tasks?: components["schemas"]["AgentTask"][];
             /** @description The workload identities that the DAG, its steps, and its handlers name. Absent when they name none. */
             identities?: components["schemas"]["DAGIdentity"][];
+            /** @description Why a run of the DAG would get no identity token now, and fail. It is only ever not_connected. Absent for a DAG without identities, for another reason, which the setup of an identity tells, and while an external authorization policy decides */
+            identityErrorCode?: components["schemas"]["IdentitySetupErrorCode"];
             /**
              * Format: date-time
              * @description Scheduler-aware next planned run time. Pending overdue one-offs remain visible until consumed.
@@ -9871,7 +9873,7 @@ export interface components {
             continuous?: boolean;
             /** @description List of sub DAG-runs associated with this step */
             subRuns?: components["schemas"]["SubDAGRun"][];
-            /** @description List of repeated sub DAG-runs when using repeatPolicy */
+            /** @description Sub DAG-runs of earlier executions of this step: those that a push-back replaced, then those of repeatPolicy */
             subRunsRepeated?: components["schemas"]["SubDAGRun"][];
             nodeRuns?: components["schemas"]["NodeRunCounts"];
             /** @description Error message if the step failed */
