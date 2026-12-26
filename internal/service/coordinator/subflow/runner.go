@@ -741,7 +741,7 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		Name:               status.Name,
 		DAGRunID:           runID,
 		Params:             status.Params,
-		Outputs:            outputVariablesFromNodes(nodes),
+		Outputs:            outputVariables(status, nodes),
 		OutputValues:       outputValues(status, nodes),
 		Status:             status.Status,
 		PreconditionNotMet: preconditionNotMet(status),
@@ -824,7 +824,10 @@ func preconditionNotMet(status *ir.DAGRunStatus) bool {
 	return false
 }
 
-func outputVariablesFromNodes(nodes []*ir.Node) map[string]string {
+// outputVariables merges the output variables of nodes, those of the run of status
+// in run order. It leaves out a name that the DAG declares when the run has no
+// result for it, so that no reader takes the variable for the result.
+func outputVariables(status *ir.DAGRunStatus, nodes []*ir.Node) map[string]string {
 	outputs := make(map[string]string)
 	for _, node := range nodes {
 		if node == nil || node.OutputVariables == nil {
@@ -846,6 +849,14 @@ func outputVariablesFromNodes(nodes []*ir.Node) map[string]string {
 			}
 			return true
 		})
+	}
+	if status.Status.IsSuccess() {
+		results := status.Results()
+		for name := range status.DAGOutputs {
+			if _, ok := results[name]; !ok {
+				delete(outputs, name)
+			}
+		}
 	}
 	return outputs
 }

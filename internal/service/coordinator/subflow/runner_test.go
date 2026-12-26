@@ -331,6 +331,32 @@ func TestRunnerRunReturnsResults(t *testing.T) {
 	}
 }
 
+// A name that the child's DAG declares does not reach the parent as a variable when
+// it has no result, so that no reader takes the variable for the result.
+func TestRunnerRunOmitsMissingResult(t *testing.T) {
+	t.Parallel()
+
+	variables := &collections.SyncMap{}
+	variables.Store("TOTAL", "TOTAL=99")
+	variables.Store("OTHER", "OTHER=kept")
+	result, err := newFastRunner(&mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{{Found: true, Status: &ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-1", Status: ir.Succeeded,
+		DAGOutputs: map[string]ir.DAGOutput{"TOTAL": {Step: "count", Output: "orders"}},
+		Nodes: []*ir.Node{
+			{Step: ir.Step{ID: "count"}, Status: ir.NodeSkipped},
+			{Step: ir.Step{ID: "late"}, Status: ir.NodeSucceeded, OutputVariables: variables},
+		},
+	}}}}).Run(t.Context(), runtimeexec.SubWorkflowRequest{
+		DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+		RunID:      "child-1",
+		Reuse:      true,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, result.OutputValues)
+	assert.Equal(t, map[string]string{"OTHER": "kept"}, result.Outputs)
+}
+
 // A child on a worker gets, of the secrets of its parent run, the values that
 // its params, passed env or parallel item carry, in any spelling, so that it
 // masks them and keeps them from its agent.run steps. It gets no other secret
