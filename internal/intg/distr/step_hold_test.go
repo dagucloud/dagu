@@ -111,8 +111,8 @@ func (f *testFixture) requireTaken(err error) {
 // A run on a worker takes a retry of a failed step, another result for one, a push
 // back, a completed human task, a chat message, and the end of a chat while a step of it
 // runs. The steps that these let start run beside that one, and the log of the retried
-// step keeps both executions. The retry and the push back of a call step each give its
-// child run a new attempt.
+// step keeps both executions. The retry of a call step gives its child run a new attempt,
+// and the push back starts a new child run.
 func TestChangeStepsOfRunningRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -210,16 +210,21 @@ steps:
 		Root: run.DAGRun(), Step: "fetch", Failure: stored.FailureID(requireNodeByID(t, stored, "fetch")), Actor: "alice",
 		Result: &dagrun.StepResult{Status: ir.NodeSucceeded, Outputs: map[string]string{"version": "1.2"}},
 	}))
-	retried := attemptOfChild(waitForSteps(map[string]ir.NodeStatus{"review": ir.NodeWaiting}), ir.Succeeded)
-	require.NotEqual(t, failed, retried)
+	stored = waitForSteps(map[string]ir.NodeStatus{"review": ir.NodeWaiting})
+	require.NotEqual(t, failed, attemptOfChild(stored, ir.Succeeded))
+	replaced := requireNodeByID(t, stored, "call").SubRuns
 	f.runHumanTaskCommand("push-back", "--run-id="+run.DAGRunID, "--step=review")
 	require.Eventually(t, func() bool {
-		stored, err := f.latestStoredStatus()
+		var err error
+		stored, err = f.latestStoredStatus()
 		require.NoError(t, err)
 		review := requireNodeByID(t, stored, "review")
 		return review.Status == ir.NodeWaiting && review.ApprovalIteration == 1
 	}, distrTestTimeout(20*time.Second), 50*time.Millisecond)
-	require.NotEqual(t, retried, attemptOfChild(stored, ir.Succeeded))
+	call := requireNodeByID(t, stored, "call")
+	require.Equal(t, replaced, call.EarlierSubRuns())
+	require.NotContains(t, replaced, call.SubRuns[0])
+	attemptOfChild(stored, ir.Succeeded)
 	f.runHumanTaskCommand("complete", "--run-id="+run.DAGRunID, "--step=review")
 	f.runChatCommand("send", run.DAGRunID, "Ship it.")
 	stored = waitForSteps(map[string]ir.NodeStatus{
