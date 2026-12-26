@@ -751,7 +751,9 @@ Neither the sandbox nor the working directory keeps a file of them:
 ### Images
 
 Dagu pulls an image without a container runtime. It takes the image for Linux on
-the host's CPU architecture. `registry_auths` of the DAG applies. Dagu reaches a
+the host's CPU architecture. It signs in to a registry as `registry_auths` of the
+DAG says, or else as `DOCKER_AUTH_CONFIG` says in the environment of the Dagu
+process that needs the image, which holds also for a shell. Dagu reaches a
 registry over HTTPS, or over HTTP when the registry is on the loopback interface,
 such as `localhost:5000`.
 
