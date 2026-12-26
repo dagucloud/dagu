@@ -98,7 +98,8 @@ The step takes these keys in `with`:
 | `tools` | list | The old form of `dags`. See [Spec 090](090-agent-tools.md#the-old-list-form-of-tools). |
 | `chat`, `ask_user` | boolean | Let a person answer the model. See [Spec 114](114-agent-conversations.md#chat-steps). |
 
-In `with`, an unknown key, a value of the wrong type or a number out of range is a validation error.
+In `with`, an unknown key, a value of the wrong type or a number out of range is a validation error. Dagu does
+not report an unknown key in an entry of a `model` list.
 
 The step key `output_schema` stands beside `with`. It asks for named values instead of text. See
 [Structured output](#structured-output).
@@ -352,6 +353,10 @@ options, for example while they think. When Dagu knows that, it leaves them out 
 default of the provider applies. For `anthropic`, Dagu sets 4096 tokens, or 32768 when `thinking` is on without
 `budget_tokens`.
 
+The limit must leave room for the thinking. When the budget for thinking is not below `max_tokens`, Dagu sends
+the budget plus 4096 instead, for `anthropic`, `gemini` and `openrouter`. For `gemini` and `openrouter`, it does
+so also without `max_tokens`.
+
 **`thinking`** has these keys:
 
 | Key | Meaning |
@@ -359,7 +364,7 @@ default of the provider applies. For `anthropic`, Dagu sets 4096 tokens, or 3276
 | `enabled` | `true` turns thinking on. Without it, the other keys have no effect. |
 | `effort` | How hard the model thinks: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. The default is `medium`. When the provider does not have a level, Dagu sends the nearest one. |
 | `budget_tokens` | The number of tokens for thinking, in place of `effort`. |
-| `include_in_output` | Accepted, but without effect. Dagu does not add the thinking to the result. |
+| `include_in_output` | Accepted, but without effect. Dagu does not add the thinking to the result. Only for `zai`, it always comes before the answer. |
 
 **`web_search`** uses the web search of the provider. It has these keys:
 

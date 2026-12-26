@@ -359,8 +359,8 @@ For a step on a worker, the coordinator holds the credentials, lists the tools a
 worker gets no token, no header value, and no part of the URL after the host. These rules follow:
 
 - The coordinator must be able to reach the MCP server. The worker need not.
-- The coordinator does not call a server on its own host, such as `https://localhost:8443/mcp`. The run or
-  the step fails.
+- The coordinator does not call a server at a loopback address, such as `https://localhost:8443/mcp`. The
+  run or the step fails. A server on the same host works at another address of that host.
 - When another step of the DAG uses the same connection in another way, such as with `mcp.call`, the
   worker does get its OAuth token.
 
@@ -426,8 +426,9 @@ When the agent of the step cannot use MCP servers, the section says so and offer
 
 ## Errors
 
-An error of the gateway starts with a code, such as `approval_required`. Except for the name of a missing
-permission and a wait time, its text comes from Dagu, not from the server.
+An error of a call starts with a code, such as `approval_required`. At the start of a step, `mcp_servers:`
+comes first. Except for the name of a missing permission and a wait time, its text comes from Dagu, not
+from the server.
 
 ### Errors at the start of a step
 
@@ -446,7 +447,7 @@ These errors have a code:
 
 | Error | Cause |
 | --- | --- |
-| `reconnect_required` | A connection is not `connected`, or its OAuth app is `invalid`. |
+| `reconnect_required`, or `reconnect required` when the step does not run on a worker | A connection is not `connected`, or its OAuth app is `invalid`. |
 | `auth_rejected` | The server rejected a new OAuth token too, or the headers of an inline entry. |
 | `insufficient_scope` | The credential lacks a permission, which the error names. |
 | `connection_changed` | The connection changed while Dagu read the list of tools. |
@@ -488,7 +489,7 @@ In these cases, the gateway tried to send the call:
 | `insufficient_scope` | The credential lacks a permission, which the error names. |
 | `rate_limited` | The server answered 429. |
 | `confirmation_required` | The server asked a person to confirm the action. |
-| `connection_forbidden` | On a worker, the server is on the host of the coordinator, or the step ended during the call. |
+| `connection_forbidden` | On a worker, the server has a loopback address, or the step ended during the call. |
 | `upstream_unavailable` | The server did not answer in time, could not be reached or answered with a 5xx status. |
 | `upstream_error` | The server answered with a redirect, with another HTTP error, or not as an MCP server. Or its answer holds a credential that Dagu [cannot remove](#credentials). |
 | `result_too_large` | The answer is over a [limit](#limits). |

@@ -382,7 +382,8 @@ A model calls a tool by its name. Dagu makes the name, and the author cannot cho
 | A tool of an MCP server | The server and the tool, such as `docs__search` ([Spec 095](095-mcp-servers.md#tool-names)) |
 
 Each character other than an ASCII letter, a digit, `_` or `-` becomes `_`. The DAG `ops.notify` gives
-the tool `ops_notify`.
+the tool `ops_notify`. The [old list form](#the-old-list-form-of-tools) keeps the name of the DAG as it
+is.
 
 **Length.** The name of a DAG tool or a tool step has at most 64 characters. So has every name in a
 `chat.completion` step. An agent CLI has a limit of its own ([Spec 091](091-agent-node.md#tool-bridge)).

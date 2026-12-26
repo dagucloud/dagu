@@ -567,7 +567,7 @@ A failed call returns an MCP tool result with `isError: true` and an error objec
 
 | Code | Cause | What to do |
 | --- | --- | --- |
-| `invalid_tool_input` | A field or an item breaks a rule of this spec. | Correct the call. |
+| `invalid_tool_input` | A field or an item breaks a rule of this spec. For `pull`, also: the settings of Git sync lack the token or the SSH key. | Correct the call, or ask an admin to complete the settings. |
 | `sync_off` | Git sync is off for the namespace. | An admin turns it on. |
 | `push_off` | `publish` while publishing is off | An admin turns publishing on. |
 | `pull_pending` | No pull has finished, or the settings name [another folder](102-namespaces.md#what-a-pull-does) since the last pull. | Pull, then send the call again. |

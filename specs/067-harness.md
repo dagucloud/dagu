@@ -282,9 +282,13 @@ then follow the session in the web UI, and answer the permission requests and qu
 | `true` | A managed session. The step fails when it is not possible. |
 | `false` | The CLI. |
 
-A managed session is possible only in a Dagu server or a worker. It is not possible for a step that has
-`args`, `connection`, `skills` or an [identity](116-workload-identity.md), or that runs in a container
-or a sandbox.
+A managed session is possible only in a Dagu server or a worker. It is not possible for a step that runs in
+a container or a sandbox, or that has one of these:
+
+- `args`, `connection` or `skills`
+- an [identity](116-workload-identity.md)
+- an option that only the CLI takes, such as `effort` or `acp_permission`, also when it comes from the
+  `harness` block of the DAG
 
 ## Prompt
 
@@ -368,7 +372,7 @@ steps:
 ```
 
 Every item must be a string, so a number needs quotes. The arguments come after the options that Dagu
-passes for other keys, such as `model`.
+passes for other keys, such as `model`. For `deepseek`, they come before most of these options.
 
 Some built-in CLIs get an option from Dagu by default, so that they run without a terminal. For example,
 `codex` also runs outside a Git repository. `args` cannot turn such an option off.
@@ -617,7 +621,11 @@ each skill of the skills directory.
 
 **Skills from GitHub** need access to GitHub and to the npm registry. The one exception is a full commit
 SHA whose unchanged copy is already there. Dagu adds Node.js to the DAG for the installation, unless the
-DAG has its own `nodejs/node` in `tools`. The installer gets no variables and no secrets of the workflow.
+DAG has its own `nodejs/node` in `tools`.
+
+Of the variables of the step, the installer gets only the ones for the host, a proxy, certificates and npm,
+such as `HTTPS_PROXY` and `NPM_CONFIG_*`. When the workflow sets one of them, the installer gets that
+value. It gets no other variable or secret.
 
 ### Skills from a parameter
 

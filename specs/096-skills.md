@@ -337,7 +337,8 @@ If-None-Match: *
 
 A replacement is not possible in two cases, and gives 409:
 
-- The existing skill has errors. Repair it or delete it first.
+- The existing skill has errors. Repair it or delete it first. When one of the errors is a symbolic link,
+  the status is 400 instead.
 - The file system cannot swap two folders in one step. This is always so on Windows, and can be so on a
   network file system. Change the files one by one instead.
 
