@@ -954,9 +954,21 @@ ip_access:
     - 10.42.0.0/16
 ```
 
-Forwarded addresses are used only when the direct peer matches
-`trusted_proxies`. The proxy must remove client-supplied forwarding headers and
-set or append the verified client address. Keep trusted proxy ranges narrow.
+The client of a request is its direct peer, unless the peer is a trusted proxy.
+Then the client is the rightmost `X-Forwarded-For` address that is not a
+trusted proxy, or `X-Real-IP` when the request has no `X-Forwarded-For`. Other
+forwarding headers, such as `True-Client-IP`, do not count. The allowlist
+trusts the proxies in `trusted_proxies`, and checks the direct peer when the
+list is empty. The limit on failed sign-ins and the audit log also trust
+loopback addresses, so a proxy on the same host need not be listed. The proxy
+must append the client's address to `X-Forwarded-For` or set the header to it:
+behind a proxy that sets only `X-Real-IP`, an `X-Forwarded-For` that the
+client sends decides its address. The limit on failed sign-ins does not count
+a request from a loopback address that carries neither `X-Forwarded-For` nor
+`X-Real-IP`, so a proxy on the same host that forwards no client address
+leaves sign-ins unlimited. A trusted proxy, and so any host in a listed range,
+can name any client, and each address that it names has a sign-in limit of its
+own: keep trusted proxy ranges narrow.
 Proxy authentication (`auth.proxy`) accepts identity headers only from
 `trusted_proxies`, or only from loopback peers when the list is empty.
 

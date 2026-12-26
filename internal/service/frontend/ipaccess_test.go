@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
@@ -129,6 +130,34 @@ func TestIPAccessPolicyTrustedProxy(t *testing.T) {
 	}
 }
 
+// Without trusted_proxies, the allowlist judges a proxy on the same host by
+// its own address: allowed_ips can admit that proxy alone, and a header that
+// a client sent through it does not pass the list.
+func TestIPAccessPolicyLoopbackProxy(t *testing.T) {
+	t.Parallel()
+
+	for allowed, want := range map[string]int{
+		"127.0.0.1":     http.StatusNoContent,
+		"198.51.100.25": http.StatusForbidden,
+	} {
+		policy, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: []string{allowed}}, nil)
+		require.NoError(t, err)
+		handler := policy.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("X-Forwarded-For", "198.51.100.25")
+		recorder := httptest.NewRecorder()
+
+		handler.ServeHTTP(recorder, req)
+
+		assert.Equal(t, want, recorder.Code, "allowed_ips %s", allowed)
+	}
+}
+
+// A peer that trusted_proxies does not list cannot name the client to the
+// allowlist, even at a loopback address.
 func TestIPAccessPolicyIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
 	t.Parallel()
 
@@ -140,14 +169,81 @@ func TestIPAccessPolicyIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
 	handler := policy.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "203.0.113.7:1234"
-	req.Header.Set("X-Forwarded-For", "198.51.100.25")
-	recorder := httptest.NewRecorder()
+	for _, peer := range []string{"203.0.113.7:1234", "127.0.0.1:1234"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = peer
+		req.Header.Set("X-Forwarded-For", "198.51.100.25")
+		recorder := httptest.NewRecorder()
 
-	handler.ServeHTTP(recorder, req)
+		handler.ServeHTTP(recorder, req)
 
-	assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, http.StatusForbidden, recorder.Code, "peer %s", peer)
+	}
+}
+
+// The client that the limit on failed sign-ins and the audit log see is the
+// peer, or, behind a proxy, the rightmost address of X-Forwarded-For that is
+// not a proxy, else X-Real-IP. A proxy is one of trusted_proxies or a
+// loopback address, listed or not. What a client writes ahead of the address
+// that a proxy appends, and every other forwarding header, does not count.
+func TestIPAccessPolicyIdentifyClient(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		trustedProxies []string
+		remoteAddr     string
+		header         http.Header
+		localSocket    bool
+		want           string // empty when the client cannot be told
+	}{
+		{name: "DirectPeer", remoteAddr: "10.0.0.5:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7"}, "X-Real-Ip": {"203.0.113.7"}}, want: "10.0.0.5"},
+		{name: "LoopbackPeer", remoteAddr: "127.0.0.1:1234", want: "127.0.0.1"},
+		{name: "LoopbackProxy", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "IPv6LoopbackProxy", remoteAddr: "[::1]:1234", header: http.Header{"X-Forwarded-For": {"2001:db8::7"}}, want: "2001:db8::7"},
+		{name: "ForgedTrueClientIP", remoteAddr: "127.0.0.1:1234", header: http.Header{"True-Client-Ip": {"127.0.0.1"}, "X-Forwarded-For": {"203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "ForgedRealIP", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Real-Ip": {"127.0.0.1"}, "X-Forwarded-For": {"203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "ForgedLeftmost", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"127.0.0.1, 203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "ForgedHeaderLine", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"127.0.0.1", "203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "MalformedLeftmost", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"invalid, 203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "Malformed", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7, invalid"}}},
+		{name: "EmptyElements", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7, ", ""}}, want: "203.0.113.7"},
+		{name: "ProxyChain", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7, 127.0.0.1"}}, want: "203.0.113.7"},
+		{name: "LocalClientThroughProxy", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"127.0.0.1"}}, want: "127.0.0.1"},
+		{name: "RealIPWithoutForwardedFor", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Real-Ip": {"203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "TrueClientIPAlone", remoteAddr: "127.0.0.1:1234", header: http.Header{"True-Client-Ip": {"203.0.113.7"}}, want: "127.0.0.1"},
+		{name: "ListedProxy", trustedProxies: []string{"10.0.0.0/8"}, remoteAddr: "10.0.0.2:1234", header: http.Header{"X-Forwarded-For": {"127.0.0.1, 203.0.113.7, 10.0.0.1"}}, want: "203.0.113.7"},
+		{name: "UnlistedLoopback", trustedProxies: []string{"10.0.0.0/8"}, remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "UnlistedIPv6Loopback", trustedProxies: []string{"127.0.0.1"}, remoteAddr: "[::1]:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "LocalSocket", remoteAddr: localSocketPeer, header: http.Header{"X-Forwarded-For": {"203.0.113.7"}}, localSocket: true, want: "127.0.0.1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			policy, err := newIPAccessPolicy(config.IPAccessConfig{TrustedProxies: tt.trustedProxies}, nil)
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", nil)
+			req.RemoteAddr = tt.remoteAddr
+			req.Header = tt.header
+			if tt.localSocket {
+				req = onLocalSocket(req)
+			}
+
+			var client string
+			var ok bool
+			policy.identifyClient(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				client, ok = authmodel.ClientIPFromContext(r.Context())
+			})).ServeHTTP(httptest.NewRecorder(), req)
+
+			if tt.want == "" {
+				assert.False(t, ok, "client %s", client)
+				return
+			}
+			require.True(t, ok)
+			assert.Equal(t, tt.want, client)
+		})
+	}
 }
 
 func TestNewIPAccessPolicyRejectsInvalidNetworks(t *testing.T) {
