@@ -188,7 +188,7 @@ what happens to the other nodes:
 | `true` | Every other node still runs. |
 
 When no node fails, the step gets its status from the child runs as a `parallel` step does
-([Spec 018](018-parallel-and-foreach.md#dagrun-semantics)). For example, it waits when a child run waits for an
+([Spec 018](018-parallel-and-foreach.md#when-a-child-run-fails)). For example, it waits when a child run waits for an
 approval.
 
 When the step is aborted, Dagu aborts the running child runs and starts no other node.
@@ -243,7 +243,7 @@ step matched, in the order of the names:
   still has its own.
 
 Later steps read the summary and the outputs as they read those of a `parallel` step
-([Spec 018](018-parallel-and-foreach.md#aggregate-outputs)).
+([Spec 018](018-parallel-and-foreach.md#results-of-parallel)).
 
 ## Bound runs
 
