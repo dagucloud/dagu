@@ -608,7 +608,11 @@ export function NodeDetailsFrame({
         )}
         style={
           inColumn
-            ? (columnBox ?? { width: 0, height: 0 })
+            ? // Another tab of the column leaves no box for the frame. Without
+              // one, its content would spill out of it and take the focus.
+              columnBox?.width
+              ? columnBox
+              : { width: 0, height: 0, visibility: 'hidden' }
             : fillsZone
               ? { width: '100%' }
               : docked
