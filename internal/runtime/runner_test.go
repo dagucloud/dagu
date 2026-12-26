@@ -5539,6 +5539,63 @@ func TestRerunStep(t *testing.T) {
 	}
 }
 
+// A result set by hand for a failed step takes the place of the failure while another
+// step runs: the steps that the failure blocked go on from it, and the run ends as if
+// the step had ended that way.
+func TestSetStepResult(t *testing.T) {
+	if windowsShellTest() {
+		t.Skip("uses POSIX shell file gates")
+	}
+	for _, tc := range []struct {
+		name   string
+		result dagrun.StepResult
+		next   ir.NodeStatus
+		runs   string
+	}{
+		{"Succeeded", dagrun.StepResult{Status: ir.NodeSucceeded, Outputs: map[string]string{"RESULT": "given"}}, ir.NodeSucceeded, "B\nD given\nE\n"},
+		{"Skipped", dagrun.StepResult{Status: ir.NodeSkipped}, ir.NodeSkipped, "B\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := setupRunner(t, withTimeout(10*time.Second))
+			steps := []ir.Step{
+				newStep("B", withOutput("RESULT"), withScript("echo B >> runs; exit 1")),
+				newStep("C", withScript("while [ ! -f release ]; do sleep 0.05; done")),
+				newStep("D", withDepends("B"), withScript(`echo D "$RESULT" >> runs`)),
+				newStep("E", withDepends("D"), withScript("echo E >> runs")),
+			}
+			p := r.newPlan(t, steps...)
+			ctx := runtime.NewContext(r.Context, &ir.DAG{Name: "result", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
+			done := make(chan error, 1)
+			go func() { done <- r.runner.Run(ctx, p.Plan, nil) }()
+			await := func(want map[string]ir.NodeStatus) {
+				t.Helper()
+				require.Eventually(t, func() bool {
+					for step, status := range want {
+						if p.GetNodeByName(step).State().Status != status {
+							return false
+						}
+					}
+					return true
+				}, 5*time.Second, 10*time.Millisecond)
+			}
+			await(map[string]ir.NodeStatus{"B": ir.NodeFailed, "C": ir.NodeRunning, "E": ir.NodeAborted})
+
+			failure := failureOf(p.Plan, "B")
+			require.Equal(t, ir.CommandApplied, r.setResult(ctx, p.Plan, "B", failure, tc.result).Verdict)
+			require.Equal(t, dagrun.RefusedStale, r.setResult(ctx, p.Plan, "B", failure, tc.result).Reason)
+			await(map[string]ir.NodeStatus{"B": tc.result.Status, "C": ir.NodeRunning, "D": tc.next, "E": tc.next})
+			content, err := os.ReadFile(filepath.Join(p.workDir, "runs"))
+			require.NoError(t, err)
+			require.Equal(t, tc.runs, string(content))
+
+			require.NoError(t, os.WriteFile(filepath.Join(p.workDir, "release"), nil, 0600))
+			require.NoError(t, <-done)
+			require.Equal(t, ir.Succeeded, r.runner.Status(ctx, p.Plan))
+			require.Zero(t, r.runner.GetMetrics()["failedNodes"])
+		})
+	}
+}
+
 func TestRunner_StepRetryExecution(t *testing.T) {
 	t.Parallel()
 

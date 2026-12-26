@@ -1,8 +1,9 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package rerun retries failed steps of a run that is still running, continues
-// child runs that wait below one, and tells what a stored run could run next.
+// Package rerun retries failed steps of a run that is still running or gives them
+// another result, continues child runs that wait below one, and tells what a stored
+// run could run next.
 package rerun
 
 import (
@@ -29,7 +30,7 @@ import (
 const answerTimeout = 7 * time.Second
 
 // endInterval is how long Submit waits before it looks again at a run that ended
-// while it had the retry.
+// while it had the command.
 const endInterval = 100 * time.Millisecond
 
 var (
@@ -37,11 +38,11 @@ var (
 	// retry starts a new attempt of it.
 	ErrRunEnded = errors.New("the DAG-run is not running")
 	// ErrPending reports that the run has not answered in time. It can still
-	// retry the step.
-	ErrPending = errors.New("the run has not answered yet and may still retry the step, so check it before trying again")
+	// change the step.
+	ErrPending = errors.New("the run has not answered yet and may still change the step, so check it before trying again")
 )
 
-// Refusal is the reason why a step is not retried, in one sentence for a person.
+// Refusal is the reason why a step is not changed, in one sentence for a person.
 type Refusal string
 
 func (r Refusal) Error() string { return string(r) }
@@ -50,12 +51,17 @@ const (
 	// ErrRetried reports a failure that is not the latest result of its step.
 	ErrRetried = Refusal("This failure was already retried.")
 
-	refusedNotFailed  = Refusal("Only a failed step can be retried while its run is running.")
+	refusedNotFailed  = Refusal("Only a failed step can be retried or set by hand while its run is running.")
 	refusedChildEnded = Refusal("The child run has ended, so its steps can be retried once the root run ends.")
-	refusedNoPath     = Refusal("A step of this child run cannot be retried on its own.")
-	refusedStepsEnded = Refusal("All steps of the run have ended, so they cannot be retried until the run itself ends.")
-	refusedOldOwner   = Refusal("An older version of Dagu started the run, so its steps can be retried once it ends.")
-	refusedOldWorker  = Refusal("The worker of the run or a coordinator runs an older version of Dagu, so its steps can be retried once it ends.")
+	refusedNoPath     = Refusal("A step of this child run cannot be changed on its own.")
+	refusedStepsEnded = Refusal("All steps of the run have ended, so they cannot be changed until the run itself ends.")
+	refusedOldOwner   = Refusal("An older version of Dagu started the run, so its steps can be changed once it ends.")
+	refusedOldWorker  = Refusal("The worker of the run or a coordinator runs an older version of Dagu, so its steps can be changed once it ends.")
+
+	refusedNoFailure   = Refusal("Setting the status of a failed step needs its failureId while its run is running.")
+	refusedResult      = Refusal("While its run is running, a failed step can only be set to succeeded, partially succeeded, or skipped.")
+	refusedChildResult = Refusal("The child run is not running, so its steps can be set by hand once the root run ends.")
+	refusedRouter      = Refusal("This router failed to choose its next steps, so it cannot be set by hand while its run is running.")
 
 	refusedCall = Refusal("While the root run is running, only a plain or parallel call can continue a child run that waits. Try again once the root run waits too.")
 )
@@ -84,28 +90,38 @@ func refusal(reason, blocker string) Refusal {
 	case dagrun.RefusedWaiting:
 		return "The run is waiting for a person."
 	default:
-		return "Steps of this type can be retried once the run ends."
+		return "Steps of this type can be changed once the run ends."
 	}
 }
 
-// Request names a failed step to retry.
+// Request names a failed step to retry, or to give another result.
 type Request struct {
 	Root ir.DAGRunRef
 	// ChildRunID is the child run that holds the step, or empty for a step of
 	// the root run.
 	ChildRunID string
 	Step       string
-	// Failure is the ir.FailureID to retry, or empty for the current one.
+	// Failure is the ir.FailureID to retry or to replace. A retry without one is of
+	// the current failure.
 	Failure string
 	Actor   string
 	dagrun.RerunOptions
+	// Result replaces the failure. The step is retried without one.
+	Result *dagrun.StepResult
 }
 
-// Submit retries a failed step while its root run is running, and returns once
-// the run has accepted the retry. It returns a Refusal when the step is not
-// retried, ErrRunEnded, or ErrPending.
+func (r Request) command(target dagrun.Target) (dagrun.Command, error) {
+	if r.Result != nil {
+		return dagrun.NewResultCommand(target, *r.Result, r.Actor, time.Now())
+	}
+	return dagrun.NewRerunCommand(target, r.RerunOptions, r.Actor, time.Now())
+}
+
+// Submit changes a failed step as req asks while its root run is running, and
+// returns once the run has accepted the change. It returns a Refusal when the step is
+// not changed, ErrRunEnded, or ErrPending.
 func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Manager, req Request) error {
-	// A caller that leaves must not hide whether the run accepted the retry.
+	// A caller that leaves must not hide whether the run accepted the change.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), answerTimeout)
 	defer cancel()
 	for {
@@ -118,16 +134,27 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 		if err != nil {
 			return err
 		}
-		if req.Failure == "" {
-			if node.Status != ir.NodeFailed {
-				return refusedNotFailed
-			}
-			req.Failure = run.FailureID(node)
-		}
-		if req.Failure != run.FailureID(node) {
+		failure := run.FailureID(node)
+		switch {
+		case failure == "" && (req.Failure == "" || node.Status.IsDone() && req.Failure == ir.FailureID(run.AttemptID, node.Epoch)):
+			return refusedNotFailed
+		case req.Failure == "" && req.Result != nil:
+			return refusedNoFailure
+		case req.Failure == "":
+			req.Failure = failure
+		case req.Failure != failure:
 			return ErrRetried
 		}
 		owner, target := runChain.runs[runChain.owner()], runChain.target(node)
+		switch {
+		case req.Result == nil:
+		case target.InChild():
+			return refusedChildResult
+		case !req.Result.Replaces():
+			return refusedResult
+		case node.Step.Router != nil:
+			return refusedRouter // The steps that it lists would read its value again, and stop the run.
+		}
 		// A call that waits to run again takes no other child until it starts, which
 		// can be before its status shows it. Only the owner knows.
 		call, err := owner.Status.NodeByName(target.OwnStep())
@@ -136,7 +163,7 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 			return text
 		}
 
-		cmd, err := dagrun.NewRerunCommand(target, req.RerunOptions, req.Actor, time.Now())
+		cmd, err := req.command(target)
 		if err != nil {
 			return err
 		}
@@ -168,11 +195,15 @@ func Submit(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Mana
 			return nil
 		case answer.Reason == dagrun.RefusedUnsupported && !callQueued && target.InChild() && dispatch.IsRemoteWorkerID(owner.Status.WorkerID):
 			return refusedOldWorker // The checks above leave no other reason for it.
+		case answer.Reason == dagrun.RefusedUnsupported && cmd.SetsResult() && dispatch.IsRemoteWorkerID(owner.Status.WorkerID):
+			return refusedOldWorker // It does not know the result in the command.
+		case answer.Reason == dagrun.RefusedUnsupported && cmd.SetsResult():
+			return refusedOldOwner
 		case answer.Reason != dagrun.RefusedEnded:
 			return refusal(answer.Reason, answer.Blocker)
 		}
 		// The run ended meanwhile, or the child run runs again, so another run or a
-		// new attempt takes the retry.
+		// new attempt takes the command.
 		select {
 		case <-time.After(endInterval):
 		case <-ctx.Done():
@@ -269,8 +300,8 @@ func (c chain) refusals(ctx context.Context) map[string]Refusal {
 	return refusals
 }
 
-// Refusals returns why failed steps of a running run cannot be retried, by step
-// name. A failed step without an entry can be retried.
+// Refusals returns why failed steps of a running run cannot be retried or get another
+// result, by step name. A failed step without an entry can.
 func Refusals(ctx context.Context, run *ir.DAGRunStatus) map[string]Refusal {
 	return chain{runs: []persis.RetryPathRun{{Status: run}}}.refusals(ctx)
 }

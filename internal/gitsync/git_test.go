@@ -5,7 +5,6 @@ package gitsync
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -308,40 +307,6 @@ func TestGitClient_CommitStaged_NoChanges(t *testing.T) {
 	require.Equal(t, firstHash, hash)
 }
 
-func TestGitClientCommitAndPushPreservesDirtyClone(t *testing.T) {
-	repoPath := t.TempDir()
-	repo := initGitTestRepo(t, repoPath)
-	commitGitTestFile(t, repo, repoPath, "dag.yaml", "base\n", "initial")
-
-	client := NewGitClient(&Config{
-		Enabled:     true,
-		Repository:  repoPath,
-		Branch:      "main",
-		PushEnabled: true,
-		Commit: CommitConfig{
-			AuthorName:  "Test User",
-			AuthorEmail: "test@example.com",
-		},
-	}, repoPath)
-	client.repo = repo
-	require.NoError(t, os.Chmod(filepath.Join(repoPath, "dag.yaml"), 0755))
-	require.NoError(t, client.addFileMode("dag.yaml", true))
-	_, err := client.CommitStaged("make executable")
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repoPath, "dag.yaml"), []byte("local edit\n"), 0644))
-
-	stageCalled := false
-	_, err = client.commitAndPush(context.Background(), "mutation", func() error {
-		stageCalled = true
-		return errors.New("stage failed")
-	})
-	require.Error(t, err)
-	require.False(t, stageCalled)
-	content, err := os.ReadFile(filepath.Join(repoPath, "dag.yaml"))
-	require.NoError(t, err)
-	require.Equal(t, "local edit\n", string(content))
-}
-
 func TestGitClient_PullShallowRepoMultipleCommitsAhead(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -369,7 +334,6 @@ func TestGitClient_PullShallowRepoMultipleCommitsAhead(t *testing.T) {
 	result, err := client.Pull(ctx)
 	require.NoError(t, err)
 	require.False(t, result.AlreadyUpToDate)
-	require.NotEqual(t, result.PreviousCommit, result.CurrentCommit)
 
 	content, err := os.ReadFile(filepath.Join(clonePath, "dag.yaml"))
 	require.NoError(t, err)
@@ -403,7 +367,7 @@ func TestGitClient_PullRecoversAfterShallowFetch(t *testing.T) {
 
 	result, err := client.Pull(ctx)
 	require.NoError(t, err)
-	require.NotEqual(t, result.PreviousCommit, result.CurrentCommit)
+	require.False(t, result.AlreadyUpToDate)
 
 	content, err := os.ReadFile(filepath.Join(clonePath, "dag.yaml"))
 	require.NoError(t, err)

@@ -162,10 +162,17 @@ type session struct {
 func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	defer func() { _ = conn.Close() }()
 	w := wire.NewWriter(conn)
+	services, err := listenServices(s.dial, start.Services)
+	if err != nil {
+		_ = w.Write(wire.StartFailed{Reason: err.Error()})
+		return
+	}
+	defer services.close()
 	// The command hears of refusals from its start, before it can connect.
 	listener := s.listeners.add()
 	sess, err := s.start(w, start)
 	if err != nil {
+		services.close()
 		s.listeners.remove(listener)
 		_ = w.Write(wire.StartFailed{Reason: err.Error()})
 		return
@@ -204,6 +211,7 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	if sess.view != nil {
 		s.shares.leave(sess.view)
 	}
+	services.close()
 	s.listeners.remove(listener)
 	notes.Wait()
 	if sess.limits != nil {

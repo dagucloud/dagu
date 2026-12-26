@@ -2202,7 +2202,7 @@ export interface paths {
         head?: never;
         /**
          * Manually update a step's execution status
-         * @description Changes the status of a specific step after the DAG-run is no longer active
+         * @description Changes the status of a specific step after the DAG-run is no longer active. While the DAG-run is running, only a failed step can change, to succeeded, partially succeeded, or skipped. The steps that its failure blocked then go on in the same run. The change is refused with the name of the later step that already used the result, if there is one.
          */
         patch: operations["updateDAGRunStepStatus"];
         trace?: never;
@@ -2753,7 +2753,7 @@ export interface paths {
         head?: never;
         /**
          * Manually update a step's execution status in a sub DAG-run
-         * @description Changes the status of a specific step after the sub DAG-run and its embedded root run are no longer active
+         * @description Changes the status of a specific step after the sub DAG-run and its embedded root run are no longer active. While the sub DAG-run is running, only a failed step can change, as in a root run. A sub DAG-run that waits or has ended is refused while its root run is running.
          */
         patch: operations["updateSubDAGRunStepStatus"];
         trace?: never;
@@ -8890,13 +8890,15 @@ export interface components {
              *     successful (status 4), by name: its output variable, a declared
              *     output, or, when the step declares none, any name read as
              *     ${steps.<id>.outputs.<name>}. Each replaces the stored output of
-             *     the same name; other outputs are kept. A retry passes them to the
-             *     steps that read them. They are stored as given, so they must not
+             *     the same name; other outputs are kept. A retry, or the running
+             *     DAG-run, passes them to the steps that read them. They are stored as given, so they must not
              *     contain secrets.
              *      */
             outputs?: {
                 [key: string]: string;
             };
+            /** @description The failureId of the step. Required while the DAG-run is running, optional after that. A failure that is not the latest result of the step is refused, so an outdated request changes nothing. */
+            failureId?: string;
         };
         /**
          * @description Human-readable status description for the node
@@ -21273,6 +21275,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+            /** @description The step cannot change now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Generic error response */
             default: {
                 headers: {
@@ -22996,6 +23007,15 @@ export interface operations {
             };
             /** @description DAGRun or step not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The step cannot change now */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
