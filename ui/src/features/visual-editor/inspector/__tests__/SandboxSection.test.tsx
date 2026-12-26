@@ -171,9 +171,11 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     expect(
       screen.getByText('Without a name, the sandbox lasts for this run only.')
     ).toBeVisible();
+    // The defaults belong to the host that runs the step, which the form
+    // does not know.
     expect(screen.getByLabelText('Image')).toHaveAttribute(
       'placeholder',
-      'node:26'
+      'The default of the host that runs the step'
     );
 
     commit('Image', 'python:3.13');
@@ -185,8 +187,22 @@ describe.skipIf(!realSchema)('Where it runs', () => {
     expect(network().value).toBe('list');
     commit('Destinations', 'pypi.org\nfiles.pythonhosted.org');
     fireEvent.click(screen.getByText('More settings'));
+    expect(screen.getByLabelText('CPUs')).toHaveAttribute(
+      'placeholder',
+      'Host default'
+    );
     commit('Memory', '8GiB');
     pickName('Use the name dev', 'dev');
+    // A named sandbox that exists keeps its size.
+    expect(screen.getByLabelText('CPUs')).toHaveAttribute(
+      'placeholder',
+      'Unchanged'
+    );
+    expect(
+      screen.getByText(
+        'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.'
+      )
+    ).toBeVisible();
     expect(text()).toBe(
       [
         'steps:',

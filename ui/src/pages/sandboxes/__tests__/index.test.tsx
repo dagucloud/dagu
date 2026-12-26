@@ -13,13 +13,19 @@ import React from 'react';
 import userEvent from '@/test/userEvent';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SandboxState, UserRole, type components } from '@/api/v1/schema';
+import {
+  SandboxHostSettingSourceKind,
+  SandboxState,
+  UserRole,
+  type components,
+} from '@/api/v1/schema';
 import { AppBarContext } from '@/contexts/AppBarContext';
 import {
   NamespaceContext,
   type NamespaceContextValue,
 } from '@/contexts/NamespaceContext';
 import { useClient, useQuery } from '@/hooks/api';
+import { sandboxSettings } from '@/test/sandboxSettings';
 import SandboxesPage, { FIRST_SANDBOX_YAML } from '..';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn(), useClient: vi.fn() }));
@@ -58,6 +64,13 @@ type SandboxHost = components['schemas']['SandboxHost'];
 type SandboxHostNeed = components['schemas']['SandboxHostNeed'];
 type SandboxSignIn = components['schemas']['SandboxSignIn'];
 
+const GIB = 1024 ** 3;
+const DAY = 24 * 60 * 60;
+
+// The settings that each host answers, and the mutation of them.
+let hostSettings = sandboxSettings();
+const mutateSettings = vi.fn();
+
 function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
   return {
     namespace: 'default',
@@ -66,7 +79,6 @@ function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
     image: 'node:26',
     digest: 'sha256:abc',
     size: 0,
-    kept: false,
     uses: [],
     ...overrides,
   };
@@ -84,10 +96,15 @@ function answer(
     if (data) list.sandboxes = data.sandboxes;
     for (const rerender of list.rerenders) rerender();
   });
-  useQueryMock.mockImplementation((path: string) => {
+  useQueryMock.mockImplementation((path: string, request: unknown) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
     if (path === '/sandboxes/sign-ins') {
       return { data: { signIns: [] }, mutate: vi.fn() };
+    }
+    if (path === '/sandboxes/settings') {
+      return request === null
+        ? { mutate: mutateSettings }
+        : { data: hostSettings, mutate: mutateSettings };
     }
     if (path !== '/sandboxes') {
       return { data: { supported, missing }, mutate: vi.fn() };
@@ -125,6 +142,9 @@ function answerHosts(
       }
       if (path === '/sandboxes/check') return { data: { missing }, mutate };
       if (request === null) return { mutate };
+      if (path === '/sandboxes/settings') {
+        return { data: hostSettings, mutate: mutateSettings };
+      }
       if (path === '/sandboxes/sign-ins') {
         const host = request.params.query.host ?? 'server';
         return {
@@ -221,6 +241,8 @@ describe('SandboxesPage', () => {
     session.authMode = 'builtin';
     session.sandboxSupported = true;
     session.runDags = true;
+    hostSettings = sandboxSettings();
+    mutateSettings.mockReset();
   });
 
   it('lists each sandbox with the steps that use it, linked to their runs', () => {
@@ -229,7 +251,6 @@ describe('SandboxesPage', () => {
         state: SandboxState.running,
         image: 'ubuntu:24.04',
         size: 2048,
-        kept: true,
         uses: [
           {
             dagName: 'etl',
@@ -253,7 +274,6 @@ describe('SandboxesPage', () => {
       '/sandboxes/dev?remoteNode=local'
     );
     expect(within(row).getByText('Running')).toBeVisible();
-    expect(within(row).getByText('Kept')).toBeVisible();
     expect(within(row).getByText('ubuntu:24.04')).toBeVisible();
     expect(within(row).getByText('2.0 KB')).toBeVisible();
     expect(
@@ -262,6 +282,113 @@ describe('SandboxesPage', () => {
       'href',
       '/dags/etl?remoteNode=local&run=run-1&step=build'
     );
+  });
+
+  // The limits count all sandboxes of the host together. An admin sets
+  // them, what a new sandbox gets, and when an unused one goes in one
+  // dialog, where the configuration makes its own values read-only and an
+  // empty field returns to the default.
+  it('shows the use of each limit, and saves the settings of the host', async () => {
+    hostSettings = sandboxSettings({
+      maxMemory: {
+        ...hostSettings.maxMemory,
+        value: 12 * GIB,
+        source: {
+          kind: SandboxHostSettingSourceKind.env,
+          name: 'DAGU_SANDBOX_MAX_MEMORY',
+        },
+      },
+      keepUnused: {
+        value: 14 * DAY,
+        source: { kind: SandboxHostSettingSourceKind.ui },
+      },
+    });
+    answer([sandbox('dev')]);
+    const saved = sandboxSettings();
+    const PUT = vi.fn().mockResolvedValue({
+      data: saved,
+      response: { status: 200 },
+    });
+    useClientMock.mockReturnValue({ PUT });
+    renderPage();
+
+    expect(useQueryMock).toHaveBeenCalledWith(
+      '/sandboxes/settings',
+      { params: { query: { remoteNode: 'local' } } },
+      undefined
+    );
+    for (const text of [
+      'Memory 4 of 12 GiB',
+      'CPUs 2, no limit',
+      'Disk 12 of 60 GiB',
+      'Unused sandboxes deleted after 14 days',
+    ]) {
+      expect(screen.getByText(text)).toBeVisible();
+    }
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    const dialog = screen.getByRole('dialog', { name: 'Sandbox settings' });
+    const limits = within(dialog).getByRole('group', {
+      name: 'All sandboxes together',
+    });
+    const fresh = within(dialog).getByRole('group', { name: 'New sandboxes' });
+    const memory = within(limits).getByLabelText('Memory');
+    expect(memory).toHaveValue('12');
+    expect(memory).toHaveAttribute('readonly');
+    expect(memory).toHaveAccessibleDescription(
+      'Set by DAGU_SANDBOX_MAX_MEMORY'
+    );
+    const cpus = within(limits).getByLabelText('CPUs');
+    expect(cpus).toHaveValue('');
+    expect(cpus).toHaveAccessibleDescription('Default: no limit');
+    expect(within(limits).getByLabelText('Disk')).toHaveAttribute(
+      'placeholder',
+      '60'
+    );
+    expect(within(fresh).getByLabelText('Image')).toHaveAccessibleDescription(
+      'Default: node:26'
+    );
+    expect(within(fresh).getByLabelText('Memory')).toHaveAccessibleDescription(
+      'Default: 4 GiB'
+    );
+    const keep = within(dialog).getByLabelText(
+      'Delete an unused sandbox after'
+    );
+    expect(keep).toHaveValue('14');
+    expect(keep).toHaveAccessibleDescription('Default: never');
+
+    await userEvent.type(cpus, '1.5');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(cpus).toHaveAccessibleDescription(
+      'Enter a whole number, such as 8, or 0 for no limit.'
+    );
+    expect(PUT).not.toHaveBeenCalled();
+
+    await userEvent.clear(cpus);
+    await userEvent.type(cpus, '8');
+    await userEvent.type(within(fresh).getByLabelText('Memory'), '0,5');
+    await userEvent.clear(keep);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    // The value that the configuration sets and the emptied deletion are
+    // left out, which returns the latter to its default.
+    expect(PUT).toHaveBeenCalledWith('/sandboxes/settings', {
+      params: { query: { remoteNode: 'local' } },
+      body: { maxCpus: 8, defaultMemory: GIB / 2 },
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mutateSettings).toHaveBeenCalledWith(saved, { revalidate: false });
+  });
+
+  it('shows the settings of the host to a viewer, who cannot change them', () => {
+    session.role = UserRole.viewer;
+    answer([sandbox('dev')]);
+    renderPage();
+
+    expect(
+      screen.getByText('Unused sandboxes kept until deleted')
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull();
   });
 
   // A stop saves the files of the sandbox first, which can take minutes.
@@ -442,6 +569,7 @@ describe('SandboxesPage', () => {
       if (path === '/sandboxes/sign-ins') {
         return { data: { signIns: [] }, mutate: vi.fn() };
       }
+      if (path === '/sandboxes/settings') return { mutate: vi.fn() };
       return { data: { missing: [] }, mutate: vi.fn() };
     });
     renderPage('edge-1');
@@ -764,6 +892,7 @@ describe('SandboxesPage', () => {
       if (path === '/sandboxes/sign-ins') {
         return { data: { signIns: [] }, mutate: vi.fn() };
       }
+      if (path === '/sandboxes/settings') return { mutate: vi.fn() };
       return JSON.stringify(request).includes('gpu-1')
         ? { error: { code: 'timeout', message: 'late' }, mutate: vi.fn() }
         : { data: { sandboxes: [] }, mutate: vi.fn() };
@@ -773,6 +902,51 @@ describe('SandboxesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByText('Not connected');
     expect(screen.queryByText('gpu-1 did not answer in time.')).toBeNull();
+  });
+
+  // Each host that answers shows its own settings; one that is not
+  // connected is not asked. The worker may have saved the settings before
+  // its answer was lost, so the page reads them again.
+  it('shows and saves the settings of each host', async () => {
+    answerHosts(
+      [SERVER_HOST, host('gpu-1'), host('off-1', { connected: false })],
+      { server: [], 'gpu-1': [] }
+    );
+    const PUT = vi.fn().mockResolvedValue({
+      error: { code: 'bad_gateway', message: 'the answer was lost' },
+      response: { status: 502 },
+    });
+    useClientMock.mockReturnValue({ PUT });
+    renderPage();
+
+    const [table] = screen.getAllByRole('table');
+    const [server, gpu, off] = within(table!)
+      .getAllByRole('rowgroup')
+      .slice(1) as HTMLElement[];
+    within(server!).getByText('Memory 4 of 8 GiB');
+    within(gpu!).getByText('Memory 4 of 8 GiB');
+    expect(within(off!).queryByText('Memory 4 of 8 GiB')).toBeNull();
+    expect(useQueryMock).not.toHaveBeenCalledWith(
+      '/sandboxes/settings',
+      { params: { query: { remoteNode: 'local', host: 'off-1' } } },
+      expect.anything()
+    );
+
+    await userEvent.click(
+      within(gpu!).getByRole('button', { name: 'Sandbox settings of gpu-1' })
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Sandbox settings' });
+    within(dialog).getByText(/^For the sandboxes of the host gpu-1\./);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    expect(PUT).toHaveBeenCalledWith('/sandboxes/settings', {
+      params: { query: { remoteNode: 'local', host: 'gpu-1' } },
+      body: {},
+    });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'The answer of the worker was lost, so whether the settings changed is unknown.'
+    );
+    expect(mutateSettings).toHaveBeenCalledWith();
   });
 
   // The worker may have deleted the sandbox before its answer was lost, so
@@ -883,8 +1057,18 @@ describe('SandboxesPage', () => {
     );
   });
 
-  // The server that cannot run a sandbox is no default for a new one.
+  // The server that cannot run a sandbox is no default for a new one. The
+  // sizes of the new sandbox are the defaults of the host within its
+  // limits.
   it('makes a new sandbox on a host that can run it', async () => {
+    hostSettings = sandboxSettings({
+      maxCpus: {
+        value: 1,
+        source: { kind: SandboxHostSettingSourceKind.ui },
+        used: 0,
+        total: 8,
+      },
+    });
     answerHosts(
       [SERVER_HOST, host('off-1', { connected: false }), host('gpu-1')],
       { server: [], 'gpu-1': [] },
@@ -903,6 +1087,18 @@ describe('SandboxesPage', () => {
     expect(
       within(dialog).getByRole('combobox', { name: 'Host' })
     ).toHaveTextContent('gpu-1');
+    // It shows the defaults of the host that makes the sandbox.
+    expect(useQueryMock).toHaveBeenCalledWith(
+      '/sandboxes/settings',
+      { params: { query: { remoteNode: 'local', host: 'gpu-1' } } },
+      expect.anything()
+    );
+    expect(within(dialog).getByLabelText('Image')).toHaveAccessibleDescription(
+      'Empty for node:26, the default of this host.'
+    );
+    within(dialog).getByText(
+      'Its sizes are the defaults of this host: CPUs 1, memory 4 GiB, disk 20 GiB.'
+    );
     await userEvent.type(within(dialog).getByLabelText('Name'), 'build');
     await userEvent.click(
       within(dialog).getByRole('button', { name: 'Create' })

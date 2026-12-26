@@ -29,7 +29,6 @@ import { numberOrText } from '../flow/Timing';
 import { SandboxNameField } from './SandboxNameField';
 import {
   choiceEdit,
-  DEFAULT_SANDBOX_IMAGE,
   nameEdit,
   ownerElsewhere,
   readBuiltinNames,
@@ -105,18 +104,6 @@ function otherIssues(
   );
   return issuesUnder(fieldIssues, SANDBOX_KEY).filter(
     (issue) => !owned.has(issue)
-  );
-}
-
-/** The default of each setting, as the schema of the DAG gives it. */
-function settingDefaults(schema: JSONSchema): Record<string, unknown> {
-  const object = schema.definitions?.[SANDBOX_KEY]?.oneOf?.find(
-    (variant) => variant.type === 'object'
-  );
-  return Object.fromEntries(
-    Object.entries(object?.properties ?? {}).flatMap(([key, property]) =>
-      property.default === undefined ? [] : [[key, property.default]]
-    )
   );
 }
 
@@ -372,7 +359,9 @@ function OwnSandbox(
         <SandboxSettings
           {...props}
           named={name !== ''}
-          imagePlaceholder={serverImage ?? DEFAULT_SANDBOX_IMAGE}
+          imagePlaceholder={
+            serverImage ?? ts('The default of the host that runs the step')
+          }
         />
       )}
     </>
@@ -411,7 +400,6 @@ function WrittenValue({ value }: { value: unknown }): ReactElement {
 function SandboxSettings({
   step,
   sandbox,
-  schema,
   locked,
   edit,
   fieldIssues,
@@ -421,7 +409,6 @@ function SandboxSettings({
 }: PartProps & { named: boolean; imagePlaceholder: string }): ReactElement {
   const { ts } = useI18n();
   const object = sandbox.form === 'object' ? sandbox.object : {};
-  const defaults = useMemo(() => settingDefaults(schema), [schema]);
   const set = (setting: string, value: unknown) =>
     edit(settingEdit(step.key, sandbox, setting, value));
   const issuesOf = (setting: string) =>
@@ -437,7 +424,9 @@ function SandboxSettings({
     if (filled) setOpen(true);
   }
   const trimmed = (draft: string) => draft.trim() || undefined;
-  const field = (
+  // A size that the step leaves out is the one that a named sandbox has,
+  // and the default of its host for a new sandbox.
+  const sizeField = (
     setting: string,
     label: string,
     toValue: (draft: string) => unknown
@@ -446,7 +435,7 @@ function SandboxSettings({
       <TextField
         label={<I18nText text={label} />}
         value={shownText(object[setting])}
-        placeholder={shownText(defaults[setting])}
+        placeholder={named ? ts('Unchanged') : ts('Host default')}
         readOnly={locked}
         issues={issuesOf(setting)}
         onCommit={(draft) => set(setting, toValue(draft))}
@@ -540,10 +529,19 @@ function SandboxSettings({
             issues={issuesOf('exclude')}
             onChange={(value) => set('exclude', value)}
           />
-          <div className="grid grid-cols-3 gap-2">
-            {field('cpus', 'CPUs', numberOrText)}
-            {field('memory', 'Memory', trimmed)}
-            {field('disk', 'Disk', trimmed)}
+          <div className="space-y-0.5">
+            <div className="grid grid-cols-3 gap-2">
+              {sizeField('cpus', 'CPUs', numberOrText)}
+              {sizeField('memory', 'Memory', trimmed)}
+              {sizeField('disk', 'Disk', trimmed)}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {named ? (
+                <I18nText text="An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step." />
+              ) : (
+                <I18nText text="An empty size is the default of the host that runs the step." />
+              )}
+            </p>
           </div>
         </div>
       </details>

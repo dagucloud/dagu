@@ -32,12 +32,6 @@ import { isPlainObject } from '../../paramsForm';
 export const SANDBOX_KEY = 'sandbox';
 const NETWORK_KEY = 'network';
 
-/**
- * The image of a sandbox whose description names none, when Dagu makes it
- * (Spec 117, "Which Sandbox a Step Uses").
- */
-export const DEFAULT_SANDBOX_IMAGE = 'node:26';
-
 /** The key `sandbox` of a step, by the form in which it is written. */
 export type StepSandbox =
   | { form: 'absent' }

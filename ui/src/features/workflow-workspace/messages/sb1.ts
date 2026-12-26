@@ -83,6 +83,14 @@ export default defineMessages({
     Folders: 'Folders',
     'The sandbox shares every folder of the working directory with the host.':
       'The sandbox shares every folder of the working directory with the host.',
+    'The default of the host that runs the step':
+      'The default of the host that runs the step',
+    Unchanged: 'Unchanged',
+    'Host default': 'Host default',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.',
+    'An empty size is the default of the host that runs the step.':
+      'An empty size is the default of the host that runs the step.',
   },
   'zh-CN': {
     'Where it runs': '运行位置',
@@ -160,6 +168,13 @@ export default defineMessages({
     Folders: '文件夹',
     'The sandbox shares every folder of the working directory with the host.':
       '沙箱与主机共享工作目录中的所有文件夹。',
+    'The default of the host that runs the step': '运行此步骤的主机的默认值',
+    Unchanged: '不变',
+    'Host default': '主机默认值',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      '留空的规格保持沙箱现有的值。新沙箱使用运行此步骤的主机的默认值。',
+    'An empty size is the default of the host that runs the step.':
+      '留空的规格为运行此步骤的主机的默认值。',
   },
   ja: {
     'Where it runs': '実行場所',
@@ -239,6 +254,14 @@ export default defineMessages({
     Folders: 'フォルダー',
     'The sandbox shares every folder of the working directory with the host.':
       'サンドボックスは作業ディレクトリのすべてのフォルダーをホストと共有します。',
+    'The default of the host that runs the step':
+      'ステップを実行するホストの既定値',
+    Unchanged: '変更なし',
+    'Host default': 'ホストの既定値',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      '空欄のサイズは、サンドボックスの今の値のままです。新しいサンドボックスには、ステップを実行するホストの既定値が使われます。',
+    'An empty size is the default of the host that runs the step.':
+      '空欄のサイズには、ステップを実行するホストの既定値が使われます。',
   },
   de: {
     'Where it runs': 'Ausführungsort',
@@ -318,6 +341,14 @@ export default defineMessages({
     Folders: 'Ordner',
     'The sandbox shares every folder of the working directory with the host.':
       'Die Sandbox teilt jeden Ordner des Arbeitsverzeichnisses mit dem Host.',
+    'The default of the host that runs the step':
+      'Standard des Hosts, der den Schritt ausführt',
+    Unchanged: 'Unverändert',
+    'Host default': 'Host-Standard',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      'Eine leere Größe behält die, die die Sandbox hat. Eine neue Sandbox bekommt den Standard des Hosts, der den Schritt ausführt.',
+    'An empty size is the default of the host that runs the step.':
+      'Eine leere Größe ist der Standard des Hosts, der den Schritt ausführt.',
   },
   fr: {
     'Where it runs': 'Lieu d’exécution',
@@ -397,5 +428,13 @@ export default defineMessages({
     Folders: 'Dossiers',
     'The sandbox shares every folder of the working directory with the host.':
       'Le bac à sable partage chaque dossier du répertoire de travail avec l’hôte.',
+    'The default of the host that runs the step':
+      'Valeur par défaut de l’hôte qui exécute l’étape',
+    Unchanged: 'Inchangée',
+    'Host default': 'Défaut de l’hôte',
+    'An empty size keeps the one that the sandbox has. A new sandbox gets the default of the host that runs the step.':
+      'Une taille vide garde celle du bac à sable. Un nouveau bac à sable reçoit la valeur par défaut de l’hôte qui exécute l’étape.',
+    'An empty size is the default of the host that runs the step.':
+      'Une taille vide prend la valeur par défaut de l’hôte qui exécute l’étape.',
   },
 });

@@ -3058,6 +3058,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sandboxes/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the settings of the sandboxes of a host
+         * @description Gives the settings of the sandboxes of a host, that of the server unless host names another (Spec 117, "Configuration"): the limits of all its sandboxes together, how long it keeps an unused named sandbox, and what a new sandbox gets for a setting that its DAG leaves out. For each, the value that applies, its built-in default, and where the value comes from, and for each limit what the sandboxes use of it now and what the host has. It reads the sandboxes that run on each request. Any caller who can see the DAGs of a namespace. For the host of a worker, the worker reads them: one that does not take the request within 5 seconds fails it with 504.
+         */
+        get: operations["getSandboxSettings"];
+        /**
+         * Set the settings of the sandboxes of a host
+         * @description Sets the settings of the sandboxes of a host that the UI gives, all at once, in a file of that host that every Dagu process there follows without a restart. A setting that the request leaves out returns to its built-in default. A lower limit stops no sandbox that runs: each limit counts for what starts next, also for a step that waits already. A new default changes no sandbox that exists. Needs the role admin. The audit log records each change, with the old and the new values. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not take the call, so that nothing changed; 502 says that the worker took it, but its answer was lost, so that the outcome is unknown.
+         */
+        put: operations["updateSandboxSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sandboxes/{namespace}/{name}/stop": {
         parameters: {
             query?: never;
@@ -10216,13 +10240,23 @@ export interface components {
              * @description Bytes that the sandbox holds, as its last save or cleanup measured them; 0 before the first measure
              */
             size: number;
+            /** @description CPUs with which the sandbox last started, which it keeps until a step gives it others; absent before its first start */
+            cpus?: number;
+            /**
+             * Format: int64
+             * @description Bytes of memory with which the sandbox last started, which it keeps until a step gives it another size; absent before its first start
+             */
+            memory?: number;
+            /**
+             * Format: int64
+             * @description Bytes of disk with which the sandbox last started, which it keeps until a step gives it another size; absent before its first start
+             */
+            disk?: number;
             /**
              * Format: date-time
              * @description When a step or a shell last used the sandbox; absent when none did
              */
             lastUsed?: string;
-            /** @description A person opened a shell in the sandbox, which can hold a sign-in, so Dagu never deletes it by itself */
-            kept: boolean;
             /** @description The steps that use the sandbox now */
             uses: components["schemas"]["SandboxUse"][];
             /** @description Set only for a stopped sandbox whose kept files may lack changes that steps made, as when its last save failed: why, in one line. The step that starts the sandbox next hears it in full */
@@ -10261,6 +10295,115 @@ export interface components {
             what: string;
             /** @description The commands that add it, one per line, or what to change; absent when nothing on this host adds it */
             fix?: string;
+        };
+        /** @description The settings of the sandboxes of a host (Spec 117, "Configuration"), each in the unit in which SandboxHostSettingValues sets it */
+        SandboxHostSettings: {
+            /** @description sandbox.max_memory, in bytes: the memory of all sandboxes that run at once, together. used is the memory of those that run, and total the memory of the host */
+            maxMemory: components["schemas"]["SandboxHostLimit"];
+            /** @description sandbox.max_cpus: the CPUs of all sandboxes that run at once, together. used is the CPUs of those that run, and total the CPUs of the host */
+            maxCpus: components["schemas"]["SandboxHostLimit"];
+            /** @description sandbox.max_disk, in bytes: the space of all images, builds of agent CLIs, and sandboxes of the host together. used is the space that they take, as Dagu last measured it, and total the size of the disk that holds them */
+            maxDisk: components["schemas"]["SandboxHostLimit"];
+            keepUnused: components["schemas"]["SandboxHostKeepUnused"];
+            defaultImage: components["schemas"]["SandboxHostDefaultImage"];
+            /** @description sandbox.default_cpus: the CPUs of a new sandbox whose DAG gives none, at most what max_cpus allows */
+            defaultCpus: components["schemas"]["SandboxHostDefault"];
+            /** @description sandbox.default_memory, in bytes: the memory of a new sandbox whose DAG gives none, at most what max_memory allows */
+            defaultMemory: components["schemas"]["SandboxHostDefault"];
+            /** @description sandbox.default_disk, in bytes: the disk of a new sandbox whose DAG gives none */
+            defaultDisk: components["schemas"]["SandboxHostDefault"];
+        };
+        /** @description A limit of all sandboxes of a host together, with what they use of it */
+        SandboxHostLimit: {
+            /**
+             * Format: int64
+             * @description The value that applies; absent for no limit
+             */
+            value?: number;
+            /**
+             * Format: int64
+             * @description The built-in default on this host; absent for no limit
+             */
+            default?: number;
+            source: components["schemas"]["SandboxHostSettingSource"];
+            /**
+             * Format: int64
+             * @description What the sandboxes use of it now
+             */
+            used: number;
+            /**
+             * Format: int64
+             * @description What the host has
+             */
+            total: number;
+        };
+        /** @description sandbox.keep_unused: how long a named sandbox that no step and no shell used stays before Dagu deletes it */
+        SandboxHostKeepUnused: {
+            /**
+             * Format: int64
+             * @description Seconds; absent for never
+             */
+            value?: number;
+            /**
+             * Format: int64
+             * @description The built-in default in seconds; absent for never
+             */
+            default?: number;
+            source: components["schemas"]["SandboxHostSettingSource"];
+        };
+        /** @description What a new sandbox of a host gets for a size that its DAG leaves out */
+        SandboxHostDefault: {
+            /**
+             * Format: int64
+             * @description The value that applies
+             */
+            value: number;
+            /**
+             * Format: int64
+             * @description The built-in default on this host
+             */
+            default: number;
+            source: components["schemas"]["SandboxHostSettingSource"];
+        };
+        /** @description sandbox.default_image: the image of a new sandbox whose DAG names none */
+        SandboxHostDefaultImage: {
+            /** @description The image that applies */
+            value: string;
+            /** @description The built-in default */
+            default: string;
+            source: components["schemas"]["SandboxHostSettingSource"];
+        };
+        /** @description Where the value of a setting of the sandboxes of a host comes from: the first of the environment, the config file, the UI, and the built-in default that sets it */
+        SandboxHostSettingSource: {
+            kind: components["schemas"]["SandboxHostSettingSourceKind"];
+            /** @description The environment variable, or the path of the config file; absent for ui and default */
+            name?: string;
+        };
+        /** @enum {string} */
+        SandboxHostSettingSourceKind: SandboxHostSettingSourceKind;
+        /** @description The settings that the UI sets on a host, each in the unit in which SandboxHostSettings gives it. One that is absent returns to its built-in default */
+        SandboxHostSettingValues: {
+            /** Format: int64 */
+            maxMemory?: number;
+            /**
+             * Format: int64
+             * @description 0 for no limit
+             */
+            maxCpus?: number;
+            /** Format: int64 */
+            maxDisk?: number;
+            /**
+             * Format: int64
+             * @description 0 for never
+             */
+            keepUnused?: number;
+            defaultImage?: string;
+            /** Format: int64 */
+            defaultCpus?: number;
+            /** Format: int64 */
+            defaultMemory?: number;
+            /** Format: int64 */
+            defaultDisk?: number;
         };
         /** @description A connection of a step's mcp_servers */
         NodeMCPConnection: {
@@ -23954,6 +24097,105 @@ export interface operations {
             };
         };
     };
+    getSandboxSettings: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings of the host */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxHostSettings"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateSandboxSettings: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description ID of the host of a worker, as listSandboxHosts gives it. Omitted, the request goes to the host of the server. An ID that no worker reports answers 404, and one whose workers are not connected answers 503. */
+                host?: components["parameters"]["SandboxHostId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SandboxHostSettingValues"];
+            };
+        };
+        responses: {
+            /** @description The settings of the host, with the new values */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SandboxHostSettings"];
+                };
+            };
+            /** @description A value is not one that its setting takes; the message names the setting and what it takes */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller is not an admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The environment or the config file of the host sets a setting that the request gives; the message names the variable or the file */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     stopSandbox: {
         parameters: {
             query?: {
@@ -37551,6 +37793,12 @@ export enum SandboxState {
     running = "running",
     stopping = "stopping",
     stopped = "stopped"
+}
+export enum SandboxHostSettingSourceKind {
+    env = "env",
+    file = "file",
+    ui = "ui",
+    default = "default"
 }
 export enum NodeMCPConnectionFailure {
     reconnect_required = "reconnect_required",

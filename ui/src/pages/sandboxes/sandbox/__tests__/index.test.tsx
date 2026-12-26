@@ -112,7 +112,6 @@ function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
     image: 'node:26',
     digest: 'sha256:abc',
     size: 0,
-    kept: false,
     uses: [],
     ...overrides,
   };
@@ -151,6 +150,8 @@ function answerWorker(read: Sandbox[] | { code: string; message: string }) {
       if (path === '/sandboxes/sign-ins') {
         return { data: { signIns: [] }, mutate };
       }
+      // The settings of the hosts are not read yet.
+      if (path === '/sandboxes/settings') return { mutate };
       const onWorker = request?.params?.query?.host === 'gpu';
       if (path === '/sandboxes/check') {
         return onWorker && !Array.isArray(read)
@@ -233,6 +234,8 @@ function answer(
     if (path === '/sandboxes/sign-ins') {
       return { data: { signIns: [] }, mutate: vi.fn() };
     }
+    // The settings of the host are not read yet.
+    if (path === '/sandboxes/settings') return { mutate: vi.fn() };
     if (path !== '/sandboxes') {
       return { data: check, mutate: vi.fn() };
     }
@@ -486,6 +489,9 @@ describe('SandboxPage', () => {
       sandbox('dev', {
         namespace: 'team',
         image: 'ubuntu:24.04',
+        cpus: 2,
+        memory: 4 * 1024 ** 3,
+        disk: 20 * 1024 ** 3,
         uses: [
           {
             dagName: 'etl',
@@ -508,13 +514,19 @@ describe('SandboxPage', () => {
     expect(
       screen.getByText('sandbox: { name: "dev", image: "ubuntu:24.04" }')
     ).toBeVisible();
-    // A look at the page never starts or keeps the sandbox.
+    // The sizes that the sandbox got when Dagu made it.
+    const details = screen.getByText('Image').closest('dl') as HTMLElement;
+    expect(within(details).getByText('CPUs').nextSibling).toHaveTextContent(
+      '2'
+    );
+    expect(within(details).getByText('Memory').nextSibling).toHaveTextContent(
+      '4 GiB'
+    );
+    expect(within(details).getByText('Disk').nextSibling).toHaveTextContent(
+      '20 GiB'
+    );
+    // A look at the page never starts the sandbox.
     expect(sockets).toEqual([]);
-    expect(
-      screen.getByText(
-        'Dagu then keeps this sandbox until a person deletes it.'
-      )
-    ).toBeVisible();
 
     await userEvent.click(
       screen.getByRole('button', { name: 'Open terminal' })
@@ -545,12 +557,11 @@ describe('SandboxPage', () => {
         data: JSON.stringify({ type: 'output', data: stringToBase64('$ ') }),
       });
     });
-    server.set([sandbox('dev', { state: SandboxState.running, kept: true })]);
+    server.set([sandbox('dev', { state: SandboxState.running })]);
     act(() => vi.advanceTimersByTime(500));
 
     expect(server.mutate).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Running')).toBeVisible();
-    expect(screen.getByText('Kept')).toBeVisible();
   });
 
   it('offers to change the image after the sandbox could not be made', async () => {
@@ -593,9 +604,7 @@ describe('SandboxPage', () => {
   // The server refuses a stop or a deletion while a shell is open in the
   // sandbox.
   it('stops the sandbox once the person closed its terminal', async () => {
-    const server = answer([
-      sandbox('dev', { state: SandboxState.running, kept: true }),
-    ]);
+    const server = answer([sandbox('dev', { state: SandboxState.running })]);
     server.client.POST.mockResolvedValue({ response: { status: 204 } });
     const sockets = recordSockets();
     renderPage('/sandboxes/dev');
@@ -984,7 +993,7 @@ describe('SandboxPage', () => {
   // Only an admin makes a sandbox or opens a shell in one (Spec 117).
   it('opens no terminal for a user who is not an admin', () => {
     session.role = UserRole.operator;
-    answer([sandbox('dev', { state: SandboxState.running, kept: true })]);
+    answer([sandbox('dev', { state: SandboxState.running })]);
     const sockets = recordSockets();
     renderPage({ pathname: '/sandboxes/dev', state: createState('') });
 
@@ -1047,7 +1056,7 @@ describe('SandboxPage', () => {
   // stays when its workers restart, and the terminal opens there.
   it('shows a sandbox on the host of a worker, and opens its terminal there', async () => {
     const { DELETE } = answerWorker([
-      sandbox('train', { state: SandboxState.running, kept: true }),
+      sandbox('train', { state: SandboxState.running }),
     ]);
     const sockets = recordSockets();
     renderPage('/sandboxes/train?host=gpu');
@@ -1081,9 +1090,7 @@ describe('SandboxPage', () => {
   // never runs one.
   it('opens the terminal on the host of a worker where the server runs none', async () => {
     session.sandboxSupported = false;
-    answerWorker([
-      sandbox('train', { state: SandboxState.running, kept: true }),
-    ]);
+    answerWorker([sandbox('train', { state: SandboxState.running })]);
     const sockets = recordSockets();
     renderPage('/sandboxes/train?host=gpu');
 

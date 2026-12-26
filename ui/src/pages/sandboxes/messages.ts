@@ -14,9 +14,6 @@ export const sandboxMessages = defineMessages({
     'Open terminal': 'Open terminal',
     'Read the sandboxes and check the host again':
       'Read the sandboxes and check the host again',
-    'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
-      'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.',
-    Kept: 'Kept',
     Deleted: 'Deleted',
     'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
       'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.',
@@ -44,12 +41,10 @@ export const sandboxMessages = defineMessages({
     'Reached its disk limit': 'Reached its disk limit',
     'Refused destinations ({count})': 'Refused destinations ({count})',
     'New sandbox': 'New sandbox',
-    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
-      'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in.':
+      'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in.',
     'A sandbox of this name exists.': 'A sandbox of this name exists.',
     'Open its page': 'Open its page',
-    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
-      'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
@@ -63,8 +58,6 @@ export const sandboxMessages = defineMessages({
     'Close the terminal to stop or delete the sandbox.':
       'Close the terminal to stop or delete the sandbox.',
     Digest: 'Digest',
-    'Dagu then keeps this sandbox until a person deletes it.':
-      'Dagu then keeps this sandbox until a person deletes it.',
     'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
       'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.',
     'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
@@ -150,6 +143,51 @@ export const sandboxMessages = defineMessages({
       'Its kept files may lack changes that steps made: {reason}',
     'Its kept files may lack changes that steps made':
       'Its kept files may lack changes that steps made',
+    'Empty for {image}, the default of this host.':
+      'Empty for {image}, the default of this host.',
+    'Empty for the default image of the host.':
+      'Empty for the default image of the host.',
+    'Its sizes are the defaults of this host: CPUs {cpus}, memory {memory} GiB, disk {disk} GiB.':
+      'Its sizes are the defaults of this host: CPUs {cpus}, memory {memory} GiB, disk {disk} GiB.',
+    "Couldn't read the settings of the host: {reason}":
+      "Couldn't read the settings of the host: {reason}",
+    '{name} {used} of {limit}': '{name} {used} of {limit}',
+    '{name} {used}, no limit': '{name} {used}, no limit',
+    'Unused sandboxes kept until deleted':
+      'Unused sandboxes kept until deleted',
+    'Unused sandboxes deleted after 1 day':
+      'Unused sandboxes deleted after 1 day',
+    'Unused sandboxes deleted after {count} days':
+      'Unused sandboxes deleted after {count} days',
+    'Sandbox settings': 'Sandbox settings',
+    'Sandbox settings of {host}': 'Sandbox settings of {host}',
+    'For the sandboxes of this host. Saving applies them at once. An empty field takes its default.':
+      'For the sandboxes of this host. Saving applies them at once. An empty field takes its default.',
+    'For the sandboxes of the host {host}. Saving applies them at once. An empty field takes its default.':
+      'For the sandboxes of the host {host}. Saving applies them at once. An empty field takes its default.',
+    'All sandboxes together': 'All sandboxes together',
+    'Memory and CPUs count the sandboxes that run at once; disk counts every image and sandbox. A lower limit stops nothing that runs.':
+      'Memory and CPUs count the sandboxes that run at once; disk counts every image and sandbox. A lower limit stops nothing that runs.',
+    'New sandboxes': 'New sandboxes',
+    'What a new sandbox gets when its DAG leaves a setting out. A sandbox that exists keeps its own.':
+      'What a new sandbox gets when its DAG leaves a setting out. A sandbox that exists keeps its own.',
+    Deletion: 'Deletion',
+    'Delete an unused sandbox after': 'Delete an unused sandbox after',
+    days: 'days',
+    'Default: {value}': 'Default: {value}',
+    'Default: never': 'Default: never',
+    'Default: no limit': 'Default: no limit',
+    'Set by {variable}': 'Set by {variable}',
+    'Set in {file}': 'Set in {file}',
+    'Enter a size in GiB, such as 16 or 0.5.':
+      'Enter a size in GiB, such as 16 or 0.5.',
+    'Enter a whole number, such as 8, or 0 for no limit.':
+      'Enter a whole number, such as 8, or 0 for no limit.',
+    'Enter a whole number, such as 2.': 'Enter a whole number, such as 2.',
+    'Enter a whole number of days, such as 14, or 0 for never.':
+      'Enter a whole number of days, such as 14, or 0 for never.',
+    'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
+      'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.',
   },
   'zh-CN': {
     Beta: 'Beta',
@@ -159,9 +197,6 @@ export const sandboxMessages = defineMessages({
       '此服务器所在主机上的命名沙箱。它们的设置由使用它们的 DAG 描述。',
     'Open terminal': '打开终端',
     'Read the sandboxes and check the host again': '重新读取沙箱并再次检查主机',
-    'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
-      '有人在其中打开过 shell，其中可能保存了登录信息，因此 Dagu 从不自行删除它。',
-    Kept: '已保留',
     Deleted: '已删除',
     'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
       '此命名空间已不存在。以其名称重新创建的命名空间不含它的任何沙箱。',
@@ -189,12 +224,10 @@ export const sandboxMessages = defineMessages({
     'Reached its disk limit': '达到磁盘上限',
     'Refused destinations ({count})': '被拒绝的目标（{count}）',
     'New sandbox': '新建沙箱',
-    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
-      'Dagu 会创建沙箱并在其中打开终端，你可以在其中安装工具或登录 CLI。Dagu 会保留此沙箱，直到有人删除它。',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in.':
+      'Dagu 会创建沙箱并在其中打开终端，你可以在其中安装工具或登录 CLI。',
     'A sandbox of this name exists.': '已存在同名沙箱。',
     'Open its page': '打开其页面',
-    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
-      '留空则使用默认镜像，其中包含 Node.js、Python、git 和 C 编译器。',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'Web 终端只在此服务器上打开 shell，而不是在 {node} 上。请在 {node} 的主机上运行：',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
@@ -208,8 +241,6 @@ export const sandboxMessages = defineMessages({
     'Close the terminal to stop or delete the sandbox.':
       '关闭终端后才能停止或删除沙箱。',
     Digest: '摘要',
-    'Dagu then keeps this sandbox until a person deletes it.':
-      '此后 Dagu 会保留此沙箱，直到有人删除它。',
     'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
       '命名空间 {namespace} 中 DAG 的步骤若带有此字段，就会在此沙箱中运行。写在 DAG 上时，该字段作用于每个步骤。',
     'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
@@ -291,6 +322,48 @@ export const sandboxMessages = defineMessages({
       '它保留的文件可能缺少步骤所做的更改：{reason}',
     'Its kept files may lack changes that steps made':
       '它保留的文件可能缺少步骤所做的更改',
+    'Empty for {image}, the default of this host.':
+      '留空则使用 {image}，即此主机的默认值。',
+    'Empty for the default image of the host.': '留空则使用主机的默认镜像。',
+    'Its sizes are the defaults of this host: CPUs {cpus}, memory {memory} GiB, disk {disk} GiB.':
+      '其规格为此主机的默认值：CPU {cpus}，内存 {memory} GiB，磁盘 {disk} GiB。',
+    "Couldn't read the settings of the host: {reason}":
+      '无法读取主机的设置：{reason}',
+    '{name} {used} of {limit}': '{name} {used} / {limit}',
+    '{name} {used}, no limit': '{name} {used}，无限制',
+    'Unused sandboxes kept until deleted': '未使用的沙箱一直保留，直到被删除',
+    'Unused sandboxes deleted after 1 day': '未使用的沙箱在 1 天后删除',
+    'Unused sandboxes deleted after {count} days':
+      '未使用的沙箱在 {count} 天后删除',
+    'Sandbox settings': '沙箱设置',
+    'Sandbox settings of {host}': '{host} 的沙箱设置',
+    'For the sandboxes of this host. Saving applies them at once. An empty field takes its default.':
+      '适用于此主机的沙箱。保存后立即生效。留空的字段使用其默认值。',
+    'For the sandboxes of the host {host}. Saving applies them at once. An empty field takes its default.':
+      '适用于主机 {host} 的沙箱。保存后立即生效。留空的字段使用其默认值。',
+    'All sandboxes together': '所有沙箱合计',
+    'Memory and CPUs count the sandboxes that run at once; disk counts every image and sandbox. A lower limit stops nothing that runs.':
+      '内存和 CPU 计入同时运行的沙箱；磁盘计入所有镜像和沙箱。调低限制不会停止任何正在运行的沙箱。',
+    'New sandboxes': '新沙箱',
+    'What a new sandbox gets when its DAG leaves a setting out. A sandbox that exists keeps its own.':
+      'DAG 未指定某项设置时，新沙箱获得的值。已有的沙箱保留自己的设置。',
+    Deletion: '删除',
+    'Delete an unused sandbox after': '未使用的沙箱删除期限',
+    days: '天',
+    'Default: {value}': '默认：{value}',
+    'Default: never': '默认：永不删除',
+    'Default: no limit': '默认：无限制',
+    'Set by {variable}': '由 {variable} 设置',
+    'Set in {file}': '在 {file} 中设置',
+    'Enter a size in GiB, such as 16 or 0.5.':
+      '请输入以 GiB 为单位的大小，例如 16 或 0.5。',
+    'Enter a whole number, such as 8, or 0 for no limit.':
+      '请输入整数，例如 8；0 表示无限制。',
+    'Enter a whole number, such as 2.': '请输入整数，例如 2。',
+    'Enter a whole number of days, such as 14, or 0 for never.':
+      '请输入整数天数，例如 14；0 表示永不删除。',
+    'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
+      'Worker 的响应丢失，因此无法确定设置是否已更改。页面现在显示主机上的实际情况。',
   },
   ja: {
     Beta: 'ベータ',
@@ -301,9 +374,6 @@ export const sandboxMessages = defineMessages({
     'Open terminal': 'ターミナルを開く',
     'Read the sandboxes and check the host again':
       'サンドボックスを読み直し、ホストを再確認する',
-    'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
-      '人がシェルを開いたため、サインイン情報を保持している可能性があります。Dagu が自動で削除することはありません。',
-    Kept: '保持',
     Deleted: '削除済み',
     'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
       'この名前空間はもう存在しません。同じ名前で作り直した名前空間には、そのサンドボックスはありません。',
@@ -333,13 +403,11 @@ export const sandboxMessages = defineMessages({
     'Reached its disk limit': 'ディスク上限に達しました',
     'Refused destinations ({count})': '拒否した宛先（{count}）',
     'New sandbox': '新しいサンドボックス',
-    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
-      'Dagu がサンドボックスを作成し、その中でターミナルを開きます。ツールのインストールや CLI へのサインインができます。サンドボックスは、人が削除するまで残ります。',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in.':
+      'Dagu がサンドボックスを作成し、その中でターミナルを開きます。ツールのインストールや CLI へのサインインができます。',
     'A sandbox of this name exists.':
       'この名前のサンドボックスは既にあります。',
     'Open its page': 'そのページを開く',
-    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
-      '空欄にすると既定のイメージを使います。Node.js、Python、git、C コンパイラが入っています。',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'Web ターミナルは {node} ではなく、このサーバーでシェルを開きます。{node} のホストで次を実行してください：',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
@@ -353,8 +421,6 @@ export const sandboxMessages = defineMessages({
     'Close the terminal to stop or delete the sandbox.':
       'サンドボックスを停止または削除するには、ターミナルを閉じてください。',
     Digest: 'ダイジェスト',
-    'Dagu then keeps this sandbox until a person deletes it.':
-      'Dagu はこのサンドボックスを、人が削除するまで残すようになります。',
     'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
       '名前空間 {namespace} の DAG で、このフィールドを持つステップはこのサンドボックスで動きます。DAG に書くと、すべてのステップに適用されます。',
     'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
@@ -441,6 +507,51 @@ export const sandboxMessages = defineMessages({
       '保持されたファイルには、ステップによる変更が欠けている可能性があります：{reason}',
     'Its kept files may lack changes that steps made':
       '保持されたファイルには、ステップによる変更が欠けている可能性があります',
+    'Empty for {image}, the default of this host.':
+      '空欄なら、このホストの既定値 {image} を使います。',
+    'Empty for the default image of the host.':
+      '空欄なら、ホストの既定のイメージを使います。',
+    'Its sizes are the defaults of this host: CPUs {cpus}, memory {memory} GiB, disk {disk} GiB.':
+      'サイズはこのホストの既定値です：CPU {cpus}、メモリ {memory} GiB、ディスク {disk} GiB。',
+    "Couldn't read the settings of the host: {reason}":
+      'ホストの設定を読み込めませんでした：{reason}',
+    '{name} {used} of {limit}': '{name} {used} / {limit}',
+    '{name} {used}, no limit': '{name} {used}、上限なし',
+    'Unused sandboxes kept until deleted':
+      '未使用のサンドボックスは削除するまで残ります',
+    'Unused sandboxes deleted after 1 day':
+      '未使用のサンドボックスは 1 日後に削除',
+    'Unused sandboxes deleted after {count} days':
+      '未使用のサンドボックスは {count} 日後に削除',
+    'Sandbox settings': 'サンドボックス設定',
+    'Sandbox settings of {host}': '{host} のサンドボックス設定',
+    'For the sandboxes of this host. Saving applies them at once. An empty field takes its default.':
+      'このホストのサンドボックスに適用されます。保存するとすぐに反映されます。空欄の項目には既定値が使われます。',
+    'For the sandboxes of the host {host}. Saving applies them at once. An empty field takes its default.':
+      'ホスト {host} のサンドボックスに適用されます。保存するとすぐに反映されます。空欄の項目には既定値が使われます。',
+    'All sandboxes together': 'すべてのサンドボックスの合計',
+    'Memory and CPUs count the sandboxes that run at once; disk counts every image and sandbox. A lower limit stops nothing that runs.':
+      'メモリと CPU は同時に動くサンドボックスの合計、ディスクはすべてのイメージとサンドボックスの合計です。上限を下げても、動いているものは止まりません。',
+    'New sandboxes': '新しいサンドボックス',
+    'What a new sandbox gets when its DAG leaves a setting out. A sandbox that exists keeps its own.':
+      'DAG が設定を省いたときに、新しいサンドボックスに与える値です。既存のサンドボックスは自分の設定を保ちます。',
+    Deletion: '削除',
+    'Delete an unused sandbox after': '未使用のサンドボックスを削除するまで',
+    days: '日',
+    'Default: {value}': '既定値：{value}',
+    'Default: never': '既定値：削除しない',
+    'Default: no limit': '既定値：上限なし',
+    'Set by {variable}': '{variable} で設定',
+    'Set in {file}': '{file} で設定',
+    'Enter a size in GiB, such as 16 or 0.5.':
+      'GiB 単位でサイズを入力してください（例：16、0.5）。',
+    'Enter a whole number, such as 8, or 0 for no limit.':
+      '整数を入力してください（例：8）。0 は上限なしです。',
+    'Enter a whole number, such as 2.': '整数を入力してください（例：2）。',
+    'Enter a whole number of days, such as 14, or 0 for never.':
+      '日数を整数で入力してください（例：14）。0 は削除しないことを表します。',
+    'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
+      'ワーカーからの応答が失われたため、設定が変わったかどうかは不明です。ページには現在のホストの状態が表示されます。',
   },
   de: {
     Beta: 'Beta',
@@ -451,9 +562,6 @@ export const sandboxMessages = defineMessages({
     'Open terminal': 'Terminal öffnen',
     'Read the sandboxes and check the host again':
       'Sandboxes neu lesen und den Host erneut prüfen',
-    'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
-      'Eine Person hat darin eine Shell geöffnet, die eine Anmeldung enthalten kann. Daher löscht Dagu sie nie von selbst.',
-    Kept: 'Behalten',
     Deleted: 'Gelöscht',
     'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
       'Dieser Namespace existiert nicht mehr. Ein unter seinem Namen neu erstellter Namespace hat keine seiner Sandboxes.',
@@ -483,13 +591,11 @@ export const sandboxMessages = defineMessages({
     'Reached its disk limit': 'Datenträgerlimit erreicht',
     'Refused destinations ({count})': 'Abgelehnte Ziele ({count})',
     'New sandbox': 'Neue Sandbox',
-    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
-      'Dagu erstellt die Sandbox und öffnet darin ein Terminal, in dem Sie Werkzeuge installieren oder eine CLI anmelden können. Dagu behält die Sandbox, bis eine Person sie löscht.',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in.':
+      'Dagu erstellt die Sandbox und öffnet darin ein Terminal, in dem Sie Werkzeuge installieren oder eine CLI anmelden können.',
     'A sandbox of this name exists.':
       'Eine Sandbox dieses Namens existiert bereits.',
     'Open its page': 'Ihre Seite öffnen',
-    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
-      'Leer lassen für das Standard-Image mit Node.js, Python, git und einem C-Compiler.',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'Das Web-Terminal öffnet Shells auf diesem Server, nicht auf {node}. Führen Sie auf dem Host von {node} aus:',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
@@ -503,8 +609,6 @@ export const sandboxMessages = defineMessages({
     'Close the terminal to stop or delete the sandbox.':
       'Schließen Sie das Terminal, um die Sandbox zu stoppen oder zu löschen.',
     Digest: 'Digest',
-    'Dagu then keeps this sandbox until a person deletes it.':
-      'Dagu behält diese Sandbox dann, bis eine Person sie löscht.',
     'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
       'Ein Schritt eines DAG im Namespace {namespace} mit diesem Feld läuft in dieser Sandbox. Auf dem DAG gilt das Feld für jeden Schritt.',
     'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
@@ -591,6 +695,52 @@ export const sandboxMessages = defineMessages({
       'Ihren behaltenen Dateien fehlen möglicherweise Änderungen von Schritten: {reason}',
     'Its kept files may lack changes that steps made':
       'Ihren behaltenen Dateien fehlen möglicherweise Änderungen von Schritten',
+    'Empty for {image}, the default of this host.':
+      'Leer für {image}, den Standard dieses Hosts.',
+    'Empty for the default image of the host.':
+      'Leer für das Standard-Image des Hosts.',
+    'Its sizes are the defaults of this host: CPUs {cpus}, memory {memory} GiB, disk {disk} GiB.':
+      'Ihre Größen sind die Standards dieses Hosts: CPUs {cpus}, Arbeitsspeicher {memory} GiB, Datenträger {disk} GiB.',
+    "Couldn't read the settings of the host: {reason}":
+      'Die Einstellungen des Hosts konnten nicht gelesen werden: {reason}',
+    '{name} {used} of {limit}': '{name} {used} von {limit}',
+    '{name} {used}, no limit': '{name} {used}, ohne Grenze',
+    'Unused sandboxes kept until deleted':
+      'Ungenutzte Sandboxes bleiben, bis jemand sie löscht',
+    'Unused sandboxes deleted after 1 day':
+      'Ungenutzte Sandboxes werden nach 1 Tag gelöscht',
+    'Unused sandboxes deleted after {count} days':
+      'Ungenutzte Sandboxes werden nach {count} Tagen gelöscht',
+    'Sandbox settings': 'Sandbox-Einstellungen',
+    'Sandbox settings of {host}': 'Sandbox-Einstellungen von {host}',
+    'For the sandboxes of this host. Saving applies them at once. An empty field takes its default.':
+      'Für die Sandboxes dieses Hosts. Speichern wendet sie sofort an. Ein leeres Feld nimmt seinen Standardwert.',
+    'For the sandboxes of the host {host}. Saving applies them at once. An empty field takes its default.':
+      'Für die Sandboxes des Hosts {host}. Speichern wendet sie sofort an. Ein leeres Feld nimmt seinen Standardwert.',
+    'All sandboxes together': 'Alle Sandboxes zusammen',
+    'Memory and CPUs count the sandboxes that run at once; disk counts every image and sandbox. A lower limit stops nothing that runs.':
+      'Arbeitsspeicher und CPUs zählen die Sandboxes, die gleichzeitig laufen; der Datenträger zählt jedes Image und jede Sandbox. Eine niedrigere Grenze hält nichts an, was läuft.',
+    'New sandboxes': 'Neue Sandboxes',
+    'What a new sandbox gets when its DAG leaves a setting out. A sandbox that exists keeps its own.':
+      'Was eine neue Sandbox bekommt, wenn ihre DAG eine Einstellung weglässt. Eine bestehende Sandbox behält ihre eigenen.',
+    Deletion: 'Löschen',
+    'Delete an unused sandbox after': 'Ungenutzte Sandbox löschen nach',
+    days: 'Tagen',
+    'Default: {value}': 'Standard: {value}',
+    'Default: never': 'Standard: nie',
+    'Default: no limit': 'Standard: ohne Grenze',
+    'Set by {variable}': 'Gesetzt durch {variable}',
+    'Set in {file}': 'Gesetzt in {file}',
+    'Enter a size in GiB, such as 16 or 0.5.':
+      'Geben Sie eine Größe in GiB ein, etwa 16 oder 0,5.',
+    'Enter a whole number, such as 8, or 0 for no limit.':
+      'Geben Sie eine ganze Zahl ein, etwa 8, oder 0 für keine Grenze.',
+    'Enter a whole number, such as 2.':
+      'Geben Sie eine ganze Zahl ein, etwa 2.',
+    'Enter a whole number of days, such as 14, or 0 for never.':
+      'Geben Sie eine ganze Zahl von Tagen ein, etwa 14, oder 0 für nie.',
+    'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
+      'Die Antwort des Workers ging verloren, daher ist unbekannt, ob sich die Einstellungen geändert haben. Die Seite zeigt jetzt, was der Host hat.',
   },
   fr: {
     Beta: 'Bêta',
@@ -601,9 +751,6 @@ export const sandboxMessages = defineMessages({
     'Open terminal': 'Ouvrir un terminal',
     'Read the sandboxes and check the host again':
       'Relire les bacs à sable et vérifier de nouveau l’hôte',
-    'A person opened a shell in it, which can hold a sign-in, so Dagu never deletes it by itself.':
-      'Une personne y a ouvert un shell, qui peut contenir une connexion. Dagu ne le supprime donc jamais de lui-même.',
-    Kept: 'Conservé',
     Deleted: 'Supprimé',
     'This namespace no longer exists. A namespace created again under its name has none of its sandboxes.':
       'Cet espace de noms n’existe plus. Un espace de noms recréé sous son nom n’a aucun de ses bacs à sable.',
@@ -633,12 +780,10 @@ export const sandboxMessages = defineMessages({
     'Reached its disk limit': 'Limite de disque atteinte',
     'Refused destinations ({count})': 'Destinations refusées ({count})',
     'New sandbox': 'Nouveau bac à sable',
-    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in. It keeps the sandbox until a person deletes it.':
-      'Dagu crée le bac à sable et y ouvre un terminal, où vous pouvez installer des outils ou connecter une CLI. Dagu le garde jusqu’à ce qu’une personne le supprime.',
+    'Dagu makes the sandbox and opens a terminal in it, where you can install tools or sign a CLI in.':
+      'Dagu crée le bac à sable et y ouvre un terminal, où vous pouvez installer des outils ou connecter une CLI.',
     'A sandbox of this name exists.': 'Un bac à sable de ce nom existe déjà.',
     'Open its page': 'Ouvrir sa page',
-    'Leave it empty for the default image, with Node.js, Python, git, and a C compiler.':
-      'Laissez vide pour l’image par défaut, avec Node.js, Python, git et un compilateur C.',
     'The web terminal opens shells on this server, not on {node}. On the host of {node}, run:':
       'Le terminal web ouvre des shells sur ce serveur, pas sur {node}. Sur l’hôte de {node}, exécutez\u00a0:',
     'The sandbox is on the host of the worker {worker}. On that host, run:':
@@ -652,8 +797,6 @@ export const sandboxMessages = defineMessages({
     'Close the terminal to stop or delete the sandbox.':
       'Fermez le terminal pour arrêter ou supprimer le bac à sable.',
     Digest: 'Empreinte',
-    'Dagu then keeps this sandbox until a person deletes it.':
-      'Dagu garde alors ce bac à sable jusqu’à ce qu’une personne le supprime.',
     'A step of a DAG in the namespace {namespace} with this field runs in this sandbox. On the DAG, the field is for every step.':
       'Une étape d’un DAG de l’espace de noms {namespace} avec ce champ s’exécute dans ce bac à sable. Sur le DAG, le champ vaut pour chaque étape.',
     'A step with this field runs in this sandbox. On the DAG, the field is for every step.':
@@ -739,5 +882,52 @@ export const sandboxMessages = defineMessages({
       'Il peut manquer à ses fichiers conservés des modifications faites par des étapes\u00a0: {reason}',
     'Its kept files may lack changes that steps made':
       'Il peut manquer à ses fichiers conservés des modifications faites par des étapes',
+    'Empty for {image}, the default of this host.':
+      'Vide pour {image}, la valeur par défaut de cet hôte.',
+    'Empty for the default image of the host.':
+      'Vide pour l’image par défaut de l’hôte.',
+    'Its sizes are the defaults of this host: CPUs {cpus}, memory {memory} GiB, disk {disk} GiB.':
+      'Ses tailles sont celles par défaut de cet hôte : processeurs {cpus}, mémoire {memory} GiB, disque {disk} GiB.',
+    "Couldn't read the settings of the host: {reason}":
+      'Impossible de lire les réglages de l’hôte : {reason}',
+    '{name} {used} of {limit}': '{name} {used} sur {limit}',
+    '{name} {used}, no limit': '{name} {used}, sans limite',
+    'Unused sandboxes kept until deleted':
+      'Bacs à sable inutilisés conservés jusqu’à leur suppression',
+    'Unused sandboxes deleted after 1 day':
+      'Bacs à sable inutilisés supprimés après 1 jour',
+    'Unused sandboxes deleted after {count} days':
+      'Bacs à sable inutilisés supprimés après {count} jours',
+    'Sandbox settings': 'Réglages des bacs à sable',
+    'Sandbox settings of {host}': 'Réglages des bacs à sable de {host}',
+    'For the sandboxes of this host. Saving applies them at once. An empty field takes its default.':
+      'Pour les bacs à sable de cet hôte. L’enregistrement les applique aussitôt. Un champ vide prend sa valeur par défaut.',
+    'For the sandboxes of the host {host}. Saving applies them at once. An empty field takes its default.':
+      'Pour les bacs à sable de l’hôte {host}. L’enregistrement les applique aussitôt. Un champ vide prend sa valeur par défaut.',
+    'All sandboxes together': 'Tous les bacs à sable ensemble',
+    'Memory and CPUs count the sandboxes that run at once; disk counts every image and sandbox. A lower limit stops nothing that runs.':
+      'La mémoire et les processeurs comptent les bacs à sable qui tournent en même temps ; le disque compte chaque image et chaque bac à sable. Une limite plus basse n’arrête rien de ce qui tourne.',
+    'New sandboxes': 'Nouveaux bacs à sable',
+    'What a new sandbox gets when its DAG leaves a setting out. A sandbox that exists keeps its own.':
+      'Ce que reçoit un nouveau bac à sable quand son DAG omet un réglage. Un bac à sable existant garde les siens.',
+    Deletion: 'Suppression',
+    'Delete an unused sandbox after':
+      'Supprimer un bac à sable inutilisé après',
+    days: 'jours',
+    'Default: {value}': 'Par défaut : {value}',
+    'Default: never': 'Par défaut : jamais',
+    'Default: no limit': 'Par défaut : sans limite',
+    'Set by {variable}': 'Défini par {variable}',
+    'Set in {file}': 'Défini dans {file}',
+    'Enter a size in GiB, such as 16 or 0.5.':
+      'Saisissez une taille en GiB, par exemple 16 ou 0,5.',
+    'Enter a whole number, such as 8, or 0 for no limit.':
+      'Saisissez un nombre entier, par exemple 8, ou 0 pour aucune limite.',
+    'Enter a whole number, such as 2.':
+      'Saisissez un nombre entier, par exemple 2.',
+    'Enter a whole number of days, such as 14, or 0 for never.':
+      'Saisissez un nombre entier de jours, par exemple 14, ou 0 pour jamais.',
+    'The answer of the worker was lost, so whether the settings changed is unknown. The page now shows what the host has.':
+      'La réponse du Worker a été perdue, on ne sait donc pas si les réglages ont changé. La page montre maintenant ce que l’hôte a.',
   },
 });
