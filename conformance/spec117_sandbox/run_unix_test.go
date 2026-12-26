@@ -51,6 +51,11 @@ const (
 	ownerWait = 30 * time.Second
 	// alpine is the image of the sandboxes of these tests.
 	alpine = "mirror.gcr.io/library/alpine:3.22"
+	// smallSandboxes is the environment of a test whose sandboxes run at
+	// once: they get 512MiB unless they say otherwise, so that they fit
+	// together also where half the memory of the host, the default of
+	// sandbox.max_memory, holds a single one of the default memory.
+	smallSandboxes = "DAGU_SANDBOX_DEFAULT_MEMORY=512MiB"
 )
 
 // sandboxHost runs DAGs on this host with one data directory.
@@ -339,9 +344,7 @@ func TestSandboxNamespaces(t *testing.T) {
 	t.Parallel()
 
 	namespaces := t.TempDir()
-	// Small sandboxes run at once also where half the memory of the host
-	// holds a single one of the default memory.
-	h := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_NAMESPACES_DIR="+namespaces, "DAGU_SANDBOX_DEFAULT_MEMORY=512MiB")
+	h := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_NAMESPACES_DIR="+namespaces, smallSandboxes)
 	h.dagu.RunWithEnv(h.env, "namespace", "create", "team").ExpectExitCode(0)
 	for _, ns := range []string{"default", "team"} {
 		shell := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "--namespace", ns, "--image", alpine, "dev", "--",

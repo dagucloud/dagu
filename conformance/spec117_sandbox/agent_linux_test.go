@@ -84,7 +84,7 @@ exit 3
 func TestSandboxAgent(t *testing.T) {
 	t.Parallel()
 
-	h := newSandboxHost(t)
+	h := newSandboxHost(t, smallSandboxes)
 	h.dagu.WriteExecutable("stubs/claude", claudeStub)
 	h.dagu.WriteExecutable("stubs/codex", codexStub)
 
@@ -144,7 +144,7 @@ func TestSandboxAgent(t *testing.T) {
 func TestSandboxAgentBuilds(t *testing.T) {
 	t.Parallel()
 
-	h := newSandboxHost(t)
+	h := newSandboxHost(t, smallSandboxes)
 	h.dagu = h.dagu.WithCommandTimeout(buildsTimeout)
 	steps := h.run(t, 0, "run_agent_builds.yaml")
 

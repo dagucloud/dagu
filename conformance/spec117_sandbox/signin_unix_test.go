@@ -52,7 +52,7 @@ cat "${CODEX_HOME:-$HOME/.codex}/auth.json"
 func TestSandboxSignIn(t *testing.T) {
 	t.Parallel()
 
-	h := newSandboxHost(t)
+	h := newSandboxHost(t, smallSandboxes)
 	h.dagu.WriteExecutable("stubs/claude", claudeSignInStub)
 	h.dagu.WriteExecutable("stubs/codex", codexSignInStub)
 	signIn(t, h.dataDir(), "default", "claude", ".credentials.json")
