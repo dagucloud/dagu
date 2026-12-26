@@ -45,6 +45,10 @@ Rules:
   open standalone event stream (`GET`) is a request in flight. A request that
   carries the `Mcp-Session-Id` of an ended session receives `404 Not Found`, and
   the client initializes a new session.
+- A session serves only the caller that initialized it: the user, the API key
+  if one was used, and the access they had. A request of another caller, or of
+  the same one after its access changed, receives `404 Not Found` as for an
+  ended session, and leaves the session as it is.
 - A client gets the same tools, resources, prompts, and resource update
   notifications on every revision. On `2026-07-28` it receives the
   notifications on a `subscriptions/listen` stream.
