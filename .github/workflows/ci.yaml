@@ -363,7 +363,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Without a Go cache, the tests take about 30 minutes. A job that ends
+    # before it saves the cache leaves the next one without a cache too.
+    timeout-minutes: 45
     steps:
       - name: Check out code
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
