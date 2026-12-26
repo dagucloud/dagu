@@ -33,9 +33,9 @@ export function stepViewTabs(tabs: readonly DockTab[]): DockTab[] {
  * It keeps the node of the step (and its handler slot, when the step is a
  * handler), so the Outputs tab shows only that step, the Agent and Chat tabs
  * only its session, and the Actions tab only its approval or human task. The
- * run level data that no step owns is cleared: the agent events and tasks
- * and the artifacts, which the API does not tie to a step. The resume flags
- * stay only for a step that holds an approval or a human task.
+ * agent events and tasks, which no step owns, are cleared. The resume flags
+ * stay only for a step that holds an approval or a human task. Whether the
+ * run has artifacts stays: a human task shows those that it names.
  */
 export function scopeDetailsToStep(
   details: ApiDAGRunDetails,
@@ -51,7 +51,6 @@ export function scopeDetailsToStep(
   const scoped: ApiDAGRunDetails = {
     ...details,
     nodes: node ? [node] : [],
-    artifactsAvailable: false,
     approvalResumePending: manual ? details.approvalResumePending : false,
     humanTaskResumePending: manual ? details.humanTaskResumePending : false,
   };
@@ -68,8 +67,9 @@ export function scopeDetailsToStep(
  * The tabs of the OUTPUT column for one step of a run: the tabs of the Run
  * panel for the scoped run (scopeDetailsToStep) without the Timeline
  * (stepViewTabs). A tab that has nothing for the step is not in the list, so
- * no tab shows empty or shows another step. The Definition tab is not in the
- * list either: the YAML of the definition is beside the column.
+ * no tab shows empty or shows another step. That holds for the Artifacts tab
+ * too, as the API does not tie an artifact to a step. The Definition tab is
+ * not in the list either: the YAML of the definition is beside the column.
  */
 export function stepDockTabs(
   details: ApiDAGRunDetails,
@@ -78,5 +78,5 @@ export function stepDockTabs(
   const scoped = scopeDetailsToStep(details, step);
   return stepViewTabs(
     dockTabsFor(dockFacts(scoped, { artifactEnabled: false }))
-  ).filter((tab) => tab !== 'definition');
+  ).filter((tab) => tab !== 'artifacts' && tab !== 'definition');
 }
