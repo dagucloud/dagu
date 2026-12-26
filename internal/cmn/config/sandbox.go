@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 )
 
@@ -138,9 +139,12 @@ func parseSandboxCPUs(text string) (int, error) {
 }
 
 func parseSandboxKeepUnused(text string) (time.Duration, error) {
-	keep, err := time.ParseDuration(text)
-	if err != nil || keep < 0 {
-		return 0, fmt.Errorf("must be a duration, such as 336h, or 0 for never, got %s", text)
+	if text == "0" {
+		return 0, nil
+	}
+	keep, err := stringutil.ParseDuration(text)
+	if err != nil {
+		return 0, fmt.Errorf("must be a duration, such as 14d, or 0 for never, got %s", text)
 	}
 	return keep, nil
 }

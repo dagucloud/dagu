@@ -1607,7 +1607,7 @@ func TestLoad_Sandbox(t *testing.T) {
   max_memory: 512MiB
   max_cpus: 0
   max_disk: 100GiB
-  keep_unused: 24h
+  keep_unused: 14d
   default_image: python:3.13
   default_cpus: 4
   default_memory: 1GiB
@@ -1615,7 +1615,7 @@ func TestLoad_Sandbox(t *testing.T) {
   deny_network: ['*.internal', '10.0.0.1:22']
 `)
 		assert.Equal(t, SandboxConfig{
-			MaxMemory: new(int64(512 << 20)), MaxCPUs: new(0), MaxDisk: new(int64(100 << 30)), KeepUnused: new(24 * time.Hour),
+			MaxMemory: new(int64(512 << 20)), MaxCPUs: new(0), MaxDisk: new(int64(100 << 30)), KeepUnused: new(14 * 24 * time.Hour),
 			DefaultImage: new("python:3.13"), DefaultCPUs: new(4), DefaultMemory: new(int64(1 << 30)), DefaultDisk: new(int64(30 << 30)),
 			DenyNetwork: []string{"*.internal", "10.0.0.1:22"},
 		}, cfg.Sandbox)
@@ -1628,7 +1628,7 @@ func TestLoad_Sandbox(t *testing.T) {
 			"DAGU_SANDBOX_MAX_MEMORY":     "2GiB",
 			"DAGU_SANDBOX_MAX_CPUS":       "8",
 			"DAGU_SANDBOX_MAX_DISK":       "10GiB",
-			"DAGU_SANDBOX_KEEP_UNUSED":    "1h30m",
+			"DAGU_SANDBOX_KEEP_UNUSED":    "0",
 			"DAGU_SANDBOX_DEFAULT_IMAGE":  "alpine:3.22",
 			"DAGU_SANDBOX_DEFAULT_CPUS":   "1",
 			"DAGU_SANDBOX_DEFAULT_MEMORY": "512MiB",
@@ -1636,7 +1636,7 @@ func TestLoad_Sandbox(t *testing.T) {
 			"DAGU_SANDBOX_DENY_NETWORK":   "*.internal,metadata.example",
 		})
 		assert.Equal(t, SandboxConfig{
-			MaxMemory: new(int64(2 << 30)), MaxCPUs: new(8), MaxDisk: new(int64(10 << 30)), KeepUnused: new(90 * time.Minute),
+			MaxMemory: new(int64(2 << 30)), MaxCPUs: new(8), MaxDisk: new(int64(10 << 30)), KeepUnused: new(time.Duration(0)),
 			DefaultImage: new("alpine:3.22"), DefaultCPUs: new(1), DefaultMemory: new(int64(512 << 20)), DefaultDisk: new(int64(5 << 30)),
 			DenyNetwork: []string{"*.internal", "metadata.example"},
 		}, cfg.Sandbox)
@@ -1648,7 +1648,7 @@ func TestLoad_Sandbox(t *testing.T) {
 		"Destination": {"sandbox:\n  deny_network: ['bad host']\n", `sandbox.deny_network entry "bad host"`},
 		"Memory":      {"sandbox:\n  max_memory: 32MiB\n", "sandbox.max_memory must be at least 64MiB, got 32MiB"},
 		"MaxCPUs":     {"sandbox:\n  max_cpus: -1\n", "sandbox.max_cpus must be a whole number, or 0 for no limit, got -1"},
-		"Duration":    {"sandbox:\n  keep_unused: 2w\n", "sandbox.keep_unused must be a duration, such as 336h, or 0 for never, got 2w"},
+		"Duration":    {"sandbox:\n  keep_unused: 2w\n", "sandbox.keep_unused must be a duration, such as 14d, or 0 for never, got 2w"},
 		"Image":       {"sandbox:\n  default_image: ' '\n", "sandbox.default_image must be a text that is not empty"},
 		"CPUs":        {"sandbox:\n  default_cpus: 0\n", "sandbox.default_cpus must be at least 1, got 0"},
 		"MinMemory":   {"sandbox:\n  default_memory: 1MiB\n", "sandbox.default_memory must be at least 64MiB, got 1MiB"},

@@ -1584,9 +1584,12 @@
           "default": "60GiB"
         },
         "keep_unused": {
-          "type": "string",
-          "description": "How long a named sandbox that no step and no shell used is kept before Dagu deletes it, as a duration such as 336h, or 0 to keep it until a person deletes it.",
-          "default": "0"
+          "anyOf": [
+            {"type": "string", "minLength": 1},
+            {"const": 0}
+          ],
+          "description": "How long a named sandbox that no step and no shell used is kept before Dagu deletes it, as a duration such as 14d or 12h, or 0 to keep it until a person deletes it.",
+          "default": 0
         },
         "default_image": {
           "type": "string",
