@@ -238,6 +238,7 @@ Dagu runs on one machine, on temporary workers your platform creates for each ru
 - **Reproducibility:** Reproducible runs with pinned tools, plus automatic installation and caching on workers, eliminating the need to manually install dependencies on the server or workers.
 - **Human Tasks:** Pause a workflow for acknowledgement or typed operator input, then expose the response to downstream steps.
 - **Secret management:** Built-in secret management with secure log masking, preventing credentials from leaking into logs or the Web UI.
+- **Sandboxed steps (beta):** Run commands on a separate kernel with no Docker, daemon, or root. Of your files, a command sees only the working directory. You can restrict outbound connections to a list of hosts or block them all. See [Step Isolation](#step-isolation).
 - **Workload identity (beta):** Workflows sign in to AWS, Google Cloud, Azure, and Vault without stored keys. Included in the free license. See [Workload Identity](https://docs.dagu.sh/features/identity/).
 - **Self-hosted:** A single binary that runs on Linux, macOS, and Windows. Execution scales out to a fleet of workers.
 - **Permission Control:** RBAC and SSO support for team environments, controlling who can view, run, and edit workflows through granular permissions and audit logging.
@@ -324,6 +325,42 @@ Temporary workers:
   No coordinator, and no network path between the two.
 ```
 
+### Step Isolation
+
+By default, a step runs as a host process with the permissions of the user running Dagu. To isolate commands, set `container` or `sandbox` (beta) on a step or a whole workflow.
+
+| Setting | Runs in | Kernel | Requirements |
+| --- | --- | --- | --- |
+| None | Host process | Host | None |
+| `container` | Docker or Podman container | Container host | Docker or Podman |
+| `sandbox` (beta) | gVisor on Linux; Linux VM on macOS | Separate | Linux or Apple silicon Mac |
+
+In a sandbox, the command's system calls never reach the host kernel. On Linux, gVisor handles them; on macOS, a Linux VM on Apple's Virtualization framework does. Sandboxes need no Docker, no daemon, and no root. They do not work on Windows or when Dagu itself runs in a container. Run `dagu sandbox check` to test a host.
+
+<div align="center">
+  <img src="./assets/images/sandbox-layers.svg" width="720" alt="Three stacks. In a container, the command makes system calls to the Linux kernel that it shares with the host. In a sandbox on Linux, the gVisor kernel answers them, and a system call filter limits gVisor itself. In a sandbox on macOS, a Linux kernel in a virtual machine on Apple's Virtualization framework answers them.">
+</div>
+
+Only the command runs inside the sandbox. Scheduling, retries, logs, and outputs stay in Dagu.
+
+#### Files and network
+
+- **Files:** The working directory is mounted read-write at the same path. The home folder, other projects, and the Docker socket are not mounted.
+- **Network:** The sandbox is not attached to the host's network. Dagu checks each destination and opens every TCP connection on its behalf. Setting `network` to a list of hosts, such as `[api.openai.com, registry.npmjs.org]`, restricts the sandbox to those destinations and refuses all others. An empty list (`network: []`) refuses all connections. Without `network`, public addresses are allowed, while the host, private networks, and cloud metadata are refused. The step's details in the Web UI list the refused connections.
+
+#### Resource limits
+
+- **Per sandbox:** `cpus`, `memory`, and `disk` limit all programs in a sandbox together. They default to 2 CPUs, 4 GiB of memory, and 20 GiB of disk. At the memory limit, a process is killed; at the disk limit, writes fail.
+- **Per host:** `max_memory`, `max_cpus`, and `max_disk` limit all sandboxes on a host together. They default to half the host's memory, no CPU limit, and 60 GiB of disk. When memory or CPUs run short, Dagu stops idle sandboxes. If a new sandbox still does not fit, its step waits for its turn. Set each in the Web UI, the configuration file, or an environment variable. See [Sandbox Resources](https://docs.dagu.sh/writing-workflows/sandbox/resources).
+
+#### Lifetime and performance
+
+- **Lifetime:** The first step that uses a named sandbox starts it, and other steps, runs, and workflows can share it. It stops one minute after the last command. Installed tools are still there at the next start.
+- **Startup and idle cost:** A running sandbox takes the next command without a wait, while a stopped one starts in about a second or less. The first use of an image downloads and unpacks it. A stopped sandbox uses only disk.
+- **Runtime cost:** Workloads that start many processes or touch many small files run slower than on the host, several times slower in the worst case. Steps without `sandbox` cost nothing extra. See [Performance](https://docs.dagu.sh/writing-workflows/sandbox/compatibility#performance).
+
+Read more in [Sandbox Architecture](https://docs.dagu.sh/writing-workflows/sandbox/architecture) and the [security model](https://docs.dagu.sh/writing-workflows/sandbox/security), or try the [coding agent example](#coding-agent-in-a-sandbox).
+
 ## Parameter Definition
 
 Workflows can define parameters that render as typed input forms in the Web UI and can be referenced by steps.
@@ -392,6 +429,34 @@ steps:
 ```
 
 See the [Docker](https://docs.dagu.sh/step-types/docker) and [DAG Run Resource Limits](https://docs.dagu.sh/writing-workflows/dag-run-resource-limits) documentation for all configuration options.
+
+### Coding agent in a sandbox
+
+This workflow runs a coding agent and a test step in one sandbox on a separate kernel. Its [`network`](https://docs.dagu.sh/writing-workflows/sandbox/network) list allows connections only to `api.openai.com` and `registry.npmjs.org`, refusing every other destination. The sandbox sees only the working directory and runs within the configured CPU and memory limits.
+
+```yaml
+working_dir: ~/src/shop
+sandbox:
+  name: dev
+  network: [api.openai.com, registry.npmjs.org]
+  cpus: 2
+  memory: 4GiB
+
+steps:
+  - id: fix
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Fix the failing tests.
+
+  - id: test
+    depends: fix
+    run: npm ci && npm test
+```
+
+Dagu adds the Codex CLI to the sandbox, so the image does not need it. The `fix` step needs an OpenAI API key. See [agent authentication](https://docs.dagu.sh/writing-workflows/sandbox/agents#authentication) for that setup and other options, such as signing in from the Web UI.
+
+The agent can still delete or change everything in the working directory, and it can send the contents to any host it can reach. Commit first, and keep `network` short. Run `dagu sandbox check` to test your host, then see the [quickstart](https://docs.dagu.sh/writing-workflows/sandbox/quickstart).
 
 ### Parallel Sub-DAG execution
 
