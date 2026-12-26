@@ -625,7 +625,8 @@ The other ways lose owners or need more:
 An image is untrusted. The host checks each layer and the config against its
 digest, applies the layers in memory so that no path or link of a layer leads
 out of the image, bounds what a pull downloads, unpacks, and stores, and runs
-no program of the image outside a sandbox.
+no program of the image outside a sandbox. A registry that sends nothing for a
+minute fails the pull; a slow download that still moves does not.
 
 ### Disk space
 
@@ -638,16 +639,22 @@ so the number of runs does not matter.
 - A sandbox in which a person opened a shell stays until a person deletes it. Their
   number grows with what people do, not with runs.
 - `max_disk` limits all of it together. Before Dagu adds an image, a build of a
-  CLI, or a sandbox that would pass it, it deletes unused images and builds
-  and then stopped sandboxes, those unused the longest first. If that is not
+  CLI, or a sandbox, it deletes unused images and builds and then stopped
+  sandboxes, those unused the longest first, until the space in use is below
+  the limit, and so again once an image or a build is there. If that is not
   enough, the step fails and names the limit.
+- One image downloads at a time on a host, so that the check before a download
+  counts the images of the downloads before it. The turn lasts until the sandbox
+  that needs the image is made, so that the next check does not take the image
+  for unused. A download waits for the one before it, also of another namespace.
 - A sandbox that a step uses is never deleted, nor a build of a CLI that a
   step or a shell uses.
 - Dagu cleans up when a sandbox process starts or ends. There is no scan while
   sandboxes are not used.
 
 A running sandbox can still grow to its own `disk`, so `max_disk` can be passed
-until the next cleanup.
+until the next cleanup. A download can pass it by what it wrote, until the check
+once it is there.
 
 ### Host limits
 

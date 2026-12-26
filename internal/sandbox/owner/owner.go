@@ -637,42 +637,40 @@ func (o *owner) startPull(p *pull) {
 	o.pulling = p
 	go func() {
 		defer close(p.done)
-		img, err := o.pullImage(p)
-		o.do(func() { o.pullEnded(p, img, err) })
+		img, endTurn, err := o.pullImage(p)
+		if !o.do(func() { o.pullEnded(p, img, endTurn, err) }) && err == nil {
+			// The owner ended, and makes no sandbox of the image.
+			o.endTurn(endTurn)
+		}
 	}()
 }
 
-// pullImage makes space for the image of p and gets it, outside the loop.
-// It tells each lease that waits how far it is.
-func (o *owner) pullImage(p *pull) (image.Image, error) {
+// pullImage gets the image of p outside the loop, and makes space for it
+// once its download has its turn. It tells each lease that waits how far it
+// is. It returns the error of the space check as it is: no pull failed.
+func (o *owner) pullImage(p *pull) (_ image.Image, endTurn func() error, _ error) {
 	ctx, ref := p.lease.ctx, p.want.Image
-	// Before an image is added, the space in use goes below max_disk. The
-	// files of this sandbox count no more: they go once the image is there.
-	// A stored image of the step stays, which Get would pull again.
-	err := withDiskLock(ctx, o.cfg.Host, func() error {
-		var keep digest.Digest
-		if img, err := p.disk.images.Find(ref); err == nil {
-			keep = img.Digest
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("get the image %s: %w", ref, err)
-		}
-		u, err := p.disk.usage(o.cfg.Dir)
-		if err == nil {
-			err = p.disk.fit(ctx, u, keep)
-		}
-		return err
-	})
-	if err != nil {
-		return image.Image{}, err
-	}
-	img, err := p.disk.images.Get(ctx, ref, image.PullOptions{
+	var roomErr error
+	img, endTurn, err := p.disk.images.Get(ctx, ref, image.PullOptions{
 		Login: p.lease.req.Login,
+		// Before an image is added, the space in use goes below max_disk,
+		// with the images that the downloads before it added. The files of
+		// this sandbox count no more: they go once the image is there.
+		Room: func(ctx context.Context) error {
+			roomErr = withDiskLock(ctx, o.cfg.Host, func() error {
+				u, err := p.disk.usage(o.cfg.Dir)
+				if err != nil {
+					return err
+				}
+				return p.disk.fit(ctx, u, "")
+			})
+			return roomErr
+		},
 		OnPull: func(i image.Pull) {
-			format := "Dagu pulls %s (%s, %s)."
+			text := fmt.Sprintf("Dagu pulls %s (%s, %s).", i.Reference, i.Digest, sandbox.FormatSize(i.Size))
 			if i.Waits {
-				format = "Another sandbox pulls or deletes %s (%s, %s). Dagu waits until that is done."
+				text = "Dagu downloads an image for another sandbox on this host, one image at a time. Dagu waits until that is done."
 			}
-			text := fmt.Sprintf(format, i.Reference, i.Digest, sandbox.FormatSize(i.Size))
 			o.do(func() {
 				p.note = text
 				o.noteAll(text)
@@ -680,22 +678,29 @@ func (o *owner) pullImage(p *pull) (image.Image, error) {
 		},
 		OnProgress: func(text string) { o.do(func() { o.noteAll(text) }) },
 	})
-	if err != nil {
-		return image.Image{}, fmt.Errorf("get the image %s: %w", ref, err)
+	switch {
+	case roomErr != nil:
+		return image.Image{}, nil, roomErr
+	case err != nil:
+		return image.Image{}, nil, fmt.Errorf("get the image %s: %w", ref, err)
 	}
-	return img, nil
+	return img, endTurn, nil
 }
 
 // pullEnded makes the sandbox of p from img, unless the pull failed with
-// err, and grants the leases that waited.
-func (o *owner) pullEnded(p *pull, img image.Image, err error) {
+// err, and grants the leases that waited. The turn of a download that
+// brought img ends once the record of the sandbox names img: the space
+// check of the next download deletes images that no sandbox needs.
+func (o *owner) pullEnded(p *pull, img image.Image, endTurn func() error, err error) {
 	o.pulling = nil
 	if err == nil {
 		err = o.makeFrom(p, img)
+		o.endTurn(endTurn)
 		if errors.Is(err, fs.ErrNotExist) && !p.again {
-			// A cleanup can delete a stored image for its age before
-			// makeFrom has the lock, but not one that was just pulled,
-			// unless for space.
+			// An image that the store had can go before makeFrom has the
+			// lock, for its age or for space. One that was just pulled
+			// can go only for the space of a build of an agent CLI, or of
+			// a sandbox made from a stored image, as those take no turn.
 			o.startPull(&pull{lease: p.lease, want: p.want, disk: p.disk, again: true})
 			return
 		}
@@ -704,6 +709,14 @@ func (o *owner) pullEnded(p *pull, img image.Image, err error) {
 		o.refuse(p.lease, err)
 	}
 	o.advance()
+}
+
+// endTurn ends the turn of a download by end, and logs a failure, which
+// changes nothing for the sandbox.
+func (o *owner) endTurn(end func() error) {
+	if err := end(); err != nil {
+		o.log.Printf("end the turn to download an image: %v", err)
+	}
 }
 
 // makeFrom makes the sandbox of p from the image img.

@@ -17,7 +17,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -54,14 +56,15 @@ func TestLogin(t *testing.T) {
 			s, dir := openStore(t, 1<<30)
 
 			for _, wrong := range []Login{{}, {Username: "user", Password: "wrong"}} {
-				_, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: wrong})
+				_, _, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: wrong})
 				require.Error(t, err)
 				assert.Regexp(t, "401 Unauthorized|the registry asks for a login", err.Error())
 			}
 			assert.Zero(t, storedBytes(t, dir))
 
-			img, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
+			img, endTurn, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
 			require.NoError(t, err)
+			require.NoError(t, endTurn())
 			assert.Equal(t, desc.Digest, img.Digest)
 		})
 	}
@@ -142,11 +145,12 @@ func TestLoginOrigin(t *testing.T) {
 				return false
 			})
 			s, _ := openStore(t, 1<<30)
-			s.transport = other.Client().Transport
+			s.transport = other.Client().Transport.(*http.Transport)
 
-			_, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
+			_, endTurn, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
 			if tt.err == "" {
 				require.NoError(t, err)
+				require.NoError(t, endTurn())
 			} else {
 				require.ErrorContains(t, err, tt.err)
 			}
@@ -190,7 +194,7 @@ func TestLoopback(t *testing.T) {
 			reg := start(t)
 			desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
 			s, _ := openStore(t, 1<<30)
-			s.transport = reg.server.Client().Transport
+			s.transport = reg.server.Client().Transport.(*http.Transport)
 			assert.Equal(t, desc.Digest, get(t, s, reg.ref("app:1")).Digest)
 		})
 	}
@@ -198,7 +202,7 @@ func TestLoopback(t *testing.T) {
 		reg := newTLSRegistry(t)
 		reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
 		s, _ := openStore(t, 1<<30)
-		_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+		_, _, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 		var certErr *tls.CertificateVerificationError
 		require.ErrorAs(t, err, &certErr)
 	})
@@ -236,7 +240,7 @@ func TestHTTPSOnly(t *testing.T) {
 			reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
 			reg.setIntercept(tt.intercept(other))
 			s, _ := openStore(t, 1<<30)
-			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+			_, _, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, "registries are reached over HTTPS")
 			assert.Zero(t, other.count("/"), "requests to another port")
 			for _, secret := range []string{"alice", "hunter2", "SECRET"} {
@@ -276,7 +280,7 @@ func TestSignedURL(t *testing.T) {
 	})
 	s, _ := openStore(t, 1<<30)
 
-	_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	_, _, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 	require.ErrorContains(t, err, "/signed/v2/app/blobs/")
 	require.ErrorContains(t, err, "403 Forbidden")
 	for _, secret := range []string{"alice", "hunter2", "SECRET"} {
@@ -328,8 +332,106 @@ func getRemote(t *testing.T, reg *testRegistry) error {
 	}
 	s, _ := openStore(t, 1<<30)
 	s.transport = transport
-	_, err := s.Get(context.Background(), remoteHost+"/app:1", PullOptions{})
+	_, _, err := s.Get(context.Background(), remoteHost+"/app:1", PullOptions{})
 	return err
+}
+
+// A registry that sends nothing for the bound of the store fails the pull,
+// whichever request waits for it: the token, the manifest, the config, or a
+// layer, for the answer or within the layer. The registry gets that request
+// once, so the pull waits for the bound once. The error names the registry,
+// and the pull leaves nothing behind.
+func TestSilentRegistry(t *testing.T) {
+	const silence = 200 * time.Millisecond
+	tests := []struct {
+		name string
+		// path is a part of the path of the request that gets no answer,
+		// which the registry gets once the pull has its token.
+		path func(reg *testRegistry, image ocispec.Descriptor) string
+		// partial tells that the registry sends part of the body first.
+		partial bool
+	}{
+		{name: "token", path: func(*testRegistry, ocispec.Descriptor) string { return "/token" }},
+		{name: "manifest", path: func(*testRegistry, ocispec.Descriptor) string { return "/manifests/" }},
+		{name: "config", path: func(reg *testRegistry, image ocispec.Descriptor) string {
+			return reg.manifest(image).Config.Digest.String()
+		}},
+		{name: "layer", path: func(reg *testRegistry, image ocispec.Descriptor) string {
+			return reg.layers(image)[0].Digest.String()
+		}},
+		{name: "within the layer", partial: true, path: func(reg *testRegistry, image ocispec.Descriptor) string {
+			return reg.layers(image)[0].Digest.String()
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := newTestRegistry(t)
+			image := reg.push("private/app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
+			silent, guard := tt.path(reg, image), tokenGuard(Login{})(reg)
+			var unanswered atomic.Int32
+			reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+				granted := r.URL.Path == "/token" || r.Header.Get("Authorization") != ""
+				if !granted || !strings.Contains(r.URL.Path, silent) {
+					return guard(w, r)
+				}
+				unanswered.Add(1)
+				if tt.partial {
+					_, _ = w.Write(make([]byte, 1000))
+					w.(http.Flusher).Flush()
+				}
+				<-r.Context().Done()
+				return true
+			})
+			s, dir := openStore(t, 1<<30)
+			s.silence = silence
+
+			_, _, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{})
+			require.ErrorContains(t, err, reg.server.Listener.Addr().String()+" sent nothing for 200ms")
+			assert.Equal(t, int32(1), unanswered.Load(), "requests that got no answer")
+			assert.Zero(t, storedBytes(t, dir))
+		})
+	}
+}
+
+// A registry that sends a layer slowly, but never stays silent for the
+// bound of the store, serves a pull that takes longer than the bound. The
+// layer comes as one chunk of HTTP/1.1, which a read of the answer waits to
+// fill: each byte within it counts.
+func TestSlowRegistry(t *testing.T) {
+	const silence = 200 * time.Millisecond
+	reg := newTestRegistry(t)
+	image := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
+	layer := reg.layers(image)[0].Digest
+	blob := reg.blob(layer)
+	reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, layer.String()) {
+			return false
+		}
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if !assert.NoError(t, err) {
+			return true
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n", len(blob))
+		const parts = 25
+		for i := range parts {
+			time.Sleep(silence / 5)
+			_, _ = buf.Write(blob[i*len(blob)/parts : (i+1)*len(blob)/parts])
+			_ = buf.Flush()
+		}
+		_, _ = buf.WriteString("\r\n0\r\n\r\n")
+		_ = buf.Flush()
+		return true
+	})
+	s, _ := openStore(t, 1<<30)
+	s.silence = silence
+
+	start := time.Now()
+	img, endTurn, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	require.NoError(t, err)
+	require.NoError(t, endTurn())
+	assert.Equal(t, image.Digest, img.Digest)
+	assert.Greater(t, time.Since(start), 2*silence)
 }
 
 func TestIsLoopback(t *testing.T) {
@@ -359,9 +461,9 @@ func TestPlatform(t *testing.T) {
 	s, _ := openStore(t, 1<<30)
 
 	assert.Equal(t, here.Digest, get(t, s, reg.ref("app:multi")).Digest)
-	_, err := s.Get(context.Background(), reg.ref("app:foreign"), PullOptions{})
+	_, _, err := s.Get(context.Background(), reg.ref("app:foreign"), PullOptions{})
 	require.ErrorContains(t, err, "the image has no build for linux/")
-	_, err = s.Get(context.Background(), reg.ref("app:single"), PullOptions{})
+	_, _, err = s.Get(context.Background(), reg.ref("app:single"), PullOptions{})
 	require.ErrorContains(t, err, "the image is for windows/")
 }
 
@@ -468,7 +570,7 @@ func TestDigests(t *testing.T) {
 				ref = tt.ref(image)
 			}
 			s, dir := openStore(t, 1<<30)
-			_, err := s.Get(context.Background(), reg.ref(ref), PullOptions{})
+			_, _, err := s.Get(context.Background(), reg.ref(ref), PullOptions{})
 			require.ErrorContains(t, err, tt.err)
 			assert.Zero(t, storedBytes(t, dir))
 		})
@@ -534,7 +636,7 @@ func TestDiffID(t *testing.T) {
 				editConfig: tt.editConfig,
 			})
 			s, dir := openStore(t, 1<<30)
-			_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+			_, _, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 			require.ErrorContains(t, err, tt.err)
 			assert.Zero(t, storedBytes(t, dir))
 		})

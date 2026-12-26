@@ -537,7 +537,8 @@ Dagu looks for the CLI in the sandbox, in the `PATH` of the step. If it is not
 there and the vendor publishes a Linux build that Dagu knows, Dagu downloads
 that build once for the host, checks it against the digest that Dagu has for it,
 and shares it with the sandbox read-only. The step's log tells of the download
-as of the pull of an [image](#images). In a sandbox with musl, such as one of
+as of the pull of an [image](#images), and a server that sends nothing for one
+minute fails it, as a registry does. In a sandbox with musl, such as one of
 Alpine, Dagu takes the build for musl or a static one. Otherwise the step fails
 and names the CLI. The CLI of the host is never used. Dagu knows the builds of
 Claude Code, Codex, GitHub Copilot CLI, goose, and OpenCode. On Linux, a build
@@ -743,10 +744,17 @@ Dagu pulls an image when a sandbox is made and the host does not have the image
 that the reference named last. It checks the content against its digest. It runs no
 program of the image on the host.
 
+A registry, its token service, or a server that it redirects to, that sends
+nothing for one minute while Dagu waits for its answer to a request or for more of
+a download fails the pull, and the error names it, or the proxy that Dagu reaches
+it through. A download that is slow but still moves has no limit of its own; the
+timeout of the step applies.
+
 The step's log names the reference and the digest when a sandbox is made. It says
 that a pull is running, and from time to time how much of the image is downloaded.
-Each step that waits for the sandbox says so, not only the one that came first. A
-step whose image another sandbox pulls says that it waits for that.
+Each step that waits for the sandbox says so, not only the one that came first.
+Dagu downloads one image at a time on a host, as [Disk Space](#disk-space) says,
+and a step whose download waits for its turn says so.
 
 ### Hosts
 
@@ -870,8 +878,18 @@ both values. So does `dagu sandbox shell` of a sandbox whose `memory` is over
   in the order of theirs. If that is not enough, the step or the shell fails. Its
   error names the limit and the sandboxes of its namespace that only a person can
   delete, and gives the space that those of other namespaces take.
+- Dagu downloads one image at a time on a host. A download takes its turn before
+  the check above, so that the check counts the images of the downloads before it,
+  and keeps it until the sandbox that needs the image is made, so that the next
+  check does not take the image for unused. An image that the host has needs no
+  turn. A step or a shell whose download waits for its turn says so in its log at
+  once, and waits as long as the downloads before it take, also those of other
+  namespaces. Its timeout counts.
 - What Dagu downloads of an image stays on the disk until the image is stored. The
-  two together take at most `max_disk`, or the step or the shell fails.
+  two together take at most `max_disk`, or the step or the shell fails. Until the
+  check before the sandbox is made, which counts the image, the space in use can
+  pass `max_disk` by what the download wrote, and by the builds of CLIs that
+  download beside it.
 - Dagu never deletes a sandbox that is in use, nor a build of a CLI from when a
   step, a shell, or a sign-in takes it until it ends, and never changes files of
   a working directory to free space. It never deletes a sign-in that it keeps by
@@ -1267,7 +1285,8 @@ These fail the step before its command runs. The error gives the reason:
 - an `image` that is empty once its references resolve
 - a `name` that breaks the rule of a name once its references resolve
 - the host cannot run a sandbox
-- the image cannot be pulled, or has no build for this CPU architecture
+- the image cannot be pulled, as when its registry sends nothing for one minute,
+  or has no build for this CPU architecture
 - a limit of [Configuration](#configuration) does not allow the sandbox
 - a place of [Excluded Folders](#excluded-folders) is a file or a symbolic link, or
   Dagu may not reach the folder of a path
