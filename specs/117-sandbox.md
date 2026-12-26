@@ -957,8 +957,8 @@ A running sandbox holds its `memory` and its `cpus` of `max_memory` and
 - A sandbox that restarts with other sizes gives back what it held, and waits
   for its turn with the new sizes.
 - A sandbox whose `cpus` or `memory` alone is over a limit fails the step or
-  the shell before its command, and the error names the size, the limit, and
-  its key.
+  the shell before its command, also while it runs from before a lower limit,
+  and the error names the size, the limit, and its key.
 - A lower limit stops no sandbox that runs. A new limit counts for the next
   start, also of a step that waits already.
 
