@@ -143,6 +143,15 @@ type owner struct {
 	machine machine
 	// streams are the idle session streams of machine.
 	streams chan net.Conn
+	// excluded are the folders of the host that hold excluded folders of
+	// commands, for which the sandbox may keep folders, as excludedFile
+	// records them. Commands wait while forgetting is not nil, until the
+	// sandbox forgot those that were gone as it started. forgotten are
+	// those that no command used since, which the record drops once a save
+	// kept that change.
+	excluded   map[string]bool
+	forgetting chan struct{}
+	forgotten  map[string]bool
 	// atLimit is closed once machine began to end at its memory limit,
 	// which it does with a save. Leases and commands wait until it ended.
 	atLimit chan struct{}
@@ -389,6 +398,9 @@ func (o *owner) open() error {
 		if err := json.Unmarshal(data, o.record); err != nil {
 			return fmt.Errorf("read %s: %w", settingsFile, err)
 		}
+	}
+	if err := o.readExcluded(); err != nil {
+		return err
 	}
 	listener, err := sandbox.ListenUnix(o.cfg.Dir, socketFile)
 	if err != nil {
@@ -995,6 +1007,7 @@ func (o *owner) startEnded(s *start, m machine, err error) {
 	o.machine, o.atLimit = m, s.atLimit
 	o.streams = make(chan net.Conn, 4)
 	go o.acceptStreams(m, o.streams, egress.New(s.network))
+	o.forgetRemoved(m)
 	go func() {
 		<-m.Done()
 		o.do(func() {
@@ -1156,6 +1169,7 @@ func (o *owner) saved(err error) {
 	if err := os.Remove(filepath.Join(o.cfg.Dir, unsavedFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		o.log.Printf("remove the record of what the kept files of the sandbox lack: %v", err)
 	}
+	o.dropForgotten()
 }
 
 // recordUnsaved records why the kept files of the sandbox may lack changes

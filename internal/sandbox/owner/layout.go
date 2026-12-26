@@ -84,6 +84,9 @@ import (
 //	               save keeps them all
 //	used           its modification time is the last use of the sandbox
 //	size           the size of the sandbox in bytes, as measured last
+//	excluded       the folders of the host that hold excluded folders of
+//	               commands, for which the sandbox may keep folders of its
+//	               own, each followed by a NUL byte
 //	sandbox/       the files of the sandbox, which its kind keeps
 const (
 	clisDir       = "clis"
@@ -104,6 +107,7 @@ const (
 	unsavedFile   = "unsaved"
 	usedFile      = "used"
 	sizeFile      = "size"
+	excludedFile  = "excluded"
 	sandboxDir    = "sandbox"
 
 	runningLockFile  = "running.lock"

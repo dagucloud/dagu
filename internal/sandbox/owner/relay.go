@@ -104,6 +104,13 @@ func (o *owner) startSession(conn net.Conn, req *sessionRequest) {
 			fail(err)
 		}
 		return
+	case o.forgetting != nil:
+		o.retrySession(conn, req, o.forgetting)
+		return
+	}
+	if err := o.recordExcluded(req.Excluded); err != nil {
+		fail(err)
+		return
 	}
 	s := &session{
 		lease: l.id, conn: conn, client: wire.NewWriter(conn), services: req.Services,

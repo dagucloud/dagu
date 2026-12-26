@@ -306,7 +306,8 @@ use one directory at the same time affect each other as they do on the host.
   step, and does not restart. A command sees the folders of its own step, while
   it runs, and not those of another step.
 - **Excluded folders.** The sandbox has its own folder at that path, which it
-  keeps. The host's stays as it is, but on a Mac a command can remove the
+  keeps until the folder of the host that holds the path is gone, as a removed
+  worktree is. The host's stays as it is, but on a Mac a command can remove the
   folders, so that `rm -rf node_modules` and `git worktree remove` work as on
   the host; the host's own packages stay. On a Mac, the defaults hold programs
   built for macOS, so the Mac and its Linux VM each keep theirs. On Linux, the

@@ -95,6 +95,8 @@ type shares struct {
 	slots int
 	// stageMu keeps one view at a time on the stage.
 	stageMu sync.Mutex
+	// trashMu keeps one deletion at a time in the trash of keep.
+	trashMu sync.Mutex
 	// mu guards made and links.
 	mu sync.Mutex
 	// made counts, for each folder, file, and link that init made in its
@@ -890,8 +892,14 @@ func bindExcluded(base int, root, dir string, exclude []string) ([]excludedFolde
 // command has, in a folder for the folder that holds p, under the name of
 // p.
 func keptAt(root, p string) string {
-	sum := sha256.Sum256([]byte(path.Dir(p)))
-	return path.Join(root, hex.EncodeToString(sum[:]), path.Base(p))
+	return path.Join(root, keptName(path.Dir(p)), path.Base(p))
+}
+
+// keptName is the name of the folder in which the sandbox keeps the excluded
+// folders in the folder dir of the host.
+func keptName(dir string) string {
+	sum := sha256.Sum256([]byte(dir))
+	return hex.EncodeToString(sum[:])
 }
 
 // openDir opens the folder p, an absolute and clean path, as O_PATH. With

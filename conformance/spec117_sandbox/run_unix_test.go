@@ -542,6 +542,41 @@ func TestSandboxExcludeRemove(t *testing.T) {
 	require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("pkgs/node_modules")))
 }
 
+// A named sandbox deletes what it kept in the excluded folders of a folder
+// that the host removed as it starts next, so that a step in a folder made
+// again at that place finds them empty. On Linux, it keeps them for a
+// removed folder whose nearest folder above on the host is empty, as the
+// mount point of a volume that is not mounted is.
+func TestSandboxExcludeGone(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	folders := []string{"wt", "mnt/wt"}
+	for _, dir := range folders {
+		h.dagu.Mkdir(dir)
+	}
+	steps := h.run(t, 0, "run_exclude_gone.yaml")
+	require.Empty(t, steps["wt"].Stdout)
+	require.Empty(t, steps["mnt"].Stdout)
+
+	for _, dir := range folders {
+		require.NoError(t, os.RemoveAll(h.dagu.ProjectPath(dir)))
+	}
+	h.dagu.RunWithEnv(h.env, "sandbox", "stop", "conformance-gone").ExpectExitCode(0)
+	h.run(t, 0, "run_exclude_gone_start.yaml")
+	for _, dir := range folders {
+		h.dagu.Mkdir(dir)
+	}
+
+	steps = h.run(t, 0, "run_exclude_gone.yaml")
+	require.Empty(t, steps["wt"].Stdout)
+	if runtime.GOOS == "darwin" {
+		require.Empty(t, steps["mnt"].Stdout)
+	} else {
+		require.Equal(t, "a\n", steps["mnt"].Stdout)
+	}
+}
+
 // folderNames returns the names in the folder dir, or nil when it is empty.
 func folderNames(t *testing.T, dir string) []string {
 	t.Helper()

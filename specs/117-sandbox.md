@@ -417,6 +417,15 @@ for each path on the host, whatever the working directory of a command: a step i
 `web` and a step in its parent see one `web/node_modules`. The host's folder is
 not visible, and a command changes it only by a removal as below.
 
+The sandbox keeps such a folder until the folder of the host that holds its path
+is gone, as when a person removed a worktree. Then Dagu deletes it as the sandbox
+starts next, before any command runs; until then, a folder made again at that
+place shows what the sandbox kept. A folder is not gone while its path leads to a
+volume that is not mounted: on macOS, a path below `/Volumes/NAME` where no `NAME`
+is, and on Linux, one whose nearest folder above on the host is empty, as the
+mount point of such a volume is, and as `.worktrees` is once its last worktree is
+gone.
+
 A command can empty an excluded folder. On macOS, a program of the command that
 runs as root can also remove one, and a folder that holds one, as on the host, so
 that `rm -rf node_modules` and `git worktree remove` work:
@@ -1479,6 +1488,12 @@ variable or the config file of the host sets, and its error names the variable
 or the file. It changes nothing either when a value is one that the
 configuration would refuse for its setting, and its error names the setting.
 
+If Dagu cannot tell within a minute which folders of [Excluded
+Folders](#excluded-folders) are gone from the host, as on a network file system
+that does not answer, or the sandbox cannot delete what it kept for them, the
+commands start after that minute at most, and the sandbox keeps those folders
+until it starts again.
+
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
 
@@ -1754,6 +1769,8 @@ Cases for conformance tests:
 | `exclude: [node_modules]`; a workspace of 300 packages in `web`, whose `package.json` declares only `workspaces`; each package has a `package.json` with dependencies | The step writes in `web/node_modules` and in the `node_modules` of each package, and the host's stay empty |
 | On macOS, the host has `node_modules/a`, an empty `wt/node_modules`, and `pkgs/node_modules/a`; the step writes `b` in each and runs `rm -rf` of `node_modules`, `wt`, and `pkgs` | The first two pass: the step finds `node_modules` empty, the host still has its `a`, and no `wt`. The third fails with `ENOTEMPTY`, and the host keeps `pkgs/node_modules/a` |
 | On Linux, the same with `exclude: [node_modules]` | Each removal fails with `EBUSY`, the step finds `node_modules` empty, and the host's folders are unchanged |
+| A named sandbox with `exclude: [node_modules]`; a step writes `wt/node_modules/a`; the host removes `wt` but keeps a file beside it, and the sandbox stops; a run starts it, and the host makes `wt` again | A step in `wt` finds `node_modules` empty |
+| On Linux, the same with `mnt/wt`, where the host removes `wt` and leaves `mnt` empty | A step in `mnt/wt` finds `a` |
 | `exclude: [./node_modules]`; the step writes in `node_modules` and `web/node_modules` | The host has only what the step wrote in `web/node_modules` |
 | `web/node_modules` beside `web/package.json` is a symbolic link | The step fails, names the link, and makes nothing where it leads |
 | A step writes `dist/cjs/package.json` with only `type`; the next removes `dist` | Both pass, and the host has no `dist` |

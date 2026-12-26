@@ -326,6 +326,9 @@ type Access struct {
 	// reach them too, so a service that must know its command asks for a
 	// secret.
 	Services []int `json:"services,omitempty"`
+	// Excluded are the excluded folders of the command, at their absolute
+	// paths, at which the command has folders of the sandbox instead.
+	Excluded []string `json:"excluded,omitempty"`
 }
 
 // Command returns a command of the sandbox that runs name with arg, and has

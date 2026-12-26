@@ -215,6 +215,9 @@ func (s *Sandbox) command(ctx context.Context, dir string, access owner.Access, 
 			return nil, err
 		}
 		access.Shares = slices.Concat(s.shares, access.Shares)
+		for _, entry := range excluded {
+			access.Excluded = append(access.Excluded, filepath.Join(dir, entry))
+		}
 		exclude = excluded
 	}
 	for _, path := range s.tools {

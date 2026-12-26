@@ -53,6 +53,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 			Names: []string{"claude", "/lib/ld-musl-x86_64.so.1"}, Env: []string{"PATH=/bin"}, Dir: "/w",
 			Shares: []wire.Share{{Name: "a", Path: "/w"}}, Exclude: []string{"node_modules"},
 		},
+		wire.Forget{Dirs: []string{"/w/web", "/w\xe9"}},
 	}
 	// relayed are the messages of init that the owner relays to the client.
 	relayed := []wire.Message{
@@ -75,6 +76,8 @@ func TestMessagesRoundTrip(t *testing.T) {
 	fromInit := slices.Concat(relayed, []wire.Message{
 		wire.OutOfMemory{Killed: 2},
 		wire.DiskFull{},
+		wire.Forgot{Dirs: []string{"/w/web"}},
+		wire.Forgot{},
 	})
 	for _, tc := range []struct {
 		messages []wire.Message
@@ -123,6 +126,7 @@ func TestHostReaderRefuses(t *testing.T) {
 	refused := typeOf(t, wire.Refused{Host: "example.com", Port: 443, Reason: sandbox.ErrDenied})
 	exit := typeOf(t, wire.Exit{})
 	found := typeOf(t, wire.Found{Paths: []string{""}})
+	forgot := typeOf(t, wire.Forgot{})
 	for name, stream := range map[string][]byte{
 		"a message that the host sends":       frame(typeOf(t, wire.Start{Args: []string{"true"}}), nil),
 		"an unknown type":                     frame(200, nil),
@@ -142,6 +146,9 @@ func TestHostReaderRefuses(t *testing.T) {
 		"a service at port 0":                 frame(typeOf(t, wire.DialService{Port: 1}), []byte{0, 0}),
 		"no path found":                       frame(found, make([]byte, 4)),
 		"a relative path found":               frame(found, slices.Concat(binary.BigEndian.AppendUint32(nil, 1), binary.BigEndian.AppendUint32(nil, 3), []byte("bin"))),
+		"a relative folder forgotten":         frame(forgot, slices.Concat(binary.BigEndian.AppendUint32(nil, 1), binary.BigEndian.AppendUint32(nil, 3), []byte("web"))),
+		"an unclean folder forgotten":         frame(forgot, slices.Concat(binary.BigEndian.AppendUint32(nil, 1), binary.BigEndian.AppendUint32(nil, 6), []byte("/w/../"))),
+		"too many folders forgotten":          frame(forgot, binary.BigEndian.AppendUint32(nil, wire.MaxForget+1)),
 	} {
 		_, err := wire.NewHostReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)
@@ -153,11 +160,11 @@ func TestHostReaderRefuses(t *testing.T) {
 
 // TestClientReaderRefuses checks that a client does not take what only the
 // owner reads, the limits that init reports, which the owner turns into
-// Limit, nor a Limit of no limit that it knows.
+// Limit, and the answer to Forget, nor a Limit of no limit that it knows.
 func TestClientReaderRefuses(t *testing.T) {
 	t.Parallel()
 
-	for _, m := range []wire.Message{wire.OutOfMemory{Killed: 1}, wire.DiskFull{}} {
+	for _, m := range []wire.Message{wire.OutOfMemory{Killed: 1}, wire.DiskFull{}, wire.Forgot{}} {
 		var stream bytes.Buffer
 		require.NoError(t, wire.NewWriter(&stream).Write(m))
 		_, err := wire.NewClientReader(&stream).Read()
