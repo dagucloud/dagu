@@ -2,8 +2,8 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-23
-- **Builds on:** Spec 067 (`harness.run`), Spec 091 (`agent.run`), and Spec 094
-  (model gateway)
+- **Builds on:** Spec 067 (`harness.run`), Spec 091 (`agent.run`), Spec 094
+  (model gateway), and Spec 095 (MCP gateway)
 - **Affected areas:** `spec` and `ir` (the key `sandbox`), `runtime` (steps in
   a sandbox), `sandbox` (new: sandbox processes, the gVisor and macOS drivers,
   init, images), `service/worker` and `service/coordinator` (routing),
@@ -51,8 +51,9 @@ image. On a Mac it also needs Docker Desktop or a replacement.
 
 1. **The author decides.** Dagu does not require a sandbox, and does not judge
    which steps should share one.
-2. **Adding the key is enough.** A step that works on the host works in a
-   sandbox with the same files, and needs no list of them.
+2. **A sandbox changes where a step runs, not what it can do.** Adding the key
+   is enough: a step that works on the host works in a sandbox with the same
+   files, model, tools, and git, and needs no list of them.
 3. **Reuse is the point of a name.** What a step installs stays for the next.
 4. **Results live on the host**, in the working directory. What a sandbox holds
    can be made again, but for what a person did in it, such as a sign-in. Dagu
@@ -85,10 +86,12 @@ image. On a Mac it also needs Docker Desktop or a replacement.
 
 - **G1.** A process of a sandboxed step makes no system call to the host's
   kernel itself. gVisor's kernel or the VM's kernel answers it.
-- **G2.** It sees no file of the host except the step's working directory and
-  the files that Dagu passes to the step.
+- **G2.** It sees no file of the host except the step's working directory, the
+  repository of a [git worktree](#git), and the files that Dagu passes to the
+  step.
 - **G3.** It gets only the environment that the DAG gives the step, and nothing
-  of the host's own. A key of a model connection stays on the host.
+  of the host's own but the name and email address of its git. A key of a model
+  connection stays on the host.
 - **G4.** It has no network of the host. Every connection goes through Dagu,
   which refuses the host itself and cloud metadata addresses.
 
@@ -188,7 +191,8 @@ keep the disk differs.
 | --- | --- | --- |
 | `image` | No | An OCI image reference: the sandbox's file system. Without it, a named sandbox is used as it is, and a new one is made from `node:26`, which has the tools that agents use most |
 | `name` | No | The sandbox to share |
-| `exclude` | No | Folders of the working directory that are not shared. The sandbox has its own at that path. The default is `[node_modules, .venv]` |
+| `setup` | No | A script that installs tools in the sandbox, [once](#setup) |
+| `exclude` | No | Folders of the working directory that are not shared. The sandbox has its own at that path. The default is `[node_modules, .venv]`, at any depth |
 | `network` | No | The only destinations that the sandbox can reach. Without it, the Internet |
 | `cpus`, `memory`, `disk` | No | Limits of the sandbox. The defaults are 2, `4GiB`, and `20GiB` |
 
@@ -225,6 +229,36 @@ delete the sandbox.
 
 A tag that moves in the registry does not rebuild a sandbox. `dagu sandbox rm`
 does, at the next use.
+
+### Setup
+
+```yaml
+sandbox:
+  name: dev
+  setup: |
+    corepack enable
+    apt-get update && apt-get install -y ripgrep
+```
+
+`setup` makes a sandbox disposable. Without it, tools that a person installed in
+a terminal are missing on another worker, and after a deletion. With it, the YAML
+alone describes the sandbox.
+
+- The script runs in the shell of the sandbox as root, before the first step that
+  asks for it. Such steps wait for it, and others do not.
+- Each distinct text runs once in a sandbox. DAGs that share a name can have
+  different ones, which add to each other. A text that changed runs on top of what
+  is there, and `dagu sandbox rm` starts anew.
+- The mark that a text ran is in the files of the sandbox, so that a sandbox that
+  comes back [without its last changes](#life-of-a-named-sandbox) runs it again.
+- It sees no folder of the host, no secret, and no variable of the step, so its
+  result depends on the image and the text alone. The packages of a project belong
+  in a step instead, which runs again when the lockfile changes.
+- It uses the network of the sandbox, `network` included.
+- Its output is in the log of the step that ran it. When it fails, that step
+  fails, and the next one runs it again.
+
+A sandbox without a name runs it in each run.
 
 ### Life of a named sandbox
 
@@ -270,8 +304,13 @@ use one directory at the same time affect each other as they do on the host.
   it runs, and not those of another step.
 - **Excluded folders.** The sandbox has its own folder at that path, which it
   keeps. The host's stays as it is. The defaults hold programs built for one
-  system, so a Mac and its Linux VM each keep theirs. Dagu makes an empty folder
-  on the host where there is none, since the sandbox's own needs a place.
+  system, so a Mac and its Linux VM each keep theirs. An entry without a slash
+  names each folder of that name below the working directory, as a repository
+  with several packages has. For `node_modules`, that includes the place beside
+  each `package.json`, so that a first install goes to the sandbox too. Dagu looks
+  for them when a command starts, and not in excluded folders and `.git`. It makes
+  an empty folder on the host where there is none, since the sandbox's own needs a
+  place.
 - **The step's own folders**, such as its artifact folder, and its output file
   are shared too.
 - **Owners.** What a step writes belongs to the Dagu user on the host.
@@ -280,6 +319,30 @@ use one directory at the same time affect each other as they do on the host.
   shared folder, and a later step with that path would share whatever it leads to.
   So Dagu keeps the list of the folders that it shared, and refuses a path through
   a link that lies in one of them. Folders that are gone leave the list.
+
+#### Git
+
+- **Name and email address.** Commits have those of the Dagu user on the host. Dagu
+  reads them from the configuration of the user and of the system, not from the
+  repository, which an agent can change. In the sandbox they rank below every
+  other configuration, so the repository, the image, and the step can set others.
+- **Worktrees.** The `.git` of a linked worktree is a file that names a folder in the
+  main repository. Without that repository, git does not work, and worktrees are
+  how several agents work on one project at once. So the sandbox also sees the
+  `.git` folder of the main repository, at its path and with write access.
+
+An agent can write that file, and could name any folder of the host in it for the
+next step. So Dagu shares a repository only if the repository itself lists the
+worktree: the file must name `<repository>/worktrees/<id>`, and the file `gitdir`
+there must name the `.git` file of the working directory. Dagu takes `<repository>` from that path
+alone, and never follows the file `commondir` beside it. If the two do not agree,
+nothing more is shared, and the step's log says why. A submodule has no such
+file, and is not shared.
+
+A working directory below the top of a repository does not get its `.git`. Git
+would take every file outside the working directory for a deleted one.
+
+#### Without a working directory
 
 Without `working_dir`, the step uses the working directory that Dagu gives it
 today. A working directory that is the home folder, or that holds the Dagu data
@@ -313,23 +376,64 @@ refuse to work as root that they are in a sandbox. The entrypoint is ignored.
 - A CLI with no such build must be in the image or installed in the sandbox. The
   step fails and says so.
 
-An agent reaches its model in one of these ways:
+Everything that an agent step can have on the host, it can have in a sandbox:
+model connections, MCP servers, `ask_user`, chats, conversations, skills, and the
+report of its token usage. Skills are files, which the sandbox sees read-only. The
+others need a way to Dagu.
 
-- **A model connection** (Spec 093). The key stays on the host. The step's
-  model relay is reachable in the sandbox, only with the secret of that
-  attempt.
-- **An API key** in the step's `secrets` or `env`.
-- **The CLI's own sign-in**, for a `harness.run` step in a named sandbox. A
-  person runs the CLI with `dagu sandbox shell dev -- claude`, which adds its
-  build as for a step when the sandbox lacks it, and signs in once, also before
-  the first run. The terminal in the UI is a shell without a command: it adds
-  no build, and finds those that Dagu has. The sign-in stays on the sandbox's
-  disk, and every step in it can read it. Dagu then never deletes the sandbox
-  by itself, so that a DAG that runs once a month stays signed in. Dagu never
-  copies the host's sign-in into a sandbox.
+#### The way to Dagu
 
-MCP servers and the tools that Dagu serves to an agent use the same way as the
-relay.
+On the host, Dagu serves each attempt of an agent on a port of `127.0.0.1` of its
+own: the model relay, the MCP gateway with the tools of Dagu, and the receiver of
+token usage. Each takes only a secret of that attempt. In a sandbox, the same
+address leads to the same port:
+
+```text
+sandbox                                       host
+agent --> 127.0.0.1:41873 --> init --> sandbox process --> 127.0.0.1:41873
+                              listens while                relay of the attempt
+                              the command runs             adds the key
+```
+
+- The adapter of a CLI needs no change, and a CLI that takes plain HTTP only from
+  `127.0.0.1` works.
+- Only the ports that Dagu names with a command are reachable, and only while it
+  runs. They are not destinations of `network`: they work with an empty list, and
+  `deny_network` does not name them. So `network` keeps one meaning, the places that
+  the author lets the sandbox reach.
+- The step hands its ports to the sandbox process with the command, and does not
+  know how a connection travels. A sandbox on another machine than the step can
+  carry it another way.
+- Steps that share a sandbox share its loopback interface, so another step can
+  reach the port. The secret keeps it out. A step that must not read that secret
+  needs another sandbox.
+
+#### The model
+
+An agent reaches its model in the first of these ways that applies:
+
+1. **A model connection** (Spec 093). The key stays on the host. It works in each
+   sandbox and on each worker with nothing to set up there, and suits teams,
+   fleets, and agents that read text from strangers.
+2. **An API key** in the step's `secrets` or `env`.
+3. **The CLI's own sign-in**, such as a subscription.
+
+**A person signs in once for each host**, not for each sandbox. Dagu keeps a folder
+for each CLI and namespace, in which the CLI itself writes its sign-in. The folder
+is shared only with the commands of agent steps that use this CLI and neither of the
+first two ways, and with the terminal in which a person signs in. A `run` step
+does not get it. So a sandbox can be deleted without a new sign-in, and one without
+a name can use it.
+
+- The button **Sign in** in the UI, or `dagu sandbox sign-in claude` on the host,
+  opens a sandbox made for it, with the CLI in it, and starts the sign-in of the
+  CLI in the form that works there: one with a code, since the sandbox takes no
+  connection from a browser. It needs the rights of a terminal.
+- Dagu never reads the sign-in, copies it to another host, or takes one from the
+  host's own CLI. A subscription is for the work of the person who holds it, and
+  Anthropic, for one, [does not let](https://code.claude.com/docs/en/legal-and-compliance)
+  other software collect or pass on its sign-in. So each host of a worker needs its
+  own, and a team uses a connection.
 
 ### Network
 
@@ -545,14 +649,14 @@ when gVisor or the guest kernel fixes a flaw that a step can use.
 ```sh
 dagu sandbox check          # what this host can run, and how to fix the rest
 dagu sandbox ls             # sandboxes, their images, sizes, and last use
-dagu sandbox shell dev      # a shell in it, to look around or sign in
-dagu sandbox shell dev -- claude   # sign Claude Code in, also before a run
+dagu sandbox sign-in claude # sign Claude Code in, once for this host
+dagu sandbox shell dev      # a shell in it, to look around or install a tool
 dagu sandbox stop dev       # stop it and keep its files
 dagu sandbox rm dev         # delete it; the next use makes it again
 ```
 
-`shell` makes the sandbox if there is none, so that a person can sign in before the
-first run. The commands need the rights of the Dagu user on that host.
+`shell` makes the sandbox if there is none. The commands need the rights of the Dagu
+user on that host.
 
 Most people use Dagu in a browser, often on a remote server. So the UI has a page
 Sandboxes with the same list and actions, and a page for each sandbox with its
@@ -563,8 +667,23 @@ server, with the rights of Dagu; a shell in a sandbox is apart from the host, an
 person should not have to turn on the first to use the second. A person makes a
 sandbox in the UI as `shell` does, and its terminal opens at once; a visit or a
 link opens none. The details of a step show its sandbox, the image digest, the
-refused destinations, and the limits that it reached. When an agent failed in a
-named sandbox, they lead to the page of that sandbox, to sign in.
+refused destinations, and the limits that it reached. Around an agent step, the UI
+leaves nothing to look up:
+
+- **Before a run**, it says which agent has no connection, key, or sign-in on the
+  host of the run, with the buttons to sign in and to choose a connection. It does
+  not stop the run, since it cannot tell whether a sign-in still works.
+- **A new agent step** starts in a sandbox named after its workflow, where a host
+  can run one. On the host, a CLI that asks before it acts skips each such action,
+  so a first agent step does little there. The editor writes the field in the
+  YAML. A step without the field still runs on the host, and no DAG changes.
+- **While it works**, the step shows what the agent says and runs, and how far a
+  download is. A step on the host shows the same.
+- **A refused destination** has a button that adds it to `network` in the YAML.
+- **After a failed sign-in**, one button signs in and retries the step.
+- **A diff** that a step saves as an artifact is shown as one. Dagu makes none
+  itself.
+
 
 A worker has the sandboxes of its own host, which the server cannot read, and
 a worker only connects out. So the UI reaches them through the coordinator, as
@@ -620,8 +739,13 @@ its place.
   can send it to the Internet. Keep secrets outside the directory, or use
   `network` to limit where it can go.
 - **Steps that share a sandbox.** One can read and change what another left
-  there, a sign-in included. An agent that reads text from strangers should not
-  share a name with work that must stay private.
+  there. An agent that reads text from strangers should not share a name with work
+  that must stay private.
+- **The sign-in of a CLI.** An agent that uses it can read it, and can send it to
+  the Internet. A model connection has nothing to read.
+- **The repository of a worktree.** An agent in one worktree can change the
+  branches, the hooks, and the configuration that all of them share, as it can in an
+  ordinary repository.
 - **A shared folder that a person moves.** Dagu knows the folders that it
   shared by their place on the host. One that a person moves can leave the
   list, and a link that a sandbox made in it is then followed. The same holds
@@ -644,13 +768,21 @@ its place.
 | The sandbox runs out of disk | The command fails as on a full disk, and the log names the limit |
 | The sandbox dies | Every step in it fails and follows its own `retry_policy`. The next step starts it again, as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved. Its log says so |
 | What a sandbox saved is damaged | When Dagu finds it before the start, it starts the sandbox fresh from its image, and the log says so. Damage that only the start finds fails the step, and the files stay for a later start |
+| `setup` fails | The step fails with its output, before its command runs. The next step runs it again |
+| An agent has no connection, key, or sign-in | The step fails, and the error and the UI say how to sign in |
+| The port of an attempt is taken in the sandbox | The step fails before its command runs, and names the port. A retry gets another one |
+| A worktree and its repository do not name each other | The repository is not shared, and the log says why. Git fails as without it |
 | A stop or a timeout of a step | The processes of that step end after the usual grace period. The sandbox and its other steps go on |
 | The host restarts | Sandboxes are stopped. One that is killed instead comes back as [Keeping the disk](#life-of-a-named-sandbox) says: a VM as after a power loss, gVisor as last saved |
 
 ## Performance
 
 - **DAGs without `sandbox`.** No cost.
-- **Per step.** Nothing that grows with the size of the working directory.
+- **Per command.** One look through the folders of the working directory for
+  excluded ones, which reads the names in each folder and no file. Nothing else
+  grows with the size of the working directory.
+- **The way to Dagu.** A listener in the sandbox for each port of an attempt, which
+  ends with its command. No polling.
 - **In the sandbox.** Starting many processes and working on many small files
   is slower than on the host, several times in the worst case. In the
   prototype, an install or a test run on gVisor took up to twice as long.
@@ -689,12 +821,20 @@ Phases:
 
 1. Commands, scripts, and `harness.run`, on Linux and on macOS, on the host of
    the server and on workers, with names, shared folders, the network, the disk
-   limits, and the page and the terminal in the UI. An agent uses an API key or
-   its own sign-in.
-2. Model connections, `agent.run`, and MCP servers.
-3. The sandboxes of workers in the UI.
+   limits, and the pages and the terminal in the UI, those of workers too. An agent
+   uses an API key or a sign-in in its named sandbox. Done.
+2. Everything that works on the host. These do not depend on each other, but for
+   the first two:
+   - the way to Dagu, with model connections and token usage
+   - then MCP servers, `ask_user`, chats, conversations, skills, and `agent.run`
+   - one sign-in for each host
+   - `setup`
+   - git: the name and email address, and worktrees
+   - excluded folders at any depth
+3. The UI around an agent step, as [CLI and UI](#cli-and-ui) lists it.
 
-No release accepts the key before phase 1 is complete.
+A sign-in that phase 1 left in a named sandbox is not used once phase 2 has a
+folder for that CLI. A person signs in once more.
 
 ### Prototype
 
@@ -755,6 +895,18 @@ in gVisor, or network disks.
 - With Dagu in a container, a sandboxed step fails, and nothing of it ran there.
 - The example of this RFC runs with the same YAML on Linux and macOS.
 
+- An agent step with a model connection works in a sandbox with `network: []`, and
+  its token usage is in the run. No process of the sandbox can read the key.
+- A command of another step, and one that starts after the agent ended, reach no
+  model through its port.
+- After one sign-in on a host, agent steps in two sandboxes use it, one of them
+  without a name. A `run` step in the same sandbox does not find it.
+- A worker that never ran a DAG with `setup` runs it with no step by a person.
+- Two agents commit in two worktrees of one repository at once. With a `.git` file
+  that names another folder of the host, that folder is not shared.
+- On a Mac, `npm install` in a package below the working directory leaves the
+  host's `node_modules` of that package unchanged.
+
 Conformance tests for macOS need Apple silicon runners.
 
 ## Alternatives considered
@@ -782,6 +934,20 @@ Conformance tests for macOS need Apple silicon runners.
 - **No network by default.** Safer for the files in the working directory, but
   the first `npm install` fails, and most authors would open everything.
 
+- **A sign-in for each named sandbox.** What phase 1 does. A person signs in again
+  for each name and after each deletion, a sandbox without a name cannot use a
+  subscription, and every step in the sandbox can read the sign-in.
+- **`host.internal` as the way to Dagu.** It needs no listener in the sandbox. But
+  each adapter would need a second address, some CLIs refuse plain HTTP to it, and
+  the ports would mix with those that an author lists.
+- **Keys of any service added on the way out.** The host would open the TLS of each
+  connection, with a certificate of its own in the sandbox. It would also keep a
+  token for `git push` out of the sandbox. Programs with their own list of
+  certificates fail, so it could come later as an option for one host at a time.
+- **`setup` in the working directory.** It could install the packages of a project,
+  but would not run again when they change, and its result would depend on which DAG
+  came first.
+
 ## Consequences
 
 - Dagu ships gVisor, a guest kernel, and a macOS helper, and must release fixes
@@ -801,8 +967,9 @@ Conformance tests for macOS need Apple silicon runners.
    do not install.
 2. How well Dagu can hold `memory` in gVisor without root. gVisor reports what a
    sandbox uses but does not limit it, so Dagu must watch it and act.
-3. Whether a sign-in in a sandbox keeps working over time, and whether vendors'
-   terms allow it.
+3. How little of a CLI's folder holds its sign-in. CLIs keep it beside their
+   settings and the history of their sessions, and replace the file when they renew
+   it. Sharing the whole folder also shows one sandbox the history of another.
 4. Whether `exclude` needs more defaults, such as `target` or `vendor`.
 5. How often the guest kernel for macOS is rebuilt. Dagu builds it from a
    pinned release of a long-term line of Linux, with the configuration in
