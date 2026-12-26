@@ -98,7 +98,7 @@ The step has `action: agent.run`. Its `with` takes these keys:
 | `provider` | string | Required. The agent to run. See [Choosing a provider](#choosing-a-provider). |
 | `connection`, `model`, `effort` | string | The model connection, the model and how hard the model thinks. See [Model](#model). |
 | `prompt` | string | The task. The step has either `prompt` or `prompt_files`. |
-| `prompt_files` | list | Files whose text is the task, as in [Spec 067](067-harness.md#step-shape-and-invocation-building). |
+| `prompt_files` | list | Files whose text is the task, as in [Spec 067](067-harness.md#prompt-files). |
 | `stdin` | string | More text for the agent, such as the output of an earlier step. It follows the prompt after a blank line. |
 | `system` | string | Instructions that the agent adds to its own. |
 | `args` | list | Extra command-line arguments for the agent CLI. See [Arguments for the CLI](#arguments-for-the-cli). |
