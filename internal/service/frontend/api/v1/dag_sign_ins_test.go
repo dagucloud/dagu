@@ -126,6 +126,7 @@ func TestDAGSignIns_Served(t *testing.T) {
 	}{
 		{file: "env", head: "sandbox: true\nenv:\n  - ANTHROPIC_API_KEY: a-key\n", with: "provider: claude", static: true},
 		{file: "reference", head: "sandbox: true\nenv:\n  - ANTHROPIC_API_KEY: ${KEY}\n", with: "provider: claude", static: true},
+		{file: "token", head: "sandbox: true\nenv:\n  - CLAUDE_CODE_OAUTH_TOKEN: a-token\n", with: "provider: claude", static: true},
 		{file: "params", head: "sandbox: true\nparams:\n  - ANTHROPIC_API_KEY: a-key\n", with: "provider: claude", static: true},
 		{file: "secret", head: "sandbox: true\nsecrets:\n  - name: ANTHROPIC_API_KEY\n    provider: env\n    key: KEY\n", with: "provider: claude", static: true},
 		{file: "home", head: "sandbox: true\nenv:\n  - HOME: /root\n", with: "provider: codex", static: true},
