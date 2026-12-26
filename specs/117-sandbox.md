@@ -1057,7 +1057,9 @@ the worker made sandboxes there. The commands, `shell` included, take such a
 namespace by its name or its ID, and `ls` does not mark it as one that no longer
 exists. That host cannot know when such a namespace is deleted, so `shell` there
 can still make a sandbox in it. A name that more than one such namespace had
-takes none of them, and the error names their IDs. A namespace that the registry
+takes none of them, and the error names their IDs. The `dagu sandbox rm` that
+an error gives, for a sandbox made from another image or for a full disk, names
+such a namespace by its ID. A namespace that the registry
 of the host holds when a run on a worker opens its sandbox, as when the worker
 shares the data directory of the server, is not such a namespace: once deleted,
 it is one that no longer exists, as on the host of the server.
