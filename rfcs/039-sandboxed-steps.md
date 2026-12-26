@@ -838,31 +838,11 @@ its place.
 - **When it stops.** The sandbox process and its timers end with the sandbox.
 - **Upgrade.** No index change and no migration.
 
-## Compatibility and rollout
+## Compatibility
 
 `sandbox` is a new key. An older binary must refuse a DAG that has it, not run
 the step on the host. The coordinator never sends such a run to a worker that
 does not report sandbox support. No existing DAG changes.
-
-Phases:
-
-1. Commands, scripts, and `harness.run`, on Linux and on macOS, on the host of
-   the server and on workers, with names, shared folders, the network, the disk
-   limits, and the pages and the terminal in the UI, those of workers too. An agent
-   uses an API key or a sign-in in its named sandbox. Done.
-2. Everything that works on the host. These do not depend on each other, but for
-   the first two:
-   - the way to Dagu, with model connections, token usage, MCP servers, `ask_user`,
-     chats, conversations, and skills. Done.
-   - then `agent.run`
-   - one sign-in for each host
-   - `setup`. Done.
-   - git: the name and email address, and worktrees. Done.
-   - excluded folders at any depth. Done.
-3. The UI around an agent step, as [CLI and UI](#cli-and-ui) lists it.
-
-A sign-in that phase 1 left in a named sandbox is not used once phase 2 has a
-folder for that CLI. A person signs in once more.
 
 ### Prototype
 
@@ -963,7 +943,7 @@ Conformance tests for macOS need Apple silicon runners.
 - **No network by default.** Safer for the files in the working directory, but
   the first `npm install` fails, and most authors would open everything.
 
-- **A sign-in for each named sandbox.** What phase 1 does. A person signs in again
+- **A sign-in for each named sandbox.** A person signs in again
   for each name and after each deletion, a sandbox without a name cannot use a
   subscription, and every step in the sandbox can read the sign-in.
 - **`host.internal` as the way to Dagu.** It needs no listener in the sandbox. But

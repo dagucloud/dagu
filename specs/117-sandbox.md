@@ -2,53 +2,8 @@
 
 ## Status
 
-Partially implemented, and in beta: the field `sandbox`, the commands of
-`dagu sandbox`, and the REST API of sandboxes can still change. Each part
-updates this status and adds conformance tests for what the binary shows.
-
-Implemented so far:
-
-- [The Field `sandbox`](#the-field-sandbox),
-  [Which Steps Run in a Sandbox](#which-steps-run-in-a-sandbox), and what
-  `dagu validate` refuses.
-- On Linux and on macOS, `run` steps run in their sandbox:
-  [Which Sandbox a Step Uses](#which-sandbox-a-step-uses),
-  [Life of a Sandbox](#life-of-a-sandbox), [Files](#files),
-  [Environment and User](#environment-and-user), [Network](#network),
-  [Images](#images), the limits of `memory` and `disk` of [Limits](#limits),
-  [Hosts](#hosts), [Configuration](#configuration), [Disk Space](#disk-space),
-  and the errors of these.
-- [Commands](#commands), on Linux and on macOS.
-- On Linux and on macOS, `harness.run` steps run their CLI in their sandbox:
-  [Agents](#agents), and its errors.
-- On Linux and on macOS, [Setup](#setup), and its errors.
-- On Linux and on macOS, [Git](#git).
-- `dagu dry` does not look for the shell and the commands of a sandboxed `run`
-  step, nor the CLI of a sandboxed `harness.run` step, on the host.
-- [UI and REST API](#ui-and-rest-api), for the host of the server and the hosts
-  of workers, except that the details of a body step of `foreach` show no
-  sandbox.
-- [Workers](#workers), on Linux and on macOS.
-
-The sandbox programs of [Hosts](#hosts) ship beside `dagu` in each package for
-Linux on x86-64 or ARM64 and macOS on Apple silicon: the release archives,
-which the installer and `dagu upgrade` install, Homebrew, the `.deb` and `.rpm`
-packages, and Dagu Desktop on macOS, beside the `dagu` of its service and of
-the runs that it starts. Where AppArmor restricts unprivileged user
-namespaces, as on Ubuntu 23.10 and later, no package lets `dagu` make them: the
-error of a sandboxed step names the profile that does.
-
-Not implemented yet:
-
-- The options of [Agents](#agents) with which a CLI works without asking, for
-  the providers `amp`, `deepseek`, `goose`, and `omp`: Dagu adds none.
-- The error of [Agents](#agents) that names the next steps for a CLI without a
-  sign-in, for the CLIs but Claude Code, Codex, and Gemini: their own error
-  stands.
-- The sandbox programs in the npm package, in Dagu Desktop on Linux, and beside
-  the command line tool that Dagu Desktop installs. A step and
-  `dagu sandbox check` there say that this install lacks them, and how to get
-  them.
+Implemented, and in beta: the field `sandbox`, the commands of `dagu sandbox`,
+and the REST API of sandboxes can still change.
 
 ## Scope
 
@@ -511,7 +466,9 @@ The image's user, entrypoint, command, and working directory are not used.
 
 A `run` step uses the shell that Spec 014 and Spec 015 choose, and looks for it in
 the sandbox. A shell that the image lacks fails the step, and the error names it.
-Without a chosen shell, it is `/bin/sh`.
+Without a chosen shell, it is `/bin/sh`. `dagu dry` looks on the host neither for
+the shell and the commands of a sandboxed `run` step, nor for the CLI of a
+sandboxed `harness.run` step.
 
 The command of a step without `stdin` reads `/dev/null`, as on the host.
 
@@ -609,12 +566,14 @@ Dagu sets `IS_SANDBOX=1`, by which a CLI can learn that it may work as root.
 The sandbox protects the host, so a CLI that asks before it acts gets the options
 with which it works without asking, below the options of the step. A step that
 sets an option of the CLI about what it may do without asking, or one that can set
-that, such as a file of settings, gets none of them.
+that, such as a file of settings, gets none of them. Nor does a step of the
+provider `amp`, `deepseek`, `goose`, or `omp`.
 
-When the CLI says that it has no sign-in and no key, the error of the step names
-the variable in which the CLI finds its key, and `dagu sandbox shell NAME -- CLI`,
-with the name of the sandbox and the program of the CLI, as the next steps. For
-a run on a worker, it names the worker on whose host the command runs.
+When Claude Code, Codex, or Gemini says that it has no sign-in and no key, the
+error of the step names the variable in which the CLI finds its key, and
+`dagu sandbox shell NAME -- CLI`, with the name of the sandbox and the program of
+the CLI, as the next steps. For a run on a worker, it names the worker on whose
+host the command runs. The error of any other CLI stands as it is.
 
 An agent in a sandbox reaches what Dagu serves its step as it does on the host:
 its model through a [model connection](093-model-connections.md), the servers of
@@ -690,7 +649,9 @@ the host or in a container instead.
 | Dagu in a container, on any host | Cannot run a sandbox, whatever the container allows |
 | Other | Cannot run a sandbox |
 
-Hardware virtualization is not needed on Linux.
+Hardware virtualization is not needed on Linux. Where AppArmor restricts
+unprivileged user namespaces, as on Ubuntu 23.10 and later, no package of Dagu
+lets `dagu` make them, and the error names the profile that does.
 
 Dagu runs in a container when `KUBERNETES_SERVICE_HOST` is set, or `/.dockerenv`
 or `/run/.containerenv` exists, as for the environment that a worker reports in
@@ -702,9 +663,13 @@ on macOS, Dagu never starts a sandbox, whatever the host adds. There,
 that host, opens no terminal of one, and shows no field `sandbox` to copy. On
 the hosts of workers that can run sandboxes, the UI still does all three.
 
-Dagu uses only the sandbox programs of its own release. If they are missing or are
-not the ones of the release, a step or a shell fails and says so before Dagu pulls
-an image or makes a sandbox. When the cause is that an upgrade replaced `dagu`
+Dagu uses only the sandbox programs of its own release. They are beside `dagu` in
+the release archives, which the installer and `dagu upgrade` install, in Homebrew,
+in the `.deb` and `.rpm` packages, and in Dagu Desktop on macOS. The npm package,
+Dagu Desktop on Linux, and the command line tool that Dagu Desktop installs lack
+them. If they are missing or are not the ones of the release, a step or a shell
+fails and says so, and how to get them, before Dagu pulls an image or makes a
+sandbox. When the cause is that an upgrade replaced `dagu`
 while the Dagu process that opens the sandbox ran, the error says to restart Dagu.
 A sandbox that runs keeps the programs of its release until it stops.
 
@@ -876,7 +841,7 @@ of the hosts of the workers that manage theirs, as [Workers](#workers) says.
 | --- | --- |
 | The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs. If the host cannot run a sandbox, what is missing and the commands that add it |
 | The page of a sandbox | What the page Sandboxes shows of it, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
-| The details of a step | The name of its sandbox, the image and its digest, the refused destinations, and each limit that the sandbox reached while the step ran |
+| The details of a step | The name of its sandbox, the image and its digest, the refused destinations, and each limit that the sandbox reached while the step ran. Those of a body step of `foreach` show no sandbox |
 | The form of a step in the editor of a DAG | Where the step runs: on the host, in the sandbox of the DAG, or in one of its own, with its name, image, setup, network, excluded folders, and limits |
 
 A person can do this with a sandbox on these pages, with the results of the
