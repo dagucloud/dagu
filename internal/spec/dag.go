@@ -131,7 +131,8 @@ type dag struct {
 	WaitMail mailConfig `yaml:"wait_mail,omitempty"`
 	// TimeoutSec is the timeout in seconds to finish the DAG.
 	TimeoutSec int `yaml:"timeout_sec,omitempty"`
-	// DelaySec is the delay in seconds to start the first node.
+	// DelaySec is the wait in seconds after the start of each step before the
+	// next one starts.
 	DelaySec int `yaml:"delay_sec,omitempty"`
 	// RestartWaitSec is the wait in seconds to when the DAG is restarted.
 	RestartWaitSec int `yaml:"restart_wait_sec,omitempty"`

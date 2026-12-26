@@ -686,7 +686,7 @@
     },
     "delay_sec": {
       "type": "integer",
-      "description": "Delay in seconds before starting the first node. Useful for staggering workloads."
+      "description": "Seconds to wait after the start of each step before the next one starts. Useful for staggering steps that run in parallel."
     },
     "restart_wait_sec": {
       "type": "integer",

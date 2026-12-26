@@ -220,7 +220,7 @@ type DAG struct {
 	MailOn *MailOn `json:"mailOn,omitempty"`
 	// Timeout specifies the maximum execution time of the DAG task.
 	Timeout time.Duration `json:"timeout,omitempty"`
-	// Delay is the delay before starting the DAG.
+	// Delay is the wait after the start of each step before the next one starts.
 	Delay time.Duration `json:"delay,omitempty"`
 	// RestartWait is the time to wait before restarting the DAG.
 	RestartWait time.Duration `json:"restartWait,omitempty"`
