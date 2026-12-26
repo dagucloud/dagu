@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Status, type components, type NodeStatus } from '@/api/v1/schema';
+import { Status, type components } from '@/api/v1/schema';
 import { useErrorModal } from '@/components/ui/error-modal';
 import { useRequestNamespace } from '@/contexts/NamespaceContext';
 import { useRemoteNode } from '@/contexts/RemoteNodeContext';
@@ -430,8 +430,7 @@ export function useStepRunActions(
   const submitStatus = useCallback(
     async (
       step: components['schemas']['Step'],
-      status: NodeStatus,
-      failureId?: string
+      update: components['schemas']['UpdateStepStatusRequest']
     ) => {
       if (!details) return;
       const sub = isSubDAGRun(details);
@@ -454,14 +453,14 @@ export function useStepRunActions(
                   path: { ...path, subDAGRunId: details.dagRunId },
                   query: { remoteNode },
                 },
-                body: { status, failureId },
+                body: update,
               }
             )
           : await client.PATCH(
               '/dag-runs/{name}/{dagRunId}/steps/{stepName}/status',
               {
                 params: { path, query: { remoteNode } },
-                body: { status, failureId },
+                body: update,
               }
             );
         if (error) {
@@ -479,7 +478,7 @@ export function useStepRunActions(
         await refreshHolder();
         return;
       }
-      run.applyNodeStatus(step.name, status);
+      run.applyNodeStatus(step.name, update.status);
       await run.refresh();
     },
     [client, details, refreshHolder, remoteNode, run, showError, subRun, ts]
@@ -670,12 +669,12 @@ export function useStepRunActions(
   const dialogs = createElement(
     Fragment,
     null,
-    statusNode
+    statusNode && details
       ? createElement(StatusUpdateModal, {
           visible: true,
+          dagRun: details,
           step: statusNode.step,
           failureId: statusNode.failureId,
-          running: details?.status === Status.Running,
           dismissModal: () => setStatusStep(null),
           onSubmit: submitStatus,
         })

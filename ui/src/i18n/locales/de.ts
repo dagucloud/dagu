@@ -2010,6 +2010,15 @@ export const baseGerman = {
     'Dieser Verzweiger konnte die nächsten Schritte nicht bestimmen. Während des Laufs kann sein Status daher nicht manuell gesetzt werden.',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'Dieser Server verwendet eine ältere Dagu-Version. Der Schritt kann daher erst nach dem Ende des Laufs wiederholt werden.',
+  'The outputs of this step could not be loaded.':
+    'Die Ausgaben dieses Schritts konnten nicht geladen werden.',
+  'Success publishes these values. They are stored as plain text.':
+    '„Erfolg“ veröffentlicht diese Werte. Sie werden im Klartext gespeichert.',
+  'Read by {readers}': 'Gelesen von {readers}',
+  'Read by {readers}. No value yet.':
+    'Gelesen von {readers}. Noch kein Wert.',
+  'The stored value is kept': 'Der gespeicherte Wert bleibt erhalten',
+  'workflow outputs': 'Workflow-Ausgaben',
   'The steps that this failure blocked run after it.':
     'Die durch diesen Fehler blockierten Schritte laufen danach.',
   'This retry is no longer available. Close this dialog and check the run.':

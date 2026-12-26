@@ -14,6 +14,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
+	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	runtimepkg "github.com/dagucloud/dagu/v2/internal/runtime"
 )
@@ -25,17 +26,33 @@ const maxStepOutputBytes = 65536
 // The runtime masks secret values before it persists them; this handler never
 // changes them.
 func (a *API) GetDAGRunStepOutputs(ctx context.Context, request api.GetDAGRunStepOutputsRequestObject) (api.GetDAGRunStepOutputsResponseObject, error) {
-	attempt, notFound, err := a.findVisibleAttempt(ctx, request.Name, request.DagRunId)
+	step, notFound, err := a.findVisibleStep(ctx, request.Name, request.DagRunId, request.StepName)
 	if err != nil {
 		return nil, err
 	}
 	if notFound != "" {
 		return api.GetDAGRunStepOutputs404JSONResponse{Code: api.ErrorCodeNotFound, Message: notFound}, nil
 	}
+	return api.GetDAGRunStepOutputs200JSONResponse(toStepOutputs(step.node)), nil
+}
+
+// attemptStep is the node of a step in an attempt of a DAG-run.
+type attemptStep struct {
+	attempt dagrun.Attempt
+	node    *ir.Node
+}
+
+// findVisibleStep returns the step that ref names in the latest attempt of a
+// DAG-run that the user can see. notFound tells what does not exist.
+func (a *API) findVisibleStep(ctx context.Context, name, dagRunID, ref string) (step attemptStep, notFound string, err error) {
+	attempt, notFound, err := a.findVisibleAttempt(ctx, name, dagRunID)
+	if err != nil || notFound != "" {
+		return attemptStep{}, notFound, err
+	}
 
 	status, err := attempt.ReadStatus(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("error reading dag-run status: %w", err)
+		return attemptStep{}, "", fmt.Errorf("error reading dag-run status: %w", err)
 	}
 	var node *ir.Node
 	if status != nil {
@@ -45,16 +62,12 @@ func (a *API) GetDAGRunStepOutputs(ctx context.Context, request api.GetDAGRunSte
 		if live := a.dagRunMgr.ResolveRootStatus(ctx, attempt, status); live.AttemptID == status.AttemptID {
 			status = live
 		}
-		node = findStepOutputsNode(status, request.StepName)
+		node = findStepOutputsNode(status, ref)
 	}
 	if node == nil {
-		return api.GetDAGRunStepOutputs404JSONResponse{
-			Code:    api.ErrorCodeNotFound,
-			Message: fmt.Sprintf("step %s not found in dag-run of DAG %s", request.StepName, request.Name),
-		}, nil
+		return attemptStep{}, fmt.Sprintf("step %s not found in dag-run of DAG %s", ref, name), nil
 	}
-
-	return api.GetDAGRunStepOutputs200JSONResponse(toStepOutputs(node)), nil
+	return attemptStep{attempt: attempt, node: node}, "", nil
 }
 
 // findStepOutputsNode resolves ref in this order: top-level step name,
@@ -99,8 +112,9 @@ func findStepOutputsNode(status *ir.DAGRunStatus, ref string) *ir.Node {
 	return nil
 }
 
-func toStepOutputs(node *ir.Node) api.StepOutputs {
-	data := runtimepkg.NodeData{
+// stepOutputsData returns the step with the outputs that its node stores.
+func stepOutputsData(node *ir.Node) runtimepkg.NodeData {
+	return runtimepkg.NodeData{
 		Step: node.Step,
 		State: runtimepkg.NodeState{
 			OutputValue:      node.OutputValue,
@@ -109,13 +123,22 @@ func toStepOutputs(node *ir.Node) api.StepOutputs {
 			StepOutputsValue: node.StepOutputsValue,
 		},
 	}
+}
 
-	// As in a ${steps.<id>.outputs.<name>} reference, the published payload
-	// stands in for a step that has no declared outputs.
-	values := data.StepOutputsValueMap()
-	if node.StepOutputsValue == nil {
-		values = data.OutputsValueStringMap()
+// namedStepOutputs returns the outputs by name. As in a
+// ${<id>.outputs.<name>} reference, the captured payload stands in for
+// published outputs.
+func namedStepOutputs(data runtimepkg.NodeData) map[string]string {
+	if data.State.StepOutputsValue == nil {
+		return data.OutputsValueStringMap()
 	}
+	return data.StepOutputsValueMap()
+}
+
+func toStepOutputs(node *ir.Node) api.StepOutputs {
+	data := stepOutputsData(node)
+
+	values := namedStepOutputs(data)
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, name)

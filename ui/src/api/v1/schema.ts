@@ -2003,6 +2003,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dag-runs/{name}/{dagRunId}/steps/{stepName}/settable-outputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the outputs that can be set by hand for a step of a DAG-run
+         * @description Lists the outputs that an update of the step's status can set, with the stored value of each and the steps that read it. The stepName parameter accepts a step name or a step id.
+         */
+        get: operations["getDAGRunStepSettableOutputs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dag-runs/{name}/{dagRunId}/steps/{stepName}/log/download": {
         parameters: {
             query?: never;
@@ -2752,6 +2772,26 @@ export interface paths {
          * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. A running DAG-run ends the chat itself, and a waiting one resumes when a step can start. 504 tells that a running DAG-run has not answered yet and may still do it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["endSubDAGRunStepChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/settable-outputs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the outputs that can be set by hand for a step of a sub DAG-run
+         * @description Lists the outputs that an update of the step's status can set, with the stored value of each and the steps that read it. The stepName parameter accepts a step name or a step id.
+         */
+        get: operations["getSubDAGRunStepSettableOutputs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9292,6 +9332,24 @@ export interface components {
             statusLabel: components["schemas"]["NodeStatusLabel"];
             outputs: components["schemas"]["StepOutputValue"][];
             outputVariable?: components["schemas"]["StepOutputValue"];
+        };
+        /** @description The outputs that an update of a step's status can set. */
+        StepSettableOutputs: {
+            outputs: components["schemas"]["StepSettableOutput"][];
+        };
+        /** @description One output that an update of a step's status can set. */
+        StepSettableOutput: {
+            name: string;
+            /** @description True when the value must be valid JSON. */
+            json: boolean;
+            /** @description True when the step has a stored value, which it keeps unless an update sets another. */
+            stored: boolean;
+            /** @description The stored value. Absent when it holds a masked secret or is larger than 65536 bytes. */
+            value?: string;
+            /** @description The steps and lifecycle handlers that read the output. */
+            readBy: string[];
+            /** @description True when the outputs of the workflow include it. */
+            workflowOutput: boolean;
         };
         /** @description One output value of a step. The value is cut at 65536 bytes. */
         StepOutputValue: {
@@ -20699,6 +20757,58 @@ export interface operations {
             };
         };
     };
+    getDAGRunStepSettableOutputs: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepSettableOutputs"];
+                };
+            };
+            /** @description DAG-run or step not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     downloadDAGRunStepLog: {
         parameters: {
             query?: {
@@ -23086,6 +23196,60 @@ export interface operations {
             };
             /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getSubDAGRunStepSettableOutputs: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run */
+                subDAGRunId: string;
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StepSettableOutputs"];
+                };
+            };
+            /** @description Sub DAG-run or step not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

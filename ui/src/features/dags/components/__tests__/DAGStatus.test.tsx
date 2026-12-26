@@ -146,13 +146,13 @@ vi.mock('../dag-execution', () => ({
     step?: components['schemas']['Step'];
     onSubmit: (
       step: components['schemas']['Step'],
-      status: NodeStatus
+      update: components['schemas']['UpdateStepStatusRequest']
     ) => void | Promise<void>;
   }) =>
     visible && step ? (
       <button
         type="button"
-        onClick={() => void onSubmit(step, NodeStatus.Failed)}
+        onClick={() => void onSubmit(step, { status: NodeStatus.Failed })}
       >
         Mark failed
       </button>

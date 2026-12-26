@@ -1979,6 +1979,15 @@ export const baseEnglish = {
     'This router failed to choose its next steps, so it cannot be set by hand while its run is running.',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'This server runs an older version of Dagu, so the step can be retried once the run ends.',
+  'The outputs of this step could not be loaded.':
+    'The outputs of this step could not be loaded.',
+  'Success publishes these values. They are stored as plain text.':
+    'Success publishes these values. They are stored as plain text.',
+  'Read by {readers}': 'Read by {readers}',
+  'Read by {readers}. No value yet.':
+    'Read by {readers}. No value yet.',
+  'The stored value is kept': 'The stored value is kept',
+  'workflow outputs': 'workflow outputs',
   'The steps that this failure blocked run after it.':
     'The steps that this failure blocked run after it.',
   'This retry is no longer available. Close this dialog and check the run.':

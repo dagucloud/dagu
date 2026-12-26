@@ -532,7 +532,9 @@ These rules hold for a step of any kind.
 
 - The steps that the failure blocked then go on in the same run, as if the step had ended with that status. The run status and its handler follow from it too.
 
-- `outputs` are accepted only with `succeeded`, and are published as outputs of the step.
+- `outputs` are accepted only with `succeeded`, and are published as outputs of the step. An output that they do not name keeps its stored value.
+
+- `GET` on `settable-outputs` beside `status` lists the outputs that `outputs` can name: the output variable of the step, its declared outputs, or, when it declares none, the names that other steps, lifecycle handlers, and the workflow `outputs` read from it. Each has its stored value and the names of the steps that read it. A stored value with a masked secret is not returned. The list is there after the run ends too.
 
 - A request must name the failure in `failureId`. A failure that is not the latest result of the step is refused, so a repeated or an outdated request changes nothing.
 
