@@ -146,7 +146,10 @@ func (s *shares) answerRemovals(list []wire.Share, excluded []excludedFolder) er
 // listener of the calls that it reports. The kernel then fails a filter
 // with a listener of its own, which a program would add, with EBUSY.
 func listenRemovals() (int, error) {
-	prog := unix.SockFprog{Len: uint16(len(rmdirFilter)), Filter: &rmdirFilter[0]}
+	prog := unix.SockFprog{
+		Len:    uint16(len(rmdirFilter)), //nolint:gosec // a filter of a few instructions.
+		Filter: &rmdirFilter[0],
+	}
 	listener, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_NEW_LISTENER, uintptr(unsafe.Pointer(&prog))) //nolint:gosec // seccomp takes the address of the filter.
 	if errno != 0 {
 		return -1, errno
@@ -227,7 +230,7 @@ func (r *removals) close() {
 func (r *removals) serve(listener int) {
 	defer closeFD(listener)
 	defer r.close()
-	fds := []unix.PollFd{{Fd: int32(listener), Events: unix.POLLIN}}
+	fds := []unix.PollFd{{Fd: int32(listener), Events: unix.POLLIN}} //nolint:gosec // a file descriptor is a C int.
 	for {
 		if _, err := unix.Poll(fds, -1); err != nil {
 			if errors.Is(err, unix.EINTR) {
@@ -300,7 +303,7 @@ func (r *removals) answer(listener int, n *seccompNotif) (seccompNotifResp, bool
 		errno, answered = removeHolder(target, h)
 	}
 	if answered {
-		resp.flags, resp.error = 0, -int32(errno)
+		resp.flags, resp.error = 0, -int32(errno) //nolint:gosec // an errno is below 4096.
 	}
 	return resp, true
 }
@@ -444,7 +447,7 @@ func readPath(proc int, addr uint64) (string, error) {
 		return "", err
 	}
 	defer closeFD(mem)
-	page := uint64(os.Getpagesize())
+	page := uint64(os.Getpagesize()) //nolint:gosec // a page size is positive.
 	var p []byte
 	buf := make([]byte, page)
 	for len(p) < unix.PathMax {
@@ -460,7 +463,7 @@ func readPath(proc int, addr uint64) (string, error) {
 		if i := bytes.IndexByte(buf[:n], 0); i >= 0 {
 			return string(append(p, buf[:i]...)), nil
 		}
-		p, addr = append(p, buf[:n]...), addr+uint64(n)
+		p, addr = append(p, buf[:n]...), addr+uint64(n) //nolint:gosec // a read returns no negative count without an error.
 	}
 	return "", unix.ENAMETOOLONG
 }
