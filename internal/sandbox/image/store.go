@@ -61,8 +61,7 @@ const (
 	// finished with a digest.
 	lockPoll = 100 * time.Millisecond
 
-	// maxDownloads is how many layers of an image download at once. A
-	// registry limits the speed of each connection, so several are faster.
+	// maxDownloads is how many layers of an image download at once.
 	maxDownloads = 4
 )
 
@@ -157,7 +156,7 @@ func Open(dir string, maxSize int64) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{dir: dir, maxSize: maxSize, blockSize: blockSize(), transport: http.DefaultTransport}, nil
+	return &Store{dir: dir, maxSize: maxSize, blockSize: blockSize(), transport: registryTransport}, nil
 }
 
 // blockSize returns the block size of the images. gVisor reads an image

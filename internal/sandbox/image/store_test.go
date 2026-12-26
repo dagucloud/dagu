@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -213,10 +215,16 @@ func TestGetConcurrent(t *testing.T) {
 	assert.Equal(t, int32(1), waits.Load())
 }
 
-// The layers of an image download at once, also when the registry asks each
-// request for a new token.
+// The layers of an image download at once, each over a connection of its own
+// although the registry offers HTTP/2, also when it asks each request for a
+// new token.
 func TestGetLayersAtOnce(t *testing.T) {
-	reg := newTestRegistry(t)
+	reg := startRegistry(t, func(h http.Handler) *httptest.Server {
+		s := httptest.NewUnstartedServer(h)
+		s.EnableHTTP2 = true
+		s.StartTLS()
+		return s
+	})
 	layers := make([]testLayer, maxDownloads)
 	for i := range layers {
 		layers[i] = layerOf(file(fmt.Sprintf("f%d", i), "content"))
@@ -227,6 +235,7 @@ func TestGetLayersAtOnce(t *testing.T) {
 		blobs["/v2/app/blobs/"+l.Digest.String()] = true
 	}
 	var tokens, open atomic.Int32
+	var connections sync.Map
 	reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
 		if r.URL.Path == "/token" {
 			_, _ = fmt.Fprintf(w, `{"token":"%d"}`, tokens.Add(1))
@@ -236,19 +245,59 @@ func TestGetLayersAtOnce(t *testing.T) {
 			return false
 		}
 		if r.Header.Get("Authorization") == "" {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="http://%s/token"`, r.Host))
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="https://%s/token"`, r.Host))
 			w.WriteHeader(http.StatusUnauthorized)
 			return true
 		}
+		_, shared := connections.LoadOrStore(r.RemoteAddr, true)
+		assert.False(t, shared, "two layers use one connection")
 		open.Add(1)
 		assert.Eventually(t, func() bool { return open.Load() == maxDownloads }, 10*time.Second, 10*time.Millisecond)
 		return false
 	})
 	s, _ := openStore(t, 1<<30)
+	transport := registryTransport.Clone()
+	transport.TLSClientConfig.RootCAs = reg.server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+	s.transport = transport
 
 	img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, desc.Digest, img.Digest)
+}
+
+// A layer that fails ends the downloads of the others, and the pull leaves
+// nothing behind.
+func TestGetLayerFails(t *testing.T) {
+	reg := newTestRegistry(t)
+	layers := make([]testLayer, maxDownloads+1)
+	for i := range layers {
+		layers[i] = layerOf(file(fmt.Sprintf("f%d", i), "content"))
+	}
+	pushed := reg.layers(reg.push("app", "1", testImage{layers: layers}))
+	var open atomic.Int32
+	reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
+		i := slices.IndexFunc(pushed, func(l ocispec.Descriptor) bool { return strings.HasSuffix(r.URL.Path, l.Digest.String()) })
+		if i < 0 {
+			return false
+		}
+		open.Add(1)
+		if i != 2 {
+			<-r.Context().Done()
+			return true
+		}
+		assert.Eventually(t, func() bool { return open.Load() == maxDownloads }, 10*time.Second, 10*time.Millisecond)
+		http.Error(w, "broken", http.StatusInternalServerError)
+		return true
+	})
+	s, dir := openStore(t, 1<<30)
+
+	_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	require.ErrorContains(t, err, "layer 3 ("+pushed[2].Digest.String()+")")
+	for _, name := range []string{imagesDir, locksDir, tmpDir} {
+		entries, err := os.ReadDir(filepath.Join(dir, name))
+		require.NoError(t, err)
+		assert.Empty(t, entries, name)
+	}
 }
 
 // While a pull runs, another process can list the store, which removes what

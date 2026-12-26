@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,21 @@ var manifestTypes = []string{
 	ocispec.MediaTypeImageManifest,
 	mediaTypeDockerManifestList,
 	mediaTypeDockerManifest,
+}
+
+// registryTransport reaches registries over HTTP/1.1, so that each layer of
+// those that download at once has a connection of its own. Over HTTP/2, they
+// share one, which makes them together as slow as one of them where the speed
+// of a connection is limited.
+var registryTransport = newRegistryTransport()
+
+func newRegistryTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Protocols = new(http.Protocols)
+	t.Protocols.SetHTTP1(true)
+	// The configuration of a clone offers HTTP/2, whatever Protocols holds.
+	t.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12}
+	return t
 }
 
 // remoteImage is an image that a registry serves, as far as a pull needs it.
