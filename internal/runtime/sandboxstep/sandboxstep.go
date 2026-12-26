@@ -143,12 +143,13 @@ func Open(ctx context.Context, log io.Writer, agent *Agent) (_ *Sandbox, err err
 		Log:       log,
 		OnMake: func(image string) {
 			if early == nil {
-				early = fetchEarly(ctx, host, ns, agent, image, log)
+				early = fetchEarly(ctx, host, agent, image, log)
 			}
 		},
 	})
 	if err != nil {
-		return nil, errors.Join(err, early.close())
+		early.stop()
+		return nil, err
 	}
 	img, digest := box.Image()
 	record.Opened(img, digest.String())
@@ -307,19 +308,22 @@ func (s *Sandbox) addCLI(ctx context.Context, binary string, release *agentcli.R
 	return cli.Program, nil
 }
 
-// fetchEarly starts to download the build of agent for the sandbox of the
-// namespace ns that Dagu makes from image, or returns nil for a sandbox that
-// may not need it. Of no image but sandbox.DefaultImage is it known before the
-// pull that it lacks the CLI, and which C library it has.
-func fetchEarly(ctx context.Context, host owner.Host, ns owner.Namespace, agent *Agent, image string, log io.Writer) *earlyCLI {
+// fetchEarly starts to download the build of agent for the sandbox that Dagu
+// makes from image, or returns nil for a sandbox that may not need it. Of no
+// image but sandbox.DefaultImage is it known before the pull that it lacks the
+// CLI, and which C library it has.
+func fetchEarly(ctx context.Context, host owner.Host, agent *Agent, image string, log io.Writer) *earlyCLI {
 	if agent == nil || agent.Release == nil || image != sandbox.DefaultImage {
 		return nil
 	}
-	if _, ok := agent.Release.Build(goruntime.GOARCH, defaultImageLibc); !ok {
+	build, ok := agent.Release.Build(goruntime.GOARCH, defaultImageLibc)
+	if !ok {
 		return nil
 	}
-	return startEarlyCLI(ctx, func(ctx context.Context) (*clicache.Held, error) {
-		return fetchCLI(ctx, host, ns, agent.Binary, agent.Release, defaultImageLibc, log)
+	return startEarlyCLI(ctx, func(ctx context.Context) {
+		// AgentCLI fetches the build when it is not in place, so its error
+		// tells of what lasts.
+		_ = owner.PrefetchCLI(ctx, host, agent.Binary, agent.Release.Version, build, log)
 	})
 }
 
@@ -511,7 +515,8 @@ func libcName(libc agentcli.Libc) string {
 // Close ends the use of the sandbox by the step. Its commands that still run
 // are killed, and then the builds of agent CLIs that they used are released.
 func (s *Sandbox) Close() error {
-	return errors.Join(s.box.Close(), releaseCLIs(s.clis), s.early.close())
+	s.early.stop()
+	return errors.Join(s.box.Close(), releaseCLIs(s.clis))
 }
 
 // lockedWriter serializes the lines that several goroutines write to w, the

@@ -37,6 +37,9 @@ import (
 // builds of agent CLIs in clis/ take space too, and none is deleted while
 // a step or a shell holds it.
 
+// errNoRoom tells that the space in use is not below max_disk.
+var errNoRoom = errors.New("the space in use on this host is not below sandbox.max_disk")
+
 // space is the disk space of the sandboxes and the images of a host.
 type space struct {
 	host   string
@@ -374,6 +377,21 @@ func FetchCLI(ctx context.Context, host Host, ns Namespace, name, version string
 	}, log)
 }
 
+// PrefetchCLI downloads b, a build of the agent CLI name at version, to host
+// for a step that may need it soon. Since the step may not, b takes no space
+// from anything else: PrefetchCLI deletes nothing for it, and fails when the
+// space in use with b is not below sandbox.max_disk. It does not hold b, so b
+// goes before a sandbox does when Dagu needs space.
+func PrefetchCLI(ctx context.Context, host Host, name, version string, b agentcli.Build, log io.Writer) error {
+	held, err := clicache.Fetch(ctx, filepath.Join(host.Dir, clisDir), name, version, b, func(ctx context.Context) error {
+		return checkRoom(ctx, host)
+	}, log)
+	if err != nil {
+		return err
+	}
+	return held.Release()
+}
+
 // FindCLI returns b, a build of the agent CLI name, as clicache.Find does in
 // the folder of the builds of host.
 func FindCLI(host Host, name string, b agentcli.Build) (*clicache.Held, error) {
@@ -383,6 +401,24 @@ func FindCLI(host Host, name string, b agentcli.Build) (*clicache.Held, error) {
 // makeRoom brings the space in use on host below sandbox.max_disk, as Dagu
 // adds a build of an agent CLI for a step or a shell of the namespace ns.
 func makeRoom(ctx context.Context, host Host, ns Namespace) error {
+	return withUsage(ctx, host, ns, func(disk space, u *usage) error {
+		return disk.fit(ctx, u, "")
+	})
+}
+
+// checkRoom fails unless the space in use on host is below sandbox.max_disk.
+func checkRoom(ctx context.Context, host Host) error {
+	return withUsage(ctx, host, Namespace{}, func(disk space, u *usage) error {
+		if u.total >= disk.limits.MaxDisk {
+			return errNoRoom
+		}
+		return nil
+	})
+}
+
+// withUsage runs fn with what takes space on host, for a step or a shell of
+// the namespace ns, while the process holds disk.lock.
+func withUsage(ctx context.Context, host Host, ns Namespace, fn func(space, *usage) error) error {
 	images, err := image.Open(filepath.Join(host.Dir, imagesDir), host.MaxDisk)
 	if err != nil {
 		return err
@@ -393,7 +429,7 @@ func makeRoom(ctx context.Context, host Host, ns Namespace) error {
 		if err != nil {
 			return err
 		}
-		return disk.fit(ctx, u, "")
+		return fn(disk, u)
 	})
 }
 

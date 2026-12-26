@@ -546,8 +546,9 @@ When Dagu makes a sandbox from `node:26`, the image of a sandbox without `image`
 for a `harness.run` or `agent.run` step, it downloads the build of the step's first
 CLI while it pulls the image. That image has none of these CLIs. If the step then
 finds the CLI in the sandbox after all, as one that `setup` installed, the download
-ends. For another image, which can have the CLI, the download starts once the sandbox
-runs.
+ends. Until the step looks for the CLI, the build may not be needed, so Dagu deletes
+nothing to make [space](#disk-space) for it, and keeps it only if it fits. For another
+image, which can have the CLI, the download starts once the sandbox runs.
 
 The CLI finds its API key in the variables of the step. Dagu copies no sign-in and
 no configuration of the host's CLI into the sandbox. A person signs a CLI in with
