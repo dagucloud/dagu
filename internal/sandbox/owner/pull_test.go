@@ -125,8 +125,12 @@ func TestPullOneAtATime(t *testing.T) {
 	host := tempDir(t)
 	lim := testLimits
 	lim.MaxRunning = 2
-	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
-	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
+	// Mark both folders as recently used before starting either owner: the
+	// cleanup at the first owner's start deletes a folder with no usedFile.
+	webDir := markBoxUsed(t, host, "web")
+	apiDir := markBoxUsed(t, host, "api")
+	first := serveOwner(t, host, webDir, lim, &fakeKind{})
+	second := serveOwner(t, host, apiDir, lim, &fakeKind{})
 	refA, releaseA := serveImage(t, "a")
 	refB, releaseB := serveImage(t, "b")
 	releaseB()
@@ -154,8 +158,12 @@ func TestPullTurnUntilMade(t *testing.T) {
 	lim := testLimits
 	lim.MaxRunning = 2
 	lim.MaxDisk = 10 * mib
-	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
-	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
+	// Mark both folders as recently used before starting either owner: the
+	// cleanup at the first owner's start deletes a folder with no usedFile.
+	webDir := markBoxUsed(t, host, "web")
+	apiDir := markBoxUsed(t, host, "api")
+	first := serveOwner(t, host, webDir, lim, &fakeKind{})
+	second := serveOwner(t, host, apiDir, lim, &fakeKind{})
 	// The stopped sandbox leaves room for what the folders of the owners
 	// hold, but not for an image too.
 	u, err := testSpace(t, host, lim).usage(first.cfg.Dir)
@@ -217,6 +225,17 @@ func TestPullFull(t *testing.T) {
 
 // turnWait is what a step hears whose download waits for its turn.
 const turnWait = "Dagu downloads an image for another sandbox on this host, one image at a time. Dagu waits until that is done."
+
+// markBoxUsed creates the folder of the named sandbox in the default namespace
+// and touches its usedFile so that another owner's startup cleanup does not
+// expire it before its own owner opens owner.lock.
+func markBoxUsed(t *testing.T, host, name string) string {
+	t.Helper()
+	dir := filepath.Join(host, namedDir, "default", name)
+	require.NoError(t, os.MkdirAll(dir, dirMode))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, usedFile), nil, fileMode))
+	return dir
+}
 
 // leased is how a request for a lease ended.
 type leased struct {
