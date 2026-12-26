@@ -645,7 +645,7 @@ you trust.
 ## MCP servers
 
 `mcp_servers` gives the agent the tools of MCP servers, through the MCP gateway.
-[Spec 095](095-mcp-servers.md#one-key) defines the entries and the rules for tools that change something.
+[Spec 095](095-mcp-servers.md#the-key-mcp_servers) defines the entries and the rules for tools that change something.
 
 It works with `claude` and with a local ACP agent. Any other provider, also in `fallback`, is a validation
 error. These rules apply to `claude`:

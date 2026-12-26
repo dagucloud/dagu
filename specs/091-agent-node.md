@@ -378,7 +378,7 @@ its child run.
 ### MCP servers
 
 `mcp_servers` gives the agent the tools of MCP servers, through the MCP gateway.
-[Spec 095](095-mcp-servers.md#one-key) defines the entries and the rules for tools that change
+[Spec 095](095-mcp-servers.md#the-key-mcp_servers) defines the entries and the rules for tools that change
 something. An entry can also name a server by its URL, with no stored connection
 ([Spec 090](090-agent-tools.md#mcp-servers)).
 

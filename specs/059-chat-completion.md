@@ -99,7 +99,7 @@ execution error), and the loop continues to request another response. An
 argument that the schema does not list starts no sub-DAG-run.
 
 `with.mcp_servers` names MCP servers, as
-[Spec 095](095-mcp-servers.md#one-key) states. The tools that the MCP
+[Spec 095](095-mcp-servers.md#the-key-mcp_servers) states. The tools that the MCP
 gateway of the step offers join the catalog in the order of
 [Spec 090](090-agent-tools.md#the-effective-catalog), and a call of one
 goes through the gateway. Its result content is the text and
