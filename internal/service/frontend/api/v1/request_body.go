@@ -27,9 +27,10 @@ import (
 // each body against the OpenAPI document, also when
 // server.strict_validation is off: a body is bounded, and a field that the
 // schema does not have is refused. A typo then gives a 400, not a
-// request that silently does less, or returns a setting to its default. The check does not depend on the
-// Content-Type: the generated handlers decode JSON whatever the header says, so
-// a body with another type, or with none, is refused instead.
+// request that silently does less, or returns a setting to its default.
+// The check does not depend on the Content-Type: the generated handlers
+// decode JSON whatever the header says, so a body with another type, or
+// with none, is refused instead.
 const (
 	maxSkillsRequestBodyBytes = 8 << 20
 	// 16 MiB of skill files plus base64 and the JSON envelope.
