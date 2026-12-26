@@ -243,6 +243,25 @@ Dagu runs on one machine, on temporary workers your platform creates for each ru
 - **Permission Control:** RBAC and SSO support for team environments, controlling who can view, run, and edit workflows through granular permissions and audit logging.
 - **MCP Server:** Authenticated MCP clients can inspect workflows and runs, maintain Wiki pages, apply changes, and control runs.
 
+## Supported Standards
+
+| Standard | Used for |
+|---|---|
+| [cron](https://docs.dagu.sh/writing-workflows/scheduling) | Schedules, with time zones |
+| [SSH](https://docs.dagu.sh/step-types/ssh) | Steps on remote servers |
+| [OCI](https://docs.dagu.sh/step-types/docker) | Container images, run by Docker, Podman, or [Kubernetes](https://docs.dagu.sh/step-types/kubernetes) |
+| [Standard Webhooks](https://docs.dagu.sh/server-admin/authentication/public-webhook-urls) | Signed events that start workflows |
+| [MCP](https://docs.dagu.sh/mcp/) | Assistants that read, edit, and start workflows |
+| [A2A](https://docs.dagu.sh/ai/a2a/) | Workflows that other agents can call |
+| [Agent Client Protocol](https://docs.dagu.sh/step-types/harness/acp) | Coding agents as steps |
+| [Agent Skills](https://docs.dagu.sh/features/skills/) | Instructions that agents share |
+| [OpenTelemetry](https://docs.dagu.sh/server-admin/opentelemetry) | A trace of each run, passed on to the programs it starts |
+| [Prometheus](https://docs.dagu.sh/server-admin/prometheus-metrics) | Metrics for runs, queues, and workers |
+| [OpenID Connect](https://docs.dagu.sh/server-admin/authentication/oidc) | Single sign-on, with a Team or Pro license |
+| [OpenAPI](https://docs.dagu.sh/web-ui/api) | The REST API and its schema |
+
+The behavior of Dagu is written down in public [specifications](./specs/). The [conformance tests](./conformance/) check the built binary against them on Linux and Windows.
+
 ## Architecture
 
 One binary carries every role. Which roles you start, and where, is what the [deployment models](#how-you-run-dagu) differ on.
