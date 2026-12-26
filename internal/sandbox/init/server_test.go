@@ -162,6 +162,10 @@ func TestServices(t *testing.T) {
 	require.NoError(t, cmd.Wait())
 	_, err = net.Dial("tcp4", address)
 	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+	// The host has not ended the stream yet.
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = conn.Read(got)
+	require.ErrorIs(t, err, io.EOF)
 }
 
 // TestInput sends more input than the window of input, to a command that

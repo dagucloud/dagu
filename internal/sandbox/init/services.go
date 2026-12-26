@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
@@ -23,12 +24,16 @@ import (
 type services struct {
 	dial      func(wire.Kind) (net.Conn, error)
 	listeners []net.Listener
+	// ctx ends with the command, by end, and ends its connections.
+	ctx context.Context
+	end context.CancelFunc
 }
 
 // listenServices opens the ports of a command, or none when one of them is
 // taken in the sandbox. dial opens a stream to the host.
 func listenServices(dial func(wire.Kind) (net.Conn, error), ports []int) (*services, error) {
 	s := &services{dial: dial}
+	s.ctx, s.end = context.WithCancel(context.Background())
 	for _, port := range ports {
 		l, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 		if err != nil {
@@ -41,9 +46,10 @@ func listenServices(dial func(wire.Kind) (net.Conn, error), ports []int) (*servi
 	return s, nil
 }
 
-// close closes the ports, if they are open. The host ends the connections
-// that are open.
+// close closes the ports and their connections, if they are open. A program
+// that outlives the command can hold one.
 func (s *services) close() {
+	s.end()
 	for _, l := range s.listeners {
 		_ = l.Close()
 	}
@@ -63,6 +69,8 @@ func (s *services) accept(l net.Listener, port int) {
 				_ = conn.Close()
 				return
 			}
+			stop := context.AfterFunc(s.ctx, func() { _ = conn.Close() })
+			defer stop()
 			wire.Splice(conn, stream)
 		}()
 	}

@@ -172,6 +172,7 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	listener := s.listeners.add()
 	sess, err := s.start(w, start)
 	if err != nil {
+		services.close()
 		s.listeners.remove(listener)
 		_ = w.Write(wire.StartFailed{Reason: err.Error()})
 		return
