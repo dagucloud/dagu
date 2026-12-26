@@ -32,8 +32,7 @@ type TelemetryEvent struct {
 }
 
 // maxTokens is the most tokens that Tokens takes from an event, far above any
-// request of a model, so that the sums over the events of a step do not
-// overflow.
+// request of a model.
 const maxTokens = 1 << 40
 
 // Tokens returns the attribute key as a number of tokens, or 0 when the event
