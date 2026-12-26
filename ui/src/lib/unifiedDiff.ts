@@ -119,6 +119,15 @@ class LineReader {
   next(): string {
     return this.lines[this.at++] ?? '';
   }
+
+  /** The place of the next line, which rewind returns to. */
+  place(): number {
+    return this.at;
+  }
+
+  rewind(place: number): void {
+    this.at = place;
+  }
 }
 
 // A text whose every line ends in CR LF splits there, so that no line keeps
@@ -157,25 +166,30 @@ const EXTENDED_HEADERS = [
 
 type ExtendedHeader = (typeof EXTENDED_HEADERS)[number];
 
+// The diff of a file that starts at the next line. Null, with no line read,
+// where none does.
 function readFile(reader: LineReader): FileDiff | null {
+  const start = reader.place();
   const line = reader.peek();
   const gitHeader = GIT_HEADERS.find((header) => line.startsWith(header));
+  let file: FileDiff | null = null;
   if (gitHeader) {
-    return readGitFile(reader, gitHeader);
+    file = readGitFile(reader, gitHeader);
+  } else if (line.startsWith('--- ') && reader.peek(1).startsWith('+++ ')) {
+    file = readPlainFile(reader);
   }
-  if (
-    line.startsWith('--- ') &&
-    reader.peek(1).startsWith('+++ ') &&
-    reader.peek(2).startsWith('@@ ')
-  ) {
-    return readPlainFile(reader);
+  if (!file) {
+    reader.rewind(start);
   }
-  return null;
+  return file;
 }
 
 // The diff of a file that git writes: "diff --git", or "diff --cc" for a
-// merge, its extended headers, and the binary note or the hunks.
-function readGitFile(reader: LineReader, gitHeader: string): FileDiff {
+// merge, its extended headers, and the binary note or the hunks. As for git
+// apply, it names the file before the change unless the file is new, and
+// after it unless the file is deleted: in its first line, its lines of a
+// rename or a copy, or its "---" and "+++" lines. Null where it does not.
+function readGitFile(reader: LineReader, gitHeader: string): FileDiff | null {
   const rest = reader.next().slice(gitHeader.length);
   const combined = gitHeader !== GIT_HEADERS[0];
   const headers = new Map<ExtendedHeader, string>();
@@ -218,21 +232,22 @@ function readGitFile(reader: LineReader, gitHeader: string): FileDiff {
     const value = headers.get(header);
     return value === undefined ? null : wholeName(value);
   };
+  const oldPath = added
+    ? null
+    : (named('rename from ') ??
+      named('copy from ') ??
+      headerPath ??
+      minus ??
+      null);
+  const newPath = deleted
+    ? null
+    : (named('rename to ') ?? named('copy to ') ?? headerPath ?? plus ?? null);
+  if ((!added && oldPath === null) || (!deleted && newPath === null)) {
+    return null;
+  }
   return fileDiff({
-    oldPath: added
-      ? null
-      : (named('rename from ') ??
-        named('copy from ') ??
-        headerPath ??
-        minus ??
-        rest),
-    newPath: deleted
-      ? null
-      : (named('rename to ') ??
-        named('copy to ') ??
-        headerPath ??
-        plus ??
-        rest),
+    oldPath,
+    newPath,
     change: added
       ? 'added'
       : deleted
@@ -248,10 +263,15 @@ function readGitFile(reader: LineReader, gitHeader: string): FileDiff {
   });
 }
 
-// The diff of a file that diff -u writes: "---", "+++", and the hunks.
-function readPlainFile(reader: LineReader): FileDiff {
+// The diff of a file that diff -u writes: "---", "+++", and the hunks. Null
+// where no hunk follows.
+function readPlainFile(reader: LineReader): FileDiff | null {
   const oldPath = lineName(reader.next().slice(4));
   const newPath = lineName(reader.next().slice(4));
+  const hunks = readHunks(reader, 1);
+  if (hunks.hunks.length === 0) {
+    return null;
+  }
   return fileDiff({
     oldPath,
     newPath,
@@ -260,7 +280,7 @@ function readPlainFile(reader: LineReader): FileDiff {
     oldMode: null,
     newMode: null,
     binary: false,
-    ...readHunks(reader, 1),
+    ...hunks,
   });
 }
 

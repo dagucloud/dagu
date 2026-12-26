@@ -314,9 +314,32 @@ describe('parseUnifiedDiff', () => {
     const quoted = `"${'x '.repeat(20_000)}`;
     const bare = 'x '.repeat(1024 * 1024);
     for (const rest of [quoted, bare, `a/${bare}`]) {
-      const [file] = filesOf(parse(`diff --git ${rest}\n`));
-      expect(file!.newPath).toBe(rest);
+      expect(parseUnifiedDiff(`diff --git ${rest}\n`)).toBeNull();
     }
+  });
+
+  // As for git apply, a diff of a file names it, in its first line or in
+  // the lines after it. Lines read for one that does not are text.
+  it('keeps as text a header that names no file, and names without a hunk', () => {
+    expect(parseUnifiedDiff('diff --git is useful\n')).toBeNull();
+    expect(parseUnifiedDiff('--- a\n+++ b\n@@ not a hunk\n')).toBeNull();
+    const hunk = ['@@ -1 +1 @@', '-x', '+y'];
+    const diff = parse(
+      [
+        'diff --git is useful',
+        'index 1..2',
+        ...hunk,
+        '--- a',
+        '+++ b',
+        ...hunk,
+      ].join('\n')
+    );
+    expect(textsOf(diff)).toEqual([
+      ['diff --git is useful', 'index 1..2', ...hunk],
+    ]);
+    expect(filesOf(diff).map((file) => [file.oldPath, file.newPath])).toEqual([
+      ['a', 'b'],
+    ]);
   });
 
   it('quotes a path that holds a character that does not show as itself', () => {
