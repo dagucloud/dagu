@@ -431,7 +431,7 @@ steps:
 	}, 15*time.Second, 50*time.Millisecond)
 
 	// Only the exit handler still runs.
-	const ended = "All steps of the run have ended, so they cannot be retried until the run itself ends."
+	const ended = "All steps of the run have ended, so they cannot be changed until the run itself ends."
 	require.Eventually(t, func() bool {
 		reason := read("")["optional"].RetryRefusal
 		return reason != nil && *reason == ended

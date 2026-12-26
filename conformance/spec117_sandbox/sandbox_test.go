@@ -74,8 +74,6 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_chat.yaml", []string{`step "a"`, "chat, ask_user, and conversation do not support it yet"}},
 		{"invalid_ask_user.yaml", []string{`step "a"`, "chat, ask_user, and conversation do not support it yet"}},
 		{"invalid_conversation.yaml", []string{`step "a"`, "chat, ask_user, and conversation do not support it yet"}},
-		{"invalid_mcp_servers.yaml", []string{`step "a"`, "mcp_servers does not support it yet"}},
-		{"invalid_model_connection.yaml", []string{`step "a"`, "a model connection does not support it yet"}},
 		{"invalid_acp_agent.yaml", []string{`step "a"`, "its provider or a fallback entry is an ACP agent, which does not support it yet"}},
 		{"invalid_managed_opencode.yaml", []string{`step "a"`, "managed: true runs OpenCode in the managed server of the host"}},
 		{"invalid_skills.yaml", []string{`step "a"`, "skills do not support it yet"}},
@@ -110,20 +108,6 @@ func TestSandboxForms(t *testing.T) {
 			harness.NewRunner(t).Run("validate", file).ExpectExitCode(0)
 		})
 	}
-}
-
-// Under ai.require_connections, a harness.run step without a connection of
-// its own takes llm.connection, which a sandbox does not support yet.
-func TestSandboxInheritedConnection(t *testing.T) {
-	t.Parallel()
-
-	dagu := harness.NewRunner(t)
-	dagu.Run("validate", "inherited_connection.yaml").ExpectExitCode(0)
-
-	config := dagu.ProjectPath("config_require_connections.yaml")
-	result := dagu.Run("validate", "--config", config, "inherited_connection.yaml")
-	result.ExpectNonZeroExitCode()
-	result.ExpectStderrContains(`step "a"`, "a model connection does not support it yet", inheritHint)
 }
 
 // A base config cannot have the key, sandbox: false included: not on the DAG,

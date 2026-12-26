@@ -39,6 +39,9 @@ func TestApplyPushBack(t *testing.T) {
 	t.Parallel()
 
 	status := pushBackStatus()
+	child, repeated, replaced := ir.SubDAGRun{DAGRunID: "child"}, ir.SubDAGRun{DAGRunID: "repeated"}, ir.SubDAGRun{DAGRunID: "replaced"}
+	status.Nodes[1].SubRuns, status.Nodes[1].SubRunsRepeated = []ir.SubDAGRun{child}, []ir.SubDAGRun{repeated}
+	status.Nodes[1].ReplacedSubRuns = &ir.ReplacedSubRuns{SubRuns: []ir.SubDAGRun{replaced}}
 	iteration, err := dagrun.ApplyPushBack(status, status.Nodes[3], dagrun.PushBack{
 		TargetName: "implement",
 		Inputs:     map[string]string{"feedback": "add tests"},
@@ -67,6 +70,8 @@ func TestApplyPushBack(t *testing.T) {
 	assert.Equal(t, "/logs/implement.out", status.Nodes[1].PushBackPreviousStdout)
 	assert.Equal(t, "/logs/test.out", status.Nodes[2].PushBackPreviousStdout)
 	assert.Empty(t, status.Nodes[3].PushBackPreviousStdout)
+	assert.Empty(t, status.Nodes[1].SubRuns)
+	assert.Equal(t, &ir.ReplacedSubRuns{Iteration: 1, SubRuns: []ir.SubDAGRun{replaced, repeated, child}}, status.Nodes[1].ReplacedSubRuns)
 	assert.Equal(t, "Review", status.Nodes[3].Step.HumanTask.Prompt)
 }
 
@@ -260,6 +265,13 @@ func TestApplyPushBackKeepsIterationsIncreasing(t *testing.T) {
 	for _, idx := range []int{1, 2, 3, 4} {
 		assert.Equal(t, 6, source.Nodes[idx].ApprovalIteration, source.Nodes[idx].Step.Name)
 	}
+
+	// An agent that runs a step again clears its iteration, but not that of its child runs.
+	rerun := pushBackStatus()
+	rerun.Nodes[1].ReplacedSubRuns = &ir.ReplacedSubRuns{Iteration: 2}
+	iteration, err = dagrun.ApplyPushBack(rerun, rerun.Nodes[3], dagrun.PushBack{TargetName: "implement"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, iteration)
 }
 
 // Build steps consume producer outputs through declared paths without

@@ -628,7 +628,21 @@ A successful push-back atomically makes these observable changes:
 - each of those steps records the new push-back iteration, the feedback, and the
   task's push-back history followed by an entry for this push-back with its
   iteration, operator, time, and feedback
+- the child runs of those steps are replaced: a step that calls a child DAG
+  starts new child runs when it runs again, whether or not their params
+  changed. The earlier child runs stay in the run history and in the child runs
+  listed for the step. A `foreach` step does not list the child runs of its
+  bodies
+- no step of an earlier child run that a step lists, or of a child run below it,
+  can be decided, sent a message, held, released, or retried anymore. The attempt
+  fails with a conflict that names the push-back as the reason. Those that are
+  `waiting` become `aborted`
+- a run that `dag.enqueue` started is independent: it continues, and its steps
+  can still be decided
 - other steps remain unchanged
+
+Until the next push-back resets the step, a retry or resume continues the new
+child runs by the rules of any retry or resume. It does not start them over.
 
 Feedback values are strings. A `string` property records its contents and any
 other scalar records its JSON text. Only properties present in canonical

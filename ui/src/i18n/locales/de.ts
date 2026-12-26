@@ -1980,6 +1980,10 @@ export const baseGerman = {
   'Retry request accepted': 'Wiederholungsanfrage angenommen',
   'Only a failed step can be retried while its run is running.':
     'Während des Laufs kann nur ein fehlgeschlagener Schritt wiederholt werden.',
+  'Only a failed step can be set by hand while its run is running.':
+    'Während des Laufs kann nur der Status eines fehlgeschlagenen Schritts manuell gesetzt werden.',
+  'This router failed to choose its next steps, so it cannot be set by hand while its run is running.':
+    'Dieser Verzweiger konnte die nächsten Schritte nicht bestimmen. Während des Laufs kann sein Status daher nicht manuell gesetzt werden.',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'Dieser Server verwendet eine ältere Dagu-Version. Der Schritt kann daher erst nach dem Ende des Laufs wiederholt werden.',
   'The steps that this failure blocked run after it.':

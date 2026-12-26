@@ -38,7 +38,8 @@ func TestTelemetryUsage(t *testing.T) {
 			}},
 			want: ir.ModelUsage{Model: "gpt-6.3-astra", Calls: 1, InputTokens: 18630, CachedInputTokens: 11008, OutputTokens: 5, ReasoningTokens: 2},
 		},
-		"codex stream event": {cli: "codex", event: TelemetryEvent{Name: "codex.sse_event", Attrs: map[string]string{"event.kind": "response.output_text.delta"}}},
+		"codex end of stream": {cli: "codex", event: TelemetryEvent{Name: "codex.sse_event", Attrs: map[string]string{"event.kind": "response.completed", "model": "gpt-5.5", "duration_ms": "0"}}},
+		"codex stream event":  {cli: "codex", event: TelemetryEvent{Name: "codex.sse_event", Attrs: map[string]string{"event.kind": "response.output_text.delta"}}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

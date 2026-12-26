@@ -67,7 +67,7 @@ func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
 		{DAGRunID: "child-1", DAGName: "child", Params: `TOKEN="very\"secret" REGION="eu"`, ParallelItem: `very"secret`},
 		{DAGRunID: "child-2", DAGName: "child", Params: `REGION="us"`, ParallelItem: "us"},
 	}
-	node := &ir.Node{SubRuns: children, SubRunsRepeated: children}
+	node := &ir.Node{SubRuns: children, SubRunsRepeated: children, ReplacedSubRuns: &ir.ReplacedSubRuns{SubRuns: children}}
 
 	maskNodeSecrets(masker, node)
 
@@ -77,6 +77,7 @@ func TestMaskNodeSecretsMasksChildParams(t *testing.T) {
 	}
 	assert.Equal(t, want, node.SubRuns)
 	assert.Equal(t, want, node.SubRunsRepeated)
+	assert.Equal(t, want, node.ReplacedSubRuns.SubRuns)
 	assert.Contains(t, children[0].Params, "secret")
 }
 

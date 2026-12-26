@@ -1542,6 +1542,7 @@ func (r *Runner) setupVariables(ctx context.Context, plan *Plan, node *Node) (co
 		return ctx, err
 	}
 	node.SetWorkingDir(env.WorkingDir)
+	env.setSubRunIteration(node)
 	if node.Step().RepeatPolicy.RepeatMode != "" {
 		env.Scope = env.Scope.WithEntry(
 			runenv.EnvKeyDAGRunStepRepeatIndex, strconv.Itoa(node.State().DoneCount), cmnvalue.EnvSourceStepEnv,

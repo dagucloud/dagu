@@ -15,6 +15,7 @@ function renderModal(onSubmit = vi.fn()) {
     <StatusUpdateModal
       visible
       step={step}
+      failureId="attempt.1"
       dismissModal={dismissModal}
       onSubmit={onSubmit}
     />
@@ -34,7 +35,37 @@ describe('StatusUpdateModal', () => {
     failed.focus();
     await userEvent.keyboard('{Enter}');
 
-    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(step, NodeStatus.Failed);
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      step,
+      NodeStatus.Failed,
+      undefined
+    );
+  });
+
+  // The step can fail again while the dialog is open.
+  it('offers only success in a running run, for the failure that it opened with', async () => {
+    const onSubmit = vi.fn();
+    const modal = (failureId: string) => (
+      <StatusUpdateModal
+        visible
+        running
+        step={step}
+        failureId={failureId}
+        dismissModal={vi.fn()}
+        onSubmit={onSubmit}
+      />
+    );
+    const { rerender } = render(modal('attempt.1'));
+    rerender(modal('attempt.2'));
+
+    expect(screen.queryByRole('button', { name: 'Failed' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Success' }));
+
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      step,
+      NodeStatus.Success,
+      'attempt.1'
+    );
   });
 
   it('opens with Success focused and moves the focus with the arrows', async () => {
@@ -47,7 +78,11 @@ describe('StatusUpdateModal', () => {
     expect(success).toHaveFocus();
     await userEvent.keyboard('{Enter}');
 
-    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(step, NodeStatus.Success);
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      step,
+      NodeStatus.Success,
+      undefined
+    );
   });
 
   it('sets no status when Enter closes the dialog', async () => {
@@ -74,11 +109,19 @@ describe('StatusUpdateModal', () => {
     await userEvent.click(failed);
     await userEvent.click(success);
     await userEvent.keyboard('{Enter}');
-    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(step, NodeStatus.Failed);
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith(
+      step,
+      NodeStatus.Failed,
+      undefined
+    );
 
     // A refused update leaves the dialog open for another try.
     await act(async () => settle());
     await userEvent.click(success);
-    expect(onSubmit).toHaveBeenLastCalledWith(step, NodeStatus.Success);
+    expect(onSubmit).toHaveBeenLastCalledWith(
+      step,
+      NodeStatus.Success,
+      undefined
+    );
   });
 });
