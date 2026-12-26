@@ -39,7 +39,7 @@ func init() {
 			Deliver:     copilotDeliver,
 		},
 		Agent: &Driver{
-			SystemDir:     "/etc/github-copilot",
+			SystemDir:     copilotSystemDir,
 			Build:         copilotCommand,
 			Read:          parseCopilotStream,
 			Watch:         copilotWatch,
@@ -113,6 +113,10 @@ func useCopilotConnection(a *Attempt, route Route) {
 func copilotProvider(route Route) []string {
 	return append([]string{"COPILOT_PROVIDER_BASE_URL=" + route.BaseURL}, copilotProviders[route.Protocol]...)
 }
+
+// copilotSystemDir is the folder of the managed settings of the system that
+// copilot reads on Linux.
+const copilotSystemDir = "/etc/github-copilot"
 
 // checkCopilotHost is the HostCheck of copilot: copilot ranks the managed
 // settings of the host above every other setting, and they can change the

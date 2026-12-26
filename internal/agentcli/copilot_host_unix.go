@@ -19,5 +19,5 @@ func copilotHostConfig() (string, error) {
 			"/Library/Managed Preferences/*/com.github.copilot.plist",
 		})
 	}
-	return firstHostConfig([]string{"/etc/github-copilot/managed-settings.json"})
+	return firstHostConfig([]string{copilotSystemDir + "/managed-settings.json"})
 }

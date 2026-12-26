@@ -53,7 +53,7 @@ func init() {
 			BridgeMissed:  bridgeUnreached,
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     streamCalls,
-			SystemDir:     "/etc/factory",
+			SystemDir:     droidSystemDir,
 		},
 		Sandbox: &Sandbox{
 			// droid exec reads but changes nothing without an option, and
@@ -219,6 +219,10 @@ const (
 // starts with DAGU_ would not reach the process of an agent step.
 var droidServerAuthEnv = map[string]string{BridgeServer: "TOOL_BRIDGE_AUTH", GatewayServer: "MCP_GATEWAY_AUTH"}
 
+// droidSystemDir is the folder of the settings of the system that droid
+// reads on Linux.
+const droidSystemDir = "/etc/factory"
+
 // droidHostConfigs returns the settings file of the system that droid reads
 // on this OS, the settings of an organization for each user of the host.
 // droid ranks them above the settings of the attempt, and no switch of the
@@ -228,7 +232,7 @@ func droidHostConfigs() []string {
 	case "darwin":
 		return []string{"/Library/Application Support/Factory/settings.json"}
 	case "linux":
-		return []string{"/etc/factory/settings.json"}
+		return []string{droidSystemDir + "/settings.json"}
 	case "windows":
 		return []string{`C:\Program Files\Factory\settings.json`}
 	}
