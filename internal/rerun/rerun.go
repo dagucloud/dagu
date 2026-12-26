@@ -49,6 +49,8 @@ func (r Refusal) Error() string { return string(r) }
 const (
 	// ErrRetried reports a failure that is not the latest result of its step.
 	ErrRetried = Refusal("This failure was already retried.")
+	// ErrReplaced reports a child run that a push back replaced, or one below it.
+	ErrReplaced = Refusal("A push back replaced this child run with a new one, so its steps cannot change or run again.")
 
 	refusedNotFailed  = Refusal("Only a failed step can be retried while its run is running.")
 	refusedChildEnded = Refusal("The child run has ended, so its steps can be retried once the root run ends.")
@@ -216,6 +218,9 @@ func find(ctx context.Context, runs *persis.DAGRunRepository, mgr runtime.Manage
 // a handler.
 func findChild(ctx context.Context, runs *persis.DAGRunRepository, root persis.RetryPathRun, childRunID string) (chain, error) {
 	path, below, err := runs.ResolveRetryPathFromStatus(ctx, root.Status.DAGRun(), root.Status, childRunID)
+	if errors.Is(err, dagrun.ErrReplacedRun) {
+		return chain{}, ErrReplaced
+	}
 	if errors.Is(err, dagrun.ErrInvalidRetryPath) || errors.Is(err, dagrun.ErrRepeatingStepTarget) {
 		return chain{}, refusedNoPath
 	}

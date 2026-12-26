@@ -265,6 +265,13 @@ func TestApplyPushBackKeepsIterationsIncreasing(t *testing.T) {
 	for _, idx := range []int{1, 2, 3, 4} {
 		assert.Equal(t, 6, source.Nodes[idx].ApprovalIteration, source.Nodes[idx].Step.Name)
 	}
+
+	// An agent that runs a step again clears its iteration, but not that of its child runs.
+	rerun := pushBackStatus()
+	rerun.Nodes[1].ReplacedSubRuns = &ir.ReplacedSubRuns{Iteration: 2}
+	iteration, err = dagrun.ApplyPushBack(rerun, rerun.Nodes[3], dagrun.PushBack{TargetName: "implement"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, iteration)
 }
 
 // Build steps consume producer outputs through declared paths without

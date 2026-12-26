@@ -152,8 +152,8 @@ type PushBack struct {
 // directly or transitively, for another execution. Each reset step records the
 // push-back iteration, the feedback, the source step's push-back history, and
 // its own previous stdout and child runs, which new ones replace. The new
-// iteration exceeds the iteration of the source and of every reset step, and is
-// returned.
+// iteration exceeds the iteration of the source and of every reset step and its
+// child runs, and is returned.
 func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, error) {
 	rewound := rewoundNodes(status.Nodes, pb.TargetName)
 	if len(rewound) == 0 {
@@ -162,6 +162,9 @@ func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, 
 	iteration := source.ApprovalIteration
 	for _, node := range rewound {
 		iteration = max(iteration, node.ApprovalIteration)
+		if node.ReplacedSubRuns != nil {
+			iteration = max(iteration, node.ReplacedSubRuns.Iteration)
+		}
 	}
 	iteration++
 	inputs := FilterPushBackInputs(pb.AllowedInputs, pb.Inputs)

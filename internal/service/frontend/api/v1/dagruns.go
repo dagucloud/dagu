@@ -3175,6 +3175,8 @@ func retryDisabledError(err error) *Error {
 
 func retryPathRequestError(err error) error {
 	switch {
+	case errors.Is(err, dagrun.ErrReplacedRun):
+		return stepRetryError(rerun.ErrReplaced)
 	case errors.Is(err, dagrun.ErrInvalidRetryPath), errors.Is(err, dagrun.ErrRepeatingStepTarget):
 		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: err.Error()}
 	case errors.Is(err, dagrun.ErrRetryStepNotFound), errors.Is(err, dagrun.ErrDAGRunIDNotFound):

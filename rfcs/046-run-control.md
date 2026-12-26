@@ -486,7 +486,9 @@ Each step ships alone and removes the code that it replaces.
        is also refused for a build step.
      - A push back that resets a call starts its child runs over, as new runs,
        since a child run that continued would not see the feedback. The earlier
-       ones stay as history, and those that wait are aborted. A rerun of the call
+       ones stay as history. The path to them no longer resolves, so they take no
+       command, and those that wait are aborted as cleanup. A run that
+       `dag.enqueue` started is independent and goes on. A rerun of the call
        continues its child runs, as above.
      - A decision about a queued run waits for the run for up to seven seconds,
        and is then refused. It is never stored where a new attempt could miss it.

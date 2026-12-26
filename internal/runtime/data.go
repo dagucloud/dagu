@@ -968,12 +968,13 @@ func (d *Data) SetWorkingDir(workingDir string) {
 }
 
 // ClearState resets the step for another execution. It keeps what the
-// step's earlier attempts spent on models, which the run still spent.
+// step's earlier attempts spent on models, which the run still spent, and
+// the child runs that push-backs replaced.
 func (d *Data) ClearState(s ir.Step) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage}
+	d.inner.State = NodeState{ModelUsage: d.inner.State.ModelUsage, ReplacedSubRuns: d.inner.State.ReplacedSubRuns}
 
 	// Reset the state of the step
 	d.inner.Step = s

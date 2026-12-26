@@ -503,8 +503,9 @@ steps:
 }
 
 // A push back runs the whole child runs of the calls that it resets again, however the
-// calls are made and with the same feedback too, and stops the ones that wait. Between
-// two push backs, a retry goes on from the step of the child run that failed.
+// calls are made and with the same feedback too. The earlier ones that wait are stopped,
+// also below a call and a child run that failed, and nobody can decide them. Between two
+// push backs, a retry goes on from the step of the child run that failed.
 func TestPushBackRestartsChildRuns(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -545,6 +546,10 @@ steps:
     depends: draft
     action: dag.run
     with: {dag: restart-gated}
+  - id: mixed
+    depends: draft
+    action: dag.run
+    with: {dag: restart-mixed}
   - id: review
     depends: [single, group, nested, each, queued]
     run: "true"
@@ -557,10 +562,20 @@ steps:
     action: dag.run
     with: {dag: restart-item, params: ITEM=nested}
 ---
+name: restart-mixed
+steps:
+  - id: fan
+    action: dag.run
+    with: {dag: restart-gated}
+    parallel:
+      items: [CHECK=false, CHECK=true]
+---
 name: restart-gated
+params:
+  - CHECK: "true"
 steps:
   - id: gate
-    run: "true"
+    run: ${params.CHECK}
     approval: {}
 ---
 name: restart-item
@@ -580,6 +595,9 @@ steps:
 	run.awaitEnd(t, ir.Waiting)
 	dir.requireRan(t, once...)
 	_, first := run.read(t, "")
+	require.Equal(t, api.NodeStatus(ir.NodeFailed), first["mixed"].Status)
+	belowFailed := run.child(t, 1, "mixed", "fan")
+	run.awaitIn(t, belowFailed, ir.NodeWaiting, "gate")
 
 	dir.touch(t, "broken")
 	run.requireDecided(t, "", "review", "push-back", nil)
@@ -592,9 +610,18 @@ steps:
 		require.Len(t, *second[call].SubRuns, len(*first[call].SubRuns), call)
 		require.NotEqual(t, (*first[call].SubRuns)[0].DagRunId, (*second[call].SubRuns)[0].DagRunId, call)
 	}
-	run.awaitIn(t, (*first["gated"].SubRuns)[0].DagRunId, ir.NodeAborted, "gate")
+	for _, replaced := range []string{belowFailed, (*first["gated"].SubRuns)[0].DagRunId} {
+		code, body := run.decide(t, replaced, "gate", "approve", nil)
+		require.Equal(t, http.StatusConflict, code, body)
+		require.Contains(t, body, "A push back replaced this child run")
+		run.awaitIn(t, replaced, ir.NodeAborted, "gate")
+	}
 	run.requireDecided(t, run.child(t, 0, "gated"), "gate", "approve", nil)
 	run.awaitEnd(t, ir.Failed)
+	body := server.Client().Post(run.url()+"/retry", api.RetryDAGRunJSONRequestBody{
+		DagRunId: run.id, StepName: new("gate"), SubDAGRunId: &belowFailed,
+	}).ExpectStatus(http.StatusConflict).Send(t).Body
+	require.Contains(t, body, "A push back replaced this child run")
 
 	require.NoError(t, os.Remove(filepath.Join(string(dir), "broken")))
 	server.Client().Post(run.url()+"/retry", api.RetryDAGRunJSONRequestBody{DagRunId: run.id}).ExpectStatus(http.StatusOK).Send(t)
