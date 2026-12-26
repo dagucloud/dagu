@@ -129,6 +129,32 @@ func TestIPAccessPolicyTrustedProxy(t *testing.T) {
 	}
 }
 
+// Without trusted_proxies, the allowlist judges a proxy on the same host by
+// its own address: allowed_ips can admit that proxy alone, and a header that
+// a client sent through it does not pass the list.
+func TestIPAccessPolicyLoopbackProxy(t *testing.T) {
+	t.Parallel()
+
+	for allowed, want := range map[string]int{
+		"127.0.0.1":     http.StatusNoContent,
+		"198.51.100.25": http.StatusForbidden,
+	} {
+		policy, err := newIPAccessPolicy(config.IPAccessConfig{AllowedIPs: []string{allowed}}, nil)
+		require.NoError(t, err)
+		handler := policy.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("X-Forwarded-For", "198.51.100.25")
+		recorder := httptest.NewRecorder()
+
+		handler.ServeHTTP(recorder, req)
+
+		assert.Equal(t, want, recorder.Code, "allowed_ips %s", allowed)
+	}
+}
+
 func TestIPAccessPolicyIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
 	t.Parallel()
 

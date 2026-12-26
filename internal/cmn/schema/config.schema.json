@@ -336,7 +336,7 @@
         },
         "trusted_proxies": {
           "type": "array",
-          "description": "Proxy addresses and CIDR ranges permitted to supply forwarded client IP headers and proxy authentication identity headers. Empty trusts loopback peers alone.",
+          "description": "Proxy addresses and CIDR ranges permitted to supply forwarded client IP headers and proxy authentication identity headers. Empty trusts loopback peers alone, and allowed_ips then checks the direct peer.",
           "uniqueItems": true,
           "items": {
             "type": "string",

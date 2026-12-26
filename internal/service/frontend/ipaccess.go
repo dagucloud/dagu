@@ -89,8 +89,10 @@ func (p *ipAccessPolicy) middleware(next http.Handler) http.Handler {
 
 // admits reports whether the client of r may reach the server. A client of
 // the tunnel is judged by the address that the tunnel tells, never by a
-// header, and is refused when the tunnel cannot tell one. Without a list,
-// every client is admitted.
+// header, and is refused when the tunnel cannot tell one. Any other client is
+// judged by its peer, unless trustedProxies names the proxies that tell the
+// client: a loopback peer alone does not show that a proxy wrote the header.
+// Without a list, every client is admitted.
 func (p *ipAccessPolicy) admits(r *http.Request) bool {
 	if client, ok := auth.TunnelClient(r.Context()); ok {
 		allowed := p.tunnelIPs
@@ -102,8 +104,11 @@ func (p *ipAccessPolicy) admits(r *http.Request) bool {
 	if len(p.allowedIPs) == 0 {
 		return true
 	}
-	clientIP, err := p.clientIP(r)
-	return err == nil && prefixesContain(p.allowedIPs, clientIP)
+	client, err := parseRequestIP(r.RemoteAddr)
+	if len(p.trustedProxies) > 0 {
+		client, err = p.clientIP(r)
+	}
+	return err == nil && prefixesContain(p.allowedIPs, client)
 }
 
 // identifyClient carries the address of the client of each request in its
