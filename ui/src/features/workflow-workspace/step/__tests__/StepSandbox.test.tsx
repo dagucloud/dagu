@@ -21,6 +21,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
   useConfig: () => ({
     authMode: 'builtin',
     sandboxSupported: session.sandboxSupported,
+    permissions: { writeDags: true, runDags: true },
   }),
 }));
 vi.mock('@/contexts/NamespaceContext', () => ({

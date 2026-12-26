@@ -273,7 +273,7 @@ export function NewSandboxDialog({
               </Select>
             </div>
           )}
-          {(access === 'no-builtin-auth' || access === 'remote') && (
+          {access !== null && access !== 'open' && (
             <ShellCommand
               block={access}
               remoteNode={remoteNode}

@@ -720,7 +720,7 @@ commands of the same name:
 | See the pages | The right to see the DAGs of the namespace |
 | Stop | The right to run the DAGs of the namespace |
 | Delete | The role `admin` |
-| Make a sandbox, and open a terminal in one | The role `admin` and built-in authentication. No setting: `terminal.enabled` governs only the shell of the host of the server |
+| Make a sandbox, and open a terminal in one | The role `admin`, built-in authentication, and a server whose permissions `write_dags` and `run_dags` are on, as a shell runs commands where the steps of DAGs run. `terminal.enabled` governs only the shell of the host of the server |
 
 - The page Sandboxes shows the sandboxes of a namespace that no longer exists to
   a person who can see the DAGs of every namespace, marked apart from those of a
@@ -739,9 +739,9 @@ commands of the same name:
   the web terminal on sessions and its audit log apply. A stop and a deletion are
   in the audit log too.
 - Where the web terminal cannot open the shell, because the server has no
-  built-in authentication or the sandbox is on a remote node, the UI gives the
-  command of `dagu sandbox shell` that opens it on the host of the sandbox,
-  which it names.
+  built-in authentication or does not let people write and run DAGs, or the
+  sandbox is on a remote node, the UI says so and gives the command of
+  `dagu sandbox shell` that opens it on the host of the sandbox, which it names.
 - The page of a sandbox says when its terminal ends, and shows the state of the
   sandbox after a terminal opens, a stop, and a deletion. It does not poll.
 - The details of a `harness.run` step that failed in a named sandbox lead to the

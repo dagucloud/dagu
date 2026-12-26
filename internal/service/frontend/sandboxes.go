@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/terminal"
 )
@@ -63,5 +64,10 @@ func (srv *Server) sandboxShells() *terminal.SandboxShells {
 		}
 		return host, host.worker, nil
 	}
-	return &terminal.SandboxShells{Host: host, Namespace: srv.apiV1.SandboxNamespace}
+	permissions := srv.config.Server.Permissions
+	return &terminal.SandboxShells{
+		Allowed:   permissions[config.PermissionWriteDAGs] && permissions[config.PermissionRunDAGs],
+		Host:      host,
+		Namespace: srv.apiV1.SandboxNamespace,
+	}
 }

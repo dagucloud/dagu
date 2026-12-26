@@ -20,6 +20,10 @@ import (
 // SandboxShells lets a session run its shell in a named sandbox of a host
 // (Spec 117, "UI and REST API").
 type SandboxShells struct {
+	// Allowed is whether the server lets people write and run DAGs. A shell
+	// runs commands where the steps of DAGs run, as a DAG that a person
+	// writes and runs would.
+	Allowed bool
 	// Host returns the sandboxes of the host whose ID is id, or of the host
 	// of the server for "", with the worker that answers for it, "" for the
 	// host of the server.

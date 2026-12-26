@@ -92,6 +92,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errNoSandbox), errors.Is(err, errNoHostShell):
 		http.NotFound(w, r)
 		return
+	case errors.Is(err, errSandboxNotAllowed):
+		http.Error(w, "A terminal in a sandbox needs the permissions write_dags and run_dags of the server", http.StatusForbidden)
+		return
 	case errors.Is(err, errNoSandboxName):
 		http.Error(w, "Missing sandbox name", http.StatusBadRequest)
 		return
@@ -168,6 +171,9 @@ var (
 	// errNoSandbox is the error of a request that names a sandbox of a
 	// handler without sandboxes.
 	errNoSandbox = errors.New("the terminal runs no shell in a sandbox")
+	// errSandboxNotAllowed is the error of a request for a sandbox of a
+	// server that does not let people write and run DAGs.
+	errSandboxNotAllowed = errors.New("the server allows no shell in a sandbox")
 	// errNoSandboxName is the error of a request for a sandbox without a
 	// name, which never gets a shell of the host instead.
 	errNoSandboxName = errors.New("the sandbox has no name")
@@ -200,6 +206,9 @@ func (h *Handler) sandboxTarget(ctx context.Context, r *http.Request) (*sandboxT
 	}
 	if h.sandboxes == nil {
 		return nil, errNoSandbox
+	}
+	if !h.sandboxes.Allowed {
+		return nil, errSandboxNotAllowed
 	}
 	name := query.Get(sandboxParam)
 	if name == "" {

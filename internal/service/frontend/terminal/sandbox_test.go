@@ -287,6 +287,23 @@ func TestTerminal_HostShellSetting(t *testing.T) {
 	}
 }
 
+// A shell in a sandbox runs commands where DAG steps run, so a server that
+// lets nobody write or run DAGs opens none, also for an admin, and makes no
+// sandbox. The shell of the host has its own setting.
+func TestTerminal_SandboxNeedsDAGPermissions(t *testing.T) {
+	for _, off := range []config.Permission{config.PermissionWriteDAGs, config.PermissionRunDAGs} {
+		t.Run(string(off), func(t *testing.T) {
+			host := &shellHost{opened: make(chan string, 1), box: newShellBox()}
+			server, token := setupSandboxTerminalServer(t, host,
+				test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Permissions[off] = false }))
+
+			assert.Equal(t, http.StatusForbidden, refusedDialStatus(t, server, url.Values{"token": {token}, "sandbox": {"dev"}}))
+			assert.Empty(t, host.opened)
+			require.NoError(t, mustDialTerminalWith(t, server, url.Values{"token": {token}}).CloseNow())
+		})
+	}
+}
+
 // operatorToken returns the token of an operator that the admin of server,
 // whose token is admin, adds.
 func operatorToken(t *testing.T, server test.Server, admin string) string {
