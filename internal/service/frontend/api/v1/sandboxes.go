@@ -72,6 +72,9 @@ type ServerSandboxHost interface {
 	// Limits returns the limits that bound the sandboxes of the host
 	// together.
 	Limits() (owner.Limits, error)
+	// Defaults returns what a sandbox that Dagu makes on the host gets for
+	// a key that is left out.
+	Defaults() (owner.Defaults, error)
 }
 
 // sandboxesPath is the first segment of the paths of the sandbox endpoints.

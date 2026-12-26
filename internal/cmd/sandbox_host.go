@@ -50,6 +50,8 @@ func (sandboxHost) Unsupported() error { return owner.Unsupported() }
 
 func (h sandboxHost) Limits() (owner.Limits, error) { return h.host.Limits() }
 
+func (h sandboxHost) Defaults() (owner.Defaults, error) { return h.host.Defaults() }
+
 func (h sandboxHost) Settings(ctx context.Context) (owner.SettingsReport, error) {
 	return owner.ReportSettings(ctx, h.host, h.sources)
 }

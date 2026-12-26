@@ -63,6 +63,8 @@ func (h *shellHost) Check(context.Context) error   { return nil }
 func (h *shellHost) Unsupported() error            { return nil }
 func (h *shellHost) Limits() (owner.Limits, error) { return owner.Limits{}, nil }
 
+func (h *shellHost) Defaults() (owner.Defaults, error) { return owner.Defaults{}, nil }
+
 func (h *shellHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
 	return nil, nil
 }
