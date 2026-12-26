@@ -44,7 +44,7 @@ vi.mock('@/components/ui/error-modal', () => ({
   useErrorModal: () => ({ showError: vi.fn() }),
 }));
 
-function renderButtons({
+function buttons({
   remoteNode = 'local',
   identities,
   localIdentities,
@@ -60,7 +60,7 @@ function renderButtons({
       { name: 'load', errors: [], dag: { identities: localIdentities } },
     ],
   } as unknown as DAGPageData;
-  return render(
+  return (
     <MemoryRouter initialEntries={['/dags/etl']}>
       <RemoteNodeProvider remoteNode={remoteNode}>
         <WorkspaceDataContext.Provider
@@ -75,6 +75,9 @@ function renderButtons({
     </MemoryRouter>
   );
 }
+
+const renderButtons = (options?: Parameters<typeof buttons>[0]) =>
+  render(buttons(options));
 
 beforeEach(() => {
   mocks.canWrite = true;
@@ -153,6 +156,13 @@ describe('the rename dialog of a workflow with identities', () => {
   const { aws, azure } = ConnectionProviderName;
   const { dag, namespace } = ConnectionIdentityScope;
 
+  const listOf = (scope: ConnectionIdentityScope) => ({
+    connections: [
+      { name: 'other', provider: aws, identity: { scope: dag } },
+      { name: 'warehouse', provider: aws, identity: { scope } },
+    ],
+  });
+
   async function openRename() {
     await userEvent.click(screen.getByRole('button', { name: 'Rename' }));
     await screen.findByRole('dialog', { name: 'Rename workflow' });
@@ -161,14 +171,19 @@ describe('the rename dialog of a workflow with identities', () => {
 
   // Without a scope, that of azure is the namespace and that of others the DAG.
   it.each([
-    { name: 'the default of aws', identity: target(aws), warns: true },
-    { name: 'the default of azure', identity: target(azure), warns: false },
-    { name: 'dag', identity: target(azure, dag), warns: true },
-    { name: 'namespace', identity: target(aws, namespace), warns: false },
+    { name: 'the default of aws', identities: [target(aws)], warns: true },
+    { name: 'the default of azure', identities: [target(azure)], warns: false },
+    { name: 'dag', identities: [target(azure, dag)], warns: true },
+    { name: 'namespace', identities: [target(aws, namespace)], warns: false },
+    {
+      name: 'dag, besides a connection',
+      identities: [target(aws), warehouse],
+      warns: true,
+    },
   ])(
     'warns only if the sub names the file: scope $name',
-    async ({ identity, warns }) => {
-      renderButtons({ identities: [identity] });
+    async ({ identities, warns }) => {
+      renderButtons({ identities });
       await openRename();
       expect(warning() !== null).toBe(warns);
       expect(screen.getByRole('button', { name: 'Rename' })).toBeEnabled();
@@ -195,14 +210,7 @@ describe('the rename dialog of a workflow with identities', () => {
   ])(
     'reads the scope $scope of a connection once the dialog opens',
     async ({ scope, warns }) => {
-      mocks.connections = {
-        data: {
-          connections: [
-            { name: 'other', provider: aws, identity: { scope: dag } },
-            { name: 'warehouse', provider: aws, identity: { scope } },
-          ],
-        },
-      };
+      mocks.connections = { data: listOf(scope) };
       renderButtons({ identities: [warehouse] });
       expect(mocks.query).not.toHaveBeenCalled();
       await openRename();
@@ -213,8 +221,11 @@ describe('the rename dialog of a workflow with identities', () => {
     }
   );
 
-  it('warns if the connection cannot be read', async () => {
-    mocks.connections = { error: { message: 'no access' } };
+  it.each([
+    { name: 'without an earlier answer', data: undefined },
+    { name: 'after an answer of another scope', data: listOf(namespace) },
+  ])('warns if the read of the connections fails $name', async ({ data }) => {
+    mocks.connections = { data, error: { message: 'no access' } };
     renderButtons({ identities: [warehouse] });
     await openRename();
     expect(warning()).toBeInTheDocument();

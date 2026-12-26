@@ -55,10 +55,11 @@ export function RenameTrustNotice(): React.ReactElement | null {
       params: { query: { workspace, remoteNode } },
     })
   );
-  const read = data?.connections.filter(({ name }) => names.includes(name));
-  const unread = names.length > 0 && !read && (!local || !!error);
+  const used = data?.connections.filter(({ name }) => names.includes(name));
+  // After a failed read, an earlier answer may be out of date.
+  const unread = names.length > 0 && (!local || !!error);
 
-  if (!known && !unread && !read?.some(namesFile)) return null;
+  if (!known && !unread && !used?.some(namesFile)) return null;
   return (
     <p className="rounded-md bg-warning/10 p-2 text-xs">
       {ts(
