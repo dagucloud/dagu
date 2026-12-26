@@ -527,7 +527,7 @@ function SandboxSettings({
             cleared={undefined}
             emptyNote="The sandbox shares every folder of the working directory with the host."
             listLabel="Folders"
-            hint="Folders of the working directory that the sandbox keeps apart from the host, one per line."
+            hint="Folders that the sandbox keeps apart from the host, one per line: a name, such as node_modules, for each folder of that name in the working directory, or a path, such as ./build, for that folder only."
             separator={/\n/}
             locked={locked}
             issues={issuesOf('exclude')}

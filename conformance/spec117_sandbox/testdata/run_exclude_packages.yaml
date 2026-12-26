@@ -1,0 +1,8 @@
+type: chain
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+steps:
+  - id: install
+    run: |
+      for p in . packages/*; do touch "$p/node_modules/linux"; done
+      ls packages/*/node_modules/linux | wc -l
