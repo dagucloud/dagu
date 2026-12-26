@@ -24,6 +24,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
+	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
 	"github.com/dagucloud/dagu/v2/internal/runtime/workspacebundle"
@@ -741,7 +742,7 @@ func statusToRunStatus(status *ir.DAGRunStatus, runID string) *ir.RunStatus {
 		DAGRunID:           runID,
 		Params:             status.Params,
 		Outputs:            outputVariablesFromNodes(nodes),
-		OutputValues:       outputValuesFromNodes(nodes),
+		OutputValues:       outputValues(status, nodes),
 		Status:             status.Status,
 		PreconditionNotMet: preconditionNotMet(status),
 		Incomplete:         status.Status == ir.Aborted && status.Incomplete,
@@ -849,10 +850,11 @@ func outputVariablesFromNodes(nodes []*ir.Node) map[string]string {
 	return outputs
 }
 
-// outputValuesFromNodes merges every node's published outputs into the run's
-// outputs. A payload that is not an object, such as the array a parallel step
-// publishes, has no names to merge under and does not reach the parent run.
-func outputValuesFromNodes(nodes []*ir.Node) map[string]any {
+// outputValues merges the published outputs of nodes, those of the run of status
+// in run order, and the results that its DAG declares into the run's outputs. A
+// payload that is not an object, such as the array a parallel step publishes,
+// has no names to merge under and does not reach the parent run.
+func outputValues(status *ir.DAGRunStatus, nodes []*ir.Node) map[string]any {
 	outputs := make(map[string]any)
 	for _, node := range nodes {
 		if node == nil || node.OutputsValue == nil {
@@ -864,6 +866,7 @@ func outputValuesFromNodes(nodes []*ir.Node) map[string]any {
 		}
 		maps.Copy(outputs, values)
 	}
+	runtime.SetResults(outputs, status)
 	if len(outputs) == 0 {
 		return nil
 	}

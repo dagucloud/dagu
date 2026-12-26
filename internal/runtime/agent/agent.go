@@ -1811,12 +1811,6 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		slog.String("finished-at", finishedStatus.FinishedAt),
 	)
 
-	// Collect and write step outputs BEFORE finalizing status (per spec)
-	if dagOutputs := a.buildOutputs(ctx, finishedStatus.Status); dagOutputs != nil {
-		if err := attempt.RecordOutputs(ctx, dagOutputs); err != nil {
-			logger.Error(ctx, "Failed to write outputs", tag.Error(err))
-		}
-	}
 	if err := attempt.SnapshotWorkDir(context.WithoutCancel(ctx), a.workDir); err != nil {
 		snapshotErr := fmt.Errorf("snapshot DAG-run work directory: %w", err)
 		if finishedStatus.Status.IsSuccess() {
@@ -1824,6 +1818,13 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 		}
 		finishedStatus.Error = appendDAGRunError(finishedStatus.Error, snapshotErr)
 		lastErr = errors.Join(lastErr, snapshotErr)
+	}
+	// Collect and write step outputs BEFORE finalizing status (per spec). The
+	// outcome is settled here, and only a successful run has results.
+	if dagOutputs := a.buildOutputs(ctx, &finishedStatus); dagOutputs != nil {
+		if err := attempt.RecordOutputs(ctx, dagOutputs); err != nil {
+			logger.Error(ctx, "Failed to write outputs", tag.Error(err))
+		}
 	}
 
 	// The errors added since Status masked it are masked too.
@@ -1984,17 +1985,16 @@ func errorString(err error) string {
 	return err.Error()
 }
 
-// collectOutputs gathers published and string-form step outputs into outputs.json.
-// It iterates through nodes in execution order and collects output values.
-// Last value wins for key conflicts.
-func (a *Agent) collectOutputs(ctx context.Context) map[string]string {
+// collectOutputs gathers the outputs of the run of status for outputs.json, as
+// runtime.RunOutputs states.
+func (a *Agent) collectOutputs(ctx context.Context, status *ir.DAGRunStatus) map[string]string {
 	// Steps and lifecycle handlers both publish to the run's outputs.
 	nodes := a.runner.NodesInRunOrder(a.plan)
 	data := make([]runtime.NodeData, 0, len(nodes))
 	for _, node := range nodes {
 		data = append(data, node.NodeData())
 	}
-	outputs := runtime.RunOutputs(data)
+	outputs := runtime.RunOutputs(data, status)
 
 	// Warn if total size exceeds 1MB
 	if len(outputs) > 0 {
@@ -2015,8 +2015,8 @@ func (a *Agent) collectOutputs(ctx context.Context) map[string]string {
 
 // buildOutputs creates the full DAGRunOutputs structure with metadata.
 // Returns nil if no outputs were collected.
-func (a *Agent) buildOutputs(ctx context.Context, finalStatus ir.Status) *ir.DAGRunOutputs {
-	outputs := a.collectOutputs(ctx)
+func (a *Agent) buildOutputs(ctx context.Context, status *ir.DAGRunStatus) *ir.DAGRunOutputs {
+	outputs := a.collectOutputs(ctx, status)
 
 	if len(outputs) == 0 {
 		return nil
@@ -2056,7 +2056,7 @@ func (a *Agent) buildOutputs(ctx context.Context, finalStatus ir.Status) *ir.DAG
 			DAGName:     a.dag.Name,
 			DAGRunID:    a.dagRunID,
 			AttemptID:   a.dagRunAttemptID,
-			Status:      finalStatus.String(),
+			Status:      status.Status.String(),
 			CompletedAt: stringutil.FormatTime(time.Now()),
 			Params:      paramsJSON,
 		},

@@ -806,6 +806,63 @@ steps:
 	})
 }
 
+// The results that a child's DAG declares reach the parent and the outputs that
+// the coordinator records of the child, whether the child runs in the process of
+// its parent on a worker, which leaves the coordinator no definition of its DAG, or
+// is dispatched to a worker of its own.
+func TestSubDAG_ResultsOnWorker(t *testing.T) {
+	parallelUnlessWindows(t)
+
+	for name, childSelector := range map[string]string{
+		"InParentProcess": "",
+		"Dispatched":      "worker_selector:\n  type: test-worker\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTestFixture(t, `
+worker_selector:
+  type: test-worker
+steps:
+  - id: child
+    action: dag.run
+    with:
+      dag: counted
+  - id: use
+    depends: child
+    run: echo '${child.outputs.total}'
+    output: SEEN
+
+---
+name: counted
+`+childSelector+`outputs:
+  total: ${count.outputs.orders}
+steps:
+  - id: count
+    run: printf 'orders=12\n' >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: orders
+`, withLabels(map[string]string{"type": "test-worker"}), withWorkerCount(2))
+			defer f.cleanup()
+
+			require.NoError(t, f.start())
+			f.startScheduler(30 * time.Second)
+			status := f.waitForStatus(ir.Succeeded, 30*time.Second)
+
+			use := requireNodeByID(t, status, "use")
+			require.NotNil(t, use.OutputValue)
+			require.Equal(t, "12", *use.OutputValue)
+
+			child := requireNodeByID(t, status, "child")
+			require.Len(t, child.SubRuns, 1)
+			attempt, err := f.coord.DAGRunRepository.FindSubAttempt(f.coord.Context, status.DAGRun(), child.SubRuns[0].DAGRunID)
+			require.NoError(t, err)
+			outputs, err := attempt.ReadOutputs(f.coord.Context)
+			require.NoError(t, err)
+			require.NotNil(t, outputs)
+			require.Equal(t, map[string]string{"total": "12"}, outputs.Outputs)
+		})
+	}
+}
+
 func TestSubDAG_PassEnvDistributed(t *testing.T) {
 	parallelUnlessWindows(t)
 
