@@ -675,17 +675,21 @@ func checkExclude(entry string) error {
 }
 
 // bindExcluded mounts, at each entry of exclude below dir, which must be a
-// folder, the folder that the sandbox keeps for it below root. dir is a path
-// below the folder base, and root one below the root folder. It changes the
-// mount namespace of the calling thread only.
+// folder, the folder that the sandbox keeps for it below root. It leaves out
+// an entry that is gone: the host found or made each as the command
+// started, and a program of the host or of another step can have removed
+// one since. dir is a path below the folder base, and root one below the
+// root folder. It changes the mount namespace of the calling thread only.
 func bindExcluded(base int, root, dir string, exclude []string) error {
 	for _, entry := range exclude {
 		p := path.Join(dir, entry)
 		target, _, err := walkDir(base, p, false)
-		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+		switch {
+		case errors.Is(err, unix.ENOENT):
+			continue
+		case errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR):
 			return fmt.Errorf("the excluded path %s is a file or a symbolic link", p)
-		}
-		if err != nil {
+		case err != nil:
 			return err
 		}
 		source, err := openDir(keptAt(root, p), true)

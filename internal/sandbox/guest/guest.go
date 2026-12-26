@@ -136,9 +136,10 @@ type Cmd struct {
 	// paths. The command and its processes alone see them, until it ends.
 	Shares []Share
 	// Exclude are folders of Dir, as relative paths, at which the command
-	// sees a folder that the sandbox keeps for Dir, instead of the shared
-	// one (Spec 117, "Excluded Folders"). Each must be a folder of a share
-	// before Start, which fails otherwise.
+	// sees the folder that the sandbox keeps for that path, instead of the
+	// shared one (Spec 117, "Excluded Folders"). Each must lie in a share.
+	// Start fails at one that is a file or a symbolic link, and leaves out
+	// one that is gone.
 	Exclude []string
 	// Services are the ports of 127.0.0.1 of the host at which Dagu serves
 	// the command. The programs of the sandbox reach each at the same port of
