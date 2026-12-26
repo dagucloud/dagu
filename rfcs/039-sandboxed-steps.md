@@ -742,8 +742,9 @@ refused destinations, and the limits that it reached. Around an agent step, the 
 leaves nothing to look up:
 
 - **Before a run**, it says which agent has no connection, key, or sign-in on the
-  host of the run, with the buttons to sign in and to choose a connection. It does
-  not stop the run, since it cannot tell whether a sign-in still works.
+  host of the run, where the server can tell, as for a run on its own host, with
+  the buttons to sign in and to choose a connection. It does not stop the run,
+  since it cannot tell whether a sign-in still works.
 - **A new agent step** starts in a sandbox named after its workflow, where a host
   can run one. On the host, a CLI that asks before it acts skips each such action,
   so a first agent step does little there. The editor writes the field in the
