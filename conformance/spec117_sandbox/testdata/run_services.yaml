@@ -6,14 +6,18 @@ params:
   - MCP_URL: ""
 env:
   - PATH: ${STUBS}:/usr/local/bin:/usr/bin:/bin
+  - ANTHROPIC_API_KEY: a-key-of-the-step
+  - OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://127.0.0.1:1/v1/logs
 steps:
   - id: connection
     action: harness.run
-    with: { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Fix the tests. }
-  - id: own_sign_in
-    action: harness.run
     with:
       provider: claude
+      connection: anthropic-main
+      model: claude-sonnet-4-6
       prompt: Fix the tests.
-      mcp_servers:
+      mcp_servers: &servers
         - { name: docs, url: "${MCP_URL}", unattended: [search] }
+  - id: own_sign_in
+    action: harness.run
+    with: { provider: claude, prompt: Fix the tests., mcp_servers: *servers }

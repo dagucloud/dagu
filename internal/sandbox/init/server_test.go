@@ -124,8 +124,6 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, "err\n", stderr.String())
 }
 
-// TestInput sends more input than the window of input, to a command that
-// takes it slowly.
 // TestServices checks that a program reaches a service of its command at the
 // port of the host on 127.0.0.1, only while the command runs, and that a port
 // that is taken in the sandbox fails the start.
@@ -162,15 +160,12 @@ func TestServices(t *testing.T) {
 
 	require.NoError(t, stdin.Close())
 	require.NoError(t, cmd.Wait())
-	require.Eventually(t, func() bool {
-		late, err := net.Dial("tcp4", address)
-		if err == nil {
-			_ = late.Close()
-		}
-		return err != nil
-	}, 5*time.Second, 10*time.Millisecond, "the port is open after the command ended")
+	_, err = net.Dial("tcp4", address)
+	require.ErrorIs(t, err, syscall.ECONNREFUSED)
 }
 
+// TestInput sends more input than the window of input, to a command that
+// takes it slowly.
 func TestInput(t *testing.T) {
 	input := make([]byte, 4*wire.StdinWindow+5)
 	_, _ = rand.Read(input)

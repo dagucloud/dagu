@@ -19,7 +19,9 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
+	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis/file"
+	filedagrun "github.com/dagucloud/dagu/v2/internal/persis/file/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/secret"
 )
 
@@ -28,16 +30,16 @@ const modelKey = "sk-ant-conformance-sandbox-key"
 
 // servicesStub is a CLI of the provider claude that uses what Dagu serves its
 // attempt: the relay of its model connection, or the receiver of its token
-// usage and the MCP servers of its --mcp-config file.
+// usage, and the MCP servers of its --mcp-config file.
 const servicesStub = `#!/bin/sh
 post() { wget -q -T 10 -O - --header "Content-Type: application/json" "$@"; }
 if [ -n "$ANTHROPIC_BASE_URL" ]; then
 	touch "$CLAUDE_CONFIG_DIR/state" && echo "the config folder is writable"
 	echo "key: $ANTHROPIC_API_KEY"
 	post --header "x-api-key: $ANTHROPIC_API_KEY" --post-data '{"model":"claude-sonnet-4-6","max_tokens":1,"messages":[]}' "$ANTHROPIC_BASE_URL/v1/messages"
-	exit
+else
+	post --post-data '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":"api_request","attributes":[{"key":"model","value":{"stringValue":"claude-sonnet-4-6"}},{"key":"input_tokens","value":{"intValue":"3"}},{"key":"output_tokens","value":{"intValue":"4"}}]}]}]}]}' "$OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"
 fi
-echo "usage: $(post --post-data '{}' "$OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")"
 config=$(printf '%s\n' "$*" | sed -n 's/.*--mcp-config \([^ ]*\).*/\1/p')
 url=$(sed 's/.*"url":"\([^"]*\)".*/\1/' "$config")
 auth=$(sed 's/.*"Authorization":"\([^"]*\)".*/\1/' "$config")
@@ -46,8 +48,9 @@ post --header "Authorization: $auth" --header "Accept: application/json, text/ev
 `
 
 // An agent in a sandbox whose network lists nothing reaches its model through
-// its connection, whose key stays on the host, the MCP servers of its step,
-// and the receiver of its token usage.
+// its connection, whose key stays on the host, and the MCP servers of its
+// step, and the run records its token usage, also on the CLI's own sign-in. The
+// variables that point the CLI at Dagu win over those of the step.
 func TestSandboxServices(t *testing.T) {
 	t.Parallel()
 
@@ -55,7 +58,7 @@ func TestSandboxServices(t *testing.T) {
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		keys <- r.Header.Get("X-Api-Key")
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":1,"output_tokens":1}}`)
+		_, _ = io.WriteString(w, `{"type":"message","content":[{"type":"text","text":"done"}],"usage":{"input_tokens":1,"output_tokens":2}}`)
 	}))
 	t.Cleanup(model.Close)
 	mcp := sdk.NewServer(&sdk.Implementation{Name: "docs", Version: "1"}, nil)
@@ -75,19 +78,42 @@ func TestSandboxServices(t *testing.T) {
 	require.Contains(t, connected.Stdout, "the config folder is writable\n")
 	require.Contains(t, connected.Stdout, `"text":"done"`)
 	require.NotContains(t, connected.Stdout, modelKey)
+	require.Contains(t, connected.Stdout, `"name":"docs__search"`)
 	require.Equal(t, modelKey, <-keys)
+	require.Contains(t, steps["own_sign_in"].Stdout, `"name":"docs__search"`)
 
-	signedIn := steps["own_sign_in"]
-	require.Contains(t, signedIn.Stdout, "usage: {}\n")
-	require.Contains(t, signedIn.Stdout, `"name":"docs__search"`)
+	usage := h.modelUsage(t)
+	require.Equal(t, []ir.ModelUsage{{Provider: "custom", Model: "claude-sonnet-4-6", Calls: 1, InputTokens: 1, OutputTokens: 2}}, usage["connection"])
+	require.Equal(t, []ir.ModelUsage{{Provider: "claude", Model: "claude-sonnet-4-6", Calls: 1, InputTokens: 3, OutputTokens: 4}}, usage["own_sign_in"])
+}
+
+// modelUsage returns what each step of the one run in the data directory of h
+// used of its models.
+func (h sandboxHost) modelUsage(t *testing.T) map[string][]ir.ModelUsage {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(h.dataDir(), "dag-runs", "*", "dag-runs", "*", "*", "*", "*", "*", "status.jsonl"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	status, err := filedagrun.ParseStatusFile(files[0])
+	require.NoError(t, err)
+	usage := map[string][]ir.ModelUsage{}
+	for _, node := range status.Nodes {
+		require.NotNil(t, node.ModelUsage, node.Step.Name)
+		usage[node.Step.Name] = node.ModelUsage.Models
+	}
+	return usage
+}
+
+// dataDir returns the data directory of h.
+func (h sandboxHost) dataDir() string {
+	return filepath.Join(strings.TrimPrefix(h.env[0], "DAGU_HOME="), "data")
 }
 
 // connectModel stores the model connection name, whose provider answers at
 // baseURL, in the data directory of h.
 func (h sandboxHost) connectModel(t *testing.T, name, baseURL string) {
 	t.Helper()
-	home := strings.TrimPrefix(h.env[0], "DAGU_HOME=")
-	cfg := &config.Config{Paths: config.PathsConfig{DataDir: filepath.Join(home, "data")}}
+	cfg := &config.Config{Paths: config.PathsConfig{DataDir: h.dataDir()}}
 	store, err := file.NewServerStores(cfg).ConnectionStore()
 	require.NoError(t, err)
 	endpoints := map[connection.Protocol]connection.ModelEndpoint{

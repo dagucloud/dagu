@@ -210,6 +210,10 @@ func TestServiceStream(t *testing.T) {
 	s := &session{services: []int{port}}
 	s.ctx, s.end = context.WithCancel(context.Background())
 	o.sessions[s] = struct{}{}
+	_, err = dial()
+	require.ErrorIs(t, err, wire.ErrUnreachable, "the command that named the port did not start")
+
+	s.starting = true
 	stream, err := dial()
 	require.NoError(t, err)
 	_, err = stream.Write([]byte("hello"))

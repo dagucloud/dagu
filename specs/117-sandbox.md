@@ -478,12 +478,14 @@ of the connection and the credentials of the servers stay on the host.
   ports are not destinations of `network`: they work with an empty list, and
   `sandbox.deny_network` does not refuse them. If a program of the sandbox uses
   such a port already, the step fails and names the port.
-- For the connection and the servers, the CLI sends a secret of its attempt. A step
-  that uses the same sandbox at the same time can read the secret, since the
-  programs of a sandbox all run as root. A step that must not use the connection
-  or the servers of another needs a sandbox of its own.
-- A configuration of the host that Spec 093 does not allow beside a connection does
-  not matter, since the CLI in the sandbox does not read it.
+- Each takes only a secret of its attempt. The programs of a sandbox all run as
+  root, so another one can read the secret while the CLI runs, such as one of
+  another step, or one that an earlier step left. A step that must not use the
+  connection or the servers of another needs a sandbox of its own.
+- Spec 093 does not allow a connection while the host has a configuration that can
+  change what the CLI does. The CLI in the sandbox does not read that one, so Dagu
+  does not look for it. It does not look for one in the sandbox either, where the
+  image and earlier steps decide what is there.
 
 `fallback` entries run in the same sandbox. These steps cannot have a sandbox:
 

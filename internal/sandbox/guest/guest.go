@@ -51,6 +51,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -122,7 +123,8 @@ type Cmd struct {
 	// Args are the command and its arguments. The sandbox looks the command
 	// up in the PATH of Env when it has no slash.
 	Args []string
-	// Env is the whole environment of the command.
+	// Env is the whole environment of the command. Of several entries for
+	// one name, only the last applies, as for exec.Cmd.
 	Env []string
 	// Dir is the absolute path of the working directory in the sandbox.
 	Dir string
@@ -194,6 +196,23 @@ func Command(ctx context.Context, conn io.ReadWriteCloser, name string, arg ...s
 	}
 }
 
+// lastEntries returns the entries of env without those that a later entry for
+// the same name replaces. Programs disagree about which of two entries they
+// read.
+func lastEntries(env []string) []string {
+	entries := make([]string, 0, len(env))
+	seen := make(map[string]bool, len(env))
+	for _, entry := range slices.Backward(env) {
+		name, _, _ := strings.Cut(entry, "=")
+		if !seen[name] {
+			seen[name] = true
+			entries = append(entries, entry)
+		}
+	}
+	slices.Reverse(entries)
+	return entries
+}
+
 // Start starts the command and returns once it runs in the sandbox. A
 // command that does not start leaves nothing in the sandbox, and closes the
 // stream.
@@ -244,7 +263,7 @@ func (c *Cmd) start(ctx context.Context) error {
 	end := func() { _ = c.conn.Close() }
 	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
-		Args: c.Args, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Services: c.Services, Terminal: c.Terminal,
+		Args: c.Args, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Services: c.Services, Terminal: c.Terminal,
 	})
 	var m wire.Message
 	if err == nil {
@@ -288,7 +307,7 @@ func (c *Cmd) LookUp(names ...string) ([]string, error) {
 		return nil, context.Cause(c.ctx)
 	}
 	stop := context.AfterFunc(c.ctx, func() { _ = c.conn.Close() })
-	err := c.messages.Write(wire.LookUp{Names: names, Env: c.Env, Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude})
+	err := c.messages.Write(wire.LookUp{Names: names, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude})
 	var m wire.Message
 	if err == nil {
 		m, err = wire.NewClientReader(c.conn).Read()

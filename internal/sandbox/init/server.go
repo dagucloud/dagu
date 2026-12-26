@@ -210,6 +210,7 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	if sess.view != nil {
 		s.shares.leave(sess.view)
 	}
+	services.close()
 	s.listeners.remove(listener)
 	notes.Wait()
 	if sess.limits != nil {

@@ -87,7 +87,7 @@ func (o *owner) commandOf(port int) context.Context {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for s := range o.sessions {
-		if slices.Contains(s.services, port) {
+		if s.starting && slices.Contains(s.services, port) {
 			return s.ctx
 		}
 	}

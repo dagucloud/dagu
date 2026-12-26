@@ -656,27 +656,11 @@ func stepVariables(scope *cmnvalue.EnvScope) map[string]string {
 // image, then those that the DAG gives the step, built-in ones included, and
 // then IS_SANDBOX. A variable replaces the one of the same name before it.
 func commandEnv(imageEnv []string, stepEnv map[string]string) []string {
-	// A program that reads a variable takes its first entry, so each name
-	// has one.
-	var env []string
-	index := map[string]int{}
-	set := func(name, value string) {
-		if i, ok := index[name]; ok {
-			env[i] = name + "=" + value
-			return
-		}
-		index[name] = len(env)
-		env = append(env, name+"="+value)
-	}
-	for _, v := range imageEnv {
-		name, value, _ := strings.Cut(v, "=")
-		set(name, value)
-	}
+	env := slices.Clone(imageEnv)
 	for _, name := range slices.Sorted(maps.Keys(stepEnv)) {
-		set(name, stepEnv[name])
+		env = append(env, name+"="+stepEnv[name])
 	}
-	set(owner.SandboxVariable, "1")
-	return env
+	return append(env, owner.SandboxVariable+"=1")
 }
 
 // sharesOf returns what every command of the step sees of the host (Spec

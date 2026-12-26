@@ -297,16 +297,18 @@ func codexTelemetryArgs(endpoint string) []string {
 }
 
 // codexRequestUsage reads the event sse_event of the kind
-// response.completed, which codex exports for each model request.
+// response.completed with token counts, which codex exports for each model
+// request. It exports another one of that kind without them, for the end of
+// the stream.
 func codexRequestUsage(event TelemetryEvent) (ir.ModelUsage, bool) {
-	if event.Name != "codex.sse_event" || event.Attrs["event.kind"] != "response.completed" {
+	if event.Name != "codex.sse_event" || event.Attrs["event.kind"] != "response.completed" || event.Attrs["input_token_count"] == "" {
 		return ir.ModelUsage{}, false
 	}
 	return ir.ModelUsage{
 		Model: event.Attrs["model"], Calls: 1,
-		InputTokens: event.Int("input_token_count"), CachedInputTokens: event.Int("cached_token_count"),
-		CacheWriteTokens: event.Int("cache_write_token_count"),
-		OutputTokens:     event.Int("output_token_count"), ReasoningTokens: event.Int("reasoning_token_count"),
+		InputTokens: event.Tokens("input_token_count"), CachedInputTokens: event.Tokens("cached_token_count"),
+		CacheWriteTokens: event.Tokens("cache_write_token_count"),
+		OutputTokens:     event.Tokens("output_token_count"), ReasoningTokens: event.Tokens("reasoning_token_count"),
 	}, true
 }
 

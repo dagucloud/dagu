@@ -52,8 +52,11 @@ type session struct {
 	memory, disk int64
 	// releases end the shares of the command.
 	releases []func()
-	// services are the ports of this host at which Dagu serves the command.
+	// services are the ports of this host at which Dagu serves the command,
+	// from its start on, which starting tells. The mu of the owner guards
+	// starting.
 	services []int
+	starting bool
 	// ctx is done once the session ended, which end does.
 	ctx context.Context
 	end context.CancelFunc
@@ -153,6 +156,9 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 	if _, err := in.Peek(1); err != nil {
 		return
 	}
+	o.mu.Lock()
+	s.starting = true
+	o.mu.Unlock()
 	var stream net.Conn
 	var timeout <-chan time.Time
 	if saving == nil {

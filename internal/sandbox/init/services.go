@@ -41,7 +41,8 @@ func listenServices(dial func(wire.Kind) (net.Conn, error), ports []int) (*servi
 	return s, nil
 }
 
-// close closes the ports. The host ends the connections that are open.
+// close closes the ports, if they are open. The host ends the connections
+// that are open.
 func (s *services) close() {
 	for _, l := range s.listeners {
 		_ = l.Close()
