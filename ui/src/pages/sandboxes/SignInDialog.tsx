@@ -22,17 +22,19 @@ import { type SignInTarget, useSignIns } from './useSignIns';
  * sandbox of its own once the dialog opens; where the terminal cannot open,
  * the dialog gives the command to run on the host, which names the
  * namespace as that host knows it. When the sign-in ends, the dialog reads
- * the sign-ins again and says whether the CLI is signed in. retry tells
- * that a step waits for the sign-in, which the person retries then.
+ * the sign-ins again and says whether the CLI is signed in, which onClose
+ * gets. retry tells that a step waits for the sign-in: 'manual' when the
+ * person retries it then, and 'onClose' when the caller opens its retry
+ * once the dialog closes signed in.
  */
 export function SignInDialog({
   target,
-  retry = false,
+  retry,
   onClose,
 }: {
   target: SignInTarget;
-  retry?: boolean;
-  onClose: () => void;
+  retry?: 'manual' | 'onClose';
+  onClose: (signedIn: boolean) => void;
 }): React.ReactElement {
   const { ts } = useI18n();
   const access = useShellAccess(target.remoteNode, target.namespace);
@@ -90,7 +92,7 @@ export function SignInDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(next) => !next && onClose()}>
+    <Dialog open onOpenChange={(next) => !next && onClose(!!signedIn)}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>{ts('Sign in {cli}', { cli: target.cli })}</DialogTitle>
@@ -124,14 +126,19 @@ export function SignInDialog({
           {body}
           {signedIn !== undefined && (
             <p role="status" className={signedIn ? '' : 'text-destructive'}>
-              {signedIn
-                ? retry
+              {!signedIn
+                ? ts('{cli} has no sign-in yet.', { cli: target.cli })
+                : retry === 'onClose'
                   ? ts(
-                      '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.',
+                      '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.',
                       { cli: target.cli }
                     )
-                  : ts('{cli} is signed in.', { cli: target.cli })
-                : ts('{cli} has no sign-in yet.', { cli: target.cli })}
+                  : retry === 'manual'
+                    ? ts(
+                        '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.',
+                        { cli: target.cli }
+                      )
+                    : ts('{cli} is signed in.', { cli: target.cli })}
             </p>
           )}
         </div>
