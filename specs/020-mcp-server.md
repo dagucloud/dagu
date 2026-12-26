@@ -111,7 +111,7 @@ The `uri` leads to the details of the run. The agent can read them next, to find
 | `dagu_read` | Reads DAGs, runs, logs, Wiki pages, skills, connections and more | No | [021](021-mcp-read-tool.md) |
 | `dagu_watch` | Waits until a run or a DAG changes | No | [113](113-mcp-watch-tool.md) |
 | `dagu_change` | Creates, edits, renames and deletes DAGs, Wiki pages and skills | Yes | [022](022-mcp-change-tool.md) |
-| `dagu_execute` | Starts, stops and retries runs, answers steps that wait for a person, and does a few tasks on the server, such as an upgrade | Yes | [036](036-mcp-execute-tool.md) |
+| `dagu_execute` | Starts, stops and retries runs, answers steps that wait for a person, holds steps, sets their status, and does a few tasks on the server, such as an upgrade | Yes | [036](036-mcp-execute-tool.md) |
 | `dagu_sync` | Publishes, pulls and discards changes with Git | Yes | [115](115-mcp-sync-tool.md) |
 
 Every client sees all five tools. The rights of the caller decide which calls succeed.

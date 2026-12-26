@@ -47,7 +47,7 @@ func (a *API) UpdateLicenseRemoteAccess(ctx context.Context, request api.UpdateL
 	case body.Level != nil && previous.LevelConfigured:
 		return nil, configuredError("cloud.remote_access in the configuration sets the remote access level.")
 	case body.Approvals != nil && previous.ApprovalsConfigured:
-		return nil, configuredError("cloud.remote_approvals in the configuration sets whether remote calls may decide waiting steps.")
+		return nil, configuredError("cloud.remote_approvals in the configuration sets whether remote calls may decide waiting steps, release held steps, and set the status of a step.")
 	}
 
 	var level *config.RemoteAccessLevel

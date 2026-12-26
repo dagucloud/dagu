@@ -1,7 +1,8 @@
 # Spec 036: MCP Execute Tool
 
-`dagu_execute` is the MCP tool with which an AI client acts on Dagu. It starts, stops and retries runs, and
-answers steps that wait for a person. It also does a few actions on the server itself, such as an upgrade.
+`dagu_execute` is the MCP tool with which an AI client acts on Dagu. It starts, stops and retries runs, answers
+steps that wait for a person, holds steps, and sets their status. It also does a few actions on the server
+itself, such as an upgrade.
 
 ## Scope
 
@@ -88,6 +89,9 @@ details of each step, and `references`:
 | `push_back` | Sends a step or a human task back, with feedback, to be done again. |
 | `send_message` | Sends a message to a chat step. |
 | `end_chat` | Ends the chat of a chat step. |
+| `hold` | Keeps a step from starting. |
+| `release` | Lets a held step start. |
+| `set_status` | Gives a step a status by hand. |
 | `backfill` | Runs a DAG for past times of its schedule. |
 | `backfill_resume` | Runs the unfinished part of a backfill again. |
 | `backfill_cancel` | Cancels a backfill. |
@@ -115,6 +119,8 @@ fails with `unauthorized` and changes nothing.
 | `reject` | `name`, `dagRunId`, `stepName` | `subDAGRunId`, `reason`, `attemptId`, `expectedIteration` |
 | `send_message` | `name`, `dagRunId`, `stepName`, `message` | `subDAGRunId`, `attemptId` |
 | `end_chat` | `name`, `dagRunId`, `stepName` | `subDAGRunId`, `attemptId` |
+| `hold`, `release` | `name`, `dagRunId`, `stepName` | `subDAGRunId` |
+| `set_status` | `name`, `dagRunId`, `stepName`, `status` | `subDAGRunId`, `outputs`, `failureId` |
 | `backfill` | `name` | `from`, `to`, `by`, `slots`, `rerun`, `params`, `profile`, `maxConcurrency`, `onFailure`, `dryRun`, `revision` |
 | `backfill_resume` | `name`, `backfillId` | `maxConcurrency`, `onFailure`, `dryRun`, `revision` |
 | `backfill_cancel` | `name`, `backfillId` | `stopRunning` |
@@ -122,7 +128,7 @@ fails with `unauthorized` and changes nothing.
 | `upgrade` | | |
 | `stop_sandbox`, `delete_sandbox` | `name` | `host` |
 
-The actions from `start` to `end_chat` act on one run. Each of them also takes:
+The actions from `start` to `set_status` act on one run. Each of them also takes:
 
 - `wait` and `waitTimeoutSeconds`, as in [Waiting for the result](#waiting-for-the-result)
 - `targetType`, as in [Target type](#target-type)
@@ -146,13 +152,13 @@ The actions from `start` to `end_chat` act on one run. Each of them also takes:
 | --- | --- |
 | `dag` | `start` and `enqueue` of a stored DAG |
 | `inline_spec` | `start` and `enqueue` with `spec` |
-| `run` | `retry`, `stop`, `approve`, `reject`, `push_back`, `send_message` and `end_chat` |
+| `run` | `retry`, `stop`, `approve`, `reject`, `push_back`, `send_message`, `end_chat`, `hold`, `release` and `set_status` |
 
 A value that does not fit the action, or the presence of `spec`, fails with `invalid_tool_input`.
 
 ## Result of an action on a run
 
-The actions from `start` to `end_chat` return these fields. A later section adds the fields of a single
+The actions from `start` to `set_status` return these fields. A later section adds the fields of a single
 action.
 
 | Field | When | Meaning |
@@ -511,6 +517,85 @@ turn. With `subDAGRunId`, the result is therefore about the child run:
 After any other chat action, these fields are about the root run, as after a
 [decision](#result-of-a-decision).
 
+## Holding a step
+
+`hold` keeps a step that has not started from starting, and `release` lets it start. The other steps go on.
+[Spec 118](118-step-hold.md) defines which steps can be held, and what the run does meanwhile.
+
+```json
+{
+  "action": "hold",
+  "name": "nightly-report",
+  "dagRunId": "06hT3kQmXz7LpWvR9sNd2B",
+  "stepName": "publish"
+}
+```
+
+`stepName` and `subDAGRunId` mean the same as for a [decision](#deciding-a-waiting-step), and the result has the
+[same fields](#result-of-a-decision). The run details show a held step with `hold`.
+
+Each action does what its [API request](118-step-hold.md#api) does, needs the same rights, and writes the same
+audit entry. A repeated call succeeds and changes nothing. These cases fail and change nothing:
+
+| Case | Code |
+| --- | --- |
+| The run, the child run or the step does not exist. | `resource_not_found` |
+| The step has started, or the run cannot take the action now. | `conflict` |
+| The release needs the scheduler, and none runs. | `resource_unavailable` |
+
+When a running run does not answer within a few seconds, the code is also `resource_unavailable`. The run can
+still take the action, so read the run before you try again.
+
+## Setting the status of a step
+
+`set_status` gives a step a status by hand. It is for a failed step whose work a person has done, or whose work is
+not needed:
+
+```json
+{
+  "action": "set_status",
+  "name": "nightly-report",
+  "dagRunId": "06hT3kQmXz7LpWvR9sNd2B",
+  "stepName": "load",
+  "status": "succeeded",
+  "outputs": {"count": "42"},
+  "failureId": "eb8606.1"
+}
+```
+
+| Parameter | Type | Meaning |
+| --- | --- | --- |
+| `stepName` | string | The step |
+| `subDAGRunId` | string | The ID of the child run that has the step. `name` and `dagRunId` still name the root run. |
+| `status` | string | `succeeded`, `partially_succeeded`, `skipped` or `failed` |
+| `failureId` | string | The failure to replace: the `failureId` of the step in the run details. It is required while the run is running. |
+| `outputs` | object | Only with `succeeded`: the values that the step would have published, by output name. Each value is a string, so write a number or a list as JSON text. |
+
+The action follows the rules of its [API request](013-step-run.md#setting-the-status-of-a-failed-step), needs the
+same rights, and writes the same audit entry. The result has the [same fields](#result-of-a-decision) as after a
+decision.
+
+- **In a running run,** only a failed step can change, and it cannot get `failed`. The steps that its failure
+  blocked then go on in the same attempt.
+- **In a run that has ended,** no later step starts by itself. When the run is still `failed` or `aborted`, the
+  text of the result says to retry it.
+- **Outputs that are read.** With `succeeded`, each output that a step, a handler or the root `outputs` reads needs
+  a value. The step has stored it, or `outputs` has it, also as an empty string.
+
+These cases fail and change nothing:
+
+| Case | Code |
+| --- | --- |
+| The run, the child run or the step does not exist. | `resource_not_found` |
+| The run is queued or waiting, or the step is a human task. | `invalid_tool_input` |
+| `outputs` has a value that is no string, or a name that the step cannot publish. | `invalid_tool_input` |
+| An output that is read has no value. `field` is `outputs`, and `details.outputs` lists these outputs. | `invalid_tool_input` |
+| `failureId` is outdated, or is missing while the run is running. | `conflict` |
+| The running run refuses the status. `message` gives the reason. | `conflict` |
+
+When a running run does not answer within a few seconds, the code is `resource_unavailable`. The run can still set
+the status, so read the run before you try again.
+
 ## Waiting for the result
 
 With `wait: true`, an action on a run returns only when there is something to tell. `waitTimeoutSeconds` is
@@ -697,8 +782,8 @@ Dagu Cloud can pass on the calls of a client to a server. Such a call has strict
 | Action | Rule | Code when it is broken |
 | --- | --- | --- |
 | `add_worker`, `upgrade`, `delete_sandbox` | Never allowed | `unauthorized` |
-| `approve`, `reject`, `push_back`, `send_message`, `end_chat` | The settings of the server must let calls from Dagu Cloud complete human tasks. This also covers approvals and chats. | `unauthorized` |
-| The same five actions | `attemptId` is required. | `invalid_tool_input` |
+| `approve`, `reject`, `push_back`, `send_message`, `end_chat`, `release`, `set_status` | The settings of the server must let calls from Dagu Cloud complete human tasks. This also covers the other actions of this row. | `unauthorized` |
+| `approve`, `reject`, `push_back`, `send_message`, `end_chat` | `attemptId` is required. | `invalid_tool_input` |
 
 ## Errors
 
@@ -741,5 +826,6 @@ A failed call returns an MCP tool result with `isError: true` and an error objec
 | --- | --- | --- |
 | `attemptId` | `attemptId` of the call is outdated. | The current attempt |
 | `stepStatus`, `stepStatusLabel` | The step to decide does not wait. | The number and the name of its status |
+| `outputs` | `set_status` lacks the value of an output that is read. | A list of these outputs, with the fields of [Spec 013](013-step-run.md#outputs-that-can-be-set) |
 | `plan` | `revision` of the call is outdated. | The new backfill plan |
 | `didYouMean` | The DAG to start or enqueue does not exist. | Up to three DAGs with a similar name |

@@ -255,6 +255,21 @@ func TestExecuteInputErrorsAreStructured(t *testing.T) {
 			arguments: map[string]any{"action": "start", "name": "etl", "spec": "steps: []", "scheduleTime": "latest"},
 			field:     "scheduleTime",
 		},
+		{
+			name:      "set_status requires a status it can set",
+			arguments: map[string]any{"action": "set_status", "name": "etl", "dagRunId": "run-1", "stepName": "load", "status": "running"},
+			field:     "status",
+		},
+		{
+			name:      "set_status refuses an output that is not a string",
+			arguments: map[string]any{"action": "set_status", "name": "etl", "dagRunId": "run-1", "stepName": "load", "status": "succeeded", "outputs": map[string]any{"url": nil}},
+			field:     "outputs",
+		},
+		{
+			name:      "hold requires stepName",
+			arguments: map[string]any{"action": "hold", "name": "etl", "dagRunId": "run-1"},
+			field:     "stepName",
+		},
 	}
 
 	for _, tt := range tests {
@@ -611,6 +626,75 @@ steps:
 	server.WaitForDAGRunStatus(t, name, runID, api.StatusPartialSuccess)
 	requireExecuteError(t, callExecute(t, session, args), "conflict", "")
 	require.Equal(t, attemptID, requireAttemptID(t, readRun(t, session, name, runID, "")))
+}
+
+// The work of a failed step is done by hand while the run is running: the step
+// gets a status and the output that a later step reads. Another step is on hold
+// until it is released.
+func TestExecuteSetStatusAndHold(t *testing.T) {
+	t.Parallel()
+	const name = "set_status_and_hold"
+	server := mcptest.NewServer(t)
+	finish := filepath.Join(t.TempDir(), "finish")
+	server.CreateDAG(t, name, fmt.Sprintf(`type: graph
+steps:
+  - id: build
+    run: exit 1
+  - id: deploy
+    action: outputs.write
+    with:
+      values:
+        result: deploy ${steps.build.outputs.url}
+    depends: [build]
+  - id: lint
+    run: %q
+  - id: announce
+    run: echo done
+    depends: [lint]
+outputs:
+  result: ${deploy.outputs.result}
+`, test.ForOS(
+		"while [ ! -f "+test.PosixQuote(finish)+" ]; do sleep 0.05; done",
+		"while (-not (Test-Path -LiteralPath "+test.PowerShellQuote(finish)+")) { Start-Sleep -Milliseconds 50 }",
+	)))
+	runID := server.StartDAG(t, name)
+	defer func() { _ = os.WriteFile(finish, nil, 0600) }()
+	session := server.Connect(t, "")
+	call := func(action, step string, more map[string]any) *mcpsdk.CallToolResult {
+		args := map[string]any{"action": action, "name": name, "dagRunId": runID, "stepName": step}
+		maps.Copy(args, more)
+		return callExecute(t, session, args)
+	}
+	stepStatus := func(step, status string) func() bool {
+		return func() bool { return readStep(t, readRun(t, session, name, runID, ""), step)["statusLabel"] == status }
+	}
+
+	require.Eventually(t, stepStatus("build", "failed"), 20*time.Second, 100*time.Millisecond)
+	held := call("hold", "announce", nil)
+	require.False(t, held.IsError, "%+v", held.StructuredContent)
+	require.Contains(t, readStep(t, readRun(t, session, name, runID, ""), "announce"), "hold")
+
+	done := map[string]any{"status": "succeeded", "failureId": readStep(t, readRun(t, session, name, runID, ""), "build")["failureId"]}
+	refused := call("set_status", "build", done)
+	requireExecuteError(t, refused, "invalid_tool_input", "outputs")
+	missing := mcptest.StructuredMap(t, refused)["details"].(map[string]any)["outputs"].([]any)
+	require.Len(t, missing, 1)
+	require.Equal(t, "url", missing[0].(map[string]any)["name"])
+	require.Equal(t, []any{"deploy"}, missing[0].(map[string]any)["readBy"])
+
+	done["outputs"] = map[string]any{"url": "https://example.com/pkg"}
+	set := call("set_status", "build", done)
+	require.False(t, set.IsError, "%+v", set.StructuredContent)
+	require.Eventually(t, stepStatus("deploy", "succeeded"), 20*time.Second, 100*time.Millisecond)
+
+	require.NoError(t, os.WriteFile(finish, nil, 0600))
+	server.WaitForDAGRunStatus(t, name, runID, api.StatusWaiting)
+	require.Equal(t, "on_hold", readStep(t, readRun(t, session, name, runID, ""), "announce")["statusLabel"])
+	released := call("release", "announce", map[string]any{"wait": true})
+	require.False(t, released.IsError, "%+v", released.StructuredContent)
+	output := mcptest.StructuredMap(t, released)
+	require.Equal(t, "succeeded", output["statusLabel"])
+	require.Equal(t, "deploy https://example.com/pkg", output["run"].(map[string]any)["outputs"].(map[string]any)["result"])
 }
 
 func TestExecuteNestedRetry(t *testing.T) {

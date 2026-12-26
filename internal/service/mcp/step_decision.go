@@ -41,20 +41,26 @@ func waitingStepMessage(input executeInput) string {
 	return "Dagu execute action completed. Step " + input.StepName + " was " + verb + "."
 }
 
+// allowRemoteApproval refuses a call from Dagu Cloud unless this server allows
+// remote approvals.
+func (svc *Service) allowRemoteApproval(ctx context.Context) error {
+	if svc.remote == nil || svc.remote.approvals(ctx) {
+		return nil
+	}
+	return &frontendapi.Error{
+		HTTPStatus: http.StatusForbidden,
+		Code:       daguapi.ErrorCodeForbidden,
+		Message:    "Completing human tasks, releasing held steps, and setting step status from Dagu Cloud are off on this server. A Dagu administrator turns them on in Settings.",
+	}
+}
+
 // allowRemoteDecision refuses a decision from Dagu Cloud unless this server
 // allows remote approvals, and one not tied to the attempt it was read from.
 func (svc *Service) allowRemoteDecision(ctx context.Context, input executeInput) error {
-	if svc.remote == nil {
-		return nil
+	if err := svc.allowRemoteApproval(ctx); err != nil {
+		return err
 	}
-	if !svc.remote.approvals(ctx) {
-		return &frontendapi.Error{
-			HTTPStatus: http.StatusForbidden,
-			Code:       daguapi.ErrorCodeForbidden,
-			Message:    "Completing human tasks from Dagu Cloud is off on this server. A Dagu administrator turns it on in Settings.",
-		}
-	}
-	if input.AttemptID == "" {
+	if svc.remote != nil && input.AttemptID == "" {
 		return executeInputError("The attemptId field is required for "+input.Action+" from Dagu Cloud.", executeFieldAttemptID)
 	}
 	return nil

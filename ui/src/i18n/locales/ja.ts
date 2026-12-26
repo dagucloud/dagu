@@ -3443,8 +3443,8 @@ export const baseJapanese = {
   'Remote MCP status unavailable': 'リモート MCP の状態を取得できません',
   Access: 'アクセス',
   Approvals: '承認',
-  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
-    'MCP 呼び出しで人間タスクを完了できるようにします。オペレーターまたは開発者のロールが必要です。',
+  'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.':
+    'MCP 呼び出しで、人間タスクの完了、ステップの保留の解除、ステップのステータスの変更をできるようにします。オペレーターまたは開発者のロールが必要です。',
   On: 'オン',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     'サーバー設定の cloud.remote_access と cloud.remote_approvals がこれらを指定しています。設定を変更して Dagu を再起動してください。',

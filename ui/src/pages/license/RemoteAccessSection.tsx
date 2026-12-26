@@ -115,6 +115,7 @@ export function RemoteAccessSection({
   }) => Promise<void>;
 }) {
   const { ts } = useI18n();
+  const approvalsNoteId = useId();
   const [choosing, setChoosing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -256,9 +257,9 @@ export function RemoteAccessSection({
               </Row>
               <Row label={ts('Human tasks')}>
                 <span className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-muted-foreground">
+                  <span id={approvalsNoteId} className="text-muted-foreground">
                     {ts(
-                      'Let MCP calls complete human tasks. Needs the Operator or Developer role.'
+                      'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.'
                     )}
                   </span>
                   {remoteAccess.approvalsConfigured ? (
@@ -271,6 +272,7 @@ export function RemoteAccessSection({
                       checked={remoteAccess.approvals}
                       disabled={saving}
                       aria-label={ts('Human tasks')}
+                      aria-describedby={approvalsNoteId}
                       onCheckedChange={(approvals) =>
                         void change({ approvals })
                       }

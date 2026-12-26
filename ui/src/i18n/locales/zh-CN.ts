@@ -3319,8 +3319,8 @@ export const baseChinese = {
   'Remote MCP status unavailable': '无法获取远程 MCP 状态',
   Access: '访问',
   Approvals: '审批',
-  'Let MCP calls complete human tasks. Needs the Operator or Developer role.':
-    '允许 MCP 调用完成人工任务。需要“操作员”或“开发者”角色。',
+  'Let MCP calls complete human tasks, release held steps, and set step status. Needs the Operator or Developer role.':
+    '允许 MCP 调用完成人工任务、放行已搁置的步骤以及更改步骤状态。需要“操作员”或“开发者”角色。',
   On: '开启',
   'cloud.remote_access and cloud.remote_approvals in the server configuration set these. Change them there and restart Dagu.':
     '服务器配置中的 cloud.remote_access 和 cloud.remote_approvals 设置了这些选项。请在配置中更改并重启 Dagu。',
