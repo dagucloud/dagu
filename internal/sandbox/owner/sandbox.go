@@ -136,11 +136,10 @@ type Sandbox struct {
 
 // Open returns the sandbox of a step once it runs with the settings of the
 // step and the host. It starts the owner of the sandbox if none runs. A
-// step that asks for other
-// settings than the sandbox has waits until the sandbox is idle, and later
-// steps with its current settings wait behind it. A step of another build
-// of dagu than the owner's waits until the sandbox is idle too, and then
-// for the owner to end.
+// step that asks for other settings than the sandbox has waits until the
+// sandbox is idle, and later steps with its current settings wait behind
+// it. A step of another build of dagu than the owner's waits until the
+// sandbox is idle too, and then for the owner to end.
 func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 	return open(ctx, host, req, false)
 }
