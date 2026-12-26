@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
@@ -165,14 +166,14 @@ func (s *setups) record(name string) error {
 	if err := unix.Syncfs(int(dir.Fd())); err != nil { //nolint:gosec // a descriptor fits in an int.
 		return fmt.Errorf("write the files of the sandbox to its disk: %w", err)
 	}
-	f, err := os.OpenFile(path.Join(s.dir, name), os.O_WRONLY|os.O_CREATE, 0o600)
+	f, err := os.OpenFile(path.Join(s.dir, name), os.O_WRONLY|os.O_CREATE, 0o600) //nolint:gosec // a file in the folder of the records.
 	if err != nil {
 		return err
 	}
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return dir.Sync()
+	return fileutil.SyncDir(s.dir)
 }
 
 // setupTurn is the turn of a setup that runs.
