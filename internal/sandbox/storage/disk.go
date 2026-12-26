@@ -327,7 +327,7 @@ func (s Space) Fit(ctx context.Context, u *Usage, keep digest.Digest) error {
 	return nil
 }
 
-// fullError is the error of fit when the space in use stays at or over
+// fullError is the error of Fit when the space in use stays at or over
 // max_disk with u, and keep is the image of the new sandbox.
 func (s Space) fullError(u *Usage, keep digest.Digest) *diskFullError {
 	e := &diskFullError{used: u.total, max: s.Limits.MaxDisk, newImage: keep != "" && u.needs[keep] == 0}
