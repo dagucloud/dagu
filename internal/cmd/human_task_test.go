@@ -33,6 +33,7 @@ func TestHumanTaskCommandStructure(t *testing.T) {
 	assert.Equal(t, commandScopeLocalOnly, scopeForCommand(complete.Name()))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskFlagInput))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskFlagInputsJSON))
+	assert.NotNil(t, complete.Flags().Lookup(humanTaskFlagExpectedIteration))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskRunIDFlag.name))
 	assert.NotNil(t, complete.Flags().Lookup(humanTaskStepFlag.name))
 

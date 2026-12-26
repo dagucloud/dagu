@@ -165,10 +165,12 @@ func (svc *Service) decideApproval(ctx context.Context, input executeInput) erro
 		if input.SubDAGRunID == "" {
 			resp, err = svc.apiIn(ctx).ApproveDAGRunStep(ctx, daguapi.ApproveDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, StepName: stepName, Body: body,
+				Params: daguapi.ApproveDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		} else {
 			resp, err = svc.apiIn(ctx).ApproveSubDAGRunStep(ctx, daguapi.ApproveSubDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, SubDAGRunId: input.SubDAGRunID, StepName: stepName, Body: body,
+				Params: daguapi.ApproveSubDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		}
 	case executeActionReject:
@@ -176,10 +178,12 @@ func (svc *Service) decideApproval(ctx context.Context, input executeInput) erro
 		if input.SubDAGRunID == "" {
 			resp, err = svc.apiIn(ctx).RejectDAGRunStep(ctx, daguapi.RejectDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, StepName: stepName, Body: body,
+				Params: daguapi.RejectDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		} else {
 			resp, err = svc.apiIn(ctx).RejectSubDAGRunStep(ctx, daguapi.RejectSubDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, SubDAGRunId: input.SubDAGRunID, StepName: stepName, Body: body,
+				Params: daguapi.RejectSubDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		}
 	case executeActionPushBack:
@@ -191,10 +195,12 @@ func (svc *Service) decideApproval(ctx context.Context, input executeInput) erro
 		if input.SubDAGRunID == "" {
 			resp, err = svc.apiIn(ctx).PushBackDAGRunStep(ctx, daguapi.PushBackDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, StepName: stepName, Body: body,
+				Params: daguapi.PushBackDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		} else {
 			resp, err = svc.apiIn(ctx).PushBackSubDAGRunStep(ctx, daguapi.PushBackSubDAGRunStepRequestObject{
 				Name: name, DagRunId: dagRunID, SubDAGRunId: input.SubDAGRunID, StepName: stepName, Body: body,
+				Params: daguapi.PushBackSubDAGRunStepParams{ExpectedIteration: input.ExpectedIteration},
 			})
 		}
 	}
@@ -242,10 +248,12 @@ func (svc *Service) decideHumanTask(ctx context.Context, input executeInput, ste
 	if input.Action == executeActionApprove {
 		resp, err = svc.apiIn(ctx).CompleteHumanTask(ctx, daguapi.CompleteHumanTaskRequestObject{
 			Name: input.Name, DagRunId: input.DAGRunID, StepId: stepID, Body: &body,
+			Params: daguapi.CompleteHumanTaskParams{ExpectedIteration: input.ExpectedIteration},
 		})
 	} else {
 		resp, err = svc.apiIn(ctx).PushBackHumanTask(ctx, daguapi.PushBackHumanTaskRequestObject{
 			Name: input.Name, DagRunId: input.DAGRunID, StepId: stepID, Body: &body,
+			Params: daguapi.PushBackHumanTaskParams{ExpectedIteration: input.ExpectedIteration},
 		})
 	}
 	if err != nil {

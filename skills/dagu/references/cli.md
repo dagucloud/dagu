@@ -142,6 +142,7 @@ Flags:
 - `--step` — Human task step ID; required and matched against `id`, not the display name
 - `--input` — Form input in `key=value` form; repeatable and coerced using the form schema
 - `--inputs-json` — Typed form input as one JSON object
+- `--expected-iteration` — Fail unless the task is at this push-back iteration; `0` before the first push-back
 
 `--input` and `--inputs-json` are mutually exclusive. Omit both for an acknowledgement-only task. The run can be running or waiting; one of an agent DAG must be waiting. A running run goes on with what the completion allows; a waiting one resumes automatically when a step can start or no other step is waiting, and otherwise keeps waiting. Human tasks cannot be used in sub-DAGs. A distributed run is re-queued, so its scheduler must be running. The command only supports the local context.
 

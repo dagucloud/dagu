@@ -801,6 +801,10 @@ export const baseGerman = {
   'Failed to approve step': 'Schritt konnte nicht freigegeben werden',
   'Failed to reject the run': 'Lauf konnte nicht abgelehnt werden',
   'Failed to retry step': 'Schritt konnte nicht wiederholt werden',
+  'Failed to complete the human task.':
+    'Benutzeraufgabe konnte nicht abgeschlossen werden.',
+  'Failed to push back the human task.':
+    'Benutzeraufgabe konnte nicht zurückgegeben werden.',
   'Failed to load DAG run details': 'Laufdetails konnten nicht geladen werden',
   'Failed to load DAG spec:': 'DAG-Definition konnte nicht geladen werden:',
   'Failed to load data': 'Daten konnten nicht geladen werden',

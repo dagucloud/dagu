@@ -2605,6 +2605,7 @@ Flags:
 - `--step` — Human task step ID; required and matched against `id`, not the display name
 - `--input` — Form input in `key=value` form; repeatable and coerced using the form schema
 - `--inputs-json` — Typed form input as one JSON object
+- `--expected-iteration` — Fail unless the task is at this push-back iteration; `0` before the first push-back
 
 `--input` and `--inputs-json` are mutually exclusive. Omit both for an acknowledgement-only task. The run can be running or waiting; one of an agent DAG must be waiting. A running run goes on with what the completion allows; a waiting one resumes automatically when a step can start or no other step is waiting, and otherwise keeps waiting. Human tasks cannot be used in sub-DAGs. A distributed run is re-queued, so its scheduler must be running. The command only supports the local context.
 
@@ -4394,7 +4395,7 @@ Setting `DAGU_HOME` or `DAGU_DAGS_DIR` only points a local CLI at the server's f
 | List or delete worker invites (admin; ask before deleting) | not supported | `GET /workers/invites`, `DELETE /workers/invites/{id}` | no |
 | Remove a worker that joined with an invite (admin; ask first) | not supported | `POST /workers/removals` `{"workerId": "<worker ID>", "certificateId": "<certificate ID>", "runs": "finish"}` (`runs`: `finish` or `stop`) | no |
 | List or manage API keys and service accounts (builtin auth; admin, or with namespaces on a namespace `manager` for accounts and own user keys scoped only to namespaces they manage; no management role answers 403; out-of-scope IDs answer 404 and lists omit them; ask before delete, disable, or expiry changes) | not supported | `GET`/`POST /api-keys` and `GET`/`PATCH`/`DELETE /api-keys/{keyId}` (every key the caller manages, both kinds), `GET`/`POST /service-accounts`, `GET`/`PATCH`/`DELETE /service-accounts/{id}`, `POST /service-accounts/{id}/keys`, `PATCH`/`DELETE /service-accounts/{id}/keys/{keyId}` | no |
-| Approve, reject, push back a waiting step | `dagu_execute` | where supported | not supported |
+| Approve, reject, push back a waiting step | `dagu_execute`, with `expectedIteration` from the `iteration` of the step's `approval` or `humanTask` | `POST …/steps/{step}/approve`, `reject`, or `push-back`, and `…/human-tasks/{id}/complete` or `push-back`, with `?expectedIteration=` from the step's `approvalIteration`, or `0` without one | not supported |
 | Read, answer, or end a waiting chat or `ask_user` step | `dagu_read` (`run`): the step's `chat` has `waitingFor` and its latest messages; then `dagu_execute` `send_message` or `end_chat` with the run's `attemptId` | `GET`/`POST /dag-runs/{name}/{id}/steps/{step}/messages` (`{"message": "..."}`), `POST …/end-chat`; sub-run steps under `/dag-runs/{name}/{id}/sub-dag-runs/{subId}/steps/{step}/` | not supported (`dagu chat` is local-only) |
 | Schedule | `schedule:` via `dagu_change` | edit the DAG spec | no separate command |
 

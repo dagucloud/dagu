@@ -220,7 +220,7 @@ describe('ApprovalTab', () => {
         {
           params: {
             path: { name: 'release', dagRunId: 'run-1', stepName: 'gate-a' },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: { inputs: { reason: 'checked' } },
         }
@@ -253,7 +253,7 @@ describe('ApprovalTab', () => {
         {
           params: {
             path: { name: 'release', dagRunId: 'run-1', stepName: 'gate-a' },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: { reason: 'not now' },
         }
@@ -283,7 +283,7 @@ describe('ApprovalTab', () => {
         {
           params: {
             path: { name: 'release', dagRunId: 'run-1', stepName: 'gate-b' },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 2 },
           },
           body: { inputs: { reason: 'flaky test fixed' } },
         }
@@ -323,7 +323,7 @@ describe('ApprovalTab', () => {
               stepName: 'gate-a',
               subDAGRunId: 'sub-1',
             },
-            query: { remoteNode: 'worker-a' },
+            query: { remoteNode: 'worker-a', expectedIteration: 0 },
           },
           body: { inputs: { reason: 'checked' } },
         }
@@ -333,8 +333,14 @@ describe('ApprovalTab', () => {
 
   it('keeps the dialog open and shows a refused approval', async () => {
     postMock.mockResolvedValue({ error: { message: 'not waiting' } });
+    const onChanged = vi.fn();
     render(
-      <ApprovalTab dagRun={approvalRun()} dagName="release" stepName="gate-a" />
+      <ApprovalTab
+        dagRun={approvalRun()}
+        dagName="release"
+        stepName="gate-a"
+        onChanged={onChanged}
+      />
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
@@ -345,7 +351,41 @@ describe('ApprovalTab', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Approve' }));
 
     expect(await within(dialog).findByText('not waiting')).toBeVisible();
+    // A refresh now could take the dialog and its error away.
+    expect(onChanged).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(onChanged).toHaveBeenCalledOnce();
   });
+
+  // A push back runs the step again while a dialog is open. What the person
+  // reviewed is the earlier result, so the server must refuse the decision.
+  it.each(['Approve', 'Retry', 'Reject'])(
+    'sends the reviewed iteration with %s after a push back',
+    async (action) => {
+      const run = (approvalIteration: number) =>
+        approvalRun({
+          nodes: [
+            approvalNode('gate-a', {
+              approvalIteration,
+              step: { name: 'gate-a', approval: {} },
+            }),
+          ],
+        });
+      const { rerender } = render(
+        <ApprovalTab dagRun={run(1)} dagName="release" />
+      );
+      fireEvent.click(screen.getByRole('button', { name: action }));
+      rerender(<ApprovalTab dagRun={run(2)} dagName="release" />);
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.click(within(dialog).getByRole('button', { name: action }));
+
+      await waitFor(() => expect(postMock).toHaveBeenCalledOnce());
+      expect(postMock.mock.calls[0]?.[1].params.query).toEqual({
+        remoteNode: 'worker-a',
+        expectedIteration: 1,
+      });
+    }
+  );
 });
 
 const BASE_ALL =

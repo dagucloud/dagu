@@ -149,6 +149,30 @@ func TestPushBackRejectsStaleExpectedIteration(t *testing.T) {
 	assert.Empty(t, fixture.queue.enqueued)
 }
 
+// A completion of an earlier review changes nothing. Once the task is completed,
+// repeating the request that completed it still succeeds.
+func TestCompleteRejectsStaleExpectedIteration(t *testing.T) {
+	fixture := newPushBackFixture(t)
+	fixture.node(t, "Review").ApprovalIteration = 1
+	before := mustStatusJSON(t, fixture.status)
+	request := CompleteRequest{
+		DAGName: fixture.dag.Name, DAGRunID: fixture.status.DAGRunID, StepID: "review",
+		Input: Input{Values: map[string]any{}}, ExpectedIteration: new(0),
+	}
+
+	_, err := fixture.service.Complete(t.Context(), request)
+	assert.Equal(t, ErrorConflict, KindOf(err))
+	assert.ErrorContains(t, err, `human task step "review" is at push-back iteration 1, not 0`)
+	assert.JSONEq(t, before, mustStatusJSON(t, fixture.status))
+
+	request.ExpectedIteration = new(1)
+	_, err = fixture.service.Complete(t.Context(), request)
+	require.NoError(t, err)
+	repeated, err := fixture.service.Complete(t.Context(), request)
+	require.NoError(t, err)
+	assert.True(t, repeated.AlreadyCompleted)
+}
+
 // A queued resume on a worker keeps the attempt, so the store can hold a later
 // review of the same attempt when the push-back of an earlier one gets there.
 func TestPushBackMeetsReopenedTask(t *testing.T) {

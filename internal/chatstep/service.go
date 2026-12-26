@@ -132,6 +132,9 @@ type Target struct {
 	Root        ir.DAGRunRef
 	SubDAGRunID string
 	Step        string
+	// Iteration, when set, is the push-back iteration that the caller of Decide
+	// reviewed. A decision about any other iteration is an ErrConflict.
+	Iteration *int
 }
 
 // Actor is the person who takes an action.

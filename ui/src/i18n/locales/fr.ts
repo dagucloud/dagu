@@ -808,6 +808,10 @@ export const baseFrench = {
   'Failed to approve step': 'Impossible d’approuver l’étape',
   'Failed to reject the run': 'Impossible de rejeter l’exécution',
   'Failed to retry step': 'Impossible de réessayer l’étape',
+  'Failed to complete the human task.':
+    'Impossible de terminer la tâche humaine.',
+  'Failed to push back the human task.':
+    'Impossible de renvoyer la tâche humaine.',
   'Failed to load DAG run details':
     'Impossible de charger les détails de l’exécution',
   'Failed to load DAG spec:':

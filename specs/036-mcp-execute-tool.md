@@ -66,6 +66,7 @@ Tool input is a JSON object. Fields outside this table fail with
 | `reason` | string | Optional for `reject`. | Reason recorded with the rejection. |
 | `message` | string | Required for `send_message`; otherwise forbidden. | The message to a waiting chat step, or the answer to its question. |
 | `attemptId` | string | Optional for `approve`, `reject`, `push_back`, `send_message`, and `end_chat`. | Attempt the action is based on. |
+| `expectedIteration` | integer | Optional for `approve`, `reject`, and `push_back`. | The `iteration` of the step, in the Spec 021 run detail, that the decision is about. |
 | `failureId` | string | Optional for `retry`. Requires `stepName`. | The failure to retry: the `failureId` of the step in the Spec 021 run detail. |
 | `bypassPreconditions` | boolean | Optional for `retry`. Requires `stepName`. | Skip the preconditions of the steps that the retry resets. |
 | `backfillId` | string | Required for `backfill_resume` and `backfill_cancel`. | Backfill identifier. |
@@ -96,7 +97,8 @@ Rules:
   valid only for `retry`, and so are `failureId` and `bypassPreconditions`;
   `stepName` and `subDAGRunId` are valid only for `retry`, `approve`, `reject`,
   `push_back`, `send_message`, and `end_chat`; `attemptId` is valid only for
-  those except `retry`; `message` is valid only for `send_message`;
+  those except `retry`; `expectedIteration` is valid only for `approve`,
+  `reject`, and `push_back`; `message` is valid only for `send_message`;
   `inputs` is valid only for `approve` and `push_back`; and `reason` is valid only for `reject`.
 - The backfill actions take only `action`, `name`, and their own fields above;
   `backfill` also takes `params` and `profile`. Any other field fails with
@@ -245,6 +247,10 @@ Rules:
   with `conflict`, changes nothing, and reports the current attempt as
   `details.attemptId`. A client passes the `attemptId` it read, so a decision
   based on a read of an earlier attempt is refused.
+- When `expectedIteration` is given and the step is at another push-back
+  iteration, the call fails with `conflict` and changes nothing. A push-back in
+  a running run keeps the attempt, so `attemptId` alone does not refuse a
+  decision about the result before it.
 - A step that is not waiting fails with `conflict`, changes nothing, and the
   message names the step's current status.
 - A decision requires the same authorization as the equivalent REST operation;
