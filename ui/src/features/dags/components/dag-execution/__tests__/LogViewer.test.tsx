@@ -30,8 +30,8 @@ const rootRun = {
   sourceFileName: 'etl-pipeline',
 } as DAGRunDetails;
 
-function renderViewer(props: Partial<React.ComponentProps<typeof LogViewer>>) {
-  return render(
+function viewer(props: Partial<React.ComponentProps<typeof LogViewer>>) {
+  return (
     <RemoteNodeProvider remoteNode="edge">
       <LogViewer
         isOpen
@@ -45,6 +45,10 @@ function renderViewer(props: Partial<React.ComponentProps<typeof LogViewer>>) {
       />
     </RemoteNodeProvider>
   );
+}
+
+function renderViewer(props: Partial<React.ComponentProps<typeof LogViewer>>) {
+  return render(viewer(props));
 }
 
 function openedURL(): URL {
@@ -82,6 +86,16 @@ describe('LogViewer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show stderr' }));
 
     expect(openedURL().searchParams.get('stream')).toBe('stderr');
+  });
+
+  it('forgets that stream when it opens another step', () => {
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    const view = renderViewer({});
+    fireEvent.click(screen.getByRole('button', { name: 'Show stderr' }));
+
+    view.rerender(viewer({ stepName: 'deploy' }));
+
+    expect(openedURL().searchParams.get('stream')).toBeNull();
   });
 
   it('addresses a sub-run log through its root run', () => {

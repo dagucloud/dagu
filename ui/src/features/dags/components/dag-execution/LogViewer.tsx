@@ -59,11 +59,12 @@ const LogViewer: React.FC<LogViewerProps> = ({
       : `Step log: ${stepTitle}`;
 
   const remoteNode = useRemoteNode();
-  // A step log can switch streams in place; the new-tab link follows it.
+  // A step log can switch streams in place; the new-tab link follows it until
+  // the viewer opens again.
   const [shownStream, setShownStream] = useState(stream);
   useEffect(() => {
     setShownStream(stream);
-  }, [stream]);
+  }, [stream, isOpen, dagRunId, stepName]);
   const sourceFile = dagRun?.sourceFileName || fileName;
   const subRun = isSubDAGRun(dagRun);
   const isStepLog = logType === 'step';
