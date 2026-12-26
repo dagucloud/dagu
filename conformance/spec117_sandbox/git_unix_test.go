@@ -17,13 +17,13 @@ import (
 )
 
 // Git works in a sandbox as on the host. Commits have the name and email
-// address of git on the host, below the system configuration of the image
-// and the configuration of the repository, and a step that sets
-// GIT_CONFIG_SYSTEM keeps its own. Two agents commit at once in the
-// worktrees that git.worktree.add made, whose repository the sandbox also
-// sees, and the log says so. A .git file that names a folder of the host,
-// and a gitdir file that a sandbox could write, share nothing, and the log
-// says why.
+// address of git on the host, below the system configuration and the
+// configuration of the repository, git config --system works as without
+// them, and a step that sets GIT_CONFIG_SYSTEM gets none. Two agents
+// commit at once in the worktrees that git.worktree.add made, whose
+// repository the sandbox also sees, and the log says so. A .git file that
+// names a folder of the host, and a gitdir file that a sandbox could write,
+// share nothing, and the log says why.
 func TestSandboxGit(t *testing.T) {
 	t.Parallel()
 
@@ -47,7 +47,7 @@ func TestSandboxGit(t *testing.T) {
 
 	steps := h.run(t, 0, "run_git.yaml", "SECRET="+secret, "FOLDER="+folder)
 
-	require.Equal(t, "Host Person <host@example.com>\nImage Person <host@example.com>\nRepository Person <host@example.com>\n",
+	require.Equal(t, "Host Person <host@example.com>\nSystem Person\nno system email\nSystem Person <host@example.com>\nRepository Person <host@example.com>\n",
 		steps["identity"].Stdout, steps["identity"].Stderr)
 	require.Equal(t, "none\n", steps["own_config"].Stdout)
 

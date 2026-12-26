@@ -370,22 +370,27 @@ func TestShare(t *testing.T) {
 	})
 }
 
-// A folder lies in a shared folder when it is one or is below one, also on
-// a path through a link of the host, and not when it is above one.
-func TestInShared(t *testing.T) {
+// The shared folder of a folder is the innermost shared folder that is it
+// or holds it, also on a path through a link of the host, and none when
+// only folders below it are shared.
+func TestSharedFolder(t *testing.T) {
 	folders, dir := shared(t)
-	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub"), 0o750))
+	inner := filepath.Join(dir, "a", "inner")
+	require.NoError(t, os.MkdirAll(filepath.Join(inner, "b"), 0o750))
+	share(t, folders, inner)
 	host := tempDir(t)
 	require.NoError(t, os.Symlink(dir, filepath.Join(host, "project")))
 
-	for path, want := range map[string]bool{
-		dir:                                   true,
-		filepath.Join(dir, "sub"):             true,
-		filepath.Join(host, "project", "sub"): true,
-		filepath.Dir(dir):                     false,
-		host:                                  false,
+	for path, want := range map[string]string{
+		dir:                                 dir,
+		filepath.Join(dir, "a"):             dir,
+		inner:                               inner,
+		filepath.Join(inner, "b"):           inner,
+		filepath.Join(host, "project", "a"): dir,
+		filepath.Dir(dir):                   "",
+		host:                                "",
 	} {
-		got, err := folders.InShared(path)
+		got, err := folders.SharedFolder(path)
 		require.NoError(t, err)
 		assert.Equal(t, want, got, path)
 	}
@@ -393,7 +398,7 @@ func TestInShared(t *testing.T) {
 	// A link that a program of a sandbox can have made is not followed.
 	link := filepath.Join(dir, "home")
 	require.NoError(t, os.Symlink(host, link))
-	_, err := folders.InShared(filepath.Join(link, "x"))
+	_, err := folders.SharedFolder(filepath.Join(link, "x"))
 	requireRefused(t, err, link, dir)
 }
 

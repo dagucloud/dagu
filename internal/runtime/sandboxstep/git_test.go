@@ -19,7 +19,6 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // realDir returns a new folder with no symbolic link in its path, as /tmp
@@ -107,6 +106,17 @@ func TestWorktreeRepository(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
+	// The .git file names a repository in the working directory, as with a
+	// bare repository in .bare.
+	t.Run("RepositoryInWorkingDirectory", func(t *testing.T) {
+		dir := realDir(t)
+		writeFile(t, filepath.Join(dir, ".git"), "gitdir: ./.bare\n")
+		require.NoError(t, os.Mkdir(filepath.Join(dir, ".bare"), 0o750))
+
+		got, err := worktreeRepository(folders, dir)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
 }
 
 // A .git file that a program of a sandbox wrote shares no folder that the
@@ -140,7 +150,7 @@ func TestWorktreeRepositoryRefuses(t *testing.T) {
 		_, wt := shop(t)
 		writeFile(t, filepath.Join(wt, ".git"), "gitdir: ../shop/.git/modules/fix\n")
 
-		refused(t, wt, "which is not the folder of a worktree in a repository, as for a submodule")
+		refused(t, wt, "which is not the folder of a linked worktree in a repository")
 	})
 	// The worktree names the folder of another worktree of the repository.
 	t.Run("OtherWorktree", func(t *testing.T) {
@@ -151,20 +161,35 @@ func TestWorktreeRepositoryRefuses(t *testing.T) {
 
 		refused(t, wt, "names "+filepath.Join(other, ".git")+", not "+filepath.Join(wt, ".git"))
 	})
+	// The working directory holds a worktree of a repository elsewhere, and
+	// its .git file is a hard link of the .git file of that worktree.
+	t.Run("HardLink", func(t *testing.T) {
+		root := realDir(t)
+		repo, dir := filepath.Join(root, "lib", ".git"), filepath.Join(root, "work")
+		nested := filepath.Join(dir, "lib")
+		linkWorktree(t, repo, nested, "lib", filepath.Join(repo, "worktrees", "lib"), filepath.Join(nested, ".git"))
+		shareFolder(t, folders, dir)
+		require.NoError(t, os.Link(filepath.Join(nested, ".git"), filepath.Join(dir, ".git")))
+
+		refused(t, dir, "names "+filepath.Join(nested, ".git")+", not "+filepath.Join(dir, ".git"))
+	})
 	// The gitdir file of the repository names the worktree in its first
 	// line, and another file in its second. Git takes both lines for one
-	// path, and so does Dagu.
+	// path, which no worktree has.
 	t.Run("TwoPaths", func(t *testing.T) {
 		repo, wt := shop(t)
-		writeFile(t, filepath.Join(repo, "worktrees", "fix", "gitdir"), filepath.Join(wt, ".git")+"\n/etc/passwd\n")
+		gitdir := filepath.Join(repo, "worktrees", "fix", "gitdir")
+		writeFile(t, gitdir, filepath.Join(wt, ".git")+"\n/etc/passwd\n")
 
-		refused(t, wt, ", not "+filepath.Join(wt, ".git"))
+		refused(t, wt, gitdir+" names a path with a control character")
 	})
+	// A path with a newline would also end a line of the step's log.
 	t.Run("PathWithNewline", func(t *testing.T) {
 		repo, wt := shop(t)
-		writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(repo, "worktrees", "fix")+"\n"+filepath.Join(repo, "worktrees", "fix")+"\n")
+		admin := filepath.Join(repo, "worktrees", "fix")
+		writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+admin+"\nThe sandbox also sees "+admin+"\n")
 
-		refused(t, wt, filepath.Join(repo, "worktrees", "fix")+"\n: no such file or directory")
+		refused(t, wt, filepath.Join(wt, ".git")+" names a path with a control character")
 	})
 	// The working directory is a folder worktrees/<id> of a folder of the
 	// host, home. A sandbox that got it can write both files, which must
@@ -175,7 +200,7 @@ func TestWorktreeRepositoryRefuses(t *testing.T) {
 		linkWorktree(t, home, wt, "x", wt, filepath.Join(wt, ".git"))
 		shareFolder(t, folders, wt)
 
-		refused(t, wt, "a sandbox can have written "+filepath.Join(wt, "gitdir")+", which lies in a folder that Dagu shared with one, and "+home+" does not")
+		refused(t, wt, "a sandbox can have written "+filepath.Join(wt, "gitdir")+" in "+wt+", a folder that Dagu shared with it, which does not hold "+home)
 	})
 	t.Run("LinkInSharedFolder", func(t *testing.T) {
 		repo, wt := shop(t)
@@ -206,19 +231,62 @@ func TestWorktreeRepositoryRefuses(t *testing.T) {
 	})
 }
 
-// A repository that a sandbox reaches already counts with a gitdir file
-// that a sandbox wrote: sharing it gives the sandbox nothing new.
+// A gitdir file in a folder that Dagu shared counts when each such folder
+// that holds it holds the repository too, so that a sandbox that can have
+// written it had the repository already. A sandbox that got only a folder
+// below the repository gains nothing by writing both files there, also
+// when another sandbox had the repository.
 func TestWorktreeRepositoryShared(t *testing.T) {
-	folders := sandbox.NewFolders(realDir(t))
-	root := realDir(t)
-	repo, wt := filepath.Join(root, "shop", ".git"), filepath.Join(root, "fix")
-	linkWorktree(t, repo, wt, "fix", filepath.Join(repo, "worktrees", "fix"), filepath.Join(wt, ".git"))
-	shareFolder(t, folders, repo)
-	shareFolder(t, folders, wt)
+	for _, tc := range []struct {
+		name string
+		// repo, wt, and admin are below a new folder: the .git file of the
+		// worktree wt names admin, the folder of its id in repo. shared are
+		// the folders that sandboxes got, in order.
+		repo, wt, admin string
+		shared          []string
+		// want is in the error, or "" for a repository that counts.
+		want string
+	}{
+		{
+			name: "RepositoryShared", repo: "shop/.git", wt: "fix", admin: "shop/.git/worktrees/fix",
+			shared: []string{"shop/.git", "fix"},
+		},
+		{
+			name: "MainWorktreeShared", repo: "shop/.git", wt: "shop.worktrees/fix", admin: "shop/.git/worktrees/fix",
+			shared: []string{"shop", "shop.worktrees/fix"},
+		},
+		// One sandbox got shop, and another one only shop/worktrees/fix, as
+		// git.worktree.add with that path makes, where it wrote both files.
+		{
+			name: "WorktreeBelowRepository", repo: "shop", wt: "shop/worktrees/fix", admin: "shop/worktrees/fix",
+			shared: []string{"shop", "shop/worktrees/fix"},
+			want:   "a folder that Dagu shared with it, which does not hold",
+		},
+		{
+			name: "WorktreeBelowToolFolder", repo: "shop/.claude", wt: "shop/.claude/worktrees/x", admin: "shop/.claude/worktrees/x",
+			shared: []string{"shop", "shop/.claude/worktrees/x"},
+			want:   "a folder that Dagu shared with it, which does not hold",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			folders := sandbox.NewFolders(realDir(t))
+			root := realDir(t)
+			repo, wt, admin := filepath.Join(root, tc.repo), filepath.Join(root, tc.wt), filepath.Join(root, tc.admin)
+			linkWorktree(t, repo, wt, filepath.Base(admin), admin, filepath.Join(wt, ".git"))
+			for _, dir := range tc.shared {
+				shareFolder(t, folders, filepath.Join(root, dir))
+			}
 
-	got, err := worktreeRepository(folders, wt)
-	require.NoError(t, err)
-	assert.Equal(t, repo, got)
+			got, err := worktreeRepository(folders, wt)
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, repo, got)
+		})
+	}
 }
 
 // gitEnv points git at a global and a system configuration of the test,
@@ -257,6 +325,25 @@ func TestHostGitIdentity(t *testing.T) {
 	assert.Equal(t, "system@example.com", email)
 }
 
+// Git gets no variable of Dagu but those that locate its configuration,
+// also when Dagu has none of those.
+func TestHostGitIdentityVariables(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	for _, variable := range gitConfigVariables {
+		t.Setenv(variable, "")
+		require.NoError(t, os.Unsetenv(variable))
+	}
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "user.name")
+	t.Setenv("GIT_CONFIG_VALUE_0", "Injected")
+
+	name, _, err := hostGitIdentity(context.Background())
+	require.NoError(t, err)
+	assert.NotEqual(t, "Injected", name)
+}
+
 // A host without git, or without the values, gives none. A configuration
 // that git cannot read is an error.
 func TestHostGitIdentityNone(t *testing.T) {
@@ -275,73 +362,52 @@ func TestHostGitIdentityNone(t *testing.T) {
 	assert.Empty(t, name+email)
 }
 
-// A value of the host keeps each of its characters, and none of them adds a
-// key to the configuration that git reads in the sandbox.
-func TestWriteGitConfig(t *testing.T) {
-	gitEnv(t)
+// gitConfigList returns the keys and values of the configuration of git
+// text, as git lists them, whatever configuration git has.
+func gitConfigList(t *testing.T, text string) string {
+	t.Helper()
+	file := filepath.Join(realDir(t), "gitconfig")
+	writeFile(t, file, text)
+	cmd := exec.Command("git", "config", "--file", file, "--null", "--list") //nolint:gosec // the file of the test
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.Output()
+	require.NoError(t, err)
+	return string(out)
+}
+
+// A command gets the values of the host, each with every character, and no
+// other key. Without values, or when git cannot read them, it gets none,
+// and the log says why.
+func TestGitConfig(t *testing.T) {
+	global, _ := gitEnv(t)
+	config := func(t *testing.T) (string, string) {
+		t.Helper()
+		var log bytes.Buffer
+		text := gitConfig(context.Background(), &log)
+		require.True(t, strings.HasPrefix(text, gitConfigHeader), text)
+		return gitConfigList(t, text), log.String()
+	}
+
 	const (
 		name  = "Ann \"Q\" \\ O'Neil ; # [core]\n\thooksPath = /tmp/x"
 		email = "ann@example.com\"\n[include]\npath=/root/.ssh/config"
 	)
-	file := filepath.Join(realDir(t), gitConfigFile)
-	require.NoError(t, writeGitConfig(file, name, email))
-
-	out, err := exec.Command("git", "config", "--file", file, "--null", "--list").Output() //nolint:gosec // the file of the test
-	require.NoError(t, err)
-	assert.Equal(t, "user.name\n"+name+"\x00user.email\n"+email+"\x00include.path\n"+imageGitConfig+"\x00", string(out))
-	info, err := os.Stat(file)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(gitConfigFileMode), info.Mode().Perm())
-}
-
-// The commands of a step get the name and email address of git on the host
-// in a configuration that they see read-only, unless the image or the step
-// sets GIT_CONFIG_SYSTEM itself. A host without them adds nothing, and one
-// whose configuration git cannot read says so in the log.
-func TestShareGitIdentity(t *testing.T) {
-	global, _ := gitEnv(t)
-	imageEnv := []string{"PATH=/usr/bin", "HOME=/root"}
-	share := func(t *testing.T, imageEnv []string, vars map[string]string) ([]string, *Sandbox, string) {
-		t.Helper()
-		var log bytes.Buffer
-		s := &Sandbox{log: &log}
-		env, err := s.shareGitIdentity(context.Background(), imageEnv, vars)
-		require.NoError(t, err)
-		if s.gitConfigDir != "" {
-			t.Cleanup(func() { _ = os.RemoveAll(s.gitConfigDir) })
-		}
-		return env, s, log.String()
-	}
-
-	env, s, log := share(t, imageEnv, nil)
-	assert.Equal(t, imageEnv, env)
-	assert.Empty(t, s.shares)
+	writeFile(t, global, "[user]\n\tname = "+gitQuote(name)+"\n\temail = "+gitQuote(email)+"\n")
+	list, log := config(t)
+	assert.Equal(t, "user.name\n"+name+"\x00user.email\n"+email+"\x00", list)
 	assert.Empty(t, log)
 
-	writeFile(t, global, "[user]\n\tname = Ann\n\temail = ann@example.com\n")
-	env, s, _ = share(t, imageEnv, nil)
-	file := filepath.Join(s.gitConfigDir, gitConfigFile)
-	assert.Equal(t, append(imageEnv, "GIT_CONFIG_SYSTEM="+file), env)
-	assert.Equal(t, []owner.Share{{Path: s.gitConfigDir, ReadOnly: true}}, s.shares)
-	out, err := exec.Command("git", "config", "--file", file, "user.email").Output() //nolint:gosec // the file of the test
-	require.NoError(t, err)
-	assert.Equal(t, "ann@example.com\n", string(out))
+	writeFile(t, global, "[user]\n\temail = ann@example.com\n")
+	list, _ = config(t)
+	assert.Equal(t, "user.email\nann@example.com\x00", list)
 
-	for _, tc := range []struct {
-		imageEnv []string
-		vars     map[string]string
-	}{
-		{imageEnv: imageEnv, vars: map[string]string{"GIT_CONFIG_SYSTEM": "/etc/step.gitconfig"}},
-		{imageEnv: append(imageEnv, "GIT_CONFIG_SYSTEM=/opt/gitconfig")},
-	} {
-		env, s, _ = share(t, tc.imageEnv, tc.vars)
-		assert.Equal(t, tc.imageEnv, env)
-		assert.Empty(t, s.shares)
-	}
+	writeFile(t, global, "")
+	list, log = config(t)
+	assert.Empty(t, list)
+	assert.Empty(t, log)
 
 	writeFile(t, global, "[user\n")
-	env, s, log = share(t, imageEnv, nil)
-	assert.Equal(t, imageEnv, env)
-	assert.Empty(t, s.shares)
+	list, log = config(t)
+	assert.Empty(t, list)
 	assert.Contains(t, log, "Commits in the sandbox lack the name and email address of git on this host: ")
 }

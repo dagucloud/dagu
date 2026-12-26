@@ -14,38 +14,26 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
-	"slices"
 	"strings"
 	"syscall"
+	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
-// Git works in a sandbox as on the host (Spec 117, "Git"). Commits get the
-// name and email address of git on the host from a file that
-// GIT_CONFIG_SYSTEM names, which git reads below every other configuration,
-// and which includes the system configuration of the image, so that its
-// values win. A linked worktree gets its repository, which must list the
-// worktree:
+// Git works in a sandbox as on the host (Spec 117, "Git"). Each command
+// gets the name and email address of git on the host in a configuration
+// that init of the sandbox ranks below every other one. A linked worktree
+// gets its repository, which must list the worktree:
 //
 //	<working directory>/.git            gitdir: <repository>/worktrees/<id>
 //	<repository>/worktrees/<id>/gitdir  <working directory>/.git
 
 const (
-	// gitConfigVariable names the system configuration of git, which git
-	// reads from 2.32 on.
-	gitConfigVariable = "GIT_CONFIG_SYSTEM"
-	// imageGitConfig is the system configuration of git in an image.
-	imageGitConfig = "/etc/gitconfig"
-	// gitConfigDirPattern names the folder of the file of the name and email
-	// address, which no other file shares.
-	gitConfigDirPattern = "dagu_git-*"
-	gitConfigFile       = "gitconfig"
-	// gitConfigDirMode and gitConfigFileMode let every user of a sandbox read
-	// the file, as git requires of a system configuration.
-	gitConfigDirMode  = 0o755
-	gitConfigFileMode = 0o644
+	// gitConfigHeader starts the configuration of git that a command gets,
+	// also one without values, which removes those that the sandbox had.
+	gitConfigHeader = "# The name and email address of git on the host, from Dagu (Spec 117, \"Git\").\n"
 	// maxGitFile bounds the .git file of a worktree and the gitdir file of
 	// its repository, as git bounds a .git file: four times PATH_MAX.
 	maxGitFile = 4 * 4096
@@ -57,7 +45,7 @@ const (
 
 // gitConfigVariables are the variables by which git finds the
 // configuration of the user and of the system.
-var gitConfigVariables = []string{"HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", gitConfigVariable, "GIT_CONFIG_NOSYSTEM"}
+var gitConfigVariables = []string{"HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"}
 
 // gitQuoter escapes the characters that would end a quoted value of git.
 var gitQuoter = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
@@ -76,44 +64,20 @@ func (s *Sandbox) shareRepository() {
 	}
 }
 
-// shareGitIdentity returns imageEnv, the variables of the image, with
-// GIT_CONFIG_SYSTEM, which names a file of the name and email address of
-// git on this host that the commands of the step see read-only. It adds
-// nothing when the host has neither, nor when the image or vars, the
-// variables of the step, set GIT_CONFIG_SYSTEM themselves. The log of the
-// step says why when git cannot read the configuration of the host.
-func (s *Sandbox) shareGitIdentity(ctx context.Context, imageEnv []string, vars map[string]string) ([]string, error) {
-	_, set := vars[gitConfigVariable]
-	if set || slices.ContainsFunc(imageEnv, func(v string) bool { return strings.HasPrefix(v, gitConfigVariable+"=") }) {
-		return imageEnv, nil
-	}
+// gitConfig returns the configuration of git that a command of a sandbox
+// gets: user.name and user.email of git on this host, each quoted, so that
+// none of its characters ends it. When git cannot read them, log says why,
+// and the configuration has neither.
+func gitConfig(ctx context.Context, log io.Writer) string {
 	name, email, err := hostGitIdentity(ctx)
 	if err != nil {
-		_, _ = fmt.Fprintf(s.log, "Commits in the sandbox lack the name and email address of git on this host: %v\n", err)
-		return imageEnv, nil
+		_, _ = fmt.Fprintf(log, "Commits in the sandbox lack the name and email address of git on this host: %v\n", err)
 	}
-	if name == "" && email == "" {
-		return imageEnv, nil
-	}
-	dir, err := os.MkdirTemp("", gitConfigDirPattern)
-	if err != nil {
-		return nil, fmt.Errorf("make the folder of the git configuration of the sandbox: %w", err)
-	}
-	s.gitConfigDir = dir
-	file := filepath.Join(dir, gitConfigFile)
-	if err := writeGitConfig(file, name, email); err != nil {
-		return nil, fmt.Errorf("write the git configuration of the sandbox: %w", err)
-	}
-	s.shares = append(s.shares, owner.Share{Path: dir, ReadOnly: true})
-	return append(imageEnv, gitConfigVariable+"="+file), nil
-}
-
-// writeGitConfig writes to file, a new file, a configuration of git with
-// name and email, which are not both empty, and then with the system
-// configuration of the image, whose values win. Each value is quoted, so
-// that none of its characters ends it.
-func writeGitConfig(file, name, email string) error {
 	var b strings.Builder
+	b.WriteString(gitConfigHeader)
+	if name == "" && email == "" {
+		return b.String()
+	}
 	b.WriteString("[user]\n")
 	if name != "" {
 		b.WriteString("\tname = " + gitQuote(name) + "\n")
@@ -121,12 +85,7 @@ func writeGitConfig(file, name, email string) error {
 	if email != "" {
 		b.WriteString("\temail = " + gitQuote(email) + "\n")
 	}
-	b.WriteString("[include]\n\tpath = " + gitQuote(imageGitConfig) + "\n")
-	if err := os.WriteFile(file, []byte(b.String()), gitConfigFileMode); err != nil {
-		return err
-	}
-	// The modes do not depend on the umask of Dagu.
-	return errors.Join(os.Chmod(file, gitConfigFileMode), os.Chmod(filepath.Dir(file), gitConfigDirMode))
+	return b.String()
 }
 
 func gitQuote(value string) string {
@@ -136,8 +95,8 @@ func gitQuote(value string) string {
 // hostGitIdentity returns user.name and user.email of git on this host, as
 // git reads them for the user that runs Dagu outside a repository: from the
 // configuration of the user and of the system alone, so that no working
-// directory, which a sandbox can change, has a say. A value that the host
-// lacks is "", and so are both on a host without git.
+// directory or variable of Dagu, which a sandbox can change, has a say. A
+// value that the host lacks is "", and so are both on a host without git.
 func hostGitIdentity(ctx context.Context) (name, email string, err error) {
 	git := lookGit(ctx)
 	if git == "" {
@@ -145,9 +104,11 @@ func hostGitIdentity(ctx context.Context) (name, email string, err error) {
 	}
 	cmd := exec.CommandContext(ctx, git, "config", "--null", "--get-regexp", `^user\.(name|email)$`) //nolint:gosec // the git of the host, with arguments of Dagu
 	cmd.Dir = "/"
-	for _, name := range gitConfigVariables {
-		if value, ok := os.LookupEnv(name); ok {
-			cmd.Env = append(cmd.Env, name+"="+value)
+	// A nil Env would pass on every variable of Dagu.
+	cmd.Env = make([]string, 0, len(gitConfigVariables))
+	for _, variable := range gitConfigVariables {
+		if value, ok := os.LookupEnv(variable); ok {
+			cmd.Env = append(cmd.Env, variable+"="+value)
 		}
 	}
 	var stderr bytes.Buffer
@@ -190,12 +151,13 @@ func lookGit(ctx context.Context) string {
 }
 
 // worktreeRepository returns the repository of the linked worktree that is
-// the folder dir, or "" when dir has no .git or a .git folder. The
-// repository counts only if it lists the worktree in a file that no sandbox
-// can have written, unless sandboxes reach the repository already. The path
-// of the repository is as the .git file names it, at which the sandbox
-// shares it, and is not followed through commondir. The error says why the
-// repository does not count, or why the .git of dir is no worktree.
+// the folder dir, or "" when dir has no .git, or holds its repository
+// itself. The repository counts only if it lists the worktree in a file
+// that no sandbox can have written without having had the repository. The
+// path of the repository is as the .git file names it, at which the
+// sandbox shares it, and is not followed through commondir. The error says
+// why the repository does not count, or why the .git of dir is no
+// worktree.
 func worktreeRepository(folders sandbox.Folders, dir string) (string, error) {
 	link := filepath.Join(dir, ".git")
 	file, err := folders.OpenFile(link, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -216,64 +178,62 @@ func worktreeRepository(folders sandbox.Folders, dir string) (string, error) {
 	case !info.Mode().IsRegular():
 		return "", fmt.Errorf("%s is neither a folder nor a file", link)
 	}
-	text, err := readGitFile(file)
+	named, err := readGitPath(file, "gitdir: ")
 	if err != nil {
 		return "", err
 	}
-	named, ok := strings.CutPrefix(text, "gitdir: ")
-	if !ok || named == "" {
-		return "", fmt.Errorf(`%s does not hold "gitdir: " and a path`, link)
-	}
 	admin := gitPath(dir, named)
-	repo := filepath.Dir(filepath.Dir(admin))
-	if filepath.Base(filepath.Dir(admin)) != "worktrees" {
-		return "", fmt.Errorf("%s names %s, which is not the folder of a worktree in a repository, as for a submodule", link, admin)
+	if isBelow(admin, dir) {
+		// The repository lies in the working directory, as one made with
+		// --separate-git-dir there.
+		return "", nil
 	}
+	if filepath.Base(filepath.Dir(admin)) != "worktrees" {
+		return "", fmt.Errorf("%s names %s, which is not the folder of a linked worktree in a repository", link, admin)
+	}
+	repo := filepath.Dir(filepath.Dir(admin))
 	backlink := filepath.Join(admin, "gitdir")
 	back, err := folders.OpenRegularFile(backlink)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = back.Close() }()
-	text, err = readGitFile(back)
+	text, err := readGitPath(back, "")
 	if err != nil {
 		return "", err
-	}
-	if text == "" {
-		return "", fmt.Errorf("%s names no path", backlink)
 	}
 	// A program of a sandbox can write only in a folder that Dagu shared
-	// with one, where the file counts for a repository that sandboxes reach
-	// already. The list is read after the file: Dagu adds a folder to it
-	// before a sandbox gets the folder.
-	forgeable, err := folders.InShared(admin)
+	// with that sandbox, and each such folder that holds the file must hold
+	// the repository too: then the innermost one holds it. The list is read
+	// after the file: Dagu adds a folder to it before a sandbox gets the
+	// folder.
+	writable, err := folders.SharedFolder(admin)
 	if err != nil {
 		return "", err
 	}
-	if forgeable {
-		reached, err := folders.InShared(repo)
-		if err != nil {
-			return "", err
-		}
-		if !reached {
-			return "", fmt.Errorf("a sandbox can have written %s, which lies in a folder that Dagu shared with one, and %s does not", backlink, repo)
-		}
+	reached, err := folders.SharedFolder(repo)
+	if err != nil {
+		return "", err
+	}
+	if writable != "" && writable != reached {
+		return "", fmt.Errorf("a sandbox can have written %s in %s, a folder that Dagu shared with it, which does not hold %s", backlink, writable, repo)
 	}
 	target := gitPath(admin, text)
-	same, err := sameFile(folders, target, info)
+	listed, err := isGitFileOf(folders, target, dir)
 	if err != nil {
 		return "", err
 	}
-	if !same {
+	if !listed {
 		return "", fmt.Errorf("%s names %s, not %s", backlink, target, link)
 	}
 	return repo, nil
 }
 
-// readGitFile returns what file, a file of git that names a path, holds,
-// without the ends of lines that git removes. It refuses a file of more
-// than maxGitFile bytes.
-func readGitFile(file *os.File) (string, error) {
+// readGitPath returns the path that file, a file of git, holds after
+// prefix, without the ends of lines that git removes. It refuses a file of
+// more than maxGitFile bytes, and a path with a control character, which no
+// worktree has, and which would end a line of the step's log.
+func readGitPath(file *os.File, prefix string) (string, error) {
 	data, err := io.ReadAll(io.LimitReader(file, maxGitFile+1))
 	if err != nil {
 		return "", err
@@ -281,7 +241,16 @@ func readGitFile(file *os.File) (string, error) {
 	if len(data) > maxGitFile {
 		return "", fmt.Errorf("%s holds more than %d bytes", file.Name(), maxGitFile)
 	}
-	return strings.TrimRight(string(data), "\r\n"), nil
+	path, ok := strings.CutPrefix(strings.TrimRight(string(data), "\r\n"), prefix)
+	switch {
+	case !ok:
+		return "", fmt.Errorf("%s does not start with %q", file.Name(), prefix)
+	case path == "":
+		return "", fmt.Errorf("%s names no path", file.Name())
+	case strings.ContainsFunc(path, unicode.IsControl):
+		return "", fmt.Errorf("%s names a path with a control character", file.Name())
+	}
+	return path, nil
 }
 
 // gitPath returns path, which a file of git in the folder dir names, as an
@@ -293,20 +262,33 @@ func gitPath(dir, path string) string {
 	return filepath.Join(dir, path)
 }
 
-// sameFile tells whether path leads to the file of info, under the rule of
-// folders.
-func sameFile(folders sandbox.Folders, path string, info os.FileInfo) (bool, error) {
-	file, err := folders.OpenRegularFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+// isBelow tells whether path, a clean path, lies below the folder dir.
+func isBelow(path, dir string) bool {
+	return strings.HasPrefix(path, filepath.Clean(dir)+string(filepath.Separator))
+}
+
+// isGitFileOf tells whether path is the .git file of the folder dir: its
+// name is .git, and its folder is dir, also through links of the host,
+// under the rule of folders. Another name of the file, as a hard link
+// elsewhere, is not.
+func isGitFileOf(folders sandbox.Folders, path, dir string) (bool, error) {
+	if filepath.Base(path) != ".git" {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
+	var infos [2]os.FileInfo
+	for i, folder := range []string{filepath.Dir(path), dir} {
+		file, err := folders.OpenFile(folder, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		infos[i], err = file.Stat()
+		_ = file.Close()
+		if err != nil {
+			return false, err
+		}
 	}
-	defer func() { _ = file.Close() }()
-	other, err := file.Stat()
-	if err != nil {
-		return false, err
-	}
-	return os.SameFile(info, other), nil
+	return infos[0].IsDir() && os.SameFile(infos[0], infos[1]), nil
 }

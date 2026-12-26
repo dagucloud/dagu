@@ -188,24 +188,29 @@ type openOptions struct {
 	strict *fileID
 }
 
-// InShared tells whether the folder at path, an absolute path, is a folder
-// of the list or lies below one, where a program of a sandbox can have
-// written. It follows the symbolic links on the path under the rule of
-// OpenFile.
-func (f Folders) InShared(path string) (bool, error) {
+// SharedFolder returns the innermost folder of the list that is the folder
+// at path, an absolute path, or holds it, with its links resolved, or ""
+// when none does. A program of a sandbox that got that folder, or one that
+// holds it, can have written below path. It follows the symbolic links on
+// the path under the rule of OpenFile.
+func (f Folders) SharedFolder(path string) (string, error) {
 	w := f.walker(nil)
 	defer w.close()
 	fd, resolved, err := w.walk(path, openOptions{folder: true})
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	w.folders = append(w.folders, folder{fd: fd, path: resolved})
-	for _, d := range w.folders {
-		if shared, _, err := w.listed(d); err != nil || shared {
-			return shared, err
+	for _, d := range slices.Backward(w.folders) {
+		shared, _, err := w.listed(d)
+		if err != nil {
+			return "", err
+		}
+		if shared {
+			return d.path, nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 // open opens path, as the kernel resolves it, and returns the descriptor

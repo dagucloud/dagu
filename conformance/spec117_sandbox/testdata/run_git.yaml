@@ -8,17 +8,20 @@ steps:
   - id: install
     run: apk add --no-cache -q git
 
-  # The name and email address of the host rank below the image's system
-  # configuration and the repository's.
+  # The name and email address of the host rank below the system
+  # configuration and the repository's, and git config --system reads and
+  # writes the system configuration as without them.
   - id: identity
     depends: [install]
     working_dir: plain
     run: |
       git init -q
       echo 1 > f && git add f && git commit -qm host && git log -1 --format='%an <%ae>'
-      printf '[user]\n\tname = Image Person\n' > /etc/gitconfig
-      echo 2 > f && git commit -qam image && git log -1 --format='%an <%ae>'
-      rm /etc/gitconfig
+      git config --system user.name 'System Person'
+      git config --system user.name
+      git config --system user.email || echo 'no system email'
+      echo 2 > f && git commit -qam system && git log -1 --format='%an <%ae>'
+      git config --system --unset user.name
       git config user.name 'Repository Person'
       echo 3 > f && git commit -qam repository && git log -1 --format='%an <%ae>'
   - id: own_config

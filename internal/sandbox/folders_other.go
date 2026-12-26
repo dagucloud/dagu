@@ -23,9 +23,9 @@ func (Folders) Share(string) (*os.File, error) {
 	return nil, errors.New("no sandbox runs on this system")
 }
 
-// InShared tells that the folder at path lies in no shared folder: no
-// sandbox runs on this system.
-func (Folders) InShared(string) (bool, error) { return false, nil }
+// SharedFolder returns "": no sandbox runs on this system, so no folder is
+// shared.
+func (Folders) SharedFolder(string) (string, error) { return "", nil }
 
 // OpenFile opens the file at path as os.OpenFile does.
 func (Folders) OpenFile(path string, flag int, perm os.FileMode) (*os.File, error) {
