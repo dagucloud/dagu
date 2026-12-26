@@ -3491,7 +3491,7 @@ steps:
 - Without a `name`, a step uses a sandbox of its run, which Dagu deletes when the run ends. Steps of the run whose sandbox objects are equal share it.
 - A named sandbox keeps the image that it was made from. A step without `image` uses it as it is. A step with another `image` fails and names `dagu sandbox rm NAME`.
 - Steps that share a sandbox can run at once, and see each other's processes and files.
-- Dagu pulls the image as it makes the sandbox, one image at a time on a host; the log of a step whose pull waits for another says so. A registry, or the server of an agent CLI that Dagu downloads, that sends nothing for a minute fails the step, and the error names it.
+- Dagu pulls the image as it makes the sandbox, one image at a time on a host; the log of a step whose pull waits for another says so. A registry, or the server of an agent CLI that Dagu downloads, that sends nothing for a minute fails the step, and the error names it, or the proxy that Dagu reaches it through.
 
 ## Install Tools
 
