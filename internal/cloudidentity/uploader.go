@@ -78,7 +78,8 @@ type StateStore interface {
 // server has no key or no issuer.
 type Status struct {
 	// AcknowledgedAt is when Dagu Cloud took the keys that the server
-	// publishes now. It is zero while it has not.
+	// publishes now. It is zero while it has not, and once it refused them
+	// since.
 	AcknowledgedAt time.Time
 	// Error says why Dagu Cloud does not have the keys, or why they cannot be
 	// read. It is empty once Dagu Cloud has them, and before the first answer.
@@ -93,8 +94,8 @@ type Status struct {
 // process of the server may have one.
 //
 // Keys that Dagu Cloud took, refused in a way that asking again does not clear,
-// or serves differently, are sent again only when Run starts and after
-// LicenseChanged.
+// or serves differently, are sent again only when Run starts, after
+// LicenseChanged, and by UploadForTest.
 type Uploader struct {
 	cfg  Config
 	wake chan struct{}
@@ -118,7 +119,8 @@ type record struct {
 	// Since is when Dagu Cloud first took each key of Accepted.
 	Since map[string]time.Time `json:"since,omitempty"`
 	// Refused is the last upload that it refused since, in a way that asking
-	// again does not clear.
+	// again does not clear. The keys can be those of Accepted, which it does not
+	// serve any more then, such as those of a license that was revoked.
 	Refused answer `json:"refused,omitzero"`
 }
 
@@ -228,25 +230,34 @@ func (u *Uploader) Run(ctx context.Context) {
 	}
 }
 
-// UploadForRun sends the keys before a run, or a test or a setup of an identity,
-// needs them at the server's issuer. It creates the first key if there is none.
+// UploadForRun sends the keys before a run, or a setup of an identity, needs
+// them at the server's issuer. It creates the first key if there is none.
 // It returns within a few seconds, and logs a failure as a warning, since the
 // caller goes on without the upload. While the server cannot sign a token, it
 // does nothing.
-func (u *Uploader) UploadForRun(ctx context.Context) {
+func (u *Uploader) UploadForRun(ctx context.Context) { _ = u.uploadOnce(ctx, false) }
+
+// UploadForTest is UploadForRun for a test of an identity, which needs to know
+// what Dagu Cloud serves now. So it sends the keys whatever Dagu Cloud answered
+// to them before, and also returns the failure that it logs. Without one, Dagu
+// Cloud serves exactly these keys, unless the server cannot sign a token.
+func (u *Uploader) UploadForTest(ctx context.Context) error { return u.uploadOnce(ctx, true) }
+
+func (u *Uploader) uploadOnce(ctx context.Context, askAgain bool) error {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 	if _, err := u.cfg.Server.Issuer(ctx); err != nil {
 		// Minting fails for the same reason, and reports it.
-		return
+		return nil
 	}
 	_, err := identity.EnsureKeys(ctx, u.cfg.Keys, time.Now())
 	if err == nil {
-		_, err = u.sync(ctx, false)
+		_, err = u.sync(ctx, askAgain)
 	}
 	if err != nil {
-		logger.Warn(ctx, "Dagu Cloud does not have the server's identity keys, so clouds may refuse its tokens", tag.Error(err))
+		logger.Warn(ctx, "Dagu Cloud did not take the server's identity keys, so clouds may refuse its tokens", tag.Error(err))
 	}
+	return err
 }
 
 // Status returns how the server's keys stand at Dagu Cloud. When it finds keys
@@ -265,15 +276,16 @@ func (u *Uploader) Status(ctx context.Context) Status {
 		status.NextActivatableAt = last.activatableAt(u.issuer(), next)
 	}
 	question := u.question(set.JWKS(time.Now()))
+	refused := last.Refused.isTo(question)
 	u.mu.Lock()
 	failure, asked := u.failure, u.asked
 	u.mu.Unlock()
 	switch {
 	case err != nil:
 		status.Error = err.Error()
-	case last.Accepted.isTo(question):
+	case !refused && last.Accepted.isTo(question):
 		status.AcknowledgedAt = last.Accepted.At
-	case failure == nil && last.Refused.isTo(question):
+	case refused && failure == nil:
 		status.Error = last.Refused.Reason
 	default:
 		if failure != nil {
@@ -369,11 +381,11 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 		u.mu.Lock()
 		u.asked = question
 		u.mu.Unlock()
-		if last.Accepted.isTo(question) && !askAgain {
-			return expiry, nil
-		}
 		if last.Refused.isTo(question) && !askAgain {
 			return expiry, &refusalError{last.Refused.Reason}
+		}
+		if last.Accepted.isTo(question) && !askAgain {
+			return expiry, nil
 		}
 		err = u.send(ctx, set, keys, last)
 		if errors.Is(err, identity.ErrKeysLost) && u.changed(ctx, question.KeyIDs, now) {
