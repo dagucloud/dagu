@@ -32,9 +32,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
-// slotPoll is how often a step that waits for a place looks again.
-const slotPoll = 250 * time.Millisecond
-
 // testLimits are the limits of the hosts of these tests.
 var testLimits = storage.Limits{MaxRunning: 1, MaxMemory: 1 << 30, MaxDisk: 1 << 30, KeepUnused: time.Hour}
 
@@ -60,15 +57,13 @@ func TestMaxRunning(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return bytes.Contains(logB.Bytes(), []byte("sandbox.max_running is 1, and no place among the sandboxes that run on this host is free. The step waits in turn until one of them is idle, and Dagu stops that one."))
 	}, 5*time.Second, 10*time.Millisecond)
-	select {
-	case <-leased:
-		t.Fatal("the step ran while the other sandbox was in use")
-	case <-time.After(3 * slotPoll):
-	}
 
 	require.NoError(t, leaseA.Close())
 	select {
 	case conn := <-leased:
+		// Only the stop of the other sandbox frees a place, and a sandbox in
+		// use does not stop.
+		assert.True(t, a.kind.(*fakeKind).stopped(), "the step ran while the other sandbox was in use")
 		require.NoError(t, conn.Close())
 	case <-time.After(5 * time.Second):
 		t.Fatal("the step still waits")
@@ -78,7 +73,6 @@ func TestMaxRunning(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the idle sandbox did not stop")
 	}
-	assert.True(t, a.kind.(*fakeKind).stopped(), "the idle sandbox was saved and stopped")
 }
 
 // The owner whose turn is first asks the sandbox that a step used the
