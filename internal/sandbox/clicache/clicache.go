@@ -428,9 +428,7 @@ func fetch(ctx context.Context, what, url, path, want string, log io.Writer) err
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("%s is not an HTTPS address", url)
 	}
-	bound := sandbox.BoundSilence(transport, maxSilence)
-	defer bound.CloseIdleConnections()
-	client := &http.Client{Transport: bound, CheckRedirect: httpsRedirect}
+	client := &http.Client{Transport: sandbox.BoundSilence(transport, maxSilence), CheckRedirect: httpsRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

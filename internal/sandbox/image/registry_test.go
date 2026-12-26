@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -337,7 +338,8 @@ func getRemote(t *testing.T, reg *testRegistry) error {
 
 // A registry that sends nothing for the bound of the store fails the pull,
 // whichever request waits for it: the token, the manifest, the config, or a
-// layer, for the answer or within the layer. The error names the registry,
+// layer, for the answer or within the layer. The registry gets that request
+// once, so the pull waits for the bound once. The error names the registry,
 // and the pull leaves nothing behind.
 func TestSilentRegistry(t *testing.T) {
 	const silence = 200 * time.Millisecond
@@ -366,11 +368,13 @@ func TestSilentRegistry(t *testing.T) {
 			reg := newTestRegistry(t)
 			image := reg.push("private/app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
 			silent, guard := tt.path(reg, image), tokenGuard(Login{})(reg)
+			var unanswered atomic.Int32
 			reg.setIntercept(func(w http.ResponseWriter, r *http.Request) bool {
 				granted := r.URL.Path == "/token" || r.Header.Get("Authorization") != ""
 				if !granted || !strings.Contains(r.URL.Path, silent) {
 					return guard(w, r)
 				}
+				unanswered.Add(1)
 				if tt.partial {
 					_, _ = w.Write(make([]byte, 1000))
 					w.(http.Flusher).Flush()
@@ -383,6 +387,7 @@ func TestSilentRegistry(t *testing.T) {
 
 			_, _, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{})
 			require.ErrorContains(t, err, reg.server.Listener.Addr().String()+" sent nothing for 200ms")
+			assert.Equal(t, int32(1), unanswered.Load(), "requests that got no answer")
 			assert.Zero(t, storedBytes(t, dir))
 		})
 	}

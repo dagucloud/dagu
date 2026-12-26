@@ -273,9 +273,7 @@ func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOption
 	// at once has a connection of its own. Over HTTP/2, they would share
 	// one, which makes them together as slow as one of them where the
 	// speed of a connection is limited.
-	transport := sandbox.BoundSilence(s.transport, s.silence)
-	defer transport.CloseIdleConnections()
-	reg, err := connect(ctx, named, opts.Login, transport)
+	reg, err := connect(ctx, named, opts.Login, sandbox.BoundSilence(s.transport, s.silence))
 	if err != nil {
 		return Image{}, nil, err
 	}

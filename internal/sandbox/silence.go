@@ -20,30 +20,30 @@ import (
 const MaxSilence = time.Minute
 
 // BoundSilence returns a copy of t, or of http.DefaultTransport if t is nil,
-// that speaks HTTP/1.1 only, and whose requests fail once their server sent
-// nothing for limit while Dagu waits for it: for the answer to a request, or
-// for more of the answer while a read waits. Each byte that comes counts, so
-// an answer that keeps coming, however slowly, is never cut, and time in
-// which Dagu reads nothing, as while it writes what it read, does not count.
-// The error names the address of the server.
+// that speaks HTTP/1.1 only and uses a connection for one request, and whose
+// requests fail once their server sent nothing for limit while Dagu waits for
+// it: for the answer to a request, or for more of the answer while a read
+// waits. Each byte that comes counts, so an answer that keeps coming, however
+// slowly, is never cut, and time in which Dagu reads nothing, as while it
+// writes what it read, does not count. The error names the address that the
+// connection reached: that of the server, or of the proxy to it.
 func BoundSilence(t *http.Transport, limit time.Duration) *http.Transport {
 	if t == nil {
 		t = defaultTransport()
 	}
 	t = t.Clone()
-	// A connection of HTTP/1.1 serves one request at a time, so that its
-	// silence is that of the request. The TLS configuration of a clone
-	// offers HTTP/2, whatever Protocols holds.
+	// A connection serves one request of HTTP/1.1, so that its silence is
+	// that of the request, and a request that fails for silence is not sent
+	// again: the transport does that when a reused connection fails before
+	// the answer. The TLS configuration of a clone offers HTTP/2, whatever
+	// Protocols holds.
 	t.Protocols = new(http.Protocols)
 	t.Protocols.SetHTTP1(true)
+	t.DisableKeepAlives = true
 	if t.TLSClientConfig == nil {
 		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
 	t.TLSClientConfig.NextProtos = []string{"http/1.1"}
-	// The transport reads an idle connection all along, to see its server
-	// close it, and that read fails after limit. An idle connection closes
-	// after half of that, so that no request takes it as the read fails.
-	t.IdleConnTimeout = limit / 2
 	dial := t.DialContext
 	if dial == nil {
 		var d net.Dialer
