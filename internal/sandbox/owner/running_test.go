@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image/imagetest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/platform"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
@@ -41,7 +42,7 @@ var testLimits = storage.Limits{MaxRunning: 1, MaxMemory: 1 << 30, MaxDisk: 1 <<
 // log says why. Once a sandbox is idle, Dagu stops it, and the step runs.
 func TestMaxRunning(t *testing.T) {
 	host := tempDir(t)
-	digest := addImage(t, host, "a")
+	digest := imagetest.Add(t, storage.Host{Dir: host}.Images(), "a")
 	// Both sandboxes are whole before an owner starts: the cleanup at its
 	// start deletes a sandbox that no step used yet.
 	dirA, dirB := addBox(t, host, "a", digest, 0, time.Now()), addBox(t, host, "b", digest, 0, time.Now())
@@ -126,7 +127,7 @@ func TestStopIdlest(t *testing.T) {
 // another one meanwhile.
 func TestStopAfterAskerLeft(t *testing.T) {
 	host := tempDir(t)
-	o := serveTestOwner(t, host, "web", addImage(t, host, "a"))
+	o := serveTestOwner(t, host, "web", imagetest.Add(t, storage.Host{Dir: host}.Images(), "a"))
 	asker, conn := net.Pipe()
 	require.NoError(t, asker.Close())
 
@@ -147,7 +148,7 @@ func TestStopAfterAskerLeft(t *testing.T) {
 // the sandbox stopped and the owner ended, that it did.
 func TestStopReply(t *testing.T) {
 	host := tempDir(t)
-	o := serveTestOwner(t, host, "web", addImage(t, host, "a"))
+	o := serveTestOwner(t, host, "web", imagetest.Add(t, storage.Host{Dir: host}.Images(), "a"))
 	conn, err := askTestLease(o.cfg.Dir, testSettings(), testLimits, io.Discard)
 	require.NoError(t, err)
 	// Close returns once the owner released the lease.

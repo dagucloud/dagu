@@ -22,6 +22,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image/imagetest"
 )
 
 const mib = 1 << 20
@@ -33,10 +34,11 @@ const mib = 1 << 20
 // needs, also one of a run, and a build that a step or a shell holds.
 func TestCleanupExpires(t *testing.T) {
 	host := tempDir(t)
+	store := Host{Dir: host}.Images()
 	old := time.Now().Add(-2 * time.Hour)
-	imgOld, imgKept, imgRun, imgNew := addImage(t, host, "old"), addImage(t, host, "kept"), addImage(t, host, "run"), addImage(t, host, "new")
+	imgOld, imgKept, imgRun, imgNew := imagetest.Add(t, store, "old"), imagetest.Add(t, store, "kept"), imagetest.Add(t, store, "run"), imagetest.Add(t, store, "new")
 	for _, d := range []digest.Digest{imgOld, imgKept, imgRun} {
-		ageImage(t, host, d, old)
+		imagetest.Age(t, store, d, old)
 	}
 	unused := addBox(t, host, "unused", imgOld, mib, old)
 	kept := addBox(t, host, "kept", imgKept, mib, old)
@@ -57,7 +59,7 @@ func TestCleanupExpires(t *testing.T) {
 	for _, dir := range []string{kept, inUse, recent, run} {
 		assert.DirExists(t, dir)
 	}
-	assert.ElementsMatch(t, []digest.Digest{imgKept, imgRun, imgNew}, digests(t, s.Images))
+	assert.ElementsMatch(t, []digest.Digest{imgKept, imgRun, imgNew}, imagetest.Digests(t, store))
 	assert.ElementsMatch(t, []string{buildHeld, buildNew}, builds(t, host))
 }
 
@@ -67,15 +69,16 @@ func TestCleanupExpires(t *testing.T) {
 // the new sandbox.
 func TestFit(t *testing.T) {
 	host := tempDir(t)
+	store := Host{Dir: host}.Images()
 	now := time.Now()
-	imgA, imgB, imgNew := addImage(t, host, "a"), addImage(t, host, "b"), addImage(t, host, "new")
-	ageImage(t, host, imgA, now.Add(-3*time.Minute))
-	ageImage(t, host, imgB, now.Add(-2*time.Minute))
-	ageImage(t, host, imgNew, now.Add(-4*time.Minute))
+	imgA, imgB, imgNew := imagetest.Add(t, store, "a"), imagetest.Add(t, store, "b"), imagetest.Add(t, store, "new")
+	imagetest.Age(t, store, imgA, now.Add(-3*time.Minute))
+	imagetest.Age(t, store, imgB, now.Add(-2*time.Minute))
+	imagetest.Age(t, store, imgNew, now.Add(-4*time.Minute))
 	older := addBox(t, host, "older", imgB, 10*mib, now.Add(-2*time.Minute))
 	newer := addBox(t, host, "newer", imgB, 10*mib, now.Add(-time.Minute))
 	s := testSpace(t, host, testLimits)
-	images := imageSizes(t, s.Images)
+	images := imagetest.Sizes(t, store)
 	u, err := s.Usage(Box{})
 	require.NoError(t, err)
 	require.Equal(t, images[imgA]+images[imgB]+images[imgNew]+20*mib, u.total)
@@ -84,7 +87,7 @@ func TestFit(t *testing.T) {
 	s.Limits.MaxDisk = images[imgB] + images[imgNew] + 10*mib + 1
 	require.NoError(t, s.Fit(context.Background(), u, imgNew))
 
-	assert.ElementsMatch(t, []digest.Digest{imgB, imgNew}, digests(t, s.Images))
+	assert.ElementsMatch(t, []digest.Digest{imgB, imgNew}, imagetest.Digests(t, store))
 	assert.NoDirExists(t, older)
 	assert.DirExists(t, newer)
 	assert.Equal(t, s.Limits.MaxDisk-1, u.total)
@@ -94,15 +97,16 @@ func TestFit(t *testing.T) {
 // order of their last use, and a build that a step or a shell holds stays.
 func TestFitBuilds(t *testing.T) {
 	host := tempDir(t)
+	store := Host{Dir: host}.Images()
 	now := time.Now()
 	held := addBuild(t, host, "held", now.Add(-5*time.Minute))
 	holdBuild(t, host, held, now.Add(-5*time.Minute))
 	buildA := addBuild(t, host, "a", now.Add(-4*time.Minute))
-	imgA := addImage(t, host, "a")
-	ageImage(t, host, imgA, now.Add(-3*time.Minute))
+	imgA := imagetest.Add(t, store, "a")
+	imagetest.Age(t, store, imgA, now.Add(-3*time.Minute))
 	buildB := addBuild(t, host, "b", now.Add(-2*time.Minute))
-	imgB := addImage(t, host, "b")
-	ageImage(t, host, imgB, now.Add(-time.Minute))
+	imgB := imagetest.Add(t, store, "b")
+	imagetest.Age(t, store, imgB, now.Add(-time.Minute))
 	s := testSpace(t, host, testLimits)
 	u, err := s.Usage(Box{})
 	require.NoError(t, err)
@@ -110,7 +114,7 @@ func TestFitBuilds(t *testing.T) {
 	for _, b := range u.builds {
 		sizes[b.SHA256] = b.Size
 	}
-	images := imageSizes(t, s.Images)
+	images := imagetest.Sizes(t, store)
 	total := sizes[held] + sizes[buildA] + images[imgA] + sizes[buildB] + images[imgB]
 	require.Equal(t, total, u.total)
 
@@ -119,7 +123,7 @@ func TestFitBuilds(t *testing.T) {
 	s.Limits.MaxDisk = total - sizes[buildA] - images[imgA] + 1
 	require.NoError(t, s.Fit(context.Background(), u, ""))
 
-	assert.Equal(t, []digest.Digest{imgB}, digests(t, s.Images))
+	assert.Equal(t, []digest.Digest{imgB}, imagetest.Digests(t, store))
 	assert.ElementsMatch(t, []string{held, buildB}, builds(t, host))
 	assert.Equal(t, s.Limits.MaxDisk-1, u.total)
 }
@@ -132,7 +136,8 @@ func TestFitBuilds(t *testing.T) {
 // sandbox stays, and the error tells so when no sandbox needs it.
 func TestFitFull(t *testing.T) {
 	host := tempDir(t)
-	img, imgNew := addImage(t, host, "a"), addImage(t, host, "new")
+	store := Host{Dir: host}.Images()
+	img, imgNew := imagetest.Add(t, store, "a"), imagetest.Add(t, store, "new")
 	created := Namespace{ID: "7f3c2e10-9a4b-4c5d-8e6f-1a2b3c4d5e6f", Name: "payments"}
 	deleted := Namespace{ID: "0b6d1a3e-5c1f-4e7a-9d0b-2f8c1e6a7b3d", Name: "payments"}
 	ownKept := addKeptBox(t, host, created, "shell", img, 100*mib)
@@ -148,7 +153,7 @@ func TestFitFull(t *testing.T) {
 	require.ErrorContains(t, err, "and sandbox.max_disk is 50.0 MiB: Dagu deleted each image that neither a sandbox nor the new sandbox needs, each build of an agent CLI that no step or shell uses, and each stopped named sandbox in which no person opened a shell. "+
 		"Only a person can delete the named sandboxes of this namespace in which a person opened a shell: shell (100.0 MiB). "+
 		"Named sandboxes of other namespaces in which a person opened a shell, which only a person can delete, take 60.0 MiB")
-	assert.ElementsMatch(t, []digest.Digest{img, imgNew}, digests(t, s.Images))
+	assert.ElementsMatch(t, []digest.Digest{img, imgNew}, imagetest.Digests(t, store))
 
 	s.Namespace = Namespace{Name: "default"}
 	err = s.Fit(context.Background(), u, img)
@@ -157,7 +162,7 @@ func TestFitFull(t *testing.T) {
 	assert.NotContains(t, err.Error(), "shell (")
 	assert.DirExists(t, ownKept)
 	assert.DirExists(t, otherKept)
-	assert.Equal(t, []digest.Digest{img}, digests(t, s.Images))
+	assert.Equal(t, []digest.Digest{img}, imagetest.Digests(t, store))
 }
 
 // Before Dagu downloads a build of an agent CLI, it brings the space in
@@ -165,31 +170,33 @@ func TestFitFull(t *testing.T) {
 // HTTPS here, so its download fails once the space is made.
 func TestFetchCLI(t *testing.T) {
 	host := tempDir(t)
+	store := Host{Dir: host}.Images()
 	addBuild(t, host, "old", time.Now().Add(-time.Minute))
-	img := addImage(t, host, "a")
+	img := imagetest.Add(t, store, "a")
 	h := Host{Dir: host, MaxRunning: 1, MaxMemory: 1 << 30, KeepUnused: time.Hour}
-	h.MaxDisk = imageSizes(t, testSpace(t, host, testLimits).Images)[img] + 1
+	h.MaxDisk = imagetest.Sizes(t, store)[img] + 1
 
 	b := agentcli.Build{URL: "http://localhost/agent", SHA256: digest.FromString("new").Encoded()}
 	_, err := FetchCLI(context.Background(), h, Namespace{Name: "default"}, "agent", "1.0", b, io.Discard)
 	require.ErrorContains(t, err, "is not an HTTPS address")
 	assert.Empty(t, builds(t, host))
-	assert.Equal(t, []digest.Digest{img}, digests(t, testSpace(t, host, testLimits).Images))
+	assert.Equal(t, []digest.Digest{img}, imagetest.Digests(t, store))
 }
 
 // A build that a step may not need takes no space from anything else on the
 // host, also not from what Dagu deletes for one that the step needs.
 func TestPrefetchCLI(t *testing.T) {
 	host := tempDir(t)
+	store := Host{Dir: host}.Images()
 	old := addBuild(t, host, "old", time.Now().Add(-time.Minute))
-	img, unused := addImage(t, host, "a"), addImage(t, host, "unused")
+	img, unused := imagetest.Add(t, store, "a"), imagetest.Add(t, store, "unused")
 	stopped := addBox(t, host, "stopped", img, mib, time.Now())
 	h := Host{Dir: host, MaxRunning: 1, MaxMemory: 1 << 30, MaxDisk: mib, KeepUnused: time.Hour}
 
 	b := agentcli.Build{URL: "http://localhost/agent", SHA256: digest.FromString("new").Encoded()}
 	require.ErrorIs(t, PrefetchCLI(context.Background(), h, "agent", "1.0", b, io.Discard), errNoRoom)
 	assert.Equal(t, []string{old}, builds(t, host))
-	assert.ElementsMatch(t, []digest.Digest{img, unused}, digests(t, testSpace(t, host, testLimits).Images))
+	assert.ElementsMatch(t, []digest.Digest{img, unused}, imagetest.Digests(t, store))
 	assert.DirExists(t, stopped)
 }
 
@@ -199,25 +206,6 @@ func testSpace(t *testing.T, host string, lim Limits) Space {
 	images, err := image.Open(filepath.Join(host, imagesDir), lim.MaxDisk)
 	require.NoError(t, err)
 	return Space{Dir: host, Images: images, Limits: lim}
-}
-
-// addImage adds an image to the store of host, as a pull leaves it, and
-// returns its digest.
-func addImage(t *testing.T, host, name string) digest.Digest {
-	t.Helper()
-	d := digest.FromString(name)
-	dir := filepath.Join(host, imagesDir, "images", d.Algorithm().String()+"-"+d.Encoded())
-	require.NoError(t, os.MkdirAll(dir, dirMode))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "rootfs.erofs"), make([]byte, mib), fileMode))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "image.json"), []byte(`{"env":[]}`), fileMode))
-	return d
-}
-
-// ageImage sets the last use of the image d of host.
-func ageImage(t *testing.T, host string, d digest.Digest, used time.Time) {
-	t.Helper()
-	path := filepath.Join(host, imagesDir, "images", d.Algorithm().String()+"-"+d.Encoded(), "image.json")
-	require.NoError(t, os.Chtimes(path, used, used))
 }
 
 // addBox adds the named sandbox name of the namespace default to host, and
@@ -298,24 +286,4 @@ func holdLock(t *testing.T, path string) {
 	lock := newLock(path)
 	require.NoError(t, lock.Lock())
 	t.Cleanup(func() { _ = lock.Close() })
-}
-
-func digests(t *testing.T, s *image.Store) []digest.Digest {
-	t.Helper()
-	var list []digest.Digest
-	for d := range imageSizes(t, s) {
-		list = append(list, d)
-	}
-	return list
-}
-
-func imageSizes(t *testing.T, s *image.Store) map[digest.Digest]int64 {
-	t.Helper()
-	images, err := s.List()
-	require.NoError(t, err)
-	sizes := map[digest.Digest]int64{}
-	for _, img := range images {
-		sizes[img.Digest] = img.Size
-	}
-	return sizes
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image/imagetest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
@@ -25,19 +25,20 @@ import (
 // it and a step used it the longest ago.
 func TestMakeFits(t *testing.T) {
 	host := tempDir(t)
-	imgOld, imgNew := addImage(t, host, "old"), addImage(t, host, "new")
-	ageImage(t, host, imgOld, time.Now().Add(-time.Minute))
-	ageImage(t, host, imgNew, time.Now().Add(-30*time.Minute))
+	store := storage.Host{Dir: host}.Images()
+	imgOld, imgNew := imagetest.Add(t, store, "old"), imagetest.Add(t, store, "new")
+	imagetest.Age(t, store, imgOld, time.Now().Add(-time.Minute))
+	imagetest.Age(t, store, imgNew, time.Now().Add(-30*time.Minute))
 	idle := addBox(t, host, "idle", imgOld, 10*mib, time.Now())
 	lim := testLimits
-	lim.MaxDisk = imageSizes(t, testSpace(t, host, lim).Images)[imgNew] + 1
+	lim.MaxDisk = imagetest.Sizes(t, store)[imgNew] + 1
 	o := serveOwner(t, host, namedDir(t, host, "web"), lim, &fakeKind{})
 
 	conn, err := askTestLease(o.cfg.Dir, imageSettings(imgNew), lim, io.Discard)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	assert.NoDirExists(t, idle)
-	assert.Equal(t, []digest.Digest{imgNew}, digests(t, testSpace(t, host, lim).Images))
+	assert.Equal(t, []digest.Digest{imgNew}, imagetest.Digests(t, store))
 }
 
 // When the space in use stays over max_disk, the step that makes a sandbox
@@ -45,7 +46,7 @@ func TestMakeFits(t *testing.T) {
 // can delete.
 func TestMakeFull(t *testing.T) {
 	host := tempDir(t)
-	img := addImage(t, host, "a")
+	img := imagetest.Add(t, storage.Host{Dir: host}.Images(), "a")
 	kept := addBox(t, host, "shell", img, 100*mib, time.Now())
 	require.NoError(t, storage.Box{Dir: kept}.MarkKept())
 	lim := testLimits
@@ -64,7 +65,7 @@ func TestMakeFull(t *testing.T) {
 // and none for space, since it makes no sandbox.
 func TestCleanupAtStart(t *testing.T) {
 	host := tempDir(t)
-	img := addImage(t, host, "a")
+	img := imagetest.Add(t, storage.Host{Dir: host}.Images(), "a")
 	old := addBox(t, host, "old", img, mib, time.Now().Add(-2*time.Hour))
 	recent := addBox(t, host, "recent", img, 100*mib, time.Now())
 	lim := testLimits
@@ -83,7 +84,7 @@ func TestMeasureRunning(t *testing.T) {
 	t.Cleanup(func() { measureInterval = interval })
 	measureInterval = 10 * time.Millisecond
 	host := tempDir(t)
-	img := addImage(t, host, "a")
+	img := imagetest.Add(t, storage.Host{Dir: host}.Images(), "a")
 	o := serveTestOwner(t, host, "web", img)
 	o.kind.(*fakeKind).scratch = 100 * mib
 	size := func() (int64, error) {
@@ -119,33 +120,6 @@ func imageSettings(d digest.Digest) storage.Settings {
 
 const mib = 1 << 20
 
-// testSpace returns the space of host with lim.
-func testSpace(t *testing.T, host string, lim storage.Limits) storage.Space {
-	t.Helper()
-	images, err := image.Open(storage.Host{Dir: host}.Images(), lim.MaxDisk)
-	require.NoError(t, err)
-	return storage.Space{Dir: host, Images: images, Limits: lim}
-}
-
-// addImage adds an image to the store of host, as a pull leaves it, and
-// returns its digest.
-func addImage(t *testing.T, host, name string) digest.Digest {
-	t.Helper()
-	d := digest.FromString(name)
-	dir := filepath.Join(storage.Host{Dir: host}.Images(), "images", d.Algorithm().String()+"-"+d.Encoded())
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "rootfs.erofs"), make([]byte, mib), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "image.json"), []byte(`{"env":[]}`), 0o600))
-	return d
-}
-
-// ageImage sets the last use of the image d of host.
-func ageImage(t *testing.T, host string, d digest.Digest, used time.Time) {
-	t.Helper()
-	path := filepath.Join(storage.Host{Dir: host}.Images(), "images", d.Algorithm().String()+"-"+d.Encoded(), "image.json")
-	require.NoError(t, os.Chtimes(path, used, used))
-}
-
 // namedDir returns the folder of the sandbox name of the default namespace
 // of host.
 func namedDir(t *testing.T, host, name string) string {
@@ -178,24 +152,4 @@ func writeBox(t *testing.T, dir, ns string, d digest.Digest, size int64, used ti
 	// The last use of a sandbox is the time of the file that MarkUsed
 	// touches.
 	require.NoError(t, os.Chtimes(filepath.Join(dir, "used"), used, used))
-}
-
-func digests(t *testing.T, s *image.Store) []digest.Digest {
-	t.Helper()
-	var list []digest.Digest
-	for d := range imageSizes(t, s) {
-		list = append(list, d)
-	}
-	return list
-}
-
-func imageSizes(t *testing.T, s *image.Store) map[digest.Digest]int64 {
-	t.Helper()
-	images, err := s.List()
-	require.NoError(t, err)
-	sizes := map[digest.Digest]int64{}
-	for _, img := range images {
-		sizes[img.Digest] = img.Size
-	}
-	return sizes
 }

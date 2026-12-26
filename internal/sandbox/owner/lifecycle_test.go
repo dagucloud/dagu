@@ -20,6 +20,7 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/image/imagetest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/ownerwire"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/platform"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
@@ -193,7 +194,7 @@ func TestRunEndWhileStopping(t *testing.T) {
 	box, runLock, err := host.RunBox(t.Context(), ns, run, "1", ir.Sandbox{}, io.Discard)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = storage.EndRun(context.Background(), host, ns, run, "1") })
-	writeBox(t, box.Dir, "", addImage(t, host.Dir, "a"), 0, time.Now())
+	writeBox(t, box.Dir, "", imagetest.Add(t, host.Images(), "a"), 0, time.Now())
 	k := &fakeKind{holdStop: make(chan struct{})}
 	o := serveConfig(t, ownerwire.Config{
 		Dir: box.Dir, Host: host.Dir, Namespace: ns, Images: host.Images(),
@@ -278,7 +279,7 @@ func TestFailedFirstStart(t *testing.T) {
 		return nil
 	}}
 	dir := namedDir(t, host, "web")
-	writeBox(t, dir, "default", addImage(t, host, "a"), 0, time.Now())
+	writeBox(t, dir, "default", imagetest.Add(t, storage.Host{Dir: host}.Images(), "a"), 0, time.Now())
 	r := readRecord(t, dir)
 	r.Settings = nil
 	writeRecordFile(t, dir, r)
@@ -339,7 +340,7 @@ func holdFiles(t *testing.T, host, dir string) {
 func serveKindOwner(t *testing.T, host, name string, k *fakeKind) *owner {
 	t.Helper()
 	dir := namedDir(t, host, name)
-	writeBox(t, dir, "default", addImage(t, host, name), 0, time.Now())
+	writeBox(t, dir, "default", imagetest.Add(t, storage.Host{Dir: host}.Images(), name), 0, time.Now())
 	o := serveConfig(t, ownerwire.Config{
 		Dir: dir, Host: host, Namespace: storage.Namespace{Name: "default"}, Name: name,
 		Images: storage.Host{Dir: host}.Images(), Build: "test", Limits: testLimits,
