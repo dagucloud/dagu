@@ -152,7 +152,7 @@ a later document.
 | --- | --- |
 | `schedule` | The times at which runs start ([Spec 063](063-schedule.md)). |
 | `calendar` | The business calendar of the schedule ([Spec 084](084-business-calendars.md)). |
-| `catchup_window` | How far back the scheduler makes up for runs that it missed. |
+| `catchup_window` | How far back the scheduler [makes up for runs](085-scheduler-ha.md#missed-slots) that it missed, such as `6h`. |
 | `overlap_policy` | What happens to a missed run while another run is active: `skip`, `all` or `latest`. |
 | `skip_if_successful` | `true` skips a scheduled run when the DAG has already succeeded since the last scheduled time. |
 | `disabled` | `true` refuses every new run. |
