@@ -65,11 +65,11 @@ import {
 import { NewSandboxDialog } from './NewSandboxDialog';
 import {
   pathNamespace,
-  readWhileStopping,
   sandboxesQuery,
   sandboxPath,
   targetOf,
   useCreateSandbox,
+  useSandboxes,
 } from './paths';
 import { type PendingAction, SandboxActionDialog } from './SandboxActionDialog';
 import { SignIns } from './SignIns';
@@ -125,9 +125,7 @@ export default function SandboxesPage(): React.ReactElement {
   }, [setTitle, t]);
 
   const query = { params: { query: { remoteNode } } };
-  const list = useQuery('/sandboxes', query, {
-    refreshInterval: readWhileStopping,
-  });
+  const list = useSandboxes(query);
   const check = useQuery('/sandboxes/check', query);
   const sandboxes = list.data?.sandboxes ?? [];
   const supported = useHostSupported(remoteNode, '', check.data?.supported);
@@ -354,12 +352,11 @@ function HostRows({
 }): React.ReactElement {
   const { ts } = useI18n();
   const id = hostID(host);
-  const list = useQuery(
-    '/sandboxes',
+  const list = useSandboxes(
     host.connected
       ? { params: { query: sandboxesQuery(props.remoteNode, id) } }
       : null,
-    { ...WORKER_HOST_READ, refreshInterval: readWhileStopping }
+    WORKER_HOST_READ
   );
   const { mutate } = list;
   const readsSeen = React.useRef(reads);

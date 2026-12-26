@@ -66,12 +66,12 @@ import {
   createRequestOf,
   isSandboxName,
   isSandboxOf,
-  readWhileStopping,
   SANDBOX_HOST_PARAM,
   sandboxesPath,
   sandboxesQuery,
   type SandboxTarget,
   useCreateSandbox,
+  useSandboxes,
 } from '../paths';
 import {
   type PendingAction,
@@ -199,10 +199,7 @@ function SandboxView({
   };
   // A person retries a read that the worker of the host did not answer.
   const retry = target.host ? WORKER_HOST_READ : undefined;
-  const list = useQuery('/sandboxes', query, {
-    ...retry,
-    refreshInterval: readWhileStopping,
-  });
+  const list = useSandboxes(query, retry);
   const check = useQuery('/sandboxes/check', query, retry);
   const sandboxes = list.data?.sandboxes ?? [];
   const sandbox = sandboxes.find((item) => isSandboxOf(item, target));

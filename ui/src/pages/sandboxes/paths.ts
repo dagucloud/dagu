@@ -5,11 +5,13 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SandboxState, type components } from '@/api/v1/schema';
 import { useNamespaces } from '@/contexts/NamespaceContext';
+import { useQuery } from '@/hooks/api';
 import {
   DELETED_NAMESPACE_PARAM,
   HOST_NAMESPACE_PARAM,
   namespaceLink,
 } from '@/lib/namespace';
+import type { WORKER_HOST_READ } from './hosts';
 
 type Sandbox = components['schemas']['Sandbox'];
 
@@ -90,16 +92,27 @@ export function sandboxesQuery(
 const STOPPING_READ_MS = 5000;
 
 /**
- * The refresh interval of a read of the sandboxes whose latest answer is
- * latest: it reads them again while one of them stops, and never
- * otherwise. SWR skips the reads while the tab is hidden.
+ * Reads the sandboxes as useQuery does with init and config, and again
+ * every few seconds while one of them stops, until none does. SWR skips
+ * these reads while the tab is hidden.
  */
-export function readWhileStopping(latest?: { sandboxes: Sandbox[] }): number {
-  return latest?.sandboxes.some(
+export function useSandboxes(
+  init: { params: { query: { remoteNode: string; host?: string } } } | null,
+  config?: typeof WORKER_HOST_READ
+) {
+  // SWR reads the interval only as its timer starts or fires, so the
+  // interval is a number that changes with the answer.
+  const [refreshInterval, setRefreshInterval] = React.useState(0);
+  const list = useQuery('/sandboxes', init, { ...config, refreshInterval });
+  const wanted = list.data?.sandboxes.some(
     (sandbox) => sandbox.state === SandboxState.stopping
   )
     ? STOPPING_READ_MS
     : 0;
+  if (wanted !== refreshInterval) {
+    setRefreshInterval(wanted);
+  }
+  return list;
 }
 
 /**
