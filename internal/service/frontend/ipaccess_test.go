@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
@@ -155,6 +156,8 @@ func TestIPAccessPolicyLoopbackProxy(t *testing.T) {
 	}
 }
 
+// A peer that trusted_proxies does not list cannot name the client to the
+// allowlist, even at a loopback address.
 func TestIPAccessPolicyIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
 	t.Parallel()
 
@@ -166,22 +169,24 @@ func TestIPAccessPolicyIgnoresForwardedHeadersFromUntrustedPeer(t *testing.T) {
 	handler := policy.middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.RemoteAddr = "203.0.113.7:1234"
-	req.Header.Set("X-Forwarded-For", "198.51.100.25")
-	recorder := httptest.NewRecorder()
+	for _, peer := range []string{"203.0.113.7:1234", "127.0.0.1:1234"} {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = peer
+		req.Header.Set("X-Forwarded-For", "198.51.100.25")
+		recorder := httptest.NewRecorder()
 
-	handler.ServeHTTP(recorder, req)
+		handler.ServeHTTP(recorder, req)
 
-	assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Equal(t, http.StatusForbidden, recorder.Code, "peer %s", peer)
+	}
 }
 
-// The client of a request is its peer, or, behind a trusted proxy, the
-// rightmost address of X-Forwarded-For that is not a trusted proxy, else
-// X-Real-IP. A trusted proxy is one of trusted_proxies, or a loopback address
-// when there are none. What a client writes ahead of the address that a
-// proxy appends, and every other forwarding header, does not count.
-func TestIPAccessPolicyClientIP(t *testing.T) {
+// The client that the limit on failed sign-ins and the audit log see is the
+// peer, or, behind a proxy, the rightmost address of X-Forwarded-For that is
+// not a proxy, else X-Real-IP. A proxy is one of trusted_proxies or a
+// loopback address, listed or not. What a client writes ahead of the address
+// that a proxy appends, and every other forwarding header, does not count.
+func TestIPAccessPolicyIdentifyClient(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -208,7 +213,8 @@ func TestIPAccessPolicyClientIP(t *testing.T) {
 		{name: "RealIPWithoutForwardedFor", remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Real-Ip": {"203.0.113.7"}}, want: "203.0.113.7"},
 		{name: "TrueClientIPAlone", remoteAddr: "127.0.0.1:1234", header: http.Header{"True-Client-Ip": {"203.0.113.7"}}, want: "127.0.0.1"},
 		{name: "ListedProxy", trustedProxies: []string{"10.0.0.0/8"}, remoteAddr: "10.0.0.2:1234", header: http.Header{"X-Forwarded-For": {"127.0.0.1, 203.0.113.7, 10.0.0.1"}}, want: "203.0.113.7"},
-		{name: "UnlistedLoopback", trustedProxies: []string{"10.0.0.0/8"}, remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7"}}, want: "127.0.0.1"},
+		{name: "UnlistedLoopback", trustedProxies: []string{"10.0.0.0/8"}, remoteAddr: "127.0.0.1:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7"}}, want: "203.0.113.7"},
+		{name: "UnlistedIPv6Loopback", trustedProxies: []string{"127.0.0.1"}, remoteAddr: "[::1]:1234", header: http.Header{"X-Forwarded-For": {"203.0.113.7"}}, want: "203.0.113.7"},
 		{name: "LocalSocket", remoteAddr: localSocketPeer, header: http.Header{"X-Forwarded-For": {"203.0.113.7"}}, localSocket: true, want: "127.0.0.1"},
 	}
 
@@ -224,14 +230,18 @@ func TestIPAccessPolicyClientIP(t *testing.T) {
 				req = onLocalSocket(req)
 			}
 
-			client, err := policy.clientIP(req)
+			var client string
+			var ok bool
+			policy.identifyClient(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				client, ok = authmodel.ClientIPFromContext(r.Context())
+			})).ServeHTTP(httptest.NewRecorder(), req)
 
 			if tt.want == "" {
-				require.Error(t, err)
+				assert.False(t, ok, "client %s", client)
 				return
 			}
-			require.NoError(t, err)
-			assert.Equal(t, netip.MustParseAddr(tt.want), client)
+			require.True(t, ok)
+			assert.Equal(t, tt.want, client)
 		})
 	}
 }

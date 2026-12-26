@@ -106,17 +106,22 @@ func (p *ipAccessPolicy) admits(r *http.Request) bool {
 	}
 	client, err := parseRequestIP(r.RemoteAddr)
 	if len(p.trustedProxies) > 0 {
-		client, err = p.clientIP(r)
+		client, err = clientIP(r, p.isTrustedProxy)
 	}
 	return err == nil && prefixesContain(p.allowedIPs, client)
 }
 
 // identifyClient carries the address of the client of each request in its
-// context, for the limit on failed sign-ins and the audit log. A request
-// whose client clientIP cannot tell carries none.
+// context, for the limit on failed sign-ins and the audit log. It takes the
+// word of a trusted proxy and of any loopback address, listed in
+// trustedProxies or not, so that the clients of a proxy on the same host keep
+// a limit each. A request whose client cannot be told carries none.
 func (p *ipAccessPolicy) identifyClient(next http.Handler) http.Handler {
+	trusted := func(addr netip.Addr) bool {
+		return addr.IsLoopback() || p.isTrustedProxy(addr)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if client, err := p.clientIP(r); err == nil {
+		if client, err := clientIP(r, trusted); err == nil {
 			r = r.WithContext(authmodel.WithClientIP(r.Context(), client.String()))
 		}
 		next.ServeHTTP(w, r)
@@ -127,11 +132,18 @@ func (p *ipAccessPolicy) identifyClient(next http.Handler) http.Handler {
 // proxy. With no trusted proxies configured, only loopback peers qualify. A
 // request on the local socket or through the tunnel never does.
 func (p *ipAccessPolicy) fromTrustedProxy(r *http.Request) bool {
+	return fromProxy(r, p.isTrustedProxy)
+}
+
+// fromProxy reports whether the direct peer of r is a proxy that trusted
+// accepts. A request on the local socket or through the tunnel never comes
+// from one.
+func fromProxy(r *http.Request, trusted func(netip.Addr) bool) bool {
 	if _, throughTunnel := auth.TunnelClient(r.Context()); throughTunnel || auth.FromLocalSocket(r) {
 		return false
 	}
 	peer, err := parseRequestIP(r.RemoteAddr)
-	return err == nil && p.isTrustedProxy(peer)
+	return err == nil && trusted(peer)
 }
 
 // isTrustedProxy reports whether addr is a trusted proxy: one of
@@ -144,18 +156,19 @@ func (p *ipAccessPolicy) isTrustedProxy(addr netip.Addr) bool {
 }
 
 // clientIP returns the address of the client of r. It is the peer, unless
-// the peer is a trusted proxy. Then it is the rightmost address of
-// X-Forwarded-For that is not a trusted proxy, or the leftmost one when all
-// are: each proxy appends the address that it received the request from, so
-// what the client wrote ahead of that does not count. Without an address in
-// X-Forwarded-For, it is X-Real-IP, and without that, the peer. It fails
-// when the address that it would take does not parse.
-func (p *ipAccessPolicy) clientIP(r *http.Request) (netip.Addr, error) {
+// fromProxy reports the peer as a proxy that trusted accepts. Then it is the
+// rightmost address of X-Forwarded-For that trusted does not accept, or the
+// leftmost one when it accepts all: each proxy appends the address that it
+// received the request from, so what the client wrote ahead of that does not
+// count. Without an address in X-Forwarded-For, it is X-Real-IP, and without
+// that, the peer. It fails when the address that it would take does not
+// parse.
+func clientIP(r *http.Request, trusted func(netip.Addr) bool) (netip.Addr, error) {
 	peer, err := parseRequestIP(r.RemoteAddr)
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	if !p.fromTrustedProxy(r) {
+	if !fromProxy(r, trusted) {
 		return peer, nil
 	}
 
@@ -172,7 +185,7 @@ func (p *ipAccessPolicy) clientIP(r *http.Request) (netip.Addr, error) {
 			if err != nil {
 				return netip.Addr{}, err
 			}
-			if !p.isTrustedProxy(addr) {
+			if !trusted(addr) {
 				return addr, nil
 			}
 			forwarded = addr
