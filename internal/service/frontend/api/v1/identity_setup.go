@@ -535,10 +535,11 @@ func toDAGIdentities(dag *ir.DAG) *[]api.DAGIdentity {
 
 // setIdentityErrorCode sets in dags, the details of the DAGs of one file, that
 // their identities get no token while the server is not connected to Dagu Cloud.
-// It creates nothing, and reads the license once, only for a DAG with an identity.
+// It reads the license once, only for a DAG with an identity, and creates nothing
+// on a server without an activation.
 func (a *API) setIdentityErrorCode(ctx context.Context, dags ...*api.DAGDetails) {
-	dags = slices.DeleteFunc(dags, func(dag *api.DAGDetails) bool { return dag == nil || dag.Identities == nil })
-	if len(dags) == 0 {
+	hasIdentity := func(dag *api.DAGDetails) bool { return dag != nil && dag.Identities != nil }
+	if !slices.ContainsFunc(dags, hasIdentity) {
 		return
 	}
 	if _, external := a.externalSubject(ctx); external {
@@ -551,6 +552,8 @@ func (a *API) setIdentityErrorCode(ctx context.Context, dags ...*api.DAGDetails)
 		return
 	}
 	for _, dag := range dags {
-		dag.IdentityErrorCode = new(api.IdentitySetupErrorCodeNotConnected)
+		if hasIdentity(dag) {
+			dag.IdentityErrorCode = new(api.IdentitySetupErrorCodeNotConnected)
+		}
 	}
 }

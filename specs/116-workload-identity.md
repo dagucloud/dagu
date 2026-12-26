@@ -1387,7 +1387,7 @@ above in the workspace or the namespace, as reading a connection does.
   DAG says so once, above its identities. The field is absent for every other
   reason. It is absent too while an external policy decides, since the setup
   needs the right to read connections, and the details do not. Reading the
-  details creates no key, and no server ID for a server that is not connected.
+  details creates no key, and no server ID on a server without an activation.
 
 #### Values
 
