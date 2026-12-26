@@ -19,6 +19,7 @@ Other specs define these neighbouring topics:
 | The statuses of a run, and retries of an ended run | [Spec 013](013-step-run.md#failed-steps-and-run-status) |
 | What a run does again when it goes on after a wait | [Spec 031](031-human-task.md#what-a-continued-run-does-again) |
 | How an MCP client reads a hold | [Spec 021](021-mcp-read-tool.md#steps-of-a-run) |
+| How an MCP client holds and releases a step | [Spec 036](036-mcp-execute-tool.md#holding-a-step) |
 | Roles | [Spec 112](112-api-keys-and-service-accounts.md#roles) |
 
 ## Example
@@ -137,7 +138,7 @@ slot of a queue. A `dagu start` in the foreground ends with the exit code `0`, o
 
 | Release | Who continues the run | When the scheduler does it instead |
 | --- | --- | --- |
-| In the web UI or through the API | The Dagu server | The queue of the run is configured, or no suitable worker is up. |
+| In the web UI, through the API or through MCP | The Dagu server | The queue of the run is configured, or no suitable worker is up. |
 | With `dagu release` | The command, in the foreground, until the run waits again or ends | The queue of the run is configured, or the run goes to a worker. |
 
 When the scheduler is needed and none runs, the release is refused, and the step stays on hold.
@@ -216,7 +217,6 @@ When audit logging is on, the audit log records each hold and each release.
 - It cannot hold a whole run, only single steps.
 - It has no end time, and nobody is reminded of it.
 - It cannot be written in a DAG file. When every run should stop for a person, use an approval gate or a human task.
-- It cannot be set or released by an MCP client, which can only read it.
 
 A step on hold has not started. So nobody can approve it, push it back, complete its human task or send a message to its
 chat. Its status cannot be [set by hand](013-step-run.md#setting-the-status-of-a-failed-step) to `on_hold` either.

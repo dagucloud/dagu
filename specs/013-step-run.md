@@ -41,6 +41,7 @@ Other specs define these neighbouring topics:
 | Outputs of a step | [Spec 012](012-step-outputs.md) |
 | The working directory of a child run | [Spec 019](019-sub-dag-working-directory.md) |
 | Retries through MCP, and retries in a run that is still running | [Spec 036](036-mcp-execute-tool.md#retrying-a-run) |
+| Setting the status of a step through MCP | [Spec 036](036-mcp-execute-tool.md#setting-the-status-of-a-step) |
 | Commands in a container, over SSH and in a sandbox | [Spec 037](037-docker-run.md), [Spec 042](042-ssh-run.md), [Spec 117](117-sandbox.md) |
 
 ## Terms
@@ -740,7 +741,7 @@ These answers mean that the request did not succeed:
 
 | HTTP status | Cause | Effect |
 | --- | --- | --- |
-| 400 | The step is a human task, or the run is `waiting`. Or the request has `outputs` that the step cannot publish, or that do not go with the status. | Nothing changes. |
+| 400 | The step is a human task, or the run is `queued` or `waiting`. Or the request has `outputs` that the step cannot publish, or that do not go with the status. | Nothing changes. |
 | 404 | The run or the step does not exist. | Nothing changes. |
 | 409 | The run refuses the request. `message` tells why. This also happens when the run, its worker or the coordinator has an older version that does not know the request. | Nothing changes. |
 | 504 | The run did not answer in time. | The run can still set the status. Read the run before you try again. |
