@@ -79,7 +79,7 @@ Rules:
 - A name that the DAG declares holds only its result. The result replaces a value that a step publishes under the same name. When the result is omitted, the name is not in the outputs.
 - A run without a projection, such as a failed one, keeps the values that its steps published, also under a declared name.
 - A calling step gets each result as its JSON value. The stdout document of a `dag.run` step has the results in `outputValues`.
-- The REST API, the web UI, and MCP give each result as text: a string as it is, and any other value as compact JSON.
+- The REST API, the web UI, and MCP give each result as text: a string as it is, `null` as an empty text, and any other value as compact JSON.
 
 ## Errors
 
