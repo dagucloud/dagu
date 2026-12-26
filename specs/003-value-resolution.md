@@ -506,6 +506,7 @@ A short step reference reads the result of a step by the ID of the step:
 
 The words after the dot, such as `output`, are the properties of a step. A longer path reads one field, such as
 `${build.output.image}` or `${build.outputs.image}`, by the rules for [JSON variables](#fields-of-json-variables).
+[Spec 007](007-value-resolution-steps.md#the-short-form) names one limit for outputs in `$DAGU_OUTPUT_FILE`.
 
 - A step can read only the steps that it depends on, directly or through other steps. A short reference does not add
   the dependency, while `${steps.<id>.outputs.<name>}` does ([Spec 007](007-value-resolution-steps.md)).
@@ -609,8 +610,11 @@ are two classes:
 | The DAG editor in the Web UI, and the API that checks a DAG | Both classes, marked as such |
 | `warnings` of the MCP tool `dagu_change` ([Spec 022](022-mcp-change-tool.md)) | Defects |
 
-Notices do not change the exit code of `dagu validate`. A run never reports them, neither in its logs nor in its
-events or details. [Escaped references](#escaped-dagu-references) get no notice.
+Notices do not change the exit code of `dagu validate`. [Escaped references](#escaped-dagu-references) get no notice.
+
+A run reports only one kind: its log has a warning for each reference to a [step
+output](007-value-resolution-steps.md#outputs-without-a-value) that stays as text. The events and the details of the
+run have no notices.
 
 ### Reasons
 
