@@ -120,8 +120,8 @@ steps:
 	}, getSettableOutputs(t, a, "upload"))
 }
 
-// Without published outputs, references read the captured payload. Setting one
-// of its values must not hide the others from them.
+// A run of an earlier version can hold only the captured payload, which
+// ${<id>.outputs.<name>} reads. Setting one value must not hide the others.
 func TestSettableOutputsOfCapturedPayload(t *testing.T) {
 	t.Parallel()
 	a := newSettableOutputsAPI(t, `
@@ -131,7 +131,8 @@ steps:
     with:
       dag: upload-child
   - name: notify
-    run: echo ${steps.upload.outputs.size} ${steps.upload.outputs.url}
+    depends: [upload]
+    run: echo ${upload.outputs.size} ${upload.outputs.url}
 `, func(node *ir.Node) {
 		node.OutputsValue = new(`{"size":7,"url":"old"}`)
 	})

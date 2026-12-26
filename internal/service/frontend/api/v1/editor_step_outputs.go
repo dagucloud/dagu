@@ -126,8 +126,8 @@ func stepOutputsData(node *ir.Node) runtimepkg.NodeData {
 }
 
 // namedStepOutputs returns the outputs by name. As in a
-// ${steps.<id>.outputs.<name>} reference, the published payload stands in for
-// a step that has no declared outputs.
+// ${<id>.outputs.<name>} reference, the captured payload stands in for
+// published outputs.
 func namedStepOutputs(data runtimepkg.NodeData) map[string]string {
 	if data.State.StepOutputsValue == nil {
 		return data.OutputsValueStringMap()

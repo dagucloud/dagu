@@ -50,10 +50,25 @@ type Props = {
  */
 function StatusUpdateModal({ step, ...props }: Props) {
   const { visible, dismissModal, dagRun } = props;
+  const successButtonRef = React.useRef<HTMLButtonElement>(null);
+  const failedButtonRef = React.useRef<HTMLButtonElement>(null);
   const [opened, setOpened] = React.useState({ visible, count: 0 });
   if (opened.visible !== visible) {
     setOpened({ visible, count: opened.count + (visible ? 1 : 0) });
   }
+
+  // Enter needs no handler: it clicks the focused button.
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    // The arrows move the caret of a field.
+    if (e.target instanceof HTMLTextAreaElement) return;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      successButtonRef.current?.focus();
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      failedButtonRef.current?.focus();
+    }
+  };
 
   // Don't render if no step is provided
   if (!step) {
@@ -62,12 +77,17 @@ function StatusUpdateModal({ step, ...props }: Props) {
 
   return (
     <Dialog open={visible} onOpenChange={(open) => !open && dismissModal()}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[440px]">
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto sm:max-w-[440px]"
+        onKeyDown={handleKeyDown}
+      >
         {/* A dialog that opens again while it fades out starts over, and so does
             one behind which the page shows another run. */}
         <StatusUpdateForm
           key={[opened.count, dagRun.name, dagRun.dagRunId, step.name].join(' ')}
           step={step}
+          successButtonRef={successButtonRef}
+          failedButtonRef={failedButtonRef}
           {...props}
         />
       </DialogContent>
@@ -81,9 +101,13 @@ function StatusUpdateForm({
   step,
   failureId,
   onSubmit,
-}: Props & { step: Step }) {
-  const successButtonRef = React.useRef<HTMLButtonElement>(null);
-  const failedButtonRef = React.useRef<HTMLButtonElement>(null);
+  successButtonRef,
+  failedButtonRef,
+}: Props & {
+  step: Step;
+  successButtonRef: React.RefObject<HTMLButtonElement | null>;
+  failedButtonRef: React.RefObject<HTMLButtonElement | null>;
+}) {
   const fieldRefs = React.useRef(new Map<string, HTMLTextAreaElement>());
   const [submitting, setSubmitting] = React.useState(false);
   const running = dagRun.status === Status.Running;
@@ -155,21 +179,8 @@ function StatusUpdateForm({
     }
   };
 
-  // Enter needs no handler: it clicks the focused button.
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    // The arrows move the caret of a field.
-    if (e.target instanceof HTMLTextAreaElement) return;
-    if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      successButtonRef.current?.focus();
-    } else if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      failedButtonRef.current?.focus();
-    }
-  };
-
   return (
-    <div className="grid gap-4" onKeyDown={handleKeyDown}>
+    <div className="grid gap-4">
       <DialogHeader>
         <DialogTitle className="text-base font-mono">
           <I18nText text={"Update status"} />

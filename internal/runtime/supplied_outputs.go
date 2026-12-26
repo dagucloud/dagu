@@ -125,9 +125,9 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 	return nil
 }
 
-// namedOutputs returns the stored outputs that ${steps.<id>.outputs.<name>}
-// reads: the published ones or, while there are none, the fields of the
-// captured payload.
+// namedOutputs returns the published outputs of the step. A run of an earlier
+// version can hold only the captured payload, whose fields
+// ${<id>.outputs.<name>} reads until the step has published outputs.
 func (node *NodeData) namedOutputs() (map[string]json.RawMessage, error) {
 	raw := node.State.StepOutputsValue
 	if raw == nil && len(node.OutputsValueMap()) > 0 {

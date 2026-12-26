@@ -87,6 +87,7 @@ describe('StatusUpdateModal', () => {
     expect(success).toHaveFocus();
     await userEvent.keyboard('{ArrowRight}');
     expect(failed).toHaveFocus();
+    await userEvent.click(screen.getByText('build'));
     await userEvent.keyboard('{ArrowLeft}');
     expect(success).toHaveFocus();
     await userEvent.keyboard('{Enter}');
