@@ -124,6 +124,10 @@ vi.mock('../step/useReuseSource', () => ({
 vi.mock('../notices/useWorkspaceNotices', () => ({
   useWorkspaceNotices: () => [],
 }));
+vi.mock('../notices/useSignInNotices', () => {
+  const none = { notices: [], dialog: null };
+  return { useSignInNotices: () => none };
+});
 vi.mock('../data/useWorkspacePermissions', () => ({
   useWorkspacePermissions: () => ({
     canWrite: true,

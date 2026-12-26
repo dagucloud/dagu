@@ -33,9 +33,14 @@ import (
 // waits for a walk of its files. Deletions for age and for space, and
 // those of a person, run under disk.lock, which an owner also holds from
 // the check that the image of a new sandbox is stored until its record
-// names that image: an image that a record names is never deleted. The
-// builds of agent CLIs in clis/ take space too, and none is deleted while
-// a step or a shell holds it.
+// names that image: an image that a record names is never deleted. One
+// image downloads at a time on a host, in the turn of the image store. The
+// space for it is made once its turn begins, so that it counts the images
+// of the downloads before it, and the turn ends once the record of the new
+// sandbox names the image, so that the next one does not delete it.
+// disk.lock stays free while an image downloads. The builds of agent CLIs
+// in clis/ take space too, and none is deleted while a step or a shell
+// holds it.
 
 // errNoRoom tells that the space in use is not below max_disk.
 var errNoRoom = errors.New("the space in use on this host is not below sandbox.max_disk")

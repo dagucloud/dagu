@@ -1667,7 +1667,7 @@ steps:
 	}
 	assert.ElementsMatch(t, []string{
 		"dag", "editorHints", "errors", "latestBackfill", "latestDAGRun",
-		"localDags", "pinned", "spec", "suspended", "warnings",
+		"localDags", "pinned", "sandboxSignIns", "spec", "suspended", "warnings",
 	}, fields)
 }
 
