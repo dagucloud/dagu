@@ -121,14 +121,10 @@ func (r Resolver) Object(ctx context.Context, obj any, field Field) (any, error)
 			return resolveEntries(ctx, r, entries, field)
 		}
 	}
-	policy := policyForField(field)
 	ctx = r.withRuntimeEnv(ctx)
 	v := reflect.ValueOf(obj)
 
 	transform := func(ctx context.Context, s string) (string, error) {
-		if policy.object == objectEvalPipeline {
-			return evalStringValue(ctx, s, buildOptions(r.optionsFor(policy)))
-		}
 		return r.resolveString(ctx, s, field)
 	}
 
@@ -191,7 +187,13 @@ func (r Resolver) resolveString(ctx context.Context, raw string, field Field) (s
 			ctx = context.WithValue(ctx, protectedReferencesKey{}, protected)
 		}
 	}
-	evaluated, err := evalString(ctx, resolved, r.optionsFor(policy)...)
+	var evaluated string
+	var err error
+	if policy.object == objectEvalPipeline {
+		evaluated, err = evalStringValue(ctx, resolved, buildOptions(r.optionsFor(policy)))
+	} else {
+		evaluated, err = evalString(ctx, resolved, r.optionsFor(policy)...)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -351,7 +353,7 @@ func policyForKind(field Field) resolverPolicy {
 	case fieldDotenvPath:
 		return resolverPolicy{strict: true, options: []option{withOSExpansion(), withoutSubstitute()}}
 	case fieldHostConfigObject:
-		return resolverPolicy{object: objectEvalPipeline, envVariables: envVariablesUser, options: []option{withoutSubstitute()}}
+		return resolverPolicy{strict: true, object: objectEvalPipeline, envVariables: envVariablesUser, options: []option{withoutSubstitute()}}
 	case fieldLogPath:
 		return resolverPolicy{options: []option{withOSExpansion(), withoutSubstitute()}}
 	case fieldServerBasePath, fieldCoordinatorArtifactBaseDir:

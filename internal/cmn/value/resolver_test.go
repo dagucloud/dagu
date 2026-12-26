@@ -819,23 +819,33 @@ func TestResolverConditionCommandResolvesBuildInput(t *testing.T) {
 
 func TestResolverHostConfigObjectUsesScopedEnvWithoutOSFallback(t *testing.T) {
 	type config struct {
-		Name string
-		Home string
+		Name     string
+		Ref      string
+		Password string
+		Home     string
 	}
 
 	ctx := context.Background()
 	t.Setenv("VALUE_RESOLUTION_HOST_OS", "from-os")
-	scope := value.NewEnvScope(nil, false).WithEntry("HOST_NAME", "from-scope", value.EnvSourceDAGEnv)
+	// A password can hold text that looks like a reference.
+	const password = "p$HOST_NAME-${HOST_NAME}"
+	scope := value.NewEnvScope(nil, false).
+		WithEntry("HOST_NAME", "from-scope", value.EnvSourceDAGEnv).
+		WithEntry("PASSWORD", password, value.EnvSourceSecret)
 	resolver := value.NewResolver(value.StaticScope{}, value.RuntimeScope{Env: scope})
 
 	gotAny, err := resolver.Object(ctx, config{
-		Name: "$HOST_NAME",
-		Home: "$VALUE_RESOLUTION_HOST_OS",
+		Name:     "$HOST_NAME",
+		Ref:      "${env.HOST_NAME}",
+		Password: "${env.PASSWORD}",
+		Home:     "$VALUE_RESOLUTION_HOST_OS",
 	}, value.HostConfigObjectField("smtp"))
 	require.NoError(t, err)
 	got, ok := gotAny.(config)
 	require.True(t, ok)
 	assert.Equal(t, "from-scope", got.Name)
+	assert.Equal(t, "from-scope", got.Ref)
+	assert.Equal(t, password, got.Password)
 	assert.Equal(t, "$VALUE_RESOLUTION_HOST_OS", got.Home)
 }
 
