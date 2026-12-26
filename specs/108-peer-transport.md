@@ -237,8 +237,9 @@ its health port. It asks for a certificate only when they are right.
 - It proves only that its holder is a worker. It cannot serve as the certificate of a coordinator, and it cannot
   sign other certificates.
 - It replaces the peer token in all calls that a worker makes.
-- It does not admit its holder to administration. Creating, listing and deleting invites, removing a worker and
-  reading the [join readiness](#join-readiness) need the peer token.
+- It does not admit its holder to administration. These calls need the peer token: creating, listing and deleting
+  invites, removing a worker, reading the [join readiness](#join-readiness), watching the screens of a worker, and
+  managing the sandboxes on its host.
 - It is not bound to a worker ID. `worker.id` can change without a new invite.
 
 ### Runs of a certificate
@@ -257,7 +258,8 @@ one. In the default namespace, every worker can use them.
 In the list of workers, a worker sees only the workers that use the same certificate.
 
 **Workers on the peer token** share one secret, so the coordinator cannot tell them apart. Each of them can act for
-any run. Only requests for connection tokens and identity tokens still need a proof that this worker has the run.
+any run. Only some requests still need a proof that this worker has the run: those for connection tokens and identity
+tokens, requests to a model, and calls of MCP servers through the coordinator.
 
 ### Starting again
 
@@ -279,7 +281,8 @@ Two more rules apply:
 - **A certificate that the worker cannot read** stops the worker, and the error says how to recover. The worker does
   not use the peer token in its place.
 - **`peer.insecure: true` turns the certificate off.** The worker then uses plaintext and the peer token, and logs a
-  warning. The same happens with `peer.insecure: false` and [own certificates](#bring-your-own-certificates).
+  warning. With `peer.insecure: false` and [own certificates](#bring-your-own-certificates), it does not use the
+  certificate either. It then uses TLS with its own certificates, without a warning.
 
 ### One data directory per worker
 
@@ -418,16 +421,17 @@ them. The first matching row decides:
 | `peer.insecure: false`, and `peer.cert_file`, `peer.key_file`, `peer.client_ca_file` or `peer.skip_tls_verify: true` | TLS with [own certificates](#bring-your-own-certificates) |
 | A worker certificate or an invite | Built-in TLS |
 | `peer.ca_cert_file` | Built-in TLS |
-| No setting, but it shares the data directory of a coordinator with built-in TLS | Built-in TLS |
-| `peer.insecure: false` alone | None. The process exits with code 1 and `TLS enabled but no certificates provided`. |
+| None of the above, but it shares the data directory of a coordinator with built-in TLS. `peer.insecure: false` can be set. | Built-in TLS |
+| `peer.insecure: false` | None. The process exits with code 1 and `TLS enabled but no certificates provided`. |
 | None of these | Plaintext |
 
 A process that starts before the coordinator, with the same data directory, changes to TLS when the coordinator is
 there.
 
-**The address does not matter for built-in TLS.** The certificate of the coordinator does not depend on its address.
-So a process can use an IP address, another name, or a forwarded port. A proxy between them must pass TLS through
-without ending it. It can choose the coordinator by the host name that the process calls. Built-in TLS needs TLS 1.3.
+**The address does not matter for built-in TLS.** Dagu does not compare the certificate of the coordinator with its
+address. So a process can use an IP address, another name, or a forwarded port. A proxy between them must pass TLS
+through without ending it. It can choose the coordinator by the host name that the process calls. Built-in TLS needs
+TLS 1.3.
 
 ### Fallback to plaintext
 
@@ -523,7 +527,8 @@ directory, readable only by its user. Processes that share this directory find i
 These rules are the same for TLS and plaintext. Two kinds of calls have a rule of their own:
 
 - **Administration always needs the peer token itself**, whatever the key says: creating, listing and deleting
-  invites, removing a worker, and reading the join readiness.
+  invites, removing a worker, reading the join readiness, watching the screens of a worker, and managing the
+  sandboxes on its host.
 - **A health check never needs a credential.**
 
 The refusal of a worker names the command that creates an invite:
@@ -710,7 +715,7 @@ Coordinator coord.example.com:50055
   Transport: built-in TLS (from worker certificate)
   Reachable: yes
   Handshake: TLS
-    Certificate covers: DNS:coordinator.dagu.invalid
+    Certificate covers: DNS:coordinator.dagu.invalid, DNS:coord.example.com
     Certificate chains to: Dagu peer CA
   Invite pin: matches the coordinator's CA
   Credential: worker certificate 6c1f..., from invite 3f0c...; no peer token

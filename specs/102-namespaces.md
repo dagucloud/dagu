@@ -82,7 +82,8 @@ Three settings appear in paths. The Dagu home is the folder that `DAGU_HOME` or 
 | `<namespaces_dir>` | `paths.namespaces_dir` | `namespaces` in the Dagu home |
 | `<data_dir>` | `paths.data_dir` | `data` in the Dagu home |
 
-Without a Dagu home, `<namespaces_dir>` is the folder `namespaces` beside `<dags_dir>`.
+Without a Dagu home, `<namespaces_dir>` is the folder `dagu/namespaces` in the XDG config directory, such as
+`~/.config/dagu/namespaces`.
 
 ## What a namespace separates
 
@@ -205,7 +206,8 @@ its own. The UI never shows this ID.
 A DAG name is unique in its namespace. Two namespaces can each have a DAG of the same name, with its own runs.
 
 The name of a file in a subfolder does not include the folder: `etl/daily.yaml` is `daily`. Dagu finds it when
-`dag_discovery.recursive` is on.
+`dag_discovery.recursive` is on. A command that loads the file, such as `dagu start`, needs the path without
+the ending: `etl/daily`. A command that reads runs, such as `dagu status`, needs the name `daily`.
 
 A DAG file that you move to the directory of another namespace starts there without runs. Its earlier runs
 stay in the old namespace.
@@ -234,7 +236,7 @@ namespace refer. A model API key that no DAG reads is a [shared key](093-model-c
 | Default title, such as the subject of an email | `<display name> / <title>` |
 | Default text | Starts with `Namespace: <display name>` |
 | Default payload of a webhook channel | Each run has `namespace`, the name of the namespace |
-| Your own template for a subject or message | Starts in the same way as the default, unless the template uses one of the fields below |
+| Your own template for a subject or message | Starts in the same way as the default, unless the template uses one of the fields below. A message that is a whole HTML document stays as you wrote it |
 
 Templates can use `{{namespace.name}}` and `{{namespace.displayName}}`, also in the default namespace. A
 command channel gets `NAMESPACE_NAME` and `NAMESPACE_DISPLAY_NAME`.
@@ -359,7 +361,8 @@ holds in every namespace that starts it.
 
 For a queue in `config.yaml`:
 
-- A run that starts without waiting, such as with `dagu start`, does not count against the limit.
+- A run that starts without waiting, such as with `dagu start`, does not count against the limit. After a
+  restart of the scheduler, each run in progress in the queue counts until it ends.
 - People see the waiting and the active runs of the namespaces in which they have a role. For the other
   namespaces, they see only how many runs there are.
 - When you add a queue to `config.yaml` or remove it, the waiting runs move to the new place in the same
@@ -632,7 +635,8 @@ paths:
   namespaces_dir: /data/dag-namespaces
 ```
 
-The Helm chart sets this path.
+The Helm chart uses this layout. Before you turn namespaces on there, set the variable `DAGU_NAMESPACES_DIR`
+to `/data/dag-namespaces` in `extraEnv`.
 
 #### Warnings at startup
 
@@ -697,9 +701,10 @@ Clients of admins can use these routes. They answer `503` on a server without co
 - A file that the sync did not bring stays. It becomes a conflict when the repository has another file at its
   path. `daily.yml` and `daily.yaml` count as the same path.
 
-**Another folder.** After a change of the folder, Dagu pulls at once. Files that only the old folder has count
-as deleted in the repository. Until a pull of the new folder finishes, publish, delete and move are refused
-with `409`. When the pull is already running, they wait for it.
+**Another folder.** After a change of the folder, Dagu pulls at once. With `git_sync` in `config.yaml` and
+`auto_sync` off, it does not, and someone has to pull. Files that only the old folder has count as deleted in
+the repository. Until a pull of the new folder finishes, publish, delete and move are refused with `409`. When
+the pull is already running, they wait for it.
 
 **Another repository or branch.** The DAG files stay as they are until the next pull.
 
@@ -952,7 +957,8 @@ number:
 | `-ops` | `ops`, or `ops-2` when a workspace `ops` exists |
 | `Billing` and `billing` | One keeps its name, the other gets a number |
 
-`workspace_mappings` accept the old name.
+`workspace_mappings` take only the name of the v2 workspace. The changed name, and a namespace that you made
+after the migration, work only in `namespace_mappings`.
 
 ### `workspace` labels after migration
 
@@ -1037,7 +1043,7 @@ request addresses the default namespace.
 A run that a request starts, queues or retries belongs to the namespace of the request.
 
 No request reads or changes base config, secrets, profiles, notification routes or incident policies outside a
-namespace. A v2 client that writes a global one gets an error.
+namespace. A v2 client that writes a global one changes the one of the default namespace.
 
 | Case | Status |
 | --- | --- |
@@ -1100,9 +1106,8 @@ the search that returned it.
 
 ### Live updates
 
-The event stream `GET /events/stream` takes `namespace`. All topics of a stream belong to this namespace,
-except for the topic of connections that need attention, which is server-wide. A client that needs two
-namespaces opens two streams.
+The event stream `GET /events/stream` takes `namespace`. All topics of a stream belong to this namespace. A
+client that needs two namespaces opens two streams.
 
 A stream always opens, since a browser cannot read the error of a refused one. When it cannot serve its
 namespace, the topics fail with the code `invalid_namespace`, and `message` gives the reason:
@@ -1114,7 +1119,7 @@ namespace, the topics fail with the code `invalid_namespace`, and `message` give
 | Case | What the client gets |
 | --- | --- |
 | The namespace does not exist, or the caller has no role in it | The error above, when it adds topics |
-| The caller loses the role, or the namespace is deleted | A `topic_error` event with the error above for each topic. Server-wide topics continue |
+| The caller loses the role, or the namespace is deleted | A `topic_error` event with the error above for each topic |
 | The credentials of the caller stop working | The stream closes |
 | A request to `/events/stream/topics` names another namespace than the stream | `400` |
 | The stream has `library` | The error above. The library has no live updates |
@@ -1135,11 +1140,11 @@ Dagu checks the role and the credentials with each heartbeat of the stream, ever
 
 **Public URLs.** The limit of the plan counts the public URLs of all namespaces together. Dagu refuses a new
 one above the limit. While a namespace is `missing`, Dagu Cloud keeps the requests to its public URLs until
-the namespace is back.
+the namespace is back, but for 7 days at most. It keeps up to 1,000 requests for each URL.
 
 ### MCP
 
-The tools take `namespace` and, where the API does, `library`. A URI of a DAG or a run has
+The tools take `namespace`. `dagu_read` and `dagu_execute` also take `library`. A URI of a DAG or a run has
 `?namespace=<name>`, and a wiki page is `dagu://wiki/{namespace}/{path}`. These specs have the details:
 
 | Topic | Spec |
@@ -1192,8 +1197,8 @@ option, variable or command logs a warning.
 | `projects` in the request that shares a key | `namespaces` |
 | `project` in MCP tools, URIs and prompts | `namespace` |
 
-- The two names with different values are an error. In `config.yaml`, both names of one setting are always an
-  error.
+- Both names together are an error for an option, for a setting in `config.yaml` and for the variable of such
+  a setting. For `DAGU_NAMESPACE`, the API and MCP, they are an error only with different values.
 - For the namespaces folder, the source decides first: an option wins over a variable, and a variable over
   `config.yaml`.
 - An existing folder `projects` is still used when `paths.namespaces_dir` is not set and the folder

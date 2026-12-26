@@ -177,7 +177,8 @@ Dagu reads from the last run whether a person stopped the DAG. When you delete a
 Suspend the DAG first, and then stop the active run. This works for both policies, and also during the wait.
 
 - The UI has a switch that suspends a DAG. In the API, it is `POST /api/v1/dags/{fileName}/suspend`.
-- Suspending a DAG does not end its run. Only a restart that still waits in the queue is dropped.
+- Suspending a DAG does not end its run. A restart or a retry that still waits in the queue is dropped, also a retry
+  that a person asked for.
 - A person can still start a run by hand. No run follows it.
 
 After you resume the DAG, Dagu starts a run by itself. The exception is an `unless-stopped` DAG whose last run was
@@ -267,14 +268,16 @@ keeps the latest 100 runs. For any other DAG, it keeps the runs of 30 days.
 | Setting | Place | Effect on a service DAG |
 | --- | --- | --- |
 | `hist_retention_runs` | DAG file or base configuration | Dagu keeps this number of runs. |
-| `hist_retention_days` | DAG file | Dagu keeps the runs of this number of days. `0` counts as no setting. |
+| `hist_retention_days` | DAG file | Dagu keeps the runs of this number of days. With `0`, it keeps the latest 100 runs, also when the base configuration has `hist_retention_runs`. |
 | `hist_retention_days` | Base configuration | None |
 | `dag_runs.retention_days` | Server configuration | None, unless the DAG file has `hist_retention_days`. Then the longer of the two applies. |
 
 A DAG file can have only one of the two `hist_retention` keys. It wins over the base configuration.
 
 Each time a run of the DAG starts, Dagu removes the older runs over the limit, with their logs. It never removes an
-active run. The [run history](100-service-run-history.md#how-long-the-history-lives) stays after the runs are gone.
+active run. It does not remove the runs that a worker executed. To remove these, use
+`dagu cleanup --retention-days <days> <dag>`. The [run history](100-service-run-history.md#how-long-the-history-lives)
+stays after the runs are gone.
 
 ### Removal by the server setting
 

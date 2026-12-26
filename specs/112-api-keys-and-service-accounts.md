@@ -277,8 +277,9 @@ What to do:
 An audit entry has the name and the ID of the key as its credential. The filter **Credential ID** finds all entries of
 one key.
 
-- To read the audit log, you need the server-wide role `manager` or `admin`, and the server needs an active Dagu
-  license or trial.
+- **License.** The server needs an active Dagu license or trial for the audit log. Without one, it records no entries,
+  and a later license does not bring them back.
+- **Role.** To read the audit log, you need the server-wide role `manager` or `admin`.
 - A successful read through the REST API leaves no entry. Only **Last Used** shows it.
 
 #### Entries about keys and accounts
@@ -290,13 +291,14 @@ These entries have the category `api_key`. No entry has the key itself:
 | An account is created, changed or deleted | `service_account_create`, `service_account_update`, `service_account_delete` |
 | An account is disabled or enabled | `service_account_disable`, `service_account_enable` |
 | A key is created, changed or deleted | `api_key_create`, `api_key_update`, `api_key_delete` |
-| A request with a key is refused | `api_key_request_denied` |
+| A request with a key to the REST API or A2A is refused | `api_key_request_denied` |
 
 - **Two entries for one request.** This happens when a request disables an account and also changes something else, and
   when a request to `/api-keys` creates or changes the account of a key.
 - **Deleting an account** leaves one entry, and none for its keys.
 - **Deleting a namespace** leaves an entry for each account that is deleted with it. It names the user who deleted the
   namespace. After `dagu namespace delete`, this is the user of the operating system.
+- **Refused requests to the MCP server** have the category `mcp` and the action `mcp.request.denied`.
 - **Refused requests.** The detail `denial_reason` is `api_key_surface_denied` when the key does not have the surface,
   and the entry then names the key. It is `auth_failed` for an unknown, expired or disabled key. These entries do not
   tell the three apart, and do not name the key.
@@ -636,5 +638,6 @@ An error has a `code` and a `message`:
 | `409` | `conflict` | The account already has 10 keys |
 | `409` | `conflict` | A request to `/api-keys` would change an account that has other keys |
 
-A request that does not match the types or the lengths in the tables above can get `400` with a plain text instead of
-JSON.
+Dagu checks the lengths of the name and the description of a key, and repeated surfaces, only with
+`strict_validation: true` in the configuration. With this setting, a request that does not match the tables above can
+get `400` with a plain text instead of JSON.

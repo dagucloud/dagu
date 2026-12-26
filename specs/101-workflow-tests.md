@@ -213,10 +213,10 @@ value that it got when the DAG loaded.
 ### Trigger and schedule time
 
 `trigger` sets the value of `context.trigger.type`. It is one of `manual`, `scheduler`, `webhook`, `retry`,
-`catchup`, `restart`, `backfill` and `file`. The default is `manual`.
+`catchup`, `restart`, `backfill`, `file` and `a2a`. The default is `manual`.
 
-It changes nothing else. A case with `trigger: webhook` has no payload, for example, and one with
-`trigger: retry` retries no run.
+It changes nothing else. A case with `trigger: webhook` has no payload, for example, and one with `trigger: retry`
+retries no run. After a wait for a person, the value is `retry`, as in a [real run](017-built-in-run-context.md).
 
 This test is for a DAG with a step that runs only after a restart ([Spec 080](080-restart-policy.md)):
 
@@ -659,7 +659,8 @@ run.
 A DAG can have a `retry_policy` of its own, with which the scheduler retries a failed run. In a test, `dagu test`
 does this at once, without the interval:
 
-- The trigger of a retry is `retry`, whatever the case has under `trigger`.
+- The trigger of a retry is `retry`, whatever the case has under `trigger`. This also holds for `backfill`, unlike
+  in a real backfill.
 - The mocks go on with their next result. They do not start again.
 - The status, the outputs and the logs that a case checks are those of the last attempt. `attempts` and the
   notifications count every attempt.
@@ -775,7 +776,7 @@ DAG does not show the test.
 | Part of a run | In a test |
 | --- | --- |
 | History, logs, artifacts, queues, and `state` ([Spec 068](068-state.md)) | In the case directory, also when the DAG sets `log_dir` or `artifacts.dir`. `state` starts empty. |
-| Files that `stdout` and `stderr` of a step name | In the case directory. A real step writes them to their usual place. |
+| Files that `stdout` and `stderr` of a step name | In the case directory. A real step writes them to their usual place, but a real handler does not. |
 | Mails of `mail_on` and `mail_on_error` | Not sent. A test can [check them](#notifications). |
 | Traces of `otel` | Not sent. |
 | Secrets and connections | Not read. See [Secrets](#secrets) and [Real steps](#real-steps). |
@@ -977,8 +978,9 @@ even those that nobody wrote a test for.
 
 Other YAML files in a folder, such as Kubernetes manifests, therefore cause no error by default.
 
-**Child DAGs.** Dagu also loads the child DAGs that these DAGs and the tested DAGs call, wherever their files are. It
-skips a child DAG whose name is a reference, or that has no file.
+**Child DAGs.** Dagu also loads the child DAGs that these DAGs call, wherever their files are, also when the calling
+DAG has a test. It skips a child DAG whose name is a reference, or that has no file. The child DAGs of a tested DAG
+in a folder count only when the server would load that DAG.
 
 `--run` and `--update` do not change this check.
 

@@ -329,7 +329,8 @@ sandbox until this is done, the sandbox is **stopping**:
 - **A deletion during a stop** does not wait until the files are saved. The stop then fails, because the
   sandbox does not exist any more.
 
-After an upgrade of Dagu, a running sandbox restarts as soon as it is idle.
+After an upgrade of Dagu, a running sandbox keeps the programs of the old version until it stops. A step or
+a shell of the new version waits until the sandbox is idle. Dagu then restarts it.
 
 When a sandbox ends while steps run in it, these steps fail, and their error says so. `retry_policy`
 applies. The next step that needs the sandbox starts it again.
@@ -424,6 +425,7 @@ A command sees these files of the host, each at its host path, and no others:
 | The folder where a tool keeps the login of an identity | Read and write |
 | The folder of the step's script, which holds nothing else | Read and write |
 | The folder of a [namespace sign-in](#sign-in-for-a-namespace), only for the agent CLI that uses it | Read and write |
+| For an agent: its [CLI](#where-the-cli-comes-from), its skills, and the files that Dagu made for this attempt or names in the prompt. Some of them have another path in the sandbox. | Mostly read-only |
 
 Dagu shares the folders that it made for the run and the step. A step or a `dotenv` file that sets a
 variable such as `DAG_RUN_WORK_DIR` to another path does not change what is shared.
@@ -825,7 +827,8 @@ sets does not count.
 | `codex` | The key or a token: `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`. Also `CODEX_HOME` and `HOME`, because `codex` keeps its sign-in in the folder that they name. |
 
 When a CLI got the namespace sign-in and still says that it has none, the error of the step says to sign it
-in again, or to update the CLI of the image. An old version may not find the sign-in.
+in again, or to update the CLI of the image. An old version may not find the sign-in. Claude Code finds it
+from version 2.1.144 on.
 
 ### Permissions with `harness.run`
 
@@ -1149,7 +1152,7 @@ and a namespace sign-in that its agent renewed.
 `stop` and `rm` fail while the sandbox is in use or a step waits for it.
 
 The commands work on the host where they run, and need the rights of the Dagu user there. All except
-`check` take `--namespace`.
+`check` take `--namespace`. Without it, `ls` lists the sandboxes of all namespaces.
 
 Where Dagu can never run a sandbox, such as in a container or on Windows, the help shows only `check`.
 
@@ -1233,8 +1236,8 @@ namespace. No terminal opens in it. The UI marks it, and the REST API names its 
 - the start and the end of each terminal, with the person, the time and the address. The start names the
   sandbox, or the agent CLI that a person signs in. The end says why the terminal ended.
 
-The audit log never has what a person types in a terminal, because it can be a password or a key. Dagu writes
-the entries about terminals only with an active license or trial.
+The audit log never has what a person types in a terminal, because it can be a password or a key. The audit
+log needs an active [license or trial](112-api-keys-and-service-accounts.md#how-to-see-who-used-a-key).
 
 ### Terminal
 
@@ -1406,7 +1409,7 @@ this needs a terminal.
 | `404` | There is no such sandbox, host or sign-in, or the caller cannot see its namespace. |
 | `409` | The sandbox is in use. |
 | `502` | The answer of the worker was lost, so the outcome is unknown. |
-| `503`, `504` | The worker is not connected or did not take the request. Nothing happened. |
+| `503`, `504` | The worker is not connected or did not take the request. Nothing happened. `504` can also mean, on any host, that the sandbox did not answer within 10 seconds. |
 
 After a `202`, the list of sandboxes shows the sandbox as `stopping` until it has stopped. A deleted sandbox
 is no longer in the list. When the stop or the deletion fails after the answer, the reason is in the log of
