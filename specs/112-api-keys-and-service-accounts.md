@@ -1,409 +1,640 @@
 # Spec 112: API Keys and Service Accounts
 
-## Status
-
-Implemented.
+An API key lets a program, such as a script or an AI agent, use a Dagu server without the password of a person. A
+service account is an identity for such programs. It has a name, a role and API keys of its own, and does not depend
+on any person.
 
 ## Scope
 
-This spec defines service accounts, the API keys they and users hold, how a
-request with a key authenticates, the subject it runs as, the management
-API, accounts from the server configuration, `/api-keys` compatibility,
-namespace delete, and the migration of existing keys. [RFC 036](../rfcs/036-service-accounts.md) holds the
-rationale.
+This spec defines:
 
-It does not define roles, workspace access, or namespace grants
-([Spec 102](102-namespaces.md)), or the `a2a` surface and A2A tasks
-([Spec 111](111-a2a-agents.md)).
+- when to use the key of a user, and when a service account
+- how to create, limit, replace and delete a key
+- what a key can do, and what changes when its owner changes
+- how to see who used a key, and what to do when one is stolen
+- service accounts in the configuration of the server
+- how a program sends a key, and which answers it can get
+- the API for keys and service accounts
 
-## Behavior
+Other specs define these neighbouring topics:
 
-```text
-service account "ci-bot"            user "alice"
-  id, role, grants, disabled          role, grants, disabled
-   ├─ key "ci-bot-1"                   └─ key "alice-laptop"
-   └─ key "ci-bot-2"                        own role and grants,
-                                            capped by alice's
+| Topic | Spec |
+| --- | --- |
+| Namespaces, and the roles in them | [Spec 102](102-namespaces.md#roles) |
+| The sign-in of the MCP server, and what each role can do there | [Spec 020](020-mcp-server.md#signing-in) |
+| The stricter rules for calls that come through Dagu Cloud | [Spec 036](036-mcp-execute-tool.md#calls-from-dagu-cloud) |
+| DAGs that other agents call through A2A, and who owns a task | [Spec 111](111-a2a-agents.md#access) |
+| `dagu nodes` on a remote server, which uses a key | [Spec 088](088-node-inventory.md#commands-on-a-remote-server) |
+| Requests for the run history of a service, which take a key as every request does | [Spec 100](100-service-run-history.md#reading-the-history-through-the-api) |
+| The other direction: a workflow that signs in to another service | [Spec 107](107-connections.md) |
+| The API key of a model provider | [Spec 093](093-model-connections.md#credentials) |
 
-request: key -> expired? -> owner -> disabled? -> access of the owner
+The [design document](../rfcs/036-service-accounts.md) gives the reasons behind service accounts.
+
+## Goal
+
+A program should have only the access that it needs. An admin should be able to replace its key, or stop it, without
+touching anything else.
+
+### Example: let a deploy script start a workflow
+
+**1. Create a service account.** On the page **Service Accounts** of the web UI, an admin clicks **Create account**,
+enters the name `ci-bot` and chooses the role **Operator**. An operator can start workflows, but not change them.
+
+**2. Create a key.** On the page of the account, the admin clicks **Create key** and enters the name `ci-bot-1`. Under
+**Accepted Surfaces**, the admin keeps only **REST API**, the part of Dagu that the script needs. Dagu shows the key
+once. The admin copies it to the secrets of the script.
+
+**3. Use the key.** The script starts the workflow `hello`:
+
+```sh
+curl -X POST http://localhost:8080/api/v1/dags/hello/start \
+  -H "Authorization: Bearer dagu_..." \
+  -H "Content-Type: application/json" \
+  -d '{}'
 ```
 
-A key is owned by a service account or by a user. A service account holds
-the role and grants; its keys only prove the caller is the account. Every
-key of an account runs as the same account, so rotating a key keeps the
-subject. A user's key keeps its own role and grants, but never gets more
-than its owner has now.
+**4. Dagu answers** with the ID of the run:
 
-"Access" below means a role, workspace access, and, while namespaces are on,
-namespace grants, as Spec 102 defines them.
+```json
+{ "dagRunId": "06hT3kQmXz7LpWvR9sNd2B" }
+```
 
-### Service Accounts
+The page of this run names `ci-bot` as the one who started it. With a wrong key, the script gets the status `401` and
+no run starts.
 
-An account is an identity with access and keys. It never signs in to the UI.
+## Which part to read
 
-| Field | Meaning |
+| You want to | Read |
 | --- | --- |
-| `id` | A UUID for a new account. Never changes. |
-| `name` | 1 to 64 characters after trimming spaces. Unique, ignoring case. Can be renamed. |
-| `description` | Optional, at most 500 characters. |
-| `role`, `workspaceAccess`, `namespaceGrants` | The account's access, checked as a key's access is. An invalid value answers 400. As in Spec 102, `role` is server-wide only while `workspaceAccess.all` is true. |
-| `disabled` | `true` stops every key of the account. New accounts are enabled. |
-| `managedBy` | `config` on an account from the [configuration](#accounts-from-the-configuration), absent otherwise. Never changes. |
-| `createdAt`, `createdBy`, `updatedAt` | Bookkeeping. |
+| Choose between the key of a user and a service account | [When to use a service account](#when-to-use-a-service-account) |
+| Create a key | [How to create a key](#how-to-create-a-key) |
+| Know what a key can do | [What a key can do](#what-a-key-can-do) |
+| Give a key less access | [How to limit a key](#how-to-limit-a-key) |
+| Replace a key without an interruption | [How to replace a key](#how-to-replace-a-key) |
+| Delete or disable a key, an account or a user | [What happens after a delete or a disable](#what-happens-after-a-delete-or-a-disable) |
+| Stop a stolen key | [When a key is stolen](#when-a-key-is-stolen) |
+| Find out who used a key | [How to see who used a key](#how-to-see-who-used-a-key) |
+| Call Dagu from a program | [How to send a key](#how-to-send-a-key) and [Answers to a refused request](#answers-to-a-refused-request) |
+| Manage keys from a program | [Managing keys through the API](#managing-keys-through-the-api) |
 
-- An account holds 0 to 10 keys. Expired keys count until deleted. An 11th
-  key answers 409. Creates that race, also from several processes, never
-  leave more than 10.
-- An account named from a key takes the key's `serviceAccountName`, else
-  its name, else its ID, cut to 64 characters. A taken name gets `-2`,
-  `-3`, and so on, within 64 characters.
-- Deleting an account deletes its keys. Runs, audit entries, and A2A tasks
-  keep its ID. Audit entries keep the name they recorded. A key created
-  while its account is deleted is deleted with it, or answers 404.
-- A change to an account applies to the next request with any of its keys.
+## Terms
 
-### Keys
+- **DAG**: a workflow, written in a YAML file. A **run** is one execution of it.
+- **Owner**: the user or the service account that a key belongs to.
+- **User's key**: a key whose owner is a user. **Account key**: a key whose owner is a service account.
+- **Surface**: a way into the server that a key can open: the REST API, MCP or A2A.
+- **Role**: a level of rights, from `viewer` up to `admin`.
+- **Access**: all roles of a key, an account or a user, and where each role counts.
+- **Namespace**: a part of the server with its own DAGs and runs. [Spec 102](102-namespaces.md) says when namespaces
+  are on.
+- **Workspace**: while namespaces are off, a named group of DAGs. A DAG joins it with the label `workspace`.
+- **Built-in sign-in**: Dagu keeps the users itself. This is the default, and the value `builtin` of `auth.mode` in the
+  configuration of the server.
 
-A key keeps every field `/api-keys` shows today. Key names stay unique
-across all keys. These fields are new or change meaning:
+API keys and service accounts need the built-in sign-in.
 
-| Field | Meaning |
-| --- | --- |
-| `serviceAccountId` | The key's account. Set at creation, never changed. Absent on a user's key. |
-| `expiresAt` | Optional on any key. The key fails from this time on. Absent means no expiry. |
-| `expired` | In answers only: `true` from `expiresAt` on, so clients need not compare clocks. |
-| `effectiveAccess` | User's keys only: the key's access after the [owner cap](#a-users-key-follows-its-owner), in the shape of `role`, `workspaceAccess`, and `namespaceGrants`. Absent while the owner is missing, disabled, or cannot be read, since the key then fails. |
+## For admins
 
-- A service-account key has no access of its own. Answers show its
-  account's access, and `serviceAccountName` shows the account's current
-  name.
-- `allowedSurfaces` stays on the key.
-- A key never moves to another account or changes its kind of owner.
-- On create, `expiresAt` must be in the future, else 400. A change may set
-  any time. A past time expires the key at once. `null` removes the expiry.
-  On create and on change, a time whose UTC year is outside 1 through
-  9999 answers 400.
-- An expired key stays listed, with `expired: true`, until it is deleted.
-- The secret is returned once, when the key is created.
-- Grants on namespaces the caller cannot see are left out of every answer.
+### When to use a service account
 
-### Authentication
-
-API keys work only with built-in authentication. Checks run in this order,
-and the first failure decides the answer:
-
-| Order | Check | On failure |
+| Question | Service account | User's key |
 | --- | --- | --- |
-| 1 | The key exists. | 401 |
-| 2 | The key has not expired. | 401 |
-| 3 | Its account exists and is enabled, or its owner user exists and is enabled. | 401 |
-| 4 | The key allows the request's surface. | 403 on REST and MCP, 401 on A2A |
+| Who uses it? | A shared program: a CI job, a bot, an agent of a team | The scripts and tools of one person |
+| Whose name do runs and the audit log show? | That of the account | That of the user |
+| Where is the access set? | On the account, once for all its keys | On each key |
+| What happens when the person leaves? | Nothing | The key stops when the user is disabled or deleted |
 
-- Checks 1 to 3 give the same answer. A caller cannot tell an expired key
-  or a disabled account from an unknown key. The audit log records all
-  three as an unknown key.
-- Expiry is checked on use. No background job runs.
-- Enabling an account restores its keys that have not expired.
+A service account cannot sign in to the web UI. An API key cannot either, whoever its owner is.
 
-### Subject
+### How to create a key
 
-A request runs as the key's owner, never as the key.
+**For a service account.** Create the account on the page **Service Accounts**, then create the key on the page of the
+account. The page **API Keys** can do both in one step: **Create API Key**, then **Service account** under **Owner**.
 
-| Key | Subject type | Subject ID and name | Access |
-| --- | --- | --- | --- |
-| Service-account key | `service_account` | the account's ID and current name | the account's |
-| User's key | `user` | the owner's ID and username | the key's `effectiveAccess` |
+**For a user.** On the page **API Keys**, click **Create API Key** and choose **User owned**. The form asks for the user
+and for the access of the key.
 
-- REST, MCP, and A2A check permissions against the subject.
-- A run started by the request records the subject as its trigger actor.
-  An A2A task records it as its `triggerSubject`.
-- Audit entries record the subject, and the key's ID and name as the
-  credential.
+- **The full key appears only once**, right after you create it. Dagu cannot show it again. Afterwards, the pages show
+  only its first characters.
+- **Limits.** An account has at most 10 keys. An expired key counts until you delete it. The number of users' keys has
+  no limit.
+- **Names.** Two keys cannot have the same name, also when they have different owners. The names of accounts are unique
+  too, and there `CI-Bot` and `ci-bot` count as the same name.
+- **Changes.** You can change the name, the description and the surfaces of a key later. An account key always stays
+  with its account. An admin can give a user's key to another user.
 
-Example: runs started with `ci-bot-1` and with `ci-bot-2` both show
-`ci-bot`. An A2A task created with one key can be read and canceled with
-the other.
+### What a key can do
 
-### A User's Key Follows Its Owner
+#### Roles
 
-A user's key never has more access than its owner has now. A scope is the
-server, a workspace, or a namespace. In each scope, the first rule that
-applies gives the key's role there:
+Each role can also do everything that the roles above it can do:
 
-1. If the key or its owner has no role there, the key has none.
-2. If either role comes only from a fallback grant (Spec 102), the key has
-   a fallback grant, which `effectiveAccess` shows as a `viewer` grant.
-3. Otherwise the key has the lower of the two roles, ranked `viewer` <
-   `operator` < `developer` < `manager` < `admin`.
-
-- The owner's role in a namespace is the higher of the owner's server-wide
-  role and the owner's grants there, group grants included.
-- The owner is read on every request, so a change applies at once.
-- The key's own access never changes. Raising the owner restores the key
-  up to its own access.
-
-Example: alice is `viewer` and her key is `developer`. The key can read and
-cannot run. After alice becomes `developer`, the key can run.
-
-### Management API
-
-| Method and path | Purpose |
+| Role | What it allows |
 | --- | --- |
-| `GET /service-accounts` | List accounts by name, each with `keyCount` and `lastUsedAt` (latest use of any key). |
-| `POST /service-accounts` | Create an account. `name` and `role` are required. |
-| `GET /service-accounts/{id}` | Read an account with its keys, oldest first. |
-| `PATCH /service-accounts/{id}` | Change `name`, `description`, access, or `disabled`. |
-| `DELETE /service-accounts/{id}` | Delete the account and its keys. |
-| `POST /service-accounts/{id}/keys` | Create a key. `name` and at least one of `allowedSurfaces` are required. The answer holds the secret. |
-| `PATCH /service-accounts/{id}/keys/{keyId}` | Change `name`, `description`, `allowedSurfaces`, or `expiresAt`. |
-| `DELETE /service-accounts/{id}/keys/{keyId}` | Delete a key. |
+| `viewer` | See DAGs, runs and logs |
+| `operator` | Start, stop and retry runs |
+| `developer` | Create, change and delete DAGs |
+| `manager` | Read the audit log, when the role is server-wide. While namespaces are on, [manage some keys](#who-can-manage-keys). |
+| `admin` | Everything, also users, keys and the settings of the server |
 
-Fields left out of a `PATCH` stay as they are. A `keyId` that names a
-user's key or another account's key is not found. A disabled account's
-keys can still be managed.
+[Spec 020](020-mcp-server.md#what-each-role-allows) has the same list for MCP, and
+[Spec 102](102-namespaces.md#roles) lists the roles that settings need.
 
-Who may manage an account, and its keys:
+**A key that can change DAGs can run any command.** With the role `developer` or higher, a program can write a DAG and
+start it. Its commands run with the rights of the Dagu process.
 
-- An admin manages every account.
-- While namespaces are on, a user who is `manager` in a namespace manages an
-  account whose only roles are grants on namespaces where that user is
-  `manager`. An account with a server-wide role or a workspace grant needs
-  an admin.
-- While namespaces are off, only admins manage accounts.
-- A caller who is neither an admin nor, while namespaces are on, `manager`
-  in some namespace gets 403 on every path.
-- An account the caller cannot manage is not listed, and its paths answer
-  404.
-- A grant on a namespace the caller cannot see gets the same answer, status
-  and body, as a namespace that does not exist: 400.
-- Any other create or change that would leave an account the caller
-  cannot manage answers 403.
+#### An account key
 
-### `/api-keys`
+An account key has no access of its own. It has the access of its account, and all keys of the account have the same.
+When you change the access of the account, the next request with any of its keys already follows the change.
 
-`/api-keys` keeps its paths and shapes. Answers gain the new key fields,
-and create and change accept `expiresAt`.
+The keys also share one identity. Runs that `ci-bot-1` and `ci-bot-2` start both show `ci-bot`.
 
-- The list shows every key the caller manages. A caller manages a
-  service-account key when it manages the account. A user's key is
-  managed by an admin, or by its owner under the same namespace-manager
-  rule as an account.
-- Creating a service-account key also creates its account, named from
-  the key, with the request's access. If the account cannot be created,
-  the request creates nothing.
-- A change to a service-account key's `name`, `description`,
-  `allowedSurfaces`, or `expiresAt` changes the key.
-- A change to its `role`, `workspaceAccess`, `namespaceGrants`, or
-  `serviceAccountName` changes the account, if the account has one key.
-  A new name follows the same naming rule. `/api-keys` never refuses a
-  request because of the account's name.
-- Resending a field's current value is not a change.
-- `ownerUserId` on a service-account key is ignored, as today.
-- Deleting a key deletes only that key. The account stays, also when it
-  has no key left.
+#### A user's key
 
-`/api-keys` refuses two requests it accepted before:
+A user's key has its own access, but never more than its owner has at that moment. In each place, the lower of the two
+roles counts. When one of them has no role there, the key has none.
 
-| Request | Answer |
+| Access of the user | Access of the key | What the key can do |
+| --- | --- | --- |
+| `viewer` | `developer` | What a `viewer` can do |
+| `developer` | `viewer` | What a `viewer` can do |
+| `operator` in the namespace `payments` | `developer` in `payments` and in `infra` | What an `operator` can do in `payments`, and nothing in `infra` |
+
+- Dagu checks this at each request, so a change to the user counts at once.
+- The key keeps its own access. When the user gets a higher role again, the key can do more again, up to its own access.
+- The roles that a user has through [groups](102-namespaces.md#roles-from-groups) count too.
+- When either role comes only from the [fallback grant](102-namespaces.md#access-after-migration), the key counts as
+  `viewer` there.
+- The page **API Keys** marks such a key with **Limited by the owner's access**, and shows both roles.
+
+### How to limit a key
+
+#### To one use
+
+The surfaces of a key decide which parts of the server it opens:
+
+| Surface | Value in the API | Opens |
+| --- | --- | --- |
+| **REST API** | `rest_api` | The REST API, the `dagu` CLI with a remote context, and the connection from another Dagu server |
+| **MCP** | `mcp` | The [MCP server](020-mcp-server.md), for AI agents |
+| **A2A** | `a2a` | DAGs that are [published as A2A agents](111-a2a-agents.md) |
+
+A key has at least one surface, and does not work anywhere else. The UI selects REST API and MCP for a new key. A key
+has A2A only when somebody chose it. Keys from before surfaces existed open the REST API and MCP.
+
+Surfaces limit the way in. What the key may do there depends on its role.
+
+#### To one place
+
+By default, a role is server-wide: it counts for all DAGs. The server decides which smaller places there are:
+
+| Namespaces | How to limit the access | What the key or the account can still do elsewhere |
+| --- | --- | --- |
+| On | Choose no server-wide role, and add a role for each namespace | Nothing. The other namespaces do not exist for it. |
+| Off | Choose the workspaces, with a role for each | See the DAGs that belong to no workspace. The other workspaces are hidden. |
+
+The role `admin` is always server-wide. For an account key, set the limit on the account.
+
+#### In time
+
+A key can have an expiry time. From this time on, it no longer works. The key stays in the list, marked as expired,
+until you delete it.
+
+The forms in the web UI have no field for the expiry. Through [the API](#fields-of-a-key), you can set it for a new key,
+and change or remove it later. In the UI, only **Rotate** sets one, on the old key.
+
+### How to replace a key
+
+**An account key** has the action **Rotate**, on the page of the account and on the page **API Keys**. The old and the
+new key work side by side, so that no request fails while you change the program:
+
+1. Click **Rotate**. The form suggests a name and a description for the new key, and an expiry for the old one in 7
+   days. You can change all three.
+2. Copy the new key. It has the same account and the same surfaces.
+3. Give the new key to the program before the old one expires.
+
+- **The old key can only expire earlier than before, never later.** When it already expires within 7 days, the form
+  suggests that time.
+- **An expired key cannot be rotated.** Create a new key instead.
+- **With 10 keys, Rotate is refused, and nothing changes.** Delete a key first.
+- **Sometimes only the new key is created**, and the old one gets no new expiry. The UI then shows the new key, and says
+  that the old one was not set to expire, or that its expiry is not known. Delete the old key when the program no longer
+  uses it.
+
+**A user's key** has no Rotate. Create a second key with the same access, change the program, and delete the first one.
+
+### What happens after a delete or a disable
+
+| You | What stops | What stays |
+| --- | --- | --- |
+| Delete a key | This key | The account, also when it has no other key, and the other keys |
+| Disable an account | All its keys | The account and its keys. When you enable it again, the keys that have not expired work again. |
+| Delete an account | The account and all its keys, for good | Its runs, A2A tasks and entries in the audit log |
+| Disable a user | All keys of this user | The keys stay in the list. They work again when you enable the user. |
+| Delete a user | All keys of this user, for good | The keys stay in the list until you delete them. A new user with the same name does not get them. |
+| Delete or disable the person who created a key or an account for somebody else | Nothing | Everything. This person may still know the key, so [replace it](#how-to-replace-a-key). |
+| Delete a [namespace](102-namespaces.md#delete) | All roles in it. An account or a user's key without any other role is deleted. | Accounts and keys that have another role |
+
+- **From the next request.** A delete, a disable and an expiry count for each new request. A request that Dagu is
+  already answering goes on. [Spec 102](102-namespaces.md#live-updates) says when an open event stream closes.
+- **Runs go on.** Runs that a key has started do not stop when the key does.
+
+### When a key is stolen
+
+Whoever has the key can do everything that its access allows, from any place that reaches the server. This lasts until
+the key expires, or until somebody stops it. How bad it is depends on the role:
+
+| Role of the key | What the thief can do |
 | --- | --- |
-| Change the access or `serviceAccountName` of a key whose account has other keys | 409, naming the account |
-| Change a key's `attributionClass` | 400 |
+| `viewer` | Read DAGs, runs and logs |
+| `operator` | Also start and stop runs |
+| `developer`, `manager` | Also run any command with the rights of the Dagu process, and read what this process can read |
+| `manager` in a namespace, with the REST API | Also create accounts and keys that open this namespace |
+| `admin`, with the REST API | Also create users, accounts and keys with any access |
 
-### Rotation
+What to do:
 
-```text
-Rotate "ci-bot-1"
-  1. GET   /service-accounts/{id}                ci-bot-1 as stored now
-  2. POST  /service-accounts/{id}/keys          new key, same surfaces
-  3. PATCH /service-accounts/{id}/keys/{keyId}  ci-bot-1 expires in 7 days
-  4. show the new secret once
+1. **Delete the key.** When you do not know which key of an account it is, disable the account. This stops all its keys.
+2. **Stop the runs** that the thief started. They go on without the key.
+3. **Look for what the thief left behind.** [Filter the audit log](#how-to-see-who-used-a-key) by the ID of the key.
+   Look for new users, accounts and keys, and for changed DAGs. A key that the thief created keeps working after you
+   delete the stolen one.
+4. **Change other secrets.** When the key had the role `developer` or higher, count all secrets that the server can read
+   as stolen too.
+5. **Create a new key** for the program. Do not use [Rotate](#how-to-replace-a-key) for a stolen key, since it lets the
+   old key work for a while.
+
+### How to see who used a key
+
+| Place | What it shows |
+| --- | --- |
+| The column **Last Used** on both pages | The time of the last request, exact to about one minute. A request that failed only because of its surface or the role counts too. |
+| The page of a run | The name of the account or the user that started it |
+| The audit log | Changes and started runs through the REST API, and calls through MCP and A2A, with the owner, the key and the network address |
+
+An audit entry has the name and the ID of the key as its credential. The filter **Credential ID** finds all entries of
+one key.
+
+- To read the audit log, you need the server-wide role `manager` or `admin`, and the server needs an active Dagu
+  license or trial.
+- A successful read through the REST API leaves no entry. Only **Last Used** shows it.
+
+#### Entries about keys and accounts
+
+These entries have the category `api_key`. No entry has the key itself:
+
+| Event | Action |
+| --- | --- |
+| An account is created, changed or deleted | `service_account_create`, `service_account_update`, `service_account_delete` |
+| An account is disabled or enabled | `service_account_disable`, `service_account_enable` |
+| A key is created, changed or deleted | `api_key_create`, `api_key_update`, `api_key_delete` |
+| A request with a key is refused | `api_key_request_denied` |
+
+- **Two entries for one request.** This happens when a request disables an account and also changes something else, and
+  when a request to `/api-keys` creates or changes the account of a key.
+- **Deleting an account** leaves one entry, and none for its keys.
+- **Deleting a namespace** leaves an entry for each account that is deleted with it. It names the user who deleted the
+  namespace. After `dagu namespace delete`, this is the user of the operating system.
+- **Refused requests.** The detail `denial_reason` is `api_key_surface_denied` when the key does not have the surface,
+  and the entry then names the key. It is `auth_failed` for an unknown, expired or disabled key. These entries do not
+  tell the three apart, and do not name the key.
+
+### Who can manage keys
+
+An admin manages all keys and accounts. While namespaces are off, nobody else does.
+
+While namespaces are on, a `manager` of a namespace can manage some of them too:
+
+| Key or account | Who manages it |
+| --- | --- |
+| An account whose only roles are in namespaces where the person is `manager` | This manager |
+| A user's key with only such roles | This manager, when the key is their own |
+| Anything with a server-wide role or a role in a workspace | Only admins |
+
+- **What you cannot manage, you do not see.** It is not in any list, and a request for it gets `404`.
+- **Nobody can give more than they manage.** A manager cannot give an account or a key a role that would take it out of
+  their hands.
+- **Other people have no access at all.** They cannot create or delete their own keys. An admin does it for them.
+- **An account can manage keys too**, when it has one of these roles.
+
+### Accounts from the configuration
+
+An admin can also declare service accounts in the configuration of the server, each with one key. This suits a server
+that a tool sets up:
+
+```yaml
+auth:
+  builtin:
+    service_accounts:
+      - name: ci-bot
+        description: Starts the deploys
+        role: operator
+        allowed_surfaces: [rest_api]
+        api_key_file: /run/secrets/ci-bot-key
 ```
 
-A service-account key that has not expired has a Rotate action, on its
-account's page and on the API keys page. A user's key has none, nor has a
-key whose answer names no account.
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | Yes | The name of the account and of its key. Two entries cannot have the same name, also not in another case. |
+| `description` | No | At most 500 characters |
+| `role` | Yes | A server-wide role. These accounts cannot be limited to a namespace or a workspace. |
+| `allowed_surfaces` | Yes | At least one [surface](#to-one-use) |
+| `api_key_file` | Yes | A file with the full key: `dagu_`, and then 32 to 67 letters, digits, `-` or `_`. A line break at the end does no harm. |
 
-Rotate creates a key on the same account with the old key's surfaces and
-description, and a name the operator gives. It then sets the old key to
-expire in 7 days, or at a time the operator gives, but never later than its
-current expiry. It shows the new secret once. While the account is enabled,
-both keys work until the old one expires.
+**At each start**, Dagu makes the accounts match the entries:
 
-- When the account already holds 10 keys, the create answers 409, the UI
-  shows the refusal, and nothing changes.
-- A time that is not in the future, or is later than the old key's current
-  expiry, is refused in the form, before any request. Rotate then reads the
-  old key as stored, and refuses before either write when it has expired
-  or now expires sooner than the time given.
-- If the new key is created but the old key's expiry cannot be set, the new
-  key stays created, the old key keeps its previous expiry, and the UI
-  shows the new secret and says the old key was not set to expire. When no
-  answer comes, or the server or a proxy fails, the UI shows the new secret
-  and says the old key's expiry is not known.
-
-### Audit
-
-Every change writes an audit entry in category `api_key`. The entry names
-the account and, for a key change, the key. No entry holds a secret.
-
-| Change | Action |
+| Change in the configuration | Effect |
 | --- | --- |
-| Account create, update, delete | `service_account_create`, `service_account_update`, `service_account_delete` |
-| Account disable, enable | `service_account_disable`, `service_account_enable` |
-| Key create, update, delete | `api_key_create`, `api_key_update`, `api_key_delete` |
+| A new entry | Dagu creates the account with its key. The key does not expire. |
+| Another description, role or surface | The account and its key take it |
+| Another key in the file | It replaces the old key at once. The two never work side by side. |
+| Another name | The old account is deleted, and a new one is created. Only a change of upper and lower case keeps the account. |
+| An entry is removed | The account and its key are deleted |
 
-- A `PATCH` that changes `disabled` and other fields writes two entries.
-- Deleting an account writes only `service_account_delete`.
-- Deleting a namespace writes `service_account_delete` for each account it
-  deletes, as the user who deleted the namespace. With
-  `dagu namespace delete`, that is the OS user who ran it.
-- Through `/api-keys`, creating a service-account key also writes
-  `service_account_create`, and changing its account writes
-  `service_account_update`.
+**In the UI and the API**, you can only disable and enable such an account. Any other change gets `403`. The setting
+survives a restart. The pages mark the account and its key with **Managed by Config**.
 
-### Namespace Delete
+**Dagu does not start** in these cases. The error names the entry, and never shows the key:
 
-Deleting a namespace removes its grants from accounts, as from users and
-keys. It then deletes each account left with no role, with its keys, and
-each user's key left with no role.
+- An entry is not valid, or its key file is missing or empty.
+- Two entries have the same name or the same key.
+- An account that was not created from the configuration has the name of an entry.
+- Another key has the name or the key of an entry.
 
-### Accounts From the Configuration
+When only a name or a key is already in use, Dagu may have changed the accounts of other entries before it stopped.
 
-`auth.builtin.service_accounts` in the server configuration declares
-service accounts, each with one key:
+Changes from the configuration leave no entry in the audit log. The log of the server has them.
 
-| Key | Meaning |
+### Several servers with one data directory
+
+- **New keys need a restart.** A running server accepts a key that another server created only after it restarts.
+- **A delete, a disable and an expiry** count on all servers at once.
+- **All servers need the same entries** in `service_accounts`. Otherwise, each start undoes the accounts of the others.
+
+### Upgrade from before v2.29
+
+Service accounts exist since v2.29. The first start after the upgrade prepares the older keys:
+
+- **Every key without a user as its owner gets a service account of its own**, with the name and the access of the key.
+  When the name is taken, Dagu adds `-2`, `-3` and so on.
+- **These keys keep working.** Their earlier runs, A2A tasks and audit entries belong to the new account.
+- **A very old key, which names no kind of owner,** becomes an account key too. The API marks it with
+  `migratedAsServiceAccount: true`.
+- **A user's key can lose access.** From now on, it can do [no more than its owner](#a-users-key).
+- **A key whose stored access is not valid** gets no account and stops working. The log of the server names it.
+
+When Dagu cannot store the new accounts, the server does not start.
+
+When you turn on namespaces later, the access of an account changes as
+[Spec 102](102-namespaces.md#access-after-migration) says for all keys.
+
+### Downgrade to an older version
+
+**To a version before v2.29.** It ignores three limits: the access of the owner, a disabled account or user, and the
+expiry. **Keys that you stopped work again.** Before the downgrade:
+
+1. Delete all expired keys, all keys of disabled accounts, and all keys of disabled or deleted users.
+2. For each user's key with the mark **Limited by the owner's access**, set its access to the lower one that the page
+   shows. Delete the key when no access is left.
+
+Do not change account keys in the older version. After the next upgrade, such a change is lost, or the key has a new
+account of its own.
+
+**To a version before v2.31.** It does not know [accounts from the configuration](#accounts-from-the-configuration),
+and lets people change them. After such a change, v2.31 and later do not start. Delete this account in the older
+version, and Dagu creates it again. A new name is not enough.
+
+## For authors of programs
+
+### How to send a key
+
+Send the full key in the header `Authorization`:
+
+```text
+Authorization: Bearer dagu_...
+```
+
+| Client | How it sends the key |
 | --- | --- |
-| `name` | The account's name and its key's name. Unique among entries, ignoring case. |
-| `description` | Optional, at most 500 characters. |
-| `role` | Server-wide role. The account has access to every workspace and no namespace grants. |
-| `allowed_surfaces` | The key's surfaces. At least one. |
-| `api_key_file` | A file holding the complete key: `dagu_` followed by 32 to 67 of `A-Z`, `a-z`, `0-9`, `-`, and `_`. Read at startup as other secret files are. |
+| A program that calls the REST API | In the header |
+| An MCP client | In the header, or [in the address](020-mcp-server.md#signing-in) as `/mcp?token=dagu_...` |
+| A client of the event stream `/api/v1/events/stream` | In the header, or in the address as `?token=dagu_...` |
+| An A2A client | In the header |
+| The `dagu` CLI | From a remote context. `dagu context add prod --server https://dagu.example.com/api/v1` asks for the key. |
 
-On every start, under a lock that every server sharing the data directory
-honors, the server makes the accounts with `managedBy: config` match the
-entries:
+- Prefer the header. An address can end up in the logs of a proxy.
+- When a request has a header and a `token` in the address, only the header counts.
+- A [webhook](102-namespaces.md#webhooks) takes its own token, not an API key.
 
-- An entry matches the account of its name, ignoring case. Renaming an
-  entry other than in case deletes its account and creates a new one with
-  a new ID.
-- An entry with no account gets a new account, created by `config`, with
-  the entry's key as its only key.
-- An account with an entry takes the entry's name, description, and
-  role. Its key takes the entry's name and surfaces, and no expiry. A key
-  file with a new key replaces the account's key.
-- An account with no entry is deleted with its keys, first, so its name
-  and key are free for the entries.
-- Whether an account is disabled stays as the UI or API set it.
-- These changes write no audit entry. The server log records each.
+### Answers to a refused request
 
-Startup stops, with an error that names the entry and never holds the key,
-when an entry is invalid, when an account without `managedBy: config` has
-an entry's name, or when a key of any other account or user has an entry's
-key or name. Nothing is written unless every entry is valid. An entry that
-conflicts writes nothing; the entries before it stay applied.
+Dagu checks a key in this order. The first check that fails decides the answer:
 
-Through the API, a change to such an account other than to `disabled`,
-and any change to its keys, answers 403. Its keys carry
-`serviceAccountManagedBy: config`.
+| Check | REST API | MCP | A2A |
+| --- | --- | --- | --- |
+| The key exists, has not expired, and its owner exists and is not disabled | `401` | `401` | `401` |
+| The key has the surface | `403` | `403` | `401` |
+| The role allows the request | `403`, or `404` for something that the caller cannot see | An [error of the tool](020-mcp-server.md#errors) | The [errors of A2A](111-a2a-agents.md#errors) |
 
-Every server that shares a data directory needs the same entries, since
-each start applies its own. A running server accepts a key that another
-server stored only after it restarts. A key that another server deleted
-stops working at once.
+- **`401` never gives the reason.** A wrong key, an expired key and a key with a disabled owner all get the same answer.
+  On the REST API and MCP, it has no body. Do not try again with the same key. Ask an admin.
+- **The two `403` differ in the body.** A missing surface gives a plain text, not JSON. A role that is too low gives
+  the usual error of the REST API:
 
-### Migration
+```text
+API key is not allowed for this surface
+```
 
-On start, before it checks any key, each process that checks API keys gives
-an account to every service-account key that has none:
+```json
+{ "code": "forbidden", "message": "Insufficient permissions" }
+```
 
-| Account field | Value |
+A server with another sign-in does not know API keys. With `auth.mode: basic`, a request with a key gets `401`. With
+`auth.mode: none`, Dagu does not look at the key, and everyone who reaches the server is an admin.
+
+### Managing keys through the API
+
+The routes are under `/api/v1`. A program calls them with a key that has the surface `rest_api`, and that belongs to
+somebody [who can manage keys](#who-can-manage-keys). Create this first key in the web UI. Without the built-in sign-in,
+the routes answer `403`.
+
+#### Example: an account for one namespace
+
+This request creates an account that can start runs in the namespace `payments`, and has no access to anything else:
+
+```sh
+curl -X POST http://localhost:8080/api/v1/service-accounts \
+  -H "Authorization: Bearer dagu_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "payments-bot",
+    "role": "viewer",
+    "workspaceAccess": { "all": false, "grants": [] },
+    "namespaceGrants": [{ "namespace": "payments", "role": "operator" }]
+  }'
+```
+
+The answer has the new account in `serviceAccount`. Put its `id` into the variable `ACCOUNT_ID`. The second request
+creates a key with an expiry:
+
+```sh
+curl -X POST "http://localhost:8080/api/v1/service-accounts/$ACCOUNT_ID/keys" \
+  -H "Authorization: Bearer dagu_..." \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "payments-bot-1",
+    "allowedSurfaces": ["rest_api"],
+    "expiresAt": "2027-12-31T23:59:59Z"
+  }'
+```
+
+The answer has the full key in `key`. No later answer has it again:
+
+```json
+{
+  "apiKey": {
+    "id": "5f0c2a9e-7d41-4b8e-9c36-1e2f3a4b5c6d",
+    "name": "payments-bot-1",
+    "keyPrefix": "dagu_Xa3",
+    "allowedSurfaces": ["rest_api"],
+    "attributionClass": "service_account",
+    "serviceAccountName": "payments-bot",
+    "expiresAt": "2027-12-31T23:59:59Z",
+    "expired": false
+  },
+  "key": "dagu_..."
+}
+```
+
+This answer is shortened. [Fields of a key](#fields-of-a-key) lists the rest.
+
+#### Requests
+
+| Request | Purpose | Answer |
+| --- | --- | --- |
+| `GET /service-accounts` | List the accounts by name | `200` with `serviceAccounts` |
+| `POST /service-accounts` | Create an account. Required: `name`, `role` | `201` with `serviceAccount` |
+| `GET /service-accounts/{id}` | Read an account and its keys, the oldest first | `200` with `serviceAccount` and `apiKeys` |
+| `PATCH /service-accounts/{id}` | Change, disable or enable an account | `200` with `serviceAccount` |
+| `DELETE /service-accounts/{id}` | Delete an account and its keys | `204` |
+| `POST /service-accounts/{id}/keys` | Create a key. Required: `name`, `allowedSurfaces` | `201` with `apiKey` and `key` |
+| `PATCH /service-accounts/{id}/keys/{keyId}` | Change a key | `200` with `apiKey` |
+| `DELETE /service-accounts/{id}/keys/{keyId}` | Delete a key | `204` |
+| `GET /api-keys` | List all keys, of users and of accounts | `200` with `apiKeys` |
+| `POST /api-keys` | Create a [user's key](#the-api-keys-requests). Required: `name`, `role`, `allowedSurfaces`, `attributionClass` | `201` with `apiKey` and `key` |
+| `GET /api-keys/{keyId}` | Read a key | `200` with `apiKey` |
+| `PATCH /api-keys/{keyId}` | Change a key | `200` with `apiKey` |
+| `DELETE /api-keys/{keyId}` | Delete a key | `204` |
+
+- A field that a `PATCH` leaves out stays as it is.
+- The keys of a disabled account can still be changed and deleted.
+- A refused request changes nothing.
+
+#### Fields for the access
+
+Accounts and users' keys have the same three fields:
+
+| Field | Meaning |
 | --- | --- |
-| `id` | The key's current subject ID. For keys made before this spec, `api_key:<key id>`. |
-| `name` | Named from the key, as in [Service Accounts](#service-accounts). |
-| Access | The key's role and grants. The account is enabled. |
-| `createdAt`, `createdBy` | The key's. |
+| `role` | `viewer`, `operator`, `developer`, `manager` or `admin` |
+| `workspaceAccess` | `{"all": true}` makes `role` server-wide. `{"all": false, "grants": [...]}` limits the access to the workspaces in `grants`, each as `{"workspace": "sales", "role": "operator"}`. |
+| `namespaceGrants` | The roles in namespaces, each as `{"namespace": "payments", "role": "operator"}`. Dagu ignores this field while namespaces are off. |
 
-- Keys with no `attributionClass` are service-account keys and migrate the
-  same way. They keep `migratedAsServiceAccount: true`.
-- Keys migrate oldest first, by `createdAt` then `id`, so the oldest key
-  keeps a shared name.
-- Each migrated key keeps its subject ID and its access. Runs, audit
-  entries, and A2A tasks under that ID still match.
-- Running the migration again changes nothing. Processes that start
-  together create each account once.
-- The migration reads only keys and accounts.
-- If the accounts cannot be stored, the process logs the error and does
-  not start, so no working key turns into a 401.
-- A key whose stored access is invalid gets no account. The process logs
-  the key's name and ID, and the key fails as an unknown key.
-- Users' keys do not migrate. After the upgrade, a user's key has its
-  `effectiveAccess`.
-- Where Spec 102 converts or removes a key's workspace access or grants,
-  as when namespaces are turned on, it does so on a service-account key's
-  account, fallback grant included.
+- **Without `workspaceAccess`, `role` is server-wide.** This is also the case when the request has `namespaceGrants`. To
+  limit the access to namespaces, send `"workspaceAccess": {"all": false, "grants": []}` too, as in the example.
+- **With `"all": false`, `role` must be `viewer`.** At least one grant is then required, for a workspace or a namespace.
+- **With `"all": true`, `grants` must be empty.**
+- **A grant** cannot have the role `admin`. Each workspace and each namespace can appear only once.
+- **Hidden namespaces.** Answers leave out grants in namespaces that the caller cannot see.
+- **Old name.** Until v3.1, `projectGrants` works as [Spec 102](102-namespaces.md#old-names-from-before-the-rename)
+  says.
 
-### Downgrade
+#### Fields of an account
 
-- Each service-account key stores a copy of its account's access and name.
-  Every account change rewrites the copies. An older binary reads keys with
-  that access and their subject ID.
-- An older binary ignores the owner limit, `disabled`, and `expiresAt`. A
-  capped user's key regains its own access, and keys of disabled accounts
-  and expired keys work again. Before downgrading, delete those keys, and
-  set each capped user's key to its `effectiveAccess`, keeping a fallback
-  grant a fallback grant, or delete it when that leaves it no role.
-- A change an older binary makes to a service-account key's access is not
-  carried to its account. After upgrading again, the account's access
-  applies, and each start rewrites a copy that differs from its account.
-- An older binary that edits a service-account key sets its subject ID to
-  `api_key:<key id>`. The next start with this spec gives that key an
-  account of that ID if none exists.
-- An older binary ignores `managedBy`: it lets the UI and API change an
-  account from the configuration, and any change it saves drops the mark.
-  The next start with this spec then stops, since an account without the
-  mark has an entry's name or key. Deleting that account, which deletes
-  its keys, lets the start create it again. Renaming it is not enough: it
-  keeps the entry's key.
+| Field | Can be set | Meaning |
+| --- | --- | --- |
+| `id` | No | Never changes |
+| `name` | Yes | 1 to 64 characters, without spaces at the start and the end. Unique, ignoring case. |
+| `description` | Yes | At most 500 characters |
+| [Access](#fields-for-the-access) | Yes | The access of the account and of all its keys |
+| `disabled` | With `PATCH` | `true` stops all keys of the account. A new account is enabled. |
+| `managedBy` | No | `config` for an [account from the configuration](#accounts-from-the-configuration) |
+| `keyCount` | No | The number of keys, with the expired ones |
+| `lastUsedAt` | No | The last use of any of its keys |
+| `createdAt`, `createdBy`, `updatedAt` | No | When and by whom the account was created, and the last change |
 
-### User Interface
+#### Fields of a key
 
-- A Service accounts page lists accounts with their access, key count,
-  last use, and state. An account's page shows its access and keys, with
-  Create key, Rotate, Delete, and Disable or Enable.
-- The API keys page lists every key, a user's and a service account's.
-  Create asks who owns the key. For a service account it asks which
-  account, and can create one there; the key takes the account's access,
-  so the form has no access fields.
-- A service-account key on the API keys page links to its account.
-  Editing it there changes its name, description, and surfaces. Rotate
-  there works as on its account's page.
-- Both pages show when each key expires, and mark an expired key.
-- An account from the configuration, and each of its keys, is marked
-  "Managed by Config". Its page offers only Disable or Enable, and its
-  keys offer no action.
-- No page changes whom a key belongs to.
-- A user's key whose `effectiveAccess` differs from its own access is
-  marked and shows both.
+| Field | Can be set | Meaning |
+| --- | --- | --- |
+| `id` | No | Never changes |
+| `name` | Yes | 1 to 100 characters. Unique among all keys. |
+| `description` | Yes | At most 500 characters |
+| `allowedSurfaces` | Yes | At least one of `rest_api`, `mcp` and `a2a`, each only once |
+| `expiresAt` | Yes | The [expiry](#in-time), such as `2027-12-31T23:59:59Z`. Without it, the key does not expire. |
+| `expired` | No | `true` from `expiresAt` on |
+| `attributionClass` | With `POST /api-keys` | The kind of owner: `user_owned` or `service_account` |
+| `ownerUserId` | For a user's key | The ID of the user |
+| `ownerUsername` | No | The name of the user |
+| `serviceAccountId` | No | The ID of the account. It never changes. |
+| `serviceAccountName` | Through `/api-keys` | The current name of the account |
+| `serviceAccountManagedBy` | No | `config` for the key of an [account from the configuration](#accounts-from-the-configuration) |
+| `migratedAsServiceAccount` | No | `true` for a key that [named no kind of owner](#upgrade-from-before-v229) before the upgrade |
+| [Access](#fields-for-the-access) | For a user's key | The own access of a user's key. For an account key, that of its account. |
+| `effectiveAccess` | No | For a user's key: what it can do now, after the [limit of its owner](#a-users-key). It has the three fields of an access. Absent while the user is disabled or deleted. |
+| `keyPrefix` | No | The first 8 characters of the key |
+| `lastUsedAt` | No | The [last use](#how-to-see-who-used-a-key) |
+| `createdAt`, `createdBy`, `updatedAt` | No | When and by whom the key was created, and the last change |
 
-## Errors
+**Setting `expiresAt`.** For a new key, the time must be in the future. A `PATCH` takes any time: one in the past ends
+the key at once, and `null` removes the expiry. The year must be from 1 to 9999.
 
-A refused request changes nothing.
+**Replacing a key.** To do what [Rotate](#how-to-replace-a-key) does, create a new key for the account, and then set
+`expiresAt` of the old one with a `PATCH`.
 
-| Case | Answer |
+#### The `/api-keys` requests
+
+These requests work with the keys of users and of accounts.
+
+**A user's key.** Send `"attributionClass": "user_owned"` and the `ownerUserId` of a user who is not disabled. An admin
+can later change `ownerUserId`, to give the key to another user. While the user is disabled or deleted, you can only
+delete the key or give it to another user.
+
+**An account key.** Send `"attributionClass": "service_account"`. This always creates a new account too, with the access
+from the request. Its name is `serviceAccountName`, or else the name of the key, cut to 64 characters. When the name is
+taken, Dagu adds `-2`, `-3` and so on. For another key of the same account, use `POST /service-accounts/{id}/keys`.
+
+A `PATCH` of an account key works like this:
+
+| Changed field | Effect |
 | --- | --- |
-| Unknown or expired key | 401 |
-| Key of a missing or disabled account, or of a missing or disabled owner | 401 |
-| Key without the request's surface | 403 on REST and MCP, 401 on A2A |
-| Account name empty or over 64 characters, on `/service-accounts` | 400 |
-| Invalid role, workspace access, grant, or surface, or a grant on a namespace the caller cannot see | 400 |
-| `expiresAt` on create that is not in the future, or any `expiresAt` whose UTC year is outside 1 through 9999 | 400 |
-| `attributionClass` change through `/api-keys` | 400 |
-| Account name taken, ignoring case, on `/service-accounts` | 409 |
-| Key name taken | 409 |
-| 11th key on an account | 409 |
-| Access or account name change through `/api-keys` on an account with other keys | 409, naming the account |
-| Caller who is neither an admin nor a namespace `manager` | 403 |
-| Change to an account from the configuration other than to `disabled`, or any change to its keys | 403 |
-| Create or change the caller may not make | 403 |
-| Account or key that does not exist or that the caller cannot manage | 404 |
+| `name`, `description`, `allowedSurfaces`, `expiresAt` | Changes the key |
+| `role`, `workspaceAccess`, `namespaceGrants`, `serviceAccountName` | Changes the account, when this is its only key. Otherwise, the answer is `409`, and names the account. |
+| `ownerUserId` | Ignored |
+
+- `attributionClass` cannot change, for any key. The answer is `400`.
+- A field with its current value is not a change.
+- A `DELETE` deletes only the key. The account stays, also without a key.
+
+#### Errors of the management requests
+
+An error has a `code` and a `message`:
+
+| Status | `code` | Cause |
+| --- | --- | --- |
+| `400` | `bad_request` | A name, a description, an access, a surface or an expiry is not valid |
+| `400` | `bad_request` | A grant for a namespace that does not exist or that the caller cannot see, with the same answer for both. Also a grant for a namespace that is being deleted. |
+| `400` | `bad_request` | The user in `ownerUserId` does not exist or is disabled. A `PATCH` also fails when this is true of the current user of the key. |
+| `403` | `forbidden` | The caller cannot manage any keys |
+| `403` | `forbidden` | The result would be an account or a key that the caller cannot manage |
+| `403` | `forbidden` | The account comes from the [configuration](#accounts-from-the-configuration), and the request changes more than `disabled` |
+| `403` | `forbidden` | The server does not use the built-in sign-in |
+| `404` | `not_found` | The account or the key does not exist, belongs to another account, or cannot be managed by the caller |
+| `409` | `already_exists` | Another account or another key has this name |
+| `409` | `conflict` | The account already has 10 keys |
+| `409` | `conflict` | A request to `/api-keys` would change an account that has other keys |
+
+A request that does not match the types or the lengths in the tables above can get `400` with a plain text instead of
+JSON.
