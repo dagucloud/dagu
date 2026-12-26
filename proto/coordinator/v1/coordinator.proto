@@ -626,10 +626,12 @@ message SandboxCall {
 // SandboxAction is what the server asks of the sandboxes of a worker.
 message SandboxAction {
   SandboxOperation operation = 1;
-  // The namespace and the name of the sandbox, for stop, delete, and shell.
+  // The namespace of the sandbox, for stop, delete, and shell, or of the
+  // sign-ins; and the name of the sandbox, for stop, delete, and shell.
   SandboxNamespace namespace = 2;
   string name = 3;
   string image = 4;      // The image of a sandbox that a shell makes; empty for the default
+  string cli = 5;        // The agent CLI of a sign-in or a sign-out
 }
 
 enum SandboxOperation {
@@ -641,6 +643,11 @@ enum SandboxOperation {
   // Opens the sandbox, makes it when there is none, and runs a shell in it
   // until it exits or the call ends.
   SANDBOX_OPERATION_SHELL = 5;
+  SANDBOX_OPERATION_SIGN_INS = 6;  // Answered with sign_ins
+  // Opens a sandbox of its own and runs the sign-in of the CLI in it, as
+  // shell runs a shell, and deletes it once the call ends.
+  SANDBOX_OPERATION_SIGN_IN = 7;
+  SANDBOX_OPERATION_SIGN_OUT = 8;  // Answered with done
 }
 
 // SandboxNamespace is the namespace of a named sandbox, by the ID with
@@ -664,7 +671,8 @@ message SandboxTerminalSize {
 }
 
 // SandboxReply is a message of a worker to the server about the named
-// sandboxes of its host. An error, done, list, check, and exit end a call.
+// sandboxes of its host. An error, done, list, check, exit, and sign_ins end
+// a call.
 message SandboxReply {
   oneof kind {
     SandboxJoin join = 1;       // The first message: the worker took the call
@@ -678,7 +686,19 @@ message SandboxReply {
     bytes output = 9;           // Output of the shell
     uint32 credit = 10;         // Bytes of input that the server may send more
     SandboxExit exit = 11;      // The shell exited
+    SandboxSignIns sign_ins = 12;
   }
+}
+
+// SandboxSignIns tells, for each agent CLI that a person can sign in,
+// whether it has a sign-in for the namespace of the action.
+message SandboxSignIns {
+  repeated SandboxSignIn sign_ins = 1;
+}
+
+message SandboxSignIn {
+  string cli = 1;
+  bool signed_in = 2;
 }
 
 message SandboxJoin {
@@ -697,7 +717,9 @@ message SandboxError {
 enum SandboxErrorKind {
   SANDBOX_ERROR_KIND_UNSPECIFIED = 0;
   SANDBOX_ERROR_KIND_IN_USE = 1;     // A step or a shell uses the sandbox, or waits for it
-  SANDBOX_ERROR_KIND_NOT_FOUND = 2;  // The namespace has no sandbox of the name
+  // The namespace has no sandbox of the name, or the CLI no sign-in, or no
+  // agent CLI of the name signs in
+  SANDBOX_ERROR_KIND_NOT_FOUND = 2;
 }
 
 message SandboxList {

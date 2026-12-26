@@ -34,6 +34,8 @@ const (
 	// adminPassword is the password of the administrator of the server
 	// whose terminal these tests open.
 	adminPassword = "adminpass"
+	// claudeSignInLink starts the link that the sign-in of claude shows.
+	claudeSignInLink = "https://claude.ai/oauth/authorize?"
 )
 
 // claudeStub is a CLI of the provider claude: it tells how it ran, or fails
@@ -71,8 +73,8 @@ exit 3
 // A harness.run step runs the CLI of its provider in its sandbox, with
 // IS_SANDBOX and the option with which the CLI works without asking, unless
 // the step sets an option of its own about it. A fallback runs in the same
-// sandbox. A CLI without a sign-in names the command that runs it in the
-// sandbox, where a person signs it in, and the variable of its key. A CLI
+// sandbox. A CLI without a sign-in names the command that signs it in for
+// the namespace on this host, and the variable of its key. A CLI
 // that is not in the sandbox, with no build that Dagu knows, fails the step
 // and is named. A timeout stops the CLI. The CLI reads the output of a
 // failed repeat check, which it cannot change. A new working directory is
@@ -105,7 +107,7 @@ func TestSandboxAgent(t *testing.T) {
 
 	signedOut := steps["signed_out"]
 	require.Equal(t, "failed", signedOut.Status)
-	require.Contains(t, signedOut.Error, `"dagu sandbox shell agents -- claude"`)
+	require.Contains(t, signedOut.Error, `sign it in with "dagu sandbox sign-in claude", or give the step its API key in ANTHROPIC_API_KEY`)
 	require.Contains(t, signedOut.Error, "ANTHROPIC_API_KEY")
 
 	missing := steps["missing"]
@@ -133,7 +135,10 @@ func TestSandboxAgent(t *testing.T) {
 // starts. goose run takes no --version, so goose shows its help instead.
 // A shell of dagu sandbox shell, and one of the terminal of the UI, then
 // finds the builds that fit its sandbox by their names, as a person who
-// signs a CLI in types them, and downloads nothing.
+// signs a CLI in types them, and downloads nothing. So does the sign-in of
+// claude, with dagu sandbox sign-in and in the terminal of the UI, which
+// shows the link of its page, ends with the person gone, and leaves no
+// sandbox.
 func TestSandboxAgentBuilds(t *testing.T) {
 	t.Parallel()
 
@@ -166,10 +171,19 @@ func TestSandboxAgentBuilds(t *testing.T) {
 		require.Contains(t, shell.Stdout(), "codex-cli 0.180.0", image)
 		require.NotContains(t, shell.Stderr(), downloadLine, image)
 	}
-	shown := h.terminalShell(t, "sign-in-ui", node, "claude --version; codex --version; exit\r")
+	shown := h.terminal(t, url.Values{"sandbox": {"sign-in-ui"}, "image": {node}}, "claude --version; codex --version; exit\r", "")
 	require.Contains(t, shown, "2.1.353 (Claude Code)")
 	require.Contains(t, shown, "codex-cli 0.180.0")
 	require.NotContains(t, shown, downloadLine)
+
+	signIn := h.dagu.StartWithEnv(h.env, "sandbox", "sign-in", "claude")
+	awaitStdout(t, signIn, claudeSignInLink)
+	signIn.Stop()
+	require.NotContains(t, signIn.Output(), downloadLine)
+	h.requireNoRunSandbox(t)
+	shown = h.terminal(t, url.Values{"signIn": {"claude"}}, "", claudeSignInLink)
+	require.NotContains(t, shown, downloadLine)
+	h.requireNoRunSandbox(t)
 }
 
 // dagu sandbox shell downloads the build of a CLI that its sandbox lacks
@@ -228,11 +242,13 @@ func TestSandboxBuildSpace(t *testing.T) {
 	gone.ExpectExitCode(127)
 }
 
-// terminalShell opens the terminal of the UI of a server of h in the
-// sandbox name, made from image if there is none, types input at the prompt
-// of its shell, and returns what the terminal shows until the shell exits.
-// The server runs no shell on its host, which needs terminal.enabled.
-func (h sandboxHost) terminalShell(t *testing.T, name, image, input string) string {
+// terminal opens the terminal of the UI of a server of h with the
+// parameters of query, such as the sandbox and the image of a shell, types
+// input at the prompt of a shell unless it is empty, and returns what the
+// terminal shows until it ends, or until it shows want unless want is
+// empty. The server runs no shell on its host, which needs
+// terminal.enabled.
+func (h sandboxHost) terminal(t *testing.T, query url.Values, input, want string) string {
 	t.Helper()
 	port := harness.FreePort(t)
 	server := h.dagu.StartWithEnv(append(slices.Clone(h.env),
@@ -245,7 +261,7 @@ func (h sandboxHost) terminalShell(t *testing.T, name, image, input string) stri
 	ctx, cancel := context.WithTimeout(t.Context(), sandboxCommandTimeout)
 	defer cancel()
 
-	query := url.Values{"token": {login(ctx, t, server, "http://"+api)}, "sandbox": {name}, "image": {image}}
+	query.Set("token", login(ctx, t, server, "http://"+api))
 	conn, resp, err := websocket.Dial(ctx, "ws://"+api+"/terminal/ws?"+query.Encode(), nil)
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
@@ -253,12 +269,13 @@ func (h sandboxHost) terminalShell(t *testing.T, name, image, input string) stri
 	require.NoError(t, err)
 	defer func() { _ = conn.CloseNow() }()
 	var shown strings.Builder
-	typed := false
-	for {
+	typed := input == ""
+	for want == "" || !strings.Contains(shown.String(), want) {
 		_, data, err := conn.Read(ctx)
 		if err != nil {
-			// The server closes the terminal once the shell exited.
+			// The server closes the terminal once its command exited.
 			require.NoError(t, ctx.Err(), shown.String())
+			require.Empty(t, want, "the terminal ended before it showed it:\n%s", shown.String())
 			return shown.String()
 		}
 		var msg struct{ Type, Data string }
@@ -275,6 +292,7 @@ func (h sandboxHost) terminalShell(t *testing.T, name, image, input string) stri
 			typed = true
 		}
 	}
+	return shown.String()
 }
 
 // login returns a session token of the administrator of server, whose API

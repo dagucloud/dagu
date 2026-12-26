@@ -90,6 +90,14 @@ func init() {
 			// OPENAI_API_KEY.
 			NotSignedIn: "Not logged in. Run `codex login`",
 			KeyEnv:      "CODEX_API_KEY",
+			// codex replaces auth.json under a lock beside the file that
+			// a link leads to, and keeps the link.
+			SignIn: &SignIn{
+				Files:   []string{"auth.json"},
+				Home:    codexHomeEnv,
+				HomeDir: codexHomeDir,
+				Args:    []string{"login", "--device-auth"},
+			},
 		},
 	})
 }

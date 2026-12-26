@@ -22,6 +22,12 @@ import { useClient, useQuery } from '@/hooks/api';
 import SandboxesPage, { FIRST_SANDBOX_YAML } from '..';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn(), useClient: vi.fn() }));
+// The terminal shows the query of its socket.
+vi.mock('@/features/terminal/WebTerminal', () => ({
+  WebTerminal: ({ params }: { params: Record<string, string> }) => (
+    <div data-testid="terminal">{JSON.stringify(params)}</div>
+  ),
+}));
 const session = vi.hoisted(() => ({
   role: 'admin' as string,
   authMode: 'builtin' as string,
@@ -49,6 +55,7 @@ const useClientMock = useClient as unknown as ReturnType<typeof vi.fn>;
 type Sandbox = components['schemas']['Sandbox'];
 type SandboxHost = components['schemas']['SandboxHost'];
 type SandboxHostNeed = components['schemas']['SandboxHostNeed'];
+type SandboxSignIn = components['schemas']['SandboxSignIn'];
 
 function sandbox(name: string, overrides: Partial<Sandbox> = {}): Sandbox {
   return {
@@ -78,6 +85,9 @@ function answer(
   });
   useQueryMock.mockImplementation((path: string) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
+    if (path === '/sandboxes/sign-ins') {
+      return { data: { signIns: [] }, mutate: vi.fn() };
+    }
     if (path !== '/sandboxes') {
       return { data: { supported, missing }, mutate: vi.fn() };
     }
@@ -93,12 +103,15 @@ function answer(
 // The hosts that the server lists: its own, and those of workers, with the
 // sandboxes of each by ID, or the error of the read of them. missing is
 // what the host of the server lacks, and workersError why the hosts of
-// some workers are missing.
+// some workers are missing. signIns are the sign-ins of each host by ID,
+// none by default, which mutateSignIns reads again.
 function answerHosts(
   hosts: SandboxHost[],
   lists: Record<string, Sandbox[] | { code: string; message: string }>,
   missing: SandboxHostNeed[] = [],
-  workersError?: string
+  workersError?: string,
+  signIns: Record<string, SandboxSignIn[]> = {},
+  mutateSignIns = vi.fn()
 ) {
   const mutate = vi.fn();
   useQueryMock.mockImplementation(
@@ -111,6 +124,13 @@ function answerHosts(
       }
       if (path === '/sandboxes/check') return { data: { missing }, mutate };
       if (request === null) return { mutate };
+      if (path === '/sandboxes/sign-ins') {
+        const host = request.params.query.host ?? 'server';
+        return {
+          data: { signIns: signIns[host] ?? [] },
+          mutate: mutateSignIns,
+        };
+      }
       const read = lists[request.params.query.host ?? 'server'];
       return Array.isArray(read)
         ? { data: { sandboxes: read }, mutate }
@@ -343,11 +363,15 @@ describe('SandboxesPage', () => {
   // A check that answers without supported, as that of an older node,
   // leaves it unknown for good, so the page stops waiting and offers nothing.
   it('offers nothing on a remote node whose check does not tell', () => {
-    useQueryMock.mockImplementation((path: string) =>
-      path === '/sandboxes'
-        ? { data: { sandboxes: [] }, mutate: vi.fn() }
-        : { data: { missing: [] }, mutate: vi.fn() }
-    );
+    useQueryMock.mockImplementation((path: string) => {
+      if (path === '/sandboxes') {
+        return { data: { sandboxes: [] }, mutate: vi.fn() };
+      }
+      if (path === '/sandboxes/sign-ins') {
+        return { data: { signIns: [] }, mutate: vi.fn() };
+      }
+      return { data: { missing: [] }, mutate: vi.fn() };
+    });
     renderPage('edge-1');
 
     expect(screen.queryByRole('status', { name: 'Loading...' })).toBeNull();
@@ -621,7 +645,8 @@ describe('SandboxesPage', () => {
     );
     renderPage();
 
-    const groups = screen.getAllByRole('rowgroup').slice(1);
+    const [table] = screen.getAllByRole('table');
+    const groups = within(table!).getAllByRole('rowgroup').slice(1);
     expect(groups).toHaveLength(4);
     const [server, gpu, slow, off] = groups as HTMLElement[];
     within(server!).getByText('This server');
@@ -663,6 +688,9 @@ describe('SandboxesPage', () => {
       }
       if (path === '/sandboxes/check') {
         return { data: { missing: [] }, mutate: vi.fn() };
+      }
+      if (path === '/sandboxes/sign-ins') {
+        return { data: { signIns: [] }, mutate: vi.fn() };
       }
       return JSON.stringify(request).includes('gpu-1')
         ? { error: { code: 'timeout', message: 'late' }, mutate: vi.fn() }
@@ -835,8 +863,86 @@ describe('SandboxesPage', () => {
     const choice = within(dialog).getByRole('combobox', { name: 'Host' });
     expect(choice).toHaveTextContent('gpu-1');
     await userEvent.click(choice);
+    expect(screen.getByRole('option', { name: /^server/ })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    );
+  });
+
+  // The sign-ins of each host show for the selected namespace, with the
+  // actions of an admin: a sign-in opens in the terminal of the host, and a
+  // sign-out asks first. A host whose workers are not connected is not
+  // asked.
+  it('lists the sign-ins of each host, and signs CLIs in and out', async () => {
+    const mutateSignIns = vi.fn();
+    answerHosts(
+      [SERVER_HOST, host('gpu-1'), host('off-1', { connected: false })],
+      { server: [], 'gpu-1': [] },
+      [],
+      undefined,
+      {
+        server: [
+          { cli: 'claude', signedIn: true },
+          { cli: 'codex', signedIn: false },
+        ],
+        'gpu-1': [{ cli: 'claude', signedIn: false }],
+      },
+      mutateSignIns
+    );
+    const DELETE = vi.fn().mockResolvedValue({});
+    useClientMock.mockReturnValue({ DELETE, POST: vi.fn() });
+    renderPage();
+
+    const section = screen.getByRole('region', { name: 'Agent sign-ins' });
+    const [server, gpu, off] = within(section)
+      .getAllByRole('rowgroup')
+      .slice(1) as HTMLElement[];
+    within(server!).getByText('This server');
+    expect(within(server!).getByText('Signed in')).toBeVisible();
+    within(server!).getByRole('button', { name: 'Sign in codex' });
     expect(
-      screen.getByRole('option', { name: /^server/ })
-    ).toHaveAttribute('aria-disabled', 'true');
+      within(server!).queryByRole('button', { name: 'Sign out codex' })
+    ).toBeNull();
+    within(gpu!).getByText('Not signed in');
+    within(off!).getByText('No worker of this host is connected.');
+
+    await userEvent.click(
+      within(server!).getByRole('button', { name: 'Sign out claude' })
+    );
+    const signOut = screen.getByRole('dialog', { name: 'Sign out claude' });
+    await userEvent.click(
+      within(signOut).getByRole('button', { name: 'Sign out' })
+    );
+    expect(DELETE).toHaveBeenCalledWith('/sandboxes/sign-ins', {
+      params: { query: { remoteNode: 'local', cli: 'claude' } },
+    });
+    await waitFor(() => expect(mutateSignIns).toHaveBeenCalled());
+
+    await userEvent.click(
+      within(gpu!).getByRole('button', { name: 'Sign in claude' })
+    );
+    const signIn = screen.getByRole('dialog', { name: 'Sign in claude' });
+    within(signIn).getByText('It is on the host gpu-1.');
+    expect(within(signIn).getByTestId('terminal')).toHaveTextContent(
+      JSON.stringify({ signIn: 'claude', host: 'gpu-1' })
+    );
+  });
+
+  it('shows the sign-ins to a viewer without actions', () => {
+    session.role = UserRole.viewer;
+    answerHosts(
+      [SERVER_HOST, host('gpu-1')],
+      { server: [], 'gpu-1': [] },
+      [],
+      undefined,
+      {
+        server: [{ cli: 'claude', signedIn: true }],
+      }
+    );
+    renderPage();
+
+    const section = screen.getByRole('region', { name: 'Agent sign-ins' });
+    within(section).getByText('Signed in');
+    expect(within(section).queryByRole('button')).toBeNull();
   });
 });

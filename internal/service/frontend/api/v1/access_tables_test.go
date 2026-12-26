@@ -53,7 +53,7 @@ func apiOperations(spec *openapi3.T) []apiOperation {
 }
 
 // anyQuery holds the query parameters that operations require.
-const anyQuery = "?name=demo&path=demo&session=demo&version=1"
+const anyQuery = "?cli=demo&name=demo&path=demo&session=demo&version=1"
 
 // requestBody returns a body for operation with those of its fields that
 // handlers check before they check the caller. The step in it is not one of

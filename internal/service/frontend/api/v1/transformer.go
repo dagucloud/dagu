@@ -780,12 +780,13 @@ func toNode(node *ir.Node) api.Node {
 			limits = append(limits, api.SandboxLimit(limit))
 		}
 		result.Sandbox = &api.NodeSandbox{
-			Name:      ptrOf(sb.Name),
-			Image:     ptrOf(sb.Image),
-			Digest:    ptrOf(sb.Digest),
-			Refused:   ptrOf(sb.Refused),
-			AllowedBy: ptrOf(sb.AllowedBy),
-			Limits:    ptrOf(limits),
+			Name:        ptrOf(sb.Name),
+			Image:       ptrOf(sb.Image),
+			Digest:      ptrOf(sb.Digest),
+			Refused:     ptrOf(sb.Refused),
+			AllowedBy:   ptrOf(sb.AllowedBy),
+			Limits:      ptrOf(limits),
+			NotSignedIn: ptrOf(sb.NotSignedIn),
 		}
 	}
 	if node.Build != nil {

@@ -94,6 +94,14 @@ func init() {
 			Release:     &claudeRelease,
 			NotSignedIn: "Not logged in · Please run /login",
 			KeyEnv:      "ANTHROPIC_API_KEY",
+			// Claude Code 2.1.144 and later find the credential store in
+			// the folder of this variable, and the rest in
+			// CLAUDE_CONFIG_DIR. An earlier one ignores it.
+			SignIn: &SignIn{
+				Files: []string{".credentials.json"},
+				Env:   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+				Args:  []string{"auth", "login"},
+			},
 		},
 	})
 }

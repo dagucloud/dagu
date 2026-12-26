@@ -76,6 +76,26 @@ func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
 	return out
 }
 
+// SandboxSignInsToProto converts the sign-ins of the agent CLIs of a
+// namespace of a host to the wire shape.
+func SandboxSignInsToProto(list []owner.SignIn) *coordinatorv1.SandboxSignIns {
+	out := &coordinatorv1.SandboxSignIns{}
+	for _, in := range list {
+		out.SignIns = append(out.SignIns, &coordinatorv1.SandboxSignIn{Cli: in.CLI, SignedIn: in.SignedIn})
+	}
+	return out
+}
+
+// ProtoToSandboxSignIns converts the sign-ins of the agent CLIs of a
+// namespace of a host to the domain shape.
+func ProtoToSandboxSignIns(list *coordinatorv1.SandboxSignIns) []owner.SignIn {
+	out := make([]owner.SignIn, 0, len(list.GetSignIns()))
+	for _, in := range list.GetSignIns() {
+		out = append(out, owner.SignIn{CLI: in.GetCli(), SignedIn: in.GetSignedIn()})
+	}
+	return out
+}
+
 // SandboxErrorToProto converts an error of the named sandboxes of a host to
 // the wire shape, with its kind and its text.
 func SandboxErrorToProto(err error) *coordinatorv1.SandboxError {
@@ -83,7 +103,7 @@ func SandboxErrorToProto(err error) *coordinatorv1.SandboxError {
 	switch {
 	case errors.Is(err, owner.ErrInUse):
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_IN_USE
-	case errors.Is(err, owner.ErrNotFound):
+	case errors.Is(err, owner.ErrNotFound), errors.Is(err, owner.ErrNoSignIn):
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_NOT_FOUND
 	}
 	return out

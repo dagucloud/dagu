@@ -1,0 +1,38 @@
+type: graph
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: sign-in }
+params:
+  - STUBS: ""
+env:
+  - PATH: ${STUBS}:/usr/local/bin:/usr/bin:/bin
+steps:
+  - id: claude_named
+    action: harness.run
+    with: { provider: claude, prompt: Fix the tests. }
+  - id: claude_unnamed
+    sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+    action: harness.run
+    with: { provider: claude, prompt: Fix the tests. }
+  - id: claude_keyed
+    env:
+      - ANTHROPIC_API_KEY: a-key-of-the-step
+    action: harness.run
+    with: { provider: claude, prompt: Fix the tests. }
+  - id: codex_named
+    action: harness.run
+    with: { provider: codex, prompt: Fix the tests. }
+  # What a later command of the named sandbox finds of the sign-ins.
+  - id: left
+    depends: [claude_named, claude_unnamed, codex_named]
+    run: |
+      if [ -e "$(cat sign-in-dir)" ]; then echo folder; else echo no folder; fi
+      if [ -e /root/.codex/auth.json ] || [ -L /root/.codex/auth.json ]; then echo link; else echo no link; fi
+  # A person signed codex in in the named sandbox own.
+  - id: own_sign_in
+    sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: own }
+    run: mkdir -p /root/.codex && echo "codex of the sandbox" > /root/.codex/auth.json
+  - id: codex_own
+    depends: own_sign_in
+    sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: own }
+    action: harness.run
+    with: { provider: codex, prompt: Fix the tests. }

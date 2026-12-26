@@ -366,8 +366,9 @@ func (s space) deleteBox(u *usage, b box) error {
 	return nil
 }
 
-// FetchCLI returns b, a build of the agent CLI name at version, for a step
-// or a shell of the namespace ns that is about to use it, as clicache.Fetch
+// FetchCLI returns b, a build of the agent CLI name at version, for a step,
+// a shell, or a sign-in of the namespace ns that is about to use it, as
+// clicache.Fetch
 // does in the folder of the builds of host. When it downloads b, it brings
 // the space in use on host below sandbox.max_disk before, and again with b,
 // which it removes when it does not fit.
@@ -399,7 +400,8 @@ func FindCLI(host Host, name string, b agentcli.Build) (*clicache.Held, error) {
 }
 
 // makeRoom brings the space in use on host below sandbox.max_disk, as Dagu
-// adds a build of an agent CLI for a step or a shell of the namespace ns.
+// adds a build of an agent CLI for a step, a shell, or a sign-in of the
+// namespace ns.
 func makeRoom(ctx context.Context, host Host, ns Namespace) error {
 	return withUsage(ctx, host, ns, func(disk space, u *usage) error {
 		return disk.fit(ctx, u, "")

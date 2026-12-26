@@ -99,10 +99,23 @@ func define(c CLI) {
 	if s := c.Sandbox; s != nil && (s.NotSignedIn == "") != (s.KeyEnv == "") {
 		panic(fmt.Sprintf("agentcli: the sandbox of CLI %q tells when the CLI has no sign-in without the variable of its key, or the reverse", c.Name))
 	}
+	if s := c.Sandbox; s != nil && s.SignIn != nil && !signInComplete(s) {
+		panic(fmt.Sprintf("agentcli: the sign-in of CLI %q is incomplete", c.Name))
+	}
 	if _, dup := registry[c.Name]; dup {
 		panic(fmt.Sprintf("agentcli: duplicate CLI %q", c.Name))
 	}
 	registry[c.Name] = &c
+}
+
+// signInComplete reports whether the sign-in of s names the files of the
+// credential, how a person signs in, and one way to the credential, and
+// whether s tells when the CLI has none and has a build that Dagu adds to
+// the image of a sign-in.
+func signInComplete(s *Sandbox) bool {
+	in := s.SignIn
+	oneWay := in.Env != "" && in.Home == "" && in.HomeDir == "" || in.Env == "" && in.Home != "" && in.HomeDir != ""
+	return s.NotSignedIn != "" && s.Release != nil && len(in.Files) > 0 && len(in.Args) > 0 && oneWay
 }
 
 // relayTurnsComplete reports whether the driver of c, when it counts turns

@@ -27,6 +27,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/proc"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/test"
 	"github.com/go-git/go-git/v5"
@@ -875,6 +877,37 @@ func TestNamespaceDeleteAuditsAccounts(t *testing.T) {
 	assert.Equal(t, current.Username, entry.Username)
 	assert.Contains(t, entry.Details, account.ID)
 	assert.Contains(t, entry.Details, account.Name)
+}
+
+// Deleting a namespace deletes the sign-ins of agent CLIs that it keeps on
+// this host, and leaves those of the other namespaces.
+func TestNamespaceDeleteSignsOut(t *testing.T) {
+	t.Parallel()
+	h := newNamespacesHome(t, true)
+	ctx, err := NewContext(h.command(t, "namespace", ""), nil)
+	require.NoError(t, err)
+	weather, err := namespaceregistry.New(ctx.Config.Paths.DataDir).Get(ctx, "weather")
+	require.NoError(t, err)
+	host := sandboxstep.HostOf(ctx.Config)
+	signIn := func(ns owner.Namespace) {
+		dir, err := owner.SignInDir(host, ns, "codex")
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "auth.json"), []byte("{}"), 0o600))
+	}
+	signedIn := func(ns owner.Namespace) bool {
+		in, err := owner.SignedIn(host, ns, "codex")
+		require.NoError(t, err)
+		return in
+	}
+	defaultNS := owner.Namespace{Name: namespace.DefaultName}
+	signIn(owner.NamespaceOf(weather))
+	signIn(defaultNS)
+
+	_, _, err = h.runDagu(t, []*cobra.Command{Namespace()}, "namespace", "delete", "--yes", "weather")
+	require.NoError(t, err)
+
+	assert.False(t, signedIn(owner.NamespaceOf(weather)))
+	assert.True(t, signedIn(defaultNS))
 }
 
 // A migrated namespace with no DAG directory is active while a file that runs
