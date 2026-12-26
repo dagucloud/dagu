@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -711,6 +712,9 @@ func TestChatTurnExit(t *testing.T) {
 // looks for them, also in the folder of an attempt on a model connection. The
 // files are in a folder of this host that the sandbox does not see otherwise.
 func TestPlaceInSandbox(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("sandboxes do not run on Windows")
+	}
 	t.Parallel()
 	const id = "6f1c2f6e-5b0d-4f0e-9f5c-3a1f5d8c7b21"
 	cli, ok := agentcli.Lookup("claude")
