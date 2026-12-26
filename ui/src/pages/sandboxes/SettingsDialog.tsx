@@ -60,7 +60,8 @@ function sourceOf(settings: HostSettings, key: Key): HostSettingSource {
 
 /**
  * The value of the field of key: the value when the UI or the configuration
- * sets it, and undefined for the built-in default.
+ * sets it, where an absent one is 0 for no limit or never, and undefined
+ * for the built-in default.
  */
 function fieldValue(
   settings: HostSettings,
@@ -69,7 +70,7 @@ function fieldValue(
   if (sourceOf(settings, key).kind === SandboxHostSettingSourceKind.default) {
     return undefined;
   }
-  return settings[key].value;
+  return settings[key].value ?? 0;
 }
 
 /** The text of the field of key, empty for the built-in default. */

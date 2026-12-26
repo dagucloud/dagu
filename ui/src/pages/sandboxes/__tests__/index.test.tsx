@@ -382,9 +382,13 @@ describe('SandboxesPage', () => {
   });
 
   // The dialog shows sizes in GiB and deletion in days, both rounded, and
-  // the host takes a size in whole MiB.
+  // the host takes a size in whole MiB. A limit set to none has no value.
   it('keeps the values that a person did not change, and saves sizes in whole MiB', async () => {
     hostSettings = sandboxSettings({
+      maxCpus: {
+        ...hostSettings.maxCpus,
+        source: { kind: SandboxHostSettingSourceKind.ui },
+      },
       keepUnused: {
         value: 3600,
         source: { kind: SandboxHostSettingSourceKind.ui },
@@ -406,6 +410,10 @@ describe('SandboxesPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Settings' }));
     const dialog = screen.getByRole('dialog', { name: 'Sandbox settings' });
     const fresh = within(dialog).getByRole('group', { name: 'New sandboxes' });
+    const limits = within(dialog).getByRole('group', {
+      name: 'All sandboxes together',
+    });
+    expect(within(limits).getByLabelText('CPUs')).toHaveValue('0');
     expect(within(fresh).getByLabelText('Disk')).toHaveValue('0.1');
     expect(
       within(dialog).getByLabelText('Delete an unused sandbox after')
@@ -416,6 +424,7 @@ describe('SandboxesPage', () => {
     expect(PUT).toHaveBeenCalledWith('/sandboxes/settings', {
       params: { query: { remoteNode: 'local' } },
       body: {
+        maxCpus: 0,
         keepUnused: 3600,
         defaultMemory: 1331 * MIB,
         defaultDisk: 100 * MIB,
