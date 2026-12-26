@@ -62,7 +62,7 @@ export function RenameTrustNotice(): React.ReactElement | null {
   return (
     <p className="rounded-md bg-warning/10 p-2 text-xs">
       {ts(
-        'A provider that trusts this DAG by its file name will refuse it after the rename. Set up trust again in Workflow > Overview > Identities, and remove the old trust from the provider.'
+        'A provider that trusts this DAG by its file name will refuse it after the rename. Set up trust again under Identities in the Workflow panel, and remove the old trust from the provider.'
       )}
     </p>
   );
