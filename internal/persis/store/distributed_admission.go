@@ -14,6 +14,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/persis"
@@ -331,6 +333,9 @@ func (s *DispatchTaskStore) ReleaseAdmissionToken(ctx context.Context, reservati
 	return s.deleteAdmissionReservationRecords(ctx, attemptPayload, attemptRec.ID)
 }
 
+// FinalizeAdmissionAttempt drops the reservation of an attempt whose run
+// ended. An attempt record that cannot be read goes too, which leaves its slot
+// to the next cleanup of orphans.
 func (s *DispatchTaskStore) FinalizeAdmissionAttempt(ctx context.Context, attemptKey string) error {
 	if attemptKey == "" {
 		return nil
@@ -341,11 +346,14 @@ func (s *DispatchTaskStore) FinalizeAdmissionAttempt(ctx context.Context, attemp
 		if errors.Is(err, persis.ErrNotFound) {
 			return nil
 		}
+		if errors.Is(err, persis.ErrCorrupt) {
+			return s.removeCorruptAdmissionRecord(ctx, attemptID)
+		}
 		return err
 	}
 	payload, err := dispatchAdmissionAttemptPayloadFromRecord(rec)
 	if err != nil {
-		return err
+		return s.compareAndDeleteRecord(ctx, rec)
 	}
 	return s.deleteAdmissionReservationRecords(ctx, payload, attemptID)
 }
@@ -357,14 +365,15 @@ func (s *DispatchTaskStore) CleanupAdmissions(ctx context.Context, staleThreshol
 	staleThreshold = normalizeDispatchReservationTTL(staleThreshold)
 	now := time.Now().UTC()
 
-	recs, err := listAllStrict(ctx, s.col, persis.ListQuery{Prefix: dispatchAdmissionAttemptsPrefix})
+	recs, err := s.listReadableAdmissionRecords(ctx, dispatchAdmissionAttemptsPrefix)
 	if err != nil {
 		return err
 	}
 	for _, rec := range recs {
 		payload, err := dispatchAdmissionAttemptPayloadFromRecord(rec)
 		if err != nil {
-			return err
+			logSkippedAdmissionRecord(ctx, rec.ID, err)
+			continue
 		}
 		updatedAt := dispatchRecordTimestamp(payload.UpdatedAt, rec.UpdatedAt)
 		if now.Sub(updatedAt) < staleThreshold {
@@ -523,7 +532,7 @@ func (s *DispatchTaskStore) admissionAttemptExists(ctx context.Context, attemptK
 		return false
 	}
 	_, err := s.col.Get(ctx, dispatchAdmissionAttemptRecordID(attemptKey))
-	return err == nil
+	return err == nil || errors.Is(err, persis.ErrCorrupt)
 }
 
 func (s *DispatchTaskStore) loadAdmissionAttemptByToken(
@@ -757,24 +766,21 @@ func (s *DispatchTaskStore) dispatchAdmissionHasClaim(
 	return false, nil
 }
 
+// listDispatchAdmissionSlots returns the IDs of the queue's slot records. A
+// slot is taken while its record exists, even one that cannot be read:
+// ReserveAdmission cannot create that record again, and would retry forever
+// if the slot counted as free.
 func (s *DispatchTaskStore) listDispatchAdmissionSlots(
 	ctx context.Context,
 	queue admissionQueue,
-) (map[string]dispatchAdmissionSlotPayload, error) {
-	recs, err := listAllStrict(ctx, s.col, persis.ListQuery{Prefix: dispatchAdmissionSlotQueuePrefix(queue)})
+) (map[string]struct{}, error) {
+	ids, err := s.listDispatchRecordIDs(ctx, dispatchAdmissionSlotQueuePrefix(queue))
 	if err != nil {
 		return nil, err
 	}
-	slots := make(map[string]dispatchAdmissionSlotPayload, len(recs))
-	for _, rec := range recs {
-		var payload dispatchAdmissionSlotPayload
-		if err := persis.Decode(rec, &payload); err != nil {
-			return nil, fmt.Errorf("dispatch admission slot: decode %q: %w", rec.ID, err)
-		}
-		if payload.QueueName != queue.name || payload.Namespace != queue.scope || payload.ReservationToken == "" {
-			continue
-		}
-		slots[rec.ID] = payload
+	slots := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		slots[id] = struct{}{}
 	}
 	return slots, nil
 }
@@ -784,14 +790,15 @@ func (s *DispatchTaskStore) cleanupOrphanAdmissionSlots(
 	staleThreshold time.Duration,
 	now time.Time,
 ) error {
-	recs, err := listAllStrict(ctx, s.col, persis.ListQuery{Prefix: dispatchAdmissionSlotsPrefix})
+	recs, err := s.listReadableAdmissionRecords(ctx, dispatchAdmissionSlotsPrefix)
 	if err != nil {
 		return err
 	}
 	for _, rec := range recs {
 		var slot dispatchAdmissionSlotPayload
 		if err := persis.Decode(rec, &slot); err != nil {
-			return fmt.Errorf("dispatch admission slot: decode %q: %w", rec.ID, err)
+			logSkippedAdmissionRecord(ctx, rec.ID, err)
+			continue
 		}
 		createdAt := dispatchRecordTimestamp(slot.CreatedAt, rec.CreatedAt)
 		if now.Sub(createdAt) < staleThreshold {
@@ -800,14 +807,14 @@ func (s *DispatchTaskStore) cleanupOrphanAdmissionSlots(
 		attemptRec, err := s.col.Get(ctx, dispatchAdmissionAttemptRecordID(slot.AttemptKey))
 		switch {
 		case errors.Is(err, persis.ErrNotFound):
+		case errors.Is(err, persis.ErrCorrupt):
+			// The run of an unreadable attempt may still be going.
+			continue
 		case err != nil:
 			return err
 		default:
 			attempt, err := dispatchAdmissionAttemptPayloadFromRecord(attemptRec)
-			if err != nil {
-				return err
-			}
-			if attempt.SlotID == rec.ID && attempt.ReservationToken == slot.ReservationToken {
+			if err != nil || attempt.SlotID == rec.ID && attempt.ReservationToken == slot.ReservationToken {
 				continue
 			}
 		}
@@ -879,6 +886,9 @@ func (s *DispatchTaskStore) deleteAdmissionSlotOf(ctx context.Context, attempt d
 	if errors.Is(err, persis.ErrNotFound) {
 		return nil
 	}
+	if errors.Is(err, persis.ErrCorrupt) {
+		return s.removeCorruptAdmissionRecord(ctx, attempt.SlotID)
+	}
 	if err != nil {
 		return err
 	}
@@ -894,6 +904,36 @@ func (s *DispatchTaskStore) deleteAdmissionRecordIfPresent(ctx context.Context, 
 		return err
 	}
 	return nil
+}
+
+// removeCorruptAdmissionRecord removes the record recordID while it cannot be
+// read; a record rewritten or gone since is left alone.
+func (s *DispatchTaskStore) removeCorruptAdmissionRecord(ctx context.Context, recordID string) error {
+	if _, err := removeCorruptRecord(ctx, s.col, recordID, time.Time{}); err != nil &&
+		!errors.Is(err, persis.ErrNotFound) && !errors.Is(err, persis.ErrConflict) {
+		return err
+	}
+	return nil
+}
+
+// listReadableAdmissionRecords lists the records under prefix without the
+// corrupt ones. A cleanup reads the records of every queue, so one corrupt
+// record would otherwise stop them all.
+func (s *DispatchTaskStore) listReadableAdmissionRecords(ctx context.Context, prefix string) ([]*persis.Record, error) {
+	return listAllStrictWithReadError(ctx, s.col, persis.ListQuery{Prefix: prefix}, func(id string, readErr error) (bool, error) {
+		if !errors.Is(readErr, persis.ErrCorrupt) {
+			return false, nil
+		}
+		logSkippedAdmissionRecord(ctx, id, readErr)
+		return true, nil
+	})
+}
+
+func logSkippedAdmissionRecord(ctx context.Context, id string, err error) {
+	logger.Warn(ctx, "Skipping corrupted dispatch admission record",
+		tag.Name(id),
+		tag.Error(err),
+	)
 }
 
 func joinAdmissionCleanupError(err, cleanupErr error) error {
