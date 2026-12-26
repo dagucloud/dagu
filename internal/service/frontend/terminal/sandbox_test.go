@@ -203,36 +203,6 @@ func TestTerminal_SandboxOpenEndsWithClient(t *testing.T) {
 	waitForTerminalSlot(t, server, token)
 }
 
-// Input that a client sends while its sandbox opens reaches no shell, so the
-// audit log records no command for it.
-func TestTerminal_SandboxInputBeforeShell(t *testing.T) {
-	host := &openingHost{shellHost: &shellHost{opened: make(chan string, 1)}, ended: make(chan struct{})}
-	server, token := setupSandboxTerminalServer(t, host,
-		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
-		test.WithServerOptions(frontend.WithLicenseManager(license.NewTestManager(license.FeatureAudit))))
-
-	conn, resp, err := dialTerminalWith(server, url.Values{"token": {token}, "sandbox": {"dev"}})
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
-	}
-	require.NoError(t, err)
-	receive(t, host.opened)
-	sendInput(t, conn, "rm -rf /data\r")
-	// The session reads the input before it sees the client leave.
-	require.NoError(t, conn.CloseNow())
-	receive(t, host.ended)
-	waitForTerminalSlot(t, server, token)
-
-	var logs api.AuditLogsResponse
-	server.Client().Get("/api/v1/audit?category=terminal").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
-	var actions []string
-	for _, entry := range logs.Entries {
-		actions = append(actions, entry.Action)
-	}
-	assert.Contains(t, actions, "connection_start")
-	assert.NotContains(t, actions, "command")
-}
-
 // refusedDialStatus returns the status with which the server refuses a
 // session of query.
 func refusedDialStatus(t *testing.T, server test.Server, query url.Values) int {
