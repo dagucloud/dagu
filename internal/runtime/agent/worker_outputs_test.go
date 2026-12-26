@@ -5,6 +5,7 @@ package agent_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -84,4 +85,36 @@ steps:
 		nodes = append(nodes, transform.ToNode(node).NodeData())
 	}
 	assert.Equal(t, local, runtime.RunOutputs(nodes, &final))
+}
+
+type failingFinalizer struct{}
+
+func (failingFinalizer) Finalize(context.Context, string, string) error {
+	return errors.New("storage unavailable")
+}
+
+// A run whose steps succeed but whose artifacts cannot be saved fails. Its parent
+// reads the outcome from Status, so Status must not report the success of the
+// steps, which would give the failed run results.
+func TestStatusOfUnsavedRun(t *testing.T) {
+	t.Parallel()
+	th := test.Setup(t)
+
+	dag := th.DAG(t, `
+outputs:
+  version: ${build.outputs.tag}
+steps:
+  - id: build
+    run: echo "tag=v1" >> "$DAGU_OUTPUT_FILE"
+    outputs:
+      - name: tag
+`)
+	dagAgent := dag.Agent(test.WithAgentOptions(agent.Options{
+		ArtifactDir:       t.TempDir(),
+		ArtifactFinalizer: failingFinalizer{},
+	}))
+	dagAgent.RunError(t)
+
+	status := dagAgent.Status(dagAgent.Context)
+	require.Empty(t, status.Results())
 }

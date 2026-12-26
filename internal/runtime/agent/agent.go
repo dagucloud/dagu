@@ -217,6 +217,10 @@ type Agent struct {
 	// initFailed is true if initialization failed before the runner could start.
 	initFailed atomic.Bool
 
+	// saveFailed is true if the steps succeeded but the artifacts or the work
+	// directory of the run could not be saved, which fails the run.
+	saveFailed atomic.Bool
+
 	// lastErr is the last error occurred during the dag-run.
 	lastErr error
 
@@ -1775,6 +1779,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 			)
 			uploadErr := fmt.Errorf("upload artifacts: %w", err)
 			if finishedStatus.Status.IsSuccess() {
+				a.saveFailed.Store(true)
 				finishedStatus.Status = ir.Failed
 			}
 			if finishedStatus.Error != "" {
@@ -1814,6 +1819,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	if err := attempt.SnapshotWorkDir(context.WithoutCancel(ctx), a.workDir); err != nil {
 		snapshotErr := fmt.Errorf("snapshot DAG-run work directory: %w", err)
 		if finishedStatus.Status.IsSuccess() {
+			a.saveFailed.Store(true)
 			finishedStatus.Status = ir.Failed
 		}
 		finishedStatus.Error = appendDAGRunError(finishedStatus.Error, snapshotErr)
@@ -2191,7 +2197,7 @@ func (a *Agent) Status(ctx context.Context) ir.DAGRunStatus {
 	if !a.startupFinishedAt.IsZero() {
 		runnerStatus = ir.Aborted
 		finishedAt = a.startupFinishedAt
-	} else if a.initFailed.Load() {
+	} else if a.initFailed.Load() || a.saveFailed.Load() {
 		runnerStatus = ir.Failed
 	} else if runnerStatus == ir.NotStarted && a.plan.IsStarted() {
 		// Match the status to the execution plan.
