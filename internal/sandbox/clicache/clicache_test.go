@@ -54,7 +54,7 @@ func serve(t *testing.T, h http.Handler) string {
 	srv := httptest.NewTLSServer(h)
 	t.Cleanup(srv.Close)
 	saved := transport
-	transport = srv.Client().Transport
+	transport = srv.Client().Transport.(*http.Transport)
 	t.Cleanup(func() { transport = saved })
 	return srv.URL
 }

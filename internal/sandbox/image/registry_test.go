@@ -144,7 +144,7 @@ func TestLoginOrigin(t *testing.T) {
 				return false
 			})
 			s, _ := openStore(t, 1<<30)
-			s.transport = other.Client().Transport
+			s.transport = other.Client().Transport.(*http.Transport)
 
 			_, endTurn, err := s.Get(context.Background(), reg.ref("private/app:1"), PullOptions{Login: login})
 			if tt.err == "" {
@@ -193,7 +193,7 @@ func TestLoopback(t *testing.T) {
 			reg := start(t)
 			desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", "f"))}})
 			s, _ := openStore(t, 1<<30)
-			s.transport = reg.server.Client().Transport
+			s.transport = reg.server.Client().Transport.(*http.Transport)
 			assert.Equal(t, desc.Digest, get(t, s, reg.ref("app:1")).Digest)
 		})
 	}
@@ -388,11 +388,12 @@ func TestSilentRegistry(t *testing.T) {
 	}
 }
 
-// A registry that answers late and sends a layer slowly, but never stays
-// silent for the bound of the store, serves a pull that takes longer than
-// the bound.
+// A registry that sends a layer slowly, but never stays silent for the
+// bound of the store, serves a pull that takes longer than the bound. The
+// layer comes as one chunk of HTTP/1.1, which a read of the answer waits to
+// fill: each byte within it counts.
 func TestSlowRegistry(t *testing.T) {
-	const silence = 500 * time.Millisecond
+	const silence = 200 * time.Millisecond
 	reg := newTestRegistry(t)
 	image := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
 	layer := reg.layers(image)[0].Digest
@@ -401,12 +402,20 @@ func TestSlowRegistry(t *testing.T) {
 		if !strings.HasSuffix(r.URL.Path, layer.String()) {
 			return false
 		}
-		const parts = 15
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if !assert.NoError(t, err) {
+			return true
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n", len(blob))
+		const parts = 25
 		for i := range parts {
 			time.Sleep(silence / 5)
-			_, _ = w.Write(blob[i*len(blob)/parts : (i+1)*len(blob)/parts])
-			w.(http.Flusher).Flush()
+			_, _ = buf.Write(blob[i*len(blob)/parts : (i+1)*len(blob)/parts])
+			_ = buf.Flush()
 		}
+		_, _ = buf.WriteString("\r\n0\r\n\r\n")
+		_ = buf.Flush()
 		return true
 	})
 	s, _ := openStore(t, 1<<30)

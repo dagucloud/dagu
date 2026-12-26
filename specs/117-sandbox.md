@@ -683,10 +683,10 @@ Dagu pulls an image when a sandbox is made and the host does not have the image
 that the reference named last. It checks the content against its digest. It runs no
 program of the image on the host.
 
-A registry, or a server that it redirects to, that sends nothing for one minute
-while Dagu waits for its answer to a request or for more of a download fails the
-pull, and the error names it. A download that is slow but still moves has no limit
-of its own; the timeout of the step applies.
+A registry, its token service, or a server that it redirects to, that sends
+nothing for one minute while Dagu waits for its answer to a request or for more of
+a download fails the pull, and the error names it. A download that is slow but
+still moves has no limit of its own; the timeout of the step applies.
 
 The step's log names the reference and the digest when a sandbox is made. It says
 that a pull is running, and from time to time how much of the image is downloaded.

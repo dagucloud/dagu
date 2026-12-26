@@ -66,11 +66,12 @@ const (
 	tmpSuffix = ".tmp-"
 )
 
-// transport reaches the servers of builds, and maxSilence is how long one
-// may send nothing before a download fails. A download has no other bound:
-// the context of a fetch bounds it.
+// transport reaches the servers of builds, and is http.DefaultTransport if
+// nil. maxSilence is how long a server may send nothing before a download
+// fails; a download that keeps coming is bound only by the context of its
+// fetch.
 var (
-	transport  = http.DefaultTransport
+	transport  *http.Transport
 	maxSilence = sandbox.MaxSilence
 )
 
@@ -427,7 +428,9 @@ func fetch(ctx context.Context, what, url, path, want string, log io.Writer) err
 	if req.URL.Scheme != "https" {
 		return fmt.Errorf("%s is not an HTTPS address", url)
 	}
-	client := &http.Client{Transport: sandbox.BoundSilence(transport, maxSilence), CheckRedirect: httpsRedirect}
+	bound := sandbox.BoundSilence(transport, maxSilence)
+	defer bound.CloseIdleConnections()
+	client := &http.Client{Transport: bound, CheckRedirect: httpsRedirect}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

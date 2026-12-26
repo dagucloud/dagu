@@ -77,8 +77,8 @@ type Store struct {
 	dir       string
 	maxSize   int64
 	blockSize int64
-	// transport reaches registries, and is registryTransport if nil.
-	transport http.RoundTripper
+	// transport reaches registries, and is http.DefaultTransport if nil.
+	transport *http.Transport
 	// silence is how long a registry may send nothing before a pull fails.
 	silence time.Duration
 }
@@ -269,11 +269,13 @@ func (s *Store) find(named reference.Named) (Image, error) {
 // pull stores the image of named, unless the store has it, and records that
 // named names it. It returns the end of its turn to download.
 func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOptions) (Image, func() error, error) {
-	transport := s.transport
-	if transport == nil {
-		transport = registryTransport()
-	}
-	reg, err := connect(ctx, named, opts.Login, sandbox.BoundSilence(transport, s.silence))
+	// Over HTTP/1.1, which the transport speaks, each layer that downloads
+	// at once has a connection of its own. Over HTTP/2, they would share
+	// one, which makes them together as slow as one of them where the
+	// speed of a connection is limited.
+	transport := sandbox.BoundSilence(s.transport, s.silence)
+	defer transport.CloseIdleConnections()
+	reg, err := connect(ctx, named, opts.Login, transport)
 	if err != nil {
 		return Image{}, nil, err
 	}

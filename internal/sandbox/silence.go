@@ -5,11 +5,12 @@ package sandbox
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
-	"io"
+	"net"
 	"net/http"
-	"sync/atomic"
+	"os"
 	"time"
 )
 
@@ -18,76 +19,79 @@ import (
 // "Images").
 const MaxSilence = time.Minute
 
-// BoundSilence returns a RoundTripper that sends each request through next,
-// and fails it once its server sent nothing for limit: while the request
-// waits for the answer, or while a read of the body waits for more bytes. A
-// body that keeps coming, however slowly, is never cut. The error names the
-// host of the request.
-func BoundSilence(next http.RoundTripper, limit time.Duration) http.RoundTripper {
-	return silenceBound{next: next, limit: limit}
-}
-
-type silenceBound struct {
-	next  http.RoundTripper
-	limit time.Duration
-}
-
-func (b silenceBound) RoundTrip(req *http.Request) (*http.Response, error) {
-	ctx, cancel := context.WithCancel(req.Context())
-	w := &watch{host: req.URL.Host, limit: b.limit, cancel: cancel}
-	w.timer = time.AfterFunc(b.limit, w.expire)
-	resp, err := b.next.RoundTrip(req.WithContext(ctx))
-	w.timer.Stop()
-	if err != nil {
-		cancel()
-		return nil, w.check(err)
+// BoundSilence returns a copy of t, or of http.DefaultTransport if t is nil,
+// that speaks HTTP/1.1 only, and whose requests fail once their server sent
+// nothing for limit while Dagu waits for it: for the answer to a request, or
+// for more of the answer while a read waits. Each byte that comes counts, so
+// an answer that keeps coming, however slowly, is never cut, and time in
+// which Dagu reads nothing, as while it writes what it read, does not count.
+// The error names the address of the server.
+func BoundSilence(t *http.Transport, limit time.Duration) *http.Transport {
+	if t == nil {
+		t = defaultTransport()
 	}
-	resp.Body = &watchedBody{body: resp.Body, watch: w}
-	return resp, nil
+	t = t.Clone()
+	// A connection of HTTP/1.1 serves one request at a time, so that its
+	// silence is that of the request. The TLS configuration of a clone
+	// offers HTTP/2, whatever Protocols holds.
+	t.Protocols = new(http.Protocols)
+	t.Protocols.SetHTTP1(true)
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	t.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	// The transport reads an idle connection all along, to see its server
+	// close it, and that read fails after limit. An idle connection closes
+	// after half of that, so that no request takes it as the read fails.
+	t.IdleConnTimeout = limit / 2
+	dial := t.DialContext
+	if dial == nil {
+		var d net.Dialer
+		dial = d.DialContext
+	}
+	t.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		conn, err := dial(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return &boundConn{Conn: conn, address: address, limit: limit}, nil
+	}
+	return t
 }
 
-// watch cancels a request once its timer runs out, which runs only while
-// the request waits for its server.
-type watch struct {
-	host    string
+// defaultTransport returns http.DefaultTransport, or, when a program that
+// embeds Dagu replaced it with another kind, a transport that takes its
+// proxy from the environment as http.DefaultTransport does.
+func defaultTransport() *http.Transport {
+	if t, ok := http.DefaultTransport.(*http.Transport); ok {
+		return t
+	}
+	return &http.Transport{Proxy: http.ProxyFromEnvironment}
+}
+
+// boundConn is a connection whose read fails once nothing came for limit
+// since the read began, or since the last write, whichever is later: a
+// write sends a request, whose answer is due from then on.
+type boundConn struct {
+	net.Conn
+	address string
 	limit   time.Duration
-	cancel  context.CancelFunc
-	timer   *time.Timer
-	expired atomic.Bool
 }
 
-func (w *watch) expire() {
-	w.expired.Store(true)
-	w.cancel()
-}
-
-// check returns err, or, once the watch canceled the request, why.
-func (w *watch) check(err error) error {
-	if !w.expired.Load() {
-		return err
+func (c *boundConn) Write(p []byte) (int, error) {
+	if err := c.SetReadDeadline(time.Now().Add(c.limit)); err != nil {
+		return 0, err
 	}
-	return fmt.Errorf("%s sent nothing for %s", w.host, w.limit)
+	return c.Conn.Write(p)
 }
 
-// watchedBody is the body of a request that its watch bounds.
-type watchedBody struct {
-	body  io.ReadCloser
-	watch *watch
-}
-
-func (b *watchedBody) Read(p []byte) (int, error) {
-	b.watch.timer.Reset(b.watch.limit)
-	n, err := b.body.Read(p)
-	b.watch.timer.Stop()
-	if err != nil && !errors.Is(err, io.EOF) {
-		err = b.watch.check(err)
+func (c *boundConn) Read(p []byte) (int, error) {
+	if err := c.SetReadDeadline(time.Now().Add(c.limit)); err != nil {
+		return 0, err
+	}
+	n, err := c.Conn.Read(p)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		err = fmt.Errorf("%s sent nothing for %s", c.address, c.limit)
 	}
 	return n, err
-}
-
-func (b *watchedBody) Close() error {
-	b.watch.timer.Stop()
-	err := b.body.Close()
-	b.watch.cancel()
-	return err
 }
