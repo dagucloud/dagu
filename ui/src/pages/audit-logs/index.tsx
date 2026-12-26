@@ -582,11 +582,6 @@ export default function AuditLogsPage() {
           ? `${connection} (${details.reason})`
           : connection;
       }
-      if (entry.action === 'command') {
-        return ts('Command: {command}', {
-          command: String(details.command || ts('N/A')),
-        });
-      }
     }
     if (entry.category === 'mcp') {
       const summary = [

@@ -6791,7 +6791,7 @@ export interface components {
             timestamp: string;
             /** @description Category of the audit event (e.g., terminal, user, dag) */
             category: string;
-            /** @description The action that was performed (e.g., session_start, command, login) */
+            /** @description The action that was performed (e.g., connection_start, login, dag_execute) */
             action: string;
             /** @description Source surface that produced the event */
             source?: string;
