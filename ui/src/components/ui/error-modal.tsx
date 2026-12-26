@@ -32,7 +32,9 @@ export const ErrorModal: FC<ErrorModalProps> = ({
   const hasDetails = details != null && details.length > 0;
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      {/* An error can come from an action of a raised dialog, which stays open. */}
       <DialogContent
+        layer="raised"
         className={hasDetails ? 'sm:max-w-[640px]' : 'sm:max-w-[450px]'}
       >
         <DialogHeader>

@@ -17,6 +17,46 @@ import (
 // outputNamePattern is the name a step output reference can address.
 var outputNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 
+// SuppliableOutputs returns the names that SupplyOutputs accepts for the step:
+// its output variable, its declared outputs, and those of read, the names that
+// other steps read from it.
+func SuppliableOutputs(step ir.Step, read []string) []string {
+	var names []string
+	add := func(name string) {
+		if !slices.Contains(names, name) && checkSuppliedName(step, name) == nil {
+			names = append(names, name)
+		}
+	}
+	if step.Output != "" {
+		add(step.Output)
+	}
+	for _, declaration := range step.Outputs {
+		add(declaration.Name)
+	}
+	for _, name := range read {
+		add(name)
+	}
+	return names
+}
+
+// checkSuppliedName refuses a name that no reference to the step can read.
+func checkSuppliedName(step ir.Step, name string) error {
+	declared := slices.ContainsFunc(step.Outputs, func(declaration ir.StepOutputDeclaration) bool {
+		return declaration.Name == name
+	})
+	switch {
+	case step.Output != "" && name == step.Output:
+		return nil
+	case len(step.Outputs) > 0 && !declared:
+		return fmt.Errorf("output %q is not declared by the step", name)
+	case !outputNamePattern.MatchString(name):
+		return fmt.Errorf("invalid output name %q", name)
+	case step.ID == "":
+		return fmt.Errorf("output %q cannot be referenced because the step has no id", name)
+	}
+	return nil
+}
+
 // SupplyOutputs records values as outputs the node published, replacing
 // stored outputs of the same name and keeping the others. A name declared by
 // the step's outputs contract, or any name when the step has no contract, is
@@ -40,14 +80,10 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 		variable := step.Output != "" && name == step.Output
 		declaration, isDeclared := declared[name]
 		named := isDeclared || (len(declared) == 0 && !variable)
-		switch {
-		case !named && !variable:
-			return fmt.Errorf("output %q is not declared by the step", name)
-		case named && !outputNamePattern.MatchString(name):
-			return fmt.Errorf("invalid output name %q", name)
-		case named && !variable && step.ID == "":
-			return fmt.Errorf("output %q cannot be referenced because the step has no id", name)
-		case isDeclared && declaration.Type == ir.StepDeclaredOutputTypeJSON && !json.Valid([]byte(value)):
+		if err := checkSuppliedName(step, name); err != nil {
+			return err
+		}
+		if isDeclared && declaration.Type == ir.StepDeclaredOutputTypeJSON && !json.Valid([]byte(value)) {
 			return fmt.Errorf("output %q must be valid JSON", name)
 		}
 

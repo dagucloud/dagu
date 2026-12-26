@@ -5597,6 +5597,40 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /dag-runs/{name}/{dagRunId}/steps/{stepName}/settable-outputs:
+    get:
+      summary: "List the outputs that can be set by hand for a step of a DAG-run"
+      description: "Lists the outputs that an update of the step's status can set, with the stored value of each and the steps that read it. The stepName parameter accepts a step name or a step id."
+      operationId: "getDAGRunStepSettableOutputs"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - $ref: "#/components/parameters/StepName"
+      responses:
+        "200":
+          description: "A successful response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepSettableOutputs"
+        "404":
+          description: "DAG-run or step not found"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /dag-runs/{name}/{dagRunId}/steps/{stepName}/log/download:
     get:
       summary: "Download log for a specific step in a DAG-run"
@@ -7357,6 +7391,46 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: "The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/settable-outputs:
+    get:
+      summary: "List the outputs that can be set by hand for a step of a sub DAG-run"
+      description: "Lists the outputs that an update of the step's status can set, with the stored value of each and the steps that read it. The stepName parameter accepts a step name or a step id."
+      operationId: "getSubDAGRunStepSettableOutputs"
+      tags:
+        - "dag-runs"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
+        - $ref: "#/components/parameters/DAGName"
+        - $ref: "#/components/parameters/DAGRunId"
+        - name: "subDAGRunId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+          description: "ID of the sub DAG-run"
+        - $ref: "#/components/parameters/StepName"
+      responses:
+        "200":
+          description: "A successful response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepSettableOutputs"
+        "404":
+          description: "Sub DAG-run or step not found"
           content:
             application/json:
               schema:
@@ -23305,6 +23379,47 @@ components:
         - status
         - statusLabel
         - outputs
+
+    StepSettableOutputs:
+      type: object
+      description: "The outputs that an update of a step's status can set."
+      properties:
+        outputs:
+          type: array
+          items:
+            $ref: "#/components/schemas/StepSettableOutput"
+      required:
+        - outputs
+
+    StepSettableOutput:
+      type: object
+      description: "One output that an update of a step's status can set."
+      properties:
+        name:
+          type: string
+        json:
+          type: boolean
+          description: "True when the value must be valid JSON."
+        stored:
+          type: boolean
+          description: "True when the step has a stored value, which it keeps unless an update sets another."
+        value:
+          type: string
+          description: "The stored value. Absent when it holds a masked secret or is larger than 65536 bytes."
+        readBy:
+          type: array
+          description: "The steps and lifecycle handlers that read the output."
+          items:
+            type: string
+        workflowOutput:
+          type: boolean
+          description: "True when the outputs of the workflow include it."
+      required:
+        - name
+        - json
+        - stored
+        - readBy
+        - workflowOutput
 
     StepOutputValue:
       type: object

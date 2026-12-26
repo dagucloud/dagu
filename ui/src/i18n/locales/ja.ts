@@ -2001,6 +2001,13 @@ export const baseJapanese = {
     'このルーターは次のステップを選択できなかったため、実行中は状態を手動で設定できません。',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'このサーバーは古いバージョンの Dagu を実行しているため、ステップは実行の終了後に再試行できます。',
+  'The outputs of this step could not be loaded.': 'このステップの出力を読み込めませんでした。',
+  'Success publishes these values. They are stored as plain text.':
+    '「成功」にすると、これらの値を出力として公開します。値は平文で保存されます。',
+  'Read by {readers}': '読み取り先: {readers}',
+  'Read by {readers}. No value yet.': '読み取り先: {readers}。まだ値がありません。',
+  'The stored value is kept': '保存済みの値をそのまま使います',
+  'workflow outputs': 'ワークフローの出力',
   'The steps that this failure blocked run after it.':
     'この失敗でブロックされたステップは、その後に実行されます。',
   'This retry is no longer available. Close this dialog and check the run.':

@@ -534,6 +534,8 @@ These rules hold for a step of any kind.
 
 - `outputs` are accepted only with `succeeded`, and are published as outputs of the step.
 
+- `GET` on `settable-outputs` beside `status` lists the outputs that `outputs` can name: the output variable of the step, its declared outputs, or, when it declares none, the names that other steps, lifecycle handlers, and the workflow `outputs` read from it. Each has its stored value and the names of the steps that read it. A stored value with a masked secret is not returned. The list is there after the run ends too.
+
 - A request must name the failure in `failureId`. A failure that is not the latest result of the step is refused, so a repeated or an outdated request changes nothing.
 
 - The request is refused with the name of the later step when one has already used the result of the failed step. A step that `continue_on` lets the run go past has been used once a step after it starts.

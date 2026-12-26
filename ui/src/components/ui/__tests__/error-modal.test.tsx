@@ -4,6 +4,7 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@/test/userEvent';
 import { describe, expect, it } from 'vitest';
+import { Dialog, DialogContent, DialogTitle } from '../dialog';
 import { ErrorModalProvider, useErrorModal } from '../error-modal';
 
 function Trigger({
@@ -40,6 +41,25 @@ describe('ErrorModalProvider', () => {
     expect(screen.getByText('Check the YAML syntax.')).toBeInTheDocument();
   });
 
+  // The dialog whose action failed stays open, and must not cover the error.
+  it('shows the error above a raised dialog', async () => {
+    const user = userEvent.setup();
+    render(
+      <ErrorModalProvider>
+        <Dialog open>
+          <DialogContent layer="raised" aria-describedby={undefined}>
+            <DialogTitle>Update status</DialogTitle>
+            <Trigger message="The step cannot change now" />
+          </DialogContent>
+        </Dialog>
+      </ErrorModalProvider>
+    );
+
+    await user.click(screen.getByRole('button', { name: 'trigger' }));
+
+    expect(screen.getByRole('dialog', { name: 'Error' })).toHaveClass('z-[80]');
+  });
+
   it('renders detail lines in one block that preserves line breaks', async () => {
     const user = userEvent.setup();
     const details = [
@@ -61,8 +81,7 @@ describe('ErrorModalProvider', () => {
     expect(screen.getByText('Validation errors')).toBeInTheDocument();
     const block = screen.getByText((_, element) => {
       return (
-        element?.tagName === 'PRE' &&
-        element.textContent === details.join('\n')
+        element?.tagName === 'PRE' && element.textContent === details.join('\n')
       );
     });
     expect(block).toHaveClass('whitespace-pre-wrap');

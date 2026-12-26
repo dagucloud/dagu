@@ -1932,6 +1932,13 @@ export const baseChinese = {
     '此路由器未能选定后续步骤，因此运行中无法手动设置其状态。',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     '此服务器运行的是旧版 Dagu，因此该步骤只能在运行结束后重试。',
+  'The outputs of this step could not be loaded.': '无法加载此步骤的输出。',
+  'Success publishes these values. They are stored as plain text.':
+    '设为“成功”会发布这些值。它们以明文保存。',
+  'Read by {readers}': '读取方：{readers}',
+  'Read by {readers}. No value yet.': '读取方：{readers}。还没有值。',
+  'The stored value is kept': '保留已保存的值',
+  'workflow outputs': '工作流输出',
   'The steps that this failure blocked run after it.':
     '因此次失败而被阻断的步骤将随后运行。',
   'This retry is no longer available. Close this dialog and check the run.':

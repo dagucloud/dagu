@@ -524,8 +524,7 @@ function NodeStatusTableRow({
   // Handle status update
   const handleStatusUpdate = async (
     step: components['schemas']['Step'],
-    status: NodeStatus,
-    failureId?: string
+    update: components['schemas']['UpdateStepStatusRequest']
   ) => {
     // Check if this is a sub DAG-run
     // Define path parameters
@@ -548,10 +547,7 @@ function NodeStatusTableRow({
           remoteNode,
         },
       },
-      body: {
-        status,
-        failureId,
-      },
+      body: update,
     });
 
     if (error) {
@@ -562,7 +558,7 @@ function NodeStatusTableRow({
       return;
     }
 
-    onNodeStatusUpdated?.(step.name, status);
+    onNodeStatusUpdated?.(step.name, update.status);
     dagContext.refresh();
     setShowStatusModal(false);
   };
@@ -1004,9 +1000,9 @@ function NodeStatusTableRow({
         <StatusUpdateModal
           visible={showStatusModal}
           dismissModal={() => setShowStatusModal(false)}
+          dagRun={dagRun}
           step={node.step}
           failureId={node.failureId}
-          running={dagRun.status === Status.Running}
           onSubmit={handleStatusUpdate}
         />
       </>
@@ -1277,9 +1273,9 @@ function NodeStatusTableRow({
       <StatusUpdateModal
         visible={showStatusModal}
         dismissModal={() => setShowStatusModal(false)}
+        dagRun={dagRun}
         step={node.step}
         failureId={node.failureId}
-        running={dagRun.status === Status.Running}
         onSubmit={handleStatusUpdate}
       />
     </div>
