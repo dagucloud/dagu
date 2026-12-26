@@ -153,6 +153,10 @@ type Cmd struct {
 	// every other one in the sandbox, for the command and those that start
 	// after it (Spec 117, "Git").
 	GitConfig string
+	// GitConfigFailed, if set, is called before Start returns when the
+	// sandbox did not keep GitConfig, with the reason. Git in the sandbox
+	// can then lack it.
+	GitConfigFailed func(reason string)
 	// Stdin is the input of the command. When it is nil, the command reads
 	// /dev/null, as in os/exec, and a terminal gets the end of the input. A
 	// read that fails ends the input, and Wait reports the failure. Wait does
@@ -305,6 +309,9 @@ func (c *Cmd) start(ctx context.Context) error {
 	}
 	switch m := m.(type) {
 	case wire.Started:
+		if m.GitConfigErr != "" && c.GitConfigFailed != nil {
+			c.GitConfigFailed(m.GitConfigErr)
+		}
 		if c.Started != nil {
 			c.Started()
 		}

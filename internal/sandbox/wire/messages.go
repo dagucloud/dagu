@@ -71,7 +71,7 @@ var fromHost = map[msgType]decoder{
 
 // fromInit are the messages that init sends.
 var fromInit = map[msgType]decoder{
-	typeStarted:          {"Started", 4, decodeStarted},
+	typeStarted:          {"Started", 4 + maxText, decodeStarted},
 	typeStartFailed:      {"StartFailed", maxText, decodeStartFailed},
 	typeStdout:           {"Stdout", MaxData, func(p []byte) (Message, error) { return Stdout(p), nil }},
 	typeStderr:           {"Stderr", MaxData, func(p []byte) (Message, error) { return Stderr(p), nil }},
@@ -154,7 +154,8 @@ type Start struct {
 	// GitConfig, if not empty, is a configuration of git that ranks below
 	// every other one in the sandbox. Init keeps it before the command
 	// starts, for the command and those after it, in a file that
-	// /etc/gitconfig includes before its own values.
+	// /etc/gitconfig includes before its own values. Started says why
+	// init did not.
 	GitConfig string
 }
 
@@ -267,6 +268,9 @@ type Started struct {
 	// Pid is the ID of the process of the command in the sandbox, which
 	// leads the process group of the command.
 	Pid int
+	// GitConfigErr is why init did not keep the GitConfig of Start, or
+	// empty. It travels as the reason of StartFailed does.
+	GitConfigErr string
 }
 
 // StartFailed tells the host why the command did not start. The session ends
@@ -732,22 +736,28 @@ func decodeAnswer(p []byte) (Message, error) {
 	return Answer{Err: reason}, err
 }
 
+// The payload of Started is the process ID in four bytes, and the error of
+// the configuration of git.
 func (m Started) encode() (msgType, []byte, error) {
 	if m.Pid < 1 || m.Pid > math.MaxInt32 {
 		return 0, nil, fmt.Errorf("%d is not a process ID", m.Pid)
 	}
-	return typeStarted, binary.BigEndian.AppendUint32(nil, uint32(m.Pid)), nil //nolint:gosec // checked above.
+	p := binary.BigEndian.AppendUint32(nil, uint32(m.Pid)) //nolint:gosec // checked above.
+	return typeStarted, appendText(p, m.GitConfigErr), nil
 }
 
 func decodeStarted(p []byte) (Message, error) {
-	if len(p) != 4 {
+	if len(p) < 4 {
 		return nil, errors.New("not a process ID")
 	}
 	pid := binary.BigEndian.Uint32(p)
 	if pid < 1 || pid > math.MaxInt32 {
 		return nil, fmt.Errorf("%d is not a process ID", pid)
 	}
-	return Started{Pid: int(pid)}, nil
+	if !printable(p[4:]) {
+		return nil, errors.New("the error of the configuration of git is not printable UTF-8")
+	}
+	return Started{Pid: int(pid), GitConfigErr: string(p[4:])}, nil
 }
 
 func (m StartFailed) encode() (msgType, []byte, error) {

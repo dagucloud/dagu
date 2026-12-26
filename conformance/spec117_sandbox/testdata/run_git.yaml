@@ -72,3 +72,13 @@ steps:
     depends: [backlink]
     working_dir: ${FOLDER}/worktrees/x
     run: cat "$FOLDER/secret.txt" 2>/dev/null || echo "not visible"
+
+  # Dagu does not change an /etc/gitconfig that is a symbolic link, and the
+  # log of each later command says why. It runs last, since it does so for
+  # every command of the sandbox.
+  - id: link_config
+    depends: [own_config, agent_a, agent_b, forged, backlinked]
+    run: mv /etc/gitconfig /etc/gitconfig.image && ln -s gitconfig.image /etc/gitconfig
+  - id: linked_config
+    depends: [link_config]
+    run: "true"

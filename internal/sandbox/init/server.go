@@ -176,10 +176,12 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 		// A setup that did not start passes the turn on when run returns.
 		defer func() { _ = turn.end(false) }()
 	}
+	started := wire.Started{}
 	if start.GitConfig != "" {
-		// A command whose configuration init cannot keep runs without it.
+		// A command whose configuration init cannot keep runs, and its
+		// client hears why.
 		if err := s.git.keep(start.GitConfig); err != nil {
-			log.Printf("keep the configuration of git of the host: %v", err)
+			started.GitConfigErr = err.Error()
 		}
 	}
 	services, err := listenServices(s.dial, start.Services)
@@ -197,7 +199,8 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 		_ = w.Write(wire.StartFailed{Reason: err.Error()})
 		return
 	}
-	if err := w.Write(wire.Started{Pid: sess.proc.pid}); err != nil {
+	started.Pid = sess.proc.pid
+	if err := w.Write(started); err != nil {
 		s.procs.signal(sess.proc, syscall.SIGKILL)
 	}
 	go sess.input(in, s.procs)

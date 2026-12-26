@@ -19,11 +19,12 @@ import (
 // Git works in a sandbox as on the host. Commits have the name and email
 // address of git on the host, below the system configuration and the
 // configuration of the repository, git config --system works as without
-// them, and a step that sets GIT_CONFIG_SYSTEM gets none. Two agents
-// commit at once in the worktrees that git.worktree.add made, whose
-// repository the sandbox also sees, and the log says so. A .git file that
-// names a folder of the host, and a gitdir file that a sandbox could write,
-// share nothing, and the log says why.
+// them, and a step whose GIT_CONFIG_SYSTEM names another file gets none.
+// Two agents commit at once in the worktrees that git.worktree.add made,
+// whose repository the sandbox also sees, and the log says so. A .git file
+// that names a folder of the host, and a gitdir file that a sandbox could
+// write, share nothing, and the log says why. So does the log when Dagu
+// does not change an /etc/gitconfig that is a symbolic link.
 func TestSandboxGit(t *testing.T) {
 	t.Parallel()
 
@@ -77,4 +78,8 @@ func TestSandboxGit(t *testing.T) {
 	require.Contains(t, steps["forged"].Stderr, refused)
 	require.Equal(t, "not visible\n", steps["backlinked"].Stdout)
 	require.Contains(t, steps["backlinked"].Stderr, refused+"a sandbox can have written ")
+
+	require.Equal(t, "succeeded", steps["linked_config"].Status, steps["linked_config"].Stderr)
+	require.Contains(t, steps["linked_config"].Stderr,
+		"Commits in the sandbox can lack the name and email address of git on this host: open /etc/gitconfig: too many levels of symbolic links\n")
 }

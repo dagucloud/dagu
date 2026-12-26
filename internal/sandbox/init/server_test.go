@@ -207,6 +207,23 @@ func TestStartFails(t *testing.T) {
 	assert.ErrorContains(t, cmd.Run(), "not a path below the working directory")
 }
 
+// A command whose configuration of git init cannot keep, as through a
+// symbolic link at /etc/gitconfig, runs, and its client hears why.
+func TestGitConfigNotKept(t *testing.T) {
+	g, system, _ := gitRoot(t)
+	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "gitconfig"), system))
+	kept := testServer.git
+	testServer.git = g
+	t.Cleanup(func() { testServer.git = kept })
+
+	cmd := command(t, context.Background(), "true")
+	cmd.GitConfig = "[user]\n\tname = Ann\n"
+	var reasons []string
+	cmd.GitConfigFailed = func(reason string) { reasons = append(reasons, reason) }
+	require.NoError(t, cmd.Run())
+	assert.Equal(t, []string{"open /etc/gitconfig: too many levels of symbolic links"}, reasons)
+}
+
 // TestLookUp checks that init finds a name in the PATH, and a path, absolute
 // or relative to the folder, only when it leads to an executable regular
 // file.

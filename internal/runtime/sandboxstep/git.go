@@ -19,6 +19,7 @@ import (
 	"unicode"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
@@ -90,6 +91,15 @@ func gitConfig(ctx context.Context, log io.Writer) string {
 
 func gitQuote(value string) string {
 	return `"` + gitQuoter.Replace(value) + `"`
+}
+
+// giveGitConfig gives cmd config, a configuration of git from gitConfig.
+// When the sandbox does not keep it, log says why.
+func giveGitConfig(cmd *guest.Cmd, config string, log io.Writer) {
+	cmd.GitConfig = config
+	cmd.GitConfigFailed = func(reason string) {
+		_, _ = fmt.Fprintf(log, "Commits in the sandbox can lack the name and email address of git on this host: %s\n", reason)
+	}
 }
 
 // hostGitIdentity returns user.name and user.email of git on this host, as

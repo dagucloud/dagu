@@ -186,7 +186,7 @@ func (s *Sandbox) command(ctx context.Context, access owner.Access, args []strin
 	cmd.Env = s.Env()
 	cmd.Dir = s.dir
 	cmd.Exclude = excluded
-	cmd.GitConfig = s.gitConfig
+	giveGitConfig(cmd, s.gitConfig, s.log)
 	s.watch(cmd)
 	return cmd, nil
 }
@@ -346,7 +346,7 @@ func (s *ShellSandbox) Shell(ctx context.Context, vars []string, args ...string)
 			return nil, err
 		}
 	}
-	cmd.GitConfig = gitConfig(ctx, s.log)
+	giveGitConfig(cmd, gitConfig(ctx, s.log), s.log)
 	return cmd, nil
 }
 

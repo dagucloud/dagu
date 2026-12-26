@@ -99,6 +99,28 @@ func TestRun(t *testing.T) {
 	assert.Equal(t, []guest.Refusal{{Host: "example.com", Port: 443, Reason: sandbox.ErrNotListed}}, refusals)
 }
 
+// A command whose configuration of git the sandbox did not keep runs, and
+// GitConfigFailed hears why before Start returns.
+func TestGitConfigFailed(t *testing.T) {
+	t.Parallel()
+
+	const reason = "open /etc/gitconfig: too many levels of symbolic links"
+	cmd, init := session(t, context.Background(), "true")
+	cmd.GitConfig = "[user]\n\tname = Ann\n"
+	var reasons []string
+	cmd.GitConfigFailed = func(r string) { reasons = append(reasons, r) }
+	go func() {
+		_, ok := init.read().(wire.Start)
+		assert.True(t, ok)
+		init.send(wire.Started{Pid: 2, GitConfigErr: reason})
+		init.send(wire.Exit{})
+	}()
+
+	require.NoError(t, cmd.Start())
+	assert.Equal(t, []string{reason}, reasons)
+	require.NoError(t, cmd.Wait())
+}
+
 // TestLimit checks that the error of a command names the limit at which Dagu
 // killed a process of it, or ended the sandbox, and that every limit reaches
 // Limited.
