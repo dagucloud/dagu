@@ -123,11 +123,12 @@ func TestShareEnds(t *testing.T) {
 	// The first command holds a file of dir open while others use dir and
 	// other, and end; it runs until the test makes the file end in dir.
 	// The second, which excludes node_modules, leaves a process in dir that
-	// holds a file of it.
+	// holds a file of it. It ends once the process has the file at its
+	// descriptor 3, where the shell opens other files before it detaches.
 	first := startSh(t, sb, "exec 3<in; echo started; until [ -e end ]; do sleep 0.1; done; cat <&3 > seen", dir, output)
 	start := time.Now()
 	pid := strings.TrimSpace(runSh(t, sb, "setsid sh -c 'exec 3<in; exec sleep 60' </dev/null >/dev/null 2>&1 & "+
-		"while [ ! -e /proc/$!/fd/3 ]; do sleep 0.1; done; echo $!", []string{dir}, []string{"node_modules"}))
+		"until readlink /proc/$!/fd/3 | grep -q /in$; do sleep 0.1; done; echo $!", []string{dir}, []string{"node_modules"}))
 	assert.Less(t, time.Since(start), 5*time.Second, "the process that holds a file delayed the end of its command")
 	mustSh(t, sb, "test -e /proc/"+pid+"/cwd/in")
 	_, err := sh(t, sb, "test ! -e /proc/"+pid+"/cwd/node_modules/host-file")

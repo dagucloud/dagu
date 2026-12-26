@@ -642,14 +642,19 @@ files.
 | `host` | string | The host of the worker that has the sandbox: its `id` in `dagu_read` with `target: sandboxes`. Without it, the sandbox is on the host of the server. |
 
 The rights and the audit entries are those of the same actions in the [REST
-API](117-sandbox.md#ui-and-rest-api). The result has `action`, `name`, `references`, and `host` when the call
-has it.
+API](117-sandbox.md#ui-and-rest-api). The result has `action`, `name`, `ended`, `references`, and `host` when the
+call has it.
+
+`ended` is `false` when Dagu agreed to the action, but did not see its end within 10 seconds, for example because the
+sandbox still saves its files. The action goes on. `dagu_read` with [`target:
+sandboxes`](021-mcp-read-tool.md#sandboxes) then shows the state of a sandbox that stops, and no longer lists a deleted
+one.
 
 | Case | Code |
 | --- | --- |
 | A step or a shell uses the sandbox. Nothing changes. | `conflict` |
 | The worker did not take the call. Nothing changes. | `resource_unavailable` |
-| The worker took the call, but its answer was lost. The sandbox may have changed. | `resource_unavailable` |
+| The worker took the call, but its answer whether Dagu agreed was lost. The sandbox may have changed. | `resource_unavailable` |
 
 `message` tells the last two cases apart.
 

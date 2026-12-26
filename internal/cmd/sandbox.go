@@ -47,20 +47,23 @@ var (
 var shellSignals = []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP}
 
 // Sandbox returns the command group that checks this host for sandboxes,
-// and lists, opens, stops, and deletes its named sandboxes (Spec 117,
-// "Commands"). Its summary says that sandboxes are in beta. Where this dagu
-// never starts a sandbox, as on Windows, the group offers check alone, which
-// says why. The other commands are left out of the help there, and still
-// answer as on any host.
+// lists, opens, stops, and deletes its named sandboxes, and signs agent CLIs
+// in for them (Spec 117, "Commands"). Its summary says that sandboxes are in
+// beta. Where this dagu never starts a sandbox, as on Windows, the group
+// offers check alone, which says why. The other commands are left out of
+// the help there, and still answer as on any host.
 func Sandbox() *cobra.Command {
 	cmd := NewCommand(&cobra.Command{
 		Use:   "sandbox",
-		Short: "Check this host for sandboxes, and list, open, stop, and delete them (beta)",
+		Short: "Check this host for sandboxes, manage them, and sign agent CLIs in (beta)",
 		Args:  cobra.NoArgs,
 	}, nil, func(ctx *Context, _ []string) error {
 		return ctx.Command.Help()
 	})
-	manage := []*cobra.Command{sandboxLsCommand(), sandboxShellCommand(), sandboxStopCommand(), sandboxRmCommand()}
+	manage := []*cobra.Command{
+		sandboxLsCommand(), sandboxShellCommand(), sandboxStopCommand(), sandboxRmCommand(),
+		sandboxSignInCommand(), sandboxSignOutCommand(),
+	}
 	if owner.Unsupported() != nil {
 		cmd.Short = "Say whether this host can run sandboxes (beta)"
 		for _, c := range manage {
@@ -77,7 +80,7 @@ func Sandbox() *cobra.Command {
 // takes one that the registry of this host does not hold.
 func findsSandboxNamespace(commandName string) bool {
 	switch commandName {
-	case "sandbox ls", "sandbox shell", "sandbox stop", "sandbox rm":
+	case "sandbox ls", "sandbox shell", "sandbox stop", "sandbox rm", "sandbox sign-in", "sandbox sign-out":
 		return true
 	default:
 		return false
@@ -285,17 +288,21 @@ func writeSandboxesJSON(out io.Writer, infos []owner.Info, withNamespace bool, d
 		LastUsed string `json:"lastUsed,omitempty"`
 		Kept     bool   `json:"kept"`
 		Uses     []use  `json:"uses"`
+		// Unsaved tells why the kept files of a stopped sandbox may lack
+		// changes that steps made.
+		Unsaved string `json:"unsaved,omitempty"`
 	}
 	items := make([]item, 0, len(infos))
 	for _, info := range infos {
 		it := item{
-			Name:   info.Name,
-			State:  string(info.State),
-			Image:  info.Image,
-			Digest: info.Digest.String(),
-			Size:   info.Size,
-			Kept:   info.Kept,
-			Uses:   make([]use, 0, len(info.Uses)),
+			Name:    info.Name,
+			State:   string(info.State),
+			Image:   info.Image,
+			Digest:  info.Digest.String(),
+			Size:    info.Size,
+			Kept:    info.Kept,
+			Uses:    make([]use, 0, len(info.Uses)),
+			Unsaved: info.Unsaved,
 		}
 		if withNamespace {
 			it.Namespace, it.DeletedNamespaceID = info.Namespace.Name, deletedID(info.Namespace)
@@ -341,7 +348,26 @@ func writeSandboxesTable(out io.Writer, infos []owner.Info, withNamespace bool, 
 			return err
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	// Why the kept files of a stopped sandbox may lack changes is too long
+	// for a column.
+	sep := "\n"
+	for _, info := range infos {
+		if info.Unsaved == "" {
+			continue
+		}
+		name := info.Name
+		if withNamespace {
+			name += " of namespace " + namespaceLabel(info.Namespace, deletedID(info.Namespace) != "")
+		}
+		if _, err := fmt.Fprintf(out, "%sThe kept files of %s may lack changes that steps made: %s.\n", sep, name, info.Unsaved); err != nil {
+			return err
+		}
+		sep = ""
+	}
+	return nil
 }
 
 func sandboxShellCommand() *cobra.Command {
@@ -361,11 +387,11 @@ person opened a shell in it.
 
 The shell finds the agent CLIs that Dagu downloaded on this host, after the
 programs of the image. A command that is the program of an agent CLI whose build
-Dagu knows, such as claude, gets that build when the sandbox lacks the CLI, as a
+Dagu knows, such as copilot, gets that build when the sandbox lacks the CLI, as a
 step does, so that a person can sign the CLI in, also before a step used the
 sandbox:
 
-  dagu sandbox shell dev -- claude`,
+  dagu sandbox shell dev -- copilot`,
 		Args: sandboxShellArgs,
 	}, []commandLineFlag{sandboxImageFlag}, runSandboxShell)
 }
@@ -399,31 +425,42 @@ func runSandboxShell(ctx *Context, args []string) error {
 		return fmt.Errorf("open sandbox %s: %w", sandboxLabel(ctx, ns, false, name), err)
 	}
 	defer func() { _ = sb.Close() }()
-	err = runShell(ctx, sb, args[1:], os.Stdin, os.Stdout, os.Stderr)
-	if exit, ok := errors.AsType[*guest.ExitError](err); ok {
-		// The command told what failed, as on the host.
-		ctx.Command.SilenceErrors = true
-		status := exit.Code
-		if exit.Signal != "" {
-			status = 128 + exit.SignalNumber
-		}
-		return &exitStatusError{code: status, err: err}
-	}
-	return err
+	err = runShell(func(vars []string) (*guest.Cmd, error) {
+		return sb.Shell(ctx, vars, args[1:]...)
+	}, os.Stdin, os.Stdout, os.Stderr)
+	return exitStatusOf(ctx, err)
 }
 
-// runShell runs args, or the shell of root, in sb. It gives the command a
-// terminal when stdin and stdout are terminals, and holds stdin in raw mode
-// until the command ended, and otherwise passes them as they are. It passes
-// on the signals that would end the command on the host.
-func runShell(ctx context.Context, sb *sandboxstep.ShellSandbox, args []string, stdin, stdout, stderr *os.File) error {
+// exitStatusOf returns err, the end of a command in a sandbox that runShell
+// ran, with the exit status of dagu: that of the command, or 128 and the
+// number of the signal that ended it.
+func exitStatusOf(ctx *Context, err error) error {
+	exit, ok := errors.AsType[*guest.ExitError](err)
+	if !ok {
+		return err
+	}
+	// The command told what failed, as on the host.
+	ctx.Command.SilenceErrors = true
+	status := exit.Code
+	if exit.Signal != "" {
+		status = 128 + exit.SignalNumber
+	}
+	return &exitStatusError{code: status, err: err}
+}
+
+// runShell runs the command of a person in a sandbox, which command returns
+// with vars added to its variables. It gives the command a terminal when
+// stdin and stdout are terminals, and holds stdin in raw mode until the
+// command ended, and otherwise passes them as they are. It passes on the
+// signals that would end the command on the host.
+func runShell(command func(vars []string) (*guest.Cmd, error), stdin, stdout, stderr *os.File) error {
 	in, out := int(stdin.Fd()), int(stdout.Fd())
 	tty := term.IsTerminal(in) && term.IsTerminal(out)
 	var vars []string
 	if tty {
 		vars = append(vars, "TERM="+cmp.Or(os.Getenv("TERM"), "xterm-256color"))
 	}
-	cmd, err := sb.Shell(ctx, vars, args...)
+	cmd, err := command(vars)
 	if err != nil {
 		return err
 	}
@@ -495,7 +532,9 @@ func sandboxStopCommand() *cobra.Command {
 		Use:   "stop <name>",
 		Short: "Stop a sandbox and keep its files",
 		Long: `Stop the named sandbox and keep its files. It fails, and changes nothing, while
-a step or a shell uses the sandbox or waits for it.`,
+a step or a shell uses the sandbox or waits for it. The sandbox saves its files
+before it stops, which can take minutes; the command waits until it stopped,
+and says so when that takes a moment.`,
 		Args: cobra.ExactArgs(1),
 	}, nil, func(ctx *Context, args []string) error {
 		ns, deleted, err := sandboxNamespace(ctx, true)
@@ -503,7 +542,11 @@ a step or a shell uses the sandbox or waits for it.`,
 			return err
 		}
 		label := sandboxLabel(ctx, ns, deleted, args[0])
-		if err := owner.Stop(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
+		ending, err := owner.Stop(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0])
+		if err == nil {
+			err = awaitSandboxEnd(ctx, ending, ctx.Command.ErrOrStderr(), "Sandbox "+label+" saves its files and stops.")
+		}
+		if err != nil {
 			return fmt.Errorf("stop sandbox %s: %w", label, err)
 		}
 		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Stopped sandbox %s.\n", label)
@@ -525,12 +568,35 @@ step or a shell uses the sandbox or waits for it.`,
 			return err
 		}
 		label := sandboxLabel(ctx, ns, deleted, args[0])
-		if err := owner.Delete(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
+		ending, err := owner.Delete(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0])
+		if err == nil {
+			err = awaitSandboxEnd(ctx, ending, ctx.Command.ErrOrStderr(), "Sandbox "+label+" stops, and Dagu deletes its files.")
+		}
+		if err != nil {
 			return fmt.Errorf("delete sandbox %s: %w", label, err)
 		}
 		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Deleted sandbox %s.\n", label)
 		return err
 	})
+}
+
+// sandboxEndNote is how long dagu sandbox stop and rm wait for the end of
+// the sandbox before they say why they wait.
+const sandboxEndNote = time.Second
+
+// awaitSandboxEnd waits until ending ended, and tells log why it waits,
+// with why, once that takes sandboxEndNote.
+func awaitSandboxEnd(ctx context.Context, ending owner.Ending, log io.Writer, why string) error {
+	moment, cancel := context.WithTimeout(ctx, sandboxEndNote)
+	defer cancel()
+	err := ending.Wait(moment)
+	if moment.Err() == nil || ctx.Err() != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(log, why); err != nil {
+		return err
+	}
+	return ending.Wait(ctx)
 }
 
 // sandboxLabel names the sandbox name of the namespace ns, with the

@@ -165,17 +165,17 @@ func TestLogin(t *testing.T) {
 	})
 }
 
-// The command by which a person signs a CLI in runs the CLI in the named
-// sandbox, with the namespace of a sandbox outside the default one. A
+// The command by which a person signs a CLI in inside a named sandbox runs
+// the CLI there, with the namespace of a sandbox outside the default one. A
 // sandbox of a run, which ends with the run, has none.
-func TestSignInCommand(t *testing.T) {
-	assert.Equal(t, "dagu sandbox shell dev -- claude", (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}, name: "dev"}).SignInCommand("claude"))
-	assert.Equal(t, "dagu sandbox shell --namespace ops dev -- codex", (&Sandbox{namespace: owner.Namespace{Name: "ops"}, name: "dev"}).SignInCommand("codex"))
-	assert.Empty(t, (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}).SignInCommand("claude"))
+func TestShellCommand(t *testing.T) {
+	assert.Equal(t, "dagu sandbox shell dev -- copilot", (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}, name: "dev"}).shellCommand("copilot"))
+	assert.Equal(t, "dagu sandbox shell --namespace ops dev -- gemini", (&Sandbox{namespace: owner.Namespace{Name: "ops"}, name: "dev"}).shellCommand("gemini"))
+	assert.Empty(t, (&Sandbox{namespace: owner.Namespace{Name: namespace.DefaultName}}).shellCommand("copilot"))
 }
 
-// A run on a worker has the sign-in shell of its sandbox on the host of
-// the worker.
+// A run on a worker has its sandbox, and the sign-ins of its CLIs, on the
+// host of the worker.
 func TestWorker(t *testing.T) {
 	assert.Equal(t, "gpu-1", (&Sandbox{run: runtime.Context{WorkerID: "gpu-1"}}).Worker())
 	assert.Empty(t, (&Sandbox{run: runtime.Context{WorkerID: "local"}}).Worker())

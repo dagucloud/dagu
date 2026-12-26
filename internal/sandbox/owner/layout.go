@@ -47,16 +47,23 @@ import (
 //	runs/<run>/                 the sandboxes of a DAG run
 //	    run.lock                held shared by the process of the run
 //	    <settings>/             a sandbox of the run
+//	sign-ins/<namespace>/       the sign-ins of a namespace, named as in named/
+//	    <cli>/                  the credential with which a person signed
+//	                            the agent CLI cli in for the steps of the
+//	                            namespace, and its locks
+//	    <cli>.pending/<id>/     what the CLI writes while a person signs it
+//	                            in, until Dagu moves the credential to <cli>/
 //	running.lock                held while running/ and waiting/ change
 //	running/<key>               a place among sandbox.max_running, held by
 //	                            the owner of the sandbox whose folder it holds
 //	waiting/<turn>              held by an owner that waits for a place
 //	disk.lock                   held while Dagu deletes a named sandbox, an
-//	                            image, a build of an agent CLI, or what
-//	                            trash/ holds, and from the check of the image
-//	                            of a new sandbox until its record names that
-//	                            image
-//	trash/<name>/               a named sandbox that is being deleted
+//	                            image, a build of an agent CLI, a sign-in,
+//	                            or what trash/ holds, and from the check of
+//	                            the image of a new sandbox until its record
+//	                            names that image
+//	trash/<name>/               a named sandbox or a sign-in that is being
+//	                            deleted
 //	shared/, shared.lock        the list of sandbox.Folders
 //	id                          the ID of this folder, which Host.ID makes
 //
@@ -67,9 +74,10 @@ import (
 //	               one that moves the folder to trash/
 //	owner.sock     where the owner takes connections
 //	owner.log      what the owner and runsc print
-//	state.json     whether the sandbox runs, and the steps that use it,
-//	               while its owner lives
-//	settings.json  the settings and the image digest of its files
+//	state.json     whether the sandbox runs, stops, or is stopped, and
+//	               the steps that use it, while its owner lives
+//	settings.json  the image of its files, and the settings of its last
+//	               start
 //	unsaved        why the kept files may lack changes of steps, until a
 //	               save keeps them all
 //	kept           there once a person opened a shell in the sandbox,
@@ -83,6 +91,7 @@ const (
 	namedDir      = "named"
 	programsDir   = "programs"
 	runsDir       = "runs"
+	signInsDir    = "sign-ins"
 	runsLockFile  = "runs.lock"
 	trashDir      = "trash"
 	runLockFile   = "run.lock"

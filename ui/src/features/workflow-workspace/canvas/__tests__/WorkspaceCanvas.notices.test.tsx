@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import type React from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -34,6 +34,7 @@ const ws = vi.hoisted(() => ({
   actions: null as unknown,
   dock: null as unknown,
   notices: [] as unknown[],
+  signIns: null as unknown,
 }));
 vi.mock('../../data', () => ({
   useWorkspaceRun: () => ws.run,
@@ -68,6 +69,9 @@ vi.mock('../../dock/DockContext', () => ({
 }));
 vi.mock('../../notices/useWorkspaceNotices', () => ({
   useWorkspaceNotices: () => ws.notices,
+}));
+vi.mock('../../notices/useSignInNotices', () => ({
+  useSignInNotices: () => ws.signIns,
 }));
 
 const dagData = {
@@ -188,6 +192,7 @@ beforeEach(() => {
   ws.actions = actions;
   ws.dock = dock;
   ws.notices = [];
+  ws.signIns = { notices: [], dialog: null };
 });
 
 // parity:overview-summary-agent-bar parity:overview-approval-resume-alert
@@ -210,6 +215,32 @@ describe('WorkspaceCanvas notices', () => {
     ws.notices = [waiting, offer];
     renderCanvas();
     expect(props().notices).toEqual([waiting, offer]);
+  });
+
+  // The lines of the agent CLIs without a sign-in follow the run notices,
+  // and the dialog of their Sign in button shows in the canvas.
+  it('adds the sign-in lines and shows their dialog', () => {
+    const waiting: WorkspaceNotice = {
+      id: 'actions-waiting',
+      tone: 'info',
+      message: '2 actions are waiting.',
+      priority: 40,
+    };
+    const signIn: WorkspaceNotice = {
+      id: 'sign-in:claude',
+      tone: 'info',
+      message:
+        'claude has no model connection, API key, or sign-in on build-1.',
+      priority: 20,
+    };
+    ws.notices = [waiting];
+    ws.signIns = {
+      notices: [signIn],
+      dialog: <div role="dialog">Sign in claude</div>,
+    };
+    renderCanvas();
+    expect(props().notices).toEqual([waiting, signIn]);
+    expect(screen.getByRole('dialog')).toHaveTextContent('Sign in claude');
   });
 
   it('gives an empty list when no notice applies', () => {

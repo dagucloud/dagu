@@ -97,10 +97,16 @@ jobs:
       - name: Apply the fix of the host check
         run: bash "${RUNNER_TEMP}/fix-host.sh"
 
+      # The data is on a mount of its own, as on a host with a disk for it.
+      # The steps below run on the mount of the root.
       - name: Run sandboxes
         env:
           DAGU_SANDBOX_TEST: "1"
-        run: .local/bin/sandbox-owner.test -test.v
+          TMPDIR: ${{ runner.temp }}/data
+        run: |
+          mkdir "$TMPDIR"
+          sudo mount --bind "$TMPDIR" "$TMPDIR"
+          .local/bin/sandbox-owner.test -test.v
 
       - name: Build dagu with the programs of sandboxes
         env:

@@ -8,6 +8,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path"
@@ -81,20 +82,20 @@ func TestSharesRefuse(t *testing.T) {
 		{Name: "link", Path: work},
 		{Name: "1", Path: filepath.Join(dir, "link", "work")},
 	} {
-		_, err := s.enter([]wire.Share{share}, nil, "", nil, func() error {
+		_, err := s.enter([]wire.Share{share}, nil, nil, "", nil, func() error {
 			t.Errorf("%+v: the command started", share)
 			return errors.New("started")
 		})
 		assert.Error(t, err, "%+v", share)
 	}
 	for _, p := range []string{"etc", work + "/", "/", "/.dagu/shares", "/proc/1"} {
-		_, err := s.enter(nil, []string{p}, "", nil, func() error {
+		_, err := s.enter(nil, []string{p}, nil, "", nil, func() error {
 			t.Errorf("%s: the command started", p)
 			return errors.New("started")
 		})
 		assert.ErrorContains(t, err, "the host hid", p)
 	}
-	_, err := s.enter([]wire.Share{{Name: "1", Path: work}}, nil, dir, []string{"elsewhere"}, func() error {
+	_, err := s.enter([]wire.Share{{Name: "1", Path: work}}, nil, nil, dir, []string{"elsewhere"}, func() error {
 		t.Error("the command with an excluded path in no share started")
 		return errors.New("started")
 	})
@@ -128,9 +129,9 @@ func TestMountPointRemade(t *testing.T) {
 	sandbox := filepath.Join(dir, "sandbox")
 	list := []wire.Share{{Name: "1", Path: filepath.Join(sandbox, "work")}}
 	first, second := newView(), newView()
-	require.NoError(t, s.prepare(first, list))
+	require.NoError(t, s.prepare(first, list, nil))
 	require.NoError(t, os.RemoveAll(sandbox))
-	require.NoError(t, s.prepare(second, list))
+	require.NoError(t, s.prepare(second, list, nil))
 
 	s.release(first)
 	assert.DirExists(t, list[0].Path, "the mount point of a view that runs was removed")
@@ -147,7 +148,7 @@ func TestMountPointChanged(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(s.root, "file"), nil, 0o600))
 	written, filled := filepath.Join(dir, "sandbox", "written"), filepath.Join(dir, "sandbox", "filled")
 	v := newView()
-	require.NoError(t, s.prepare(v, []wire.Share{{Name: "folder", Path: filepath.Join(filled, "work")}, {Name: "file", Path: written}}))
+	require.NoError(t, s.prepare(v, []wire.Share{{Name: "folder", Path: filepath.Join(filled, "work")}, {Name: "file", Path: written}}, nil))
 	require.NoError(t, os.WriteFile(written, []byte("program"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(filled, "left"), nil, 0o600))
 
@@ -155,6 +156,112 @@ func TestMountPointChanged(t *testing.T) {
 	assertContent(t, written, "program")
 	assert.NoDirExists(t, filepath.Join(filled, "work"))
 	assert.FileExists(t, filepath.Join(filled, "left"))
+}
+
+// TestLinks checks that the link of a view is in the files of the sandbox
+// while a view uses it, with the folders made on the way to it, and that
+// init takes a link to the same target as its own, such as one that a
+// sandbox that stopped while a command ran left. A file at the path of a
+// link, and one that a program put in place of the link, stay.
+func TestLinks(t *testing.T) {
+	dir := tempDir(t)
+	s := openShares(t, filepath.Join(dir, "shares"))
+	home := filepath.Join(dir, "sandbox", "root", ".codex")
+	link := wire.Link{Path: filepath.Join(home, "auth.json"), Target: "/host/sign-ins/default/codex/auth.json"}
+	assertLink := func() {
+		t.Helper()
+		target, err := os.Readlink(link.Path)
+		require.NoError(t, err)
+		assert.Equal(t, link.Target, target)
+	}
+
+	first, second := newView(), newView()
+	require.NoError(t, s.prepare(first, nil, []wire.Link{link}))
+	require.NoError(t, s.prepare(second, nil, []wire.Link{link}))
+	assertLink()
+	s.release(first)
+	assertLink()
+	s.release(second)
+	assert.NoDirExists(t, filepath.Join(dir, "sandbox"), "the link or the folders made for it outlived the views")
+
+	require.NoError(t, os.MkdirAll(home, 0o755))
+	require.NoError(t, os.Symlink(link.Target, link.Path))
+	left := newView()
+	require.NoError(t, s.prepare(left, nil, []wire.Link{link}))
+	s.release(left)
+	assert.NoFileExists(t, link.Path, "the link that a stopped sandbox left stayed")
+	assert.DirExists(t, home, "a folder that init did not make was removed")
+
+	require.NoError(t, os.WriteFile(link.Path, []byte("own"), 0o600))
+	own := newView()
+	require.NoError(t, s.prepare(own, nil, []wire.Link{link}))
+	assertContent(t, link.Path, "own")
+	s.release(own)
+	assertContent(t, link.Path, "own")
+	require.NoError(t, os.Remove(link.Path))
+
+	replaced := newView()
+	require.NoError(t, s.prepare(replaced, nil, []wire.Link{link}))
+	require.NoError(t, os.Remove(link.Path))
+	require.NoError(t, os.WriteFile(link.Path, []byte("program"), 0o600))
+	s.release(replaced)
+	assertContent(t, link.Path, "program")
+}
+
+// TestLinkToShare checks that a command reads and writes a file of a share
+// through a link of its view, and that other commands see the link but not
+// what it leads to.
+func TestLinkToShare(t *testing.T) {
+	if !inPrivateMounts(t) {
+		return
+	}
+	root := fileSystem(t)
+	s, host := hiddenShares(t, filepath.Join(root, "shares"))
+	require.NoError(t, os.Mkdir(host("1"), 0o755))
+	require.NoError(t, os.WriteFile(host("1/auth.json"), []byte("old"), 0o600))
+	signIn := filepath.Join(root, "sign-ins", "codex")
+	link := wire.Link{Path: filepath.Join(root, "sandbox", ".codex", "auth.json"), Target: filepath.Join(signIn, "auth.json")}
+
+	v, err := s.enter([]wire.Share{{Name: "1", Path: signIn}}, nil, []wire.Link{link}, "", nil, func() error {
+		assertContent(t, link.Path, "old")
+		assert.NoError(t, os.WriteFile(link.Path, []byte("renewed"), 0o600))
+		return nil
+	})
+	require.NoError(t, err)
+	assertContent(t, host("1/auth.json"), "renewed")
+	target, err := os.Readlink(link.Path)
+	require.NoError(t, err)
+	assert.Equal(t, link.Target, target)
+	_, err = os.Stat(link.Path)
+	assert.ErrorIs(t, err, fs.ErrNotExist, "another command reaches the share through the link")
+	s.leave(v)
+	assert.NoDirExists(t, filepath.Join(root, "sandbox"))
+}
+
+// TestLinksRefuse checks the links that init refuses before it makes
+// anything: one that is not at or does not lead to an absolute, clean path,
+// and one in a share or a hidden folder.
+func TestLinksRefuse(t *testing.T) {
+	dir := tempDir(t)
+	s := openShares(t, filepath.Join(dir, "shares"))
+	require.NoError(t, os.Mkdir(filepath.Join(s.root, "1"), 0o755))
+	work, system := filepath.Join(dir, "work"), filepath.Join(dir, "system")
+	for _, link := range []wire.Link{
+		{Path: "root/.codex/auth.json", Target: "/host/auth.json"},
+		{Path: "/proc/1/auth.json", Target: "/host/auth.json"},
+		{Path: filepath.Join(dir, "auth.json"), Target: "host/auth.json"},
+		{Path: filepath.Join(dir, "auth.json"), Target: "/host/../auth.json"},
+		{Path: filepath.Join(work, ".codex", "auth.json"), Target: "/host/auth.json"},
+		{Path: filepath.Join(system, "auth.json"), Target: "/host/auth.json"},
+	} {
+		_, err := s.enter([]wire.Share{{Name: "1", Path: work}}, []string{system}, []wire.Link{link}, "", nil, func() error {
+			t.Errorf("%+v: the command started", link)
+			return errors.New("started")
+		})
+		assert.ErrorContains(t, err, "the link", "%+v", link)
+	}
+	assert.NoFileExists(t, filepath.Join(dir, "auth.json"))
+	assert.NoDirExists(t, work)
 }
 
 // openShares returns the shares of the folder root, in which the test
@@ -301,7 +408,7 @@ func TestShares(t *testing.T) {
 		{Name: "output1", Path: output},
 		{Name: "file1/file", Path: inFolder},
 	}
-	v, err := s.enter(list, nil, "", nil, func() error {
+	v, err := s.enter(list, nil, nil, "", nil, func() error {
 		assert.FileExists(t, filepath.Join(work, "old"))
 		assertContent(t, output, "old")
 		assert.NoError(t, os.WriteFile(inFolder, []byte("written"), 0o600))
@@ -340,7 +447,7 @@ func TestHidden(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(system, "settings"), []byte("system"), 0o600))
 
 	hidden := []string{system, shared, made}
-	v, err := s.enter([]wire.Share{{Name: "1", Path: shared}}, hidden, "", nil, func() error {
+	v, err := s.enter([]wire.Share{{Name: "1", Path: shared}}, hidden, nil, "", nil, func() error {
 		for _, p := range hidden {
 			names, err := os.ReadDir(p)
 			assert.NoError(t, err, p)
@@ -359,7 +466,7 @@ func TestHidden(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	require.NoError(t, os.Symlink(system, link))
 	for _, p := range []string{file, link} {
-		_, err := s.enter(nil, []string{p}, "", nil, func() error {
+		_, err := s.enter(nil, []string{p}, nil, "", nil, func() error {
 			t.Errorf("%s: the command started", p)
 			return errors.New("started")
 		})
@@ -389,7 +496,7 @@ func TestSharesEnd(t *testing.T) {
 	start := func(list []wire.Share) (*view, func(p string) string) {
 		t.Helper()
 		var p *proc
-		v, err := s.enter(list, nil, "", nil, func() (err error) {
+		v, err := s.enter(list, nil, nil, "", nil, func() (err error) {
 			p, err = testServer.procs.start(func() (int, error) {
 				return syscall.ForkExec(sh, []string{"sh", "-c", "exec 3<" + filepath.Join(work, "file") + " && exec sleep 1000"},
 					&syscall.ProcAttr{Sys: &syscall.SysProcAttr{Setpgid: true}})
@@ -452,7 +559,7 @@ func TestExcludedAfterEnd(t *testing.T) {
 			require.NoError(t, os.MkdirAll(work, 0o755))
 		}
 		var p *proc
-		v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, nil, work, []string{"node_modules"}, func() (err error) {
+		v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, nil, nil, work, []string{"node_modules"}, func() (err error) {
 			p, err = testServer.procs.start(func() (int, error) {
 				return syscall.ForkExec(sh, []string{"sh", "-c", "exec sleep 1000"},
 					&syscall.ProcAttr{Dir: work, Sys: &syscall.SysProcAttr{Setpgid: true}})
@@ -496,7 +603,7 @@ func TestExcludedHeldOutside(t *testing.T) {
 	require.NoError(t, err)
 	var p *proc
 	var viewNS string
-	v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, nil, work, []string{"node_modules"}, func() error {
+	v, err := s.enter([]wire.Share{{Name: "1", Path: work}}, nil, nil, work, []string{"node_modules"}, func() error {
 		var err error
 		if viewNS, err = os.Readlink("/proc/thread-self/ns/mnt"); err != nil {
 			return err
@@ -563,7 +670,7 @@ func TestSharesRemoved(t *testing.T) {
 		}
 		require.NoError(t, s.onStage(func() error { return unix.Mount(removed, host(name), "", unix.MS_BIND, "") }))
 		require.NoError(t, os.Remove(removed))
-		_, err := s.enter([]wire.Share{{Name: name, Path: filepath.Join(sandbox, "work", name)}}, nil, "", nil, func() error {
+		_, err := s.enter([]wire.Share{{Name: name, Path: filepath.Join(sandbox, "work", name)}}, nil, nil, "", nil, func() error {
 			t.Error("the command started")
 			return errors.New("started")
 		})

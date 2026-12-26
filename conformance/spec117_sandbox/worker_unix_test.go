@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"testing"
 	"time"
@@ -66,22 +67,18 @@ steps:
     with: { provider: claude, prompt: Fix the tests. }
 `
 
-// signedOutClaude is a CLI of claude without a sign-in.
-const signedOutClaude = `#!/bin/sh
-echo "Not logged in · Please run /login"
-exit 1
-`
-
 // A DAG run of a namespace other than the default one runs its sandboxed
 // steps on a worker that shares no files with the server, in the named
 // sandbox of the namespace's ID on the worker's host. A later run uses the
 // same sandbox, and a run of the default namespace a sandbox of the same name
-// of its own. A CLI without a sign-in names the shell that signs it in and
-// the worker on whose host it runs, and so does the error of a sandbox made
-// from another image. A stop from the server ends the run and its sandbox on
-// the worker's host. The commands on the worker's host reach the sandbox by
-// the name of the namespace, which the worker's registry does not hold (Spec
-// 117, "Workers").
+// of its own. A CLI without a sign-in names the command that signs it in,
+// with the ID of the namespace, and the worker on whose host it runs, where
+// the command takes that ID, and the step then gets the sign-in of that
+// namespace. So does the error of a sandbox made from another image name
+// the worker. A stop from the server ends
+// the run and its sandbox on the worker's host. The commands on the
+// worker's host reach the sandbox by the name of the namespace, which the
+// worker's registry does not hold (Spec 117, "Workers").
 func TestSandboxOnWorker(t *testing.T) {
 	t.Parallel()
 
@@ -95,7 +92,7 @@ func TestSandboxOnWorker(t *testing.T) {
 	work := t.TempDir()
 	stubs := filepath.Join(work, "stubs")
 	require.NoError(t, os.MkdirAll(stubs, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(stubs, "claude"), []byte(signedOutClaude), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(stubs, "claude"), []byte(claudeSignInStub), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(namespaces, "team", "sign-in.yaml"), fmt.Appendf(nil, signInDAG, work, stubs), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(namespaces, "team", "other-image.yaml"), []byte(otherImageDAG), 0o600))
 	workerEnv, workerHome := startSandboxWorker(t, server)
@@ -132,9 +129,17 @@ func TestSandboxOnWorker(t *testing.T) {
 	run(0, "--namespace", "team", "install")
 	require.Equal(t, step{Status: "succeeded", Stdout: "tool-v1\n"}, run(0, "--namespace", "team", "use"))
 	require.Equal(t, step{Status: "succeeded", Stdout: "none\n"}, run(0, look))
-	signIn := run(1, "--namespace", "team", "sign-in")
-	require.Equal(t, "failed", signIn.Status)
-	require.Contains(t, signIn.Error, `sign it in with "dagu sandbox shell --namespace team tools -- claude" on the host of the worker spec117-worker`)
+	signedOut := run(1, "--namespace", "team", "sign-in")
+	require.Equal(t, "failed", signedOut.Status)
+	command := regexp.MustCompile(`sign it in with "dagu sandbox sign-in --namespace ([0-9a-f-]{36}) claude" on the host of the worker spec117-worker`).
+		FindStringSubmatch(signedOut.Error)
+	require.NotNil(t, command, signedOut.Error)
+	signIns := server.dagu.RunWithEnv(workerEnv, "sandbox", "sign-in", "--namespace", command[1])
+	signIns.ExpectExitCode(0)
+	signIns.ExpectStdout("CLI     SIGNED IN\nclaude  no\ncodex   no\n")
+	signIn(t, filepath.Join(workerHome, "data"), command[1], "claude", ".credentials.json")
+	signedIn := run(0, "--namespace", "team", "sign-in")
+	require.Contains(t, signedIn.Stdout, "claude of the namespace\n", signedIn.Error)
 	otherImage := run(1, "--namespace", "team", "other-image")
 	require.Equal(t, "failed", otherImage.Status)
 	require.Contains(t, otherImage.Error, "on the host of the worker spec117-worker: the sandbox tools was made from the image "+alpine)

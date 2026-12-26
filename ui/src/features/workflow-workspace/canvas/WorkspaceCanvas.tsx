@@ -54,6 +54,7 @@ import { RunSnapshotCanvas } from '../executions/RunSnapshotCanvas';
 import { PaneActiveContext, useModePaneActive } from '../layout/paneActive';
 import { WorkflowTabsPanel } from '../panel/WorkflowTabsPanel';
 import { useSettingsLeaveGuard } from '../settings/useSettingsLeaveGuard';
+import { useSignInNotices } from '../notices/useSignInNotices';
 import { useWorkspaceNotices } from '../notices/useWorkspaceNotices';
 import { useWorkspaceUrl } from '../state/workspaceUrl';
 import { StepPanel } from '../step/StepPanel';
@@ -387,9 +388,14 @@ export function WorkspaceCanvas({
   const allNotices = useWorkspaceNotices();
   // A test run stays on the line while it is shown.
   const testRunNotice = useTestRunNotice(run.details);
+  const signIns = useSignInNotices();
   const notices = useMemo(
-    () => [...allNotices, ...(testRunNotice ? [testRunNotice] : [])],
-    [allNotices, testRunNotice]
+    () => [
+      ...allNotices,
+      ...(testRunNotice ? [testRunNotice] : []),
+      ...signIns.notices,
+    ],
+    [allNotices, testRunNotice, signIns.notices]
   );
   // The snapshot takes the place of the editor: the hidden editor is not
   // the active pane.
@@ -879,6 +885,7 @@ export function WorkspaceCanvas({
         )}
         {snapshot && <RunSnapshotCanvas />}
         {actions.dialogs}
+        {signIns.dialog}
       </div>
       {columnMode && (
         <RightColumn

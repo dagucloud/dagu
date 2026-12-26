@@ -85,18 +85,6 @@ func TestService_LogTerminalSandboxStart(t *testing.T) {
 	assert.JSONEq(t, `{"connection_id":"connection-790","namespace":"team","sandbox":"dev","host":"host-1","worker":"gpu-1"}`, store.entries[2].Details)
 }
 
-func TestService_LogTerminalCommand(t *testing.T) {
-	store := &mockStore{}
-	svc := New(store)
-
-	err := svc.LogTerminalCommand(context.Background(), "user-123", "testuser", "connection-456", "ls -la", "192.168.1.1")
-
-	require.NoError(t, err)
-	require.Len(t, store.entries, 1)
-	assert.Equal(t, "command", store.entries[0].Action)
-	assert.Contains(t, store.entries[0].Details, "ls -la")
-}
-
 func TestService_LogTerminalConnectionEnd(t *testing.T) {
 	store := &mockStore{}
 	svc := New(store)
@@ -107,30 +95,4 @@ func TestService_LogTerminalConnectionEnd(t *testing.T) {
 	require.Len(t, store.entries, 1)
 	assert.Equal(t, "connection_end", store.entries[0].Action)
 	assert.Contains(t, store.entries[0].Details, "closed")
-}
-
-func TestService_LogTerminalCommand_SpecialCharacters(t *testing.T) {
-	store := &mockStore{}
-	svc := New(store)
-
-	// Test that special characters are properly escaped by json.Marshal
-	testCases := []struct {
-		name    string
-		command string
-	}{
-		{"quotes", `say "hello"`},
-		{"backslash", `path\to\file`},
-		{"newline", "line1\nline2"},
-		{"tab", "col1\tcol2"},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			store.entries = nil
-			err := svc.LogTerminalCommand(context.Background(), "user-123", "testuser", "connection-456", tc.command, "192.168.1.1")
-			require.NoError(t, err)
-			require.Len(t, store.entries, 1)
-			assert.Contains(t, store.entries[0].Details, "command")
-		})
-	}
 }

@@ -216,7 +216,7 @@ func TestStopReply(t *testing.T) {
 	// Close returns once the owner released the lease.
 	require.NoError(t, (&Sandbox{lease: conn}).Close())
 
-	require.NoError(t, Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web"))
+	require.NoError(t, StopAndWait(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web"))
 	assert.True(t, o.kind.(*fakeKind).stopped(), "the sandbox was saved and stopped")
 	select {
 	case <-o.ended:
@@ -239,8 +239,13 @@ func serveTestOwner(t *testing.T, host, name string, d digest.Digest) *owner {
 // k.
 func serveOwner(t *testing.T, host, dir string, lim limits, k kind) *owner {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(dir, dirMode))
-	cfg := ownerConfig{Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Images: filepath.Join(host, imagesDir), Build: "test", Limits: lim}
+	return serveConfig(t, ownerConfig{Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Images: filepath.Join(host, imagesDir), Build: "test", Limits: lim}, k)
+}
+
+// serveConfig starts the owner of cfg with the kind k.
+func serveConfig(t *testing.T, cfg ownerConfig, k kind) *owner {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(cfg.Dir, dirMode))
 	o, err := newOwner(cfg, k)
 	require.NoError(t, err)
 	o.log = log.New(io.Discard, "", 0)
@@ -249,6 +254,9 @@ func serveOwner(t *testing.T, host, dir string, lim limits, k kind) *owner {
 	go func() {
 		defer close(served)
 		assert.NoError(t, o.serve())
+		// The process of an owner ends once serve returned, which
+		// releases its lock.
+		assert.NoError(t, o.lock.Close())
 	}()
 	t.Cleanup(func() {
 		o.do(o.terminate)
@@ -315,11 +323,21 @@ func (b *syncBuffer) Bytes() []byte {
 }
 
 // fakeKind starts sandboxes that run no program, and whose files take
-// scratch bytes beyond their folders.
+// scratch bytes beyond their folders. Its fields other than mu and last
+// are set before the owner starts.
 type fakeKind struct {
 	mu      sync.Mutex
 	last    *fakeMachine
 	scratch int64
+	// holdStart holds each start until release, or until the start is
+	// canceled, holdSave each save and holdStop each stop until release,
+	// or until the sandbox ended, and holdKilled the end of a stop of a
+	// sandbox that was killed until release. Nil holds nothing.
+	holdStart, holdSave, holdStop, holdKilled chan struct{}
+	released                                  sync.Once
+	// refuse returns the error of a start with cfg, or nil, and
+	// failRecorded that of a start with cfg once it recorded its settings.
+	refuse, failRecorded func(cfg machineConfig) error
 }
 
 func (k *fakeKind) check() error                  { return nil }
@@ -327,25 +345,83 @@ func (k *fakeKind) ownerCmd() *exec.Cmd           { return nil }
 func (k *fakeKind) build() (string, error)        { return "test", nil }
 func (k *fakeKind) verify(string) (string, error) { return "test", nil }
 
-func (k *fakeKind) start(context.Context, machineConfig) (machine, error) {
+func (k *fakeKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
+	if k.holdStart != nil {
+		select {
+		case <-k.holdStart:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	if k.refuse != nil {
+		if err := k.refuse(cfg); err != nil {
+			return nil, err
+		}
+	}
+	if err := cfg.Started(); err != nil {
+		return nil, err
+	}
+	if k.failRecorded != nil {
+		if err := k.failRecorded(cfg); err != nil {
+			return nil, err
+		}
+	}
+	m := &fakeMachine{done: make(chan struct{}), scratch: k.scratch, cfg: cfg, holdSave: k.holdSave, holdStop: k.holdStop, holdKilled: k.holdKilled}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.last = &fakeMachine{done: make(chan struct{}), scratch: k.scratch}
-	return k.last, nil
+	k.last = m
+	return m, nil
+}
+
+// release ends what holdStart and holdStop hold.
+func (k *fakeKind) release() {
+	k.released.Do(func() {
+		for _, hold := range []chan struct{}{k.holdStart, k.holdSave, k.holdStop, k.holdKilled} {
+			if hold != nil {
+				close(hold)
+			}
+		}
+	})
 }
 
 // stopped reports whether the last sandbox stopped with a save.
 func (k *fakeKind) stopped() bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.last != nil && k.last.stopped
+	return k.last != nil && k.last.stopped.Load()
+}
+
+// lastConfig returns the configuration of the last sandbox that started.
+func (k *fakeKind) lastConfig() machineConfig {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.last.cfg
+}
+
+// lastMachine returns the last sandbox that started.
+func (k *fakeKind) lastMachine() *fakeMachine {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.last
 }
 
 type fakeMachine struct {
 	once    sync.Once
 	done    chan struct{}
-	stopped bool
-	scratch int64
+	stopped atomic.Bool
+	// err is how the sandbox ended by itself, set before done is closed.
+	err                            error
+	scratch                        int64
+	cfg                            machineConfig
+	holdSave, holdStop, holdKilled chan struct{}
+}
+
+// fail ends the sandbox by itself with err, as a crash does.
+func (m *fakeMachine) fail(err error) {
+	m.once.Do(func() {
+		m.err = err
+		close(m.done)
+	})
 }
 
 func (m *fakeMachine) Accept() (net.Conn, error) {
@@ -357,11 +433,30 @@ func (m *fakeMachine) Share(string, *os.File, bool) (wire.Share, func(), error) 
 	return wire.Share{}, nil, errors.New("no shares")
 }
 
-func (m *fakeMachine) Save(context.Context) error { return nil }
+func (m *fakeMachine) Save(context.Context) error {
+	if m.holdSave != nil {
+		select {
+		case <-m.holdSave:
+		case <-m.done:
+			return errors.New("the sandbox ended")
+		}
+	}
+	return nil
+}
 
 func (m *fakeMachine) Stop(context.Context) error {
+	if m.holdStop != nil {
+		select {
+		case <-m.holdStop:
+		case <-m.done:
+			if m.holdKilled != nil {
+				<-m.holdKilled
+			}
+			return errors.New("the sandbox was killed")
+		}
+	}
 	m.once.Do(func() {
-		m.stopped = true
+		m.stopped.Store(true)
 		close(m.done)
 	})
 	return nil
@@ -369,7 +464,7 @@ func (m *fakeMachine) Stop(context.Context) error {
 
 func (m *fakeMachine) Kill()                             { m.once.Do(func() { close(m.done) }) }
 func (m *fakeMachine) Done() <-chan struct{}             { return m.done }
-func (m *fakeMachine) Err() error                        { return nil }
+func (m *fakeMachine) Err() error                        { return m.err }
 func (m *fakeMachine) Restored() bool                    { return false }
 func (m *fakeMachine) Discarded() error                  { return nil }
 func (m *fakeMachine) FullDisk(time.Time) (string, bool) { return "", false }

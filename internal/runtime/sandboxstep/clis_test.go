@@ -25,7 +25,7 @@ import (
 // them.
 func TestHeldCLIs(t *testing.T) {
 	host := owner.Host{Dir: t.TempDir()}
-	release := releaseOf("claude")
+	release := agentcli.ReleaseOf("claude")
 	build, ok := release.Build(goruntime.GOARCH, agentcli.LibcMusl)
 	require.True(t, ok)
 	placeBuild(t, host, "claude", build)

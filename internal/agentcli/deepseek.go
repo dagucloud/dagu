@@ -59,6 +59,13 @@ func init() {
 			GatewayMissed: gatewayUnreached,
 			ToolCalls:     deepseekToolCalls,
 		},
+		Sandbox: &Sandbox{
+			// The other presets confine the shell with a sandbox of dsh
+			// itself. Where it cannot make one, as in a sandbox of Dagu,
+			// dsh runs no command and still exits 0.
+			Unattended: map[string]any{"permission-mode": "danger-full-access"},
+			Permission: Refusal{"permissionmode", "approvalpolicy", "adddir", deepseekPatchFlag},
+		},
 	})
 }
 

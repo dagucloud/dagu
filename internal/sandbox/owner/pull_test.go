@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,7 +36,7 @@ import (
 func TestPullShared(t *testing.T) {
 	host := tempDir(t)
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), testLimits, &fakeKind{})
-	ref, release := serveImage(t)
+	ref, release := serveImage(t, "x")
 	set := testSettings()
 	set.Image = ref
 
@@ -51,7 +52,7 @@ func TestPullShared(t *testing.T) {
 			return bytes.Contains(logs[i].Bytes(), []byte("Dagu pulls "+ref))
 		}, 5*time.Second, 10*time.Millisecond)
 	}
-	err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	err := StopAndWait(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
 	require.ErrorIs(t, err, ErrInUse)
 	require.ErrorContains(t, err, "2 steps wait for it")
 
@@ -66,7 +67,7 @@ func TestPullShared(t *testing.T) {
 func TestMakingTold(t *testing.T) {
 	host := tempDir(t)
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), testLimits, &fakeKind{})
-	ref, release := serveImage(t)
+	ref, release := serveImage(t, "x")
 	set := testSettings()
 	set.Image = ref
 
@@ -97,7 +98,7 @@ func TestMakingTold(t *testing.T) {
 func TestPullEndsWithOwner(t *testing.T) {
 	host := tempDir(t)
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), testLimits, &fakeKind{})
-	ref, _ := serveImage(t)
+	ref, _ := serveImage(t, "x")
 	set := testSettings()
 	set.Image = ref
 	var log syncBuffer
@@ -110,20 +111,157 @@ func TestPullEndsWithOwner(t *testing.T) {
 
 	require.True(t, o.do(o.terminate))
 	require.Error(t, receive(t, ended))
-	<-o.pulling.done
+	// The owner ends once the pull ended.
+	receive(t, o.ended)
 	entries, err := os.ReadDir(filepath.Join(o.cfg.Images, "tmp"))
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }
 
-// serveImage serves an image from a registry, and returns its reference.
-// The registry holds back the end of the layer until release is called.
-func serveImage(t *testing.T) (ref string, release func()) {
+// Two sandboxes that need different new images download them one at a
+// time. The step of the second hears at once that it waits, and gets its
+// sandbox once the first image is in place.
+func TestPullOneAtATime(t *testing.T) {
+	host := tempDir(t)
+	lim := testLimits
+	lim.MaxRunning = 2
+	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
+	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
+	refA, releaseA := serveImage(t, "a")
+	refB, releaseB := serveImage(t, "b")
+	releaseB()
+
+	var logA, logB syncBuffer
+	leasedA := startLease(first, refA, lim, &logA)
+	awaitLog(t, &logA, "Dagu pulls "+refA)
+	leasedB := startLease(second, refB, lim, &logB)
+	awaitLog(t, &logB, turnWait)
+	assert.NotContains(t, string(logB.Bytes()), "Dagu pulls "+refB)
+
+	releaseA()
+	closeLeases(t, leasedA, leasedB)
+	assert.Contains(t, string(logB.Bytes()), "Dagu pulls "+refB)
+}
+
+// The turn to download lasts until the sandbox that needs the image is
+// made, so that the space check of the next download, which deletes images
+// that no sandbox needs, keeps that image: with a tight max_disk, a stopped
+// sandbox goes instead, and each image downloads once. The loop of the
+// first owner is held once its pull began, as a slow disk holds the making
+// of its sandbox.
+func TestPullTurnUntilMade(t *testing.T) {
+	host := tempDir(t)
+	lim := testLimits
+	lim.MaxRunning = 2
+	lim.MaxDisk = 10 * mib
+	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
+	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
+	// The stopped sandbox leaves room for what the folders of the owners
+	// hold, but not for an image too.
+	u, err := testSpace(t, host, lim).usage(first.cfg.Dir)
+	require.NoError(t, err)
+	stopped := addBox(t, host, "stopped", digest.FromString("gone"), lim.MaxDisk-u.total-1, time.Now())
+	refA, releaseA := serveImage(t, "a")
+	refB, releaseB := serveImage(t, "b")
+	releaseB()
+
+	var logA, logB syncBuffer
+	leasedA := startLease(first, refA, lim, &logA)
+	awaitLog(t, &logA, "Dagu pulls "+refA)
+	leasedB := startLease(second, refB, lim, &logB)
+	awaitLog(t, &logB, turnWait)
+	held, resume := make(chan struct{}), make(chan struct{})
+	resumeA := sync.OnceFunc(func() { close(resume) })
+	// Runs before the cleanup of the owner, which needs its loop.
+	t.Cleanup(resumeA)
+	go first.do(func() {
+		close(held)
+		<-resume
+	})
+	receive(t, held)
+	releaseA()
+	stored := func() int {
+		entries, err := os.ReadDir(filepath.Join(host, imagesDir, "images"))
+		assert.NoError(t, err)
+		return len(entries)
+	}
+	require.Eventually(t, func() bool { return stored() == 1 }, 5*time.Second, 10*time.Millisecond)
+	// A download that waits for its turn checks it every 100ms.
+	assert.Never(t, func() bool { return bytes.Contains(logB.Bytes(), []byte("Dagu pulls "+refB)) },
+		time.Second, 10*time.Millisecond, "the next download began before the sandbox was made")
+
+	resumeA()
+	closeLeases(t, leasedA, leasedB)
+	assert.NoDirExists(t, stopped)
+	assert.Equal(t, 2, stored())
+	assert.Equal(t, 1, bytes.Count(logA.Bytes(), []byte("Dagu pulls "+refA)))
+	assert.Equal(t, 1, bytes.Count(logB.Bytes(), []byte("Dagu pulls "+refB)))
+}
+
+// A step whose new image finds no room fails before the download, with the
+// error of the space check as it is: whole, and not as a failed pull.
+func TestPullFull(t *testing.T) {
+	host := tempDir(t)
+	kept := addBox(t, host, "shell", digest.FromString("gone"), 100*mib, time.Now())
+	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
+	lim := testLimits
+	lim.MaxDisk = 50 * mib
+	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
+	ref, _ := serveImage(t, "x")
+
+	err := receive(t, startLease(o, ref, lim, io.Discard)).err
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(err.Error(), "the images, builds of agent CLIs, and sandboxes of this host take"), err.Error())
+	assert.Contains(t, err.Error(), "shell (100.0 MiB)")
+}
+
+// turnWait is what a step hears whose download waits for its turn.
+const turnWait = "Dagu downloads an image for another sandbox on this host, one image at a time. Dagu waits until that is done."
+
+// leased is how a request for a lease ended.
+type leased struct {
+	conn net.Conn
+	err  error
+}
+
+// startLease asks the owner o for a lease of a sandbox of the image ref
+// with lim in the background, and writes to log what its step hears.
+func startLease(o *owner, ref string, lim limits, log io.Writer) <-chan leased {
+	set := testSettings()
+	set.Image = ref
+	c := make(chan leased, 1)
+	go func() {
+		conn, err := askTestLease(o.cfg.Dir, set, lim, log)
+		c <- leased{conn: conn, err: err}
+	}()
+	return c
+}
+
+// closeLeases waits until each lease is granted, and ends it.
+func closeLeases(t *testing.T, leases ...<-chan leased) {
+	t.Helper()
+	for _, c := range leases {
+		l := receive(t, c)
+		require.NoError(t, l.err)
+		require.NoError(t, l.conn.Close())
+	}
+}
+
+// awaitLog waits until log has text.
+func awaitLog(t *testing.T, log *syncBuffer, text string) {
+	t.Helper()
+	require.Eventually(t, func() bool { return bytes.Contains(log.Bytes(), []byte(text)) }, 5*time.Second, 10*time.Millisecond)
+}
+
+// serveImage serves an image with a file of content from a registry, and
+// returns its reference. The registry holds back the end of the layer until
+// release is called.
+func serveImage(t *testing.T, content string) (ref string, release func()) {
 	t.Helper()
 	var files, layer bytes.Buffer
 	w := tar.NewWriter(&files)
-	require.NoError(t, w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "f", Mode: 0o644, Size: 1}))
-	_, err := io.WriteString(w, "x")
+	require.NoError(t, w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "f", Mode: 0o644, Size: int64(len(content))}))
+	_, err := io.WriteString(w, content)
 	require.NoError(t, err)
 	require.NoError(t, w.Close())
 	z := gzip.NewWriter(&layer)

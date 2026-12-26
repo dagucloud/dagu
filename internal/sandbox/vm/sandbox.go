@@ -45,7 +45,10 @@ const (
 	diskFile = "disk.img"
 	// newDiskFile is a new disk until the VM started with it, which
 	// formatted it.
-	newDiskFile   = "disk.new"
+	newDiskFile = "disk.new"
+	// grownDiskFile is a clone of the disk, larger, until the VM started
+	// with it, which grew its file system.
+	grownDiskFile = "disk.grown"
 	hostSocket    = "host.sock"
 	consoleSocket = "console.sock"
 	// filesDir holds a folder for each file that the sandbox shares, with
@@ -72,6 +75,10 @@ type Config struct {
 	Disk   int64
 	// Log receives what the helper and init print.
 	Log io.Writer
+	// Started is called once init runs, before a new or grown disk
+	// replaces that of the last start. When it fails, the VM ends, and
+	// Start fails with its error.
+	Started func() error
 	// OnMemoryHeld is called once files in memory hold the memory of the
 	// sandbox, which no kill frees, before the sandbox stops for it as Stop
 	// stops it. No call comes once the sandbox ended.
@@ -124,7 +131,8 @@ type Sandbox struct {
 // once init runs in it; Restored tells whether the disk held the files of an
 // earlier start, and Discarded why they were deleted. A disk that is larger
 // than Disk, or that the VM cannot start with, stays for a later start, and
-// Start fails.
+// Start fails. A disk grows on a clone, which replaces it only once the VM
+// started, so a start that fails leaves it as it was.
 func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
@@ -136,6 +144,10 @@ func Start(ctx context.Context, cfg Config) (*Sandbox, error) {
 		return nil, err
 	}
 	s, err := start(ctx, cfg, d)
+	if err != nil && d.path != filepath.Join(cfg.Dir, diskFile) {
+		// No VM has the new or grown disk once start failed.
+		err = errors.Join(err, os.Remove(d.path))
+	}
 	switch {
 	case err == nil:
 		return s, nil
@@ -178,8 +190,11 @@ func start(ctx context.Context, cfg Config, d disk) (*Sandbox, error) {
 		return nil, fmt.Errorf("start the helper of the VM: %w", err)
 	}
 	err = s.awaitInit(ctx, console)
-	if err == nil && !d.kept {
-		err = os.Rename(d.path, filepath.Join(cfg.Dir, diskFile))
+	if err == nil {
+		err = cfg.Started()
+	}
+	if disk := filepath.Join(cfg.Dir, diskFile); err == nil && d.path != disk {
+		err = os.Rename(d.path, disk)
 	}
 	if err != nil {
 		s.Kill()

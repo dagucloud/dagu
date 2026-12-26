@@ -89,15 +89,20 @@ type ownerConfig struct {
 	Limits limits `json:"limits"`
 }
 
-// record is what settings.json holds: how the files of the sandbox were
-// made, and the name of its namespace, which the list of the named
-// sandboxes shows for a namespace other than the default one, and whether
-// that is Namespace.Remote.
+// record is what settings.json holds: the image that made the files of the
+// sandbox, the settings with which it started last, and the name of its
+// namespace, which the list of the named sandboxes shows for a namespace
+// other than the default one, and whether that is Namespace.Remote.
 type record struct {
-	Settings        settings      `json:"settings"`
-	Digest          digest.Digest `json:"digest"`
-	Namespace       string        `json:"namespace,omitempty"`
-	RemoteNamespace bool          `json:"remoteNamespace,omitempty"`
+	// Image is the reference of the image, and Digest its digest.
+	Image  string        `json:"image"`
+	Digest digest.Digest `json:"digest"`
+	// Settings are those with which the sandbox started last, or nil
+	// before its first start. A start writes them once the sandbox runs
+	// with them, so that a start that fails leaves them as they were.
+	Settings        *settings `json:"settings,omitempty"`
+	Namespace       string    `json:"namespace,omitempty"`
+	RemoteNamespace bool      `json:"remoteNamespace,omitempty"`
 }
 
 // owner runs one sandbox. One goroutine, the loop, runs each event in turn,
@@ -125,10 +130,10 @@ type owner struct {
 	// verified.
 	programs string
 	// slot is the place of the sandbox among those that run on the host,
-	// which the owner holds while the sandbox runs, or while a step uses or
-	// waits for it. taking cancels the wait for one, until the wait ended,
-	// and slotWait tells the steps and shells why they wait, once the wait
-	// knows.
+	// which the owner holds while the sandbox starts or runs, or while a
+	// step uses or waits for it. taking cancels the wait for one, until the
+	// wait ended, and slotWait tells the steps and shells why they wait,
+	// once the wait knows.
 	slot     *held
 	taking   context.CancelFunc
 	slotWait string
@@ -147,18 +152,16 @@ type owner struct {
 	leases  map[string]*lease
 	// queue holds the leases that wait, in the order they came.
 	queue []*lease
-	// pulling is the pull of the image of a new sandbox, which runs outside
-	// the loop, if any. Every lease waits for it.
-	pulling *pull
+	// task is what the owner does outside the loop, if anything.
+	task    *task
 	retired bool
+	// exit is the end of the owner once it agreed to end, and nil before.
+	exit *exit
 	// size is what the size file holds, as the owner last wrote it, or -1.
 	size int64
 	// unsaved is true while the kept files of the sandbox may lack changes
 	// that steps made, which unsavedFile tells also after the owner ended.
 	unsaved bool
-	// saving is the save of machine that runs outside the loop, if any.
-	// What forgets machine waits for it first.
-	saving *save
 	// idle is the time in which the sandbox is idle, and is nil while it is
 	// in use.
 	idle *idleTime
@@ -171,36 +174,86 @@ type owner struct {
 	sessions map[*session]struct{}
 }
 
-// pull gets the image of a new sandbox outside the loop, since a download
-// can take minutes.
+// task is what the owner does outside the loop, since it can take minutes:
+// the pull of the image of a new sandbox, or a start, a save, or a stop of
+// the sandbox. One runs at a time, and the loop answers the clients
+// meanwhile. Its end is an event of the loop.
+type task struct {
+	what taskKind
+	// machine is the sandbox that a save or a stop acts on. What it does
+	// once that sandbox ended waits for the end of the task.
+	machine machine
+	// note is what a pull told the leases as it began, for those that come
+	// later.
+	note string
+	// leased is true once a lease began during a save, which may lack what
+	// its step changed.
+	leased bool
+	// dropped, when set, runs instead of the end of the task once the
+	// owner ended before it.
+	dropped func()
+	cancel  context.CancelFunc
+	// done is closed once the loop took the end of the task, which it runs
+	// before any later event, or once the owner ended.
+	done chan struct{}
+}
+
+type taskKind int
+
+const (
+	pulling taskKind = iota
+	starting
+	saving
+	stopping
+)
+
+// exit is the end of the owner that it agreed to. Once no task runs, the
+// owner stops the sandbox, or kills it and removes its files, ends, and
+// then tells the clients that asked how it went.
+type exit struct {
+	// remove deletes the files of the sandbox, or is nil for an exit that
+	// saves them.
+	remove func() error
+	// askers are the clients that asked for the stop or the deletion.
+	askers []asker
+	// unsaved is why the files that the stop keeps may lack changes of
+	// steps, as when its save failed, or nil.
+	unsaved error
+}
+
+// asker is a client that asked for the end of the owner, over conn, and
+// whether for a deletion.
+type asker struct {
+	conn   net.Conn
+	delete bool
+}
+
+// pull gets the image of a new sandbox, for the lease that makes it with
+// the settings want, in the space disk of the host.
 type pull struct {
-	// lease is the one that makes the sandbox, with the settings want, in
-	// the space disk of the host.
 	lease *lease
 	want  settings
 	disk  space
 	// again is true for a pull that follows one whose image is gone.
 	again bool
-	// note is what the pull told the leases as it began, for those that
-	// come later.
-	note string
-	// done is closed once the pull no longer runs.
-	done chan struct{}
 }
 
-// save is a save of the files of the sandbox that runs outside the loop,
-// so that a step that asks for the sandbox meanwhile gets it at once.
-type save struct {
-	// leased is true once a lease began during the save, which may lack
-	// what its step changed.
-	leased bool
-	// err is how the save ended, set before done is closed.
-	err  error
-	done chan struct{}
+// start is a start of the sandbox with the settings of record.
+type start struct {
+	record record
+	// recorded is set once settings.json may hold record: from the start
+	// of its write, which follows the start of the sandbox.
+	recorded bool
+	network  sandbox.Network
+	atLimit  chan struct{}
+	// note tells what the log of a step needs to know, and ended how the
+	// start ended, in the loop.
+	note  func(string)
+	ended func(error)
 }
 
 // idleTime is a time in which the sandbox is idle. Its timers mark it,
-// and settle acts on the marks once no save runs.
+// and settle acts on the marks once no task runs.
 type idleTime struct {
 	// save is nil for a sandbox of a run.
 	save, stop *time.Timer
@@ -358,9 +411,11 @@ func (o *owner) serve() error {
 		o.cleanup(o.cfg.Limits)
 	}()
 	defer func() {
-		if o.pulling != nil {
-			// The end canceled it, and it removes what it downloaded.
-			<-o.pulling.done
+		if o.task != nil {
+			// Only a pull runs as the owner ends, which removes what it
+			// downloaded once canceled.
+			o.task.cancel()
+			<-o.task.done
 		}
 		<-o.cleaned
 		o.cleanup(o.limits)
@@ -380,15 +435,9 @@ func (o *owner) serve() error {
 	o.settle()
 	o.publish()
 	for {
-		var saved <-chan struct{}
-		if o.saving != nil {
-			saved = o.saving.done
-		}
 		select {
 		case event := <-o.events:
 			event()
-		case <-saved:
-			o.saveEnded()
 		case <-measure.C:
 			if o.running() {
 				o.measure()
@@ -472,19 +521,33 @@ func (o *owner) enqueue(l *lease) {
 	o.setLimits(l.req.Limits)
 	o.programs = l.req.Programs
 	o.queue = append(o.queue, l)
-	if o.pulling != nil && o.pulling.note != "" {
-		o.note(l, o.pulling.note)
+	if text := o.waitNote(l); text != "" {
+		o.note(l, text)
 	}
 	o.advance()
 }
 
+// waitNote returns what the lease l hears as it comes while the owner ends,
+// stops the sandbox, or pulls its image, or "".
+func (o *owner) waitNote(l *lease) string {
+	switch {
+	case o.exit != nil && o.exit.remove != nil:
+		return fmt.Sprintf("Dagu deletes the sandbox. The %s waits until that is done, and then makes it anew.", user(l))
+	case o.exit != nil, o.task != nil && o.task.what == stopping:
+		return fmt.Sprintf("The sandbox saves its files and stops. The %s waits until that is done.", user(l))
+	case o.task != nil && o.task.what == pulling:
+		return o.task.note
+	}
+	return ""
+}
+
 // advance grants the leases in the queue in their order. A lease with
 // other settings than the sandbox waits until the sandbox is idle, and
-// those after it wait too. Every lease waits while a new sandbox gets its
-// image, while the sandbox ends at its memory limit, and while it waits for
-// a place among those that run on the host.
+// those after it wait too. Every lease waits while the owner ends, while a
+// task other than a save runs, while the sandbox ends at its memory limit,
+// and while it waits for a place among those that run on the host.
 func (o *owner) advance() {
-	if o.pulling != nil || o.ending() {
+	if o.exit != nil || o.ending() || (o.task != nil && o.task.what != saving) {
 		return
 	}
 	for len(o.queue) > 0 {
@@ -505,27 +568,46 @@ func (o *owner) advance() {
 				continue
 			}
 			o.reply(l, reply{Making: want.Image})
-			// The sandbox is made, and this continues, once it ends.
+			// The sandbox is made, and this continues, once the pull ends.
 			o.startPull(&pull{lease: l, want: want, disk: disk})
 			return
 		}
-		if !o.record.Settings.equal(want) {
-			if len(o.leases) > 0 {
-				o.tellWaiting(l)
+		other := o.record.Settings != nil && !o.record.Settings.equal(want)
+		if other && len(o.leases) > 0 {
+			o.tellWaiting(l)
+			return
+		}
+		if other && o.running() {
+			// The sandbox restarts with want once the stop ends; a save
+			// that runs ends first.
+			if o.task == nil {
+				o.beginStop()
+			}
+			return
+		}
+		if !o.running() {
+			// A save of a sandbox that ended tells first what it kept.
+			if o.task != nil {
 				return
 			}
-			if err := o.change(l, want); err != nil {
+			if !o.placed() {
+				o.tellSlotWait()
+				return
+			}
+			if other {
+				o.note(l, restartNote(l))
+			}
+			err := o.beginStart(want, func(text string) { o.note(l, text) }, func(err error) {
+				// A lease that waits as the owner ends asks the next owner.
+				if err != nil && o.exit == nil {
+					o.refuse(l, err)
+				}
+			})
+			if err != nil {
 				o.refuse(l, err)
 				continue
 			}
-		}
-		if !o.placed() {
-			o.tellSlotWait()
 			return
-		}
-		if err := o.run(func(text string) { o.note(l, text) }); err != nil {
-			o.refuse(l, err)
-			continue
 		}
 		if l.req.Shell {
 			if err := os.WriteFile(filepath.Join(o.cfg.Dir, keptFile), nil, fileMode); err != nil {
@@ -537,7 +619,7 @@ func (o *owner) advance() {
 		o.leases[l.id] = l
 		o.markUsed()
 		o.changing()
-		o.reply(l, reply{Ready: &ready{Lease: l.id, Env: o.img.Env, Image: o.record.Settings.Image, Digest: o.record.Digest}})
+		o.reply(l, reply{Ready: &ready{Lease: l.id, Env: o.img.Env, Image: o.record.Image, Digest: o.record.Digest}})
 		o.queue = o.queue[1:]
 	}
 }
@@ -545,22 +627,22 @@ func (o *owner) advance() {
 // wanted returns the settings that the lease l asks of the sandbox. A
 // sandbox keeps the image that it was made from: a lease without an image
 // takes it, and one with another image is refused. A shell takes the
-// settings that the sandbox has, but sandbox.deny_network of the host,
-// which binds every sandbox. Settings with more memory than
+// settings with which the sandbox started last, but sandbox.deny_network of
+// the host, which binds every sandbox. Settings with more memory than
 // sandbox.max_memory are refused.
 func (o *owner) wanted(l *lease) (settings, error) {
 	want := l.req.Settings
 	switch {
 	case o.record == nil:
 		want.Image = cmp.Or(want.Image, defaultImage)
-	case want.Image != "" && want.Image != o.record.Settings.Image:
+	case want.Image != "" && want.Image != o.record.Image:
 		return settings{}, o.otherImage(l, want.Image)
-	case l.req.Shell:
+	case l.req.Shell && o.record.Settings != nil:
 		deny := want.Deny
-		want = o.record.Settings
+		want = *o.record.Settings
 		want.Deny = deny
 	default:
-		want.Image = o.record.Settings.Image
+		want.Image = o.record.Image
 	}
 	if want.Memory > l.req.Limits.MaxMemory {
 		return settings{}, fmt.Errorf("the sandbox asks for %s of memory, over the %s of sandbox.max_memory of this host",
@@ -578,7 +660,7 @@ func (o *owner) otherImage(l *lease, want string) error {
 		rm = "dagu sandbox rm --namespace " + o.cfg.Namespace.Name + " " + o.cfg.Name
 	}
 	return fmt.Errorf("the sandbox %s was made from the image %s, not %s. Dagu does not replace a sandbox for another image; %q deletes it, and the next step makes it from its own image",
-		o.cfg.Name, o.record.Settings.Image, want, rm)
+		o.cfg.Name, o.record.Image, want, rm)
 }
 
 // tellWaiting tells the lease l, and those behind it in the queue, why they
@@ -605,21 +687,15 @@ func user(l *lease) string {
 	return "step"
 }
 
-// change restarts the idle sandbox with the settings want of l, and keeps
-// its files.
-func (o *owner) change(l *lease, want settings) error {
-	// run tells l of a save that failed, which stop recorded.
-	_ = o.stop()
-	if err := o.writeRecord(record{Settings: want, Digest: o.record.Digest}); err != nil {
-		return err
-	}
+// restartNote is what the lease l hears as the sandbox starts with its
+// settings, which differ from those of the last start.
+func restartNote(l *lease) string {
 	with := "the settings of this step"
 	if l.req.Shell {
 		// A shell changes nothing but what the host denies.
 		with = "the sandbox.deny_network that this host has now"
 	}
-	o.note(l, fmt.Sprintf("Dagu restarts the sandbox with %s, and keeps its files.", with))
-	return nil
+	return fmt.Sprintf("Dagu restarts the sandbox with %s, and keeps its files.", with)
 }
 
 // spaceFor returns the space of the host under the limits of l.
@@ -631,71 +707,102 @@ func (o *owner) spaceFor(l *lease) (space, error) {
 	return space{host: o.cfg.Host, images: images, limits: l.req.Limits, ns: o.cfg.Namespace}, nil
 }
 
-// startPull starts p, which pullEnded follows.
-func (o *owner) startPull(p *pull) {
-	p.done = make(chan struct{})
-	o.pulling = p
+// begin runs work as the task t outside the loop, with a context that ends
+// with parent, or once t is canceled. What work returns runs in the loop
+// once work returned, or t.dropped runs, if set, when the owner ended
+// first.
+func (o *owner) begin(parent context.Context, t *task, work func(ctx context.Context) func()) {
+	ctx, cancel := context.WithCancel(parent)
+	t.cancel, t.done = cancel, make(chan struct{})
+	o.task = t
 	go func() {
-		defer close(p.done)
-		img, err := o.pullImage(p)
-		o.do(func() { o.pullEnded(p, img, err) })
+		defer close(t.done)
+		defer cancel()
+		end := work(ctx)
+		if !o.do(func() {
+			o.task = nil
+			end()
+		}) && t.dropped != nil {
+			t.dropped()
+		}
 	}()
 }
 
-// pullImage makes space for the image of p and gets it, outside the loop.
-// It tells each lease that waits how far it is.
-func (o *owner) pullImage(p *pull) (image.Image, error) {
-	ctx, ref := p.lease.ctx, p.want.Image
-	// Before an image is added, the space in use goes below max_disk. The
-	// files of this sandbox count no more: they go once the image is there.
-	// A stored image of the step stays, which Get would pull again.
-	err := withDiskLock(ctx, o.cfg.Host, func() error {
-		var keep digest.Digest
-		if img, err := p.disk.images.Find(ref); err == nil {
-			keep = img.Digest
-		} else if !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("get the image %s: %w", ref, err)
-		}
-		u, err := p.disk.usage(o.cfg.Dir)
+// startPull starts the pull p, which pullEnded follows.
+func (o *owner) startPull(p *pull) {
+	t := &task{what: pulling}
+	o.begin(p.lease.ctx, t, func(ctx context.Context) func() {
+		img, endTurn, err := o.pullImage(ctx, t, p)
 		if err == nil {
-			err = p.disk.fit(ctx, u, keep)
+			// An owner that ended makes no sandbox of the image.
+			t.dropped = func() { o.endTurn(endTurn) }
 		}
-		return err
+		return func() { o.pullEnded(p, img, endTurn, err) }
 	})
-	if err != nil {
-		return image.Image{}, err
-	}
-	img, err := p.disk.images.Get(ctx, ref, image.PullOptions{
+}
+
+// pullImage gets the image of p for the task t, and makes space for it
+// once its download has its turn. It tells each lease that waits how far it
+// is. It returns the error of the space check as it is: no pull failed.
+func (o *owner) pullImage(ctx context.Context, t *task, p *pull) (_ image.Image, endTurn func() error, _ error) {
+	ref := p.want.Image
+	var roomErr error
+	img, endTurn, err := p.disk.images.Get(ctx, ref, image.PullOptions{
 		Login: p.lease.req.Login,
+		// Before an image is added, the space in use goes below max_disk,
+		// with the images that the downloads before it added. The files of
+		// this sandbox count no more: they go once the image is there.
+		Room: func(ctx context.Context) error {
+			roomErr = withDiskLock(ctx, o.cfg.Host, func() error {
+				u, err := p.disk.usage(o.cfg.Dir)
+				if err != nil {
+					return err
+				}
+				return p.disk.fit(ctx, u, "")
+			})
+			return roomErr
+		},
 		OnPull: func(i image.Pull) {
-			format := "Dagu pulls %s (%s, %s)."
+			text := fmt.Sprintf("Dagu pulls %s (%s, %s).", i.Reference, i.Digest, sandbox.FormatSize(i.Size))
 			if i.Waits {
-				format = "Another sandbox pulls or deletes %s (%s, %s). Dagu waits until that is done."
+				text = "Dagu downloads an image for another sandbox on this host, one image at a time. Dagu waits until that is done."
 			}
-			text := fmt.Sprintf(format, i.Reference, i.Digest, sandbox.FormatSize(i.Size))
 			o.do(func() {
-				p.note = text
+				t.note = text
 				o.noteAll(text)
 			})
 		},
 		OnProgress: func(text string) { o.do(func() { o.noteAll(text) }) },
 	})
-	if err != nil {
-		return image.Image{}, fmt.Errorf("get the image %s: %w", ref, err)
+	switch {
+	case roomErr != nil:
+		return image.Image{}, nil, roomErr
+	case err != nil:
+		return image.Image{}, nil, fmt.Errorf("get the image %s: %w", ref, err)
 	}
-	return img, nil
+	return img, endTurn, nil
 }
 
 // pullEnded makes the sandbox of p from img, unless the pull failed with
-// err, and grants the leases that waited.
-func (o *owner) pullEnded(p *pull, img image.Image, err error) {
-	o.pulling = nil
+// err, and grants the leases that waited. The turn of a download that
+// brought img ends once the record of the sandbox names img: the space
+// check of the next download deletes images that no sandbox needs. As the
+// owner ends, it makes nothing: the leases ask the next owner.
+func (o *owner) pullEnded(p *pull, img image.Image, endTurn func() error, err error) {
+	if o.exit != nil {
+		if err == nil {
+			o.endTurn(endTurn)
+		}
+		return
+	}
 	if err == nil {
 		err = o.makeFrom(p, img)
+		o.endTurn(endTurn)
 		if errors.Is(err, fs.ErrNotExist) && !p.again {
-			// A cleanup can delete a stored image for its age before
-			// makeFrom has the lock, but not one that was just pulled,
-			// unless for space.
+			// An image that the store had can go before makeFrom has the
+			// lock, for its age or for space. One that was just pulled
+			// can go only for the space of a build of an agent CLI, or of
+			// a sandbox made from a stored image, as those take no turn.
 			o.startPull(&pull{lease: p.lease, want: p.want, disk: p.disk, again: true})
 			return
 		}
@@ -704,6 +811,14 @@ func (o *owner) pullEnded(p *pull, img image.Image, err error) {
 		o.refuse(p.lease, err)
 	}
 	o.advance()
+}
+
+// endTurn ends the turn of a download by end, and logs a failure, which
+// changes nothing for the sandbox.
+func (o *owner) endTurn(end func() error) {
+	if err := end(); err != nil {
+		o.log.Printf("end the turn to download an image: %v", err)
+	}
 }
 
 // makeFrom makes the sandbox of p from the image img.
@@ -733,33 +848,32 @@ func (o *owner) makeFrom(p *pull, img image.Image) error {
 	})
 }
 
-// recordFrom records that the image img makes the files of the sandbox, with
-// the settings want of l.
+// recordFrom records that the image img makes the files of the sandbox for
+// l, which asks for the image of want. The first start records settings.
 func (o *owner) recordFrom(l *lease, want settings, img image.Image) error {
-	if err := o.writeRecord(record{Settings: want, Digest: img.Digest}); err != nil {
+	r := record{Image: want.Image, Digest: img.Digest}
+	if err := o.writeRecord(&r); err != nil {
 		return err
 	}
-	o.img = img
+	o.record, o.img = &r, img
 	o.note(l, fmt.Sprintf("Dagu makes the sandbox from %s (%s).", want.Image, img.Digest))
 	return nil
 }
 
-// writeRecord writes r, with the namespace of the sandbox.
-func (o *owner) writeRecord(r record) error {
+// writeRecord writes r, with the namespace of the sandbox, to settings.json.
+// It reads only the configuration of the owner, so a start writes it
+// outside the loop.
+func (o *owner) writeRecord(r *record) error {
 	r.Namespace, r.RemoteNamespace = o.cfg.Namespace.Name, o.cfg.Namespace.Remote
 	data, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	if err := fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, settingsFile), data, fileMode); err != nil {
-		return err
-	}
-	o.record = &r
-	return nil
+	return fileutil.WriteFileAtomic(filepath.Join(o.cfg.Dir, settingsFile), data, fileMode)
 }
 
-// running reports whether the sandbox runs. One that ended is forgotten:
-// the event that tells so waits behind this one.
+// running reports whether the sandbox runs. One that ended is forgotten,
+// unless a task acts on it: the event that tells so waits behind this one.
 func (o *owner) running() bool {
 	if o.machine == nil {
 		return false
@@ -773,61 +887,101 @@ func (o *owner) running() bool {
 	}
 }
 
-// run starts the sandbox unless it runs, once the owner holds a place for
-// it, and tells note what the log of a step needs to know.
-func (o *owner) run(note func(string)) error {
-	if o.running() {
-		return nil
-	}
+// imageOf returns the image of the sandbox.
+func (o *owner) imageOf() (image.Image, error) {
 	if o.img.Digest != o.record.Digest {
 		img, err := o.images.Image(o.record.Digest)
 		if err != nil {
-			return fmt.Errorf("the image of the sandbox, %s: %w", o.record.Settings.Image, err)
+			return image.Image{}, fmt.Errorf("the image of the sandbox, %s: %w", o.record.Image, err)
 		}
 		o.img = img
 	}
-	network, err := networkOf(o.record.Settings.Network, o.record.Settings.Deny)
+	return o.img, nil
+}
+
+// beginStart starts the sandbox with the settings want outside the loop,
+// once the owner holds a place for it. note tells what the log of a step
+// needs to know, and ended how the start ended. It returns the error of a
+// start that cannot begin.
+func (o *owner) beginStart(want settings, note func(string), ended func(error)) error {
+	img, err := o.imageOf()
 	if err != nil {
 		return err
 	}
-	set := o.record.Settings
-	atLimit := make(chan struct{})
-	m, err := o.kind.start(context.Background(), machineConfig{
+	network, err := networkOf(want.Network, want.Deny)
+	if err != nil {
+		return err
+	}
+	s := &start{record: *o.record, network: network, atLimit: make(chan struct{}), note: note, ended: ended}
+	s.record.Settings = &want
+	cfg := machineConfig{
 		Dir:      filepath.Join(o.cfg.Dir, sandboxDir),
-		RootFS:   o.img.RootFS,
-		CPUs:     set.CPUs,
-		Memory:   set.Memory,
-		Disk:     set.Disk,
+		RootFS:   img.RootFS,
+		CPUs:     want.CPUs,
+		Memory:   want.Memory,
+		Disk:     want.Disk,
 		Log:      o.log.Writer(),
 		Programs: o.programs,
+		Started: func() error {
+			// A write that fails can have replaced the file, as when the
+			// sync of its folder fails.
+			s.recorded = true
+			if err := o.writeRecord(&s.record); err != nil {
+				return fmt.Errorf("record the settings of the sandbox: %w", err)
+			}
+			return nil
+		},
 		OnLimit: func(l limit) {
 			if l.Ended {
-				close(atLimit)
+				close(s.atLimit)
 			}
 			o.onLimit(l)
 		},
+	}
+	o.begin(context.Background(), &task{what: starting}, func(ctx context.Context) func() {
+		m, err := o.kind.start(ctx, cfg)
+		return func() { o.startEnded(s, m, err) }
 	})
+	return nil
+}
+
+// startEnded keeps the sandbox m of the start s, unless the start failed
+// with err, and grants the leases that waited. A start that failed once it
+// began to record its settings, as when a grown disk did not take the
+// place of the old one, records those of the last start again, which the
+// owner keeps either way: the sandbox has the files of that start.
+func (o *owner) startEnded(s *start, m machine, err error) {
 	if err != nil {
-		return withCheck(o.kind, fmt.Errorf("start the sandbox: %w", err))
+		if s.recorded {
+			if rerr := o.writeRecord(o.record); rerr != nil {
+				err = errors.Join(err, fmt.Errorf("record the settings of the last start again: %w", rerr))
+			}
+		}
+		s.ended(withCheck(o.kind, fmt.Errorf("start the sandbox: %w", err)))
+		o.advance()
+		return
+	}
+	if s.recorded {
+		o.record = &s.record
 	}
 	if err := m.Discarded(); err != nil {
-		note(fmt.Sprintf("Dagu discarded the kept files of the sandbox and made it anew from its image: %v", err))
+		s.note(fmt.Sprintf("Dagu discarded the kept files of the sandbox and made it anew from its image: %v", err))
 	}
 	why, err := os.ReadFile(filepath.Join(o.cfg.Dir, unsavedFile))
 	switch {
 	case err == nil && m.Restored():
-		note(fmt.Sprintf("The sandbox has the files that it kept, which may lack changes that steps made to them: %s", why))
+		s.note(fmt.Sprintf("The sandbox has the files that it kept, which may lack changes that steps made to them: %s", why))
 	case err == nil:
-		note(fmt.Sprintf("The sandbox has the files of its image, and may lack changes that steps made to them since: %s", why))
+		s.note(fmt.Sprintf("The sandbox has the files of its image, and may lack changes that steps made to them since: %s", why))
 	case !errors.Is(err, fs.ErrNotExist):
 		o.log.Printf("read what the kept files of the sandbox lack: %v", err)
 	}
 	// The record now tells of the steps to come: the lease that the sandbox
 	// starts for may change its files.
 	o.recordUnsaved(endedUnsaved)
-	o.machine, o.atLimit = m, atLimit
+	o.machine, o.atLimit = m, s.atLimit
 	o.streams = make(chan net.Conn, 4)
-	go o.acceptStreams(m, o.streams, egress.New(network))
+	go o.acceptStreams(m, o.streams, egress.New(s.network))
 	go func() {
 		<-m.Done()
 		o.do(func() {
@@ -836,7 +990,8 @@ func (o *owner) run(note func(string)) error {
 			o.advance()
 		})
 	}()
-	return nil
+	s.ended(nil)
+	o.advance()
 }
 
 // ending reports whether the sandbox began to end at its memory limit, and
@@ -858,14 +1013,12 @@ func (o *owner) ending() bool {
 	}
 }
 
-// machineEnded records how m ended by itself, unless the owner stopped or
-// killed it already.
+// machineEnded records how m ended by itself, unless the owner forgot it
+// already. A save or a stop of m that runs records it as it ends.
 func (o *owner) machineEnded(m machine) {
-	if o.machine != m {
+	if o.machine != m || (o.task != nil && o.task.machine == m) {
 		return
 	}
-	// A save that runs tells first what it kept.
-	o.awaitSave()
 	o.forget()
 	if err := m.Err(); err == nil {
 		// A save ended it, which kept every change.
@@ -874,6 +1027,11 @@ func (o *owner) machineEnded(m machine) {
 		o.log.Print(err)
 		if o.unsaved {
 			o.recordUnsaved(err.Error())
+			if o.exit != nil {
+				// The stop that the owner agreed to fails with it: nothing
+				// saves the changes now.
+				o.exit.unsaved = err
+			}
 		}
 	}
 	o.measure()
@@ -884,80 +1042,91 @@ func (o *owner) forget() {
 	o.machine, o.streams, o.atLimit = nil, nil, nil
 }
 
-// stop saves and stops the sandbox if it runs. A save that fails stops the
-// sandbox too, and is recorded for the step that starts it next, and
-// returned.
-func (o *owner) stop() error {
-	o.awaitSave()
-	if o.machine == nil {
-		return nil
+// beginStop saves and stops the sandbox outside the loop. A save that
+// fails stops the sandbox too, and is recorded for the step that starts it
+// next. The leases that wait hear why, unless they heard as the owner
+// agreed to end.
+func (o *owner) beginStop() {
+	m := o.machine
+	o.begin(context.Background(), &task{what: stopping, machine: m}, func(ctx context.Context) func() {
+		ctx, cancel := context.WithTimeout(ctx, saveTimeout)
+		defer cancel()
+		err := m.Stop(ctx)
+		return func() { o.stopEnded(err) }
+	})
+	if o.exit == nil {
+		for _, l := range o.queue {
+			o.note(l, o.waitNote(l))
+		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
-	defer cancel()
-	err := o.machine.Stop(ctx)
+}
+
+// stopEnded records how the stop ended, which saved every change unless
+// err.
+func (o *owner) stopEnded(err error) {
 	o.forget()
 	o.saved(err)
 	o.measure()
-	return err
+	if o.exit != nil {
+		o.exit.unsaved = err
+	}
+	o.advance()
 }
 
-// kill ends the sandbox without a save if it runs, for what deletes its
-// files.
+// kill ends the sandbox without a save, and cancels the task, for what
+// deletes the files of the sandbox. A task ends soon after.
 func (o *owner) kill() {
-	o.awaitSave()
+	if o.task != nil {
+		o.task.cancel()
+	}
 	if o.machine != nil {
 		o.machine.Kill()
-		o.forget()
+		o.machineEnded(o.machine)
 	}
 }
 
 // changing records that a step may change the files of the sandbox.
 func (o *owner) changing() {
-	if o.saving != nil {
-		o.saving.leased = true
+	if o.task != nil && o.task.what == saving {
+		o.task.leased = true
 	}
 	if !o.unsaved {
 		o.recordUnsaved(endedUnsaved)
 	}
 }
 
-// startSave saves the files of the sandbox outside the loop, if the kept
+// beginSave saves the files of the sandbox outside the loop, if the kept
 // files may lack changes of steps.
-func (o *owner) startSave() {
+func (o *owner) beginSave() {
 	if o.machine == nil || !o.unsaved {
 		return
 	}
-	m, s := o.machine, &save{done: make(chan struct{})}
-	o.saving = s
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
+	m, t := o.machine, &task{what: saving, machine: o.machine}
+	o.begin(context.Background(), t, func(ctx context.Context) func() {
+		ctx, cancel := context.WithTimeout(ctx, saveTimeout)
 		defer cancel()
-		s.err = m.Save(ctx)
-		close(s.done)
-	}()
+		err := m.Save(ctx)
+		return func() { o.saveEnded(t, err) }
+	})
 }
 
-// saveEnded records how the save that ran outside the loop ended.
-func (o *owner) saveEnded() {
-	s := o.saving
-	o.saving = nil
-	if s.err == nil && s.leased {
+// saveEnded records how the save t ended, and then how its sandbox ended,
+// if it did meanwhile.
+func (o *owner) saveEnded(t *task, err error) {
+	if err == nil && t.leased {
 		// The kept files are those of the save, which may lack what the
 		// steps that began during it changed.
 		o.recordUnsaved(endedUnsaved)
 	} else {
-		o.saved(s.err)
+		o.saved(err)
 	}
 	o.measure()
-}
-
-// awaitSave waits until the save that runs outside the loop ended, if any,
-// for what stops, kills, or forgets the sandbox: the save uses its folder.
-func (o *owner) awaitSave() {
-	if o.saving != nil {
-		<-o.saving.done
-		o.saveEnded()
+	select {
+	case <-t.machine.Done():
+		o.machineEnded(t.machine)
+	default:
 	}
+	o.advance()
 }
 
 // saved records how a save of the sandbox ended, which kept every change
@@ -1042,12 +1211,15 @@ func (o *owner) release(l *lease) {
 
 // settle runs after each event. A named sandbox that stays idle for
 // saveDelay is saved. A sandbox that stays idle for idleTimeout stops, as a
-// retired one does once idle, and the owner ends. A save that runs delays
-// both, since they would hold the loop until it ended: a step that asks
-// meanwhile gets the sandbox at once. The end of the sandbox at its memory
-// limit delays both too, as it saves the sandbox already.
+// retired one does once idle, and the owner ends. A task that runs delays
+// both, and so does the end of the sandbox at its memory limit, which saves
+// the sandbox already. Once the owner agreed to end, it goes on with that.
 func (o *owner) settle() {
 	o.settleSlot()
+	if o.exit != nil {
+		o.proceedExit()
+		return
+	}
 	if o.inUse() {
 		if o.idle != nil {
 			o.idle.end()
@@ -1059,16 +1231,14 @@ func (o *owner) settle() {
 		o.idle = o.startIdle()
 	}
 	switch {
-	case o.saving != nil || o.ending():
-		// What is due follows the end of the save, or of the sandbox.
+	case o.task != nil || o.ending():
+		// What is due follows the end of the task, or of the sandbox.
 	case o.retired || o.idle.over:
-		// The step that starts the sandbox next hears of a save that
-		// failed, which stop recorded.
-		_ = o.stop()
-		o.end(nil)
+		o.beginExit(&exit{})
+		o.proceedExit()
 	case o.idle.saveDue:
 		o.idle.saveDue = false
-		o.startSave()
+		o.beginSave()
 	}
 }
 
@@ -1089,54 +1259,132 @@ func (o *owner) startIdle() *idleTime {
 	return idle
 }
 
-// terminate saves and stops the sandbox, and ends the owner, on SIGTERM.
-// Commands that run end with the sandbox: a wait for them could outlast
-// the time before a SIGKILL follows, which loses the save. A SIGTERM that
-// reaches runsc too, as at a shutdown of the host, can end the sandbox
-// before the save; the next step then hears what its files may lack.
-func (o *owner) terminate() {
-	_ = o.stop()
-	o.end(nil)
+// beginExit makes e the end of the owner, and tells the leases that wait
+// why.
+func (o *owner) beginExit(e *exit) {
+	o.exit = e
+	for _, l := range o.queue {
+		o.note(l, o.waitNote(l))
+	}
 }
 
-// stopFor stops the sandbox, and deletes its files with req.Delete, unless
-// a step or a shell uses it or waits for it. It tells the client that it
-// stops the sandbox before it does, and stops nothing for a client that
-// left: a step that waits for a place among sandbox.max_running may have
-// asked another sandbox meanwhile. The owner then ends, and tells the
-// client how the stop went; a step that asks meanwhile starts another
-// owner.
+// proceedExit goes on with the end of the owner once no task runs: it
+// stops the sandbox, or kills it and removes its files, ends the owner,
+// and then tells the clients that asked how it went. The owner takes no
+// connection once a client hears it, so that the client knows any owner
+// that it reaches then to be new.
+func (o *owner) proceedExit() {
+	if o.task != nil {
+		return
+	}
+	e := o.exit
+	if o.running() {
+		if e.remove == nil {
+			o.beginStop()
+			return
+		}
+		o.kill()
+	}
+	var err error
+	if e.remove != nil {
+		err = e.remove()
+	}
+	o.end(err)
+	rep := reply{Stopped: &stopped{}}
+	switch {
+	case err != nil:
+		rep = reply{Error: err.Error()}
+	case e.remove == nil && e.unsaved != nil:
+		rep = reply{Error: fmt.Sprintf("the sandbox stopped, but Dagu could not save its files, which may lack the changes of steps since the last save: %v", e.unsaved)}
+	}
+	for _, a := range e.askers {
+		told := rep
+		if err == nil && e.remove != nil && !a.delete {
+			// A deletion took the place of the stop: the sandbox is gone.
+			told = reply{Stopped: &stopped{Missing: true}}
+		}
+		_ = a.conn.SetWriteDeadline(time.Now().Add(requestTimeout))
+		_ = writeFrame(a.conn, told)
+		_ = a.conn.Close()
+	}
+}
+
+// terminate saves and stops the sandbox, and ends the owner, on SIGTERM.
+// A pull or a start ends at once. Commands that run end with the sandbox:
+// a wait for them could outlast the time before a SIGKILL follows, which
+// loses the save. A SIGTERM that reaches runsc too, as at a shutdown of
+// the host, can end the sandbox before the save; the next step then hears
+// what its files may lack.
+func (o *owner) terminate() {
+	if o.exit == nil {
+		o.beginExit(&exit{})
+	}
+	if o.task != nil && (o.task.what == pulling || o.task.what == starting) {
+		o.task.cancel()
+	}
+}
+
+// stopFor agrees to stop the sandbox, and with req.Delete to delete its
+// files, unless a step or a shell uses it or waits for it, also as the
+// owner ends. It stops nothing for a client that left before it heard that
+// the owner agreed: a step that waits for a place among
+// sandbox.max_running may have asked another sandbox meanwhile. Once the
+// owner agreed, it ends whatever the client does, and tells the client how
+// that went; a step that asks meanwhile waits, and starts another owner. A
+// stop or a deletion that comes as the owner ends joins that end, and a
+// deletion then kills the sandbox rather than save it. A stop finds no
+// sandbox once the owner deletes it.
 func (o *owner) stopFor(conn net.Conn, req *stopRequest) {
-	defer func() { _ = conn.Close() }()
 	answer := func(rep reply) error {
 		_ = conn.SetWriteDeadline(time.Now().Add(requestTimeout))
 		return writeFrame(conn, rep)
 	}
+	deleting := o.exit != nil && o.exit.remove != nil
+	if !req.Delete && deleting {
+		_ = answer(reply{Stopped: &stopped{Missing: true}})
+		_ = conn.Close()
+		return
+	}
 	if users := o.users(); users != "" {
 		_ = answer(reply{Stopped: &stopped{InUse: users}})
+		_ = conn.Close()
+		return
+	}
+	if o.record == nil {
+		// The folder holds no sandbox, and the owner ends before the client
+		// hears so, which then finds no owner.
+		o.end(nil)
+		_ = answer(reply{Stopped: &stopped{Missing: true}})
+		_ = conn.Close()
 		return
 	}
 	if answer(reply{Stopping: true}) != nil {
+		_ = conn.Close()
 		return
 	}
-	done := &stopped{Missing: o.record == nil}
-	if req.Delete {
-		o.kill()
-		if err := removeFiles(o.cfg.Dir); err != nil {
-			err = fmt.Errorf("delete the files of the sandbox: %w", err)
-			o.end(err)
-			_ = answer(reply{Error: err.Error()})
-			return
-		}
-	} else if err := o.stop(); err != nil {
-		o.end(nil)
-		_ = answer(reply{Error: fmt.Sprintf("the sandbox stopped, but Dagu could not save its files, which may lack the changes of steps since the last save: %v", err)})
-		return
+	switch {
+	case req.Delete && !deleting:
+		o.removeWith(func() error {
+			if err := removeFiles(o.cfg.Dir); err != nil {
+				return fmt.Errorf("delete the files of the sandbox: %w", err)
+			}
+			return nil
+		})
+	case o.exit == nil:
+		o.beginExit(&exit{})
 	}
-	// The owner takes no connection once the client hears the answer, so
-	// that the client knows any owner that it reaches then to be new.
-	o.end(nil)
-	_ = answer(reply{Stopped: done})
+	o.exit.askers = append(o.exit.askers, asker{conn: conn, delete: req.Delete})
+}
+
+// removeWith makes the end of the owner, which begins unless it began,
+// kill the sandbox and delete it with remove, rather than save it.
+func (o *owner) removeWith(remove func() error) {
+	if o.exit == nil {
+		o.beginExit(&exit{remove: remove})
+	} else {
+		o.exit.remove = remove
+	}
+	o.kill()
 }
 
 // users tells what uses the sandbox and what waits for it, or is empty
@@ -1181,17 +1429,34 @@ func (o *owner) users() string {
 
 // status is what state.json holds while the owner lives.
 type status struct {
-	Running bool  `json:"running"`
-	Uses    []Use `json:"uses,omitempty"`
+	State State `json:"state"`
+	Uses  []Use `json:"uses,omitempty"`
+}
+
+// state tells whether the sandbox runs, stops, or is stopped. It stops
+// from the moment the owner agreed to end, also while it still starts.
+func (o *owner) state() State {
+	switch {
+	case o.exit != nil, o.ending(), o.task != nil && o.task.what == stopping:
+		return StateStopping
+	case o.machine == nil:
+		return StateStopped
+	}
+	return StateRunning
 }
 
 // publish writes state.json of a named sandbox, for List, when what it
-// holds changed.
+// holds changed, until the owner ended.
 func (o *owner) publish() {
 	if o.cfg.Name == "" {
 		return
 	}
-	s := status{Running: o.machine != nil}
+	select {
+	case <-o.ended:
+		return
+	default:
+	}
+	s := status{State: o.state()}
 	for _, l := range o.leases {
 		if !l.req.Shell {
 			s.Uses = append(s.Uses, l.req.Use)
@@ -1248,7 +1513,8 @@ func (o *owner) cleanup(lim limits) {
 }
 
 // awaitRunEnd waits until the DAG run that owns the sandbox ended, and then
-// deletes the sandbox.
+// deletes the sandbox at once: the owner kills it, also during a save or a
+// stop, and ends.
 func (o *owner) awaitRunEnd() {
 	lock := flock.New(o.cfg.RunLock, flock.SetFlag(os.O_RDWR))
 	if err := lock.Lock(); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -1260,14 +1526,15 @@ func (o *owner) awaitRunEnd() {
 	// its file.
 	defer runtime.KeepAlive(lock)
 	o.do(func() {
-		o.kill()
-		err := sandbox.RemoveAll(o.cfg.Dir)
-		if err == nil {
-			// The other sandboxes of the run go too, unless their owners
-			// run, and the run goes with the last.
-			err = removeRun(filepath.Dir(o.cfg.Dir), takeIdle)
-		}
-		o.end(err)
+		o.removeWith(func() error {
+			err := sandbox.RemoveAll(o.cfg.Dir)
+			if err == nil {
+				// The other sandboxes of the run go too, unless their owners
+				// run, and the run goes with the last.
+				err = removeRun(filepath.Dir(o.cfg.Dir), takeIdle)
+			}
+			return err
+		})
 	})
 	<-o.ended
 }

@@ -61,10 +61,14 @@ type Sandbox struct {
 	// is "" for a sandbox of the run.
 	namespace owner.Namespace
 	name      string
-	// host runs the sandbox, and keeps the builds of agent CLIs.
+	// host runs the sandbox, and keeps the builds of agent CLIs and the
+	// sign-ins.
 	host owner.Host
-	// env is the whole environment of a command.
-	env []string
+	// env is the whole environment of a command, and stepEnv the variables
+	// that the DAG gives the step, which env holds after those of the
+	// image.
+	env     []string
+	stepEnv map[string]string
 	// dir is the working directory of the step, and shares are the folders
 	// of the step that a command there sees: dir, the folders of the run,
 	// and the repository of a git worktree.
@@ -144,13 +148,15 @@ func Open(ctx context.Context, log io.Writer, cli string) (_ *Sandbox, err error
 	}
 	img, digest := box.Image()
 	record.Opened(img, digest.String())
+	stepEnv := stepVariables(env.Scope)
 	s := &Sandbox{
 		box:       box,
 		folders:   runtime.SandboxFolders(ctx),
 		namespace: ns,
 		name:      sb.Name,
 		host:      host,
-		env:       commandEnv(box.Env(), stepVariables(env.Scope)),
+		env:       commandEnv(box.Env(), stepEnv),
+		stepEnv:   stepEnv,
 		dir:       env.WorkingDir,
 		shares:    sharesOf(env),
 		early:     early,
@@ -231,10 +237,10 @@ func (s *Sandbox) watch(cmd *guest.Cmd) {
 	}
 }
 
-// SignInCommand returns the command that runs the agent CLI binary in the
+// shellCommand returns the command that runs the agent CLI binary in the
 // sandbox, where a person can sign it in, or "" for a sandbox of the run,
 // which ends with the run. The command runs on the host of Worker.
-func (s *Sandbox) SignInCommand(binary string) string {
+func (s *Sandbox) shellCommand(binary string) string {
 	switch {
 	case s.name == "":
 		return ""
@@ -304,7 +310,7 @@ func (s *Sandbox) addCLI(ctx context.Context, binary string, libc agentcli.Libc)
 // need it and for a CLI without a build. Of no image but sandbox.DefaultImage is
 // it known before the pull that it lacks the CLI, and which C library it has.
 func fetchEarly(ctx context.Context, host owner.Host, binary, image string, log io.Writer) *earlyCLI {
-	release := releaseOf(binary)
+	release := agentcli.ReleaseOf(binary)
 	if release == nil || image != sandbox.DefaultImage {
 		return nil
 	}
@@ -324,7 +330,7 @@ func fetchEarly(ctx context.Context, host owner.Host, binary, image string, log 
 // host (Spec 117, "Agents"). log gets a line when the download starts.
 // Without such a build, the error says that the sandbox needs the CLI.
 func fetchCLI(ctx context.Context, host owner.Host, ns owner.Namespace, binary string, libc agentcli.Libc, log io.Writer) (*clicache.Held, error) {
-	release := releaseOf(binary)
+	release := agentcli.ReleaseOf(binary)
 	if release == nil {
 		return nil, fmt.Errorf("the CLI %q is not in the sandbox, and Dagu knows no Linux build of it that it could add; install it in the image or in the sandbox", binary)
 	}
@@ -376,7 +382,7 @@ func (s *ShellSandbox) Shell(ctx context.Context, vars []string, args ...string)
 		return nil, err
 	}
 	var cli []string
-	if len(args) > 0 && releaseOf(args[0]) != nil {
+	if len(args) > 0 && agentcli.ReleaseOf(args[0]) != nil {
 		cli = args[:1]
 	}
 	paths, libc, err := lookUp(probe, cli...)
@@ -447,17 +453,6 @@ func (s *ShellSandbox) addCLIs(ctx context.Context, libc agentcli.Libc, missing 
 		add(held)
 	}
 	return dirs, nil
-}
-
-// releaseOf returns the Linux builds that Dagu knows of the agent CLI whose
-// program is binary, or nil.
-func releaseOf(binary string) *agentcli.Release {
-	for _, cli := range agentcli.All() {
-		if cli.Harness.Binary == binary && cli.Sandbox != nil {
-			return cli.Sandbox.Release
-		}
-	}
-	return nil
 }
 
 // releaseCLIs ends the use of the builds of agent CLIs clis.

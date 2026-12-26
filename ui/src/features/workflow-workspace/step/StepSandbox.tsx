@@ -1,7 +1,7 @@
 // Copyright The Dagu Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { Box } from 'lucide-react';
+import { Box, KeyRound } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { NodeStatus, SandboxLimit, type components } from '@/api/v1/schema';
@@ -22,6 +22,8 @@ import { CopyableBlock } from '@/pages/sandboxes/CopyableBlock';
 import { hostID, useSandboxHosts } from '@/pages/sandboxes/hosts';
 import { sandboxPath } from '@/pages/sandboxes/paths';
 import { ShellCommand, shellCommand } from '@/pages/sandboxes/ShellCommand';
+import { SignInDialog } from '@/pages/sandboxes/SignInDialog';
+import type { SignInTarget } from '@/pages/sandboxes/useSignIns';
 import type { ApiNode } from '../contracts';
 import { useStepNetwork, type NetworkEditor } from './useSandboxNetwork';
 
@@ -40,24 +42,30 @@ const LOCAL_WORKER = 'local';
  * refused. With editor, a refused destination that an entry of network
  * allows has a button that adds the entry to the document of the editor,
  * or says from when the entry that the document has counts. A
- * `harness.run` step that failed in a named sandbox offers an admin the page
- * of that sandbox, whose terminal signs its CLI in. workerId is the worker
- * of the run, on whose host the sandbox is.
+ * `harness.run` step that failed because its CLI had no sign-in offers an
+ * admin the sign-in of that CLI, after which it calls retry, when given,
+ * and one that failed otherwise in a named sandbox the page of that
+ * sandbox, whose terminal signs its CLI in. workerId is the worker of the
+ * run, on whose host the sandbox is.
  */
 export function StepSandbox({
   node,
   sandbox,
   workerId,
   editor = null,
+  retry,
 }: {
   node: ApiNode;
   sandbox: NodeSandbox;
   workerId?: string;
   editor?: NetworkEditor | null;
+  retry?: () => void;
 }) {
   const { ts } = useI18n();
   const limits = sandbox.limits ?? [];
   const refused = sandbox.refused ?? [];
+  const notSignedIn = sandbox.notSignedIn ?? [];
+  const failed = isHarnessStep(node.step) && node.status === NodeStatus.Failed;
   return (
     <section
       className="space-y-1 text-xs text-muted-foreground"
@@ -98,15 +106,16 @@ export function StepSandbox({
           editor={editor}
         />
       )}
-      {sandbox.name &&
-        isHarnessStep(node.step) &&
-        node.status === NodeStatus.Failed && (
-          <SandboxSignIn
-            name={sandbox.name}
-            image={sandbox.image ?? ''}
-            workerId={workerId}
-          />
-        )}
+      {failed && notSignedIn.length > 0 && (
+        <StepSignIn clis={notSignedIn} workerId={workerId} retry={retry} />
+      )}
+      {failed && notSignedIn.length === 0 && sandbox.name && (
+        <SandboxSignIn
+          name={sandbox.name}
+          image={sandbox.image ?? ''}
+          workerId={workerId}
+        />
+      )}
     </section>
   );
 }
@@ -351,5 +360,161 @@ function WorkerSandboxLink({
         </Link>
       </Button>
     </div>
+  );
+}
+
+/**
+ * Offers a button per agent CLI of the step that had no sign-in, which
+ * signs it in for the namespace of the run on the host where the step ran:
+ * that of the node, or of the worker of a run on a worker. A run of a
+ * worker that is not connected, or that does not manage the sandboxes of
+ * its host, as one of an older release, points to the command that the
+ * error of the step names instead. Once the CLI is signed in, retry retries
+ * the step, when given and when the sign-in runs in the terminal of the UI,
+ * which sees it end.
+ */
+function StepSignIn({
+  clis,
+  workerId,
+  retry,
+}: {
+  clis: string[];
+  workerId?: string;
+  retry?: () => void;
+}) {
+  const remoteNode = useRemoteNode();
+  const namespace = useRequestNamespace();
+  const access = useShellAccess(remoteNode, namespace);
+  if (access === null) return null;
+  // Where the terminal cannot open, the dialog gives the command, whose
+  // sign-in it never sees end.
+  const retryAfter = access === 'open' ? retry : undefined;
+  if (workerId && workerId !== LOCAL_WORKER) {
+    return (
+      <WorkerSignIn
+        clis={clis}
+        worker={workerId}
+        remoteNode={remoteNode}
+        namespace={namespace}
+        retry={retryAfter}
+      />
+    );
+  }
+  return (
+    <SignInButtons
+      clis={clis}
+      remoteNode={remoteNode}
+      namespace={namespace}
+      host=""
+      retry={retryAfter}
+    />
+  );
+}
+
+/**
+ * The buttons that sign clis in on the host of the worker worker while it
+ * is connected and manages the sandboxes of its host, or else where the
+ * command to run there is. It shows nothing while it reads the hosts.
+ */
+function WorkerSignIn({
+  clis,
+  worker,
+  remoteNode,
+  namespace,
+  retry,
+}: {
+  clis: string[];
+  worker: string;
+  remoteNode: string;
+  namespace: string;
+  retry?: () => void;
+}) {
+  const { hosts, loading } = useSandboxHosts(remoteNode);
+  if (loading) return null;
+  const host = hosts.find(
+    (item) => item.connected && item.workers.includes(worker)
+  );
+  if (!host) {
+    return <WorkerSignInCommand worker={worker} />;
+  }
+  return (
+    <SignInButtons
+      clis={clis}
+      remoteNode={remoteNode}
+      namespace={namespace}
+      host={hostID(host)}
+      hostName={host.name}
+      retry={retry}
+    />
+  );
+}
+
+/**
+ * A button per CLI of clis that opens the sign-in for namespace on host.
+ * With retry, a dialog that closes signed in calls it.
+ */
+function SignInButtons({
+  clis,
+  remoteNode,
+  namespace,
+  host,
+  hostName,
+  retry,
+}: {
+  clis: string[];
+  remoteNode: string;
+  namespace: string;
+  host: string;
+  hostName?: string;
+  retry?: () => void;
+}) {
+  const { ts } = useI18n();
+  const [target, setTarget] = useState<SignInTarget | null>(null);
+  return (
+    <div className="flex flex-wrap gap-1.5 pt-1">
+      {clis.map((cli) => (
+        <Button
+          key={cli}
+          variant="outline"
+          size="xs"
+          onClick={() =>
+            setTarget({ remoteNode, host, hostName, namespace, cli })
+          }
+        >
+          <KeyRound aria-hidden="true" />
+          {!retry
+            ? ts('Sign in {cli}', { cli })
+            : clis.length === 1
+              ? ts('Sign in and retry')
+              : ts('Sign in {cli} and retry', { cli })}
+        </Button>
+      ))}
+      {target && (
+        <SignInDialog
+          target={target}
+          retry={retry ? 'onClose' : 'manual'}
+          onClose={(signedIn) => {
+            setTarget(null);
+            if (signedIn) retry?.();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Points to the command that the error of the step names, which signs its
+ * CLI in on the host of the worker worker, which the server cannot reach:
+ * only that error knows how that host names the namespace.
+ */
+function WorkerSignInCommand({ worker }: { worker: string }) {
+  return (
+    <p className="pt-1 text-sm text-muted-foreground">
+      <I18nTemplate
+        text="The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names."
+        values={{ worker: <code className="text-xs">{worker}</code> }}
+      />
+    </p>
   );
 }

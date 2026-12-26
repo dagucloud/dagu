@@ -123,10 +123,14 @@ func TestWorktreeRepository(t *testing.T) {
 // repository it names does not confirm, and the error says why.
 func TestWorktreeRepositoryRefuses(t *testing.T) {
 	folders := sandbox.NewFolders(realDir(t))
+	// The list knows a folder by its inode, which a file system can give to a
+	// new folder once the first is gone. So each folder stays until the last
+	// case ends.
+	newDir := func() string { return realDir(t) }
 	// shop is a repository with the worktree fix, which a sandbox wrote.
 	shop := func(t *testing.T) (repo, wt string) {
 		t.Helper()
-		root := realDir(t)
+		root := newDir()
 		repo, wt = filepath.Join(root, "shop", ".git"), filepath.Join(root, "fix")
 		linkWorktree(t, repo, wt, "fix", filepath.Join(repo, "worktrees", "fix"), filepath.Join(wt, ".git"))
 		shareFolder(t, folders, wt)
@@ -141,7 +145,7 @@ func TestWorktreeRepositoryRefuses(t *testing.T) {
 
 	t.Run("FolderWithoutGitdir", func(t *testing.T) {
 		_, wt := shop(t)
-		home := realDir(t)
+		home := newDir()
 		writeFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(home, "worktrees", "x")+"\n")
 
 		refused(t, wt, filepath.Join(home, "worktrees")+": no such file or directory")
@@ -164,7 +168,7 @@ func TestWorktreeRepositoryRefuses(t *testing.T) {
 	// The working directory holds a worktree of a repository elsewhere, and
 	// its .git file is a hard link of the .git file of that worktree.
 	t.Run("HardLink", func(t *testing.T) {
-		root := realDir(t)
+		root := newDir()
 		repo, dir := filepath.Join(root, "lib", ".git"), filepath.Join(root, "work")
 		nested := filepath.Join(dir, "lib")
 		linkWorktree(t, repo, nested, "lib", filepath.Join(repo, "worktrees", "lib"), filepath.Join(nested, ".git"))
@@ -195,7 +199,7 @@ func TestWorktreeRepositoryRefuses(t *testing.T) {
 	// host, home. A sandbox that got it can write both files, which must
 	// not give it home.
 	t.Run("GitdirWrittenBySandbox", func(t *testing.T) {
-		home := realDir(t)
+		home := newDir()
 		wt := filepath.Join(home, "worktrees", "x")
 		linkWorktree(t, home, wt, "x", wt, filepath.Join(wt, ".git"))
 		shareFolder(t, folders, wt)
@@ -218,7 +222,7 @@ func TestWorktreeRepositoryRefuses(t *testing.T) {
 		repo, wt := shop(t)
 		shareFolder(t, folders, repo)
 		admin := filepath.Join(repo, "worktrees", "fix")
-		elsewhere := filepath.Join(realDir(t), "fix")
+		elsewhere := filepath.Join(newDir(), "fix")
 		require.NoError(t, os.Rename(admin, elsewhere))
 		require.NoError(t, os.Symlink(elsewhere, admin))
 

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -91,18 +92,17 @@ func TestRunNotSaved(t *testing.T) {
 func TestStepDuringSave(t *testing.T) {
 	requireHost(t)
 	req := named("during-save")
-	req.Sandbox.Disk = 2 << 30
 	dir := namedDir("during-save")
 	sb := open(t, req)
-	began := watchSaves(t, dir)
-	// A large file makes the save last long enough for a step to ask.
-	mustSh(t, sb, "head -c 1048576000 /dev/urandom > /root/big && echo idle > /root/file")
+	mustSh(t, sb, "echo idle > /root/file")
+	saveHeld := holdNextSave(t, dir)
 	require.NoError(t, sb.Close())
-	eventually(t, time.Minute, began, "a save of the idle sandbox began")
+	endSave := saveHeld()
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Empty(t, lastSave(dir), "the step got the sandbox before the save ended")
 	assert.Equal(t, "idle", mustSh(t, sb, "cat /root/file"))
+	assert.Empty(t, lastSave(dir), "the step ran before the save ended")
+	endSave()
 	eventually(t, time.Minute, func() bool { return lastSave(dir) != "" }, "the save ended")
 
 	// While the step uses the sandbox, nothing saves it again, so the next
@@ -116,7 +116,7 @@ func TestStepDuringSave(t *testing.T) {
 	defer func() { _ = next.Close() }()
 	assert.Contains(t, log.String(), "The sandbox has the files that it kept")
 	assert.NotContains(t, log.String(), "discarded the kept files")
-	assert.Equal(t, "idle 1048576000", mustSh(t, next, "echo $(cat /root/file) $(stat -c %s /root/big)"))
+	assert.Equal(t, "idle", mustSh(t, next, "cat /root/file"))
 }
 
 // TestLimitDuringSave checks that a sandbox that ends at its memory limit
@@ -126,18 +126,25 @@ func TestLimitDuringSave(t *testing.T) {
 	requireHost(t)
 	req := named("limit-during-save")
 	req.Sandbox.Memory = 256 << 20
-	req.Sandbox.Disk = 3 << 30
 	dir := namedDir("limit-during-save")
 	sb := open(t, req)
-	// A large file makes the save last long enough for two steps.
-	mustSh(t, sb, "head -c 2097152000 /dev/urandom > /root/big")
+	mustSh(t, sb, "echo idle > /root/idle")
+	saveHeld := holdNextSave(t, dir)
 	require.NoError(t, sb.Close())
-	awaitCapture(t, dir)
+	endSave := saveHeld()
 	sb = open(t, req)
 	mustSh(t, sb, "echo kept > /root/file")
 	require.NoError(t, sb.Close())
-	require.Empty(t, lastSave(dir), "the save ended before the step that ends the sandbox")
 	sb = open(t, req)
+	// The step ends once the save ended, which waits for the sandbox to end.
+	go func() {
+		defer endSave()
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if len(sandboxProcesses(dir)) == 0 {
+				return
+			}
+		}
+	}()
 	// Writers that grow at once reach twice the limit before a kill, which
 	// ends the sandbox at once.
 	out, err := fillMemory(t, sb, 4, 200)
@@ -148,8 +155,8 @@ func TestLimitDuringSave(t *testing.T) {
 	req.Log = &log
 	sb = open(t, req)
 	defer func() { _ = sb.Close() }()
-	assert.Equal(t, "kept 2097152000 "+noSharedMemory,
-		mustSh(t, sb, "echo $(cat /root/file) $(stat -c %s /root/big) "+sharedMemory))
+	assert.Equal(t, "kept idle "+noSharedMemory,
+		mustSh(t, sb, "echo $(cat /root/file /root/idle) "+sharedMemory))
 	assert.NotContains(t, log.String(), "may lack changes")
 }
 
@@ -307,14 +314,67 @@ func watchSaves(t *testing.T, dir string) func() bool {
 	}
 }
 
-// awaitCapture waits until runsc began and then ended to write a save of
-// the sandbox in dir, which pauses the sandbox. Dagu then puts the save in
-// place.
-func awaitCapture(t *testing.T, dir string) {
+// holdNextSave keeps the next save of the sandbox in dir from its end. The
+// returned wait returns once runsc wrote that save, with the function that
+// lets it end. A file in the folder of the save, on which the test holds a
+// lease, does it: the owner opens each file of a save once runsc ended, and
+// the kernel lets it wait for the lease, for up to
+// /proc/sys/fs/lease-break-time. The file is there as soon as the folder
+// is, long before runsc, which the owner starts after it, wrote the save.
+func holdNextSave(t *testing.T, dir string) (wait func() (endSave func())) {
 	t.Helper()
-	writing := func() bool { return len(processes(filepath.Join(dir, "sandbox"), "fscheckpoint")) > 0 }
-	eventually(t, time.Minute, writing, "runsc writes a save")
-	eventually(t, time.Minute, func() bool { return !writing() }, "runsc wrote the save")
+	saves := filepath.Join(dir, "sandbox", "saves")
+	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
+	require.NoError(t, err)
+	events := os.NewFile(uintptr(fd), "inotify")
+	t.Cleanup(func() { _ = events.Close() })
+	_, err = unix.InotifyAddWatch(fd, saves, unix.IN_CREATE)
+	require.NoError(t, err)
+	var held *os.File
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		held, err = holdSave(events, saves)
+		done <- err
+	}()
+	return func() func() {
+		t.Helper()
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-time.After(time.Minute):
+			t.Fatal("no save of the sandbox began")
+		}
+		endSave := sync.OnceFunc(func() { _ = held.Close() })
+		t.Cleanup(endSave)
+		// The kernel tells the holder of a lease what an open waits for.
+		eventually(t, time.Minute, func() bool {
+			lease, err := unix.FcntlInt(held.Fd(), unix.F_GETLEASE, 0)
+			require.NoError(t, err)
+			return lease != unix.F_WRLCK
+		}, "runsc wrote the save")
+		return endSave
+	}
+}
+
+// holdSave waits for the first folder that events, an inotify that watches
+// the folder saves, tells of, and returns a file in it with a lease.
+func holdSave(events *os.File, saves string) (*os.File, error) {
+	buf := make([]byte, unix.SizeofInotifyEvent+unix.NAME_MAX+1)
+	if _, err := events.Read(buf); err != nil {
+		return nil, err
+	}
+	var e unix.InotifyEvent
+	if err := binary.Read(bytes.NewReader(buf), binary.NativeEndian, &e); err != nil {
+		return nil, err
+	}
+	name := buf[unix.SizeofInotifyEvent:][:e.Len]
+	f, err := os.Create(filepath.Join(saves, string(bytes.TrimRight(name, "\x00")), "held-by-test"))
+	if err != nil {
+		return nil, err
+	}
+	_, err = unix.FcntlInt(f.Fd(), unix.F_SETLEASE, unix.F_WRLCK)
+	return f, err
 }
 
 // lastSave returns the folder of the last save of the sandbox in dir, or

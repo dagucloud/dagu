@@ -715,14 +715,24 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	// The owner of the sandbox can take long to answer, and a stop takes
 	// the lock, so the command in the sandbox is made before it.
 	var boxed *guest.Cmd
+	var signIn sandboxstep.SignIn
 	if e.sandbox != nil {
 		access := at.access()
 		for _, path := range e.promptFiles() {
 			access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
 		}
+		env := at.environ(e.sandbox.Env())
+		if at.conn == nil {
+			if signIn, err = e.sandbox.SignIn(at.cfg.cli); err != nil {
+				e.exitCode = 1
+				return nil, fmt.Errorf("harness: %w", err)
+			}
+			env = append(env, signIn.Env...)
+			access.Shares = append(access.Shares, signIn.Shares...)
+		}
 		cli := sandboxCLI{
-			args: append([]string{program}, args...), env: at.environ(e.sandbox.Env()), stdin: stdin,
-			dir: e.workDir, access: access, stderr: tw,
+			args: append([]string{program}, args...), env: env, stdin: stdin,
+			dir: e.workDir, access: access, links: signIn.Links, stderr: tw,
 		}
 		if boxed, err = e.sandboxCommand(ctx, at.files, cli, turn); err != nil {
 			e.exitCode = 1
@@ -789,30 +799,23 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		return out, conn.failed(err, reason)
 	}
 	if err != nil && e.sandbox != nil {
-		return out, e.signInHint(cfg, err)
+		return out, e.signInHint(cfg, signIn, err)
 	}
 	return out, err
 }
 
 // signInHint adds to err, the failure of an attempt in the sandbox of the
-// step, how to sign its CLI in, when the CLI said that it has no sign-in
-// and no key. The shell opens on the host of the sandbox, which is that of
-// the worker of a run on a worker.
-func (e *harnessExecutor) signInHint(cfg providerConfig, err error) error {
+// step, how to give its CLI a sign-in or a key, when the CLI said that it
+// has neither. signIn is what the attempt got of the sign-in that Dagu
+// keeps.
+func (e *harnessExecutor) signInHint(cfg providerConfig, signIn sandboxstep.SignIn, err error) error {
 	if cfg.cli == nil || cfg.cli.Sandbox == nil || cfg.cli.Sandbox.NotSignedIn == "" || !strings.Contains(err.Error(), cfg.cli.Sandbox.NotSignedIn) {
 		return err
 	}
-	name, key := cfg.binaryName(), cfg.cli.Sandbox.KeyEnv
-	var where string
-	if worker := e.sandbox.Worker(); worker != "" {
-		where = " on the host of the worker " + worker
+	if hint := e.sandbox.NotSignedIn(cfg.cli, cfg.binaryName(), signIn); hint != "" {
+		return fmt.Errorf("%w\n%s", err, hint)
 	}
-	if shell := e.sandbox.SignInCommand(name); shell != "" {
-		return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: sign it in with %q%s, or give the step its API key in %s, in env or secrets",
-			err, name, shell, where, key)
-	}
-	return fmt.Errorf("%w\n%s has no sign-in and no key in the sandbox: give the step its API key in %s, in env or secrets, or name the sandbox and sign %s in with \"dagu sandbox shell NAME -- %s\"%s",
-		err, name, key, name, name, where)
+	return err
 }
 
 // hostStart returns the start of the CLI of attempt at on the host, with
@@ -884,6 +887,8 @@ type sandboxCLI struct {
 	// folders of the attempt from before the command is made, so not the
 	// private one of the conversation.
 	access owner.Access
+	// links are the symbolic links that the command sees in the sandbox.
+	links  []guest.Link
 	stderr io.Writer
 }
 
@@ -907,6 +912,7 @@ func (e *harnessExecutor) sandboxCommand(ctx context.Context, files *attemptFile
 		return nil, fmt.Errorf("%s: %w", e.errorPrefix(), err)
 	}
 	cmd.Env = env
+	cmd.Links = cli.links
 	cmd.Stderr = cli.stderr
 	if cli.stdin != nil {
 		cmd.Stdin = bytes.NewReader(cli.stdin)

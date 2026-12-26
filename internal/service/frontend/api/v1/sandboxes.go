@@ -8,15 +8,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
@@ -29,16 +33,23 @@ import (
 type SandboxHost interface {
 	// List returns the sandboxes of every namespace.
 	List(ctx context.Context) ([]owner.Info, error)
-	// Stop stops a sandbox and keeps its files. It returns an error that
-	// wraps owner.ErrInUse or owner.ErrNotFound when it cannot.
-	Stop(ctx context.Context, ns owner.Namespace, name string) error
-	// Delete deletes a sandbox and its files. It returns an error that
-	// wraps owner.ErrInUse or owner.ErrNotFound when it cannot.
-	Delete(ctx context.Context, ns owner.Namespace, name string) error
+	// Stop stops a sandbox and keeps its files. It returns once the
+	// sandbox agreed, with the Ending of the stop, which goes on whatever
+	// ctx does, or an error that wraps owner.ErrInUse or owner.ErrNotFound
+	// when it cannot.
+	Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
+	// Delete deletes a sandbox and its files, as Stop stops it.
+	Delete(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
 	// Check returns nil when the host can run a sandbox, a
 	// *sandbox.HostError that says what it lacks, or another error when
 	// the check failed.
 	Check(ctx context.Context) error
+	// SignIns returns, for each agent CLI that a person can sign in,
+	// whether it has a sign-in for ns.
+	SignIns(ctx context.Context, ns owner.Namespace) ([]owner.SignIn, error)
+	// SignOut deletes the sign-in of the agent CLI cli for ns. It returns
+	// an error that wraps owner.ErrNotFound when there is none.
+	SignOut(ctx context.Context, ns owner.Namespace, cli string) error
 }
 
 // ServerSandboxHost manages the named sandboxes of the host that the server
@@ -48,6 +59,9 @@ type ServerSandboxHost interface {
 	// ID returns the ID of the folder of the sandboxes of the host, which
 	// every process that shares the folder reports.
 	ID() (string, error)
+	// Unsupported returns an error when Dagu never starts a sandbox on this
+	// host, whatever the host adds, and nil otherwise.
+	Unsupported() error
 }
 
 // sandboxesPath is the first segment of the paths of the sandbox endpoints.
@@ -361,15 +375,22 @@ func toSandbox(info owner.Info) api.Sandbox {
 	s := api.Sandbox{
 		Namespace: info.Namespace.Name,
 		Name:      info.Name,
-		State:     api.SandboxStateStopped,
 		Image:     info.Image,
 		Digest:    info.Digest.String(),
 		Size:      info.Size,
 		Kept:      info.Kept,
 		Uses:      make([]api.SandboxUse, 0, len(info.Uses)),
 	}
-	if info.State == owner.StateRunning {
+	switch info.State {
+	case owner.StateRunning:
 		s.State = api.SandboxStateRunning
+	case owner.StateStopping:
+		s.State = api.SandboxStateStopping
+	case owner.StateStopped:
+		s.State = api.SandboxStateStopped
+	}
+	if info.Unsaved != "" {
+		s.Unsaved = &info.Unsaved
 	}
 	if !info.LastUsed.IsZero() {
 		s.LastUsed = &info.LastUsed
@@ -422,6 +443,12 @@ func (a *API) CheckSandboxHost(ctx context.Context, request api.CheckSandboxHost
 	return api.CheckSandboxHost200JSONResponse(check), nil
 }
 
+// sandboxEndWait bounds how long a stop or a deletion waits for the end of
+// the sandbox, the wait for its agreement included, below the time limits
+// of browsers, of this server, and of common reverse proxies. The save of
+// a stop can take minutes, and goes on.
+const sandboxEndWait = 10 * time.Second
+
 // StopSandbox stops a sandbox and keeps its files.
 func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObject) (api.StopSandboxResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
@@ -438,11 +465,14 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	err = host.Stop(ctx, ns, request.Name)
-	if err := a.auditSandboxAction(ctx, "sandbox_stop", request.Name, request.Params.Host, worker, err); err != nil {
+	ended, err := a.endSandbox(ctx, "sandbox_stop", host.Stop, ns, request.Name, request.Params.Host, worker)
+	switch {
+	case err != nil:
 		return nil, err
+	case ended:
+		return api.StopSandbox204Response{}, nil
 	}
-	return api.StopSandbox204Response{}, nil
+	return api.StopSandbox202Response{}, nil
 }
 
 // DeleteSandbox deletes a sandbox and its files.
@@ -458,24 +488,78 @@ func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxReques
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	err = host.Delete(ctx, ns, request.Name)
-	if err := a.auditSandboxAction(ctx, "sandbox_delete", request.Name, request.Params.Host, worker, err); err != nil {
+	ended, err := a.endSandbox(ctx, "sandbox_delete", host.Delete, ns, request.Name, request.Params.Host, worker)
+	switch {
+	case err != nil:
 		return nil, err
+	case ended:
+		return api.DeleteSandbox204Response{}, nil
 	}
-	return api.DeleteSandbox204Response{}, nil
+	return api.DeleteSandbox202Response{}, nil
+}
+
+// endSandbox runs end, a stop or a deletion of the sandbox name of ns, and
+// audits it as action once the sandbox agreed, also when the caller left.
+// It reports whether the sandbox ended within a.sandboxEndWait. Past it, or
+// when the worker lost the answer of the end, the end goes on, and the log
+// of the host of the sandbox gets the error of an end that fails: that of
+// the server for a sandbox of its host, and that of the worker otherwise.
+func (a *API) endSandbox(ctx context.Context, action string, end func(context.Context, owner.Namespace, string) (owner.Ending, error), ns owner.Namespace, name string, host *string, worker string) (bool, error) {
+	endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.sandboxEndWait)
+	defer cancel()
+	ending, err := end(endCtx, ns, name)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return false, &Error{
+			HTTPStatus: http.StatusGatewayTimeout,
+			Code:       api.ErrorCodeTimeout,
+			Message:    fmt.Sprintf("the sandbox %s did not answer within %s", name, a.sandboxEndWait),
+		}
+	}
+	if err := a.auditSandboxAction(ctx, action, name, host, worker, err); err != nil {
+		return false, err
+	}
+	switch err := ending.Wait(endCtx); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, context.DeadlineExceeded) && worker == "":
+		go logSandboxEnd(context.WithoutCancel(ctx), action, ns, name, ending)
+		return false, nil
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, ErrSandboxAnswerLost):
+		// The worker logs each end of a sandbox of its host that fails.
+		return false, nil
+	default:
+		return false, sandboxError(name, err)
+	}
+}
+
+// logSandboxEnd waits for ending, the end of the sandbox name of ns that
+// action began and that no caller waits for, and logs its error. It
+// returns with the end, which comes whatever the server does.
+func logSandboxEnd(ctx context.Context, action string, ns owner.Namespace, name string, ending owner.Ending) {
+	if err := ending.Wait(ctx); err != nil {
+		logger.Error(ctx, "A stop or a deletion of a sandbox failed after its caller stopped waiting",
+			tag.Operation(action), slog.String("namespace", ns.Name), tag.Name(name), tag.Error(err))
+	}
 }
 
 // auditSandboxAction audits action on the sandbox called name, which err
-// ended, and returns the API error of err. The audit log has an action
-// that was done, and one whose answer the worker lost as of an unknown
-// outcome, since the worker may have done it. Its entry names the host and
-// the worker of a sandbox of a worker.
+// ended, and returns the API error of err, as auditHostAction does.
 func (a *API) auditSandboxAction(ctx context.Context, action, name string, host *string, worker string, err error) error {
+	return a.auditHostAction(ctx, action, map[string]any{"sandbox": name}, host, worker, err,
+		func(err error) error { return sandboxError(name, err) })
+}
+
+// auditHostAction audits action on the sandboxes of a host with details,
+// which err ended, and returns the API error that apiError gives for err.
+// The audit log has an action that was done, and one whose answer the
+// worker lost as of an unknown outcome, since the worker may have done it.
+// Its entry names the host and the worker of an action on the host of a
+// worker.
+func (a *API) auditHostAction(ctx context.Context, action string, details map[string]any, host *string, worker string, err error, apiError func(error) error) error {
 	lost := errors.Is(err, ErrSandboxAnswerLost)
 	if err != nil && !lost {
-		return sandboxError(name, err)
+		return apiError(err)
 	}
-	details := map[string]any{"sandbox": name}
 	if worker != "" {
 		details["host"] = *host
 		details["worker"] = worker
@@ -486,7 +570,7 @@ func (a *API) auditSandboxAction(ctx context.Context, action, name string, host 
 	// A caller that left once the worker had the action is audited too.
 	a.logAudit(context.WithoutCancel(ctx), audit.CategorySandbox, action, details)
 	if lost {
-		return sandboxError(name, err)
+		return apiError(err)
 	}
 	return nil
 }

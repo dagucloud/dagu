@@ -34,7 +34,9 @@ import (
 // shellHost is a host whose sandboxes open with a box that runs a fake
 // shell: it echoes its input, and exits at the input "exit".
 type shellHost struct {
-	opened chan string // "namespace/name image" of each OpenShell
+	// opened has "namespace/name image" of each OpenShell, and "sign-in
+	// namespace/cli" of each OpenSignIn.
+	opened chan string
 	box    *shellBox
 }
 
@@ -44,12 +46,27 @@ func (h *shellHost) OpenShell(_ context.Context, ns namespace.Namespace, name, i
 	return h.box, nil
 }
 
-func (h *shellHost) ID() (string, error)                                   { return "host", nil }
-func (h *shellHost) List(context.Context) ([]owner.Info, error)            { return nil, nil }
-func (h *shellHost) Stop(context.Context, owner.Namespace, string) error   { return nil }
-func (h *shellHost) Delete(context.Context, owner.Namespace, string) error { return nil }
-func (h *shellHost) Check(context.Context) error                           { return nil }
-func (h *shellHost) Unsupported() error                                    { return nil }
+func (h *shellHost) OpenSignIn(_ context.Context, ns namespace.Namespace, cli string, _ io.Writer) (terminalpkg.Sandbox, error) {
+	h.opened <- "sign-in " + ns.Name + "/" + cli
+	return h.box, nil
+}
+
+func (h *shellHost) ID() (string, error)                        { return "host", nil }
+func (h *shellHost) List(context.Context) ([]owner.Info, error) { return nil, nil }
+func (h *shellHost) Stop(context.Context, owner.Namespace, string) (owner.Ending, error) {
+	return nil, owner.ErrNotFound
+}
+func (h *shellHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
+	return nil, owner.ErrNotFound
+}
+func (h *shellHost) Check(context.Context) error { return nil }
+func (h *shellHost) Unsupported() error          { return nil }
+
+func (h *shellHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
+	return nil, nil
+}
+
+func (h *shellHost) SignOut(context.Context, owner.Namespace, string) error { return nil }
 
 type shellBox struct {
 	started chan wire.Start
@@ -157,6 +174,39 @@ func TestTerminal_SandboxShell(t *testing.T) {
 	receive(t, host.box.closed)
 }
 
+// A session that names an agent CLI runs its sign-in in a sandbox of its
+// own, which ends with the session. The audit log records the session and
+// the CLI.
+func TestTerminal_SandboxSignIn(t *testing.T) {
+	host := &shellHost{opened: make(chan string, 1), box: newShellBox()}
+	server, token := setupSandboxTerminalServer(t, host,
+		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
+		test.WithServerOptions(frontend.WithLicenseManager(license.NewTestManager(license.FeatureAudit))))
+
+	conn := mustDialTerminalWith(t, server, url.Values{"token": {token}, "signIn": {"claude"}})
+	sendResize(t, conn, wire.TerminalSize{Rows: 24, Cols: 80})
+	assert.Equal(t, "sign-in default/claude", receive(t, host.opened))
+	receive(t, host.box.started)
+	sendInput(t, conn, "secret-code\r")
+	sendInput(t, conn, "exit\r")
+	output, errorMessages := readTerminalUntilClose(t, conn)
+	assert.Contains(t, output, "secret-code\r")
+	assert.Empty(t, errorMessages)
+	receive(t, host.box.closed)
+
+	var logs api.AuditLogsResponse
+	server.Client().Get("/api/v1/audit?category=terminal").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
+	var actions []string
+	for _, entry := range logs.Entries {
+		actions = append(actions, entry.Action)
+		if entry.Action == "connection_start" {
+			require.NotNil(t, entry.Details)
+			assert.Contains(t, *entry.Details, `"sign_in":"claude"`)
+		}
+	}
+	assert.Contains(t, actions, "connection_start")
+}
+
 // receive returns the next value of ch, and fails the test when none comes
 // in time.
 func receive[T any](t *testing.T, ch <-chan T) T {
@@ -186,7 +236,8 @@ func (h *openingHost) OpenShell(ctx context.Context, ns namespace.Namespace, nam
 }
 
 // A client that leaves while its sandbox opens ends the open, and frees its
-// session at once.
+// session at once. Input that it sends meanwhile, which no shell reads, does
+// not hold the session up.
 func TestTerminal_SandboxOpenEndsWithClient(t *testing.T) {
 	host := &openingHost{shellHost: &shellHost{opened: make(chan string, 1)}, ended: make(chan struct{})}
 	server, token := setupSandboxTerminalServer(t, host)
@@ -197,40 +248,12 @@ func TestTerminal_SandboxOpenEndsWithClient(t *testing.T) {
 	}
 	require.NoError(t, err)
 	receive(t, host.opened)
-	require.NoError(t, conn.CloseNow())
-
-	receive(t, host.ended)
-	waitForTerminalSlot(t, server, token)
-}
-
-// Input that a client sends while its sandbox opens reaches no shell, so the
-// audit log records no command for it.
-func TestTerminal_SandboxInputBeforeShell(t *testing.T) {
-	host := &openingHost{shellHost: &shellHost{opened: make(chan string, 1)}, ended: make(chan struct{})}
-	server, token := setupSandboxTerminalServer(t, host,
-		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
-		test.WithServerOptions(frontend.WithLicenseManager(license.NewTestManager(license.FeatureAudit))))
-
-	conn, resp, err := dialTerminalWith(server, url.Values{"token": {token}, "sandbox": {"dev"}})
-	if resp != nil && resp.Body != nil {
-		_ = resp.Body.Close()
-	}
-	require.NoError(t, err)
-	receive(t, host.opened)
-	sendInput(t, conn, "rm -rf /data\r")
+	sendInput(t, conn, "ls\r")
 	// The session reads the input before it sees the client leave.
 	require.NoError(t, conn.CloseNow())
+
 	receive(t, host.ended)
 	waitForTerminalSlot(t, server, token)
-
-	var logs api.AuditLogsResponse
-	server.Client().Get("/api/v1/audit?category=terminal").WithBearerToken(token).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
-	var actions []string
-	for _, entry := range logs.Entries {
-		actions = append(actions, entry.Action)
-	}
-	assert.Contains(t, actions, "connection_start")
-	assert.NotContains(t, actions, "command")
 }
 
 // refusedDialStatus returns the status with which the server refuses a
@@ -298,6 +321,7 @@ func TestTerminal_SandboxNeedsDAGPermissions(t *testing.T) {
 				test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Permissions[off] = false }))
 
 			assert.Equal(t, http.StatusForbidden, refusedDialStatus(t, server, url.Values{"token": {token}, "sandbox": {"dev"}}))
+			assert.Equal(t, http.StatusForbidden, refusedDialStatus(t, server, url.Values{"token": {token}, "signIn": {"claude"}}))
 			assert.Empty(t, host.opened)
 			require.NoError(t, mustDialTerminalWith(t, server, url.Values{"token": {token}}).CloseNow())
 		})
@@ -345,12 +369,16 @@ func TestTerminal_SandboxNeedsBuiltinAuth(t *testing.T) {
 	}
 }
 
-// A session that asks for a sandbox without a name gets no shell, and none
-// of the host instead.
+// A session that asks for a sandbox without a name, for both a named
+// sandbox and a sign-in, or for a sign-in in another image than the default
+// one gets no shell, and none of the host instead.
 func TestTerminal_SandboxWithoutName(t *testing.T) {
 	server, token := setupSandboxTerminalServer(t, &shellHost{})
 
 	assert.Equal(t, http.StatusBadRequest, refusedDialStatus(t, server, url.Values{"token": {token}, "sandbox": {""}}))
+	assert.Equal(t, http.StatusBadRequest, refusedDialStatus(t, server, url.Values{"token": {token}, "signIn": {""}}))
+	assert.Equal(t, http.StatusBadRequest, refusedDialStatus(t, server, url.Values{"token": {token}, "sandbox": {"dev"}, "signIn": {"claude"}}))
+	assert.Equal(t, http.StatusBadRequest, refusedDialStatus(t, server, url.Values{"token": {token}, "signIn": {"claude"}, "image": {"alpine"}}))
 }
 
 func sendResize(t *testing.T, conn *websocket.Conn, size wire.TerminalSize) {

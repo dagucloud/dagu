@@ -454,9 +454,23 @@ type noSandboxHost struct{}
 func (noSandboxHost) OpenShell(context.Context, namespace.Namespace, string, string, io.Writer) (terminal.Sandbox, error) {
 	return nil, errors.New("no sandbox opens in this test")
 }
-func (noSandboxHost) ID() (string, error)                                   { return "host", nil }
-func (noSandboxHost) List(context.Context) ([]owner.Info, error)            { return nil, nil }
-func (noSandboxHost) Stop(context.Context, owner.Namespace, string) error   { return nil }
-func (noSandboxHost) Delete(context.Context, owner.Namespace, string) error { return nil }
-func (noSandboxHost) Check(context.Context) error                           { return nil }
-func (noSandboxHost) Unsupported() error                                    { return nil }
+func (noSandboxHost) ID() (string, error)                        { return "host", nil }
+func (noSandboxHost) List(context.Context) ([]owner.Info, error) { return nil, nil }
+func (noSandboxHost) Stop(context.Context, owner.Namespace, string) (owner.Ending, error) {
+	return nil, owner.ErrNotFound
+}
+func (noSandboxHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
+	return nil, owner.ErrNotFound
+}
+func (noSandboxHost) Check(context.Context) error { return nil }
+func (noSandboxHost) Unsupported() error          { return nil }
+
+func (noSandboxHost) OpenSignIn(context.Context, namespace.Namespace, string, io.Writer) (terminal.Sandbox, error) {
+	return nil, errors.New("no sandbox opens in this test")
+}
+
+func (noSandboxHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
+	return nil, nil
+}
+
+func (noSandboxHost) SignOut(context.Context, owner.Namespace, string) error { return nil }

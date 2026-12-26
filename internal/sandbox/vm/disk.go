@@ -35,11 +35,15 @@ type disk struct {
 }
 
 // prepareDisk returns the disk of the sandbox in dir, size bytes large: that
-// of an earlier start, once no VM has it, which grows when size is larger
-// and which init then grows the file system of, or else a new one. A disk
-// of an earlier start whose superblock is damaged is deleted for a new one.
-// A disk does not shrink.
+// of an earlier start, once no VM has it, or a larger clone of it when size
+// is larger, which init then grows the file system of, or else a new one. A
+// disk of an earlier start whose superblock is damaged is deleted for a new
+// one. A disk does not shrink.
 func prepareDisk(ctx context.Context, dir string, size int64) (disk, error) {
+	// One that a start left, as when its owner was killed.
+	if err := os.Remove(filepath.Join(dir, grownDiskFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return disk{}, err
+	}
 	path := filepath.Join(dir, diskFile)
 	f, err := os.OpenFile(path, os.O_RDWR, 0) //nolint:gosec // in the folder of the sandbox
 	if errors.Is(err, fs.ErrNotExist) {
@@ -76,11 +80,27 @@ func prepareDisk(ctx context.Context, dir string, size int64) (disk, error) {
 		return disk{}, fmt.Errorf("the kept files of the sandbox, which stay for a later start, are on a disk of %s, and the disk of a sandbox on a Mac does not shrink to %s",
 			sandbox.FormatSize(info.Size()), sandbox.FormatSize(size))
 	case info.Size() < size:
-		if err := f.Truncate(size); err != nil {
-			return disk{}, fmt.Errorf("give the disk of the sandbox %s: %w", sandbox.FormatSize(size), err)
-		}
+		return growDisk(dir, path, size)
 	}
 	return disk{path: path, kept: true}, nil
+}
+
+// growDisk returns a clone of the disk at path in dir, size bytes large.
+// The clone takes no space until the VM writes to it: APFS shares the
+// blocks of both files until then.
+func growDisk(dir, path string, size int64) (disk, error) {
+	grown := filepath.Join(dir, grownDiskFile)
+	if err := unix.Clonefile(path, grown, unix.CLONE_NOFOLLOW); err != nil {
+		if errors.Is(err, unix.ENOTSUP) {
+			return disk{}, fmt.Errorf("the disk of the sandbox grows on a clone of it, which the volume of %s does not make, as APFS does: %w", dir, err)
+		}
+		return disk{}, fmt.Errorf("clone the disk of the sandbox to grow it: %w", err)
+	}
+	if err := os.Truncate(grown, size); err != nil {
+		err = fmt.Errorf("give the disk of the sandbox %s: %w", sandbox.FormatSize(size), err)
+		return disk{}, errors.Join(err, os.Remove(grown))
+	}
+	return disk{path: grown, kept: true}, nil
 }
 
 // newDisk makes a new disk of size bytes in dir, which stays sparse until

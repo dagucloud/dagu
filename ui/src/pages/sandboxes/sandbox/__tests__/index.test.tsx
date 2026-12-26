@@ -140,13 +140,16 @@ const HOSTS: SandboxHost[] = [
 
 // The hosts of the server and of the worker gpu-1, whose host has the
 // sandboxes of read, or fails its read and its check with the error read.
-// The host of the server has none.
+// The host of the server has none. Neither host has sign-ins.
 function answerWorker(read: Sandbox[] | { code: string; message: string }) {
   const mutate = vi.fn();
   useQueryMock.mockImplementation(
     (path: string, request?: { params?: { query?: { host?: string } } }) => {
       if (path === '/sandboxes/hosts') {
         return { data: { hosts: HOSTS }, mutate };
+      }
+      if (path === '/sandboxes/sign-ins') {
+        return { data: { signIns: [] }, mutate };
       }
       const onWorker = request?.params?.query?.host === 'gpu';
       if (path === '/sandboxes/check') {
@@ -160,7 +163,7 @@ function answerWorker(read: Sandbox[] | { code: string; message: string }) {
         : { error: read, mutate };
     }
   );
-  const DELETE = vi.fn().mockResolvedValue({});
+  const DELETE = vi.fn().mockResolvedValue({ response: { status: 204 } });
   useClientMock.mockReturnValue({ GET: vi.fn(), POST: vi.fn(), DELETE });
   return { mutate, DELETE };
 }
@@ -196,7 +199,8 @@ function namespacesAnswer(
 // stops and deletes them. A change of them shows once a page reads them
 // again with mutate, or puts what it read with mutate. With node, only
 // that node lists them. The client also answers the namespaces of each
-// node, for the tree of the app, and check is the check of the host.
+// node, for the tree of the app, and check is the check of the host, which
+// has no sign-ins.
 function answer(
   sandboxes: Sandbox[],
   {
@@ -216,13 +220,19 @@ function answer(
         ? server.sandboxes
         : [],
   });
-  const mutate = vi.fn(async (data?: { sandboxes: Sandbox[] }) => {
+  type List = { sandboxes: Sandbox[] };
+  // As SWR, mutate takes the data, or a function of the current data.
+  const mutate = vi.fn(async (update?: List | ((data: List) => List)) => {
+    const data = typeof update === 'function' ? update(read()) : update;
     if (data) server.sandboxes = data.sandboxes;
     for (const rerender of server.rerenders) rerender();
     return read();
   });
   useQueryMock.mockImplementation((path: string, request?: NodeRequest) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
+    if (path === '/sandboxes/sign-ins') {
+      return { data: { signIns: [] }, mutate: vi.fn() };
+    }
     if (path !== '/sandboxes') {
       return { data: check, mutate: vi.fn() };
     }
@@ -586,7 +596,7 @@ describe('SandboxPage', () => {
     const server = answer([
       sandbox('dev', { state: SandboxState.running, kept: true }),
     ]);
-    server.client.POST.mockResolvedValue({});
+    server.client.POST.mockResolvedValue({ response: { status: 204 } });
     const sockets = recordSockets();
     renderPage('/sandboxes/dev');
 
@@ -621,7 +631,9 @@ describe('SandboxPage', () => {
   });
 
   it('returns to the list after the deletion', async () => {
-    answer([sandbox('dev')]).client.DELETE.mockResolvedValue({});
+    answer([sandbox('dev')]).client.DELETE.mockResolvedValue({
+      response: { status: 204 },
+    });
     renderPage('/sandboxes/dev');
 
     await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
@@ -632,6 +644,37 @@ describe('SandboxPage', () => {
     );
 
     expect(await screen.findByText('Sandboxes list')).toBeVisible();
+  });
+
+  // A deletion that the sandbox agreed to goes on while it stops, and the
+  // list shows it stopping until it is gone.
+  it('shows that the sandbox stops, and leaves it in the list while its deletion goes on', async () => {
+    const server = answer([sandbox('dev', { state: SandboxState.stopping })]);
+    server.client.DELETE.mockResolvedValue({ response: { status: 202 } });
+    renderPage('/sandboxes/dev');
+
+    expect(screen.getByText('Stopping')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await userEvent.click(
+      within(
+        screen.getByRole('dialog', { name: 'Delete sandbox dev' })
+      ).getByRole('button', { name: 'Delete' })
+    );
+
+    expect(await screen.findByText('Sandboxes list')).toBeVisible();
+    expect(server.mutate).toHaveBeenCalledWith();
+  });
+
+  it('says why the kept files of the sandbox may lack changes', () => {
+    const reason = 'the sandbox ended before Dagu saved them';
+    answer([sandbox('dev', { unsaved: reason })]);
+    renderPage('/sandboxes/dev');
+
+    const note = screen.getByRole('region', {
+      name: 'Its kept files may lack changes that steps made',
+    });
+    expect(within(note).getByText(reason)).toBeVisible();
   });
 
   // A link from elsewhere never makes a sandbox without a click.

@@ -35,9 +35,8 @@ func TestUnattendedOptions(t *testing.T) {
 	require.Equal(t, options, (*Sandbox)(nil).UnattendedOptions(options))
 }
 
-// An option of the step that can decide what claude or codex may do without
-// asking keeps out the option that turns asking off, which would win over
-// it.
+// An option of the step that can decide what a CLI may do without asking
+// keeps out the option that turns asking off, which would win over it.
 func TestSandboxPermission(t *testing.T) {
 	for _, tc := range []struct {
 		cli, option string
@@ -49,6 +48,8 @@ func TestSandboxPermission(t *testing.T) {
 		{"claude", "settings", `{"permissions":{"defaultMode":"plan"}}`},
 		{"codex", "config", `sandbox_mode="read-only"`},
 		{"codex", "profile", "review"},
+		{"deepseek", "permission-mode", "workspace-write"},
+		{"deepseek", "patch", "review.yml"},
 	} {
 		cli, ok := Lookup(tc.cli)
 		require.True(t, ok, tc.cli)
@@ -57,10 +58,13 @@ func TestSandboxPermission(t *testing.T) {
 		args := map[string]any{"args": []string{"--" + tc.option + "=x"}}
 		require.Equal(t, args, cli.Sandbox.UnattendedOptions(args), "%s --%s in args", tc.cli, tc.option)
 	}
-	for name, option := range map[string]string{"claude": "dangerously-skip-permissions", "codex": "dangerously-bypass-approvals-and-sandbox"} {
+	for name, want := range map[string]map[string]any{
+		"claude":   {"model": "m", "dangerously-skip-permissions": true},
+		"codex":    {"model": "m", "dangerously-bypass-approvals-and-sandbox": true},
+		"deepseek": {"model": "m", "permission-mode": "danger-full-access"},
+	} {
 		cli, _ := Lookup(name)
-		added, _ := cli.Sandbox.UnattendedOptions(map[string]any{"model": "m"})[option].(bool)
-		require.True(t, added, name)
+		require.Equal(t, want, cli.Sandbox.UnattendedOptions(map[string]any{"model": "m"}), name)
 	}
 }
 

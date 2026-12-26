@@ -99,23 +99,6 @@ func TestTouch(t *testing.T) {
 	assert.ErrorIs(t, s.Touch(img.Digest), fs.ErrNotExist)
 }
 
-// Find returns the image that Get returned for a reference, without a
-// pull, and fs.ErrNotExist for a reference that Get would pull.
-func TestFind(t *testing.T) {
-	reg := newTestRegistry(t)
-	reg.push("a", "1", testImage{layers: []testLayer{layerOf(file("a", "a"))}})
-	s, _ := openStore(t, 1<<30)
-	_, err := s.Find(reg.ref("a:1"))
-	require.ErrorIs(t, err, fs.ErrNotExist)
-
-	img := get(t, s, reg.ref("a:1"))
-	found, err := s.Find(reg.ref("a:1"))
-	require.NoError(t, err)
-	assert.Equal(t, img.Digest, found.Digest)
-	_, err = s.Find(reg.ref("a:2"))
-	assert.ErrorIs(t, err, fs.ErrNotExist)
-}
-
 // The file of an image has an absolute path, which runsc needs, also in a
 // store opened by a relative path.
 func TestRelativeDir(t *testing.T) {
@@ -195,14 +178,16 @@ func TestGetConcurrent(t *testing.T) {
 		s, err := Open(dir, 1<<30)
 		require.NoError(t, err)
 		wg.Go(func() {
-			img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{OnPull: func(p Pull) {
+			img, endTurn, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{OnPull: func(p Pull) {
 				if p.Waits {
 					waits.Add(1)
 				} else {
 					pulls.Add(1)
 				}
 			}})
-			assert.NoError(t, err)
+			if assert.NoError(t, err) {
+				assert.NoError(t, endTurn())
+			}
 			images[i] = img
 		})
 	}
@@ -256,12 +241,11 @@ func TestGetLayersAtOnce(t *testing.T) {
 		return false
 	})
 	s, _ := openStore(t, 1<<30)
-	transport := registryTransport().(*http.Transport).Clone()
-	transport.TLSClientConfig.RootCAs = reg.server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
-	s.transport = transport
+	s.transport = reg.server.Client().Transport.(*http.Transport)
 
-	img, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	img, endTurn, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 	require.NoError(t, err)
+	require.NoError(t, endTurn())
 	assert.Equal(t, desc.Digest, img.Digest)
 }
 
@@ -291,7 +275,7 @@ func TestGetLayerFails(t *testing.T) {
 	})
 	s, dir := openStore(t, 1<<30)
 
-	_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
+	_, _, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
 	require.ErrorContains(t, err, "layer 3 ("+pushed[2].Digest.String()+")")
 	for _, name := range []string{imagesDir, locksDir, tmpDir} {
 		entries, err := os.ReadDir(filepath.Join(dir, name))
@@ -300,9 +284,10 @@ func TestGetLayerFails(t *testing.T) {
 	}
 }
 
-// While a pull runs, another process can list the store, which removes what
-// ended pulls left behind but not the work of this one, and a deletion of the
-// image waits for the pull to finish.
+// While a pull downloads, another process can list the store, which leaves
+// the work of the pull alone, and delete images without a wait for the
+// download: a deletion of the image that it downloads does nothing, as the
+// store does not have it yet.
 func TestRunningPull(t *testing.T) {
 	reg := newTestRegistry(t)
 	desc := reg.push("app", "1", testImage{layers: []testLayer{layerOf(file("f", string(randomBytes(t, 100000))))}})
@@ -329,15 +314,11 @@ func TestRunningPull(t *testing.T) {
 		}
 	})
 	s, dir := openStore(t, 1<<30)
-	pulled := make(chan error, 1)
-	go func() {
-		_, err := s.Get(context.Background(), reg.ref("app:1"), PullOptions{})
-		pulled <- err
-	}()
+	pulled := startGet(context.Background(), s, reg.ref("app:1"), PullOptions{})
 	select {
 	case <-held:
-	case err := <-pulled:
-		t.Fatalf("the pull ended before its download: %v", err)
+	case got := <-pulled:
+		t.Fatalf("the pull ended before its download: %v", got.err)
 	}
 
 	other, err := Open(dir, 1<<30)
@@ -345,17 +326,131 @@ func TestRunningPull(t *testing.T) {
 	images, err := other.List()
 	require.NoError(t, err)
 	assert.Empty(t, images)
-	deleted := make(chan error, 1)
-	go func() { deleted <- other.Delete(context.Background(), desc.Digest) }()
-	// A Delete that did not wait would return well within this time.
-	assert.Never(t, func() bool { return len(deleted) > 0 }, 3*lockPoll, lockPoll/10, "Delete returns during the pull")
+	assert.DirExists(t, filepath.Join(dir, tmpDir, pullLock))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	require.NoError(t, other.Delete(ctx, desc.Digest))
 
 	close(release)
-	require.NoError(t, <-pulled)
-	require.NoError(t, <-deleted)
+	got := await(t, pulled)
+	require.NoError(t, got.err)
+	require.NoError(t, got.endTurn())
 	images, err = other.List()
 	require.NoError(t, err)
-	assert.Empty(t, images, "the deletion follows the pull")
+	assert.Len(t, images, 1)
+}
+
+// Stores that share a directory, as processes do, download one image at a
+// time. A Get of another image waits for its turn and says so. The turn of
+// the Get before it lasts after that Get returned, until its caller ends
+// it; the Room of the next Get then runs and counts the image before it. A
+// Get of an image that the store has, also by another reference, needs no
+// turn.
+func TestDownloadTurn(t *testing.T) {
+	reg := newTestRegistry(t)
+	b := reg.push("b", "1", testImage{layers: []testLayer{layerOf(file("b", "b"))}})
+	c := reg.push("c", "1", testImage{layers: []testLayer{layerOf(file("c", "c"))}})
+	reg.addManifest("c", "copy", ocispec.MediaTypeImageManifest, reg.manifestBody(c))
+	s, dir := openStore(t, 1<<30)
+	get(t, s, reg.ref("c:1"))
+	a, release, pulledA := holdTurn(t, reg, dir)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	copied, endTurn, err := s.Get(ctx, reg.ref("c:copy"), PullOptions{})
+	require.NoError(t, err)
+	require.NoError(t, endTurn())
+	assert.Equal(t, c.Digest, copied.Digest)
+	waits, roomed := make(chan Pull, 1), make(chan struct{})
+	var counted []Image
+	pulledB := startGet(context.Background(), s, reg.ref("b:1"), PullOptions{
+		OnPull: func(p Pull) {
+			if p.Waits {
+				waits <- p
+			}
+		},
+		Room: func(context.Context) (err error) {
+			close(roomed)
+			counted, err = s.List()
+			return err
+		},
+	})
+	assert.Equal(t, b.Digest, await(t, waits).Digest)
+	layerB := reg.layers(b)[0].Digest.String()
+	assert.Zero(t, reg.count(layerB), "downloads while the Get waits")
+
+	release()
+	gotA := await(t, pulledA)
+	require.NoError(t, gotA.err)
+	// A Get that waits checks the turn every lockPoll.
+	assert.Never(t, func() bool {
+		select {
+		case <-roomed:
+			return true
+		default:
+			return false
+		}
+	}, 3*lockPoll, lockPoll/10, "the next download begins before the turn ends")
+	require.NoError(t, gotA.endTurn())
+	gotB := await(t, pulledB)
+	require.NoError(t, gotB.err)
+	require.NoError(t, gotB.endTurn())
+	var stored []digest.Digest
+	for _, img := range counted {
+		stored = append(stored, img.Digest)
+	}
+	assert.ElementsMatch(t, []digest.Digest{a, c.Digest}, stored)
+	assert.Equal(t, 1, reg.count(layerB))
+}
+
+// A Get that waits for its turn ends as soon as its context does, and
+// downloads nothing.
+func TestDownloadTurnCancel(t *testing.T) {
+	reg := newTestRegistry(t)
+	b := reg.push("b", "1", testImage{layers: []testLayer{layerOf(file("b", "b"))}})
+	s, dir := openStore(t, 1<<30)
+	_, release, pulledA := holdTurn(t, reg, dir)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pulledB := startGet(ctx, s, reg.ref("b:1"), PullOptions{OnPull: func(p Pull) {
+		if p.Waits {
+			cancel()
+		}
+	}})
+	require.ErrorIs(t, await(t, pulledB).err, context.Canceled)
+	assert.Zero(t, reg.count(reg.layers(b)[0].Digest.String()))
+
+	release()
+	gotA := await(t, pulledA)
+	require.NoError(t, gotA.err)
+	require.NoError(t, gotA.endTurn())
+}
+
+// holdTurn starts a Get of a new image of reg into a store in dir, whose
+// layer reg holds back until release, so that the Get holds the turn to
+// download at least until then. It returns the digest of the image, and
+// pulled, which tells how the Get ended.
+func holdTurn(t *testing.T, reg *testRegistry, dir string) (d digest.Digest, release func(), pulled <-chan gotten) {
+	t.Helper()
+	desc := reg.push("held", "1", testImage{layers: []testLayer{layerOf(file("a", "a"))}})
+	layer := reg.layers(desc)[0].Digest.String()
+	held, released := make(chan struct{}), make(chan struct{})
+	reg.setIntercept(func(_ http.ResponseWriter, r *http.Request) bool {
+		if strings.HasSuffix(r.URL.Path, layer) {
+			close(held)
+			<-released
+		}
+		return false
+	})
+	release = sync.OnceFunc(func() { close(released) })
+	// Runs before the registry's cleanup, which waits for the held download.
+	t.Cleanup(release)
+	s, err := Open(dir, 1<<30)
+	require.NoError(t, err)
+	pulled = startGet(context.Background(), s, reg.ref("held:1"), PullOptions{})
+	await(t, held)
+	return desc.Digest, release, pulled
 }
 
 // One holder at a time holds a lock, also while each holder removes the lock
@@ -396,7 +491,7 @@ func TestGetCancelled(t *testing.T) {
 	reg.setIntercept(stallLayer(reg.layers(desc)[0].Digest, cancel))
 	s, dir := openStore(t, 1<<30)
 
-	_, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
+	_, _, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
 	require.ErrorIs(t, err, context.Canceled)
 	images, err := s.List()
 	require.NoError(t, err)
@@ -412,11 +507,7 @@ func TestCancelUnpack(t *testing.T) {
 	s, dir := openStore(t, 1<<30)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := s.Get(ctx, reg.ref("app:1"), PullOptions{})
-		done <- err
-	}()
+	done := startGet(ctx, s, reg.ref("app:1"), PullOptions{})
 
 	// The pull makes the file of the image once it has downloaded the
 	// layers, and the layer takes seconds to unpack.
@@ -425,7 +516,7 @@ func TestCancelUnpack(t *testing.T) {
 		return err == nil && len(found) > 0
 	}, 10*time.Second, time.Millisecond)
 	cancel()
-	require.ErrorIs(t, <-done, context.Canceled)
+	require.ErrorIs(t, (<-done).err, context.Canceled)
 	assert.Zero(t, storedBytes(t, dir))
 }
 
@@ -483,14 +574,14 @@ func slowLayer() testLayer {
 	return layerOf(entries...)
 }
 
-// A pull whose process is killed leaves no image, and the store removes
-// what it left behind.
+// A pull whose process is killed leaves no image, frees the turn to
+// download, and the store removes what it left behind.
 func TestGetKilled(t *testing.T) {
 	if dir := os.Getenv("DAGU_TEST_IMAGE_STORE"); dir != "" {
 		ref := os.Getenv("DAGU_TEST_IMAGE_REF")
 		s, err := Open(dir, 1<<30)
 		require.NoError(t, err)
-		_, err = s.Get(context.Background(), ref, PullOptions{})
+		_, _, err = s.Get(context.Background(), ref, PullOptions{})
 		t.Fatalf("the pull ended: %v", err)
 	}
 

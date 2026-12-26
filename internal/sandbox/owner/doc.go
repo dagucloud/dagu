@@ -20,6 +20,13 @@
 // its owner, the step that starts it next hears that its files may lack
 // changes.
 //
+// The pull of an image, a start, a save, and a stop can take minutes. The
+// owner runs them outside its loop, one at a time, and answers meanwhile:
+// a step or a shell that asks while the sandbox stops hears why it waits,
+// and one that gives up is gone at once. A start records its settings only
+// once the sandbox runs with them, so settings that do not start leave the
+// sandbox as it was.
+//
 //	process of a step                 owner                       sandbox
 //	Open     -- lease ------------->  queue, settings, start  ->  init
 //	Command  -- session ----------->  shares, relay          <->  command
@@ -59,8 +66,10 @@
 // sandbox writes in its folder whether the sandbox runs and which steps use
 // it, which List trusts only while the owner holds its lock. Stop and
 // Delete ask the owner, which refuses while a step or a shell uses the
-// sandbox or waits for it, and otherwise ends; Delete removes the folder
-// of a sandbox without an owner itself, through trash/. OpenShell is Open
+// sandbox or waits for it, and otherwise agrees, and ends. They return once
+// it agreed, with an Ending that tells when the save or the deletion ended,
+// which goes on whatever the caller does. Delete removes the folder of a
+// sandbox without an owner itself, through trash/. OpenShell is Open
 // for a shell of a person: it takes the sandbox with the settings that it
 // has, but the deny list of the host, and marks it kept.
 //
@@ -68,6 +77,11 @@
 //	cmd, err := sb.Shell(ctx, tools, vars, args...)
 //	err = cmd.Run()
 //	err = sb.Close()
+//
+// SignInDir, SignIns, SignOut, and DeleteSignIns keep, for each namespace,
+// the folders that hold the credentials with which people signed agent
+// CLIs in. Package sandboxstep gives such a credential to the commands of a
+// CLI alone.
 //
 // # Tests
 //

@@ -621,26 +621,36 @@ enum SandboxSignal {
 message SandboxCall {
   string id = 1;         // The same on each coordinator that holds the call
   string worker_id = 2;  // The worker that answers
+  // The ID of the host of the sandboxes. Workers of two hosts can have the
+  // same ID, and only one that reports this host gets the call.
+  string host_id = 3;
 }
 
 // SandboxAction is what the server asks of the sandboxes of a worker.
 message SandboxAction {
   SandboxOperation operation = 1;
-  // The namespace and the name of the sandbox, for stop, delete, and shell.
+  // The namespace of the sandbox, for stop, delete, and shell, or of the
+  // sign-ins; and the name of the sandbox, for stop, delete, and shell.
   SandboxNamespace namespace = 2;
   string name = 3;
   string image = 4;      // The image of a sandbox that a shell makes; empty for the default
+  string cli = 5;        // The agent CLI of a sign-in or a sign-out
 }
 
 enum SandboxOperation {
   SANDBOX_OPERATION_UNSPECIFIED = 0;
   SANDBOX_OPERATION_LIST = 1;    // Answered with list
   SANDBOX_OPERATION_CHECK = 2;   // Answered with check
-  SANDBOX_OPERATION_STOP = 3;    // Answered with done
-  SANDBOX_OPERATION_DELETE = 4;  // Answered with done
+  SANDBOX_OPERATION_STOP = 3;    // Answered with stopping, then done
+  SANDBOX_OPERATION_DELETE = 4;  // Answered with stopping, then done
   // Opens the sandbox, makes it when there is none, and runs a shell in it
   // until it exits or the call ends.
   SANDBOX_OPERATION_SHELL = 5;
+  SANDBOX_OPERATION_SIGN_INS = 6;  // Answered with sign_ins
+  // Opens a sandbox of its own and runs the sign-in of the CLI in it, as
+  // shell runs a shell, and deletes it once the call ends.
+  SANDBOX_OPERATION_SIGN_IN = 7;
+  SANDBOX_OPERATION_SIGN_OUT = 8;  // Answered with done
 }
 
 // SandboxNamespace is the namespace of a named sandbox, by the ID with
@@ -664,7 +674,8 @@ message SandboxTerminalSize {
 }
 
 // SandboxReply is a message of a worker to the server about the named
-// sandboxes of its host. An error, done, list, check, and exit end a call.
+// sandboxes of its host. An error, done, list, check, exit, and sign_ins end
+// a call.
 message SandboxReply {
   oneof kind {
     SandboxJoin join = 1;       // The first message: the worker took the call
@@ -678,7 +689,22 @@ message SandboxReply {
     bytes output = 9;           // Output of the shell
     uint32 credit = 10;         // Bytes of input that the server may send more
     SandboxExit exit = 11;      // The shell exited
+    SandboxSignIns sign_ins = 12;
+    // The owner agreed to a stop or a deletion, which goes on whatever the
+    // call does
+    SandboxDone stopping = 13;
   }
+}
+
+// SandboxSignIns tells, for each agent CLI that a person can sign in,
+// whether it has a sign-in for the namespace of the action.
+message SandboxSignIns {
+  repeated SandboxSignIn sign_ins = 1;
+}
+
+message SandboxSignIn {
+  string cli = 1;
+  bool signed_in = 2;
 }
 
 message SandboxJoin {
@@ -697,7 +723,9 @@ message SandboxError {
 enum SandboxErrorKind {
   SANDBOX_ERROR_KIND_UNSPECIFIED = 0;
   SANDBOX_ERROR_KIND_IN_USE = 1;     // A step or a shell uses the sandbox, or waits for it
-  SANDBOX_ERROR_KIND_NOT_FOUND = 2;  // The namespace has no sandbox of the name
+  // The namespace has no sandbox of the name, or the CLI no sign-in, or no
+  // agent CLI of the name signs in
+  SANDBOX_ERROR_KIND_NOT_FOUND = 2;
 }
 
 message SandboxList {
@@ -708,13 +736,23 @@ message SandboxList {
 message SandboxInfo {
   SandboxNamespace namespace = 1;
   string name = 2;
-  bool running = 3;
+  SandboxState state = 3;
   string image = 4;
   string digest = 5;
   int64 size = 6;       // Bytes, as measured last; 0 before the first measure
   int64 last_used = 7;  // Unix milliseconds; 0 before the first use
   bool kept = 8;        // A person opened a shell in it
   repeated SandboxUse uses = 9;
+  // Why the kept files of a stopped sandbox may lack changes of steps, or
+  // empty
+  string unsaved = 10;
+}
+
+enum SandboxState {
+  SANDBOX_STATE_UNSPECIFIED = 0;
+  SANDBOX_STATE_RUNNING = 1;
+  SANDBOX_STATE_STOPPING = 2;  // It saves its files and stops
+  SANDBOX_STATE_STOPPED = 3;
 }
 
 // SandboxUse is a step that uses a sandbox now.

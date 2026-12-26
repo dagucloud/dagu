@@ -3,13 +3,16 @@
 
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { components } from '@/api/v1/schema';
+import { SandboxState, type components } from '@/api/v1/schema';
 import { useNamespaces } from '@/contexts/NamespaceContext';
+import { useQuery } from '@/hooks/api';
+import { usePageVisible } from '@/hooks/usePageVisible';
 import {
   DELETED_NAMESPACE_PARAM,
   HOST_NAMESPACE_PARAM,
   namespaceLink,
 } from '@/lib/namespace';
+import type { WORKER_HOST_READ } from './hosts';
 
 type Sandbox = components['schemas']['Sandbox'];
 
@@ -83,6 +86,49 @@ export function sandboxesQuery(
   host: string
 ): { remoteNode: string; host?: string } {
   return host ? { remoteNode, host } : { remoteNode };
+}
+
+// How often a list of sandboxes is read again while one of them stops: a
+// stop saves the files of the sandbox first, which can take minutes.
+const STOPPING_READ_MS = 5000;
+
+/**
+ * Reads the sandboxes as useQuery does with init and config, and again
+ * every few seconds while one of them stops and the tab is visible, until
+ * none does. A read that fails keeps the last list, and the next read
+ * follows as after one that succeeded.
+ */
+export function useSandboxes(
+  init: { params: { query: { remoteNode: string; host?: string } } } | null,
+  config?: typeof WORKER_HOST_READ
+) {
+  const list = useQuery('/sandboxes', init, config);
+  const visible = usePageVisible();
+  const stopping =
+    list.data?.sandboxes.some(
+      (sandbox) => sandbox.state === SandboxState.stopping
+    ) ?? false;
+  const { mutate } = list;
+  // Not the refreshInterval of SWR, which reads nothing more once a read
+  // failed until another read succeeds.
+  React.useEffect(() => {
+    if (!stopping || !visible) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let live = true;
+    const next = () => {
+      timer = setTimeout(() => {
+        void mutate().then(() => {
+          if (live) next();
+        });
+      }, STOPPING_READ_MS);
+    };
+    next();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [stopping, visible, mutate]);
+  return list;
 }
 
 /**

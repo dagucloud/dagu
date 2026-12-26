@@ -55,7 +55,8 @@ func TestWorkerShellEarlyReplies(t *testing.T) {
 // A call to the sandboxes of a worker that fails, before the worker took it
 // or after, names the worker but not the cause: the sandbox pages show the
 // error to anyone who sees a namespace, and the cause can name the address
-// of a coordinator.
+// of a coordinator. A stop whose call breaks after the sandbox agreed has an
+// end whose answer is lost.
 func TestWorkerSandboxCallFailures(t *testing.T) {
 	t.Parallel()
 	refused := status.Error(codes.Unavailable, `connection error: desc = "transport: Error while dialing: dial tcp 10.0.0.7:50055: connect: connection refused"`)
@@ -66,7 +67,17 @@ func TestWorkerSandboxCallFailures(t *testing.T) {
 	assert.EqualError(t, err, "the server could not call the worker gpu-1")
 
 	lost := &workerSandboxHost{coordinator: callingCoordinator{stream: &callStream{err: refused}}, worker: "gpu-1"}
-	err = lost.Stop(t.Context(), owner.Namespace{Name: "default"}, "dev")
+	_, err = lost.Stop(t.Context(), owner.Namespace{Name: "default"}, "dev")
+	require.ErrorIs(t, err, apiv1.ErrSandboxAnswerLost)
+	assert.EqualError(t, err, "lost the answer of the worker gpu-1")
+
+	agreed := &workerSandboxHost{coordinator: callingCoordinator{stream: &callStream{
+		replies: []*coordinatorv1.SandboxReply{{Kind: &coordinatorv1.SandboxReply_Stopping{Stopping: &coordinatorv1.SandboxDone{}}}},
+		err:     refused,
+	}}, worker: "gpu-1"}
+	ending, err := agreed.Stop(t.Context(), owner.Namespace{Name: "default"}, "dev")
+	require.NoError(t, err)
+	err = ending.Wait(t.Context())
 	require.ErrorIs(t, err, apiv1.ErrSandboxAnswerLost)
 	assert.EqualError(t, err, "lost the answer of the worker gpu-1")
 }

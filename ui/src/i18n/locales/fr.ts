@@ -903,7 +903,6 @@ export const baseFrench = {
   'Hide events': 'Masquer les événements',
   History: 'Historique',
   'Connection: {id}': 'Connexion\u00a0: {id}',
-  'Command: {command}': 'Commande\u00a0: {command}',
   'N/A': 'N/D',
   '{key}: {count} item': '{key}\u00a0: {count} élément',
   '{key}: {count} items': '{key}\u00a0: éléments ({count})',
@@ -2036,6 +2035,15 @@ export const baseFrench = {
     'Ce routeur n’a pas pu choisir les étapes suivantes. Son statut ne peut donc pas être défini manuellement pendant l’exécution.',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'Ce serveur utilise une ancienne version de Dagu : l’étape pourra être relancée une fois l’exécution terminée.',
+  'The outputs of this step could not be loaded.':
+    'Impossible de charger les sorties de cette étape.',
+  'Success publishes these values. They are stored as plain text.':
+    '« Réussi » publie ces valeurs. Elles sont enregistrées en clair.',
+  'Read by {readers}': 'Lu par {readers}',
+  'Read by {readers}. No value yet.':
+    'Lu par {readers}. Pas encore de valeur.',
+  'The stored value is kept': 'La valeur enregistrée est conservée',
+  'workflow outputs': 'sorties du workflow',
   'The steps that this failure blocked run after it.':
     'Les étapes bloquées par cet échec s’exécutent ensuite.',
   'This retry is no longer available. Close this dialog and check the run.':

@@ -65,6 +65,10 @@ func (s openedSandboxes) OpenShell(context.Context, namespace.Namespace, string,
 	return s.box, nil
 }
 
+func (s openedSandboxes) OpenSignIn(context.Context, namespace.Namespace, string, io.Writer) (Sandbox, error) {
+	return s.box, nil
+}
+
 // unreadBox runs a shell that reads no input: its init grants no input
 // credit, and ends the shell at a signal.
 type unreadBox struct {
