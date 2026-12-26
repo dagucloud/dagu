@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
@@ -24,9 +25,10 @@ import (
 )
 
 // sandboxHostStub has the sandboxes called names, of which busy is in use,
-// and slow agrees to a stop or a deletion that never ends, and records the
-// stops and deletions. One that stalls lists nothing until its caller gives
-// up. The MCP tools have no sign-ins, so it has no methods of them.
+// and slow agrees to a stop or a deletion that ends a minute later, and
+// records the stops and deletions. One that stalls lists nothing until its
+// caller gives up. The MCP tools have no sign-ins, so it has no methods of
+// them.
 type sandboxHostStub struct {
 	frontendapi.SandboxHost
 	names   []string
@@ -69,18 +71,24 @@ func (h *sandboxHostStub) act(action, name string) (owner.Ending, error) {
 		return nil, fmt.Errorf("%w: a step of etl runs in it", owner.ErrInUse)
 	}
 	h.actions = append(h.actions, action+" "+name)
-	return endingStub{endless: name == "slow"}, nil
+	end := time.Now()
+	if name == "slow" {
+		// Past the wait of the API.
+		end = end.Add(time.Minute)
+	}
+	return endingStub{at: end}, nil
 }
 
-// endingStub is an end that comes at once unless it is endless.
-type endingStub struct{ endless bool }
+// endingStub is an end that comes at at.
+type endingStub struct{ at time.Time }
 
 func (e endingStub) Wait(ctx context.Context) error {
-	if !e.endless {
+	select {
+	case <-time.After(time.Until(e.at)):
 		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	<-ctx.Done()
-	return ctx.Err()
 }
 
 func (h *sandboxHostStub) Check(context.Context) error {
@@ -240,6 +248,8 @@ func TestSandboxActionsGoOn(t *testing.T) {
 			require.False(t, result.IsError)
 			assert.Equal(t, false, structuredMap(t, result)["ended"], action)
 		}
+		// The ends come a minute later, and the server waits for them.
+		time.Sleep(time.Minute)
 	})
 }
 

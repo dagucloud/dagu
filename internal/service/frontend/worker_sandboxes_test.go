@@ -6,6 +6,7 @@ package frontend_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
+	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
@@ -59,9 +61,9 @@ func TestWorkerSandboxes(t *testing.T) {
 		{Namespace: owner.Namespace{Name: "default"}, Name: "busy", State: owner.StateStopped, Image: "ubuntu", Digest: "sha256:def"},
 	}
 	host := newWorkerHost(listed...)
-	startWorker(t, coord, "gpu-1@101", host)
-	startWorker(t, coord, "gpu-1@100", host)
-	startWorker(t, coord, "cpu-1", nil)
+	startWorker(t, coord, "gpu-1@101", host, nil)
+	startWorker(t, coord, "gpu-1@100", host, nil)
+	startWorker(t, coord, "cpu-1", nil, nil)
 	workers := frontend.WorkerSandboxesForTest(coord.client(t))
 	ctx := t.Context()
 
@@ -96,7 +98,7 @@ func TestWorkerSandboxes(t *testing.T) {
 	moment, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 	require.ErrorIs(t, ending.Wait(moment), context.DeadlineExceeded)
-	host.slow <- errors.New("the sandbox stopped, but Dagu could not save its files")
+	host.slow.end(errors.New("the sandbox stopped, but Dagu could not save its files"))
 	require.EqualError(t, ending.Wait(ctx), "the sandbox stopped, but Dagu could not save its files")
 
 	payments := owner.Namespace{ID: "ns-1", Name: "payments"}
@@ -135,6 +137,46 @@ func TestWorkerSandboxes(t *testing.T) {
 	require.ErrorIs(t, err, apiv1.ErrSandboxCallFailed)
 }
 
+// A deletion goes on once the server no longer waits for its end, and the
+// worker logs the error of an end that fails, which no caller hears then.
+func TestWorkerSandboxEndAfterServerLeft(t *testing.T) {
+	t.Parallel()
+	coord := startCoordinator(t)
+	host := newWorkerHost()
+	var log logBuffer
+	startWorker(t, coord, "gpu-1", host, &log)
+	workers := frontend.WorkerSandboxesForTest(coord.client(t))
+	ctx := t.Context()
+	require.Eventually(t, func() bool {
+		hosts, err := workers.Hosts(ctx)
+		return err == nil && len(hosts) == 1
+	}, 10*time.Second, 50*time.Millisecond)
+	sandboxes, _, err := workers.Host(ctx, "host-a")
+	require.NoError(t, err)
+
+	callCtx, leave := context.WithCancel(ctx)
+	ending, err := sandboxes.Delete(callCtx, owner.Namespace{Name: "default"}, "slow")
+	require.NoError(t, err)
+	leave()
+	require.ErrorIs(t, ending.Wait(ctx), context.Canceled)
+	host.slow.end(errors.New("remove the files of the deleted sandbox: permission denied"))
+
+	type entry struct{ Level, Msg, Operation, Namespace, Name, Err string }
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var failed []entry
+		for line := range strings.Lines(log.String()) {
+			var e entry
+			if json.Unmarshal([]byte(line), &e) == nil && e.Level == "ERROR" {
+				failed = append(failed, e)
+			}
+		}
+		assert.Equal(c, []entry{{
+			Level: "ERROR", Msg: "A stop or a deletion of a sandbox failed", Operation: "delete", Namespace: "default", Name: "slow",
+			Err: "remove the files of the deleted sandbox: permission denied",
+		}}, failed)
+	}, 5*time.Second, 20*time.Millisecond)
+}
+
 // A terminal runs its shell in a sandbox of the host of a worker as in one
 // of the server: the notes of the open, the input, the output, the size of
 // the terminal, and the end of the shell pass, and the worker closes the
@@ -144,7 +186,7 @@ func TestWorkerSandboxShell(t *testing.T) {
 	t.Parallel()
 	coord := startCoordinator(t)
 	host := newWorkerHost()
-	stopWorker := startWorker(t, coord, "gpu-1", host)
+	stopWorker := startWorker(t, coord, "gpu-1", host, nil)
 	workers := frontend.WorkerSandboxesForTest(coord.client(t))
 	ctx := t.Context()
 	require.Eventually(t, func() bool {
@@ -237,6 +279,24 @@ func TestWorkerSandboxShell(t *testing.T) {
 	})
 }
 
+// logBuffer is a log that a worker writes while the test reads it.
+type logBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
 // testCoordinator is a coordinator that serves on a port of the loopback.
 type testCoordinator struct {
 	members []serviceregistry.HostInfo
@@ -298,8 +358,8 @@ func (staticRegistry) UpdateStatus(context.Context, serviceregistry.ServiceName,
 
 // startWorker starts a worker of coord with the ID id, and returns what
 // stops it. A worker with host manages the sandboxes of host, whose folder
-// has the ID host-a.
-func startWorker(t *testing.T, coord *testCoordinator, id string, host worker.SandboxHost) (stop func()) {
+// has the ID host-a. A worker with log logs to it, in JSON.
+func startWorker(t *testing.T, coord *testCoordinator, id string, host worker.SandboxHost, log io.Writer) (stop func()) {
 	t.Helper()
 	w := worker.NewWorker(id, 1, coord.client(t), map[string]string{}, &config.Config{}, nil)
 	w.SetHandler(idleHandler{})
@@ -307,7 +367,11 @@ func startWorker(t *testing.T, coord *testCoordinator, id string, host worker.Sa
 		w.SetSandboxCheck(func() error { return nil })
 		w.SetSandboxHost("host-a", id, host)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx := context.Background()
+	if log != nil {
+		ctx = logger.WithLogger(ctx, logger.NewLogger(logger.WithWriter(log), logger.WithFormat("json"), logger.WithQuiet()))
+	}
+	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() { done <- w.Start(ctx) }()
 	stop = sync.OnceFunc(func() {
@@ -327,14 +391,14 @@ func (idleHandler) Handle(context.Context, *coordinatorv1.Task) error {
 }
 
 // workerHost is the folder of the sandboxes of the host of a worker. Its
-// sandbox busy is in use, the end of a stop or a deletion of its sandbox
-// slow comes with what slow gets, claude has a sign-in and codex none, and
-// its shells and sign-ins run in box.
+// sandbox busy is in use, a stop or a deletion of its sandbox slow ends
+// with slow, claude has a sign-in and codex none, and its shells and
+// sign-ins run in box.
 type workerHost struct {
 	sandboxes []owner.Info
 	opened    chan owner.Namespace
 	box       *echoBox
-	slow      heldEnding
+	slow      *heldEnding
 
 	mu sync.Mutex
 	// actions has "stop namespace@ID/name", "delete namespace@ID/name", or
@@ -343,7 +407,7 @@ type workerHost struct {
 }
 
 func newWorkerHost(sandboxes ...owner.Info) *workerHost {
-	return &workerHost{sandboxes: sandboxes, opened: make(chan owner.Namespace, 1), box: newEchoBox(), slow: make(heldEnding)}
+	return &workerHost{sandboxes: sandboxes, opened: make(chan owner.Namespace, 1), box: newEchoBox(), slow: newHeldEnding()}
 }
 
 func (h *workerHost) List(context.Context) ([]owner.Info, error) {
@@ -371,20 +435,31 @@ func (h *workerHost) act(action string, ns owner.Namespace, name string) (owner.
 	if name == "slow" {
 		return h.slow, nil
 	}
-	return heldEnding(nil), nil
+	ended := newHeldEnding()
+	ended.end(nil)
+	return ended, nil
 }
 
-// heldEnding is an end that comes with the error that it gets, or at once
-// when it is nil.
-type heldEnding chan error
+// heldEnding is an end of a sandbox that comes once end is called.
+type heldEnding struct {
+	done chan struct{}
+	err  error
+}
 
-func (e heldEnding) Wait(ctx context.Context) error {
-	if e == nil {
-		return nil
-	}
+func newHeldEnding() *heldEnding {
+	return &heldEnding{done: make(chan struct{})}
+}
+
+// end ends it with err.
+func (e *heldEnding) end(err error) {
+	e.err = err
+	close(e.done)
+}
+
+func (e *heldEnding) Wait(ctx context.Context) error {
 	select {
-	case err := <-e:
-		return err
+	case <-e.done:
+		return e.err
 	case <-ctx.Done():
 		return ctx.Err()
 	}

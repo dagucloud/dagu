@@ -38,12 +38,13 @@ import (
 
 // fakeSandboxHost is a host with the sandboxes of sandboxes, of which the
 // one called busy is in use, and the one called slow agrees to a stop or a
-// deletion that never ends. Like a file system that ignores case, as on
+// deletion that ends with slow. Like a file system that ignores case, as on
 // macOS, a stop or a deletion finds a sandbox by any spelling of its name.
 // Its agent CLIs are claude and codex, which have a sign-in for
 // the namespaces that signedIn gives, by the key of namespaceKey.
 type fakeSandboxHost struct {
 	sandboxes []owner.Info
+	slow      *heldEnding
 
 	mu sync.Mutex
 	// actions has "stop namespace/name", "delete namespace/name", or "sign
@@ -54,7 +55,7 @@ type fakeSandboxHost struct {
 }
 
 func newFakeSandboxHost(sandboxes ...owner.Info) *fakeSandboxHost {
-	return &fakeSandboxHost{sandboxes: sandboxes}
+	return &fakeSandboxHost{sandboxes: sandboxes, slow: newHeldEnding()}
 }
 
 // serverHostID is the ID of the folder of the sandboxes of the server.
@@ -86,19 +87,37 @@ func (h *fakeSandboxHost) act(action string, ns owner.Namespace, name string) (o
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.actions = append(h.actions, action+" "+namespaceKey(ns)+"/"+name)
-	return fakeEnding{endless: name == "slow"}, nil
+	if name == "slow" {
+		return h.slow, nil
+	}
+	ended := newHeldEnding()
+	ended.end(nil)
+	return ended, nil
 }
 
-// fakeEnding is the end of a sandbox of fakeSandboxHost, which comes at
-// once unless it is endless.
-type fakeEnding struct{ endless bool }
+// heldEnding is an end of a sandbox that comes once end is called.
+type heldEnding struct {
+	done chan struct{}
+	err  error
+}
 
-func (e fakeEnding) Wait(ctx context.Context) error {
-	if !e.endless {
-		return nil
+func newHeldEnding() *heldEnding {
+	return &heldEnding{done: make(chan struct{})}
+}
+
+// end ends it with err.
+func (e *heldEnding) end(err error) {
+	e.err = err
+	close(e.done)
+}
+
+func (e *heldEnding) Wait(ctx context.Context) error {
+	select {
+	case <-e.done:
+		return e.err
+	case <-ctx.Done():
+		return ctx.Err()
 	}
-	<-ctx.Done()
-	return ctx.Err()
 }
 
 // namespaceKey names ns as actions of fakeSandboxHost do.
@@ -235,6 +254,7 @@ func TestSandboxes_Actions(t *testing.T) {
 	server.Client().Delete("/api/v1/sandboxes/default/dev").WithBearerToken(admin).ExpectStatus(http.StatusNoContent).Send(t)
 	server.Client().Post("/api/v1/sandboxes/default/slow/stop", nil).WithBearerToken(operator).ExpectStatus(http.StatusAccepted).Send(t)
 	server.Client().Delete("/api/v1/sandboxes/default/slow").WithBearerToken(admin).ExpectStatus(http.StatusAccepted).Send(t)
+	host.slow.end(nil)
 	// Every sandbox is in the default namespace while namespaces are off.
 	server.Client().Delete("/api/v1/sandboxes/payments/dev").WithBearerToken(admin).ExpectStatus(http.StatusNotFound).Send(t)
 	server.Config.Server.Permissions[config.PermissionRunDAGs] = false
@@ -254,6 +274,31 @@ func TestSandboxes_Actions(t *testing.T) {
 		audited = append(audited, entry.Action+" "+details.Sandbox)
 	}
 	assert.ElementsMatch(t, []string{"sandbox_stop dev", "sandbox_delete dev", "sandbox_stop slow", "sandbox_delete slow"}, audited)
+}
+
+// A deletion goes on after its answer 202, and the log of the server has
+// the error of an end that fails then, which no caller hears.
+func TestSandboxes_EndAfterAnswer(t *testing.T) {
+	t.Parallel()
+	host := newFakeSandboxHost(owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "slow", State: owner.StateStopped})
+	server := setupBuiltinAuthServerWith(t, test.WithCaptureLoggingOutput(),
+		test.WithServerOptions(frontend.WithSandboxHost(host), frontend.WithAPIOption(localapi.WithSandboxEndWaitForTest(50*time.Millisecond))))
+	admin := getAdminToken(t, server)
+
+	server.Client().Delete("/api/v1/sandboxes/default/slow").WithBearerToken(admin).ExpectStatus(http.StatusAccepted).Send(t)
+	host.slow.end(errors.New("remove the files of the deleted sandbox: permission denied"))
+
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		var failed []string
+		for line := range strings.Lines(server.LoggingOutput.String()) {
+			if strings.Contains(line, "level=ERROR") {
+				failed = append(failed, line)
+			}
+		}
+		if assert.Len(c, failed, 1) {
+			assert.Contains(c, failed[0], `msg="A stop or a deletion of a sandbox failed after its caller stopped waiting" operation=sandbox_delete namespace=default name=slow err="remove the files of the deleted sandbox: permission denied"`)
+		}
+	}, 5*time.Second, 20*time.Millisecond)
 }
 
 // heldHost is a host whose sandboxes agree to a stop once release closes,
