@@ -83,6 +83,45 @@ func (r *Runner) answerDecision(ctx context.Context, plan *Plan, node *Node, cmd
 	return nil
 }
 
+// answerResult gives the failed node the result of cmd, answers cmd, and lets the steps
+// that the failure blocked go on from the result.
+func (r *Runner) answerResult(ctx context.Context, plan *Plan, node *Node, cmd dagrun.Command, progressCh chan ProgressUpdate, enqueue func(*Node)) error {
+	previous, next := node.State(), node.NodeData()
+	if cmd.Result.Outputs != nil {
+		if err := next.SupplyOutputs(cmd.Result.Outputs); err != nil {
+			// The sender checks the outputs before.
+			logger.Info(ctx, "Result of the step not set", tag.Step(node.Name()), tag.Error(err))
+			return r.saveAnswer(ctx, cmd, dagrun.RefusedUnsupported, "")
+		}
+	}
+	next.State.Status = cmd.Result.Status
+	plan.setState(node, next.State)
+	if err := r.saveAnswer(ctx, cmd, "", ""); err != nil {
+		plan.setState(node, previous)
+		return err
+	}
+	r.mu.Lock()
+	plan.mu.Lock()
+	if r.canceled == 0 && !plan.cancelRequested {
+		plan.reopenAfter(ctx, node, false)
+	}
+	r.countEnd(previous.Status, -1)
+	r.countEnd(next.State.Status, 1)
+	r.forgetNodeError(node)
+	plan.mu.Unlock()
+	r.mu.Unlock()
+	r.processCompletedNode(ctx, plan, node, enqueue)
+	reportProgress(ctx, progressCh, ProgressUpdate{Node: node, Restored: true})
+	return nil
+}
+
+// setState gives node a new state, all at once to a reader of p.
+func (p *Plan) setState(node *Node, state NodeState) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	node.setState(state)
+}
+
 // decide gives the changed steps their new states, all at once to a reader of p.
 func (p *Plan) decide(graph *runGraph, changed []changedNode) {
 	p.mu.Lock()

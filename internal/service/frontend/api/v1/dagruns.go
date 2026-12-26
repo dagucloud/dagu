@@ -1463,7 +1463,7 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 	if err := a.requireDAGRunStatusExecute(ctx, dagStatus); err != nil {
 		return nil, err
 	}
-	if dagStatus.Status == ir.NotStarted || dagStatus.Status.IsActive() {
+	if dagStatus.Status == ir.NotStarted || dagStatus.Status.IsActive() && dagStatus.Status != ir.Running {
 		return &api.UpdateDAGRunStepStatus400JSONResponse{
 			Code:    api.ErrorCodeBadRequest,
 			Message: fmt.Sprintf("dag-run ID %s for DAG %s is still active", request.DagRunId, request.Name),
@@ -1497,6 +1497,21 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 			Message: stepOutputsNeedSuccessMessage,
 		}, nil
 	}
+	logUpdate := func() {
+		a.logAudit(context.WithoutCancel(ctx), audit.CategoryDAG, "dag_step_status_update", withReplacedOutputs(map[string]any{
+			"dag_name":   request.Name,
+			"dag_run_id": request.DagRunId,
+			"step_name":  request.StepName,
+			"new_status": newStatus.String(),
+		}, request.Body.Outputs))
+	}
+	if dagStatus.Status == ir.Running {
+		target := rerun.Request{Root: ref, Step: request.StepName}
+		if err := a.replaceFailureInRunningRun(ctx, target, *dagStatus.Nodes[stepIdx], newStatus, *request.Body, logUpdate); err != nil {
+			return nil, err
+		}
+		return &api.UpdateDAGRunStepStatus200Response{}, nil
+	}
 	_, swapped, err := a.compareAndSwapManualStatus(ctx, ref, dagStatus, func(latest *ir.DAGRunStatus) error {
 		latestStepIdx := findStepByName(latest.Nodes, request.StepName)
 		if latestStepIdx < 0 {
@@ -1504,6 +1519,9 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 		}
 		if latest.Nodes[latestStepIdx].Step.HumanTask != nil {
 			return errManualStepHumanTask
+		}
+		if err := checkFailureID(latest, latest.Nodes[latestStepIdx], request.Body.FailureId); err != nil {
+			return err
 		}
 		if outputs := request.Body.Outputs; outputs != nil {
 			if err := supplyStepOutputs(latest.Nodes[latestStepIdx], *outputs); err != nil {
@@ -1535,13 +1553,7 @@ func (a *API) UpdateDAGRunStepStatus(ctx context.Context, request api.UpdateDAGR
 		}, nil
 	}
 
-	a.logAudit(ctx, audit.CategoryDAG, "dag_step_status_update", withReplacedOutputs(map[string]any{
-		"dag_name":   request.Name,
-		"dag_run_id": request.DagRunId,
-		"step_name":  request.StepName,
-		"new_status": newStatus.String(),
-	}, request.Body.Outputs))
-
+	logUpdate()
 	return &api.UpdateDAGRunStepStatus200Response{}, nil
 }
 
@@ -2504,18 +2516,22 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 	if err := a.requireDAGRunStatusExecute(ctx, dagStatus); err != nil {
 		return nil, err
 	}
-	if dagStatus.Status == ir.NotStarted || dagStatus.Status.IsActive() {
-		return &api.UpdateSubDAGRunStepStatus400JSONResponse{
-			Code:    api.ErrorCodeBadRequest,
-			Message: fmt.Sprintf("dag-run ID %s for DAG %s is still active", request.SubDAGRunId, request.Name),
-		}, nil
-	}
+	// The run that is on its own, and the child run of it that holds the step, if any.
+	target, ownRun := rerun.Request{Root: mutationRef, Step: request.StepName}, dagStatus
 	if mutationRef == root {
-		rootStatus, err := a.dagRunMgr.GetSavedStatus(ctx, root)
-		if err != nil {
+		target.ChildRunID = request.SubDAGRunId
+		if ownRun, err = a.dagRunMgr.GetSavedStatus(ctx, root); err != nil {
 			return nil, fmt.Errorf("error reading root dag-run status: %w", err)
 		}
-		if rootStatus.Status == ir.NotStarted || rootStatus.Status.IsActive() {
+	}
+	if ownRun.Status != ir.Running {
+		if dagStatus.Status == ir.NotStarted || dagStatus.Status.IsActive() {
+			return &api.UpdateSubDAGRunStepStatus400JSONResponse{
+				Code:    api.ErrorCodeBadRequest,
+				Message: fmt.Sprintf("dag-run ID %s for DAG %s is still active", request.SubDAGRunId, request.Name),
+			}, nil
+		}
+		if ownRun.Status == ir.NotStarted || ownRun.Status.IsActive() {
 			return &api.UpdateSubDAGRunStepStatus400JSONResponse{
 				Code:    api.ErrorCodeBadRequest,
 				Message: fmt.Sprintf("root dag-run ID %s for DAG %s is still active", request.DagRunId, request.Name),
@@ -2550,6 +2566,21 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 			Message: stepOutputsNeedSuccessMessage,
 		}, nil
 	}
+	logUpdate := func() {
+		a.logAudit(context.WithoutCancel(ctx), audit.CategoryDAG, "sub_dag_step_status_update", withReplacedOutputs(map[string]any{
+			"dag_name":       request.Name,
+			"dag_run_id":     request.DagRunId,
+			"sub_dag_run_id": request.SubDAGRunId,
+			"step_name":      request.StepName,
+			"new_status":     newStatus.String(),
+		}, request.Body.Outputs))
+	}
+	if ownRun.Status == ir.Running {
+		if err := a.replaceFailureInRunningRun(ctx, target, *dagStatus.Nodes[stepIdx], newStatus, *request.Body, logUpdate); err != nil {
+			return nil, err
+		}
+		return &api.UpdateSubDAGRunStepStatus200Response{}, nil
+	}
 	_, swapped, err := a.compareAndSwapManualStatus(ctx, mutationRef, dagStatus, func(latest *ir.DAGRunStatus) error {
 		latestStepIdx := findStepByName(latest.Nodes, request.StepName)
 		if latestStepIdx < 0 {
@@ -2557,6 +2588,9 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 		}
 		if latest.Nodes[latestStepIdx].Step.HumanTask != nil {
 			return errManualStepHumanTask
+		}
+		if err := checkFailureID(latest, latest.Nodes[latestStepIdx], request.Body.FailureId); err != nil {
+			return err
 		}
 		if outputs := request.Body.Outputs; outputs != nil {
 			if err := supplyStepOutputs(latest.Nodes[latestStepIdx], *outputs); err != nil {
@@ -2588,15 +2622,31 @@ func (a *API) UpdateSubDAGRunStepStatus(ctx context.Context, request api.UpdateS
 		}, nil
 	}
 
-	a.logAudit(ctx, audit.CategoryDAG, "sub_dag_step_status_update", withReplacedOutputs(map[string]any{
-		"dag_name":       request.Name,
-		"dag_run_id":     request.DagRunId,
-		"sub_dag_run_id": request.SubDAGRunId,
-		"step_name":      request.StepName,
-		"new_status":     newStatus.String(),
-	}, request.Body.Outputs))
-
+	logUpdate()
 	return &api.UpdateSubDAGRunStepStatus200Response{}, nil
+}
+
+// replaceFailureInRunningRun asks the running run to give the failed step of target
+// the status and the outputs of body. node is the step as the caller read it. The
+// request is audited unless the run refuses it.
+func (a *API) replaceFailureInRunningRun(ctx context.Context, target rerun.Request, node ir.Node, status ir.NodeStatus, body api.UpdateStepStatusRequest, audited func()) error {
+	outputs := valueOf(body.Outputs)
+	if node.Status == ir.NodeFailed && outputs != nil {
+		if err := supplyStepOutputs(&node, outputs); err != nil {
+			return &Error{HTTPStatus: http.StatusBadRequest, Code: api.ErrorCodeBadRequest, Message: err.Error()}
+		}
+	}
+	target.Failure = valueOf(body.FailureId)
+	target.Actor = triggerActorFromContext(ctx)
+	target.Result = &dagrun.StepResult{Status: status, Outputs: outputs}
+	err := rerun.Submit(ctx, a.dagRunRepository, a.dagRunMgr, target)
+	if errors.Is(err, rerun.ErrRunEnded) {
+		return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "The run is no longer running. Check it, then set the status again."}
+	}
+	if err == nil || errors.Is(err, rerun.ErrPending) {
+		audited()
+	}
+	return stepRetryError(err)
 }
 
 // nodeStatusMapping holds the statuses that a person can give a step.
@@ -2656,6 +2706,15 @@ type stepOutputsError struct {
 
 func (e *stepOutputsError) Error() string {
 	return "invalid outputs: " + e.cause.Error()
+}
+
+// checkFailureID refuses a request about a failure that is not the latest result of
+// the step. A request that names none is about any result.
+func checkFailureID(run *ir.DAGRunStatus, node *ir.Node, failureID *string) error {
+	if failureID == nil || *failureID == run.FailureID(node) {
+		return nil
+	}
+	return &Error{HTTPStatus: http.StatusConflict, Code: api.ErrorCodeConflict, Message: "This failure is no longer the latest result of the step."}
 }
 
 // supplyStepOutputs records outputs as published by the step.
