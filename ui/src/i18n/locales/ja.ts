@@ -951,6 +951,16 @@ export const baseJapanese = {
     'このワークフローのオーバーライドが存在する間、継承されたルールは使用されません。チャネルを追加するか、リセットして継承してください。',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     'インラインプレビューは切り詰められています。完全なファイルにはコピーまたはダウンロードを使用してください。',
+  '{count} changed file': '変更されたファイル {count} 件',
+  '{count} changed files': '変更されたファイル {count} 件',
+  'New file': '新規ファイル',
+  'Deleted file': '削除されたファイル',
+  'Renamed file': '名前が変わったファイル',
+  'Copied file': 'コピーされたファイル',
+  'Binary file': 'バイナリファイル',
+  Executable: '実行可能',
+  'Symbolic link': 'シンボリックリンク',
+  Submodule: 'サブモジュール',
   'Inputs:': '入力:',
   'Inspect step': 'ステップを検査',
   'Interactive shell connection to local server as':

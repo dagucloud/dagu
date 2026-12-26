@@ -1,0 +1,19 @@
+commit b5e08ee07264defe20c743f28956039d274a7cbd
+
+diff --cc gone.txt
+index 2fa992c,2fa992c..0000000
+deleted file mode 100644,100644
+--- a/gone.txt
++++ /dev/null
+@@@ -1,1 -1,1 +1,0 @@@
+--keep
+diff --cc run.sh
+index 7c760df,5344734..a2e9438
+mode 100644,100644..100755
+--- a/run.sh
++++ b/run.sh
+@@@ -1,2 -1,2 +1,4 @@@
+ +main
+  one
++ side
+++merged

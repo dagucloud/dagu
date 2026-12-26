@@ -970,6 +970,16 @@ export const baseFrench = {
     'Les règles héritées ne s’appliquent pas tant que cette surcharge du workflow existe. Ajoutez un canal ou réinitialisez pour hériter des règles.',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     'L’aperçu intégré est tronqué. Utilisez «\u00a0Copier\u00a0» ou «\u00a0Télécharger\u00a0» pour obtenir le fichier complet.',
+  '{count} changed file': '{count} fichier modifié',
+  '{count} changed files': '{count} fichiers modifiés',
+  'New file': 'Nouveau fichier',
+  'Deleted file': 'Fichier supprimé',
+  'Renamed file': 'Fichier renommé',
+  'Copied file': 'Fichier copié',
+  'Binary file': 'Fichier binaire',
+  Executable: 'Exécutable',
+  'Symbolic link': 'Lien symbolique',
+  Submodule: 'Sous-module',
   'Inputs:': 'Entrées\u00a0:',
   'Inspect step': 'Inspecter l’étape',
   'Interactive shell connection to local server as':
