@@ -657,7 +657,7 @@ describe('StepRunView facts', () => {
     const stderr = screen.getByRole('link', { name: 'View stderr' });
     expect(stdout).toHaveAttribute(
       'href',
-      '/dags/example.yaml/log?remoteNode=edge&dagRunId=run-1&dagRunName=example&step=build'
+      '/dags/example.yaml/log?remoteNode=edge&dagRunId=run-1&dagRunName=example&step=build&stream=stdout'
     );
     expect(stderr).toHaveAttribute(
       'href',
@@ -809,7 +809,6 @@ describe('StepRunView facts', () => {
 
     expect(dock.openStep).toHaveBeenCalledWith({
       step: 'each',
-      stream: 'stdout',
       foreach: { item: '1', bodyStep: 'body' },
     });
     expect(screen.queryByTestId('step-log-mount')).not.toBeInTheDocument();

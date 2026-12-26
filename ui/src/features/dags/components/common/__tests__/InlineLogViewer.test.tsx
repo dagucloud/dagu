@@ -15,7 +15,7 @@ const log = vi.hoisted(() => ({
     isConnected: false,
     shouldUseFallback: false,
   },
-  sseCalls: 0,
+  sseEnabled: false,
   intervals: [] as number[],
   polled: {} as { data?: unknown; error?: unknown },
   mutate: vi.fn(),
@@ -26,8 +26,14 @@ const POLLED = {
 };
 
 vi.mock('@/hooks/useStepLogSSE', () => ({
-  useStepLogSSE: () => {
-    log.sseCalls++;
+  useStepLogSSE: (
+    _name: string,
+    _dagRunId: string,
+    _stepName: string,
+    _stream: Stream,
+    enabled: boolean
+  ) => {
+    log.sseEnabled = enabled;
     return { ...log.sse, error: null, isConnecting: false };
   },
 }));
@@ -52,18 +58,24 @@ const rootRun = {
   rootDAGRunId: 'run-1',
 } as Details;
 
-function renderLog(dagRun: Details = rootRun) {
-  return render(
+function viewer(
+  dagRun: Details = rootRun,
+  { stream = Stream.stdout, live = true } = {}
+) {
+  return (
     <InlineLogViewer
       dagName={dagRun.name}
       dagRunId={dagRun.dagRunId}
       stepName="plan"
-      stream={Stream.stdout}
+      stream={stream}
       dagRun={dagRun}
-      live
-      sse
+      live={live}
     />
   );
+}
+
+function renderLog(...args: Parameters<typeof viewer>) {
+  return render(viewer(...args));
 }
 
 beforeEach(() => {
@@ -73,11 +85,10 @@ beforeEach(() => {
 
 afterEach(() => {
   log.sse = { data: null, isConnected: false, shouldUseFallback: false };
-  log.sseCalls = 0;
   log.intervals.length = 0;
 });
 
-describe('InlineLogViewer with sse', () => {
+describe('InlineLogViewer of a running step', () => {
   it('shows the streamed tail and does not poll while the stream is up', () => {
     log.sse = {
       data: {
@@ -129,8 +140,37 @@ describe('InlineLogViewer with sse', () => {
   it('polls the log of a sub run without a stream', () => {
     renderLog({ ...rootRun, dagRunId: 'child-1' });
 
-    expect(log.sseCalls).toBe(0);
+    expect(log.sseEnabled).toBe(false);
     expect(log.intervals[log.intervals.length - 1]).toBe(2000);
+  });
+
+  it('shows the streamed stderr', () => {
+    log.sse = {
+      data: {
+        stdoutContent: '',
+        stderrContent: '[Bash] make test',
+        totalLines: 1,
+        lineCount: 1,
+        hasMore: false,
+      },
+      isConnected: true,
+      shouldUseFallback: false,
+    };
+
+    renderLog(rootRun, { stream: Stream.stderr });
+
+    expect(screen.getByText('[Bash] make test')).toBeVisible();
+  });
+
+  // The last lines can come with the end of the step, after the last read.
+  it('reads the log once more when the step ends', () => {
+    const view = renderLog();
+    expect(log.mutate).not.toHaveBeenCalled();
+
+    view.rerender(viewer(rootRun, { live: false }));
+
+    expect(log.mutate).toHaveBeenCalledTimes(1);
+    expect(log.intervals[log.intervals.length - 1]).toBe(0);
   });
 });
 

@@ -356,14 +356,8 @@ describe('StepLog', () => {
   it('shows line counts for the selected stream', () => {
     logs.connected = true;
     logs.sse = {
-      stdoutContent: 'streamed output',
+      stdoutContent: '',
       stderrContent: 'error output',
-      lineCount: 1000,
-      totalLines: 2000,
-      hasMore: true,
-    };
-    logs.data = {
-      content: 'error output',
       lineCount: 1,
       totalLines: 1,
       hasMore: false,
@@ -380,6 +374,7 @@ describe('StepLog', () => {
         wrapper: UserPreferencesProvider,
       }
     );
+    expect(screen.getByText('error output')).toBeVisible();
     expect(screen.getByText('Showing 1 of 1 lines')).toBeVisible();
   });
 

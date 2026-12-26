@@ -486,7 +486,7 @@ func TestHarnessRunClaudeMCPGateway(t *testing.T) {
 	require.GreaterOrEqual(t, len(args), 6, "%q", args)
 	mcpConfig := args[2]
 	assert.Equal(t, []string{"--strict-mcp-config", "--mcp-config", mcpConfig, "--allowedTools",
-		"mcp__dagu_gateway__docs__search", "mcp__dagu_gateway__docs__delete", "-p"}, args[:7],
+		"mcp__dagu_gateway__docs__search", "mcp__dagu_gateway__docs__delete", "--output-format"}, args[:7],
 		"the gateway flags go before every other argument")
 	url, secret := gatewayServer(t, run)
 	assert.NotContains(t, strings.Join(args, "\n"), secret, "the secret is in no argument")

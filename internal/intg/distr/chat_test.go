@@ -62,14 +62,9 @@ steps:
 
 	resumed := f.nextChatTurnOnWorker2(waiting, "Ship it.", ir.Waiting)
 	require.Equal(t, ir.NodeWaiting, resumed.Nodes[0].Status)
-	// The reply of harness.run is what the CLI prints; the fake claude
-	// counts the turns of the transcript that it resumed.
-	reply := func(n int) string {
-		return `{"mcp_servers":[],"model":"sonnet","subtype":"init","type":"system"}` + "\n" +
-			fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply %d"}`, n)
-	}
-	assert.Equal(t, "user:\nPropose a plan.\n\nassistant:\n"+reply(1)+"\n\n"+
-		"user:\nShip it.\n\nassistant:\n"+reply(2)+"\n\nStep plan waits for a message.\n", f.runChatCommand("show", waiting.DAGRunID))
+	// The fake claude counts the turns of the transcript that it resumed.
+	assert.Equal(t, "user:\nPropose a plan.\n\nassistant:\nreply 1\n\n"+
+		"user:\nShip it.\n\nassistant:\nreply 2\n\nStep plan waits for a message.\n", f.runChatCommand("show", waiting.DAGRunID))
 }
 
 // The next turn of a chat.completion chat step on another worker sends the
@@ -182,12 +177,8 @@ steps:
 	assertNoConversationFiles(t, configDir)
 
 	shown := f.runChatCommand("show", status.DAGRunID)
-	reply := func(n int) string {
-		return `{"mcp_servers":[],"model":"sonnet","subtype":"init","type":"system"}` + "\n" +
-			fmt.Sprintf(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply %d"}`, n)
-	}
-	assert.Contains(t, shown, "user:\nPropose a plan.\n\nassistant:\n"+reply(1)+"\n\n"+
-		"user:\nReview the plan.\n\nassistant:\n"+reply(2)+"\n\n")
+	assert.Contains(t, shown, "user:\nPropose a plan.\n\nassistant:\nreply 1\n\n"+
+		"user:\nReview the plan.\n\nassistant:\nreply 2\n\n")
 }
 
 // A sub DAG-run on a worker that waits for a message leaves its root waiting,
@@ -231,7 +222,7 @@ steps:
 	f.setupWorker("worker-2", chatWorkerLabels, "")
 
 	f.runChatCommand("send", waiting.DAGRunID, subRun, "Ship it.")
-	assert.Contains(t, f.runChatCommand("show", waiting.DAGRunID, subRun), `"result":"reply 2"`)
+	assert.Contains(t, f.runChatCommand("show", waiting.DAGRunID, subRun), "reply 2\n")
 	f.waitForStatus(ir.Waiting, 20*time.Second)
 	assertNoConversationFiles(t, configDir)
 	f.runChatCommand("end", waiting.DAGRunID, subRun)

@@ -14,7 +14,8 @@ type Props = {
   dagRun?: components['schemas']['DAGRunDetails'];
   bodyStepName: string;
   foreach: ForeachLogTarget;
-  stream: Stream;
+  /** The stream to show; see StepLog. */
+  stream?: Stream;
   /** Status of the body step when the viewer opened. */
   initialStatus?: NodeStatus;
   /** Offers the Page View switch (default true). */

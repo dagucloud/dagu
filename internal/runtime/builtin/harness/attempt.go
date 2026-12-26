@@ -67,6 +67,21 @@ func (at *cliAttempt) environ(env []string) []string {
 	return env
 }
 
+// secrets returns the secrets by which the CLI reaches what Dagu serves the
+// attempt.
+func (at *cliAttempt) secrets() []string {
+	var secrets []string
+	if at.conn != nil {
+		secrets = append(secrets, at.conn.relay.Secret())
+	}
+	if at.gateway != nil {
+		for _, server := range at.gateway.servers {
+			secrets = append(secrets, server.listener.Secret())
+		}
+	}
+	return secrets
+}
+
 // access returns what the CLI of the attempt reaches of this host from a
 // sandbox, at the same paths and the same addresses as on the host: the
 // folders of its files, and what Dagu serves it.

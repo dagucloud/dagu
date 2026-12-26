@@ -4786,12 +4786,22 @@ func (a *API) getDAGRunLogsData(ctx context.Context, identifier string) (DAGRunL
 // GetStepLogData returns the stdout log of a step for SSE.
 // Identifier format: "dagName/dagRunId/stepName"
 func (a *API) GetStepLogData(ctx context.Context, identifier string) (any, error) {
+	return a.stepLogStreamData(ctx, identifier, api.StreamStdout)
+}
+
+// GetStepErrorLogData returns the stderr log of a step for SSE.
+// Identifier format: "dagName/dagRunId/stepName"
+func (a *API) GetStepErrorLogData(ctx context.Context, identifier string) (any, error) {
+	return a.stepLogStreamData(ctx, identifier, api.StreamStderr)
+}
+
+func (a *API) stepLogStreamData(ctx context.Context, identifier string, stream api.Stream) (any, error) {
 	parts := strings.SplitN(identifier, "/", 3)
 	if len(parts) != 3 {
 		return nil, fmt.Errorf("invalid identifier format: %s (expected 'dagName/dagRunId/stepName')", identifier)
 	}
 	return a.GetStepLogDataByRef(ctx, ir.NewDAGRunRef(parts[0], parts[1]), parts[2], StepLogReadOptions{
-		Stream: string(api.StreamStdout),
+		Stream: string(stream),
 	})
 }
 

@@ -2898,7 +2898,7 @@ func TestSandboxedStartUnanswered(t *testing.T) {
 			go func() {
 				e.mu.Lock()
 				start := func() (stepprocess.Process, error) { return stepprocess.StartSandboxed(ctx, cmd), nil }
-				_, err := e.startAndWaitLocked(ctx, start, stdout, runtime.NewOutputTail(ctx, io.Discard), nil)
+				_, err := e.startAndWaitLocked(ctx, start, stdout, runtime.NewOutputTail(ctx, io.Discard), nil, nil)
 				ran <- err
 			}()
 			select {

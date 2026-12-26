@@ -37,6 +37,10 @@ vi.mock('@/hooks/api', () => ({
   }),
 }));
 
+vi.mock('@/hooks/useStepLogSSE', () => ({
+  useStepLogSSE: () => ({ data: null, isConnected: false }),
+}));
+
 vi.mock('@/contexts/RemoteNodeContext', () => ({
   useRemoteNode: () => 'worker-a',
 }));

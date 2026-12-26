@@ -36,11 +36,7 @@ type Sandbox struct {
 // set an option of Permission. It returns options themselves when s adds
 // nothing.
 func (s *Sandbox) UnattendedOptions(options map[string]any) map[string]any {
-	if s == nil || len(s.Unattended) == 0 {
-		return options
-	}
-	literal, _ := options[ir.HarnessArgsKey].([]string)
-	if len(s.Permission.Keys(options)) > 0 || len(s.Permission.Args(literal)) > 0 {
+	if s == nil || len(s.Unattended) == 0 || s.Permission.In(options) {
 		return options
 	}
 	merged := ir.NormalizeBuiltinHarnessFlagKeys(s.Unattended)

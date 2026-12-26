@@ -208,16 +208,13 @@ steps:
 		"plan user", "plan assistant", "implement user", "implement assistant", "review user", "review assistant",
 	}, turns)
 	require.Equal(t, "Implement the plan.", read.Messages[2].Content)
-	// The reply of harness.run is the stdout of the fake.
-	const implemented = `{"mcp_servers":[],"model":"sonnet","subtype":"init","type":"system"}
-{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"reply 2"}
-`
-	require.Equal(t, implemented, read.Messages[3].Content)
+	// The reply of harness.run is the stdout of the step, line end included.
+	require.Equal(t, "reply 2\n", read.Messages[3].Content)
 	require.Equal(t, "reply 3", read.Messages[5].Content)
 	show := dagu.RunWithEnv(env, "chat", "show", "--run-id="+runID, "--step=implement", agentFile)
 	show.ExpectExitCode(0)
 	show.ExpectStdout("user:\nPropose a plan.\n\nassistant:\nreply 1\n\nuser:\nImplement the plan.\n\nassistant:\n" +
-		implemented + "\nuser:\nReview the change.\n\nassistant:\nreply 3\n\nStep implement is succeeded.\n")
+		"reply 2\n\nuser:\nReview the change.\n\nassistant:\nreply 3\n\nStep implement is succeeded.\n")
 	expectNoConversationState(t, env)
 }
 

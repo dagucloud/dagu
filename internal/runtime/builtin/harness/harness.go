@@ -683,7 +683,8 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		e.exitCode = 1
 		return nil, err
 	}
-	args = append(args, turn.args()...)
+	view := newLiveView(ctx, cfg, stderr, at.secrets())
+	args = slices.Concat(view.args(), args, turn.args())
 	if at.gateway != nil {
 		args = slices.Concat(at.gateway.args, args)
 	}
@@ -727,7 +728,7 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 		return nil, err
 	}
 
-	out, err := e.startAndWaitLocked(ctx, start, stdout, tw, turn)
+	out, err := e.startAndWaitLocked(ctx, start, stdout, tw, turn, view)
 	// The CLI has exited, so the relay settles the reason that the gateway
 	// gave the latest request, and the relay or the receiver the usage of
 	// every model request, whatever the outcome of the attempt.
@@ -1298,7 +1299,12 @@ func sharedContainerHarnessEnv(userEnv map[string]string) []string {
 	return envs
 }
 
-func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, start func() (stepprocess.Process, error), stdout *os.File, tw *executor.TailWriter, turn *chatTurn) (*os.File, error) {
+// startAndWaitLocked starts the process of a CLI, waits for it to end, and
+// returns stdout, the spool that the process writes to, in the form of the
+// stdout of the step. turn is the turn of a conversation and view the live
+// view of the attempt, either of which can be nil. The caller holds e.mu,
+// which it releases.
+func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, start func() (stepprocess.Process, error), stdout *os.File, tw *executor.TailWriter, turn *chatTurn, view *liveView) (*os.File, error) {
 	process, err := start()
 	if err != nil {
 		e.exitCode = exitCodeFromError(err)
@@ -1309,6 +1315,7 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, start func() (
 	e.process = process
 	provisioning := e.skillCancel != nil
 	e.mu.Unlock()
+	view.follow(stdout)
 
 	waitDone := make(chan error, 1)
 	go func() {
@@ -1325,11 +1332,19 @@ func (e *harnessExecutor) startAndWaitLocked(ctx context.Context, start func() (
 			_ = e.stop(req)
 		}
 		<-waitDone
+		view.end()
 		e.exitCode = 124
 		_ = cleanupStdoutSpool(stdout)
 		return nil, ctx.Err()
 	case err := <-waitDone:
+		view.end()
 		turn.exit(err, e.isStopRequested())
+		stdout, viewErr := view.reply(stdout)
+		if viewErr != nil {
+			e.exitCode = 1
+			_ = cleanupStdoutSpool(stdout)
+			return nil, errors.Join(err, viewErr)
+		}
 		if replyErr := turn.readReply(stdout, outputLimit(ctx)); replyErr != nil {
 			e.exitCode = 1
 			_ = cleanupStdoutSpool(stdout)

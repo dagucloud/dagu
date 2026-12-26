@@ -66,12 +66,12 @@ import StyledTableRow from '@/components/ui/styled-table-row';
 import { DAGContext } from '../../contexts/DAGContext';
 import NodeStatusChip from '../common/NodeStatusChip';
 import { useOpenSubRun } from '../common/SubRunStackModal';
-import { InlineLogViewer } from '../common/InlineLogViewer';
 import { StepRetryDialog } from '../common/StepRetryDialog';
 import { canChangeStepStatus, canRetryStep } from '../../lib/stepStatusGate';
 import StatusUpdateModal from '../dag-execution/StatusUpdateModal';
 import HarnessStepSummary from './HarnessStepSummary';
 import { LogStepMessage } from './LogStepMessage';
+import { StepRowLog } from './StepRowLog';
 import { SubDAGRunsList } from './SubDAGRunsList';
 import PushBackHistory from '../common/PushBackHistory';
 import { ManualActionSubject } from '../common/ManualActionSubject';
@@ -89,11 +89,12 @@ type Props = {
   node: components['schemas']['Node'];
   /** DAG file name */
   name: string;
-  /** Function to open log viewer */
+  /** Opens the log viewer; without a stream, on the one that has content. */
   onViewLog?: (
     stepName: string,
     dagRunId: string,
-    node?: components['schemas']['Node']
+    node?: components['schemas']['Node'],
+    stream?: Stream
   ) => void;
   /** Function called after this row's status update succeeds */
   onNodeStatusUpdated?: (stepName: string, status: NodeStatus) => void;
@@ -333,8 +334,9 @@ function NodeStatusTableRow({
   const [showDialog, setShowDialog] = useState(false);
   // State for inline log expansion
   const [isLogExpanded, setIsLogExpanded] = useState(defaultLogExpanded);
-  const [activeLogTab, setActiveLogTab] = useState<'stdout' | 'stderr'>(
-    defaultLogExpanded && node.stderr ? 'stderr' : 'stdout'
+  // The stream that the log opens with; a failed step tells why on stderr.
+  const [logStream, setLogStream] = useState(
+    defaultLogExpanded && node.stderr ? Stream.stderr : undefined
   );
   // State for status update modal
   const [showStatusModal, setShowStatusModal] = useState(false);
@@ -370,7 +372,7 @@ function NodeStatusTableRow({
     if (autoExpandApplied.current || !hasLogs) return;
     autoExpandApplied.current = true;
     setIsLogExpanded(true);
-    setActiveLogTab(hasStderr ? 'stderr' : 'stdout');
+    setLogStream(hasStderr ? Stream.stderr : undefined);
   }, [defaultLogExpanded, hasLogs, hasStderr]);
 
   const showStepActions = Boolean(
@@ -515,7 +517,7 @@ function NodeStatusTableRow({
     // which will open the link in a new tab
     if (!(e.metaKey || e.ctrlKey) && onViewLog) {
       e.preventDefault();
-      onViewLog(node.step.name, dagRunId || '', node);
+      onViewLog(node.step.name, dagRunId || '', node, Stream.stdout);
     }
   };
 
@@ -564,10 +566,6 @@ function NodeStatusTableRow({
     dagContext.refresh();
     setShowStatusModal(false);
   };
-
-  // Determine which stream to show based on active tab
-  const currentStream: components['schemas']['Stream'] =
-    activeLogTab === 'stderr' && hasStderr ? Stream.stderr : Stream.stdout;
 
   const retryDialog = (
     <StepRetryDialog
@@ -666,10 +664,7 @@ function NodeStatusTableRow({
             }
             if (hasLogs) {
               setIsLogExpanded(!isLogExpanded);
-              // Set default tab based on what's available
-              if (!isLogExpanded) {
-                setActiveLogTab(hasStdout ? 'stdout' : 'stderr');
-              }
+              setLogStream(undefined);
             }
           }}
         >
@@ -681,9 +676,7 @@ function NodeStatusTableRow({
                   onClick={(e) => {
                     e.stopPropagation();
                     setIsLogExpanded(!isLogExpanded);
-                    if (!isLogExpanded) {
-                      setActiveLogTab(hasStdout ? 'stdout' : 'stderr');
-                    }
+                    setLogStream(undefined);
                   }}
                   className="text-muted-foreground hover:text-foreground/90"
                   aria-expanded={isLogExpanded}
@@ -897,7 +890,7 @@ function NodeStatusTableRow({
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <a
-                            href={url}
+                            href={`${url}&stream=stdout`}
                             onClick={(e) => {
                               e.stopPropagation();
                               handleViewLog(e);
@@ -934,8 +927,10 @@ function NodeStatusTableRow({
                             if (!(e.metaKey || e.ctrlKey) && onViewLog) {
                               e.preventDefault();
                               onViewLog(
-                                `${node.step.name}_stderr`,
-                                dagRunId || ''
+                                node.step.name,
+                                dagRunId || '',
+                                node,
+                                Stream.stderr
                               );
                             }
                           }}
@@ -990,87 +985,17 @@ function NodeStatusTableRow({
         {isLogExpanded && hasLogs && (
           <StyledTableRow className="bg-muted">
             <TableCell colSpan={showStepActions ? 7 : 6} className="p-3">
-              <div className="w-full">
-                {/* Header with tabs and expand button */}
-                <div className="flex items-center justify-between mb-2">
-                  {/* Simple tabs for out/err */}
-                  {hasStdout && hasStderr ? (
-                    <div className="flex items-center">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveLogTab('stdout');
-                        }}
-                        className={cn(
-                          'px-3 py-1.5 text-xs font-medium transition-colors border-b-2',
-                          activeLogTab === 'stdout'
-                            ? 'text-foreground border-primary'
-                            : 'text-muted-foreground border-transparent hover:text-foreground'
-                        )}
-                      >
-                        <I18nText text={'stdout'} />
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveLogTab('stderr');
-                        }}
-                        className={cn(
-                          'px-3 py-1.5 text-xs font-medium transition-colors border-b-2',
-                          activeLogTab === 'stderr'
-                            ? 'text-foreground border-primary'
-                            : 'text-muted-foreground border-transparent hover:text-foreground'
-                        )}
-                      >
-                        <I18nText text={'stderr'} />
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="text-xs font-medium text-muted-foreground">
-                      {hasStdout ? (
-                        <I18nText text={'stdout'} />
-                      ) : (
-                        <I18nText text={'stderr'} />
-                      )}
-                    </div>
-                  )}
-
-                  {/* Expand to modal button */}
-                  <I18nProps>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (onViewLog) {
-                          onViewLog(
-                            currentStream === 'stderr'
-                              ? `${node.step.name}_stderr`
-                              : node.step.name,
-                            dagRunId || '',
-                            node
-                          );
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-primary hover:text-primary transition-colors"
-                      title="Open in full modal"
-                    >
-                      <Code className="h-3 w-3" />
-                      <span>
-                        <I18nText text={'Full view'} />
-                      </span>
-                    </button>
-                  </I18nProps>
-                </div>
-
-                {/* Simple inline log viewer - no controls */}
-                <InlineLogViewer
-                  dagName={dagRun?.name || name}
-                  dagRunId={dagRunId || ''}
-                  stepName={node.step.name}
-                  stream={currentStream}
-                  dagRun={dagRun}
-                  live={isActiveNode}
-                />
-              </div>
+              <StepRowLog
+                key={logStream}
+                dagName={dagRun?.name || name}
+                dagRunId={dagRunId || ''}
+                dagRun={dagRun}
+                node={node}
+                initialStream={logStream}
+                onOpenFullView={(stream) =>
+                  onViewLog?.(node.step.name, dagRunId || '', node, stream)
+                }
+              />
             </TableCell>
           </StyledTableRow>
         )}
@@ -1304,7 +1229,7 @@ function NodeStatusTableRow({
               <>
                 <I18nProps>
                   <a
-                    href={url}
+                    href={`${url}&stream=stdout`}
                     onClick={handleViewLog}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors bg-card hover:bg-muted cursor-pointer"
                     title="View stdout log (Cmd/Ctrl+Click for new tab)"
@@ -1328,9 +1253,10 @@ function NodeStatusTableRow({
                     if (!(e.metaKey || e.ctrlKey) && onViewLog) {
                       e.preventDefault();
                       onViewLog(
-                        `${node.step.name}_stderr`,
+                        node.step.name,
                         dagRunId || '',
-                        node
+                        node,
+                        Stream.stderr
                       );
                     }
                   }}

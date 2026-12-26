@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   logs: {} as Record<string, unknown>,
   errors: {} as Record<string, Error>,
   streams: [] as string[],
+  // How often the reads of the last render repeat, in ms; 0 is not at all.
+  intervals: [] as (number | undefined)[],
 }));
 
 vi.mock('@/contexts/ConfigContext', () => ({
@@ -35,13 +37,15 @@ vi.mock('@/hooks/useStepLogSSE', () => ({
 vi.mock('@/hooks/api', () => ({
   useQuery: (
     _path: string,
-    init: { params: { query: { stream: string } } } | null
+    init: { params: { query: { stream: string } } } | null,
+    options?: { refreshInterval?: number }
   ) => {
     if (!init) {
       return { data: undefined, isLoading: false, mutate: vi.fn() };
     }
     const { stream } = init.params.query;
     api.streams.push(stream);
+    api.intervals.push(options?.refreshInterval);
     const data = api.logs[stream];
     const error = api.errors[stream];
     return {
@@ -81,6 +85,40 @@ beforeEach(() => {
   api.logs = { stdout: log('out'), stderr: log('err') };
   api.errors = {};
   api.streams = [];
+  api.intervals = [];
+});
+
+// The log of a running step opens on the stream that has content, and LIVE
+// holds for that choice as it does for the content.
+describe('StepLog of a running step', () => {
+  const running = { ...props, status: NodeStatus.Running };
+
+  it('neither reads nor switches the stream while LIVE is off', () => {
+    api.logs.stdout = { content: '', lineCount: 0, totalLines: 0 };
+    const view = renderLog(running);
+    expect(screen.getByText('err line 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'LIVE' }));
+
+    api.logs.stdout = log('out');
+    api.intervals = [];
+    view.rerender(<StepLog {...running} />);
+
+    expect(screen.getByText('err line 1')).toBeInTheDocument();
+    expect(api.intervals.some((interval) => interval !== 0)).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'LIVE' }));
+
+    expect(screen.getByText('out line 1')).toBeInTheDocument();
+  });
+
+  it('goes live when the step starts', () => {
+    const view = renderLog({ status: NodeStatus.NotStarted });
+    api.intervals = [];
+
+    view.rerender(<StepLog {...running} />);
+
+    expect(api.intervals[api.intervals.length - 1]).toBeGreaterThan(0);
+  });
 });
 
 // The viewer must not flash when the reader switches streams: the previous

@@ -1759,9 +1759,9 @@ func TestDiagnosisOfStepThatDidNotStart(t *testing.T) {
 	require.Equal(t, "no worker", diagnosis.Failures[0].Error)
 }
 
-// The live step log stream feeds a stdout-only viewer, so reading stderr on
-// every refresh is wasted I/O.
-func TestStepLogStreamReadsOnlyStdout(t *testing.T) {
+// A viewer shows one stream at a time, so reading the other one on every
+// refresh of the live log is wasted I/O.
+func TestStepLogTopicReadsOneStream(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -1789,13 +1789,13 @@ func TestStepLogStreamReadsOnlyStdout(t *testing.T) {
 		config:           cfg,
 	}
 
-	result, err := a.GetStepLogData(ctx, "logs/run-1/main")
-
+	stdout, err := a.GetStepLogData(ctx, "logs/run-1/main")
 	require.NoError(t, err)
-	resp, ok := result.(StepLogResponse)
-	require.True(t, ok)
-	require.Equal(t, "out", resp.StdoutContent)
-	require.Empty(t, resp.StderrContent)
+	require.Equal(t, StepLogResponse{StdoutContent: "out", LineCount: 1, TotalLines: 1}, stdout)
+
+	stderr, err := a.GetStepErrorLogData(ctx, "logs/run-1/main")
+	require.NoError(t, err)
+	require.Equal(t, StepLogResponse{StderrContent: "err", LineCount: 1, TotalLines: 1}, stderr)
 }
 
 func TestStepLogLimitWithoutOffsetReadsFromBeginning(t *testing.T) {

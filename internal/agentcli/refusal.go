@@ -6,6 +6,8 @@ package agentcli
 import (
 	"slices"
 	"strings"
+
+	"github.com/dagucloud/dagu/v2/internal/ir"
 )
 
 // Refusal names the options of a CLI that a kind of harness.run step
@@ -44,6 +46,13 @@ func (r Refusal) Args(args []string) []string {
 		}
 	}
 	return options
+}
+
+// In reports whether options, the keys of an attempt with those in its args,
+// hold an option that Keys or Args returns.
+func (r Refusal) In(options map[string]any) bool {
+	literal, _ := options[ir.HarnessArgsKey].([]string)
+	return len(r.Keys(options)) > 0 || len(r.Args(literal)) > 0
 }
 
 // refuses reports whether key, a key of an attempt or a long option in its

@@ -321,6 +321,10 @@ describe('SubRunView', () => {
     renderView();
 
     fireEvent.click(await screen.findByRole('button', { name: 'review' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
+    // The log picks the stream itself.
+    expect(screen.getByTestId('step-log')).not.toHaveAttribute('data-stream');
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
     fireEvent.click(screen.getByRole('button', { name: 'View stderr' }));
 
     expect(screen.getByTestId('step-log')).toHaveAttribute(

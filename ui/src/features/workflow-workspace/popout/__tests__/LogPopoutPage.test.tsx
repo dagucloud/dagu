@@ -151,15 +151,15 @@ describe('LogPopoutPage', () => {
   });
 
   it.each([
-    ['another value', '&stream=both'],
-    ['stdout', '&stream=stdout'],
-    ['no value', ''],
-  ])('shows stdout for %s', (_, stream) => {
-    renderPopout(`/dags/release.yaml/log?dagRunId=run-7&step=build${stream}`, {
+    ['stdout', '&stream=stdout', Stream.stdout],
+    ['its default for another value', '&stream=both', undefined],
+    ['its default for no value', '', undefined],
+  ])('lets the log show %s', (_, query, stream) => {
+    renderPopout(`/dags/release.yaml/log?dagRunId=run-7&step=build${query}`, {
       dagRun: pinnedRun,
     });
 
-    expect(lastStepLogProps()?.stream).toBe(Stream.stdout);
+    expect(lastStepLogProps()?.stream).toBe(stream);
   });
 
   it('explains a link without a step and links to the workflow', () => {

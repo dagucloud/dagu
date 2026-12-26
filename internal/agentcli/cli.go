@@ -33,6 +33,9 @@ type CLI struct {
 	// Telemetry reads the usage of the CLI on its own sign-in, or is nil
 	// when Dagu reads none (Spec 093 "Runs").
 	Telemetry *Telemetry
+	// Live shows what the agent does while harness.run runs the CLI, or is
+	// nil when Dagu reads no events of the CLI there.
+	Live *Live
 	// MCP gives the CLI loopback MCP servers, or is nil when it takes none.
 	MCP *MCP
 	// Agent drives the CLI as the agent of an agent.run step, or is nil
@@ -73,6 +76,9 @@ func define(c CLI) {
 	}
 	if t := c.Telemetry; t != nil && (t.Usage == nil || t.Environ == nil && t.Args == nil) {
 		panic(fmt.Sprintf("agentcli: the telemetry of CLI %q is incomplete", c.Name))
+	}
+	if l := c.Live; l != nil && (len(l.Args) == 0 || len(l.Format) == 0 || l.Activities == nil || l.Text == nil) {
+		panic(fmt.Sprintf("agentcli: the live progress of CLI %q is incomplete", c.Name))
 	}
 	if m := c.MCP; m != nil && (m.Prefix == nil || m.MaxToolName <= 0 ||
 		m.Harness != nil && (m.Deliver == nil || m.Harness.Approve == nil)) {
