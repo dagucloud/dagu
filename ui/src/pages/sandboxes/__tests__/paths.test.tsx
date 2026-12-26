@@ -6,13 +6,15 @@ import React from 'react';
 import { SWRConfig } from 'swr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SandboxState } from '@/api/v1/schema';
+import { WORKER_HOST_READ } from '../hosts';
 import { useSandboxes } from '../paths';
 
 // The states of the sandbox dev in the answers of the server, one per read;
-// the last one stays.
+// the last one stays. FAILED fails the read instead.
+const FAILED = 'failed';
 const server = vi.hoisted(() => ({ states: [] as string[], reads: 0 }));
 
-// The real SWR runs the reads, so the refresh interval polls as in the app.
+// The real SWR runs the reads, so the reads go on as in the app.
 vi.mock('@/hooks/api', async () => {
   const { default: useSWR } = await import('swr');
   return {
@@ -23,6 +25,7 @@ vi.mock('@/hooks/api', async () => {
           server.reads++;
           const state =
             server.states.length > 1 ? server.states.shift() : server.states[0];
+          if (state === FAILED) throw new Error('the worker did not answer');
           return { sandboxes: [{ name: 'dev', state }] };
         },
         config
@@ -82,6 +85,28 @@ describe('useSandboxes', () => {
     expect(server.reads).toBe(4);
   });
 
+  // A read that fails, which nobody retries on the host of a worker, leaves
+  // the sandbox stopping in the last list: the reads go on.
+  it('reads again after a read failed', async () => {
+    server.states = [
+      SandboxState.stopping,
+      FAILED,
+      SandboxState.stopping,
+      SandboxState.stopped,
+    ];
+    const { result } = renderHook(() => useSandboxes(INIT, WORKER_HOST_READ), {
+      wrapper,
+    });
+    await wait(0);
+    await wait(5_000);
+    expect(server.reads).toBe(2);
+
+    await wait(10_000);
+    expect(result.current.data?.sandboxes[0]?.state).toBe(SandboxState.stopped);
+    await wait(20_000);
+    expect(server.reads).toBe(4);
+  });
+
   it('reads nothing while the tab is hidden', async () => {
     server.states = [SandboxState.stopping];
     renderHook(() => useSandboxes(INIT), { wrapper });
@@ -89,6 +114,9 @@ describe('useSandboxes', () => {
     Object.defineProperty(document, 'visibilityState', {
       configurable: true,
       get: () => 'hidden',
+    });
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
     });
 
     await wait(20_000);

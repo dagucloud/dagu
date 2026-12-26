@@ -220,7 +220,10 @@ function answer(
         ? server.sandboxes
         : [],
   });
-  const mutate = vi.fn(async (data?: { sandboxes: Sandbox[] }) => {
+  type List = { sandboxes: Sandbox[] };
+  // As SWR, mutate takes the data, or a function of the current data.
+  const mutate = vi.fn(async (update?: List | ((data: List) => List)) => {
+    const data = typeof update === 'function' ? update(read()) : update;
     if (data) server.sandboxes = data.sandboxes;
     for (const rerender of server.rerenders) rerender();
     return read();

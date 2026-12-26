@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { SandboxState, type components } from '@/api/v1/schema';
 import { useNamespaces } from '@/contexts/NamespaceContext';
 import { useQuery } from '@/hooks/api';
+import { usePageVisible } from '@/hooks/usePageVisible';
 import {
   DELETED_NAMESPACE_PARAM,
   HOST_NAMESPACE_PARAM,
@@ -93,25 +94,40 @@ const STOPPING_READ_MS = 5000;
 
 /**
  * Reads the sandboxes as useQuery does with init and config, and again
- * every few seconds while one of them stops, until none does. SWR skips
- * these reads while the tab is hidden.
+ * every few seconds while one of them stops and the tab is visible, until
+ * none does. A read that fails keeps the last list, and the next read
+ * follows as after one that succeeded.
  */
 export function useSandboxes(
   init: { params: { query: { remoteNode: string; host?: string } } } | null,
   config?: typeof WORKER_HOST_READ
 ) {
-  // SWR reads the interval only as its timer starts or fires, so the
-  // interval is a number that changes with the answer.
-  const [refreshInterval, setRefreshInterval] = React.useState(0);
-  const list = useQuery('/sandboxes', init, { ...config, refreshInterval });
-  const wanted = list.data?.sandboxes.some(
-    (sandbox) => sandbox.state === SandboxState.stopping
-  )
-    ? STOPPING_READ_MS
-    : 0;
-  if (wanted !== refreshInterval) {
-    setRefreshInterval(wanted);
-  }
+  const list = useQuery('/sandboxes', init, config);
+  const visible = usePageVisible();
+  const stopping =
+    list.data?.sandboxes.some(
+      (sandbox) => sandbox.state === SandboxState.stopping
+    ) ?? false;
+  const { mutate } = list;
+  // Not the refreshInterval of SWR, which reads nothing more once a read
+  // failed until another read succeeds.
+  React.useEffect(() => {
+    if (!stopping || !visible) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let live = true;
+    const next = () => {
+      timer = setTimeout(() => {
+        void mutate().then(() => {
+          if (live) next();
+        });
+      }, STOPPING_READ_MS);
+    };
+    next();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [stopping, visible, mutate]);
   return list;
 }
 

@@ -155,15 +155,6 @@ function host(id: string, overrides: Partial<SandboxHost> = {}): SandboxHost {
 
 const SERVER_HOST = host('server', { server: true, ready: undefined });
 
-// The refresh interval of the last read of the sandboxes.
-function listInterval(): number {
-  const reads = useQueryMock.mock.calls.filter(
-    ([path]) => path === '/sandboxes'
-  );
-  return (reads[reads.length - 1]?.[2] as { refreshInterval: number })
-    .refreshInterval;
-}
-
 // The client of the New sandbox dialog, which reads the sandboxes again
 // before it makes one.
 function serveList(sandboxes: Sandbox[]) {
@@ -254,7 +245,7 @@ describe('SandboxesPage', () => {
     expect(useQueryMock).toHaveBeenCalledWith(
       '/sandboxes',
       { params: { query: { remoteNode: 'local' } } },
-      expect.anything()
+      undefined
     );
     const row = screen.getByText('dev').closest('tr') as HTMLElement;
     expect(within(row).getByRole('link', { name: 'dev' })).toHaveAttribute(
@@ -276,16 +267,24 @@ describe('SandboxesPage', () => {
   // A stop saves the files of the sandbox first, which can take minutes.
   // The list reads the sandboxes again only while one of them stops.
   it('shows a sandbox that stops, and reads the list again until it stopped', async () => {
-    const mutateList = answer([
-      sandbox('dev', { state: SandboxState.stopping }),
-    ]);
-    renderPage();
+    vi.useFakeTimers();
+    try {
+      const mutateList = answer([
+        sandbox('dev', { state: SandboxState.stopping }),
+      ]);
+      renderPage();
 
-    const row = screen.getByText('dev').closest('tr') as HTMLElement;
-    expect(within(row).getByText('Stopping')).toBeVisible();
-    expect(listInterval()).toBeGreaterThan(0);
-    await act(() => mutateList({ sandboxes: [sandbox('dev')] }));
-    expect(listInterval()).toBe(0);
+      const row = screen.getByText('dev').closest('tr') as HTMLElement;
+      expect(within(row).getByText('Stopping')).toBeVisible();
+      await act(() => vi.advanceTimersByTimeAsync(5_000));
+      expect(mutateList).toHaveBeenCalledWith();
+      await act(() => mutateList({ sandboxes: [sandbox('dev')] }));
+      mutateList.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(20_000));
+      expect(mutateList).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('closes the dialog of a stop that goes on, and reads the list again', async () => {
