@@ -233,6 +233,9 @@ steps:
     run: node -e 'console.log(process.env.SERVICE)'
 ```
 
+For a value that you do not control, use `env` of the container, as here, and let the program read the variable. In the
+text of a command, the shell can [run a part of the value](003-value-resolution.md#shell-commands).
+
 ## Which host variables reach a step
 
 The Dagu process has variables of its own, often with passwords and settings of other programs. A step gets only these

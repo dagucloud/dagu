@@ -369,7 +369,9 @@ steps:
 ```
 
 - **Large data.** An environment variable cannot hold 128 KiB or more, and on Windows not more than 32,767 characters.
-  Larger data is only in the file. `WEBHOOK_PAYLOAD` is then not set, and `DAG_PARAMS_JSON` does not contain the data.
+  `DAG_PARAMS_JSON` contains the data too, where each quote and line break takes more space. When one of the two
+  variables would be too large, the data is only in the file. `WEBHOOK_PAYLOAD` is then not set, and `DAG_PARAMS_JSON`
+  does not contain the data. The file always has it.
 - **Headers.** `WEBHOOK_HEADERS` holds only the headers that the DAG lists in `webhook.forward_headers`. Each name is
   in lower case and has a list of values, such as `{"x-github-event":["push"]}`.
 - **Credentials.** The header `Authorization` can never be forwarded. Do not list another header that carries a

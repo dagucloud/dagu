@@ -111,7 +111,7 @@ A time of day has no date. Dagu takes the date from the run:
 configuration (`tz`), or else the one of the host. It does not use the time zone of the schedule.
 
 **The next day.** A time of day that is already over never moves to the next day. To wait for a time on the
-next day, add a day with `offset`:
+next day, add 24 hours with `offset`:
 
 ```yaml
 schedule: "0 22 * * *"
@@ -134,6 +134,8 @@ the same day, which is over, and would not wait at all.
 - On the night when New York changes to summer time, there is no `02:30`. Dagu then waits until `03:30` summer
   time.
 - When a time occurs twice, Dagu waits until the first one.
+- `offset` adds hours, not days. When the clocks change between the two days, `offset: 24h` gives a time that is
+  an hour earlier or later. In the example above, the report then goes out at 05:00 or 07:00.
 
 ### Starting too late
 

@@ -223,7 +223,7 @@ Quotes around the reference do not prevent this ([Spec 003](003-value-resolution
 So use these forms in a shell command only when the declaration limits the value, by one of these:
 
 - the type `integer`, `number` or `boolean`
-- an `enum`
+- an `enum` in which no value has a space or a special character
 - a `pattern` for the whole text that allows no special characters, such as `^[a-z0-9-]+$`
 
 In these places, Dagu writes `$name` into the command too, so limit the value in the same way:
