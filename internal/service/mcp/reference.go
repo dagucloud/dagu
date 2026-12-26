@@ -466,7 +466,7 @@ Output:
 - With wait=true, output has completed plus the last observed status and statusLabel, and a completed run includes the run detail summary under run with per-step statuses, errors, and the run's outputs.
 - add_worker output has action, ready, coordinators, addressOptions, and references, and once it creates the invite also inviteId, invite, kind, expiresAt when the invite expires, commands, and imageUnavailable on a development build.
 - upgrade output has action, references, and upgrade, the same object as dagu_read target=upgrade returns, as it is when the call returns: usually state downloading, or failed when the release could not be found.
-- stop_sandbox and delete_sandbox output has action, name, host when given, ended, and references. Once the sandbox agreed, the stop or the deletion goes on whatever the call does: ended is false when the sandbox had not ended within 10 seconds, and dagu_read target=sandboxes shows it as stopping until it ended. A stopped sandbox with unsaved has kept files that may lack changes of steps, as when its last save failed, and unsaved says why.
+- stop_sandbox and delete_sandbox output has action, name, host when given, ended, and references. Once Dagu agreed, the stop or the deletion goes on whatever the call does: ended is false when Dagu did not see the sandbox end within 10 seconds, or the answer of the worker that it ended was lost. dagu_read target=sandboxes then shows it as stopping until it ended, and how it ended: a deletion that failed leaves it listed. A stopped sandbox with unsaved has kept files that may lack changes of steps, as when its last save failed, and unsaved says why.
 
 Errors:
 

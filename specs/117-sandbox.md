@@ -1197,8 +1197,9 @@ commands of the same name:
     writes in YAML, and no step whose action changes.
 - The REST API has what the page Sandboxes shows, and stop, delete, and
   sign-out, with the same rights. A request names the host of a worker by its
-  ID, and the host of the server without one. A stop or a deletion answers 204
-  when the sandbox ended within 10 seconds, and 202 when it still stops.
+  ID, and the host of the server without one. A stop or a deletion that Dagu
+  agreed to answers 204 when the sandbox ended within 10 seconds, and 202
+  otherwise.
 - `GET /dags/{fileName}/sign-ins` gives the line of a DAG, to a person who can
   see the DAG: the host, and each CLI with the first step that runs it and
   whether a model connection of that step serves it. `GET /dags/{fileName}`

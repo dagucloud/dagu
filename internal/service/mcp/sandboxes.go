@@ -174,7 +174,7 @@ func (svc *Service) actOnSandbox(ctx context.Context, input executeInput) (*mcps
 		message = "The sandbox is stopped and keeps its files."
 		if _, ok := resp.(daguapi.StopSandbox202Response); ok {
 			ended = false
-			message = "The sandbox saves its files and stops, which goes on. Read dagu_read target=sandboxes later to see it stopped."
+			message = "Dagu agreed to stop the sandbox, which saves its files first and goes on after this call. Read dagu_read target=sandboxes later to see whether it stopped."
 		}
 	} else {
 		resp, err := svc.api.DeleteSandbox(ctx, daguapi.DeleteSandboxRequestObject{
@@ -186,7 +186,7 @@ func (svc *Service) actOnSandbox(ctx context.Context, input executeInput) (*mcps
 		message = "The sandbox is deleted. The next step that names it makes it anew."
 		if _, ok := resp.(daguapi.DeleteSandbox202Response); ok {
 			ended = false
-			message = "The sandbox stops and Dagu deletes it, which goes on. The next step that names it makes it anew."
+			message = "Dagu agreed to delete the sandbox, which goes on after this call. Read dagu_read target=sandboxes later to see whether it is gone. The next step that names it makes it anew."
 		}
 	}
 	output := map[string]any{

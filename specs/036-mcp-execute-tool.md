@@ -320,8 +320,9 @@ Rules:
 - `stop_sandbox` and `delete_sandbox` do what stop and delete of the REST API
   do, with the same rights ([Spec 117](117-sandbox.md) §UI and REST API), and
   each that Dagu agreed to is in the audit log as there. `ended` is false
-  when the sandbox still stops: the stop or the deletion goes on, and
-  `dagu_read` `target=sandboxes` shows the sandbox as stopping until it ended.
+  when Dagu did not see the sandbox end within 10 seconds: the stop or the
+  deletion goes on, and `dagu_read` `target=sandboxes` shows the sandbox as
+  stopping until it ended, and then how it ended.
 - A sandbox that a step or a shell uses fails with `conflict`, and nothing
   changes.
 - On the host of a worker, a call that the worker did not take, or whose
