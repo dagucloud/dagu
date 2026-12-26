@@ -72,8 +72,9 @@ Other specs define these neighbouring topics:
 2. It prepares the run. For example, it [reads the secrets](069-secrets-providers.md#when-dagu-reads-a-secret).
 3. It goes through the steps in the order of a real run, and evaluates their preconditions. A step whose
    precondition is not met is `skipped`.
-4. It checks every other step on this host, and marks it `succeeded`, also after a warning.
-5. It also checks the handlers of a successful run, such as `handler_on.success`.
+4. It checks every other step on this host, and marks it `succeeded`, also after a warning. A step with `approval` and
+   a [chat step](114-agent-conversations.md#chat-steps) end as `waiting`.
+5. It also checks the handlers of a successful run, such as `handler_on.success`. It ignores their preconditions.
 
 **Commands that do run.** The dry run needs the result of some commands, so it runs them for real:
 
@@ -103,7 +104,8 @@ These rules decide whether a command exists:
 
 - **A name**, such as `csvtotals`, must be a program in `PATH` or a builtin of the shell.
 - **A path**, such as `./fetch.sh`, must lead to a file. On Linux and macOS, the file must also be executable. A
-  relative path starts in the [working directory](013-step-run.md#working-directory) of the step.
+  relative path starts in the [working directory](013-step-run.md#working-directory) of the step. Without
+  `working_dir`, a dry run looks in the folder of the DAG file instead.
 
 A dry run checks only a part of what a step with `run` can hold:
 
@@ -178,7 +180,7 @@ The default is `--format text`, which prints the summary.
 | Code | Meaning |
 | --- | --- |
 | 0 | The dry run went through the workflow. Warnings and skipped steps do not change this. |
-| 1 | The DAG file does not exist, the file, a parameter or an option is not valid, or the `eval` of a precondition failed. |
+| 1 | The DAG file does not exist, the file, a parameter or an option is not valid, the `eval` of a precondition failed, or the `env_file` of a container does not exist. |
 
 With code 1, stderr has the error, and `--format json` prints no JSON.
 
@@ -208,6 +210,12 @@ because:
 - **The work itself fails.** The program exists but ends with an error, or a server refuses a request.
 - **The dry run does not check this part of the command.** The missing program is
   [not the first word, or it is in a script](#what-it-checks-on-this-host).
+- **The step has no `working_dir`.** The real run then starts it in an [empty
+  folder](013-step-run.md#working-directory) of the run. There, a path such as `./fetch.sh` leads to no file, although
+  the script is beside the DAG file.
+- **The DAG has `type: build`.** The dry run shows which steps would run, but checks none of them.
+- **An earlier step waits for a person.** A dry run does not check the steps after a step with `approval` or a chat
+  step.
 - **The step is in a child DAG or a loop.** A dry run does not open the child DAG, and does not check the steps in the
   body of `foreach`.
 - **The dry run skipped the step.** A precondition or a [router](040-router-route.md) can depend on the output or on

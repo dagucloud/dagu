@@ -286,7 +286,10 @@ The caller gives the values in the same order. After `dagu start convert.yaml --
 keeps the default `report.json`.
 
 - `${params.1}` is not a reference. Write `$1` or `${1}`.
-- A parameter with a name has no position, so `$1` never reads it.
+- `$1` never reads a parameter with a name.
+- A caller can also give values without a name to a DAG whose `params` is a [list with `name`](#declaring-a-parameter).
+  They fill the parameters in the order of the list. In the [short form](#short-form), they do not: there, only `$1`
+  reads such a value.
 - More values than the DAG declares are an error. A DAG without `params` accepts any number of values.
 - In `run`, Dagu also replaces the `$1` in a function of the script, which normally is the argument of the function.
   Single quotes keep it, as in `awk '{print $1}'`.

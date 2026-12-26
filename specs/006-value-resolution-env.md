@@ -301,7 +301,8 @@ runs:
 | On a worker | Only what `pass_env` passes |
 
 A child run never takes over runtime profile values or the variables that Dagu sets, such as `DAG_NAME`. It gets `env`
-of the calling step and output variables only through `pass_env`.
+of the calling step and output variables only through `pass_env`. A child run in the body of a `foreach` step can be
+[an exception](018-parallel-and-foreach.md#steps-in-the-body).
 
 The steps of the child run can use the variables from the parent. The root `env` of the child DAG cannot refer to them.
 
@@ -492,10 +493,12 @@ handles them.
   end. A negative `length` leaves out as many at the end. Both count bytes, so use them only for ASCII text.
 - **Patterns** use the wildcards of the shell, such as `*` and `?`. They are not regular expressions, and do not search
   for files. An invalid pattern removes nothing.
-- **`word` and `pattern`** can refer to other variables, such as `$OTHER`. Dagu runs no command in them.
+- **`word` and `pattern`** can refer to other variables. Write `$OTHER`, not `${OTHER}`. Dagu runs no command in them:
+  with a command, all forms with an operator in the field stay as text.
 - **`:?` and `:=`.** They neither fail the step nor set the variable. When `NAME` is empty, all other forms with an
   operator in the same field stay as text too.
-- Other forms of the shell, such as `${NAME^^}`, are not supported.
+- `${NAME/old/new}` replaces the first match, and `${NAME//old/new}` every match. Other forms of the shell, such as
+  `${NAME^^}`, are not supported.
 
 These places replace plain variables but leave forms with an operator as text: fixed values in `output` and
 `stdout.outputs`, and commands over SSH without a chosen shell.

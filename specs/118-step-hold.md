@@ -106,7 +106,7 @@ The web UI also shows who holds the step. The [API](#reading-a-hold) has the tim
 ### The run
 
 When nothing else is left to do, the run gets the status `waiting`, and its process ends. It then uses no worker and no
-slot of a queue. A `dagu start` in the foreground ends with the exit code `0`.
+slot of a queue. A `dagu start` in the foreground ends with the exit code `0`, or with `1` when another step has failed.
 
 - **Messages.** `handler_on.wait` runs, and `mail_on` with `wait` sends a mail, as for
   [any run that waits](031-human-task.md#telling-people-about-a-task). `DAG_WAITING_STEPS` also names the steps on hold.
@@ -155,7 +155,8 @@ it ended, becomes `aborted` or `skipped` as usual. It keeps the hold too.
 | Action | The hold |
 | --- | --- |
 | A retry of the held step itself | Ends, even when a failed step before it still blocks the step |
-| Any other retry, of the run or of an earlier step, also by a `retry_policy` | Stays. The run stops at the step again. |
+| A retry of the whole run, also by a `retry_policy`, or of an earlier step with `--downstream` | Stays. The run stops at the step again. |
+| A retry of only an earlier step | Stays. When the run had ended, the held step can stay `aborted`, and the run then ends `aborted` again. |
 | A [push-back](031-human-task.md#push-back-effects) that runs the step again | Stays |
 | A new run of the DAG | A new run has no holds. |
 
