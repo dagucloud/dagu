@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"net/http"
@@ -42,6 +43,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -58,6 +60,9 @@ const (
 	// lockPoll is how often a process checks whether another one has
 	// finished with a digest.
 	lockPoll = 100 * time.Millisecond
+
+	// maxDownloads is how many layers of an image download at once.
+	maxDownloads = 4
 )
 
 // Store keeps images in a directory, once per digest. Processes can share a
@@ -66,7 +71,7 @@ type Store struct {
 	dir       string
 	maxSize   int64
 	blockSize int64
-	// transport reaches registries.
+	// transport reaches registries, and is registryTransport if nil.
 	transport http.RoundTripper
 }
 
@@ -96,9 +101,13 @@ type Login struct {
 type PullOptions struct {
 	// Login authenticates to the registry. Without it, a pull is anonymous.
 	Login Login
-	// OnPull, when set, is called once when Get downloads the image, or
-	// waits for another Get or Delete of the image to finish.
+	// OnPull, when set, is called when Get starts to download the image, and
+	// when it waits for another Get or Delete of the image to finish.
 	OnPull func(Pull)
+	// OnProgress, when set, gets a text now and then that tells how far the
+	// download is. It is called before Get returns, one call at a time, but
+	// from other goroutines.
+	OnProgress func(text string)
 }
 
 // Pull describes a download of an image.
@@ -109,6 +118,8 @@ type Pull struct {
 	Digest    digest.Digest
 	// Size is the size of the layers to download, in bytes.
 	Size int64
+	// Waits tells that Get waits, and does not download the image itself.
+	Waits bool
 }
 
 // imageConfig is what image.json holds.
@@ -145,7 +156,7 @@ func Open(dir string, maxSize int64) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{dir: dir, maxSize: maxSize, blockSize: blockSize(), transport: http.DefaultTransport}, nil
+	return &Store{dir: dir, maxSize: maxSize, blockSize: blockSize()}, nil
 }
 
 // blockSize returns the block size of the images. gVisor reads an image
@@ -244,7 +255,11 @@ func (s *Store) find(named reference.Named) (Image, error) {
 // pull stores the image of named, unless the store has it, and records that
 // named names it.
 func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOptions) (_ Image, err error) {
-	reg, err := connect(ctx, named, opts.Login, s.transport)
+	transport := s.transport
+	if transport == nil {
+		transport = registryTransport()
+	}
+	reg, err := connect(ctx, named, opts.Login, transport)
 	if err != nil {
 		return Image{}, err
 	}
@@ -253,18 +268,16 @@ func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOption
 		return Image{}, err
 	}
 	size := downloadSize(remote.layers)
-	reported := false
-	report := func() {
-		if !reported && opts.OnPull != nil {
-			reported = true
-			opts.OnPull(Pull{Reference: named.String(), Digest: remote.digest, Size: size})
+	report := func(waits bool) {
+		if opts.OnPull != nil {
+			opts.OnPull(Pull{Reference: named.String(), Digest: remote.digest, Size: size, Waits: waits})
 		}
 	}
 
 	// The lock is held until the record is written, so that a deletion of
 	// the image, which forgets the records that name it, runs before the
 	// record is written or after.
-	unlock, err := lock(ctx, s.path(locksDir, remote.digest), report)
+	unlock, err := lock(ctx, s.path(locksDir, remote.digest), func() { report(true) })
 	if err != nil {
 		return Image{}, err
 	}
@@ -274,8 +287,12 @@ func (s *Store) pull(ctx context.Context, named reference.Named, opts PullOption
 		if size > s.maxSize {
 			return Image{}, fmt.Errorf("the layers have more than %d bytes", s.maxSize)
 		}
-		report()
-		img, err = s.store(ctx, reg, remote)
+		report(false)
+		progress := io.Discard
+		if opts.OnProgress != nil {
+			progress = sandbox.NewProgress(size, opts.OnProgress)
+		}
+		img, err = s.store(ctx, reg, remote, progress)
 	}
 	if err != nil {
 		return Image{}, err
@@ -299,9 +316,9 @@ func downloadSize(layers []ocispec.Descriptor) int64 {
 	return size
 }
 
-// store downloads and stores an image. The caller holds the lock of its
-// digest.
-func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage) (_ Image, err error) {
+// store downloads and stores an image, and writes to progress what it
+// downloads. The caller holds the lock of its digest.
+func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage, progress io.Writer) (_ Image, err error) {
 	if err := s.sweep(); err != nil {
 		return Image{}, err
 	}
@@ -316,12 +333,20 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage) (
 	defer func() { err = errors.Join(err, os.RemoveAll(work)) }() //nolint:gosec // path is built from the store's own layout
 
 	layers := make([]layer, len(remote.layers))
+	downloads, downloadCtx := errgroup.WithContext(ctx)
+	downloads.SetLimit(maxDownloads)
 	for i, d := range remote.layers {
 		path := filepath.Join(work, fmt.Sprintf("layer-%d", i))
-		if err := download(ctx, reg, d, path); err != nil {
-			return Image{}, fmt.Errorf("layer %d (%s): %w", i+1, d.Digest, err)
-		}
 		layers[i] = layer{path: path, mediaType: d.MediaType, digest: d.Digest, diffID: remote.config.RootFS.DiffIDs[i]}
+		downloads.Go(func() error {
+			if err := download(downloadCtx, reg, d, path, progress); err != nil {
+				return fmt.Errorf("layer %d (%s): %w", i+1, d.Digest, err)
+			}
+			return nil
+		})
+	}
+	if err := downloads.Wait(); err != nil {
+		return Image{}, err
 	}
 	if err := s.writeImage(ctx, work, layers, downloadSize(remote.layers), remote.config.Config.Env); err != nil {
 		return Image{}, err
@@ -341,12 +366,13 @@ func (s *Store) store(ctx context.Context, reg *registry, remote *remoteImage) (
 	return s.load(remote.digest)
 }
 
-func download(ctx context.Context, reg *registry, d ocispec.Descriptor, path string) error {
+// download writes the blob of d to the new file path, and to progress.
+func download(ctx context.Context, reg *registry, d ocispec.Descriptor, path string, progress io.Writer) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode) //nolint:gosec // path is built from the store's own layout
 	if err != nil {
 		return err
 	}
-	return errors.Join(reg.blob(ctx, d, f), f.Close())
+	return errors.Join(reg.blob(ctx, d, io.MultiWriter(f, progress)), f.Close())
 }
 
 // writeImage writes the files and the config of an image to dir, durably.

@@ -519,7 +519,8 @@ A `harness.run` step runs the CLI of its provider in the sandbox. Dagu looks for
 the CLI in the sandbox, in the `PATH` of the step. If it is not there and the
 vendor publishes a Linux build that Dagu knows, Dagu downloads that build once
 for the host, checks it against the digest that Dagu has for it, and shares it
-with the sandbox read-only. In a sandbox with musl, such as one of Alpine, Dagu
+with the sandbox read-only. The step's log tells of the download as of the pull of
+an [image](#images). In a sandbox with musl, such as one of Alpine, Dagu
 takes the build for musl or a static one. Otherwise the step fails and names the
 CLI. The CLI of the host is never used. Dagu knows the builds of Claude Code,
 Codex, and goose. On Linux, a build shared read-only needs Linux 5.12 or later;
@@ -612,8 +613,10 @@ Dagu pulls an image when a sandbox is made and the host does not have the image
 that the reference named last. It checks the content against its digest. It runs no
 program of the image on the host.
 
-The step's log names the reference and the digest when a sandbox is made, and says
-that a pull is running.
+The step's log names the reference and the digest when a sandbox is made. It says
+that a pull is running, and from time to time how much of it is downloaded. Each
+step that waits for the sandbox says so, not only the one that came first. A step
+whose image another sandbox pulls says that it waits for that.
 
 ### Hosts
 

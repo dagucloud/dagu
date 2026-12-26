@@ -1,0 +1,146 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux || darwin
+
+package owner
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/opencontainers/go-digest"
+	"github.com/opencontainers/image-spec/specs-go"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// While a new sandbox gets its image, each step that asks for the sandbox
+// hears of the pull, and a person who stops the sandbox hears that steps
+// wait for it.
+func TestPullShared(t *testing.T) {
+	host := tempDir(t)
+	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), testLimits, &fakeKind{})
+	ref, release := serveImage(t)
+	set := testSettings()
+	set.Image = ref
+
+	logs := make([]syncBuffer, 2)
+	leased := make(chan net.Conn, len(logs))
+	for i := range logs {
+		go func() {
+			conn, err := askTestLease(o.cfg.Dir, set, testLimits, &logs[i])
+			assert.NoError(t, err)
+			leased <- conn
+		}()
+		require.Eventually(t, func() bool {
+			return bytes.Contains(logs[i].Bytes(), []byte("Dagu pulls "+ref))
+		}, 5*time.Second, 10*time.Millisecond)
+	}
+	err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	require.ErrorIs(t, err, ErrInUse)
+	require.ErrorContains(t, err, "2 steps wait for it")
+
+	release()
+	for range logs {
+		require.NoError(t, receive(t, leased).Close())
+	}
+}
+
+// A run that ends during the pull of its sandbox, as one that a person
+// stops, ends the pull, which leaves nothing of the image.
+func TestPullEndsWithOwner(t *testing.T) {
+	host := tempDir(t)
+	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), testLimits, &fakeKind{})
+	ref, _ := serveImage(t)
+	set := testSettings()
+	set.Image = ref
+	var log syncBuffer
+	ended := make(chan error, 1)
+	go func() {
+		_, err := askTestLease(o.cfg.Dir, set, testLimits, &log)
+		ended <- err
+	}()
+	require.Eventually(t, func() bool { return bytes.Contains(log.Bytes(), []byte("Dagu pulls ")) }, 5*time.Second, 10*time.Millisecond)
+
+	require.True(t, o.do(o.terminate))
+	require.Error(t, receive(t, ended))
+	<-o.pulling.done
+	entries, err := os.ReadDir(filepath.Join(o.cfg.Images, "tmp"))
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+}
+
+// serveImage serves an image from a registry, and returns its reference.
+// The registry holds back the end of the layer until release is called.
+func serveImage(t *testing.T) (ref string, release func()) {
+	t.Helper()
+	var files, layer bytes.Buffer
+	w := tar.NewWriter(&files)
+	require.NoError(t, w.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "f", Mode: 0o644, Size: 1}))
+	_, err := io.WriteString(w, "x")
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+	z := gzip.NewWriter(&layer)
+	_, err = z.Write(files.Bytes())
+	require.NoError(t, err)
+	require.NoError(t, z.Close())
+
+	blobs := map[string][]byte{}
+	add := func(mediaType string, data []byte) ocispec.Descriptor {
+		d := ocispec.Descriptor{MediaType: mediaType, Digest: digest.FromBytes(data), Size: int64(len(data))}
+		blobs[d.Digest.String()] = data
+		return d
+	}
+	encode := func(v any) []byte {
+		data, err := json.Marshal(v)
+		require.NoError(t, err)
+		return data
+	}
+	layerDesc := add(ocispec.MediaTypeImageLayerGzip, layer.Bytes())
+	config := add(ocispec.MediaTypeImageConfig, encode(ocispec.Image{
+		Platform: ocispec.Platform{OS: "linux", Architecture: runtime.GOARCH},
+		RootFS:   ocispec.RootFS{Type: "layers", DiffIDs: []digest.Digest{digest.FromBytes(files.Bytes())}},
+	}))
+	manifest := encode(ocispec.Manifest{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageManifest,
+		Config:    config,
+		Layers:    []ocispec.Descriptor{layerDesc},
+	})
+
+	released, cancel := context.WithCancel(context.Background())
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/manifests/") {
+			w.Header().Set("Content-Type", ocispec.MediaTypeImageManifest)
+			_, _ = w.Write(manifest)
+			return
+		}
+		name := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		if name == layerDesc.Digest.String() {
+			select {
+			case <-released.Done():
+			case <-r.Context().Done():
+				return
+			}
+		}
+		_, _ = w.Write(blobs[name])
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(cancel)
+	return srv.Listener.Addr().String() + "/app:1", cancel
+}
