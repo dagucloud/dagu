@@ -18,7 +18,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 func sandboxSignInCommand() *cobra.Command {
@@ -57,7 +57,7 @@ func runSandboxSignIn(ctx *Context, args []string) error {
 		return err
 	}
 	host := sandboxstep.HostOf(ctx.Config)
-	list, err := owner.SignIns(host, ns)
+	list, err := storage.SignIns(host, ns)
 	if err != nil {
 		return err
 	}
@@ -105,7 +105,7 @@ that runs the CLI meanwhile can fail.`,
 			return err
 		}
 		host := sandboxstep.HostOf(ctx.Config)
-		list, err := owner.SignIns(host, ns)
+		list, err := storage.SignIns(host, ns)
 		if err != nil {
 			return err
 		}
@@ -114,9 +114,9 @@ that runs the CLI meanwhile can fail.`,
 			return err
 		}
 		scope := signInScope(ctx, ns)
-		err = owner.SignOut(ctx, host, ns, cli)
+		err = storage.SignOut(ctx, host, ns, cli)
 		switch {
-		case errors.Is(err, owner.ErrNotFound):
+		case errors.Is(err, storage.ErrNotFound):
 			return fmt.Errorf("%s has no sign-in%s", cli, scope)
 		case err != nil:
 			return fmt.Errorf("sign %s out%s: %w", cli, scope, err)
@@ -130,7 +130,7 @@ that runs the CLI meanwhile can fail.`,
 // addresses: one that exists, as sandboxNamespace finds it, or the ID of one
 // that the registry of this host does not hold, as the error of a step on a
 // worker names it.
-func signInNamespace(ctx *Context) (owner.Namespace, error) {
+func signInNamespace(ctx *Context) (storage.Namespace, error) {
 	ns, _, err := sandboxNamespace(ctx, false)
 	id := namedNamespace(ctx.Command)
 	if err == nil || !isNamespaceID(id) {
@@ -139,11 +139,11 @@ func signInNamespace(ctx *Context) (owner.Namespace, error) {
 	p, err := namespaceregistry.New(ctx.Config.Paths.DataDir).GetByID(ctx, id)
 	switch {
 	case err == nil:
-		return owner.NamespaceOf(p), nil
+		return storage.NamespaceOf(p), nil
 	case !errors.Is(err, namespace.ErrNotFound):
-		return owner.Namespace{}, err
+		return storage.Namespace{}, err
 	}
-	return owner.Namespace{ID: id, Name: id, Remote: true}, nil
+	return storage.Namespace{ID: id, Name: id, Remote: true}, nil
 }
 
 // isNamespaceID reports whether id is a UUID as the registry of namespaces
@@ -155,8 +155,8 @@ func isNamespaceID(id string) bool {
 
 // knownSignIn returns an error that names the CLIs of list, and the shell
 // in which a person signs another one in, when cli is none of them.
-func knownSignIn(list []owner.SignIn, cli string) error {
-	if slices.ContainsFunc(list, func(in owner.SignIn) bool { return in.CLI == cli }) {
+func knownSignIn(list []storage.SignIn, cli string) error {
+	if slices.ContainsFunc(list, func(in storage.SignIn) bool { return in.CLI == cli }) {
 		return nil
 	}
 	names := make([]string, len(list))
@@ -169,7 +169,7 @@ func knownSignIn(list []owner.SignIn, cli string) error {
 
 // signInScope names ns, the namespace of a sign-in, at the end of a
 // message, while namespaces are on.
-func signInScope(ctx *Context, ns owner.Namespace) string {
+func signInScope(ctx *Context, ns storage.Namespace) string {
 	if ctx.Config.NamespacesEnabled {
 		return " for namespace " + ns.Name
 	}
@@ -177,7 +177,7 @@ func signInScope(ctx *Context, ns owner.Namespace) string {
 }
 
 // writeSignIns writes list as a table.
-func writeSignIns(ctx *Context, list []owner.SignIn) error {
+func writeSignIns(ctx *Context, list []storage.SignIn) error {
 	w := tabwriter.NewWriter(ctx.Command.OutOrStdout(), 0, 0, 2, ' ', 0)
 	if _, err := fmt.Fprintln(w, "CLI\tSIGNED IN"); err != nil {
 		return err

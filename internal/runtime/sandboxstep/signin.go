@@ -21,8 +21,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 )
 
 const (
@@ -44,7 +45,7 @@ type SignIn struct {
 	// of a sign-in that Dagu keeps, or is "".
 	Own    string
 	Env    []string
-	Shares []owner.Share
+	Shares []client.Share
 	Links  []guest.Link
 }
 
@@ -72,11 +73,11 @@ func (s *Sandbox) SignIn(cli *agentcli.CLI) (SignIn, error) {
 
 // signIn is SignIn for a step that gives the CLI no credential of its own.
 func (s *Sandbox) signIn(cli *agentcli.CLI) (SignIn, error) {
-	signedIn, err := owner.SignedIn(s.host, s.namespace, cli.Name)
+	signedIn, err := storage.SignedIn(s.host, s.namespace, cli.Name)
 	if err != nil || !signedIn {
 		return SignIn{}, err
 	}
-	dir, err := owner.SignInDir(s.host, s.namespace, cli.Name)
+	dir, err := storage.SignInDir(s.host, s.namespace, cli.Name)
 	if err != nil {
 		return SignIn{}, err
 	}
@@ -88,7 +89,7 @@ func (s *Sandbox) signIn(cli *agentcli.CLI) (SignIn, error) {
 // the folder, and the variable of in that names it, or a link at each file
 // of the credential in the folder of the CLI, which env names.
 func reach(in *agentcli.SignIn, dir string, env []string) (SignIn, error) {
-	out := SignIn{Shares: []owner.Share{{Path: dir}}}
+	out := SignIn{Shares: []client.Share{{Path: dir}}}
 	if in.Env != "" {
 		out.Env = []string{in.Env + "=" + dir}
 		return out, nil
@@ -171,7 +172,7 @@ func valueOf(env []string, name string) string {
 
 // SignInRequest asks for a sandbox in which a person signs an agent CLI in.
 type SignInRequest struct {
-	Namespace owner.Namespace
+	Namespace storage.Namespace
 	// CLI is the name of the agent CLI.
 	CLI string
 	// Log gets the lines about the sandbox, such as a pull and a download
@@ -187,11 +188,11 @@ type SignInRequest struct {
 // it was, and a CLI that logs out before it signs in, as codex does, can
 // neither remove it nor revoke it.
 type SignInSandbox struct {
-	box *owner.Sandbox
+	box *client.Sandbox
 	// host runs the sandbox, which Close deletes as the end of the run of
 	// run and attempt.
-	host    owner.Host
-	ns      owner.Namespace
+	host    storage.Host
+	ns      storage.Namespace
 	run     ir.DAGRunRef
 	attempt string
 	args    []string
@@ -201,19 +202,19 @@ type SignInSandbox struct {
 	build   *clicache.Held
 	// pending is the folder in which the CLI writes its credential, which
 	// the variable folderVar names, and tools the folder of build.
-	pending   *owner.PendingSignIn
+	pending   *storage.PendingSignIn
 	folderVar string
-	tools     []owner.Share
+	tools     []client.Share
 	// signedIn tells that Close kept a credential.
 	signedIn bool
 }
 
 // OpenSignIn opens a new sandbox on host for req, and adds the CLI to it, as
 // for a step, when the image lacks it. Close deletes the sandbox.
-func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *SignInSandbox, err error) {
+func OpenSignIn(ctx context.Context, host storage.Host, req SignInRequest) (_ *SignInSandbox, err error) {
 	c, ok := agentcli.Lookup(req.CLI)
 	if !ok || c.Sandbox == nil || c.Sandbox.SignIn == nil {
-		return nil, fmt.Errorf("%w: %q", owner.ErrNoSignIn, req.CLI)
+		return nil, fmt.Errorf("%w: %q", storage.ErrNoSignIn, req.CLI)
 	}
 	sb := ir.DefaultSandbox()
 	sb.Image = sandbox.DefaultImage
@@ -221,7 +222,7 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 	if err != nil {
 		return nil, err
 	}
-	pending, err := owner.StartSignIn(host, req.Namespace, c.Name)
+	pending, err := storage.StartSignIn(host, req.Namespace, c.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +238,7 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 		// the one of the credential alone, or else its own.
 		folderVar: cmp.Or(c.Sandbox.SignIn.Env, c.Sandbox.SignIn.Home),
 	}
-	s.box, err = owner.Open(ctx, host, owner.Request{
+	s.box, err = client.Open(ctx, host, client.Request{
 		Namespace: req.Namespace,
 		Run:       s.run,
 		Attempt:   s.attempt,
@@ -267,7 +268,7 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 			return nil, err
 		}
 		s.program = s.build.Program
-		s.tools = []owner.Share{{Path: filepath.Dir(s.build.Program), ReadOnly: true}}
+		s.tools = []client.Share{{Path: filepath.Dir(s.build.Program), ReadOnly: true}}
 	}
 	return s, nil
 }
@@ -279,8 +280,8 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 // vars, such as TERM. The caller sets the terminal, the input, and the
 // output.
 func (s *SignInSandbox) Command(ctx context.Context, vars []string) (*guest.Cmd, error) {
-	shares := slices.Concat([]owner.Share{{Path: s.pending.Dir}}, s.tools)
-	cmd, err := s.box.Command(ctx, owner.Access{Shares: shares}, s.program, s.args...)
+	shares := slices.Concat([]client.Share{{Path: s.pending.Dir}}, s.tools)
+	cmd, err := s.box.Command(ctx, client.Access{Shares: shares}, s.program, s.args...)
 	if err != nil {
 		return nil, err
 	}
@@ -312,5 +313,5 @@ func (s *SignInSandbox) Close() error {
 func (s *SignInSandbox) endRun() error {
 	ctx, cancel := context.WithTimeout(context.Background(), endRunTimeout)
 	defer cancel()
-	return owner.EndRun(ctx, s.host, s.ns, s.run, s.attempt)
+	return storage.EndRun(ctx, s.host, s.ns, s.run, s.attempt)
 }

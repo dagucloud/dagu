@@ -17,7 +17,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
@@ -67,7 +67,7 @@ func TestWorkerSandboxCallFailures(t *testing.T) {
 	assert.EqualError(t, err, "the server could not call the worker gpu-1")
 
 	lost := &workerSandboxHost{coordinator: callingCoordinator{stream: &callStream{err: refused}}, worker: "gpu-1"}
-	_, err = lost.Stop(t.Context(), owner.Namespace{Name: "default"}, "dev")
+	_, err = lost.Stop(t.Context(), storage.Namespace{Name: "default"}, "dev")
 	require.ErrorIs(t, err, apiv1.ErrSandboxAnswerLost)
 	assert.EqualError(t, err, "lost the answer of the worker gpu-1")
 
@@ -75,7 +75,7 @@ func TestWorkerSandboxCallFailures(t *testing.T) {
 		replies: []*coordinatorv1.SandboxReply{{Kind: &coordinatorv1.SandboxReply_Stopping{Stopping: &coordinatorv1.SandboxDone{}}}},
 		err:     refused,
 	}}, worker: "gpu-1"}
-	ending, err := agreed.Stop(t.Context(), owner.Namespace{Name: "default"}, "dev")
+	ending, err := agreed.Stop(t.Context(), storage.Namespace{Name: "default"}, "dev")
 	require.NoError(t, err)
 	err = ending.Wait(t.Context())
 	require.ErrorIs(t, err, apiv1.ErrSandboxAnswerLost)

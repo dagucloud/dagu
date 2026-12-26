@@ -24,7 +24,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 )
 
@@ -32,24 +33,24 @@ import (
 // API").
 type SandboxHost interface {
 	// List returns the sandboxes of every namespace.
-	List(ctx context.Context) ([]owner.Info, error)
+	List(ctx context.Context) ([]storage.Info, error)
 	// Stop stops a sandbox and keeps its files. It returns once the
 	// sandbox agreed, with the Ending of the stop, which goes on whatever
-	// ctx does, or an error that wraps owner.ErrInUse or owner.ErrNotFound
+	// ctx does, or an error that wraps client.ErrInUse or storage.ErrNotFound
 	// when it cannot.
-	Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
+	Stop(ctx context.Context, ns storage.Namespace, name string) (client.Ending, error)
 	// Delete deletes a sandbox and its files, as Stop stops it.
-	Delete(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
+	Delete(ctx context.Context, ns storage.Namespace, name string) (client.Ending, error)
 	// Check returns nil when the host can run a sandbox, a
 	// *sandbox.HostError that says what it lacks, or another error when
 	// the check failed.
 	Check(ctx context.Context) error
 	// SignIns returns, for each agent CLI that a person can sign in,
 	// whether it has a sign-in for ns.
-	SignIns(ctx context.Context, ns owner.Namespace) ([]owner.SignIn, error)
+	SignIns(ctx context.Context, ns storage.Namespace) ([]storage.SignIn, error)
 	// SignOut deletes the sign-in of the agent CLI cli for ns. It returns
-	// an error that wraps owner.ErrNotFound when there is none.
-	SignOut(ctx context.Context, ns owner.Namespace, cli string) error
+	// an error that wraps storage.ErrNotFound when there is none.
+	SignOut(ctx context.Context, ns storage.Namespace, cli string) error
 }
 
 // ServerSandboxHost manages the named sandboxes of the host that the server
@@ -325,7 +326,7 @@ func isSandboxCallFailure(err error) bool {
 }
 
 // sandboxNamespaces returns the IDs of the namespaces whose DAGs the caller
-// can see, as owner.Namespace has them, or nil while namespaces are off,
+// can see, as storage.Namespace has them, or nil while namespaces are off,
 // when every run is in the default namespace. every is the role of the
 // caller in every namespace, which is not set for a caller limited to some.
 func (a *API) sandboxNamespaces(ctx context.Context) (visible map[string]bool, every auth.Role, err error) {
@@ -342,7 +343,7 @@ func (a *API) sandboxNamespaces(ctx context.Context) (visible map[string]bool, e
 	}
 	visible = make(map[string]bool, len(access))
 	for _, p := range access {
-		visible[owner.NamespaceOf(p.Namespace).ID] = true
+		visible[storage.NamespaceOf(p.Namespace).ID] = true
 	}
 	return visible, auth.ServerRole(user.Role, user.WorkspaceAccess), nil
 }
@@ -350,11 +351,11 @@ func (a *API) sandboxNamespaces(ctx context.Context) (visible map[string]bool, e
 // visibleSandboxUses returns the uses whose runs the caller can see while
 // namespaces are off: those in the workspaces of its access. It reads the
 // run of a use only for a caller limited to some workspaces.
-func (a *API) visibleSandboxUses(ctx context.Context, uses []owner.Use) ([]owner.Use, error) {
+func (a *API) visibleSandboxUses(ctx context.Context, uses []storage.Use) ([]storage.Use, error) {
 	if len(uses) == 0 || a.workspaceFilterForContext(ctx) == nil {
 		return uses, nil
 	}
-	visible := make([]owner.Use, 0, len(uses))
+	visible := make([]storage.Use, 0, len(uses))
 	for _, use := range uses {
 		workspaceName, err := a.workspaceNameForDAGRun(ctx, use.Run)
 		switch {
@@ -371,7 +372,7 @@ func (a *API) visibleSandboxUses(ctx context.Context, uses []owner.Use) ([]owner
 	return visible, nil
 }
 
-func toSandbox(info owner.Info) api.Sandbox {
+func toSandbox(info storage.Info) api.Sandbox {
 	s := api.Sandbox{
 		Namespace: info.Namespace.Name,
 		Name:      info.Name,
@@ -382,11 +383,11 @@ func toSandbox(info owner.Info) api.Sandbox {
 		Uses:      make([]api.SandboxUse, 0, len(info.Uses)),
 	}
 	switch info.State {
-	case owner.StateRunning:
+	case storage.StateRunning:
 		s.State = api.SandboxStateRunning
-	case owner.StateStopping:
+	case storage.StateStopping:
 		s.State = api.SandboxStateStopping
-	case owner.StateStopped:
+	case storage.StateStopped:
 		s.State = api.SandboxStateStopped
 	}
 	if info.Unsaved != "" {
@@ -463,7 +464,7 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 		return nil, err
 	}
 	if sandbox.CheckName(request.Name) != nil {
-		return nil, sandboxError(request.Name, owner.ErrNotFound)
+		return nil, sandboxError(request.Name, storage.ErrNotFound)
 	}
 	ended, err := a.endSandbox(ctx, "sandbox_stop", host.Stop, ns, request.Name, request.Params.Host, worker)
 	switch {
@@ -486,7 +487,7 @@ func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxReques
 		return nil, err
 	}
 	if sandbox.CheckName(request.Name) != nil {
-		return nil, sandboxError(request.Name, owner.ErrNotFound)
+		return nil, sandboxError(request.Name, storage.ErrNotFound)
 	}
 	ended, err := a.endSandbox(ctx, "sandbox_delete", host.Delete, ns, request.Name, request.Params.Host, worker)
 	switch {
@@ -504,7 +505,7 @@ func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxReques
 // when the worker lost the answer of the end, the end goes on, and the log
 // of the host of the sandbox gets the error of an end that fails: that of
 // the server for a sandbox of its host, and that of the worker otherwise.
-func (a *API) endSandbox(ctx context.Context, action string, end func(context.Context, owner.Namespace, string) (owner.Ending, error), ns owner.Namespace, name string, host *string, worker string) (bool, error) {
+func (a *API) endSandbox(ctx context.Context, action string, end func(context.Context, storage.Namespace, string) (client.Ending, error), ns storage.Namespace, name string, host *string, worker string) (bool, error) {
 	endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.sandboxEndWait)
 	defer cancel()
 	ending, err := end(endCtx, ns, name)
@@ -535,7 +536,7 @@ func (a *API) endSandbox(ctx context.Context, action string, end func(context.Co
 // logSandboxEnd waits for ending, the end of the sandbox name of ns that
 // action began and that no caller waits for, and logs its error. It
 // returns with the end, which comes whatever the server does.
-func logSandboxEnd(ctx context.Context, action string, ns owner.Namespace, name string, ending owner.Ending) {
+func logSandboxEnd(ctx context.Context, action string, ns storage.Namespace, name string, ending client.Ending) {
 	if err := ending.Wait(ctx); err != nil {
 		logger.Error(ctx, "A stop or a deletion of a sandbox failed after its caller stopped waiting",
 			tag.Operation(action), slog.String("namespace", ns.Name), tag.Name(name), tag.Error(err))
@@ -584,19 +585,19 @@ func (a *API) auditHostAction(ctx context.Context, action string, details map[st
 // namespace, and the host of a worker can have those of its own. While
 // namespaces are off, serverWide requires the role, and only the default
 // namespace has sandboxes.
-func (a *API) sandboxAccess(ctx context.Context, host SandboxHost, ns, name string, allowed func(auth.Role) bool, serverWide func(context.Context) error) (context.Context, owner.Namespace, error) {
+func (a *API) sandboxAccess(ctx context.Context, host SandboxHost, ns, name string, allowed func(auth.Role) bool, serverWide func(context.Context) error) (context.Context, storage.Namespace, error) {
 	if !a.NamespacesEnabled() {
 		if err := serverWide(ctx); err != nil {
-			return nil, owner.Namespace{}, err
+			return nil, storage.Namespace{}, err
 		}
 		if ns != namespace.DefaultName {
-			return nil, owner.Namespace{}, sandboxError(name, owner.ErrNotFound)
+			return nil, storage.Namespace{}, sandboxError(name, storage.ErrNotFound)
 		}
-		return ctx, owner.Namespace{Name: namespace.DefaultName}, nil
+		return ctx, storage.Namespace{Name: namespace.DefaultName}, nil
 	}
 	user, err := a.namespaceCaller(ctx)
 	if err != nil {
-		return nil, owner.Namespace{}, err
+		return nil, storage.Namespace{}, err
 	}
 	var role auth.Role
 	var audited namespace.Namespace
@@ -605,21 +606,21 @@ func (a *API) sandboxAccess(ctx context.Context, host SandboxHost, ns, name stri
 	case err == nil:
 		role, audited = access.Role, access.Namespace
 	case errors.Is(err, namespace.ErrNotFound):
-		var deleted owner.Namespace
+		var deleted storage.Namespace
 		if role, deleted, err = a.deletedSandboxNamespace(ctx, host, ns); err != nil {
-			return nil, owner.Namespace{}, err
+			return nil, storage.Namespace{}, err
 		}
 		audited = namespace.Namespace{ID: deleted.ID, Name: deleted.Name}
 	default:
-		return nil, owner.Namespace{}, err
+		return nil, storage.Namespace{}, err
 	}
 	switch {
 	case !role.IsSet():
-		return nil, owner.Namespace{}, sandboxError(name, owner.ErrNotFound)
+		return nil, storage.Namespace{}, sandboxError(name, storage.ErrNotFound)
 	case !allowed(role):
-		return nil, owner.Namespace{}, errInsufficientPermissions
+		return nil, storage.Namespace{}, errInsufficientPermissions
 	}
-	return withAuditNamespace(ctx, audited), owner.NamespaceOf(audited), nil
+	return withAuditNamespace(ctx, audited), storage.NamespaceOf(audited), nil
 }
 
 // deletedSandboxNamespace returns the namespace with the ID id, which the
@@ -627,18 +628,18 @@ func (a *API) sandboxAccess(ctx context.Context, host SandboxHost, ns, name stri
 // the role of the caller in every namespace while sandboxes of the
 // namespace stay on host, and otherwise auth.RoleNone. A caller with that
 // role sees every namespace that exists, so an ID reaches none of them.
-func (a *API) deletedSandboxNamespace(ctx context.Context, host SandboxHost, id string) (auth.Role, owner.Namespace, error) {
+func (a *API) deletedSandboxNamespace(ctx context.Context, host SandboxHost, id string) (auth.Role, storage.Namespace, error) {
 	visible, every, err := a.sandboxNamespaces(ctx)
 	if err != nil || !every.IsSet() || visible[id] {
-		return auth.RoleNone, owner.Namespace{}, err
+		return auth.RoleNone, storage.Namespace{}, err
 	}
 	infos, err := host.List(ctx)
 	if err != nil {
-		return auth.RoleNone, owner.Namespace{}, sandboxHostError(err)
+		return auth.RoleNone, storage.Namespace{}, sandboxHostError(err)
 	}
-	i := slices.IndexFunc(infos, func(info owner.Info) bool { return info.Namespace.ID == id })
+	i := slices.IndexFunc(infos, func(info storage.Info) bool { return info.Namespace.ID == id })
 	if i < 0 {
-		return auth.RoleNone, owner.Namespace{}, nil
+		return auth.RoleNone, storage.Namespace{}, nil
 	}
 	return every, infos[i].Namespace, nil
 }
@@ -667,13 +668,13 @@ func (a *API) SandboxNamespace(ctx context.Context, name string) (namespace.Name
 // deletion of the sandbox called name.
 func sandboxError(name string, err error) error {
 	switch {
-	case errors.Is(err, owner.ErrInUse):
+	case errors.Is(err, client.ErrInUse):
 		return &Error{
 			HTTPStatus: http.StatusConflict,
 			Code:       api.ErrorCodeConflict,
 			Message:    err.Error(),
 		}
-	case errors.Is(err, owner.ErrNotFound):
+	case errors.Is(err, storage.ErrNotFound):
 		return &Error{
 			HTTPStatus: http.StatusNotFound,
 			Code:       api.ErrorCodeNotFound,

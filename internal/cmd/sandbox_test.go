@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/upgrade"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
@@ -66,12 +66,12 @@ func TestSandboxDeletedNamespace(t *testing.T) {
 		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox(), Namespace()}, args...)
 		return stdout, err
 	}
-	team := func() owner.Namespace {
+	team := func() storage.Namespace {
 		_, err := dagu("namespace", "create", "team")
 		require.NoError(t, err)
 		p, err := namespaceregistry.New(filepath.Join(h.home, "data")).Get(context.Background(), "team")
 		require.NoError(t, err)
-		return owner.NamespaceOf(p)
+		return storage.NamespaceOf(p)
 	}
 	deleted := team()
 	oldBox := makeSandbox(t, h, deleted, "dev")
@@ -147,7 +147,7 @@ func TestSandboxWorkerNamespace(t *testing.T) {
 		stdout, _, err := h.runDagu(t, []*cobra.Command{Sandbox()}, args...)
 		return stdout, err
 	}
-	ops := owner.Namespace{ID: "0b6f8f53-6f0e-4c34-9d43-8d5b1c1c6b6e", Name: "ops", Remote: true}
+	ops := storage.Namespace{ID: "0b6f8f53-6f0e-4c34-9d43-8d5b1c1c6b6e", Name: "ops", Remote: true}
 	box := makeSandbox(t, h, ops, "dev")
 
 	stdout, err := dagu("sandbox", "ls")
@@ -167,8 +167,8 @@ func TestSandboxWorkerNamespace(t *testing.T) {
 	assert.Equal(t, "Deleted sandbox dev of namespace ops.\n", stdout)
 	assert.NoDirExists(t, box)
 
-	old := owner.Namespace{ID: "5d1c0d39-1d0e-4d8c-8f3e-0f4c7c1f9a21", Name: "web", Remote: true}
-	current := owner.Namespace{ID: "9a7f3b9e-55c4-4f0e-a3f8-2c8d6d1b4e70", Name: "web", Remote: true}
+	old := storage.Namespace{ID: "5d1c0d39-1d0e-4d8c-8f3e-0f4c7c1f9a21", Name: "web", Remote: true}
+	current := storage.Namespace{ID: "9a7f3b9e-55c4-4f0e-a3f8-2c8d6d1b4e70", Name: "web", Remote: true}
 	oldBox, currentBox := makeSandbox(t, h, old, "dev"), makeSandbox(t, h, current, "dev")
 	_, err = dagu("sandbox", "rm", "--namespace", "web", "dev")
 	require.ErrorContains(t, err, `namespace "web", which --namespace names, is the name of more than one namespace`)
@@ -278,7 +278,7 @@ func (e endingAfter) Wait(ctx context.Context) error {
 
 // makeSandbox makes the folder of a stopped sandbox name of the namespace
 // ns, other than the default one, in the home of h, and returns it.
-func makeSandbox(t *testing.T, h namespacesHome, ns owner.Namespace, name string) string {
+func makeSandbox(t *testing.T, h namespacesHome, ns storage.Namespace, name string) string {
 	t.Helper()
 	box := filepath.Join(h.home, "data", "sandboxes", "named", ns.ID, name)
 	require.NoError(t, os.MkdirAll(box, 0o700))

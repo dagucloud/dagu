@@ -12,32 +12,33 @@ import (
 
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	coordinatorv1 "github.com/dagucloud/dagu/v2/proto/coordinator/v1"
 )
 
 // SandboxNamespaceToProto converts the namespace of a named sandbox to the
 // wire shape.
-func SandboxNamespaceToProto(ns owner.Namespace) *coordinatorv1.SandboxNamespace {
+func SandboxNamespaceToProto(ns storage.Namespace) *coordinatorv1.SandboxNamespace {
 	return &coordinatorv1.SandboxNamespace{Id: ns.ID, Name: ns.Name, Remote: ns.Remote}
 }
 
 // ProtoToSandboxNamespace converts the namespace of a named sandbox to the
 // domain shape.
-func ProtoToSandboxNamespace(ns *coordinatorv1.SandboxNamespace) owner.Namespace {
-	return owner.Namespace{ID: ns.GetId(), Name: ns.GetName(), Remote: ns.GetRemote()}
+func ProtoToSandboxNamespace(ns *coordinatorv1.SandboxNamespace) storage.Namespace {
+	return storage.Namespace{ID: ns.GetId(), Name: ns.GetName(), Remote: ns.GetRemote()}
 }
 
 // sandboxStates are the wire shapes of the states of a sandbox.
-var sandboxStates = map[owner.State]coordinatorv1.SandboxState{
-	owner.StateRunning:  coordinatorv1.SandboxState_SANDBOX_STATE_RUNNING,
-	owner.StateStopping: coordinatorv1.SandboxState_SANDBOX_STATE_STOPPING,
-	owner.StateStopped:  coordinatorv1.SandboxState_SANDBOX_STATE_STOPPED,
+var sandboxStates = map[storage.State]coordinatorv1.SandboxState{
+	storage.StateRunning:  coordinatorv1.SandboxState_SANDBOX_STATE_RUNNING,
+	storage.StateStopping: coordinatorv1.SandboxState_SANDBOX_STATE_STOPPING,
+	storage.StateStopped:  coordinatorv1.SandboxState_SANDBOX_STATE_STOPPED,
 }
 
 // SandboxInfoToProto converts a named sandbox to the wire shape.
-func SandboxInfoToProto(info owner.Info) *coordinatorv1.SandboxInfo {
+func SandboxInfoToProto(info storage.Info) *coordinatorv1.SandboxInfo {
 	out := &coordinatorv1.SandboxInfo{
 		Namespace: SandboxNamespaceToProto(info.Namespace),
 		Name:      info.Name,
@@ -60,11 +61,11 @@ func SandboxInfoToProto(info owner.Info) *coordinatorv1.SandboxInfo {
 }
 
 // ProtoToSandboxInfo converts a named sandbox to the domain shape.
-func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
-	out := owner.Info{
+func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) storage.Info {
+	out := storage.Info{
 		Namespace: ProtoToSandboxNamespace(info.GetNamespace()),
 		Name:      info.GetName(),
-		State:     owner.StateStopped,
+		State:     storage.StateStopped,
 		Image:     info.GetImage(),
 		Digest:    digest.Digest(info.GetDigest()),
 		Size:      info.GetSize(),
@@ -80,7 +81,7 @@ func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
 		out.LastUsed = time.UnixMilli(info.GetLastUsed())
 	}
 	for _, use := range info.GetUses() {
-		out.Uses = append(out.Uses, owner.Use{
+		out.Uses = append(out.Uses, storage.Use{
 			DAG: use.GetDagName(), Run: ir.DAGRunRef{Name: use.GetDagRunName(), ID: use.GetDagRunId()}, Step: use.GetStepName(),
 		})
 	}
@@ -89,7 +90,7 @@ func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
 
 // SandboxSignInsToProto converts the sign-ins of the agent CLIs of a
 // namespace of a host to the wire shape.
-func SandboxSignInsToProto(list []owner.SignIn) *coordinatorv1.SandboxSignIns {
+func SandboxSignInsToProto(list []storage.SignIn) *coordinatorv1.SandboxSignIns {
 	out := &coordinatorv1.SandboxSignIns{}
 	for _, in := range list {
 		out.SignIns = append(out.SignIns, &coordinatorv1.SandboxSignIn{Cli: in.CLI, SignedIn: in.SignedIn})
@@ -99,10 +100,10 @@ func SandboxSignInsToProto(list []owner.SignIn) *coordinatorv1.SandboxSignIns {
 
 // ProtoToSandboxSignIns converts the sign-ins of the agent CLIs of a
 // namespace of a host to the domain shape.
-func ProtoToSandboxSignIns(list *coordinatorv1.SandboxSignIns) []owner.SignIn {
-	out := make([]owner.SignIn, 0, len(list.GetSignIns()))
+func ProtoToSandboxSignIns(list *coordinatorv1.SandboxSignIns) []storage.SignIn {
+	out := make([]storage.SignIn, 0, len(list.GetSignIns()))
 	for _, in := range list.GetSignIns() {
-		out = append(out, owner.SignIn{CLI: in.GetCli(), SignedIn: in.GetSignedIn()})
+		out = append(out, storage.SignIn{CLI: in.GetCli(), SignedIn: in.GetSignedIn()})
 	}
 	return out
 }
@@ -112,9 +113,9 @@ func ProtoToSandboxSignIns(list *coordinatorv1.SandboxSignIns) []owner.SignIn {
 func SandboxErrorToProto(err error) *coordinatorv1.SandboxError {
 	out := &coordinatorv1.SandboxError{Message: strings.ToValidUTF8(err.Error(), "\uFFFD")}
 	switch {
-	case errors.Is(err, owner.ErrInUse):
+	case errors.Is(err, client.ErrInUse):
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_IN_USE
-	case errors.Is(err, owner.ErrNotFound), errors.Is(err, owner.ErrNoSignIn):
+	case errors.Is(err, storage.ErrNotFound), errors.Is(err, storage.ErrNoSignIn):
 		out.Kind = coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_NOT_FOUND
 	}
 	return out
@@ -122,14 +123,14 @@ func SandboxErrorToProto(err error) *coordinatorv1.SandboxError {
 
 // ProtoToSandboxError converts an error of the named sandboxes of a host to
 // the domain shape: an error with the text of the host, which wraps
-// owner.ErrInUse or owner.ErrNotFound for those kinds.
+// client.ErrInUse or storage.ErrNotFound for those kinds.
 func ProtoToSandboxError(e *coordinatorv1.SandboxError) error {
 	out := &sandboxError{message: e.GetMessage()}
 	switch e.GetKind() {
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_IN_USE:
-		out.kind = owner.ErrInUse
+		out.kind = client.ErrInUse
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_NOT_FOUND:
-		out.kind = owner.ErrNotFound
+		out.kind = storage.ErrNotFound
 	case coordinatorv1.SandboxErrorKind_SANDBOX_ERROR_KIND_UNSPECIFIED:
 		// Any other error of the host wraps no kind.
 	}

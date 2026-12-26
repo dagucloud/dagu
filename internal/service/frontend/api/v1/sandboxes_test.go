@@ -25,7 +25,8 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/persis"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	"github.com/dagucloud/dagu/v2/internal/sandbox"
-	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/client"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/storage"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
@@ -43,7 +44,7 @@ import (
 // Its agent CLIs are claude and codex, which have a sign-in for
 // the namespaces that signedIn gives, by the key of namespaceKey.
 type fakeSandboxHost struct {
-	sandboxes []owner.Info
+	sandboxes []storage.Info
 	slow      *heldEnding
 
 	mu sync.Mutex
@@ -54,7 +55,7 @@ type fakeSandboxHost struct {
 	signedIn map[string][]string
 }
 
-func newFakeSandboxHost(sandboxes ...owner.Info) *fakeSandboxHost {
+func newFakeSandboxHost(sandboxes ...storage.Info) *fakeSandboxHost {
 	return &fakeSandboxHost{sandboxes: sandboxes, slow: newHeldEnding()}
 }
 
@@ -63,26 +64,26 @@ const serverHostID = "host-of-the-server"
 
 func (h *fakeSandboxHost) ID() (string, error) { return serverHostID, nil }
 
-func (h *fakeSandboxHost) List(context.Context) ([]owner.Info, error) {
+func (h *fakeSandboxHost) List(context.Context) ([]storage.Info, error) {
 	return slices.Clone(h.sandboxes), nil
 }
 
-func (h *fakeSandboxHost) Stop(_ context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+func (h *fakeSandboxHost) Stop(_ context.Context, ns storage.Namespace, name string) (client.Ending, error) {
 	return h.act("stop", ns, name)
 }
 
-func (h *fakeSandboxHost) Delete(_ context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+func (h *fakeSandboxHost) Delete(_ context.Context, ns storage.Namespace, name string) (client.Ending, error) {
 	return h.act("delete", ns, name)
 }
 
-func (h *fakeSandboxHost) act(action string, ns owner.Namespace, name string) (owner.Ending, error) {
-	if !slices.ContainsFunc(h.sandboxes, func(s owner.Info) bool {
+func (h *fakeSandboxHost) act(action string, ns storage.Namespace, name string) (client.Ending, error) {
+	if !slices.ContainsFunc(h.sandboxes, func(s storage.Info) bool {
 		return s.Namespace == ns && strings.EqualFold(s.Name, name)
 	}) {
-		return nil, owner.ErrNotFound
+		return nil, storage.ErrNotFound
 	}
 	if name == "busy" {
-		return nil, fmt.Errorf("%w: a step of etl runs in it", owner.ErrInUse)
+		return nil, fmt.Errorf("%w: a step of etl runs in it", client.ErrInUse)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -121,7 +122,7 @@ func (e *heldEnding) Wait(ctx context.Context) error {
 }
 
 // namespaceKey names ns as actions of fakeSandboxHost do.
-func namespaceKey(ns owner.Namespace) string {
+func namespaceKey(ns storage.Namespace) string {
 	if ns.ID == "" {
 		return ns.Name
 	}
@@ -149,23 +150,23 @@ func (h *fakeSandboxHost) OpenSignIn(context.Context, namespace.Namespace, strin
 	return nil, errors.New("the test opens no sign-in")
 }
 
-func (h *fakeSandboxHost) SignIns(_ context.Context, ns owner.Namespace) ([]owner.SignIn, error) {
+func (h *fakeSandboxHost) SignIns(_ context.Context, ns storage.Namespace) ([]storage.SignIn, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var list []owner.SignIn
+	var list []storage.SignIn
 	for _, cli := range []string{"claude", "codex"} {
-		list = append(list, owner.SignIn{CLI: cli, SignedIn: slices.Contains(h.signedIn[namespaceKey(ns)], cli)})
+		list = append(list, storage.SignIn{CLI: cli, SignedIn: slices.Contains(h.signedIn[namespaceKey(ns)], cli)})
 	}
 	return list, nil
 }
 
-func (h *fakeSandboxHost) SignOut(_ context.Context, ns owner.Namespace, cli string) error {
+func (h *fakeSandboxHost) SignOut(_ context.Context, ns storage.Namespace, cli string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	key := namespaceKey(ns)
 	i := slices.Index(h.signedIn[key], cli)
 	if i < 0 {
-		return fmt.Errorf("%w: %s has no sign-in", owner.ErrNotFound, cli)
+		return fmt.Errorf("%w: %s has no sign-in", storage.ErrNotFound, cli)
 	}
 	h.signedIn[key] = slices.Delete(h.signedIn[key], i, i+1)
 	h.actions = append(h.actions, "sign out "+key+"/"+cli)
@@ -213,13 +214,13 @@ func TestSandboxes_Actions(t *testing.T) {
 	lastUsed := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	unsaved := "save the files of the sandbox: no space left on device"
 	host := newFakeSandboxHost(
-		owner.Info{
-			Namespace: owner.Namespace{Name: "default"}, Name: "dev", State: owner.StateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
+		storage.Info{
+			Namespace: storage.Namespace{Name: "default"}, Name: "dev", State: storage.StateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
 			Size: 2048, LastUsed: lastUsed, Kept: true,
-			Uses: []owner.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
+			Uses: []storage.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
 		},
-		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "busy", State: owner.StateStopped, Image: "alpine", Digest: "sha256:def", Unsaved: unsaved},
-		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "slow", State: owner.StateStopping, Image: "alpine", Digest: "sha256:def"},
+		storage.Info{Namespace: storage.Namespace{Name: "default"}, Name: "busy", State: storage.StateStopped, Image: "alpine", Digest: "sha256:def", Unsaved: unsaved},
+		storage.Info{Namespace: storage.Namespace{Name: "default"}, Name: "slow", State: storage.StateStopping, Image: "alpine", Digest: "sha256:def"},
 	)
 	server := setupBuiltinAuthServerWith(t,
 		test.WithConfigMutator(func(cfg *config.Config) { cfg.Server.Audit.Enabled = true }),
@@ -280,7 +281,7 @@ func TestSandboxes_Actions(t *testing.T) {
 // the error of an end that fails then, which no caller hears.
 func TestSandboxes_EndAfterAnswer(t *testing.T) {
 	t.Parallel()
-	host := newFakeSandboxHost(owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "slow", State: owner.StateStopped})
+	host := newFakeSandboxHost(storage.Info{Namespace: storage.Namespace{Name: "default"}, Name: "slow", State: storage.StateStopped})
 	server := setupBuiltinAuthServerWith(t, test.WithCaptureLoggingOutput(),
 		test.WithServerOptions(frontend.WithSandboxHost(host), frontend.WithAPIOption(localapi.WithSandboxEndWaitForTest(50*time.Millisecond))))
 	admin := getAdminToken(t, server)
@@ -308,7 +309,7 @@ type heldHost struct {
 	held, release chan struct{}
 }
 
-func (h heldHost) Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+func (h heldHost) Stop(ctx context.Context, ns storage.Namespace, name string) (client.Ending, error) {
 	close(h.held)
 	<-h.release
 	return h.fakeSandboxHost.Stop(ctx, ns, name)
@@ -319,7 +320,7 @@ func (h heldHost) Stop(ctx context.Context, ns owner.Namespace, name string) (ow
 func TestSandboxes_CallerLeft(t *testing.T) {
 	t.Parallel()
 	host := heldHost{
-		fakeSandboxHost: newFakeSandboxHost(owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "dev", State: owner.StateRunning}),
+		fakeSandboxHost: newFakeSandboxHost(storage.Info{Namespace: storage.Namespace{Name: "default"}, Name: "dev", State: storage.StateRunning}),
 		held:            make(chan struct{}),
 		release:         make(chan struct{}),
 	}
@@ -445,16 +446,16 @@ func TestSandboxes_Workspaces(t *testing.T) {
 		require.NoError(t, attempt.Close(ctx))
 		return ir.DAGRunRef{Name: dag.Name, ID: id}
 	}
-	var uses []owner.Use
+	var uses []storage.Use
 	for _, ref := range []ir.DAGRunRef{
 		run("a", "workspace=teama"),
 		run("b", "workspace=teamb"),
 		run("c"),
 		{Name: "etl-gone", ID: "gone"}, // a run removed since the host listed it
 	} {
-		uses = append(uses, owner.Use{DAG: ref.Name, Run: ref, Step: "build"})
+		uses = append(uses, storage.Use{DAG: ref.Name, Run: ref, Step: "build"})
 	}
-	host := newFakeSandboxHost(owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "dev", Uses: uses})
+	host := newFakeSandboxHost(storage.Info{Namespace: storage.Namespace{Name: "default"}, Name: "dev", Uses: uses})
 	apiImpl := newDAGPinAPIWithStore(helper, nil, localapi.WithSandboxHost(host), localapi.WithAuthService(stubAuthService{}))
 	runsOf := func(user *auth.User) []string {
 		resp, err := apiImpl.ListSandboxes(auth.WithUser(ctx, user), api.ListSandboxesRequestObject{})
@@ -491,16 +492,16 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	server, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
 		cfg.Server.Audit.Enabled = true
 	}, test.WithServerOptions(frontend.WithSandboxHost(host)))
-	registered := func(name string) owner.Namespace {
+	registered := func(name string) storage.Namespace {
 		p, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(server.Context, name)
 		require.NoError(t, err)
-		return owner.Namespace{ID: p.ID, Name: p.Name}
+		return storage.Namespace{ID: p.ID, Name: p.Name}
 	}
 	payments, infra := registered("payments"), registered("infra")
-	deleted := owner.Namespace{ID: uuid.NewString(), Name: "payments"}
+	deleted := storage.Namespace{ID: uuid.NewString(), Name: "payments"}
 	// The server lists the sandboxes only once a request asks.
-	host.sandboxes = []owner.Info{
-		{Namespace: owner.Namespace{Name: "default"}, Name: "dev"},
+	host.sandboxes = []storage.Info{
+		{Namespace: storage.Namespace{Name: "default"}, Name: "dev"},
 		{Namespace: payments, Name: "dev"},
 		{Namespace: infra, Name: "build"},
 		{Namespace: deleted, Name: "dev"},
@@ -556,7 +557,7 @@ func TestSandboxes_Namespaces(t *testing.T) {
 	server.Client().Get("/api/v1/audit?category=sandbox").WithBearerToken(admin).ExpectStatus(http.StatusOK).Send(t).Unmarshal(t, &logs)
 	var audited []string
 	for _, entry := range logs.Entries {
-		audited = append(audited, entry.Action+" "+namespaceKey(owner.Namespace{ID: valueOf(entry.NamespaceId), Name: valueOf(entry.Namespace)}))
+		audited = append(audited, entry.Action+" "+namespaceKey(storage.Namespace{ID: valueOf(entry.NamespaceId), Name: valueOf(entry.Namespace)}))
 	}
 	assert.ElementsMatch(t, []string{
 		"sandbox_stop " + namespaceKey(payments),
@@ -582,7 +583,7 @@ func TestSandboxes_SignIns(t *testing.T) {
 	}, test.WithServerOptions(frontend.WithSandboxHost(host), frontend.WithAPIOption(localapi.WithWorkerSandboxes(workers))))
 	p, err := namespaceregistry.New(server.Config.Paths.DataDir).Get(server.Context, "payments")
 	require.NoError(t, err)
-	payments := owner.Namespace{ID: p.ID, Name: p.Name}
+	payments := storage.Namespace{ID: p.ID, Name: p.Name}
 	host.signedIn = map[string][]string{namespaceKey(payments): {"claude"}, "default": {"codex"}}
 	viewer := createAPIKey(t, server, admin, newNamespaceAPIKeyRequest("payments-viewer",
 		api.NamespaceGrant{Namespace: "payments", Role: api.UserRoleViewer})).Key
@@ -664,11 +665,11 @@ type lostAnswerHost struct{ *fakeSandboxHost }
 
 var errAnswerLost = fmt.Errorf("%w worker-of-lost: connection reset", localapi.ErrSandboxAnswerLost)
 
-func (lostAnswerHost) Stop(context.Context, owner.Namespace, string) (owner.Ending, error) {
+func (lostAnswerHost) Stop(context.Context, storage.Namespace, string) (client.Ending, error) {
 	return lostEnding{}, nil
 }
 
-func (lostAnswerHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
+func (lostAnswerHost) Delete(context.Context, storage.Namespace, string) (client.Ending, error) {
 	return nil, errAnswerLost
 }
 
@@ -700,7 +701,7 @@ func TestSandboxes_Workers(t *testing.T) {
 			{ID: "silent", Name: "silent-1", Workers: []string{"silent-1"}},
 		},
 		host: map[string]localapi.SandboxHost{"gpu": worker, "lost": lostAnswerHost{newFakeSandboxHost(
-			owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "dev"},
+			storage.Info{Namespace: storage.Namespace{Name: "default"}, Name: "dev"},
 		)}},
 	}
 	srv, admin := setupNamespaceDAGsServerWith(t, func(cfg *config.Config) {
@@ -709,10 +710,10 @@ func TestSandboxes_Workers(t *testing.T) {
 		frontend.WithAPIOption(localapi.WithSandboxEndWaitForTest(50*time.Millisecond))))
 	registered, err := namespaceregistry.New(srv.Config.Paths.DataDir).Get(srv.Context, "payments")
 	require.NoError(t, err)
-	payments := owner.Namespace{ID: registered.ID, Name: registered.Name}
-	deleted := owner.Namespace{ID: uuid.NewString(), Name: "ops", Remote: true}
-	hostOnly := owner.Namespace{ID: uuid.NewString(), Name: "lab"}
-	worker.sandboxes = []owner.Info{
+	payments := storage.Namespace{ID: registered.ID, Name: registered.Name}
+	deleted := storage.Namespace{ID: uuid.NewString(), Name: "ops", Remote: true}
+	hostOnly := storage.Namespace{ID: uuid.NewString(), Name: "lab"}
+	worker.sandboxes = []storage.Info{
 		{Namespace: payments, Name: "dev"},
 		{Namespace: payments, Name: "busy"},
 		{Namespace: payments, Name: "slow"},
