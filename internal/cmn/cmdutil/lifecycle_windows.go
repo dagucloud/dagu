@@ -11,15 +11,18 @@ import (
 	"os/exec"
 	"unsafe"
 
+	"github.com/dagucloud/dagu/v2/internal/cmn/procutil"
 	"golang.org/x/sys/windows"
 )
 
 type windowsManagedProcess struct {
-	job        windows.Handle
-	assigned   bool
-	degraded   bool
-	released   bool
-	releaseErr error
+	job         windows.Handle
+	root        windows.Handle
+	rootStarted int64
+	assigned    bool
+	degraded    bool
+	released    bool
+	releaseErr  error
 }
 
 func newManagedPlatformProcess() managedPlatformProcess {
@@ -58,7 +61,20 @@ func (p *windowsManagedProcess) afterStart(cmd *exec.Cmd) error {
 
 	var assignErr error
 	if err := cmd.Process.WithHandle(func(handle uintptr) {
-		assignErr = windows.AssignProcessToJobObject(p.job, windows.Handle(handle))
+		procHandle := windows.Handle(handle)
+		assignErr = windows.AssignProcessToJobObject(p.job, procHandle)
+		if assignErr == nil {
+			if started, ok := procutil.HandleStartTime(procHandle); ok {
+				cur, err := windows.GetCurrentProcess()
+				if err == nil {
+					var dup windows.Handle
+					if err := windows.DuplicateHandle(cur, procHandle, cur, &dup, windows.PROCESS_QUERY_LIMITED_INFORMATION, false, 0); err == nil {
+						p.root = dup
+						p.rootStarted = started
+					}
+				}
+			}
+		}
 	}); err != nil {
 		assignErr = err
 	}
@@ -98,6 +114,13 @@ func (p *windowsManagedProcess) stop(cmd *exec.Cmd, req StopRequest) (StopOutcom
 		outcome.Mechanism = StopMechanismJobObject
 		outcome.Contained = true
 		if err := windows.TerminateJobObject(p.job, 1); err == nil {
+			// Children spawned between cmd.Start and AssignProcessToJobObject
+			// are outside the job; sweep the held root tree to terminate them.
+			if treeErr := p.sweepRootTree(cmd, pid); treeErr != nil {
+				outcome.Contained = false
+				outcome.Partial = true
+				return outcome, treeErr
+			}
 			return outcome, nil
 		} else if fallbackErr := killProcessTree(pid); fallbackErr != nil {
 			outcome.Mechanism = StopMechanismProcessTree
@@ -128,7 +151,47 @@ func (p *windowsManagedProcess) release() error {
 		p.releaseErr = windows.CloseHandle(p.job)
 		p.job = 0
 	}
+	if p.root != 0 {
+		if err := windows.CloseHandle(p.root); p.releaseErr == nil {
+			p.releaseErr = err
+		}
+		p.root = 0
+	}
 	return p.releaseErr
+}
+
+// sweepRootTree walks cmd's descendants using the duplicated root handle kept
+// until release, so a concurrent Wait closing cmd.Process cannot hide pre-job
+// children or allow PID reuse. Falls back to cmd.Process.WithHandle when no
+// handle was captured.
+func (p *windowsManagedProcess) sweepRootTree(cmd *exec.Cmd, pid uint32) error {
+	if p.root != 0 && pid != 0 {
+		return killHeldTree(pid, p.rootStarted)
+	}
+	return killCommandTree(cmd)
+}
+
+// killCommandTree walks cmd's descendants while holding cmd.Process's handle
+// open so a reused PID can never be targeted. If the handle is already closed
+// (for example after Wait returned) or its start time cannot be read, it is a
+// no-op.
+func killCommandTree(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	pid := uint32(cmd.Process.Pid) //nolint:gosec // Windows process IDs are DWORDs and always fit in uint32.
+	if pid == 0 {
+		return nil
+	}
+	var treeErr error
+	if err := cmd.Process.WithHandle(func(handle uintptr) {
+		if started, ok := procutil.HandleStartTime(windows.Handle(handle)); ok {
+			treeErr = killHeldTree(pid, started)
+		}
+	}); err != nil {
+		return nil
+	}
+	return treeErr
 }
 
 // TerminateProcessGroup stops the process tree on Windows systems according to
