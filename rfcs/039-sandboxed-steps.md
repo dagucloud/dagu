@@ -64,7 +64,8 @@ image. On a Mac it also needs Docker Desktop or a replacement.
 ## Goals
 
 1. An agent runs with full freedom inside a sandbox, and cannot reach the host
-   beyond the step's working directory.
+   beyond the step's working directory and the repository of a
+   [git worktree](#git).
 2. Steps and DAGs share a sandbox by name.
 3. A sandbox works on an ordinary Linux server and on a Mac, with no Docker
    daemon and no hardware virtualization on Linux.
@@ -324,14 +325,21 @@ use one directory at the same time affect each other as they do on the host.
 
 #### Git
 
-- **Name and email address.** Commits have those of the Dagu user on the host. Dagu
-  reads them from the configuration of the user and of the system, not from the
-  repository, which an agent can change. In the sandbox they rank below every
-  other configuration, so the repository, the image, and the step can set others.
+- **Name and email address.** Commits have those of the Dagu user on the host, also
+  in a shell of a person. Dagu reads them from the configuration of the user and
+  of the system, not from the repository, which an agent can change. Init writes
+  them to a file of the sandbox that `/etc/gitconfig` includes at its top, before
+  each command. So they rank below every other configuration, the repository, the
+  image, and the step can set others, and `git config --system` works as without
+  them. Git has read includes since 1.7.10, so every image gets them.
 - **Worktrees.** The `.git` of a linked worktree is a file that names a folder in the
   main repository. Without that repository, git does not work, and worktrees are
   how several agents work on one project at once. So the sandbox also sees the
-  `.git` folder of the main repository, at its path and with write access.
+  `.git` folder of the main repository, at its path and with write access. An
+  agent can change its hooks and configuration as those of the working directory,
+  and git on the host that runs there later does what they say, as the
+  [non-goals](#non-goals) accept. A step that makes worktrees for agents runs in
+  the sandbox too.
 
 An agent can write that file, and could name any folder of the host in it for the
 next step. So Dagu shares a repository only if the repository itself lists the
@@ -340,10 +348,11 @@ there must name the `.git` file of the working directory. Dagu takes `<repositor
 alone, and never follows the file `commondir` beside it. An agent can write the
 file `gitdir` too when it lies in a folder that Dagu shared: with the working
 directory `~/worktrees/x`, both files would give the next step the home folder.
-So that file counts only if it lies in no folder that Dagu shared with a sandbox,
-or if the repository lies in one too, which gives the sandbox nothing new. If the
-two do not agree, nothing more is shared, and the step's log says why. A
-submodule has no such file, and is not shared.
+So that file counts only if each shared folder that holds it holds the repository
+too: the innermost such folder of each is the same. A sandbox that could write
+the file then had the repository already. If the two do not agree, nothing more
+is shared, and the step's log says why. A submodule has no such file, and is not
+shared.
 
 A working directory below the top of a repository does not get its `.git`. Git
 would take every file outside the working directory for a deleted one.
