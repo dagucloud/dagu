@@ -49,6 +49,10 @@ type Request struct {
 	// Namespace and DAG are those of the token, as in identity.MintRequest.
 	Namespace string
 	DAG       identity.DAGRef
+	// UploadFailure is why the server could not send its keys to Dagu Cloud
+	// just before the test, in words that the caller may read. It is empty when
+	// Dagu Cloud took them.
+	UploadFailure string
 }
 
 // Result is what a test found. It holds neither the token nor a credential.
@@ -105,11 +109,17 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 		}
 	}
 
-	if err := p.trade(ctx, token, result); err != nil {
+	err = p.trade(ctx, token, result)
+	if err != nil {
 		result.Failure = err.Error()
-		if errors.Is(err, exchange.ErrRefused) && !setup.HoldsKeys(token.Target.Provider) {
-			result.Notes = append(result.Notes, p.newKeyNotes(ctx)...)
-		}
+	}
+	refused := errors.Is(err, exchange.ErrRefused) && !setup.HoldsKeys(token.Target.Provider)
+	switch {
+	case req.UploadFailure != "" && (refused || token.Target.Provider == ir.IdentityProviderOIDC):
+		result.Notes = append(result.Notes, fmt.Sprintf("Sending the server's keys to Dagu Cloud failed just now: %s. "+
+			"The provider fetches the keys from Dagu Cloud, and refuses every token of this server while Dagu Cloud lacks them.", req.UploadFailure))
+	case refused:
+		result.Notes = append(result.Notes, p.newKeyNotes(ctx)...)
 	}
 	return result, nil
 }

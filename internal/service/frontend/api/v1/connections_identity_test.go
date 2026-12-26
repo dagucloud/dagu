@@ -24,6 +24,7 @@ import (
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
+	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -604,6 +605,49 @@ func TestTestIdentityRepeatsUpload(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the server did not send the keys again")
 	}
+}
+
+// Dagu Cloud stops serving the keys that it took once the license is revoked. A
+// test asks it again, and says why it does not take them. That can name files of
+// the server, so only an admin reads it.
+func TestTestIdentityAfterRevocation(t *testing.T) {
+	t.Parallel()
+	const (
+		failed = "Sending the server's keys to Dagu Cloud failed just now: "
+		reason = "Dagu Cloud: Unauthorized; renew the server's license"
+	)
+	f, cloud, _ := newCloudTestFixture(t)
+	accepted, err := f.test(f.admin())
+	require.NoError(t, err)
+	require.True(t, accepted.Ok)
+
+	cloud.refusal = &cloudconn.RefusalError{Status: http.StatusUnauthorized}
+	<-cloud.served // AWS finds no key from now on.
+	admin, err := f.test(f.admin())
+	require.NoError(t, err)
+	assert.Contains(t, valueOf(admin.Error), "AccessDenied")
+	require.Len(t, admin.Notes, 1, "a note to try again later would mislead")
+	assert.Contains(t, admin.Notes[0], failed+reason)
+
+	manager, err := f.test(opsManager())
+	require.NoError(t, err)
+	require.Len(t, manager.Notes, 1)
+	assert.Contains(t, manager.Notes[0], failed+"an admin finds the reason")
+	assert.NotContains(t, manager.Notes[0], "Unauthorized")
+}
+
+// AWS may go on without a new key that Dagu Cloud serves already.
+func TestTestIdentityWithNewKey(t *testing.T) {
+	t.Parallel()
+	f, cloud, _ := newCloudTestFixture(t)
+	// AWS finds only what waits here, so it does not find what Dagu Cloud takes.
+	cloud.served = make(chan identity.JWKS)
+	go func() { <-cloud.served }()
+	refused, err := f.test(f.admin())
+	require.NoError(t, err)
+	assert.False(t, refused.Ok)
+	require.Len(t, refused.Notes, 1)
+	assert.Contains(t, refused.Notes[0], "Try again later")
 }
 
 // The DAGs without a workspace use the global connections, and their tokens
