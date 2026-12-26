@@ -921,27 +921,33 @@ commands of the same name:
 - The pages of sandboxes change the settings of no sandbox. The DAG describes
   them, and the form of a step writes the field `sandbox` of that step.
 - The entry of `network` that allows a refused destination is the destination
-  as `network` writes it, without port 443, and `host.internal` with the port
-  for a destination on the host. No entry allows a loopback, link-local,
-  multicast, or cloud metadata address, or a destination that
-  `sandbox.deny_network` refuses, and an entry that would hold a secret of the
-  run is left out. A name that `network` does not list was not looked up: once
-  it is listed, a later run can refuse it for its addresses.
+  as `network` writes it, without port 443. For a destination that leads to the
+  host, through an address of the host or a loopback or unspecified address,
+  it is `host.internal` with the port, the name under which a sandbox reaches
+  the host. No entry allows a link-local, multicast, or cloud metadata
+  address, a destination that `sandbox.deny_network` refuses, or the host on a
+  port on which it refuses `host.internal`. A destination in which a secret of
+  the run is masked gets no entry, since an entry taken from it can hold a
+  part of the secret. A name that `network` does not list was not looked up:
+  once it is listed, a later run can refuse it for its addresses.
 - The details of a step give a button for each refused destination that an
   entry allows. It adds the entry to `network` in the YAML that the editor of
   the DAG has open, as one edit that undo takes back, and saves nothing and
   starts no run. The entry goes where the sandbox of the step is described: in
   the step, in the DAG for a step that takes the sandbox of the DAG, or in each
-  place that describes the name of the string form. `true` and a sandbox
+  place that describes the name of a named sandbox. `true` and a sandbox
   without `network` get `["*", entry]`, since they reach every public address.
   A list keeps its comments and its style. A row whose entry the YAML has, also
   before the click, says so instead.
 - The details give no button where the edit could change no DAG or another one:
   for a person who may not edit the DAG, while its YAML does not parse, in the
-  view of the definition that a run used, and for a run of another DAG, such
-  as a sub-run of another DAG of the file. A step whose sandbox the YAML does
-  not describe, as one of a custom action, gets a line that says so, and so
-  does a sandbox that YAML shares through an anchor, an alias, or a merge key.
+  view of the definition that a run used, while the editor shows another DAG
+  of the file, and for a run of another DAG, such as a sub-run of another DAG
+  of the file. A step whose sandbox the YAML does not describe, as one of a
+  custom action, gets a line that says so, and so do a sandbox that YAML
+  shares through an anchor, an alias, or a merge key, and a named sandbox
+  while a step without `sandbox` runs a custom action or step type, whose
+  template can describe the name too.
   A run of another version of the DAG finds its step by name, and a run of a
   remote node edits the DAG of that node.
 - The form of a step offers a sandbox to a step that
