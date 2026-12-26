@@ -234,7 +234,7 @@ not have. [Spec 091](091-agent-node.md#built-in-tools) lists the tools of each C
 ## MCP servers
 
 `mcp_servers` offers the tools of MCP servers. An entry can name an MCP connection
-([Spec 095](095-mcp-servers.md#one-key)), or the URL of a server. This section defines the second kind,
+([Spec 095](095-mcp-servers.md#the-key-mcp_servers)), or the URL of a server. This section defines the second kind,
 the **inline entry**. It needs no setup in Dagu.
 
 ```yaml
@@ -384,8 +384,8 @@ A model calls a tool by its name. Dagu makes the name, and the author cannot cho
 Each character other than an ASCII letter, a digit, `_` or `-` becomes `_`. The DAG `ops.notify` gives
 the tool `ops_notify`.
 
-**Length.** A name has at most 64 characters. An agent CLI can allow fewer
-([Spec 091](091-agent-node.md#tool-bridge)).
+**Length.** The name of a DAG tool or a tool step has at most 64 characters. So has every name in a
+`chat.completion` step. An agent CLI has a limit of its own ([Spec 091](091-agent-node.md#tool-bridge)).
 
 **Two tools with one name.** This is an error, also when the names differ only in a character that
 becomes `_`. So a step cannot offer the same DAG twice, for example with different `params`.
