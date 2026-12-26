@@ -611,16 +611,20 @@ func TestRefusedWhileCallWaits(t *testing.T) {
 
 // A call with an approval gate of its own waits for its child runs first. Until each
 // has succeeded, the call takes no decision, whether its root waits, runs here, or runs
-// on a worker, and the refusal names the child run that it waits for.
+// on a worker, and the refusal names the child run that it waits for. A child that
+// partially succeeded counts as a success, as it does for a parallel call, and is not
+// named.
 func TestRefusedWhileChildWaits(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		status ir.Status
 		worker string
+		first  ir.Status
 	}{
-		"Waiting":  {status: ir.Waiting},
-		"Running":  {status: ir.Running},
-		"OnWorker": {status: ir.Running, worker: "worker-1"},
+		"Waiting":            {status: ir.Waiting, first: ir.Succeeded},
+		"Running":            {status: ir.Running, first: ir.Succeeded},
+		"OnWorker":           {status: ir.Running, worker: "worker-1", first: ir.Succeeded},
+		"PartiallySucceeded": {status: ir.Waiting, first: ir.PartiallySucceeded},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -630,7 +634,7 @@ func TestRefusedWhileChildWaits(t *testing.T) {
 			root := f.writeRun(t, rootRef, ir.DAGRunRef{}, callNodes(ir.ExecutorTypeParallel, "child-1", "child-2"))
 			root.Status, root.WorkerID = tc.status, tc.worker
 			f.write(t, rootRef, ir.DAGRunRef{}, root)
-			f.writeChild(t, "child-1", ir.Succeeded)
+			f.writeChild(t, "child-1", tc.first)
 			f.writeChild(t, "child-2", ir.Waiting)
 
 			for _, outcome := range []dagrun.Outcome{dagrun.OutcomeApproved, dagrun.OutcomeRejected, dagrun.OutcomePushedBack} {

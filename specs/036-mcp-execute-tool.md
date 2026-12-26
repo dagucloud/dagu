@@ -281,8 +281,8 @@ Approval gates:
   `invalid_tool_input` and changes nothing.
 - The gate of a step that waits for child DAG runs it called opens once each
   of them has succeeded. Until then, each action fails with
-  `invalid_tool_input`, names a child DAG run that has not succeeded, and
-  changes nothing.
+  `invalid_tool_input`, names a child DAG run that is neither `succeeded` nor
+  `partially_succeeded`, and changes nothing.
 
 Human tasks:
 

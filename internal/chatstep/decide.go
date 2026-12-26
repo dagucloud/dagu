@@ -184,8 +184,8 @@ func (s *Service) findDecidable(ctx context.Context, target Target, act action) 
 }
 
 // checkChildRuns refuses an action on step of run while the step waits for a child
-// run that it called: the approval gate of a call opens once each of its child runs
-// has succeeded. A dag.enqueue step does not wait for the run that it queued.
+// run that it called, and names a child run that has neither succeeded nor partially
+// succeeded. A dag.enqueue step does not wait for the run that it queued.
 func (s *Service) checkChildRuns(ctx context.Context, run ownedRun, step string) error {
 	node, err := findNode(run.Status, step)
 	if err != nil {
@@ -203,7 +203,7 @@ func (s *Service) checkChildRuns(ctx context.Context, run ownedRun, step string)
 		if err != nil {
 			return fmt.Errorf("read child DAG-run %s: %w", child.DAGRunID, err)
 		}
-		if status.Status != ir.Succeeded {
+		if !status.Status.IsSuccess() {
 			return dagrun.DecisionRefusal(fmt.Sprintf("step %s waits for its child run %s (status: %s)", step, child.DAGRunID, status.Status))
 		}
 	}
