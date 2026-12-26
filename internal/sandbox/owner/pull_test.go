@@ -145,22 +145,23 @@ func TestPullOneAtATime(t *testing.T) {
 
 // The turn to download lasts until the sandbox that needs the image is
 // made, so that the space check of the next download, which deletes images
-// that no sandbox needs, keeps that image: with a tight max_disk, a stopped
-// sandbox goes instead, and each image downloads once. The loop of the
-// first owner is held once its pull began, as a slow disk holds the making
-// of its sandbox.
+// that no sandbox needs, keeps that image: with a tight max_disk, an unused
+// image goes instead, although a step used it after the first download,
+// and each image downloads once. The loop of the first owner is held once
+// its pull began, as a slow disk holds the making of its sandbox.
 func TestPullTurnUntilMade(t *testing.T) {
 	host := tempDir(t)
 	lim := testLimits
 	lim.MaxMemory = 2 << 30
-	lim.MaxDisk = 10 * mib
+	unused := addImage(t, host, "unused")
+	ageImage(t, host, unused, time.Now().Add(time.Hour))
 	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
 	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
-	// The stopped sandbox leaves room for what the folders of the owners
-	// hold, but not for an image too.
+	// The space in use leaves no room for an image beside the unused one,
+	// which is larger than the two that download together.
 	u, err := testSpace(t, host, lim).usage(first.cfg.Dir)
 	require.NoError(t, err)
-	stopped := addBox(t, host, "stopped", digest.FromString("gone"), lim.MaxDisk-u.total-1, time.Now())
+	lim.MaxDisk = u.total + 1
 	refA, releaseA := serveImage(t, "a")
 	refB, releaseB := serveImage(t, "b")
 	releaseB()
@@ -185,14 +186,14 @@ func TestPullTurnUntilMade(t *testing.T) {
 		assert.NoError(t, err)
 		return len(entries)
 	}
-	require.Eventually(t, func() bool { return stored() == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return stored() == 2 }, 5*time.Second, 10*time.Millisecond)
 	// A download that waits for its turn checks it every 100ms.
 	assert.Never(t, func() bool { return bytes.Contains(logB.Bytes(), []byte("Dagu pulls "+refB)) },
 		time.Second, 10*time.Millisecond, "the next download began before the sandbox was made")
 
 	resumeA()
 	closeLeases(t, leasedA, leasedB)
-	assert.NoDirExists(t, stopped)
+	assert.NotContains(t, digests(t, testSpace(t, host, lim).images), unused)
 	assert.Equal(t, 2, stored())
 	assert.Equal(t, 1, bytes.Count(logA.Bytes(), []byte("Dagu pulls "+refA)))
 	assert.Equal(t, 1, bytes.Count(logB.Bytes(), []byte("Dagu pulls "+refB)))
@@ -202,8 +203,7 @@ func TestPullTurnUntilMade(t *testing.T) {
 // error of the space check as it is: whole, and not as a failed pull.
 func TestPullFull(t *testing.T) {
 	host := tempDir(t)
-	kept := addBox(t, host, "shell", digest.FromString("gone"), 100*mib, time.Now())
-	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
+	addBox(t, host, "shell", digest.FromString("gone"), 100*mib, time.Now())
 	lim := testLimits
 	lim.MaxDisk = 50 * mib
 	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})

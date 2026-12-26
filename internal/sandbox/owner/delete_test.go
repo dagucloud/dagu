@@ -62,7 +62,7 @@ func TestRemoveFolderWhileStarting(t *testing.T) {
 		var found *bool
 		for found == nil {
 			err := withDiskLock(ctx, host.Dir, func() (err error) {
-				found, err = removeFolder(host.Dir, dir, false)
+				found, err = removeFolder(host.Dir, dir)
 				return err
 			})
 			require.NoError(t, err)

@@ -102,15 +102,14 @@ func TestDAGSignIns_NoCredential(t *testing.T) {
 }
 
 // A credential of the CLI that a step may get from any source of the run,
-// and a model connection, serve it without a sign-in. So does a named
-// sandbox in which a person opened a shell, and Dagu says nothing where it
-// cannot tell: of a sandbox of another image, whose variables and files it
-// does not read, and of a .env file whose path only the run resolves.
+// and a model connection, serve it without a sign-in, and Dagu says nothing
+// where it cannot tell: of a sandbox of another image, whose variables and
+// files it does not read, and of a .env file whose path only the run
+// resolves.
 func TestDAGSignIns_Served(t *testing.T) {
 	t.Parallel()
 	ns := owner.Namespace{Name: "default"}
 	host := newFakeSandboxHost(
-		owner.Info{Namespace: ns, Name: "shell", Image: sandbox.DefaultImage, Kept: true},
 		owner.Info{Namespace: ns, Name: "python", Image: "python:3.13"},
 		owner.Info{Namespace: ns, Name: "steps", Image: sandbox.DefaultImage},
 	)
@@ -135,7 +134,6 @@ func TestDAGSignIns_Served(t *testing.T) {
 		{file: "connection", head: "sandbox: true\n", with: "provider: claude, connection: anthropic, model: sonnet", static: true},
 		{file: "image", head: "sandbox: { image: alpine:3.22 }\n", with: "provider: claude", static: true},
 		{file: "name", head: "params:\n  - BOX: dev\nsandbox: { name: \"${BOX}\" }\n", with: "provider: claude", static: true},
-		{file: "kept", head: "sandbox: { name: shell }\n", with: "provider: claude"},
 		{file: "python", head: "sandbox: { name: python }\n", with: "provider: claude"},
 	} {
 		writeDAG(t, dir, tc.file+".yaml", agentDAG(tc.head, tc.with))

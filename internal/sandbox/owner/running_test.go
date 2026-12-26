@@ -286,12 +286,15 @@ func serveTestOwner(t *testing.T, host, name string, d digest.Digest) *owner {
 	return serveOwner(t, host, dir, testLimits, &fakeKind{})
 }
 
-// serveOwner starts the owner of the sandbox in dir of host, of the default
-// namespace, with the limits lim until a lease brings others, and the kind
-// k.
+// serveOwner starts the owner of the named sandbox in dir of host, of the
+// default namespace, with the limits lim until a lease brings others, and
+// the kind k.
 func serveOwner(t *testing.T, host, dir string, lim Limits, k kind) *owner {
 	t.Helper()
-	return serveConfig(t, ownerConfig{Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Images: filepath.Join(host, imagesDir), Build: "test", Configured: configured(lim)}, k)
+	return serveConfig(t, ownerConfig{
+		Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Name: filepath.Base(dir),
+		Images: filepath.Join(host, imagesDir), Build: "test", Configured: configured(lim),
+	}, k)
 }
 
 // serveConfig starts the owner of cfg with the kind k.

@@ -241,9 +241,9 @@ func (a *API) addDefaultProfiles(ctx context.Context, given variables, fileName 
 }
 
 // opaqueSandboxes returns the names of the named sandboxes of uses in ns on
-// the host of the server that can give a CLI what Dagu does not read: one in
-// which a person opened a shell, which can hold a sign-in, and one made from
-// another image than the default, whose variables and files are its own.
+// the host of the server that can give a CLI what Dagu does not read: one
+// made from another image than the built-in default, whose variables and
+// files are its own.
 // It reads the sandboxes of the host only when a step of uses names one.
 func (a *API) opaqueSandboxes(ctx context.Context, ns owner.Namespace, uses []signInUse) ([]string, error) {
 	if !slices.ContainsFunc(uses, func(use signInUse) bool { return use.sandbox != "" }) {
@@ -255,7 +255,7 @@ func (a *API) opaqueSandboxes(ctx context.Context, ns owner.Namespace, uses []si
 	}
 	var opaque []string
 	for _, info := range infos {
-		if info.Namespace.ID == ns.ID && (info.Kept || info.Image != sandbox.DefaultImage) {
+		if info.Namespace.ID == ns.ID && info.Image != sandbox.DefaultImage {
 			opaque = append(opaque, info.Name)
 		}
 	}

@@ -45,7 +45,6 @@ func SandboxInfoToProto(info owner.Info) *coordinatorv1.SandboxInfo {
 		Image:     info.Image,
 		Digest:    info.Digest.String(),
 		Size:      info.Size,
-		Kept:      info.Kept,
 		Unsaved:   info.Unsaved,
 	}
 	if !info.LastUsed.IsZero() {
@@ -68,7 +67,6 @@ func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
 		Image:     info.GetImage(),
 		Digest:    digest.Digest(info.GetDigest()),
 		Size:      info.GetSize(),
-		Kept:      info.GetKept(),
 		Unsaved:   info.GetUnsaved(),
 	}
 	for state, wire := range sandboxStates {

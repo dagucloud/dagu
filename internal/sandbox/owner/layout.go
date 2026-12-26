@@ -82,8 +82,6 @@ import (
 //	               start
 //	unsaved        why the kept files may lack changes of steps, until a
 //	               save keeps them all
-//	kept           there once a person opened a shell in the sandbox,
-//	               which Dagu then never deletes by itself
 //	used           its modification time is the last use of the sandbox
 //	size           the size of the sandbox in bytes, as measured last
 //	sandbox/       the files of the sandbox, which its kind keeps
@@ -104,7 +102,6 @@ const (
 	stateFile     = "state.json"
 	settingsFile  = "settings.json"
 	unsavedFile   = "unsaved"
-	keptFile      = "kept"
 	usedFile      = "used"
 	sizeFile      = "size"
 	sandboxDir    = "sandbox"
@@ -338,7 +335,7 @@ func removeRun(dir string, take func(box string) (release func(), err error)) er
 // first, so that a removal that stops halfway leaves no sandbox, and then
 // its files and what tells of them.
 func removeFiles(dir string) error {
-	for _, name := range []string{settingsFile, unsavedFile, keptFile, usedFile, sizeFile, sandboxDir} {
+	for _, name := range []string{settingsFile, unsavedFile, usedFile, sizeFile, sandboxDir} {
 		if err := sandbox.RemoveAll(filepath.Join(dir, name)); err != nil {
 			return err
 		}

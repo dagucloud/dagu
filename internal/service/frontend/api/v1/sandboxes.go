@@ -381,7 +381,6 @@ func toSandbox(info owner.Info) api.Sandbox {
 		Image:     info.Image,
 		Digest:    info.Digest.String(),
 		Size:      info.Size,
-		Kept:      info.Kept,
 		Uses:      make([]api.SandboxUse, 0, len(info.Uses)),
 	}
 	switch info.State {

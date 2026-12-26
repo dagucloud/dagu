@@ -55,7 +55,7 @@ func TestWorkerSandboxes(t *testing.T) {
 	listed := []owner.Info{
 		{
 			Namespace: owner.Namespace{ID: "ns-1", Name: "payments", Remote: true}, Name: "dev", State: owner.StateRunning,
-			Image: "alpine", Digest: "sha256:abc", Size: 2048, LastUsed: lastUsed, Kept: true,
+			Image: "alpine", Digest: "sha256:abc", Size: 2048, LastUsed: lastUsed,
 			Uses: []owner.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
 		},
 		{Namespace: owner.Namespace{Name: "default"}, Name: "busy", State: owner.StateStopped, Image: "ubuntu", Digest: "sha256:def"},

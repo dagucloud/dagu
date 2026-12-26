@@ -218,7 +218,7 @@ func TestSandboxes_Actions(t *testing.T) {
 	host := newFakeSandboxHost(
 		owner.Info{
 			Namespace: owner.Namespace{Name: "default"}, Name: "dev", State: owner.StateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
-			Size: 2048, LastUsed: lastUsed, Kept: true,
+			Size: 2048, LastUsed: lastUsed,
 			Uses: []owner.Use{{DAG: "etl", Run: ir.DAGRunRef{Name: "etl", ID: "run-1"}, Step: "build"}},
 		},
 		owner.Info{Namespace: owner.Namespace{Name: "default"}, Name: "busy", State: owner.StateStopped, Image: "alpine", Digest: "sha256:def", Unsaved: unsaved},
@@ -235,7 +235,7 @@ func TestSandboxes_Actions(t *testing.T) {
 		{Namespace: "default", Name: "busy", State: api.SandboxStateStopped, Image: "alpine", Digest: "sha256:def", Uses: []api.SandboxUse{}, Unsaved: &unsaved},
 		{
 			Namespace: "default", Name: "dev", State: api.SandboxStateRunning, Image: "ubuntu:24.04", Digest: "sha256:abc",
-			Size: 2048, LastUsed: &lastUsed, Kept: true,
+			Size: 2048, LastUsed: &lastUsed,
 			Uses: []api.SandboxUse{{DagName: "etl", DagRunName: "etl", DagRunId: "run-1", StepName: "build"}},
 		},
 		{Namespace: "default", Name: "slow", State: api.SandboxStateStopping, Image: "alpine", Digest: "sha256:def", Uses: []api.SandboxUse{}},

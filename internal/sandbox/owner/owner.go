@@ -620,12 +620,6 @@ func (o *owner) advance() {
 			}
 			return
 		}
-		if l.req.Shell {
-			if err := os.WriteFile(filepath.Join(o.cfg.Dir, keptFile), nil, fileMode); err != nil {
-				o.refuse(l, fmt.Errorf("mark the sandbox kept: %w", err))
-				continue
-			}
-		}
 		l.id = rand.Text()
 		o.leases[l.id] = l
 		o.markUsed()
@@ -1450,6 +1444,10 @@ func (o *owner) users() string {
 type status struct {
 	State State `json:"state"`
 	Uses  []Use `json:"uses,omitempty"`
+	// Shells counts the shells that are open in the sandbox, and Waiting
+	// the steps and shells that wait for it.
+	Shells  int `json:"shells,omitempty"`
+	Waiting int `json:"waiting,omitempty"`
 }
 
 // state tells whether the sandbox runs, stops, or is stopped. It stops
@@ -1475,9 +1473,11 @@ func (o *owner) publish() {
 		return
 	default:
 	}
-	s := status{State: o.state()}
+	s := status{State: o.state(), Waiting: len(o.queue)}
 	for _, l := range o.leases {
-		if !l.req.Shell {
+		if l.req.Shell {
+			s.Shells++
+		} else {
 			s.Uses = append(s.Uses, l.req.Use)
 		}
 	}

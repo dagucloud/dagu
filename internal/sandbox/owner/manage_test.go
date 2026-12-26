@@ -102,11 +102,12 @@ func TestNamespaceCreatedAgain(t *testing.T) {
 	require.NoError(t, owner.DeleteAndWait(ctx, host, created.Namespace, name))
 }
 
-// TestShell checks that a shell makes a sandbox that does not exist, says
-// so, and marks it kept; that it runs the shell of root in /root, with a
-// terminal of its size; that it finds the programs of tools after those of
-// the image; that it takes a sandbox that a step uses with the settings that
-// it has, without a restart; and that a shell of another image is refused.
+// TestShell checks that a shell makes a sandbox that does not exist with
+// the defaults of the host, and says so; that it runs the shell of root in
+// /root, with a terminal of its size; that it finds the programs of tools
+// after those of the image; that it takes a sandbox that a step uses with
+// the settings that it has, without a restart; and that a shell of another
+// image is refused.
 func TestShell(t *testing.T) {
 	requireHost(t)
 	ctx := context.Background()
@@ -114,7 +115,8 @@ func TestShell(t *testing.T) {
 	sb, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Defaults: defaults, Name: "shell", Log: &log})
 	require.NoError(t, err)
 	assert.Contains(t, log.String(), "makes the sandbox from "+alpine)
-	assert.FileExists(t, filepath.Join(namedDir("shell"), "kept"))
+	info := listed(t, "shell")
+	assert.Equal(t, []int64{2, 4 << 30, 20 << 30}, []int64{int64(info.CPUs), info.Memory, info.Disk})
 
 	cmd, err := sb.Shell(ctx, nil, []string{"TERM=dumb"}, "/bin/sh", "-c", "pwd; stty size; echo $IS_SANDBOX $TERM")
 	require.NoError(t, err)
@@ -176,7 +178,7 @@ func TestList(t *testing.T) {
 	assert.Equal(t, owner.StateRunning, info.State)
 	assert.Equal(t, alpine, info.Image)
 	assert.NotEmpty(t, info.Digest)
-	assert.False(t, info.Kept)
+	assert.Equal(t, []int64{2, 1 << 30, 256 << 20}, []int64{int64(info.CPUs), info.Memory, info.Disk})
 	assert.Equal(t, []owner.Use{req.Use}, info.Uses)
 
 	require.NoError(t, sb.Close())

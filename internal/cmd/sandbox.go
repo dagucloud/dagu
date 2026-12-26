@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -199,13 +200,14 @@ func sandboxLsCommand() *cobra.Command {
 	return NewCommand(&cobra.Command{
 		Use:   "ls",
 		Short: "List the named sandboxes of this host",
-		Long: `List the named sandboxes of this host, with their states, images, sizes, and
-last use. While namespaces are on, it lists those of every namespace unless
+		Long: `List the named sandboxes of this host, with their states, images, the CPUs,
+memory, and disk with which each started last, the space each takes, and last
+use. While namespaces are on, it lists those of every namespace unless
 --namespace or DAGU_NAMESPACE names one; the current directory does not narrow
 it.
 
---json prints a list, empty when there is no sandbox, with the image digest,
-whether a person opened a shell in each, and the steps that use it now.`,
+--json prints a list, empty when there is no sandbox, with the image digest and
+the steps that use each now.`,
 		Args: cobra.NoArgs,
 	}, []commandLineFlag{sandboxJSONFlag}, runSandboxLs)
 }
@@ -282,11 +284,13 @@ func writeSandboxesJSON(out io.Writer, infos []owner.Info, withNamespace bool, d
 		State              string `json:"state"`
 		Image              string `json:"image"`
 		Digest             string `json:"digest"`
-		// Size and LastUsed are left out before Dagu measured or used the
-		// sandbox.
+		// CPUs, Memory, and Disk are left out before the sandbox first
+		// started; Size and LastUsed before Dagu measured or used it.
+		CPUs     int    `json:"cpus,omitempty"`
+		Memory   int64  `json:"memory,omitempty"`
+		Disk     int64  `json:"disk,omitempty"`
 		Size     int64  `json:"size,omitempty"`
 		LastUsed string `json:"lastUsed,omitempty"`
-		Kept     bool   `json:"kept"`
 		Uses     []use  `json:"uses"`
 		// Unsaved tells why the kept files of a stopped sandbox may lack
 		// changes that steps made.
@@ -299,8 +303,10 @@ func writeSandboxesJSON(out io.Writer, infos []owner.Info, withNamespace bool, d
 			State:   string(info.State),
 			Image:   info.Image,
 			Digest:  info.Digest.String(),
+			CPUs:    info.CPUs,
+			Memory:  info.Memory,
+			Disk:    info.Disk,
 			Size:    info.Size,
-			Kept:    info.Kept,
 			Uses:    make([]use, 0, len(info.Uses)),
 			Unsaved: info.Unsaved,
 		}
@@ -325,7 +331,7 @@ func writeSandboxesJSON(out io.Writer, infos []owner.Info, withNamespace bool, d
 // namespace that no longer exists.
 func writeSandboxesTable(out io.Writer, infos []owner.Info, withNamespace bool, deletedID func(owner.Namespace) string) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	header := "NAME\tSTATE\tIMAGE\tSIZE\tLAST USED"
+	header := "NAME\tSTATE\tIMAGE\tCPUS\tMEMORY\tDISK\tSIZE\tLAST USED"
 	if withNamespace {
 		header = "NAMESPACE\t" + header
 	}
@@ -333,14 +339,17 @@ func writeSandboxesTable(out io.Writer, infos []owner.Info, withNamespace bool, 
 		return err
 	}
 	for _, info := range infos {
-		size, used := "-", "-"
+		cpus, memory, disk, size, used := "-", "-", "-", "-", "-"
+		if info.CPUs > 0 {
+			cpus, memory, disk = strconv.Itoa(info.CPUs), sandbox.FormatSize(info.Memory), sandbox.FormatSize(info.Disk)
+		}
 		if info.Size > 0 {
 			size = sandbox.FormatSize(info.Size)
 		}
 		if !info.LastUsed.IsZero() {
 			used = info.LastUsed.Local().Format(time.DateTime)
 		}
-		row := fmt.Sprintf("%s\t%s\t%s\t%s\t%s", info.Name, info.State, info.Image, size, used)
+		row := strings.Join([]string{info.Name, string(info.State), info.Image, cpus, memory, disk, size, used}, "\t")
 		if withNamespace {
 			row = namespaceLabel(info.Namespace, deletedID(info.Namespace) != "") + "\t" + row
 		}
@@ -379,11 +388,10 @@ with its exit code, or 128 and the number of the signal that ended it. On a
 terminal it gets a terminal of its own, which follows the size of this one;
 otherwise its input, output, and error output are those of dagu.
 
-If there is no sandbox of the name, it makes one with the defaults of the field
-sandbox, from the image of --image if it is given, and says so. It takes a
-sandbox that runs or is stopped with the settings that it has, but
-sandbox.deny_network of this host. Dagu never deletes a sandbox by itself once a
-person opened a shell in it.
+If there is no sandbox of the name, it makes one with the defaults of this host,
+from the image of --image if it is given, and says so. It takes a sandbox that
+runs or is stopped with the settings that it has, but sandbox.deny_network of
+this host.
 
 The shell finds the agent CLIs that Dagu downloaded on this host, after the
 programs of the image. A command that is the program of an agent CLI whose build

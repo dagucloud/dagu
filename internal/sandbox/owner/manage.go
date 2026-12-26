@@ -193,7 +193,7 @@ func removeIdle(ctx context.Context, host Host, dir string, deleted bool) (Endin
 	if err != nil {
 		return nil, err
 	}
-	trashed, found, err := trashFolder(host.Dir, dir, false)
+	trashed, found, err := trashFolder(host.Dir, dir)
 	if err == nil && trashed != "" && (found || deleted) {
 		// The files of a sandbox in which steps installed tools can take
 		// longer to remove than a caller waits.
@@ -297,8 +297,8 @@ func awaitStop(dir string, conn net.Conn) error {
 // removeFolder removes the folder of the sandbox in dir as trashFolder
 // moves it, and reports whether it held a sandbox. It returns nil when it
 // removed nothing. The caller holds disk.lock.
-func removeFolder(host, dir string, spareKept bool) (*bool, error) {
-	trashed, found, err := trashFolder(host, dir, spareKept)
+func removeFolder(host, dir string) (*bool, error) {
+	trashed, found, err := trashFolder(host, dir)
 	if err != nil || trashed == "" {
 		return nil, err
 	}
@@ -310,14 +310,13 @@ func removeFolder(host, dir string, spareKept bool) (*bool, error) {
 
 // trashFolder moves the folder of the sandbox in dir to trash/ of host
 // while no owner runs, starts, or ends in it, and returns where it moved
-// to, and whether it held a sandbox. With spareKept, it leaves a sandbox
-// in which a person opened a shell. It returns "" when it moved nothing,
+// to, and whether it held a sandbox. It returns "" when it moved nothing,
 // and errFolderGone when there is no folder. It moves the folder while it
 // holds the start lock and the lock of the owner: a process that waits for
 // either lock then finds that the folder moved, and a removal that stops
 // halfway leaves no part of a sandbox in its place. The caller holds
 // disk.lock, under which a cleanup empties trash/.
-func trashFolder(host, dir string, spareKept bool) (string, bool, error) {
+func trashFolder(host, dir string) (string, bool, error) {
 	unlock, err := tryStart(dir)
 	if err != nil || unlock == nil {
 		return "", false, err
@@ -336,11 +335,6 @@ func trashFolder(host, dir string, spareKept bool) (string, bool, error) {
 		return "", false, nil
 	default:
 		defer func() { _ = lock.Unlock() }()
-	}
-	if spareKept {
-		if kept, err := present(filepath.Join(dir, keptFile)); err != nil || kept {
-			return "", false, err
-		}
 	}
 	err = exists(dir)
 	if err != nil && !errors.Is(err, ErrNotFound) {

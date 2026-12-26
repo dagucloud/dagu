@@ -54,9 +54,6 @@ type Info struct {
 	// LastUsed is when a step used the sandbox last, or zero before the
 	// first use.
 	LastUsed time.Time
-	// Kept tells that a person opened a shell in the sandbox, which Dagu
-	// then never deletes by itself.
-	Kept bool
 	// Uses are the steps that use the sandbox now.
 	Uses []Use
 	// Unsaved tells in one line why the kept files of a stopped sandbox
@@ -144,9 +141,6 @@ func readInfo(dir string) (Info, error) {
 	if r.Settings != nil {
 		info.CPUs, info.Memory, info.Disk = r.Settings.CPUs, r.Settings.Memory, r.Settings.Disk
 	}
-	if info.Kept, err = present(filepath.Join(dir, keptFile)); err != nil {
-		return Info{}, err
-	}
 	switch info.Size, err = readSize(filepath.Join(dir, sizeFile)); {
 	case errors.Is(err, fs.ErrNotExist):
 		// Dagu has not measured the sandbox yet.
@@ -193,15 +187,6 @@ func readInfo(dir string) (Info, error) {
 		return Info{}, err
 	}
 	return info, nil
-}
-
-// present reports whether the file at path exists.
-func present(path string) (bool, error) {
-	_, err := os.Stat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 // readSize reads the size in bytes in the file at path.
