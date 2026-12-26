@@ -4217,10 +4217,11 @@ func TestRunner_RepeatForcedStopAfterCommand(t *testing.T) {
 func TestRunnerDelay(t *testing.T) {
 	t.Parallel()
 
+	// Both steps are ready at once, so the second is queued during the wait.
 	newSteps := func() []ir.Step {
 		return []ir.Step{
 			newStep("first", withExecutorType(succeedExecutorType)),
-			newStep("second", withDepends("first"), withExecutorType(succeedExecutorType)),
+			newStep("second", withExecutorType(succeedExecutorType)),
 		}
 	}
 
@@ -4249,11 +4250,12 @@ func TestRunnerDelay(t *testing.T) {
 		result.assertNodeStatus(t, "second", ir.NodeAborted)
 	})
 
-	// The wait does not hold up the answer to a person.
+	// The wait holds up neither the answer to a person nor what follows from
+	// it: with the last step that can start on hold, the run waits for them.
 	t.Run("AnswersCommands", func(t *testing.T) {
 		t.Parallel()
 		r := setupRunner(t, withDelay(time.Hour))
-		steps := newSteps()
+		steps := append(newSteps(), newStep("third", withDepends("second"), withExecutorType(succeedExecutorType)))
 		p := r.newPlan(t, steps...)
 		ctx, stop := context.WithCancel(r.Context)
 		ctx = runtime.NewContext(ctx, &ir.DAG{Name: "delay", Steps: steps, WorkingDir: p.workDir}, r.cfg.DAGRunID, "")
@@ -4262,7 +4264,6 @@ func TestRunnerDelay(t *testing.T) {
 		defer func() {
 			r.runner.RequestStop(p.Plan)
 			stop()
-			<-done
 		}()
 		require.Eventually(t, func() bool { return p.GetNodeByName("first").Status() == ir.NodeSucceeded }, 10*time.Second, 10*time.Millisecond)
 
@@ -4273,6 +4274,12 @@ func TestRunnerDelay(t *testing.T) {
 		require.NoError(t, r.runner.AnswerCommand(answer, p.Plan, hold))
 
 		assert.NotNil(t, p.GetNodeByName("second").State().Hold)
+		select {
+		case <-done:
+			assert.Equal(t, ir.Waiting, r.runner.Status(ctx, p.Plan))
+		case <-time.After(10 * time.Second):
+			t.Fatal("the run waits for its delay")
+		}
 	})
 }
 

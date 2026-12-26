@@ -566,6 +566,24 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 	// The restored steps of a retry can block steps before anything runs.
 	graph := plan.runGraph(ctx)
+	// starts reports whether node, taken from the queue with retry, still
+	// starts. A decision can hold it, settle it, or run a step before it again.
+	starts := func(node *Node, retry *queuedStepRetry) bool {
+		return node.State().Status == ir.NodeNotStarted && (retry != nil || graph.state[node.id].ready)
+	}
+	// idle reports whether no node runs and none that is queued still starts.
+	running := 0
+	idle := func() bool {
+		if running > 0 {
+			return false
+		}
+		for node, retry := range queued {
+			if starts(node, retry) {
+				return false
+			}
+		}
+		return true
+	}
 	plan.showBlocked(graph.order)
 
 	// Find initial ready nodes
@@ -577,7 +595,6 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 	}
 
 	var wg sync.WaitGroup
-	running := 0
 	// pauseCh is nil, or fires once the delay after the last start passed.
 	var pauseCh <-chan time.Time
 
@@ -600,18 +617,18 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 
 		// Check for Wait condition: no running nodes, no ready nodes, and waiting for manual completion.
 		nodeStates := plan.NodeStates()
-		if running == 0 && len(readyCh) == 0 && nodeStates.HasWaiting {
+		if nodeStates.HasWaiting && idle() {
 			logger.Info(ctx, "DAG entering wait status - waiting for human input")
 			break
 		}
-		if running == 0 && len(readyCh) == 0 && nodeStates.HasRetrying {
+		if nodeStates.HasRetrying && idle() {
 			logger.Info(ctx, "DAG pending step retry - returning control to parent scheduler")
 			break
 		}
 
 		// Deadlock detection: if no nodes are running, no nodes are ready, and the graph is not finished,
 		// then we are stuck (nodes are waiting for dependencies that will never be satisfied).
-		if running == 0 && len(readyCh) == 0 && !plan.CheckFinished() {
+		if idle() && !plan.CheckFinished() {
 			r.setLastError(ErrDeadlockDetected)
 			logger.Error(ctx, "Deadlock detected: no runnable nodes remaining")
 			break
@@ -622,9 +639,7 @@ func (r *Runner) runGraphLoop(ctx context.Context, plan *Plan, nodes []*Node, pr
 			retry := queued[node]
 			delete(queued, node)
 			logger.Debug(ctx, "Processing ready node", tag.Step(node.Name()))
-			// Double check status - must be NotStarted to proceed. A decision can
-			// also run a step before it again.
-			if node.State().Status != ir.NodeNotStarted || retry == nil && !graph.state[node.id].ready {
+			if !starts(node, retry) {
 				continue
 			}
 
