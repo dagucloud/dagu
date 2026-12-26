@@ -1794,7 +1794,7 @@ export interface paths {
         put?: never;
         /**
          * Retry DAG-run execution
-         * @description Retries the existing DAG-run by reusing its DAG-run ID rather than creating a new DAG-run. Resets only the selected step or reachable descendants. While the DAG-run is running, stepName retries that failed step in the running attempt, then the steps that its failure blocked, and leaves every other step alone. The response then follows the decision of the DAG-run: 409 tells why the step is not retried, and 502 that the DAG-run has not decided yet and may still retry it.
+         * @description Retries the existing DAG-run by reusing its DAG-run ID rather than creating a new DAG-run. Resets only the selected step or reachable descendants. While the DAG-run is running, stepName retries that failed step in the running attempt, then the steps that its failure blocked, and leaves every other step alone. The response then follows the decision of the DAG-run: 409 tells why the step is not retried, and 504 that the DAG-run has not decided yet and may still retry it.
          */
         post: operations["retryDAGRun"];
         delete?: never;
@@ -2138,7 +2138,7 @@ export interface paths {
         put?: never;
         /**
          * Send a message to a waiting chat step
-         * @description Sends a person's message to a waiting chat step (RFC 040), whose next turn answers it. A running DAG-run takes the message itself, and a waiting one resumes. 502 tells that a running DAG-run has not answered yet and may still take it. Needs the permission to run the DAG, and is audited.
+         * @description Sends a person's message to a waiting chat step (RFC 040), whose next turn answers it. A running DAG-run takes the message itself, and a waiting one resumes. 504 tells that a running DAG-run has not answered yet and may still take it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["sendDAGRunStepMessage"];
         delete?: never;
@@ -2178,7 +2178,7 @@ export interface paths {
         put?: never;
         /**
          * End the chat of a waiting chat step
-         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. A running DAG-run ends the chat itself, and a waiting one resumes when a step can start. 502 tells that a running DAG-run has not answered yet and may still do it. Needs the permission to run the DAG, and is audited.
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. A running DAG-run ends the chat itself, and a waiting one resumes when a step can start. 504 tells that a running DAG-run has not answered yet and may still do it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["endDAGRunStepChat"];
         delete?: never;
@@ -2298,7 +2298,7 @@ export interface paths {
         put?: never;
         /**
          * Respond to a managed-agent interaction
-         * @description Answers a question of a managed agent, or decides on a permission that it asks for. The step goes on with the answer. A running DAG-run takes it itself, and a waiting one resumes when a step can start. A second answer to the same question is refused. 502 tells that a running DAG-run has not answered yet and may still take it.
+         * @description Answers a question of a managed agent, or decides on a permission that it asks for. The step goes on with the answer. A running DAG-run takes it itself, and a waiting one resumes when a step can start. A second answer to the same question is refused. 504 tells that a running DAG-run has not answered yet and may still take it.
          */
         post: operations["respondDAGRunStepAgentInteraction"];
         delete?: never;
@@ -2318,7 +2318,7 @@ export interface paths {
         put?: never;
         /**
          * Restart a managed-agent session cleanly
-         * @description Runs the step again from its start in a clean agent session. When the step waits, a running DAG-run does it itself, and a waiting one resumes. A step that has ended restarts only while the DAG-run is not running. 502 tells that a running DAG-run has not answered yet and may still do it.
+         * @description Runs the step again from its start in a clean agent session. When the step waits, a running DAG-run does it itself, and a waiting one resumes. A step that has ended restarts only while the DAG-run is not running. 504 tells that a running DAG-run has not answered yet and may still do it.
          */
         post: operations["restartDAGRunStepAgentSession"];
         delete?: never;
@@ -2689,9 +2689,29 @@ export interface paths {
         put?: never;
         /**
          * Send a message to a waiting chat step in a sub DAG-run
-         * @description Sends a person's message to a waiting chat step (RFC 040), whose next turn answers it. A running DAG-run takes the message itself, and a waiting one resumes. 502 tells that a running DAG-run has not answered yet and may still take it. Needs the permission to run the DAG, and is audited.
+         * @description Sends a person's message to a waiting chat step (RFC 040), whose next turn answers it. A running DAG-run takes the message itself, and a waiting one resumes. 504 tells that a running DAG-run has not answered yet and may still take it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["sendSubDAGRunStepMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/dag-runs/{name}/{dagRunId}/sub-dag-runs/{subDAGRunId}/steps/{stepName}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Hold or release a step in a sub DAG-run
+         * @description Puts a step that has not started on hold, or releases it (RFC 046). The step does not start until it is released, and the steps after it wait. Other steps go on. When nothing else is left to do, the DAG-run waits without a process, and a release resumes it. Repeating a request changes nothing. Needs the permission to run the DAG, and is audited.
+         */
+        put: operations["setSubDAGRunStepHold"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2709,7 +2729,7 @@ export interface paths {
         put?: never;
         /**
          * End the chat of a waiting chat step in a sub DAG-run
-         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. A running DAG-run ends the chat itself, and a waiting one resumes when a step can start. 502 tells that a running DAG-run has not answered yet and may still do it. Needs the permission to run the DAG, and is audited.
+         * @description Ends the chat of a waiting chat step (RFC 040). The step succeeds with the outputs of its last turn, or, when it has an approval gate, waits for its approval. A running DAG-run ends the chat itself, and a waiting one resumes when a step can start. 504 tells that a running DAG-run has not answered yet and may still do it. Needs the permission to run the DAG, and is audited.
          */
         post: operations["endSubDAGRunStepChat"];
         delete?: never;
@@ -6985,8 +7005,6 @@ export interface components {
         SetStepHoldRequest: {
             /** @description True to put the step on hold, false to release it */
             hold: boolean;
-            /** @description The ID of the sub DAG-run that holds the step, or empty for a step of the DAG-run itself */
-            subDAGRunId?: string;
         };
         /** @description Who put a step on hold, and when */
         StepHold: {
@@ -22803,6 +22821,60 @@ export interface operations {
                 };
             };
             /** @description The step does not wait for a message, since a turn runs, or the chat or the DAG-run has ended, or the DAG-run cannot take one now */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setSubDAGRunStepHold: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+            };
+            header?: never;
+            path: {
+                /** @description name of the DAG */
+                name: components["parameters"]["DAGName"];
+                /** @description ID of the DAG-run or 'latest' to get the most recent DAG-run */
+                dagRunId: components["parameters"]["DAGRunId"];
+                /** @description ID of the sub DAG-run */
+                subDAGRunId: string;
+                /** @description name of the step */
+                stepName: components["parameters"]["StepName"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStepHoldRequest"];
+            };
+        };
+        responses: {
+            /** @description The step is held or released */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The step cannot be held or released now. The message tells why. */
             409: {
                 headers: {
                     [name: string]: unknown;

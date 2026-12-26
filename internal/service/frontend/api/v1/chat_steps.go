@@ -70,29 +70,42 @@ func (a *API) EndSubDAGRunStepChat(ctx context.Context, request api.EndSubDAGRun
 
 // SetDAGRunStepHold puts a step on hold or releases it.
 func (a *API) SetDAGRunStepHold(ctx context.Context, request api.SetDAGRunStepHoldRequestObject) (api.SetDAGRunStepHoldResponseObject, error) {
-	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+	target := chatstep.Target{Root: ir.NewDAGRunRef(request.Name, request.DagRunId), Step: request.StepName}
+	if err := a.setStepHold(ctx, target, request.Body); err != nil {
 		return nil, err
-	}
-	root := ir.NewDAGRunRef(request.Name, request.DagRunId)
-	workspaceName, err := a.workspaceNameForDAGRun(ctx, root)
-	if err != nil {
-		return nil, err
-	}
-	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
-		return nil, err
-	}
-	if request.Body.Hold == nil {
-		return nil, badRequest("hold is required")
-	}
-	target := chatstep.Target{
-		Root:        root,
-		SubDAGRunID: valueOf(request.Body.SubDAGRunId),
-		Step:        request.StepName,
-	}
-	if _, err := a.chatStepService(ctx).SetHold(a.withEventContext(ctx), target, *request.Body.Hold, chatActor(ctx)); err != nil {
-		return nil, chatActionError(err)
 	}
 	return api.SetDAGRunStepHold200Response{}, nil
+}
+
+// SetSubDAGRunStepHold puts a step of a sub DAG-run on hold or releases it.
+func (a *API) SetSubDAGRunStepHold(ctx context.Context, request api.SetSubDAGRunStepHoldRequestObject) (api.SetSubDAGRunStepHoldResponseObject, error) {
+	target := chatstep.Target{
+		Root:        ir.NewDAGRunRef(request.Name, request.DagRunId),
+		SubDAGRunID: request.SubDAGRunId,
+		Step:        request.StepName,
+	}
+	if err := a.setStepHold(ctx, target, request.Body); err != nil {
+		return nil, err
+	}
+	return api.SetSubDAGRunStepHold200Response{}, nil
+}
+
+func (a *API) setStepHold(ctx context.Context, target chatstep.Target, body *api.SetStepHoldRequest) error {
+	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
+		return err
+	}
+	workspaceName, err := a.workspaceNameForDAGRun(ctx, target.Root)
+	if err != nil {
+		return err
+	}
+	if err := a.requireExecuteForWorkspace(ctx, workspaceName); err != nil {
+		return err
+	}
+	if body.Hold == nil {
+		return badRequest("hold is required")
+	}
+	_, err = a.chatStepService(ctx).SetHold(a.withEventContext(ctx), target, *body.Hold, chatActor(ctx))
+	return chatActionError(err)
 }
 
 func chatStepActionResponse(dagRunID, stepName string, result chatstep.Result) api.ChatStepActionResponse {
@@ -164,7 +177,7 @@ func (r apiChatResumer) ResumeSubRun(ctx context.Context, root, storageRoot ir.D
 // chatActionError maps an error of a chat action to its response: 404 for a
 // missing run, step, or question of an agent, 409 for a run or step that does
 // not wait for the action and for a missing worker that the run cannot wait
-// for, 502 for a running run that did not answer, 503 for a resume that no
+// for, 504 for a running run that did not answer, 503 for a resume that no
 // scheduler would take, and 400 for an action that the step refuses. Other
 // errors, such as a refused permission, pass through.
 func chatActionError(err error) error {
@@ -177,7 +190,7 @@ func chatActionError(err error) error {
 	case errors.Is(err, chatstep.ErrRunNotFound), errors.Is(err, chatstep.ErrStepNotFound), errors.Is(err, dagrun.ErrInteractionNotFound):
 		return &Error{HTTPStatus: http.StatusNotFound, Code: api.ErrorCodeNotFound, Message: err.Error()}
 	case errors.Is(err, chatstep.ErrPending):
-		return &Error{HTTPStatus: http.StatusBadGateway, Code: api.ErrorCodeBadGateway, Message: err.Error()}
+		return &Error{HTTPStatus: http.StatusGatewayTimeout, Code: api.ErrorCodeTimeout, Message: err.Error()}
 	case errors.Is(err, queue.ErrRetryStaleLatest):
 		return staleManualResumeError()
 	case errors.Is(err, queue.ErrNoScheduler):
