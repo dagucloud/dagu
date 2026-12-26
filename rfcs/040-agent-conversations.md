@@ -106,7 +106,8 @@ from another program. For such an agent, Dagu keeps a reference to the session
 and a copy of the messages for people to read.
 
 For Claude Code and Codex, Dagu puts the session files in place before a turn
-and removes them afterwards. They never mix with the user's own sessions.
+and removes them afterwards. Each session has an ID, by which Dagu tells it from
+the user's own sessions in the same folder.
 
 The same limits hold for every agent:
 
@@ -115,7 +116,9 @@ The same limits hold for every agent:
 - Steps that share a conversation run one after another. Coding agents cannot
   read each other's sessions, so such steps also use the same agent.
 - A conversation holds what was said and done, not the files that the agent
-  changed.
+  changed. Dagu does not carry these to another machine. When later turns need
+  them, the workflow keeps its turns on one machine with a fixed project folder,
+  or the agent pushes its work.
 
 ## While the agent works
 
@@ -136,8 +139,15 @@ limited to about ten minutes. After that, the turn stops and the chat waits as
 usual. Dagu does not count silence as a rejection, because a rejected agent may
 look for another way to do the same thing.
 
-There is no "always allow". Each agent decides for itself what that covers, and
-it could still apply after the workflow has ended.
+There is no "always allow", not even for a single chat. Each agent decides for
+itself what that covers, and it could still apply after the workflow has ended.
+The same command can also do something else once the agent has changed a script.
+Where requests come too often, a [sandbox](#chats-in-a-sandbox) makes them
+unnecessary.
+
+Claude Code and Codex do not ask in the chat. The step's settings decide
+beforehand what they may do. An author who wants a person to decide during a
+turn can run either of them through ACP.
 
 ## When a turn fails
 
@@ -228,9 +238,9 @@ address needs its protection where it runs.
 - Taking part in a chat needs the same permission as starting the workflow,
   since a message can make the agent do anything that the step allows. Reading
   a chat needs only access to the workflow's logs.
-- A chat does not restrict the agent. Only a [sandbox](#chats-in-a-sandbox) does,
-  or a person who answers its requests for permission. An agent that runs outside
-  a sandbox and is set up not to ask has neither.
+- A chat does not restrict the agent. The step's settings do, a sandbox, or a
+  person who answers its requests for permission. An agent with none of these can
+  do whatever the user that runs Dagu can do on that machine.
 - A request for permission shows what the agent says it will do. Dagu cannot
   check that it is true.
 - People see the conversation with secrets hidden. The session files that Dagu
@@ -257,13 +267,3 @@ address needs its protection where it runs.
 - **End the chat when Dagu cannot tell what the agent did.** This prevents
   repeated work, but so does asking the person, and one dropped connection would
   cost the whole discussion.
-
-## Open questions
-
-1. Under the user's own setup, Codex keeps all its sessions in one shared
-   folder. How can Dagu tell which one belongs to a new chat?
-2. Should an agent's file changes carry over between turns when it works in a
-   temporary folder on another machine? If so, which files, and up to what size?
-3. Should a person be able to allow the same command for the rest of a chat?
-4. Should Claude Code and Codex also ask for permission in the chat when they
-   run outside a sandbox?

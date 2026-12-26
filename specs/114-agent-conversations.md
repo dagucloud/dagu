@@ -2,9 +2,7 @@
 
 ## Status
 
-Implemented. `harness.run` chat steps of `codex` are not defined here yet:
-they wait for RFC 040 open question 1, how Dagu learns the ID of a new
-`codex` conversation, and will add their own section.
+Implemented.
 
 ## Scope
 
