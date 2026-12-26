@@ -32,6 +32,9 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/runtime/builtin/internal/agenttools"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
 	"github.com/dagucloud/dagu/v2/internal/runtime/modelusage"
+	"github.com/dagucloud/dagu/v2/internal/runtime/stepprocess"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 )
 
 // The executor of an agent.run step (Spec 091). The step runs as harness.run
@@ -75,6 +78,9 @@ type agentHarness struct {
 	cli      *agentcli.CLI
 	agent    agentcli.Agent
 	driver   *agentcli.Driver
+	// program is the program by which the sandbox of a sandboxed step runs
+	// the CLI of the current attempt.
+	program string
 	// schema checks the typed result, and reply asks a provider with no
 	// schema input for it. Both are nil when the step has no output_schema.
 	schema *agentrun.ResultSchema
@@ -197,6 +203,11 @@ func (a *agentHarness) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	closeSandbox, err := a.openSandbox(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeSandbox()
 	for i, cfg := range a.configs {
 		err = a.attempt(ctx, cfg, text.of(i), secrets)
 		if err == nil {
@@ -216,9 +227,22 @@ func (a *agentHarness) run(ctx context.Context) error {
 func (a *agentHarness) attempt(ctx context.Context, cfg providerConfig, text attemptText, secrets []string) error {
 	a.setAttempt(cfg)
 	a.skills = nil
-	// The check depends on the host that runs the step, so it runs here and
-	// not when Dagu loads the DAG.
-	if a.driver != nil && a.driver.Preflight != nil {
+	if a.sandbox != nil {
+		// A driven CLI can run in an empty folder of its attempt, where it
+		// does not see the working directory of the step, so it is looked
+		// for where none is.
+		dir := a.workDir
+		if a.driver != nil {
+			dir = sandboxRootDir
+		}
+		var err error
+		if a.program, err = a.sandboxProgram(ctx, cfg, dir); err != nil {
+			return err
+		}
+	} else if a.driver != nil && a.driver.Preflight != nil {
+		// The check depends on the host that runs the step, so it runs here
+		// and not when Dagu loads the DAG. A CLI in a sandbox reads none of
+		// the files of the host.
 		if err := a.driver.Preflight(); err != nil {
 			return err
 		}
@@ -804,6 +828,10 @@ func (a *agentHarness) turns() agentcli.Turns {
 	return a.driver.Turns
 }
 
+// sandboxRootDir is the root folder of a sandbox. A command there does not
+// see the working directory of the step.
+const sandboxRootDir = "/"
+
 // attemptWorkDir returns the working directory of the CLI (Spec 091,
 // "Working directory"): that of the step for a provider that agent.run does
 // not drive, or for a step that turns on a built-in tool, and an empty
@@ -988,14 +1016,27 @@ func (a *agentHarness) endAttempt(stepLog io.Writer, failure *executor.AgentErro
 	return failure
 }
 
-// runCLI runs the command of at in its working directory, on the relay of
-// its model connection or on the CLI's own sign-in, with its stdout in its
-// spool, and keeps the tail of its stderr, which goes to its step log, in
-// stderrTail. It returns the exit code and the error of the process, or err
-// when the CLI did not start. The step's timeout or cancel stops the CLI
-// with the exit code 124. It also stops the CLI once it tells that it did
-// not reach one of the watched MCP servers (Spec 091, "Check at start").
+// runCLI runs the command of at in its working directory, on the host or in
+// the sandbox of the step, on the relay of its model connection or on the
+// CLI's own sign-in, with its stdout in its spool, and keeps the tail of its
+// stderr, which goes to its step log, in stderrTail. It returns the exit
+// code and the error of the process, or err when the CLI did not start. The
+// step's timeout or cancel stops the CLI with the exit code 124. It also
+// stops the CLI once it tells that it did not reach one of the watched MCP
+// servers (Spec 091, "Check at start").
 func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode int, waitErr, err error) {
+	if holdsSecret(at.in.WorkDir, runSecrets(ctx)) {
+		return 0, nil, errors.New("agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
+	}
+	tw := runtime.NewOutputTail(ctx, at.stepLog)
+	var boxed *guest.Cmd
+	if a.sandbox != nil {
+		// The owner of the sandbox can take long to answer, and a stop takes
+		// the lock, so the command in the sandbox is made before it.
+		if boxed, err = a.boxedCommand(ctx, at, tw); err != nil {
+			return 0, nil, err
+		}
+	}
 	a.mu.Lock()
 	// Checked under the lock that registers the process, so a stop either
 	// keeps it from starting or finds it to stop.
@@ -1003,45 +1044,15 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 		a.mu.Unlock()
 		return 0, nil, context.Canceled
 	}
-	tw := runtime.NewOutputTail(ctx, at.stepLog)
 	a.stderrTail = tw
-	cmd, err := a.invocationCommand(ctx, at.cfg, at.command.Args, at.command.Stdin, at.spool, tw)
-	if err != nil {
-		a.mu.Unlock()
-		return 0, nil, err
-	}
-	cmd.Env = withoutSecretValues(cmd.Env, runSecrets(ctx), at.stepLog)
-	if at.conn != nil {
-		cmd.Env = at.conn.environ(cmd.Env)
-	}
-	// A variable of the command replaces each of its name: a CLI reads the
-	// first.
-	for _, entry := range at.command.Env {
-		key, value, _ := strings.Cut(entry, "=")
-		cmd.Env = setEnv(cmd.Env, key, value)
-	}
-	cmd.Dir = at.in.WorkDir
-	if holdsSecret(cmd.Dir, runSecrets(ctx)) {
-		a.mu.Unlock()
-		return 0, nil, errors.New("agent.run: the working directory holds the value of a secret of the run, which never reaches the CLI")
-	}
-	if cmd.Dir != "" {
-		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
-			a.mu.Unlock()
-			return 0, nil, fmt.Errorf("harness: failed to create working directory: %w", err)
-		}
-	}
-	if err := a.placeTurn(ctx, at.turn, at.files, cmd); err != nil {
-		a.mu.Unlock()
-		return 0, nil, err
-	}
-	process, err := startAgentProcess(ctx, cmd, a.step.Name, runSecrets(ctx), at.files.written)
-	if err != nil {
+	var process stepprocess.Process
+	if boxed != nil {
+		process = stepprocess.StartSandboxed(ctx, boxed)
+	} else if process, err = a.startOnHost(ctx, at, tw); err != nil {
 		a.mu.Unlock()
 		return 0, nil, err
 	}
 	a.process = process
-	at.turn.started(process.PID())
 	a.mu.Unlock()
 
 	waitDone := make(chan error, 1)
@@ -1081,6 +1092,82 @@ func (a *agentHarness) runCLI(ctx context.Context, at *agentAttempt) (exitCode i
 			return exitCodeFromError(waitErr), waitErr, nil
 		}
 	}
+}
+
+// startOnHost starts the command of at on the host, with tw as its stderr.
+// The caller holds a.mu, which placeTurn releases while it places the
+// conversation of the turn of at.
+func (a *agentHarness) startOnHost(ctx context.Context, at *agentAttempt, tw io.Writer) (stepprocess.Process, error) {
+	cmd, err := a.invocationCommand(ctx, at.cfg, at.command.Args, at.command.Stdin, at.spool, tw)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Env = at.cliEnv(ctx, cmd.Env)
+	cmd.Dir = at.in.WorkDir
+	if cmd.Dir != "" {
+		if err := os.MkdirAll(cmd.Dir, 0o750); err != nil {
+			return nil, fmt.Errorf("harness: failed to create working directory: %w", err)
+		}
+	}
+	if err := a.placeTurn(ctx, at.turn, at.files, cmd); err != nil {
+		return nil, err
+	}
+	process, err := startAgentProcess(ctx, cmd, a.step.Name, runSecrets(ctx), at.files.written)
+	if err != nil {
+		return nil, err
+	}
+	at.turn.started(process.PID())
+	return process, nil
+}
+
+// boxedCommand returns the command of at in the sandbox of the step, with tw
+// as its stderr (Spec 117, "Agents"). It reaches what Dagu serves the
+// attempt, and sees an empty folder in place of the folder of its system
+// configuration, which no argument of the CLI removes.
+func (a *agentHarness) boxedCommand(ctx context.Context, at *agentAttempt, tw io.Writer) (*guest.Cmd, error) {
+	access := at.access()
+	if at.bridge != nil {
+		access.Services = append(access.Services, at.bridge.Port())
+	}
+	if at.gateway != nil {
+		access.Services = append(access.Services, at.gateway.Port())
+	}
+	if a.driver != nil && a.driver.SystemDir != "" {
+		empty, err := at.files.newDir(at.files.prefix + "system-")
+		if err != nil {
+			return nil, fmt.Errorf("agent.run: make the empty system folder of the CLI: %w", err)
+		}
+		access.Shares = append(access.Shares, owner.Share{Path: a.driver.SystemDir, Source: empty, ReadOnly: true})
+	}
+	cli := sandboxCLI{
+		args: append([]string{a.program}, at.command.Args...), env: at.cliEnv(ctx, a.sandbox.Env()),
+		stdin: at.command.Stdin, dir: at.in.WorkDir, access: access, stderr: tw,
+	}
+	cmd, err := a.sandboxCommand(ctx, at.files, cli, at.turn)
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdout = at.spool
+	if cmd.Env, err = agentProcessEnv(a.step.Name, cmd.Args, cmd.Env, runSecrets(ctx), at.files.written); err != nil {
+		return nil, err
+	}
+	return cmd, nil
+}
+
+// cliEnv returns env, the variables of the step where the CLI runs, without
+// those that hold the value of a secret of the run, with the variables of
+// the relay and then those of the command of at. Each replaces the
+// variables of its name: a CLI reads the first.
+func (at *agentAttempt) cliEnv(ctx context.Context, env []string) []string {
+	env = withoutSecretValues(env, runSecrets(ctx), at.stepLog)
+	if at.conn != nil {
+		env = at.conn.environ(env)
+	}
+	for _, entry := range at.command.Env {
+		key, value, _ := strings.Cut(entry, "=")
+		env = setEnv(env, key, value)
+	}
+	return env
 }
 
 // parseStream reads the stream of the CLI that exited with exitCode from

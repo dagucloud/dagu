@@ -1,0 +1,14 @@
+harnesses:
+  local:
+    protocol: acp
+    binary: my-agent
+sandbox: { image: node:22 }
+steps:
+  - id: a
+    description: Its fallback would run on the host otherwise.
+    action: agent.run
+    with:
+      provider: amp
+      prompt: Review.
+      fallback:
+        - provider: local

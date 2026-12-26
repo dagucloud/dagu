@@ -31,7 +31,10 @@ const (
 func TestSandboxErrors(t *testing.T) {
 	t.Parallel()
 
-	const remote = "its provider or a fallback entry is a remote agent, which runs on another host"
+	const (
+		remote = "its provider or a fallback entry is a remote agent, which runs on another host"
+		acp    = "its provider or a fallback entry is an ACP agent, which does not support it yet"
+	)
 	for _, tc := range []struct {
 		file  string
 		parts []string
@@ -63,11 +66,8 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_name_dollar.yaml", []string{"sandbox.name", `"Bad Name_$"`}},
 		// The string form is literal.
 		{"invalid_string_name_reference.yaml", []string{"field 'sandbox'", `"dev-${params.env}"`}},
-		{"invalid_http.yaml", []string{`step "a"`, `only run and harness.run steps can, not action "http.request"`}},
-		{"invalid_human_task.yaml", []string{`step "a"`, `only run and harness.run steps can, not action "human.task"`}},
-		{"invalid_agent_run.yaml", []string{`step "a"`, "agent.run does not support it yet"}},
-		{"invalid_dag_agent_run.yaml", []string{`step "a"`, "agent.run does not support it yet", inheritHint}},
-		{"invalid_dag_remote_agent_run.yaml", []string{`step "a"`, "agent.run does not support it yet", inheritHint}},
+		{"invalid_http.yaml", []string{`step "a"`, `only run, harness.run, and agent.run steps can, not action "http.request"`}},
+		{"invalid_human_task.yaml", []string{`step "a"`, `only run, harness.run, and agent.run steps can, not action "human.task"`}},
 		{"invalid_step_container.yaml", []string{`step "a"`, "it has a container"}},
 		{"invalid_dag_step_container.yaml", []string{`step "a"`, "it has a container", inheritHint}},
 		{"invalid_dag_container.yaml", []string{"a DAG cannot have both sandbox and container"}},
@@ -75,9 +75,12 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_ssh.yaml", []string{`step "a"`, "it runs its command over SSH on another host"}},
 		{"invalid_nodes.yaml", []string{`step "a"`, "a step with nodes runs on other hosts"}},
 		{"invalid_node_required.yaml", []string{`step "a"`, "it runs on the node that the run is bound to"}},
-		{"invalid_acp_agent.yaml", []string{`step "a"`, "its provider or a fallback entry is an ACP agent, which does not support it yet"}},
+		{"invalid_acp_agent.yaml", []string{`step "a"`, acp}},
+		{"invalid_agent_run_acp.yaml", []string{`step "a"`, acp}},
+		{"invalid_dag_agent_run_acp_fallback.yaml", []string{`step "a"`, acp, inheritHint}},
 		{"invalid_managed_opencode.yaml", []string{`step "a"`, "managed: true runs OpenCode in the managed server of the host"}},
 		{"invalid_remote_agent.yaml", []string{`step "a"`, remote}},
+		{"invalid_agent_run_remote.yaml", []string{`step "a"`, remote}},
 		{"invalid_remote_fallback.yaml", []string{`step "a"`, remote}},
 		{"invalid_dag_remote_fallback.yaml", []string{`step "a"`, remote, inheritHint}},
 		{"invalid_handler.yaml", []string{"handler_on.exit.sandbox", `no sandbox "dev" is described`}},
@@ -95,9 +98,10 @@ func TestSandboxErrors(t *testing.T) {
 }
 
 // The sandbox of the DAG skips the steps it is not meant for: an action
-// other than run and harness.run, human.task included, a harness.run step
-// whose agents all run on another host, a step with nodes, and a run step of
-// a DAG with ssh or node: required.
+// other than run, harness.run, and agent.run, human.task included, a
+// harness.run or agent.run step whose agents all run on another host, a step
+// with nodes, and a run step of a DAG with ssh or node: required. It is the
+// default of an agent.run step that runs on this host.
 func TestSandboxForms(t *testing.T) {
 	t.Parallel()
 
@@ -135,9 +139,9 @@ func TestSandboxInBaseConfig(t *testing.T) {
 }
 
 // A host that cannot start a sandbox refuses each sandboxed step, a step of a
-// foreach body, a handler, and a harness.run step included, and runs none of
-// their commands. On Linux, a dagu without the programs of sandboxes beside
-// it is such a host.
+// foreach body, a handler, a harness.run step, and an agent.run step
+// included, and runs none of their commands. On Linux, a dagu without the
+// programs of sandboxes beside it is such a host.
 func TestSandboxFailsClosed(t *testing.T) {
 	t.Parallel()
 
@@ -184,11 +188,12 @@ func requireFailsClosed(t *testing.T, dagu *harness.Runner, want string, env ...
 		require.Equal(t, "failed", step.Status, step.Name)
 		errs[step.Name] = step.Error
 	}
-	require.Len(t, errs, 4)
+	require.Len(t, errs, 5)
 	require.Contains(t, errs["write"], want)
 	require.Contains(t, errs["each"], want)
 	require.Contains(t, errs["onExit"], want)
 	require.Contains(t, errs["agent"], want)
+	require.Contains(t, errs["review"], want)
 
 	entries, err := os.ReadDir(trace)
 	require.NoError(t, err)
@@ -216,7 +221,7 @@ func unfitHost() string {
 const unsupportedSystem = "Sandboxes do not run on windows."
 
 // dagu dry does not look up the commands of sandboxed run steps, nor the CLI
-// of sandboxed harness.run steps, on this host.
+// of sandboxed harness.run and agent.run steps, on this host.
 func TestSandboxDryRun(t *testing.T) {
 	t.Parallel()
 

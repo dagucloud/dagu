@@ -113,13 +113,12 @@ func TestSharesOf(t *testing.T) {
 			runenv.EnvKeyDAGRunWorkDir:      "/etc",
 			runenv.EnvKeyDAGUOutputFile:     "/root/.ssh/output",
 		}, cmnvalue.EnvSourceDotEnv),
-		WorkingDir: "/repo",
 		OutputFile: filepath.Join(outputDir, "output"),
 		Identity:   &runtime.StepIdentity{Dir: identity, AttemptDir: attempt, ConfigDir: filepath.Join(identity.ConfigPath(), "step-1")},
 	}
 
 	assert.ElementsMatch(t, []owner.Share{
-		{Path: "/data/artifacts/run-1"}, {Path: "/data/work/run-1"}, {Path: "/repo"}, {Path: outputDir},
+		{Path: "/data/artifacts/run-1"}, {Path: "/data/work/run-1"}, {Path: outputDir},
 		{Path: attempt, ReadOnly: true}, {Path: identity.ConfigPath()},
 	}, sharesOf(env))
 }

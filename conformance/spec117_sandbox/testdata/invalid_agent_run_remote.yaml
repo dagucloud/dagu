@@ -4,9 +4,8 @@ harnesses:
     transport: websocket
     url: wss://agent.example.com/acp
     cwd: /work
-sandbox: { image: node:22 }
 steps:
   - id: a
-    description: An agent.run step is refused even with a remote agent.
+    sandbox: { image: node:22 }
     action: agent.run
     with: { provider: remote, prompt: Review. }

@@ -422,24 +422,12 @@ func (e *harnessExecutor) withPushBack(prompt string) string {
 func (e *harnessExecutor) Run(ctx context.Context) error {
 	var lastErr error
 
-	if e.step.Sandboxed() {
-		// The path follows the rule of runtime.SandboxFolders, as for a
-		// sandboxed run step.
-		if err := runtime.SandboxFolders(ctx).MkdirAll(e.workDir, workingDirMode); err != nil {
-			e.exitCode = 1
-			return fmt.Errorf("harness: failed to create working directory: %w", err)
-		}
-		// The attempts of the step, its fallbacks included, share the sandbox.
-		box, err := e.gate.Open(ctx, e.stderrWriter())
-		if err != nil {
-			e.setupFailed(ctx)
-			return err
-		}
-		defer stepprocess.Close(ctx, box)
-		e.sandbox = box
-		e.skillFiles = &attemptFiles{prefix: "dagu-skills-"}
-		defer func() { e.skillFiles.close(e.stderrWriter()) }()
+	closeSandbox, err := e.openSandbox(ctx)
+	if err != nil {
+		e.setupFailed(ctx)
+		return err
 	}
+	defer closeSandbox()
 
 	for i, cfg := range e.configs {
 		if cfg.skillRoot != "" {
@@ -520,6 +508,30 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 		return lastErr
 	}
 	return nil
+}
+
+// openSandbox opens the sandbox of a sandboxed step, which its attempts
+// share, its fallbacks included, and returns the func that ends its use. A
+// step on the host has none.
+func (e *harnessExecutor) openSandbox(ctx context.Context) (func(), error) {
+	if !e.step.Sandboxed() {
+		return func() {}, nil
+	}
+	// The path follows the rule of runtime.SandboxFolders, as for a
+	// sandboxed run step.
+	if err := runtime.SandboxFolders(ctx).MkdirAll(e.workDir, workingDirMode); err != nil {
+		return nil, fmt.Errorf("harness: failed to create working directory: %w", err)
+	}
+	box, err := e.gate.Open(ctx, e.stderrWriter())
+	if err != nil {
+		return nil, err
+	}
+	e.sandbox = box
+	e.skillFiles = &attemptFiles{prefix: "dagu-skills-"}
+	return func() {
+		e.skillFiles.close(e.stderrWriter())
+		stepprocess.Close(ctx, box)
+	}, nil
 }
 
 // setupFailed sets the exit code of a step whose setup failed before an
@@ -640,7 +652,7 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	program := cfg.binaryName()
 	if e.sandbox != nil {
 		var err error
-		if program, err = e.sandboxProgram(ctx, cfg); err != nil {
+		if program, err = e.sandboxProgram(ctx, cfg, e.workDir); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
@@ -695,7 +707,15 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	// the lock, so the command in the sandbox is made before it.
 	var boxed *guest.Cmd
 	if e.sandbox != nil {
-		if boxed, err = e.sandboxCommand(ctx, at, program, args, stdin, tw, turn); err != nil {
+		access := at.access()
+		for _, path := range e.promptFiles() {
+			access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
+		}
+		cli := sandboxCLI{
+			args: append([]string{program}, args...), env: at.environ(e.sandbox.Env()), stdin: stdin,
+			dir: e.workDir, access: access, stderr: tw,
+		}
+		if boxed, err = e.sandboxCommand(ctx, at.files, cli, turn); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
@@ -822,16 +842,16 @@ func startHost(ctx context.Context, cmd *exec.Cmd, turn *chatTurn) func() (stepp
 }
 
 // sandboxProgram returns the program by which the sandbox of the step runs
-// the CLI of an attempt (Spec 117, "Agents"). A stop ends the download of a
-// build of the CLI.
-func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig) (string, error) {
+// the CLI of an attempt in dir, as Sandbox.AgentCLI takes it (Spec 117,
+// "Agents"). A stop ends the download of a build of the CLI.
+func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig, dir string) (string, error) {
 	var release *agentcli.Release
 	if cfg.cli != nil && cfg.cli.Sandbox != nil {
 		release = cfg.cli.Sandbox.Release
 	}
 	var program string
 	err := e.gate.Do(ctx, func(ctx context.Context) (err error) {
-		program, err = e.sandbox.AgentCLI(ctx, cfg.binaryName(), release)
+		program, err = e.sandbox.AgentCLI(ctx, dir, cfg.binaryName(), release)
 		return err
 	})
 	switch {
@@ -843,41 +863,54 @@ func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig
 	return program, nil
 }
 
-// sandboxCommand returns the command that runs program with args in the
-// sandbox of the step as the CLI of at, in the working directory of the step
-// and with its variables, for turn, which can be nil. It also sees,
-// read-only, the files of the host that the prompt names. The caller sets its
-// standard output.
-func (e *harnessExecutor) sandboxCommand(ctx context.Context, at *cliAttempt, program string, args []string, stdin []byte, stderr io.Writer, turn *chatTurn) (*guest.Cmd, error) {
-	// These are the folders of the attempt so far, so not the private one of
-	// the conversation.
-	access := at.access()
-	env := turn.environ(at.environ(e.sandbox.Env()))
-	conversation, err := turn.placeInSandbox(ctx, env, e.workDir, at.files)
+// sandboxCLI is the command of the CLI of an attempt in the sandbox of the
+// step.
+type sandboxCLI struct {
+	// args are the program of the CLI in the sandbox and its arguments.
+	args []string
+	// env holds the variables of the command, and stdin its input, or nil.
+	env   []string
+	stdin []byte
+	// dir is the working directory of the command. Only a command in the
+	// working directory of the step sees that folder.
+	dir string
+	// access is what the command reaches of the host, besides the
+	// conversation of its turn and the skills of the step. It holds the
+	// folders of the attempt from before the command is made, so not the
+	// private one of the conversation.
+	access owner.Access
+	stderr io.Writer
+}
+
+// sandboxCommand returns the command of cli, the CLI of an attempt with
+// files, for turn, which can be nil. The command gets the variables of cli
+// but those that turn refuses, and sees the conversation of turn and the
+// skills of the step. The caller sets its standard output.
+func (e *harnessExecutor) sandboxCommand(ctx context.Context, files *attemptFiles, cli sandboxCLI, turn *chatTurn) (*guest.Cmd, error) {
+	env := turn.environ(cli.env)
+	conversation, err := turn.placeInSandbox(ctx, env, cli.dir, files)
 	if err != nil {
 		return nil, err
 	}
+	access := cli.access
 	access.Shares = append(access.Shares, conversation...)
 	if e.skillDir != "" {
 		access.Shares = append(access.Shares, owner.Share{Path: sandboxSkillsDir, Source: e.skillDir})
 	}
-	for _, path := range e.promptFiles() {
-		access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
-	}
-	cmd, err := e.sandbox.Command(ctx, access, append([]string{program}, args...))
+	cmd, err := e.sandbox.CommandIn(ctx, cli.dir, access, cli.args)
 	if err != nil {
 		return nil, fmt.Errorf("harness: %w", err)
 	}
 	cmd.Env = env
-	cmd.Stderr = stderr
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+	cmd.Stderr = cli.stderr
+	if cli.stdin != nil {
+		cmd.Stdin = bytes.NewReader(cli.stdin)
 	}
 	return cmd, nil
 }
 
-// promptFiles returns the files of the host that the prompt of the step
-// names for the CLI to read: the output of the repeat check that failed,
+// promptFiles returns the files of the host that the prompt of a harness.run
+// step names for the CLI to read: the output of the repeat check that failed,
 // and the stdout log of the run that a person pushed back.
 func (e *harnessExecutor) promptFiles() []string {
 	var files []string
@@ -1478,13 +1511,11 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 }
 
 // sandboxAttempts readies the attempts of a sandboxed step, configs, to run
-// in its sandbox (Spec 117, "Agents"): each CLI gets the options with which
-// it works without asking. It fails for what runs on the host, which the
-// load of the DAG refuses.
+// in its sandbox (Spec 117, "Agents"): each CLI of harness.run gets the
+// options with which it works without asking. One of agent.run gets none,
+// since a sandbox does not change what the step grants it. It fails for
+// what runs on the host, which the load of the DAG refuses.
 func sandboxAttempts(step ir.Step, configs []providerConfig) error {
-	if step.AgentRun != nil {
-		return fmt.Errorf("step %q: %w", step.Name, executor.ErrNoSandbox)
-	}
 	for i := range configs {
 		cfg := &configs[i]
 		switch {
@@ -1492,7 +1523,7 @@ func sandboxAttempts(step ir.Step, configs []providerConfig) error {
 			return fmt.Errorf("harness: the ACP agent %q cannot run in a sandbox", cfg.name)
 		case cfg.mode.Required:
 			return errors.New("harness: managed OpenCode cannot run in a sandbox")
-		case cfg.cli != nil:
+		case cfg.cli != nil && step.AgentRun == nil:
 			cfg.flags = cfg.cli.Sandbox.UnattendedOptions(cfg.flags)
 		}
 	}

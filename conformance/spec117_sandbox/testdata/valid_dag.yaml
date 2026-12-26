@@ -30,9 +30,11 @@ steps:
     sandbox: false
     run: git push
   - id: review
-    sandbox: false
     action: agent.run
     with: { provider: claude, connection: anthropic-main, model: claude-sonnet-4-6, prompt: Review. }
+  - id: remote_review
+    action: agent.run
+    with: { provider: remote, prompt: Review. }
 handler_on:
   exit:
     run: echo done
