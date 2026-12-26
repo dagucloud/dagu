@@ -1,8 +1,4 @@
-# Spec: Decision Evaluation Action
-
-## Status
-
-Implemented.
+# Spec 071: Decision Evaluation Action
 
 ## Scope
 

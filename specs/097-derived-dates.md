@@ -1,14 +1,5 @@
 # Spec 097: Derived Dates
 
-## Status
-
-Implemented. Loading, validation, resolution for runs,
-`${dates.NAME}`, `params[].eval` that reads dates, and the default slot are
-implemented; conformance covers them through `dagu validate`, `dagu start`,
-sub-DAG runs, `parallel`, and `dagu retry`, and the previews through
-`dagu dry`, `dagu calendar fires`, and `dagu start`; the API previews and the
-UI's previews are covered by API and UI tests.
-
 ## Scope
 
 This spec defines the top-level `dates` key: dates a run derives from its

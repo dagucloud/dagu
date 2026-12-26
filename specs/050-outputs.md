@@ -1,11 +1,4 @@
-# Spec: Outputs Write Action
-
-## Status
-
-Implemented.
-
-This spec defines conformance behavior for the built-in `outputs.write`
-action.
+# Spec 050: Outputs Write Action
 
 ## Scope
 

@@ -1,8 +1,4 @@
-# Spec: Dynamic Evaluation
-
-## Status
-
-Implemented.
+# Spec 011: Dynamic Evaluation
 
 ## Scope
 

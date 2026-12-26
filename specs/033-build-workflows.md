@@ -1,9 +1,4 @@
-# Spec: Build Workflows
-
-## Status
-
-Implemented for local execution. Distributed materialization requires the
-coordinator fencing protocol and is not part of this spec revision.
+# Spec 033: Build Workflows
 
 ## Scope
 

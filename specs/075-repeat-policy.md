@@ -1,12 +1,5 @@
 # Spec 075: Repeat Policy
 
-## Status
-
-Implemented.
-
-This spec defines conformance behavior for the step `repeat_policy` repeat
-decision and its status effects.
-
 ## Scope
 
 This spec covers:
@@ -197,9 +190,3 @@ steps:
 Expected behavior: while `make test` fails, the agent runs again, and its
 prompt names the attempt, such as `2 of 5`, and the file holding the end of
 the failed run's output.
-
-## Conformance
-
-`conformance/spec075_repeat_policy/` checks the status effects of the repeat
-decision, the failed check output a harness step gets, and the warning about
-a policy that never repeats.
