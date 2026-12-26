@@ -328,11 +328,12 @@ func serveOwner(t *testing.T, host, dir string, lim Limits, k kind) *owner {
 // serveConfig starts the owner of cfg with the kind k.
 func serveConfig(t *testing.T, cfg ownerConfig, k kind) *owner {
 	t.Helper()
-	require.NoError(t, os.MkdirAll(cfg.Dir, dirMode))
 	o, err := newOwner(cfg, k)
 	require.NoError(t, err)
 	o.log = log.New(io.Discard, "", 0)
+	unlock := makeFolder(t, cfg.Dir)
 	require.NoError(t, o.open())
+	unlock()
 	served := make(chan struct{})
 	go func() {
 		defer close(served)
@@ -346,6 +347,22 @@ func serveConfig(t *testing.T, cfg ownerConfig, k kind) *owner {
 		<-served
 	})
 	return o
+}
+
+// makeFolder makes the folder of a sandbox and returns with its start lock
+// held, as spawn does, so that the cleanup of another owner of the host does
+// not delete it before its owner listens.
+func makeFolder(t *testing.T, dir string) (unlock func()) {
+	t.Helper()
+	for {
+		require.NoError(t, os.MkdirAll(dir, dirMode))
+		unlock, err := takeStart(t.Context(), dir)
+		if errors.Is(err, errFolderGone) {
+			continue
+		}
+		require.NoError(t, err)
+		return unlock
+	}
 }
 
 // askTestLease asks the owner in dir for a lease with set and lim, and
