@@ -526,7 +526,9 @@ looked up as a fully qualified name: the search domains of the host do not apply
   up to 100 destinations. When several steps use the sandbox, each of their logs
   gets it. For an address of the host, and for `host.internal` on a port that
   `network` does not list with it, the reason says how to reach the host, unless
-  `sandbox.deny_network` refuses `host.internal` on that port.
+  `sandbox.deny_network` refuses `host.internal` on that port. A reason that no
+  entry of `network` removes comes before the reason that `network` does not
+  list the destination.
 
 ### Agents
 
@@ -876,7 +878,7 @@ of the hosts of the workers that manage theirs, as [Workers](#workers) says.
 | --- | --- |
 | The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs. If the host cannot run a sandbox, what is missing and the commands that add it |
 | The page of a sandbox | What the page Sandboxes shows of it, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
-| The details of a step | The name of its sandbox, the image and its digest, the refused destinations, and each limit that the sandbox reached while the step ran. Those of a body step of `foreach` show no sandbox |
+| The details of a step | The name of its sandbox, the image and its digest, the refused destinations, each with the entry of `network` that allows it, and each limit that the sandbox reached while the step ran. Those of a body step of `foreach` show no sandbox |
 | The form of a step in the editor of a DAG | Where the step runs: on the host, in the sandbox of the DAG, or in one of its own, with its name, image, setup, network, excluded folders, and limits |
 
 A person can do this with a sandbox on these pages, with the results of the
@@ -918,6 +920,30 @@ commands of the same name:
   name the worker on whose host it opens the sandbox.
 - The pages of sandboxes change the settings of no sandbox. The DAG describes
   them, and the form of a step writes the field `sandbox` of that step.
+- The entry of `network` that allows a refused destination is the destination
+  as `network` writes it, without port 443, and `host.internal` with the port
+  for a destination on the host. No entry allows a loopback, link-local,
+  multicast, or cloud metadata address, or a destination that
+  `sandbox.deny_network` refuses, and an entry that would hold a secret of the
+  run is left out. A name that `network` does not list was not looked up: once
+  it is listed, a later run can refuse it for its addresses.
+- The details of a step give a button for each refused destination that an
+  entry allows. It adds the entry to `network` in the YAML that the editor of
+  the DAG has open, as one edit that undo takes back, and saves nothing and
+  starts no run. The entry goes where the sandbox of the step is described: in
+  the step, in the DAG for a step that takes the sandbox of the DAG, or in each
+  place that describes the name of the string form. `true` and a sandbox
+  without `network` get `["*", entry]`, since they reach every public address.
+  A list keeps its comments and its style. A row whose entry the YAML has, also
+  before the click, says so instead.
+- The details give no button where the edit could change no DAG or another one:
+  for a person who may not edit the DAG, while its YAML does not parse, in the
+  view of the definition that a run used, and for a run of another DAG, such
+  as a sub-run of another DAG of the file. A step whose sandbox the YAML does
+  not describe, as one of a custom action, gets a line that says so, and so
+  does a sandbox that YAML shares through an anchor, an alias, or a merge key.
+  A run of another version of the DAG finds its step by name, and a run of a
+  remote node edits the DAG of that node.
 - The form of a step offers a sandbox to a step that
   [can have one](#which-steps-run-in-a-sandbox), and says why another step
   cannot. It names the sandbox of the DAG as the place of a step only where the
@@ -949,6 +975,8 @@ commands of the same name:
   the server without one.
 - The definition of a DAG in the REST API says of each step and handler
   whether a sandbox of the DAG is its default, base configs included.
+- A run in the REST API has, for each step, what its details show of its
+  sandbox.
 - The MCP tools read the same ([Spec 021](021-mcp-read-tool.md)) and stop and
   delete with the same rights ([Spec 036](036-mcp-execute-tool.md)).
 
@@ -1212,8 +1240,9 @@ Cases for conformance tests:
 | `exclude: [./node_modules]`; the step writes in `node_modules` and `web/node_modules` | The host has only what the step wrote in `web/node_modules` |
 | `web/node_modules` beside `web/package.json` is a symbolic link | The step fails, names the link, and makes nothing where it leads |
 | A step writes `dist/cjs/package.json` with only `type`; the next removes `dist` | Both pass, and the host has no `dist` |
-| A step connects to `169.254.169.254`, a private address, and the host | Each is refused, and the log names it |
-| `network: []` | Every connection is refused |
+| A step connects to `169.254.169.254`, a private address, and the host | Each is refused, and the log names it. The details of the step allow the private address by its entry, the host by `host.internal` with the port, and the metadata address by none |
+| `network: []` | Every connection is refused. The details allow a name and an address of the internet by their entries; the log refuses the metadata address and the host for what they are |
+| A secret of the run is part of a refused name | The log and the details mask it, and give no entry for it |
 | An agent with `network: []` uses a model connection and `mcp_servers` | It reaches both, and the key of the connection is not in the sandbox |
 | Two steps in a sandbox name one conversation, and the agent of the second asks the person | It knows the turns of the first, and its next turn has the answer. The sandbox keeps no file of the conversation |
 | A step in a sandbox has `skills` | The agent reads them, and the working directory gets none |

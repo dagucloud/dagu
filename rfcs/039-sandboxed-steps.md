@@ -710,7 +710,9 @@ leaves nothing to look up:
   YAML. A step without the field still runs on the host, and no DAG changes.
 - **While it works**, the step shows what the agent says and runs, and how far a
   download is. A step on the host shows the same.
-- **A refused destination** has a button that adds it to `network` in the YAML.
+- **A refused destination** has a button that adds the entry that allows it to
+  `network` in the YAML: `host.internal` with the port for the host itself,
+  and none for an address that no entry allows, such as a cloud metadata one.
 - **After a failed sign-in**, one button signs in and retries the step.
 - **A diff** that a step saves as an artifact is shown as one. Dagu makes none
   itself.
