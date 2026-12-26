@@ -113,7 +113,7 @@ func (k *gvisorKind) Check() error {
 }
 
 func (*gvisorKind) OwnerCmd(command string) *exec.Cmd {
-	cmd := exec.Command(selfExe, command)
+	cmd := exec.Command(selfExe, command) //nolint:gosec // the executable of this process
 	cmd.SysProcAttr = gvisor.OwnerAttr()
 	return cmd
 }
