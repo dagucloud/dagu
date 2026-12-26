@@ -10,9 +10,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
-	"os/exec"
-	"strconv"
 	"syscall"
 	"testing"
 	"time"
@@ -48,24 +45,12 @@ type Server struct {
 const runStopTimeout = 30 * time.Second
 
 // stopRuns stops the run processes a test started and waits for them to exit.
-// One that does not writes the stack of each goroutine to stderr, which tells
-// where it hangs. configFile is on the command line of each of them.
-func stopRuns(t *testing.T, ctx context.Context, runs *launcher.ProcessRegistry, configFile string) {
+func stopRuns(t *testing.T, ctx context.Context, runs *launcher.ProcessRegistry) {
 	t.Helper()
-	stopped := runs.Propagate(ctx, syscall.SIGTERM)
 	select {
-	case <-stopped:
-		return
+	case <-runs.Propagate(ctx, syscall.SIGTERM):
 	case <-time.After(runStopTimeout):
 		t.Logf("run processes still running %v after SIGTERM", runStopTimeout)
-	}
-	if err := exec.Command("pkill", "-ABRT", "-P", strconv.Itoa(os.Getpid()), "-f", configFile).Run(); err != nil { //nolint:gosec // the arguments are the test's own
-		t.Logf("no stacks of the run processes: %v", err)
-		return
-	}
-	select {
-	case <-stopped:
-	case <-time.After(5 * time.Second):
 	}
 }
 
@@ -121,7 +106,7 @@ func SetupServer(t *testing.T, opts ...HelperOption) Server {
 	// before its home is removed, so none of them runs on into a later test.
 	runs := launcher.NewProcessRegistry()
 	helper.Context = launcher.ContextWithProcessRegistry(helper.Context, runs)
-	t.Cleanup(func() { stopRuns(t, helper.Context, runs, helper.Config.Paths.ConfigFileUsed) })
+	t.Cleanup(func() { stopRuns(t, helper.Context, runs) })
 
 	transport := &http.Transport{}
 	t.Cleanup(transport.CloseIdleConnections)
