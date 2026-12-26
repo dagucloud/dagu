@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/containerd/platforms"
@@ -61,17 +62,23 @@ var manifestTypes = []string{
 // registryTransport reaches registries over HTTP/1.1, so that each layer of
 // those that download at once has a connection of its own. Over HTTP/2, they
 // share one, which makes them together as slow as one of them where the speed
-// of a connection is limited.
-var registryTransport = newRegistryTransport()
-
-func newRegistryTransport() *http.Transport {
-	t := http.DefaultTransport.(*http.Transport).Clone()
+// of a connection is limited. It is made when a pull first needs it: a clone
+// changes http.DefaultTransport, which belongs to a program that embeds Dagu.
+var registryTransport = sync.OnceValue(func() http.RoundTripper {
+	t, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return http.DefaultTransport
+	}
+	t = t.Clone()
 	t.Protocols = new(http.Protocols)
 	t.Protocols.SetHTTP1(true)
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
 	// The configuration of a clone offers HTTP/2, whatever Protocols holds.
-	t.TLSClientConfig = &tls.Config{NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12}
+	t.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	return t
-}
+})
 
 // remoteImage is an image that a registry serves, as far as a pull needs it.
 type remoteImage struct {

@@ -256,7 +256,7 @@ func TestGetLayersAtOnce(t *testing.T) {
 		return false
 	})
 	s, _ := openStore(t, 1<<30)
-	transport := registryTransport.Clone()
+	transport := registryTransport().(*http.Transport).Clone()
 	transport.TLSClientConfig.RootCAs = reg.server.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
 	s.transport = transport
 
