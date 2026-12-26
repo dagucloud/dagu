@@ -647,22 +647,24 @@ func (o *owner) startPull(p *pull) {
 
 // pullImage gets the image of p outside the loop, and makes space for it
 // once its download has its turn. It tells each lease that waits how far it
-// is.
+// is. It returns the error of the space check as it is: no pull failed.
 func (o *owner) pullImage(p *pull) (_ image.Image, endTurn func() error, _ error) {
 	ctx, ref := p.lease.ctx, p.want.Image
+	var roomErr error
 	img, endTurn, err := p.disk.images.Get(ctx, ref, image.PullOptions{
 		Login: p.lease.req.Login,
 		// Before an image is added, the space in use goes below max_disk,
 		// with the images that the downloads before it added. The files of
 		// this sandbox count no more: they go once the image is there.
 		Room: func(ctx context.Context) error {
-			return withDiskLock(ctx, o.cfg.Host, func() error {
+			roomErr = withDiskLock(ctx, o.cfg.Host, func() error {
 				u, err := p.disk.usage(o.cfg.Dir)
 				if err != nil {
 					return err
 				}
 				return p.disk.fit(ctx, u, "")
 			})
+			return roomErr
 		},
 		OnPull: func(i image.Pull) {
 			text := fmt.Sprintf("Dagu pulls %s (%s, %s).", i.Reference, i.Digest, sandbox.FormatSize(i.Size))
@@ -676,7 +678,10 @@ func (o *owner) pullImage(p *pull) (_ image.Image, endTurn func() error, _ error
 		},
 		OnProgress: func(text string) { o.do(func() { o.noteAll(text) }) },
 	})
-	if err != nil {
+	switch {
+	case roomErr != nil:
+		return image.Image{}, nil, roomErr
+	case err != nil:
 		return image.Image{}, nil, fmt.Errorf("get the image %s: %w", ref, err)
 	}
 	return img, endTurn, nil

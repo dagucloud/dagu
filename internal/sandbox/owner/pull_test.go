@@ -197,6 +197,23 @@ func TestPullTurnUntilMade(t *testing.T) {
 	assert.Equal(t, 1, bytes.Count(logB.Bytes(), []byte("Dagu pulls "+refB)))
 }
 
+// A step whose new image finds no room fails before the download, with the
+// error of the space check as it is: whole, and not as a failed pull.
+func TestPullFull(t *testing.T) {
+	host := tempDir(t)
+	kept := addBox(t, host, "shell", digest.FromString("gone"), 100*mib, time.Now())
+	require.NoError(t, os.WriteFile(filepath.Join(kept, keptFile), nil, fileMode))
+	lim := testLimits
+	lim.MaxDisk = 50 * mib
+	o := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
+	ref, _ := serveImage(t, "x")
+
+	err := receive(t, startLease(o, ref, lim, io.Discard)).err
+	require.Error(t, err)
+	assert.True(t, strings.HasPrefix(err.Error(), "the images, builds of agent CLIs, and sandboxes of this host take"), err.Error())
+	assert.Contains(t, err.Error(), "shell (100.0 MiB)")
+}
+
 // turnWait is what a step hears whose download waits for its turn.
 const turnWait = "Dagu downloads an image for another sandbox on this host, one image at a time. Dagu waits until that is done."
 
