@@ -3496,6 +3496,7 @@ steps:
 - Without a `name`, a step uses a sandbox of its run, which Dagu deletes when the run ends. Steps of the run whose sandbox objects are equal share it.
 - A named sandbox keeps the image that it was made from. A step without `image` uses it as it is. A step with another `image` fails and names `dagu sandbox rm NAME`.
 - Steps that share a sandbox can run at once, and see each other's processes and files.
+- For an image of a private registry, set the DAG-level `registry_auths: {ghcr.io: {username: my-user, password: {secret: ci/registry-token}}}`, where `secret` names a Dagu registry secret. The value is masked, and no step gets it. A value from another provider takes an entry in `secrets` and `password: ${env.NAME}`, and every step then gets the variable unless a step lists its `secrets`. A shell has no DAG and takes the login of `DOCKER_AUTH_CONFIG` in the environment of Dagu.
 - Dagu pulls the image as it makes the sandbox, one image at a time on a host; the log of a step whose pull waits for another says so. A registry, or the server of an agent CLI that Dagu downloads, that sends nothing for a minute fails the step, and the error names it, or the proxy that Dagu reaches it through.
 
 ## Install Tools

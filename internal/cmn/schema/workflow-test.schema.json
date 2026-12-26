@@ -19,7 +19,7 @@
     },
     "secrets": {
       "$ref": "#/definitions/scalars",
-      "description": "Values for the DAG's secrets entries, by name, and for SSH credential refs, by ref. Needed only in a case with a real step. Otherwise each secret resolves to the placeholder <secret:NAME>."
+      "description": "Values for the DAG's secrets entries, by name, and for credential refs, by ref. Needed only in a case with a real step. Otherwise each secret resolves to the placeholder <secret:NAME>."
     },
     "mocks": {
       "$ref": "#/definitions/mocks",

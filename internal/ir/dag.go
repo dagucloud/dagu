@@ -329,9 +329,9 @@ type DAG struct {
 	Kubernetes KubernetesConfig `json:"-"`
 	// Secrets contains references to external secrets to be resolved at runtime.
 	Secrets []secretref.Ref `json:"secrets,omitempty"`
-	// CredentialRefs lists the registry refs that SSH connections read their
-	// credentials from, each named by field path. They resolve at run start
-	// and never become environment variables.
+	// CredentialRefs lists the secret refs that SSH connections and the logins
+	// of container registries read their credentials from, each named by field
+	// path. They resolve at run start and never become environment variables.
 	CredentialRefs []secretref.Ref `json:"credentialRefs,omitempty"`
 	// SecretStepScope is true when a step has the key secrets.
 	// A step then gets only the secrets that its list names (Spec 103).
@@ -613,6 +613,9 @@ func (d *DAG) Clone() *DAG {
 	}
 	if d.SSH != nil {
 		clone.SSH = d.SSH.clone()
+	}
+	if d.RegistryAuths != nil {
+		clone.RegistryAuths = cloneRegistryAuths(d.RegistryAuths)
 	}
 	return &clone
 }
@@ -1158,19 +1161,6 @@ func (d *DAG) FileName() string {
 		return ""
 	}
 	return fileutil.TrimYAMLFileExtension(filepath.Base(d.Location))
-}
-
-// AuthConfig represents Docker registry authentication configuration.
-// This is a simplified structure for user convenience that will be
-// converted to Docker's registry.AuthConfig format when needed.
-type AuthConfig struct {
-	// Username for registry authentication
-	Username string `json:"username,omitempty"`
-	// Password for registry authentication
-	Password string `json:"password,omitempty"`
-	// Auth can be used instead of username/password for pre-encoded credentials
-	// This should be base64(username:password)
-	Auth string `json:"auth,omitempty"`
 }
 
 // RunConfig contains configuration for controlling user interactions during DAG runs.

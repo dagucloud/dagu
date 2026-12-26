@@ -219,7 +219,7 @@ A field that this spec does not name keeps its text as written, unless the spec 
 | `container`, `sandbox`, `ssh` | See [Containers, sandboxes and SSH](#containers-sandboxes-and-ssh) |
 | `queue`, `worker_selector` | See [Queue and worker selector](#queue-and-worker-selector) |
 | `llm` | See [Steps that call a model](#steps-that-call-a-model) |
-| `smtp`, `mail_accounts`, `error_mail`, `info_mail`, `wait_mail`, `s3`, `registry_auths` | The text values, but no output of a step |
+| `smtp`, `mail_accounts`, `error_mail`, `info_mail`, `wait_mail`, `s3`, `registry_auths` | The text values, but no output of a step. The `secret` of a credential takes no reference. |
 
 The number of a `num:` comparison must be one whole reference, such as `num:>=${params.limit}`. All other text in
 `expected` stays as written. [Spec 023](023-preconditions.md#expected-value) defines the comparison.

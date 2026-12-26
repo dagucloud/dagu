@@ -836,12 +836,18 @@
                     "description": "Registry username. Supports environment variable expansion (e.g., ${DOCKER_USERNAME})."
                   },
                   "password": {
-                    "type": "string",
-                    "description": "Registry password or access token. Supports environment variable expansion (e.g., ${DOCKER_PASSWORD})."
+                    "oneOf": [
+                      { "type": "string" },
+                      { "$ref": "#/definitions/secretCredential" }
+                    ],
+                    "description": "Registry password or access token: a string or {secret: <ref>}. A string supports environment variable expansion (e.g., ${env.DOCKER_PASSWORD})."
                   },
                   "auth": {
-                    "type": "string",
-                    "description": "Pre-encoded authentication string. Should be base64(username:password) or a JSON string with credentials. Use this instead of username/password for pre-encoded credentials."
+                    "oneOf": [
+                      { "type": "string" },
+                      { "$ref": "#/definitions/secretCredential" }
+                    ],
+                    "description": "Pre-encoded login, used instead of username and password: base64(username:password) or a JSON string with credentials, given as a string or {secret: <ref>}."
                   }
                 },
                 "description": "Authentication configuration object with username/password or pre-encoded auth string."
@@ -4290,25 +4296,25 @@
             }
           }
         },
-        { "$ref": "#/definitions/sshSecretCredential" }
+        { "$ref": "#/definitions/secretCredential" }
       ],
       "description": "SSH key: a file path, {file: <path>}, or {secret: <ref>}. It holds a private key, or the public key of a key that ssh-agent holds. An encrypted private key without a passphrase also signs through ssh-agent. With neither key nor password, the default keys ~/.ssh/id_rsa, id_ecdsa, id_ed25519, and id_dsa are offered, then the keys ssh-agent holds."
     },
     "sshPassword": {
       "oneOf": [
         { "type": "string" },
-        { "$ref": "#/definitions/sshSecretCredential" }
+        { "$ref": "#/definitions/secretCredential" }
       ],
       "description": "SSH password: a string or {secret: <ref>}. Used only when no key is set."
     },
     "sshPassphrase": {
       "oneOf": [
         { "type": "string" },
-        { "$ref": "#/definitions/sshSecretCredential" }
+        { "$ref": "#/definitions/secretCredential" }
       ],
       "description": "Passphrase of an encrypted private key, including a default key: a string or {secret: <ref>}. Ignored when the key is not encrypted."
     },
-    "sshSecretCredential": {
+    "secretCredential": {
       "type": "object",
       "additionalProperties": false,
       "required": ["secret"],

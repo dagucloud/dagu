@@ -17,12 +17,13 @@ const (
 	sshFieldBastion    = "bastion"
 )
 
-// collectCredentialRefs records the secret refs that the DAG's SSH
-// connections use: the DAG-level ssh and every ssh or sftp step, including
-// foreach bodies and handlers. Each ref is listed once, under the first field
-// that names it.
+// collectCredentialRefs records the secret refs that the DAG's registry
+// logins and SSH connections use: registry_auths, the DAG-level ssh, and every
+// ssh or sftp step, including foreach bodies and handlers. Each ref is listed
+// once, under the first field that names it.
 func (s *dagBuildState) collectCredentialRefs() {
-	refs := s.result.SSH.SecretRefs("ssh")
+	refs := ir.RegistryAuthSecretRefs("registry_auths", s.result.RegistryAuths)
+	refs = append(refs, s.result.SSH.SecretRefs("ssh")...)
 	walkSteps(s.result, func(step ir.Step, path string) {
 		switch step.ExecutorConfig.Type {
 		case "ssh", "sftp":

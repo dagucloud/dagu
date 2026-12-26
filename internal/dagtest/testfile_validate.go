@@ -32,7 +32,7 @@ func (b *caseBuilder) validate(c *Case, src caseSources) []Finding {
 		known := slices.ContainsFunc(b.dag.Secrets, func(s secretref.Ref) bool { return s.Name == e.name }) ||
 			slices.ContainsFunc(b.dag.CredentialRefs, func(s secretref.Ref) bool { return s.Ref == e.name })
 		if !known {
-			b.failField("secrets."+e.name, "names no DAG secret or SSH credential ref")
+			b.failField("secrets."+e.name, "names no DAG secret or credential ref")
 		}
 	}
 	if c.Precondition != nil && !slices.ContainsFunc(b.dag.Preconditions, (*ir.Condition).RunsCommand) {

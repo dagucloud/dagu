@@ -149,6 +149,24 @@ that reaches every step reaches the agent too. Only `preconditions` can, since t
 In a DAG with `type: agent`, `llm` and the descriptions of the tasks belong to the agent.
 [Spec 032](032-agent-dag.md#secrets) defines the rules for them and for the key of the model.
 
+### Credentials that no step gets
+
+Without step scope, every entry of `secrets` is a variable of every step. A stored secret that only Dagu needs, to
+sign in to a container registry, does not need such an entry. Name it in `registry_auths` instead:
+
+```yaml
+registry_auths:
+  ghcr.io:
+    username: my-user
+    password: { secret: ci/registry-token }
+```
+
+- `password` and `auth` are a string or `{ secret: <ref> }`. [Spec 042](042-ssh-run.md#credentials) defines the rules
+  for `<ref>`, and the same form for SSH connections. Anything else is a validation error.
+- Dagu reads the value when the run starts, and masks it. No step gets it as a variable.
+- A credential in the DAG replaces the one that the base config has for the same registry, whatever the form of
+  either.
+
 ### Secrets of a runtime profile
 
 A runtime profile can bring secrets that the DAG does not declare. No step can list such a secret, so with step scope

@@ -545,7 +545,7 @@ type Options struct {
 	// secret that uses an identity fails.
 	IdentitySource identity.Source
 	// SecretValues, when non-nil, holds the value of each DAG secrets entry
-	// by name and of each SSH credential secret ref by ref, and no secret
+	// by name and of each credential secret ref by ref, and no secret
 	// provider, store, or resolver is called. A secret without a value fails
 	// the run before any step starts. Values are masked as resolved secrets
 	// are.
@@ -653,7 +653,7 @@ type Options struct {
 type TestSideEffects struct {
 	// HasRealSteps reports that the test runs a step for real. The run then
 	// creates its working directory, DAG-level container, and DAG-level SSH
-	// client, resolves SSH credentials given as secret references, and
+	// client, resolves credentials given as secret references, and
 	// applies native resource limits, as a real run does. Without it, the
 	// run does none of these.
 	HasRealSteps bool
@@ -1326,7 +1326,7 @@ func (a *Agent) Run(ctx context.Context) (runErr error) {
 	}
 
 	// Evaluate registry auth credentials with environment variables and secrets.
-	if err := a.evaluateRegistryAuths(initializationCtx); err != nil {
+	if err := a.evaluateRegistryAuths(initializationCtx, credentials); err != nil {
 		initErr = err
 		return initErr
 	}
@@ -3249,9 +3249,9 @@ type nodeReferenceResolver interface {
 	ResolveNodeReference(ctx context.Context, node string, ref secretref.Ref) (string, error)
 }
 
-// resolveCredentialRefs resolves the secret refs that SSH connections read
-// credentials from, the DAG's and those of the node a bound run reaches, once
-// each, and returns the values keyed by ref.
+// resolveCredentialRefs resolves the secret refs that SSH connections and
+// registry logins read credentials from, the DAG's and those of the node a
+// bound run reaches, once each, and returns the values keyed by ref.
 func (a *Agent) resolveCredentialRefs(ctx context.Context, binding *nodeBinding) (map[string]string, error) {
 	refs := append(slices.Clone(a.dag.CredentialRefs), binding.credentialRefs()...)
 	if len(refs) == 0 || !a.preparesForRealSteps() {
@@ -3262,7 +3262,7 @@ func (a *Agent) resolveCredentialRefs(ctx context.Context, binding *nodeBinding)
 		return nil, fmt.Errorf("failed to resolve %s from secret ref %q: secret store is not configured", ref.Name, ref.Ref)
 	}
 
-	logger.Info(ctx, "Resolving SSH credential secrets", tag.Count(len(refs)))
+	logger.Info(ctx, "Resolving credential secrets", tag.Count(len(refs)))
 	nodeResolver, byNode := a.secretReferenceResolver.(nodeReferenceResolver)
 	values := make(map[string]string, len(refs))
 	for i, ref := range refs {
@@ -3285,10 +3285,10 @@ func (a *Agent) resolveCredentialRefs(ctx context.Context, binding *nodeBinding)
 	return values, nil
 }
 
-// credentialMaskPrefix starts the label of each SSH credential value in the
+// credentialMaskPrefix starts the label of each credential value in the
 // masked set. Maskers parse NAME=value pairs, and a ref holds neither "=" nor
 // ":", so a label never splits a value and never collides with a variable.
-const credentialMaskPrefix = "ssh-credential:" //nolint:gosec // A mask label prefix, not a credential.
+const credentialMaskPrefix = "credential:" //nolint:gosec // A mask label prefix, not a credential.
 
 // parentSecretMaskPrefix starts the label of each value of a secret of the
 // parent run in the masked set.
@@ -3552,9 +3552,10 @@ func resolveConfigObject[T any](ctx context.Context, resolver cmnvalue.Resolver,
 }
 
 // evaluateRegistryAuths evaluates registry authentication credentials with
-// environment variables and secrets. Results are stored in agent fields to
-// avoid mutating the original DAG struct.
-func (a *Agent) evaluateRegistryAuths(ctx context.Context) error {
+// environment variables and secrets, and with credentials, the values of the
+// DAG's credential refs. Results are stored in agent fields to avoid mutating
+// the original DAG struct.
+func (a *Agent) evaluateRegistryAuths(ctx context.Context, credentials map[string]string) error {
 	if len(a.dag.RegistryAuths) == 0 {
 		return nil
 	}
@@ -3567,7 +3568,8 @@ func (a *Agent) evaluateRegistryAuths(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("failed to evaluate registry auth for %s: %w", registry, err)
 		}
-		a.evaluatedRegistryAuths[registry] = &evaluatedAuth
+		login := evaluatedAuth.WithSecrets(credentials)
+		a.evaluatedRegistryAuths[registry] = &login
 	}
 
 	return nil
