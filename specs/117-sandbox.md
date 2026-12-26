@@ -12,7 +12,7 @@ This spec defines:
 - what a sandbox protects against, and what it does not
 - which steps share a sandbox, and what it keeps between steps and runs
 - which files, variables and network a command in a sandbox gets
-- how a coding agent runs in a sandbox, and how a person reviews its changes
+- how a coding agent runs in a sandbox, how it is signed in, and how a person reviews its changes
 - what the host needs, and which limits an operator can set
 - the commands `dagu sandbox`, and the pages and the REST API for sandboxes
 
@@ -71,9 +71,11 @@ there for `test`, and for later runs.
 - **Sandbox of the run**: a sandbox without a name. It lasts for one run.
 - **Shared folder**: a folder of the host that a command in a sandbox sees at the same path.
 - **In use** and **idle**: a sandbox is in use while a step runs in it or a person has a shell open in it.
-  Otherwise it is idle, whether it runs or is stopped.
+  Otherwise it is idle, whether it runs, [is stopping](#when-a-sandbox-stops) or is stopped.
 - **Agent CLI**: a coding agent that runs as a command-line program, such as `claude`.
 - **Namespace**: a separate set of DAGs and runs on one server. Each namespace has its own sandboxes.
+- **Namespace sign-in**: a sign-in of `claude` or `codex` that a person makes once for the steps of a
+  namespace on one host.
 
 ## What a sandbox protects against
 
@@ -88,7 +90,7 @@ A command in a sandbox reaches the host only through what Dagu gives it:
 | Processes | A command cannot connect to a process of the host through a [socket or a pipe](#sockets-and-pipes). |
 | Rights | A command runs as root of the sandbox. This gives it no right on the host. |
 | Variables | A command gets the variables of its step, and [no other variable](#environment-and-user) of the Dagu process. |
-| Credentials | The sign-ins of agent CLIs on the host, the keys of model connections and the credentials of MCP servers [stay on the host](#agents). |
+| Credentials | The sign-ins that agent CLIs have on the host, the keys of model connections and the credentials of MCP servers [stay on the host](#agents). The one exception is a [namespace sign-in](#who-can-use-the-credential), which an agent that uses it can read. |
 | Network | A command reaches public addresses only, or only [what the author lists](#network). Nothing outside can connect to the sandbox. |
 
 Dagu also keeps these promises:
@@ -142,14 +144,16 @@ A hook that the agent changed can still read `SHOP_TOKEN`, so the token should g
 repository alone.
 
 **Data that the step can read.** Without the key `network`, an agent can send what it can read to any
-public address: the working directory, and the variables and secrets of its step.
+public address: the working directory, the variables and secrets of its step, and the
+[namespace sign-in](#who-can-use-the-credential) that it uses.
 
 **Other steps in the same sandbox.** Steps that share a sandbox are not protected from each other. All of
 them run as root there, and see each other's processes and files. A program of one step can:
 
 - change the tools that another step uses, also an agent CLI, for steps of every DAG that uses the name
-- reach the shared folders of another command through the processes of that command, while it runs. It can
-  still do so later through a process that the command left running.
+- reach the shared folders of another command, and the [namespace sign-in](#who-can-use-the-credential) that
+  it uses, through the processes of that command, while it runs. It can still do so later through a process
+  that the command left running.
 - read the secret by which an agent of another step reaches its
   [model connection and MCP servers](#model-connections-and-mcp-servers), while that agent runs
 
@@ -291,9 +295,10 @@ Dagu never deletes a sandbox because a step asks for another image.
 
 ### Other settings
 
-A named sandbox has the settings of the step that last started it. When a step has another `network`,
-`cpus`, `memory` or `disk`, Dagu restarts the sandbox with these settings, and keeps its files. The same
-happens when `sandbox.deny_network` in the [configuration](#configuration) changed.
+A named sandbox has the settings with which it last started. When a step has another `network`, `cpus`,
+`memory` or `disk`, Dagu restarts the sandbox with these settings, and keeps its files. The same happens
+when `sandbox.deny_network` in the [configuration](#configuration) changed. When the new start fails, the
+sandbox keeps the settings and the files that it had.
 
 A restart waits until the sandbox is idle. Steps that come later wait too, so that the first one gets its
 turn. The logs of the steps say so.
@@ -313,6 +318,17 @@ turn. The logs of the steps say so.
 Dagu starts a sandbox when a step needs it. It stops the sandbox after it was idle for one minute. A stop
 and a restart of the host end every process in the sandbox. A stop keeps the files.
 
+A stop first saves the files, which can take minutes. From the moment when Dagu agrees to stop or delete a
+sandbox until this is done, the sandbox is **stopping**:
+
+- **A step or a shell that needs the sandbox** waits until this is done, and its log says why. It then
+  starts the sandbox again, or makes a new one after a deletion. When a person stops the step, its wait ends
+  at once.
+- **The stop or the deletion goes on**, also when the person who asked for it leaves the page or ends the
+  command.
+- **A deletion during a stop** does not wait until the files are saved. The stop then fails, because the
+  sandbox does not exist any more.
+
 After an upgrade of Dagu, a running sandbox restarts as soon as it is idle.
 
 When a sandbox ends while steps run in it, these steps fail, and their error says so. `retry_policy`
@@ -323,14 +339,15 @@ applies. The next step that needs the sandbox starts it again.
 Dagu saves the files of a sandbox when it stops, and when it ends at its `memory` limit. It also saves
 those of a named sandbox after it was idle for half a minute.
 
-A sandbox can end without a save, for example when Dagu is killed or the host loses power. Its next start
-then has these files:
+A sandbox can end without a save, for example when Dagu is killed, when the host loses power, or when
+Dagu cannot save the files. Its next start then has these files:
 
 - **On Linux**: the files of the last save, or the files of the image when there was none.
 - **On macOS**: the files on its disk, as after a power loss. They can have some of the changes since the
   last save, and lack others.
 
-When files may be missing, the log of the next step says so.
+When files may lack changes, the log of the next step says so. While the sandbox is stopped,
+`dagu sandbox ls`, the UI, the REST API and the MCP tools show the reason too, until a later save succeeds.
 
 When Dagu cannot use the kept files, the result depends on the problem:
 
@@ -406,6 +423,7 @@ A command sees these files of the host, each at its host path, and no others:
 | The files of the step's [identities](116-workload-identity.md) | Read-only, unless another shared folder holds them |
 | The folder where a tool keeps the login of an identity | Read and write |
 | The folder of the step's script, which holds nothing else | Read and write |
+| The folder of a [namespace sign-in](#sign-in-for-a-namespace), only for the agent CLI that uses it | Read and write |
 
 Dagu shares the folders that it made for the run and the step. A step or a `dotenv` file that sets a
 variable such as `DAG_RUN_WORK_DIR` to another path does not change what is shared.
@@ -692,7 +710,8 @@ When it is not there, Dagu can add the vendor's Linux build of these CLIs: `clau
 
 - Dagu downloads the build once for the host, checks it against a known digest, and shares it with the
   sandbox read-only. It picks the build that fits the image, also for an Alpine image. The log of the step
-  tells of the download.
+  tells of the download, which fails like that of an [image](#images) when the server sends nothing for
+  one minute.
 - An entry of `harnesses` whose `binary` is one of these names gets the build too. An entry whose `binary`
   is a path does not.
 - On Linux, adding a build needs Linux 5.12 or later. On an older kernel, the step fails and says so.
@@ -708,19 +727,112 @@ of these ways:
 - **An API key** in the variables of the step.
 - **A model connection**, whose key [stays on the host](#model-connections-and-mcp-servers). A
   [driven provider](091-agent-node.md#driven-providers) of `agent.run` always uses one.
+- **A namespace sign-in.** A person signs `claude` or `codex` in once, and the `harness.run` steps of a
+  namespace use it. See [Sign-in for a namespace](#sign-in-for-a-namespace).
 - **A sign-in in a named sandbox.** A person runs the CLI there once, for example with
-  `dagu sandbox shell dev -- claude`. This also works before a step used the sandbox. The sandbox keeps
+  `dagu sandbox shell dev -- copilot`. This also works before a step used the sandbox. The sandbox keeps
   the sign-in, and Dagu never deletes this sandbox [by itself](#disk-space).
 
 When `claude`, `codex`, `copilot` or `gemini` has neither a key nor a sign-in, the error of the step names
-the variable for the key and the command for the sign-in. For a run on a worker, it also names the worker
-on whose host the command must run.
+the variable for the key and the command for the sign-in. The command is `dagu sandbox sign-in` for
+`claude` and `codex`, and `dagu sandbox shell` for the other two. For a run on a worker, the error also
+names the worker on whose host the command must run.
+
+### Sign-in for a namespace
+
+A person can sign `claude` and `codex` in once for all steps of a namespace on a host. This command signs
+`codex` in for the namespace `shop`. While namespaces are off, leave out `--namespace`:
+
+```sh
+dagu sandbox sign-in --namespace shop codex
+```
+
+A step of that namespace then runs `codex` without a key:
+
+```yaml
+steps:
+  - id: review
+    sandbox: true
+    action: harness.run
+    with:
+      provider: codex
+      prompt: Review the last commit.
+```
+
+Every `harness.run` step of the namespace that runs in a sandbox on this host uses the sign-in, with
+`claude` or `codex` as its `provider` or in `fallback`, unless [another access](#which-access-a-cli-uses)
+comes first. These do not use it:
+
+- an entry of `harnesses`, even when it runs the same program
+- `agent.run`, because it runs these CLIs only on a model connection
+
+#### Signing in and out
+
+**Signing in.** Use the command, or the page **Sandboxes** in the [UI](#ui-and-rest-api). The host needs no
+browser: the CLI shows a link, which a person can open on any computer. Then the CLI asks for the code that
+the page shows, or shows a code to enter on the page. Dagu runs the CLI for this in a new sandbox, which it
+deletes afterwards, so the host must be [able to run one](#hosts-that-can-run-a-sandbox).
+
+A new sign-in replaces the earlier one. When it ends without success, the earlier one stays as it was.
+
+**Where it holds.** For one namespace on one host. A run on a worker uses the sign-in on the host of that
+worker, so a person signs the CLI in on each host that needs it.
+
+**Signing out.** Use `dagu sandbox sign-out codex`, or the page **Sandboxes**. Dagu deletes the credential
+from this host, but does not revoke it at the vendor. A step that runs the CLI at that moment can fail, and
+a sign-in that a person is making at that moment keeps nothing.
+
+**Deleted namespaces.** Dagu never deletes a namespace sign-in by itself. When a person deletes the
+namespace, Dagu also deletes its sign-ins on the host of the server. Those on the hosts of workers stay
+until a person signs the CLI out there.
+
+The MCP tools of Dagu neither show nor change namespace sign-ins.
+
+#### Who can use the credential
+
+**Every agent that uses the sign-in** can read the credential, change it, and use it for anything that the
+account allows. It can also send it to any address that its sandbox can reach. Other programs in the same
+sandbox can do all this too, through the processes of the agent. So everyone who can write and run DAGs in
+the namespace can use the account.
+
+**A namespace sign-in is meant for one person.** For a team, or for steps that run on several workers, use a
+[model connection](093-model-connections.md) instead. Its key stays on the host, and no agent gets it.
+
+**On the host**, Dagu keeps the credential in a folder that only the Dagu user can open. Dagu itself never
+reads, logs or sends it. A step that runs without a sandbox runs as this user, so it can read the credential
+too.
+
+Steps can use the sign-in at the same time. When the CLI renews the credential for one step, the others get
+the new one. The settings and the sessions of the CLI stay in the sandbox.
+
+#### Which access a CLI uses
+
+`claude` and `codex` use the first of these that the step has:
+
+1. the model connection of the step
+2. a credential in the variables of the step
+3. the namespace sign-in
+4. what the sandbox has, such as a sign-in that a person made in a named sandbox
+
+There is one exception: `codex` prefers a sign-in in its named sandbox to the namespace sign-in.
+
+These variables count as a credential of the step, unless they are empty. A variable that only the image
+sets does not count.
+
+| CLI | Variables |
+| --- | --- |
+| `claude` | The key or a token: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`. Also a variable that chooses another model provider, profile or credential folder, such as `CLAUDE_CODE_USE_BEDROCK`. |
+| `codex` | The key or a token: `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`. Also `CODEX_HOME` and `HOME`, because `codex` keeps its sign-in in the folder that they name. |
+
+When a CLI got the namespace sign-in and still says that it has none, the error of the step says to sign it
+in again, or to update the CLI of the image. An old version may not find the sign-in.
 
 ### Permissions with `harness.run`
 
-The sandbox protects the host, so the CLI does not need to ask before it acts. Dagu starts `aider`,
-`claude`, `codex`, `copilot`, `cursor`, `droid`, `gemini`, `kiro`, `opencode` and `qwen` with the option
-that makes them work without asking. For another CLI, the sandbox changes no option.
+The sandbox protects the host, so the CLI does not need to ask before it acts. It also does not need a
+sandbox of its own for its commands. Dagu starts `aider`, `claude`, `codex`, `copilot`, `cursor`, `deepseek`,
+`droid`, `gemini`, `kiro`, `opencode` and `qwen` with the option that makes them work without both. For
+another CLI, the sandbox changes no option.
 
 The options of the step come first. When the step sets an option that decides what the CLI can do without
 asking, or a settings file that can decide it, Dagu adds nothing.
@@ -869,6 +981,13 @@ architecture of the host. An image without such a build fails the step.
 another image later, Dagu does not notice while it has that copy, also for a new sandbox. To get the other
 image, name it by another tag or by its digest.
 
+**One download at a time.** A host downloads one image at a time, also for different namespaces. A step or a
+shell whose download waits for its turn says so in its log. The wait counts toward the timeout of the step.
+
+**A server that does not answer.** A download fails when the registry, or a server that it uses, sends
+nothing for one minute. The error names the server, or the proxy in between. A slow download that goes on
+has no limit of its own, except the timeout of the step.
+
 **Log.** When a sandbox is made, the log of the step names the image and its digest. During a download,
 the log of each step that waits says so, and how far the download is.
 
@@ -901,8 +1020,8 @@ installed beside `dagu`:
 When they are missing or belong to another release, a step or a shell fails, and the error says how to get
 them. After an upgrade, the error can also ask for a restart of Dagu.
 
-**Shared sandboxes.** All Dagu processes on a host that use the same data directory share its sandboxes
-and its limits. Each data directory has its own.
+**Shared sandboxes.** All Dagu processes on a host that use the same data directory share its sandboxes,
+its [namespace sign-ins](#sign-in-for-a-namespace) and its limits. Each data directory has its own.
 
 ## Workers
 
@@ -977,7 +1096,9 @@ it keeps in memory.
 working directory does not count.
 
 On macOS, the system of the virtual machine uses a part of `memory` and `disk`. A step can make `disk`
-larger for a sandbox that has files, but [not smaller](#after-a-crash).
+larger for a sandbox that has files, but [not smaller](#after-a-crash). For a larger `disk`, the data
+directory of Dagu must be on a volume that can clone files, such as an APFS volume. Otherwise the step
+fails, and the sandbox keeps its disk.
 
 ### Disk space
 
@@ -995,28 +1116,33 @@ Dagu never deletes these by itself:
 - a named sandbox in which a person opened a shell, because it can hold a sign-in that Dagu cannot make
   again. Only a person deletes it.
 - files of a working directory
+- a [namespace sign-in](#sign-in-for-a-namespace), which does not count toward `max_disk` either
 
 When there is still not enough space, the step or the shell fails. The error names the limit, the
 sandboxes of the namespace that only a person can delete, and the space that such sandboxes of other
 namespaces take.
 
 During the download of an image, the downloaded data and the stored image together must fit in `max_disk`.
+Until the download ends, the space in use can pass `max_disk` by the size of what is being downloaded.
 
 **Deleted namespaces.** The named sandboxes of a deleted namespace stay on the host, under the same rules.
 A person can [stop and delete them](#sandboxes-of-other-namespaces). No step or shell makes a new sandbox
 in a namespace that does not exist.
 
-Besides what this section counts, a run leaves only its working directory, logs and artifacts on the host.
+Besides what this section counts, a run leaves only its working directory, logs and artifacts on the host,
+and a namespace sign-in that its agent renewed.
 
 ## Commands
 
 | Command | Result |
 | --- | --- |
 | `dagu sandbox check` | Tells whether this host can run a sandbox. If not, it lists what is missing, prints the commands that add it, and exits with 1. |
-| `dagu sandbox ls` | Lists the named sandboxes with their state, image, size and last use. `--json` prints them as JSON. |
+| `dagu sandbox ls` | Lists the named sandboxes with their state, image, size and last use. Below the list, it says why the files of a stopped sandbox [may lack changes](#after-a-crash). `--json` prints all this as JSON. |
 | `dagu sandbox shell NAME [-- COMMAND]` | Opens a shell in a sandbox, or runs one command there. |
-| `dagu sandbox stop NAME` | Stops a sandbox and keeps its files. When Dagu cannot save the files, the sandbox still stops, but the command fails and says why. |
-| `dagu sandbox rm NAME` | Deletes a sandbox and all its files, also sign-ins. |
+| `dagu sandbox stop NAME` | Stops a sandbox and keeps its files. The command waits until the sandbox has stopped. When Dagu cannot save the files, the sandbox still stops, but the command fails and says why. |
+| `dagu sandbox rm NAME` | Deletes a sandbox and all its files, also the sign-ins in it. The command waits until they are gone. |
+| `dagu sandbox sign-in CLI` | Signs an agent CLI in [for a namespace](#sign-in-for-a-namespace), and says whether it worked. Without `CLI`, lists the CLIs that a person can sign in this way, and whether each is signed in. |
+| `dagu sandbox sign-out CLI` | Deletes the sign-in of the CLI for a namespace. It fails when there is none. |
 
 `stop` and `rm` fail while the sandbox is in use or a step waits for it.
 
@@ -1036,10 +1162,10 @@ files:
 - **An existing sandbox.** The shell uses the sandbox as it is. With `--image`, the command fails when the
   sandbox was made from another image. When `sandbox.deny_network` changed, the shell waits until the
   sandbox is idle, and Dagu restarts it.
-- **What the shell sees.** It starts in `/root` and sees no shared folder. It does not run a `setup`
-  script.
+- **What the shell sees.** It starts in `/root` and sees no shared folder and no
+  [namespace sign-in](#sign-in-for-a-namespace). It does not run a `setup` script.
 - **Agent CLIs.** The shell finds each build of an agent CLI that Dagu downloaded on this host. When the
-  command is a CLI that [Dagu can add](#where-the-cli-comes-from), such as `claude`, Dagu downloads it if
+  command is a CLI that [Dagu can add](#where-the-cli-comes-from), such as `copilot`, Dagu downloads it if
   needed. On Linux before 5.12, the shell starts without the builds and says why.
 - **Exit code.** It is the exit code of the shell or the command. After a signal, it is 128 plus the
   number of the signal.
@@ -1058,6 +1184,8 @@ know by name:
 - **A namespace of the server, on the host of a worker.** The commands take its name or its ID. When
   several such namespaces had the same name, they take only an ID, and the error lists the IDs. The host
   cannot know that the server deleted such a namespace, so `shell` can still make a sandbox in it.
+- **A namespace of the server that has no sandbox on the host of the worker.** `sign-in` and `sign-out`
+  take its ID, but not its name. The error of a step without a sign-in gives the command with this ID.
 
 ## UI and REST API
 
@@ -1066,22 +1194,28 @@ The UI shows the named sandboxes on the host of the server and on the hosts of
 
 | Place | Content |
 | --- | --- |
-| The page **Sandboxes** | For each sandbox: its name, namespace, state, image, size, last use, and links to the runs that use it now. For a host that cannot run a sandbox: what is missing, and the commands that add it. |
-| The page of a sandbox | The same facts, the digest of the image, the YAML that uses the sandbox in a DAG, and a terminal |
-| The details of a step | The sandbox of the step, and what it refused. See [Details of a step](#details-of-a-step). |
+| The page **Sandboxes**, for each sandbox | Its name, namespace, state, image, size, last use, links to the runs that use it now, and a mark when its kept files [may lack changes](#after-a-crash) |
+| The page **Sandboxes**, for each host | Which agent CLIs have a [namespace sign-in](#sign-in-for-a-namespace) for the selected namespace. When the host cannot run a sandbox: what is missing, and the commands that add it. |
+| The page of a sandbox | The same facts about the sandbox, why its kept files may lack changes, the digest of the image, the YAML that uses the sandbox in a DAG, and a terminal |
+| The details of a step | The sandbox of the step, what it refused, and a sign-in that is missing. See [Details of a step](#details-of-a-step). |
+| The page of a DAG | A sign-in that is missing, before a run. See [Notice before a run](#notice-before-a-run). |
 | The form of a step in the editor | Where the step runs. See [Form of a step](#form-of-a-step). |
+| The list of steps in the editor | The sandbox that a new step gets. See [Sandbox of a new step](#sandbox-of-a-new-step). |
 
 The pages of sandboxes change no settings, because the DAG describes them. They read the sandboxes when a
-person opens them or does something there, and do not refresh by themselves.
+person opens them or does something there. Only while a sandbox is stopping do they refresh by themselves,
+every 5 seconds.
 
 ### Rights
 
 | Action | Needed right |
 | --- | --- |
-| See the sandboxes of a namespace | To see the DAGs of the namespace |
+| See the sandboxes and the sign-ins of a namespace | To see the DAGs of the namespace |
 | Stop a sandbox | To run the DAGs of the namespace |
 | Delete a sandbox | The role `admin` in the namespace |
 | Make a sandbox, or open a terminal in one | The role `admin`, a server with built-in authentication, and the server permissions `write_dags` and `run_dags` |
+| Sign an agent CLI in for a namespace | The same as for a terminal |
+| Sign an agent CLI out | The role `admin` in the namespace |
 
 A terminal needs these rights because its shell runs commands where the steps of DAGs run.
 `terminal.enabled` does not matter here. It controls only the terminal of the host itself.
@@ -1090,7 +1224,15 @@ A sandbox whose namespace the server does not have, for example a deleted one, i
 who can see the DAGs of every namespace. To stop or delete it, a person needs the right in every
 namespace. No terminal opens in it. The UI marks it, and the REST API names its namespace by ID.
 
-The audit log has each stop, deletion and terminal.
+**Audit log.** The audit log has:
+
+- each stop and deletion that Dagu agreed to, also when the person did not wait for the end
+- each sign-out
+- the start and the end of each terminal, with the person, the time and the address. The start names the
+  sandbox, or the agent CLI that a person signs in. The end says why the terminal ended.
+
+The audit log never has what a person types in a terminal, because it can be a password or a key. Dagu writes
+the entries about terminals only with an active license or trial.
 
 ### Terminal
 
@@ -1102,8 +1244,10 @@ itself from then on. The limits of the web terminal on the number of sessions ap
 - To make a sandbox, a person gives its name, an image and a namespace, on the host of the server or of a
   connected worker. The UI opens its terminal at once. For a name that exists, it leads to the page of
   that sandbox.
+- A [namespace sign-in](#sign-in-for-a-namespace) opens in a terminal of its own, which ends with the CLI.
+  The UI then says whether the CLI is signed in.
 - Where the server does not allow a terminal, or the sandbox is on a remote node, the UI gives the command
-  `dagu sandbox shell` instead, and names the host where it must run.
+  `dagu sandbox shell` or `dagu sandbox sign-in` instead, and names the host where it must run.
 - On a host where Dagu can never run a sandbox, the UI offers neither a terminal nor a new sandbox.
 
 ### Details of a step
@@ -1112,9 +1256,18 @@ The details of a step show the name of its sandbox, the image and its digest, ea
 reached while the step ran, and the refused destinations. The steps in the body of `foreach` show no
 sandbox.
 
-**Sign-in.** When an agent step failed in a named sandbox, an admin gets a link to the page of that
-sandbox, to sign the CLI in. When the UI cannot reach the host of the sandbox, it gives the command and
-names the host.
+**Sign-in.** When a `harness.run` step failed, the details help an admin to sign its CLI in:
+
+- **`claude` or `codex` had neither a sign-in nor a key.** The details offer a
+  [namespace sign-in](#sign-in-for-a-namespace) for the namespace of the run, on the host where the step
+  ran. When it succeeds in the terminal of the UI, the UI then opens the retry of the step, for a person
+  who can retry it.
+- **Any other failure in a named sandbox.** The details link to the page of that sandbox, where a person
+  can sign the CLI in.
+
+When the UI cannot open a terminal on the host, it names the host and gives the command that must run there.
+For a namespace sign-in on the host of a worker that is not connected, it refers to the command in the error
+of the step.
 
 **Allowing a refused destination.** A refused destination has a button when an entry of `network` can
 allow it. The button adds the entry to the YAML in the editor. It saves nothing and starts no run, and
@@ -1129,6 +1282,21 @@ undo takes it back.
   the DAG that ran. When the YAML does not show where the sandbox is described, for example because a
   custom action sets it, a text says so.
 - An allowed name can still be refused in a later run, because of the addresses that it leads to.
+
+### Notice before a run
+
+The page of a DAG shows a notice when a `harness.run` step would run `claude` or `codex` in a sandbox
+without a model connection, a credential of its own, or a
+[namespace sign-in](#sign-in-for-a-namespace). It shows to people who can run the DAG, once for each CLI,
+and names the CLI and the host.
+
+- An admin can sign the CLI in from the notice.
+- A person who can edit the DAG can go to the model connection in the form of the step, when a connection
+  can serve the CLI there.
+- The notice never stops a run. When the CLI still has no sign-in, the step fails.
+
+Dagu shows no notice when it cannot be sure, for example when the run goes to a worker, or when the step
+uses an image or a sandbox that can have a sign-in of its own.
 
 ### Form of a step
 
@@ -1145,6 +1313,39 @@ sandbox, it says why.
 - When the host of the server cannot run a sandbox, the form still offers one. It says that a worker must
   run the DAG.
 
+### Sandbox of a new step
+
+When a person adds a `harness.run` step from the list of steps in the editor, the editor gives the step a
+sandbox with the name of the DAG. In the DAG `Daily-report`, the new step is:
+
+```yaml
+steps:
+  - name: harness_run
+    action: harness.run
+    with:
+      prompt: TODO
+      provider: claude
+    sandbox:
+      name: daily-report
+```
+
+The name is in lowercase, and a `-` replaces everything that is not a letter from `a` to `z` or a digit. Two
+cases differ:
+
+- When another part of the DAG describes this name with other settings, the step takes these settings.
+- When the name of the DAG gives no valid name for a sandbox, the step gets `sandbox: true`.
+
+The editor gives the step no sandbox in these cases:
+
+- The DAG has a sandbox, or the step [cannot have one](#which-steps-run-in-a-sandbox).
+- No host to which the runs of the DAG go can run the sandbox now.
+- Dagu [cannot add](#where-the-cli-comes-from) the agent CLI of the step, or of a `fallback` that the DAG
+  gives it, to a sandbox.
+
+The list shows the sandbox before the person adds the step. A new `agent.run` step gets none, since its
+agent has no tools until the author adds them. The editor adds no sandbox to a step that is already in the
+DAG, or that a person copies or writes in YAML.
+
 ### Hosts of workers
 
 The page **Sandboxes** shows the sandboxes of each host apart. The same name on two hosts names two
@@ -1158,18 +1359,22 @@ sandboxes.
 - **Missing hosts.** A worker that does not take the request within 5 seconds, or a host without a
   connected worker, does not hold up the others. The page says which host did not answer, and also when it
   could not read the list of workers.
+- **Equal worker IDs.** When workers on different hosts have the same ID, the page shows only the host of
+  the one that reported last.
 - **Workers without a host here.** The page does not show the host of a worker of an older release, or a
   host where Dagu can never run a sandbox.
 - **Lost answers.** When a worker did not take a request, nothing happened, and the UI says so. When the
   worker took it but its answer was lost, the UI says that the outcome is unknown, and reads the sandboxes
-  again. It does not repeat the request.
+  again. It does not repeat the request. When the worker agreed to a stop or a deletion and only the answer
+  about its end was lost, the UI shows it as one that goes on.
 - **Terminals.** A terminal on a worker ends with its shell when the page closes, when the connection
   breaks, or when the server, the coordinator or the worker stops.
 
-The audit log names the host and the worker. It also has a stop or a deletion with an unknown outcome.
+The audit log names the host and the worker. It also has a stop, a deletion or a sign-out with an unknown
+outcome.
 
 **Trust.** Dagu does not check that a worker belongs to the host for which it answers. So any worker that
-the coordinators accept can answer for any host, also for a terminal.
+the coordinators accept can answer for any host, also for a terminal or a sign-in.
 
 ### REST API
 
@@ -1180,20 +1385,37 @@ the coordinators accept can answer for any host, also for a terminal.
 | `GET /api/v1/sandboxes/check` | Whether a host can run a sandbox, and what it lacks | To see the DAGs of a namespace |
 | `POST /api/v1/sandboxes/{namespace}/{name}/stop` | Stops a sandbox | As in [Rights](#rights) |
 | `DELETE /api/v1/sandboxes/{namespace}/{name}` | Deletes a sandbox | As in [Rights](#rights) |
+| `GET /api/v1/sandboxes/sign-ins` | The agent CLIs that a person can sign in for a namespace, and whether each is signed in | As in [Rights](#rights) |
+| `DELETE /api/v1/sandboxes/sign-ins` | Signs an agent CLI out | As in [Rights](#rights) |
+| `GET /api/v1/dags/{fileName}/sign-ins` | What the [notice before a run](#notice-before-a-run) says: the host, and each CLI with the first step that runs it, and whether a model connection of this step can serve it | To see the DAG |
 
-The query parameter `host` names the host of a worker by its ID. Without it, a request goes to the host of
-the server.
+In a request below `/api/v1/sandboxes`, the query parameter `host` names the host of a worker by its ID.
+Without it, the request goes to the host of the server.
+
+For `/api/v1/sandboxes/sign-ins`, the query parameter `namespace` names the namespace. Without it, the
+request is for the default namespace. A sign-out names the CLI in `cli`. No request signs a CLI in, since
+this needs a terminal.
 
 | Status | Meaning |
 | --- | --- |
+| `202` | Dagu agreed to the stop or the deletion, but did not see its end within 10 seconds. It goes on. |
+| `204` | The stop, the deletion or the sign-out is done. |
 | `403` | The caller lacks the right. |
-| `404` | There is no such sandbox or host, or the caller cannot see its namespace. |
+| `404` | There is no such sandbox, host or sign-in, or the caller cannot see its namespace. |
 | `409` | The sandbox is in use. |
 | `502` | The answer of the worker was lost, so the outcome is unknown. |
 | `503`, `504` | The worker is not connected or did not take the request. Nothing happened. |
 
-Two other parts of the API are about sandboxes:
+After a `202`, the list of sandboxes shows the sandbox as `stopping` until it has stopped. A deleted sandbox
+is no longer in the list. When the stop or the deletion fails after the answer, the reason is in the log of
+the server, or in the log of the worker for a sandbox on its host.
+
+Other parts of the API are about sandboxes too:
 
 - **A run** has what the details of a step show, in the field `sandbox` of each step.
 - **The definition of a DAG** says for each step and handler whether a sandbox of the DAG is its default,
   in the field `dagSandboxDefault`.
+- **The details of a DAG** say in the field `sandboxSignIns` whether the request for its sign-ins can name
+  a CLI.
+- **The validation of a DAG** says in the field `newStepSandboxes` which
+  [sandbox a new step gets](#sandbox-of-a-new-step) in the editor.
