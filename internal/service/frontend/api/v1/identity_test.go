@@ -114,9 +114,7 @@ func TestIdentityNotConnected(t *testing.T) {
 type fakeCloudIssuer struct {
 	issuer string
 	down   atomic.Bool
-	// refusal is its answer to every upload, or nil when it takes them.
-	refusal *cloudconn.RefusalError
-	served  chan identity.JWKS
+	served chan identity.JWKS
 }
 
 func (*fakeCloudIssuer) LicenseID() string { return "lic-1" }
@@ -124,9 +122,6 @@ func (*fakeCloudIssuer) LicenseID() string { return "lic-1" }
 func (c *fakeCloudIssuer) PublishIdentityKeys(_ context.Context, keys identity.JWKS, _ string) (cloudconn.IdentityIssuer, error) {
 	if c.down.Load() {
 		return cloudconn.IdentityIssuer{}, errors.New("cloud is down")
-	}
-	if c.refusal != nil {
-		return cloudconn.IdentityIssuer{}, c.refusal
 	}
 	c.served <- keys
 	return cloudconn.IdentityIssuer{Issuer: c.issuer, JWKS: keys}, nil

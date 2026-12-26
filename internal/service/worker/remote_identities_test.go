@@ -74,7 +74,7 @@ func TestRemoteIdentitiesToken(t *testing.T) {
 		clock.Advance(20 * time.Second)
 		return &coordinatorv1.MintIdentityTokenResponse{
 			Token: "signed", LifetimeSeconds: 900, TokenId: "jti-1", Issuer: "https://console.example.com/oidc/servers/a", Subject: "server:a:dag:backup",
-			Target: convert.IdentityTargetToProto(backupTarget), CloudLacksKey: true,
+			Target: convert.IdentityTargetToProto(backupTarget),
 		}, nil
 	}))
 	clock = moving
@@ -88,7 +88,7 @@ func TestRemoteIdentitiesToken(t *testing.T) {
 	assert.True(t, proto.Equal(want, got), got)
 	assert.Equal(t, &identity.Token{
 		Value: "signed", Lifetime: 880 * time.Second, ID: "jti-1", Issuer: "https://console.example.com/oidc/servers/a",
-		Subject: "server:a:dag:backup", Audience: "sts.amazonaws.com", Target: backupTarget, CloudLacksKey: true,
+		Subject: "server:a:dag:backup", Audience: "sts.amazonaws.com", Target: backupTarget,
 	}, token)
 
 	// A child run tells which calls lead to it.

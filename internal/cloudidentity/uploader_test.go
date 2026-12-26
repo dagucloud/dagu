@@ -277,7 +277,7 @@ func (s *server) start() (uploader *cloudidentity.Uploader, stop func()) {
 
 // runStarts uploads as another process does at the start of a run.
 func (s *server) runStarts() {
-	_ = cloudidentity.New(s.config()).UploadForRun(s.logged())
+	cloudidentity.New(s.config()).UploadForRun(s.logged())
 }
 
 func (s *server) logged() context.Context {
@@ -1053,30 +1053,6 @@ func TestUploadForRun(t *testing.T) {
 		s.rotate(addNext)
 		s.runStarts()
 		assert.Len(t, s.cloud.got(), 2)
-	})
-}
-
-// Dagu Cloud lacks a key until it took it, and keeps it when it refuses others.
-func TestLacksKey(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		s := newServer(t)
-		lacks := func(keyID string) bool {
-			return cloudidentity.LacksKey(t.Context(), s.state, issuer, keyID)
-		}
-		first := s.published()[0]
-		assert.True(t, lacks(first))
-		s.runStarts()
-		assert.False(t, lacks(first))
-		assert.True(t, cloudidentity.LacksKey(t.Context(), s.state, "https://other.example.com", first))
-
-		s.cloud.respond(func(identity.JWKS) (cloudconn.IdentityIssuer, error) {
-			return cloudconn.IdentityIssuer{}, &cloudconn.RefusalError{Status: http.StatusUnauthorized}
-		})
-		keys := s.rotate(addNext)
-		s.runStarts()
-		assert.False(t, lacks(first))
-		assert.True(t, lacks(keys[1]))
 	})
 }
 

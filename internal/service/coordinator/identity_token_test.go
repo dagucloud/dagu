@@ -355,22 +355,6 @@ func TestMintIdentityToken(t *testing.T) {
 	assert.NotContains(t, f.logs.String(), resp.GetToken())
 }
 
-// The answer says that Dagu Cloud lacks the key of the token, which the worker
-// cannot find out itself.
-func TestMintIdentityTokenMissingKey(t *testing.T) {
-	t.Parallel()
-	f := newIdentityFixture(t)
-	server := identityServer(true)
-	server.CloudLacksKey = func(context.Context, string, string) bool { return true }
-	f.h.defaults.IdentitySigner.Minter = func() *identity.Minter { return identity.NewMinter(f.keys, server) }
-	run := f.start(t, f.backupTask())
-	run.report(t, ir.Running, node("upload", ir.NodeRunning, 0))
-
-	resp, err := run.mint(&coordinatorv1.MintIdentityTokenRequest{Provider: "aws", StepName: "upload"})
-	require.NoError(t, err)
-	assert.True(t, resp.GetCloudLacksKey())
-}
-
 // A secret's request names no step. It gets the identity that the secret
 // names and that of the DAG, but not one that only a step names.
 func TestMintIdentityTokenSecret(t *testing.T) {
@@ -810,10 +794,9 @@ func TestAdmitIdentitiesUploadsKeys(t *testing.T) {
 	t.Parallel()
 	f := newIdentityFixture(t)
 	cloud := &fakeCloud{issuer: identityIssuer, err: errors.New("no route to Dagu Cloud")}
-	uploader := cloudidentity.New(cloudidentity.Config{
+	f.h.defaults.IdentitySigner.UploadKeys = cloudidentity.New(cloudidentity.Config{
 		Server: identityServer(true), Keys: f.keys, Cloud: cloud, State: filemonitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
-	})
-	f.h.defaults.IdentitySigner.UploadKeys = func(ctx context.Context) { _ = uploader.UploadForRun(ctx) }
+	}).UploadForRun
 	run := f.start(t, f.backupTask())
 	admit := func() error { return run.admit(&coordinatorv1.AdmitIdentitiesRequest{}) }
 

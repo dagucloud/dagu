@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
@@ -40,10 +39,9 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	if _, err := a.identitySubject(id); err != nil && !errors.Is(err, identity.ErrNoIssuer) {
 		return nil, badConnectionRequest(err.Error())
 	}
-	var uploadErr error
 	if a.identityUploader != nil {
 		// The test can mint the server's first token.
-		uploadErr = a.identityUploader.UploadForRun(ctx)
+		a.identityUploader.UploadForRun(ctx)
 	}
 	result, err := a.identityProber.Test(ctx, probe.Request{Target: id.target, Name: id.name, Namespace: id.namespace, DAG: id.dag})
 	if a.identityUploader != nil {
@@ -53,9 +51,6 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	}
 	if err != nil {
 		return nil, &Error{Code: api.ErrorCodeConflict, Message: a.cannotSign(ctx, err).Error(), HTTPStatus: http.StatusConflict}
-	}
-	if result.CloudLacksKey {
-		result.Notes = append(result.Notes, a.missingKeyNote(ctx, uploadErr))
 	}
 	a.auditIdentityTest(ctx, id, result)
 	return api.TestIdentity200JSONResponse{
@@ -68,17 +63,6 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 		Trust:     result.Trust,
 		Notes:     nonNil(result.Notes),
 	}, nil
-}
-
-// missingKeyNote says that a provider likely refused a token because Dagu Cloud
-// lacks its key, and tells a caller who may read it uploadErr, why the last
-// upload failed.
-func (a *API) missingKeyNote(ctx context.Context, uploadErr error) string {
-	reason := "An admin finds the reason with 'dagu identity show'."
-	if uploadErr != nil && a.readsServerErrors(ctx) {
-		reason = fmt.Sprintf("The last upload failed: %v.", uploadErr)
-	}
-	return "The likely cause: Dagu Cloud does not have the key that signs this server's tokens, so the provider cannot check them. " + reason
 }
 
 // auditIdentityTest records whose token a test of id sent, to which target and

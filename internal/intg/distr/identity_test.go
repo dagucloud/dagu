@@ -152,21 +152,6 @@ steps:
 	require.Positive(t, files)
 }
 
-// The log of a step that failed on a worker says that Dagu Cloud, which the
-// fixture cannot reach, lacks the key that the coordinator signed with.
-func TestIdentity_MissingKeyOnWorker(t *testing.T) {
-	t.Parallel()
-	f := newTestFixture(t, `
-worker_selector: {test: "true"}
-steps:
-  - {name: load, run: exit 1, identity: {aws: 'arn:aws:iam::111122223333:role/etl'}}
-`, withLogPersistence(), withIsolatedWorker(), withIdentity(t))
-	_, err := f.dispatchDirect(executor.WithSourceFile(f.dagWrapper.SourceFile, ""))
-	require.NoError(t, err)
-	status := f.waitForStatus(ir.Failed, executionStatusTimeout())
-	assert.Contains(t, getLogContent(t, status.Nodes[0].Stderr), "Dagu Cloud did not have the key that signed this token")
-}
-
 // A child run on a worker logs in as its own file, whatever name another DAG
 // that the parent calls has (Spec 116, "Tokens on Workers").
 func TestIdentity_ChildFileOnWorker(t *testing.T) {

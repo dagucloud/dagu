@@ -420,9 +420,8 @@ links on it lead to. In a mounted Kubernetes ConfigMap, `etl.yaml` is `dag:etl`.
 A worker holds no key and signs nothing. It asks its coordinator for each
 token, with the request `MintIdentityToken`. The coordinator signs the token
 with the keys, the server ID, and the license of its data directory, and
-answers it with its lifetime in seconds, the identity's settings, and whether
-Dagu Cloud [lacks the key](#dagu-cloud) that signed it, but not why. It calls no
-cloud.
+answers it with its lifetime in seconds and the identity's settings. It calls
+no cloud.
 
 A request says which run, step, retry, and identity it is for. Nothing in it
 becomes a claim: the coordinator refuses it, with `PermissionDenied`, unless
@@ -614,12 +613,6 @@ issuer, with the discovery document `<issuer>/.well-known/openid-configuration`.
   is a request while the server is not connected. The server logs an error,
   and sends the keys again when it starts, and when they or the license
   change. No run sends refused keys again.
-- Dagu Cloud lacks a key that is not among those that it last accepted for the
-  issuer. It goes on serving these after it refused others, so it can lack a
-  `next` key and have the one that signs. A verifier that fetches the keys
-  refuses every token that a missing key signed. A
-  [test of an identity](#testing-an-identity) and the
-  [log of a step](#logs-and-records) name that as the likely cause.
 - Dagu Cloud keeps an issuer for the workspace that published keys under it
   first. It refuses the keys of a server that is connected to another one.
 - Dagu Cloud answers what it serves. When its issuer or keys differ from the
@@ -912,11 +905,6 @@ The answer is 200, also for a trade that fails:
   later, when AWS or Azure, which read the keys at the issuer, refuses the token
   and the key that signs is less than an hour old. No other failure gets this
   note.
-- In place of that, whatever the age of the key, they name as the likely cause
-  that Dagu Cloud [lacks the key](#dagu-cloud). An admin also reads why the last
-  upload failed. That can name files of the server, so another caller, and
-  everyone while an external policy decides, reads that an admin finds the
-  reason with `dagu identity show`.
 - They also say that a Vault token could not be revoked. The test still passes.
 - `dagu identity test` prints the claims and the principal, or the error and the
   trust. It fails when the trade fails, and the error names the
@@ -1194,11 +1182,6 @@ fails when it needs the managed host.
   target must hold to accept the token. Dagu does not know why the process
   failed, so the line does not say that the target refused. A canceled step
   has no such line.
-- Another line follows for an identity of AWS, Azure, or `oidc` when Dagu Cloud
-  [lacked the key](#dagu-cloud) as the token was minted. It names that as the
-  likely cause of a refusal, and says that an admin finds the reason with
-  `dagu identity show`. It does not give the reason, since everyone who sees the
-  run reads the log.
 - When the Vault login fails, the line is there too, and the error of the step
   has Vault's message.
 

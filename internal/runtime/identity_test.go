@@ -58,8 +58,6 @@ var (
 // fakeSource mints unsigned tokens for the identities of a step.
 type fakeSource struct {
 	targets []ir.IdentityTarget
-	// cloudLacksKey is that of every token.
-	cloudLacksKey bool
 
 	mu       sync.Mutex
 	requests []identity.TokenRequest
@@ -105,7 +103,7 @@ func (s *fakeSource) Token(ctx context.Context, req identity.TokenRequest) (*ide
 	s.mintedAt[value] = time.Now()
 	return &identity.Token{
 		Value: value, Lifetime: identityLifetime, ID: id, Issuer: "https://dagu.example.com",
-		Subject: "server:default:team/etl", Audience: s.targets[i].Audience, Target: s.targets[i], CloudLacksKey: s.cloudLacksKey,
+		Subject: "server:default:team/etl", Audience: s.targets[i].Audience, Target: s.targets[i],
 	}, nil
 }
 
@@ -329,25 +327,6 @@ func TestIdentityEndsWithAttempt(t *testing.T) {
 			assert.Contains(t, stderr, "identity: vault "+vault.URL+"/jwt/etl ")
 		})
 	}
-}
-
-// The log of a failed step says that Dagu Cloud lacked the key of a token, except
-// for a target that holds the keys itself.
-func TestIdentityExplainsMissingKey(t *testing.T) {
-	useTempDir(t)
-	google := ir.IdentityTarget{Provider: ir.IdentityProviderGCP, GCP: &ir.GCPIdentity{
-		PoolProvider: "projects/1/locations/global/workloadIdentityPools/pool/providers/dagu",
-	}}
-	source := newFakeSource(awsTarget, google, oidcTarget)
-	source.cloudLacksKey = true
-	r := setupRunner(t)
-	plan := identityPlan(t, r, source, withProcess(t, func(context.Context, io.Writer, io.Writer) error { return errors.New("denied") }))
-	stderr := readLog(t, plan.assertRun(t, ir.Failed).nodeByName(t, "load").GetStderr())
-
-	const missing = "Dagu Cloud did not have the key that signed this token, so %s could not check it."
-	assert.Contains(t, stderr, fmt.Sprintf(missing, "aws"))
-	assert.Contains(t, stderr, fmt.Sprintf(missing, "oidc"))
-	assert.NotContains(t, stderr, fmt.Sprintf(missing, "gcp"))
 }
 
 // A step whose credentials cannot be had fails before its process, and leaves

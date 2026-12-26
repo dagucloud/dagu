@@ -231,14 +231,14 @@ func (u *Uploader) Run(ctx context.Context) {
 // UploadForRun sends the keys before a run, or a test or a setup of an identity,
 // needs them at the server's issuer. It creates the first key if there is none.
 // It returns within a few seconds, and logs a failure as a warning, since the
-// caller goes on without the upload. The error is that failure. While the server
-// cannot sign a token, it does nothing.
-func (u *Uploader) UploadForRun(ctx context.Context) error {
+// caller goes on without the upload. While the server cannot sign a token, it
+// does nothing.
+func (u *Uploader) UploadForRun(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 	if _, err := u.cfg.Server.Issuer(ctx); err != nil {
 		// Minting fails for the same reason, and reports it.
-		return nil
+		return
 	}
 	_, err := identity.EnsureKeys(ctx, u.cfg.Keys, time.Now())
 	if err == nil {
@@ -247,15 +247,6 @@ func (u *Uploader) UploadForRun(ctx context.Context) error {
 	if err != nil {
 		logger.Warn(ctx, "Dagu Cloud does not have the server's identity keys, so clouds may refuse its tokens", tag.Error(err))
 	}
-	return err
-}
-
-// LacksKey reports whether the keys that Dagu Cloud last took for issuer, by the
-// record in state, are without the key keyID. It is false when the record cannot
-// be read.
-func LacksKey(ctx context.Context, state StateStore, issuer, keyID string) bool {
-	last, err := loadRecord(ctx, state)
-	return err == nil && (last.Accepted.Issuer != issuer || !slices.Contains(last.Accepted.KeyIDs, keyID))
 }
 
 // Status returns how the server's keys stand at Dagu Cloud. When it finds keys
@@ -344,7 +335,7 @@ func (u *Uploader) read(ctx context.Context) (identity.KeySet, record, error) {
 	if err != nil && !errors.Is(err, identity.ErrNoKeySet) {
 		return nil, record{}, err
 	}
-	last, err := loadRecord(ctx, u.cfg.State)
+	last, err := u.lastRecord(ctx)
 	return set, last, err
 }
 
@@ -370,7 +361,7 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 		}
 		expiry = set.NextExpiry(now)
 		keys := set.JWKS(now)
-		last, err := loadRecord(ctx, u.cfg.State)
+		last, err := u.lastRecord(ctx)
 		if err != nil {
 			return expiry, err
 		}
@@ -574,10 +565,10 @@ func (a answer) isTo(question answer) bool {
 	return a.LicenseID == question.LicenseID && a.Issuer == question.Issuer && slices.Equal(a.KeyIDs, question.KeyIDs)
 }
 
-// loadRecord returns what Dagu Cloud answered. A record that cannot be decoded
+// lastRecord returns what Dagu Cloud answered. A record that cannot be decoded
 // counts as none, so the keys are sent again.
-func loadRecord(ctx context.Context, state StateStore) (record, error) {
-	data, found, err := state.Load(ctx)
+func (u *Uploader) lastRecord(ctx context.Context) (record, error) {
+	data, found, err := u.cfg.State.Load(ctx)
 	if err != nil {
 		return record{}, fmt.Errorf("read which identity keys Dagu Cloud has: %w", err)
 	}

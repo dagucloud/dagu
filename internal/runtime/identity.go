@@ -23,7 +23,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/cmn/masking"
 	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/connection/identity"
-	"github.com/dagucloud/dagu/v2/internal/connection/identity/setup"
 	"github.com/dagucloud/dagu/v2/internal/connection/vaultauth"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime/identityenv"
@@ -502,19 +501,14 @@ func (a *identityAttempt) longestLifetime() time.Duration {
 }
 
 // explain writes a line to the step's log for each of uses, with the claims
-// that its target checks and what the target must hold, and another one when
-// Dagu Cloud lacked the key that the target checks. Dagu does not see why the
-// process failed, so no line says that the target refused.
+// that its target checks and what the target must hold. Dagu does not see why
+// the process failed, so the line does not say that the target refused.
 func (a *identityAttempt) explain(ctx context.Context, uses ...*identityUse) {
 	var lines strings.Builder
 	for _, use := range uses {
 		token := use.first
 		fmt.Fprintf(&lines, "identity: %s %s got a token with iss=%s sub=%s aud=%s. If it was refused: %s\n",
 			token.Target.Provider, token.Target.Name(), token.Issuer, token.Subject, token.Audience, token.RequiredTrust())
-		if token.CloudLacksKey && !setup.HoldsKeys(token.Target.Provider) {
-			fmt.Fprintf(&lines, "identity: Dagu Cloud did not have the key that signed this token, so %s could not check it. "+
-				"That is the likely cause if it was refused. An admin finds the reason with 'dagu identity show'.\n", token.Target.Provider)
-		}
 	}
 	if err := a.node.outputs.writeStderr(lines.String()); err != nil {
 		logger.Warn(ctx, "Failed to write the claims of an identity to the step's log", tag.Step(a.node.Name()), tag.Error(err))

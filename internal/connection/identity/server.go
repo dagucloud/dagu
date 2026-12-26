@@ -30,7 +30,7 @@ var (
 		"A free license is enough; an offline license does not connect a server", ErrNoIssuer)
 )
 
-// Server is what a server's tokens depend on besides its keys.
+// Server is what a server's issuer and subjects depend on.
 type Server struct {
 	// ID returns the server ID, a UUID. It is called once something needs the
 	// ID, since a server that uses no identity may have none yet. An error of
@@ -43,10 +43,6 @@ type Server struct {
 	// send its keys to Dagu Cloud, which an offline license is not. An error
 	// of it fails Issuer, and so does a nil Licensed.
 	Licensed func(ctx context.Context) (bool, error)
-	// CloudLacksKey reports whether Dagu Cloud, as far as the server knows,
-	// does not serve the key keyID at issuer. Nil stands for one that is
-	// always false.
-	CloudLacksKey func(ctx context.Context, issuer, keyID string) bool
 }
 
 // Issuer returns the issuer that the server's tokens name. It fails with

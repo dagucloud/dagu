@@ -73,10 +73,6 @@ type Token struct {
 	// Target is the settings of the identity that the token was minted for.
 	// Its scope, audience, and Vault mount are never left to a default.
 	Target ir.IdentityTarget
-	// CloudLacksKey reports that Dagu Cloud did not have the key that signed
-	// the token when it was minted. A verifier that fetches the keys there then
-	// refuses it, whatever it trusts.
-	CloudLacksKey bool
 }
 
 // DAGRun returns the DAG's path and the run ID that the token names, in its
@@ -232,8 +228,6 @@ func (m *Minter) Mint(ctx context.Context, req MintRequest) (*Token, error) {
 		Subject:  subject,
 		Audience: target.Audience,
 		Target:   target,
-
-		CloudLacksKey: m.server.CloudLacksKey != nil && m.server.CloudLacksKey(ctx, issuer, key.ID),
 	}, nil
 }
 

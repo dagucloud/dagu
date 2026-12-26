@@ -24,7 +24,6 @@ import (
 
 	apigen "github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/auth"
-	"github.com/dagucloud/dagu/v2/internal/cloudconn"
 	"github.com/dagucloud/dagu/v2/internal/cloudidentity"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/connection"
@@ -549,16 +548,12 @@ func (s *lookedAt) Keys(ctx context.Context) (identity.KeySet, error) {
 func newCloudTestFixture(t *testing.T) (f *connectionsFixture, cloud *fakeCloudIssuer, runUploader func()) {
 	t.Helper()
 	keys := &lookedAt{KeyStore: &identitytest.KeyStore{}, looked: make(chan struct{})}
-	state := monitor.NewStateStore(filepath.Join(t.TempDir(), "state.json"))
 	server := connectedServer()
-	server.CloudLacksKey = func(ctx context.Context, issuer, keyID string) bool {
-		return cloudidentity.LacksKey(ctx, state, issuer, keyID)
-	}
 	cloud = &fakeCloudIssuer{issuer: identityIssuer, served: make(chan identity.JWKS, 2)}
 	sts := httptest.NewServer(&fakeSTS{finds: func() bool { return len(cloud.served) > 0 }})
 	t.Cleanup(sts.Close)
 	uploader := cloudidentity.New(cloudidentity.Config{
-		Server: server, Keys: keys, Cloud: cloud, State: state,
+		Server: server, Keys: keys, Cloud: cloud, State: monitor.NewStateStore(filepath.Join(t.TempDir(), "state.json")),
 	})
 	f = newTestingFixture(t, keys, server, sts.URL, apiv1.WithCloudIdentity(uploader))
 	f.createTarget(t, apigen.ConnectionIdentityScopeNamespace)
@@ -609,51 +604,6 @@ func TestTestIdentityRepeatsUpload(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the server did not send the keys again")
 	}
-}
-
-// A test that AWS refuses while Dagu Cloud lacks the server's key names that as
-// the likely cause, in place of the note that the key is only new. Why Dagu Cloud
-// lacks it can name files of the server, so only an admin reads it.
-func TestTestIdentityNamesMissingKey(t *testing.T) {
-	t.Parallel()
-	const missing = "Dagu Cloud does not have the key"
-	const reason = "Dagu Cloud: Unauthorized; renew the server's license"
-	f, cloud, _ := newCloudTestFixture(t)
-	cloud.refusal = &cloudconn.RefusalError{Status: http.StatusUnauthorized}
-
-	admin, err := f.test(f.admin())
-	require.NoError(t, err)
-	assert.False(t, admin.Ok)
-	assert.Contains(t, valueOf(admin.Error), "AccessDenied")
-	require.Len(t, admin.Notes, 1)
-	assert.Contains(t, admin.Notes[0], missing)
-	assert.Contains(t, admin.Notes[0], reason)
-
-	manager, err := f.test(opsManager())
-	require.NoError(t, err)
-	require.Len(t, manager.Notes, 1)
-	assert.Contains(t, manager.Notes[0], missing)
-	assert.Contains(t, manager.Notes[0], "'dagu identity show'")
-	assert.NotContains(t, manager.Notes[0], reason)
-}
-
-// Dagu Cloud goes on serving the key that signs while it lacks a next one, so a
-// refusal has another cause then.
-func TestTestIdentityMissingNextKey(t *testing.T) {
-	t.Parallel()
-	f, cloud, _ := newCloudTestFixture(t)
-	accepted, err := f.test(f.admin())
-	require.NoError(t, err)
-	require.True(t, accepted.Ok)
-
-	<-cloud.served // AWS refuses from now on.
-	cloud.down.Store(true)
-	_, err = f.api.RotateIdentityKeys(f.admin(), apigen.RotateIdentityKeysRequestObject{Body: &apigen.RotateIdentityKeysJSONRequestBody{Step: apigen.IdentityRotationStepAdd}})
-	require.NoError(t, err)
-	refused, err := f.test(f.admin())
-	require.NoError(t, err)
-	assert.False(t, refused.Ok)
-	assert.NotContains(t, strings.Join(refused.Notes, "\n"), "Dagu Cloud")
 }
 
 // The DAGs without a workspace use the global connections, and their tokens

@@ -12994,8 +12994,7 @@ type MintIdentityTokenResponse struct {
 	TokenId         string                 `protobuf:"bytes,3,opt,name=token_id,json=tokenId,proto3" json:"token_id,omitempty"`                          // The token's jti
 	Issuer          string                 `protobuf:"bytes,4,opt,name=issuer,proto3" json:"issuer,omitempty"`
 	Subject         string                 `protobuf:"bytes,5,opt,name=subject,proto3" json:"subject,omitempty"`
-	Target          *IdentityTarget        `protobuf:"bytes,6,opt,name=target,proto3" json:"target,omitempty"`                                       // Settings of the identity, with every default filled in
-	CloudLacksKey   bool                   `protobuf:"varint,7,opt,name=cloud_lacks_key,json=cloudLacksKey,proto3" json:"cloud_lacks_key,omitempty"` // Dagu Cloud lacked the key that signed the token when it was minted
+	Target          *IdentityTarget        `protobuf:"bytes,6,opt,name=target,proto3" json:"target,omitempty"` // Settings of the identity, with every default filled in
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -13067,13 +13066,6 @@ func (x *MintIdentityTokenResponse) GetTarget() *IdentityTarget {
 	return nil
 }
 
-func (x *MintIdentityTokenResponse) GetCloudLacksKey() bool {
-	if x != nil {
-		return x.CloudLacksKey
-	}
-	return false
-}
-
 func (x *MintIdentityTokenResponse) SetToken(v string) {
 	x.Token = v
 }
@@ -13098,10 +13090,6 @@ func (x *MintIdentityTokenResponse) SetTarget(v *IdentityTarget) {
 	x.Target = v
 }
 
-func (x *MintIdentityTokenResponse) SetCloudLacksKey(v bool) {
-	x.CloudLacksKey = v
-}
-
 func (x *MintIdentityTokenResponse) HasTarget() bool {
 	if x == nil {
 		return false
@@ -13122,7 +13110,6 @@ type MintIdentityTokenResponse_builder struct {
 	Issuer          string
 	Subject         string
 	Target          *IdentityTarget
-	CloudLacksKey   bool
 }
 
 func (b0 MintIdentityTokenResponse_builder) Build() *MintIdentityTokenResponse {
@@ -13135,7 +13122,6 @@ func (b0 MintIdentityTokenResponse_builder) Build() *MintIdentityTokenResponse {
 	x.Issuer = b.Issuer
 	x.Subject = b.Subject
 	x.Target = b.Target
-	x.CloudLacksKey = b.CloudLacksKey
 	return m0
 }
 
@@ -20149,15 +20135,14 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\n" +
 	"step_retry\x18\n" +
 	" \x01(\x05R\tstepRetry\x12-\n" +
-	"\x05calls\x18\v \x03(\v2\x17.coordinator.v1.DAGCallR\x05calls\"\x89\x02\n" +
+	"\x05calls\x18\v \x03(\v2\x17.coordinator.v1.DAGCallR\x05calls\"\xe1\x01\n" +
 	"\x19MintIdentityTokenResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12)\n" +
 	"\x10lifetime_seconds\x18\x02 \x01(\x03R\x0flifetimeSeconds\x12\x19\n" +
 	"\btoken_id\x18\x03 \x01(\tR\atokenId\x12\x16\n" +
 	"\x06issuer\x18\x04 \x01(\tR\x06issuer\x12\x18\n" +
 	"\asubject\x18\x05 \x01(\tR\asubject\x126\n" +
-	"\x06target\x18\x06 \x01(\v2\x1e.coordinator.v1.IdentityTargetR\x06target\x12&\n" +
-	"\x0fcloud_lacks_key\x18\a \x01(\bR\rcloudLacksKey\"\xba\x02\n" +
+	"\x06target\x18\x06 \x01(\v2\x1e.coordinator.v1.IdentityTargetR\x06target\"\xba\x02\n" +
 	"\x0eIdentityTarget\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x14\n" +
 	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x1a\n" +
