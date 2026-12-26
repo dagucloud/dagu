@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -497,6 +498,48 @@ func TestSandboxExcludeClean(t *testing.T) {
 	steps := h.run(t, 0, "run_exclude_clean.yaml")
 	require.Equal(t, "cleaned\n", steps["rebuild"].Stdout)
 	require.NoDirExists(t, h.dagu.ProjectPath("dist"))
+}
+
+// Without exclude, the sandbox keeps node_modules apart from the host's on
+// macOS, whose packages do not run in it, and shares it on Linux, where
+// Dagu makes no folder for the default.
+func TestSandboxExcludeDefault(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	h.dagu.Mkdir("node_modules/a")
+
+	h.run(t, 0, "run_exclude_default.yaml")
+	if runtime.GOOS == "darwin" {
+		require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("node_modules")))
+		return
+	}
+	require.Equal(t, []string{"a", "b"}, folderNames(t, h.dagu.ProjectPath("node_modules")))
+	require.NoDirExists(t, h.dagu.ProjectPath(".venv"))
+}
+
+// On macOS, a command removes an excluded folder, which stays the
+// sandbox's, and a folder that holds nothing but empty ones, the host's
+// with it, but not one where the host keeps packages. On Linux, it can only
+// empty them. The host's packages stay either way.
+func TestSandboxExcludeRemove(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	for _, dir := range []string{"node_modules/a", "wt/node_modules", "pkgs/node_modules/a"} {
+		h.dagu.Mkdir(dir)
+	}
+
+	steps := h.run(t, 0, "run_exclude_remove.yaml")
+	if runtime.GOOS == "darwin" {
+		require.Equal(t, "node_modules: removed\nwt: removed\npkgs: Directory not empty\nnode_modules: []\n", steps["remove"].Stdout)
+		require.NoDirExists(t, h.dagu.ProjectPath("wt"))
+	} else {
+		require.Equal(t, "node_modules: Resource busy\nwt: Resource busy\npkgs: Resource busy\nnode_modules: []\n", steps["remove"].Stdout)
+		require.DirExists(t, h.dagu.ProjectPath("wt/node_modules"))
+	}
+	require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("node_modules")))
+	require.Equal(t, []string{"a"}, folderNames(t, h.dagu.ProjectPath("pkgs/node_modules")))
 }
 
 // folderNames returns the names in the folder dir, or nil when it is empty.

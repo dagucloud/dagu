@@ -306,10 +306,12 @@ use one directory at the same time affect each other as they do on the host.
   step, and does not restart. A command sees the folders of its own step, while
   it runs, and not those of another step.
 - **Excluded folders.** The sandbox has its own folder at that path, which it
-  keeps. The host's stays as it is. On a Mac, the defaults hold programs built
-  for macOS, so the Mac and its Linux VM each keep theirs. On Linux, the host
-  and the sandbox run programs for the same system, so nothing is excluded
-  unless a DAG says so. An entry without a slash
+  keeps. The host's stays as it is, but on a Mac a command can remove the
+  folders, so that `rm -rf node_modules` and `git worktree remove` work as on
+  the host; the host's own packages stay. On a Mac, the defaults hold programs
+  built for macOS, so the Mac and its Linux VM each keep theirs. On Linux, the
+  host and the sandbox run programs for the same system, so nothing is
+  excluded unless a DAG says so. An entry without a slash
   names each folder of that name below the working directory, as a repository
   with several packages has. For `node_modules`, that includes each place where an
   install puts one, beside a `package.json` that declares dependencies or

@@ -415,8 +415,30 @@ At each excluded folder, the command sees a folder of the sandbox instead of the
 host's. It is empty at first, and it is kept as the sandbox's other files are, one
 for each path on the host, whatever the working directory of a command: a step in
 `web` and a step in its parent see one `web/node_modules`. The host's folder is
-neither visible nor changed. A command can empty an excluded folder, but not
-remove or rename it, nor a folder that holds it.
+not visible, and a command changes it only by a removal as below.
+
+A command can empty an excluded folder. On macOS, a program of the command that
+runs as root can also remove one, and a folder that holds one, as on the host, so
+that `rm -rf node_modules` and `git worktree remove` work:
+
+- The removal of an excluded folder succeeds when the sandbox's folder is empty.
+  The empty folder stays at its place, and stays the sandbox's. Otherwise the
+  removal fails with `ENOTEMPTY`.
+- The removal of a folder that holds nothing but excluded folders, each empty in
+  the sandbox and on the host, removes these with it, the host's too. If the
+  host's folder at such a path is not empty, as when it holds the host's own
+  packages, the removal fails with `ENOTEMPTY`, and the host's folders stay. A
+  folder that the command makes again at such a path is the host's until the
+  next command.
+- An excluded folder cannot be renamed. A program that runs as another user
+  removes neither an excluded folder nor a folder that holds one.
+- A program of such a command that asks the kernel to report the calls of its
+  own programs to it, with `SECCOMP_FILTER_FLAG_NEW_LISTENER`, fails with
+  `EBUSY`.
+
+On Linux, gVisor gives Dagu no way to answer a removal, so a command there can
+empty an excluded folder, but neither remove nor rename it, nor remove a folder
+that holds it.
 
 Where a place above has no folder on the host, Dagu makes an empty one, unless the
 host does not let it write in the folder that holds the place. If a place is a file
@@ -1726,9 +1748,12 @@ Cases for conformance tests:
 | A step prints its variables | None of the Dagu process |
 | Two DAGs use one name; the first writes `/opt/tool` | The second reads it, also after the sandbox stopped |
 | Two runs use a sandbox without a name | Neither sees what the other installed |
-| The host has `node_modules/a`; the step writes `node_modules/b` | The host has only `a`, and the next step sees only `b` |
-| The host has `web/node_modules/a`, and `api/package.json` with dependencies; the step writes `b` in each `node_modules` | The host has only `a` in `web/node_modules`, and an empty `api/node_modules`; a step in `web` sees only `b` |
-| A workspace of 300 packages in `web`, whose `package.json` declares only `workspaces`; each package has a `package.json` with dependencies | The step writes in `web/node_modules` and in the `node_modules` of each package, and the host's stay empty |
+| Without `exclude`, the host has `node_modules/a`; the step writes `node_modules/b` | On Linux, the host has both, and Dagu made no other folder. On macOS, the host has only `a` |
+| `exclude: [node_modules]`; the host has `node_modules/a`; the step writes `node_modules/b` | The host has only `a`, and the next step sees only `b` |
+| `exclude: [node_modules]`; the host has `web/node_modules/a`, and `api/package.json` with dependencies; the step writes `b` in each `node_modules` | The host has only `a` in `web/node_modules`, and an empty `api/node_modules`; a step in `web` sees only `b` |
+| `exclude: [node_modules]`; a workspace of 300 packages in `web`, whose `package.json` declares only `workspaces`; each package has a `package.json` with dependencies | The step writes in `web/node_modules` and in the `node_modules` of each package, and the host's stay empty |
+| On macOS, the host has `node_modules/a`, an empty `wt/node_modules`, and `pkgs/node_modules/a`; the step writes `b` in each and runs `rm -rf` of `node_modules`, `wt`, and `pkgs` | The first two pass: the step finds `node_modules` empty, the host still has its `a`, and no `wt`. The third fails with `ENOTEMPTY`, and the host keeps `pkgs/node_modules/a` |
+| On Linux, the same with `exclude: [node_modules]` | Each removal fails with `EBUSY`, the step finds `node_modules` empty, and the host's folders are unchanged |
 | `exclude: [./node_modules]`; the step writes in `node_modules` and `web/node_modules` | The host has only what the step wrote in `web/node_modules` |
 | `web/node_modules` beside `web/package.json` is a symbolic link | The step fails, names the link, and makes nothing where it leads |
 | A step writes `dist/cjs/package.json` with only `type`; the next removes `dist` | Both pass, and the host has no `dist` |
