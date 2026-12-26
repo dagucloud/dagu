@@ -159,7 +159,7 @@ func (c *auditFakeConsole) sendNow(secrets audit.SecretSource, batch auditBatch)
 }
 
 func maskedEntry(id string) *audit.Entry {
-	entry := audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops")
+	entry := audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops")
 	entry.ID, entry.Timestamp, entry.Masked = id, testClockStart, true
 	return entry
 }
@@ -198,7 +198,7 @@ func TestAuditSenderMasksAgainBeforeCutting(t *testing.T) {
 	uri := prefix + secret + strings.Repeat("v", 26)
 	entry := maskedEntry("a")
 	entry.Workspace, entry.Username, entry.UserID, entry.ResourceID = "ws-"+secret, secret, "basic:"+secret, uri
-	entry.Details = `{"command":"export TOKEN=` + secret + `"}`
+	entry.Details = `{"params":"TOKEN=` + secret + `"}`
 
 	require.NoError(t, console.sendNow(fixedSecrets{secret}, auditBatch{Entries: []*audit.Entry{entry}}))
 
@@ -207,7 +207,7 @@ func TestAuditSenderMasksAgainBeforeCutting(t *testing.T) {
 		assert.NotContains(t, text, "tok_")
 	}
 	assert.Equal(t, (prefix + masked + strings.Repeat("v", 26))[:auditFieldBytes], sent.ResourceID)
-	assert.JSONEq(t, `{"command":"export TOKEN=`+masked+`"}`, sent.Details)
+	assert.JSONEq(t, `{"params":"TOKEN=`+masked+`"}`, sent.Details)
 	assert.Contains(t, entry.Details, secret, "the caller's entry is left as it was")
 }
 
@@ -243,9 +243,9 @@ func TestAuditSenderCutsDetailsToFitTheEntry(t *testing.T) {
 
 	console := newAuditFakeConsole(t)
 	entry := maskedEntry("a")
-	command, err := json.Marshal(map[string]string{"command": strings.Repeat(`\`, 8<<10)})
+	details, err := json.Marshal(map[string]string{"params": strings.Repeat(`\`, 8<<10)})
 	require.NoError(t, err)
-	entry.Details = string(command)
+	entry.Details = string(details)
 
 	require.NoError(t, console.sendNow(fixedSecrets{}, auditBatch{Entries: []*audit.Entry{entry}}))
 
@@ -267,7 +267,7 @@ func TestAuditSenderSplitsLargeBatches(t *testing.T) {
 	sender := newAuditSender(fixedSecrets{})
 	// A limit of kilobytes splits a batch as the real one splits megabytes.
 	sender.requestBytes = 32 << 10
-	details := `{"command":"` + strings.Repeat("x", 2<<10) + `"}`
+	details := `{"params":"` + strings.Repeat("x", 2<<10) + `"}`
 	var entries []*audit.Entry
 	// More entries than one request carries.
 	for i := range sender.requestBytes/len(details) + 1 {
@@ -374,7 +374,7 @@ func TestAuditShipperHoldsAsConsoleAnswers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newAuditDir(t)
-			entry := d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+			entry := d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 			console := newAuditFakeConsole(t)
 			refused := true
 			console.answer = func(auditReceived) (int, string) {
@@ -407,7 +407,7 @@ func TestAuditShipperWaitsForANewLicense(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusGone} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {
 			d := newAuditDir(t)
-			d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+			d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 			console := newAuditFakeConsole(t)
 			console.answer = func(r auditReceived) (int, string) {
 				if r.header.Get("Authorization") == "Bearer hb-secret" {
@@ -437,7 +437,7 @@ func TestAuditShipperChecksTheConnectionBeforeEachBatch(t *testing.T) {
 	t.Parallel()
 
 	d := newAuditDir(t)
-	writeCommands(t, d, auditBatchEntries+1)
+	writeRuns(t, d, auditBatchEntries+1)
 	var connected atomic.Bool
 	connected.Store(true)
 	var batches atomic.Int32
@@ -472,7 +472,7 @@ func TestAuditShipperIdlesWithoutConsole(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := newAuditDir(t)
-			d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+			d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 			console := newAuditConsole()
 			feed := &countingFeed{AuditFeed: fileaudit.NewFeed(d.dir)}
 			var connected, licensed atomic.Bool
@@ -493,7 +493,7 @@ func TestAuditShipperIdlesWithoutConsole(t *testing.T) {
 
 			off(&connected, &licensed)
 			reads := feed.reads.Load()
-			d.write(t, testClockStart, audit.NewEntry(audit.CategoryTerminal, "command", "u1", "ops"))
+			d.write(t, testClockStart, audit.NewEntry(audit.CategoryDAG, "dag_execute", "u1", "ops"))
 			clock.next()
 			clock.next()
 
