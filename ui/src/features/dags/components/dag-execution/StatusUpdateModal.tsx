@@ -49,7 +49,7 @@ type Props = {
  * StatusUpdateModal allows manually setting a step's status to success or failure
  */
 function StatusUpdateModal({ step, ...props }: Props) {
-  const { visible, dismissModal } = props;
+  const { visible, dismissModal, dagRun } = props;
   const [opened, setOpened] = React.useState({ visible, count: 0 });
   if (opened.visible !== visible) {
     setOpened({ visible, count: opened.count + (visible ? 1 : 0) });
@@ -63,8 +63,13 @@ function StatusUpdateModal({ step, ...props }: Props) {
   return (
     <Dialog open={visible} onOpenChange={(open) => !open && dismissModal()}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[440px]">
-        {/* A dialog that opens again while it fades out starts over. */}
-        <StatusUpdateForm key={opened.count} step={step} {...props} />
+        {/* A dialog that opens again while it fades out starts over, and so does
+            one behind which the page shows another run. */}
+        <StatusUpdateForm
+          key={[opened.count, dagRun.name, dagRun.dagRunId, step.name].join(' ')}
+          step={step}
+          {...props}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -87,10 +92,12 @@ function StatusUpdateForm({
   const [openedFailureId] = React.useState(running ? failureId : undefined);
 
   const { state, outputs, reload } = useSettableOutputs(dagRun, step);
-  const [edits, setEdits] = React.useState<Record<string, string>>({});
+  const [edits, setEdits] = React.useState<ReadonlyMap<string, string>>(
+    new Map()
+  );
   const [checked, setChecked] = React.useState(false);
   const valueOf = (output: SettableOutput) =>
-    edits[output.name] ?? output.value ?? '';
+    edits.get(output.name) ?? output.value ?? '';
   const isChanged = (output: SettableOutput) =>
     valueOf(output) !== (output.value ?? '');
   const isMissing = (output: SettableOutput) =>
@@ -140,7 +147,7 @@ function StatusUpdateForm({
   };
 
   const confirmField = (output: SettableOutput) => {
-    const next = outputs.find((o) => o !== output && isMissing(o));
+    const next = outputs.slice(outputs.indexOf(output) + 1).find(isMissing);
     if (next) {
       focusField(next);
     } else {
@@ -214,7 +221,9 @@ function StatusUpdateForm({
               missing={isMissing(output)}
               invalid={checked && isInvalid(output)}
               onChange={(value) =>
-                setEdits((current) => ({ ...current, [output.name]: value }))
+                setEdits((current) =>
+                  new Map(current).set(output.name, value)
+                )
               }
               onEnter={() => confirmField(output)}
             />

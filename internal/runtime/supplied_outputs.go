@@ -68,12 +68,11 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 	for _, declaration := range step.Outputs {
 		declared[declaration.Name] = declaration
 	}
-	published := map[string]json.RawMessage{}
-	if raw := node.State.StepOutputsValue; raw != nil && *raw != "" {
-		if err := json.Unmarshal([]byte(*raw), &published); err != nil {
-			return fmt.Errorf("read carried outputs: %w", err)
-		}
+	published, err := node.namedOutputs()
+	if err != nil {
+		return fmt.Errorf("read carried outputs: %w", err)
 	}
+	publishes := false
 
 	for _, name := range slices.Sorted(maps.Keys(values)) {
 		value := values[name]
@@ -93,6 +92,7 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 				return err
 			}
 			published[name] = encoded
+			publishes = true
 		}
 		if variable {
 			// Another state of the step can share what this one points to.
@@ -113,7 +113,7 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 	}
 	node.State.MaskedOutputs = unmaskSuppliedOutputs(*node, published, values)
 
-	if len(published) == 0 {
+	if !publishes {
 		return nil
 	}
 	encoded, err := json.Marshal(published)
@@ -125,15 +125,32 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 	return nil
 }
 
+// namedOutputs returns the stored outputs that ${steps.<id>.outputs.<name>}
+// reads: the published ones or, while there are none, the fields of the
+// captured payload.
+func (node *NodeData) namedOutputs() (map[string]json.RawMessage, error) {
+	raw := node.State.StepOutputsValue
+	if raw == nil && len(node.OutputsValueMap()) > 0 {
+		raw = node.State.OutputsValue
+	}
+	outputs := map[string]json.RawMessage{}
+	if raw == nil || *raw == "" {
+		return outputs, nil
+	}
+	err := json.Unmarshal([]byte(*raw), &outputs)
+	return outputs, err
+}
+
 // unmaskSuppliedOutputs returns the masked record of a carried node without
 // the supplied outputs, whose values replace the stored ones. A record that
-// could not name the published outputs is narrowed to the ones still stored.
+// could not name the published outputs, as that of a captured payload cannot,
+// is narrowed to the ones still stored.
 func unmaskSuppliedOutputs(node NodeData, published map[string]json.RawMessage, supplied map[string]string) *ir.MaskedOutputs {
 	masked := node.State.MaskedOutputs.Clone()
 	if masked == nil {
 		return nil
 	}
-	if masked.AllPublished {
+	if masked.AllPublished || (node.State.StepOutputsValue == nil && masked.Captured) {
 		masked.Published = slices.Sorted(maps.Keys(published))
 		masked.AllPublished = false
 	}

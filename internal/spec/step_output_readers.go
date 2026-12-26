@@ -17,7 +17,7 @@ import (
 func StepOutputReaders(dag *ir.DAG, step ir.Step) map[string][]string {
 	readers := make(map[string][]string)
 	for _, field := range ReferenceFields(dag) {
-		if !runsAfterSteps(field) || field.Field.IsTemplateScript() || isForeachItemFieldPath(field.noticeFieldPath()) {
+		if !runsAfterSteps(field) || field.Field.IsTemplateScript() {
 			continue
 		}
 		reader := field.OwnerStepName

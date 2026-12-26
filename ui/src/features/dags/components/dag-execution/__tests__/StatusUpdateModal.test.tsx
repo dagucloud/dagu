@@ -212,13 +212,56 @@ describe('StatusUpdateModal outputs', () => {
       isComposing: true,
     });
     expect(onSubmit).not.toHaveBeenCalled();
+  });
 
-    // A value is never required.
-    await userEvent.click(screen.getByRole('button', { name: 'Success' }));
+  // A value is never required.
+  it('confirms on Enter in the last field when earlier ones stay empty', async () => {
+    get.mockResolvedValue({
+      data: {
+        outputs: [
+          output('url', { readBy: ['notify'] }),
+          output('id', { readBy: ['notify'] }),
+        ],
+      },
+    });
+    const onSubmit = open();
+
+    await waitFor(() => expect(screen.getByLabelText('url')).toHaveFocus());
+    await userEvent.keyboard('{Enter}');
+    expect(screen.getByLabelText('id')).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith(upload, {
       status: NodeStatus.Success,
-      outputs: { url: 'u' },
     });
+  });
+
+  // The Back button of the browser can show another run behind the dialog.
+  it('starts over when it shows another run', async () => {
+    get.mockImplementation((_, { params }) =>
+      Promise.resolve({
+        data: {
+          outputs: [
+            output('url', { stored: true, value: params.path.dagRunId }),
+          ],
+        },
+      })
+    );
+    const modal = (dagRunId: string) => (
+      <StatusUpdateModal
+        visible
+        dagRun={{ ...dagRun, dagRunId }}
+        step={upload}
+        dismissModal={vi.fn()}
+        onSubmit={vi.fn()}
+      />
+    );
+    const { rerender } = render(modal('run-1'));
+    await userEvent.type(await screen.findByLabelText('url'), '-edited');
+
+    rerender(modal('run-2'));
+
+    expect(await screen.findByLabelText('url')).toHaveValue('run-2');
   });
 
   it('sends only the stored values that were changed', async () => {

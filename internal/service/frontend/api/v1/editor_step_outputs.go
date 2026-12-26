@@ -118,15 +118,20 @@ func stepOutputsData(node *ir.Node) runtimepkg.NodeData {
 	}
 }
 
+// namedStepOutputs returns the outputs by name. As in a
+// ${steps.<id>.outputs.<name>} reference, the published payload stands in for
+// a step that has no declared outputs.
+func namedStepOutputs(data runtimepkg.NodeData) map[string]string {
+	if data.State.StepOutputsValue == nil {
+		return data.OutputsValueStringMap()
+	}
+	return data.StepOutputsValueMap()
+}
+
 func toStepOutputs(node *ir.Node) api.StepOutputs {
 	data := stepOutputsData(node)
 
-	// As in a ${steps.<id>.outputs.<name>} reference, the published payload
-	// stands in for a step that has no declared outputs.
-	values := data.StepOutputsValueMap()
-	if node.StepOutputsValue == nil {
-		values = data.OutputsValueStringMap()
-	}
+	values := namedStepOutputs(data)
 	names := make([]string, 0, len(values))
 	for name := range values {
 		names = append(names, name)

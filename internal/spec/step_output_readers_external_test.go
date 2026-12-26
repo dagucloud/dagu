@@ -36,6 +36,7 @@ steps:
     depends: [upload]
     foreach:
       items: [a]
+      key: ${steps.upload.outputs.prefix}-${foreach.index}
       steps:
         - id: send
           run: echo ${steps.upload.outputs.url}
@@ -50,6 +51,7 @@ handler_on:
 	assert.Equal(t, map[string][]string{
 		"url":     {"strict", "short", "each", "onExit"},
 		"size":    {"strict"},
+		"prefix":  {"each"},
 		"RECEIPT": {"variable", "captured"},
 	}, spec.StepOutputReaders(dag, dag.Steps[0]))
 }

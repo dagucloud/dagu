@@ -43,7 +43,7 @@ func newSettableOutputsAPI(t *testing.T, yaml string, change func(*ir.Node)) *AP
 		require.NoError(t, attempt.Write(ctx, status))
 		require.NoError(t, attempt.Close(ctx))
 	}
-	cfg := &config.Config{}
+	cfg := &config.Config{Server: config.Server{Permissions: map[config.Permission]bool{config.PermissionRunDAGs: true}}}
 	return &API{dagRunRepository: repository, dagRunMgr: runtimepkg.NewManager(repository, nil, cfg), config: cfg}
 }
 
@@ -118,4 +118,39 @@ steps:
 		{Name: "token", Stored: true, ReadBy: []string{"notify"}},
 		{Name: "url", ReadBy: []string{}},
 	}, getSettableOutputs(t, a, "upload"))
+}
+
+// Without published outputs, references read the captured payload. Setting one
+// of its values must not hide the others from them.
+func TestSettableOutputsOfCapturedPayload(t *testing.T) {
+	t.Parallel()
+	a := newSettableOutputsAPI(t, `
+steps:
+  - id: upload
+    action: dag.run
+    with:
+      dag: upload-child
+  - name: notify
+    run: echo ${steps.upload.outputs.size} ${steps.upload.outputs.url}
+`, func(node *ir.Node) {
+		node.OutputsValue = new(`{"size":7,"url":"old"}`)
+	})
+	want := func(url string) []openapiv1.StepSettableOutput {
+		return []openapiv1.StepSettableOutput{
+			{Name: "size", Stored: true, Value: new("7"), ReadBy: []string{"notify"}},
+			{Name: "url", Stored: true, Value: new(url), ReadBy: []string{"notify"}},
+		}
+	}
+	require.Equal(t, want("old"), getSettableOutputs(t, a, "upload"))
+
+	resp, err := a.UpdateDAGRunStepStatus(t.Context(), openapiv1.UpdateDAGRunStepStatusRequestObject{
+		Name: "demo", DagRunId: "run-1", StepName: "upload",
+		Body: &openapiv1.UpdateStepStatusRequest{
+			Status:  openapiv1.NodeStatusSuccess,
+			Outputs: &map[string]string{"url": "new"},
+		},
+	})
+	require.NoError(t, err)
+	require.IsType(t, &openapiv1.UpdateDAGRunStepStatus200Response{}, resp)
+	assert.Equal(t, want("new"), getSettableOutputs(t, a, "upload"))
 }

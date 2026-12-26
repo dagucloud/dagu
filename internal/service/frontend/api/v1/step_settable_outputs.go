@@ -83,6 +83,8 @@ func settableOutputs(ctx context.Context, attempt dagrun.Attempt, node *ir.Node)
 	read := slices.Concat(slices.Collect(maps.Keys(readers)), slices.Collect(maps.Keys(workflowOutputs)))
 	slices.Sort(read)
 
+	data := stepOutputsData(node)
+	named := namedStepOutputs(data)
 	outputs := []api.StepSettableOutput{}
 	for _, name := range runtimepkg.SuppliableOutputs(step, read) {
 		output := api.StepSettableOutput{
@@ -93,7 +95,16 @@ func settableOutputs(ctx context.Context, attempt dagrun.Attempt, node *ir.Node)
 			ReadBy:         append([]string{}, readers[name]...),
 			WorkflowOutput: workflowOutputs[name],
 		}
-		value, masked, stored := storedStepOutput(node, name)
+		value, stored := named[name]
+		// The captured payload stands in for published outputs, so its mask counts too.
+		masked := node.MaskedOutputs.HasPublished(name) || (node.StepOutputsValue == nil && node.MaskedOutputs.HasCaptured())
+		if !stored && name == step.Output {
+			value, stored = outputVariableValue(data)
+			masked = node.MaskedOutputs.HasVariable(name) || node.MaskedOutputs.HasCaptured()
+		}
+		// Runs stored before masking was recorded per output hold masked text
+		// without a record.
+		masked = masked || strings.Contains(value, masking.DefaultMaskString)
 		output.Stored = stored
 		if stored && !masked && len(value) <= maxStepOutputBytes {
 			output.Value = &value
@@ -101,19 +112,4 @@ func settableOutputs(ctx context.Context, attempt dagrun.Attempt, node *ir.Node)
 		outputs = append(outputs, output)
 	}
 	return api.StepSettableOutputs{Outputs: outputs}, nil
-}
-
-// storedStepOutput returns the value that a reference to the named output of
-// the step reads, and whether a secret in it is masked.
-func storedStepOutput(node *ir.Node, name string) (value string, masked, stored bool) {
-	data := stepOutputsData(node)
-	if value, stored = data.StepOutputsValueMap()[name]; stored {
-		masked = node.MaskedOutputs.HasPublished(name)
-	} else if name == node.Step.Output {
-		value, stored = outputVariableValue(data)
-		masked = node.MaskedOutputs.HasVariable(name) || node.MaskedOutputs.HasCaptured()
-	}
-	// Runs stored before masking was recorded per output hold masked text
-	// without a record.
-	return value, masked || strings.Contains(value, masking.DefaultMaskString), stored
 }
