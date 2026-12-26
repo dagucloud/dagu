@@ -138,7 +138,8 @@ type Start struct {
 	Terminal *TerminalSize
 	// Setup, if not empty, makes the command a setup of the sandbox, which
 	// it names in 64 lowercase hexadecimal digits. Init runs one setup at a
-	// time, and none whose name it recorded: it answers SetupDone instead.
+	// time, in the order in which they came, and none whose name it
+	// recorded: it answers SetupDone instead, also to a setup that waits.
 	// Once a setup exits with 0, init records its name with the files of
 	// the sandbox, after what the sandbox wrote is on its disk, and then
 	// sends Exit. A name that init cannot record leaves the setup to run

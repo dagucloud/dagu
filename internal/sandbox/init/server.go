@@ -166,12 +166,13 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	defer func() { _ = conn.Close() }()
 	w := wire.NewWriter(conn)
 	var in messages = r
+	var turn *setupTurn
 	if start.Setup != "" {
-		var release func()
-		if in, release = s.setups.await(start.Setup, r, w); release == nil {
+		if in, turn = s.setups.await(start.Setup, r, w); turn == nil {
 			return
 		}
-		defer release()
+		// A setup that did not start passes the turn on when run returns.
+		defer func() { _ = turn.end(false) }()
 	}
 	services, err := listenServices(s.dial, start.Services)
 	if err != nil {
@@ -230,8 +231,10 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 			_ = w.Write(m)
 		}
 	}
-	if start.Setup != "" && status.Exited() && status.ExitStatus() == 0 {
-		if err := s.setups.record(start.Setup); err != nil {
+	// Init killed the rest of the process group of a setup as it reaped
+	// the setup, so the next setup can run.
+	if turn != nil {
+		if err := turn.end(status.Exited() && status.ExitStatus() == 0); err != nil {
 			log.Printf("record the setup %s, which then runs again: %v", start.Setup, err)
 		}
 	}

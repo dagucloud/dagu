@@ -279,8 +279,9 @@ sandbox needs, also on another host and after `dagu sandbox rm`.
   the host, no secret, and no variable of the DAG or of the step, so what it does
   depends on the image and the text alone. It reaches the [network](#network) of
   the sandbox.
-- One script runs in a sandbox at a time. A step whose text has not run waits while
-  another runs, and its log says so. A step whose text ran waits for none.
+- One script runs in a sandbox at a time, in the order in which steps ask. A step
+  whose text has not run waits while another runs, and its log says so. A step
+  whose text ran waits for none, and a step that waits goes on once its text ran.
 - The error output of the step that runs the script has its output as it comes,
   after a line that says that the script runs, and before one that says how long
   it took. Its time counts toward the timeout of the step. A stop or a timeout of

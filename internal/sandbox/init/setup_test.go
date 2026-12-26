@@ -37,18 +37,43 @@ func setup(t *testing.T, ctx context.Context, name, script string) (*guest.Cmd, 
 	return cmd, &out
 }
 
+// catSetup returns a setup of the name that reads its input until end
+// closes it, and then exits with 0.
+func catSetup(t *testing.T, name string) (cmd *guest.Cmd, end func()) {
+	t.Helper()
+	cmd, _ = setup(t, context.Background(), name, "cat")
+	stdin, input := io.Pipe()
+	cmd.Stdin = stdin
+	// A test that failed leaves no setup that holds the turn.
+	t.Cleanup(func() { _ = input.Close() })
+	return cmd, func() { require.NoError(t, input.Close()) }
+}
+
 // holdTurn starts a setup of the name that holds the turn until the
 // returned function ends it with 0.
 func holdTurn(t *testing.T, name string) func() {
 	t.Helper()
-	cmd, _ := setup(t, context.Background(), name, "cat")
-	stdin, input := io.Pipe()
-	cmd.Stdin = stdin
+	cmd, end := catSetup(t, name)
 	require.NoError(t, cmd.Start())
 	return func() {
-		require.NoError(t, input.Close())
+		end()
 		require.NoError(t, cmd.Wait())
 	}
+}
+
+// queue starts a setup of the name that waits for the turn, and returns
+// how its run ends, and the end of its input. Once it runs, it sends label
+// to started.
+func queue(t *testing.T, name, label string, started chan<- string) (<-chan error, func()) {
+	t.Helper()
+	cmd, end := catSetup(t, name)
+	waits := make(chan struct{})
+	cmd.Waiting = func() { close(waits) }
+	cmd.Started = func() { started <- label }
+	done := make(chan error, 1)
+	go func() { done <- cmd.Run() }()
+	<-waits
+	return done, end
 }
 
 // TestSetupRunsOnce checks that a setup that exits with 0 does not run
@@ -70,38 +95,37 @@ func TestSetupRunsOnce(t *testing.T) {
 	}
 }
 
-// TestSetupWaits checks that one setup runs at a time: a setup waits while
-// another runs, and says so, and then runs, unless the one that ran was of
-// its name. A setup that ran before waits for none.
+// TestSetupWaits checks that one setup runs at a time, in the order in
+// which they came, and that a setup waits while another runs, and says so.
+// A setup whose name the sandbox recorded waits for none, also when it came
+// after a setup of another name.
 func TestSetupWaits(t *testing.T) {
 	ran := newSetupName()
 	cmd, _ := setup(t, context.Background(), ran, "true")
 	require.NoError(t, cmd.Run())
 
 	held := newSetupName()
-	release := holdTurn(t, held)
+	endHeld := holdTurn(t, held)
 
 	cmd, _ = setup(t, context.Background(), ran, "true")
 	cmd.Waiting = func() { t.Error("a setup that ran before waited") }
 	assert.ErrorIs(t, cmd.Run(), guest.ErrSetupDone)
 
-	// waiter starts a setup that waits, and returns how its run ended.
-	waiter := func(name, script string) (<-chan error, *bytes.Buffer) {
-		cmd, out := setup(t, context.Background(), name, script)
-		waits := make(chan struct{})
-		cmd.Waiting = func() { close(waits) }
-		done := make(chan error, 1)
-		go func() { done <- cmd.Run() }()
-		<-waits
-		return done, out
-	}
-	same, _ := waiter(held, "echo same")
-	other, out := waiter(newSetupName(), "echo other")
+	started := make(chan string, 3)
+	first, endFirst := queue(t, newSetupName(), "first", started)
+	same, _ := queue(t, held, "same", started)
+	last, endLast := queue(t, newSetupName(), "last", started)
 
-	release()
+	endHeld()
+	// The first setup holds the turn while the one of the recorded name
+	// ends.
 	assert.ErrorIs(t, <-same, guest.ErrSetupDone)
-	require.NoError(t, <-other)
-	assert.Equal(t, "other\n", out.String())
+	assert.Equal(t, "first", <-started)
+	endFirst()
+	require.NoError(t, <-first)
+	assert.Equal(t, "last", <-started)
+	endLast()
+	require.NoError(t, <-last)
 }
 
 // TestSetupEnds checks that a setup whose host went away, while it waited
