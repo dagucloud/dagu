@@ -148,9 +148,10 @@ type Cmd struct {
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Stdout then gets all output.
 	Terminal *TerminalSize
-	// Stdin is the input of the command. Nil gives it none. A read that
-	// fails ends the input, and Wait reports the failure. Wait does not wait
-	// for a read of Stdin that blocks.
+	// Stdin is the input of the command. When it is nil, the command reads
+	// /dev/null, as in os/exec, and a terminal gets the end of the input. A
+	// read that fails ends the input, and Wait reports the failure. Wait does
+	// not wait for a read of Stdin that blocks.
 	Stdin io.Reader
 	// Stdout and Stderr get the output and the error output of the command.
 	// Nil discards it.
@@ -254,7 +255,9 @@ func (c *Cmd) StartContext(ctx context.Context) error {
 	c.creditAdded = make(chan struct{}, 1)
 	c.credit.Store(wire.StdinWindow)
 	go c.receive()
-	go c.sendStdin()
+	if !c.noStdin() {
+		go c.sendStdin()
+	}
 	c.stopKilling = context.AfterFunc(c.ctx, func() {
 		// The close comes first, since an init that reads nothing holds the
 		// kill.
@@ -282,7 +285,7 @@ func (c *Cmd) start(ctx context.Context) error {
 	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
 		Args: c.Args, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Services: c.Services, Terminal: c.Terminal,
-		Setup: c.Setup,
+		NoStdin: c.noStdin(), Setup: c.Setup,
 	})
 	var m wire.Message
 	if err == nil {
@@ -511,6 +514,12 @@ func (c *Cmd) output(w io.Writer, p []byte) {
 	if _, err := w.Write(p); err != nil {
 		c.outputErr = fmt.Errorf("write the output of the command: %w", err)
 	}
+}
+
+// noStdin reports whether the command reads /dev/null: it has no terminal,
+// whose input the host ends, and no Stdin.
+func (c *Cmd) noStdin() bool {
+	return c.Stdin == nil && c.Terminal == nil
 }
 
 // sendStdin sends Stdin as init grants credit, and then CloseStdin. A write

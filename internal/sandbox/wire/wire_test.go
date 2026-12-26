@@ -36,7 +36,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 			Shares:  []wire.Share{{Name: "1", Path: "/w\xe9"}, {Name: "2", Path: "/out\x80"}},
 			Exclude: []string{"\xc0"},
 		},
-		wire.Start{Args: []string{"true"}, Dir: "/"},
+		wire.Start{Args: []string{"true"}, Dir: "/", NoStdin: true},
 		wire.Start{Args: []string{"/bin/sh", "-e", "-c", "apk add git"}, Dir: "/root", Setup: setupName},
 		wire.Stdin("input"),
 		wire.CloseStdin{},

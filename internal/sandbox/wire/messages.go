@@ -138,6 +138,10 @@ type Start struct {
 	// Terminal, if set, gives the command a terminal of this size, which is
 	// its standard input, output, and error. Init then sends no Stderr.
 	Terminal *TerminalSize
+	// NoStdin tells that the command, which has no terminal, gets no input.
+	// It reads /dev/null, by which programs tell that nobody gives them
+	// input, and the host sends neither Stdin nor CloseStdin.
+	NoStdin bool
 	// Setup, if not empty, makes the command a setup of the sandbox, which
 	// it names in 64 lowercase hexadecimal digits. Init runs one setup at a
 	// time, in the order in which they came, and none whose name it
@@ -426,7 +430,8 @@ func reasonOf(code byte) (error, error) {
 // four bytes and its bytes, a list is its length in four bytes and its items,
 // a share is its name and its path, a service is its port in two bytes, the
 // terminal is a byte of 0 for none, or 1 and its rows and columns in two
-// bytes each, and the setup is a string.
+// bytes each, whether there is no input is a byte of 0 or 1, and the setup is
+// a string.
 func (m Start) encode() (msgType, []byte, error) {
 	if err := checkSetup(m.Setup); err != nil {
 		return 0, nil, err
@@ -450,6 +455,11 @@ func (m Start) encode() (msgType, []byte, error) {
 		p = binary.BigEndian.AppendUint16(append(p, 1), m.Terminal.Rows)
 		p = binary.BigEndian.AppendUint16(p, m.Terminal.Cols)
 	}
+	if m.NoStdin {
+		p = append(p, 1)
+	} else {
+		p = append(p, 0)
+	}
 	p = appendString(p, m.Setup)
 	if len(p) > maxStart {
 		return 0, nil, fmt.Errorf("the command, its environment, and its folders take %d bytes, over the limit of %d", len(p), maxStart)
@@ -467,6 +477,9 @@ func decodeStart(p []byte) (Message, error) {
 		}
 		m.Terminal = &TerminalSize{Rows: binary.BigEndian.Uint16(size), Cols: binary.BigEndian.Uint16(size[2:])}
 	}
+	if noStdin := f.take(1); len(noStdin) == 1 {
+		m.NoStdin = noStdin[0] != 0
+	}
 	m.Setup = f.string()
 	switch {
 	case f.err != nil:
@@ -479,6 +492,8 @@ func decodeStart(p []byte) (Message, error) {
 		return nil, checkPort(0)
 	case m.Terminal != nil && (m.Terminal.Rows == 0 || m.Terminal.Cols == 0):
 		return nil, errors.New("a terminal without rows or columns")
+	case m.Terminal != nil && m.NoStdin:
+		return nil, errors.New("a terminal without input")
 	}
 	if err := checkSetup(m.Setup); err != nil {
 		return nil, err

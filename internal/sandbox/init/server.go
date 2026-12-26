@@ -147,7 +147,7 @@ func (s *server) find(req wire.LookUp) ([]string, error) {
 type session struct {
 	w    *wire.Writer
 	proc *proc
-	// stdin feeds the input of the command.
+	// stdin feeds the input of the command, or is nil when it gets none.
 	stdin *feeder
 	// outputs are the output of the command and its error output, or its
 	// terminal.
@@ -265,12 +265,14 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 		attr.Files = []uintptr{child.Fd(), child.Fd(), child.Fd()}
 		attr.Sys = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
 	} else {
-		pipes, err := openPipes()
+		pipes, err := openPipes(req.NoStdin)
 		if err != nil {
 			return nil, err
 		}
 		sess.outputs = []*os.File{pipes[1].parent, pipes[2].parent}
-		sess.stdin = newFeeder(pipes[0].parent, true, w)
+		if !req.NoStdin {
+			sess.stdin = newFeeder(pipes[0].parent, true, w)
+		}
 		for _, p := range pipes {
 			childFiles = append(childFiles, p.child)
 			attr.Files = append(attr.Files, p.child.Fd())
@@ -455,26 +457,30 @@ func forkExec(program string, args []string, attr *syscall.ProcAttr) (int, error
 	return syscall.ForkExec(program, args, attr) //nolint:gosec // the command of a step.
 }
 
-// pipe is a pipe of which the command gets one end.
+// pipe is a pipe of which the command gets one end. The input of a command
+// that gets none has no parent, and its child is /dev/null.
 type pipe struct{ parent, child *os.File }
 
 // openPipes returns the pipes of the input, output, and error output of a
 // command.
-func openPipes() ([3]pipe, error) {
+func openPipes(noStdin bool) ([3]pipe, error) {
 	var pipes [3]pipe
 	for i := range pipes {
-		r, w, err := os.Pipe()
+		var err error
+		switch p := &pipes[i]; {
+		case i > 0:
+			p.parent, p.child, err = os.Pipe()
+		case noStdin:
+			p.child, err = os.Open(os.DevNull)
+		default:
+			p.child, p.parent, err = os.Pipe()
+		}
 		if err != nil {
 			for _, p := range pipes[:i] {
 				_ = p.parent.Close()
 				_ = p.child.Close()
 			}
 			return pipes, err
-		}
-		if i == 0 {
-			pipes[i] = pipe{parent: w, child: r}
-		} else {
-			pipes[i] = pipe{parent: r, child: w}
 		}
 	}
 	return pipes, nil

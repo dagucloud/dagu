@@ -190,6 +190,14 @@ func TestInput(t *testing.T) {
 	assert.True(t, bytes.Equal(input, stdout.Bytes()), "the output differs from the input")
 }
 
+// A command without input reads /dev/null, as on the host: some programs, such
+// as rg, search their input instead of the working directory when it is a
+// pipe.
+func TestNoInput(t *testing.T) {
+	cmd := command(t, context.Background(), "sh", "-c", "test -c /dev/stdin && cat")
+	require.NoError(t, cmd.Run())
+}
+
 func TestStartFails(t *testing.T) {
 	err := command(t, context.Background(), "no-such-program").Run()
 	assert.ErrorContains(t, err, `"no-such-program" is not in the PATH`)

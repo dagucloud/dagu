@@ -487,7 +487,9 @@ func listenLoopback(t *testing.T) string {
 }
 
 // A script with a shebang, a list of commands, stdin and timeouts work as on
-// the host. The shell is looked up in the sandbox.
+// the host. A command without stdin reads a device, /dev/null, and not a pipe,
+// by which a program such as rg tells that it has no input to search. The
+// shell is looked up in the sandbox.
 func TestSandboxRunForms(t *testing.T) {
 	t.Parallel()
 
@@ -497,6 +499,7 @@ func TestSandboxRunForms(t *testing.T) {
 	require.Equal(t, "shebang ran\n", steps["shebang"].Stdout)
 	require.Equal(t, "one\ntwo\n", steps["list"].Stdout)
 	require.Equal(t, "from the stdin file\n", steps["stdin"].Stdout)
+	require.Equal(t, "no input\n", steps["no_stdin"].Stdout)
 	require.Equal(t, "failed", steps["timeout"].Status)
 	require.Contains(t, steps["timeout"].Error, "timed out")
 	require.Equal(t, "failed", steps["bash"].Status)

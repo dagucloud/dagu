@@ -123,7 +123,6 @@ func TestLimit(t *testing.T) {
 		cmd.Limited = func(l guest.Limit) { limits = append(limits, l) }
 		go func() {
 			init.start()
-			init.read()
 			init.send(wire.Limit{Kind: wire.LimitDisk, Text: disk})
 			init.send(wire.Limit{Kind: wire.LimitMemory, Text: memory, Killed: true})
 			tc.end(init)
@@ -233,7 +232,6 @@ func TestStartContext(t *testing.T) {
 			cmd, init := session(t, context.Background(), "sleep", "60")
 			go init.start()
 			require.NoError(t, cmd.StartContext(ctx))
-			assert.Equal(t, wire.CloseStdin{}, init.read())
 			cancel()
 			// A kill that the end sent would now wait for init to read it.
 			synctest.Wait()
@@ -324,7 +322,9 @@ func TestHostileInit(t *testing.T) {
 		}
 		go func() {
 			init.start()
-			init.read()
+			if tc.terminal {
+				assert.Equal(t, wire.CloseStdin{}, init.read())
+			}
 			for _, m := range tc.messages {
 				// The host can hang up before it reads the whole frame.
 				_ = init.Send(m)
@@ -359,7 +359,6 @@ func TestSetup(t *testing.T) {
 			assert.Equal(t, setupName, start.Setup)
 			init.send(wire.SetupWaits{})
 			init.send(wire.Started{Pid: 2})
-			init.read()
 			init.send(wire.Stdout("installed"))
 			init.send(wire.SetupNotRecorded{Reason: "no space left on device"})
 			init.send(wire.Exit{})
@@ -422,7 +421,6 @@ func TestContextKills(t *testing.T) {
 		cmd, init := session(t, ctx, "sleep", "60")
 		go init.start()
 		require.NoError(t, cmd.Start())
-		assert.Equal(t, wire.CloseStdin{}, init.read())
 		cancel()
 		assert.Equal(t, wire.Signal{Number: 9}, init.read())
 		init.send(wire.Exit{Signal: 9})
@@ -441,7 +439,6 @@ func TestContextCause(t *testing.T) {
 	cmd, init := session(t, ctx, "sleep", "60")
 	go init.start()
 	require.NoError(t, cmd.Start())
-	assert.Equal(t, wire.CloseStdin{}, init.read())
 	cancel(cause)
 	assert.Equal(t, wire.Signal{Number: 9}, init.read())
 	require.NoError(t, init.Close())
@@ -460,7 +457,6 @@ func TestContextKillsWithoutInit(t *testing.T) {
 		cmd, init := session(t, ctx, "sleep", "60")
 		go init.start()
 		require.NoError(t, cmd.Start())
-		assert.Equal(t, wire.CloseStdin{}, init.read())
 		cancel()
 		assert.True(t, errors.Is(cmd.Wait(), context.Canceled))
 	})

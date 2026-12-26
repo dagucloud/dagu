@@ -423,6 +423,8 @@ A `run` step uses the shell that Spec 014 and Spec 015 choose, and looks for it 
 the sandbox. A shell that the image lacks fails the step, and the error names it.
 Without a chosen shell, it is `/bin/sh`.
 
+The command of a step without `stdin` reads `/dev/null`, as on the host.
+
 ### Network
 
 Without `network`, a command can open TCP connections to every public address.
