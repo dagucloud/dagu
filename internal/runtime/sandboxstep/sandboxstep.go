@@ -73,7 +73,10 @@ type Sandbox struct {
 	// exclude holds the entries of exclude of the sandbox, which name the
 	// excluded folders of dir.
 	exclude []string
-	log     io.Writer
+	// gitConfigDir is the folder of the file of the name and email address
+	// of git on the host, which Close removes, or "".
+	gitConfigDir string
+	log          io.Writer
 	// record keeps what the details of the step show of the sandbox.
 	record *runtime.SandboxRecord
 	// run is the context of the run of the step, whose secrets a refused
@@ -131,7 +134,6 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 		namespace: ns,
 		name:      sb.Name,
 		host:      host,
-		env:       commandEnv(box.Env(), stepVariables(env.Scope)),
 		dir:       env.WorkingDir,
 		shares:    sharesOf(env),
 		exclude:   sb.Exclude,
@@ -145,6 +147,13 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 			return nil, errors.Join(err, s.Close())
 		}
 	}
+	s.shareRepository()
+	vars := stepVariables(env.Scope)
+	imageEnv, err := s.shareGitIdentity(ctx, box.Env(), vars)
+	if err != nil {
+		return nil, errors.Join(err, s.Close())
+	}
+	s.env = commandEnv(imageEnv, vars)
 	return s, nil
 }
 
@@ -438,9 +447,14 @@ func libcName(libc agentcli.Libc) string {
 }
 
 // Close ends the use of the sandbox by the step. Its commands that still run
-// are killed, and then the builds of agent CLIs that they used are released.
+// are killed, and then the builds of agent CLIs that they used are released,
+// and the git configuration of the sandbox is removed.
 func (s *Sandbox) Close() error {
-	return errors.Join(s.box.Close(), releaseCLIs(s.clis))
+	err := errors.Join(s.box.Close(), releaseCLIs(s.clis))
+	if s.gitConfigDir != "" {
+		err = errors.Join(err, sandbox.RemoveAll(s.gitConfigDir))
+	}
+	return err
 }
 
 // logRefusal writes a line to the step's log for a refused destination,
