@@ -40,9 +40,17 @@ const sandboxCallGrace = 2 * time.Second
 // no call.
 type sandboxCalls struct {
 	mu sync.Mutex
-	// waiting holds, by worker ID and then call ID, the channel that gets
-	// the answer of the worker that takes the call.
-	waiting map[string]map[string]chan *sandboxAnswer
+	// waiting holds the calls by worker ID and then call ID.
+	waiting map[string]map[string]waitingSandboxCall
+}
+
+// waitingSandboxCall is a call that waits for its worker.
+type waitingSandboxCall struct {
+	// hostID is the host that the worker must report. Its ID does not name
+	// the worker alone, since workers of two hosts can have the same.
+	hostID string
+	// taken gets the answer of the worker that takes the call.
+	taken chan *sandboxAnswer
 }
 
 // sandboxAnswer joins the stream of a call of the server to the stream of
@@ -66,35 +74,39 @@ type sandboxAnswer struct {
 var errServerEnded = status.Error(codes.Canceled, "the server ended the call")
 
 func newSandboxCalls() *sandboxCalls {
-	return &sandboxCalls{waiting: map[string]map[string]chan *sandboxAnswer{}}
+	return &sandboxCalls{waiting: map[string]map[string]waitingSandboxCall{}}
 }
 
-// tickets returns the IDs of the calls that wait for the worker workerID.
-func (c *sandboxCalls) tickets(workerID string) []string {
+// tickets returns the IDs of the calls that wait for the worker workerID of
+// the host hostID.
+func (c *sandboxCalls) tickets(workerID, hostID string) []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ids := make([]string, 0, len(c.waiting[workerID]))
-	for id := range c.waiting[workerID] {
-		ids = append(ids, id)
+	for id, call := range c.waiting[workerID] {
+		if call.hostID == hostID {
+			ids = append(ids, id)
+		}
 	}
 	return ids
 }
 
-// await holds the call callID for workerID until the worker takes it, ctx
-// ends, or wait passed, and returns the answer of the worker.
-func (c *sandboxCalls) await(ctx context.Context, workerID, callID string, wait time.Duration) (*sandboxAnswer, error) {
+// await holds call until its worker takes it, ctx ends, or wait passed, and
+// returns the answer of the worker.
+func (c *sandboxCalls) await(ctx context.Context, call *coordinatorv1.SandboxCall, wait time.Duration) (*sandboxAnswer, error) {
+	workerID, callID := call.GetWorkerId(), call.GetId()
 	taken := make(chan *sandboxAnswer, 1)
 	c.mu.Lock()
 	calls := c.waiting[workerID]
 	if calls == nil {
-		calls = map[string]chan *sandboxAnswer{}
+		calls = map[string]waitingSandboxCall{}
 		c.waiting[workerID] = calls
 	}
-	if calls[callID] != nil {
+	if _, ok := calls[callID]; ok {
 		c.mu.Unlock()
 		return nil, status.Errorf(codes.AlreadyExists, "the call %s waits for the worker %s already", callID, workerID)
 	}
-	calls[callID] = taken
+	calls[callID] = waitingSandboxCall{hostID: call.GetHostId(), taken: taken}
 	c.mu.Unlock()
 
 	timer := time.NewTimer(wait)
@@ -128,21 +140,21 @@ func (c *sandboxCalls) take(workerID, callID string, answer *sandboxAnswer) bool
 	return true
 }
 
-// remove removes the waiting call, and returns its channel, or nil when it
-// waits no more.
+// remove removes the waiting call, and returns its channel taken, or nil when
+// it waits no more.
 func (c *sandboxCalls) remove(workerID, callID string) chan *sandboxAnswer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	calls := c.waiting[workerID]
-	taken := calls[callID]
-	if taken == nil {
+	call, ok := calls[callID]
+	if !ok {
 		return nil
 	}
 	delete(calls, callID)
 	if len(calls) == 0 {
 		delete(c.waiting, workerID)
 	}
-	return taken
+	return call.taken
 }
 
 // end ends the call once, with what the handler of the server and that of
@@ -191,12 +203,12 @@ func forward[T any](recv func() (T, error), to chan<- T, ended <-chan struct{}) 
 }
 
 // sandboxTickets is what the answer of a heartbeat asks of the worker: the
-// calls that wait for it, for a worker that reports a sandbox host.
+// calls that wait for it on the sandbox host that it reports, if any.
 func (h *Handler) sandboxTickets(req *coordinatorv1.HeartbeatRequest) []*coordinatorv1.SandboxTicket {
 	if req.SandboxHost == nil {
 		return nil
 	}
-	ids := h.sandboxCalls.tickets(req.WorkerId)
+	ids := h.sandboxCalls.tickets(req.WorkerId, req.SandboxHost.GetId())
 	tickets := make([]*coordinatorv1.SandboxTicket, 0, len(ids))
 	for _, id := range ids {
 		tickets = append(tickets, &coordinatorv1.SandboxTicket{
@@ -217,10 +229,10 @@ func (h *Handler) CallSandbox(stream coordinatorv1.CoordinatorService_CallSandbo
 		return err
 	}
 	call := first.GetCall()
-	if call.GetId() == "" || call.GetWorkerId() == "" {
-		return status.Error(codes.InvalidArgument, "a sandbox call begins with the call, which names itself and its worker")
+	if call.GetId() == "" || call.GetWorkerId() == "" || call.GetHostId() == "" {
+		return status.Error(codes.InvalidArgument, "a sandbox call begins with the call, which names itself, its worker, and the host of the worker")
 	}
-	answer, err := h.sandboxCalls.await(stream.Context(), call.GetWorkerId(), call.GetId(), h.sandboxCallWait)
+	answer, err := h.sandboxCalls.await(stream.Context(), call, h.sandboxCallWait)
 	if err != nil {
 		return err
 	}

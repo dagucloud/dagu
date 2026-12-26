@@ -1123,6 +1123,9 @@ The sandboxes of the hosts of workers:
   names the folder and not the machine: machines that share a data
   directory, as on a shared volume, are one host, and a request goes to a
   connected worker of any of them.
+- A request goes only to a worker of its host, also when a worker of another
+  host has the same ID. The coordinators know a worker by its ID, so of two
+  such workers, the pages show the host of the one that reported last.
 - The page Sandboxes shows the sandboxes of each host apart. Those of the
   server show at once, those of a worker when the worker answers. The page
   says so for a worker that does not take a request within 5 seconds and

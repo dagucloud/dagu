@@ -4823,9 +4823,12 @@ func (*SandboxRequest_Resize) isSandboxRequest_Kind() {}
 func (*SandboxRequest_Signal) isSandboxRequest_Kind() {}
 
 type SandboxCall struct {
-	state         protoimpl.MessageState `protogen:"hybrid.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                             // The same on each coordinator that holds the call
-	WorkerId      string                 `protobuf:"bytes,2,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"` // The worker that answers
+	state    protoimpl.MessageState `protogen:"hybrid.v1"`
+	Id       string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`                             // The same on each coordinator that holds the call
+	WorkerId string                 `protobuf:"bytes,2,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"` // The worker that answers
+	// The ID of the host of the sandboxes. Workers of two hosts can have the
+	// same ID, and only one that reports this host gets the call.
+	HostId        string `protobuf:"bytes,3,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4869,6 +4872,13 @@ func (x *SandboxCall) GetWorkerId() string {
 	return ""
 }
 
+func (x *SandboxCall) GetHostId() string {
+	if x != nil {
+		return x.HostId
+	}
+	return ""
+}
+
 func (x *SandboxCall) SetId(v string) {
 	x.Id = v
 }
@@ -4877,11 +4887,18 @@ func (x *SandboxCall) SetWorkerId(v string) {
 	x.WorkerId = v
 }
 
+func (x *SandboxCall) SetHostId(v string) {
+	x.HostId = v
+}
+
 type SandboxCall_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	Id       string
 	WorkerId string
+	// The ID of the host of the sandboxes. Workers of two hosts can have the
+	// same ID, and only one that reports this host gets the call.
+	HostId string
 }
 
 func (b0 SandboxCall_builder) Build() *SandboxCall {
@@ -4890,6 +4907,7 @@ func (b0 SandboxCall_builder) Build() *SandboxCall {
 	_, _ = b, x
 	x.Id = b.Id
 	x.WorkerId = b.WorkerId
+	x.HostId = b.HostId
 	return m0
 }
 
@@ -19906,10 +19924,11 @@ const file_proto_coordinator_v1_coordinator_proto_rawDesc = "" +
 	"\x05input\x18\x04 \x01(\fH\x00R\x05input\x12=\n" +
 	"\x06resize\x18\x05 \x01(\v2#.coordinator.v1.SandboxTerminalSizeH\x00R\x06resize\x127\n" +
 	"\x06signal\x18\x06 \x01(\x0e2\x1d.coordinator.v1.SandboxSignalH\x00R\x06signalB\x06\n" +
-	"\x04kind\":\n" +
+	"\x04kind\"S\n" +
 	"\vSandboxCall\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
-	"\tworker_id\x18\x02 \x01(\tR\bworkerId\"\xcb\x01\n" +
+	"\tworker_id\x18\x02 \x01(\tR\bworkerId\x12\x17\n" +
+	"\ahost_id\x18\x03 \x01(\tR\x06hostId\"\xcb\x01\n" +
 	"\rSandboxAction\x12>\n" +
 	"\toperation\x18\x01 \x01(\x0e2 .coordinator.v1.SandboxOperationR\toperation\x12>\n" +
 	"\tnamespace\x18\x02 \x01(\v2 .coordinator.v1.SandboxNamespaceR\tnamespace\x12\x12\n" +

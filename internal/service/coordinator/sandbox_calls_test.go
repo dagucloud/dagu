@@ -62,25 +62,26 @@ func newSandboxCluster(t *testing.T, n int, wait time.Duration) *sandboxCluster 
 	return c
 }
 
-// heartbeat sends the heartbeat of the worker worker-1, with a sandbox host
-// when sandboxes is set, to the coordinator i, and returns the calls that
+// heartbeat sends the heartbeat of the worker worker-1, with the sandbox
+// host host unless it is empty, to the coordinator i, and returns the calls that
 // its answer hands the worker.
-func (c *sandboxCluster) heartbeat(t *testing.T, i int, sandboxes bool) []*coordinatorv1.SandboxTicket {
+func (c *sandboxCluster) heartbeat(t *testing.T, i int, host string) []*coordinatorv1.SandboxTicket {
 	t.Helper()
 	req := &coordinatorv1.HeartbeatRequest{WorkerId: "worker-1"}
-	if sandboxes {
-		req.SandboxHost = &coordinatorv1.SandboxHost{Id: "host-1", Name: "worker-1", Ready: true}
+	if host != "" {
+		req.SandboxHost = &coordinatorv1.SandboxHost{Id: host, Name: "worker-1", Ready: true}
 	}
 	resp, err := c.handlers[i].Heartbeat(t.Context(), req)
 	require.NoError(t, err)
 	return resp.SandboxCalls
 }
 
-// call makes the call call-1 of the server to worker-1 in the background.
+// call makes the call call-1 of the server to worker-1 of host-1 in the
+// background.
 func (c *sandboxCluster) call(ctx context.Context) <-chan sandboxCallResult {
 	result := make(chan sandboxCallResult, 1)
 	go func() {
-		stream, err := c.server.CallSandbox(ctx, &coordinatorv1.SandboxCall{Id: "call-1", WorkerId: "worker-1"})
+		stream, err := c.server.CallSandbox(ctx, &coordinatorv1.SandboxCall{Id: "call-1", WorkerId: "worker-1", HostId: "host-1"})
 		result <- sandboxCallResult{stream: stream, err: err}
 	}()
 	return result
@@ -97,7 +98,7 @@ func (c *sandboxCluster) answer(ctx context.Context, t *testing.T, i int) coordi
 	t.Helper()
 	var tickets []*coordinatorv1.SandboxTicket
 	require.Eventually(t, func() bool {
-		tickets = c.heartbeat(t, i, true)
+		tickets = c.heartbeat(t, i, "host-1")
 		return len(tickets) > 0
 	}, 5*time.Second, 10*time.Millisecond)
 	require.Len(t, tickets, 1)
@@ -142,12 +143,13 @@ func TestSandboxCallRelays(t *testing.T) {
 	_, err = server.Recv()
 	assert.ErrorIs(t, err, io.EOF)
 
-	assert.Eventually(t, func() bool { return len(c.heartbeat(t, 0, true)) == 0 }, 5*time.Second, 10*time.Millisecond)
+	assert.Eventually(t, func() bool { return len(c.heartbeat(t, 0, "host-1")) == 0 }, 5*time.Second, 10*time.Millisecond)
 }
 
 // A call that the worker did not take in time fails with
 // ErrSandboxCallNotTaken, and waits on no coordinator after. A heartbeat
-// without a sandbox host, of a worker that manages none, hands no call.
+// without a sandbox host, of a worker that manages none, hands no call, nor
+// does one of a worker of the same ID on another host.
 func TestSandboxCallNotTaken(t *testing.T) {
 	t.Parallel()
 	c := newSandboxCluster(t, 2, 300*time.Millisecond)
@@ -155,14 +157,14 @@ func TestSandboxCallNotTaken(t *testing.T) {
 
 	result := c.call(ctx)
 	for range 5 {
-		assert.Empty(t, c.heartbeat(t, 0, false))
-		assert.Empty(t, c.heartbeat(t, 1, false))
+		assert.Empty(t, c.heartbeat(t, 0, ""))
+		assert.Empty(t, c.heartbeat(t, 1, "host-2"))
 		time.Sleep(20 * time.Millisecond)
 	}
 	called := <-result
 	require.ErrorIs(t, called.err, coordinator.ErrSandboxCallNotTaken)
-	assert.Empty(t, c.heartbeat(t, 0, true))
-	assert.Empty(t, c.heartbeat(t, 1, true))
+	assert.Empty(t, c.heartbeat(t, 0, "host-1"))
+	assert.Empty(t, c.heartbeat(t, 1, "host-1"))
 }
 
 // The end of either side ends the call for the other.
@@ -203,7 +205,7 @@ func TestSandboxAnswerWithoutCall(t *testing.T) {
 	t.Parallel()
 	c := newSandboxCluster(t, 1, coordinator.SandboxCallWait)
 	ctx := guardedContext(t)
-	c.heartbeat(t, 0, true)
+	c.heartbeat(t, 0, "host-1")
 
 	stream, err := c.worker.AnswerSandboxTo(ctx, &coordinatorv1.SandboxTicket{CallId: "call-1", OwnerCoordinatorId: "coord-0"})
 	require.NoError(t, err)
@@ -225,7 +227,7 @@ func TestSandboxCallOlderCoordinators(t *testing.T) {
 	client := coordinator.New(&mockServiceMonitor{members: members}, coordinator.DefaultConfig())
 	t.Cleanup(func() { _ = client.Cleanup(context.Background()) })
 
-	_, err := client.CallSandbox(guardedContext(t), &coordinatorv1.SandboxCall{Id: "call-1", WorkerId: "worker-1"})
+	_, err := client.CallSandbox(guardedContext(t), &coordinatorv1.SandboxCall{Id: "call-1", WorkerId: "worker-1", HostId: "host-1"})
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, coordinator.ErrSandboxCallNotTaken))
 	assert.ErrorContains(t, err, "upgrade them")

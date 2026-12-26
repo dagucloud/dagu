@@ -621,6 +621,9 @@ enum SandboxSignal {
 message SandboxCall {
   string id = 1;         // The same on each coordinator that holds the call
   string worker_id = 2;  // The worker that answers
+  // The ID of the host of the sandboxes. Workers of two hosts can have the
+  // same ID, and only one that reports this host gets the call.
+  string host_id = 3;
 }
 
 // SandboxAction is what the server asks of the sandboxes of a worker.

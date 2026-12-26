@@ -92,7 +92,7 @@ func (w workerSandboxes) host(ctx context.Context, id string) (*workerSandboxHos
 	}
 	switch {
 	case picked != nil:
-		return &workerSandboxHost{coordinator: w.coordinator, worker: picked.GetWorkerId()}, nil
+		return &workerSandboxHost{coordinator: w.coordinator, id: id, worker: picked.GetWorkerId()}, nil
 	case err != nil:
 		// A coordinator that did not list its workers may hold one of the
 		// host.
@@ -135,7 +135,9 @@ func workerConnected(worker *coordinatorv1.WorkerInfo) bool {
 // worker, which each call reaches through the worker.
 type workerSandboxHost struct {
 	coordinator coordinator.Client
-	worker      string
+	// id is the ID of the folder, and worker the worker of the host that
+	// answers.
+	id, worker string
 }
 
 var (
@@ -292,7 +294,7 @@ func (h *workerSandboxHost) ask(ctx context.Context, action *coordinatorv1.Sandb
 // call makes a call to the worker, and sends it action once the worker took
 // the call. Before the action, the worker does nothing.
 func (h *workerSandboxHost) call(ctx context.Context, action *coordinatorv1.SandboxAction) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
-	stream, err := h.coordinator.CallSandbox(ctx, &coordinatorv1.SandboxCall{Id: uuid.NewString(), WorkerId: h.worker})
+	stream, err := h.coordinator.CallSandbox(ctx, &coordinatorv1.SandboxCall{Id: uuid.NewString(), WorkerId: h.worker, HostId: h.id})
 	switch {
 	case err == nil:
 	case errors.Is(err, coordinator.ErrSandboxCallNotTaken):
