@@ -25434,6 +25434,7 @@ components:
     SandboxHostSettingValues:
       type: object
       description: "The settings that the UI sets on a host, each in the unit in which SandboxHostSettings gives it. One that is absent returns to its built-in default"
+      additionalProperties: false
       properties:
         maxMemory:
           type: integer

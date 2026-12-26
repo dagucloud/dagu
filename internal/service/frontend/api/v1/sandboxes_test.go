@@ -749,6 +749,8 @@ func TestSandboxes_Settings(t *testing.T) {
 	assert.Contains(t, put(admin, "", api.SandboxHostSettingValues{MaxCpus: new(int64(1 << 40))}, http.StatusBadRequest), "sandbox.max_cpus")
 	assert.Contains(t, put(admin, "", api.SandboxHostSettingValues{KeepUnused: new(int64(-1))}, http.StatusBadRequest),
 		"sandbox.keep_unused must be 0, for never, or more, got -1 seconds")
+	// A misspelled setting returns no other to its default.
+	server.Client().Put("/api/v1/sandboxes/settings", map[string]int{"maxCpu": 4}).WithBearerToken(admin).ExpectStatus(http.StatusBadRequest).Send(t)
 	assert.Empty(t, host.sets)
 
 	saved := api.SandboxHostSettingValues{MaxCpus: new(int64(4)), KeepUnused: &fortnight, DefaultImage: new("python:3.13")}

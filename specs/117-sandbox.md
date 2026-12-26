@@ -1422,7 +1422,8 @@ belong to a host: its limits, the defaults of a new sandbox, and
   only as far as the limits allow. For a limit, it also gives what the
   sandboxes use now and what the host has. `PUT /sandboxes/settings` sets
   what the UI sets, all at once: a setting that the request leaves out
-  returns to its default.
+  returns to its default. It refuses a field that it does not know, so that
+  a misspelled setting returns no other to its default.
 
 ## Errors
 
