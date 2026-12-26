@@ -197,8 +197,10 @@ that the other agents do not need:
 - **Access tokens may change.** They often expire while a person thinks, so a
   new one does not break the chat. Who may open a session is for the agent to
   decide.
-- **Stopping takes a moment.** Dagu lets the agent end its own work before it
-  ends the agent. An agent that is killed outright can leave a command that it
+- **Dagu asks the agent to stop before it ends it.** The agent gets the
+  workflow's cleanup time, five seconds unless the author sets another, to end
+  its own work. This holds for a stop by a person and for a turn that exceeds
+  its time limit. An agent that is ended at once can leave a command that it
   started running.
 - **A session can get lost.** The agent decides how long it keeps one. When it
   is gone, the messages stay readable, and the person can start over. Dagu does
