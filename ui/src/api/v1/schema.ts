@@ -1045,6 +1045,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dags/{fileName}/sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the sign-ins that a run of a DAG lacks
+         * @description Names each agent CLI that a sandboxed step of a run of the DAG on the host of the server runs without a model connection, a credential of its own, or a sign-in (Spec 117, "UI and REST API"). It names none where Dagu cannot tell, as for a run on a worker. The response of GET /dags/{fileName} tells in sandboxSignIns whether it can name one.
+         */
+        get: operations["getDAGSignIns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dags/{fileName}/suspend": {
         parameters: {
             query?: never;
@@ -10080,6 +10100,22 @@ export interface components {
             /** @description Whether the CLI has a sign-in for the namespace on the host */
             signedIn: boolean;
         };
+        /** @description The sign-ins of agent CLIs that a run of a DAG on the host of the server lacks */
+        DAGSignIns: {
+            /** @description Name of the host of the server, where the run goes */
+            host: string;
+            /** @description Each agent CLI that a sandboxed step of the run runs without a model connection, a credential of its own, or a sign-in, once, in the order of the steps */
+            missing: components["schemas"]["MissingSignIn"][];
+        };
+        /** @description An agent CLI that a sandboxed step of a run runs without a model connection, a credential of its own, or a sign-in */
+        MissingSignIn: {
+            /** @description Name of the agent CLI, as the provider of a step names it */
+            cli: string;
+            /** @description Name of the first step that runs it so */
+            step: string;
+            /** @description Whether a model connection of that step itself, in place of the sign-in, serves the CLI: only the first attempt of the step runs it so, and no fallback */
+            connection: boolean;
+        };
         SandboxesResponse: {
             sandboxes: components["schemas"]["Sandbox"][];
         };
@@ -16416,6 +16452,8 @@ export interface operations {
                         /** @description The DAG specification in YAML format */
                         spec?: string;
                         editorHints?: components["schemas"]["DAGEditorHints"];
+                        /** @description Whether GET /dags/{fileName}/sign-ins can name an agent CLI: a run of the DAG goes to the host of the server and has a sandboxed step that runs an agent CLI on its sign-in as far as the definition tells */
+                        sandboxSignIns?: boolean;
                     };
                 };
             };
@@ -17857,6 +17895,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Generic error response */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDAGSignIns: {
+        parameters: {
+            query?: {
+                /** @description name of the remote node */
+                remoteNode?: components["parameters"]["RemoteNode"];
+                /** @description Name of the namespace the request addresses, matched without regard to case. Omitted means the default namespace. Read only while namespaces are on. A namespace the caller cannot see answers 404, as a missing one does. */
+                namespace?: components["parameters"]["NamespaceSelector"];
+                /** @description With true, the request addresses the library DAG of the name and the runs of library DAGs in the namespace, apart from the namespace's own DAGs and their runs. Read only while namespaces are on, when a value that is not a boolean answers 400. Typed as a string so that it is ignored while namespaces are off. */
+                library?: components["parameters"]["LibrarySelector"];
+            };
+            header?: never;
+            path: {
+                /** @description the name of the DAG file */
+                fileName: components["parameters"]["DAGFileName"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DAGSignIns"];
                 };
             };
             /** @description Generic error response */

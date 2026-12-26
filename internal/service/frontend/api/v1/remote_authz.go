@@ -107,6 +107,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"SearchDAGs":                      remoteNodeAccessRead,
 	"GetAllDAGTags":                   remoteNodeAccessRead,
 	"GetDAGDetails":                   remoteNodeAccessRead,
+	"GetDAGSignIns":                   remoteNodeAccessRead,
 	"GetDAGMissedSlots":               remoteNodeAccessRead,
 	"GetDAGDAGRunHistory":             remoteNodeAccessRead,
 	"GetDAGRunHistorySamples":         remoteNodeAccessRead,

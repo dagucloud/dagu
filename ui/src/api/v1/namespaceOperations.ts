@@ -165,6 +165,7 @@ const operations = [
   'DELETE /dags/{fileName}/settings',
   'GET /dags/{fileName}/settings',
   'PUT /dags/{fileName}/settings',
+  'GET /dags/{fileName}/sign-ins',
   'GET /dags/{fileName}/slot-preview',
   'GET /dags/{fileName}/slots',
   'GET /dags/{fileName}/spec',

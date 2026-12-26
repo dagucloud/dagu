@@ -1873,6 +1873,10 @@ paths:
                     description: "The DAG specification in YAML format"
                   editorHints:
                     $ref: "#/components/schemas/DAGEditorHints"
+                  sandboxSignIns:
+                    type: boolean
+                    x-go-type-skip-optional-pointer: true
+                    description: "Whether GET /dags/{fileName}/sign-ins can name an agent CLI: a run of the DAG goes to the host of the server and has a sandboxed step that runs an agent CLI on its sign-in as far as the definition tells"
                 required:
                   - latestDAGRun
                   - suspended
@@ -3216,6 +3220,32 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dags/{fileName}/sign-ins:
+    get:
+      summary: "List the sign-ins that a run of a DAG lacks"
+      description: "Names each agent CLI that a sandboxed step of a run of the DAG on the host of the server runs without a model connection, a credential of its own, or a sign-in (Spec 117, \"UI and REST API\"). It names none where Dagu cannot tell, as for a run on a worker. The response of GET /dags/{fileName} tells in sandboxSignIns whether it can name one."
+      operationId: "getDAGSignIns"
+      tags:
+        - "dags"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
+        - $ref: "#/components/parameters/DAGFileName"
+      responses:
+        "200":
+          description: "A successful response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DAGSignIns"
         default:
           description: "Generic error response"
           content:
@@ -24843,6 +24873,40 @@ components:
       required:
         - cli
         - signedIn
+
+    DAGSignIns:
+      type: object
+      description: "The sign-ins of agent CLIs that a run of a DAG on the host of the server lacks"
+      properties:
+        host:
+          type: string
+          description: "Name of the host of the server, where the run goes"
+        missing:
+          type: array
+          description: "Each agent CLI that a sandboxed step of the run runs without a model connection, a credential of its own, or a sign-in, once, in the order of the steps"
+          items:
+            $ref: "#/components/schemas/MissingSignIn"
+      required:
+        - host
+        - missing
+
+    MissingSignIn:
+      type: object
+      description: "An agent CLI that a sandboxed step of a run runs without a model connection, a credential of its own, or a sign-in"
+      properties:
+        cli:
+          type: string
+          description: "Name of the agent CLI, as the provider of a step names it"
+        step:
+          type: string
+          description: "Name of the first step that runs it so"
+        connection:
+          type: boolean
+          description: "Whether a model connection of that step itself, in place of the sign-in, serves the CLI: only the first attempt of the step runs it so, and no fallback"
+      required:
+        - cli
+        - step
+        - connection
 
     SandboxesResponse:
       type: object
