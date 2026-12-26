@@ -925,6 +925,12 @@ export const baseChinese = {
     '在此工作流覆盖存在期间，继承的规则不会被使用。请添加频道或重置以继承。',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     '内联预览已截断。使用复制或下载获取完整文件。',
+  '{count} changed files': '{count} 个已更改的文件',
+  'New file': '新文件',
+  'Deleted file': '已删除的文件',
+  'Renamed file': '已重命名的文件',
+  'Copied file': '已复制的文件',
+  'Binary file': '二进制文件',
   'Inputs:': '输入：',
   'Inspect step': '检查步骤',
   'Interactive shell connection to local server as':
