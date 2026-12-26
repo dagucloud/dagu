@@ -110,7 +110,7 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 	var content strings.Builder
 	var finishReason string
 	var toolCalls []llm.ToolCall
-	toolCallIdx := 0
+	var callIDs map[string]string
 
 	if len(resp.Candidates) > 0 {
 		candidate := resp.Candidates[0]
@@ -126,16 +126,22 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 					args = map[string]json.RawMessage{}
 				}
 				argsJSON, _ := json.Marshal(args)
-				// Gemini doesn't provide tool call IDs, so we generate one
+				// Keep local IDs stable even when only some calls have a provider ID.
+				id := fmt.Sprintf("call_%d", len(toolCalls))
+				if p.FunctionCall.ID != "" {
+					if callIDs == nil {
+						callIDs = make(map[string]string)
+					}
+					callIDs[id] = p.FunctionCall.ID
+				}
 				toolCalls = append(toolCalls, llm.ToolCall{
-					ID:   fmt.Sprintf("call_%d", toolCallIdx),
+					ID:   id,
 					Type: "function",
 					Function: llm.ToolCallFunction{
 						Name:      p.FunctionCall.Name,
 						Arguments: string(argsJSON),
 					},
 				})
-				toolCallIdx++
 			}
 		}
 	}
@@ -153,7 +159,11 @@ func (p *Provider) Chat(ctx context.Context, req *llm.ChatRequest) (*llm.ChatRes
 		ToolCalls:    toolCalls,
 	}
 	if len(resp.Candidates) > 0 && len(resp.Candidates[0].Content.Parts) > 0 {
-		result.ProviderState = &llm.ProviderState{Provider: llm.ProviderGemini, Data: raw.Candidates[0].Content.Parts}
+		result.ProviderState = &llm.ProviderState{
+			Provider:    llm.ProviderGemini,
+			Data:        raw.Candidates[0].Content.Parts,
+			ToolCallIDs: callIDs,
+		}
 	}
 	return result, nil
 }
@@ -233,6 +243,7 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 	// callNames maps tool call IDs to function names; a function response
 	// must name the function it answers.
 	callNames := make(map[string]string)
+	var callIDs map[string]string
 
 	for i, m := range reqMessages {
 		switch m.Role {
@@ -256,12 +267,15 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 			})
 
 		case llm.RoleAssistant:
+			// Local IDs start at call_0 again on every turn.
+			callIDs = nil
 			for _, tc := range m.ToolCalls {
 				callNames[tc.ID] = tc.Function.Name
 			}
 			if state := m.ProviderState; state != nil && state.Provider == llm.ProviderGemini {
 				// The turn goes back as received, keeping its thought
 				// signatures.
+				callIDs = state.ToolCallIDs
 				contents = append(contents, content{Role: "model", rawParts: state.Data})
 				continue
 			}
@@ -315,7 +329,11 @@ func (p *Provider) processMessages(reqMessages []llm.Message) (*systemInstructio
 			if name == "" {
 				name = callNames[m.ToolCallID]
 			}
-			responsePart := part{FunctionResponse: &functionResponsePart{Name: name, Response: response}}
+			responsePart := part{FunctionResponse: &functionResponsePart{
+				ID:       callIDs[m.ToolCallID],
+				Name:     name,
+				Response: response,
+			}}
 			// Responses to the calls of one turn share a single content.
 			if i > 0 && reqMessages[i-1].Role == llm.RoleTool {
 				last := &contents[len(contents)-1]
@@ -624,11 +642,13 @@ type inlineData struct {
 
 // Function calling types
 type functionCallPart struct {
+	ID   string                     `json:"id,omitempty"`
 	Name string                     `json:"name"`
 	Args map[string]json.RawMessage `json:"args"`
 }
 
 type functionResponsePart struct {
+	ID       string `json:"id,omitempty"`
 	Name     string `json:"name"`
 	Response any    `json:"response"`
 }
