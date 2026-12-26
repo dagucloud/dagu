@@ -331,7 +331,15 @@ use one directory at the same time affect each other as they do on the host.
   them to a file of the sandbox that `/etc/gitconfig` includes at its top, before
   each command. So they rank below every other configuration, the repository, the
   image, and the step can set others, and `git config --system` works as without
-  them. Git has read includes since 1.7.10, so every image gets them.
+  them. If init cannot change `/etc/gitconfig`, as when it is a symbolic link,
+  the command runs, and the log says why. Git has read includes since 1.7.10,
+  and git from the packages of a distribution reads `/etc/gitconfig`, so it gets
+  them. Other git reads `/etc/gitconfig` only when built for it: git built from
+  source into `/usr/local` reads `/usr/local/etc/gitconfig`, and gets none.
+  Dagu does not know which git a command runs, so the log cannot say so; the
+  image or the step sets them for such git. No variable ranks them right for
+  every git: `GIT_CONFIG_SYSTEM` replaces `/etc/gitconfig` and needs git 2.32,
+  and `GIT_CONFIG_COUNT` ranks above the repository.
 - **Worktrees.** The `.git` of a linked worktree is a file that names a folder in the
   main repository. Without that repository, git does not work, and worktrees are
   how several agents work on one project at once. So the sandbox also sees the
@@ -348,11 +356,11 @@ there must name the `.git` file of the working directory. Dagu takes `<repositor
 alone, and never follows the file `commondir` beside it. An agent can write the
 file `gitdir` too when it lies in a folder that Dagu shared: with the working
 directory `~/worktrees/x`, both files would give the next step the home folder.
-So that file counts only if each shared folder that holds it holds the repository
-too: the innermost such folder of each is the same. A sandbox that could write
-the file then had the repository already. If the two do not agree, nothing more
-is shared, and the step's log says why. A submodule has no such file, and is not
-shared.
+So that file counts only if each shared folder that holds it, where its links
+lead, holds the repository too: the innermost such folder of each is the same. A
+sandbox that could write the file then had the repository already. If the two do
+not agree, nothing more is shared, and the step's log says why. A submodule has
+no such file, and is not shared.
 
 A working directory below the top of a repository does not get its `.git`. Git
 would take every file outside the working directory for a deleted one.

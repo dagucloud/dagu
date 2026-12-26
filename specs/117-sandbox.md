@@ -439,7 +439,7 @@ folder that is removed while a command starts is left out for that command.
 #### Git
 
 Each command that Dagu starts in a sandbox, for a step or for a shell of
-`dagu sandbox shell` or of the UI, has the name and email address of git on the
+`dagu sandbox shell` or of the UI, gets the name and email address of git on the
 host: its `user.name` and `user.email`, as git reads them for the user that runs
 Dagu outside a repository, from the configuration of the user and of the system.
 Before the command starts, Dagu writes them to `/.dagu/gitconfig` in the sandbox,
@@ -447,13 +447,21 @@ and makes `/etc/gitconfig` include that file at its top where it does not. So th
 rank below every configuration of git in the sandbox: `/etc/gitconfig`, that of
 the user, that of the repository, and the options of a command. `git config
 --system` reads and writes `/etc/gitconfig` as without them, and lists the
-include, not the values. A value that the host lacks is not there. A command
-whose variables set `GIT_CONFIG_SYSTEM` or `GIT_CONFIG_NOSYSTEM` does not get
-them. Dagu does not change an `/etc/gitconfig` that is a symbolic link or not a
-regular file, nor one that git changes at that time, which holds
-`/etc/gitconfig.lock`: the command then gets the values only if the include is
-there already. If git on the host cannot read its configuration, the command
-runs without them, and its log says why.
+include, not the values. A value that the host lacks is not there.
+
+Only git that reads `/etc/gitconfig` as its system configuration has them, as git
+from the packages of a distribution does. Git built from source into
+`/usr/local`, for one, reads `/usr/local/etc/gitconfig` instead, and does not
+have them. Nor does a command whose variables set `GIT_CONFIG_NOSYSTEM` to true,
+or `GIT_CONFIG_SYSTEM` to another file. Such git gets a name and email address
+from the image or the step alone.
+
+Dagu does not change an `/etc/gitconfig` that is a symbolic link or not a regular
+file, nor one that git changes at that time, which holds `/etc/gitconfig.lock`.
+If Dagu cannot write `/.dagu/gitconfig` or the include, the command runs, and has
+the values only where the two files hold them already. If git on the host cannot
+read its configuration, the command runs without them. In both cases its log
+says why.
 
 If the working directory of the step is a linked worktree, the command also sees
 its repository, such as the folder `.git` of the main worktree, at the path that
@@ -466,8 +474,8 @@ log names it. Dagu shares it only if the repository lists the worktree:
   directory. Either path can be relative, as git writes it, and lead through
   symbolic links of the host.
 - Each folder that Dagu shared with a sandbox before, in any run, and that holds
-  the file `gitdir`, holds the repository too. So no sandbox can have written
-  the file without having had the repository.
+  the file `gitdir`, where its symbolic links lead, holds the repository too. So
+  no sandbox can have written the file without having had the repository.
 
 Dagu follows the paths under the rule of symbolic links of [Files](#files). It takes
 the repository from the path in `.git` alone, and never follows the file
@@ -1031,7 +1039,8 @@ These fail the step before its command runs. The error gives the reason:
 - the `setup` of the sandbox fails, as [Setup](#setup) says
 
 If the repository of a worktree is not shared, or git on the host cannot read the
-name and email address, the step runs, and its log says why, as [Git](#git) says.
+name and email address, or Dagu cannot write them in the sandbox, the step runs,
+and its log says why, as [Git](#git) says.
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
@@ -1133,8 +1142,8 @@ sandbox: { name: dev }
 steps:
   - id: trees
     run: |
-      git worktree add -b fix-a .worktrees/fix-a
-      git worktree add -b fix-b .worktrees/fix-b
+      test -d .worktrees/fix-a || git worktree add -b fix-a .worktrees/fix-a
+      test -d .worktrees/fix-b || git worktree add -b fix-b .worktrees/fix-b
   - id: fix_a
     depends: trees
     working_dir: .worktrees/fix-a
@@ -1203,10 +1212,11 @@ Cases for conformance tests:
 | Two runs use a sandbox without a name with `setup` | The script runs in each |
 | `setup: ""` | `dagu validate` fails, and says to remove the key |
 | The host's git has a name and email address; a step commits, then with a name that `git config --system` sets, then with one of the repository | Each commit has the host's values, but those that a configuration above them sets; `git config --system` reads its own name and no email address |
-| The step sets `GIT_CONFIG_SYSTEM` | `git config` gets no value of the host |
+| The step sets `GIT_CONFIG_SYSTEM` to another file | `git config` gets no value of the host |
 | Two steps commit at once, each in a worktree that `git.worktree.add` made | Both succeed; each log names the repository |
 | A step writes `.git` to name a folder of the host; the next step runs there | The folder is not visible, and the log says why |
 | A step writes `.git` and `gitdir` in `<folder>/worktrees/<id>`; the next step runs there | `<folder>` is not visible, and the log says why |
+| A step makes `/etc/gitconfig` a symbolic link; the next step runs | It succeeds, and its log says why commits can lack the host's values |
 | A command exits with 3 | The step fails with exit code 3 |
 | `dagu sandbox rm` of a sandbox in use | Fails, and the step goes on |
 | Dagu runs in a container | The step fails and says why, and its command left no trace |
