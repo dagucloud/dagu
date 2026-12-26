@@ -71,8 +71,8 @@ const NO_SUBSCRIPTION = () => () => {};
 /**
  * The network of the sandbox of the step stepName of the document that
  * editor has open, read again when the document or its DAG changes, as by
- * an undo or a save; null without an editor. A step is found by its name, as the
- * canvas finds the step of a run.
+ * an undo or a save; null without an editor, and until its text loads. A
+ * step is found by its name, as the canvas finds the step of a run.
  */
 export function useStepNetwork(
   editor: NetworkEditor | null,
@@ -90,7 +90,7 @@ export function useStepNetwork(
   const { schema } = useSchema();
   const builtins = useMemo(() => readBuiltinNames(schema ?? {}), [schema]);
   return useMemo<StepNetwork | null>(() => {
-    if (!editor) return null;
+    if (!editor || shown === '') return null;
     return {
       places: placesOf(shown, details, stepName, builtins),
       unsaved,

@@ -398,6 +398,17 @@ steps:
     expect(screen.getAllByRole('button', { name: /^Allow/ })).toHaveLength(1);
   });
 
+  it('offers and explains nothing until the text of the editor loads', () => {
+    const doc = fakeEditor('');
+    renderWithEditor(REFUSED, doc.editor);
+    expect(screen.queryByText(/does not describe/)).toBeNull();
+
+    doc.set('steps:\n  - name: fix\n    sandbox: true\n    run: npm test\n');
+    expect(
+      screen.getByRole('button', { name: 'Allow api.example.com' })
+    ).toBeVisible();
+  });
+
   it('offers no entry without an editor, or where the YAML does not describe the sandbox', () => {
     renderWithEditor(REFUSED, null);
     expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull();
