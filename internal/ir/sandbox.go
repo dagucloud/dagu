@@ -11,6 +11,9 @@ type Sandbox struct {
 	// Image is the reference of the OCI image that holds the sandbox's files,
 	// or empty when the description names none.
 	Image string `json:"image,omitempty"`
+	// Setup is the script that installs tools in the sandbox once, as
+	// written, or empty (Spec 117, "Setup").
+	Setup string `json:"setup,omitempty"`
 	// Exclude lists the folders of the working directory that are not shared.
 	Exclude []string `json:"exclude,omitempty"`
 	// Network lists the only destinations that the sandbox reaches. It is nil

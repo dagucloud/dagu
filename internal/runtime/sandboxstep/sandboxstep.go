@@ -87,9 +87,10 @@ type Sandbox struct {
 }
 
 // Open opens the sandbox of the step of ctx, its own or the DAG's, for one
-// attempt of the step. The working directory of the step must exist. log
-// gets the lines of the step's log about the sandbox. An error of a run on a
-// worker names the worker.
+// attempt of the step, and runs its setup unless the sandbox ran it before.
+// The working directory of the step must exist. log gets the lines of the
+// step's log about the sandbox, and the output of the setup. An error of a
+// run on a worker names the worker.
 func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 	defer func() { err = onWorker(runtime.GetDAGContext(ctx), err) }()
 	cfg := config.GetConfig(ctx)
@@ -125,7 +126,7 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 	}
 	img, digest := box.Image()
 	record.Opened(img, digest.String())
-	return &Sandbox{
+	s := &Sandbox{
 		box:       box,
 		folders:   runtime.SandboxFolders(ctx),
 		namespace: ns,
@@ -139,7 +140,13 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 		record:    record,
 		run:       rCtx,
 		refused:   map[string]bool{},
-	}, nil
+	}
+	if sb.Setup != "" {
+		if err := s.setup(ctx, sb.Setup); err != nil {
+			return nil, errors.Join(err, s.Close())
+		}
+	}
+	return s, nil
 }
 
 // Env returns the variables of a command of the step.
@@ -173,12 +180,19 @@ func (s *Sandbox) command(ctx context.Context, access owner.Access, args []strin
 	cmd.Env = s.Env()
 	cmd.Dir = s.dir
 	cmd.Exclude = s.exclude
+	s.watch(cmd)
+	return cmd, nil
+}
+
+// watch has the step's log name the destinations that the sandbox refused
+// cmd, and the limits that it reached while cmd ran, which the details of
+// the step keep too.
+func (s *Sandbox) watch(cmd *guest.Cmd) {
 	cmd.Refused = s.logRefusal
 	cmd.Limited = func(l guest.Limit) {
 		_, _ = fmt.Fprintln(s.log, l.Text)
 		s.record.Limited(l.Kind.String())
 	}
-	return cmd, nil
 }
 
 // SignInCommand returns the command that runs the agent CLI binary in the
