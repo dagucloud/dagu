@@ -167,7 +167,7 @@ func TestLinks(t *testing.T) {
 	dir := tempDir(t)
 	s := openShares(t, filepath.Join(dir, "shares"))
 	home := filepath.Join(dir, "sandbox", "root", ".codex")
-	link := wire.Link{Path: filepath.Join(home, "auth.json"), Target: "/host/signins/default/codex/auth.json"}
+	link := wire.Link{Path: filepath.Join(home, "auth.json"), Target: "/host/sign-ins/default/codex/auth.json"}
 	assertLink := func() {
 		t.Helper()
 		target, err := os.Readlink(link.Path)
@@ -219,7 +219,7 @@ func TestLinkToShare(t *testing.T) {
 	s, host := hiddenShares(t, filepath.Join(root, "shares"))
 	require.NoError(t, os.Mkdir(host("1"), 0o755))
 	require.NoError(t, os.WriteFile(host("1/auth.json"), []byte("old"), 0o600))
-	signIn := filepath.Join(root, "signins", "codex")
+	signIn := filepath.Join(root, "sign-ins", "codex")
 	link := wire.Link{Path: filepath.Join(root, "sandbox", ".codex", "auth.json"), Target: filepath.Join(signIn, "auth.json")}
 
 	v, err := s.enter([]wire.Share{{Name: "1", Path: signIn}}, nil, []wire.Link{link}, "", nil, func() error {

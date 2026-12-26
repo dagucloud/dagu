@@ -80,8 +80,9 @@ func SignIns(host Host, ns Namespace) ([]SignIn, error) {
 }
 
 // SignOut deletes the folder of the sign-in of the agent CLI cli for ns on
-// host. It returns ErrNotFound when the folder that it deleted held no
-// sign-in. A command of the CLI that runs meanwhile can fail.
+// host, and the folders of its pending sign-ins, which then keep nothing.
+// It returns ErrNotFound when the folder of the sign-in held none. A
+// command of the CLI that runs meanwhile can fail.
 func SignOut(ctx context.Context, host Host, ns Namespace, cli string) error {
 	in, err := signInOf(cli)
 	if err != nil {
@@ -95,7 +96,85 @@ func SignOut(ctx context.Context, host Host, ns Namespace, cli string) error {
 	if err != nil {
 		return err
 	}
+	// A sign-in that a crash cut off left its folder there.
+	if _, err := removeSignIns(ctx, host, dir+pendingSuffix, nil); err != nil {
+		return err
+	}
 	return foundIf(signedIn)
+}
+
+// pendingSuffix ends the name of the folder of the pending sign-ins of a
+// CLI, beside the folder of its sign-in.
+const pendingSuffix = ".pending"
+
+// PendingSignIn is a sign-in of an agent CLI for a namespace on a host that
+// a person makes now. The CLI writes its credential in an empty folder of
+// its own, so that the sign-in of the namespace stays as it was until End,
+// and a CLI that logs out before it signs in finds nothing to log out.
+type PendingSignIn struct {
+	// Dir is the folder in which the CLI writes its credential.
+	Dir   string
+	host  Host
+	ns    Namespace
+	cli   string
+	files []string
+}
+
+// StartSignIn makes the folder of a sign-in of the agent CLI cli for ns on
+// host that a person makes now. Only the user of Dagu can open it.
+func StartSignIn(host Host, ns Namespace, cli string) (*PendingSignIn, error) {
+	in, err := signInOf(cli)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := signInPath(host, ns, cli)
+	if err != nil {
+		return nil, err
+	}
+	parent := dir + pendingSuffix
+	if err := os.MkdirAll(parent, dirMode); err != nil {
+		return nil, fmt.Errorf("make the folder of a sign-in of %s: %w", cli, err)
+	}
+	// MkdirTemp makes a folder that only the user of Dagu can open.
+	pending, err := os.MkdirTemp(parent, "")
+	if err != nil {
+		return nil, fmt.Errorf("make the folder of a sign-in of %s: %w", cli, err)
+	}
+	return &PendingSignIn{Dir: pending, host: host, ns: ns, cli: cli, files: in.Files}, nil
+}
+
+// End puts the credential that the CLI wrote in Dir in place of the
+// sign-in of the namespace, when Dir holds each file of it, and reports
+// whether it did. It then deletes Dir. The caller ends each program that
+// can write in Dir before.
+func (p *PendingSignIn) End() (bool, error) {
+	signedIn, err := p.keep()
+	if removeErr := sandbox.RemoveAll(p.Dir); removeErr != nil {
+		err = errors.Join(err, fmt.Errorf("remove the folder of a sign-in of %s: %w", p.cli, removeErr))
+	}
+	return signedIn, err
+}
+
+// keep moves the files of the credential from Dir to the folder of the
+// sign-in, when Dir holds each of them, and reports whether it did.
+func (p *PendingSignIn) keep() (bool, error) {
+	held, err := holds(p.Dir, p.files)
+	if err != nil {
+		return false, fmt.Errorf("read the new sign-in of %s: %w", p.cli, err)
+	}
+	if !held {
+		return false, nil
+	}
+	dir, err := SignInDir(p.host, p.ns, p.cli)
+	if err != nil {
+		return false, err
+	}
+	for _, name := range p.files {
+		if err := os.Rename(filepath.Join(p.Dir, name), filepath.Join(dir, name)); err != nil {
+			return false, fmt.Errorf("keep the sign-in of %s: %w", p.cli, err)
+		}
+	}
+	return true, nil
 }
 
 // DeleteSignIns deletes the folders of the agent CLIs for ns on host, with
@@ -149,7 +228,7 @@ func holds(dir string, files []string) (bool, error) {
 	return true, nil
 }
 
-// removeSignIns removes dir, a folder in signins/ of host, when there is
+// removeSignIns removes dir, a folder in sign-ins/ of host, when there is
 // one, and reports whether it held each of files as it was removed. It
 // moves the folder to trash/ first, so that a removal that stops halfway
 // leaves no part of a sign-in in its place, and a sign-in that a CLI writes

@@ -181,8 +181,11 @@ type SignInRequest struct {
 
 // SignInSandbox is a sandbox of its own, from the default image, in which a
 // person signs an agent CLI in for the steps of a namespace on this host
-// (Spec 117, "Agents"). The sign-in reaches the credential as a step does,
-// so that it writes the files that a step reads.
+// (Spec 117, "Agents"). The CLI writes its credential in the folder of a
+// pending sign-in, which Close puts in place of the sign-in of the
+// namespace. So a sign-in that ends without a credential leaves that one as
+// it was, and a CLI that logs out before it signs in, as codex does, can
+// neither remove it nor revoke it.
 type SignInSandbox struct {
 	box *owner.Sandbox
 	// host runs the sandbox, which Close deletes as the end of the run of
@@ -191,16 +194,18 @@ type SignInSandbox struct {
 	ns      owner.Namespace
 	run     ir.DAGRunRef
 	attempt string
-	cli     string
 	args    []string
 	// program runs the CLI: its name in the image, or the path of the
 	// build of build.
 	program string
 	build   *clicache.Held
-	// signIn is how the command reaches the credential, and tools the
-	// folder of build.
-	signIn SignIn
-	tools  []owner.Share
+	// pending is the folder in which the CLI writes its credential, which
+	// the variable folderVar names, and tools the folder of build.
+	pending   *owner.PendingSignIn
+	folderVar string
+	tools     []owner.Share
+	// signedIn tells that Close kept a credential.
+	signedIn bool
 }
 
 // OpenSignIn opens a new sandbox on host for req, and adds the CLI to it, as
@@ -210,13 +215,13 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 	if !ok || c.Sandbox == nil || c.Sandbox.SignIn == nil {
 		return nil, fmt.Errorf("%w: %q", owner.ErrNoSignIn, req.CLI)
 	}
-	dir, err := owner.SignInDir(host, req.Namespace, c.Name)
-	if err != nil {
-		return nil, err
-	}
 	sb := ir.DefaultSandbox()
 	sb.Image = sandbox.DefaultImage
 	login, err := loginFor(ctx, sb.Image)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := owner.StartSignIn(host, req.Namespace, c.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -225,9 +230,12 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 		ns:      req.Namespace,
 		run:     ir.DAGRunRef{Name: signInRun, ID: uuid.NewString()},
 		attempt: "1",
-		cli:     c.Name,
 		args:    c.Sandbox.SignIn.Args,
 		program: c.Harness.Binary,
+		pending: pending,
+		// The CLI writes its credential in the folder of this variable:
+		// the one of the credential alone, or else its own.
+		folderVar: cmp.Or(c.Sandbox.SignIn.Env, c.Sandbox.SignIn.Home),
 	}
 	s.box, err = owner.Open(ctx, host, owner.Request{
 		Namespace: req.Namespace,
@@ -238,16 +246,14 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 		Log:       req.Log,
 	})
 	if err != nil {
-		return nil, errors.Join(err, s.endRun())
+		_, endErr := pending.End()
+		return nil, errors.Join(err, s.endRun(), endErr)
 	}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, s.Close())
 		}
 	}()
-	if s.signIn, err = reach(c.Sandbox.SignIn, dir, s.box.Env()); err != nil {
-		return nil, err
-	}
 	probe, err := s.box.Shell(ctx, nil, nil, s.program)
 	if err != nil {
 		return nil, err
@@ -267,30 +273,35 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 }
 
 // Command returns the command that signs the CLI in, in the home of root.
-// Of the host, it sees the folder of the sign-in, and the build of the CLI
-// that Dagu added. It has the variables of a command of a step without
-// variables of its own, then vars, such as TERM. The caller sets the
-// terminal, the input, and the output.
+// Of the host, it sees the folder of the pending sign-in, and the build of
+// the CLI that Dagu added. It has the variables of a command of a step
+// without variables of its own, the variable that names that folder, then
+// vars, such as TERM. The caller sets the terminal, the input, and the
+// output.
 func (s *SignInSandbox) Command(ctx context.Context, vars []string) (*guest.Cmd, error) {
-	cmd, err := s.box.Command(ctx, owner.Access{Shares: slices.Concat(s.signIn.Shares, s.tools)}, s.program, s.args...)
+	shares := slices.Concat([]owner.Share{{Path: s.pending.Dir}}, s.tools)
+	cmd, err := s.box.Command(ctx, owner.Access{Shares: shares}, s.program, s.args...)
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = slices.Concat(commandEnv(s.box.Env(), nil), s.signIn.Env, vars)
+	cmd.Env = slices.Concat(commandEnv(s.box.Env(), nil), []string{s.folderVar + "=" + s.pending.Dir}, vars)
 	cmd.Dir = signInDir
-	cmd.Links = s.signIn.Links
 	return cmd, nil
 }
 
-// SignedIn reports whether the CLI has a sign-in for the namespace now.
-func (s *SignInSandbox) SignedIn() (bool, error) {
-	return owner.SignedIn(s.host, s.ns, s.cli)
-}
+// SignedIn reports whether Close put a credential that the CLI wrote in
+// place of the sign-in of the namespace.
+func (s *SignInSandbox) SignedIn() bool { return s.signedIn }
 
 // Close ends the use of the sandbox, whose commands that still run are
-// killed, deletes it, and releases the build of the CLI.
+// killed, and deletes it. Then it puts the credential that the CLI wrote,
+// if any, in place of the sign-in of the namespace, and releases the build
+// of the CLI.
 func (s *SignInSandbox) Close() error {
 	err := errors.Join(s.box.Close(), s.endRun())
+	signedIn, endErr := s.pending.End()
+	s.signedIn = signedIn
+	err = errors.Join(err, endErr)
 	if s.build != nil {
 		err = errors.Join(err, s.build.Release())
 	}

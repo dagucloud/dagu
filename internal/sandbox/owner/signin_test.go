@@ -69,6 +69,74 @@ func TestSignIns(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(codex, "auth.json"), []byte("{}"), 0o600))
 	assert.True(t, signedIn(ops)["codex"])
 	require.NoError(t, owner.DeleteSignIns(ctx, host, ops))
-	assert.NoDirExists(t, filepath.Join(host.Dir, "signins", ops.ID))
+	assert.NoDirExists(t, filepath.Join(host.Dir, "sign-ins", ops.ID))
 	require.NoError(t, owner.DeleteSignIns(ctx, host, ops), "a namespace without sign-ins")
+}
+
+// A pending sign-in starts in an empty folder of its own. Its end puts the
+// credential that the CLI wrote there in place of the sign-in of the
+// namespace, and nothing else of what the CLI wrote, such as the lock and
+// the logs of codex. A sign-in that wrote none, or a link, leaves that
+// sign-in as it was. A sign-out meanwhile leaves it nothing to keep. Each
+// end deletes the folder.
+func TestPendingSignIn(t *testing.T) {
+	host := owner.Host{Dir: t.TempDir()}
+	start := func() *owner.PendingSignIn {
+		t.Helper()
+		pending, err := owner.StartSignIn(host, defaultNamespace, "codex")
+		require.NoError(t, err)
+		entries, err := os.ReadDir(pending.Dir)
+		require.NoError(t, err)
+		require.Empty(t, entries)
+		return pending
+	}
+	write := func(pending *owner.PendingSignIn, credential string) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(pending.Dir, "auth.json"), []byte(credential), 0o600))
+	}
+	end := func(pending *owner.PendingSignIn) bool {
+		t.Helper()
+		signedIn, err := pending.End()
+		require.NoError(t, err)
+		assert.NoDirExists(t, pending.Dir)
+		return signedIn
+	}
+	dir := filepath.Join(host.Dir, "sign-ins", "default", "codex")
+	credential := func() string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, "auth.json"))
+		require.NoError(t, err)
+		return string(data)
+	}
+
+	first := start()
+	write(first, "first")
+	require.NoError(t, os.WriteFile(filepath.Join(first.Dir, "auth.json.lock"), nil, 0o600))
+	require.NoError(t, os.Mkdir(filepath.Join(first.Dir, "log"), 0o700))
+	assert.True(t, end(first))
+	assert.Equal(t, "first", credential())
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "auth.json", entries[0].Name())
+
+	assert.False(t, end(start()), "a sign-in cut off before the CLI wrote")
+	link := start()
+	require.NoError(t, os.Symlink("/etc/hosts", filepath.Join(link.Dir, "auth.json")))
+	assert.False(t, end(link), "a link")
+	assert.Equal(t, "first", credential())
+
+	again := start()
+	write(again, "again")
+	assert.True(t, end(again))
+	assert.Equal(t, "again", credential())
+
+	signedOut := start()
+	write(signedOut, "signed out")
+	require.NoError(t, owner.SignOut(context.Background(), host, defaultNamespace, "codex"))
+	assert.False(t, end(signedOut))
+	assert.NoDirExists(t, dir)
+
+	_, err = owner.StartSignIn(host, defaultNamespace, "gemini")
+	require.ErrorIs(t, err, owner.ErrNoSignIn)
 }

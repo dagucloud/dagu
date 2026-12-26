@@ -596,8 +596,12 @@ namespace has it:
 - Dagu checks only that the files of the credential are there. It never reads,
   logs, or sends them.
 - The sign-in of a CLI runs in a sandbox of its own, from the default image, which
-  Dagu deletes when the CLI ends. The CLI finds the folder as the command of a
-  step does, and Dagu adds the build of the CLI to the sandbox as for a step.
+  Dagu deletes when the CLI ends. Dagu adds the build of the CLI to it as for a
+  step. The CLI writes its credential in an empty folder, which the variable of
+  the table names, or `CODEX_HOME` for Codex. Once the sandbox is gone, that
+  credential replaces the one of the namespace. A sign-in that ends without one
+  leaves the credential of the namespace as it was, and the CLI can neither
+  remove it nor revoke it.
 - Deleting a namespace deletes its sign-ins on the host of the server. Those on
   the hosts of workers stay until a person signs the CLI out there.
 
@@ -907,7 +911,7 @@ renews, with its locks.
 | `dagu sandbox stop NAME` | Stops a sandbox and keeps its files. It fails when the sandbox is in use or a step waits for it. If Dagu cannot save the files, the sandbox stops, and the command fails and says why |
 | `dagu sandbox rm NAME` | Deletes a sandbox and its files, sign-ins included. It fails when the sandbox is in use or a step waits for it |
 | `dagu sandbox sign-in [CLI]` | Signs the CLI in for the namespace, as [Agents](#agents) says, and says whether it did. Without a CLI, lists the CLIs that a person can sign in, and whether each is |
-| `dagu sandbox sign-out CLI` | Deletes the credential of the CLI for the namespace. It fails when there was none. A step that runs the CLI meanwhile can fail |
+| `dagu sandbox sign-out CLI` | Deletes the credential of the CLI for the namespace. It fails when there was none. A sign-in of the CLI that runs meanwhile keeps nothing, and a step that runs the CLI meanwhile can fail |
 
 The commands act on the host that they run on, and need the rights of the user that
 runs Dagu there. All but `check` take `--namespace`, like other commands. `ls`,

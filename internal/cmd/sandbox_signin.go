@@ -34,7 +34,9 @@ It opens a sandbox of its own from the default image, adds the CLI as for a step
 and runs the sign-in of the CLI that needs no browser on this host: the CLI shows
 a link to open in a browser anywhere, and then takes the code that the page
 shows, or waits until the code that it shows is entered there. Dagu deletes the
-sandbox once the CLI ends.
+sandbox once the CLI ends, and only then replaces the earlier sign-in with the
+credential that the CLI wrote. A sign-in that ends without one leaves the
+earlier sign-in as it was.
 
 Dagu keeps the credential alone in a folder of this host that only the user of
 Dagu can open, and never reads it. The CLI keeps its settings and sessions in
@@ -72,18 +74,17 @@ func runSandboxSignIn(ctx *Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("sign %s in%s: %w", cli, scope, err)
 	}
-	defer func() { _ = sb.Close() }()
 	err = runShell(func(vars []string) (*guest.Cmd, error) {
 		return sb.Command(ctx, vars)
 	}, os.Stdin, os.Stdout, os.Stderr)
-	if err != nil {
-		return exitStatusOf(ctx, err)
+	// Close keeps the credential that the CLI wrote.
+	if closeErr := sb.Close(); closeErr != nil {
+		return fmt.Errorf("sign %s in%s: %w", cli, scope, errors.Join(err, closeErr))
 	}
-	signedIn, err := sb.SignedIn()
 	switch {
 	case err != nil:
-		return err
-	case !signedIn:
+		return exitStatusOf(ctx, err)
+	case !sb.SignedIn():
 		return fmt.Errorf("%s ended without a sign-in", cli)
 	}
 	_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Signed %s in%s.\n", cli, scope)
@@ -95,7 +96,8 @@ func sandboxSignOutCommand() *cobra.Command {
 		Use:   "sign-out <cli>",
 		Short: "Delete the sign-in of an agent CLI for a namespace on this host",
 		Long: `Delete the credential that the agent CLI keeps for the steps of the namespace on
-this host. A step that runs the CLI meanwhile can fail.`,
+this host. A sign-in of the CLI that runs meanwhile keeps nothing, and a step
+that runs the CLI meanwhile can fail.`,
 		Args: cobra.ExactArgs(1),
 	}, nil, func(ctx *Context, args []string) error {
 		ns, err := signInNamespace(ctx)

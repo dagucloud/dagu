@@ -47,9 +47,11 @@ import (
 //	runs/<run>/                 the sandboxes of a DAG run
 //	    run.lock                held shared by the process of the run
 //	    <settings>/             a sandbox of the run
-//	signins/<namespace>/<cli>/  the credential with which a person signed
+//	sign-ins/<namespace>/<cli>/ the credential with which a person signed
 //	                            the agent CLI cli in for the steps of a
 //	                            namespace, named as in named/, and its locks
+//	    <cli>.pending/<id>/     what the CLI writes while a person signs it
+//	                            in, until Dagu moves the credential to <cli>/
 //	running.lock                held while running/ and waiting/ change
 //	running/<key>               a place among sandbox.max_running, held by
 //	                            the owner of the sandbox whose folder it holds
@@ -87,7 +89,7 @@ const (
 	namedDir      = "named"
 	programsDir   = "programs"
 	runsDir       = "runs"
-	signInsDir    = "signins"
+	signInsDir    = "sign-ins"
 	runsLockFile  = "runs.lock"
 	trashDir      = "trash"
 	runLockFile   = "run.lock"

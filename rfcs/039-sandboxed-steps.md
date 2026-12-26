@@ -494,6 +494,14 @@ with made-up credentials:
 - `claude auth login` shows a link, and takes the code that the page shows.
   `codex login --device-auth` shows a link and a code to enter there within 15
   minutes.
+- The sandbox of a sign-in does not reach the credential as a step does. The CLI
+  writes it in an empty folder, and Dagu moves it into the folder of the
+  namespace once the sandbox is gone. `codex login` logs out before it signs in
+  (`clear_existing_auth_before_login` in `codex-rs/cli/src/login.rs` of
+  `rust-v0.180.0`): through a link, it would remove the link, write its file in
+  the sandbox, and revoke the tokens of the credential that the steps use. So a
+  sign-in that a person abandons leaves the credential of the namespace as it
+  was.
 - Gemini CLI keeps its settings and its credential in one folder, and Dagu knows
   no Linux build of it. A person signs it in with
   `dagu sandbox shell NAME -- gemini` in a named sandbox whose image has it.

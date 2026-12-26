@@ -94,7 +94,7 @@ func TestSandboxSignIn(t *testing.T) {
 // sign-in itself needs an account of the vendor.
 func signIn(t *testing.T, data, ns, cli, name string) {
 	t.Helper()
-	dir := filepath.Join(data, "sandboxes", "signins", ns, cli)
+	dir := filepath.Join(data, "sandboxes", "sign-ins", ns, cli)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(cli+" of the namespace\n"), 0o600))
 }
