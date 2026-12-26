@@ -1,201 +1,54 @@
-# Spec: MCP Change Tool
+# Spec 022: MCP Change Tool
 
-Status: Implemented.
+`dagu_change` is the MCP tool with which an AI client changes the workflows, the Wiki pages and the skills of a
+Dagu server. It can first check a change without writing anything.
 
 ## Scope
 
-This spec defines the `dagu_change` MCP tool-call contract: input fields,
-preview behavior, apply behavior, successful output, resource links, mutation
-effects, and tool-level errors.
+This spec defines, for each kind of change:
 
-This spec does not define the MCP endpoint, authentication, API-key surfaces,
-`dagu://` URI grammar, DAG YAML language semantics, `dagu_read`,
-`dagu_execute`, prompts, subscriptions, Web UI behavior, storage internals,
-workspace selection, or MCP SDK internals.
+- the fields that a client passes, and the fields that it gets back
+- who can make the change
+- what a preview checks, and what an apply does
+- the errors
 
-Related specs:
+Other specs define these neighbouring topics:
 
-- [020: MCP Server](020-mcp-server.md) defines the MCP endpoint,
-  authentication, and `dagu://` resource URI model used by this tool.
-- [021: MCP Read Tool](021-mcp-read-tool.md) defines how clients read the DAG
-  spec resource linked from this tool.
+| Topic | Spec |
+| --- | --- |
+| The MCP endpoint, sign-in, and the format of `dagu://` URIs | [Spec 020](020-mcp-server.md) |
+| `dagu_read`, which reads what this tool changes | [Spec 021](021-mcp-read-tool.md) |
+| `dagu_execute`, which starts, stops and retries runs | [Spec 036](036-mcp-execute-tool.md) |
+| `dagu_sync`, which brings changes into a Git repository | [Spec 115](115-mcp-sync-tool.md) |
+| The YAML of a DAG, and the checks of `dagu validate` | [Spec 002](002-yaml-schema.md) |
+| What a DAG keeps when it gets another name | [Spec 086](086-backfill.md#renamed-dags) |
+| Runtime profiles | [Spec 070](070-runtime-profiles.md) |
+| The format and the path of a Wiki page | [Spec 034](034-wiki-page-format.md) |
+| The files and the rules of a skill | [Spec 096](096-skills.md) |
+| Namespaces, roles and the library | [Spec 102](102-namespaces.md) |
 
 ## Goal
 
-`dagu_change` gives MCP clients one safe way to validate a DAG YAML change
-before writing it. Preview is the default behavior. Apply is explicit and
-writes only after the same validation succeeds.
+An AI agent can edit a workflow for a person, and check the edit before it takes effect. A call writes only when it
+asks for that with `mode: apply`. A DAG with an error is never saved.
 
-## Behavior
+### Example: change a DAG
 
-### Tool Identity
+The DAG `nightly-report` starts each day at 6:00. The agent lets its step try again after a failure.
 
-Rules:
+**1. Preview.** The agent sends the whole new text of the DAG in `spec`:
 
-- The tool name is `dagu_change`.
-- This spec defines DAG YAML upsert and the changes of
-  [Skill Changes](#skill-changes).
-- A preview call must not create, update, delete, start, enqueue, retry, or
-  stop any DAG or DAG run.
-- An apply call may create or update one stored DAG, or change one skill,
-  only when validation succeeds.
-- Audit, metrics, logging, and transport side effects are allowed.
+```json
+{
+  "mode": "preview",
+  "type": "upsert_dag",
+  "name": "nightly-report",
+  "spec": "schedule: \"0 6 * * *\"\nsteps:\n  - id: report\n    run: ./report.sh\n    retry_policy:\n      limit: 3\n      interval_sec: 60\n"
+}
+```
 
-### Input
-
-Tool input is a JSON object. Fields outside this table fail with
-`invalid_tool_input`.
-
-| Field | Type | Required rule | Meaning |
-| --- | --- | --- | --- |
-| `mode` | string | Optional. Defaults to `preview`. | Change execution mode. Supported values are `preview` and `apply`. |
-| `type` | string | Optional. Defaults to `upsert_dag`. | Change type: `upsert_dag`, or a type of [Skill Changes](#skill-changes). |
-| `name` | string | Required. | Target DAG name, or the skill name of a skill change. |
-| `spec` | string | Required for `upsert_dag`. | DAG YAML document to validate and optionally store. |
-| `path` | string | As [Skill Changes](#skill-changes) states. | Path of a file of the skill. |
-| `content` | string | As [Skill Changes](#skill-changes) states. | Whole text of the file the change writes. |
-
-Rules:
-
-- Supported fields, when present and not `null`, must be strings.
-- `null` is treated as absent.
-- `mode`, `type`, and `name` are trimmed of leading and trailing whitespace
-  before validation.
-- `spec` is not trimmed or normalized. It fails only when it is empty or all
-  whitespace.
-- Supported values are case-sensitive.
-- A missing or empty `name` fails with `invalid_tool_input`.
-- A missing or all-whitespace `spec` fails with `invalid_tool_input`.
-- An unsupported `mode` fails with `unsupported_change_mode`.
-- An unsupported `type` fails with `unsupported_change_type`.
-
-### Change Type
-
-`upsert_dag` validates a DAG YAML document for the supplied DAG name.
-
-Rules:
-
-- Validation gives the errors of `dagu validate`
-  ([Spec 002](002-yaml-schema.md)) for the same YAML on the server's
-  configuration, also those that the REST API and the web editor do not
-  refuse: an entrypoint document that defines `name`, an empty document,
-  `steps` that are missing or no sequence, and, with
-  `ai.require_connections`, a model step with no model connection
-  ([Spec 093](093-model-connections.md)).
-- A stored DAG that breaks a rule of
-  [Spec 002](002-yaml-schema.md) "Documents" may be running, so an edit that
-  leaves the breach in place is valid and gets a warning. A breach that the
-  stored DAG does not have is an error.
-- The `name` of an entrypoint document is such a breach when the edit keeps
-  its value. A `name` on a new DAG, a `name` added to a stored DAG, and a
-  changed value are errors. When the stored file is not valid YAML, its `name`
-  is unknown, and any `name` gets the warning.
-- An edit that drops a stored `name` that differs from the DAG's file name is
-  valid and gets a warning: it changes the DAG's name, and the run history,
-  the DAG-scoped state ([Spec 068](068-state.md)), and the default queue stay
-  under the old one.
-- One error of `dagu validate` is not given: a `dag.run` target that is the
-  path of another namespace's DAG file ([Spec 102](102-namespaces.md)), since
-  it would tell the caller which files another namespace has.
-- A validation failure is not a tool-level error.
-- When validation fails, the tool returns a successful MCP tool result with
-  `valid=false`, `applied=false`, and validation errors in the structured
-  output.
-- This spec defines the MCP tool contract. The DAG YAML fields and validation
-  rules are owned by the DAG YAML specs.
-
-### Preview Mode
-
-Rules:
-
-- `mode=preview` validates the supplied DAG YAML and returns the validation
-  result.
-- `mode=preview` must not write the DAG even when validation succeeds.
-- `mode=preview` must not write the DAG when validation fails.
-- `applied` is `false` in preview output.
-- `created` and `updated` are omitted in preview output.
-
-### Apply Mode
-
-Rules:
-
-- `mode=apply` validates the supplied DAG YAML before writing.
-- If validation fails, the call must not write the DAG and returns
-  `valid=false` with `applied=false`.
-- If validation succeeds and no stored DAG exists for `name`, the call creates
-  the DAG and returns `created=true`, `updated=false`, and `applied=true`.
-- If validation succeeds and a stored DAG exists for `name`, the call updates
-  that DAG and returns `created=false`, `updated=true`, and `applied=true`.
-- A successful apply affects only the DAG identified by `name`.
-- A successful apply must not start, enqueue, retry, or stop a DAG run.
-
-### Skill Changes
-
-A skill change changes a skill of the skills directory of
-[Spec 096](096-skills.md) through its HTTP API, with the same role and the
-same rules. An apply of a valid change by a caller below the developer
-role fails with `unauthorized`; a change whose content fails a check gives
-`valid=false` first, as below.
-
-| Type | Required fields | Apply |
-| --- | --- | --- |
-| `upsert_skill` | `name`, `content` | Writes `content` as the `SKILL.md` of the skill, which creates a missing skill. |
-| `upsert_skill_file` | `name`, `path`, `content` | Writes `content` as the file `path` of an existing skill, under `references/`, `assets/`, or `scripts/`. |
-| `delete_skill_file` | `name`, `path` | Deletes the file `path` of a skill, or an entry at `path` that breaks the layout. `SKILL.md` is not deleted alone. |
-| `delete_skill` | `name` | Deletes the skill with every file. |
-
-Rules:
-
-- A skill change takes `mode`, `type`, and the fields of its row. Another
-  field fails with `invalid_tool_input`. `content` is not trimmed, and empty
-  `content` is allowed.
-- `name` is the name of a skill folder: no path separator, no leading dot,
-  and 255 bytes at most. A `path` outside the layout of Spec 096, and
-  `SKILL.md` as the `path` of `upsert_skill_file` or `delete_skill_file`,
-  fail with `invalid_tool_input`.
-- An upsert checks `content` as a write of the HTTP API does: its size, its
-  encoding, for `SKILL.md` the Agent Skills format, and the number and the
-  total size of the files of the skill after the write. A failed check is
-  not a tool-level error: the result has `valid=false` and `applied=false`,
-  and nothing is written.
-- Preview reads the skill and writes nothing. A change of a skill that does
-  not exist, other than `upsert_skill`, fails with `resource_not_found`,
-  and so does a `delete_skill_file` of an entry the skill lacks. A
-  `delete_skill_file` of a folder of the layout fails with
-  `invalid_tool_input`. Preview and apply give these answers alike.
-- Apply writes only while the skill has the version the call read. A
-  change of the skill in between fails with `conflict`.
-
-Structured output has `mode`, `type`, `skillName`, `valid`, `applied`, and
-`references`, as for `upsert_dag`, and these fields:
-
-| Field | Present when | Shape |
-| --- | --- | --- |
-| `path` | The change names a file. | The file path. |
-| `created`, `updated` | An upsert. | Booleans: the file did not exist, or did. |
-| `errors`, `warnings` | An upsert. | Arrays of the issues of `content`. An issue has `severity`, `rule`, and `message` strings, and `file` when one file has it. `errors` is empty when `valid=true`. |
-| `skill` | An apply that writes or deletes a file. | The skill after the change: `hash` string, `valid` boolean, and `errors` and `warnings` arrays of issues. A step refuses a skill that is not valid. |
-
-A skill change returns no resource link, and its error object carries
-`skillName` in place of `dagName` and `dagUri`.
-
-### Output
-
-A successful MCP tool result has one text content item and structured output.
-
-Text content is mode and validation dependent:
-
-| Condition | Text |
-| --- | --- |
-| Validation failed. | `DAG spec is not valid; no changes were applied.` |
-| Preview validation succeeded. | `DAG spec is valid. Re-run with mode=apply to write it.` |
-| Apply validation succeeded and the DAG was written. | `DAG change applied.` |
-
-When the output has `warnings`, the text goes on with a blank line, the line
-`Warnings:`, and one line `- <message>` for each warning, since some clients
-show only the text.
-
-Structured output has this top-level envelope:
+Nothing changes. The result says that the text is valid. It also has the DAG as Dagu understands it in `dag`,
+which is left out here:
 
 ```json
 {
@@ -205,7 +58,6 @@ Structured output has this top-level envelope:
   "valid": true,
   "errors": [],
   "applied": false,
-  "dag": {},
   "dagUri": "dagu://dags/nightly-report/spec",
   "references": [
     "dagu://reference/authoring",
@@ -215,116 +67,435 @@ Structured output has this top-level envelope:
 }
 ```
 
-Required fields:
+**2. Apply.** The agent sends the same call with `"mode": "apply"`. Dagu checks the text again and saves it:
 
-| Field | Required shape |
+```json
+{
+  "mode": "apply",
+  "type": "upsert_dag",
+  "dagName": "nightly-report",
+  "valid": true,
+  "errors": [],
+  "applied": true,
+  "created": false,
+  "updated": true,
+  "dagUri": "dagu://dags/nightly-report/spec",
+  "references": [
+    "dagu://reference/authoring",
+    "dagu://reference/tools",
+    "dagu://reference/notifications"
+  ]
+}
+```
+
+The change is live now. On a server with Git sync, the result also has [`git`](#git-items), with which the agent
+can publish the change.
+
+## Terms
+
+- **MCP**: the Model Context Protocol, through which an AI client, such as Claude Code, calls the tools of a
+  server.
+- **DAG**: a workflow, written in a YAML file. The name of the file without `.yaml` is the name that this tool
+  uses.
+- **Run**: one execution of a DAG.
+- **Skill**: a folder with instructions that AI steps can load. Its main file is `SKILL.md`.
+- **Profile**: a set of variables and secrets for a run.
+- **Workspace**: a named group of DAGs and Wiki pages, for example those of one team. While
+  [namespaces](#namespaces) are on, they take the place of workspaces.
+- **Git sync**: the feature that keeps the files of Dagu and a branch of a Git repository in step.
+
+## What the tool can change
+
+The field `type` names the change:
+
+| `type` | What an apply does |
 | --- | --- |
-| `mode` | Effective mode: `preview` or `apply`. |
-| `type` | Effective type: `upsert_dag`. |
-| `dagName` | Effective DAG name. |
-| `valid` | Boolean validation result. |
-| `errors` | Array of validation errors. Empty when `valid=true`. |
-| `applied` | Boolean. `true` only when the DAG was written. |
-| `dagUri` | Canonical `dagu://dags/{name}/spec` URI for the target DAG. |
-| `references` | Exactly `dagu://reference/authoring`, `dagu://reference/tools`, and `dagu://reference/notifications`; order is not normative. |
+| [`upsert_dag`](#dag-changes) | Saves the YAML of a DAG. Creates the DAG when it does not exist. |
+| [`rename_dag`](#renaming-a-dag) | Gives a DAG another name |
+| [`delete_dag`](#deleting-a-dag) | Deletes a DAG |
+| [`set_dag_profile`](#default-profile-of-a-dag) | Sets the profile that a DAG runs with by default |
+| [`clear_dag_profile`](#default-profile-of-a-dag) | Removes this setting |
+| [`upsert_wiki_page`](#wiki-changes) | Saves the text of a Wiki page. Creates the page when it does not exist. |
+| [`rename_wiki_page`](#wiki-changes) | Moves a Wiki page, or a folder with everything in it |
+| [`delete_wiki_page`](#wiki-changes) | Deletes a Wiki page, or a folder with everything in it |
+| [`upsert_skill`](#skill-changes) | Saves the `SKILL.md` of a skill. Creates the skill when it does not exist. |
+| [`upsert_skill_file`](#skill-changes) | Saves another text file of a skill |
+| [`delete_skill_file`](#skill-changes) | Deletes one file of a skill |
+| [`delete_skill`](#skill-changes) | Deletes a skill with all its files |
 
-Conditional fields:
+One call makes one change. The tool cannot write a file that is not text, such as an attachment of a Wiki page.
+It also cannot change what is in a profile, or a connection.
 
-| Field | Required when |
+## Who can use it
+
+An apply needs one of these roles:
+
+| Change | Role |
 | --- | --- |
-| `dag` | Validation succeeds and Dagu can return a normalized DAG model. |
-| `created` | `applied=true`. |
-| `updated` | `applied=true`. |
-| `warnings` | `valid=true` and the DAG has a warning, in preview and apply alike. |
+| DAGs, Wiki pages and skills | `developer` or higher |
+| Default profile of a DAG | `manager` or higher. `admin` when the new profile is protected |
+| DAG in the shared [library](102-namespaces.md#library), while namespaces are on | `admin` |
 
-`warnings` is an array of objects, each with a `code` and a `message` string.
-A warning neither makes the DAG invalid nor stops an apply. A `message` is
-reported once.
+**Where the role counts.** While [namespaces](102-namespaces.md#roles) are on, the role in the namespace counts.
+While they are off:
 
-| `code` | Warning |
+- For a DAG or a Wiki page, it is the role in its workspace. An edit that moves a DAG to another workspace needs
+  the role in both.
+- For a skill or a default profile, it is the role on the whole server.
+
+**What else can stop a change.** These two settings of the server block all changes except those of a default
+profile:
+
+- The permission `write_dags` is off.
+- [Publishing is off](102-namespaces.md#settings-of-a-git-sync) in Git sync, so that files change only with a
+  pull.
+
+**Control by a person.**
+
+- **Approval in the client.** The tool is marked as one that can destroy data. A client can use this mark to ask
+  a person before each call.
+- **Audit log.** Each call with a correct input adds an entry, also a preview. An apply adds another one for the
+  change itself. The entries do not have the text that was written.
+
+## Seeing a change before it happens
+
+Each call has a mode. `preview`, the default, checks the change and writes nothing. `apply` makes the same checks
+again, and then makes the change. An apply does not need a preview before it.
+
+A preview tells whether the change is [valid](#checks-of-the-yaml), and lists errors and warnings. It does not
+show the difference between the old and the new text. For that, a client reads the old text with
+[`dagu_read`](021-mcp-read-tool.md#dag_spec-the-yaml-of-a-dag) and compares the two.
+
+### When an apply fails after a good preview
+
+A preview does not look at everything that can stop an apply:
+
+- **The role.** Only the previews of `upsert_dag`, `set_dag_profile` and `clear_dag_profile` check it. For the
+  other types, the caller only needs to see the thing.
+- **Git sync.** No preview says that publishing is off.
+- **A running DAG.** `rename_dag` fails while the latest run of the DAG is running.
+- **An old webhook.** `rename_dag` fails when a deleted DAG has [left a
+  webhook](086-backfill.md#when-the-new-name-is-taken) under the new name.
+- **Somebody else.** The DAG, the page or the skill can be deleted or renamed between the two calls.
+
+In all these cases, the apply returns an [error](#errors) and changes nothing.
+
+## Effect on running workflows
+
+The tool never starts, queues, retries or stops a run. A change can still have an effect on runs:
+
+| What | Effect of a change |
 | --- | --- |
-| `deprecated_syntax` | Deprecated syntax, as `dagu validate` reports it ([Spec 002](002-yaml-schema.md)). |
-| The reason of the notice, such as `unknown_step_id` | A value reference of the defect class ([Spec 003](003-value-resolution.md)). A runtime-only reference is not a warning. |
-| `warning` | Another warning that loading the DAG gives, a schedule on a library DAG ([Spec 102](102-namespaces.md)), a breach that the stored DAG has already, or a dropped `name`, as [Change Type](#change-type) states. |
-| `host`, `connection` | A problem that depends on the server, such as a command its host lacks or a connection that does not exist. |
-| `profile_scoped_schedule_requires_default` | Schedules that run only under a matching default profile. `profiles` is the sorted array of their profile names. |
+| A run that is running, queued or waiting | It keeps the definition that it started with. A retry of an earlier run does the same. When the DAG is deleted, a running run goes on. |
+| A step that starts a DAG from another file | It takes that file as it is when the step starts. So a change, a rename or a deletion of the called DAG reaches runs that have not come to this step. |
+| A step that loads a skill | It takes the skill as it is when it loads it. |
+| The next runs | They use the new definition, and the new default profile. |
+| The schedule | The scheduler follows the saved file. A new schedule starts runs without another call, unless the DAG is suspended. |
 
-Implementations may add fields inside the structured output. Conformance tests
-must not require absence of additional fields.
+A DAG with a [restart policy](080-restart-policy.md) also starts by itself after it is saved.
 
-The successful result includes a resource-link content item for `dagUri` when
-`dagUri` is present.
+## Edits by somebody else
 
-Resource-link content item rules:
+`spec` and `content` hold the whole new text. They replace the file, and Dagu does not merge.
 
-- MCP content type is `resource_link`.
-- `uri` is the canonical `dagu://dags/{name}/spec` URI.
-- `name` is `dag_spec`.
-- `mimeType` is `application/yaml`.
+**DAGs and Wiki pages: the last write wins.** Dagu does not notice that somebody changed the DAG or the page after
+the client read it. That edit is then lost. To keep the risk low, a client does this for each change:
 
-URI path segments in returned URIs follow Spec 020 escaping.
+1. It reads the text with `dagu_read`, right before the change.
+2. It edits this text, and does not write a new one from memory.
+3. It sends the preview and the apply without a long wait in between.
 
-### Git Items
+The history of a Wiki page keeps the text that was replaced. A DAG has no such history. With Git sync,
+[`discard`](115-mcp-sync-tool.md#discard) brings back the version of the last sync.
 
-While git sync is on for the DAGs, Wiki, or skills a change addresses, and
-the caller can read git sync, the structured output of a successful apply of
-a DAG, Wiki, or skill change has `git`:
+**Skills: a change during the call is an error.** An apply reads the skill, checks the change and then writes. When
+the skill changes in between, the apply fails with `conflict` and writes nothing. It does not notice an edit that
+somebody made earlier, after the client read the skill. So the three steps above are right for skills too.
+
+## Calling the tool
+
+The input is a JSON object. All its fields are strings:
 
 | Field | Meaning |
 | --- | --- |
-| `git.items` | Array of the git sync items the change wrote or removed that are not synced. Each has `id`, `revision`, and `status` strings, as `dagu_read` target `sync_item` reports them ([Spec 021](021-mcp-read-tool.md)). |
-| `git.error` | String, in place of `git.items`, when the items could not be read, also when another git sync operation, such as a pull, kept them from being read for 5 seconds. The change itself was applied. |
+| `mode` | `preview` or `apply`. The default is `preview`. |
+| `type` | The [change](#what-the-tool-can-change). The default is `upsert_dag`. |
+| `name` | The name of the DAG or of the skill |
+| `spec` | The whole YAML of the DAG |
+| `newName` | The new name of the DAG |
+| `profile` | The name of the profile |
+| `workspace` | The workspace of the Wiki page: its name, or `default` for a page outside the named workspaces. No type takes it while [namespaces](#namespaces) are on. |
+| `path` | The path of the Wiki page or folder, without `.md`. For a skill, the path of the file in the skill |
+| `content` | The whole text of the Wiki page or of the file of the skill |
+| `newPath` | The new path of the Wiki page or folder |
+| `namespace` | The [namespace](#namespaces) |
 
-Rules:
+Each type requires its fields and takes no others, except `mode`, `type` and `namespace`:
 
-- A rename lists the item it removed, with `status` `missing` and `revision`
-  `deleted` when git sync tracked it, and the item it wrote. A rename or
-  deletion of a Wiki directory, and a deletion of a skill, list every item
-  under it. A rename or deletion of a Wiki page or directory also lists the
-  attachments under it.
-- A rename or deletion of a folder leaves out the items under it whose
-  files were already missing before the change, deletions in conflict
-  included, so it does not publish another writer's deletion. When those items cannot be read before the change,
-  the output has `git.error` instead of `git.items`.
-- An item that matches the branch after the change is left out.
-- `git.items` is read right after the apply. A save of the same item by
-  another writer in between is in it, and the `dagu_sync` preview shows the
-  content each revision publishes.
-- Passing `git.items` to `dagu_sync` `action: publish` commits the change
-  ([Spec 115](115-mcp-sync-tool.md)).
-- Previews, profile changes, and applies while git sync is off have no
-  `git` field. An apply does not commit, push, or pull.
+| `type` | Required fields |
+| --- | --- |
+| `upsert_dag` | `name`, `spec` |
+| `rename_dag` | `name`, `newName` |
+| `delete_dag`, `clear_dag_profile` | `name` |
+| `set_dag_profile` | `name`, `profile` |
+| `upsert_wiki_page` | `workspace`, `path`, `content` |
+| `rename_wiki_page` | `workspace`, `path`, `newPath` |
+| `delete_wiki_page` | `workspace`, `path` |
+| `upsert_skill` | `name`, `content` |
+| `upsert_skill_file` | `name`, `path`, `content` |
+| `delete_skill_file` | `name`, `path` |
+| `delete_skill` | `name` |
 
-### Namespaces
+- A field that the tool does not know, or that the type does not take, is an error.
+- `null` counts as not given. Spaces around a string are removed, except in `spec` and `content`.
+- `content` can be empty. Every other required field needs a value.
+- Modes and types are case-sensitive.
+- `upsert_doc`, `rename_doc` and `delete_doc` are old names of the three Wiki types. They still work, and the
+  result repeats the old name in `type`.
 
-While `experimental_namespaces` is on ([Spec 102](102-namespaces.md)):
+## DAG changes
 
-- Every change type takes the optional string field `namespace`, a namespace
-  name matched without regard to case, defaulting to `default`. The change
-  reads and writes that namespace's DAGs, DAG settings, Wiki, or skills, with
-  the caller's role in it. A namespace the caller cannot see fails with
-  `resource_not_found`, as one that does not exist.
-- Wiki changes take no `workspace`: `upsert_wiki_page` requires `path` and
-  `content`, `rename_wiki_page` requires `path` and `newPath`, and
-  `delete_wiki_page` requires `path`. A Wiki change with `workspace` fails
-  with `invalid_tool_input`, and the message says to name the namespace
-  instead. Wiki output carries `namespace` in place of `workspace`, and its
-  URIs are `dagu://wiki/{namespace}/{path}`.
-- A change of a DAG the namespace lacks fails with `resource_not_found`, and
-  the message names the namespaces the caller can see that have a DAG of that
-  name.
-- `dagUri`, `newDagUri`, and the resource links carry `?namespace=<name>` when
-  the change names a namespace.
+The name of a DAG has at most 40 characters: letters, digits, `_`, `-` and `.`. A new name must not end in
+`.test`, since such files hold tests.
 
-While `experimental_namespaces` is off, `namespace` is an unknown field.
+### Checks of the YAML
+
+`upsert_dag` makes the checks of [`dagu validate`](002-yaml-schema.md#valid-workflow-files), with the
+configuration of the server. When the server [requires connections](093-model-connections.md#policy) for models, a
+model step without one is an error too. So the tool refuses some files that the web editor and the REST API save.
+
+When the YAML has an error, the call itself still succeeds. The result has `valid: false` and the errors, and
+nothing is saved, also with `mode: apply`. This result is shortened:
+
+```json
+{
+  "mode": "apply",
+  "type": "upsert_dag",
+  "dagName": "nightly-report",
+  "valid": false,
+  "errors": [
+    "Step \"report\": unknown field \"retry_polcy\". Did you mean \"retry_policy\"?"
+  ],
+  "applied": false
+}
+```
+
+A client must therefore look at `valid` and `applied`, not only at whether the call failed.
+
+One error of `dagu validate` is missing here: that a step calls a DAG file of another
+[namespace](102-namespaces.md) by its path. It would tell the caller which files that namespace has.
+
+### Older DAGs that break a rule
+
+Some DAGs are from before the [rules for documents](002-yaml-schema.md#documents), and [still
+run](002-yaml-schema.md#older-files-that-still-run). An edit of such a DAG can leave the problem as it is, and
+gets a warning. A problem that the saved DAG does not have is an error.
+
+The most common case is the field `name` in the first document:
+
+| Edit | Result |
+| --- | --- |
+| Keeps the `name` as it is | Warning |
+| Adds a `name`, or changes it | Error |
+| Has a `name`, and the saved file is not valid YAML | Warning, since Dagu cannot tell which name it had |
+| Removes a `name` that differs from the name of the file | Warning |
+
+The last edit gives the DAG another name. Its run history, its [state](068-state.md) and its default queue stay
+under the old one. This tool then does not accept the `name` again, but the web editor does.
+
+### Renaming a DAG
+
+`rename_dag` changes the name of the file, not its text. [Spec 086](086-backfill.md#renamed-dags) defines what the
+DAG keeps. These things need attention:
+
+- Earlier runs stay under the old name, unless the DAG gets its name from the field `name`.
+- Other DAGs that call the old name are not changed. Their steps no longer find the DAG.
+
+### Deleting a DAG
+
+`delete_dag` deletes the file of the DAG, its webhook and its pin. Its earlier runs stay. A deletion works also
+while the DAG is running.
+
+### Default profile of a DAG
+
+The default profile is a setting of the server, not a part of the YAML. A run gets it when its start names no
+[profile](070-runtime-profiles.md). [`dagu_read`](021-mcp-read-tool.md#dag_profile-the-default-profile-of-a-dag)
+shows the setting and the profile that a run gets.
+
+- The profile must exist and must not be disabled.
+- After `clear_dag_profile`, the DAG has the default profile of its workspace, if there is one. The call also
+  succeeds when no profile was set.
+- The scheduler uses the new setting from the next minute on.
+
+## Wiki changes
+
+```json
+{
+  "mode": "apply",
+  "type": "rename_wiki_page",
+  "workspace": "default",
+  "path": "guides",
+  "newPath": "handbook/guides"
+}
+```
+
+- `workspace` is one workspace, not `all`.
+- The attachments and the history of a page move with it, or are deleted with it. A rename or a deletion of a
+  folder does this for every page in it.
+- Links to a page that moved are not changed in other pages.
+- The new path of a rename must be free, and must not be inside the old one.
+- A page cannot be inside another page, and cannot have the path of a folder. Both fail with `conflict`.
+
+## Skill changes
+
+This call adds a guide to a skill:
+
+```json
+{
+  "mode": "apply",
+  "type": "upsert_skill_file",
+  "name": "refund-policy",
+  "path": "references/limits.md",
+  "content": "# Limits\n\nAsk a person above 500 EUR.\n"
+}
+```
+
+- **Files.** `path` is a file under `references/`, `assets/` or `scripts/`. `SKILL.md` changes only with
+  `upsert_skill`, and is deleted only with the whole skill.
+- **Checks.** Dagu checks the text and the [limits](096-skills.md#the-folder-of-a-skill) of the skill, and for
+  `SKILL.md` also its [format](096-skills.md#the-rules). A problem gives `valid: false` with the errors, like a
+  wrong DAG.
+- **Repairs.** `delete_skill_file` also removes a file or a folder that a skill must not have, such as a
+  `README.md` at the top. It cannot delete the three folders themselves.
+- **Order.** Only `upsert_skill` creates a skill. The other types need one that exists.
+
+## Result
+
+A client must ignore fields that it does not know, since a later release can add some. In the tables of this
+spec, a field whose meaning starts with "When" or "Only" is absent in all other cases.
+
+### Fields of every result
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `mode`, `type` | string | The mode and the type of the call, or their defaults |
+| `valid` | boolean | Whether the change is right. `false` is possible only for `upsert_dag`, `upsert_skill` and `upsert_skill_file`. |
+| `applied` | boolean | Whether the change was made |
+| `references` | list | The URIs of three [reference topics](021-mcp-read-tool.md#reference-topics): `authoring`, `tools` and `notifications` |
+| `git` | object | Only after an apply: the [changed files](#git-items) for Git sync |
+
+### Result of a DAG change
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `dagName` | string | The `name` of the call |
+| `dagUri` | string | The URI of the YAML. It is absent for a default profile, and after a rename or a deletion. |
+| `errors` | list | Only for `upsert_dag`: the errors as strings. The list is empty when the YAML is valid. |
+| `warnings` | list | Only for `upsert_dag`, when there are any: the [warnings](#warnings-about-a-dag) |
+| `dag` | object | Only for `upsert_dag` with a valid YAML: the DAG as Dagu understands it |
+| `created`, `updated` | boolean | Only for `upsert_dag` after an apply: whether the DAG is new, or existed before |
+| `newDagName`, `newDagUri` | string | Only for `rename_dag`: the new name, and the URI under it |
+| `profile` | string or null | Only for a default profile: the profile, or `null` for `clear_dag_profile` |
+
+### Warnings about a DAG
+
+A warning does not stop an apply. Preview and apply return the same ones. Each warning has a `message` and a
+`code`:
+
+| `code` | Meaning |
+| --- | --- |
+| `deprecated_syntax` | The YAML uses [old syntax](002-yaml-schema.md#warnings). |
+| `unknown_step_id` and [other reasons](003-value-resolution.md#reasons) | A reference such as `${steps.x.outputs.y}` cannot work. |
+| `host` | The DAG needs something that this server does not have, such as a command. |
+| `connection` | There is a problem with a connection, for example that it does not exist. |
+| `profile_scoped_schedule_requires_default` | Some schedules run only when the DAG has a certain default profile. `profiles` lists the names. |
+| `warning` | Anything else, such as a [rule that an older DAG breaks](#older-dags-that-break-a-rule), or a schedule of a library DAG |
+
+### Result of a Wiki change
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `workspace`, `path` | string | The workspace and the path of the call |
+| `wikiPageUri` | string | The URI of the page. It is absent for a folder, and after a deletion. |
+| `created`, `updated` | boolean | Only for `upsert_wiki_page`, also in a preview: whether the page is new, or existed before |
+| `contentBytes` | integer | Only for `upsert_wiki_page`: the size of the new text |
+| `nodeType` | string | Only for a rename or a deletion: `file` for a page, `directory` for a folder |
+| `newPath` | string | Only for `rename_wiki_page`: the new path |
+| `newWikiPageUri` | string | Only for `rename_wiki_page` of a page: the URI under the new path |
+
+`docUri` and `newDocUri` are old names of the two URI fields. The result has both names.
+
+### Result of a skill change
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `skillName` | string | The `name` of the call |
+| `path` | string | Only when the call has it: the path of the file |
+| `created`, `updated` | boolean | Only for an upsert, also in a preview: whether the file is new, or existed before |
+| `contentBytes` | integer | Only for an upsert: the size of the new text |
+| `errors`, `warnings` | list | Only for an upsert: the problems of the new text |
+| `skill` | object | Only after an apply that saves or deletes a file: the whole skill after the change |
+
+- A problem has `severity`, `rule`, `message`, and `file` when it is about one file.
+- `skill` has the [`hash`](096-skills.md#the-hash) of the new version, `valid`, `errors` and `warnings`. While
+  `valid` is `false`, no step can use the skill. A good change can leave a skill in this state when another of its
+  files has an error.
+
+### Text and link
+
+The result also has a text for clients that show nothing else. It says whether the change is valid or was made.
+The warnings about a DAG follow under the line `Warnings:`, one per line.
+
+These results have an MCP resource link to the DAG or the page. After a rename, it leads to the new name:
+
+| Change | `name` of the link | Type |
+| --- | --- | --- |
+| `upsert_dag`, `rename_dag`, and the preview of `delete_dag` | `dag_spec` | `application/yaml` |
+| `upsert_wiki_page`, and `rename_wiki_page` or the preview of `delete_wiki_page` for a page | `wiki_page` | `text/markdown` |
+
+## Git items
+
+An apply changes only the files in Dagu. It does not commit, push or pull. While Git sync is on, and the caller can
+read it, the result of a DAG, Wiki or skill change has `git`. It lists the changed files, which Git sync calls items.
+With it, the client can publish its change and nothing else.
+
+| Field | Meaning |
+| --- | --- |
+| `git.items` | The items that differ from the branch. Each has the strings `id`, `revision` and `status`, which [Spec 115](115-mcp-sync-tool.md#items-and-revisions) defines. |
+| `git.error` | Instead of `git.items`: why Dagu could not read the items. The change itself was made. This also happens when another operation of Git sync takes too long, such as a pull. |
+
+The client passes `git.items` to `dagu_sync` with `action: publish`, as they are.
+
+- **Renames.** The list has the old file, with the status `missing` and the revision `deleted`, and the new one.
+  An old file that was never in the repository is left out.
+- **Wiki pages, folders and skills.** The rename or the deletion of a Wiki page also lists its attachments. For a
+  folder or a deleted skill, the list has every file in it. A file that was already missing before the change is
+  left out, so that the client does not publish a deletion that somebody else made.
+- **Other edits.** Dagu reads the items right after the change. When somebody else saves the same file in this
+  moment, the revision stands for their text. The [preview of the publish](115-mcp-sync-tool.md#preview-of-a-publish)
+  shows it.
+
+## Namespaces
+
+While `experimental_namespaces` is on, a change belongs to one [namespace](102-namespaces.md). The field `namespace`
+names it. Upper and lower case make no difference, and the default is `default`.
+
+- **No access.** A namespace that the caller cannot see fails with `resource_not_found`, like one that does not
+  exist.
+- **Missing DAGs.** When a rename, a deletion or a change of the profile names a DAG that the namespace does not
+  have, `message` names the namespaces that have one, as far as the caller can see them. `upsert_dag` creates the
+  DAG instead.
+- **No workspaces.** Wiki changes do not take `workspace`, and the result has `namespace` in its place. The path of
+  a page that was in a workspace starts with the name of the workspace, such as `ops/runbook`. A DAG also has no
+  default profile from a workspace.
+- **URIs.** The URIs of a DAG end with `?namespace=<name>` when the call names a namespace. A Wiki page has the URI
+  `dagu://wiki/{namespace}/{path}`.
+
+While `experimental_namespaces` is off, a call with `namespace` fails like a call with any unknown field.
 
 ## Errors
 
-Failed tool calls return an MCP tool result with `isError=true`. When the
-transport supports structured output, the structured output is the error object.
-Text content may include the error message as a fallback.
-
-The error object has this shape:
+A failed call returns an MCP tool result with `isError: true` and an error object:
 
 ```json
 {
@@ -333,131 +504,36 @@ The error object has this shape:
   "mode": "preview",
   "type": "upsert_dag",
   "dagName": "nightly-report",
-  "field": "spec",
   "dagUri": "dagu://dags/nightly-report/spec",
-  "details": {}
+  "field": "spec"
 }
 ```
 
-`code` and `message` are required. Clients must branch on `code`, not parse
-`message`.
+A DAG or a skill with an error in its text is not a failed call. The result then has [`valid:
+false`](#checks-of-the-yaml).
 
-Optional field rules:
-
-| Field | Required when |
+| Field | Meaning |
 | --- | --- |
-| `mode` | A valid mode has been resolved, or an unsupported mode value was supplied. |
-| `type` | A valid type has been resolved, or an unsupported type value was supplied. |
-| `dagName` | A non-empty DAG name has been resolved. |
-| `field` | Exactly one input field caused the failure. For an unknown field, this is the unknown field name. |
-| `dagUri` | A non-empty DAG name has been resolved. |
-| `skillName` | A skill change names a skill. |
-| `details` | More than one field caused the failure, or the server needs to expose structured error details. |
+| `code` | Always present. A client decides by this field. |
+| `message` | Always present. A text for the reader, which a client must not parse. |
+| `mode`, `type` | The mode and the type of the call. They can be missing when the input is wrong. |
+| `dagName`, `dagUri` | Only for a DAG change: the DAG |
+| `skillName` | Only for a skill change: the skill |
+| `workspace`, `path`, `wikiPageUri` | The workspace, the path and the page, when the call names them |
+| `field` | The input field with the problem, when it is known |
+| `details` | More about the problem. When no DAG has the given name, `details.didYouMean` can list up to three similar names. |
 
-Common conditions map to codes as follows:
+| Code | Cause | What to do |
+| --- | --- | --- |
+| `invalid_tool_input` | A field is unknown, missing, not allowed for the type, or has a wrong value. Or the DAG to rename is running. | Correct the call, or wait for the end of the run. |
+| `unsupported_change_mode` | `mode` is not `preview` or `apply`. | Correct `mode`. |
+| `unsupported_change_type` | `type` is not a type of this tool. | Correct `type`. |
+| `resource_not_found` | The DAG, the profile, the Wiki page, the skill, the file or the namespace does not exist, or the caller cannot see it. | Read the list with `dagu_read`. |
+| `conflict` | The new name or path is taken, or a [webhook](086-backfill.md#when-the-new-name-is-taken) is left under the new name. Or a skill changed during the call. | Take another name, or delete the webhook. For a skill, read it again and repeat the change. |
+| `unauthenticated` | The server needs a sign-in, and the call has none. | Sign in. |
+| `unauthorized` | The caller lacks the [right for the change](#who-can-use-it), or the server does not allow changes. | Ask an admin. |
+| `resource_unavailable` | The server cannot read or write its data at the moment. | Try again later. |
+| `internal_error` | Any other failure | Look at the log of the server. |
 
-| Condition | Code |
-| --- | --- |
-| Authentication is required and the request is not authenticated. | `unauthenticated` |
-| The accepted credential is not authorized for the requested change. | `unauthorized` |
-| Tool input is not a JSON object. | `invalid_tool_input` |
-| Tool input contains an unknown field. | `invalid_tool_input` |
-| A supported field has a non-string, non-null value. | `invalid_tool_input` |
-| `name` is absent or empty after trimming. | `invalid_tool_input` |
-| `spec` is absent, empty, or all whitespace. | `invalid_tool_input` |
-| `mode` is present but is not `preview` or `apply`. | `unsupported_change_mode` |
-| `type` is present but is not a supported change type. | `unsupported_change_type` |
-| DAG validation fails. | No tool error. Return `valid=false`. |
-| The target DAG cannot currently be read or written during apply. | `resource_unavailable` |
-| The server fails unexpectedly while handling the change. | `internal_error` |
-
-## Examples
-
-Preview a valid DAG:
-
-```json
-{
-  "mode": "preview",
-  "type": "upsert_dag",
-  "name": "nightly-report",
-  "spec": "steps:\n  - name: hello\n    run: echo hello\n"
-}
-```
-
-Expected structured output subset:
-
-```json
-{
-  "mode": "preview",
-  "type": "upsert_dag",
-  "dagName": "nightly-report",
-  "valid": true,
-  "applied": false,
-  "dagUri": "dagu://dags/nightly-report/spec"
-}
-```
-
-Apply a valid DAG:
-
-```json
-{
-  "mode": "apply",
-  "type": "upsert_dag",
-  "name": "nightly-report",
-  "spec": "steps:\n  - name: hello\n    run: echo hello\n"
-}
-```
-
-Expected structured output subset:
-
-```json
-{
-  "mode": "apply",
-  "type": "upsert_dag",
-  "dagName": "nightly-report",
-  "valid": true,
-  "applied": true,
-  "created": true,
-  "updated": false,
-  "dagUri": "dagu://dags/nightly-report/spec"
-}
-```
-
-Preview an invalid DAG:
-
-```json
-{
-  "name": "broken",
-  "spec": "steps:\n  - name: [\n"
-}
-```
-
-Expected structured output subset:
-
-```json
-{
-  "mode": "preview",
-  "type": "upsert_dag",
-  "dagName": "broken",
-  "valid": false,
-  "applied": false
-}
-```
-
-Unsupported mode:
-
-```json
-{
-  "mode": "write",
-  "name": "nightly-report",
-  "spec": "steps:\n  - name: hello\n    run: echo hello\n"
-}
-```
-
-Expected error code:
-
-```json
-{
-  "code": "unsupported_change_mode"
-}
-```
+After `resource_unavailable` or `internal_error`, a part of the change can be done. Read the state with `dagu_read`
+before you go on. After every other code, nothing has changed.

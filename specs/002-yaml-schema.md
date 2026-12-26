@@ -86,7 +86,7 @@ of these problems, but the file can still run:
 - `steps` is missing or empty, or is a map instead of a list.
 
 The REST API and the web editor also save such a file. The MCP tool `dagu_change` rejects it, unless the stored DAG
-already breaks the same rule ([Spec 022](022-mcp-change-tool.md#change-type)).
+already breaks the same rule ([Spec 022](022-mcp-change-tool.md#older-dags-that-break-a-rule)).
 
 ## Root fields
 
