@@ -2,7 +2,7 @@
 
 Specs describe data-plane behavior. They are written for implementers and for black-box conformance tests.
 
-Specs are implemented incrementally. A partial implementation must state the behavior it covers and must add black-box coverage for that behavior. Documented behavior remains normative even when product implementation has not caught up.
+Specs are implemented incrementally. A partial implementation must add black-box coverage for the behavior it covers. Documented behavior remains normative even when product implementation has not caught up.
 
 ## Status
 
@@ -15,9 +15,9 @@ It must not be treated as product behavior until implementation catches up.
 | [002: YAML Schema](002-yaml-schema.md) | Implemented |
 | [003: Value Resolution and Field Evaluation](003-value-resolution.md) | Implemented |
 | [004: Value Resolution Consts](004-value-resolution-consts.md) | Implemented |
-| [005: Value Resolution Params](005-value-resolution-params.md) | Implemented |
-| [006: Value Resolution Env](006-value-resolution-env.md) | Implemented |
-| [007: Value Resolution Steps](007-value-resolution-steps.md) | Implemented |
+| [005: Parameters](005-value-resolution-params.md) | Implemented |
+| [006: Environment Variables](006-value-resolution-env.md) | Implemented |
+| [007: References to Step Outputs](007-value-resolution-steps.md) | Implemented |
 | [009: Step Reference](009-step-reference.md) | Implemented |
 | [011: Dynamic Evaluation](011-dynamic-evaluation.md) | Implemented |
 | [012: Step Outputs](012-step-outputs.md) | Implemented |
@@ -25,9 +25,9 @@ It must not be treated as product behavior until implementation catches up.
 | [014: Step Run Command](014-step-run-command.md) | Implemented |
 | [015: Step Run Script](015-step-run-script.md) | Implemented |
 | [017: Built-In Run Context](017-built-in-run-context.md) | Implemented |
-| [018: Parallel Fan-Out and Foreach Iteration](018-parallel-and-foreach.md) | Implemented |
+| [018: Parallel and Foreach](018-parallel-and-foreach.md) | Implemented |
 | [019: Sub-DAG Working Directory](019-sub-dag-working-directory.md) | Implemented |
-| [020: MCP Server](020-mcp-server.md) | Not implemented |
+| [020: MCP Server](020-mcp-server.md) | Partially implemented |
 | [021: MCP Read Tool](021-mcp-read-tool.md) | Implemented |
 | [022: MCP Change Tool](022-mcp-change-tool.md) | Implemented |
 | [023: Preconditions](023-preconditions.md) | Implemented |
@@ -50,7 +50,7 @@ It must not be treated as product behavior until implementation catches up.
 | [046: PostgreSQL Actions](046-postgres.md) | Partially implemented |
 | [047: SQLite Actions](047-sqlite.md) | Partially implemented |
 | [048: DuckDB and Action Bundles](048-duckdb-action.md) | Partially implemented |
-| [049: Data Convert and Pick Actions](049-data.md) | Partially implemented |
+| [049: Data Actions](049-data.md) | Partially implemented |
 | [050: Outputs Write Action](050-outputs.md) | Implemented |
 | [051: Artifact Actions](051-artifact.md) | Partially implemented |
 | [052: File Actions](052-file.md) | Partially implemented |
@@ -66,7 +66,7 @@ It must not be treated as product behavior until implementation catches up.
 | [062: dbt Action](062-dbt.md) | Partially implemented |
 | [063: Schedule Descriptors](063-schedule.md) | Implemented |
 | [064: Dry-Run Step Checks](064-dry-run-step-checks.md) | Implemented |
-| [067: Harness Executor (CLI and ACP)](067-harness.md) | Partially implemented |
+| [067: Harness](067-harness.md) | Partially implemented |
 | [068: State Executor](068-state.md) | Implemented |
 | [069: Secrets Providers](069-secrets-providers.md) | Partially implemented |
 | [070: Runtime Profiles](070-runtime-profiles.md) | Partially implemented |
@@ -81,6 +81,7 @@ It must not be treated as product behavior until implementation catches up.
 | [079: Browser Sessions](079-browser-session.md) | Implemented for local commands |
 | [080: DAG Restart Policy](080-restart-policy.md) | Implemented |
 | [081: ClickHouse Action](081-clickhouse.md) | Partially implemented |
+| [082: Watched Folders](082-watch.md) | Implemented |
 | [083: Continuous Runs](083-continuous-runs.md) | Partially implemented |
 | [084: Business Calendars](084-business-calendars.md) | Implemented |
 | [085: Scheduler High Availability](085-scheduler-ha.md) | Partially implemented |
@@ -99,21 +100,21 @@ It must not be treated as product behavior until implementation catches up.
 | [099: A2A Actions](099-a2a.md) | Implemented |
 | [100: Service Run History](100-service-run-history.md) | Implemented |
 | [101: Workflow Tests](101-workflow-tests.md) | Implemented |
-| [102: Namespaces](102-namespaces.md) | Not implemented |
+| [102: Namespaces](102-namespaces.md) | Partially implemented |
 | [103: Step Secrets](103-step-secrets.md) | Partially implemented |
 | [106: DAG Outputs](106-dag-outputs.md) | Implemented |
 | [107: Connections](107-connections.md) | Partially implemented |
 | [108: Peer Transport and Worker Invites](108-peer-transport.md) | Partially implemented |
 | [109: Login Shell PATH](109-login-shell-path.md) | Implemented |
 | [110: Desktop Mode](110-desktop-mode.md) | Partially implemented |
-| [111: A2A Agents (Inbound)](111-a2a-agents.md) | Implemented |
+| [111: A2A Agents](111-a2a-agents.md) | Implemented |
 | [112: API Keys and Service Accounts](112-api-keys-and-service-accounts.md) | Implemented |
 | [113: MCP Watch Tool](113-mcp-watch-tool.md) | Implemented |
 | [114: Agent Conversations](114-agent-conversations.md) | Implemented |
 | [115: MCP Sync Tool](115-mcp-sync-tool.md) | Implemented |
 | [116: Workload Identity](116-workload-identity.md) | Implemented |
-| [117: Sandboxed Steps](117-sandbox.md) | Partially implemented |
-| [118: Step Holds](118-step-hold.md) | Partially implemented |
+| [117: Sandboxed Steps](117-sandbox.md) | Implemented, in beta |
+| [118: Step Holds](118-step-hold.md) | Implemented |
 
 **Writing guidelines:**
 
