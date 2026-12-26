@@ -291,9 +291,10 @@ sandbox needs, also on another host and after `dagu sandbox rm`.
   text has not run then, so the next step that has it, a retry included, runs it
   again.
 - Dagu records that a text ran with the files of the sandbox, once what the script
-  wrote is kept. A sandbox that comes back without changes of steps, as
-  [Life of a Sandbox](#life-of-a-sandbox) says, runs a text again whose record it
-  lacks.
+  wrote is kept. If it cannot, the log of the step says why, and the next step
+  that has the text runs it again. A sandbox that comes back without changes of
+  steps, as [Life of a Sandbox](#life-of-a-sandbox) says, runs a text again whose
+  record it lacks.
 - A sandbox without a name runs it in each run, before the first step that uses
   it. A shell of `dagu sandbox shell` runs none.
 

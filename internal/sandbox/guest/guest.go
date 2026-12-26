@@ -173,6 +173,10 @@ type Cmd struct {
 	// another setup ended, and Started once the command runs. Both are
 	// called before Start returns, and thus before any output.
 	Waiting, Started func()
+	// NotRecorded, if set, is called with the reason when the sandbox could
+	// not record the command, a setup that exited with 0, which then runs
+	// again. It is called after the output, before Wait returns.
+	NotRecorded func(reason string)
 
 	ctx      context.Context
 	conn     io.ReadWriteCloser
@@ -479,6 +483,14 @@ func (c *Cmd) receive() {
 			}
 			if c.Limited != nil {
 				c.Limited(Limit{Kind: m.Kind, Text: m.Text})
+			}
+		case wire.SetupNotRecorded:
+			if c.Setup == "" {
+				c.result = fmt.Errorf("%w: SetupNotRecorded for a command that is no setup", wire.ErrProtocol)
+				return
+			}
+			if c.NotRecorded != nil {
+				c.NotRecorded(m.Reason)
 			}
 		case wire.Exit:
 			c.result = exitError(m, c.limit)

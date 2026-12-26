@@ -49,6 +49,7 @@ const (
 	typeDialService
 	typeSetupWaits
 	typeSetupDone
+	typeSetupNotRecorded
 )
 
 type decoder struct {
@@ -70,20 +71,21 @@ var fromHost = map[msgType]decoder{
 
 // fromInit are the messages that init sends.
 var fromInit = map[msgType]decoder{
-	typeStarted:     {"Started", 4, decodeStarted},
-	typeStartFailed: {"StartFailed", maxText, decodeStartFailed},
-	typeStdout:      {"Stdout", MaxData, func(p []byte) (Message, error) { return Stdout(p), nil }},
-	typeStderr:      {"Stderr", MaxData, func(p []byte) (Message, error) { return Stderr(p), nil }},
-	typeStdinCredit: {"StdinCredit", 4, decodeStdinCredit},
-	typeRefused:     {"Refused", 3 + maxHost, decodeRefused},
-	typeExit:        {"Exit", 2, decodeExit},
-	typeDial:        {"Dial", 2 + maxHost, decodeDial},
-	typeOutOfMemory: {"OutOfMemory", 4, decodeOutOfMemory},
-	typeDiskFull:    {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
-	typeFound:       {"Found", maxFound, decodeFound},
-	typeDialService: {"DialService", 2, decodeDialService},
-	typeSetupWaits:  {"SetupWaits", 0, func([]byte) (Message, error) { return SetupWaits{}, nil }},
-	typeSetupDone:   {"SetupDone", 0, func([]byte) (Message, error) { return SetupDone{}, nil }},
+	typeStarted:          {"Started", 4, decodeStarted},
+	typeStartFailed:      {"StartFailed", maxText, decodeStartFailed},
+	typeStdout:           {"Stdout", MaxData, func(p []byte) (Message, error) { return Stdout(p), nil }},
+	typeStderr:           {"Stderr", MaxData, func(p []byte) (Message, error) { return Stderr(p), nil }},
+	typeStdinCredit:      {"StdinCredit", 4, decodeStdinCredit},
+	typeRefused:          {"Refused", 3 + maxHost, decodeRefused},
+	typeExit:             {"Exit", 2, decodeExit},
+	typeDial:             {"Dial", 2 + maxHost, decodeDial},
+	typeOutOfMemory:      {"OutOfMemory", 4, decodeOutOfMemory},
+	typeDiskFull:         {"DiskFull", 0, func([]byte) (Message, error) { return DiskFull{}, nil }},
+	typeFound:            {"Found", maxFound, decodeFound},
+	typeDialService:      {"DialService", 2, decodeDialService},
+	typeSetupWaits:       {"SetupWaits", 0, func([]byte) (Message, error) { return SetupWaits{}, nil }},
+	typeSetupDone:        {"SetupDone", 0, func([]byte) (Message, error) { return SetupDone{}, nil }},
+	typeSetupNotRecorded: {"SetupNotRecorded", maxText, decodeSetupNotRecorded},
 }
 
 // controlFromHost are the messages that the host sends on the control stream.
@@ -143,7 +145,7 @@ type Start struct {
 	// Once a setup exits with 0, init records its name with the files of
 	// the sandbox, after what the sandbox wrote is on its disk, and then
 	// sends Exit. A name that init cannot record leaves the setup to run
-	// again.
+	// again, and init sends SetupNotRecorded before Exit.
 	Setup string
 }
 
@@ -243,6 +245,13 @@ type SetupWaits struct{}
 // SetupDone answers a setup whose name the sandbox recorded, in place of
 // Started: the command does not run, and the session ends.
 type SetupDone struct{}
+
+// SetupNotRecorded tells the host why init could not record a setup that
+// exited with 0, which then runs again. It comes before Exit, and its reason
+// travels as that of StartFailed does.
+type SetupNotRecorded struct {
+	Reason string
+}
 
 // Started tells the host that the command runs.
 type Started struct {
@@ -769,6 +778,17 @@ func decodeStartFailed(p []byte) (Message, error) {
 		return nil, errors.New("the reason is not printable UTF-8")
 	}
 	return StartFailed{Reason: string(p)}, nil
+}
+
+func (m SetupNotRecorded) encode() (msgType, []byte, error) {
+	return typeSetupNotRecorded, appendText(nil, m.Reason), nil
+}
+
+func decodeSetupNotRecorded(p []byte) (Message, error) {
+	if !printable(p) {
+		return nil, errors.New("the reason is not printable UTF-8")
+	}
+	return SetupNotRecorded{Reason: string(p)}, nil
 }
 
 func (m Stdout) encode() (msgType, []byte, error) { return typeStdout, m, checkData(m) }

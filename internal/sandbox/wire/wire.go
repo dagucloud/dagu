@@ -27,6 +27,9 @@
 //	Resize
 //	                              <-      Stdout, Stderr, StdinCredit, Refused
 //	                              <-      OutOfMemory, DiskFull (in the VM)
+//	                              <-      SetupNotRecorded, if the command
+//	                                      is a setup that init could not
+//	                                      record
 //	                              <-      Exit, and the end
 //
 // On the host, the owner of the sandbox relays each session between init and

@@ -55,6 +55,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 	relayed := []wire.Message{
 		wire.SetupWaits{},
 		wire.SetupDone{},
+		wire.SetupNotRecorded{Reason: "write the files of the sandbox to its disk: input/output error"},
 		wire.Started{Pid: 12},
 		wire.StartFailed{Reason: `"bash" is not in the PATH of the command`},
 		wire.Stdout("out"),

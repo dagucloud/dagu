@@ -11,7 +11,9 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -126,6 +128,25 @@ func TestSetupWaits(t *testing.T) {
 	assert.Equal(t, "last", <-started)
 	endLast()
 	require.NoError(t, <-last)
+}
+
+// TestSetupNotRecorded checks that the host hears why init could not record
+// a setup that exited with 0, after its output, and that the setup runs
+// again.
+func TestSetupNotRecorded(t *testing.T) {
+	dir := testServer.setups.dir
+	name := newSetupName()
+	// The setup leaves a file where init keeps the records.
+	cmd, out := setup(t, context.Background(), name, fmt.Sprintf("echo ran; rm -r %[1]s; touch %[1]s", dir))
+	cmd.NotRecorded = func(reason string) { _, _ = fmt.Fprintf(out, "not recorded: %s\n", reason) }
+	require.NoError(t, cmd.Run())
+	assert.Equal(t, fmt.Sprintf("ran\nnot recorded: mkdir %s: not a directory\n", dir), out.String())
+
+	require.NoError(t, os.Remove(dir))
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	cmd, out = setup(t, context.Background(), name, "echo again")
+	require.NoError(t, cmd.Run())
+	assert.Equal(t, "again\n", out.String())
 }
 
 // TestSetupEnds checks that a setup whose host went away, while it waited

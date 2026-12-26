@@ -235,7 +235,7 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	// the setup, so the next setup can run.
 	if turn != nil {
 		if err := turn.end(status.Exited() && status.ExitStatus() == 0); err != nil {
-			log.Printf("record the setup %s, which then runs again: %v", start.Setup, err)
+			_ = w.Write(wire.SetupNotRecorded{Reason: err.Error()})
 		}
 	}
 	_ = w.Write(exitOf(status))

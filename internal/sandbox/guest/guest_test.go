@@ -315,6 +315,7 @@ func TestHostileInit(t *testing.T) {
 		"a message that the host sends": {messages: []wire.Message{wire.Answer{}}, want: wire.ErrProtocol},
 		"error output from a terminal":  {terminal: true, messages: []wire.Message{wire.Stderr("x")}, want: wire.ErrProtocol},
 		"a credit over the window":      {messages: []wire.Message{wire.StdinCredit{Bytes: 1}}, want: wire.ErrProtocol},
+		"a record of no setup":          {messages: []wire.Message{wire.SetupNotRecorded{Reason: "x"}}, want: wire.ErrProtocol},
 		"the end of the stream":         {want: guest.ErrEnded},
 	} {
 		cmd, init := session(t, context.Background(), "true")
@@ -339,8 +340,8 @@ func TestHostileInit(t *testing.T) {
 const setupName = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
 
 // TestSetup checks that a setup sends its name, that Waiting and Started
-// come before Start returns, in order, and that a setup that the sandbox
-// ran before does not start.
+// come before Start returns, in order, that NotRecorded comes after the
+// output, and that a setup that the sandbox ran before does not start.
 func TestSetup(t *testing.T) {
 	t.Parallel()
 
@@ -350,6 +351,7 @@ func TestSetup(t *testing.T) {
 		var log bytes.Buffer
 		cmd.Waiting = func() { log.WriteString("waiting\n") }
 		cmd.Started = func() { log.WriteString("started\n") }
+		cmd.NotRecorded = func(reason string) { log.WriteString("\nnot recorded: " + reason) }
 		cmd.Stdout = &log
 		go func() {
 			start, ok := init.read().(wire.Start)
@@ -359,10 +361,11 @@ func TestSetup(t *testing.T) {
 			init.send(wire.Started{Pid: 2})
 			init.read()
 			init.send(wire.Stdout("installed"))
+			init.send(wire.SetupNotRecorded{Reason: "no space left on device"})
 			init.send(wire.Exit{})
 		}()
 		require.NoError(t, cmd.Run())
-		assert.Equal(t, "waiting\nstarted\ninstalled", log.String())
+		assert.Equal(t, "waiting\nstarted\ninstalled\nnot recorded: no space left on device", log.String())
 	})
 	for name, answers := range map[string][]wire.Message{
 		"ran before":          {wire.SetupDone{}},

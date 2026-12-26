@@ -42,6 +42,9 @@ func (s *Sandbox) setup(ctx context.Context, script string) error {
 		began = time.Now()
 		_, _ = fmt.Fprintln(s.log, "Dagu runs the setup of the sandbox.")
 	}
+	cmd.NotRecorded = func(reason string) {
+		_, _ = fmt.Fprintf(s.log, "Dagu could not record the setup of the sandbox, so the next step that needs it runs it again: %s\n", reason)
+	}
 	switch err := cmd.Run(); {
 	case errors.Is(err, guest.ErrSetupDone):
 		// A setup that the sandbox ran before waits for none.
