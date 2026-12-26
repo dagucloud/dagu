@@ -28,7 +28,7 @@ func TestOpenRefusesHost(t *testing.T) {
 	ctx = runtime.NewContext(ctx, &ir.DAG{Name: "host"}, "run-1", "")
 	ctx = runtime.WithEnv(ctx, runtime.NewEnv(ctx, step))
 
-	_, err := Open(ctx, io.Discard)
+	_, err := Open(ctx, io.Discard, "")
 	var hostErr *sandbox.HostError
 	require.ErrorAs(t, err, &hostErr)
 	require.True(t, hostErr.Unsupported, err.Error())
