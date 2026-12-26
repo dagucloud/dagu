@@ -53,7 +53,8 @@ is a gVisor sandbox, and on macOS a virtual machine.
 A sandboxed step is a step whose command runs in a sandbox.
 
 A sandbox is in use while a step runs in it or a shell of `dagu sandbox shell`
-is open in it. Otherwise it is idle, running or stopped.
+is open in it. Otherwise it is idle: running, stopping, or stopped. It is
+stopping from the moment Dagu agrees to stop or delete it until it stopped.
 
 ## Behavior
 
@@ -169,10 +170,13 @@ A named sandbox keeps the image that it was made from until it is deleted:
   which the next step makes the sandbox from its own image.
   Dagu never deletes a sandbox because a step asks for another image.
 
-A named sandbox has the other settings of the step that last started it. A step
+A named sandbox has the other settings with which it last started. A step
 with another `network`, `cpus`, `memory`, or `disk`, or another
 `sandbox.deny_network` of the configuration, waits until the sandbox is idle. Dagu
-then restarts the sandbox with these settings, and keeps its files.
+then restarts the sandbox with these settings, and keeps its files. A start that
+fails leaves the sandbox with the settings and the files that it had, and a
+sandbox that never started has no settings yet: the next step or shell starts it
+with its own.
 
 While a step waits for this, steps that come after it and use the current settings
 wait too, so that it gets its turn. `exclude` and `setup` are not such settings.
@@ -186,6 +190,13 @@ changes nothing until the sandbox is deleted.
 
 Dagu starts a sandbox when a step needs it, and stops it after it was idle for
 one minute. A stop, and a restart of the host, end every process in the sandbox.
+
+A stop saves the files of the sandbox first, which can take minutes. Meanwhile
+Dagu answers every other request: a step or a shell that needs the sandbox waits
+until it stopped and then starts it again, and its log says why it waits. A
+cancel of such a step ends its wait at once. A deletion during a stop ends the
+save. Once Dagu agreed to a stop or a deletion, it happens whatever its caller
+does.
 
 A stop keeps the files. The next step finds what earlier steps installed, with the
 same owners and modes, and does not find what they deleted. A sandbox that ends at
@@ -203,6 +214,8 @@ whose files Dagu could not save, comes back with these files:
 
 Files of the working directory are not affected. When the sandbox may lack changes
 that steps made to its files, the log of the step that starts it next says so.
+Until a later save succeeds, `dagu sandbox ls`, the UI, the REST API, and the MCP
+tools show for the stopped sandbox why its kept files may lack changes.
 
 When a step ends, Dagu ends the processes that it started, as on the host. If the
 process of a run ends without ending its steps, the commands of those steps end
@@ -917,17 +930,20 @@ renews, with its locks.
   its disk. The kernel of the VM and Dagu's programs in it use a part of the
   memory, and the file system a part of the disk. A larger `disk` keeps the
   files, but a smaller one fails the step while the sandbox keeps files: the
-  disk does not shrink.
+  disk does not shrink. A disk grows on a clone of it, which takes the place of
+  the disk only once the sandbox started, so that a start that fails leaves the
+  disk as it was. The data directory is on a volume that makes clones, as
+  APFS does; on another one, a larger `disk` fails the step and says why.
 
 ### Commands
 
 | Command | Result |
 | --- | --- |
 | `dagu sandbox check` | Says whether this host can run a sandbox. If not, it lists what is missing, prints the commands that add it, and exits with 1 |
-| `dagu sandbox ls` | Lists the named sandboxes: name, state, image, size, and last use. `--json` prints them as JSON |
+| `dagu sandbox ls` | Lists the named sandboxes: name, state, image, size, and last use, and after them why the kept files of a stopped sandbox may lack changes. `--json` prints them as JSON |
 | `dagu sandbox shell NAME [-- COMMAND]` | Runs a shell, or the command, in the sandbox with a terminal, and exits with its exit code. If there is no sandbox of the name, it makes one and says so |
-| `dagu sandbox stop NAME` | Stops a sandbox and keeps its files. It fails when the sandbox is in use or a step waits for it. If Dagu cannot save the files, the sandbox stops, and the command fails and says why |
-| `dagu sandbox rm NAME` | Deletes a sandbox and its files, sign-ins included. It fails when the sandbox is in use or a step waits for it |
+| `dagu sandbox stop NAME` | Stops a sandbox and keeps its files, and waits until it stopped. It says so when the save of the files takes a moment. It fails when the sandbox is in use or a step waits for it. If Dagu cannot save the files, the sandbox stops, and the command fails and says why |
+| `dagu sandbox rm NAME` | Deletes a sandbox and its files, sign-ins included, and waits until they are gone. It fails when the sandbox is in use or a step waits for it |
 | `dagu sandbox sign-in [CLI]` | Signs the CLI in for the namespace, as [Agents](#agents) says, and says whether it did. Without a CLI, lists the CLIs that a person can sign in, and whether each is |
 | `dagu sandbox sign-out CLI` | Deletes the credential of the CLI for the namespace. It fails when there was none. A sign-in of the CLI that runs meanwhile keeps nothing, and a step that runs the CLI meanwhile can fail |
 
@@ -980,8 +996,8 @@ of the hosts of the workers that manage theirs, as [Workers](#workers) says.
 
 | Place | Content |
 | --- | --- |
-| The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs. If the host cannot run a sandbox, what is missing and the commands that add it. For each host, the CLIs that a person can sign in for the selected namespace, and whether each is |
-| The page of a sandbox | What the page Sandboxes shows of it, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
+| The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs, and a mark on a stopped sandbox whose kept files may lack changes. If the host cannot run a sandbox, what is missing and the commands that add it. For each host, the CLIs that a person can sign in for the selected namespace, and whether each is |
+| The page of a sandbox | What the page Sandboxes shows of it, why its kept files may lack changes, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
 | The details of a step | The name of its sandbox, the image and its digest, the refused destinations, each with the entry of `network` that allows it, each limit that the sandbox reached while the step ran, and each of Claude Code and Codex that had no sign-in and no key. Those of a body step of `foreach` show no sandbox |
 | The page of a DAG | Before a run, each of Claude Code and Codex that a step of the DAG runs in a sandbox without a model connection, a credential of its own, or a sign-in, as below |
 | The form of a step in the editor of a DAG | Where the step runs: on the host, in the sandbox of the DAG, or in one of its own, with its name, image, setup, network, excluded folders, and limits |
@@ -1015,14 +1031,21 @@ commands of the same name:
   the web terminal on sessions apply. The audit log has the start and the end
   of each terminal, with the person, the time, and the address; the start names
   the sandbox, and the end why the terminal ended. It has nothing that is typed
-  in a terminal, which can answer a prompt for a password or a key. A stop and a
-  deletion are in the audit log too.
+  in a terminal, which can answer a prompt for a password or a key. Each stop and
+  deletion that Dagu agreed to is in the audit log too, also when its caller
+  left.
 - Where the web terminal cannot open the shell, because the server has no
   built-in authentication or does not let people write and run DAGs, or the
   sandbox is on a remote node, the UI says so and gives the command of
   `dagu sandbox shell` that opens it on the host of the sandbox, which it names.
 - The page of a sandbox says when its terminal ends, and shows the state of the
-  sandbox after a terminal opens, a stop, and a deletion. It does not poll.
+  sandbox after a terminal opens, a stop, and a deletion.
+- A stop or a deletion that Dagu agreed to goes on after its answer, which waits
+  at most 10 seconds for the end and says whether the sandbox ended, or still
+  stops. The dialog closes either way, and a sandbox that still stops shows as
+  stopping, with its stop disabled. While a sandbox stops, the page Sandboxes
+  and the page of a sandbox read the sandboxes again every 5 seconds, only
+  while the tab is visible, and they poll at no other time.
 - A sign-in opens in a terminal of its own once a person asks for it, on the
   page Sandboxes or in the details of a step. The terminal ends with the CLI,
   and the UI then says whether the CLI is signed in. The audit log has the
@@ -1173,7 +1196,8 @@ commands of the same name:
     writes in YAML, and no step whose action changes.
 - The REST API has what the page Sandboxes shows, and stop, delete, and
   sign-out, with the same rights. A request names the host of a worker by its
-  ID, and the host of the server without one.
+  ID, and the host of the server without one. A stop or a deletion answers 204
+  when the sandbox ended within 10 seconds, and 202 when it still stops.
 - `GET /dags/{fileName}/sign-ins` gives the line of a DAG, to a person who can
   see the DAG: the host, and each CLI with the first step that runs it and
   whether a model connection of that step serves it. `GET /dags/{fileName}`
@@ -1247,10 +1271,12 @@ The sandboxes of the hosts of workers:
   a person who can see the DAGs of every namespace, with the rights of such a
   person above. No terminal opens in it.
 - A stop, a deletion, a sign-out, and the open of a terminal on a worker fail
-  as on the host of the worker, with the same error. A request that the worker
-  did not take did nothing, and the UI says so. One whose answer was lost may
-  have been done: the UI says that its outcome is unknown, reads the sandboxes
-  again, and does not send it again.
+  as on the host of the worker, with the same error, and answer as on the host
+  of the server. A request that the worker did not take did nothing, and the UI
+  says so. One whose answer was lost may have been done: the UI says that its
+  outcome is unknown, reads the sandboxes again, and does not send it again. A
+  stop or a deletion whose answer was lost after the worker said that Dagu
+  agreed to it still stops.
 - A terminal on a worker ends, with its shell and its use of the sandbox, when
   the page closes, when a connection between the browser and the worker
   breaks, and when the server, a coordinator between them, or the worker
@@ -1298,6 +1324,8 @@ These fail the step before its command runs. The error gives the reason:
   fit a smaller `disk`, or on macOS, for any smaller `disk`, or are damaged in a
   way that only the start of the sandbox finds. Dagu keeps them for a later start
 - a shared file on macOS is on another volume than the data directory
+- on macOS, a larger `disk` while the data directory is on a volume that makes
+  no clones
 - the shell or the CLI is not in the sandbox, and Dagu knows no build of the CLI
   for it, or cannot download the build, or the build fails its check
 - the `setup` of the sandbox fails, as [Setup](#setup) says

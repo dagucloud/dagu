@@ -319,7 +319,9 @@ Rules:
 
 - `stop_sandbox` and `delete_sandbox` do what stop and delete of the REST API
   do, with the same rights ([Spec 117](117-sandbox.md) §UI and REST API), and
-  each that was done is in the audit log as there.
+  each that Dagu agreed to is in the audit log as there. `ended` is false
+  when the sandbox still stops: the stop or the deletion goes on, and
+  `dagu_read` `target=sandboxes` shows the sandbox as stopping until it ended.
 - A sandbox that a step or a shell uses fails with `conflict`, and nothing
   changes.
 - On the host of a worker, a call that the worker did not take, or whose
@@ -385,8 +387,8 @@ Structured output rules:
   `upgrade`, the upgrade state that `dagu_read` `target=upgrade` returns,
   as it is when the call returns: usually `state` `downloading`, or
   `failed` when the upgrade already failed. The output of `stop_sandbox` and
-  `delete_sandbox` has `action`, `name`, `references`, and `host` when the
-  input has it.
+  `delete_sandbox` has `action`, `name`, `ended`, `references`, and `host`
+  when the input has it.
 - When a run is identified, output has `runUri` and `logsUri` with canonical
   `dagu://runs/...` URIs.
 - Without `wait`, execution output for an identified run has `subscribe`
