@@ -77,8 +77,9 @@ export function InlineLogViewer({
         <div
           ref={box}
           className={cn(
-            'overflow-x-auto overflow-y-auto',
-            compact ? 'max-h-40' : 'max-h-[400px]'
+            'overflow-x-auto',
+            compact ? 'max-h-40' : 'max-h-[400px]',
+            'overflow-y-auto'
           )}
           onScroll={({ currentTarget }) => {
             const { scrollTop, scrollHeight, clientHeight } = currentTarget;
