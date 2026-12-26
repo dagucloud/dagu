@@ -37,7 +37,7 @@ steps:
 | `name` | None | Steps of every DAG of the namespace that give the name share the sandbox |
 | `setup` | None | A script that [installs tools](#install-tools) in the sandbox once |
 | `network` | Every public address | The only destinations that it reaches |
-| `exclude` | `[node_modules, .venv]` | Folders of the working directory that the sandbox keeps apart from the host's |
+| `exclude` | `[node_modules, .venv]` on macOS, none on Linux | Folders of the working directory that the sandbox keeps apart from the host's |
 | `cpus` | `2` | CPUs that it can use |
 | `memory` | `4GiB` | Memory, at least `64MiB` |
 | `disk` | `20GiB` | Space for what it writes outside the working directory |

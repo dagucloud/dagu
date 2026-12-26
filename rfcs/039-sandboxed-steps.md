@@ -193,7 +193,7 @@ keep the disk differs.
 | `image` | No | An OCI image reference: the sandbox's file system. Without it, a named sandbox is used as it is, and a new one is made from `node:26`, which has the tools that agents use most |
 | `name` | No | The sandbox to share |
 | `setup` | No | A script that installs tools in the sandbox, [once](#setup) |
-| `exclude` | No | Folders of the working directory that are not shared. The sandbox has its own at that path. The default is `[node_modules, .venv]`, at any depth |
+| `exclude` | No | Folders of the working directory that are not shared. The sandbox has its own at that path. The default is `[node_modules, .venv]`, at any depth, on macOS, and none on Linux |
 | `network` | No | The only destinations that the sandbox can reach. Without it, the Internet |
 | `cpus`, `memory`, `disk` | No | Limits of the sandbox. The defaults are 2, `4GiB`, and `20GiB` |
 
@@ -306,8 +306,10 @@ use one directory at the same time affect each other as they do on the host.
   step, and does not restart. A command sees the folders of its own step, while
   it runs, and not those of another step.
 - **Excluded folders.** The sandbox has its own folder at that path, which it
-  keeps. The host's stays as it is. The defaults hold programs built for one
-  system, so a Mac and its Linux VM each keep theirs. An entry without a slash
+  keeps. The host's stays as it is. On a Mac, the defaults hold programs built
+  for macOS, so the Mac and its Linux VM each keep theirs. On Linux, the host
+  and the sandbox run programs for the same system, so nothing is excluded
+  unless a DAG says so. An entry without a slash
   names each folder of that name below the working directory, as a repository
   with several packages has. For `node_modules`, that includes each place where an
   install puts one, beside a `package.json` that declares dependencies or

@@ -770,7 +770,10 @@ describe.skipIf(!realSchema)('Where it runs', () => {
       )
     ).toBeVisible();
 
-    choose(excluded(), 'The defaults (node_modules, .venv)');
+    choose(
+      excluded(),
+      'The default of the host (macOS: node_modules, .venv; Linux: none)'
+    );
     expect(text()).toBe(dagOf(['run: make', 'sandbox: true']));
     choose(excluded(), 'These folders');
     expect(text()).toBe(
@@ -782,7 +785,7 @@ describe.skipIf(!realSchema)('Where it runs', () => {
         '    - .venv',
       ])
     );
-    // A list without entries leaves the defaults.
+    // A list without entries leaves the default.
     commit('Folders', '');
     expect(text()).toBe(dagOf(['run: make', 'sandbox: true']));
     choose(excluded(), 'None');

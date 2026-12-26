@@ -77,7 +77,8 @@ export default defineMessages({
       'A base config of the workflow runs this step on another host, so it cannot run in a sandbox.',
     'Settings of the workflow': 'Settings of the workflow',
     'Settings of the step {step}': 'Settings of the step {step}',
-    'The defaults ({folders})': 'The defaults ({folders})',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      'The default of the host (macOS: {folders}; Linux: none)',
     'These folders': 'These folders',
     Folders: 'Folders',
     'The sandbox shares every folder of the working directory with the host.':
@@ -153,7 +154,8 @@ export default defineMessages({
       '工作流的某个基础配置会在另一台主机上运行此步骤，因此它不能在沙箱中运行。',
     'Settings of the workflow': '工作流的设置',
     'Settings of the step {step}': '步骤 {step} 的设置',
-    'The defaults ({folders})': '默认值（{folders}）',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      '主机的默认值（macOS：{folders}；Linux：无）',
     'These folders': '这些文件夹',
     Folders: '文件夹',
     'The sandbox shares every folder of the working directory with the host.':
@@ -231,7 +233,8 @@ export default defineMessages({
       'ワークフローのベース設定がこのステップを別のホストで実行するため、サンドボックスで実行できません。',
     'Settings of the workflow': 'ワークフローの設定',
     'Settings of the step {step}': 'ステップ {step} の設定',
-    'The defaults ({folders})': '既定値（{folders}）',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      'ホストの既定値（macOS: {folders}、Linux: なし）',
     'These folders': 'これらのフォルダー',
     Folders: 'フォルダー',
     'The sandbox shares every folder of the working directory with the host.':
@@ -309,7 +312,8 @@ export default defineMessages({
       'Eine Basiskonfiguration des Workflows führt diesen Schritt auf einem anderen Host aus, daher kann er nicht in einer Sandbox laufen.',
     'Settings of the workflow': 'Einstellungen des Workflows',
     'Settings of the step {step}': 'Einstellungen des Schritts {step}',
-    'The defaults ({folders})': 'Die Standardwerte ({folders})',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      'Der Standardwert des Hosts (macOS: {folders}; Linux: keine)',
     'These folders': 'Diese Ordner',
     Folders: 'Ordner',
     'The sandbox shares every folder of the working directory with the host.':
@@ -387,7 +391,8 @@ export default defineMessages({
       'Une configuration de base du workflow exécute cette étape sur un autre hôte, elle ne peut donc pas s’exécuter dans un bac à sable.',
     'Settings of the workflow': 'Réglages du workflow',
     'Settings of the step {step}': 'Réglages de l’étape {step}',
-    'The defaults ({folders})': 'Les valeurs par défaut ({folders})',
+    'The default of the host (macOS: {folders}; Linux: none)':
+      'La valeur par défaut de l’hôte (macOS : {folders} ; Linux : aucun)',
     'These folders': 'Ces dossiers',
     Folders: 'Dossiers',
     'The sandbox shares every folder of the working directory with the host.':

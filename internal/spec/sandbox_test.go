@@ -70,10 +70,7 @@ handler_on:
   exit:
     run: ls
 `)
-	require.Equal(t, &ir.Sandbox{
-		Name: "dev", Image: "node:22", Exclude: []string{"node_modules", ".venv"},
-		CPUs: 2, Memory: 4 << 30, Disk: 20 << 30,
-	}, dag.Sandbox)
+	require.Equal(t, &ir.Sandbox{Name: "dev", Image: "node:22", CPUs: 2, Memory: 4 << 30, Disk: 20 << 30}, dag.Sandbox)
 	tools := &ir.Sandbox{
 		Name: "tools", Image: "python:3.13", Exclude: []string{"target"}, Network: []string{},
 		CPUs: 4, Memory: 512 << 20, Disk: 1 << 30,
@@ -105,7 +102,7 @@ steps:
     sandbox: true
     run: ls
 `)
-	defaults := &ir.Sandbox{Exclude: []string{"node_modules", ".venv"}, CPUs: 2, Memory: 4 << 30, Disk: 20 << 30}
+	defaults := &ir.Sandbox{CPUs: 2, Memory: 4 << 30, Disk: 20 << 30}
 	require.Equal(t, defaults, dag.Sandbox)
 	require.True(t, dag.Steps[0].InheritsSandbox)
 	named := *defaults

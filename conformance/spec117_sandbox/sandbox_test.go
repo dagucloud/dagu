@@ -44,6 +44,9 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_name.yaml", []string{"sandbox.name", `"Dev_1"`}},
 		{"invalid_undescribed.yaml", []string{"steps[0].sandbox", `no sandbox "dev" is described`}},
 		{"invalid_described_twice.yaml", []string{`the sandbox "dev" is described two times`}},
+		// The default of exclude depends on the host, so one that is left
+		// out differs from every list, also the default of a Mac.
+		{"invalid_described_twice_exclude.yaml", []string{`the sandbox "dev" is described two times`}},
 		{"invalid_setup_empty.yaml", []string{"sandbox.setup", "is empty; remove the key if the sandbox needs no setup"}},
 		{"invalid_exclude.yaml", []string{"sandbox.exclude", `"../other"`}},
 		{"invalid_exclude_absolute.yaml", []string{"sandbox.exclude", `"/etc"`, "relative path"}},

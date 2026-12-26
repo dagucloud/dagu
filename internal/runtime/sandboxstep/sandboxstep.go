@@ -574,8 +574,9 @@ func maskLower(rCtx runtime.Context, text string) string {
 }
 
 // Resolve returns sb with the references of its image and name resolved
-// (Spec 117, "The Field sandbox"). A sandbox of a run without an image gets
-// sandbox.DefaultImage, so that it is the sandbox of a run with that image.
+// (Spec 117, "The Field sandbox"), and without exclude the default of this
+// host. A sandbox of a run without an image gets sandbox.DefaultImage, so
+// that it is the sandbox of a run with that image.
 func Resolve(ctx context.Context, sb ir.Sandbox) (ir.Sandbox, error) {
 	img, err := runtime.ResolveString(ctx, sb.Image, cmnvalue.WorkflowField("sandbox.image"))
 	if err != nil {
@@ -595,6 +596,9 @@ func Resolve(ctx context.Context, sb ir.Sandbox) (ir.Sandbox, error) {
 	}
 	if name == "" {
 		img = cmp.Or(img, sandbox.DefaultImage)
+	}
+	if sb.Exclude == nil {
+		sb.Exclude = sandbox.DefaultExclude()
 	}
 	sb.Image, sb.Name = img, name
 	return sb, nil

@@ -50,6 +50,13 @@ import { useServerSandboxes } from './useServerSandboxes';
 const FOLDED = ['exclude', 'cpus', 'memory', 'disk'];
 const SETTINGS = ['image', 'setup', 'network', ...FOLDED];
 
+/**
+ * The excluded folders of a sandbox on macOS without the key exclude, from
+ * which a list starts. On Linux there are none (Spec 117, "The Field
+ * sandbox").
+ */
+const MACOS_EXCLUDE = ['node_modules', '.venv'];
+
 /** The choice that the form shows: one that it offers, or another value. */
 type ShownChoice = SandboxChoice | 'other';
 
@@ -415,7 +422,6 @@ function SandboxSettings({
   const { ts } = useI18n();
   const object = sandbox.form === 'object' ? sandbox.object : {};
   const defaults = useMemo(() => settingDefaults(schema), [schema]);
-  const excluded = textList(defaults.exclude) ?? [];
   const set = (setting: string, value: unknown) =>
     edit(settingEdit(step.key, sandbox, setting, value));
   const issuesOf = (setting: string) =>
@@ -514,15 +520,16 @@ function SandboxSettings({
             setting="exclude"
             label="Excluded folders"
             options={{
-              absent: ts('The defaults ({folders})', {
-                folders: excluded.join(', '),
-              }),
+              absent: ts(
+                'The default of the host (macOS: {folders}; Linux: none)',
+                { folders: MACOS_EXCLUDE.join(', ') }
+              ),
               list: ts('These folders'),
               empty: ts('None'),
             }}
             value={object.exclude}
-            start={excluded}
-            // A list without entries leaves the defaults, not every folder
+            start={MACOS_EXCLUDE}
+            // A list without entries leaves the default, not every folder
             // shared.
             cleared={undefined}
             emptyNote="The sandbox shares every folder of the working directory with the host."

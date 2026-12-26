@@ -33,8 +33,9 @@ import (
 )
 
 // A sandbox of a run without an image is the sandbox of a run with the
-// default image, and a named one keeps none, so that it is used as it is. An
-// image or a name that resolves to nothing fails.
+// default image, and a named one keeps none, so that it is used as it is.
+// Without exclude, a sandbox has the default of this host, and an empty
+// exclude stays empty. An image or a name that resolves to nothing fails.
 func TestResolve(t *testing.T) {
 	dag := &ir.DAG{Name: "resolve", Env: []string{"EMPTY="}}
 	ctx := runtime.NewContext(context.Background(), dag, "run-1", "")
@@ -43,9 +44,11 @@ func TestResolve(t *testing.T) {
 	sb, err := Resolve(ctx, ir.Sandbox{})
 	require.NoError(t, err)
 	assert.Equal(t, sandbox.DefaultImage, sb.Image)
-	sb, err = Resolve(ctx, ir.Sandbox{Name: "dev"})
+	assert.Equal(t, sandbox.DefaultExclude(), sb.Exclude)
+	sb, err = Resolve(ctx, ir.Sandbox{Name: "dev", Exclude: []string{}})
 	require.NoError(t, err)
 	assert.Empty(t, sb.Image)
+	assert.Equal(t, []string{}, sb.Exclude)
 
 	_, err = Resolve(ctx, ir.Sandbox{Image: "${EMPTY}"})
 	require.EqualError(t, err, `sandbox.image "${EMPTY}" is empty once its references resolve`)
