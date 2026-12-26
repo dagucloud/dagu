@@ -647,11 +647,11 @@ a person: a team, or steps that run on several workers, use a model connection
 instead.
 
 Dagu sets `IS_SANDBOX=1`, by which a CLI can learn that it may work as root.
-The sandbox protects the host, so a CLI of `harness.run` that asks before it acts
-gets the options with which it works without asking, below the options of the
-step. A step that sets an option of the CLI about what it may do without asking,
+The sandbox protects the host, so a CLI of `harness.run` that asks before it
+acts, or runs commands only in a sandbox of its own, gets the options with which
+it does neither, below the options of the step. A step that sets an option of the CLI about what it may do without asking,
 or one that can set that, such as a file of settings, gets none of them. Nor does
-a step of the provider `amp`, `deepseek`, `goose`, or `omp`.
+a step of the provider `amp`, `goose`, or `omp`.
 
 A sandbox changes where the CLI of `agent.run` runs, not what the step grants it
 ([Spec 091](091-agent-node.md)):
