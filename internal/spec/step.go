@@ -1097,10 +1097,12 @@ func negativePolicyValue(field string, value any) error {
 	return ir.NewValidationError(field, value, fmt.Errorf("%s must not be negative", field))
 }
 
-// isNegativeLiteral reports whether a string form is a negative number as written.
+// isNegativeLiteral reports whether a string form is a negative number as
+// written. Atoi returns the closest int for a number out of range, and 0 for
+// text that is not a number.
 func isNegativeLiteral(value string) bool {
-	n, err := strconv.Atoi(strings.TrimSpace(value))
-	return err == nil && n < 0
+	n, _ := strconv.Atoi(strings.TrimSpace(value))
+	return n < 0
 }
 
 func parseStepRetryLimit(val any) (int, string, error) {
@@ -1222,11 +1224,7 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 		return ir.RepeatPolicy{}, fmt.Errorf("repeat_policy.on_limit must be \"fail\" or \"succeed\", got %q", rp.OnLimit)
 	}
 
-	// No repeat if mode is not determined
-	if mode == "" {
-		return ir.RepeatPolicy{}, nil
-	}
-
+	// Negative values are refused before the mode gate for the same reason.
 	for _, field := range []struct {
 		name  string
 		value int
@@ -1242,6 +1240,11 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 		if field.value < 0 {
 			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.value)
 		}
+	}
+
+	// No repeat if mode is not determined
+	if mode == "" {
+		return ir.RepeatPolicy{}, nil
 	}
 
 	var result ir.RepeatPolicy
