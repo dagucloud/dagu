@@ -7,11 +7,11 @@ import (
 	"math"
 	"net"
 	"net/http"
-	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
+
+	"github.com/dagucloud/dagu/v2/internal/auth"
 )
 
 const (
@@ -198,19 +198,17 @@ func (l *loginRateLimiter) releaseSlot(ip string) {
 // before forwarding the request, so a burst of parallel bad-password attempts
 // cannot all pass the pre-check before any failure is recorded.
 //
-// Rate-limit key: rateLimitKey reads the raw TCP source address stored in
-// context by PreserveRawRemoteAddr, which runs first in the middleware chain.
-// This prevents clients from rotating X-Forwarded-For values to get new
-// rate-limit buckets. When the raw address is a loopback address and a
-// forwarded-IP header is present, the forwarded IP is used instead (same-host
-// reverse proxy scenario).
+// Rate-limit key: the address of the client that the server told from the
+// peer and the forwarding headers of trusted proxies, which the request
+// context carries. A request whose client the server could not tell, such as
+// one whose forwarding header does not parse, counts against its peer.
 //
-// Loopback exemption: when the resolved key is a loopback address (no proxy
-// headers present), the request is assumed to be local dev or E2E test traffic
-// and is passed through without being counted. Note: a same-host reverse
-// proxy that does not set X-Forwarded-For/X-Real-IP cannot be distinguished
-// from direct local traffic; operators using such a setup must configure their
-// proxy to forward the client IP for rate limiting to be effective.
+// Loopback exemption: when the client is a loopback address, the request is
+// assumed to be local dev or E2E test traffic and is passed through without
+// being counted. Note: a same-host reverse proxy that does not set
+// X-Forwarded-For/X-Real-IP cannot be distinguished from direct local traffic;
+// operators using such a setup must configure their proxy to forward the
+// client IP for rate limiting to be effective.
 //
 // Tunnel: a request that came through the tunnel of the server is keyed by
 // the address of its client that the tunnel tells, never by a header, and is
@@ -228,10 +226,10 @@ func LoginRateLimitMiddleware(loginPath string, tunnel *LoginLimit) func(http.Ha
 				next.ServeHTTP(w, r)
 				return
 			}
-			limiter, ip := direct, rateLimitKey(r)
+			limiter, ip, exempt := direct, "", false
 			if client, ok := TunnelClient(r.Context()); ok {
 				limiter, ip = throughTunnel, client.Addr().String()
-			} else if isLoopbackIP(ip) {
+			} else if ip, exempt = rateLimitKey(r); exempt {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -254,62 +252,20 @@ func LoginRateLimitMiddleware(loginPath string, tunnel *LoginLimit) func(http.Ha
 	}
 }
 
-// rateLimitKey returns the IP address to use as the rate-limit bucket key.
-//
-// It reads the raw TCP RemoteAddr stored in context by PreserveRawRemoteAddr,
-// which captures it before any later middleware can rewrite it from forwarded
-// headers. This makes the key unspoofable for direct connections.
-//
-// Forwarded headers are consulted only when the raw TCP peer is a loopback
-// address, which reliably identifies a same-host reverse proxy. Private-range
-// peers (10.x, 192.168.x, …) are NOT treated as trusted proxies: direct
-// LAN/VPN clients also originate from private addresses and could supply
-// arbitrary forwarded headers to rotate their rate-limit bucket.
-//
-// Header priority (loopback peers only):
-//  1. True-Client-IP – set by some CDN/proxy stacks.
-//  2. X-Real-IP – set by nginx to the direct upstream address; single, canonical value.
-//  3. X-Forwarded-For (rightmost entry) – the value the last trusted proxy appended.
-//     The rightmost entry is used instead of the leftmost because proxies that append
-//     to an existing header place the attacker-controlled leftmost value first; the
-//     rightmost entry is what the trusted proxy itself added.
-//
-// Note: deployments where Dagu is behind a non-loopback reverse proxy (e.g. a
-// separate-host nginx) cannot benefit from per-client granularity without a
-// configurable trusted-proxy list. In that topology all clients share the proxy's
-// raw TCP address as their rate-limit bucket.
-func rateLimitKey(r *http.Request) string {
-	rawAddr, _ := r.Context().Value(rawRemoteAddrKey{}).(string)
-	if rawAddr == "" {
-		rawAddr = r.RemoteAddr
+// rateLimitKey returns the bucket of r, the address of its client, and
+// whether r is exempt as local traffic: its client is a loopback address. A
+// request whose client the server could not tell counts against its peer and
+// is never exempt, so that a forwarding header that does not parse does not
+// escape the limit.
+func rateLimitKey(r *http.Request) (string, bool) {
+	if client, ok := auth.ClientIPFromContext(r.Context()); ok {
+		return client, isLoopbackIP(client)
 	}
-
-	host, _, err := net.SplitHostPort(rawAddr)
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		host = rawAddr
+		return r.RemoteAddr, false
 	}
-
-	ip := net.ParseIP(host)
-	if ip != nil && ip.IsLoopback() {
-		if tci := r.Header.Get("True-Client-IP"); tci != "" {
-			return stripPort(strings.TrimSpace(tci))
-		}
-		if xri := r.Header.Get("X-Real-IP"); xri != "" {
-			return stripPort(strings.TrimSpace(xri))
-		}
-		xffValues := r.Header.Values("X-Forwarded-For")
-		for _, xffValue := range slices.Backward(xffValues) {
-			// Use the rightmost non-empty entry across all X-Forwarded-For headers:
-			// what the trusted loopback proxy appended.
-			parts := strings.Split(xffValue, ",")
-			for _, part := range slices.Backward(parts) {
-				if last := strings.TrimSpace(part); last != "" {
-					return stripPort(last)
-				}
-			}
-		}
-	}
-	return host
+	return host, false
 }
 
 // isLoopbackIP reports whether addr is a loopback address.

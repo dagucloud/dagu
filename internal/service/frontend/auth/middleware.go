@@ -4,10 +4,8 @@
 package auth
 
 import (
-	"context"
 	"crypto/subtle"
 	"fmt"
-	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,21 +13,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/api/pathutil"
 )
-
-// rawRemoteAddrKey is the context key for the unmodified remote address.
-type rawRemoteAddrKey struct{}
-
-// PreserveRawRemoteAddr stores r.RemoteAddr in the request context before any
-// later middleware can overwrite it. It must be registered first in the
-// middleware chain so that LoginRateLimitMiddleware can derive the rate-limit
-// key from the true TCP source address rather than an attacker-controlled
-// forwarded header.
-func PreserveRawRemoteAddr(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), rawRemoteAddrKey{}, r.RemoteAddr)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
-}
 
 // Options configures the authentication middleware.
 type Options struct {
@@ -87,17 +70,6 @@ func QueryTokenMiddleware() func(next http.Handler) http.Handler {
 			}
 
 			next.ServeHTTP(w, r)
-		})
-	}
-}
-
-// ClientIPMiddleware creates an HTTP middleware that adds the client IP to the request context.
-// This should be applied before authentication middleware to ensure IP is available for audit logging.
-func ClientIPMiddleware() func(next http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := auth.WithClientIP(r.Context(), GetClientIP(r))
-			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
@@ -288,35 +260,6 @@ func requireBearerAuth(w http.ResponseWriter, realm string) {
 	w.WriteHeader(http.StatusUnauthorized)
 }
 
-// GetClientIP extracts the client IP address from the request.
-// It checks X-Forwarded-For and X-Real-IP headers for proxied requests.
-// Port suffixes (e.g. from HAProxy source-port annotation) are stripped so
-// that all connections from the same client IP share one rate-limit bucket.
-func GetClientIP(r *http.Request) string {
-	// Check X-Forwarded-For header first (for proxies)
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		// Take the first IP in the chain
-		raw := xff
-		if before, _, ok := strings.Cut(xff, ","); ok {
-			raw = before
-		}
-		return stripPort(strings.TrimSpace(raw))
-	}
-
-	// Check X-Real-IP header
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return stripPort(strings.TrimSpace(xri))
-	}
-
-	// Fall back to RemoteAddr - use net.SplitHostPort for proper IPv6 handling
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		// Return as-is if parsing fails (e.g., no port present)
-		return r.RemoteAddr
-	}
-	return host
-}
-
 // forwardingHeaders, and every header that starts with forwardingPrefix,
 // pass on what a proxy knows of the client of a request. Keys are in
 // canonical form.
@@ -328,15 +271,4 @@ const forwardingPrefix = "X-Forwarded-"
 // by which a proxy passes on what it knows of the client of a request.
 func IsForwardingHeader(key string) bool {
 	return strings.HasPrefix(key, forwardingPrefix) || slices.Contains(forwardingHeaders, key)
-}
-
-// stripPort removes a trailing ":port" from an IP string.
-// It handles bare IPv4 ("1.2.3.4:1234"), bracketed IPv6 ("[::1]:1234"),
-// and plain addresses without a port.
-func stripPort(addr string) string {
-	host, _, err := net.SplitHostPort(addr)
-	if err != nil {
-		return addr // no port present; return unchanged
-	}
-	return host
 }

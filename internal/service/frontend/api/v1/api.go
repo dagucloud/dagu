@@ -841,7 +841,6 @@ func (a *API) ConfigureRoutes(ctx context.Context, r chi.Router, writeTimeout ti
 
 	r.Group(func(r chi.Router) {
 		r.Use(a.restAuditSeedMiddleware())
-		r.Use(frontendauth.ClientIPMiddleware())
 		r.Use(frontendauth.LoginRateLimitMiddleware(loginPath, a.tunnelLoginLimit()))
 		r.Use(stepLogDownloadFormAuth(mountedAPIPath))
 		r.Use(frontendauth.Middleware(authOptions))

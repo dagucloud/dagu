@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -15,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dagucloud/dagu/v2/internal/auth"
 )
 
 // failHandler returns 401 Unauthorized — simulates a failed login attempt.
@@ -320,140 +321,39 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 		handler := mw(failHandler)
 
 		for range loginMaxAttempts * 3 {
-			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-			r.RemoteAddr = "127.0.0.1:1234"
-			w := httptest.NewRecorder()
-			handler.ServeHTTP(w, r)
-			assert.Equal(t, http.StatusUnauthorized, w.Code, "loopback must never be rate-limited")
+			assert.Equal(t, http.StatusUnauthorized, sendLogin(handler, loginPath, "127.0.0.1"), "loopback must never be rate-limited")
 		}
 	})
 
-	t.Run("loopback with forwarded header is rate-limited", func(t *testing.T) {
+	// Behind a proxy, each client that the server told has a bucket of its
+	// own, whatever the address of the proxy.
+	t.Run("keyed by the client that the server told", func(t *testing.T) {
 		t.Parallel()
 		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for range loginMaxAttempts {
-			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-			r.RemoteAddr = "127.0.0.1:1234"
-			r.Header.Set("X-Forwarded-For", "203.0.113.1")
-			handler.ServeHTTP(httptest.NewRecorder(), r)
+			require.Equal(t, http.StatusUnauthorized, sendLogin(handler, loginPath, "203.0.113.7"))
 		}
-
-		r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-		r.RemoteAddr = "127.0.0.1:1234"
-		r.Header.Set("X-Forwarded-For", "203.0.113.1")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		assert.Equal(t, http.StatusTooManyRequests, w.Code, "proxied loopback should be rate-limited using forwarded IP")
+		assert.Equal(t, http.StatusTooManyRequests, sendLogin(handler, loginPath, "203.0.113.7"))
+		assert.Equal(t, http.StatusUnauthorized, sendLogin(handler, loginPath, "203.0.113.8"), "another client must keep its own bucket")
 	})
 
-	t.Run("private-range peer XFF is ignored (LAN client spoofing prevention)", func(t *testing.T) {
-		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath, nil)
-		handler := mw(failHandler)
-
-		// Direct LAN client at 10.x can set arbitrary XFF — must not be trusted.
-		// All requests from the same private IP share one bucket regardless of XFF.
-		for range loginMaxAttempts {
-			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-			r.RemoteAddr = "10.0.0.5:1234"
-			r.Header.Set("X-Forwarded-For", "1.1.1.1") // spoofed — different each time
-			handler.ServeHTTP(httptest.NewRecorder(), r)
-		}
-
-		// The 6th attempt is blocked by 10.0.0.5 (raw key), not 1.1.1.1.
-		r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-		r.RemoteAddr = "10.0.0.5:1234"
-		r.Header.Set("X-Forwarded-For", "9.9.9.9") // different spoofed value
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		assert.Equal(t, http.StatusTooManyRequests, w.Code, "private peer XFF must not be trusted as rate-limit key")
-	})
-
-	t.Run("loopback proxy: rightmost XFF used (client-supplied leftmost ignored)", func(t *testing.T) {
-		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath, nil)
-		handler := mw(failHandler)
-
-		// Client spoofs leftmost XFF; proxy appends real client IP as rightmost.
-		for range loginMaxAttempts {
-			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-			r.RemoteAddr = "127.0.0.1:1234"
-			r.Header.Set("X-Forwarded-For", "spoofed-value, 203.0.113.7")
-			handler.ServeHTTP(httptest.NewRecorder(), r)
-		}
-
-		// Blocked by 203.0.113.7 (rightmost, proxy-added value).
-		r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-		r.RemoteAddr = "127.0.0.1:1234"
-		r.Header.Set("X-Forwarded-For", "different-spoof, 203.0.113.7")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		assert.Equal(t, http.StatusTooManyRequests, w.Code, "rightmost XFF (proxy-added) must be used as rate-limit key")
-	})
-
-	t.Run("loopback proxy: multiple XFF headers use rightmost header", func(t *testing.T) {
-		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath, nil)
-		handler := mw(failHandler)
-
-		for i := range loginMaxAttempts {
-			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-			r.RemoteAddr = "127.0.0.1:1234"
-			r.Header.Add("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", i+1))
-			r.Header.Add("X-Forwarded-For", "203.0.113.7")
-			handler.ServeHTTP(httptest.NewRecorder(), r)
-		}
-
-		// Even with a spoofed loopback first XFF header, the proxy-appended final header must be rate-limited.
-		r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-		r.RemoteAddr = "127.0.0.1:1234"
-		r.Header.Add("X-Forwarded-For", "127.0.0.1")
-		r.Header.Add("X-Forwarded-For", "203.0.113.7")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		assert.Equal(t, http.StatusTooManyRequests, w.Code, "rightmost XFF header (proxy-added) must be used as rate-limit key")
-	})
-
-	t.Run("loopback proxy: trailing comma in XFF uses rightmost non-empty entry", func(t *testing.T) {
+	// A request whose client the server could not tell, such as one whose
+	// forwarding header does not parse, counts against its peer and is never
+	// exempt, even from a loopback peer. It does not block the clients that
+	// the server told behind that peer.
+	t.Run("client the server could not tell counts against its peer", func(t *testing.T) {
 		t.Parallel()
 		mw := LoginRateLimitMiddleware(loginPath, nil)
 		handler := mw(failHandler)
 
 		for range loginMaxAttempts {
-			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-			r.RemoteAddr = "127.0.0.1:1234"
-			r.Header.Set("X-Forwarded-For", "203.0.113.9, ")
-			handler.ServeHTTP(httptest.NewRecorder(), r)
+			require.Equal(t, http.StatusUnauthorized, sendLogin(handler, loginPath, ""))
 		}
-
-		r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-		r.RemoteAddr = "127.0.0.1:1234"
-		r.Header.Set("X-Forwarded-For", "203.0.113.9, ")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		assert.Equal(t, http.StatusTooManyRequests, w.Code, "trailing comma in XFF must not fall back to loopback exemption")
-	})
-
-	t.Run("loopback proxy: True-Client-IP honored", func(t *testing.T) {
-		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath, nil)
-		handler := mw(failHandler)
-
-		for range loginMaxAttempts {
-			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-			r.RemoteAddr = "127.0.0.1:1234"
-			r.Header.Set("True-Client-IP", "203.0.113.8")
-			handler.ServeHTTP(httptest.NewRecorder(), r)
-		}
-
-		r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-		r.RemoteAddr = "127.0.0.1:1234"
-		r.Header.Set("True-Client-IP", "203.0.113.8")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		assert.Equal(t, http.StatusTooManyRequests, w.Code, "True-Client-IP must be used as rate-limit key")
+		assert.Equal(t, http.StatusTooManyRequests, sendLogin(handler, loginPath, ""))
+		assert.Equal(t, http.StatusUnauthorized, sendLogin(handler, loginPath, "203.0.113.7"), "a client that the server told keeps its own bucket")
+		assert.Equal(t, http.StatusUnauthorized, sendLogin(handler, loginPath, "127.0.0.1"), "a loopback client stays exempt")
 	})
 
 	t.Run("panic in handler releases pending slot", func(t *testing.T) {
@@ -485,40 +385,18 @@ func TestLoginRateLimitMiddleware(t *testing.T) {
 			assert.Equal(t, http.StatusInternalServerError, w.Code, "panic must yield 500 not 429, attempt %d", i+1)
 		}
 	})
+}
 
-	t.Run("PreserveRawRemoteAddr prevents X-Forwarded-For spoofing", func(t *testing.T) {
-		t.Parallel()
-		mw := LoginRateLimitMiddleware(loginPath, nil)
-
-		// simulateRealIP mimics chi's middleware.RealIP: rewrites RemoteAddr from XFF.
-		simulateRealIP := func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-					r.RemoteAddr = strings.TrimSpace(strings.Split(xff, ",")[0]) + ":0"
-				}
-				next.ServeHTTP(w, r)
-			})
-		}
-
-		// Correct server chain: PreserveRawRemoteAddr → RealIP → rate limiter → handler.
-		handler := PreserveRawRemoteAddr(simulateRealIP(mw(failHandler)))
-
-		// Attacker from 8.8.8.8 exhausts limit with real TCP connection but
-		// tries to use a different XFF each time. preserveRawRemoteAddr captures
-		// the true RemoteAddr before simulateRealIP overwrites it.
-		for range loginMaxAttempts {
-			r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-			r.RemoteAddr = "8.8.8.8:1234"
-			r.Header.Set("X-Forwarded-For", "1.1.1.1") // spoofed
-			handler.ServeHTTP(httptest.NewRecorder(), r)
-		}
-
-		// Different spoofed XFF — should still be blocked because key = 8.8.8.8.
-		r := httptest.NewRequest(http.MethodPost, loginPath, nil)
-		r.RemoteAddr = "8.8.8.8:1234"
-		r.Header.Set("X-Forwarded-For", "9.9.9.9")
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		assert.Equal(t, http.StatusTooManyRequests, w.Code, "spoofed XFF must not bypass the limit")
-	})
+// sendLogin sends a sign-in to handler from a loopback peer, as a proxy on
+// the same host does, whose client the server told to be client, or could
+// not tell when client is empty, and returns the status of the answer.
+func sendLogin(handler http.Handler, loginPath, client string) int {
+	r := httptest.NewRequest(http.MethodPost, loginPath, nil)
+	r.RemoteAddr = "127.0.0.1:1234"
+	if client != "" {
+		r = r.WithContext(auth.WithClientIP(r.Context(), client))
+	}
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	return w.Code
 }

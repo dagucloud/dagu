@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	authmodel "github.com/dagucloud/dagu/v2/internal/auth"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/service/frontend/auth"
 )
@@ -103,6 +104,18 @@ func (p *ipAccessPolicy) admits(r *http.Request) bool {
 	}
 	clientIP, err := p.clientIP(r)
 	return err == nil && prefixesContain(p.allowedIPs, clientIP)
+}
+
+// identifyClient carries the address of the client of each request in its
+// context, for the limit on failed sign-ins and the audit log. A request
+// whose client clientIP cannot tell carries none.
+func (p *ipAccessPolicy) identifyClient(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if client, err := p.clientIP(r); err == nil {
+			r = r.WithContext(authmodel.WithClientIP(r.Context(), client.String()))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // fromTrustedProxy reports whether the request's direct peer is a trusted

@@ -1395,7 +1395,7 @@ func (srv *Server) Serve(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("configure IP access: %w", err)
 	}
-	r.Use(auth.PreserveRawRemoteAddr)
+	r.Use(ipAccessPolicy.identifyClient)
 	r.Use(middleware.Compress(5))
 	if srv.config.Server.AccessLog != config.AccessLogNone {
 		logLevel := slog.LevelInfo
@@ -2039,7 +2039,6 @@ func (srv *Server) setupSSERoute(ctx context.Context, r *chi.Mux, apiV1BasePath 
 
 	admission := []func(http.Handler) http.Handler{
 		auth.QueryTokenMiddleware(),
-		auth.ClientIPMiddleware(),
 		auth.Middleware(authOpts),
 		srv.injectDefaultStreamUserMiddleware(),
 		srv.apiV1.RemoteNodeStreamAuthorization,
@@ -2223,7 +2222,6 @@ func (srv *Server) setupMCPRoute(ctx context.Context, r *chi.Mux) {
 	r.Group(func(r chi.Router) {
 		r.Use(srv.mcpAuditSeedMiddleware())
 		r.Use(auth.QueryTokenMiddleware())
-		r.Use(auth.ClientIPMiddleware())
 		r.Use(auth.Middleware(authOpts))
 		r.Use(srv.apiV1.ExternalMCPAuthorization)
 		r.Use(srv.injectDefaultStreamUserMiddleware())

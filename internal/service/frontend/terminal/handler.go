@@ -118,7 +118,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Get client IP address
-	ipAddress := frontendauth.GetClientIP(r)
+	ipAddress, _ := auth.ClientIPFromContext(r.Context())
 
 	var lease *sessionLease
 	if h.manager != nil {
