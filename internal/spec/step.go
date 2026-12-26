@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1050,6 +1051,23 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 		return ir.RetryPolicy{}, err
 	}
 
+	if result.Limit < 0 {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.limit", result.Limit)
+	}
+	if result.Interval < 0 {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.interval_sec", s.RetryPolicy.IntervalSec)
+	}
+	if s.RetryPolicy.MaxIntervalSec < 0 {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.max_interval_sec", s.RetryPolicy.MaxIntervalSec)
+	}
+
+	if isNegativeLiteral(result.LimitStr) {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.limit", result.LimitStr)
+	}
+	if isNegativeLiteral(result.IntervalSecStr) {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.interval_sec", result.IntervalSecStr)
+	}
+
 	if s.RetryPolicy.ExitCode != nil {
 		result.ExitCodes = s.RetryPolicy.ExitCode
 	}
@@ -1070,6 +1088,19 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	}
 
 	return result, nil
+}
+
+// negativePolicyValue refuses a negative count or wait in a step's retry or
+// repeat policy. A string that holds a reference resolves at run time and is not
+// checked here.
+func negativePolicyValue(field string, value any) error {
+	return ir.NewValidationError(field, value, fmt.Errorf("%s must not be negative", field))
+}
+
+// isNegativeLiteral reports whether a string form is a negative number as written.
+func isNegativeLiteral(value string) bool {
+	n, err := strconv.Atoi(strings.TrimSpace(value))
+	return err == nil && n < 0
 }
 
 func parseStepRetryLimit(val any) (int, string, error) {
@@ -1194,6 +1225,23 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 	// No repeat if mode is not determined
 	if mode == "" {
 		return ir.RepeatPolicy{}, nil
+	}
+
+	for _, field := range []struct {
+		name  string
+		value int
+		text  string
+	}{
+		{"repeat_policy.limit", rp.Limit.Int(), rp.Limit.Str()},
+		{"repeat_policy.interval_sec", rp.IntervalSec.Int(), rp.IntervalSec.Str()},
+		{"repeat_policy.max_interval_sec", rp.MaxIntervalSec.Int(), rp.MaxIntervalSec.Str()},
+	} {
+		if isNegativeLiteral(field.text) {
+			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.text)
+		}
+		if field.value < 0 {
+			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.value)
+		}
 	}
 
 	var result ir.RepeatPolicy
