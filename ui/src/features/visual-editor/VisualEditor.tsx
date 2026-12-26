@@ -1157,6 +1157,13 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       pasteStepsOp(parseDagDoc(input, inheritedType), yaml, after)
     );
   };
+  // An edit of the host is one undo step, as an edit of the form is.
+  const edit = (op: DagEditOp): EditResult => {
+    if (!canEdit) return NOTHING_TO_EDIT;
+    const result = session.apply(op);
+    afterEdit(result);
+    return result;
+  };
   const duplicateSelection = (step?: StepKey): EditResult => {
     const steps = clipboardSteps(step);
     if (!canEdit || steps.length === 0) return NOTHING_TO_EDIT;
@@ -1587,6 +1594,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     onCommand,
     copySelection,
     paste,
+    edit,
     duplicateSelection,
     toggleWorkflow,
     openLauncher,
@@ -1608,6 +1616,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     onCommand,
     copySelection,
     paste,
+    edit,
     duplicateSelection,
     toggleWorkflow,
     openLauncher,
@@ -1674,6 +1683,7 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       },
       copySelection: () => live.current.copySelection(),
       paste: (yaml) => live.current.paste(yaml),
+      edit: (op) => live.current.edit(op),
       duplicateSelection: () => live.current.duplicateSelection(),
       undo: () => {
         if (live.current.editable) live.current.session.undo();

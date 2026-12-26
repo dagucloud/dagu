@@ -294,3 +294,31 @@ func TestLogRefusalMasksSecrets(t *testing.T) {
 	assert.Equal(t, "The sandbox refused a connection to *******.database.example.com:1433: "+
 		sandbox.ErrNotListed.Error()+"\n", log.String())
 }
+
+// A refused destination keeps the entry that allows it only where no secret
+// of the run is masked in it or in the entry, since the entry goes into the
+// YAML as it is.
+func TestMaskRefusal(t *testing.T) {
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "masked"}, "run-1", "",
+		runtime.WithSecrets([]string{"DB_HOST=MyDb-Prod", "DB_ADDR=db.corp-secret.example:443"}))
+	run := runtime.GetDAGContext(ctx)
+
+	for _, tc := range []struct {
+		name, dest, entry, wantDest, wantEntry string
+	}{
+		{"no secret", "api.example.com:443", "api.example.com", "api.example.com:443", "api.example.com"},
+		{"secret in the host", "mydb-prod.example.com:443", "mydb-prod.example.com", "*******.example.com:443", ""},
+		// The entry leaves out port 443, and with it the end of the secret.
+		{"secret with its port", "db.corp-secret.example:443", "db.corp-secret.example", "*******", ""},
+		// An entry of host.internal takes only the port, which can be a
+		// part of the secret too.
+		{"secret that leads to this host", "mydb-prod:5432", "host.internal:5432", "*******:5432", ""},
+		{"no entry", "169.254.169.254:80", "", "169.254.169.254:80", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dest, entry := maskRefusal(run, tc.dest, tc.entry)
+			assert.Equal(t, tc.wantDest, dest)
+			assert.Equal(t, tc.wantEntry, entry)
+		})
+	}
+}

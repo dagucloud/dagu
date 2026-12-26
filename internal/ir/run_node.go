@@ -6,6 +6,7 @@ package ir
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/collections"
@@ -295,6 +296,9 @@ type NodeSandbox struct {
 	// Refused holds the destinations that the sandbox refused, as host:port,
 	// as many as the step's log names.
 	Refused []string `json:"refused,omitempty"`
+	// AllowedBy maps a refused destination to the entry of the key network
+	// that allows it. A destination that no entry allows has none.
+	AllowedBy map[string]string `json:"allowedBy,omitempty"`
 	// Limits names each limit that the sandbox reached: memory or disk.
 	Limits []string `json:"limits,omitempty"`
 }
@@ -306,13 +310,16 @@ func (s *NodeSandbox) Clone() *NodeSandbox {
 	}
 	clone := *s
 	clone.Refused = slices.Clone(s.Refused)
+	clone.AllowedBy = maps.Clone(s.AllowedBy)
 	clone.Limits = slices.Clone(s.Limits)
 	return &clone
 }
 
 // MaskNodeSandbox returns a copy of s with mask applied to the text that
 // the step evaluated, which can hold a secret: the name, the image, and the
-// refused destinations.
+// refused destinations. A destination keeps its entry only where mask
+// changes neither: the entry goes into the YAML as it is, and one taken from
+// a destination that holds a secret can hold a part of it.
 func MaskNodeSandbox(s *NodeSandbox, mask func(string) string) *NodeSandbox {
 	if s == nil {
 		return nil
@@ -322,6 +329,12 @@ func MaskNodeSandbox(s *NodeSandbox, mask func(string) string) *NodeSandbox {
 	masked.Image = mask(masked.Image)
 	for i := range masked.Refused {
 		masked.Refused[i] = mask(masked.Refused[i])
+	}
+	clear(masked.AllowedBy)
+	for destination, entry := range s.AllowedBy {
+		if mask(destination) == destination && mask(entry) == entry {
+			masked.AllowedBy[destination] = entry
+		}
 	}
 	return masked
 }

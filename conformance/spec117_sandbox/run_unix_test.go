@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +43,9 @@ const (
 	// thisHost begins the reason for a connection to the host, which says
 	// how to reach it.
 	thisHost = "it leads to this host, which a sandbox reaches only as host.internal on a port that network lists with it"
+	// linkAddress is the reason for a connection to an address that no entry
+	// of network allows, such as a cloud metadata address.
+	linkAddress = "it leads to this host, or to a loopback, link-local, multicast, or cloud metadata address"
 	// ownerWait bounds the wait for the processes of sandboxes to end.
 	ownerWait = 30 * time.Second
 	// alpine is the image of the sandboxes of these tests.
@@ -508,24 +513,79 @@ func folderNames(t *testing.T, dir string) []string {
 
 // A sandbox refuses the metadata address, private addresses and the host,
 // and with network: [] every destination. The step's log names each refused
-// destination once.
+// destination once, with a reason that an entry of network removes only
+// where one does. The REST API gives that entry for each such destination,
+// and none that holds a secret.
 func TestSandboxNetwork(t *testing.T) {
 	t.Parallel()
 
-	h := newSandboxHost(t)
+	h := newSandboxHost(t, "SPEC117_SECRET_LABEL=Hidden-Label")
 	hostIP := hostAddress(t)
+	hostDest := net.JoinHostPort(hostIP, "8080")
 	steps := h.run(t, 0, "run_network.yaml", "HOST_IP="+hostIP)
 
 	refused := steps["refused"]
 	require.Equal(t, "metadata refused\nmetadata refused again\nprivate refused\nhost refused\n", refused.Stdout)
 	require.Equal(t, 1, strings.Count(refused.Stderr, refusedLine+"169.254.169.254:80: "))
 	require.Contains(t, refused.Stderr, refusedLine+"10.255.255.1:8080: ")
-	require.Contains(t, refused.Stderr, refusedLine+net.JoinHostPort(hostIP, "8080")+": "+thisHost)
+	require.Contains(t, refused.Stderr, refusedLine+hostDest+": "+thisHost)
 
 	none := steps["none"]
-	require.Equal(t, "name refused\naddress refused\n", none.Stdout)
+	require.Equal(t, "name refused\naddress refused\nmetadata refused\nhost refused\nsecret refused\n", none.Stdout)
 	require.Contains(t, none.Stderr, refusedLine+"example.com:443: ")
 	require.Contains(t, none.Stderr, refusedLine+"1.1.1.1:443: ")
+	require.Contains(t, none.Stderr, refusedLine+"169.254.169.254:80: "+linkAddress)
+	require.Contains(t, none.Stderr, refusedLine+hostDest+": "+thisHost)
+	require.Contains(t, none.Stderr, refusedLine+"*******.example.com:443: ")
+	require.NotContains(t, none.Stderr, "hidden-label")
+
+	allowedBy := h.allowedBy(t, "run_network")
+	require.Equal(t, map[string]string{
+		"10.255.255.1:8080": "10.255.255.1:8080",
+		hostDest:            "host.internal:8080",
+	}, allowedBy["refused"])
+	require.Equal(t, map[string]string{
+		"example.com:443": "example.com",
+		"1.1.1.1:443":     "1.1.1.1",
+		hostDest:          "host.internal:8080",
+	}, allowedBy["none"])
+}
+
+// allowedBy returns what the REST API of a server of h gives, for each step
+// of the latest run of the DAG name, of the entries that allow the
+// destinations that its sandbox refused.
+func (h sandboxHost) allowedBy(t *testing.T, name string) map[string]map[string]string {
+	t.Helper()
+	port := strconv.Itoa(harness.FreePort(t))
+	address := net.JoinHostPort("127.0.0.1", port)
+	server := h.dagu.StartWithEnv(append(slices.Clone(h.env), "DAGU_AUTH_MODE=none"),
+		"server", "--host=127.0.0.1", "--port="+port)
+	defer server.Stop()
+	waitForService(t, server, address)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		"http://"+address+"/api/v1/dag-runs/"+name+"/latest", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var details struct {
+		DagRunDetails struct {
+			Nodes []struct {
+				Step    struct{ Name string }
+				Sandbox struct{ AllowedBy map[string]string }
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(body, &details))
+	allowed := map[string]map[string]string{}
+	for _, node := range details.DagRunDetails.Nodes {
+		allowed[node.Step.Name] = node.Sandbox.AllowedBy
+	}
+	return allowed
 }
 
 // host.internal leads to the port of the loopback interface of the host that

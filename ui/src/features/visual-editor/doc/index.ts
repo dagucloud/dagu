@@ -23,13 +23,17 @@ import {
   opSetStepId,
 } from './ops/fields';
 export {
+  dagFieldShared,
   dagValueMerged,
   stepFieldMerged,
   stepFieldShared,
   stepFieldsInYaml,
   stepFieldYaml,
   stepValueMerged,
+  stepValuesMerged,
 } from './ops/fields';
+import { opAddSandboxNetworkEntry } from './ops/sandboxNetwork';
+export { sameNetworkEntry } from './ops/sandboxNetwork';
 import { opSetRestartPolicy } from './ops/setRestart';
 import { opSetSchedule, opSetScheduleParam } from './ops/schedule';
 import {
@@ -167,5 +171,7 @@ function applyStrict(
       return opSetScheduleParam(text, op);
     case 'setRestartPolicy':
       return opSetRestartPolicy(text, op);
+    case 'addSandboxNetworkEntry':
+      return opAddSandboxNetworkEntry(text, op);
   }
 }

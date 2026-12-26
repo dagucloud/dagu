@@ -264,7 +264,31 @@ function fieldShared(
   key: StepKey,
   path: (string | number)[]
 ): boolean {
-  let node: unknown = findStep(doc, key)?.node;
+  return pathShared(doc, findStep(doc, key)?.node, path);
+}
+
+/**
+ * Whether the field at path of the DAG of document 0 is shared, as
+ * `stepFieldShared` tells of a field of a step.
+ */
+export function dagFieldShared(
+  text: string,
+  path: (string | number)[]
+): boolean {
+  const doc = parseDocumentAsServer(text);
+  return pathShared(doc, doc.contents, path);
+}
+
+/**
+ * Whether the field at path under start is shared, as `stepFieldShared`
+ * tells of a field of a step.
+ */
+export function pathShared(
+  doc: Document,
+  start: unknown,
+  path: (string | number)[]
+): boolean {
+  let node = start;
   for (const part of path) {
     if (sharesNode(node)) return true;
     if (isMap(node)) {
@@ -311,6 +335,24 @@ export function stepValueMerged(
   const node = step?.target ?? step?.node;
   if (!node) return null;
   return mapValue(doc, node);
+}
+
+/**
+ * `stepValueMerged` of each step and handler of document 0 that gives a
+ * map, by key, from one read of text.
+ */
+export function stepValuesMerged(
+  text: string
+): Map<StepKey, Record<string, unknown>> {
+  const doc = parseDocumentAsServer(text, { merge: true });
+  const { steps, handlers } = indexSteps(doc);
+  const values = new Map<StepKey, Record<string, unknown>>();
+  for (const step of [...steps, ...handlers]) {
+    const node = step.target ?? step.node;
+    const value = node ? mapValue(doc, node) : null;
+    if (value) values.set(step.key, value);
+  }
+  return values;
 }
 
 /**
@@ -701,7 +743,8 @@ function writeValue(
   putChild(container, key, node);
 }
 
-function newNode(doc: Document, value: unknown): Node {
+/** A node of value, whose strings stay strings for the server. */
+export function newNode(doc: Document, value: unknown): Node {
   const node = doc.createNode(value);
   visit(node, { Scalar: (_, scalar) => keepString(scalar) });
   return node;

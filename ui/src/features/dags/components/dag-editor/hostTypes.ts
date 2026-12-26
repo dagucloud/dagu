@@ -45,6 +45,12 @@ export interface WorkspaceEditorState extends VisualEditorState {
   saveState: SaveState;
   hasDraft: boolean;
   conflict: boolean;
+  /**
+   * Whether the visual editor of the DAG shows, so that the methods of
+   * VisualEditorHandle reach it: false before it loads, and while the editor
+   * shows another DAG of the file.
+   */
+  hasVisualEditor: boolean;
 }
 
 export interface WorkspaceEditorHandle extends VisualEditorHandle {
@@ -61,6 +67,11 @@ export interface WorkspaceEditorHandle extends VisualEditorHandle {
    * shows it: the saved one while a draft is not checked or does not build.
    */
   getDag(): DAGDetails | undefined;
+  /**
+   * Calls listener after each change of what isDirty, getBuffer, or getDag
+   * gives, until the returned call.
+   */
+  subscribe(listener: () => void): () => void;
   /** Same as the Copy button over the YAML editor. */
   copyYaml(): Promise<void>;
 }

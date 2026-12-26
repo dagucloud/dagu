@@ -73,15 +73,24 @@ func (r *SandboxRecord) Opened(image, digest string) {
 }
 
 // Refused records a destination, as host:port, that the sandbox refused to
-// a command of the attempt, once, for up to MaxSandboxRefusals of them.
-func (r *SandboxRecord) Refused(destination string) {
+// a command of the attempt, once, for up to MaxSandboxRefusals of them, with
+// the entry of the key network that allows it, or an empty entry where none
+// does.
+func (r *SandboxRecord) Refused(destination, entry string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.record.Refused) < MaxSandboxRefusals && !slices.Contains(r.record.Refused, destination) {
-		r.record.Refused = append(r.record.Refused, destination)
+	if len(r.record.Refused) == MaxSandboxRefusals || slices.Contains(r.record.Refused, destination) {
+		return
+	}
+	r.record.Refused = append(r.record.Refused, destination)
+	if entry != "" {
+		if r.record.AllowedBy == nil {
+			r.record.AllowedBy = map[string]string{}
+		}
+		r.record.AllowedBy[destination] = entry
 	}
 }
 
