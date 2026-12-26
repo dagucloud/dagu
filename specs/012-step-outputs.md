@@ -1,8 +1,4 @@
-# Spec: Step Outputs
-
-## Status
-
-Implemented.
+# Spec 012: Step Outputs
 
 ## Scope
 

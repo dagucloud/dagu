@@ -1,8 +1,4 @@
-# Spec: Label Filters
-
-## Status
-
-Implemented. Conformance covers filters through `dagu history --labels`.
+# Spec 087: Label Filters
 
 ## Scope
 

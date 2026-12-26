@@ -1,12 +1,4 @@
-# Spec: SFTP Transfer Actions
-
-## Status
-
-Partially implemented.
-
-Conformance covers action configuration without an SFTP server. Transfer
-integrity, atomic replacement, permissions, and protocol behavior belong in
-executor unit and integration tests.
+# Spec 043: SFTP Transfer Actions
 
 ## Scope
 

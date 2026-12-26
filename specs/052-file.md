@@ -1,16 +1,4 @@
-# Spec: File Actions
-
-## Status
-
-Partially implemented.
-
-Conformance covers one local workflow using each action and required-field
-validation. Executor tests own permission modes, overwrite and dry-run
-options, recursive traversal, metadata details, and filesystem edge cases.
-
-This spec defines conformance behavior for the built-in `file.stat`,
-`file.read`, `file.write`, `file.copy`, `file.move`, `file.delete`,
-`file.mkdir`, and `file.list` actions.
+# Spec 052: File Actions
 
 ## Scope
 

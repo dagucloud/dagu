@@ -1,12 +1,4 @@
-# Spec: PostgreSQL Actions
-
-## Status
-
-Partially implemented.
-
-Conformance covers action configuration without a database server. Queries,
-imports, transaction isolation, locking, and row serialization belong in SQL
-executor unit and integration tests.
+# Spec 046: PostgreSQL Actions
 
 ## Scope
 

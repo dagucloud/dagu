@@ -1,15 +1,4 @@
-# Spec: Artifact Actions
-
-## Status
-
-Partially implemented.
-
-Conformance covers one local write/read/list round trip, path boundaries,
-and representative validation errors. Executor tests own option permutations,
-metadata details, overwrite behavior, and filesystem edge cases.
-
-This spec defines conformance behavior for the built-in `artifact.write`,
-`artifact.read`, and `artifact.list` actions.
+# Spec 051: Artifact Actions
 
 ## Scope
 

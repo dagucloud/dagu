@@ -1,9 +1,5 @@
 # Spec 060: Node Script Action
 
-## Status
-
-Partial. Conformance covers Dagu's validation of the remote action reference.
-
 ## Scope
 
 `node-script@v1` is an official remote action. This specification covers the
@@ -44,9 +40,3 @@ steps:
       input:
         value: 42
 ```
-
-## Conformance
-
-`conformance/spec060_node_script/` checks a configured, versioned reference and
-rejects the unversioned name. Both cases use `dagu validate` and require no
-network access.
