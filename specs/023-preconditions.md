@@ -1,734 +1,455 @@
-# Spec: Preconditions
+# Spec 023: Preconditions
 
-## Status
+`preconditions` lists conditions for a step or for a whole run. Dagu checks them first. When one of them is not met,
+Dagu skips the step, or ends the run before its first step.
 
-Implemented.
-
-This spec defines conformance behavior for DAG-level and step-level
-`preconditions`.
-
-## Scope
-
-This spec defines preconditions at these workflow surfaces:
-
-- Root `preconditions`, which gate a DAG run before normal step execution.
-- Step `preconditions`, which gate one step before its action starts.
-
-This spec covers:
-
-- accepted field shapes
-- condition entry normalization
-- value matching and command-check modes
-- negation
-- value resolution timing
-- shell, environment, and working-directory context
-- DAG-run and step lifecycle effects
-- validation and runtime errors
-
-This spec does not define:
-
-- scheduler, queue, API, UI, or distributed worker behavior
-- base-config or workspace-level global preconditions
-- defaults expansion, except that expanded step preconditions follow this spec
-- lifecycle handler field syntax
-- full graph scheduling semantics outside the status effects named here
-- `continue_on` syntax, except for the skipped status produced by unmet step
-  preconditions
-- legacy aliases such as `command`
-
-## Goal
-
-Workflow authors can gate DAG runs and individual steps with predictable,
-testable conditions.
-
-Preconditions must be clear about whether Dagu is comparing a value or running
-a command, which shell and environment are used, and what status is produced
-when a condition is not met.
-
-## Related Specs
-
-- YAML schema: [Spec 002: YAML Schema](002-yaml-schema.md)
-- Value resolution: [Spec 003: Value Resolution and Field Evaluation](003-value-resolution.md)
-- Environment values: [Spec 006: Value Resolution Env](006-value-resolution-env.md)
-- Step output references: [Spec 007: Value Resolution Steps](007-value-resolution-steps.md)
-- Step identity: [Spec 009: Step Reference](009-step-reference.md)
-- Step run: [Spec 013: Step Run](013-step-run.md)
-
-## Terms
-
-A precondition list is the normalized ordered list of condition entries for one
-DAG or step.
-
-A condition entry is one object with exactly one value source, optional
-`expected`, and optional `negate`.
-
-The value source is either `condition` or `eval`.
-
-The condition text is the value of `condition` after Dagu-owned value
-references are resolved.
-
-The eval text is the value of `eval` after dynamic evaluation.
-
-A value-match condition is a condition entry with `expected`.
-
-A command-check condition is a condition entry without `expected`.
-
-A condition is met when it passes before negation is applied.
-
-A condition is not met when it produces a normal negative result before
-negation is applied.
-
-An evaluation error is a failure to prepare or evaluate the precondition
-itself, not a normal negative result.
-
-## Behavior
-
-### Field Shape
-
-`preconditions` is optional at the DAG root and on steps.
-
-Rules:
-
-- Omitted `preconditions` means the DAG or step has no preconditions.
-- An empty `preconditions` array is valid and has the same behavior as an
-  omitted field.
-- `preconditions` accepts a non-empty string shortcut.
-- `preconditions` accepts an array of condition entries.
-- Each array item must be a non-empty string shortcut or an object condition
-  entry.
-- A string shortcut normalizes to an object with only `condition`.
-- An object condition entry must contain exactly one of `condition` or `eval`.
-- Object condition entries may contain `expected`.
-- Object condition entries may contain `negate`.
-- `negate` defaults to `false` when omitted.
-- Object condition entries must not contain fields other than `condition`,
-  `eval`, `expected`, and `negate`.
-- `eval` is valid only when `expected` is present.
-- The `command` alias is not part of this spec.
-
-Valid string shortcut:
-
-```yaml
-preconditions: test -f ready.flag
-```
-
-Equivalent normalized condition entry:
-
-```yaml
-preconditions:
-  - condition: test -f ready.flag
-```
-
-Valid value-match condition:
-
-```yaml
-preconditions:
-  - condition: ${params.environment}
-    expected: production
-```
-
-Valid dynamic value-match condition:
-
-```yaml
-preconditions:
-  - eval: $(printf production)
-    expected: production
-```
-
-Valid negated command-check condition:
-
-```yaml
-preconditions:
-  - condition: test -f maintenance.lock
-    negate: true
-```
-
-### Condition Text
-
-Rules:
-
-- `condition` is optional.
-- `condition` must be a string with at least one non-whitespace character when
-  present.
-- `condition` is value-resolved before the condition is checked.
-- Value resolution follows Spec 003.
-- Dagu-owned references in `condition` use the normal `${consts.*}`,
-  `${params.*}`, `${env.*}`, and `${steps.*.outputs.*}` forms.
-- Unqualified environment references in `condition`, such as `$NAME` and
-  `${NAME}`, resolve according to Spec 006 for precondition condition fields.
-- Unresolved supported references are preserved and reported as passive notices
-  by inspection surfaces as defined by Spec 003 and Spec 007.
-- `condition` does not run dynamic evaluation or Dagu command substitution.
-- In value-match conditions, backtick text and `$()` text are ordinary
-  condition text after value resolution.
-- Command-check conditions do not execute command substitutions as Dagu field
-  evaluation. Shell command checks may still execute command substitutions
-  through the selected shell.
-- Escaped Dagu-looking text follows Spec 003 escape behavior.
-
-### Eval Text
-
-Rules:
-
-- `eval` is optional.
-- `eval` must be a string with at least one non-whitespace character when
-  present.
-- `eval` is mutually exclusive with `condition`.
-- `eval` may be present only when `expected` is present.
-- `eval` is dynamic-evaluated before the condition is checked.
-- Dynamic evaluation follows Spec 011.
-- Dagu-owned references in `eval` are resolved before command substitution.
-- Backtick and `$()` command substitutions in `eval` are executed by Dagu.
-- Root precondition `eval` command substitutions use the root precondition shell,
-  environment, and working directory.
-- Step precondition `eval` command substitutions use the step precondition shell,
-  environment, and working directory.
-- A dynamic-evaluation failure in `eval` is a precondition evaluation error, not
-  a not-met condition.
-
-### Expected Value
-
-Rules:
-
-- `expected` is optional.
-- `expected` must be a string with at least one non-whitespace character when
-  present.
-- `expected` is literal, except for the number in a `num:` comparison.
-- Dagu must not value-resolve `expected`, except for the number in a `num:`
-  comparison.
-- Dagu must not run dynamic evaluation or command substitution in `expected`,
-  including in a `num:` comparison.
-- A value reference written in `expected` is ordinary expected text, except for
-  the number in a `num:` comparison.
-- Literal matching is case-sensitive.
-- Regex matching is selected only when `expected` starts with `re:`.
-- The regex pattern is the text after `re:`.
-- Regex patterns use Go regular expression syntax.
-- Regex matching is case-sensitive unless the pattern uses a Go regexp flag
-  such as `(?i)`.
-- Regex patterns are not implicitly anchored.
-- Numeric matching is selected only when `expected` starts with `num:`.
-- The numeric comparison is the text after `num:`.
-- A numeric comparison is one of the ordering operators `>`, `>=`, `<`, or `<=`
-  followed by a number.
-- The number uses Go floating-point literal syntax, so forms such as `1_000.5`
-  and `0x1p-2` are accepted alongside plain decimals. A magnitude too large for
-  a 64-bit float is not a finite number and is rejected.
-- Whitespace around the operator and the number is allowed.
-- Equality operators are not supported in a numeric comparison. Exact string
-  matching already covers equality.
-- The number in a numeric comparison may be a value reference, so a threshold
-  can come from a param, the environment, or an upstream step.
-- The number is the only part of `expected` that is value-resolved. A numeric
-  operand can only ever be a number, so literal reference text there could never
-  match anything.
-- A referenced number is resolved with the same policy as `condition`:
-  Dagu-owned references and environment values resolve, and command substitution
-  is not executed.
-- A referenced number must be exactly one whole reference. A number assembled
-  from a reference and surrounding text, such as `num:>=0.${threshold}`, is a
-  validation error.
-- A referenced number accepts the same reference forms as `condition`, including
-  the scoped forms and the unqualified `${NAME}` and `$NAME` environment forms.
-- A reference in the number does not create a step dependency, just as a
-  reference in `condition` does not. A number that reads an upstream step's
-  output resolves only once that step has published it, so the gated step must
-  already depend on it. Otherwise the number is unresolved and the condition is
-  an evaluation error, unlike an unresolved `condition`, which stays literal text
-  and produces a not-met condition.
-- A reference in the number is resolved when the condition is checked, not when
-  the DAG is validated.
-- Whether a referenced number has a value is not decided by validation. An
-  unresolved reference is reported as a value-reference notice, never as a
-  validation error.
-
-### Negation
-
-Rules:
-
-- `negate: false` leaves the condition result unchanged.
-- `negate: true` inverts only the normal met/not-met result.
-- If a condition is met before negation, `negate: true` makes it not met.
-- If a condition is not met before negation, `negate: true` makes it met.
-- `negate: true` must not convert an evaluation error into success.
-
-### Multiple Conditions
-
-Rules:
-
-- A precondition list is a logical AND.
-- The list passes only when every condition entry is met after negation.
-- Dagu evaluates condition entries in source order.
-- Dagu must not start the gated DAG or step action until every condition entry
-  has been evaluated and every entry has passed.
-- Command checks may have external side effects; authors must not rely on a
-  later condition being skipped only because an earlier condition is not met.
-- Output produced by one command-check condition is not captured as data for a
-  later condition entry.
-- Value-match conditions do not publish command output.
-- When a list produces both an evaluation error and a not-met condition, the
-  evaluation error decides the outcome, whatever order the entries appear in. A
-  broken condition must not be downgraded to a not-met result by another entry.
-
-### Value-Match Conditions
-
-A value-match condition compares the actual value from `condition` or `eval` to
-`expected`.
-
-When the source is `condition`, the condition text is data, not a shell command.
-When the source is `eval`, command substitution is explicit dynamic evaluation.
-
-Rules:
-
-- Value-match mode is selected when an object condition entry contains
-  `expected`.
-- A value-match condition must contain exactly one value source: `condition` or
-  `eval`.
-- `condition` source text is not executed as a command.
-- Dagu-owned value references are resolved before matching.
-- Dagu does not execute command substitutions written in backtick form or `$()`
-  form in `condition`.
-- Dagu does execute command substitutions written in backtick form or `$()` form
-  in `eval`.
-- Shell operators, redirects, glob characters, quotes, command substitutions,
-  and other shell syntax in `condition` are ordinary text after Dagu-owned value
-  and environment resolution.
-- Command-generated values can be computed directly in `eval`, or in
-  `params[].eval` and referenced from `condition`.
-- Literal `expected` passes when at least one line in the actual value exactly
-  equals `expected`.
-- `expected: re:<pattern>` passes when `<pattern>` matches at least one line in
-  the actual value.
-- `expected: num:<operator><number>` passes when the actual value, with
-  surrounding whitespace removed, is a number that satisfies `<operator>`
-  against `<number>`.
-- Numeric matching is not line-based, unlike literal and regex matching. The
-  whole actual value is the number, so a multi-line actual value is never a
-  number.
-- Numeric matching compares both sides as 64-bit floating point values. It
-  compares only; it does not compute.
-- NaN and infinity are not numbers for numeric matching, on either side.
-- A numeric comparison that does not hold is a not-met condition.
-- An actual value that is not a number is a numeric-matching evaluation error,
-  not a not-met condition. A numeric gate must not silently stop gating.
-- Matching against an empty actual value is allowed only when value resolution or
-  dynamic evaluation produced an empty string.
-- An invalid regex pattern is a validation error when it is known before
-  runtime.
-- If an invalid regex pattern is not detected until runtime, checking the
-  condition is an evaluation error.
-- An invalid numeric comparison is a validation error.
-
-Example:
+This DAG deploys only to production:
 
 ```yaml
 params:
   - name: environment
     type: string
-    required: true
-preconditions:
-  - condition: ${params.environment}
-    expected: re:^(staging|production)$
+    default: staging
 steps:
+  - id: build
+    run: ./build.sh
   - id: deploy
-    run: ./deploy.sh ${params.environment}
+    depends: build
+    preconditions:
+      - condition: ${params.environment}
+        expected: production
+    run: ./deploy.sh
 ```
 
-Numeric example, gating a step on a confidence score without a shell:
+- When `environment` is `production`, the condition is met, and `deploy` runs.
+- With any other value, the condition is not met. `deploy` does not run, and gets the status `skipped`.
+
+A skipped step is not a failure. In both cases, the run is `succeeded` when the steps that run succeed.
+
+## Scope
+
+This spec defines:
+
+- how to write a condition, how to combine several, and how to turn one around
+- how Dagu compares a value, and how it uses a command as a condition
+- what happens to a step, to the steps after it and to the run when a condition is not met
+- how an error differs from a condition that is not met
+- which conditions Dagu checks again in a retry
+
+Other specs define these neighbouring topics:
+
+| Topic | Spec |
+| --- | --- |
+| Choosing between several steps, and when a router is better than `preconditions` | [Spec 040](040-router-route.md#router-or-preconditions) |
+| Waiting until a file exists or a time has come | [Spec 039](039-wait.md) |
+| Repeating a step until a condition is met. It uses the conditions that this spec defines. | [Spec 075](075-repeat-policy.md) |
+| References such as `${params.environment}` | [Spec 003](003-value-resolution.md) |
+| Environment variables | [Spec 006](006-value-resolution-env.md) |
+| How Dagu runs the commands in `eval` | [Spec 011](011-dynamic-evaluation.md) |
+| The status of steps and runs, and retries | [Spec 013](013-step-run.md) |
+| Conditions in a dry run, and in a workflow test | [Spec 064](064-dry-run-step-checks.md), [Spec 101](101-workflow-tests.md#preconditions) |
+
+## Terms
+
+- **DAG**: a workflow, written in a YAML file.
+- **Run**: one execution of a DAG.
+- **Attempt**: one pass through a run. A retry of the run starts a new attempt.
+- **Handler**: a step under `handler_on`, which runs before the other steps (`init`) or after an event, such as the
+  failure of the run.
+- **Child run**: a run of a DAG that a step of another run starts.
+- **Condition**: one entry of `preconditions`.
+- **Value match**: a condition that compares a value with `expected`.
+- **Command check**: a condition that runs a command and looks at its exit code.
+
+## Writing a condition
+
+`preconditions` can stand in the root of the DAG, in a step of any kind and in a handler. It is a list, and each entry
+takes these keys:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `condition` | string | The value to compare, or the command to run. |
+| `eval` | string | A value to compare that Dagu computes with a command. It takes the place of `condition`. |
+| `expected` | string | What the value must be. See [Expected value](#expected-value). |
+| `negate` | boolean | `true` [turns the condition around](#turning-a-condition-around). The default is `false`. |
+
+The key `expected` decides what Dagu does with `condition`:
+
+- With `expected`, the entry is a [value match](#value-match-conditions).
+- Without it, the entry is a [command check](#command-check-conditions). Dagu runs the text of `condition` as a command.
+
+A command check can also be a plain text. When it is the only condition, it needs no list. These two mean the same:
 
 ```yaml
-type: graph
+preconditions: test -f ready.flag
+```
+
+```yaml
+preconditions:
+  - condition: test -f ready.flag
+```
+
+An empty list means that there are no conditions.
+
+### Several conditions
+
+All conditions must be met. This step runs only in production, and only when the file exists:
+
+```yaml
+steps:
+  - id: deploy
+    preconditions:
+      - condition: ${params.environment}
+        expected: production
+      - condition: test -f release.tar.gz
+    run: ./deploy.sh
+```
+
+- **Order.** Dagu checks the conditions in the order of the list. It checks all of them, also after one that is not met.
+  So every command in the list runs.
+- **Alternatives.** There is no key for "one of these". Use a pattern such as `re:^(staging|production)$`, or `||` in a
+  command.
+- **No shared data.** A condition cannot read what the command of another condition printed.
+
+### Turning a condition around
+
+With `negate: true`, a condition is met when it would otherwise not be met:
+
+```yaml
+steps:
+  - id: publish
+    preconditions:
+      - condition: test -f maintenance.lock
+        negate: true
+    run: ./publish.sh
+```
+
+`publish` runs when the file `maintenance.lock` does not exist, and is skipped when it exists.
+
+`negate` does not change an [error](#not-met-or-an-error). An error stays an error.
+
+## Value-match conditions
+
+A value match compares the text in `condition` with `expected`. Dagu first replaces the references in `condition`, as
+[Spec 003](003-value-resolution.md) defines. It also replaces variables such as `$REGION`, as
+[Spec 006](006-value-resolution-env.md#who-replaces-a-variable-the-shell-or-dagu) defines.
+
+The result is data, and Dagu never runs it. So `$(date)`, `|`, `*` and quotes are ordinary characters here.
+
+A reference without a value [stays in the text as it is](003-value-resolution.md#unresolved-references). Dagu then
+compares this text with `expected`. This is not an error, unless `expected` asks for a number.
+
+### Expected value
+
+`expected` has one of three forms:
+
+| Form | The condition is met when | Example |
+| --- | --- | --- |
+| Plain text | One line of the value is exactly this text. | `production` |
+| `re:` and a regular expression | The expression fits a part of one line of the value. | `re:^v\d+$` |
+| `num:`, an operator and a number | The whole value is a number, and the comparison is true. | `num:>=0.8` |
+
+These examples show the differences:
+
+| Value | `expected` | Result |
+| --- | --- | --- |
+| `production` | `prod` | Not met. Plain text must be the whole line. |
+| `production` | `Production` | Not met. Upper and lower case count. |
+| `production` | `re:^prod` | Met |
+| `ready` with a space before it | `ready` | Not met. Spaces count. |
+| The lines `alpha` and `beta` | `beta` | Met. One line is enough. |
+| The lines `alpha` and `beta` | `re:alpha.*beta` | Not met. The expression sees one line at a time. |
+| An empty text | `re:^$` | Met |
+| `0.85` | `num:>=0.8` | Met |
+| `n/a` | `num:>=0.8` | [Error](#not-met-or-an-error). The value is not a number. |
+
+**Quotes.** `expected` must be a text. Put quotes around values such as `"true"`, `"1"` and `"1.10"`. Without them, YAML
+reads a boolean or a number, which is a validation error.
+
+**References.** `expected` stays as written. Dagu replaces no reference in it and runs no command. The only exception
+is [the number after `num:`](#numbers).
+
+**Empty values.** `expected` itself cannot be empty. To ask for an empty value, write `re:^$`.
+
+**Regular expressions.** They use the [syntax of Go](https://pkg.go.dev/regexp/syntax). Upper and lower case count,
+unless the expression starts with `(?i)`. Without `^` and `$`, an expression also fits in the middle of a line.
+
+**Several lines with `negate`.** The condition is met only when no line fits.
+
+### Numbers
+
+This step runs only when an earlier step was confident enough. `classify.sh` prints JSON, such as
+`{"confidence": 0.93}`:
+
+```yaml
 steps:
   - id: classify
     run: ./classify.sh
     output: RESULT
-  - id: handle_automatically
+  - id: accept
     depends: classify
     preconditions:
       - condition: ${RESULT.confidence}
-        expected: "num:>=0.8"
-    run: ./handle.sh
+        expected: num:>=0.8
+    run: ./accept.sh
 ```
 
-### Command-Check Conditions
+- **Operators.** They are `>`, `>=`, `<` and `<=`. To ask for one exact value, use plain text.
+- **Spaces** around the operator, the number and the value do not matter.
+- **The value** must be a single number, such as `42`, `-0.5` or `1e6`. Anything else is an error, for example an empty
+  value, `12%`, `NaN` or several lines. So a wrong value never passes as "not met".
+- **The number** can be a reference, such as `num:>=${params.limit}`. It must then be one reference and nothing else:
+  `num:>=0.${params.digits}` is a validation error.
 
-A command-check condition runs condition text and checks only whether the
-command exits successfully.
+Two kinds of references do not work as the number, and are validation errors:
+[short step references](003-value-resolution.md#short-step-references) such as `${classify.output}`, and
+[fields of JSON variables](003-value-resolution.md#fields-of-json-variables) such as `${RESULT.confidence}`. Both work in
+`condition`.
 
-Rules:
+### Comparing the output of a command
 
-- Command-check mode is selected when `expected` is omitted and the entry uses
-  `condition`.
-- The resolved condition text is the command text.
-- Dagu does not execute command substitutions in the command text before
-  starting the command check.
-- Dagu ignores stdout and stderr produced by the command check, except for
-  the `until` condition of a harness step, which
-  [Spec 075](075-repeat-policy.md#failed-check-output) defines.
-- Dagu must not publish command-check stdout or stderr as step output.
-- Dagu must not append command-check stdout or stderr to the gated step's
-  captured stdout or stderr streams.
-- Exit code `0` means the condition is met.
-- A non-zero exit code means the condition is not met.
-- If the command process cannot be started, the condition is not met.
-- If the command is terminated by workflow abort or timeout, the owning DAG or
-  step follows the abort or timeout behavior instead of treating the condition
-  as a normal not-met result.
+`eval` computes the value with a command. This step runs only on Mondays:
 
-#### Shell Command Checks
+```yaml
+steps:
+  - id: weekly_report
+    preconditions:
+      - eval: $(date +%u)
+        expected: "1"
+    run: ./weekly-report.sh
+```
 
-Rules:
+Dagu first replaces the references in `eval`. Then it runs each command in `$( )` or backticks, and puts its output in
+the text, without the spaces and line breaks around it. [Spec 011](011-dynamic-evaluation.md) defines the details.
 
-- A command check with a selected shell is executed by that shell.
-- DAG-level command checks use the DAG-level shell selection.
-- Step-level command checks use the same shell selection that the step action
-  would use.
-- Dagu passes the resolved condition text to the selected shell as command text.
-- Shell variable syntax is interpreted by the selected shell, not by Dagu value
-  resolution.
-- Shell command substitution syntax is interpreted by the selected shell, not by
-  Dagu value resolution.
-- Shell operators such as pipes, redirects, command chaining, and grouping are
-  interpreted by the selected shell.
+- `eval` always needs `expected`.
+- The commands use the [same shell, directory and variables](#where-the-command-runs) as a command check.
+- A command that fails is an [error](#not-met-or-an-error). It does not mean "not met".
+- A command must be quick. Dagu ends it after a few seconds, which is an error too.
 
-Example:
+## Command-check conditions
+
+A condition without `expected` is a command. Its exit code decides:
+
+| The command | The condition is |
+| --- | --- |
+| Exits with 0 | Met |
+| Exits with any other code | Not met |
+| Does not exist or cannot start | Not met |
 
 ```yaml
 steps:
   - id: report
-    with:
-      shell: bash
     preconditions:
-      - condition: test -f "$READY_FILE" && test "${env.MODE}" = "daily"
+      - condition: test -f orders.csv && grep -q "$REGION" orders.csv
+    env:
+      REGION: ${params.region}
     run: ./report.sh
 ```
 
-#### Direct Command Checks
+The text works as in [`run`](013-step-run.md#references-and-shell-syntax-in-run). Dagu replaces references such as
+`${params.region}`, and leaves `$REGION`, `$( )`, `&&` and pipes to the shell.
 
-Rules:
+- **Mistakes look like "no".** Dagu cannot tell a misspelled command from a command that answers "no". Both skip the
+  step. With `negate: true`, both let it run. When a failing command must be an error, use
+  [`eval`](#comparing-the-output-of-a-command).
+- **A missing `expected`.** `condition: ${params.enabled}` alone does not compare anything. It runs the value of the
+  parameter as a command, and an empty value counts as met.
+- **Values from outside.** The shell can run a part of an inserted value as code. Pass such a value through `env`, as in
+  the example.
+- **Output.** Dagu ignores what the command prints. It is not in the log of the step, and it is not an output. The
+  `until` condition of a `harness.run` step is an exception ([Spec 075](075-repeat-policy.md#failed-check-output)).
 
-- Direct command checks are used only when no shell is selected for the
-  precondition.
-- In direct command checks, the entire resolved condition text is the executable
-  path.
-- Dagu must not split direct command text into arguments.
-- Dagu must not interpret shell syntax in direct command text.
-- Shell operators, `$()`, backticks, spaces, and redirects are ordinary
-  executable-path text in direct command checks.
+### Where the command runs
 
-### Execution Context
+| What it gets | Condition of a step | Condition in the root of the DAG |
+| --- | --- | --- |
+| Shell | The [shell of the step](013-step-run.md#shell-selection) | The `shell` of the DAG, or else the default shell |
+| Directory | The [working directory](013-step-run.md#working-directory) of the step | The directory of a step without its own `working_dir` |
+| Variables | The [environment variables](006-value-resolution-env.md) that the step gets | The variables of the run, but none that belong to a step |
 
-#### DAG-Level Context
+- **Containers and other hosts.** The command runs on the host of the run, even when the step runs in a container, in a
+  [sandbox](117-sandbox.md) or over SSH.
+- **`action: exec`** uses no shell. In such a step, the whole text is the path of one program, and Dagu starts it
+  without arguments.
 
-Rules:
+## Conditions of a step
 
-- DAG-level preconditions are checked once for each DAG-run attempt.
-- DAG-level preconditions are checked after runtime parameter values are
-  selected and the root environment scope is prepared.
-- DAG-level preconditions are checked before `handler_on.init`.
-- DAG-level preconditions are checked before any normal step starts.
-- DAG-level value-match conditions have no step-output lookup scope.
-- DAG-level value-match conditions use the root run environment for value
-  resolution and dynamic evaluation.
-- DAG-level `eval` command substitutions use the root working directory that
-  normal steps would inherit when they do not set a step working directory.
-- DAG-level command checks use the root working directory that normal steps
-  would inherit when they do not set a step working directory.
-- DAG-level command checks receive the root run environment.
-- DAG-level command checks do not receive step-specific environment variables.
+### When Dagu checks them
 
-#### Step-Level Context
+Dagu checks the conditions when the step is about to start, after the steps that it depends on.
 
-Rules:
+- **Outputs of earlier steps.** A condition can read them. A reference such as `${steps.classify.outputs.label}` makes
+  the step [wait for the other step](007-value-resolution-steps.md#inferred-dependencies). All other references do not,
+  so name the other step in `depends`.
+- **Once.** Dagu does not check the conditions again before a retry of the `retry_policy` or a repetition of the
+  `repeat_policy`.
+- **Time limits.** The `timeout_sec` of the step does not limit the check. The one of the DAG does.
 
-- Step-level preconditions are checked when the step first becomes eligible to
-  start.
-- A step is eligible to start only after its dependencies have reached a status
-  that allows the step to start.
-- Step-level preconditions are checked before the step action starts.
-- Step-level preconditions are checked before retry or repeat behavior is
-  considered for the step action.
-- Step-level preconditions are checked once for the step start, not once per
-  retry attempt and not once per repeat iteration.
-- Step-level command checks use the same working directory that the step action
-  would use.
-- Step-level command checks receive the same runtime environment that the step
-  action would receive at start time.
-- Step-level value-match conditions use the same runtime environment that the
-  step action would receive at start time for value resolution and dynamic
-  evaluation.
-- Step-level `eval` command substitutions use the same working directory that
-  the step action would use.
-- Step-specific Dagu environment variables, such as the step name and step
-  stream file paths, are available to step-level command checks when they are
-  available to the step action.
-- Step-specific Dagu environment variables are available to step-level
-  value-match condition value resolution under the same rule.
-- Step-level value-match conditions may resolve step-output references only
-  when Spec 007 permits the owning step to read those outputs.
+### Step-level status effects
 
-### DAG-Level Status Effects
+When a condition is not met:
 
-Rules:
+- The step does not start, and gets the status `skipped`.
+- It publishes no outputs, and is neither retried nor repeated.
+- The run goes on, and can still be `succeeded`, even when every step is skipped.
+- The steps that depend on it are [skipped too](#steps-after-a-skipped-step).
 
-- If all DAG-level preconditions pass, the DAG run proceeds to init handler and
-  normal step execution.
-- If any DAG-level precondition is not met, the DAG run must not start
-  `handler_on.init`.
-- If any DAG-level precondition is not met, the DAG run must not start any
-  normal step.
-- If any DAG-level precondition is not met, the DAG run reaches terminal status
-  `aborted`.
-- When a DAG invoked by a `dag.run` step is aborted because a DAG-level
-  precondition is not met, the child run remains `aborted` and the invoking
-  step reaches terminal status `skipped`.
-- A skipped `dag.run` invocation follows the normal skipped-step continuation
-  rules, including `continue_on: skipped`.
-- A DAG-level precondition not-met result is an abort event for lifecycle
-  handler selection.
-- If a DAG-level precondition has an evaluation error, the DAG run reaches
-  terminal status `failed`.
-- A DAG-level precondition evaluation error is a failure event for lifecycle
-  handler selection.
+There is one exception. Dagu masks the secrets in the outputs that it stores. When a condition reads such a stored
+output, for example in a retry, the step [fails](069-secrets-providers.md#when-the-step-fails), and is not skipped.
 
-### Step-Level Status Effects
+### Steps after a skipped step
 
-Rules:
+A step that depends on a skipped step is skipped too, and so are the steps after it. This also holds when it depends on
+other steps that succeeded. In a DAG with `type: chain`, all later steps are skipped.
 
-- If all step-level preconditions pass, the step action may start.
-- If any step-level precondition is not met, the step action must not start.
-- If any step-level precondition is not met, the step reaches terminal status
-  `skipped`, except when the step read an output stored masked, which fails it
-  as Spec 069 defines.
-- A step skipped by preconditions is not a step failure for DAG-run status
-  calculation.
-- A step skipped by preconditions must not publish step outputs.
-- A step skipped by preconditions must not run `retry_policy`.
-- A step skipped by preconditions must not run `repeat_policy`.
-- A dependent step must not treat a skipped dependency as successful unless an
-  owning continuation spec explicitly allows it.
-- If a step-level precondition has an evaluation error, the step reaches
-  terminal status `failed`.
-- A step-level precondition evaluation error is a step failure for DAG-run
-  status calculation.
-
-## Errors
-
-### Validation Errors
-
-Validation must fail when:
-
-- `preconditions` is neither a string nor an array.
-- A `preconditions` array item is neither a string nor an object.
-- A string shortcut is empty or whitespace only.
-- An object condition entry omits both `condition` and `eval`.
-- An object condition entry contains both `condition` and `eval`.
-- An object condition entry has empty or whitespace-only `condition`.
-- An object condition entry has non-string `condition`.
-- An object condition entry has empty or whitespace-only `eval`.
-- An object condition entry has non-string `eval`.
-- An object condition entry contains `eval` without `expected`.
-- An object condition entry has non-string `expected`.
-- An object condition entry has empty or whitespace-only `expected`.
-- An object condition entry has non-boolean `negate`.
-- An object condition entry contains an unknown field.
-- An object condition entry contains legacy `command`.
-- `expected` starts with `re:` and the remaining text is empty, whitespace
-  only, or not a valid Go regexp pattern.
-- `expected` starts with `num:` and the remaining text is empty or whitespace
-  only.
-- `expected` starts with `num:` and the remaining text is not one of the
-  ordering operators `>`, `>=`, `<`, or `<=` followed by a finite number or a
-  single whole value reference.
-- `expected` starts with `num:` and its number mixes a value reference with
-  surrounding text.
-
-Validation must not:
-
-- Reject a `num:` number whose value reference has no value at validation time.
-- Execute command-check conditions.
-- Execute runtime `$()` or backtick command substitution while validating
-  `condition`.
-- Execute runtime `$()` or backtick command substitution while validating
-  `eval`.
-- Check whether a command-check executable path exists.
-- Check whether shell syntax in command-check text is valid for the selected
-  shell.
-- Require runtime parameter values to be available.
-- Require referenced step outputs to be available.
-
-### Runtime Errors
-
-Runtime checking must fail the owning DAG or step when:
-
-- Value resolution of `condition` returns an error.
-- Dynamic evaluation of `eval` returns an error.
-- The selected shell cannot be resolved.
-- The selected working directory cannot be used.
-- A regex pattern reaches runtime and cannot be compiled.
-- The actual value of a `num:` value-match condition is not a finite number.
-- The number of a `num:` value-match condition is a value reference that does not
-  resolve to a finite number.
-- Workflow abort interrupts precondition checking.
-- Workflow timeout interrupts precondition checking.
-
-Runtime checking must produce a not-met condition, not an evaluation error, when:
-
-- A value-match condition does not match `expected`.
-- A `num:` value-match condition's actual value is a number that does not
-  satisfy the comparison.
-- A command-check condition exits with a non-zero exit code.
-- A command-check condition process cannot be started.
-
-## Examples
-
-### DAG-Level Gate
-
-```yaml
-params:
-  - name: enabled
-    type: string
-    required: true
-preconditions:
-  - condition: ${params.enabled}
-    expected: "true"
-steps:
-  - id: main
-    run: touch main-ran
-```
-
-Expected behavior:
-
-- With `enabled=true`, `main` starts.
-- With any other `enabled` value, the DAG run is `aborted`.
-- With any other `enabled` value, `main-ran` is not created.
-
-### DAG-Level Command Check
-
-```yaml
-working_dir: ${env.WORK_DIR}
-preconditions:
-  - condition: test -f ready.flag
-steps:
-  - id: main
-    run: touch main-ran
-```
-
-Expected behavior:
-
-- Dagu checks `ready.flag` in the resolved root working directory.
-- If `ready.flag` exists, `main` starts.
-- If `ready.flag` does not exist, the DAG run is `aborted` and `main` does not
-  start.
-
-### Step-Level Skip
+To let the later steps run, set `continue_on: skipped` on the step with the condition:
 
 ```yaml
 steps:
-  - id: optional
+  - id: build
+    run: ./build.sh
+  - id: scan
+    depends: build
     preconditions:
-      - condition: ${env.FEATURE_ENABLED}
+      - condition: ${params.scan}
         expected: "true"
-    run: touch optional-ran
-
-  - id: after_optional
-    depends: optional
-    run: touch after-ran
+    continue_on: skipped
+    run: ./scan.sh
+  - id: deploy
+    depends: scan
+    run: ./deploy.sh
 ```
 
-Expected behavior:
+`deploy` runs after `scan`, and also when `scan` is skipped.
 
-- With `FEATURE_ENABLED=true`, both steps can run.
-- With any other `FEATURE_ENABLED` value, `optional` is `skipped`.
-- With any other `FEATURE_ENABLED` value, `optional-ran` is not created.
-- `after_optional` must not start unless another spec defines skipped
-  dependency continuation for this workflow.
+The outputs of the skipped step have no value then. A reference to one stays in the text as it is, which can make the
+later step fail ([Spec 003](003-value-resolution.md#unresolved-references)).
 
-### Step-Level Command Context
+To run one of two branches and then a step that joins them, use a
+[router](040-router-route.md#steps-after-a-step-that-is-not-chosen).
+
+### Conditions of a handler
+
+A handler can have conditions too. When they are not met, the handler is `skipped`, and the status of the run does not
+change.
+
+## Conditions of the whole DAG
+
+`preconditions` in the root of the DAG decides about the whole run:
 
 ```yaml
+working_dir: /srv/import
+preconditions: test -f orders.csv
 steps:
-  - id: check_context
-    working_dir: ${env.WORK_DIR}
-    env:
-      READY_FILE: ready.flag
-    preconditions:
-      - condition: test -f "$READY_FILE"
-    run: touch checked-ran
+  - id: import
+    run: ./import.sh
 ```
 
-Expected behavior:
+When `/srv/import/orders.csv` does not exist, no step runs, and the run is `aborted`.
 
-- The precondition command runs in the resolved step working directory.
-- The precondition command receives `READY_FILE=ready.flag`.
-- If `${env.WORK_DIR}/ready.flag` exists, the step action starts.
-- If `${env.WORK_DIR}/ready.flag` does not exist, the step is `skipped`.
-- Command-check stdout and stderr are not published as step output.
+Dagu checks these conditions before `handler_on.init` and before the first step. They can use parameters and the
+variables of the run. They cannot use outputs, because no step has run.
 
-### Negated Condition
+The check happens once in each attempt. So Dagu checks again in a retry, and also when a run
+[goes on after a person has answered](031-human-task.md#what-a-continued-run-does-again).
+
+### DAG-level status effects
+
+When a condition is not met:
+
+- The run gets the status `aborted`.
+- No step starts, and `handler_on.init` does not run.
+- `handler_on.abort` and `handler_on.exit` run, as after [every aborted run](013-step-run.md#handler-for-each-status).
+- `dagu start` exits with 0, because this is not a failure.
+
+**In a child run.** The child run is `aborted`, and the `dag.run` step that started it is `skipped`. The steps after it
+follow the rules for [a skipped step](#steps-after-a-skipped-step), and `continue_on: skipped` works too. A step with
+`parallel` fails instead ([Spec 018](018-parallel-and-foreach.md#when-a-child-run-fails)).
+
+## Not met or an error
+
+"Not met" is an answer: Dagu checked the condition, and the result is no. An error means that Dagu got no answer, for
+example because it cannot compare the value. The two have different effects:
+
+| What it affects | Not met | Error |
+| --- | --- | --- |
+| The step, for a condition of a step | `skipped` | `failed` |
+| The run, for a condition of a step | Goes on, and can succeed | `failed`, as [after any failed step](013-step-run.md#failed-steps-and-run-status) |
+| The run, for a condition in the root of the DAG | `aborted` | `failed` |
+| The result with `negate: true` | Met | Still an error |
+
+These are errors:
+
+- a command in `eval` that exits with a code other than 0, or that takes longer than a few seconds
+- with `num:`, a value that is not a number
+- with `num:`, a reference that gives no number, or has no value
+- a command that cannot start because its [working directory](013-step-run.md#working-directory) cannot be used
+
+Everything else that is not a match is "not met". This includes a command check whose command fails or does not exist.
+
+- **Several conditions.** When one is an error and another is not met, the error decides, in any order.
+- **No retry.** The `retry_policy` of the step does not check the conditions again after an error.
+- **Stops and timeouts.** When the run is stopped, or reaches the timeout of the DAG, during a check, the result is
+  neither of the two. The step with the condition is `aborted`, and the run ends as
+  [Spec 013](013-step-run.md#failed-steps-and-run-status) defines.
+- **Finding the reason.** The run details and the log of the run show for each condition why it was not met, or what the
+  error was.
+
+## Conditions in a retry
+
+| Retry | Conditions in the root of the DAG | Conditions of steps |
+| --- | --- | --- |
+| Whole run | Checked again | Checked for the steps that run. A step that was skipped stays skipped. |
+| `--step` | Checked again | Checked for the step, and with `--downstream` for the steps after it |
+| `--step` with `--bypass-preconditions` | Checked again | Not checked for the steps that run again |
+
+The table is about a run that has ended. A [retry in a running run](036-mcp-execute-tool.md#step-retries-in-a-running-run)
+belongs to the same attempt, so Dagu does not check the conditions in the root of the DAG again.
+
+This command runs a step that was skipped, whatever its conditions say:
+
+```sh
+dagu retry --run-id 20260101_120000 --step deploy --bypass-preconditions release.yaml
+```
+
+[Spec 013](013-step-run.md#retrying-from-a-step) defines these options, and their fields in the API.
+
+## Conditions for all steps
+
+`preconditions` under `defaults` applies to every step of the DAG:
 
 ```yaml
+defaults:
+  preconditions:
+    - condition: ${params.environment}
+      expected: production
 steps:
-  - id: maintenance
-    preconditions:
-      - condition: test -f maintenance.lock
-        negate: true
-    run: touch maintenance-ran
+  - id: migrate
+    run: ./migrate.sh
+  - id: notify
+    preconditions: test -f subscribers.txt
+    run: ./notify.sh
 ```
 
-Expected behavior:
+`migrate` has one condition. `notify` has two: the one of `defaults`, and then its own.
 
-- If `maintenance.lock` does not exist, the step action starts.
-- If `maintenance.lock` exists, the step is `skipped`.
+- A step cannot remove the conditions of `defaults`, not even with an empty list.
+- They apply to handlers too. In this DAG, a `handler_on.failure` would run only in production.
 
-### Value Match With Eval
+## Conditions that are not valid
 
-```yaml
-steps:
-  - id: midnight_job
-    preconditions:
-      - eval: `date +%H`
-        expected: "00"
-    run: touch midnight-ran
-```
+These are validation errors:
 
-Expected behavior:
+- `preconditions` that is neither a text nor a list. A single condition with keys needs the `-` of a list too.
+- an entry that is neither a text nor a map
+- an entry with both `condition` and `eval`, or with neither
+- `eval` without `expected`
+- a `condition`, `eval` or `expected` that is not a text, is empty, or has only spaces
+- a `negate` that is not `true` or `false`
+- any other key, such as the older `command`
+- `re:` without a valid regular expression
+- `num:` that is not followed by one of the four operators and a number or a single reference
 
-- Dagu dynamically evaluates the precondition `eval` field before matching.
-- The precondition compares the evaluated value to `expected`.
-- If the value is `00`, the step action starts.
-- If the value is not `00`, the step is `skipped`.
-
-### Value Match Preserves Command Substitution Text
-
-```yaml
-steps:
-  - id: literal_text
-    preconditions:
-      - condition: "$(printf ready)"
-        expected: "$(printf ready)"
-    run: touch literal-ran
-```
-
-Expected behavior:
-
-- Dagu does not execute `printf ready` while checking the value-match
-  condition.
-- The condition text matches literally.
-- The step action starts.
-
-### Command Check With Shell Command Substitution
-
-```yaml
-steps:
-  - id: shell_check
-    preconditions:
-      - condition: test "$(printf ready)" = ready
-    run: touch shell-check-ran
-```
-
-Expected behavior:
-
-- Dagu starts the command check through the selected shell.
-- The shell interprets `$(printf ready)`.
-- If the shell command exits `0`, the step action starts.
+Validation runs no command. It does not check whether a command exists, or whether its shell syntax is correct. A
+reference without a value is at most a [notice](003-value-resolution.md#notices), also in `num:`.
