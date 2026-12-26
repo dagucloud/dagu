@@ -240,7 +240,7 @@ func (s *Sandbox) Worker() string {
 }
 
 // AgentCLI returns the program by which a command of the step in dir runs
-// the agent CLI binary (Spec 117, "Agents"): binary itself when a command in
+// the agent CLI binary (Spec 117, "Agents"): the path at which a command in
 // dir finds it in its PATH, and otherwise the path of the build of release
 // for the sandbox, which Dagu downloads once for the host and adds to the
 // sandbox read-only for the later commands of the step. Without a build,
@@ -259,7 +259,7 @@ func (s *Sandbox) AgentCLI(ctx context.Context, dir, binary string, release *age
 		return "", fmt.Errorf("look for %s in the sandbox: %w", binary, err)
 	}
 	if paths[0] != "" {
-		return binary, nil
+		return paths[0], nil
 	}
 	return s.addCLI(ctx, binary, release, libc)
 }
