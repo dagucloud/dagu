@@ -80,6 +80,7 @@ const session = vi.hoisted(() => ({
   role: 'admin' as string,
   authMode: 'builtin' as string,
   sandboxSupported: true,
+  permissions: { writeDags: true, runDags: true },
 }));
 vi.mock('@/contexts/AuthContext', () => ({
   useAuth: () => ({ user: { username: 'alice', role: session.role } }),
@@ -93,7 +94,7 @@ vi.mock('@/contexts/ConfigContext', () => ({
     // needs no setting (Spec 117).
     terminalEnabled: false,
     sandboxSupported: session.sandboxSupported,
-    permissions: { runDags: true },
+    permissions: session.permissions,
   }),
 }));
 
@@ -460,6 +461,7 @@ describe('SandboxPage', () => {
     session.role = UserRole.admin;
     session.authMode = 'builtin';
     session.sandboxSupported = true;
+    session.permissions = { writeDags: true, runDags: true };
   });
 
   afterEach(() => {
@@ -689,6 +691,30 @@ describe('SandboxPage', () => {
     expect(screen.getByText('dagu sandbox shell dev')).toBeVisible();
     expect(sockets).toEqual([]);
   });
+
+  // A shell runs commands as a DAG would, so the server opens none while it
+  // lets nobody write or run DAGs.
+  it.each([
+    { writeDags: false, runDags: true },
+    { writeDags: true, runDags: false },
+  ])(
+    'gives the command of the shell, and why, on a server with %o',
+    (permissions) => {
+      session.permissions = permissions;
+      answer([sandbox('dev')]);
+      renderPage('/sandboxes/dev');
+
+      expect(
+        screen.queryByRole('button', { name: 'Open terminal' })
+      ).toBeNull();
+      expect(
+        screen.getByText(
+          'The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host of this server, run:'
+        )
+      ).toBeVisible();
+      expect(screen.getByText('dagu sandbox shell dev')).toBeVisible();
+    }
+  );
 
   // A link names the node of its sandbox, as the one of a run of this
   // server while the app bar selects another node, whose namespaces differ:

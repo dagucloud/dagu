@@ -138,7 +138,8 @@ func (r ownedRun) ownerOnWorker() bool {
 }
 
 // findOwned returns the DAG-run of target in its latest attempt, and checks that
-// the caller may act on it, and on its root if needsRoot is set.
+// the caller may act on it, and on its root if needsRoot is set. It refuses a sub
+// DAG-run that a push-back replaced.
 func (s *Service) findOwned(ctx context.Context, target Target, needsRoot bool) (run ownedRun, err error) {
 	if run.Attempt, run.storageRoot, err = s.findAttempt(ctx, target); err != nil {
 		return run, err
@@ -175,6 +176,10 @@ func (s *Service) findOwned(ctx context.Context, target Target, needsRoot bool) 
 			if err := s.authorize(ctx, status); err != nil {
 				return run, err
 			}
+		}
+		_, _, err = s.DAGRunRepository.ResolveRetryPathFromStatus(ctx, target.Root, status, target.SubDAGRunID)
+		if errors.Is(err, dagrun.ErrReplacedRun) {
+			return run, conflictError(rerun.ErrReplaced)
 		}
 	}
 	if run.Status, err = s.waitSettled(ctx, run.Attempt, run.Status); err != nil {

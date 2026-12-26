@@ -306,6 +306,7 @@ func GenerateSubDAGRunID(ctx context.Context, params string, repeated bool) stri
 // Including the target keeps deterministic IDs stable for retries while avoiding
 // collisions when one parent step dispatches different child DAGs with identical params.
 // In a foreach body the ID also depends on the item, so that each item has a run of its own.
+// After a push-back it depends on the iteration, so that the child starts over.
 func GenerateSubDAGRunIDForTarget(ctx context.Context, dagName, params string, repeated bool) string {
 	identity := params
 	if dagName != "" {
@@ -314,6 +315,9 @@ func GenerateSubDAGRunIDForTarget(ctx context.Context, dagName, params string, r
 	env := GetEnv(ctx)
 	if env.ForeachItemKey != "" {
 		identity += "\x00foreach=" + env.ForeachItemKey
+	}
+	if env.subRunIteration > 0 {
+		identity += "\x00pushback=" + strconv.Itoa(env.subRunIteration)
 	}
 
 	if repeated {

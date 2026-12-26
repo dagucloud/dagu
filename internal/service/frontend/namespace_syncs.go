@@ -744,7 +744,7 @@ func (p *namespaceSyncs) save(ctx context.Context, ns namespace.Namespace, updat
 				Message: fmt.Sprintf("the default namespace has unpublished edits to files under %s that git_sync syncs: %s; publish or discard them, then save",
 					strings.Join(quoted, " and "), strings.Join(unpublished.Items, ", ")),
 			}
-		} else if errors.Is(err, gitsync.ErrPathPullPending) {
+		} else if errors.Is(err, gitsync.ErrPullPending) {
 			err = &apiv1.Error{
 				HTTPStatus: http.StatusConflict,
 				Code:       api.ErrorCodeConflict,

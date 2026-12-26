@@ -301,11 +301,25 @@ type Share struct {
 	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
-// Command returns a command of the sandbox that runs name with arg, and
-// sees the folders and files of the host of shares. The caller sets the
-// other fields of the command before it starts it.
-func (s *Sandbox) Command(ctx context.Context, shares []Share, name string, arg ...string) (*guest.Cmd, error) {
-	conn, list, err := s.session(ctx, shares)
+// Access is what a command of a sandbox reaches of the host, besides the
+// network that its sandbox has.
+type Access struct {
+	// Shares are the folders and files of the host that the command sees.
+	Shares []Share `json:"shares"`
+	// Services are the ports of 127.0.0.1 at which the caller serves the
+	// command, such as the relay of its model. The programs of the sandbox
+	// reach each at the same port of their own 127.0.0.1, whatever the key
+	// network says, and only while the command runs. Those of other commands
+	// reach them too, so a service that must know its command asks for a
+	// secret.
+	Services []int `json:"services,omitempty"`
+}
+
+// Command returns a command of the sandbox that runs name with arg, and has
+// the access to the host of access. The caller sets the other fields of the
+// command before it starts it.
+func (s *Sandbox) Command(ctx context.Context, access Access, name string, arg ...string) (*guest.Cmd, error) {
+	conn, list, err := s.session(ctx, access)
 	if err != nil {
 		return nil, err
 	}
@@ -314,20 +328,20 @@ func (s *Sandbox) Command(ctx context.Context, shares []Share, name string, arg 
 	s.ends = append(s.ends, end)
 	s.mu.Unlock()
 	cmd := guest.Command(ctx, conn, name, arg...)
-	cmd.Shares = list
+	cmd.Shares, cmd.Services = list, access.Services
 	return cmd, nil
 }
 
-// session opens a session of the sandbox with shares, and returns its
+// session opens a session of the sandbox with access, and returns its
 // stream and the shares of its command.
-func (s *Sandbox) session(ctx context.Context, shares []Share) (net.Conn, []guest.Share, error) {
+func (s *Sandbox) session(ctx context.Context, access Access) (net.Conn, []guest.Share, error) {
 	conn, err := dial(s.dir)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reach the owner of the sandbox: %w", err)
 	}
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stop()
-	if err := writeFrame(conn, request{Session: &sessionRequest{Lease: s.id, Shares: shares}}); err != nil {
+	if err := writeFrame(conn, request{Session: &sessionRequest{Lease: s.id, Access: access}}); err != nil {
 		_ = conn.Close()
 		return nil, nil, ctxErr(ctx, fmt.Errorf("reach the owner of the sandbox: %w", err))
 	}

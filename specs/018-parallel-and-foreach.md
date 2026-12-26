@@ -340,7 +340,8 @@ finds queued child DAG runs and does not wait for those child runs to execute.
 Rules:
 
 - The parent step succeeds when every represented child enqueue request is
-  accepted or resolves to an existing child run.
+  accepted or resolves to an existing child run. A step that a push-back reset
+  enqueues new child runs.
 
 - The parent step fails when any represented child enqueue request fails.
 
@@ -657,7 +658,8 @@ Rules:
 - Each item has child runs of its own: items whose body steps call the same
   child DAG with the same params start one child run each. A retry of the
   parent step finds an item's child runs by its item key, and in a nested
-  `foreach` also by the keys of the enclosing items.
+  `foreach` also by the keys of the enclosing items. A push-back that resets the
+  parent step replaces them, as Spec 031 defines.
 
 - The parent `foreach` step does not finish until every item body has reached a
   terminal status, unless the parent step is aborted or times out.

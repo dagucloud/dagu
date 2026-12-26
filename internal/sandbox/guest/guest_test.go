@@ -64,7 +64,7 @@ func TestRun(t *testing.T) {
 	t.Parallel()
 
 	cmd, init := session(t, context.Background(), "cat", "-")
-	cmd.Env = []string{"PATH=/bin"}
+	cmd.Env = []string{"PATH=/image", "HOME=/root", "PATH=/bin"}
 	cmd.Shares = []guest.Share{{Name: "1", Path: "/work"}}
 	cmd.Exclude = []string{"node_modules"}
 	cmd.Stdin = strings.NewReader("input")
@@ -76,7 +76,7 @@ func TestRun(t *testing.T) {
 	go func() {
 		start := init.start()
 		assert.Equal(t, wire.Start{
-			Args: []string{"cat", "-"}, Env: []string{"PATH=/bin"}, Dir: "/work",
+			Args: []string{"cat", "-"}, Env: []string{"HOME=/root", "PATH=/bin"}, Dir: "/work",
 			Shares: []wire.Share{{Name: "1", Path: "/work"}}, Exclude: []string{"node_modules"},
 		}, start)
 		assert.Equal(t, wire.Stdin("input"), init.read())

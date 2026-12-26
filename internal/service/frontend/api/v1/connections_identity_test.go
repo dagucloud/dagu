@@ -49,7 +49,9 @@ const (
 func newIdentityFixture(t *testing.T, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
 	publisher := identity.NewPublisher(identity.NewMinter(&identitytest.KeyStore{}, connectedServer()))
-	return newConnectionsFixture(t, append([]apiv1.APIOption{apiv1.WithWorkloadIdentity(publisher)}, opts...)...)
+	f := newConnectionsFixture(t, append([]apiv1.APIOption{apiv1.WithWorkloadIdentity(publisher)}, opts...)...)
+	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
+	return f
 }
 
 // fakeSTS is an AWS STS that assumes the role of any token, or refuses each
@@ -97,13 +99,11 @@ func newProbedFixture(t *testing.T, sts *fakeSTS, server identity.Server) *conne
 // whose tests of an identity trade with the AWS STS at url.
 func newTestingFixture(t *testing.T, keys identity.KeyStore, server identity.Server, url string, opts ...apiv1.APIOption) *connectionsFixture {
 	t.Helper()
-	f := newIdentityFixture(t, append(opts,
+	return newIdentityFixture(t, append(opts,
 		apiv1.WithWorkloadIdentity(identity.NewPublisher(identity.NewMinter(keys, server))),
 		apiv1.WithIdentityProber(&probe.Prober{
 			Keys: keys, Server: server, Clouds: exchange.Client{Endpoints: exchange.Endpoints{AWSSTS: url}},
 		}))...)
-	f.cfg.Server.Permissions = map[config.Permission]bool{config.PermissionWriteDAGs: true, config.PermissionRunDAGs: true}
-	return f
 }
 
 // createTarget creates the identity connection target of scope in the workspace
@@ -306,6 +306,41 @@ func TestUpdateIdentityConnection(t *testing.T) {
 	_, err = f.updateModel(f.admin(), "mail", &apigen.UpdateConnectionRequest{Identity: &identity})
 	requireStatus(t, http.StatusBadRequest, err)
 	assert.ErrorContains(t, err, "only for an identity connection")
+}
+
+// The target of an identity connection decides who gets the tokens of the DAGs
+// that use it. On a server whose DAGs cannot be changed, neither can a target,
+// also by a delete and a create under the same name.
+func TestIdentityTargetNeedsDAGWrite(t *testing.T) {
+	t.Parallel()
+	for name, restrict := range map[string]func(*connectionsFixture){
+		"NoWrites":        func(f *connectionsFixture) { f.cfg.Server.Permissions[config.PermissionWriteDAGs] = false },
+		"ReadOnlyGitSync": func(f *connectionsFixture) { f.api.SetGitSyncMode(true, false) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newIdentityFixture(t)
+			manager := opsManager()
+			vault := func(address string) *apigen.ConnectionIdentity {
+				return &apigen.ConnectionIdentity{Address: &address, Role: new("backup"), Audience: new("vault")}
+			}
+			create := func(name string) error {
+				_, err := f.createIn(manager, &apigen.CreateConnectionRequest{
+					Name: name, Provider: new(apigen.CreateConnectionRequestProviderVault), Identity: vault("https://vault.example.com"),
+				})
+				return err
+			}
+			require.NoError(t, create("target"))
+			restrict(f)
+
+			_, err := f.updateModel(manager, "target", &apigen.UpdateConnectionRequest{Identity: vault("https://other.example.com")})
+			requireForbidden(t, err)
+			requireForbidden(t, create("another"))
+			got, err := f.store.Get(t.Context(), connection.Key{Workspace: "ops", Name: "target"})
+			require.NoError(t, err)
+			assert.Equal(t, "https://vault.example.com", got.Identity.Vault.Address)
+		})
+	}
 }
 
 // An identity connection has nothing to sign in to, so the routes of a sign-in

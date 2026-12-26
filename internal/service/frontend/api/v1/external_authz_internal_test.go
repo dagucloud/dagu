@@ -465,6 +465,54 @@ func TestExternalAuthzIdentity(t *testing.T) {
 	}
 }
 
+// The target of an identity connection gets the tokens of the DAGs that use the
+// connection, so setting one also asks for the right to write every DAG of the
+// namespace. Other connections ask only for the right to write connections.
+func TestExternalAuthzIdentityTarget(t *testing.T) {
+	t.Parallel()
+	const (
+		connections = "alice connections.write namespace:default"
+		workflows   = "alice workflows.write namespace:default"
+	)
+	target := &generatedapi.ConnectionIdentity{Address: new("https://vault.example.com")}
+	for name, tc := range map[string]struct {
+		operation string
+		request   any
+		asks      []string
+	}{
+		"CreateIdentity": {
+			"CreateConnection", generatedapi.CreateConnectionRequestObject{Body: &generatedapi.CreateConnectionRequest{Name: "target", Identity: target}},
+			[]string{connections, workflows},
+		},
+		"CreateOther": {
+			"CreateConnection", generatedapi.CreateConnectionRequestObject{Body: &generatedapi.CreateConnectionRequest{Name: "mail"}},
+			[]string{connections},
+		},
+		"UpdateIdentity": {
+			"UpdateConnection", generatedapi.UpdateConnectionRequestObject{Name: "target", Body: &generatedapi.UpdateConnectionRequest{Identity: target}},
+			[]string{connections, workflows},
+		},
+		"UpdateOther": {
+			"UpdateConnection", generatedapi.UpdateConnectionRequestObject{Name: "mail", Body: &generatedapi.UpdateConnectionRequest{}},
+			[]string{connections},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const path = "/api/v1/connections"
+			route := externalRoute{method: http.MethodPost, pattern: path, operationID: tc.operation, takesNamespace: true, request: tc.request}
+			env := newExternalTestEnv(t, tc.asks...)
+			code, _ := env.serve(t, route, path, "alice")
+			require.Equal(t, http.StatusOK, code)
+			require.Equal(t, tc.asks, env.pdp.questions())
+
+			code, called := newExternalTestEnv(t, tc.asks[:len(tc.asks)-1]...).serve(t, route, path, "alice")
+			require.Equal(t, http.StatusForbidden, code)
+			require.False(t, called)
+		})
+	}
+}
+
 // An operation of a namespace is asked on the namespace the request addresses;
 // one that takes no namespace, or searches every namespace, is asked on the
 // server.
@@ -941,6 +989,8 @@ func TestExternalOperationsCoverAPI(t *testing.T) {
 					require.Equalf(t, "ListModelChoices", id, "%s is checked on the workflow of a dag query parameter it lacks", id)
 				case scopeIdentityWorkflow:
 					require.Containsf(t, []string{"GetIdentitySetup", "TestIdentity"}, id, "%s is checked on the DAG of an identity it does not take", id)
+				case scopeIdentityTarget:
+					require.Containsf(t, []string{"CreateConnection", "UpdateConnection"}, id, "%s is checked on the target of a connection it does not set", id)
 				case scopeNewWorkflow, scopeRenamedWorkflow, scopeValidatedWorkflow:
 					// These fit any path: they read the namespace or the body.
 				}

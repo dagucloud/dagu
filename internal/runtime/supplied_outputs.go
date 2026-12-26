@@ -59,10 +59,16 @@ func (node *NodeData) SupplyOutputs(values map[string]string) error {
 			published[name] = encoded
 		}
 		if variable {
-			if node.State.OutputVariables == nil {
-				node.State.OutputVariables = &collections.SyncMap{}
+			// Another state of the step can share what this one points to.
+			variables := &collections.SyncMap{}
+			if node.State.OutputVariables != nil {
+				node.State.OutputVariables.Range(func(k, v any) bool {
+					variables.Store(k, v)
+					return true
+				})
 			}
-			node.State.OutputVariables.Store(name, name+"="+value)
+			variables.Store(name, name+"="+value)
+			node.State.OutputVariables = variables
 			// ${<id>.output} reads the captured output, which the value
 			// replaces too.
 			captured := value

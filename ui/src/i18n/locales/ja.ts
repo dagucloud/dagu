@@ -1972,6 +1972,10 @@ export const baseJapanese = {
   'Retry request accepted': '再試行リクエストが承認されました',
   'Only a failed step can be retried while its run is running.':
     '実行中は失敗したステップのみ再試行できます。',
+  'Only a failed step can be set by hand while its run is running.':
+    '実行中は失敗したステップの状態のみ手動で設定できます。',
+  'This router failed to choose its next steps, so it cannot be set by hand while its run is running.':
+    'このルーターは次のステップを選択できなかったため、実行中は状態を手動で設定できません。',
   'This server runs an older version of Dagu, so the step can be retried once the run ends.':
     'このサーバーは古いバージョンの Dagu を実行しているため、ステップは実行の終了後に再試行できます。',
   'The steps that this failure blocked run after it.':
