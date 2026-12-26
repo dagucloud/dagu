@@ -339,7 +339,9 @@ func TestSandboxNamespaces(t *testing.T) {
 	t.Parallel()
 
 	namespaces := t.TempDir()
-	h := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_NAMESPACES_DIR="+namespaces)
+	// Small sandboxes run at once also where half the memory of the host
+	// holds a single one of the default memory.
+	h := newSandboxHost(t, "DAGU_EXPERIMENTAL_NAMESPACES=true", "DAGU_NAMESPACES_DIR="+namespaces, "DAGU_SANDBOX_DEFAULT_MEMORY=512MiB")
 	h.dagu.RunWithEnv(h.env, "namespace", "create", "team").ExpectExitCode(0)
 	for _, ns := range []string{"default", "team"} {
 		shell := h.dagu.RunWithEnv(h.env, "sandbox", "shell", "--namespace", ns, "--image", alpine, "dev", "--",

@@ -99,8 +99,10 @@ func TestSandboxMemoryWait(t *testing.T) {
 	steps := h.run(t, 0, "run_limit_wait.yaml")
 	require.Equal(t, "one\n", steps["one"].Stdout)
 	require.Equal(t, "two\n", steps["two"].Stdout)
-	require.Contains(t, steps["one"].Stderr+steps["two"].Stderr,
-		"The sandbox needs 1GiB of memory, and the sandboxes that run on this host hold 1GiB of the 1GiB of sandbox.max_memory.")
+	// The step that asks second can look while the first waits for its
+	// share: then nothing runs yet, and the log says that the first waits.
+	require.Regexp(t, `The sandbox needs 1GiB of memory, and the sandboxes that run on this host hold (1GiB|0GiB) of the 1GiB of sandbox.max_memory.`,
+		steps["one"].Stderr+steps["two"].Stderr)
 }
 
 // When max_disk is reached, Dagu deletes no sandbox: a step that makes
