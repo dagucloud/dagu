@@ -188,7 +188,9 @@ function readFile(reader: LineReader): FileDiff | null {
 // merge, its extended headers, and the binary note or the hunks. As for git
 // apply, it names the file before the change unless the file is new, and
 // after it unless the file is deleted: in its first line, its lines of a
-// rename or a copy, or its "---" and "+++" lines. Null where it does not.
+// rename or a copy, or its "---" and "+++" lines. After its first line it
+// has an extended header, the binary note, or a hunk, as git always writes.
+// Null where it lacks either.
 function readGitFile(reader: LineReader, gitHeader: string): FileDiff | null {
   const rest = reader.next().slice(gitHeader.length);
   const combined = gitHeader !== GIT_HEADERS[0];
@@ -221,6 +223,9 @@ function readGitFile(reader: LineReader, gitHeader: string): FileDiff | null {
       plus = lineName(reader.next().slice(4));
     }
     hunks = readHunks(reader, combined ? undefined : 1);
+  }
+  if (headers.size === 0 && !binary && hunks.hunks.length === 0) {
+    return null;
   }
 
   const headerPath = combined ? wholeName(rest) : gitHeaderPath(rest);

@@ -342,9 +342,11 @@ describe('parseUnifiedDiff', () => {
   });
 
   // As for git apply, a diff of a file names it, in its first line or in
-  // the lines after it. Lines read for one that does not are text.
-  it('keeps as text a header that names no file, and names without a hunk', () => {
+  // the lines after it. Git writes more than the first line for each file.
+  // Lines read for a diff that lacks either are text.
+  it('keeps as text a header without a file or a body, and names without a hunk', () => {
     expect(parseUnifiedDiff('diff --git is useful\n')).toBeNull();
+    expect(parseUnifiedDiff('diff --cc is useful\n')).toBeNull();
     expect(parseUnifiedDiff('--- a\n+++ b\n@@ not a hunk\n')).toBeNull();
     const hunk = ['@@ -1 +1 @@', '-x', '+y'];
     const diff = parse(
