@@ -97,14 +97,16 @@ func (svc *Service) readSandboxHost(ctx context.Context, host daguapi.SandboxHos
 
 	var listErr, checkErr, settingsErr error
 	view.Sandboxes, listErr = svc.sandboxesOf(ctx, id)
-	supported := true
-	if host.Ready != nil && *host.Ready {
-		view.CanRun, view.Missing = new(true), []daguapi.SandboxHostNeed{}
-	} else {
-		supported, view.CanRun, view.Missing, checkErr = svc.checkSandboxHost(ctx, id)
+	// A host that one of its workers found ready lacks nothing.
+	check := daguapi.SandboxHostCheck{Supported: true, Missing: []daguapi.SandboxHostNeed{}}
+	if host.Ready == nil || !*host.Ready {
+		check, checkErr = svc.checkSandboxHost(ctx, id)
 	}
-	if supported && checkErr == nil {
-		view.Settings, settingsErr = svc.sandboxSettingsOf(ctx, id)
+	if checkErr == nil {
+		view.CanRun, view.Missing = new(check.Supported && len(check.Missing) == 0), check.Missing
+		if check.Supported {
+			view.Settings, settingsErr = svc.sandboxSettingsOf(ctx, id)
+		}
 	}
 	if err := cmp.Or(listErr, checkErr, settingsErr); err != nil {
 		view.Error = classifyReadToolError(readInput{Target: readTargetSandboxes}, err).Message
@@ -127,17 +129,18 @@ func (svc *Service) sandboxesOf(ctx context.Context, id *string) ([]daguapi.Sand
 }
 
 // checkSandboxHost returns whether Dagu starts sandboxes on the host called
-// id at all, whether the host can run one now, and what it lacks.
-func (svc *Service) checkSandboxHost(ctx context.Context, id *string) (bool, *bool, []daguapi.SandboxHostNeed, error) {
+// id at all, or on the host of the server when id is nil, and what the host
+// lacks to run one.
+func (svc *Service) checkSandboxHost(ctx context.Context, id *string) (daguapi.SandboxHostCheck, error) {
 	resp, err := svc.api.CheckSandboxHost(ctx, daguapi.CheckSandboxHostRequestObject{Params: daguapi.CheckSandboxHostParams{Host: id}})
 	if err != nil {
-		return false, nil, nil, err
+		return daguapi.SandboxHostCheck{}, err
 	}
 	check, ok := resp.(daguapi.CheckSandboxHost200JSONResponse)
 	if !ok {
-		return false, nil, nil, fmt.Errorf("unexpected sandbox host check response %T", resp)
+		return daguapi.SandboxHostCheck{}, fmt.Errorf("unexpected sandbox host check response %T", resp)
 	}
-	return check.Supported, new(check.Supported && len(check.Missing) == 0), check.Missing, nil
+	return daguapi.SandboxHostCheck(check), nil
 }
 
 // sandboxSettingsOf returns the settings of the host called id, or of the
