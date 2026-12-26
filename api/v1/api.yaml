@@ -8014,7 +8014,7 @@ paths:
         - $ref: "#/components/parameters/SandboxName"
       responses:
         "202":
-          description: "Dagu agreed to stop the sandbox, but did not see it stop within 10 seconds, as while it saves its files, or the answer of the worker that it stopped was lost. The stop goes on: the sandboxes show the sandbox stopping until it stopped, and then unsaved if its save failed. The log of the server, or of the worker on the host of a worker, has the error of a stop that fails"
+          description: "Dagu agreed to stop the sandbox, but did not see it stop within 10 seconds, as while it saves its files, or the answer of the worker that it stopped was lost. The stop goes on, or ended unseen: the sandboxes show the sandbox stopping until it stopped, and then unsaved if its save failed. The log of the server, or of the worker on the host of a worker, has the error of a stop that fails"
         "204":
           description: "The sandbox stopped, or was stopped already"
         "403":
@@ -8056,7 +8056,7 @@ paths:
         - $ref: "#/components/parameters/SandboxName"
       responses:
         "202":
-          description: "Dagu agreed to delete the sandbox, but did not see the deletion end within 10 seconds, or the answer of the worker that it ended was lost. The deletion goes on. It removes the record of the sandbox first: the sandboxes show the sandbox stopping until then, and no longer list it after, also when the removal of its files fails. The log of the server, or of the worker on the host of a worker, has the error of such a failure"
+          description: "Dagu agreed to delete the sandbox, but did not see the deletion end within 10 seconds, or the answer of the worker that it ended was lost. The deletion goes on, or ended unseen. It removes the record of the sandbox first: the sandboxes show the sandbox stopping until then, and no longer list it after, also when the removal of its files fails. The log of the server, or of the worker on the host of a worker, has the error of such a failure"
         "204":
           description: "The sandbox is deleted"
         "403":
