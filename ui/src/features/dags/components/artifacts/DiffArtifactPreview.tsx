@@ -14,6 +14,7 @@ import {
 import { cn } from '@/lib/utils';
 import { ChevronRight } from 'lucide-react';
 import React, { memo, useCallback, useId, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { LogChunks } from '../dag-execution/LogChunks';
 
 type Props = {
@@ -43,7 +44,7 @@ export function DiffArtifactPreview({ diff }: Props) {
       ),
     [diff]
   );
-  // The parts of the folded files. A diff read again keeps them.
+  // The parts of the folded files.
   const [folded, setFolded] = useState<ReadonlySet<number>>(() =>
     foldedAtFirst(files)
   );
@@ -58,12 +59,16 @@ export function DiffArtifactPreview({ diff }: Props) {
   }, []);
 
   const openFile = ({ index }: FilePart) => {
-    setFolded((current) => {
-      if (!current.has(index)) return current;
-      const next = new Set(current);
-      next.delete(index);
-      return next;
-    });
+    // The lines of the file render before the scroll, which can then reach
+    // a file near the end.
+    flushSync(() =>
+      setFolded((current) => {
+        if (!current.has(index)) return current;
+        const next = new Set(current);
+        next.delete(index);
+        return next;
+      })
+    );
     const section = document.getElementById(partId(index));
     section?.scrollIntoView({ block: 'start' });
     section
@@ -133,6 +138,10 @@ function FileList({
     added += file.added;
     removed += file.removed;
   }
+  // The diffs of one path, as in a series of patches or for a file that
+  // became a link, are of one file.
+  const count = new Set(files.map(({ file }) => file.newPath ?? file.oldPath))
+    .size;
   return (
     <nav
       aria-labelledby={titleId}
@@ -140,7 +149,9 @@ function FileList({
     >
       <div className="flex items-center gap-2 border-b border-border bg-surface-variant px-3 py-1.5">
         <p id={titleId} className="flex-1 font-medium">
-          {ts('{count} changed files', { count: files.length })}
+          {ts(count === 1 ? '{count} changed file' : '{count} changed files', {
+            count,
+          })}
         </p>
         <LineCounts added={added} removed={removed} />
       </div>

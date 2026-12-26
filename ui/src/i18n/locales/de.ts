@@ -961,6 +961,7 @@ export const baseGerman = {
     'Solange diese Abweichung für den Ablauf besteht, gelten geerbte Regeln nicht. Kanal hinzufügen oder zum Erben zurücksetzen.',
   'Inline preview is truncated. Use Copy or Download for the full file.':
     'Die Vorschau ist gekürzt. Für die ganze Datei Kopieren oder Herunterladen nutzen.',
+  '{count} changed file': '{count} geänderte Datei',
   '{count} changed files': '{count} geänderte Dateien',
   'New file': 'Neue Datei',
   'Deleted file': 'Gelöschte Datei',

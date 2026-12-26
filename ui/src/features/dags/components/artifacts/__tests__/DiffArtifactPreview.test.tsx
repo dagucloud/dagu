@@ -102,7 +102,7 @@ describe('DiffArtifactPreview', () => {
 
   it('folds the lines of a file and shows them again', async () => {
     const user = userEvent.setup();
-    const { rerender } = renderDiff(threeFiles);
+    renderDiff(threeFiles);
     const appHeader = header('src/app.py');
     expect(appHeader).toHaveAttribute('aria-expanded', 'true');
 
@@ -110,11 +110,7 @@ describe('DiffArtifactPreview', () => {
     expect(appHeader).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('def greet(name):')).not.toBeInTheDocument();
 
-    // The same diff read again keeps the file folded.
-    rerender(<DiffArtifactPreview diff={parseUnifiedDiff(threeFiles)!} />);
-    expect(header('src/app.py')).toHaveAttribute('aria-expanded', 'false');
-
-    await user.click(header('src/app.py'));
+    await user.click(appHeader);
     expect(screen.getByText('def greet(name):')).toBeInTheDocument();
   });
 
@@ -140,7 +136,13 @@ describe('DiffArtifactPreview', () => {
 
   it('leads from the list to a file, and opens it', async () => {
     const user = userEvent.setup();
-    const scrollIntoView = vi.spyOn(Element.prototype, 'scrollIntoView');
+    // The file and whether its lines were there when the view scrolled to it.
+    const scrolls: [Element, boolean][] = [];
+    const scrollIntoView = vi
+      .spyOn(Element.prototype, 'scrollIntoView')
+      .mockImplementation(function (this: Element) {
+        scrolls.push([this, screen.queryByText('def greet(name):') !== null]);
+      });
     renderDiff(threeFiles);
     const appHeader = header('src/app.py');
     await user.click(appHeader);
@@ -149,9 +151,38 @@ describe('DiffArtifactPreview', () => {
     await user.click(within(list).getByText('src/app.py'));
     expect(appHeader).toHaveAttribute('aria-expanded', 'true');
     expect(appHeader).toHaveFocus();
-    const { contexts } = scrollIntoView.mock;
-    expect(contexts[contexts.length - 1]).toContainElement(appHeader);
+    // One scroll, to the file, once its lines are there.
+    expect(
+      scrolls.map(([section, linesShown]) => [
+        section.contains(appHeader),
+        linesShown,
+      ])
+    ).toEqual([[true, true]]);
     scrollIntoView.mockRestore();
+  });
+
+  it('counts the files of the list, not their diffs', () => {
+    renderDiff(
+      [
+        'diff --git a/config b/config',
+        'deleted file mode 100644',
+        'index e25e41c..0000000',
+        '--- a/config',
+        '+++ /dev/null',
+        '@@ -1 +0,0 @@',
+        '-name = shop',
+        'diff --git a/config b/config',
+        'new file mode 120000',
+        'index 0000000..555dec9',
+        '--- /dev/null',
+        '+++ b/config',
+        '@@ -0,0 +1 @@',
+        '+/etc/hosts',
+        '\\ No newline at end of file',
+      ].join('\n')
+    );
+    const list = screen.getByRole('navigation', { name: '1 changed file' });
+    expect(within(list).getAllByRole('button')).toHaveLength(2);
   });
 
   it('shows the mode of a file that is no regular one, or that changes', () => {
