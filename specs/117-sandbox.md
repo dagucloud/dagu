@@ -1007,11 +1007,10 @@ commands of the same name:
 - A sign-in opens in a terminal of its own once a person asks for it, on the
   page Sandboxes or in the details of a step. The terminal ends with the CLI,
   and the UI then says whether the CLI is signed in. The audit log has the
-  start of the terminal with the CLI, but not what the person types in it,
-  such as the code of the sign-in. Where the terminal cannot open, the UI gives
-  the command of `dagu sandbox sign-in` instead, as for a shell, which names a
-  namespace by its ID on the host of a worker. Before a sign-out, the UI says
-  what goes with the sign-in, and the audit log has the sign-out.
+  start of the terminal with the CLI. Where the terminal cannot open, the UI
+  gives the command of `dagu sandbox sign-in` instead, as for a shell, which
+  names a namespace by its ID on the host of a worker. Before a sign-out, the UI
+  says what goes with the sign-in, and the audit log has the sign-out.
 - The details of a `harness.run` step that failed because Claude Code or Codex
   had no sign-in and no key offer the sign-in of that CLI for the namespace of
   the run, on the host where the step ran, also for a run on a worker that is

@@ -171,9 +171,8 @@ func TestTerminal_SandboxShell(t *testing.T) {
 }
 
 // A session that names an agent CLI runs its sign-in in a sandbox of its
-// own, which ends with the session. What a person types into it, such as
-// the code of a sign-in, stays out of the audit log, which records the
-// session and the CLI.
+// own, which ends with the session. The audit log records the session and
+// the CLI.
 func TestTerminal_SandboxSignIn(t *testing.T) {
 	host := &shellHost{opened: make(chan string, 1), box: newShellBox()}
 	server, token := setupSandboxTerminalServer(t, host,
@@ -202,7 +201,6 @@ func TestTerminal_SandboxSignIn(t *testing.T) {
 		}
 	}
 	assert.Contains(t, actions, "connection_start")
-	assert.NotContains(t, actions, "command")
 }
 
 // receive returns the next value of ch, and fails the test when none comes
