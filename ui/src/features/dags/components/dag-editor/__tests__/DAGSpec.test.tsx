@@ -1153,6 +1153,34 @@ describe('DAGSpec visual view', () => {
     });
   });
 
+  // Spec 117: a new step of the visual editor starts in the sandbox that the
+  // validation of the text gives, and in none while the draft has errors,
+  // though the saved spec gave one.
+  it('passes the sandbox of a new step of the validated text', async () => {
+    vi.useFakeTimers();
+    const newStepSandboxes = { 'harness.run': { name: 'example' } };
+    mocks.post.mockResolvedValueOnce({
+      data: { valid: true, errors: [], issues: [], newStepSandboxes },
+    });
+    await renderSpec();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(visual.props?.validation?.newStepSandboxes).toEqual(
+      newStepSandboxes
+    );
+
+    mocks.post.mockResolvedValueOnce({
+      data: { valid: false, errors: ['bad'], issues: [] },
+    });
+    fireEvent.click(screen.getByText('Visual edit'));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(mocks.post).toHaveBeenCalledTimes(2);
+    expect(visual.props?.validation?.newStepSandboxes).toBeUndefined();
+  });
+
   // The type of a built DAG is the type of the base config only when its
   // text has no `type` key. Right after a user removes the key, the last
   // result still has the type that the key set.

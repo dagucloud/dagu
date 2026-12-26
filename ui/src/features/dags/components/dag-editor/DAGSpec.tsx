@@ -529,6 +529,7 @@ function DAGSpec({
     dag?: components['schemas']['DAGDetails'];
     issues: components['schemas']['ValidationIssue'][];
     referenceScope?: components['schemas']['ReferenceScope'];
+    newStepSandboxes?: VisualEditorValidation['newStepSandboxes'];
   } | null>(null);
   const [isValidating, setIsValidating] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
@@ -563,6 +564,7 @@ function DAGSpec({
               dag: result.dag,
               issues: result.issues ?? [],
               referenceScope: result.referenceScope,
+              newStepSandboxes: result.newStepSandboxes,
             });
           } else {
             // A failed request leaves the buffer's validity unknown; stale
@@ -631,6 +633,7 @@ function DAGSpec({
                 dag: result.dag,
                 issues: result.issues ?? [],
                 referenceScope: result.referenceScope,
+                newStepSandboxes: result.newStepSandboxes,
               }
             : null
         )
@@ -683,6 +686,8 @@ function DAGSpec({
       referenceScope: unbuilt
         ? (savedResult?.referenceScope ?? liveValidation.referenceScope)
         : (liveValidation.referenceScope ?? savedResult?.referenceScope),
+      // Unlike the scope, a draft with errors gives a new step no sandbox.
+      newStepSandboxes: liveValidation.newStepSandboxes,
     };
   }, [
     data?.dag,
