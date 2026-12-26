@@ -166,6 +166,7 @@ func (h *Handler) MintIdentityToken(ctx context.Context, req *coordinatorv1.Mint
 		Issuer:          token.Issuer,
 		Subject:         token.Subject,
 		Target:          convert.IdentityTargetToProto(token.Target),
+		CloudLacksKey:   token.CloudLacksKey,
 	}, nil
 }
 

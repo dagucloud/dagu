@@ -223,10 +223,17 @@ func TestIdentityAdmission(t *testing.T) {
 }
 
 // identityCloud is Dagu Cloud where commands publish their server's keys. It
-// counts the requests.
-type identityCloud struct{ sent atomic.Int32 }
+// counts the requests that it answers while it is not down.
+type identityCloud struct {
+	sent atomic.Int32
+	down atomic.Bool
+}
 
 func (c *identityCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if c.down.Load() {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	var body struct {
 		ServerID string        `json:"server_id"`
 		JWKS     identity.JWKS `json:"jwks"`
@@ -241,18 +248,23 @@ func (c *identityCloud) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// A run sends the server's first key to Dagu Cloud, and no run sends it again.
-// The test replaces the default transport, so it does not run in parallel.
-func TestIdentityKeysReachDaguCloud(t *testing.T) {
+// newCloudHome returns a home whose commands reach the returned Dagu Cloud. It
+// replaces the default transport, so its test must not run in parallel.
+func newCloudHome(t *testing.T) (namespacesHome, *identityCloud) {
+	t.Helper()
 	cloud := &identityCloud{}
 	server := httptest.NewTLSServer(cloud)
-	defer server.Close()
+	t.Cleanup(server.Close)
 	transport := http.DefaultTransport
 	// It leads example.com to the server.
 	http.DefaultTransport = server.Client().Transport
-	defer func() { http.DefaultTransport = transport }()
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	return newConnectedHome(t, false, "https://example.com"), cloud
+}
 
-	h := newConnectedHome(t, false, "https://example.com")
+// A run sends the server's first key to Dagu Cloud, and no run sends it again.
+func TestIdentityKeysReachDaguCloud(t *testing.T) {
+	h, cloud := newCloudHome(t)
 	h.write(t, "daily.yaml", identityStep)
 	for range 2 {
 		_, stderr, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "daily")
@@ -266,4 +278,29 @@ func TestIdentityKeysReachDaguCloud(t *testing.T) {
 	uploader, err := ctx.serverStores.IdentityUploader(ctx, nil)
 	require.NoError(t, err)
 	assert.False(t, uploader.Status(ctx).AcknowledgedAt.IsZero())
+}
+
+// The log of a failed step says that Dagu Cloud lacked the key of its token, as
+// long as that is so. Whoever sees the run reads the log, so it does not say why.
+func TestIdentityLogNamesMissingKey(t *testing.T) {
+	h, cloud := newCloudHome(t)
+	h.write(t, "daily.yaml", "steps:\n  - {id: call, run: exit 1, identity: {aws: 'arn:aws:iam::111122223333:role/etl'}}\n")
+	for _, down := range []bool{true, false} {
+		cloud.down.Store(down)
+		runID := "run-" + strconv.FormatBool(down)
+		_, _, err := h.runDagu(t, []*cobra.Command{Start()}, "start", "--run-id="+runID, "daily")
+		require.Error(t, err)
+
+		ctx, err := NewContext(h.command(t, "start", ""), nil)
+		require.NoError(t, err)
+		attempt, err := ctx.namespaceStores.DAGRunRepository.FindAttempt(ctx, ir.NewDAGRunRef("daily", runID))
+		require.NoError(t, err)
+		status, err := attempt.ReadStatus(ctx)
+		require.NoError(t, err)
+		log, err := os.ReadFile(status.Nodes[0].Stderr)
+		require.NoError(t, err)
+		assert.Contains(t, string(log), "got a token with iss=https://example.com/oidc/servers/")
+		assert.Equal(t, down, strings.Contains(string(log), "Dagu Cloud did not have the key that signed this token"), string(log))
+		assert.NotContains(t, string(log), "503")
+	}
 }

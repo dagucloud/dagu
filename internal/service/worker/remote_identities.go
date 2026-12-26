@@ -88,6 +88,8 @@ func (s *remoteIdentities) Token(ctx context.Context, req identity.TokenRequest)
 		Subject:  resp.GetSubject(),
 		Audience: target.Audience,
 		Target:   target,
+
+		CloudLacksKey: resp.GetCloudLacksKey(),
 	}, nil
 }
 

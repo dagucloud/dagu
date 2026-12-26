@@ -1288,6 +1288,7 @@ message MintIdentityTokenResponse {
   string issuer = 4;
   string subject = 5;
   IdentityTarget target = 6;  // Settings of the identity, with every default filled in
+  bool cloud_lacks_key = 7;   // Dagu Cloud lacked the key that signed the token when it was minted
 }
 
 // IdentityTarget is what a workload identity reaches. It holds no secret.

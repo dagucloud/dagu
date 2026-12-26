@@ -249,6 +249,14 @@ func (u *Uploader) UploadForRun(ctx context.Context) {
 	}
 }
 
+// LacksKey reports whether the keys that Dagu Cloud last took for issuer, by the
+// record in state, are without the key keyID. It is false when the record cannot
+// be read.
+func LacksKey(ctx context.Context, state StateStore, issuer, keyID string) bool {
+	last, err := loadRecord(ctx, state)
+	return err == nil && (last.Accepted.Issuer != issuer || !slices.Contains(last.Accepted.KeyIDs, keyID))
+}
+
 // Status returns how the server's keys stand at Dagu Cloud. When it finds keys
 // that were not sent yet, as after another process of the server changed them,
 // Run uploads them.
@@ -335,7 +343,7 @@ func (u *Uploader) read(ctx context.Context) (identity.KeySet, record, error) {
 	if err != nil && !errors.Is(err, identity.ErrNoKeySet) {
 		return nil, record{}, err
 	}
-	last, err := u.lastRecord(ctx)
+	last, err := loadRecord(ctx, u.cfg.State)
 	return set, last, err
 }
 
@@ -361,7 +369,7 @@ func (u *Uploader) sync(ctx context.Context, askAgain bool) (expiry time.Time, e
 		}
 		expiry = set.NextExpiry(now)
 		keys := set.JWKS(now)
-		last, err := u.lastRecord(ctx)
+		last, err := loadRecord(ctx, u.cfg.State)
 		if err != nil {
 			return expiry, err
 		}
@@ -565,10 +573,10 @@ func (a answer) isTo(question answer) bool {
 	return a.LicenseID == question.LicenseID && a.Issuer == question.Issuer && slices.Equal(a.KeyIDs, question.KeyIDs)
 }
 
-// lastRecord returns what Dagu Cloud answered. A record that cannot be decoded
+// loadRecord returns what Dagu Cloud answered. A record that cannot be decoded
 // counts as none, so the keys are sent again.
-func (u *Uploader) lastRecord(ctx context.Context) (record, error) {
-	data, found, err := u.cfg.State.Load(ctx)
+func loadRecord(ctx context.Context, state StateStore) (record, error) {
+	data, found, err := state.Load(ctx)
 	if err != nil {
 		return record{}, fmt.Errorf("read which identity keys Dagu Cloud has: %w", err)
 	}

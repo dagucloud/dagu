@@ -36,6 +36,9 @@ func (s *ServerStores) IdentityServer() identity.Server {
 		ID:       serverID,
 		CloudURL: s.cfg.Identity.CloudURL,
 		Licensed: s.connectedToCloud(serverID),
+		CloudLacksKey: func(ctx context.Context, issuer, keyID string) bool {
+			return cloudidentity.LacksKey(ctx, s.identityUploads(), issuer, keyID)
+		},
 	}
 }
 
@@ -148,7 +151,7 @@ func (s *ServerStores) IdentityUploader(ctx context.Context, entries audit.Store
 		Server: server,
 		Keys:   s.IdentityKeyStore(),
 		Cloud:  cloud,
-		State:  identityUploadState{path: filepath.Join(s.cfg.Paths.DataDir, "cloud", "identity-keys-state.json")},
+		State:  s.identityUploads(),
 		Audit:  entries,
 	}), nil
 }
@@ -156,6 +159,10 @@ func (s *ServerStores) IdentityUploader(ctx context.Context, entries audit.Store
 // identityUploadState keeps what Dagu Cloud answered to the last upload in a
 // file, which several processes may write at once.
 type identityUploadState struct{ path string }
+
+func (s *ServerStores) identityUploads() identityUploadState {
+	return identityUploadState{path: filepath.Join(s.cfg.Paths.DataDir, "cloud", "identity-keys-state.json")}
+}
 
 func (s identityUploadState) Load(context.Context) ([]byte, bool, error) {
 	data, err := fileutil.ReadFile(s.path)
