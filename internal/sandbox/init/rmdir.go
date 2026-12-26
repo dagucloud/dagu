@@ -65,15 +65,16 @@ const (
 	seccompFlags = 16 + 2*8 // the lower half of args[2] on arm64
 )
 
-// rmdirFilter reports to init each unlinkat with AT_REMOVEDIR, and lets any
-// other call go on.
+// rmdirFilter reports to init each unlinkat whose flags are AT_REMOVEDIR
+// alone, and lets any other call go on, as one with a flag that the kernel
+// refuses.
 var rmdirFilter = []unix.SockFilter{
 	{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompArch},
 	{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.AUDIT_ARCH_AARCH64, Jf: 5},
 	{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompNR},
 	{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unlinkatARM64, Jf: 3},
 	{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: seccompFlags},
-	{Code: unix.BPF_JMP | unix.BPF_JSET | unix.BPF_K, K: unix.AT_REMOVEDIR, Jf: 1},
+	{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.AT_REMOVEDIR, Jf: 1},
 	{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_USER_NOTIF},
 	{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
 }
