@@ -172,16 +172,12 @@ func (h *workerSandboxHost) Check(ctx context.Context) error {
 	return convert.ProtoToSandboxCheck(reply.GetCheck())
 }
 
-func (h *workerSandboxHost) Stop(ctx context.Context, ns owner.Namespace, name string) error {
-	return h.manage(ctx, coordinatorv1.SandboxOperation_SANDBOX_OPERATION_STOP, ns, name)
+func (h *workerSandboxHost) Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+	return h.end(ctx, coordinatorv1.SandboxOperation_SANDBOX_OPERATION_STOP, ns, name)
 }
 
-func (h *workerSandboxHost) Delete(ctx context.Context, ns owner.Namespace, name string) error {
-	return h.manage(ctx, coordinatorv1.SandboxOperation_SANDBOX_OPERATION_DELETE, ns, name)
-}
-
-func (h *workerSandboxHost) manage(ctx context.Context, op coordinatorv1.SandboxOperation, ns owner.Namespace, name string) error {
-	return h.done(ctx, &coordinatorv1.SandboxAction{Operation: op, Namespace: convert.SandboxNamespaceToProto(ns), Name: name})
+func (h *workerSandboxHost) Delete(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
+	return h.end(ctx, coordinatorv1.SandboxOperation_SANDBOX_OPERATION_DELETE, ns, name)
 }
 
 func (h *workerSandboxHost) SignIns(ctx context.Context, ns owner.Namespace) ([]owner.SignIn, error) {
@@ -216,6 +212,64 @@ func (h *workerSandboxHost) done(ctx context.Context, action *coordinatorv1.Sand
 		return h.unexpected(reply)
 	}
 	return nil
+}
+
+// end makes a call of op, a stop or a deletion of the sandbox name of ns,
+// and returns once the sandbox agreed. The rest of the call tells how the
+// end went, until ctx ends it; the end goes on.
+func (h *workerSandboxHost) end(ctx context.Context, op coordinatorv1.SandboxOperation, ns owner.Namespace, name string) (owner.Ending, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	stream, err := h.call(ctx, &coordinatorv1.SandboxAction{Operation: op, Namespace: convert.SandboxNamespaceToProto(ns), Name: name})
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	reply, err := stream.Recv()
+	switch {
+	case err != nil:
+		err = h.lost(ctx, err)
+	case reply.GetError() != nil:
+		err = convert.ProtoToSandboxError(reply.GetError())
+	case reply.GetStopping() == nil:
+		err = h.unexpected(reply)
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	e := &workerEnding{done: make(chan struct{})}
+	go func() {
+		defer close(e.done)
+		defer cancel()
+		reply, err := stream.Recv()
+		switch {
+		case err != nil && ctx.Err() != nil:
+			e.err = ctx.Err()
+		case err != nil:
+			e.err = h.lost(ctx, err)
+		case reply.GetError() != nil:
+			e.err = convert.ProtoToSandboxError(reply.GetError())
+		case reply.GetDone() == nil:
+			e.err = h.unexpected(reply)
+		}
+	}()
+	return e, nil
+}
+
+// workerEnding is the end of a sandbox of a worker that the rest of its
+// call tells.
+type workerEnding struct {
+	done chan struct{}
+	err  error
+}
+
+func (e *workerEnding) Wait(ctx context.Context) error {
+	select {
+	case <-e.done:
+		return e.err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // OpenShell opens the sandbox on the host of the worker, and returns once

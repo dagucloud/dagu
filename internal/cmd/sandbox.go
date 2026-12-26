@@ -288,17 +288,21 @@ func writeSandboxesJSON(out io.Writer, infos []owner.Info, withNamespace bool, d
 		LastUsed string `json:"lastUsed,omitempty"`
 		Kept     bool   `json:"kept"`
 		Uses     []use  `json:"uses"`
+		// Unsaved tells why the kept files of a stopped sandbox may lack
+		// changes that steps made.
+		Unsaved string `json:"unsaved,omitempty"`
 	}
 	items := make([]item, 0, len(infos))
 	for _, info := range infos {
 		it := item{
-			Name:   info.Name,
-			State:  string(info.State),
-			Image:  info.Image,
-			Digest: info.Digest.String(),
-			Size:   info.Size,
-			Kept:   info.Kept,
-			Uses:   make([]use, 0, len(info.Uses)),
+			Name:    info.Name,
+			State:   string(info.State),
+			Image:   info.Image,
+			Digest:  info.Digest.String(),
+			Size:    info.Size,
+			Kept:    info.Kept,
+			Uses:    make([]use, 0, len(info.Uses)),
+			Unsaved: info.Unsaved,
 		}
 		if withNamespace {
 			it.Namespace, it.DeletedNamespaceID = info.Namespace.Name, deletedID(info.Namespace)
@@ -344,7 +348,26 @@ func writeSandboxesTable(out io.Writer, infos []owner.Info, withNamespace bool, 
 			return err
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	// Why the kept files of a stopped sandbox may lack changes is too long
+	// for a column.
+	sep := "\n"
+	for _, info := range infos {
+		if info.Unsaved == "" {
+			continue
+		}
+		name := info.Name
+		if withNamespace {
+			name += " of namespace " + namespaceLabel(info.Namespace, deletedID(info.Namespace) != "")
+		}
+		if _, err := fmt.Fprintf(out, "%sThe kept files of %s may lack changes that steps made: %s.\n", sep, name, info.Unsaved); err != nil {
+			return err
+		}
+		sep = ""
+	}
+	return nil
 }
 
 func sandboxShellCommand() *cobra.Command {
@@ -509,7 +532,9 @@ func sandboxStopCommand() *cobra.Command {
 		Use:   "stop <name>",
 		Short: "Stop a sandbox and keep its files",
 		Long: `Stop the named sandbox and keep its files. It fails, and changes nothing, while
-a step or a shell uses the sandbox or waits for it.`,
+a step or a shell uses the sandbox or waits for it. The sandbox saves its files
+before it stops, which can take minutes; the command waits until it stopped,
+and says so when that takes a moment.`,
 		Args: cobra.ExactArgs(1),
 	}, nil, func(ctx *Context, args []string) error {
 		ns, deleted, err := sandboxNamespace(ctx, true)
@@ -517,7 +542,11 @@ a step or a shell uses the sandbox or waits for it.`,
 			return err
 		}
 		label := sandboxLabel(ctx, ns, deleted, args[0])
-		if err := owner.Stop(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
+		ending, err := owner.Stop(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0])
+		if err == nil {
+			err = awaitSandboxEnd(ctx, ending, ctx.Command.ErrOrStderr(), "Sandbox "+label+" saves its files and stops.")
+		}
+		if err != nil {
 			return fmt.Errorf("stop sandbox %s: %w", label, err)
 		}
 		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Stopped sandbox %s.\n", label)
@@ -539,12 +568,35 @@ step or a shell uses the sandbox or waits for it.`,
 			return err
 		}
 		label := sandboxLabel(ctx, ns, deleted, args[0])
-		if err := owner.Delete(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0]); err != nil {
+		ending, err := owner.Delete(ctx, sandboxstep.HostOf(ctx.Config), ns, args[0])
+		if err == nil {
+			err = awaitSandboxEnd(ctx, ending, ctx.Command.ErrOrStderr(), "Sandbox "+label+" stops, and Dagu deletes its files.")
+		}
+		if err != nil {
 			return fmt.Errorf("delete sandbox %s: %w", label, err)
 		}
 		_, err = fmt.Fprintf(ctx.Command.OutOrStdout(), "Deleted sandbox %s.\n", label)
 		return err
 	})
+}
+
+// sandboxEndNote is how long dagu sandbox stop and rm wait for the end of
+// the sandbox before they say why they wait.
+const sandboxEndNote = time.Second
+
+// awaitSandboxEnd waits until ending ended, and tells log why it waits,
+// with why, once that takes sandboxEndNote.
+func awaitSandboxEnd(ctx context.Context, ending owner.Ending, log io.Writer, why string) error {
+	moment, cancel := context.WithTimeout(ctx, sandboxEndNote)
+	defer cancel()
+	err := ending.Wait(moment)
+	if moment.Err() == nil || ctx.Err() != nil {
+		return err
+	}
+	if _, err := fmt.Fprintln(log, why); err != nil {
+		return err
+	}
+	return ending.Wait(ctx)
 }
 
 // sandboxLabel names the sandbox name of the namespace ns, with the

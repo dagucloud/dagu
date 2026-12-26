@@ -26,6 +26,9 @@ type State string
 const (
 	// StateRunning is the state of a sandbox that runs, in use or idle.
 	StateRunning State = "running"
+	// StateStopping is the state of a sandbox that saves its files and
+	// stops, as its owner ends.
+	StateStopping State = "stopping"
 	// StateStopped is the state of a sandbox that keeps its files and runs
 	// no process.
 	StateStopped State = "stopped"
@@ -51,6 +54,10 @@ type Info struct {
 	Kept bool
 	// Uses are the steps that use the sandbox now.
 	Uses []Use
+	// Unsaved tells why the kept files of a stopped sandbox may lack
+	// changes that steps made, as when its last save failed, or is empty.
+	// The step that starts the sandbox next hears it too.
+	Unsaved string
 }
 
 // List returns the named sandboxes of every namespace on the host, by the
@@ -127,7 +134,7 @@ func readInfo(dir string) (Info, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return Info{}, fmt.Errorf("read %s: %w", settingsFile, err)
 	}
-	info := Info{Namespace: Namespace{Name: r.Namespace, Remote: r.RemoteNamespace}, State: StateStopped, Image: r.Settings.Image, Digest: r.Digest}
+	info := Info{Namespace: Namespace{Name: r.Namespace, Remote: r.RemoteNamespace}, State: StateStopped, Image: r.Image, Digest: r.Digest}
 	if info.Kept, err = present(filepath.Join(dir, keptFile)); err != nil {
 		return Info{}, err
 	}
@@ -146,25 +153,35 @@ func readInfo(dir string) (Info, error) {
 	}
 	// The state of an owner that ended, also by a kill, is stale.
 	lives, err := ownerLives(dir)
-	if err != nil || !lives {
-		return info, err
-	}
-	data, err = os.ReadFile(filepath.Join(dir, stateFile)) //nolint:gosec // in the folder of a sandbox
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		// The owner has not written it yet.
-		return info, nil
-	case err != nil:
+	if err != nil {
 		return Info{}, err
 	}
-	var s status
-	if err := json.Unmarshal(data, &s); err != nil {
-		return Info{}, fmt.Errorf("read %s: %w", stateFile, err)
+	if lives {
+		data, err = os.ReadFile(filepath.Join(dir, stateFile)) //nolint:gosec // in the folder of a sandbox
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			// The owner has not written it yet.
+		case err != nil:
+			return Info{}, err
+		default:
+			var s status
+			if err := json.Unmarshal(data, &s); err != nil {
+				return Info{}, fmt.Errorf("read %s: %w", stateFile, err)
+			}
+			info.State, info.Uses = s.State, s.Uses
+		}
 	}
-	if s.Running {
-		info.State = StateRunning
+	if info.State != StateStopped {
+		// A sandbox that runs may lack changes until it saved them.
+		return info, nil
 	}
-	info.Uses = s.Uses
+	why, err := os.ReadFile(filepath.Join(dir, unsavedFile)) //nolint:gosec // in the folder of a sandbox
+	switch {
+	case err == nil:
+		info.Unsaved = string(why)
+	case !errors.Is(err, fs.ErrNotExist):
+		return Info{}, err
+	}
 	return info, nil
 }
 

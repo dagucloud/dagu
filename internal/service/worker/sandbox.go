@@ -32,12 +32,13 @@ import (
 type SandboxHost interface {
 	// List returns the sandboxes of every namespace.
 	List(ctx context.Context) ([]owner.Info, error)
-	// Stop stops a sandbox and keeps its files. It returns an error that
-	// wraps owner.ErrInUse or owner.ErrNotFound when it cannot.
-	Stop(ctx context.Context, ns owner.Namespace, name string) error
-	// Delete deletes a sandbox and its files. It returns an error that
-	// wraps owner.ErrInUse or owner.ErrNotFound when it cannot.
-	Delete(ctx context.Context, ns owner.Namespace, name string) error
+	// Stop stops a sandbox and keeps its files. It returns once the
+	// sandbox agreed, with the Ending of the stop, which goes on whatever
+	// ctx does, or an error that wraps owner.ErrInUse or owner.ErrNotFound
+	// when it cannot.
+	Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
+	// Delete deletes a sandbox and its files, as Stop stops it.
+	Delete(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
 	// Check returns nil when the host can run a sandbox, a
 	// *sandbox.HostError that says what it lacks, or another error when
 	// the check failed.
@@ -253,15 +254,9 @@ func (a *sandboxAnswerer) act(ctx context.Context, call *sandboxCall, action *co
 		}
 		return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Check{Check: convert.SandboxCheckToProto(lacks)}}, nil
 	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_STOP:
-		if err := a.host.Stop(ctx, ns, action.GetName()); err != nil {
-			return nil, err
-		}
-		return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Done{Done: &coordinatorv1.SandboxDone{}}}, nil
+		return endSandbox(ctx, call, a.host.Stop, ns, action.GetName())
 	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_DELETE:
-		if err := a.host.Delete(ctx, ns, action.GetName()); err != nil {
-			return nil, err
-		}
-		return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Done{Done: &coordinatorv1.SandboxDone{}}}, nil
+		return endSandbox(ctx, call, a.host.Delete, ns, action.GetName())
 	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SHELL:
 		return terminal(ctx, call, func(log io.Writer) (TerminalSandbox, error) {
 			return a.host.OpenShell(ctx, ns, action.GetName(), action.GetImage(), log)
@@ -285,6 +280,23 @@ func (a *sandboxAnswerer) act(ctx context.Context, call *sandboxCall, action *co
 		return nil, errors.New("the server named no sandbox operation")
 	}
 	return nil, fmt.Errorf("this worker knows no sandbox operation %v", action.GetOperation())
+}
+
+// endSandbox runs end, a stop or a deletion of the sandbox name of ns. The
+// server hears once the sandbox agreed, and then how the end went, unless
+// it left meanwhile: the end goes on.
+func endSandbox(ctx context.Context, call *sandboxCall, end func(context.Context, owner.Namespace, string) (owner.Ending, error), ns owner.Namespace, name string) (*coordinatorv1.SandboxReply, error) {
+	ending, err := end(ctx, ns, name)
+	if err != nil {
+		return nil, err
+	}
+	if err := call.send(&coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Stopping{Stopping: &coordinatorv1.SandboxDone{}}}); err != nil {
+		return nil, err
+	}
+	if err := ending.Wait(ctx); err != nil {
+		return nil, err
+	}
+	return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Done{Done: &coordinatorv1.SandboxDone{}}}, nil
 }
 
 // terminal opens a sandbox with open, which writes what it does meanwhile to

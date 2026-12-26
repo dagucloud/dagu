@@ -51,12 +51,16 @@ func (h *shellHost) OpenSignIn(_ context.Context, ns namespace.Namespace, cli st
 	return h.box, nil
 }
 
-func (h *shellHost) ID() (string, error)                                   { return "host", nil }
-func (h *shellHost) List(context.Context) ([]owner.Info, error)            { return nil, nil }
-func (h *shellHost) Stop(context.Context, owner.Namespace, string) error   { return nil }
-func (h *shellHost) Delete(context.Context, owner.Namespace, string) error { return nil }
-func (h *shellHost) Check(context.Context) error                           { return nil }
-func (h *shellHost) Unsupported() error                                    { return nil }
+func (h *shellHost) ID() (string, error)                        { return "host", nil }
+func (h *shellHost) List(context.Context) ([]owner.Info, error) { return nil, nil }
+func (h *shellHost) Stop(context.Context, owner.Namespace, string) (owner.Ending, error) {
+	return nil, owner.ErrNotFound
+}
+func (h *shellHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
+	return nil, owner.ErrNotFound
+}
+func (h *shellHost) Check(context.Context) error { return nil }
+func (h *shellHost) Unsupported() error          { return nil }
 
 func (h *shellHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
 	return nil, nil

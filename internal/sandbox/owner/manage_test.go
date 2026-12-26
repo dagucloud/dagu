@@ -53,7 +53,7 @@ func TestImage(t *testing.T) {
 	team.Sandbox.Image = busybox
 	_, err = owner.Open(ctx, namespaces, team)
 	require.ErrorContains(t, err, `"dagu sandbox rm --namespace team image" deletes it`)
-	require.NoError(t, owner.Delete(ctx, host, team.Namespace, "image"))
+	require.NoError(t, owner.DeleteAndWait(ctx, host, team.Namespace, "image"))
 
 	imageless := named("image")
 	imageless.Sandbox.Image = ""
@@ -61,7 +61,7 @@ func TestImage(t *testing.T) {
 	assert.Equal(t, "kept", mustSh(t, sb, "cat /root/file"))
 	require.NoError(t, sb.Close())
 
-	require.NoError(t, owner.Delete(ctx, host, defaultNamespace, "image"))
+	require.NoError(t, owner.DeleteAndWait(ctx, host, defaultNamespace, "image"))
 	sb = open(t, other)
 	defer func() { _ = sb.Close() }()
 	assert.Equal(t, "new\nbusybox", mustSh(t, sb, "test -e /root/file || echo new; test -e /etc/alpine-release || echo busybox"))
@@ -98,8 +98,8 @@ func TestNamespaceCreatedAgain(t *testing.T) {
 		}
 	}
 	assert.Equal(t, []owner.Namespace{deleted.Namespace, created.Namespace}, namespaces)
-	require.NoError(t, owner.Delete(ctx, host, deleted.Namespace, name))
-	require.NoError(t, owner.Delete(ctx, host, created.Namespace, name))
+	require.NoError(t, owner.DeleteAndWait(ctx, host, deleted.Namespace, name))
+	require.NoError(t, owner.DeleteAndWait(ctx, host, created.Namespace, name))
 }
 
 // TestShell checks that a shell makes a sandbox that does not exist, says
@@ -198,30 +198,30 @@ func TestStopAndDelete(t *testing.T) {
 	dir := namedDir("manage")
 	sb := open(t, named("manage"))
 	mustSh(t, sb, "echo kept > /root/file")
-	err := owner.Stop(ctx, host, defaultNamespace, "manage")
+	err := owner.StopAndWait(ctx, host, defaultNamespace, "manage")
 	require.ErrorIs(t, err, owner.ErrInUse)
 	assert.EqualError(t, err, "the sandbox is in use: 1 step runs in it")
-	require.ErrorIs(t, owner.Delete(ctx, host, defaultNamespace, "manage"), owner.ErrInUse)
+	require.ErrorIs(t, owner.DeleteAndWait(ctx, host, defaultNamespace, "manage"), owner.ErrInUse)
 	assert.Equal(t, "kept", mustSh(t, sb, "cat /root/file"), "the sandbox runs on")
 	require.NoError(t, sb.Close())
 
-	require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "manage"))
+	require.NoError(t, owner.StopAndWait(ctx, host, defaultNamespace, "manage"))
 	// The owner ends after its answer.
 	eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
 	assert.Equal(t, owner.StateStopped, listed(t, "manage").State)
-	require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "manage"), "a stopped sandbox stops")
+	require.NoError(t, owner.StopAndWait(ctx, host, defaultNamespace, "manage"), "a stopped sandbox stops")
 
 	sb = open(t, named("manage"))
 	assert.Equal(t, "kept", mustSh(t, sb, "cat /root/file"))
 	require.NoError(t, sb.Close())
-	require.NoError(t, owner.Delete(ctx, host, defaultNamespace, "manage"))
+	require.NoError(t, owner.DeleteAndWait(ctx, host, defaultNamespace, "manage"))
 	assert.NoDirExists(t, dir)
-	require.ErrorIs(t, owner.Delete(ctx, host, defaultNamespace, "manage"), owner.ErrNotFound)
-	require.ErrorIs(t, owner.Stop(ctx, host, defaultNamespace, "manage"), owner.ErrNotFound)
+	require.ErrorIs(t, owner.DeleteAndWait(ctx, host, defaultNamespace, "manage"), owner.ErrNotFound)
+	require.ErrorIs(t, owner.StopAndWait(ctx, host, defaultNamespace, "manage"), owner.ErrNotFound)
 
 	require.NoError(t, open(t, named("manage")).Close())
-	require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "manage"))
-	require.NoError(t, owner.Delete(ctx, host, defaultNamespace, "manage"))
+	require.NoError(t, owner.StopAndWait(ctx, host, defaultNamespace, "manage"))
+	require.NoError(t, owner.DeleteAndWait(ctx, host, defaultNamespace, "manage"))
 	assert.NoDirExists(t, dir)
 }
 
@@ -257,7 +257,7 @@ func TestDeleteRace(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Minute)
 	for deleted := 0; deleted < 3; {
 		require.True(t, time.Now().Before(deadline), "3 deletions before the deadline, got %d", deleted)
-		err := owner.Delete(ctx, host, defaultNamespace, "race")
+		err := owner.DeleteAndWait(ctx, host, defaultNamespace, "race")
 		switch {
 		case err == nil:
 			deleted++
@@ -279,7 +279,7 @@ func TestInUse(t *testing.T) {
 	ctx := context.Background()
 	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "in-use", Log: io.Discard})
 	require.NoError(t, err)
-	err = owner.Stop(ctx, host, defaultNamespace, "in-use")
+	err = owner.StopAndWait(ctx, host, defaultNamespace, "in-use")
 	require.ErrorIs(t, err, owner.ErrInUse)
 	assert.EqualError(t, err, "the sandbox is in use: 1 shell is open in it")
 
@@ -293,7 +293,7 @@ func TestInUse(t *testing.T) {
 	waiting := openAsync(step)
 	eventually(t, time.Minute, func() bool { return strings.Contains(log.String(), "The step waits until it is idle.") },
 		"the step heard that it waits")
-	err = owner.Delete(ctx, host, defaultNamespace, "in-use")
+	err = owner.DeleteAndWait(ctx, host, defaultNamespace, "in-use")
 	require.ErrorIs(t, err, owner.ErrInUse)
 	assert.EqualError(t, err, "the sandbox is in use: 1 shell is open in it, 1 step waits for it")
 
@@ -330,7 +330,7 @@ func TestShellDeny(t *testing.T) {
 	assert.Equal(t, "gcr.io\nkept", mustSh(t, shell, reached+"; cat /root/file"))
 	require.NoError(t, shell.Close())
 
-	require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "shell-deny"))
+	require.NoError(t, owner.StopAndWait(ctx, host, defaultNamespace, "shell-deny"))
 	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell-deny", Log: io.Discard})
 	require.NoError(t, err)
 	defer func() { _ = shell.Close() }()
@@ -369,11 +369,11 @@ func TestDeleteStopped(t *testing.T) {
 		sb := open(t, named("delete-stopped"))
 		mustSh(t, sb, "echo kept > /root/file")
 		require.NoError(t, sb.Close())
-		require.NoError(t, owner.Stop(ctx, host, defaultNamespace, "delete-stopped"))
+		require.NoError(t, owner.StopAndWait(ctx, host, defaultNamespace, "delete-stopped"))
 		eventually(t, time.Minute, func() bool { return len(owners(dir)) == 0 }, "the owner ended")
 
 		steps := openAsync(named("delete-stopped"))
-		err := owner.Delete(ctx, host, defaultNamespace, "delete-stopped")
+		err := owner.DeleteAndWait(ctx, host, defaultNamespace, "delete-stopped")
 		sb = (<-steps).get(t)
 		files := mustSh(t, sb, "cat /root/file 2>/dev/null || echo new")
 		switch {

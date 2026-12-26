@@ -641,8 +641,8 @@ enum SandboxOperation {
   SANDBOX_OPERATION_UNSPECIFIED = 0;
   SANDBOX_OPERATION_LIST = 1;    // Answered with list
   SANDBOX_OPERATION_CHECK = 2;   // Answered with check
-  SANDBOX_OPERATION_STOP = 3;    // Answered with done
-  SANDBOX_OPERATION_DELETE = 4;  // Answered with done
+  SANDBOX_OPERATION_STOP = 3;    // Answered with stopping, then done
+  SANDBOX_OPERATION_DELETE = 4;  // Answered with stopping, then done
   // Opens the sandbox, makes it when there is none, and runs a shell in it
   // until it exits or the call ends.
   SANDBOX_OPERATION_SHELL = 5;
@@ -690,6 +690,9 @@ message SandboxReply {
     uint32 credit = 10;         // Bytes of input that the server may send more
     SandboxExit exit = 11;      // The shell exited
     SandboxSignIns sign_ins = 12;
+    // The owner agreed to a stop or a deletion, which goes on whatever the
+    // call does
+    SandboxDone stopping = 13;
   }
 }
 
@@ -733,13 +736,23 @@ message SandboxList {
 message SandboxInfo {
   SandboxNamespace namespace = 1;
   string name = 2;
-  bool running = 3;
+  SandboxState state = 3;
   string image = 4;
   string digest = 5;
   int64 size = 6;       // Bytes, as measured last; 0 before the first measure
   int64 last_used = 7;  // Unix milliseconds; 0 before the first use
   bool kept = 8;        // A person opened a shell in it
   repeated SandboxUse uses = 9;
+  // Why the kept files of a stopped sandbox may lack changes of steps, or
+  // empty
+  string unsaved = 10;
+}
+
+enum SandboxState {
+  SANDBOX_STATE_UNSPECIFIED = 0;
+  SANDBOX_STATE_RUNNING = 1;
+  SANDBOX_STATE_STOPPING = 2;  // It saves its files and stops
+  SANDBOX_STATE_STOPPED = 3;
 }
 
 // SandboxUse is a step that uses a sandbox now.

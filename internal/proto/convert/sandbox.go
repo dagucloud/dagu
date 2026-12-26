@@ -29,16 +29,24 @@ func ProtoToSandboxNamespace(ns *coordinatorv1.SandboxNamespace) owner.Namespace
 	return owner.Namespace{ID: ns.GetId(), Name: ns.GetName(), Remote: ns.GetRemote()}
 }
 
+// sandboxStates are the wire shapes of the states of a sandbox.
+var sandboxStates = map[owner.State]coordinatorv1.SandboxState{
+	owner.StateRunning:  coordinatorv1.SandboxState_SANDBOX_STATE_RUNNING,
+	owner.StateStopping: coordinatorv1.SandboxState_SANDBOX_STATE_STOPPING,
+	owner.StateStopped:  coordinatorv1.SandboxState_SANDBOX_STATE_STOPPED,
+}
+
 // SandboxInfoToProto converts a named sandbox to the wire shape.
 func SandboxInfoToProto(info owner.Info) *coordinatorv1.SandboxInfo {
 	out := &coordinatorv1.SandboxInfo{
 		Namespace: SandboxNamespaceToProto(info.Namespace),
 		Name:      info.Name,
-		Running:   info.State == owner.StateRunning,
+		State:     sandboxStates[info.State],
 		Image:     info.Image,
 		Digest:    info.Digest.String(),
 		Size:      info.Size,
 		Kept:      info.Kept,
+		Unsaved:   info.Unsaved,
 	}
 	if !info.LastUsed.IsZero() {
 		out.LastUsed = info.LastUsed.UnixMilli()
@@ -61,9 +69,12 @@ func ProtoToSandboxInfo(info *coordinatorv1.SandboxInfo) owner.Info {
 		Digest:    digest.Digest(info.GetDigest()),
 		Size:      info.GetSize(),
 		Kept:      info.GetKept(),
+		Unsaved:   info.GetUnsaved(),
 	}
-	if info.GetRunning() {
-		out.State = owner.StateRunning
+	for state, wire := range sandboxStates {
+		if wire == info.GetState() {
+			out.State = state
+		}
 	}
 	if info.GetLastUsed() != 0 {
 		out.LastUsed = time.UnixMilli(info.GetLastUsed())

@@ -12,6 +12,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/audit"
@@ -29,12 +30,13 @@ import (
 type SandboxHost interface {
 	// List returns the sandboxes of every namespace.
 	List(ctx context.Context) ([]owner.Info, error)
-	// Stop stops a sandbox and keeps its files. It returns an error that
-	// wraps owner.ErrInUse or owner.ErrNotFound when it cannot.
-	Stop(ctx context.Context, ns owner.Namespace, name string) error
-	// Delete deletes a sandbox and its files. It returns an error that
-	// wraps owner.ErrInUse or owner.ErrNotFound when it cannot.
-	Delete(ctx context.Context, ns owner.Namespace, name string) error
+	// Stop stops a sandbox and keeps its files. It returns once the
+	// sandbox agreed, with the Ending of the stop, which goes on whatever
+	// ctx does, or an error that wraps owner.ErrInUse or owner.ErrNotFound
+	// when it cannot.
+	Stop(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
+	// Delete deletes a sandbox and its files, as Stop stops it.
+	Delete(ctx context.Context, ns owner.Namespace, name string) (owner.Ending, error)
 	// Check returns nil when the host can run a sandbox, a
 	// *sandbox.HostError that says what it lacks, or another error when
 	// the check failed.
@@ -370,15 +372,22 @@ func toSandbox(info owner.Info) api.Sandbox {
 	s := api.Sandbox{
 		Namespace: info.Namespace.Name,
 		Name:      info.Name,
-		State:     api.SandboxStateStopped,
 		Image:     info.Image,
 		Digest:    info.Digest.String(),
 		Size:      info.Size,
 		Kept:      info.Kept,
 		Uses:      make([]api.SandboxUse, 0, len(info.Uses)),
 	}
-	if info.State == owner.StateRunning {
+	switch info.State {
+	case owner.StateRunning:
 		s.State = api.SandboxStateRunning
+	case owner.StateStopping:
+		s.State = api.SandboxStateStopping
+	case owner.StateStopped:
+		s.State = api.SandboxStateStopped
+	}
+	if info.Unsaved != "" {
+		s.Unsaved = &info.Unsaved
 	}
 	if !info.LastUsed.IsZero() {
 		s.LastUsed = &info.LastUsed
@@ -431,6 +440,12 @@ func (a *API) CheckSandboxHost(ctx context.Context, request api.CheckSandboxHost
 	return api.CheckSandboxHost200JSONResponse(check), nil
 }
 
+// sandboxEndWait bounds how long a stop or a deletion waits for the end of
+// the sandbox, the wait for its agreement included, below the time limits
+// of browsers, of this server, and of common reverse proxies. The save of
+// a stop can take minutes, and goes on.
+const sandboxEndWait = 10 * time.Second
+
 // StopSandbox stops a sandbox and keeps its files.
 func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObject) (api.StopSandboxResponseObject, error) {
 	if err := a.isAllowed(config.PermissionRunDAGs); err != nil {
@@ -447,11 +462,16 @@ func (a *API) StopSandbox(ctx context.Context, request api.StopSandboxRequestObj
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	err = host.Stop(ctx, ns, request.Name)
-	if err := a.auditSandboxAction(ctx, "sandbox_stop", request.Name, request.Params.Host, worker, err); err != nil {
+	ended, err := a.endSandbox(ctx, "sandbox_stop", request.Name, request.Params.Host, worker, func(ctx context.Context) (owner.Ending, error) {
+		return host.Stop(ctx, ns, request.Name)
+	})
+	switch {
+	case err != nil:
 		return nil, err
+	case ended:
+		return api.StopSandbox204Response{}, nil
 	}
-	return api.StopSandbox204Response{}, nil
+	return api.StopSandbox202Response{}, nil
 }
 
 // DeleteSandbox deletes a sandbox and its files.
@@ -467,11 +487,44 @@ func (a *API) DeleteSandbox(ctx context.Context, request api.DeleteSandboxReques
 	if sandbox.CheckName(request.Name) != nil {
 		return nil, sandboxError(request.Name, owner.ErrNotFound)
 	}
-	err = host.Delete(ctx, ns, request.Name)
-	if err := a.auditSandboxAction(ctx, "sandbox_delete", request.Name, request.Params.Host, worker, err); err != nil {
+	ended, err := a.endSandbox(ctx, "sandbox_delete", request.Name, request.Params.Host, worker, func(ctx context.Context) (owner.Ending, error) {
+		return host.Delete(ctx, ns, request.Name)
+	})
+	switch {
+	case err != nil:
 		return nil, err
+	case ended:
+		return api.DeleteSandbox204Response{}, nil
 	}
-	return api.DeleteSandbox204Response{}, nil
+	return api.DeleteSandbox202Response{}, nil
+}
+
+// endSandbox runs end, a stop or a deletion of the sandbox called name, and
+// audits it as action once the sandbox agreed, also when the caller left.
+// It reports whether the sandbox ended within a.sandboxEndWait; past it, or
+// when the worker lost the answer of the end, the end goes on.
+func (a *API) endSandbox(ctx context.Context, action, name string, host *string, worker string, end func(context.Context) (owner.Ending, error)) (bool, error) {
+	endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.sandboxEndWait)
+	defer cancel()
+	ending, err := end(endCtx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return false, &Error{
+			HTTPStatus: http.StatusGatewayTimeout,
+			Code:       api.ErrorCodeTimeout,
+			Message:    fmt.Sprintf("the sandbox %s did not answer within %s", name, a.sandboxEndWait),
+		}
+	}
+	if err := a.auditSandboxAction(ctx, action, name, host, worker, err); err != nil {
+		return false, err
+	}
+	switch err := ending.Wait(endCtx); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, ErrSandboxAnswerLost):
+		return false, nil
+	default:
+		return false, sandboxError(name, err)
+	}
 }
 
 // auditSandboxAction audits action on the sandbox called name, which err

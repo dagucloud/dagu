@@ -24,9 +24,9 @@ import (
 )
 
 // sandboxHostStub has the sandboxes called names, of which busy is in use,
-// and records the stops and deletions. One that stalls lists nothing until its
-// caller gives up. The MCP tools have no sign-ins, so it has no methods of
-// them.
+// and slow agrees to a stop or a deletion that never ends, and records the
+// stops and deletions. One that stalls lists nothing until its caller gives
+// up. The MCP tools have no sign-ins, so it has no methods of them.
 type sandboxHostStub struct {
 	frontendapi.SandboxHost
 	names   []string
@@ -53,23 +53,34 @@ func (h *sandboxHostStub) List(ctx context.Context) ([]owner.Info, error) {
 	return infos, nil
 }
 
-func (h *sandboxHostStub) Stop(_ context.Context, _ owner.Namespace, name string) error {
+func (h *sandboxHostStub) Stop(_ context.Context, _ owner.Namespace, name string) (owner.Ending, error) {
 	return h.act("stop", name)
 }
 
-func (h *sandboxHostStub) Delete(_ context.Context, _ owner.Namespace, name string) error {
+func (h *sandboxHostStub) Delete(_ context.Context, _ owner.Namespace, name string) (owner.Ending, error) {
 	return h.act("delete", name)
 }
 
-func (h *sandboxHostStub) act(action, name string) error {
+func (h *sandboxHostStub) act(action, name string) (owner.Ending, error) {
 	switch {
 	case !slices.Contains(h.names, name):
-		return owner.ErrNotFound
+		return nil, owner.ErrNotFound
 	case name == "busy":
-		return fmt.Errorf("%w: a step of etl runs in it", owner.ErrInUse)
+		return nil, fmt.Errorf("%w: a step of etl runs in it", owner.ErrInUse)
 	}
 	h.actions = append(h.actions, action+" "+name)
-	return nil
+	return endingStub{endless: name == "slow"}, nil
+}
+
+// endingStub is an end that comes at once unless it is endless.
+type endingStub struct{ endless bool }
+
+func (e endingStub) Wait(ctx context.Context) error {
+	if !e.endless {
+		return nil
+	}
+	<-ctx.Done()
+	return ctx.Err()
 }
 
 func (h *sandboxHostStub) Check(context.Context) error {
@@ -212,8 +223,24 @@ func TestSandboxActions(t *testing.T) {
 			}
 			assert.Equal(t, tc.server, server.actions)
 			assert.Equal(t, tc.worker, worker.actions)
+			if tc.code == "" {
+				assert.Equal(t, true, output["ended"])
+			}
 		})
 	}
+}
+
+// A stop or a deletion that goes on past the wait of the API says so.
+func TestSandboxActionsGoOn(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		svc := newSandboxService(frontendapi.WithSandboxHost(&sandboxHostStub{names: []string{"slow"}}))
+		for _, action := range []string{"stop_sandbox", "delete_sandbox"} {
+			result := callUpgrade(t, cloudUser(auth.RoleAdmin), svc.executeTool, map[string]any{"action": action, "name": "slow"})
+			require.False(t, result.IsError)
+			assert.Equal(t, false, structuredMap(t, result)["ended"], action)
+		}
+	})
 }
 
 // A server that keeps no sandboxes, such as an embedded one, says so.

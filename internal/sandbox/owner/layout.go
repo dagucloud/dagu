@@ -74,9 +74,10 @@ import (
 //	               one that moves the folder to trash/
 //	owner.sock     where the owner takes connections
 //	owner.log      what the owner and runsc print
-//	state.json     whether the sandbox runs, and the steps that use it,
-//	               while its owner lives
-//	settings.json  the settings and the image digest of its files
+//	state.json     whether the sandbox runs, stops, or is stopped, and
+//	               the steps that use it, while its owner lives
+//	settings.json  the image of its files, and the settings of its last
+//	               start
 //	unsaved        why the kept files may lack changes of steps, until a
 //	               save keeps them all
 //	kept           there once a person opened a shell in the sandbox,

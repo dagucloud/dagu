@@ -137,6 +137,7 @@ type API struct {
 	identityProber       *probe.Prober
 	sandboxes            ServerSandboxHost // nil while the server serves no sandboxes
 	workerSandboxes      WorkerSandboxes   // nil without the sandboxes of workers
+	sandboxEndWait       time.Duration     // how long a stop or a deletion waits for the end
 	storedConnections    func() (connection.Store, error)
 	connectEngine        *connect.Engine
 	toolCatalog          *toolcatalog.Reader
@@ -749,6 +750,7 @@ func New(
 		defaultExecMode:     cfg.DefaultExecMode,
 		leaseStaleThreshold: dagrun.DefaultStaleLeaseThreshold,
 		runSortDAGLimit:     maxRunSortDAGs,
+		sandboxEndWait:      sandboxEndWait,
 	}
 	if cc != nil {
 		a.dagRunMgr = drm.WithWorkerBell(func(ctx context.Context, run *ir.DAGRunStatus, op string) error {

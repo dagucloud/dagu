@@ -121,6 +121,7 @@ func (k vmKind) start(ctx context.Context, cfg machineConfig) (machine, error) {
 		Memory:       cfg.Memory,
 		Disk:         cfg.Disk,
 		Log:          cfg.Log,
+		Started:      cfg.Started,
 		OnMemoryHeld: func() { cfg.OnLimit(end) },
 	})
 }

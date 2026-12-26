@@ -52,7 +52,7 @@ func TestPullShared(t *testing.T) {
 			return bytes.Contains(logs[i].Bytes(), []byte("Dagu pulls "+ref))
 		}, 5*time.Second, 10*time.Millisecond)
 	}
-	err := Stop(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	err := StopAndWait(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
 	require.ErrorIs(t, err, ErrInUse)
 	require.ErrorContains(t, err, "2 steps wait for it")
 
@@ -111,7 +111,8 @@ func TestPullEndsWithOwner(t *testing.T) {
 
 	require.True(t, o.do(o.terminate))
 	require.Error(t, receive(t, ended))
-	<-o.pulling.done
+	// The owner ends once the pull ended.
+	receive(t, o.ended)
 	entries, err := os.ReadDir(filepath.Join(o.cfg.Images, "tmp"))
 	require.NoError(t, err)
 	assert.Empty(t, entries)

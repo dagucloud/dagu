@@ -84,7 +84,7 @@ func TestDeleteWaitsForDiskLock(t *testing.T) {
 	require.NoError(t, lock.Lock())
 
 	deleted := make(chan error, 1)
-	go func() { deleted <- Delete(context.Background(), host, Namespace{Name: "default"}, "dev") }()
+	go func() { deleted <- DeleteAndWait(context.Background(), host, Namespace{Name: "default"}, "dev") }()
 	select {
 	case err := <-deleted:
 		t.Fatalf("the deletion did not wait for disk.lock: %v", err)
@@ -121,10 +121,10 @@ func TestNamespaceByID(t *testing.T) {
 	}
 	assert.Equal(t, []Namespace{deleted, created, byDefault}, listed)
 
-	require.NoError(t, Delete(ctx, host, deleted, "dev"))
+	require.NoError(t, DeleteAndWait(ctx, host, deleted, "dev"))
 	assert.NoDirExists(t, oldDev)
 	assert.DirExists(t, newDev)
-	require.ErrorIs(t, Stop(ctx, host, deleted, "dev"), ErrNotFound)
+	require.ErrorIs(t, StopAndWait(ctx, host, deleted, "dev"), ErrNotFound)
 }
 
 // TestNamespaceFolder checks that a deletion and a stop refuse a namespace
@@ -143,8 +143,8 @@ func TestNamespaceFolder(t *testing.T) {
 		{ID: ".", Name: "payments"}: `the ID "." of the namespace "payments" is not a UUID`,
 		{ID: "0B6D1A3E-5C1F-4E7A-9D0B-2F8C1E6A7B3D", Name: "payments"}: `the ID "0B6D1A3E-5C1F-4E7A-9D0B-2F8C1E6A7B3D" of the namespace "payments" is not a UUID`,
 	} {
-		require.EqualError(t, Delete(ctx, host, ns, "dev"), refused)
-		require.EqualError(t, Stop(ctx, host, ns, "dev"), refused)
+		require.EqualError(t, DeleteAndWait(ctx, host, ns, "dev"), refused)
+		require.EqualError(t, StopAndWait(ctx, host, ns, "dev"), refused)
 	}
 	assert.DirExists(t, box)
 
@@ -160,7 +160,8 @@ func writeNamed(t *testing.T, host Host, ns Namespace, name string) string {
 	dir, err := namedPath(host, ns, name)
 	require.NoError(t, err)
 	require.NoError(t, os.MkdirAll(dir, dirMode))
-	data, err := json.Marshal(record{Settings: testSettings(), Namespace: ns.Name})
+	set := testSettings()
+	data, err := json.Marshal(record{Image: set.Image, Settings: &set, Namespace: ns.Name})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, settingsFile), data, fileMode))
 	return dir

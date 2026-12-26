@@ -44,7 +44,8 @@ import (
 // host, named by the first of them, and a worker that manages no sandboxes
 // is no host. A list keeps what the host says of each sandbox and of each
 // sign-in, and a stop, a deletion, a sign-out, or a check that the host
-// refuses fails as it does on the host.
+// refuses fails as it does on the host. A stop returns once the sandbox
+// agreed, and its end, which can come much later, tells how it went.
 func TestWorkerSandboxes(t *testing.T) {
 	t.Parallel()
 	coord := startCoordinator(t)
@@ -81,11 +82,22 @@ func TestWorkerSandboxes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, listed, got)
 
-	err = sandboxes.Stop(ctx, owner.Namespace{Name: "default"}, "busy")
+	_, err = sandboxes.Stop(ctx, owner.Namespace{Name: "default"}, "busy")
 	require.ErrorIs(t, err, owner.ErrInUse)
 	assert.Equal(t, "the sandbox is in use: the step build of etl runs in it", err.Error())
-	require.ErrorIs(t, sandboxes.Delete(ctx, owner.Namespace{Name: "default"}, "gone"), owner.ErrNotFound)
-	require.NoError(t, sandboxes.Delete(ctx, owner.Namespace{ID: "ns-1", Name: "payments"}, "dev"))
+	_, err = sandboxes.Delete(ctx, owner.Namespace{Name: "default"}, "gone")
+	require.ErrorIs(t, err, owner.ErrNotFound)
+	ending, err := sandboxes.Delete(ctx, owner.Namespace{ID: "ns-1", Name: "payments"}, "dev")
+	require.NoError(t, err)
+	require.NoError(t, ending.Wait(ctx))
+
+	ending, err = sandboxes.Stop(ctx, owner.Namespace{Name: "default"}, "slow")
+	require.NoError(t, err)
+	moment, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, ending.Wait(moment), context.DeadlineExceeded)
+	host.slow <- errors.New("the sandbox stopped, but Dagu could not save its files")
+	require.EqualError(t, ending.Wait(ctx), "the sandbox stopped, but Dagu could not save its files")
 
 	payments := owner.Namespace{ID: "ns-1", Name: "payments"}
 	signIns, err := sandboxes.SignIns(ctx, payments)
@@ -94,7 +106,7 @@ func TestWorkerSandboxes(t *testing.T) {
 	require.ErrorIs(t, sandboxes.SignOut(ctx, payments, "codex"), owner.ErrNotFound)
 	require.ErrorIs(t, sandboxes.SignOut(ctx, payments, "goose"), owner.ErrNotFound, "a CLI that no person signs in")
 	require.NoError(t, sandboxes.SignOut(ctx, payments, "claude"))
-	assert.Equal(t, []string{"delete payments@ns-1/dev", "sign out payments@ns-1/claude"}, host.done())
+	assert.Equal(t, []string{"delete payments@ns-1/dev", "stop default@/slow", "sign out payments@ns-1/claude"}, host.done())
 
 	var lacks *sandbox.HostError
 	require.ErrorAs(t, sandboxes.Check(ctx), &lacks)
@@ -315,12 +327,14 @@ func (idleHandler) Handle(context.Context, *coordinatorv1.Task) error {
 }
 
 // workerHost is the folder of the sandboxes of the host of a worker. Its
-// sandbox busy is in use, claude has a sign-in and codex none, and its
-// shells and sign-ins run in box.
+// sandbox busy is in use, the end of a stop or a deletion of its sandbox
+// slow comes with what slow gets, claude has a sign-in and codex none, and
+// its shells and sign-ins run in box.
 type workerHost struct {
 	sandboxes []owner.Info
 	opened    chan owner.Namespace
 	box       *echoBox
+	slow      heldEnding
 
 	mu sync.Mutex
 	// actions has "stop namespace@ID/name", "delete namespace@ID/name", or
@@ -329,32 +343,51 @@ type workerHost struct {
 }
 
 func newWorkerHost(sandboxes ...owner.Info) *workerHost {
-	return &workerHost{sandboxes: sandboxes, opened: make(chan owner.Namespace, 1), box: newEchoBox()}
+	return &workerHost{sandboxes: sandboxes, opened: make(chan owner.Namespace, 1), box: newEchoBox(), slow: make(heldEnding)}
 }
 
 func (h *workerHost) List(context.Context) ([]owner.Info, error) {
 	return slices.Clone(h.sandboxes), nil
 }
 
-func (h *workerHost) Stop(_ context.Context, ns owner.Namespace, name string) error {
+func (h *workerHost) Stop(_ context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
 	return h.act("stop", ns, name)
 }
 
-func (h *workerHost) Delete(_ context.Context, ns owner.Namespace, name string) error {
+func (h *workerHost) Delete(_ context.Context, ns owner.Namespace, name string) (owner.Ending, error) {
 	return h.act("delete", ns, name)
 }
 
-func (h *workerHost) act(action string, ns owner.Namespace, name string) error {
+func (h *workerHost) act(action string, ns owner.Namespace, name string) (owner.Ending, error) {
 	switch name {
 	case "busy":
-		return fmt.Errorf("%w: the step build of etl runs in it", owner.ErrInUse)
+		return nil, fmt.Errorf("%w: the step build of etl runs in it", owner.ErrInUse)
 	case "gone":
-		return fmt.Errorf("%w: %s", owner.ErrNotFound, name)
+		return nil, fmt.Errorf("%w: %s", owner.ErrNotFound, name)
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.actions = append(h.actions, action+" "+ns.Name+"@"+ns.ID+"/"+name)
-	return nil
+	if name == "slow" {
+		return h.slow, nil
+	}
+	return heldEnding(nil), nil
+}
+
+// heldEnding is an end that comes with the error that it gets, or at once
+// when it is nil.
+type heldEnding chan error
+
+func (e heldEnding) Wait(ctx context.Context) error {
+	if e == nil {
+		return nil
+	}
+	select {
+	case err := <-e:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (h *workerHost) done() []string {
@@ -382,7 +415,8 @@ func (h *workerHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, 
 func (h *workerHost) SignOut(_ context.Context, ns owner.Namespace, cli string) error {
 	switch cli {
 	case "claude":
-		return h.act("sign out", ns, cli)
+		_, err := h.act("sign out", ns, cli)
+		return err
 	case "codex":
 		return fmt.Errorf("%w: %s has no sign-in", owner.ErrNotFound, cli)
 	}
