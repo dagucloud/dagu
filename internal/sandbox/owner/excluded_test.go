@@ -4,6 +4,8 @@
 package owner
 
 import (
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,4 +40,34 @@ func TestIsGone(t *testing.T) {
 	if darwin {
 		assert.False(t, isGone(filepath.Join(volumesDir, uuid.NewString(), "project")), "a volume that is not mounted")
 	}
+}
+
+// TestExcludedRecord checks that the record of the folders that hold
+// excluded folders survives an entry that a crash cut short, and that a
+// folder whose record failed is recorded by the next command.
+func TestExcludedRecord(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, excludedFile)
+	require.NoError(t, os.WriteFile(file, []byte("/work/a\x00/work/cu"), fileMode))
+	o := &owner{cfg: ownerConfig{Dir: dir}, log: log.New(io.Discard, "", 0)}
+	require.NoError(t, o.readExcluded())
+	require.NoError(t, o.recordExcluded([]string{"/work/b/node_modules"}))
+	assert.Equal(t, map[string]bool{"/work/a": true, "/work/b": true}, excludedIn(t, dir))
+
+	// A folder at the path of the record fails its write.
+	require.NoError(t, os.Remove(file))
+	require.NoError(t, os.Mkdir(file, dirMode))
+	require.NoError(t, o.recordExcluded([]string{"/work/c/node_modules"}))
+	require.NoError(t, os.Remove(file))
+	require.NoError(t, o.recordExcluded([]string{"/work/c/node_modules", "/work/c/.venv"}))
+	assert.Equal(t, map[string]bool{"/work/c": true}, excludedIn(t, dir))
+}
+
+// excludedIn returns the folders that the record of excluded folders in dir
+// holds.
+func excludedIn(t *testing.T, dir string) map[string]bool {
+	t.Helper()
+	o := &owner{cfg: ownerConfig{Dir: dir}}
+	require.NoError(t, o.readExcluded())
+	return o.excluded
 }

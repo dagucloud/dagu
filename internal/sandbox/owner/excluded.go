@@ -31,17 +31,25 @@ const (
 )
 
 // readExcluded reads the folders that excludedFile records. An entry that a
-// crash cut short lacks its NUL, and is left out.
+// crash cut short lacks its NUL, and is left out of the record, so that the
+// next entry does not continue it.
 func (o *owner) readExcluded() error {
 	o.excluded = map[string]bool{}
-	data, err := os.ReadFile(filepath.Join(o.cfg.Dir, excludedFile))
+	file := filepath.Join(o.cfg.Dir, excludedFile)
+	data, err := os.ReadFile(file) //nolint:gosec // in the folder of the sandbox
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("read %s: %w", excludedFile, err)
 	}
-	entries := strings.Split(string(data), "\x00")
+	complete := strings.LastIndexByte(string(data), 0) + 1
+	if complete < len(data) {
+		if err := os.Truncate(file, int64(complete)); err != nil {
+			return fmt.Errorf("remove the cut entry of %s: %w", excludedFile, err)
+		}
+	}
+	entries := strings.Split(string(data[:complete]), "\x00")
 	for _, dir := range entries[:len(entries)-1] {
 		o.excluded[dir] = true
 	}
@@ -57,13 +65,14 @@ func (o *owner) recordExcluded(excluded []string) error {
 			return fmt.Errorf("the excluded folder %q is not an absolute, clean path", p)
 		}
 	}
+	var dirs []string
 	var added []byte
 	for _, p := range excluded {
 		dir := path.Dir(p)
 		// The sandbox keeps a folder for dir again, which the record keeps.
 		delete(o.forgotten, dir)
-		if !o.excluded[dir] {
-			o.excluded[dir] = true
+		if !o.excluded[dir] && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
 			added = append(append(added, dir...), 0)
 		}
 	}
@@ -76,7 +85,12 @@ func (o *owner) recordExcluded(excluded []string) error {
 		err = errors.Join(err, f.Close())
 	}
 	if err != nil {
+		// The next command records them again.
 		o.log.Printf("record the folders that hold excluded folders: %v", err)
+		return nil
+	}
+	for _, dir := range dirs {
+		o.excluded[dir] = true
 	}
 	return nil
 }
