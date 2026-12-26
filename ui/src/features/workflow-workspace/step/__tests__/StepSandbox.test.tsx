@@ -109,14 +109,15 @@ function serveHosts(connected = true) {
 const harness = { executorConfig: { type: 'harness', config: {} } };
 
 // Renders the step of a run of remoteNode on the worker workerId, while the
-// app bar selects appBarNode.
+// app bar selects appBarNode. retry retries the step.
 function renderSandbox(
   sandbox: NodeSandbox,
   status = NodeStatus.Success,
   step: Record<string, unknown> = {},
   remoteNode = 'local',
   appBarNode = remoteNode,
-  workerId = 'local'
+  workerId = 'local',
+  retry?: () => void
 ) {
   render(
     <MemoryRouter>
@@ -128,6 +129,7 @@ function renderSandbox(
             node={node('fix', status, { step })}
             sandbox={sandbox}
             workerId={workerId}
+            retry={retry}
           />
         </RemoteNodeProvider>
       </AppBarContext.Provider>
@@ -394,12 +396,80 @@ describe('StepSandbox', () => {
     ).toBeVisible();
   });
 
-  it('gives the command of the sign-in for a run of a remote node', async () => {
+  // For a person who may retry the step, a dialog that closes with the CLI
+  // signed in opens the retry of the step.
+  it('retries the step once the dialog closes signed in', async () => {
+    const retry = vi.fn();
+    renderSandbox(
+      { notSignedIn: ['claude', 'codex'] },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'local',
+      'local',
+      retry
+    );
+
+    expect(
+      screen.getByRole('button', { name: 'Sign in codex and retry' })
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in claude and retry' })
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Sign in claude' });
+    signIns.list = [{ cli: 'claude', signedIn: true }];
+    await userEvent.click(within(dialog).getByRole('button', { name: 'End' }));
+    expect(
+      await within(dialog).findByText(
+        'claude is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.'
+      )
+    ).toBeVisible();
+    expect(retry).not.toHaveBeenCalled();
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries nothing when the dialog closes without a sign-in', async () => {
+    const retry = vi.fn();
     renderSandbox(
       { notSignedIn: ['claude'] },
       NodeStatus.Failed,
       harness,
-      'edge-1'
+      'local',
+      'local',
+      'local',
+      retry
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in and retry' })
+    );
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in and retry' })
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'End' }));
+    expect(await screen.findByText('claude has no sign-in yet.')).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  // The dialog gives the command where the terminal cannot open, and never
+  // sees that sign-in end, so it retries nothing.
+  it('gives the command of the sign-in for a run of a remote node', async () => {
+    const retry = vi.fn();
+    renderSandbox(
+      { notSignedIn: ['claude'] },
+      NodeStatus.Failed,
+      harness,
+      'edge-1',
+      'edge-1',
+      'local',
+      retry
     );
 
     await userEvent.click(

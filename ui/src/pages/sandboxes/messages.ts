@@ -135,6 +135,8 @@ export const sandboxMessages = defineMessages({
     '{cli} is signed in.': '{cli} is signed in.',
     '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
       '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.',
     '{cli} has no sign-in yet.': '{cli} has no sign-in yet.',
     'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
       'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.',
@@ -266,6 +268,8 @@ export const sandboxMessages = defineMessages({
     '{cli} is signed in.': '{cli} 已登录。',
     '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
       '{cli} 已登录。重试该步骤时，若它在此主机上运行，就会使用此登录。',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} 已登录。关闭此对话框后将打开该步骤的重试；重试在此主机上运行时会使用此登录。',
     '{cli} has no sign-in yet.': '{cli} 尚未登录。',
     'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
       '这会删除 {cli} 的凭据。使用过它的 Agent 步骤在有人重新登录 {cli} 之前将在没有它的情况下运行。',
@@ -406,6 +410,8 @@ export const sandboxMessages = defineMessages({
     '{cli} is signed in.': '{cli} はサインイン済みです。',
     '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
       '{cli} はサインイン済みです。ステップを再試行すると、このホストで実行される場合にこのサインインを使います。',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} はサインイン済みです。このダイアログを閉じるとステップの再試行が開きます。再試行はこのホストで実行される場合にこのサインインを使います。',
     '{cli} has no sign-in yet.': '{cli} はまだサインインしていません。',
     'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
       '{cli} の認証情報を削除します。それを使っていたエージェントステップは、再度 {cli} にサインインするまで、それなしで実行されます。',
@@ -546,6 +552,8 @@ export const sandboxMessages = defineMessages({
     '{cli} is signed in.': '{cli} ist angemeldet.',
     '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
       '{cli} ist angemeldet. Eine Wiederholung des Schritts nutzt die Anmeldung, wenn sie auf diesem Host läuft.',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} ist angemeldet. Wenn Sie diesen Dialog schließen, öffnet sich die Wiederholung des Schritts, die die Anmeldung nutzt, wenn sie auf diesem Host läuft.',
     '{cli} has no sign-in yet.': '{cli} ist noch nicht angemeldet.',
     'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
       'Dies löscht die Zugangsdaten von {cli}. Agent-Schritte, die sie nutzten, laufen ohne sie, bis eine Person {cli} wieder anmeldet.',
@@ -684,6 +692,8 @@ export const sandboxMessages = defineMessages({
     '{cli} is signed in.': '{cli} est connectée.',
     '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
       '{cli} est connectée. Une relance de l’étape utilise cette connexion quand elle s’exécute sur cet hôte.',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} est connectée. Fermer cette boîte de dialogue ouvre la relance de l’étape, qui utilise cette connexion quand elle s’exécute sur cet hôte.',
     '{cli} has no sign-in yet.': '{cli} n’est pas encore connectée.',
     'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
       'Cela supprime les identifiants de {cli}. Les étapes d’agent qui s’en servaient s’exécutent sans eux jusqu’à ce qu’une personne connecte {cli} de nouveau.',

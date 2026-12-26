@@ -774,6 +774,11 @@ export function StepFacts({
           sandbox={node.sandbox}
           workerId={holder.workerId}
           editor={networkEditor}
+          retry={
+            gates.retry && !gates.retryDisabled
+              ? () => actions.retryStep(node.step.name)
+              : undefined
+          }
         />
       )}
       <TimingFacts node={node} />

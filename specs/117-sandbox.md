@@ -965,6 +965,7 @@ of the hosts of the workers that manage theirs, as [Workers](#workers) says.
 | The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs. If the host cannot run a sandbox, what is missing and the commands that add it. For each host, the CLIs that a person can sign in for the selected namespace, and whether each is |
 | The page of a sandbox | What the page Sandboxes shows of it, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
 | The details of a step | The name of its sandbox, the image and its digest, the refused destinations, each with the entry of `network` that allows it, each limit that the sandbox reached while the step ran, and each of Claude Code and Codex that had no sign-in and no key. Those of a body step of `foreach` show no sandbox |
+| The page of a DAG | Before a run, each of Claude Code and Codex that a step of the DAG runs in a sandbox without a model connection, a credential of its own, or a sign-in, as below |
 | The form of a step in the editor of a DAG | Where the step runs: on the host, in the sandbox of the DAG, or in one of its own, with its name, image, setup, network, excluded folders, and limits |
 
 A person can do this with a sandbox on these pages, with the results of the
@@ -1014,14 +1015,54 @@ commands of the same name:
 - The details of a `harness.run` step that failed because Claude Code or Codex
   had no sign-in and no key offer the sign-in of that CLI for the namespace of
   the run, on the host where the step ran, also for a run on a worker that is
-  connected and manages the sandboxes of its host. After the sign-in, the person
-  retries the step. For a run on another worker, they say to run the command
-  that the error of the step names on the host of that worker.
+  connected and manages the sandboxes of its host. For a person who may retry
+  the step, a sign-in that ends with the CLI signed in opens the retry of the
+  step, with its dialog, once the sign-in closes. A sign-in that the UI did not
+  see end, as one by the command, retries nothing. For a run on another worker,
+  they say to run the command that the error of the step names on the host of
+  that worker.
 - Otherwise, the details of a `harness.run` step that failed in a named sandbox
   lead to the page of that sandbox, where a person can sign its CLI in, also for
   a run on a worker that is connected and manages the sandboxes of its host. For
   a run on another worker, they give the command of `dagu sandbox shell`
   instead, and name the worker on whose host it opens the sandbox.
+- Before a run, the page of a DAG shows a line for each of Claude Code and Codex
+  that a `harness.run` step of the DAG runs in a sandbox on the host of the
+  server without a model connection, a credential of its own, or a sign-in for
+  the namespace. A step gives the CLI a credential of its own through its own
+  variables, as [Agents](#agents) says. The line names the CLI and the host,
+  once for each, and offers the sign-in to a person who may sign a CLI in. It
+  shows to a person who can run the DAG, and does not stop the run.
+- The line names a CLI only where Dagu can tell before the run that the step
+  gets none of these. The variables of a step are those that a run started
+  without a choice gives it: of the DAG and its base configs, its params, the
+  secrets that the step may read, its `.env` files, its default profiles, the
+  step and each `foreach` step around it, and the output of each step. A
+  variable whose value only the run resolves, such as a reference, counts, and
+  an empty one does not. An option of the step that gives the CLI another route
+  or credential counts as one. A profile or a param chosen at the start can
+  still give one.
+- There is no line where the sandbox can give the CLI what Dagu does not see:
+  a sandbox of another image, and a named one made from another image or in
+  which a person opened a shell. Nor is there one where a `.env` file does not
+  load, or its path or `working_dir` refers to what only the run resolves.
+- The line offers the form of the step on its model connection to a person who
+  can edit the DAG, where that connection serves the CLI: no fallback of the
+  step runs the CLI, and the YAML in the editor writes the step with
+  `action: harness.run`. A body step of `foreach` and a handler of a base
+  config have no form of their own.
+- A run that goes to a worker, or whose node is chosen at its start, has no
+  line: it can run on any of several hosts, which differ in sign-ins and in
+  their `.env` files, and the server asks no worker before a run, so a host
+  that does not answer changes nothing.
+- A server on a host where Dagu never starts a sandbox, as [Hosts](#hosts)
+  says, shows no line: the step fails there whatever the sign-ins.
+- A remote node names the CLIs of its own host. One that cannot tell, as one of
+  an older release, shows no line, nor does a server that cannot read its own
+  sign-ins.
+- The page reads the line when it opens, again after a saved change and when a
+  sign-in closes, and never polls. It reads nothing for a DAG without such a
+  step.
 - The pages of sandboxes change the settings of no sandbox. The DAG describes
   them, and the form of a step writes the field `sandbox` of that step.
 - The entry of `network` that allows a refused destination is the destination
@@ -1083,6 +1124,10 @@ commands of the same name:
 - The REST API has what the page Sandboxes shows, and stop, delete, and
   sign-out, with the same rights. A request names the host of a worker by its
   ID, and the host of the server without one.
+- `GET /dags/{fileName}/sign-ins` gives the line of a DAG, to a person who can
+  see the DAG: the host, and each CLI with the first step that runs it and
+  whether a model connection of that step serves it. `GET /dags/{fileName}`
+  says in `sandboxSignIns` whether it can name one.
 - The definition of a DAG in the REST API says of each step and handler
   whether a sandbox of the DAG is its default, base configs included.
 - A run in the REST API has, for each step, what its details show of its
@@ -1212,6 +1257,9 @@ These fail the step before its command runs. The error gives the reason:
 If the repository of a worktree is not shared, or git on the host cannot read the
 name and email address, or Dagu cannot write them in the sandbox, the step runs,
 and its log says why, as [Git](#git) says.
+
+A CLI that the page of a DAG names before a run refuses nothing: the run starts,
+and the step fails as [Agents](#agents) says if the CLI still has no sign-in.
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
@@ -1459,6 +1507,9 @@ Cases for conformance tests:
 | Codex runs in a named sandbox in which a person signed it in | It uses that sign-in, which stays |
 | `dagu sandbox sign-out` of the CLI | The folder is gone, and the next agent step without a key fails and names `dagu sandbox sign-in` |
 | A step of an agent without a sign-in and without a key | It fails and names `dagu sandbox sign-in` and the variable of the key |
+| A DAG with an agent step in a sandbox without a sign-in, a key, or a model connection | `GET /dags/{fileName}/sign-ins` names its CLI, the host of the server, the step, and that a model connection of the step serves it, and `GET /dags/{fileName}` says `sandboxSignIns` |
+| The same DAG with the key of the CLI in a `.env` file | It names no CLI |
+| The same DAG on a server where Dagu never starts a sandbox | It names no CLI, and `sandboxSignIns` is false |
 | A step sets an output and writes an artifact | A later step on the host reads both |
 | A step saves the output of `git diff` as the artifact `changes.diff` | The UI shows each file with its path, the counts of its lines, and its hunks, and Raw shows the text |
 | A saved diff adds a symbolic link, and a file whose name holds U+202E | The UI marks the link as one, and shows the name in quotes with U+202E escaped |

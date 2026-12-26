@@ -234,14 +234,21 @@ func TestSandboxDryRun(t *testing.T) {
 	require.Empty(t, report.Checks)
 }
 
+// sandboxesRun reports whether Dagu ever starts a sandbox on the platform of
+// this test: Linux on x86-64 or ARM64, and macOS with the ARM64 build,
+// outside a container.
+func sandboxesRun() bool {
+	return slices.Contains([]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, goruntime.GOOS+"/"+goruntime.GOARCH) &&
+		!upgrade.RunningInContainer()
+}
+
 // dagu sandbox offers check on every host, and the commands that manage
-// sandboxes only on the platforms where sandboxes run: Linux on x86-64 or
-// ARM64, and macOS with the ARM64 build, outside a container.
+// sandboxes only on the platforms where sandboxes run.
 func TestSandboxHelp(t *testing.T) {
 	t.Parallel()
 
 	want := []string{"check"}
-	if slices.Contains([]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, goruntime.GOOS+"/"+goruntime.GOARCH) && !upgrade.RunningInContainer() {
+	if sandboxesRun() {
 		want = append(want, "ls", "rm", "shell", "sign-in", "sign-out", "stop")
 	}
 	require.Equal(t, want, offeredCommands(t, harness.NewRunner(t).Run("sandbox", "--help")))

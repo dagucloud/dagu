@@ -2240,4 +2240,36 @@ describe.skipIf(realSchema === null)('VisualEditor AI slots', () => {
         .querySelector('[data-field-path="with.mcp_servers[0]"]')
     );
   });
+
+  // The host opens the form of a step on a field, as the line of a CLI
+  // without a sign-in opens a harness step on its connection.
+  it('opens the form of a step on a field that the host names', () => {
+    const text = [
+      'steps:',
+      '  - name: review',
+      '    action: harness.run',
+      '    with:',
+      '      provider: claude',
+      '      prompt: hi',
+      '',
+    ].join('\n');
+    state.text = text;
+    const handleRef = createRef<VisualEditorHandle>();
+    render(
+      wrap(
+        <Harness
+          initial={text}
+          connections={connections(0)}
+          handleRef={handleRef}
+        />
+      )
+    );
+
+    act(() => void handleRef.current!.openForm('review', 'with.connection'));
+    const field = screen
+      .getByTestId('ve-inspector')
+      .querySelector<HTMLElement>('[data-field-path="with.connection"]');
+    expect(field).not.toBeNull();
+    expect(field!.contains(document.activeElement)).toBe(true);
+  });
 });

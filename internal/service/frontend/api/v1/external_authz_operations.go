@@ -86,6 +86,7 @@ var externalOperations = map[string][]externalCheck{
 
 	"GetDAGDetails":       {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 	"GetDAGSpec":          {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
+	"GetDAGSignIns":       {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 	"SearchDagMatches":    {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 	"GetDAGSettings":      {{extauthz.ActionWorkflowsRead, scopeWorkflow}},
 	"GetDAGNotifications": {{extauthz.ActionWorkflowsRead, scopeWorkflow}},

@@ -837,15 +837,16 @@ func (a *API) getDAGDetailsData(ctx context.Context, fileName string) (api.GetDA
 	a.resolveHumanTaskResumePending(ctx, dag, nil, &dagStatus, &latestRun)
 
 	return api.GetDAGDetails200JSONResponse{
-		Dag:          details,
-		LatestDAGRun: latestRun,
-		Suspended:    suspended,
-		Pinned:       a.isDAGPinned(ctx, fileName),
-		LocalDags:    localDAGs,
-		Errors:       extractBuildErrors(dag.BuildErrors),
-		Warnings:     dag.BuildWarnings,
-		Spec:         &yamlSpec,
-		EditorHints:  a.buildDAGEditorHints(ctx, dag, fileName),
+		Dag:            details,
+		LatestDAGRun:   latestRun,
+		Suspended:      suspended,
+		Pinned:         a.isDAGPinned(ctx, fileName),
+		LocalDags:      localDAGs,
+		Errors:         extractBuildErrors(dag.BuildErrors),
+		Warnings:       dag.BuildWarnings,
+		Spec:           &yamlSpec,
+		EditorHints:    a.buildDAGEditorHints(ctx, dag, fileName),
+		SandboxSignIns: len(a.signInUses(dag)) > 0,
 	}, nil
 }
 

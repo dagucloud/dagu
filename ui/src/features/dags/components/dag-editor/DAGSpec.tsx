@@ -1692,7 +1692,7 @@ function DAGSpec({
         else pendingPanelRef.current = run;
       },
       closeLauncher: () => visual()?.closeLauncher?.(),
-      openForm: (name) => visual()?.openForm(name) ?? false,
+      openForm: (name, field) => visual()?.openForm(name, field) ?? false,
       openYaml: (name) => visual()?.openYaml(name) ?? false,
       copySelection: () => visual()?.copySelection() ?? null,
       paste: (text) => visual()?.paste(text) ?? NO_VISUAL_EDITOR,
@@ -2056,11 +2056,7 @@ function DAGSpec({
     const fileShown = sectionOpen && yamlKind === 'file';
     const field = relativeFieldPath(issue.stepPath ?? '', issue.fieldPath);
     if (!fileShown && issue.stepName && field && hostMode) {
-      if (editorHandle.openForm(issue.stepName)) {
-        // The form opens in a transition: the field to focus goes with it.
-        React.startTransition(() => inspectorView.setFocusPath(field));
-        return;
-      }
+      if (editorHandle.openForm(issue.stepName, field)) return;
     }
     if (issue.stepName) visualHandleRef.current?.revealStep(issue.stepName);
     if (!fileShown) {
@@ -2098,10 +2094,7 @@ function DAGSpec({
       onRevealIssue={revealIssue}
       onRevealStep={(step, field) => {
         // A row that names a field opens the form of the step on it.
-        if (hostMode && field && editorHandle.openForm(step)) {
-          React.startTransition(() => inspectorView.setFocusPath(field));
-          return;
-        }
+        if (hostMode && field && editorHandle.openForm(step, field)) return;
         visualHandleRef.current?.revealStep(step);
       }}
     />
