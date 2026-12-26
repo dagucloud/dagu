@@ -289,13 +289,24 @@ func TestWorktreeRepositoryShared(t *testing.T) {
 	}
 }
 
-// gitEnv points git at a global and a system configuration of the test,
-// and returns their paths.
+// unsetGitConfigVariables unsets, for the test, the variables by which git
+// finds its configuration.
+func unsetGitConfigVariables(t *testing.T) {
+	t.Helper()
+	for _, variable := range gitConfigVariables {
+		t.Setenv(variable, "")
+		require.NoError(t, os.Unsetenv(variable))
+	}
+}
+
+// gitEnv points git at a global and a system configuration of the test
+// alone, and returns their paths.
 func gitEnv(t *testing.T) (global, system string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
+	unsetGitConfigVariables(t)
 	dir := realDir(t)
 	global, system = filepath.Join(dir, "global"), filepath.Join(dir, "system")
 	writeFile(t, global, "")
@@ -314,7 +325,11 @@ func TestHostGitIdentity(t *testing.T) {
 	writeFile(t, global, "[user]\n\tname = Global\n")
 	repo := realDir(t)
 	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "Repository"}, {"config", "user.email", "repository@example.com"}} {
-		require.NoError(t, exec.Command("git", append([]string{"-C", repo}, args...)...).Run()) //nolint:gosec // a repository of the test
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...) //nolint:gosec // a repository of the test
+		// No variable of the test process, such as GIT_DIR in a hook that
+		// runs the test, leads git to another repository.
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+		require.NoError(t, cmd.Run())
 	}
 	t.Chdir(repo)
 	t.Setenv("GIT_DIR", filepath.Join(repo, ".git"))
@@ -331,10 +346,7 @@ func TestHostGitIdentityVariables(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not installed")
 	}
-	for _, variable := range gitConfigVariables {
-		t.Setenv(variable, "")
-		require.NoError(t, os.Unsetenv(variable))
-	}
+	unsetGitConfigVariables(t)
 	t.Setenv("GIT_CONFIG_COUNT", "1")
 	t.Setenv("GIT_CONFIG_KEY_0", "user.name")
 	t.Setenv("GIT_CONFIG_VALUE_0", "Injected")

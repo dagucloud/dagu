@@ -30,14 +30,21 @@ func TestSandboxGit(t *testing.T) {
 	global := filepath.Join(t.TempDir(), "gitconfig")
 	require.NoError(t, os.WriteFile(global, []byte("[user]\n\tname = Host Person\n\temail = host@example.com\n"), 0o600))
 	h := newSandboxHost(t, "GIT_CONFIG_GLOBAL="+global)
-	shop := h.dagu.ProjectPath("shop")
-	for _, args := range [][]string{
-		{"init", "-q", shop},
-		{"-C", shop, "-c", "user.name=Base", "-c", "user.email=base@example.com", "commit", "-q", "--allow-empty", "-m", "base"},
-	} {
-		out, err := exec.Command("git", args...).CombinedOutput() //nolint:gosec // a repository of the test
-		require.NoError(t, err, string(out))
+	// git runs git on the host with the configuration of the test alone, so
+	// that none of the person who runs it, such as commit.gpgsign, nor a
+	// GIT_DIR of a hook that runs the test, applies.
+	git := func(args ...string) string {
+		cmd := exec.Command("git", args...) //nolint:gosec // a repository of the test
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + global, "GIT_CONFIG_NOSYSTEM=1"}
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		require.NoError(t, err, stderr.String())
+		return string(out)
 	}
+	shop := h.dagu.ProjectPath("shop")
+	git("init", "-q", shop)
+	git("-C", shop, "-c", "user.name=Base", "-c", "user.email=base@example.com", "commit", "-q", "--allow-empty", "-m", "base")
 	h.dagu.Mkdir("plain")
 	secret := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(secret, "token"), []byte("token\n"), 0o600))
@@ -57,14 +64,12 @@ func TestSandboxGit(t *testing.T) {
 		s := steps["agent_"+agent]
 		require.Equal(t, "succeeded", s.Status, s.Stderr)
 		require.Contains(t, s.Stderr, "The sandbox also sees "+repo+", the repository of this git worktree.\n")
-		out, err := exec.Command("git", "-C", shop, "log", "--format=%an %s", "agent-"+agent).Output() //nolint:gosec // a repository of the test
-		require.NoError(t, err)
 		var want strings.Builder
 		for i := 5; i >= 1; i-- {
 			fmt.Fprintf(&want, "Host Person %s %d\n", agent, i)
 		}
 		want.WriteString("Base base\n")
-		require.Equal(t, want.String(), string(out))
+		require.Equal(t, want.String(), git("-C", shop, "log", "--format=%an %s", "agent-"+agent))
 	}
 
 	const refused = "The sandbox does not see the repository of this git worktree: "
