@@ -1,10 +1,8 @@
 # RFC 040: Agent Conversations
 
-- **Status:** Accepted. Partly built: see [Available today](#available-today)
-  and [Still to build](#still-to-build).
+- **Status:** Accepted
 - **Date:** 2026-12-19
-- **Exact behavior of the built parts:**
-  [Spec 114](../specs/114-agent-conversations.md)
+- **Exact behavior:** [Spec 114](../specs/114-agent-conversations.md)
 
 ## Summary
 
@@ -78,6 +76,8 @@ prompt ─▶ agent works ─▶ reply ─▶ waiting ─┬─ message ─▶ a
   there is one, the chat has no result to pass on and cannot be ended, only
   cancelled together with the workflow.
 
+A person can take part in the web interface or in a terminal.
+
 ### Agent-led conversations
 
 Some tasks need a person only now and then. For these, a step can give the
@@ -143,8 +143,9 @@ it could still apply after the workflow has ended.
 
 **A failed turn does not end the chat.** When the agent cannot answer a
 person's message, the step shows what went wrong and waits again. The earlier
-turns stay. The first turn is different: no person has joined yet, so its
-failure normally fails the step, as for any other step.
+turns stay. Since the run waits instead of failing, it sends no failure alert.
+The first turn is different: no person has joined yet, so its failure normally
+fails the step, as for any other step.
 
 What happens to the message depends on who keeps the conversation:
 
@@ -173,16 +174,22 @@ that the other agents do not need:
 
 - **Same agent, same place.** A chat continues with the same agent, on the same
   machine or at the same address, and in the same directory. Otherwise the step
-  fails and says why. In tests, OpenCode kept working in the old directory when
-  it was told to continue in a new one.
+  fails and says why. An agent that is told to continue in another directory may
+  keep working in the old one.
+- **A fixed project folder on other machines.** Away from the server, a step
+  without a fixed folder works in a temporary one, which is deleted when the run
+  waits. The agent would remember edits that are gone, so Dagu refuses such a
+  chat before its first message.
 - **The agent must be able to continue a session.** Dagu checks this before the
-  first message, so that nobody puts work into a chat that cannot go on.
+  first message, so that nobody puts work into a chat that cannot go on. An
+  agent counts as supported once it has continued a session in a new process
+  after a finished turn, a stopped turn, and a killed process.
 - **Access tokens may change.** They often expire while a person thinks, so a
   new one does not break the chat. Who may open a session is for the agent to
   decide.
 - **Stopping takes a moment.** Dagu lets the agent end its own work before it
-  ends the agent. In tests, killing OpenCode left a command that it had started
-  running.
+  ends the agent. An agent that is killed outright can leave a command that it
+  started running.
 - **A session can get lost.** The agent decides how long it keeps one. When it
   is gone, the messages stay readable, and the person can start over. Dagu does
   not do that on its own, since a new session knows nothing of the discussion.
@@ -195,7 +202,7 @@ that the other agents do not need:
   a chat needs only access to the workflow's logs.
 - A chat does not restrict the agent. A [sandbox](039-sandboxed-steps.md) does:
   it keeps the agent away from the rest of the machine, so the agent can work
-  without asking. ACP agents cannot run in one yet. For them, the requests for
+  without asking. ACP agents run outside a sandbox. For them, the requests for
   permission in the chat are what a person has to hold the agent back.
 - A request for permission shows what the agent says it will do. Dagu cannot
   check that it is true.
@@ -210,49 +217,10 @@ that the other agents do not need:
 - Steps that control a browser or a desktop. They have their own way to ask a
   person.
 
-## Available today
-
-Chats, agent-led conversations, and conversations shared between steps work
-with directly called models and Claude Code, and with Codex when Dagu manages
-its setup. They run on the server, on other machines that run steps for it, and
-in sandboxes.
-
-## Still to build
-
-1. **Chats with ACP agents, on the server.** They need everything in
-   [While the agent works](#while-the-agent-works) and
-   [When a turn fails](#when-a-turn-fails) from the start. Without it, a person
-   would wait in front of a silent page and lose the chat with the first dropped
-   connection.
-2. **Stopping a turn, and the new failure rules, for the other agents.** Today,
-   a message that cannot be answered fails the whole run. Afterwards, the run
-   waits instead, so workflows that send an alert on failure no longer do so in
-   this case.
-3. **An interactive chat in the terminal.** Today there are only separate
-   commands to read, send, and end.
-4. **Chats with ACP agents on other machines.** Each turn goes back to the
-   machine that holds the session. This works when the project has a fixed
-   folder there. Otherwise the agent works in a temporary folder that is deleted
-   when the run waits, and would remember edits that are gone. Dagu refuses such
-   a chat before its first message.
-5. **File changes that carry over between turns on other machines**, for work
-   in a temporary folder. This helps every coding agent, and lifts the limit of
-   item 4.
-6. **Chats with Codex under the user's own setup.** This depends on the first
-   open question.
-
-## Before chats with ACP agents ship
-
-So far, only OpenCode has been tried, and with a stand-in for the model. In a
-new process, it continued its session after a finished turn, a stopped turn, and
-a killed process. This has to be repeated with a real model. Other ACP agents
-may behave differently, so each one needs the same check before Dagu calls it
-supported.
-
 ## Alternatives considered
 
-- **Send results back for changes instead of chatting.** This exists, but every
-  round starts an agent without memory and repeats the later steps.
+- **Send results back for changes instead of chatting.** Every round starts an
+  agent without memory and repeats the later steps.
 - **Keep the agent running while the person thinks.** The agent would need no
   stored memory, but a waiting chat would hold a machine for days, and a restart
   would lose it.
@@ -267,8 +235,8 @@ supported.
 
 1. Under the user's own setup, Codex keeps all its sessions in one shared
    folder. How can Dagu tell which one belongs to a new chat?
-2. Which file changes should carry over between turns on other machines, and up
-   to what size?
+2. Should an agent's file changes carry over between turns when it works in a
+   temporary folder on another machine? If so, which files, and up to what size?
 3. Should a person be able to allow the same command for the rest of a chat?
 4. Should Claude Code and Codex also ask for permission in the chat when they
    run outside a sandbox?
