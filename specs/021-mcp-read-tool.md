@@ -851,7 +851,8 @@ Each sandbox has these fields:
 | --- | --- | --- |
 | `namespace`, `name` | string | The sandbox |
 | `deletedNamespaceId`, `hostNamespaceId` | string | Only when the server does not have its namespace: the ID to use as `namespace` in `dagu_execute` |
-| `state` | string | `running` or `stopped` |
+| `state` | string | `running`, `stopping` while it saves its files and stops, or `stopped` |
+| `unsaved` | string | Only for a stopped sandbox whose kept files may lack changes of steps: why |
 | `image`, `digest` | string | The image that it was made from |
 | `size` | number | Its size in bytes, or 0 when Dagu has not measured it |
 | `lastUsed` | string | When known: the last time that a step or a person used it |

@@ -717,7 +717,7 @@ handler follow from it too.
 | --- | --- |
 | `status` | Required. `4` for `succeeded`, `6` for `partially_succeeded` or `5` for `skipped`. |
 | `failureId` | Required. The failure that this request replaces, from the step in the run details. |
-| `outputs` | Outputs that the step publishes, by name. Only with the status `4`. |
+| `outputs` | Outputs that the step publishes, by name. Only with the status `4`. An output without a value here keeps its stored value. See [which ones](#outputs-that-can-be-set). |
 
 `failureId` must be the latest result of the step. So a repeated or an outdated request changes nothing.
 
@@ -740,3 +740,24 @@ These answers mean that the request did not succeed:
 | 404 | The run or the step does not exist. | Nothing changes. |
 | 409 | The run refuses the request. `message` tells why. This also happens when the run, its worker or the coordinator has an older version that does not know the request. | Nothing changes. |
 | 504 | The run did not answer in time. | The run can still set the status. Read the run before you try again. |
+
+### Outputs that can be set
+
+This request lists the outputs that `outputs` can name, also after the run has ended:
+
+```text
+GET /api/v1/dag-runs/{name}/{dagRunId}/steps/{stepName}/settable-outputs
+```
+
+They are the output variable of the step and its declared outputs. For a step that declares none, they are the names
+that other steps, handlers and the root `outputs` read from it. The answer has a list `outputs` with these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `name` | The name of the output |
+| `json` | Whether the value must be valid JSON |
+| `stored`, `value` | Whether the step has a stored value, and this value. `value` is absent when it has a masked secret or more than 65,536 bytes. |
+| `readBy` | The steps and handlers that read the output |
+| `workflowOutput` | Whether the root `outputs` read it |
+
+For a step of a child run, the path starts as in the request that sets its status.
