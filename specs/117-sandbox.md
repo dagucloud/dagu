@@ -971,8 +971,9 @@ The UI shows the diff like this:
 Dagu downloads images itself, without a container runtime. It takes the build for Linux on the CPU
 architecture of the host. An image without such a build fails the step.
 
-- `registry_auths` of the DAG gives the sign-in for a registry. Without it, and for a shell, Dagu uses the
-  variable `DOCKER_AUTH_CONFIG` of its own environment.
+- `registry_auths` of the DAG gives the sign-in for a registry. Its password can be a stored secret
+  [that no step gets](103-step-secrets.md#credentials-that-no-step-gets). Without `registry_auths`, and for a
+  shell, Dagu uses the variable `DOCKER_AUTH_CONFIG` of its own environment.
 - Dagu reaches a registry over HTTPS. A registry on the loopback interface, such as `localhost:5000`, can
   use HTTP.
 - Dagu checks the content of the image against its digest.

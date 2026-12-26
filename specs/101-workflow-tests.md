@@ -249,9 +249,10 @@ on the secrets of the host.
 - **With a real step**, a case needs a value under `secrets` for every secret of the DAG, because Dagu cannot
   know which of them the step reads.
 
-The keys of `secrets` are the names of the secrets. An SSH credential that is written as `{ secret: <ref> }`
-([Spec 042](042-ssh-run.md)) needs a value too, and its key is its reference, such as `ssh/deploy-key`. Any other
-key makes the case invalid.
+The keys of `secrets` are the names of the secrets. A credential that is written as `{ secret: <ref> }` needs a value
+too, and its key is its reference, such as `ssh/deploy-key`. SSH connections ([Spec 042](042-ssh-run.md#credentials))
+and `registry_auths` ([Spec 103](103-step-secrets.md#credentials-that-no-step-gets)) can have such credentials. Any
+other key makes the case invalid.
 
 Dagu masks the test values and the placeholders in logs and reports, as it masks real secrets.
 
@@ -1149,7 +1150,7 @@ is:
 | A child DAG | `step <step>, child <DAG name>, ` and then the `source` in the child DAG |
 | A precondition of the DAG | `precondition` |
 | A param | `param <name>` |
-| A secret, or an SSH credential | `secret <name>`, or `secret <reference>` |
+| A secret, or a credential written as `{ secret: <ref> }` | `secret <name>`, or `secret <ref>` |
 
 ### JUnit report
 
