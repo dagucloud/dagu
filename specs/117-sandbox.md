@@ -278,9 +278,10 @@ sandbox needs, also on another host and after `dagu sandbox rm`.
 - The script runs as root in `/bin/sh -e`, as the script of a `run` step without a
   chosen shell does, so it stops at the first command that fails. It starts in
   `/root`, with the variables of the image and `IS_SANDBOX=1`. It sees no folder of
-  the host, no secret, and no variable of the DAG or of the step, so what it does
-  depends on the image and the text alone. It reaches the [network](#network) of
-  the sandbox.
+  the host, no secret, and no variable of the DAG or of the step. So what it does
+  depends on the image and the text alone, apart from the name and email address
+  of git on the host, which it gets as every command does ([Git](#git)). It
+  reaches the [network](#network) of the sandbox.
 - One script runs in a sandbox at a time, in the order in which steps ask. A step
   whose text has not run waits while another runs, and its log says so. A step
   whose text ran waits for none, and a step that waits goes on once its text ran.
@@ -438,16 +439,16 @@ folder that is removed while a command starts is left out for that command.
 
 #### Git
 
-Each command that Dagu starts in a sandbox, for a step or for a shell of
-`dagu sandbox shell` or of the UI, gets the name and email address of git on the
-host: its `user.name` and `user.email`, as git reads them for the user that runs
-Dagu outside a repository, from the configuration of the user and of the system.
-Before the command starts, Dagu writes them to `/.dagu/gitconfig` in the sandbox,
-and makes `/etc/gitconfig` include that file at its top where it does not. So they
-rank below every configuration of git in the sandbox: `/etc/gitconfig`, that of
-the user, that of the repository, and the options of a command. `git config
---system` reads and writes `/etc/gitconfig` as without them, and lists the
-include, not the values. A value that the host lacks is not there.
+Each command that Dagu starts in a sandbox, for a step or its [setup](#setup), or
+for a shell of `dagu sandbox shell` or of the UI, gets the name and email address
+of git on the host: its `user.name` and `user.email`, as git reads them for the
+user that runs Dagu outside a repository, from the configuration of the user and
+of the system. Before the command starts, Dagu writes them to `/.dagu/gitconfig`
+in the sandbox, and makes `/etc/gitconfig` include that file at its top where it
+does not. So they rank below every configuration of git in the sandbox:
+`/etc/gitconfig`, that of the user, that of the repository, and the options of a
+command. `git config --system` reads and writes `/etc/gitconfig` as without them,
+and lists the include, not the values. A value that the host lacks is not there.
 
 Only git that reads `/etc/gitconfig` as its system configuration has them, as git
 from the packages of a distribution does. Git built from source into
@@ -1211,6 +1212,7 @@ Cases for conformance tests:
 | `dagu sandbox rm`, then a step with `setup` | The script runs again |
 | Two runs use a sandbox without a name with `setup` | The script runs in each |
 | `setup: ""` | `dagu validate` fails, and says to remove the key |
+| The host's git has a name; the `setup` of a new sandbox reads `git config user.name` | It reads the host's name |
 | The host's git has a name and email address; a step commits, then with a name that `git config --system` sets, then with one of the repository | Each commit has the host's values, but those that a configuration above them sets; `git config --system` reads its own name and no email address |
 | The step sets `GIT_CONFIG_SYSTEM` to another file | `git config` gets no value of the host |
 | Two steps commit at once, each in a worktree that `git.worktree.add` made | Both succeed; each log names the repository |

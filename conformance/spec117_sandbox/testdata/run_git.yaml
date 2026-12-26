@@ -1,18 +1,24 @@
 type: graph
 working_dir: .
-sandbox: { name: conformance-git, image: mirror.gcr.io/library/alpine:3.22 }
+# The setup is the first command in the new sandbox, and has the name of the
+# host too.
+sandbox:
+  name: conformance-git
+  image: mirror.gcr.io/library/alpine:3.22
+  setup: |
+    apk add --no-cache -q git
+    git config user.name > /root/setup-name
 params:
   - SECRET: ""
   - FOLDER: ""
 steps:
-  - id: install
-    run: apk add --no-cache -q git
+  - id: setup_identity
+    run: cat /root/setup-name
 
   # The name and email address of the host rank below the system
   # configuration and the repository's, and git config --system reads and
   # writes the system configuration as without them.
   - id: identity
-    depends: [install]
     working_dir: plain
     run: |
       git init -q
@@ -63,7 +69,6 @@ steps:
   # The working directory is a folder worktrees/x of a folder of the host
   # that no sandbox got, and the agent writes the files of both sides.
   - id: backlink
-    depends: [install]
     working_dir: ${FOLDER}/worktrees/x
     run: |
       printf 'gitdir: %s\n' "$(pwd)" > .git

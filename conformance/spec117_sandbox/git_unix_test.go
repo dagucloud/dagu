@@ -20,6 +20,7 @@ import (
 // address of git on the host, below the system configuration and the
 // configuration of the repository, git config --system works as without
 // them, and a step whose GIT_CONFIG_SYSTEM names another file gets none.
+// The setup of the sandbox has them too.
 // Two agents commit at once in the worktrees that git.worktree.add made,
 // whose repository the sandbox also sees, and the log says so. A .git file
 // that names a folder of the host, and a gitdir file that a sandbox could
@@ -55,6 +56,7 @@ func TestSandboxGit(t *testing.T) {
 
 	steps := h.run(t, 0, "run_git.yaml", "SECRET="+secret, "FOLDER="+folder)
 
+	require.Equal(t, "Host Person\n", steps["setup_identity"].Stdout, steps["setup_identity"].Stderr)
 	require.Equal(t, "Host Person <host@example.com>\nSystem Person\nno system email\nSystem Person <host@example.com>\nRepository Person <host@example.com>\n",
 		steps["identity"].Stdout, steps["identity"].Stderr)
 	require.Equal(t, "none\n", steps["own_config"].Stdout)

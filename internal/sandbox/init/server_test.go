@@ -208,7 +208,8 @@ func TestStartFails(t *testing.T) {
 }
 
 // A command whose configuration of git init cannot keep, as through a
-// symbolic link at /etc/gitconfig, runs, and its client hears why.
+// symbolic link at /etc/gitconfig, runs, and its client hears why. So does
+// a setup that runs.
 func TestGitConfigNotKept(t *testing.T) {
 	g, system, _ := gitRoot(t)
 	require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "gitconfig"), system))
@@ -216,12 +217,15 @@ func TestGitConfigNotKept(t *testing.T) {
 	testServer.git = g
 	t.Cleanup(func() { testServer.git = kept })
 
-	cmd := command(t, context.Background(), "true")
-	cmd.GitConfig = "[user]\n\tname = Ann\n"
-	var reasons []string
-	cmd.GitConfigFailed = func(reason string) { reasons = append(reasons, reason) }
-	require.NoError(t, cmd.Run())
-	assert.Equal(t, []string{"/etc/gitconfig is a symbolic link"}, reasons)
+	for kind, setupName := range map[string]string{"command": "", "setup": newSetupName()} {
+		cmd := command(t, context.Background(), "true")
+		cmd.Setup = setupName
+		cmd.GitConfig = "[user]\n\tname = Ann\n"
+		var reasons []string
+		cmd.GitConfigFailed = func(reason string) { reasons = append(reasons, reason) }
+		require.NoError(t, cmd.Run(), kind)
+		assert.Equal(t, []string{"/etc/gitconfig is a symbolic link"}, reasons, kind)
+	}
 }
 
 // TestLookUp checks that init finds a name in the PATH, and a path, absolute

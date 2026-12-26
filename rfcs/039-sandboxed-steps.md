@@ -254,8 +254,9 @@ alone describes the sandbox.
 - The mark that a text ran is in the files of the sandbox, so that a sandbox that
   comes back [without its last changes](#life-of-a-named-sandbox) runs it again.
 - It sees no folder of the host, no secret, and no variable of the step, so its
-  result depends on the image and the text alone. The packages of a project belong
-  in a step instead, which runs again when the lockfile changes.
+  result depends on the image and the text alone, apart from the name and email
+  address of [git](#git) on the host, which every command gets. The packages of a
+  project belong in a step instead, which runs again when the lockfile changes.
 - It uses the network of the sandbox, `network` included.
 - Its output is in the log of the step that ran it. When it fails, that step
   fails, and the next one runs it again.
@@ -326,12 +327,12 @@ use one directory at the same time affect each other as they do on the host.
 #### Git
 
 - **Name and email address.** Commits have those of the Dagu user on the host, also
-  in a shell of a person. Dagu reads them from the configuration of the user and
-  of the system, not from the repository, which an agent can change. Init writes
-  them to a file of the sandbox that `/etc/gitconfig` includes at its top, before
-  each command. So they rank below every other configuration, the repository, the
-  image, and the step can set others, and `git config --system` works as without
-  them. If init cannot change `/etc/gitconfig`, as when it is a symbolic link,
+  in a setup and in a shell of a person. Dagu reads them from the configuration of
+  the user and of the system, not from the repository, which an agent can change.
+  Init writes them to a file of the sandbox that `/etc/gitconfig` includes at its
+  top, before each command. So they rank below every other configuration, the
+  repository, the image, and the step can set others, and `git config --system`
+  works as without them. If init cannot change `/etc/gitconfig`, as when it is a symbolic link,
   the command runs, and the log says why. Git has read includes since 1.7.10,
   and git from the packages of a distribution reads `/etc/gitconfig`, so it gets
   them. Other git reads `/etc/gitconfig` only when built for it: git built from
