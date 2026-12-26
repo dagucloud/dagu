@@ -1,99 +1,135 @@
-# Spec: MCP Call Action
+# Spec 098: MCP Call Action
 
-## Status
+An MCP server is a program that offers tools to other programs through the Model Context Protocol, for example
+a search in an issue tracker. A workflow step with `action: mcp.call` calls one of these tools. The workflow
+file, called a DAG, names the tool and its arguments. No AI model takes part.
 
-Implemented.
+## Example
 
-This spec defines the built-in `mcp.call` action.
+This DAG searches an issue tracker, and prints what it found:
+
+```yaml
+secrets:
+  - name: TRACKER_TOKEN
+    provider: env
+    key: TRACKER_TOKEN
+
+steps:
+  - id: find
+    action: mcp.call
+    with:
+      url: https://tracker.example.com/mcp
+      tool: search_issues
+      arguments:
+        label: bug
+        limit: 5
+      headers:
+        Authorization: Bearer ${TRACKER_TOKEN}
+    timeout_sec: 60
+    output: FOUND
+
+  - id: report
+    depends: [find]
+    env:
+      - COUNT: ${FOUND.structured_content.total}
+      - TITLE: ${FOUND.structured_content.issues[0].title}
+    run: echo "$COUNT open bugs. The newest is $TITLE."
+```
+
+The step `find` calls the tool `search_issues`, and stores this result in `FOUND`:
+
+```json
+{
+  "content": [{ "type": "text", "text": "Found 2 issues." }],
+  "structured_content": {
+    "total": 2,
+    "issues": [
+      { "id": "T-7", "title": "Login fails" },
+      { "id": "T-5", "title": "Slow search" }
+    ]
+  },
+  "json": null,
+  "is_error": false
+}
+```
+
+The step `report` prints `2 open bugs. The newest is Login fails.` It gets the values through `env`, so the
+shell never runs text from the server as a command.
+
+[`examples/mcp-call.yaml`](../examples/mcp-call.yaml) reads a web page with a public MCP server.
 
 ## Scope
 
-`mcp.call` calls one named tool on a remote MCP server over Streamable HTTP(S)
-and publishes the result as step output.
+This spec defines:
 
-This spec covers:
+- the keys of an `mcp.call` step
+- how the step names its server and signs in
+- the result, and what later steps can read from it
+- the time limit
+- the errors, and when the tool can run twice
 
-- the `with` fields and their validation
-- the session lifecycle and the output shape
-- error kinds, credentials, timeouts, cancellation, and retries
+Other specs define these neighbouring topics:
 
-This spec does not define:
+| Topic | Spec |
+| --- | --- |
+| MCP servers whose tools an AI model chooses | [Spec 095](095-mcp-servers.md), and [Spec 090](090-agent-tools.md#mcp-servers) for a server that a step names by its URL |
+| Connections: their setup, their tokens and their hosts | [Spec 107](107-connections.md) |
+| Secrets, and how Dagu masks them | [Spec 069](069-secrets-providers.md) |
+| Which steps get a secret | [Spec 103](103-step-secrets.md) |
+| References, such as `${FOUND.is_error}` | [Spec 003](003-value-resolution.md) |
+| Other ways to give values to later steps | [Spec 012](012-step-outputs.md) |
+| The status of a failed step and of its run | [Spec 013](013-step-run.md#when-a-step-fails) |
+| Dagu as an MCP server | [Spec 020](020-mcp-server.md) |
 
-- local stdio servers or the legacy HTTP+SSE transport
-- MCP resources, prompts, or tasks
-- sampling, and elicitation without a connection: such a client advertises no
-  capability for them
-- connection pooling or a shared server registry
-- provider-specific behavior; any protocol-compatible server works
+The action works with every MCP server that uses the transport Streamable HTTP. It does not support:
 
-## Goal
+- a server that runs as a local process (stdio), or that offers only the older transport HTTP+SSE
+- the other features of MCP, such as resources, prompts and tasks
+- questions that the server asks during a call, except that Dagu [declines a confirmation](#confirmations)
 
-Workflow authors call a deterministic MCP tool from a DAG without an LLM and
-without hand-written MCP session handling.
+## Keys
 
-## Behavior
+The `with` of the step takes these keys:
 
-The step connects, initializes a session with the official MCP Go SDK, sends
-one `tools/call`, closes the session, and exits. Each run makes exactly one
-call; the action never retries. Only an explicit step `retry_policy` re-runs
-it.
-
-When the server ends the call's SSE stream after an event ID, the client
-resumes the stream with `Last-Event-ID`. Resumption replays events the server
-stored and does not send `tools/call` again.
-
-### with fields
-
-| Field | Required | Meaning |
+| Key | Type | Meaning |
 | --- | --- | --- |
-| `url` | yes, without `connection` | Absolute `http` or `https` endpoint. User info in the URL is rejected. With `connection`, it must be HTTPS on the connection's bound hosts. |
-| `tool` | yes | Tool name. |
-| `connection` | no | A connection of [Spec 107](107-connections.md), by name. The name is a literal. |
-| `server` | no | The connection's service to call, such as `gmail`. A literal. Requires `connection`, and is not allowed with an `mcp` connection, which calls its one MCP server. |
-| `arguments` | no | JSON object passed as the tool arguments. Dagu references resolve as in other `with` values. |
-| `headers` | no | Map of request headers. Use `${SECRET}` references for credentials. With `connection`, `Authorization` and `Host` are not allowed. |
-| `include_raw` | no | When true, adds the full MCP result as `raw`, masked like the rest of the output. |
-| `save_binary` | no | When true, saves binary content as run artifacts instead of writing it as base64. See [Binary content](#binary-content). |
+| `tool` | text | Required. The name of the tool. |
+| `arguments` | object | The inputs of the tool. See [Arguments](#arguments). |
+| `url` | text | The address of the server. Required without `connection`. See [URL and headers](#url-and-headers). |
+| `headers` | map of texts | HTTP headers for each request. |
+| `connection` | text | The name of a connection that signs in to the server. See [Connections](#connections). |
+| `server` | text | The service to call, such as `gmail`. Only for a Google connection. |
+| `save_binary` | boolean | Whether Dagu saves images and other files as artifacts. Off by default. See [Images, audio and files](#images-audio-and-files). |
+| `include_raw` | boolean | Whether the result also has the whole answer of the tool, as `raw`. Off by default. |
 
-Unknown fields fail validation.
+An unknown key or a value of the wrong type is a validation error. `connection` and `server` cannot hold a
+reference ([Spec 107](107-connections.md#using-a-connection)). All other texts can.
 
-A run checks each `connection` and `server` before its first step, as
-Spec 107 [Admission Checks](107-connections.md#admission-checks) states.
+## Server and sign-in
+
+A step names its server in one of two ways:
+
+- **By URL.** The step has the address, and sends its credential in a header.
+- **By connection.** Dagu keeps the sign-in on the server and sends the token. The DAG holds no credential.
+
+The host that runs the step sends the request. A step can run on a worker, which is a Dagu process on another
+host. Then the worker must be able to reach the MCP server.
+
+### URL and headers
+
+`url` is a full address that starts with `http` or `https`. An address with a user name or a password in it is
+an error.
+
+Put the credential in a header, and take its value from a [secret](069-secrets-providers.md), as the first
+example does. When another step of the DAG has the key `secrets`, this step needs it too
+([Spec 103](103-step-secrets.md#step-scope)).
+
+Dagu follows no redirect. The step fails instead, and the error says to set the final address.
 
 ### Connections
 
-With `connection`, the call sends the connection's access token in place of
-an `Authorization` header, following Spec 107
-[Using a Connection](107-connections.md#using-a-connection).
-
-- The endpoint is `url` when set. Otherwise, a `google` connection calls
-  the MCP server of the preset that `server` names, such
-  as `https://gmailmcp.googleapis.com/mcp/v1` for `gmail`, and an `mcp`
-  connection calls its own server, the connection's `resource`, which
-  takes no `server`: a run that names one beside it fails before its first
-  step. The token goes only over HTTPS to a bound host. An endpoint that
-  is not one fails the step with kind `auth` before any request.
-- The token stays valid for at least 5 minutes when the call takes it. It is
-  masked in the step's logs from the step's start and redacted from its
-  output, as is a token taken later in the step.
-- A 401 reports the token to the token source once and sends the refused
-  request again with the token the source returns. The source refreshes
-  only while the refused token is the stored one. A second 401 fails with
-  kind `auth`.
-- A 403 fails with kind `auth`, without a refresh. With an
-  `insufficient_scope` challenge, the error's `detail` is
-  `insufficient_scope` and its `scope` the missing scope.
-- A connection that needs reconnecting, is pending, or uses an invalid app
-  fails with kind `auth` and `detail` `reconnect_required`, before any
-  request. Any other failure to get the token, such as a coordinator that
-  cannot hand out tokens to workers, fails with kind `auth` without that
-  detail.
-- The client advertises form elicitation, as Spec 107
-  [Confirmation Requests](107-connections.md#confirmation-requests)
-  requires. It declines a confirmation request at once, and the call fails
-  with kind `confirmation_required`.
-- On a worker, the token and the binding come from the coordinator
-  (Spec 107 [Workers](107-connections.md#workers)).
+A connection is an account or a service that Dagu stores under a name, together with its sign-in
+([Spec 107](107-connections.md)). This step searches a mailbox with one:
 
 ```yaml
 steps:
@@ -106,99 +142,225 @@ steps:
       arguments: { query: "is:unread newer_than:1d" }
 ```
 
-### Output
+The provider of the connection decides which other keys the step needs:
 
-On a completed call, stdout is one JSON object:
+| Provider | `server` | `url` | What the step calls |
+| --- | --- | --- | --- |
+| `mcp` | Not allowed | Optional | The server of the connection |
+| `google` | Required without `url` | Optional | Google's MCP server for the service |
+| `oauth2` | Not allowed | Required | The server at `url` |
 
-```json
-{"content": [{"type": "text", "text": "..."}], "structured_content": null, "json": null, "is_error": false}
+- **`url`.** With `connection`, the step calls this address instead. It must start with `https`, and its host
+  must be a [bound host](107-connections.md#binding) of the connection. Otherwise the step fails with the kind
+  `auth`, and sends nothing.
+- **`headers`.** The step can send more headers. `Authorization` and `Host` are validation errors.
+- **Fixed tokens.** An MCP connection with a fixed token or fixed headers does not work in `mcp.call`
+  ([Spec 095](095-mcp-servers.md#where-a-static-connection-works)).
+- **Checks.** Dagu checks `connection` and `server` before the first step of the run
+  ([Spec 107](107-connections.md#admission-checks)).
+
+To find the name of a tool, open the page of the connection in the UI. It lists the tools, and copies one as an
+`mcp.call` step.
+
+### Confirmations
+
+A server can ask a person to confirm an action before it acts. A step cannot wait for a person. So it declines at
+once, and fails with the kind `confirmation_required`. [Spec 107](107-connections.md#confirmation-requests) lists
+the ways to let the action through.
+
+This applies to a step with a connection. Without one, Dagu tells the server at the start of the call that nobody
+can confirm.
+
+## Arguments
+
+`arguments` is an object with the inputs of the tool. The server defines which inputs a tool has.
+
+A reference inside the object always gives a text. With `limit: ${params.limit}`, the tool gets the text `"5"`
+and not the number `5`. When the tool needs a number, write the whole object as one JSON text:
+
+```yaml
+params:
+  - name: limit
+    type: integer
+    default: 5
+steps:
+  - id: find
+    action: mcp.call
+    with:
+      url: https://tracker.example.com/mcp
+      tool: search_issues
+      arguments: '{"label": "bug", "limit": ${params.limit}}'
 ```
 
-`content` is the tool's content array (`[]` when absent), `structured_content`
-is the tool's structured result or `null`, and `is_error` is the MCP `isError`
-flag. With `output: PAGE`, later steps read `${PAGE.content}` and
-`${PAGE.structured_content}`.
+- Dagu first replaces the references. The text must then be a JSON object. Otherwise the step fails before it
+  calls the server.
+- A value with a quotation mark in it would break the JSON. So use this form only for values such as numbers.
+- `arguments` can also be a single reference, such as `${params.filter}`, whose value is a JSON object.
 
-`json` serves tools that return JSON as text instead of structured content.
-When `structured_content` is `null` and `content` has exactly one text item
-whose text is one JSON object or array, `json` is that value, so later steps
-read `${PAGE.json.title}`. Otherwise `json` is `null`. Because `json` repeats
-the data of that text, such a result counts about twice toward the DAG's
-`max_output_size` (1MB by default) when the step sets `output`.
+## Result
 
-Numbers in `structured_content` and `raw` are decoded as 64-bit floating
-point, so integers beyond 2^53 lose precision. Tools that return such IDs
-should return them as strings. Numbers in `json` keep every digit.
+The step writes its result to stdout, as one JSON object. With `output: FOUND`, later steps read a field as
+`${FOUND.<field>}` ([Spec 003](003-value-resolution.md#fields-of-json-variables)).
 
-### Binary content
-
-Image and audio items carry their data as base64 in `data`, and embedded
-resources in `resource.blob`. By default the output keeps them, so a large
-image can exceed the DAG's `max_output_size` when the step sets `output`.
-
-With `save_binary: true`, each such item's data is written to
-`mcp/<step>/<call>/content-<index><ext>` in the run artifacts directory.
-`<step>` is the step id, or its name when it has no id. `<call>` is a
-directory each call creates, so retries and `foreach` items that run the same
-step keep separate files. `<index>` is the item's position in `content`, and
-`<ext>` follows the MIME type (`.bin` when unknown). The item drops `data` or
-`resource.blob` and gains `path`, the file's path relative to the artifacts
-directory; its other fields are kept. Later steps read the file at
-`$DAG_RUN_ARTIFACTS_DIR/${PAGE.content[1].path}`. The data is written as
-received and is not masked. `raw` is not changed.
-
-`save_binary` enables artifacts for the DAG. When the DAG sets
-`artifacts.enabled: false`, the step fails before connecting.
-
-### Errors
-
-The step fails when the call fails or `is_error` is true. When the call
-produced no result, stdout is `{"error": {"kind": "...", "message": "..."}}`.
-An error of a call through a connection adds `connection`, its name, to an
-`auth` or `confirmation_required` error, and `detail` and `scope` as
-[Connections](#connections) states. A `rate_limited` error adds
-`retry_after`, the server's `Retry-After` as sent, when it sent one.
-The step error message starts with `mcp.call: <kind> error:`, except when the
-step's own `timeout_sec` elapses: Dagu then reports its step timeout error, and
-stdout still carries the kind. Kinds:
-
-| Kind | Meaning |
+| Field | Meaning |
 | --- | --- |
-| `tool` | The tool ran and reported `isError: true`. The normal output is still written. |
-| `auth` | The server answered HTTP 401 or 403, or a connection could not give the call a token. |
-| `protocol` | A JSON-RPC error, a lost session, an invalid response, or an HTTP 3xx redirect. Redirects are not followed; configure the final URL. |
-| `transport` | A network failure, such as a refused connection or a connection lost mid-response, or HTTP 500, 502, 503, or 504. |
-| `rate_limited` | The server answered HTTP 429. The message carries the provider's message and any `Retry-After`. |
-| `confirmation_required` | Through a connection, the server asked to confirm the action. The message names the ways to let it through: approve it once with Try it on the connection's page or with `dagu connection call`, which call the tool anew and do not resume the step, so check that call's result before retrying the run, and save the approval where the provider's form offers that, ask the provider's admin to change the confirmation rules, or call the provider's API with `http.request` and a token from a `provider: connection` secret. |
-| `timeout` | The step or DAG timeout elapsed. |
-| `canceled` | The run was stopped. |
+| `content` | The list of items that the tool returned, such as texts and images. It can be empty. |
+| `structured_content` | The data that the tool returned as JSON, or `null`. |
+| `json` | The data that the tool returned as [JSON in a text](#json-in-a-text), or `null`. |
+| `is_error` | Whether the tool [reported an error](#errors). |
+| `raw` | The whole answer of the tool. Only with `include_raw: true`. |
 
-When the call succeeds but the step cannot write its output or a saved file,
-the step fails with `mcp.call: writing output:` or
-`mcp.call: saving binary content:` and no kind.
+An item of `content` has the format of MCP. For example, `${FOUND.content[0].text}` is the text of the first
+item.
 
-On a stop or timeout, the client notifies the server that the request is
-canceled and then closes the session. Against a server that does not answer,
-the step can take up to 10 seconds longer to return.
+**Large numbers.** In `structured_content` and `raw`, a whole number over 9007199254740992 can change its last
+digits. A tool should return such an ID as a text. `json` keeps every digit.
 
-### Credentials
+### JSON in a text
 
-Header values come from the DAG through value resolution, so secrets use the
-existing `secrets` mechanism. Credentials are never placed in the URL.
+Some tools have no structured content, and return their data as a text that holds JSON. Dagu puts this data
+into `json`, so that later steps can read a field such as `${FOUND.json.total}`. Both of these must be true:
 
-The step masks these values with `***` in its output and error messages:
+- `structured_content` is `null`.
+- `content` has exactly one text, and this text is a JSON object or a JSON list.
 
-- the value of a header whose name contains `auth`, `cookie`, `key`, `token`,
-  `secret`, or `password` (case-insensitive), and the part after the first
-  space, such as the token in `Bearer <token>`
-- the value of a URL query parameter whose name contains one of those words,
-  decoded and as written
+### Images, audio and files
 
-Other header and query values are not masked, so they never alter the tool
-result.
-Masking applies to string values in the output; object keys are not masked.
-Values declared under `secrets` are also masked in step logs by Dagu.
+A tool can return binary data, such as an image. By default, the result holds it as Base64 text. With
+`save_binary: true`, Dagu saves each image, sound or file, and the item has its `path` instead:
 
-## Examples
+```yaml
+steps:
+  - id: chart
+    action: mcp.call
+    with:
+      url: https://reports.example.com/mcp
+      tool: render_chart
+      save_binary: true
+    output: CHART
 
-See `examples/mcp-call.yaml`.
+  - id: publish
+    depends: [chart]
+    run: cp "$DAG_RUN_ARTIFACTS_DIR/${CHART.content[0].path}" /srv/reports/chart.png
+```
+
+- The files are artifacts, which Dagu keeps with the run. They are in the folder `mcp/<step ID>/`. Each call gets a
+  new folder there, so a retry overwrites nothing.
+- `path` is relative to the folder in `DAG_RUN_ARTIFACTS_DIR`. The file has an extension that fits its type, such as
+  `.png`, or `.bin` for an unknown type.
+- `save_binary` turns on artifacts for the DAG. With `artifacts.enabled: false`, the step fails before it calls the
+  server.
+- Dagu [masks](#masking) nothing in the files. `raw` still holds the data.
+
+### Size limit
+
+With `output`, the result must fit into the [`max_output_size`](002-yaml-schema.md#root-fields) of the DAG,
+1 MiB by default. With a larger result, the step fails, although the tool has run.
+
+- Binary data can be large. `save_binary: true` keeps it out of the result.
+- With `json`, the result holds the same data twice, since `content` has it too.
+- Without `output`, the limit does not apply.
+
+### Masking
+
+A server can repeat a credential in its answer. The step writes `***` instead, in its result and in its error.
+So later steps get `***` too. The step masks:
+
+- the value of each header whose name contains `auth`, `cookie`, `key`, `token`, `secret` or `password`, in
+  upper or lower case
+- the part of such a value after the first space, such as the token in `Bearer <token>`
+- the value of a parameter in the query of `url` whose name contains one of these words
+- the token of a [connection](107-connections.md#masking)
+
+It does not mask the values of other headers and parameters, or a credential that the server uses as the name
+of a JSON field.
+
+## Time limit
+
+The key `timeout_sec` of the step limits the whole call. Without it, the step waits for as long as the server
+takes. These events end the call early:
+
+| Event | Kind of the error | Status of the step |
+| --- | --- | --- |
+| The step reaches its `timeout_sec`. | `timeout` | `failed` |
+| The run reaches the `timeout_sec` of the DAG. | `timeout` | `aborted` |
+| Someone stops the run. | `canceled` | `aborted` |
+
+Dagu then tells the server that the call is canceled. The server can ignore this and finish the work. When the
+server does not answer at all, the step can take up to 10 seconds longer to end.
+
+## Errors
+
+Each failed call has a kind:
+
+| Kind | Cause |
+| --- | --- |
+| `tool` | The tool ran and reported an error. |
+| `auth` | The server answered HTTP 401 or 403, or Dagu could not use the connection. |
+| `confirmation_required` | The server asked for a [confirmation](#confirmations). |
+| `rate_limited` | The server answered HTTP 429. |
+| `protocol` | The server refused the call, for example because it has no such tool. Or it answered with a redirect, with another HTTP error such as 404, or not as an MCP server. |
+| `transport` | The server could not be reached, the connection broke, or the server answered HTTP 500, 502, 503 or 504. |
+| `timeout`, `canceled` | The call [ended early](#time-limit). |
+
+The error of the step is `mcp.call: <kind> error: <message>`. A step that reaches its own `timeout_sec` has the
+general timeout error of Dagu instead.
+
+These failures have no kind: a wrong value that Dagu finds when the step starts, a result over the
+[size limit](#size-limit), and a file that Dagu cannot save.
+
+### What stdout holds after an error
+
+With the kind `tool`, stdout holds the normal [result](#result), with `is_error: true`. The message of the tool
+is in `content`. With any other kind, there is no result, and stdout holds the error:
+
+```json
+{ "error": { "kind": "rate_limited", "message": "server responded with HTTP 429 Too Many Requests; retry after 30", "retry_after": "30" } }
+```
+
+The error always has `kind` and `message`. It can have more fields:
+
+| Field | Meaning |
+| --- | --- |
+| `retry_after` | For `rate_limited`: how long the server asks to wait, as the server wrote it. |
+| `connection` | For `auth` and `confirmation_required`: the name of the connection, if the step has one. |
+| `detail` | For `auth`: `reconnect_required` when the connection needs a new sign-in, or `insufficient_scope` when its token lacks a permission. |
+| `scope` | For `insufficient_scope`: the missing permission. |
+
+A later step can use the error when `continue_on` lets the run go on:
+
+```yaml
+steps:
+  - id: find
+    action: mcp.call
+    with:
+      url: https://tracker.example.com/mcp
+      tool: search_issues
+    output: FOUND
+    continue_on:
+      failure: true
+
+  - id: explain
+    depends: [find]
+    preconditions:
+      - condition: ${FOUND.error.kind}
+        expected: rate_limited
+    run: echo "The tracker is busy. Run this workflow again later."
+```
+
+### Calling the tool again
+
+The step calls the tool once. When it fails, only a retry calls the tool again, for example by the
+`retry_policy` of the step. `retry_policy` does not retry a step that reached its own `timeout_sec`
+([Spec 013](013-step-run.md#when-a-step-fails)).
+
+**A retry can make the tool act twice.** After `transport`, `timeout` or `canceled`, the tool may have run
+although its answer got lost. After a result over the size limit, it did run. So use `retry_policy` only for a
+tool that can safely run twice, such as a search.
+
+In these cases, Dagu sends a request again without a second run of the tool:
+
+- The server rejects the token of a connection. Dagu sends the request once more, with a new token
+  ([Spec 107](107-connections.md#rejected-tokens)).
+- The server ends the connection during a long call and keeps the answer. Dagu connects again and gets the
+  answer.
