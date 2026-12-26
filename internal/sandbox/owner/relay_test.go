@@ -191,17 +191,25 @@ func TestServiceStream(t *testing.T) {
 	o := &owner{log: log.New(io.Discard, "", 0), sessions: map[*session]struct{}{}}
 	slots := make(chan struct{}, 1)
 	// dial asks the owner for the port as init does, and returns the stream
-	// with the answer.
+	// with the answer. A refused stream gave its slot back by then.
 	dial := func() (net.Conn, error) {
 		ours, theirs := net.Pipe()
 		t.Cleanup(func() { _ = theirs.Close() })
-		go func() { _ = o.serveService(ours, slots) }()
+		served := make(chan struct{})
+		go func() {
+			defer close(served)
+			_ = o.serveService(ours, slots)
+		}()
 		require.NoError(t, theirs.SetDeadline(time.Now().Add(5*time.Second)))
 		// The owner can answer before it read the request.
 		go func() { _ = wire.NewWriter(theirs).Write(wire.DialService{Port: port}) }()
 		m, err := wire.NewInitReader(theirs).Read()
 		require.NoError(t, err)
-		return theirs, m.(wire.Answer).Err
+		answer := m.(wire.Answer)
+		if answer.Err != nil {
+			<-served
+		}
+		return theirs, answer.Err
 	}
 
 	_, err = dial()
