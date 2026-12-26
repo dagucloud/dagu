@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1050,6 +1051,23 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 		return ir.RetryPolicy{}, err
 	}
 
+	if result.Limit < 0 {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.limit", result.Limit)
+	}
+	if result.Interval < 0 {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.interval_sec", s.RetryPolicy.IntervalSec)
+	}
+	if s.RetryPolicy.MaxIntervalSec < 0 {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.max_interval_sec", s.RetryPolicy.MaxIntervalSec)
+	}
+
+	if isNegativeLiteral(result.LimitStr) {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.limit", result.LimitStr)
+	}
+	if isNegativeLiteral(result.IntervalSecStr) {
+		return ir.RetryPolicy{}, negativePolicyValue("retry_policy.interval_sec", result.IntervalSecStr)
+	}
+
 	if s.RetryPolicy.ExitCode != nil {
 		result.ExitCodes = s.RetryPolicy.ExitCode
 	}
@@ -1070,6 +1088,21 @@ func buildStepRetryPolicy(_ stepBuildContext, s *step) (ir.RetryPolicy, error) {
 	}
 
 	return result, nil
+}
+
+// negativePolicyValue refuses a negative count or wait in a step's retry or
+// repeat policy. A string that holds a reference resolves at run time and is not
+// checked here.
+func negativePolicyValue(field string, value any) error {
+	return ir.NewValidationError(field, value, fmt.Errorf("%s must not be negative", field))
+}
+
+// isNegativeLiteral reports whether a string form is a negative number as
+// written. Atoi returns the closest int for a number out of range, and 0 for
+// text that is not a number.
+func isNegativeLiteral(value string) bool {
+	n, _ := strconv.Atoi(strings.TrimSpace(value))
+	return n < 0
 }
 
 func parseStepRetryLimit(val any) (int, string, error) {
@@ -1189,6 +1222,24 @@ func buildStepRepeatPolicy(_ stepBuildContext, s *step) (ir.RepeatPolicy, error)
 		}
 	default:
 		return ir.RepeatPolicy{}, fmt.Errorf("repeat_policy.on_limit must be \"fail\" or \"succeed\", got %q", rp.OnLimit)
+	}
+
+	// Negative values are refused before the mode gate for the same reason.
+	for _, field := range []struct {
+		name  string
+		value int
+		text  string
+	}{
+		{"repeat_policy.limit", rp.Limit.Int(), rp.Limit.Str()},
+		{"repeat_policy.interval_sec", rp.IntervalSec.Int(), rp.IntervalSec.Str()},
+		{"repeat_policy.max_interval_sec", rp.MaxIntervalSec.Int(), rp.MaxIntervalSec.Str()},
+	} {
+		if isNegativeLiteral(field.text) {
+			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.text)
+		}
+		if field.value < 0 {
+			return ir.RepeatPolicy{}, negativePolicyValue(field.name, field.value)
+		}
 	}
 
 	// No repeat if mode is not determined
