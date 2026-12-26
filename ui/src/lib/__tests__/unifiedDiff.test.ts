@@ -1,0 +1,272 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  type DiffLine,
+  type FileDiff,
+  parseUnifiedDiff,
+  type UnifiedDiff,
+} from '../unifiedDiff';
+
+// Output of git 2.55 and of the diff of macOS, as each wrote it.
+function fixture(name: string): string {
+  return readFileSync(
+    path.join(__dirname, 'fixtures', 'unified-diff', name),
+    'utf8'
+  );
+}
+
+function parse(text: string): UnifiedDiff {
+  const diff = parseUnifiedDiff(text);
+  if (!diff) throw new Error('no diff of a file');
+  return diff;
+}
+
+function filesOf(diff: UnifiedDiff): FileDiff[] {
+  return diff.parts.flatMap((part) =>
+    part.kind === 'file' ? [part.file] : []
+  );
+}
+
+function textsOf(diff: UnifiedDiff): string[][] {
+  return diff.parts.flatMap((part) =>
+    part.kind === 'text' ? [part.lines] : []
+  );
+}
+
+function fileAt(diff: UnifiedDiff, newPath: string | null, oldPath?: string) {
+  const file = filesOf(diff).find(
+    (f) =>
+      f.newPath === newPath && (oldPath === undefined || f.oldPath === oldPath)
+  );
+  if (!file) throw new Error(`no file ${newPath ?? oldPath}`);
+  return file;
+}
+
+// A line as [kind, signs, old number, new number, text], to compare at once.
+function row(line: DiffLine) {
+  return [line.kind, line.signs, line.oldLine, line.newLine, line.text];
+}
+
+describe('parseUnifiedDiff', () => {
+  it('reads what git diff says of each file', () => {
+    const diff = parse(fixture('git-diff.diff'));
+    expect(
+      filesOf(diff).map((file) => [
+        file.oldPath,
+        file.newPath,
+        file.change,
+        file.binary,
+        file.added,
+        file.removed,
+      ])
+    ).toEqual([
+      ['app.py', 'app.py', 'modified', false, 4, 2],
+      ['build.sh', 'build.sh', 'modified', false, 0, 0],
+      ['café.txt', 'café.txt', 'modified', false, 1, 1],
+      ['logo.png', 'logo.png', 'modified', true, 0, 0],
+      ['my notes.txt', 'my notes.txt', 'modified', false, 1, 1],
+      [null, 'new file.txt', 'added', false, 2, 0],
+      ['old_name.md', 'new_name.md', 'renamed', false, 1, 1],
+      ['notes.txt', 'notes.txt', 'modified', false, 2, 2],
+      ['obsolete.txt', null, 'deleted', false, 0, 1],
+      [null, 'tab\there.txt', 'added', false, 1, 0],
+    ]);
+    expect(textsOf(diff)).toEqual([]);
+  });
+
+  it('numbers the lines of both sides', () => {
+    const [hunk] = fileAt(parse(fixture('git-diff.diff')), 'app.py').hunks;
+    expect(hunk!.header).toBe('@@ -2,11 +2,13 @@ import sys');
+    expect(hunk!.lines.slice(0, 8).map(row)).toEqual([
+      ['context', ' ', 2, 2, ''],
+      ['context', ' ', 3, 3, ''],
+      ['context', ' ', 4, 4, 'def greet(name):'],
+      ['removed', '-', 5, null, '    return "Hello, " + name'],
+      ['added', '+', null, 5, '    """Return a greeting for name."""'],
+      ['added', '+', null, 6, '    return f"Hello, {name}!"'],
+      ['context', ' ', 6, 7, ''],
+      ['context', ' ', 7, 8, ''],
+    ]);
+    expect(hunk!.lines.at(-1)!.oldLine).toBe(12);
+    expect(hunk!.lines.at(-1)!.newLine).toBe(14);
+  });
+
+  it('keeps the note of a line without a newline at the end', () => {
+    const [hunk] = fileAt(parse(fixture('git-diff.diff')), 'notes.txt').hunks;
+    expect(hunk!.lines.map(row)).toEqual([
+      ['context', ' ', 1, 1, 'line one'],
+      ['removed', '-', 2, null, 'line two'],
+      ['removed', '-', 3, null, 'last line without newline'],
+      ['note', '', null, null, '\\ No newline at end of file'],
+      ['added', '+', null, 2, 'line 2'],
+      ['added', '+', null, 3, 'last line now with newline'],
+    ]);
+  });
+
+  it('reads a change of mode, which has no hunk', () => {
+    const file = fileAt(parse(fixture('git-diff.diff')), 'build.sh');
+    expect(file.modeChange).toEqual({ from: '100644', to: '100755' });
+    expect(file.hunks).toEqual([]);
+  });
+
+  it('reads a copy', () => {
+    const [file] = filesOf(parse(fixture('copy.diff')));
+    expect([file!.oldPath, file!.newPath, file!.change, file!.added]).toEqual([
+      'app.py',
+      'app_copy.py',
+      'copied',
+      1,
+    ]);
+  });
+
+  it('drops the prefixes that git writes, whichever they are', () => {
+    for (const name of ['no-prefix.diff', 'mnemonic-prefix.diff']) {
+      const [file] = filesOf(parse(fixture(name)));
+      expect([file!.oldPath, file!.newPath]).toEqual([
+        'notes.txt',
+        'notes.txt',
+      ]);
+    }
+  });
+
+  it('keeps the message of a patch before its diff', () => {
+    const diff = parse(fixture('format-patch.patch'));
+    expect(diff.parts[0]!.kind).toBe('text');
+    const [message, signature] = textsOf(diff);
+    expect(message!.slice(0, 7)).toEqual([
+      'From e239ccc7b7d4b335f837fb59e2d8c719b3f4ef5c Mon Sep 17 00:00:00 2001',
+      'From: Ada Lovelace <ada@example.com>',
+      'Date: Sat, 26 Dec 2026 10:00:00 +0900',
+      'Subject: [PATCH] Greet every name',
+      '',
+      'Print a greeting for each argument instead of the first one, and',
+      'rename the notes.',
+    ]);
+    expect(message).toContain(
+      ' 10 files changed, 12 insertions(+), 8 deletions(-)'
+    );
+    // The signature after the last hunk is no removed line.
+    expect(signature).toEqual(['-- ', '2.55.0', '']);
+    expect(filesOf(diff)).toHaveLength(10);
+  });
+
+  it('skips the data of a binary patch to the next file', () => {
+    const diff = parse(fixture('format-patch.patch'));
+    const paths = filesOf(diff).map((file) => file.newPath);
+    expect(paths.slice(3, 5)).toEqual(['logo.png', 'my notes.txt']);
+    expect(fileAt(diff, 'logo.png').binary).toBe(true);
+    expect(fileAt(diff, 'my notes.txt').hunks).toHaveLength(1);
+  });
+
+  it('reads the combined diff of a merge, with a sign for each parent', () => {
+    const diff = parse(fixture('merge.diff'));
+    expect(textsOf(diff)[0]![0]).toBe(
+      'commit 24815b5cd3519eb059563af3980ee4da03bdccb5'
+    );
+    const [file] = filesOf(diff);
+    expect([file!.oldPath, file!.newPath, file!.parents]).toEqual([
+      'app.py',
+      'app.py',
+      2,
+    ]);
+    expect(file!.hunks[0]!.header).toBe('@@@ -3,7 -3,7 +3,7 @@@ import sy');
+    expect(file!.hunks[0]!.lines.slice(2, 6).map(row)).toEqual([
+      ['context', '  ', null, 5, '    """Return a greeting for name."""'],
+      ['removed', '- ', null, null, '    return f"Hello there, {name}!"'],
+      ['removed', ' -', null, null, '    return f"Hi, {name}!"'],
+      ['added', '++', null, 6, '    return f"Hi there, {name}!"'],
+    ]);
+    expect([file!.added, file!.removed]).toEqual([1, 2]);
+  });
+
+  it('reads the conflict markers of a merge in progress', () => {
+    const [file] = filesOf(parse(fixture('conflict.diff')));
+    const lines = file!.hunks[0]!.lines;
+    expect(lines.map((line) => line.signs + line.text)).toEqual(
+      fixture('conflict.diff').trimEnd().split('\n').slice(5)
+    );
+    expect(lines.at(-1)!.newLine).toBe(13);
+    expect([file!.added, file!.removed]).toEqual([5, 0]);
+  });
+
+  it('reads diff -u, and keeps the lines between its files', () => {
+    const diff = parse(fixture('diff-ru.diff'));
+    expect(textsOf(diff)).toEqual([
+      [
+        'Only in after: fresh.txt',
+        'Only in before: old.txt',
+        'diff -ru before/src/list.txt after/src/list.txt',
+      ],
+    ]);
+    const [file] = filesOf(diff);
+    expect([file!.oldPath, file!.newPath, file!.change]).toEqual([
+      'before/src/list.txt',
+      'after/src/list.txt',
+      'modified',
+    ]);
+    expect([file!.added, file!.removed]).toEqual([2, 1]);
+  });
+
+  it('keeps a line after a hunk that its header does not count', () => {
+    const diff = parse(
+      [
+        'diff --git a/x b/x',
+        '--- a/x',
+        '+++ b/x',
+        '@@ -1,2 +1,2 @@',
+        ' a',
+        '-b',
+        '+c',
+        '+not counted',
+        'trailing text',
+      ].join('\n')
+    );
+    expect(fileAt(diff, 'x').hunks[0]!.lines).toHaveLength(3);
+    expect(textsOf(diff)).toEqual([['+not counted', 'trailing text']]);
+  });
+
+  it('keeps what there is of a hunk that the text cuts off', () => {
+    const diff = parse('--- a\n+++ b\n@@ -1,3 +1,3 @@\n one\n-two\n+tw');
+    const [file] = filesOf(diff);
+    expect(file!.hunks[0]!.lines.map(row)).toEqual([
+      ['context', ' ', 1, 1, 'one'],
+      ['removed', '-', 2, null, 'two'],
+      ['added', '+', null, 2, 'tw'],
+    ]);
+  });
+
+  it('takes a blank line in a hunk for a context line', () => {
+    const diff = parse('--- a\n+++ b\n@@ -1,3 +1,3 @@\n one\n\n-two\n+2\n');
+    expect(filesOf(diff)[0]!.hunks[0]!.lines.map(row)).toEqual([
+      ['context', ' ', 1, 1, 'one'],
+      ['context', ' ', 2, 2, ''],
+      ['removed', '-', 3, null, 'two'],
+      ['added', '+', null, 3, '2'],
+    ]);
+  });
+
+  it('reads a text whose lines end in CR LF as one whose lines end in LF', () => {
+    const text = fixture('git-diff.diff');
+    expect(parse(text.replaceAll('\n', '\r\n'))).toEqual(parse(text));
+  });
+
+  it('keeps a CR that ends a line of a file', () => {
+    const diff = parse('--- a\n+++ b\n@@ -1 +1 @@\n-one\r\n+one\n');
+    expect(filesOf(diff)[0]!.hunks[0]!.lines.map((line) => line.text)).toEqual([
+      'one\r',
+      'one',
+    ]);
+  });
+
+  it('finds no diff in other text', () => {
+    expect(parseUnifiedDiff('')).toBeNull();
+    expect(parseUnifiedDiff('hello\nworld\n')).toBeNull();
+    expect(
+      parseUnifiedDiff('# Notes\n\n---\n\n- one\n+ two\n--- end\n')
+    ).toBeNull();
+  });
+});

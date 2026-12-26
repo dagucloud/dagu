@@ -1,0 +1,21 @@
+commit 24815b5cd3519eb059563af3980ee4da03bdccb5
+Merge: ab2332b 08294de
+Author: Ada Lovelace <ada@example.com>
+
+    Merge feature
+
+
+diff --cc app.py
+index fbaff9d,e37489a..2b73212
+--- a/app.py
++++ b/app.py
+@@@ -3,7 -3,7 +3,7 @@@ import sy
+  
+  def greet(name):
+      """Return a greeting for name."""
+-     return f"Hello there, {name}!"
+ -    return f"Hi, {name}!"
+++    return f"Hi there, {name}!"
+  
+  
+  def main():

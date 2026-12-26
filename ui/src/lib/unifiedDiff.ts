@@ -1,0 +1,496 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/**
+ * Reads a unified diff: the output of git diff, git show, and git
+ * format-patch, the combined diff of a merge included, and of diff -u.
+ *
+ * @module lib/unifiedDiff
+ */
+
+/** The diffs of the files of a text and the lines around them, in order. */
+export interface UnifiedDiff {
+  parts: DiffPart[];
+}
+
+/** The diff of one file, or lines between such diffs that are none. */
+export type DiffPart =
+  | { kind: 'file'; file: FileDiff }
+  | { kind: 'text'; lines: string[] };
+
+/** What a diff does to its file. */
+export type FileChange =
+  | 'modified'
+  | 'added'
+  | 'deleted'
+  | 'renamed'
+  | 'copied';
+
+export interface FileDiff {
+  /** The path before the change, without a prefix such as a/; null for a new file. */
+  oldPath: string | null;
+  /** The path after the change, without a prefix such as b/; null for a deleted file. */
+  newPath: string | null;
+  change: FileChange;
+  /** The modes before and after a change of mode, such as 100644 and 100755. */
+  modeChange: { from: string; to: string } | null;
+  /** Whether the diff says only that a binary file changed. */
+  binary: boolean;
+  /**
+   * The versions that the result is compared with: one, or each parent of a
+   * merge in a combined diff, which gives each line a sign for each.
+   */
+  parents: number;
+  hunks: Hunk[];
+  /** The lines that the hunks add. */
+  added: number;
+  /** The lines that the hunks remove. */
+  removed: number;
+}
+
+export interface Hunk {
+  /** The line that starts it, such as "@@ -1,3 +1,4 @@ main". */
+  header: string;
+  lines: DiffLine[];
+}
+
+export interface DiffLine {
+  /** A note, such as "\ No newline at end of file", is about the line before it. */
+  kind: 'context' | 'added' | 'removed' | 'note';
+  /** The signs of the line, one for each parent; empty for a note. */
+  signs: string;
+  /** The line without its signs. */
+  text: string;
+  /** The number of the line before the change; null where it has none, and in a combined diff. */
+  oldLine: number | null;
+  /** The number of the line after the change; null where it has none. */
+  newLine: number | null;
+}
+
+/**
+ * Reads the diffs of files in text. Lines that are no part of such a diff,
+ * such as the message of a patch, are kept in order between them. Returns
+ * null when the text holds no diff of a file.
+ */
+export function parseUnifiedDiff(text: string): UnifiedDiff | null {
+  const reader = new LineReader(splitLines(text));
+  const parts: DiffPart[] = [];
+  let lines: string[] = [];
+  while (!reader.done()) {
+    const file = readFile(reader);
+    if (!file) {
+      lines.push(reader.next());
+      continue;
+    }
+    if (lines.length > 0) {
+      parts.push({ kind: 'text', lines });
+      lines = [];
+    }
+    parts.push({ kind: 'file', file });
+  }
+  if (lines.length > 0) {
+    parts.push({ kind: 'text', lines });
+  }
+  return parts.some((part) => part.kind === 'file') ? { parts } : null;
+}
+
+class LineReader {
+  private at = 0;
+
+  constructor(private readonly lines: string[]) {}
+
+  done(): boolean {
+    return this.at >= this.lines.length;
+  }
+
+  /** The line offset lines ahead, or an empty string past the end. */
+  peek(offset = 0): string {
+    return this.lines[this.at + offset] ?? '';
+  }
+
+  next(): string {
+    return this.lines[this.at++] ?? '';
+  }
+}
+
+// A text whose every line ends in CR LF splits there, so that no line keeps
+// the CR. In a text that mixes both, a CR belongs to the line of a file.
+function splitLines(text: string): string[] {
+  if (text === '') {
+    return [];
+  }
+  const crlf = text.includes('\r\n') && !/(?:^|[^\r])\n/.test(text);
+  const lines = text.split(crlf ? '\r\n' : '\n');
+  if (lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines;
+}
+
+const GIT_HEADERS = ['diff --git ', 'diff --cc ', 'diff --combined '];
+const DEV_NULL = '/dev/null';
+
+// The lines that git writes between "diff --git" and the hunks. A combined
+// diff writes "mode" for the modes of the parents and of the result.
+const EXTENDED_HEADERS = [
+  'old mode ',
+  'new mode ',
+  'deleted file mode ',
+  'new file mode ',
+  'copy from ',
+  'copy to ',
+  'rename from ',
+  'rename to ',
+  'similarity index ',
+  'dissimilarity index ',
+  'index ',
+  'mode ',
+] as const;
+
+type ExtendedHeader = (typeof EXTENDED_HEADERS)[number];
+
+function readFile(reader: LineReader): FileDiff | null {
+  const line = reader.peek();
+  const gitHeader = GIT_HEADERS.find((header) => line.startsWith(header));
+  if (gitHeader) {
+    return readGitFile(reader, gitHeader);
+  }
+  if (
+    line.startsWith('--- ') &&
+    reader.peek(1).startsWith('+++ ') &&
+    reader.peek(2).startsWith('@@ ')
+  ) {
+    return readPlainFile(reader);
+  }
+  return null;
+}
+
+// The diff of a file that git writes: "diff --git", or "diff --cc" for a
+// merge, its extended headers, and the binary note or the hunks.
+function readGitFile(reader: LineReader, gitHeader: string): FileDiff {
+  const rest = reader.next().slice(gitHeader.length);
+  const combined = gitHeader !== GIT_HEADERS[0];
+  const headers = new Map<ExtendedHeader, string>();
+  for (;;) {
+    const line = reader.peek();
+    const header = EXTENDED_HEADERS.find((prefix) => line.startsWith(prefix));
+    if (!header) {
+      break;
+    }
+    headers.set(header, line.slice(header.length));
+    reader.next();
+  }
+
+  let binary = false;
+  let minus: string | null | undefined;
+  let plus: string | null | undefined;
+  let hunks: HunkList = { hunks: [], parents: 1 };
+  const line = reader.peek();
+  if (line.startsWith('Binary files ') && line.endsWith(' differ')) {
+    binary = true;
+    reader.next();
+  } else if (line === 'GIT binary patch') {
+    binary = true;
+    reader.next();
+    skipBinaryPatch(reader);
+  } else {
+    if (line.startsWith('--- ') && reader.peek(1).startsWith('+++ ')) {
+      minus = lineName(reader.next().slice(4));
+      plus = lineName(reader.next().slice(4));
+    }
+    hunks = readHunks(reader, combined ? undefined : 1);
+  }
+
+  const headerPath = combined ? wholeName(rest) : gitHeaderPath(rest);
+  const added = headers.has('new file mode ') || minus === null;
+  const deleted = headers.has('deleted file mode ') || plus === null;
+  const renamed = headers.has('rename from ') || headers.has('rename to ');
+  const copied = headers.has('copy from ') || headers.has('copy to ');
+  const named = (header: ExtendedHeader) => {
+    const value = headers.get(header);
+    return value === undefined ? null : wholeName(value);
+  };
+  return fileDiff({
+    oldPath: added
+      ? null
+      : (named('rename from ') ??
+        named('copy from ') ??
+        headerPath ??
+        minus ??
+        rest),
+    newPath: deleted
+      ? null
+      : (named('rename to ') ??
+        named('copy to ') ??
+        headerPath ??
+        plus ??
+        rest),
+    change: added
+      ? 'added'
+      : deleted
+        ? 'deleted'
+        : renamed
+          ? 'renamed'
+          : copied
+            ? 'copied'
+            : 'modified',
+    modeChange: modeChange(headers),
+    binary,
+    ...hunks,
+  });
+}
+
+// The diff of a file that diff -u writes: "---", "+++", and the hunks.
+function readPlainFile(reader: LineReader): FileDiff {
+  const oldPath = lineName(reader.next().slice(4));
+  const newPath = lineName(reader.next().slice(4));
+  return fileDiff({
+    oldPath,
+    newPath,
+    change:
+      oldPath === null ? 'added' : newPath === null ? 'deleted' : 'modified',
+    modeChange: null,
+    binary: false,
+    ...readHunks(reader, 1),
+  });
+}
+
+function fileDiff(file: Omit<FileDiff, 'added' | 'removed'>): FileDiff {
+  let added = 0;
+  let removed = 0;
+  for (const hunk of file.hunks) {
+    for (const line of hunk.lines) {
+      if (line.kind === 'added') added++;
+      if (line.kind === 'removed') removed++;
+    }
+  }
+  return { ...file, added, removed };
+}
+
+function modeChange(
+  headers: Map<ExtendedHeader, string>
+): FileDiff['modeChange'] {
+  const from = headers.get('old mode ');
+  const to = headers.get('new mode ');
+  if (from !== undefined && to !== undefined) {
+    return { from, to };
+  }
+  // "mode 100644,100644..100755": the parents, then the result.
+  const combined = /^(.+)\.\.(.+)$/.exec(headers.get('mode ') ?? '');
+  return combined ? { from: combined[1]!, to: combined[2]! } : null;
+}
+
+// "literal 18" or "delta 16" and the lines of its data, which an empty line
+// ends: once for the new content, and once more for the old.
+const BINARY_CHUNK = /^(?:literal|delta) \d+$/;
+// A line of data: a letter for its length, then base 85.
+const BINARY_DATA = /^[A-Za-z][0-9A-Za-z!#$%&()*+;<=>?@^_`{|}~-]+$/;
+
+function skipBinaryPatch(reader: LineReader): void {
+  while (!reader.done() && BINARY_CHUNK.test(reader.peek())) {
+    reader.next();
+    while (!reader.done() && BINARY_DATA.test(reader.peek())) {
+      reader.next();
+    }
+    if (!reader.done() && reader.peek() === '') {
+      reader.next();
+    }
+  }
+}
+
+// "@@ -1,3 +1,4 @@", or "@@@ -1,3 -1,3 +1,4 @@@" in a combined diff: one @
+// more than there are parents, the range of each parent, and the range of
+// the result. A range without a count has one line.
+const HUNK_HEADER = /^(@@+) ((?:-\d+(?:,\d+)? )+)\+(\d+)(?:,(\d+))? \1(?: |$)/;
+
+type HunkList = Pick<FileDiff, 'hunks' | 'parents'>;
+
+// The hunks that follow, which all have the parents of the first. Those of a
+// combined diff are unknown before it.
+function readHunks(reader: LineReader, parents: number | undefined): HunkList {
+  const hunks: Hunk[] = [];
+  for (;;) {
+    const hunk = readHunk(reader, parents);
+    if (!hunk) {
+      return { hunks, parents: parents ?? 1 };
+    }
+    hunks.push(hunk.hunk);
+    parents = hunk.parents;
+  }
+}
+
+function readHunk(
+  reader: LineReader,
+  expectedParents: number | undefined
+): { hunk: Hunk; parents: number } | null {
+  const header = reader.peek();
+  const match = HUNK_HEADER.exec(header);
+  if (!match) {
+    return null;
+  }
+  const parents = match[1]!.length - 1;
+  const ranges = match[2]!.trim().split(' ');
+  if (
+    ranges.length !== parents ||
+    (expectedParents !== undefined && parents !== expectedParents)
+  ) {
+    return null;
+  }
+  reader.next();
+
+  // The lines that each parent and the result still lack.
+  const oldStart = Number(/^-(\d+)/.exec(ranges[0]!)![1]);
+  const oldLeft = ranges.map((range) => {
+    const count = /,(\d+)$/.exec(range);
+    return count ? Number(count[1]) : 1;
+  });
+  const newStart = Number(match[3]);
+  let newLeft = match[4] === undefined ? 1 : Number(match[4]);
+  let oldLine = oldStart;
+  let newLine = newStart;
+
+  const lines: DiffLine[] = [];
+  while (!reader.done()) {
+    const line = reader.peek();
+    if (line.startsWith('\\')) {
+      lines.push({
+        kind: 'note',
+        signs: '',
+        text: line,
+        oldLine: null,
+        newLine: null,
+      });
+      reader.next();
+      continue;
+    }
+    if (newLeft === 0 && oldLeft.every((left) => left === 0)) {
+      break;
+    }
+    // A blank line in a hunk is a context line whose spaces were lost.
+    const signs = line === '' ? ' '.repeat(parents) : line.slice(0, parents);
+    if (signs.length < parents || !/^[ +-]+$/.test(signs)) {
+      break;
+    }
+    const removed = signs.includes('-');
+    if (removed && signs.includes('+')) {
+      break;
+    }
+    // A line is in a parent that has no + for it, or that removes it.
+    const inParent = [...signs].map((sign) =>
+      removed ? sign === '-' : sign === ' '
+    );
+    if (
+      (!removed && newLeft === 0) ||
+      inParent.some((has, index) => has && oldLeft[index] === 0)
+    ) {
+      break;
+    }
+    inParent.forEach((has, index) => {
+      if (has) oldLeft[index]!--;
+    });
+    const inOld = parents === 1 && inParent[0]!;
+    lines.push({
+      kind: removed ? 'removed' : signs.includes('+') ? 'added' : 'context',
+      signs,
+      text: line.slice(parents),
+      oldLine: inOld ? oldLine++ : null,
+      newLine: removed ? null : newLine++,
+    });
+    if (!removed) {
+      newLeft--;
+    }
+    reader.next();
+  }
+  return { hunk: { header, lines }, parents };
+}
+
+// The name on a line "--- name" or "+++ name": in quotes where git quoted
+// it, and without the date that diff -u writes after a tab. /dev/null is
+// the side of a new or a deleted file.
+function lineName(rest: string): string | null {
+  const quoted = rest.startsWith('"') ? readQuoted(rest, 0) : null;
+  const name = quoted ? quoted.value : rest.split('\t', 1)[0]!;
+  return name === DEV_NULL ? null : name;
+}
+
+// The path of "diff --git a/path b/path". Git writes the path twice, each
+// time with a prefix, a/ and b/ by default and none with --no-prefix, and
+// quotes it when it has special characters. It may hold spaces, so each
+// space is tried as the one between the two. Two names that differ, as
+// those of a rename do, give null: the headers of a rename or a copy name
+// them.
+function gitHeaderPath(rest: string): string | null {
+  for (let at = rest.indexOf(' '); at !== -1; at = rest.indexOf(' ', at + 1)) {
+    const a = wholeName(rest.slice(0, at));
+    const b = wholeName(rest.slice(at + 1));
+    if (a === null || b === null) {
+      continue;
+    }
+    if (a === b) {
+      return a;
+    }
+    const pathA = a.slice(a.indexOf('/') + 1);
+    if (
+      a.indexOf('/') > 0 &&
+      b.indexOf('/') > 0 &&
+      pathA !== '' &&
+      pathA === b.slice(b.indexOf('/') + 1)
+    ) {
+      return pathA;
+    }
+  }
+  return null;
+}
+
+// A name that is all of text: quoted, or as it is. Null for text that opens
+// a quote that it does not close at its end.
+function wholeName(text: string): string | null {
+  if (!text.startsWith('"')) {
+    return text;
+  }
+  const quoted = readQuoted(text, 0);
+  return quoted && quoted.end === text.length ? quoted.value : null;
+}
+
+const ESCAPES: Record<string, number> = {
+  a: 7,
+  b: 8,
+  t: 9,
+  n: 10,
+  v: 11,
+  f: 12,
+  r: 13,
+  '"': 34,
+  '\\': 92,
+};
+const utf8 = new TextDecoder();
+const encoder = new TextEncoder();
+
+// A name in double quotes from start, with the escapes of C, as git writes
+// a name with special characters: \t, \", \\, and \ooo for each byte of a
+// character beyond ASCII. Null when the quote does not close.
+function readQuoted(
+  text: string,
+  start: number
+): { value: string; end: number } | null {
+  const bytes: number[] = [];
+  for (let at = start + 1; at < text.length; at++) {
+    const char = String.fromCodePoint(text.codePointAt(at)!);
+    if (char === '"') {
+      return { value: utf8.decode(new Uint8Array(bytes)), end: at + 1 };
+    }
+    if (char !== '\\') {
+      bytes.push(...encoder.encode(char));
+      at += char.length - 1;
+      continue;
+    }
+    const octal = /^[0-7]{3}/.exec(text.slice(at + 1, at + 4));
+    const escaped = octal ? parseInt(octal[0], 8) : ESCAPES[text[at + 1]!];
+    if (escaped === undefined) {
+      return null;
+    }
+    bytes.push(escaped);
+    at += octal ? 3 : 1;
+  }
+  return null;
+}

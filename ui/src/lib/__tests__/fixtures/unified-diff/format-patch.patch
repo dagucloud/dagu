@@ -1,0 +1,120 @@
+From e239ccc7b7d4b335f837fb59e2d8c719b3f4ef5c Mon Sep 17 00:00:00 2001
+From: Ada Lovelace <ada@example.com>
+Date: Sat, 26 Dec 2026 10:00:00 +0900
+Subject: [PATCH] Greet every name
+
+Print a greeting for each argument instead of the first one, and
+rename the notes.
+---
+ app.py                     |   6 ++++--
+ build.sh                   |   0
+ "caf\303\251.txt"          |   2 +-
+ logo.png                   | Bin 16 -> 18 bytes
+ my notes.txt               |   2 +-
+ new file.txt               |   2 ++
+ old_name.md => new_name.md |   2 +-
+ notes.txt                  |   4 ++--
+ obsolete.txt               |   1 -
+ "tab\there.txt"            |   1 +
+ 10 files changed, 12 insertions(+), 8 deletions(-)
+ mode change 100644 => 100755 build.sh
+ create mode 100644 new file.txt
+ rename old_name.md => new_name.md (81%)
+ delete mode 100644 obsolete.txt
+ create mode 100644 "tab\there.txt"
+
+diff --git a/app.py b/app.py
+index 35340d6..3f821d1 100644
+--- a/app.py
++++ b/app.py
+@@ -2,11 +2,13 @@ import sys
+ 
+ 
+ def greet(name):
+-    return "Hello, " + name
++    """Return a greeting for name."""
++    return f"Hello, {name}!"
+ 
+ 
+ def main():
+-    print(greet(sys.argv[1]))
++    for name in sys.argv[1:]:
++        print(greet(name))
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/build.sh b/build.sh
+old mode 100644
+new mode 100755
+diff --git "a/caf\303\251.txt" "b/caf\303\251.txt"
+index a9074c7..572eb43 100644
+--- "a/caf\303\251.txt"
++++ "b/caf\303\251.txt"
+@@ -1 +1 @@
+-caf
++café
+diff --git a/logo.png b/logo.png
+index 029ace0fcbb58feb758971feed0457fd34dbb60b..d186a24a0630cd0af222b6d52209798fb4bfaf27 100644
+GIT binary patch
+literal 18
+ZcmeAS@N?(olHy`uVBq!ia0y~y1OOmw0^a}t
+
+literal 16
+XcmeAS@N?(olHy`uVBq!ia0vnc8m<D~
+
+diff --git a/my notes.txt b/my notes.txt
+index bd4269f..0679b7a 100644
+--- a/my notes.txt	
++++ b/my notes.txt	
+@@ -1 +1 @@
+-spaced
++spaced out
+diff --git a/new file.txt b/new file.txt
+new file mode 100644
+index 0000000..39963cd
+--- /dev/null
++++ b/new file.txt	
+@@ -0,0 +1,2 @@
++brand new
++file
+diff --git a/old_name.md b/new_name.md
+similarity index 81%
+rename from old_name.md
+rename to new_name.md
+index abebaff..f0dee55 100644
+--- a/old_name.md
++++ b/new_name.md
+@@ -3,4 +3,4 @@
+ Some text that stays the same.
+ Another line that stays.
+ A third line that stays.
+-A line that changes.
++A line that changed.
+diff --git a/notes.txt b/notes.txt
+index d3a401f..3c6a18f 100644
+--- a/notes.txt
++++ b/notes.txt
+@@ -1,3 +1,3 @@
+ line one
+-line two
+-last line without newline
+\ No newline at end of file
++line 2
++last line now with newline
+diff --git a/obsolete.txt b/obsolete.txt
+deleted file mode 100644
+index 10b961a..0000000
+--- a/obsolete.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-remove me
+diff --git "a/tab\there.txt" "b/tab\there.txt"
+new file mode 100644
+index 0000000..8cc35a3
+--- /dev/null
++++ "b/tab\there.txt"
+@@ -0,0 +1 @@
++tab
+-- 
+2.55.0
+
