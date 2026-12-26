@@ -310,9 +310,9 @@ These rules hold for `powershell` and `pwsh`, on every system, with and without 
 - **Errors of PowerShell** end the command and fail the step, unless the command handles them. This includes an error
   from `Write-Error`.
 - **Programs that fail**, such as `git`, do not end the command. PowerShell goes on, and only the last program or
-  statement decides about the step.
-- **Exit codes.** When the last program fails, the exit code of the step is 1, whatever the code of the program was. To
-  keep its code, end the command with `; exit $LASTEXITCODE`.
+  statement decides about the step. In a [script](015-step-run-script.md#powershell), not even the last program does.
+- **Exit codes.** When the last program of a command fails, the exit code of the step is 1, whatever the code of the
+  program was. To keep its code, end the command with `; exit $LASTEXITCODE`.
 - **Text** that the command reads and writes is UTF-8.
 - **Profile and questions.** PowerShell does not load the profile of the user, and cannot ask questions.
 
