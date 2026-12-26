@@ -44,6 +44,9 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_setup_empty.yaml", []string{"sandbox.setup", "is empty; remove the key if the sandbox needs no setup"}},
 		{"invalid_exclude.yaml", []string{"sandbox.exclude", `"../other"`}},
 		{"invalid_exclude_absolute.yaml", []string{"sandbox.exclude", `"/etc"`, "relative path"}},
+		// A slash names one path, so a slash at the end is refused rather than
+		// read as the folder at the top only.
+		{"invalid_exclude_trailing_slash.yaml", []string{"sandbox.exclude", `"node_modules/"`, "no slash at the end"}},
 		{"invalid_network.yaml", []string{"sandbox.network", `"https://example.com"`}},
 		{"invalid_network_list.yaml", []string{"sandbox.network", `"a.com,b.com"`, `expected "*", a host name`}},
 		{"invalid_network_reference.yaml", []string{"sandbox.network", `"${params.host}"`, "network takes no reference"}},

@@ -178,11 +178,16 @@ func sandboxList(value any, check func(string) error) ([]string, error) {
 }
 
 // validateSandboxExclude checks an entry of exclude, a path of the sandbox,
-// which is a Linux system on every host.
+// which is a Linux system on every host: the name of folders at any depth,
+// or a path with a slash, written as path.Clean writes it, but for a
+// leading ./ (Spec 117, "Excluded Folders").
 func validateSandboxExclude(entry string) error {
 	if strings.TrimSpace(entry) == "" || strings.ContainsAny(entry, `$\`) || path.IsAbs(entry) ||
 		slices.Contains(strings.Split(entry, "/"), "..") || path.Clean(entry) == "." {
 		return errors.New("must be a literal relative path below the working directory, without a .. element")
+	}
+	if rel := strings.TrimPrefix(entry, "./"); path.Clean(rel) != rel {
+		return errors.New("must be a name, such as node_modules, or a path, such as ./build or web/node_modules, with no empty or . part and no slash at the end")
 	}
 	return nil
 }
