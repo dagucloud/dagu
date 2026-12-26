@@ -242,7 +242,7 @@ func (o *owner) relay(s *session, m machine, streams <-chan net.Conn, saving, at
 		switch msg := msg.(type) {
 		case wire.Started:
 			o.started(s, msg.Pid)
-		case wire.StartFailed, wire.Exit, wire.Found:
+		case wire.StartFailed, wire.SetupDone, wire.Exit, wire.Found:
 			return
 		}
 	}

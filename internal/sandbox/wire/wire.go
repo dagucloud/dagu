@@ -19,7 +19,10 @@
 //
 //	host                                  init
 //	Start                         ->
-//	                              <-      Started, or StartFailed and the end
+//	                              <-      SetupWaits, if the command is a
+//	                                      setup that waits for another
+//	                              <-      Started, or StartFailed or
+//	                                      SetupDone and the end
 //	Stdin, CloseStdin, Signal,    ->      (in any order, until Exit)
 //	Resize
 //	                              <-      Stdout, Stderr, StdinCredit, Refused

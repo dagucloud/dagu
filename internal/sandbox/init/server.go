@@ -40,6 +40,7 @@ type server struct {
 	procs     *procs
 	shares    *shares
 	listeners *listeners
+	setups    *setups
 	// limits watches the limits of the VM on a Mac, and is nil in gVisor,
 	// whose host watches them.
 	limits *limits
@@ -51,6 +52,7 @@ func newServer(dial func(wire.Kind) (net.Conn, error)) *server {
 		procs:     newProcs(),
 		shares:    newShares(wire.ShareRoot, excludeRoot),
 		listeners: &listeners{set: map[*listener]struct{}{}},
+		setups:    newSetups(setupRoot),
 	}
 }
 
@@ -158,10 +160,19 @@ type session struct {
 	view *view
 }
 
-// run runs a command until it ends, and closes conn.
+// run runs a command until it ends, and closes conn. A setup runs in its
+// turn, unless the sandbox ran it before.
 func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	defer func() { _ = conn.Close() }()
 	w := wire.NewWriter(conn)
+	var in messages = r
+	if start.Setup != "" {
+		var release func()
+		if in, release = s.setups.await(start.Setup, r, w); release == nil {
+			return
+		}
+		defer release()
+	}
 	services, err := listenServices(s.dial, start.Services)
 	if err != nil {
 		_ = w.Write(wire.StartFailed{Reason: err.Error()})
@@ -180,7 +191,7 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	if err := w.Write(wire.Started{Pid: sess.proc.pid}); err != nil {
 		s.procs.signal(sess.proc, syscall.SIGKILL)
 	}
-	go sess.input(r, s.procs)
+	go sess.input(in, s.procs)
 	var output sync.WaitGroup
 	output.Go(func() { sess.pump(sess.outputs[0], func(p []byte) wire.Message { return wire.Stdout(p) }) })
 	if len(sess.outputs) > 1 {
@@ -217,6 +228,11 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 	if sess.limits != nil {
 		for _, m := range s.limits.finish(sess.limits) {
 			_ = w.Write(m)
+		}
+	}
+	if start.Setup != "" && status.Exited() && status.ExitStatus() == 0 {
+		if err := s.setups.record(start.Setup); err != nil {
+			log.Printf("record the setup %s, which then runs again: %v", start.Setup, err)
 		}
 	}
 	_ = w.Write(exitOf(status))
@@ -314,7 +330,7 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 
 // input carries what the host sends to the command, until the stream ends.
 // The end of the stream before the end of the command kills the command.
-func (sess *session) input(r *wire.Reader, procs *procs) {
+func (sess *session) input(r messages, procs *procs) {
 	for {
 		m, err := r.Read()
 		if err != nil {

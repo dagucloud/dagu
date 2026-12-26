@@ -8,6 +8,8 @@ package owner_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -613,6 +615,52 @@ func TestKillOwner(t *testing.T) {
 	assert.Contains(t, log.String(),
 		"The sandbox has the files that it kept, which may lack changes that steps made to them: the sandbox ended before Dagu saved them")
 	assert.Contains(t, afterOwnerKill, mustSh(t, next, "cat /root/file"))
+}
+
+// TestSetupRecordFollowsFiles checks that the record of a setup is kept and
+// lost with the files of the sandbox. After a kill of the owner, a setup
+// that ran before the last save is done, and one that ran after it is done
+// only where the sandbox kept what it wrote, as setupAfterOwnerKill tells.
+func TestSetupRecordFollowsFiles(t *testing.T) {
+	requireHost(t)
+	req := named("setup-record")
+	sb := open(t, req)
+	require.NoError(t, runSetup(t, sb, "echo saved > /root/saved"))
+	closeAndSave(t, sb, namedDir("setup-record"))
+
+	sb = open(t, req)
+	defer func() { _ = sb.Close() }()
+	require.NoError(t, runSetup(t, sb, "echo changed > /root/changed"))
+	owned := owners(namedDir("setup-record"))
+	require.Len(t, owned, 1)
+	kill9(t, owned[0])
+	eventually(t, 10*time.Second, func() bool { return len(sandboxProcesses(namedDir("setup-record"))) == 0 },
+		"no process of the sandbox is left")
+
+	next := open(t, req)
+	defer func() { _ = next.Close() }()
+	assert.ErrorIs(t, runSetup(t, next, "echo saved > /root/saved"), guest.ErrSetupDone)
+	err := runSetup(t, next, "echo changed > /root/changed")
+	if setupAfterOwnerKill == nil {
+		assert.NoError(t, err)
+	} else {
+		assert.ErrorIs(t, err, setupAfterOwnerKill)
+	}
+	assert.Equal(t, "saved\nchanged", mustSh(t, next, "cat /root/saved /root/changed"))
+}
+
+// runSetup runs script in sb as a setup named by its text, as a step does.
+func runSetup(t *testing.T, sb *owner.Sandbox, script string) error {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd, err := sb.Shell(ctx, nil, nil, "/bin/sh", "-e", "-c", script)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256([]byte(script))
+	cmd.Setup = hex.EncodeToString(sum[:])
+	return cmd.Run()
 }
 
 // TestKillStep checks that a kill of the Dagu process of a step ends its

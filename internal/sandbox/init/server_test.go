@@ -66,8 +66,17 @@ func TestMain(m *testing.M) {
 		}
 		return initEnd, nil
 	})
+	// The records of setups lie in a folder of the test.
+	setupDir, err := os.MkdirTemp("", "setups")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	testServer.setups = newSetups(setupDir)
 	go func() { _ = testServer.serve() }()
-	os.Exit(m.Run())
+	code := m.Run()
+	_ = os.RemoveAll(setupDir)
+	os.Exit(code)
 }
 
 // command returns a command of the server, with the PATH of the test.

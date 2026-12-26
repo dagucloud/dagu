@@ -37,6 +37,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 			Exclude: []string{"\xc0"},
 		},
 		wire.Start{Args: []string{"true"}, Dir: "/"},
+		wire.Start{Args: []string{"/bin/sh", "-e", "-c", "apk add git"}, Dir: "/root", Setup: setupName},
 		wire.Stdin("input"),
 		wire.CloseStdin{},
 		wire.Signal{Number: 15},
@@ -52,6 +53,8 @@ func TestMessagesRoundTrip(t *testing.T) {
 	}
 	// relayed are the messages of init that the owner relays to the client.
 	relayed := []wire.Message{
+		wire.SetupWaits{},
+		wire.SetupDone{},
 		wire.Started{Pid: 12},
 		wire.StartFailed{Reason: `"bash" is not in the PATH of the command`},
 		wire.Stdout("out"),
@@ -93,6 +96,9 @@ func TestMessagesRoundTrip(t *testing.T) {
 		assert.ErrorIs(t, err, io.EOF)
 	}
 }
+
+// setupName is the name of a setup, as a SHA-256 in hexadecimal digits.
+const setupName = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
 
 // typeOf returns the type byte of the frame of m.
 func typeOf(t *testing.T, m wire.Message) byte {
@@ -195,12 +201,14 @@ func TestInitReaderRefuses(t *testing.T) {
 	require.NoError(t, wire.NewWriter(&valid).Write(wire.Start{Args: []string{"true"}, Dir: "/"}))
 	start, payload := valid.Bytes()[0], valid.Bytes()[5:]
 	for name, stream := range map[string][]byte{
-		// Five empty lists and strings, and no terminal.
-		"no command":                frame(start, make([]byte, 21)),
+		// Six empty lists and strings, no terminal, and no setup.
+		"no command":                frame(start, make([]byte, 29)),
 		"a list over the payload":   frame(start, slices.Concat(binary.BigEndian.AppendUint32(nil, 1<<30), payload[4:])),
 		"a payload that ends early": frame(start, payload[:len(payload)-3]),
 		"bytes after the fields":    frame(start, slices.Concat(payload, []byte{0})),
-		"a terminal of no size":     frame(start, slices.Concat(payload[:len(payload)-1], []byte{1, 0, 0, 0, 0})),
+		"a terminal of no size":     frame(start, slices.Concat(payload[:len(payload)-5], []byte{1, 0, 0, 0, 0}, payload[len(payload)-4:])),
+		"a setup that is a path": frame(start, slices.Concat(payload[:len(payload)-4],
+			binary.BigEndian.AppendUint32(nil, 64), []byte(strings.Repeat("../", 21)+"x"))),
 	} {
 		_, err := wire.NewInitReader(bytes.NewReader(stream)).Read()
 		assert.ErrorIs(t, err, wire.ErrProtocol, name)
@@ -244,6 +252,7 @@ func TestWriterRefuses(t *testing.T) {
 		wire.DialService{Port: 65536},
 		wire.Start{Args: []string{"true"}, Services: []int{0}},
 		wire.Start{Args: []string{"true"}, Env: []string{strings.Repeat("x", 4<<20)}},
+		wire.Start{Args: []string{"true"}, Setup: strings.ToUpper(setupName)},
 		wire.Resize{},
 		wire.OutOfMemory{},
 		wire.Limit{Text: "no kind"},

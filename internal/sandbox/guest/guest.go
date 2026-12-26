@@ -68,6 +68,10 @@ const killWait = 10 * time.Second
 // did, because the sandbox ended.
 var ErrEnded = errors.New("the sandbox ended while the command ran")
 
+// ErrSetupDone is the error of Start of a setup that the sandbox ran before,
+// which does not run again.
+var ErrSetupDone = errors.New("the sandbox ran the setup before")
+
 // Share is a folder or a file that the host shares with the sandbox, for the
 // command to see at its host path.
 type Share = wire.Share
@@ -159,6 +163,16 @@ type Cmd struct {
 	// Limited, if set, is called each time the sandbox reached a limit
 	// while the command ran. Its calls come in order with the output.
 	Limited func(Limit)
+	// Setup, if not empty, makes the command a setup of the sandbox, named
+	// as wire.Start names it. It waits while another setup runs, and does
+	// not run when the sandbox recorded the name: Start then returns
+	// ErrSetupDone. The sandbox records the name once the command exits
+	// with 0.
+	Setup string
+	// Waiting, if set, is called when the command, a setup, waits until
+	// another setup ended, and Started once the command runs. Both are
+	// called before Start returns, and thus before any output.
+	Waiting, Started func()
 
 	ctx      context.Context
 	conn     io.ReadWriteCloser
@@ -264,10 +278,11 @@ func (c *Cmd) start(ctx context.Context) error {
 	stopCommand, stopStart := context.AfterFunc(c.ctx, end), context.AfterFunc(ctx, end)
 	err := c.messages.Write(wire.Start{
 		Args: c.Args, Env: lastEntries(c.Env), Dir: c.Dir, Shares: c.Shares, Exclude: c.Exclude, Services: c.Services, Terminal: c.Terminal,
+		Setup: c.Setup,
 	})
 	var m wire.Message
 	if err == nil {
-		m, err = wire.NewClientReader(c.conn).Read()
+		m, err = c.answer()
 	}
 	commandEnded, startEnded := !stopCommand(), !stopStart()
 	switch {
@@ -278,14 +293,43 @@ func (c *Cmd) start(ctx context.Context) error {
 	}
 	switch m := m.(type) {
 	case wire.Started:
+		if c.Started != nil {
+			c.Started()
+		}
 		return nil
 	case wire.StartFailed:
 		return fmt.Errorf("the sandbox did not start the command: %s", m.Reason)
+	case wire.SetupDone:
+		if c.Setup == "" {
+			return fmt.Errorf("%w: SetupDone for a command that is no setup", wire.ErrProtocol)
+		}
+		return ErrSetupDone
 	case nil:
 		return c.streamError(err)
 	default:
 		return fmt.Errorf("%w: %T before the command started", wire.ErrProtocol, m)
 	}
+}
+
+// answer reads the answer of init to Start, and calls Waiting for a setup
+// that waits first.
+func (c *Cmd) answer() (wire.Message, error) {
+	r := wire.NewClientReader(c.conn)
+	m, err := r.Read()
+	if _, waits := m.(wire.SetupWaits); !waits {
+		return m, err
+	}
+	if c.Setup == "" {
+		return nil, fmt.Errorf("%w: SetupWaits for a command that is no setup", wire.ErrProtocol)
+	}
+	if c.Waiting != nil {
+		c.Waiting()
+	}
+	m, err = r.Read()
+	if _, again := m.(wire.SetupWaits); again {
+		return nil, fmt.Errorf("%w: SetupWaits twice", wire.ErrProtocol)
+	}
+	return m, err
 }
 
 // LookUp returns, instead of starting the command, where it would find each

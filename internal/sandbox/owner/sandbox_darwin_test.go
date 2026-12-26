@@ -37,6 +37,10 @@ var (
 	// was "kept" at the last save and "changed" since: the disk of the VM is
 	// as after a power loss, with the change if it reached the disk.
 	afterOwnerKill = []string{"kept", "changed"}
+	// setupAfterOwnerKill is how a setup that ran after the last save ends
+	// after a kill of the owner: init wrote what the setup wrote to the disk
+	// of the VM before its record, so it is done.
+	setupAfterOwnerKill = guest.ErrSetupDone
 	// keepsEndedShares is false: what a process holds open of a share fails
 	// once the share ended, as the helper takes the folder away from the
 	// VM.

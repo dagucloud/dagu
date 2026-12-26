@@ -35,8 +35,9 @@
 // Only init reaches wire.ShareRoot: a command sees the shares of its own
 // session at their paths, as type shares describes. For that, init runs a
 // copy of itself with the argument stage once, before any command. Init
-// writes /etc/resolv.conf, and keeps the excluded folders of each working
-// directory below /.dagu/exclude. It runs as root of the sandbox.
+// writes /etc/resolv.conf, keeps the excluded folders of each working
+// directory below /.dagu/exclude, and the records of the setups that ran
+// below /.dagu/setup. It runs as root of the sandbox.
 //
 // In the VM on a Mac, the kernel starts init with the argument vm from the
 // initial RAM disk, and init makes what the sandbox has itself. vm.go
