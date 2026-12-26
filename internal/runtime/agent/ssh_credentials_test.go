@@ -110,6 +110,10 @@ func TestAgent_RegistryAuthSecret(t *testing.T) {
 	th := test.Setup(t)
 	const credential = "registry-value-2x8p"
 	resolver := newCountingSecretResolver(map[string]string{"ci/registry-token": credential})
+	noVarCmd := test.ForOS(
+		`"! env | grep `+credential+`"`,
+		`"if (Get-ChildItem Env: | Where-Object Value -like '*`+credential+`*') { exit 1 }"`,
+	)
 	dag := th.DAG(t, `
 registry_auths:
   ghcr.io:
@@ -120,7 +124,7 @@ steps:
     run: echo `+credential+`
     output: RESPONSE
   - name: no-variable
-    run: "! env | grep `+credential+`"
+    run: `+noVarCmd+`
 `)
 	dag.Agent(test.WithAgentOptions(agent.Options{SecretReferenceResolver: resolver})).RunSuccess(t)
 
