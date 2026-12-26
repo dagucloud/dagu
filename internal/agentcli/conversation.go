@@ -38,9 +38,12 @@ type Conversation struct {
 	// nil.
 	IDOf func(names []string) (string, error)
 	// Place returns where a turn keeps the conversation files when its CLI
-	// runs with the environment env in workDir, the working directory of
-	// the step.
+	// runs with the environment env in workDir, an absolute path.
 	Place func(env []string, workDir string) (Placement, error)
+	// RealWorkDir reports that the CLI resolves the links of its working
+	// directory and names the folder of its files after the result. Its
+	// turns run in the resolved folder, the workDir of Place.
+	RealWorkDir bool
 	// Files returns the sorted slash paths of the regular files of
 	// conversation id in fsys, the folder of Placement.Dir.
 	Files func(fsys fs.FS, id string) ([]string, error)
@@ -95,10 +98,6 @@ type Placement struct {
 	// earlier turns there, at the paths that Files returned, and the CLI
 	// writes its files there.
 	Dir string
-	// WorkDir is the working directory that the turn runs the CLI in: the
-	// working directory of the step, in the form from which the CLI names
-	// Dir. A CLI that runs elsewhere may keep its files in another folder.
-	WorkDir string
 	// StateDir is the folder of the paths that Conversation.Discard
 	// returns, or "" for a CLI with none.
 	StateDir string

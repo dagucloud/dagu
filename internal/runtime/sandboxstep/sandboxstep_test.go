@@ -29,6 +29,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/image"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
+	"github.com/dagucloud/dagu/v2/internal/tools"
 )
 
 // A sandbox of a run without an image is the sandbox of a run with the
@@ -75,6 +76,25 @@ func TestStepVariables(t *testing.T) {
 	assert.Equal(t, "dag-value", got["FROM_DAG"])
 	assert.NotContains(t, got, "TOOL_HOME")
 	assert.NotContains(t, got, "SANDBOX_TEST_HOST_VAR")
+}
+
+// The Node.js that Dagu adds for the installer of skills from GitHub runs on
+// this host, so a step with such skills does not get its variables in a
+// sandbox either.
+func TestSkillToolsStayOnHost(t *testing.T) {
+	ctx := runtime.NewContext(context.Background(), &ir.DAG{Name: "skills", Env: []string{"PATH=/dag/bin"}}, "run-1", "",
+		runtime.WithToolEnvs(tools.HarnessSkillEnvPrefix+"PATH=/node/bin", tools.HarnessSkillEnvPrefix+tools.EnvManifest+"=/node/manifest.json"))
+	scope := runtime.NewEnv(ctx, ir.Step{
+		Name: "agent", InheritsSandbox: true,
+		ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: map[string]any{"skills": []any{
+			map[string]any{"source": "owner/repo", "name": "notes"},
+		}}},
+	}).Scope
+
+	got := stepVariables(scope)
+	assert.Equal(t, "/dag/bin", got["PATH"])
+	assert.NotContains(t, got, tools.EnvManifest)
+	assert.Equal(t, "/node/bin", scope.AllBySource(cmnvalue.EnvSourceTools)["PATH"])
 }
 
 // The shared paths come from Dagu. A step, or a .env file that a sandbox

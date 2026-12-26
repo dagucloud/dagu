@@ -25,10 +25,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
+	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/runtime/executor"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 )
 
 // memoryConversations keeps the one conversation of a run in memory.
@@ -183,7 +185,9 @@ func placement(t *testing.T, run *cliRun, name string, env map[string]string) ag
 	}
 	cli, ok := agentcli.Lookup(name)
 	require.True(t, ok)
-	placement, err := cli.Conversation.Place(environ, strings.TrimSpace(run.file(t, "pwd")))
+	dir, err := filepath.EvalSymlinks(strings.TrimSpace(run.file(t, "pwd")))
+	require.NoError(t, err)
+	placement, err := cli.Conversation.Place(environ, dir)
 	require.NoError(t, err)
 	return placement
 }
@@ -676,4 +680,71 @@ func TestConversationStepPushBack(t *testing.T) {
 	assert.NotContains(t, prompt, "/logs/implement.out")
 	pushed.finish(t, claudeResult, "0")
 	require.NoError(t, <-done)
+}
+
+// A turn is kept when its CLI exited on its own, on this host or in a sandbox,
+// with any exit code, and not when a signal or Dagu ended it.
+func TestChatTurnExit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		err    error
+		killed bool
+		want   bool
+	}{
+		{name: "Success", want: true},
+		{name: "Stopped", killed: true},
+		{name: "SandboxFailure", err: &guest.ExitError{Code: 1}, want: true},
+		{name: "SandboxSignal", err: &guest.ExitError{Code: -1, Signal: "SIGKILL"}},
+		{name: "SandboxLost", err: io.ErrUnexpectedEOF},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			turn := &chatTurn{}
+			turn.exit(tc.err, tc.killed)
+			assert.Equal(t, tc.want, turn.exited)
+		})
+	}
+}
+
+// The sandbox finds the conversation and the state of a session where claude
+// looks for them, also in the folder of an attempt on a model connection. The
+// files are in a folder of this host that the sandbox does not see otherwise.
+func TestPlaceInSandbox(t *testing.T) {
+	t.Parallel()
+	const id = "6f1c2f6e-5b0d-4f0e-9f5c-3a1f5d8c7b21"
+	cli, ok := agentcli.Lookup("claude")
+	require.True(t, ok)
+	ctx := config.WithConfig(context.Background(), &config.Config{Paths: config.PathsConfig{DataDir: t.TempDir()}})
+	files := newAttemptFiles(providerConfig{cli: cli})
+	t.Cleanup(func() { files.close(io.Discard) })
+	home, err := files.Home()
+	require.NoError(t, err)
+
+	for _, tc := range []struct{ name, env, config string }{
+		{name: "OwnSignIn", env: "HOME=/root", config: "/root/.claude"},
+		{name: "Connection", env: "CLAUDE_CONFIG_DIR=" + home, config: home},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &memoryConversations{name: "main", files: map[string][]byte{id + ".jsonl": []byte("earlier\n")}}
+			turn := &chatTurn{cli: cli.Name, conv: store, adapter: cli.Conversation, turn: agentcli.Turn{ID: id}, log: io.Discard}
+			known := files.shares()
+			shares, err := turn.placeInSandbox(ctx, []string{tc.env}, "/repo", files)
+			require.NoError(t, err)
+
+			sources := map[string]string{}
+			for _, share := range shares {
+				sources[share.Path] = share.Source
+				for _, folder := range known {
+					assert.False(t, strings.HasPrefix(share.Source, folder.Path), share.Source)
+				}
+			}
+			project := sources[filepath.Join(tc.config, "projects", "-repo")]
+			data, err := os.ReadFile(filepath.Join(project, id+".jsonl")) //nolint:gosec // a folder of the test
+			require.NoError(t, err)
+			assert.Equal(t, "earlier\n", string(data))
+			assert.Contains(t, sources, filepath.Join(tc.config, "session-env", id))
+			require.NoError(t, turn.placed.End(ctx))
+		})
+	}
 }

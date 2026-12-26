@@ -412,10 +412,6 @@ func (r *sandboxResolver) refusal(step *ir.Step) string {
 		return "its provider or a fallback entry is an ACP agent, which does not support it yet"
 	case harnessRequiresManagedServer(step.ExecutorConfig.Config, dag.Harnesses):
 		return "managed: true runs OpenCode in the managed server of the host"
-	case hasHarnessSkills(step):
-		return "skills do not support it yet"
-	case step.Chat || step.AskUser || step.Conversation != "":
-		return "chat, ask_user, and conversation do not support it yet"
 	default:
 		return ""
 	}
@@ -451,13 +447,6 @@ func harnessRequiresManagedServer(config map[string]any, defs ir.HarnessDefiniti
 		mode, _ := cli.Harness.Managed(attempt)
 		return mode.Required
 	})
-}
-
-// hasHarnessSkills reports whether a harness step installs skills in its
-// working directory, from GitHub or from the skills directory.
-func hasHarnessSkills(step *ir.Step) bool {
-	_, fromGitHub := step.ExecutorConfig.Config["skills"]
-	return fromGitHub || len(step.HarnessSkills) > 0
 }
 
 // sandboxWarnings reports, once each, the working directories of sandboxed

@@ -236,6 +236,8 @@ Rules:
   only. The first turn starts a session, and each later turn resumes it.
   `agent.run` leaves out `--no-session-persistence` and `--ephemeral`;
   `harness.run` passes the options of the turn after its own arguments.
+- A turn in a [sandbox](117-sandbox.md#agents) follows the same rules. Its
+  files are in the sandbox only while the CLI runs.
 - A turn whose CLI exits on its own, with success or failure, is kept: Dagu
   stores what the CLI appended to each file and each file it rewrote, and
   the turn's record. A turn whose CLI Dagu ended keeps nothing, whatever its

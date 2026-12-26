@@ -1,0 +1,86 @@
+// Copyright The Dagu Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build linux || darwin
+
+package spec117_sandbox_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// conversationStub is a CLI of the provider claude that keeps its sessions
+// where claude does, and tells how many turns the session of its options had.
+// It reads the skills that its prompt and its --add-dir name, and connects to
+// its MCP server, by which it asks the person when its prompt says so.
+const conversationStub = `#!/bin/sh
+prompt=$(cat)
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--session-id | --resume) id=$2 ;;
+	--mcp-config) config=$2 ;;
+	--add-dir) skills=$2 ;;
+	esac
+	shift
+done
+project=$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')
+state=$HOME/.claude/session-env/$id
+mkdir -p "$project" "$state"
+echo "{}" >> "$project/$id.jsonl"
+touch "$state/hook"
+echo "turn $(grep -c . "$project/$id.jsonl")"
+if [ -n "$skills" ]; then
+	cat "$skills/.claude/skills/release-notes/SKILL.md"
+	cat "$(printf '%s\n' "$prompt" | sed -n 's/.*release-notes at \(.*\)\.$/\1/p')"
+fi
+if [ -n "$config" ]; then
+	url=$(sed 's/.*"url":"\([^"]*\)".*/\1/' "$config")
+	auth=$(sed 's/.*"Authorization":"\([^"]*\)".*/\1/' "$config")
+	method='"tools/list"'
+	[ "$prompt" = "Ask the person." ] && method='"tools/call","params":{"name":"ask_user","arguments":{"question":"Ship it?"}}'
+	wget -q -T 10 -O /dev/null --header "Authorization: $auth" --header "Content-Type: application/json" \
+		--header "Accept: application/json, text/event-stream" \
+		--post-data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":$method}" "$url"
+fi
+`
+
+// Steps in a sandbox continue one conversation, and the agent of the second
+// asks the person, whose answer is its next turn. The agent finds its skills
+// at the folder that its prompt names, not in the project. Neither the
+// project nor the sandbox keeps a file of the conversation or of the skills.
+func TestSandboxConversation(t *testing.T) {
+	t.Parallel()
+
+	const (
+		file  = "run_conversation.yaml"
+		runID = "conversation"
+		skill = "Name the user-visible changes first."
+	)
+	h := newSandboxHost(t)
+	h.dagu.WriteExecutable("stubs/claude", conversationStub)
+	dir := filepath.Join(strings.TrimPrefix(h.env[0], "DAGU_HOME="), "dags", "skills", "release-notes")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"),
+		[]byte("---\nname: release-notes\ndescription: Writes release notes.\n---\n"+skill+"\n"), 0o600))
+
+	h.dagu.RunWithEnv(h.env, "start", "--run-id="+runID, file, "--", "STUBS="+h.dagu.ProjectPath("stubs")).ExpectExitCode(0)
+	steps := h.steps(t, file)
+	require.Contains(t, steps["plan"].Stdout, "turn 1\n")
+	require.Equal(t, 2, strings.Count(steps["plan"].Stdout, skill), steps["plan"].Stdout)
+	require.Equal(t, "waiting", steps["implement"].Status, steps["implement"].Error)
+
+	shown := h.dagu.RunWithEnv(h.env, "chat", "show", "--run-id="+runID, "--step=implement", file)
+	require.Contains(t, shown.Stdout(), "Ship it?", shown.Stderr())
+	h.dagu.RunWithEnv(h.env, "chat", "send", "--run-id="+runID, "--step=implement", file, "Yes.")
+	steps = h.steps(t, file)
+	require.Equal(t, "succeeded", steps["implement"].Status, "%+v", steps["implement"])
+	require.Contains(t, steps["implement"].Stdout, "turn 3\n")
+	require.Equal(t, "succeeded", steps["left"].Status, steps["left"].Error)
+	require.Empty(t, steps["left"].Stdout)
+	require.NoDirExists(t, h.dagu.ProjectPath(".claude"))
+}
