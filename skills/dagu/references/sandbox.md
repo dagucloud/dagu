@@ -35,6 +35,7 @@ steps:
 | --- | --- | --- |
 | `image` | `node:26`, with Node.js, Python, git, and a C compiler | The OCI image of the sandbox's files. No container runtime is needed |
 | `name` | None | Steps of every DAG of the namespace that give the name share the sandbox |
+| `setup` | None | A script that [installs tools](#install-tools) in the sandbox once |
 | `network` | Every public address | The only destinations that it reaches |
 | `exclude` | `[node_modules, .venv]` | Folders of the working directory that the sandbox keeps apart from the host's |
 | `cpus` | `2` | CPUs that it can use |
@@ -51,6 +52,23 @@ steps:
 - A named sandbox keeps the image that it was made from. A step without `image` uses it as it is. A step with another `image` fails and names `dagu sandbox rm NAME`.
 - Steps that share a sandbox can run at once, and see each other's processes and files.
 
+## Install Tools
+
+```yaml
+sandbox:
+  name: dev
+  image: node:22
+  setup: |
+    apt-get update
+    apt-get install -y ripgrep
+```
+
+- Before a step's command, Dagu runs `setup` in the sandbox as root with `/bin/sh -e`, which stops at the first command that fails, unless the sandbox ran the same text before. A changed text runs on top of what is there. DAGs that share a name can have different texts, which add to each other.
+- It starts in `/root` with the variables of the image alone: it sees no folder of the host, no secret, and no variable of the DAG or the step. It is literal: a `$` is for its shell. An empty `setup` is an error; remove the key instead.
+- One setup runs in a sandbox at a time. The step's log has its output, says how long it took, and says when a step waits for another's. Its time counts toward the step's `timeout_sec`.
+- A setup that fails fails the step before its command, with the end of its output, and runs again at the next step. After `dagu sandbox rm`, or when a sandbox comes back without its last changes, it runs again. A sandbox without a name runs it in each run.
+- Install the packages of a project, such as `npm ci`, in a step: it sees the working directory, and runs again when the lockfile changes.
+
 ## Which Steps Run In One
 
 - `run` steps and `harness.run` steps take `sandbox`. The DAG's `sandbox` is their default, lifecycle handlers and the steps of `foreach` included.
@@ -64,7 +82,7 @@ steps:
 ## What The Command Gets
 
 - It starts in the working directory at the host's path, and its changes there are on the host at once. Outputs (`DAGU_OUTPUT_FILE`), artifacts, and `stdout`/`stderr` work as on the host.
-- Variables: those of the image, then the step's `env`, `dotenv`, `secrets`, and params, the built-in variables, and `IS_SANDBOX=1`. No other variable of the Dagu process, and no program of `tools`. Install tools in the image or in a named sandbox.
+- Variables: those of the image, then the step's `env`, `dotenv`, `secrets`, and params, the built-in variables, and `IS_SANDBOX=1`. No other variable of the Dagu process, and no program of `tools`. Install tools in the image or with `setup`.
 - It runs as root of the sandbox, in the shell that the step chooses or `/bin/sh`, which the image must have.
 - Network: without `network`, TCP to every public address; private addresses are refused. An entry is a host name, `*.example.com`, or an IP address, with port 443 unless one is written. `"*"` is every public address. `host.internal:5432` is port 5432 of the host's loopback, such as a local database: `network: ["*", "host.internal:5432"]`.
 - `harness.run` runs the CLI of its provider in the sandbox, never the host's. Dagu downloads Claude Code, Codex, and goose when the sandbox lacks them; on Linux, a downloaded CLI needs Linux 5.12 or later. For a CLI that asks before it acts, Dagu adds the options with which it does not, unless the step sets such an option itself; for `amp`, `deepseek`, `goose`, and `omp` it adds none. The CLI reaches its model through the first of these: a model connection, its API key in the step's variables, or its own sign-in. A model connection and `mcp_servers` keep their credentials on the host, and work with any `network`. `skills`, `chat`, `ask_user`, and `conversation` work as on the host. A person signs it in once in a named sandbox with `dagu sandbox shell NAME -- CLI`, such as `dagu sandbox shell dev -- claude`, which downloads the CLI as a step does, also before a step used the sandbox. Without `network`, the agent can send what it reads to any public address.

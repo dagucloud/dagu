@@ -21,6 +21,7 @@ Implemented so far:
 - [Commands](#commands), on Linux and on macOS.
 - On Linux and on macOS, `harness.run` steps run their CLI in their sandbox:
   [Agents](#agents), and its errors.
+- On Linux and on macOS, [Setup](#setup), and its errors.
 - `dagu dry` does not look for the shell and the commands of a sandboxed `run`
   step, nor the CLI of a sandboxed `harness.run` step, on the host.
 - [UI and REST API](#ui-and-rest-api), for the host of the server and the hosts
@@ -127,6 +128,7 @@ steps:
 | --- | --- | --- | --- |
 | `image` | string | [See below](#which-sandbox-a-step-uses) | The OCI image that holds the sandbox's files |
 | `name` | string | None | The name under which steps share the sandbox |
+| `setup` | string | None | A script that installs tools in the sandbox [once](#setup) |
 | `exclude` | list of strings | `[node_modules, .venv]` | Folders of the working directory that are [not shared](#excluded-folders) |
 | `network` | list of strings | The Internet | The only destinations that it [reaches](#network) |
 | `cpus` | integer | `2` | CPUs that it can use |
@@ -139,7 +141,8 @@ steps:
   (Spec 003): those of a step when the step starts, and those of the DAG
   before the sandbox of the DAG is used. A name without a reference is checked
   when the DAG loads, and a name with one when it resolves.
-- The string form and the other keys are literal.
+- The string form and the other keys are literal. A `$` in `setup` is for its
+  shell.
 - `cpus` is a whole number from 1 to 2147483647.
 - A size is a whole number with `MiB` or `GiB`. `memory` is at least `64MiB`,
   the least on which a sandbox starts on every host.
@@ -216,8 +219,9 @@ with another `network`, `cpus`, `memory`, or `disk`, or another
 then restarts the sandbox with these settings, and keeps its files.
 
 While a step waits for this, steps that come after it and use the current settings
-wait too, so that it gets its turn. `exclude` is not such a setting. It belongs
-to the step.
+wait too, so that it gets its turn. `exclude` and `setup` are not such settings.
+`exclude` belongs to the step, and the step runs its `setup` as [Setup](#setup)
+says.
 
 Images are compared as references. A tag that points to another image later
 changes nothing until the sandbox is deleted.
@@ -250,6 +254,50 @@ too. No process of a sandbox outlives the Dagu process that keeps it.
 
 A new version of Dagu stops a sandbox that an older one runs when it is idle, and
 starts it again.
+
+### Setup
+
+```yaml
+sandbox:
+  name: dev
+  setup: |
+    apt-get update
+    apt-get install -y ripgrep
+```
+
+`setup` installs tools in the sandbox, so that the YAML alone describes what the
+sandbox needs, also on another host and after `dagu sandbox rm`.
+
+- Before the command of a step whose sandbox has `setup`, Dagu runs the script in
+  the sandbox, unless the sandbox ran the same text before. Texts are compared as
+  written. A sandbox runs each distinct text once: DAGs that share a name can have
+  different texts, which add to each other, and a text that changed runs on top of
+  what is there.
+- The script runs as root in `/bin/sh -e`, as the script of a `run` step without a
+  chosen shell does, so it stops at the first command that fails. It starts in
+  `/root`, with the variables of the image and `IS_SANDBOX=1`. It sees no folder of
+  the host, no secret, and no variable of the DAG or of the step, so what it does
+  depends on the image and the text alone. It reaches the [network](#network) of
+  the sandbox.
+- One script runs in a sandbox at a time. A step whose text has not run waits while
+  another runs, and its log says so. A step whose text ran waits for none.
+- The error output of the step that runs the script has its output as it comes,
+  after a line that says that the script runs, and before one that says how long
+  it took. Its time counts toward the timeout of the step. A stop or a timeout of
+  the step ends it.
+- When the script fails, or ends with a stop or a timeout, the step fails before its
+  command runs. Its error ends with the last lines of the output of the script. The
+  text has not run then, so the next step that has it, a retry included, runs it
+  again.
+- Dagu records that a text ran with the files of the sandbox, once what the script
+  wrote is kept. A sandbox that comes back without changes of steps, as
+  [Life of a Sandbox](#life-of-a-sandbox) says, runs a text again whose record it
+  lacks.
+- A sandbox without a name runs it in each run, before the first step that uses
+  it. A shell of `dagu sandbox shell` runs none.
+
+The packages of a project belong in a step, which runs again when the lockfile
+changes.
 
 ### Files
 
@@ -726,7 +774,7 @@ of the hosts of the workers that manage theirs, as [Workers](#workers) says.
 | The page Sandboxes | For each sandbox: name, namespace, state, image, size, last use, and the steps that use it now, with links to their runs. If the host cannot run a sandbox, what is missing and the commands that add it |
 | The page of a sandbox | What the page Sandboxes shows of it, the digest of its image, the field `sandbox` that uses it in a DAG, and its terminal. For a name without a sandbox, that there is none |
 | The details of a step | The name of its sandbox, the image and its digest, the refused destinations, and each limit that the sandbox reached while the step ran |
-| The form of a step in the editor of a DAG | Where the step runs: on the host, in the sandbox of the DAG, or in one of its own, with its name, image, network, excluded folders, and limits |
+| The form of a step in the editor of a DAG | Where the step runs: on the host, in the sandbox of the DAG, or in one of its own, with its name, image, setup, network, excluded folders, and limits |
 
 A person can do this with a sandbox on these pages, with the results of the
 commands of the same name:
@@ -863,6 +911,7 @@ The sandboxes of the hosts of workers:
 - `sandbox` together with `container` on one step, or on one DAG
 - a step with `sandbox` in a DAG with `container`, and a step with `container` in a
   DAG with `sandbox`, unless the step sets `sandbox: false`
+- an empty `setup`, or one of white space only: the error says to remove the key
 - an entry of `exclude` that is absolute or has `..`
 - an entry of `network` that is not `"*"` or a literal host name, wildcard, or
   address, or has a port out of range, and `host.internal` without a port
@@ -886,6 +935,7 @@ These fail the step before its command runs. The error gives the reason:
 - a shared file on macOS is on another volume than the data directory
 - the shell or the CLI is not in the sandbox, and Dagu knows no build of the CLI
   for it, or cannot download the build, or the build fails its check
+- the `setup` of the sandbox fails, as [Setup](#setup) says
 
 If a sandbox ends while steps run in it, those steps fail, and their error says so.
 `retry_policy` applies. The next step that needs the sandbox starts it again.
@@ -942,6 +992,24 @@ steps:
     run: git push "https://x-access-token:$SHOP_TOKEN@github.com/acme/shop.git" HEAD
 ```
 
+A named sandbox that installs a tool once, for every step and DAG that uses it.
+The packages of the project come from a step:
+
+```yaml
+working_dir: ~/src/shop
+sandbox:
+  name: dev
+  image: node:22
+  setup: |
+    apt-get update
+    apt-get install -y ripgrep
+steps:
+  - id: install
+    run: npm ci
+  - id: todo
+    run: rg TODO src
+```
+
 A sandbox for one run, which reaches one site, in the folder of the DAG:
 
 ```yaml
@@ -977,6 +1045,14 @@ Cases for conformance tests:
 | A step makes a link in the working directory to a folder of the host; the next step has the link as its working directory | The next step fails and names the link |
 | A person opens a shell in a sandbox that does not exist | It is made, and is still there after `keep_unused` |
 | A step sets an output and writes an artifact | A later step on the host reads both |
+| Two runs of a DAG use a named sandbox with `setup`, which stops between them | The script runs in the first run only, and the log of its step says so |
+| Two DAGs use one name with different `setup` | Each script runs once, and each DAG finds what both installed |
+| Two steps of one `setup` start at once | The script runs once, and the log of the other step says that it waits |
+| `setup` prints its variables, and reads a file of the working directory | No variable of the step, and no file |
+| `setup` fails, and is then repaired | The step fails before its command with the output of the script; the repaired text runs in the next run |
+| `dagu sandbox rm`, then a step with `setup` | The script runs again |
+| Two runs use a sandbox without a name with `setup` | The script runs in each |
+| `setup: ""` | `dagu validate` fails, and says to remove the key |
 | A command exits with 3 | The step fails with exit code 3 |
 | `dagu sandbox rm` of a sandbox in use | Fails, and the step goes on |
 | Dagu runs in a container | The step fails and says why, and its command left no trace |
