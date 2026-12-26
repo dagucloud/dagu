@@ -120,7 +120,7 @@ func outputRun(status ir.Status, value string, maxSize int) *Run {
 		DAG: dag,
 		Status: &ir.DAGRunStatus{
 			DAGRunID: "run1", Status: status,
-			Nodes: []*ir.Node{{Step: ir.Step{ID: "s", Name: "s"}, Status: ir.NodeSucceeded, StepOutputsValue: &stored}},
+			Nodes: []*ir.Node{{Step: dag.Steps[0], Status: ir.NodeSucceeded, StepOutputsValue: &stored}},
 		},
 	}
 }
