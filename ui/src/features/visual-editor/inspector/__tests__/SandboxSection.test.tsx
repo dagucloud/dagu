@@ -739,12 +739,12 @@ describe.skipIf(!realSchema)('Where it runs', () => {
   // as it is typed, and a text of white space only removes the key.
   it('writes a setup as it is typed, and removes a blank one', () => {
     const { text } = setup(dagOf(['run: make', 'sandbox: true']));
-    expect(screen.getByLabelText('Setup')).toHaveAttribute(
+    expect(screen.getByLabelText('Setup script')).toHaveAttribute(
       'placeholder',
       'apt-get update\napt-get install -y ripgrep'
     );
 
-    commit('Setup', 'apt-get update\napt-get install -y ripgrep\n');
+    commit('Setup script', 'apt-get update\napt-get install -y ripgrep\n');
     expect(text()).toBe(
       dagOf([
         'run: make',
@@ -754,7 +754,7 @@ describe.skipIf(!realSchema)('Where it runs', () => {
         '    apt-get install -y ripgrep',
       ])
     );
-    commit('Setup', ' \n');
+    commit('Setup script', ' \n');
     expect(text()).toBe(dagOf(['run: make', 'sandbox: true']));
   });
 

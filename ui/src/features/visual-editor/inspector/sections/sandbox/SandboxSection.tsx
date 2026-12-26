@@ -468,7 +468,7 @@ function SandboxSettings({
       </div>
       <div data-field-path={settingPath('setup')}>
         <TextField
-          label={<I18nText text="Setup" />}
+          label={<I18nText text="Setup script" />}
           value={shownText(object.setup)}
           placeholder={'apt-get update\napt-get install -y ripgrep'}
           multiline
@@ -478,7 +478,7 @@ function SandboxSettings({
           onCommit={(draft) => set('setup', draft.trim() ? draft : undefined)}
         />
         <p className="text-xs text-muted-foreground">
-          <I18nText text="Installs tools once, as root, before the first step that needs them. It sees no file of the host, so install the packages of a project in a step." />
+          <I18nText text="Installs tools as root before the first step that needs them: once in a named sandbox, and in each run in a sandbox without a name. It sees no file of the host, so install the packages of a project in a step." />
         </p>
       </div>
       <ListChoiceField
