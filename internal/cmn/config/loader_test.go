@@ -298,7 +298,6 @@ func TestLoad_Env(t *testing.T) {
 		},
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
-		Sandbox:    defaultSandbox,
 		AgentTools: defaultAgentTools(t),
 		AI:         defaultAI(),
 		Server: Server{
@@ -1277,7 +1276,6 @@ scheduler:
 		},
 		OpenCode:   OpenCodeConfig{Executable: "opencode", EnvPassthrough: []string{}},
 		Browser:    BrowserConfig{SlotsDir: userBrowserSlotsDir(t)},
-		Sandbox:    defaultSandbox,
 		AgentTools: defaultAgentTools(t),
 		AI:         defaultAI(),
 		Server: Server{
@@ -1597,35 +1595,63 @@ func TestLoad_NamespacesSwitch(t *testing.T) {
 	})
 }
 
-// defaultSandbox is the block sandbox of a file without one.
-var defaultSandbox = SandboxConfig{MaxRunning: 4, MaxMemory: 8 << 30, MaxDisk: 60 << 30, KeepUnused: 336 * time.Hour}
-
+// A setting of the block sandbox that the configuration leaves out is nil,
+// so that the UI or the built-in value gives it.
 func TestLoad_Sandbox(t *testing.T) {
 	t.Run("Defaults", func(t *testing.T) {
-		assert.Equal(t, defaultSandbox, loadFromYAML(t, "# empty").Sandbox)
+		assert.Equal(t, SandboxConfig{}, loadFromYAML(t, "# empty").Sandbox)
 	})
 
 	t.Run("Config", func(t *testing.T) {
-		cfg := loadFromYAML(t, "sandbox:\n  max_running: 2\n  max_memory: 512MiB\n  max_disk: 100GiB\n  keep_unused: 24h\n  deny_network: ['*.internal', '10.0.0.1:22']\n")
-		assert.Equal(t, SandboxConfig{MaxRunning: 2, MaxMemory: 512 << 20, MaxDisk: 100 << 30, KeepUnused: 24 * time.Hour, DenyNetwork: []string{"*.internal", "10.0.0.1:22"}}, cfg.Sandbox)
+		cfg := loadFromYAML(t, `sandbox:
+  max_memory: 512MiB
+  max_cpus: 0
+  max_disk: 100GiB
+  keep_unused: 24h
+  default_image: python:3.13
+  default_cpus: 4
+  default_memory: 1GiB
+  default_disk: 30GiB
+  deny_network: ['*.internal', '10.0.0.1:22']
+`)
+		assert.Equal(t, SandboxConfig{
+			MaxMemory: new(int64(512 << 20)), MaxCPUs: new(0), MaxDisk: new(int64(100 << 30)), KeepUnused: new(24 * time.Hour),
+			DefaultImage: new("python:3.13"), DefaultCPUs: new(4), DefaultMemory: new(int64(1 << 30)), DefaultDisk: new(int64(30 << 30)),
+			DenyNetwork: []string{"*.internal", "10.0.0.1:22"},
+		}, cfg.Sandbox)
+		assert.Equal(t, SourceKindFile, cfg.Sources[SandboxMaxMemoryKey].Kind)
+		assert.Equal(t, ValueSource{Kind: SourceKindDefault}, loadFromYAML(t, "# empty").Sources[SandboxDefaultImageKey])
 	})
 
 	t.Run("Environment", func(t *testing.T) {
 		cfg := loadWithEnv(t, "# empty", map[string]string{
-			"DAGU_SANDBOX_MAX_RUNNING":  "8",
-			"DAGU_SANDBOX_MAX_MEMORY":   "2GiB",
-			"DAGU_SANDBOX_MAX_DISK":     "10GiB",
-			"DAGU_SANDBOX_KEEP_UNUSED":  "1h30m",
-			"DAGU_SANDBOX_DENY_NETWORK": "*.internal,metadata.example",
+			"DAGU_SANDBOX_MAX_MEMORY":     "2GiB",
+			"DAGU_SANDBOX_MAX_CPUS":       "8",
+			"DAGU_SANDBOX_MAX_DISK":       "10GiB",
+			"DAGU_SANDBOX_KEEP_UNUSED":    "1h30m",
+			"DAGU_SANDBOX_DEFAULT_IMAGE":  "alpine:3.22",
+			"DAGU_SANDBOX_DEFAULT_CPUS":   "1",
+			"DAGU_SANDBOX_DEFAULT_MEMORY": "512MiB",
+			"DAGU_SANDBOX_DEFAULT_DISK":   "5GiB",
+			"DAGU_SANDBOX_DENY_NETWORK":   "*.internal,metadata.example",
 		})
-		assert.Equal(t, SandboxConfig{MaxRunning: 8, MaxMemory: 2 << 30, MaxDisk: 10 << 30, KeepUnused: 90 * time.Minute, DenyNetwork: []string{"*.internal", "metadata.example"}}, cfg.Sandbox)
+		assert.Equal(t, SandboxConfig{
+			MaxMemory: new(int64(2 << 30)), MaxCPUs: new(8), MaxDisk: new(int64(10 << 30)), KeepUnused: new(90 * time.Minute),
+			DefaultImage: new("alpine:3.22"), DefaultCPUs: new(1), DefaultMemory: new(int64(512 << 20)), DefaultDisk: new(int64(5 << 30)),
+			DenyNetwork: []string{"*.internal", "metadata.example"},
+		}, cfg.Sandbox)
+		assert.Equal(t, ValueSource{Kind: SourceKindEnv, Name: "DAGU_SANDBOX_DEFAULT_CPUS"}, cfg.Sources[SandboxDefaultCPUsKey])
 	})
 
 	for name, tc := range map[string]struct{ yaml, want string }{
 		"Size":        {"sandbox:\n  max_disk: 60GB\n", "sandbox.max_disk must be a whole number with MiB or GiB"},
 		"Destination": {"sandbox:\n  deny_network: ['bad host']\n", `sandbox.deny_network entry "bad host"`},
-		"Running":     {"sandbox:\n  max_running: 0\n", "sandbox.max_running must be at least 1, got 0"},
-		"Duration":    {"sandbox:\n  keep_unused: 2w\n", "sandbox.keep_unused must be a positive duration, such as 336h, got 2w"},
+		"Memory":      {"sandbox:\n  max_memory: 32MiB\n", "sandbox.max_memory must be at least 64MiB, got 32MiB"},
+		"MaxCPUs":     {"sandbox:\n  max_cpus: -1\n", "sandbox.max_cpus must be a whole number, or 0 for no limit, got -1"},
+		"Duration":    {"sandbox:\n  keep_unused: 2w\n", "sandbox.keep_unused must be a duration, such as 336h, or 0 for never, got 2w"},
+		"Image":       {"sandbox:\n  default_image: ' '\n", "sandbox.default_image must be a text that is not empty"},
+		"CPUs":        {"sandbox:\n  default_cpus: 0\n", "sandbox.default_cpus must be at least 1, got 0"},
+		"MinMemory":   {"sandbox:\n  default_memory: 1MiB\n", "sandbox.default_memory must be at least 64MiB, got 1MiB"},
 	} {
 		t.Run("Refuses"+name, func(t *testing.T) {
 			configFile := filepath.Join(t.TempDir(), "config.yaml")

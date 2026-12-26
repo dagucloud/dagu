@@ -59,10 +59,6 @@ const (
 	endedUnsaved = "the sandbox ended before Dagu saved them"
 )
 
-// defaultImage is the image of a sandbox that Dagu makes for a step or a
-// shell without an image (Spec 117, "Which Sandbox a Step Uses").
-var defaultImage = sandbox.DefaultImage
-
 // ownerConfig is what an owner reads on its standard input. What the
 // configuration of dagu sets comes with each lease instead, since it can
 // change while an owner runs.
@@ -84,9 +80,9 @@ type ownerConfig struct {
 	// Build is the build of dagu of the process that starts the owner,
 	// which the owner must run.
 	Build string `json:"build"`
-	// Limits are those of the process that starts the owner, until a lease
-	// brings others.
-	Limits limits `json:"limits"`
+	// Configured holds the settings of the host that the configuration of
+	// the process that starts the owner sets, until a lease brings others.
+	Configured HostSettings `json:"configured"`
 }
 
 // record is what settings.json holds: the image that made the files of the
@@ -122,21 +118,22 @@ type owner struct {
 	// cleaned is closed once the cleanup at the start ended.
 	cleaned chan struct{}
 
-	// limits are those of the latest lease, and maxRunning their
-	// MaxRunning, which the wait for a place reads outside the loop.
-	limits     limits
-	maxRunning atomic.Int64
+	// configured holds the settings of the host that the configuration of
+	// the latest lease sets, which the wait for a share reads outside the
+	// loop.
+	configured atomic.Pointer[HostSettings]
 	// programs is the stamp of the programs that the latest lease
 	// verified.
 	programs string
-	// slot is the place of the sandbox among those that run on the host,
+	// slot is the share of the sandbox among those that run on the host,
 	// which the owner holds while the sandbox starts or runs, or while a
-	// step uses or waits for it. taking cancels the wait for one, until the
-	// wait ended, and slotWait tells the steps and shells why they wait,
-	// once the wait knows.
-	slot     *held
-	taking   context.CancelFunc
-	slotWait string
+	// step uses or waits for it. taking cancels the wait for the share
+	// takingFor, until the wait ended, and slotWait tells the steps and
+	// shells why they wait, once the wait knows.
+	slot      *held
+	taking    context.CancelFunc
+	takingFor share
+	slotWait  string
 
 	// images is the image store, which the owner reads and deletes from;
 	// a pull opens it with the limits of its lease.
@@ -339,7 +336,11 @@ func newOwner(cfg ownerConfig, k kind) (*owner, error) {
 		// Its steps would wait for it to retire, and start it again.
 		return nil, fmt.Errorf("the owner runs the build %s of dagu, and the process that started it runs %s: the executable of dagu changed since that process started", build, cfg.Build)
 	}
-	images, err := image.Open(cfg.Images, cfg.Limits.MaxDisk)
+	lim, err := Host{Dir: cfg.Host, Configured: cfg.Configured}.Limits()
+	if err != nil {
+		return nil, err
+	}
+	images, err := image.Open(cfg.Images, lim.MaxDisk)
 	if err != nil {
 		return nil, err
 	}
@@ -356,14 +357,14 @@ func newOwner(cfg ownerConfig, k kind) (*owner, error) {
 		leases:   map[string]*lease{},
 		sessions: map[*session]struct{}{},
 	}
-	o.setLimits(cfg.Limits)
+	o.configured.Store(&cfg.Configured)
 	return o, nil
 }
 
-// setLimits makes lim the limits of the owner.
-func (o *owner) setLimits(lim limits) {
-	o.limits = lim
-	o.maxRunning.Store(int64(lim.MaxRunning))
+// limits returns the limits of the host, with the settings that the
+// configuration of the latest lease sets.
+func (o *owner) limits() (Limits, error) {
+	return Host{Dir: o.cfg.Host, Configured: *o.configured.Load()}.Limits()
 }
 
 // open takes the lock of the owner, which an owner that ends may still
@@ -408,7 +409,7 @@ func (o *owner) serve() error {
 	}
 	go func() {
 		defer close(o.cleaned)
-		o.cleanup(o.cfg.Limits)
+		o.cleanup()
 	}()
 	defer func() {
 		if o.task != nil {
@@ -418,7 +419,7 @@ func (o *owner) serve() error {
 			<-o.task.done
 		}
 		<-o.cleaned
-		o.cleanup(o.limits)
+		o.cleanup()
 	}()
 	go func() {
 		for {
@@ -518,7 +519,7 @@ func (o *owner) enqueue(l *lease) {
 		_ = l.conn.Close()
 		return
 	}
-	o.setLimits(l.req.Limits)
+	o.configured.Store(&l.req.Configured)
 	o.programs = l.req.Programs
 	o.queue = append(o.queue, l)
 	if text := o.waitNote(l); text != "" {
@@ -556,13 +557,23 @@ func (o *owner) advance() {
 			o.queue = o.queue[1:]
 			continue
 		}
+		lim, err := o.limitsOf(l)
+		if err != nil {
+			o.refuse(l, err)
+			continue
+		}
 		want, err := o.wanted(l)
 		if err != nil {
 			o.refuse(l, err)
 			continue
 		}
 		if o.record == nil {
-			disk, err := o.spaceFor(l)
+			// A sandbox that could never run is not made.
+			if err := lim.Admit(want.CPUs, want.Memory); err != nil {
+				o.refuse(l, err)
+				continue
+			}
+			disk, err := o.spaceFor(l, lim)
 			if err != nil {
 				o.refuse(l, err)
 				continue
@@ -590,7 +601,7 @@ func (o *owner) advance() {
 			if o.task != nil {
 				return
 			}
-			if !o.placed() {
+			if !o.placed(want) {
 				o.tellSlotWait()
 				return
 			}
@@ -624,17 +635,26 @@ func (o *owner) advance() {
 	}
 }
 
+// limitsOf returns the limits of the host, with the settings that the
+// configuration of the lease l sets.
+func (o *owner) limitsOf(l *lease) (Limits, error) {
+	return Host{Dir: o.cfg.Host, Configured: l.req.Configured}.Limits()
+}
+
 // wanted returns the settings that the lease l asks of the sandbox. A
 // sandbox keeps the image that it was made from: a lease without an image
-// takes it, and one with another image is refused. A shell takes the
+// takes it, and one with another image is refused. A size that the lease
+// leaves out is the one with which the sandbox started last, or the default
+// of the lease for a sandbox that never started. A shell takes the
 // settings with which the sandbox started last, but sandbox.deny_network of
-// the host, which binds every sandbox. Settings with more memory than
-// sandbox.max_memory are refused.
+// the host, which binds every sandbox.
 func (o *owner) wanted(l *lease) (settings, error) {
 	want := l.req.Settings
+	d := l.req.Defaults
+	sizes := settings{CPUs: d.CPUs, Memory: d.Memory, Disk: d.Disk}
 	switch {
 	case o.record == nil:
-		want.Image = cmp.Or(want.Image, defaultImage)
+		want.Image = cmp.Or(want.Image, d.Image)
 	case want.Image != "" && want.Image != o.record.Image:
 		return settings{}, o.otherImage(l, want.Image)
 	case l.req.Shell && o.record.Settings != nil:
@@ -644,11 +664,10 @@ func (o *owner) wanted(l *lease) (settings, error) {
 	default:
 		want.Image = o.record.Image
 	}
-	if want.Memory > l.req.Limits.MaxMemory {
-		return settings{}, fmt.Errorf("the sandbox asks for %s of memory, over the %s of sandbox.max_memory of this host",
-			sandbox.FormatSize(want.Memory), sandbox.FormatSize(l.req.Limits.MaxMemory))
+	if o.record != nil && o.record.Settings != nil {
+		sizes = *o.record.Settings
 	}
-	return want, nil
+	return want.withSizes(sizes), nil
 }
 
 // otherImage is the error of the lease l of the image want, which the
@@ -698,13 +717,13 @@ func restartNote(l *lease) string {
 	return fmt.Sprintf("Dagu restarts the sandbox with %s, and keeps its files.", with)
 }
 
-// spaceFor returns the space of the host under the limits of l.
-func (o *owner) spaceFor(l *lease) (space, error) {
-	images, err := image.Open(o.cfg.Images, l.req.Limits.MaxDisk)
+// spaceFor returns the space of the host under lim, the limits of l.
+func (o *owner) spaceFor(l *lease, lim Limits) (space, error) {
+	images, err := image.Open(o.cfg.Images, lim.MaxDisk)
 	if err != nil {
 		return space{}, err
 	}
-	return space{host: o.cfg.Host, images: images, limits: l.req.Limits, ns: o.cfg.Namespace}, nil
+	return space{host: o.cfg.Host, images: images, limits: lim, ns: o.cfg.Namespace}, nil
 }
 
 // begin runs work as the task t outside the loop, with a context that ends
@@ -1327,8 +1346,8 @@ func (o *owner) terminate() {
 // stopFor agrees to stop the sandbox, and with req.Delete to delete its
 // files, unless a step or a shell uses it or waits for it, also as the
 // owner ends. It stops nothing for a client that left before it heard that
-// the owner agreed: a step that waits for a place among
-// sandbox.max_running may have asked another sandbox meanwhile. Once the
+// the owner agreed: a step that waits for its share of the limits of the
+// host may have asked another sandbox meanwhile. Once the
 // owner agreed, it ends whatever the client does, and tells the client how
 // that went; a step that asks meanwhile waits, and starts another owner. A
 // stop or a deletion that comes as the owner ends joins that end, and a
@@ -1500,11 +1519,16 @@ func (o *owner) end(err error) {
 	close(o.ended)
 }
 
-// cleanup deletes what keep_unused allows no longer, and sweeps the list of
-// the folders that sandboxes shared.
-func (o *owner) cleanup(lim limits) {
-	disk := space{host: o.cfg.Host, images: o.images, limits: lim}
-	if err := withDiskLock(context.Background(), o.cfg.Host, func() error { return disk.cleanup(context.Background()) }); err != nil {
+// cleanup deletes the named sandboxes that keep_unused allows no longer,
+// and the images and builds of agent CLIs that no sandbox used for
+// cacheExpiry, and sweeps the list of the folders that sandboxes shared.
+func (o *owner) cleanup() {
+	lim, err := o.limits()
+	if err == nil {
+		disk := space{host: o.cfg.Host, images: o.images, limits: lim}
+		err = withDiskLock(context.Background(), o.cfg.Host, func() error { return disk.cleanup(context.Background()) })
+	}
+	if err != nil {
 		o.log.Printf("clean up the space of the host: %v", err)
 	}
 	if _, err := sandbox.NewFolders(o.cfg.Host).Sweep(); err != nil {

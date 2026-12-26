@@ -45,8 +45,10 @@ type ShellRequest struct {
 	Namespace Namespace
 	Name      string
 	// Image is the image of a sandbox that OpenShell makes, or empty for
-	// the default. A sandbox of another image is refused.
+	// the one of Defaults. A sandbox of another image is refused.
 	Image string
+	// Defaults are those of Request.
+	Defaults Defaults
 	// Login authenticates the pull of the image.
 	Login image.Login
 	// Log gets the lines about the sandbox: a pull, and a new sandbox.
@@ -54,17 +56,15 @@ type ShellRequest struct {
 }
 
 // OpenShell returns the named sandbox of req for a shell, which
-// Sandbox.Shell then runs. It makes a sandbox with the defaults of Spec 117
-// if there is none, and takes one that runs or is stopped with the
-// settings that it has, but sandbox.deny_network of the host: a sandbox
-// that runs with another deny list restarts once it is idle, as for a
-// step. Like a step, the shell is refused when the memory of the sandbox
-// is over sandbox.max_memory. It marks the sandbox kept before it returns,
-// which Dagu then never deletes by itself.
+// Sandbox.Shell then runs. It makes a sandbox with Defaults if there is
+// none, and takes one that runs or is stopped with the settings that it
+// has, but sandbox.deny_network of the host: a sandbox that runs with
+// another deny list restarts once it is idle, as for a step. Like a step,
+// the shell waits for the sandbox to fit within the limits of the host, and
+// is refused for a sandbox that never fits.
 func OpenShell(ctx context.Context, host Host, req ShellRequest) (*Sandbox, error) {
-	sb := ir.DefaultSandbox()
-	sb.Name, sb.Image = req.Name, req.Image
-	return open(ctx, host, Request{Namespace: req.Namespace, Sandbox: sb, Login: req.Login, Log: req.Log}, true)
+	sb := ir.Sandbox{Name: req.Name, Image: req.Image}
+	return open(ctx, host, Request{Namespace: req.Namespace, Sandbox: sb, Defaults: req.Defaults, Login: req.Login, Log: req.Log}, true)
 }
 
 // Shell returns a command of the sandbox that runs args, or the shell of

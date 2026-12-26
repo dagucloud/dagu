@@ -54,9 +54,9 @@ import (
 //	    <cli>.pending/<id>/     what the CLI writes while a person signs it
 //	                            in, until Dagu moves the credential to <cli>/
 //	running.lock                held while running/ and waiting/ change
-//	running/<key>               a place among sandbox.max_running, held by
-//	                            the owner of the sandbox whose folder it holds
-//	waiting/<turn>              held by an owner that waits for a place
+//	running/<key>               the share of a sandbox among the limits of
+//	                            the host, held by its owner
+//	waiting/<turn>              held by an owner that waits for a share
 //	disk.lock                   held while Dagu deletes a named sandbox, an
 //	                            image, a build of an agent CLI, a sign-in,
 //	                            or what trash/ holds, and from the check of
@@ -66,6 +66,8 @@ import (
 //	                            deleted
 //	shared/, shared.lock        the list of sandbox.Folders
 //	id                          the ID of this folder, which Host.ID makes
+//	host-settings.json          the settings of the host that a person
+//	                            set, which Host.SetSettings writes
 //
 // The folder of a sandbox:
 //
@@ -107,11 +109,12 @@ const (
 	sizeFile      = "size"
 	sandboxDir    = "sandbox"
 
-	runningLockFile = "running.lock"
-	runningDir      = "running"
-	waitingDir      = "waiting"
-	diskLockFile    = "disk.lock"
-	idFile          = "id"
+	runningLockFile  = "running.lock"
+	runningDir       = "running"
+	waitingDir       = "waiting"
+	diskLockFile     = "disk.lock"
+	idFile           = "id"
+	hostSettingsFile = "host-settings.json"
 
 	dirMode  = 0o700
 	fileMode = 0o600

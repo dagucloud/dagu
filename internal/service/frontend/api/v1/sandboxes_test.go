@@ -45,6 +45,7 @@ import (
 type fakeSandboxHost struct {
 	sandboxes []owner.Info
 	slow      *heldEnding
+	limits    owner.Limits
 
 	mu sync.Mutex
 	// actions has "stop namespace/name", "delete namespace/name", or "sign
@@ -55,13 +56,15 @@ type fakeSandboxHost struct {
 }
 
 func newFakeSandboxHost(sandboxes ...owner.Info) *fakeSandboxHost {
-	return &fakeSandboxHost{sandboxes: sandboxes, slow: newHeldEnding()}
+	return &fakeSandboxHost{sandboxes: sandboxes, slow: newHeldEnding(), limits: owner.Limits{MaxMemory: 8 << 30}}
 }
 
 // serverHostID is the ID of the folder of the sandboxes of the server.
 const serverHostID = "host-of-the-server"
 
 func (h *fakeSandboxHost) ID() (string, error) { return serverHostID, nil }
+
+func (h *fakeSandboxHost) Limits() (owner.Limits, error) { return h.limits, nil }
 
 func (h *fakeSandboxHost) List(context.Context) ([]owner.Info, error) {
 	return slices.Clone(h.sandboxes), nil

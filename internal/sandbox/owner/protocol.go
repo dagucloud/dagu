@@ -4,12 +4,12 @@
 package owner
 
 import (
+	"cmp"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"slices"
-	"time"
 
 	"github.com/opencontainers/go-digest"
 
@@ -48,8 +48,11 @@ type leaseRequest struct {
 	Programs string      `json:"programs"`
 	Settings settings    `json:"settings"`
 	Login    image.Login `json:"login"`
-	// Limits are those of the configuration of the dagu that asks.
-	Limits limits `json:"limits"`
+	// Configured holds the settings of the host that the configuration of
+	// the dagu that asks sets.
+	Configured HostSettings `json:"configured"`
+	// Defaults are those of Request.
+	Defaults Defaults `json:"defaults"`
 	// Namespaces tells that namespaces are on, so that a command that an
 	// error names names the namespace of the sandbox.
 	Namespaces bool `json:"namespaces,omitempty"`
@@ -61,17 +64,6 @@ type leaseRequest struct {
 	Shell bool `json:"shell,omitempty"`
 }
 
-// limits are the keys of the configuration that bound the sandboxes of a
-// host (Spec 117, "Configuration"). They come with each lease, since the
-// configuration can change while an owner runs.
-type limits struct {
-	MaxRunning int   `json:"maxRunning"`
-	MaxMemory  int64 `json:"maxMemory"`
-	// MaxDisk also bounds a pull of an image.
-	MaxDisk    int64         `json:"maxDisk"`
-	KeepUnused time.Duration `json:"keepUnused"`
-}
-
 // sessionRequest asks to run a command in the sandbox of a lease, which
 // has the access to the host of Access.
 type sessionRequest struct {
@@ -81,7 +73,7 @@ type sessionRequest struct {
 
 // stopRequest asks to stop the sandbox, and with Delete to delete its
 // files, unless it is in use: for a person, or for a step of another
-// sandbox that needs its place among sandbox.max_running.
+// sandbox that needs its share of the limits of the host.
 type stopRequest struct {
 	Delete bool `json:"delete,omitempty"`
 }
@@ -129,7 +121,8 @@ type ready struct {
 }
 
 // settings are what a sandbox is made or restarted with. A sandbox keeps
-// the image of its Image from when it was made.
+// the image of its Image from when it was made. A lease leaves a size out
+// with 0.
 type settings struct {
 	Image string `json:"image"`
 	// Network is the key network, sorted, or nil for the Internet.
@@ -139,6 +132,14 @@ type settings struct {
 	CPUs   int      `json:"cpus"`
 	Memory int64    `json:"memory"`
 	Disk   int64    `json:"disk"`
+}
+
+// withSizes returns s with the sizes of from where s leaves them out.
+func (s settings) withSizes(from settings) settings {
+	s.CPUs = cmp.Or(s.CPUs, from.CPUs)
+	s.Memory = cmp.Or(s.Memory, from.Memory)
+	s.Disk = cmp.Or(s.Disk, from.Disk)
+	return s
 }
 
 func (s settings) equal(o settings) bool {

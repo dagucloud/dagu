@@ -44,6 +44,8 @@ func (h sandboxHost) Check(context.Context) error { return owner.Check(h.host) }
 
 func (sandboxHost) Unsupported() error { return owner.Unsupported() }
 
+func (h sandboxHost) Limits() (owner.Limits, error) { return h.host.Limits() }
+
 func (h sandboxHost) SignIns(_ context.Context, ns owner.Namespace) ([]owner.SignIn, error) {
 	return owner.SignIns(h.host, ns)
 }

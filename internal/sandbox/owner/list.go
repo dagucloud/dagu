@@ -43,6 +43,11 @@ type Info struct {
 	// the digest of that image.
 	Image  string
 	Digest digest.Digest
+	// CPUs, Memory, and Disk are the sizes with which the sandbox started
+	// last, memory and disk in bytes, or 0 before its first start.
+	CPUs   int
+	Memory int64
+	Disk   int64
 	// Size is the size of the sandbox in bytes as Dagu measured it last, or
 	// 0 before the first measure.
 	Size int64
@@ -136,6 +141,9 @@ func readInfo(dir string) (Info, error) {
 		return Info{}, fmt.Errorf("read %s: %w", settingsFile, err)
 	}
 	info := Info{Namespace: Namespace{Name: r.Namespace, Remote: r.RemoteNamespace}, State: StateStopped, Image: r.Image, Digest: r.Digest}
+	if r.Settings != nil {
+		info.CPUs, info.Memory, info.Disk = r.Settings.CPUs, r.Settings.Memory, r.Settings.Disk
+	}
 	if info.Kept, err = present(filepath.Join(dir, keptFile)); err != nil {
 		return Info{}, err
 	}

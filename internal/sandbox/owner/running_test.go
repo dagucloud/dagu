@@ -8,6 +8,7 @@ package owner
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -28,12 +29,23 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/sandbox/wire"
 )
 
-// testLimits are the limits of the hosts of these tests.
-var testLimits = limits{MaxRunning: 1, MaxMemory: 1 << 30, MaxDisk: 1 << 30, KeepUnused: time.Hour}
+// testLimits are the limits of the hosts of these tests, which have room
+// for one sandbox of testSettings.
+var testLimits = Limits{MaxMemory: 1 << 30, MaxDisk: 1 << 30, KeepUnused: time.Hour}
 
-// A step that needs a sandbox while sandbox.max_running run waits, and its
-// log says why. Once a sandbox is idle, Dagu stops it, and the step runs.
-func TestMaxRunning(t *testing.T) {
+// testDefaults are the defaults of the hosts of these tests.
+var testDefaults = Defaults{Image: "test", CPUs: 1, Memory: 1 << 30, Disk: 1 << 30}
+
+// configured returns the settings of a host that the configuration sets to
+// lim.
+func configured(lim Limits) HostSettings {
+	return HostSettings{MaxMemory: &lim.MaxMemory, MaxCPUs: &lim.MaxCPUs, MaxDisk: &lim.MaxDisk, KeepUnused: &lim.KeepUnused}
+}
+
+// A step whose sandbox does not fit beside those that run waits, and its
+// log says why. Once the other sandbox is idle, Dagu stops it, and the step
+// runs.
+func TestWaitForShare(t *testing.T) {
 	host := tempDir(t)
 	digest := addImage(t, host, "a")
 	// Both sandboxes are whole before an owner starts: the cleanup at its
@@ -51,7 +63,8 @@ func TestMaxRunning(t *testing.T) {
 		leased <- conn
 	}()
 	require.Eventually(t, func() bool {
-		return bytes.Contains(logB.Bytes(), []byte("sandbox.max_running is 1, and no place among the sandboxes that run on this host is free. The step waits in turn until one of them is idle, and Dagu stops that one."))
+		return bytes.Contains(logB.Bytes(), []byte("The sandbox needs 1GiB of memory, and the sandboxes that run on this host hold 1GiB of the 1GiB of sandbox.max_memory. "+
+			"The step waits in turn until the sandbox fits, as Dagu stops idle sandboxes for it."))
 	}, 5*time.Second, 10*time.Millisecond)
 	select {
 	case <-leased:
@@ -74,86 +87,123 @@ func TestMaxRunning(t *testing.T) {
 	assert.True(t, a.kind.(*fakeKind).stopped(), "the idle sandbox was saved and stopped")
 }
 
-// The owners that wait for a place take the places that come free in the
-// order in which they came, and an owner that ended, as one killed, holds
-// none.
+// The owners that wait for a share take it in the order in which they came:
+// a small sandbox that would fit does not pass a large one that waits before
+// it. An owner that ended, as one killed, holds no share, and a wait that is
+// canceled leaves no turn.
 func TestTakeSlot(t *testing.T) {
 	host := tempDir(t)
 	running := filepath.Join(host, runningDir)
 	require.NoError(t, os.MkdirAll(running, dirMode))
 	// The file of an owner that was killed, whose lock nobody holds.
-	require.NoError(t, os.WriteFile(filepath.Join(running, key("killed")), []byte("killed"), fileMode))
+	killed, err := json.Marshal(share{Dir: "killed", Memory: 2 << 30})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(running, key("killed")), killed, fileMode))
 	ctx := t.Context()
-	a, err := takeSlot(ctx, host, "a", one, nil)
+	limits := fixedLimits(Limits{MaxMemory: 2 << 30})
+	a, err := takeSlot(ctx, host, gib("a", 1), limits, nil)
+	require.NoError(t, err)
+	b, err := takeSlot(ctx, host, gib("b", 1), limits, nil)
 	require.NoError(t, err)
 
-	// A wait canceled after it took a turn returns the cancel alone, which
-	// the owner does not report.
 	canceled, cancel := context.WithCancel(ctx)
-	_, err = takeSlot(canceled, host, "b", one, func(int) { cancel() })
+	_, err = takeSlot(canceled, host, gib("canceled", 1), limits, func(string) { cancel() })
 	require.Equal(t, context.Canceled, err)
 
-	took := map[string]chan *held{"c": make(chan *held, 1), "d": make(chan *held, 1)}
-	waits := make(chan struct{}, 2)
-	wait := func(dir string) {
+	took := map[string]chan *held{"large": make(chan *held, 1), "small": make(chan *held, 1)}
+	waits := make(chan string, 2)
+	wait := func(need share) {
 		go func() {
-			slot, err := takeSlot(ctx, host, dir, one, func(int) { waits <- struct{}{} })
+			slot, err := takeSlot(ctx, host, need, limits, func(text string) { waits <- text })
 			assert.NoError(t, err)
-			took[dir] <- slot
+			took[need.Dir] <- slot
 		}()
-		receive(t, waits)
 	}
-	wait("c")
-	wait("d")
+	wait(gib("large", 2))
+	assert.Equal(t, "The sandbox needs 2GiB of memory, and the sandboxes that run on this host hold 2GiB of the 2GiB of sandbox.max_memory.", receive(t, waits))
+	wait(gib("small", 1))
+	assert.Equal(t, "The sandbox needs 1GiB of memory, and the sandboxes that run on this host hold 2GiB of the 2GiB of sandbox.max_memory. "+
+		"Another sandbox waits for its share before it.", receive(t, waits))
 
 	require.NoError(t, a.release())
-	c := receive(t, took["c"])
 	select {
-	case <-took["d"]:
-		t.Fatal("a later owner took the place")
+	case <-took["small"]:
+		t.Fatal("a later owner took the share")
+	case <-took["large"]:
+		t.Fatal("a share that does not fit was taken")
 	case <-time.After(3 * slotPoll):
 	}
-	require.NoError(t, c.release())
-	require.NoError(t, receive(t, took["d"]).release())
+	require.NoError(t, b.release())
+	large := receive(t, took["large"])
+	require.NoError(t, large.release())
+	require.NoError(t, receive(t, took["small"]).release())
 	entries, err := os.ReadDir(filepath.Join(host, waitingDir))
 	require.NoError(t, err)
 	assert.Empty(t, entries)
 }
 
-// A wait for a place reads sandbox.max_running at each look: once it is
-// larger, the wait takes a place while the other sandbox still runs.
-func TestSlotLimitRises(t *testing.T) {
+// A wait for a share reads the limits at each look: once they are larger,
+// it takes its share while the other sandbox still runs, and once the share
+// alone is over them, it fails with the limit and its key.
+func TestSlotLimitChanges(t *testing.T) {
 	host := tempDir(t)
-	a, err := takeSlot(t.Context(), host, "a", one, nil)
+	var maxMemory atomic.Int64
+	maxMemory.Store(2 << 30)
+	limits := func() (Limits, error) { return Limits{MaxMemory: maxMemory.Load()}, nil }
+	a, err := takeSlot(t.Context(), host, gib("a", 1), limits, nil)
 	require.NoError(t, err)
 	defer func() { _ = a.release() }()
-	var limit atomic.Int64
-	limit.Store(1)
-	waits, took := make(chan int, 1), make(chan *held, 1)
-	go func() {
-		slot, err := takeSlot(t.Context(), host, "b", func() int { return int(limit.Load()) }, func(n int) { waits <- n })
-		assert.NoError(t, err)
-		took <- slot
-	}()
-	require.Equal(t, 1, receive(t, waits))
-	limit.Store(2)
-	require.NoError(t, receive(t, took).release())
+	type taken struct {
+		slot *held
+		err  error
+	}
+	wait := func(need share) <-chan taken {
+		waits, done := make(chan string, 1), make(chan taken, 1)
+		go func() {
+			slot, err := takeSlot(t.Context(), host, need, limits, func(text string) { waits <- text })
+			done <- taken{slot, err}
+		}()
+		receive(t, waits)
+		return done
+	}
+
+	rises := wait(gib("rises", 2))
+	maxMemory.Store(3 << 30)
+	took := receive(t, rises)
+	require.NoError(t, took.err)
+	defer func() { _ = took.slot.release() }()
+
+	falls := wait(gib("falls", 2))
+	maxMemory.Store(1 << 30)
+	require.EqualError(t, receive(t, falls).err, "the sandbox asks for 2GiB of memory, over the 1GiB of sandbox.max_memory of this host")
 }
 
-// one is a limit of one sandbox that runs.
-func one() int { return 1 }
+// fixedLimits returns a function that returns lim.
+func fixedLimits(lim Limits) func() (Limits, error) {
+	return func() (Limits, error) { return lim, nil }
+}
+
+// gib returns the share of the sandbox in dir with n GiB of memory.
+func gib(dir string, n int64) share {
+	return share{Dir: dir, CPUs: 1, Memory: n << 30}
+}
 
 // The owner whose turn is first asks the sandbox that a step used the
-// longest ago to stop first, and then the next.
+// longest ago to stop first, and then the next, until the share fits beside
+// those that do not stop. A sandbox in use refuses.
 func TestStopIdlest(t *testing.T) {
 	host := tempDir(t)
 	var mu sync.Mutex
 	var asked []string
-	used := map[string]time.Time{}
-	for i, name := range []string{"new", "old"} {
+	var running []share
+	for i, name := range []string{"newest", "new", "old"} {
 		dir := filepath.Join(host, name)
 		require.NoError(t, os.MkdirAll(dir, dirMode))
-		used[dir] = time.Now().Add(-time.Duration(i) * time.Hour)
+		used := filepath.Join(dir, usedFile)
+		require.NoError(t, os.WriteFile(used, nil, fileMode))
+		at := time.Now().Add(-time.Duration(i) * time.Hour)
+		require.NoError(t, os.Chtimes(used, at, at))
+		running = append(running, gib(dir, 1))
 		listener, err := sandbox.ListenUnix(dir, socketFile)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = listener.Close() })
@@ -178,7 +228,9 @@ func TestStopIdlest(t *testing.T) {
 		}()
 	}
 
-	assert.Equal(t, filepath.Join(host, "new"), stopIdlest(used))
+	stopping := map[string]bool{}
+	stopIdlest(running, gib("need", 1), Limits{MaxMemory: 3 << 30}, stopping)
+	assert.Equal(t, map[string]bool{filepath.Join(host, "new"): true}, stopping)
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, []string{"old", "new"}, asked)
@@ -237,9 +289,9 @@ func serveTestOwner(t *testing.T, host, name string, d digest.Digest) *owner {
 // serveOwner starts the owner of the sandbox in dir of host, of the default
 // namespace, with the limits lim until a lease brings others, and the kind
 // k.
-func serveOwner(t *testing.T, host, dir string, lim limits, k kind) *owner {
+func serveOwner(t *testing.T, host, dir string, lim Limits, k kind) *owner {
 	t.Helper()
-	return serveConfig(t, ownerConfig{Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Images: filepath.Join(host, imagesDir), Build: "test", Limits: lim}, k)
+	return serveConfig(t, ownerConfig{Dir: dir, Host: host, Namespace: Namespace{Name: "default"}, Images: filepath.Join(host, imagesDir), Build: "test", Configured: configured(lim)}, k)
 }
 
 // serveConfig starts the owner of cfg with the kind k.
@@ -267,12 +319,12 @@ func serveConfig(t *testing.T, cfg ownerConfig, k kind) *owner {
 
 // askTestLease asks the owner in dir for a lease with set and lim, and
 // returns its connection once granted.
-func askTestLease(dir string, set settings, lim limits, log io.Writer) (net.Conn, error) {
+func askTestLease(dir string, set settings, lim Limits, log io.Writer) (net.Conn, error) {
 	conn, err := dial(dir)
 	if err != nil {
 		return nil, err
 	}
-	ask := request{Lease: &leaseRequest{Build: "test", Settings: set, Limits: lim}}
+	ask := request{Lease: &leaseRequest{Build: "test", Settings: set, Configured: configured(lim), Defaults: testDefaults}}
 	box, err := askLease(context.Background(), conn, ask, log, nil)
 	if err != nil {
 		return nil, err

@@ -62,6 +62,9 @@ type ServerSandboxHost interface {
 	// Unsupported returns an error when Dagu never starts a sandbox on this
 	// host, whatever the host adds, and nil otherwise.
 	Unsupported() error
+	// Limits returns the limits that bound the sandboxes of the host
+	// together.
+	Limits() (owner.Limits, error)
 }
 
 // sandboxesPath is the first segment of the paths of the sandbox endpoints.

@@ -19,7 +19,6 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/namespace"
-	"github.com/dagucloud/dagu/v2/internal/sandbox"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/clicache"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/guest"
 	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
@@ -215,9 +214,13 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 	if !ok || c.Sandbox == nil || c.Sandbox.SignIn == nil {
 		return nil, fmt.Errorf("%w: %q", owner.ErrNoSignIn, req.CLI)
 	}
-	sb := ir.DefaultSandbox()
-	sb.Image = sandbox.DefaultImage
-	login, err := loginFor(ctx, sb.Image)
+	// The CLI runs in the built-in image, whose C library Dagu knows,
+	// whatever the defaults of the host are.
+	defaults, err := host.BuiltInDefaults()
+	if err != nil {
+		return nil, err
+	}
+	login, err := loginFor(ctx, defaults.Image)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +244,7 @@ func OpenSignIn(ctx context.Context, host owner.Host, req SignInRequest) (_ *Sig
 		Namespace: req.Namespace,
 		Run:       s.run,
 		Attempt:   s.attempt,
-		Sandbox:   sb,
+		Defaults:  defaults,
 		Login:     login,
 		Log:       req.Log,
 	})

@@ -2862,12 +2862,6 @@ func (l *ConfigLoader) setViperDefaultValues(paths Paths) {
 	// Browser steps
 	l.v.SetDefault("browser.sandbox", true)
 
-	// Sandboxed steps
-	l.v.SetDefault("sandbox.max_running", defaultSandboxMaxRunning)
-	l.v.SetDefault("sandbox.max_memory", defaultSandboxMaxMemory)
-	l.v.SetDefault("sandbox.max_disk", defaultSandboxMaxDisk)
-	l.v.SetDefault("sandbox.keep_unused", defaultSandboxKeepUnused)
-
 	// Scheduler
 	l.v.SetDefault("scheduler.lock_stale_threshold", "30s")
 	l.v.SetDefault("scheduler.lock_retry_interval", "5s")
@@ -2975,10 +2969,14 @@ var envBindings = []envBinding{
 	{key: "browser.guard_client_certificates", env: "BROWSER_GUARD_CLIENT_CERTIFICATES"},
 	{key: "browser.write_gate", env: "BROWSER_WRITE_GATE"},
 	{key: "browser.write_policy", env: "BROWSER_WRITE_POLICY", isPath: true},
-	{key: "sandbox.max_running", env: "SANDBOX_MAX_RUNNING"},
 	{key: "sandbox.max_memory", env: "SANDBOX_MAX_MEMORY"},
+	{key: "sandbox.max_cpus", env: "SANDBOX_MAX_CPUS"},
 	{key: "sandbox.max_disk", env: "SANDBOX_MAX_DISK"},
 	{key: "sandbox.keep_unused", env: "SANDBOX_KEEP_UNUSED"},
+	{key: "sandbox.default_image", env: "SANDBOX_DEFAULT_IMAGE"},
+	{key: "sandbox.default_cpus", env: "SANDBOX_DEFAULT_CPUS"},
+	{key: "sandbox.default_memory", env: "SANDBOX_DEFAULT_MEMORY"},
+	{key: "sandbox.default_disk", env: "SANDBOX_DEFAULT_DISK"},
 	{key: "sandbox.deny_network", env: "SANDBOX_DENY_NETWORK"},
 
 	// Secrets

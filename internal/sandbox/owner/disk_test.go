@@ -27,13 +27,13 @@ import (
 const mib = 1 << 20
 
 // Dagu deletes a named sandbox that no step used for keep_unused, then an
-// image that no sandbox needs and none used for that long, and a build of
+// image that no sandbox needs and none used for cacheExpiry, and a build of
 // an agent CLI that none used for that long. It keeps a sandbox in which a
 // person opened a shell, one that is in use, every image that a sandbox
 // needs, also one of a run, and a build that a step or a shell holds.
 func TestCleanupExpires(t *testing.T) {
 	host := tempDir(t)
-	old := time.Now().Add(-2 * time.Hour)
+	old := time.Now().Add(-cacheExpiry - time.Hour)
 	imgOld, imgKept, imgRun, imgNew := addImage(t, host, "old"), addImage(t, host, "kept"), addImage(t, host, "run"), addImage(t, host, "new")
 	for _, d := range []digest.Digest{imgOld, imgKept, imgRun} {
 		ageImage(t, host, d, old)
@@ -205,8 +205,9 @@ func TestFetchCLI(t *testing.T) {
 	host := tempDir(t)
 	addBuild(t, host, "old", time.Now().Add(-time.Minute))
 	img := addImage(t, host, "a")
-	h := Host{Dir: host, MaxRunning: 1, MaxMemory: 1 << 30, KeepUnused: time.Hour}
-	h.MaxDisk = imageSizes(t, testSpace(t, host, testLimits).images)[img] + 1
+	lim := testLimits
+	lim.MaxDisk = imageSizes(t, testSpace(t, host, testLimits).images)[img] + 1
+	h := Host{Dir: host, Configured: configured(lim)}
 
 	b := agentcli.Build{URL: "http://localhost/agent", SHA256: digest.FromString("new").Encoded()}
 	_, err := FetchCLI(context.Background(), h, Namespace{Name: "default"}, "agent", "1.0", b, io.Discard)
@@ -222,7 +223,9 @@ func TestPrefetchCLI(t *testing.T) {
 	old := addBuild(t, host, "old", time.Now().Add(-time.Minute))
 	img, unused := addImage(t, host, "a"), addImage(t, host, "unused")
 	stopped := addBox(t, host, "stopped", img, mib, time.Now())
-	h := Host{Dir: host, MaxRunning: 1, MaxMemory: 1 << 30, MaxDisk: mib, KeepUnused: time.Hour}
+	lim := testLimits
+	lim.MaxDisk = mib
+	h := Host{Dir: host, Configured: configured(lim)}
 
 	b := agentcli.Build{URL: "http://localhost/agent", SHA256: digest.FromString("new").Encoded()}
 	require.ErrorIs(t, PrefetchCLI(context.Background(), h, "agent", "1.0", b, io.Discard), errNoRoom)
@@ -281,7 +284,7 @@ func imageSettings(d digest.Digest) settings {
 }
 
 // testSpace returns the space of host with lim.
-func testSpace(t *testing.T, host string, lim limits) space {
+func testSpace(t *testing.T, host string, lim Limits) space {
 	t.Helper()
 	images, err := image.Open(filepath.Join(host, imagesDir), lim.MaxDisk)
 	require.NoError(t, err)

@@ -6,6 +6,7 @@ package owner
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -46,27 +47,13 @@ type Host struct {
 	Dir string
 	// DenyNetwork holds the entries of sandbox.deny_network.
 	DenyNetwork []string
-	// MaxRunning is sandbox.max_running: the most sandboxes that run at
-	// once on the host.
-	MaxRunning int
-	// MaxMemory is sandbox.max_memory, in bytes. A sandbox with more memory
-	// is refused, for a step and for a shell.
-	MaxMemory int64
-	// MaxDisk is sandbox.max_disk, in bytes: the space of the images,
-	// builds of agent CLIs, and sandboxes of the host together.
-	MaxDisk int64
-	// KeepUnused is sandbox.keep_unused: how long a named sandbox that no
-	// step used, or an image or a build of an agent CLI that no sandbox
-	// used, is kept.
-	KeepUnused time.Duration
+	// Configured holds the settings of the host that the configuration of
+	// this process sets, which come before those that a person sets with
+	// SetSettings.
+	Configured HostSettings
 	// Namespaces tells that namespaces are on. A command that an error
 	// names then names the namespace of the sandbox.
 	Namespaces bool
-}
-
-// limits returns the limits of h, which its owners apply.
-func (h Host) limits() limits {
-	return limits{MaxRunning: h.MaxRunning, MaxMemory: h.MaxMemory, MaxDisk: h.MaxDisk, KeepUnused: h.KeepUnused}
 }
 
 // Namespace is the namespace of a sandbox. A named sandbox belongs to the
@@ -102,10 +89,15 @@ type Request struct {
 	Attempt string
 	// Use is the step, which List shows while it uses the sandbox.
 	Use Use
-	// Sandbox is the sandbox of the step, with its values resolved. Without
-	// Image, the step takes the image of a named sandbox that exists, and a
-	// sandbox that Dagu makes has the default image.
+	// Sandbox is the sandbox of the step, with its values resolved. A key
+	// that it leaves out of a named sandbox is the one that the sandbox
+	// has, and of a sandbox that Dagu makes, or one without a name, the
+	// one of Defaults.
 	Sandbox ir.Sandbox
+	// Defaults are the defaults of the host, as Host.Defaults returns them
+	// once for the step, so that its login is the one of the image that
+	// Dagu pulls.
+	Defaults Defaults
 	// Login authenticates the pull of the image.
 	Login image.Login
 	// Log gets the lines that the log of the step shows about the sandbox:
@@ -144,10 +136,11 @@ type Sandbox struct {
 
 // Open returns the sandbox of a step once it runs with the settings of the
 // step and the host. It starts the owner of the sandbox if none runs. A
-// step that asks for other settings than the sandbox has waits until the
-// sandbox is idle, and later steps with its current settings wait behind
-// it. A step of another build of dagu than the owner's waits until the
-// sandbox is idle too, and then for the owner to end.
+// step that asks for other
+// settings than the sandbox has waits until the sandbox is idle, and later
+// steps with its current settings wait behind it. A step of another build
+// of dagu than the owner's waits until the sandbox is idle too, and then
+// for the owner to end.
 func Open(ctx context.Context, host Host, req Request) (*Sandbox, error) {
 	return open(ctx, host, req, false)
 }
@@ -157,6 +150,15 @@ func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, er
 	k, err := newKind(host.Dir)
 	if err != nil {
 		return nil, err
+	}
+	if req.Sandbox.Name == "" {
+		// Steps of a run share a sandbox without a name when their
+		// descriptions are equal once the defaults are filled in.
+		d := req.Defaults
+		req.Sandbox.Image = cmp.Or(req.Sandbox.Image, d.Image)
+		req.Sandbox.CPUs = cmp.Or(req.Sandbox.CPUs, d.CPUs)
+		req.Sandbox.Memory = cmp.Or(req.Sandbox.Memory, d.Memory)
+		req.Sandbox.Disk = cmp.Or(req.Sandbox.Disk, d.Disk)
 	}
 	set, err := settingsOf(req.Sandbox, host)
 	if err != nil {
@@ -180,13 +182,14 @@ func open(ctx context.Context, host Host, req Request, shell bool) (*Sandbox, er
 		return nil, fmt.Errorf("identify the build of dagu: %w", err)
 	}
 	cfg.Build = build
-	cfg.Limits = host.limits()
+	cfg.Configured = host.Configured
 	ask := request{Lease: &leaseRequest{
 		Build:      build,
 		Programs:   programs,
 		Settings:   set,
 		Login:      req.Login,
-		Limits:     cfg.Limits,
+		Configured: host.Configured,
+		Defaults:   req.Defaults,
 		Namespaces: host.Namespaces,
 		Use:        req.Use,
 		Shell:      shell,
@@ -438,10 +441,10 @@ func Unsupported() error {
 // settingsOf returns the settings of sb, and checks them.
 func settingsOf(sb ir.Sandbox, host Host) (settings, error) {
 	switch {
-	case sb.CPUs < 1 || sb.Memory < 1 || sb.Disk < 1:
-		return settings{}, fmt.Errorf("the sandbox needs CPUs, memory, and disk, got %d, %d, and %d", sb.CPUs, sb.Memory, sb.Disk)
-	case host.Dir == "" || host.MaxRunning < 1 || host.MaxMemory < 1 || host.MaxDisk < 1 || host.KeepUnused <= 0:
-		return settings{}, errors.New("the host has no folder or no limits for sandboxes")
+	case sb.CPUs < 0 || sb.Memory < 0 || sb.Disk < 0:
+		return settings{}, fmt.Errorf("the sandbox has negative CPUs, memory, or disk: %d, %d, and %d", sb.CPUs, sb.Memory, sb.Disk)
+	case host.Dir == "":
+		return settings{}, errors.New("the host has no folder for sandboxes")
 	}
 	if _, err := networkOf(sb.Network, host.DenyNetwork); err != nil {
 		return settings{}, err

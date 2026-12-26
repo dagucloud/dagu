@@ -16,6 +16,7 @@ import (
 	"github.com/dagucloud/dagu/v2/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/dispatch"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	"github.com/dagucloud/dagu/v2/internal/service/coordinator"
 	localapi "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/spec"
@@ -159,40 +160,38 @@ func TestNewStepSandboxes_Workers(t *testing.T) {
 	}
 }
 
-// On the host of the server, a new step gets no sandbox whose memory is over
-// sandbox.max_memory, which the host refuses: neither the default 4GiB nor
-// the memory of a sandbox that the DAG describes. A worker does not report its
-// limit, so a run on workers gets one whatever the limit of the server.
-func TestNewStepSandboxes_MaxMemory(t *testing.T) {
+// On the host of the server, a new step gets no sandbox that the limits of
+// the host never fit: a sandbox that the DAG describes with more memory or
+// CPUs. A size left out takes a default within the limits, so the sandbox
+// named after the DAG fits whatever they are. A worker does not report its
+// limits, so a run on workers gets one whatever the limits of the server.
+func TestNewStepSandboxes_Limits(t *testing.T) {
 	t.Parallel()
-	ready := readyHost{fakeSandboxHost: newFakeSandboxHost()}
-	const described = "steps:\n  - name: build\n    run: make\n    sandbox: { name: daily-report, memory: 8GiB }\n"
+	const described = "steps:\n  - name: build\n    run: make\n    sandbox: { name: daily-report, memory: 8GiB, cpus: 4 }\n"
 	for _, tc := range []struct {
-		name      string
-		maxMemory int64
-		spec      string
-		want      map[string]api.NewStepSandbox
+		name   string
+		limits owner.Limits
+		spec   string
+		want   map[string]api.NewStepSandbox
 	}{
-		{"default memory over the limit", 2 << 30, hostDAG, nil},
-		{"default memory at the limit", 4 << 30, hostDAG, namedAfterDAG},
-		{"described memory over the limit", 4 << 30, described, nil},
-		{"described memory at the limit", 8 << 30, described, map[string]api.NewStepSandbox{"harness.run": "daily-report"}},
+		{"sizes left out", owner.Limits{MaxMemory: 512 << 20, MaxCPUs: 1}, hostDAG, namedAfterDAG},
+		{"described memory over the limit", owner.Limits{MaxMemory: 4 << 30}, described, nil},
+		{"described CPUs over the limit", owner.Limits{MaxMemory: 8 << 30, MaxCPUs: 2}, described, nil},
+		{"described sizes at the limits", owner.Limits{MaxMemory: 8 << 30, MaxCPUs: 4}, described, namedAfterDAG},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			apiImpl := newStepSandboxAPI(t, ready, func(cfg *config.Config) {
-				cfg.DefaultExecMode = config.ExecutionModeLocal
-				cfg.Sandbox.MaxMemory = tc.maxMemory
-			}, false)
+			host := readyHost{fakeSandboxHost: newFakeSandboxHost()}
+			host.limits = tc.limits
+			apiImpl := newStepSandboxAPI(t, host, inMode(config.ExecutionModeLocal), false)
 			assert.Equal(t, tc.want, newStepSandboxes(t, apiImpl, tc.spec))
 		})
 	}
 	t.Run("run on workers", func(t *testing.T) {
 		t.Parallel()
-		apiImpl := newStepSandboxAPI(t, ready, func(cfg *config.Config) {
-			cfg.DefaultExecMode = config.ExecutionModeDistributed
-			cfg.Sandbox.MaxMemory = 2 << 30
-		}, true, worker("w1", nil, true))
-		assert.Equal(t, namedAfterDAG, newStepSandboxes(t, apiImpl, hostDAG))
+		host := readyHost{fakeSandboxHost: newFakeSandboxHost()}
+		host.limits = owner.Limits{MaxMemory: 2 << 30}
+		apiImpl := newStepSandboxAPI(t, host, inMode(config.ExecutionModeDistributed), true, worker("w1", nil, true))
+		assert.Equal(t, namedAfterDAG, newStepSandboxes(t, apiImpl, described))
 	})
 }

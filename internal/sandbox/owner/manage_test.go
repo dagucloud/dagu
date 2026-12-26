@@ -111,7 +111,7 @@ func TestShell(t *testing.T) {
 	requireHost(t)
 	ctx := context.Background()
 	var log syncBuffer
-	sb, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell", Log: &log})
+	sb, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Defaults: defaults, Name: "shell", Log: &log})
 	require.NoError(t, err)
 	assert.Contains(t, log.String(), "makes the sandbox from "+alpine)
 	assert.FileExists(t, filepath.Join(namedDir("shell"), "kept"))
@@ -144,21 +144,21 @@ func TestShell(t *testing.T) {
 	assert.Equal(t, "/bin/ash\n", out.String())
 	require.NoError(t, sb.Close())
 
-	// The disk of a sandbox on a Mac does not shrink, so the step keeps the
-	// disk of the shell.
+	// The disk of a sandbox on a Mac does not shrink, so the step leaves its
+	// disk out and keeps the one of the shell.
 	step := named("shell")
-	step.Sandbox.CPUs, step.Sandbox.Disk = 1, ir.DefaultSandbox().Disk
+	step.Sandbox.CPUs, step.Sandbox.Disk = 1, 0
 	step.Log = &log
 	stepSandbox := open(t, step)
 	defer func() { _ = stepSandbox.Close() }()
 	log.Reset()
-	sb, err = owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell", Log: &log})
+	sb, err = owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Defaults: defaults, Name: "shell", Log: &log})
 	require.NoError(t, err)
 	defer func() { _ = sb.Close() }()
 	assert.Empty(t, log.String())
 	assert.Equal(t, "1", mustSh(t, sb, "nproc"))
 
-	_, err = owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell", Image: busybox, Log: &log})
+	_, err = owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Defaults: defaults, Name: "shell", Image: busybox, Log: &log})
 	require.ErrorContains(t, err, "made from the image "+alpine+", not "+busybox)
 }
 
@@ -277,18 +277,18 @@ func TestDeleteRace(t *testing.T) {
 func TestInUse(t *testing.T) {
 	requireHost(t)
 	ctx := context.Background()
-	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "in-use", Log: io.Discard})
+	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Defaults: defaults, Name: "in-use", Log: io.Discard})
 	require.NoError(t, err)
 	err = owner.StopAndWait(ctx, host, defaultNamespace, "in-use")
 	require.ErrorIs(t, err, owner.ErrInUse)
 	assert.EqualError(t, err, "the sandbox is in use: 1 shell is open in it")
 
 	// A step with other settings than the shell's waits until it ended.
-	// The disk of a sandbox on a Mac does not shrink, so the step keeps the
-	// disk of the shell.
+	// The disk of a sandbox on a Mac does not shrink, so the step leaves its
+	// disk out and keeps the one of the shell.
 	var log syncBuffer
 	step := named("in-use")
-	step.Sandbox.CPUs, step.Sandbox.Disk = 1, ir.DefaultSandbox().Disk
+	step.Sandbox.CPUs, step.Sandbox.Disk = 1, 0
 	step.Log = &log
 	waiting := openAsync(step)
 	eventually(t, time.Minute, func() bool { return strings.Contains(log.String(), "The step waits until it is idle.") },
@@ -319,7 +319,7 @@ func TestShellDeny(t *testing.T) {
 	var log syncBuffer
 	shells := make(chan opened, 1)
 	go func() {
-		shell, err := owner.OpenShell(ctx, denying, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell-deny", Log: &log})
+		shell, err := owner.OpenShell(ctx, denying, owner.ShellRequest{Namespace: defaultNamespace, Defaults: defaults, Name: "shell-deny", Log: &log})
 		shells <- opened{shell, err}
 	}()
 	eventually(t, time.Minute, func() bool { return strings.Contains(log.String(), "The shell waits until it is idle.") },
@@ -331,29 +331,35 @@ func TestShellDeny(t *testing.T) {
 	require.NoError(t, shell.Close())
 
 	require.NoError(t, owner.StopAndWait(ctx, host, defaultNamespace, "shell-deny"))
-	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Name: "shell-deny", Log: io.Discard})
+	shell, err := owner.OpenShell(ctx, host, owner.ShellRequest{Namespace: defaultNamespace, Defaults: defaults, Name: "shell-deny", Log: io.Discard})
 	require.NoError(t, err)
 	defer func() { _ = shell.Close() }()
 	assert.Equal(t, "mirror.gcr.io\ngcr.io", mustSh(t, shell, reached))
 }
 
 // TestMaxMemory checks that sandbox.max_memory bounds the memory of every
-// sandbox, and that the error names both sizes: for a step that asks for
-// more, for a shell that would make a sandbox with the defaults, and for a
-// shell of a sandbox that has more memory than the host allows now.
+// sandbox, and that the error names the size, the limit, and its key: for a
+// step that asks for more, before Dagu makes the sandbox, and for a shell of
+// a sandbox that has more memory than the host allows now. A shell that
+// makes a sandbox gets the default memory within the limit.
 func TestMaxMemory(t *testing.T) {
 	requireHost(t)
 	ctx := context.Background()
 	small := host
-	small.MaxMemory = 512 << 20
+	small.Configured.MaxMemory = new(int64(512 << 20))
 	_, err := owner.Open(ctx, small, named("max-memory"))
 	require.EqualError(t, err, "the sandbox asks for 1GiB of memory, over the 512MiB of sandbox.max_memory of this host")
-	_, err = owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: defaultNamespace, Name: "max-memory-new", Log: io.Discard})
-	require.EqualError(t, err, "the sandbox asks for 4GiB of memory, over the 512MiB of sandbox.max_memory of this host")
-	assert.NoFileExists(t, filepath.Join(namedDir("max-memory-new"), "settings.json"), "no sandbox was made")
+	assert.NoFileExists(t, filepath.Join(namedDir("max-memory"), "settings.json"), "no sandbox was made")
+
+	smallDefaults, err := small.Defaults()
+	require.NoError(t, err)
+	shell, err := owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: defaultNamespace, Defaults: smallDefaults, Name: "max-memory-new", Log: io.Discard})
+	require.NoError(t, err)
+	require.NoError(t, shell.Close())
+	assert.Equal(t, int64(512<<20), listed(t, "max-memory-new").Memory)
 
 	require.NoError(t, open(t, named("max-memory")).Close())
-	_, err = owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: defaultNamespace, Name: "max-memory", Log: io.Discard})
+	_, err = owner.OpenShell(ctx, small, owner.ShellRequest{Namespace: defaultNamespace, Defaults: defaults, Name: "max-memory", Log: io.Discard})
 	require.EqualError(t, err, "the sandbox asks for 1GiB of memory, over the 512MiB of sandbox.max_memory of this host")
 }
 

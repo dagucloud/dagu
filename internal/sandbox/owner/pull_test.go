@@ -77,7 +77,7 @@ func TestMakingTold(t *testing.T) {
 		if !assert.NoError(t, err) {
 			return
 		}
-		ask := request{Lease: &leaseRequest{Build: "test", Settings: set, Limits: testLimits}}
+		ask := request{Lease: &leaseRequest{Build: "test", Settings: set, Configured: configured(testLimits), Defaults: testDefaults}}
 		box, err := askLease(t.Context(), conn, ask, io.Discard, func(image string) { making <- image })
 		assert.NoError(t, err)
 		leased <- box
@@ -124,7 +124,7 @@ func TestPullEndsWithOwner(t *testing.T) {
 func TestPullOneAtATime(t *testing.T) {
 	host := tempDir(t)
 	lim := testLimits
-	lim.MaxRunning = 2
+	lim.MaxMemory = 2 << 30
 	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
 	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
 	refA, releaseA := serveImage(t, "a")
@@ -152,7 +152,7 @@ func TestPullOneAtATime(t *testing.T) {
 func TestPullTurnUntilMade(t *testing.T) {
 	host := tempDir(t)
 	lim := testLimits
-	lim.MaxRunning = 2
+	lim.MaxMemory = 2 << 30
 	lim.MaxDisk = 10 * mib
 	first := serveOwner(t, host, filepath.Join(host, namedDir, "default", "web"), lim, &fakeKind{})
 	second := serveOwner(t, host, filepath.Join(host, namedDir, "default", "api"), lim, &fakeKind{})
@@ -226,7 +226,7 @@ type leased struct {
 
 // startLease asks the owner o for a lease of a sandbox of the image ref
 // with lim in the background, and writes to log what its step hears.
-func startLease(o *owner, ref string, lim limits, log io.Writer) <-chan leased {
+func startLease(o *owner, ref string, lim Limits, log io.Writer) <-chan leased {
 	set := testSettings()
 	set.Image = ref
 	c := make(chan leased, 1)

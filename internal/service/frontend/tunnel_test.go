@@ -462,8 +462,9 @@ func (noSandboxHost) Stop(context.Context, owner.Namespace, string) (owner.Endin
 func (noSandboxHost) Delete(context.Context, owner.Namespace, string) (owner.Ending, error) {
 	return nil, owner.ErrNotFound
 }
-func (noSandboxHost) Check(context.Context) error { return nil }
-func (noSandboxHost) Unsupported() error          { return nil }
+func (noSandboxHost) Check(context.Context) error   { return nil }
+func (noSandboxHost) Unsupported() error            { return nil }
+func (noSandboxHost) Limits() (owner.Limits, error) { return owner.Limits{}, nil }
 
 func (noSandboxHost) OpenSignIn(context.Context, namespace.Namespace, string, io.Writer) (terminal.Sandbox, error) {
 	return nil, errors.New("no sandbox opens in this test")
