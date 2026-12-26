@@ -200,6 +200,8 @@ steps:
         input: /data/file.csv
 ```
 
+A later step reads the values that the child returns as `${child.outputs.<name>}`: the results of its root `outputs:`, and what its steps publish with `stdout.outputs` or `outputs.write`. Declared step `outputs:` stay inside the child unless its root `outputs:` maps them.
+
 Pass the values a child needs in `with.params`. With `default_execution_mode: local`, the default, a child without a `worker_selector` runs in the parent's process and also sees the parent run's env, secrets included. A child on a worker gets only its params and what the step's `pass_env` passes.
 
 ## Approval Gates
@@ -499,7 +501,7 @@ defaults:
   max_concurrent: 50
 ```
 
-A completed `parallel` step publishes a JSON array of each successful child run's outputs on its step outputs channel, so a later step in the same DAG can read `${fan_out.outputs}` or `${fan_out.outputs[0].NAME}`. Entries follow `parallel.items` order with failed children removed, so index `N` is the Nth successful child rather than the Nth item, and a successful child that published nothing contributes an empty object. An entry merges the child's output variables with its declared outputs, so values published through `outputs:`, `stdout.outputs` or `outputs.write` are included. The array does not merge into the run's collected outputs or into a parent run's `${step.outputs}`.
+A completed `parallel` step publishes a JSON array of each successful child run's outputs on its step outputs channel, so a later step in the same DAG can read `${fan_out.outputs}` or `${fan_out.outputs[0].NAME}`. Entries follow `parallel.items` order with failed children removed, so index `N` is the Nth successful child rather than the Nth item, and a successful child that published nothing contributes an empty object. An entry merges the child's output variables with the values published through root `outputs:`, `stdout.outputs` or `outputs.write`. Declared step `outputs:` are not included. The array does not merge into the run's collected outputs or into a parent run's `${step.outputs}`.
 
 ## nodes: Run On Inventory Nodes
 

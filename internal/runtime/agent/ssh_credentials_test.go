@@ -120,7 +120,10 @@ steps:
     run: echo `+credential+`
     output: RESPONSE
   - name: no-variable
-    run: "! env | grep `+credential+`"
+    run: `+test.ForOS(
+		`"! env | grep `+credential+`"`,
+		`"if ((Get-ChildItem Env:).Value -match '`+credential+`') { exit 1 }"`,
+	)+`
 `)
 	dag.Agent(test.WithAgentOptions(agent.Options{SecretReferenceResolver: resolver})).RunSuccess(t)
 

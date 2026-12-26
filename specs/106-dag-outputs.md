@@ -6,13 +6,13 @@ Implemented.
 
 ## Scope
 
-This spec defines the root-level `outputs` field of a workflow: a result contract that maps named results to published step outputs, its validation, its persistence with a run, and the projection of a run's results.
+This spec defines the root-level `outputs` field of a workflow: a result contract that maps named results to published step outputs, its validation, its persistence with a run, the projection of a run's results, and their place in the run's outputs.
 
-It does not define how any API, protocol adapter, UI, or sub-DAG step exposes or consumes the results. It does not change step outputs (Spec 012), value resolution (Spec 003, Spec 007), or `dagu-action.yaml` `outputs`.
+It does not define how a protocol adapter, such as RFC 023's A2A agents, returns the results. It does not change step outputs (Spec 012), value resolution (Spec 003, Spec 007), or the schema that `outputs` of `dagu-action.yaml` sets.
 
 ## Goal
 
-Let a DAG declare which step outputs are its reusable result, so a reader can build the result from a finished run without scanning steps. Readers include protocol adapters such as RFC 023's A2A agents.
+Let a DAG declare which step outputs are its reusable result, so a reader can build the result from a finished run without scanning steps. Readers include parent DAGs, the REST API, the web UI, MCP clients, and protocol adapters such as RFC 023's A2A agents.
 
 ## Behavior
 
@@ -54,6 +54,7 @@ Rules:
 ### Stored definition
 
 - The normalized declaration is part of the DAG definition stored with the run. A result is built from that stored definition, so editing the source DAG later does not change the contract of an existing run.
+- The run status holds the normalized declaration too, so a reader that has only the status can build the results. For a child run in the process of a worker, the coordinator has no DAG definition.
 
 ### Projection
 
@@ -67,6 +68,18 @@ Rules:
 - A result is omitted when its step published no value, for example because the step was skipped or did not succeed.
 - A result is omitted when secret masking changed the stored output text (`MaskedOutputs`), because the original value is not stored and the masked text is not the value. A reader must not substitute the masked text.
 - The projection does not apply `max_output_size`. The limit applies to each step's captured output when the step runs. A reader that needs a bound on the whole result measures the encoded JSON of the projection against its own limit, and owns what it reports when the result exceeds it.
+
+### Run outputs
+
+The outputs of a run are the values that it gives its readers and its caller. They are what `GET /dag-runs/{name}/{dagRunId}/outputs`, the **Outputs** tab of the web UI, and the MCP run detail (Spec 021) return, and what a step that runs the DAG publishes: a `dag.run` step, an entry of a `parallel` step (Spec 018), and a step that calls an action package.
+
+Rules:
+
+- The results of a run are part of its outputs, next to the values that its steps publish for the run, such as those of `outputs.write` and `stdout.outputs`.
+- A name that the DAG declares holds only its result. The result replaces a value that a step publishes under the same name. When the result is omitted, the name is not in the outputs.
+- A run without a projection, such as a failed one, keeps the values that its steps published, also under a declared name.
+- A calling step gets each result as its JSON value. The stdout document of a `dag.run` step has the results in `outputValues`.
+- The REST API, the web UI, and MCP give each result as text: a string as it is, `null` as an empty text, and any other value as compact JSON.
 
 ## Errors
 

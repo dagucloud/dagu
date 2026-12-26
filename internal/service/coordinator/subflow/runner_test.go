@@ -284,6 +284,79 @@ func TestRunnerRunDispatchesWorkflowRequest(t *testing.T) {
 	assert.Equal(t, true, result.OutputValues["typed"])
 }
 
+// The parent gets the results that the child's DAG declares as typed values, from
+// the status of a run that ended just now and of one that it does not run again.
+func TestRunnerRunReturnsResults(t *testing.T) {
+	t.Parallel()
+
+	published, late := `{"orders":"12","report":"{\"ok\":true}"}`, `{"total":99,"extra":"kept"}`
+	succeeded := &dispatch.DAGRunStatusResult{Found: true, Status: &ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-1", Status: ir.Succeeded,
+		DAGOutputs: map[string]ir.DAGOutput{
+			"total":  {Step: "count", Output: "orders"},
+			"report": {Step: "count", Output: "report"},
+		},
+		Nodes: []*ir.Node{
+			{
+				Step: ir.Step{ID: "count", Outputs: []ir.StepOutputDeclaration{
+					{Name: "orders"}, {Name: "report", Type: ir.StepDeclaredOutputTypeJSON},
+				}},
+				Status: ir.NodeSucceeded, StepOutputsValue: &published,
+			},
+			{Step: ir.Step{ID: "late"}, Status: ir.NodeSucceeded, OutputsValue: &late},
+		},
+	}}
+
+	for name, tc := range map[string]struct {
+		statuses []*dispatch.DAGRunStatusResult
+		reuse    bool
+	}{
+		"Ended":  {statuses: []*dispatch.DAGRunStatusResult{{Found: false}, succeeded}},
+		"Reused": {statuses: []*dispatch.DAGRunStatusResult{succeeded}, reuse: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := newFastRunner(&mockDispatcher{statuses: tc.statuses}).Run(t.Context(), runtimeexec.SubWorkflowRequest{
+				DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+				RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+				RunID:      "child-1",
+				Reuse:      tc.reuse,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]any{
+				"total": "12", "report": map[string]any{"ok": true}, "extra": "kept",
+			}, result.OutputValues)
+		})
+	}
+}
+
+// A name that the child's DAG declares does not reach the parent as a variable when
+// it has no result, so that no reader takes the variable for the result.
+func TestRunnerRunOmitsMissingResult(t *testing.T) {
+	t.Parallel()
+
+	variables := &collections.SyncMap{}
+	variables.Store("TOTAL", "TOTAL=99")
+	variables.Store("OTHER", "OTHER=kept")
+	result, err := newFastRunner(&mockDispatcher{statuses: []*dispatch.DAGRunStatusResult{{Found: true, Status: &ir.DAGRunStatus{
+		Name: "child", DAGRunID: "child-1", Status: ir.Succeeded,
+		DAGOutputs: map[string]ir.DAGOutput{"TOTAL": {Step: "count", Output: "orders"}},
+		Nodes: []*ir.Node{
+			{Step: ir.Step{ID: "count"}, Status: ir.NodeSkipped},
+			{Step: ir.Step{ID: "late"}, Status: ir.NodeSucceeded, OutputVariables: variables},
+		},
+	}}}}).Run(t.Context(), runtimeexec.SubWorkflowRequest{
+		DAG:        &ir.DAG{Name: "child", YamlData: []byte("name: child")},
+		RootDAGRun: ir.NewDAGRunRef("parent", "root-1"),
+		RunID:      "child-1",
+		Reuse:      true,
+	})
+	require.NoError(t, err)
+	assert.Empty(t, result.OutputValues)
+	assert.Equal(t, map[string]string{"OTHER": "kept"}, result.Outputs)
+}
+
 // A child on a worker gets, of the secrets of its parent run, the values that
 // its params, passed env or parallel item carry, in any spelling, so that it
 // masks them and keeps them from its agent.run steps. It gets no other secret

@@ -4739,6 +4739,48 @@ func TestReportStatusRecordsRunOutputs(t *testing.T) {
 	assert.Equal(t, ir.Running, attempt.statusAtOutputs, "outputs come before the final status")
 }
 
+// The outputs of a run on a worker hold the results that its DAG declares. A
+// worker that predates them reports no declaration, so the one recorded at
+// dispatch counts.
+func TestReportStatusRecordsResults(t *testing.T) {
+	t.Parallel()
+
+	declared := map[string]ir.DAGOutput{"total": {Step: "count", Output: "orders"}}
+	for name, reported := range map[string]map[string]ir.DAGOutput{"Reported": declared, "OlderWorker": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			store := newMockDAGRunStore()
+			h := NewHandler(HandlerConfig{DAGRunRepository: store.repository})
+			ref := ir.DAGRunRef{Name: "etl", ID: "run-1"}
+			attempt := store.addAttempt(ref, &ir.DAGRunStatus{
+				Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", Status: ir.Running, DAGOutputs: declared,
+			})
+			published := `{"orders":"12"}`
+			protoStatus, err := convert.DAGRunStatusToProto(&ir.DAGRunStatus{
+				Name: ref.Name, DAGRunID: ref.ID, AttemptID: "attempt-1", Status: ir.Succeeded, DAGOutputs: reported,
+				Nodes: []*ir.Node{{
+					Step:             ir.Step{ID: "count", Outputs: []ir.StepOutputDeclaration{{Name: "orders"}}},
+					Status:           ir.NodeSucceeded,
+					StepOutputsValue: &published,
+				}},
+			})
+			require.NoError(t, err)
+			resp, err := h.ReportStatus(t.Context(), &coordinatorv1.ReportStatusRequest{Status: protoStatus})
+			require.NoError(t, err)
+			require.True(t, resp.Accepted, resp.Error)
+
+			outputs, err := attempt.ReadOutputs(t.Context())
+			require.NoError(t, err)
+			require.NotNil(t, outputs)
+			assert.Equal(t, map[string]string{"total": "12"}, outputs.Outputs)
+			saved, err := attempt.ReadStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, declared, saved.DAGOutputs)
+		})
+	}
+}
+
 func TestHandler_ReportStatus(t *testing.T) {
 	t.Parallel()
 

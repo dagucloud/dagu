@@ -34,6 +34,7 @@ func TestNodeStepChild(t *testing.T) {
 		SSH:            &ir.SSHConfig{Host: "bastion"},
 		WorkerSelector: map[string]string{"gpu": "true"},
 		Schedule:       []ir.Schedule{{Expression: "0 * * * *"}},
+		Outputs:        map[string]ir.DAGOutput{"version": {Step: "build", Output: "version"}},
 	}
 
 	child, err := parent.NodeStepChild("clean")
@@ -56,6 +57,7 @@ func TestNodeStepChild(t *testing.T) {
 	require.Nil(t, child.SSH)
 	require.Nil(t, child.WorkerSelector)
 	require.Empty(t, child.Schedule)
+	require.Empty(t, child.Outputs)
 	require.Len(t, parent.Steps, 2, "the parent keeps its steps")
 
 	_, err = parent.NodeStepChild("build")
