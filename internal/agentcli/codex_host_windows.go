@@ -28,7 +28,7 @@ func codexHostConfig() (string, error) {
 	if policy, err := hostPolicy(codexRequirementsPolicyKey, codexRequirementsPolicyValue); policy != "" || err != nil {
 		return policy, err
 	}
-	dir := codexSystemDir()
+	dir := codexProgramDataDir()
 	return firstHostConfig([]string{
 		filepath.Join(dir, "config.toml"), filepath.Join(dir, "requirements.toml"),
 		filepath.Join(dir, "hooks.json"), filepath.Join(dir, "rules", "*.rules"),
@@ -38,12 +38,12 @@ func codexHostConfig() (string, error) {
 // codexHostSkills returns the folder of the skills of the system that codex
 // reads.
 func codexHostSkills() string {
-	return filepath.Join(codexSystemDir(), "skills")
+	return filepath.Join(codexProgramDataDir(), "skills")
 }
 
-// codexSystemDir returns the folder of the files of the system of codex in
-// ProgramData.
-func codexSystemDir() string {
+// codexProgramDataDir returns the folder of the files of the system of codex
+// in ProgramData.
+func codexProgramDataDir() string {
 	// codex takes this folder when Windows cannot name ProgramData.
 	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
 	if err != nil {
