@@ -140,13 +140,16 @@ const HOSTS: SandboxHost[] = [
 
 // The hosts of the server and of the worker gpu-1, whose host has the
 // sandboxes of read, or fails its read and its check with the error read.
-// The host of the server has none.
+// The host of the server has none. Neither host has sign-ins.
 function answerWorker(read: Sandbox[] | { code: string; message: string }) {
   const mutate = vi.fn();
   useQueryMock.mockImplementation(
     (path: string, request?: { params?: { query?: { host?: string } } }) => {
       if (path === '/sandboxes/hosts') {
         return { data: { hosts: HOSTS }, mutate };
+      }
+      if (path === '/sandboxes/sign-ins') {
+        return { data: { signIns: [] }, mutate };
       }
       const onWorker = request?.params?.query?.host === 'gpu';
       if (path === '/sandboxes/check') {
@@ -196,7 +199,8 @@ function namespacesAnswer(
 // stops and deletes them. A change of them shows once a page reads them
 // again with mutate, or puts what it read with mutate. With node, only
 // that node lists them. The client also answers the namespaces of each
-// node, for the tree of the app, and check is the check of the host.
+// node, for the tree of the app, and check is the check of the host, which
+// has no sign-ins.
 function answer(
   sandboxes: Sandbox[],
   {
@@ -223,6 +227,9 @@ function answer(
   });
   useQueryMock.mockImplementation((path: string, request?: NodeRequest) => {
     const [, rerender] = React.useReducer((count: number) => count + 1, 0);
+    if (path === '/sandboxes/sign-ins') {
+      return { data: { signIns: [] }, mutate: vi.fn() };
+    }
     if (path !== '/sandboxes') {
       return { data: check, mutate: vi.fn() };
     }
