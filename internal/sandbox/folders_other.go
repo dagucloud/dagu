@@ -6,6 +6,7 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -37,6 +38,11 @@ func (Folders) MkdirAll(path string, perm os.FileMode) error {
 // it that does not exist.
 func (Folders) MkdirAllIn(dir, name string, perm os.FileMode) error {
 	return fileutil.MkdirAll(filepath.Join(dir, name), perm)
+}
+
+// Excluded fails: no sandbox runs on this system.
+func (Folders) Excluded(context.Context, string, []string) ([]string, error) {
+	return nil, errors.New("no sandbox runs on this system")
 }
 
 // Sweep does nothing: the list is empty on this system.

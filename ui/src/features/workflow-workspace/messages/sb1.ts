@@ -49,8 +49,8 @@ export default defineMessages({
       'One per line, such as github.com, *.npmjs.org, or host.internal:5432.',
     'More settings': 'More settings',
     'Excluded folders': 'Excluded folders',
-    'Folders of the working directory that the sandbox keeps apart from the host, one per line.':
-      'Folders of the working directory that the sandbox keeps apart from the host, one per line.',
+    'Folders that the sandbox keeps apart from the host, one per line: a name, such as node_modules, for each folder of that name in the working directory, or a path, such as ./build, for that folder only.':
+      'Folders that the sandbox keeps apart from the host, one per line: a name, such as node_modules, for each folder of that name in the working directory, or a path, such as ./build, for that folder only.',
     CPUs: 'CPUs',
     Memory: 'Memory',
     Disk: 'Disk',
@@ -125,8 +125,8 @@ export default defineMessages({
       '每行一个，例如 github.com、*.npmjs.org 或 host.internal:5432。',
     'More settings': '更多设置',
     'Excluded folders': '排除的文件夹',
-    'Folders of the working directory that the sandbox keeps apart from the host, one per line.':
-      '工作目录中由沙箱与主机分开保存的文件夹，每行一个。',
+    'Folders that the sandbox keeps apart from the host, one per line: a name, such as node_modules, for each folder of that name in the working directory, or a path, such as ./build, for that folder only.':
+      '沙箱与主机分开保存的文件夹，每行一个：名称（如 node_modules）表示工作目录中所有同名文件夹，路径（如 ./build）仅表示该文件夹。',
     CPUs: 'CPU',
     Memory: '内存',
     Disk: '磁盘',
@@ -203,8 +203,8 @@ export default defineMessages({
       '1 行に 1 つ。例：github.com、*.npmjs.org、host.internal:5432',
     'More settings': 'その他の設定',
     'Excluded folders': '除外するフォルダー',
-    'Folders of the working directory that the sandbox keeps apart from the host, one per line.':
-      'サンドボックスがホストと分けて持つ、作業ディレクトリ内のフォルダーです。1 行に 1 つ。',
+    'Folders that the sandbox keeps apart from the host, one per line: a name, such as node_modules, for each folder of that name in the working directory, or a path, such as ./build, for that folder only.':
+      'サンドボックスがホストと分けて持つフォルダーです。1 行に 1 つ。node_modules のような名前は作業ディレクトリ内のその名前のフォルダーすべて、./build のようなパスはそのフォルダーだけを指します。',
     CPUs: 'CPU',
     Memory: 'メモリ',
     Disk: 'ディスク',
@@ -281,8 +281,8 @@ export default defineMessages({
       'Eines pro Zeile, etwa github.com, *.npmjs.org oder host.internal:5432.',
     'More settings': 'Weitere Einstellungen',
     'Excluded folders': 'Ausgeschlossene Ordner',
-    'Folders of the working directory that the sandbox keeps apart from the host, one per line.':
-      'Ordner des Arbeitsverzeichnisses, die die Sandbox getrennt vom Host hält, einer pro Zeile.',
+    'Folders that the sandbox keeps apart from the host, one per line: a name, such as node_modules, for each folder of that name in the working directory, or a path, such as ./build, for that folder only.':
+      'Ordner, die die Sandbox getrennt vom Host hält, einer pro Zeile: ein Name wie node_modules für jeden Ordner dieses Namens im Arbeitsverzeichnis, ein Pfad wie ./build nur für diesen Ordner.',
     CPUs: 'CPU-Anzahl',
     Memory: 'Arbeitsspeicher',
     Disk: 'Datenträger',
@@ -359,8 +359,8 @@ export default defineMessages({
       'Une par ligne, par exemple github.com, *.npmjs.org ou host.internal:5432.',
     'More settings': 'Autres réglages',
     'Excluded folders': 'Dossiers exclus',
-    'Folders of the working directory that the sandbox keeps apart from the host, one per line.':
-      'Dossiers du répertoire de travail que le bac à sable garde à part de l’hôte, un par ligne.',
+    'Folders that the sandbox keeps apart from the host, one per line: a name, such as node_modules, for each folder of that name in the working directory, or a path, such as ./build, for that folder only.':
+      'Dossiers que le bac à sable garde à part de l’hôte, un par ligne : un nom, comme node_modules, pour chaque dossier de ce nom dans le répertoire de travail, ou un chemin, comme ./build, pour ce seul dossier.',
     CPUs: 'Processeurs',
     Memory: 'Mémoire',
     Disk: 'Disque',

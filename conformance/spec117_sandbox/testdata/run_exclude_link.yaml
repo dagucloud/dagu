@@ -1,0 +1,5 @@
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
+steps:
+  - id: install
+    run: touch web/node_modules/linux

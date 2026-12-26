@@ -8,10 +8,12 @@ package spec117_sandbox_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -399,22 +401,109 @@ func TestSandboxOfRun(t *testing.T) {
 	}
 }
 
+// withDependencies is a package.json that declares dependencies, beside
+// which an install makes node_modules.
+const withDependencies = `{"dependencies": {"esbuild": "^0.25.0"}}`
+
 // An excluded folder of the working directory is the sandbox's own: the host
 // keeps its files, which the step finds nowhere in the sandbox, and the next
-// step sees what the sandbox wrote.
+// step sees what the sandbox wrote. node_modules names such a folder at any
+// depth, also beside a package.json that declares dependencies and has none
+// on the host yet, where Dagu makes an empty one. A step in web sees the
+// same web/node_modules.
 func TestSandboxExclude(t *testing.T) {
 	t.Parallel()
 
 	h := newSandboxHost(t)
 	h.dagu.Mkdir("node_modules/a")
+	h.dagu.Mkdir("web/node_modules/a")
+	h.dagu.WriteFile("web/package.json", withDependencies)
+	h.dagu.WriteFile("api/package.json", withDependencies)
 
 	steps := h.run(t, 0, "run_exclude.yaml")
 	require.Empty(t, steps["write"].Stdout)
-	require.Equal(t, "b\n", steps["next"].Stdout)
-	entries, err := os.ReadDir(h.dagu.ProjectPath("node_modules"))
+	require.Equal(t, "node_modules: b\nweb/node_modules: b\napi/node_modules: b\n", steps["next"].Stdout)
+	require.Equal(t, "b\n", steps["inner"].Stdout)
+	for folder, names := range map[string][]string{"node_modules": {"a"}, "web/node_modules": {"a"}, "api/node_modules": nil} {
+		require.Equal(t, names, folderNames(t, h.dagu.ProjectPath(folder)), folder)
+	}
+}
+
+// An entry with a slash names one folder: ./node_modules is the one at the
+// top only, and the host shares the others.
+func TestSandboxExcludeTopOnly(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	h.dagu.Mkdir("web/node_modules")
+
+	h.run(t, 0, "run_exclude_top.yaml")
+	require.Nil(t, folderNames(t, h.dagu.ProjectPath("node_modules")))
+	require.Equal(t, []string{"b"}, folderNames(t, h.dagu.ProjectPath("web/node_modules")))
+}
+
+// A workspace of hundreds of packages below the working directory gets an
+// excluded folder at its root, whose package.json declares only the
+// workspace, and beside the package.json of each package.
+func TestSandboxExcludePackages(t *testing.T) {
+	t.Parallel()
+
+	const packages = 300
+	h := newSandboxHost(t)
+	h.dagu.WriteFile("web/package.json", `{"private": true, "workspaces": ["packages/*"]}`)
+	for i := range packages {
+		pkg := fmt.Sprintf("web/packages/p%03d", i)
+		h.dagu.WriteFile(pkg+"/package.json", withDependencies)
+		h.dagu.WriteFile(pkg+"/src/index.js", "")
+	}
+
+	steps := h.run(t, 0, "run_exclude_packages.yaml")
+	require.Equal(t, strconv.Itoa(packages), strings.TrimSpace(steps["install"].Stdout))
+	require.Nil(t, folderNames(t, h.dagu.ProjectPath("web/node_modules")))
+	for i := range packages {
+		require.Nil(t, folderNames(t, h.dagu.ProjectPath(fmt.Sprintf("web/packages/p%03d/node_modules", i))))
+	}
+}
+
+// A symbolic link where an excluded folder must be, here beside a
+// package.json, fails the step before its command runs, and nothing is
+// made where the link leads.
+func TestSandboxExcludeLink(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	h.dagu.WriteFile("web/package.json", withDependencies)
+	target := t.TempDir()
+	require.NoError(t, os.Symlink(target, h.dagu.ProjectPath("web/node_modules")))
+
+	steps := h.run(t, 1, "run_exclude_link.yaml")
+	require.Equal(t, "failed", steps["install"].Status)
+	require.Contains(t, steps["install"].Error, h.dagu.ProjectPath("web/node_modules")+" is a symbolic link, not a folder")
+	require.Nil(t, folderNames(t, target))
+}
+
+// A package.json that declares no dependencies, as a build writes into its
+// output to set the module type, gets no excluded folder, so that a later
+// step can remove the output.
+func TestSandboxExcludeClean(t *testing.T) {
+	t.Parallel()
+
+	h := newSandboxHost(t)
+	steps := h.run(t, 0, "run_exclude_clean.yaml")
+	require.Equal(t, "cleaned\n", steps["rebuild"].Stdout)
+	require.NoDirExists(t, h.dagu.ProjectPath("dist"))
+}
+
+// folderNames returns the names in the folder dir, or nil when it is empty.
+func folderNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	require.Equal(t, "a", entries[0].Name())
+	var names []string
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	return names
 }
 
 // A sandbox refuses the metadata address, private addresses and the host,

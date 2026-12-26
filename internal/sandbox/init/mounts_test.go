@@ -551,3 +551,64 @@ func TestBindExcluded(t *testing.T) {
 	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
 	assert.FileExists(t, filepath.Join(work, "node_modules", "left"))
 }
+
+// TestBindExcludedByPath checks that the sandbox keeps one folder for each
+// excluded path, which a command finds whatever its working directory.
+func TestBindExcludedByPath(t *testing.T) {
+	if !inPrivateMounts(t) {
+		return
+	}
+	dir := fileSystem(t)
+	keep, root := filepath.Join(dir, "keep"), rootDir(t)
+	work := filepath.Join(dir, "work")
+	web := filepath.Join(work, "web")
+	for _, dir := range []string{work, web} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "node_modules"), 0o755))
+	}
+	unmount := func(dirs ...string) {
+		for _, dir := range dirs {
+			require.NoError(t, unix.Unmount(filepath.Join(dir, "node_modules"), 0))
+		}
+	}
+
+	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules", "web/node_modules"}))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "node_modules", "top"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(web, "node_modules", "web"), nil, 0o600))
+	unmount(web, work)
+
+	require.NoError(t, bindExcluded(root, keep, web, []string{"node_modules"}))
+	assertNames(t, filepath.Join(web, "node_modules"), "web")
+	unmount(web)
+	require.NoError(t, bindExcluded(root, keep, work, []string{"node_modules"}))
+	assertNames(t, filepath.Join(work, "node_modules"), "top")
+}
+
+// TestBindExcludedGone checks that an excluded folder that is gone when the
+// command starts is left out, and the others are the sandbox's.
+func TestBindExcludedGone(t *testing.T) {
+	if !inPrivateMounts(t) {
+		return
+	}
+	dir := fileSystem(t)
+	keep, root := filepath.Join(dir, "keep"), rootDir(t)
+	work := filepath.Join(dir, "work")
+	require.NoError(t, os.MkdirAll(filepath.Join(work, "node_modules"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "node_modules", "host"), nil, 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(work, "tmp"), 0o755))
+
+	require.NoError(t, bindExcluded(root, keep, work, []string{"gone/node_modules", "node_modules", "tmp/node_modules"}))
+	assertNames(t, filepath.Join(work, "node_modules"))
+	assert.NoDirExists(t, filepath.Join(work, "tmp", "node_modules"))
+}
+
+// assertNames asserts that the folder dir holds names only.
+func assertNames(t *testing.T, dir string, names ...string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	assert.Equal(t, names, got)
+}

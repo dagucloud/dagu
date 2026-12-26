@@ -114,6 +114,27 @@ steps:
 	require.Equal(t, defaults, dag.Steps[2].Sandbox)
 }
 
+// An entry of exclude is a name, or a path with no empty or . part, with ./
+// in front for one at the top. The DAG keeps each as written, since the two
+// forms of node_modules name different folders.
+func TestSandboxExcludeEntries(t *testing.T) {
+	t.Parallel()
+
+	dag := loadSandboxed(t, `
+sandbox: { exclude: [node_modules, ./node_modules, web/node_modules, .venv] }
+steps:
+  - run: ls
+`)
+	require.Equal(t, []string{"node_modules", "./node_modules", "web/node_modules", ".venv"}, dag.Sandbox.Exclude)
+
+	cfg := &config.Config{}
+	cfg.Paths.DataDir = sandboxDataDir
+	for _, entry := range []string{"node_modules/", "web//node_modules", "web/./node_modules", "././build", ".//node_modules"} {
+		_, err := spec.LoadYAML(config.WithConfig(t.Context(), cfg), []byte("sandbox: { exclude: [\""+entry+"\"] }\nsteps:\n  - run: ls\n"))
+		require.ErrorContains(t, err, `"`+entry+`": must be a name, such as node_modules, or a path, such as ./build or web/node_modules, with no empty or . part and no slash at the end`)
+	}
+}
+
 // image and name take references as container.image does: a step output that
 // image reads orders the step after the step that sets it, also a step that
 // names the sandbox. A name with a reference is checked once it resolves.

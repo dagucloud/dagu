@@ -42,8 +42,6 @@ const (
 	// endRunTimeout bounds the wait of the end of a run for the owners of
 	// its sandboxes to delete them.
 	endRunTimeout = time.Minute
-	// excludedDirMode is the mode of an excluded folder that Dagu creates.
-	excludedDirMode = 0o750
 	// mountPointMode is the mode of a folder that Dagu creates for a share in
 	// another one.
 	mountPointMode = 0o700
@@ -72,7 +70,8 @@ type Sandbox struct {
 	tools []string
 	// clis holds the builds of agent CLIs that the step uses until Close.
 	clis []*clicache.Held
-	// exclude holds the excluded folders of dir.
+	// exclude holds the entries of exclude of the sandbox, which name the
+	// excluded folders of dir.
 	exclude []string
 	log     io.Writer
 	// record keeps what the details of the step show of the sandbox.
@@ -155,6 +154,8 @@ func (s *Sandbox) Env() []string { return slices.Clone(s.env) }
 // Command returns a command of the sandbox that runs args in the working
 // directory of the step, with the variables of Env. Besides the paths that every
 // command of the step sees, it reaches access of the host, at absolute paths.
+// The command has the sandbox's own folder at each excluded folder that
+// Command finds in the working directory, as sandbox.Folders.Excluded does.
 // An error of a run on a worker names the worker.
 func (s *Sandbox) Command(ctx context.Context, access owner.Access, args []string) (_ *guest.Cmd, err error) {
 	defer func() { err = onWorker(s.run, err) }()
@@ -163,7 +164,8 @@ func (s *Sandbox) Command(ctx context.Context, access owner.Access, args []strin
 
 // command is Command, whose error does not name the worker.
 func (s *Sandbox) command(ctx context.Context, access owner.Access, args []string) (*guest.Cmd, error) {
-	if err := makeExcluded(s.folders, s.dir, s.exclude); err != nil {
+	excluded, err := s.folders.Excluded(ctx, s.dir, s.exclude)
+	if err != nil {
 		return nil, err
 	}
 	access.Shares = slices.Concat(s.shares, access.Shares)
@@ -179,7 +181,7 @@ func (s *Sandbox) command(ctx context.Context, access owner.Access, args []strin
 	}
 	cmd.Env = s.Env()
 	cmd.Dir = s.dir
-	cmd.Exclude = s.exclude
+	cmd.Exclude = excluded
 	s.watch(cmd)
 	return cmd, nil
 }
@@ -739,19 +741,6 @@ func makeMountPoints(folders sandbox.Folders, shares []owner.Share) error {
 		}
 		if err := folders.MkdirAllIn(cmp.Or(above.Source, above.Path), name, mountPointMode); err != nil {
 			return fmt.Errorf("make the folder %s, at which the sandbox finds %s: %w", share.Path, share.Source, err)
-		}
-	}
-	return nil
-}
-
-// makeExcluded makes each excluded folder of dir that does not exist, and
-// fails at one that is a file or a symbolic link (Spec 117, "Excluded
-// Folders"). The path of dir follows the rule of folders, and no link below
-// it is followed.
-func makeExcluded(folders sandbox.Folders, dir string, exclude []string) error {
-	for _, entry := range exclude {
-		if err := folders.MkdirAllIn(dir, entry, excludedDirMode); err != nil {
-			return fmt.Errorf("make the excluded folder %s: %w", entry, err)
 		}
 	}
 	return nil

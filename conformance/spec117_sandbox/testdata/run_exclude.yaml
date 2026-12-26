@@ -3,6 +3,13 @@ working_dir: .
 sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
 steps:
   - id: write
-    run: ls node_modules && find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -path '*/node_modules/a' -print && mkdir node_modules/b
+    run: |
+      find node_modules web/node_modules api/node_modules -mindepth 1
+      find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -path '*/node_modules/a' -print
+      touch node_modules/b web/node_modules/b api/node_modules/b
   - id: next
-    run: ls node_modules
+    run: |
+      for d in node_modules web/node_modules api/node_modules; do echo "$d: $(ls -A $d)"; done
+  - id: inner
+    working_dir: web
+    run: ls -A node_modules

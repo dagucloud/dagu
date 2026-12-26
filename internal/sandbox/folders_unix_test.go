@@ -228,8 +228,8 @@ func TestMkdirAll(t *testing.T) {
 	})
 }
 
-// An excluded folder of a working directory that no sandbox has used yet:
-// below the working directory, no link is followed.
+// The folder at which a sandbox finds a share that lies in another shared
+// folder: below that folder, no link is followed.
 func TestMkdirAllIn(t *testing.T) {
 	t.Run("MakesFolder", func(t *testing.T) {
 		folders, dir := sandbox.NewFolders(tempDir(t)), tempDir(t)

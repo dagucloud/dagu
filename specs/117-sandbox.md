@@ -129,7 +129,7 @@ steps:
 | `image` | string | [See below](#which-sandbox-a-step-uses) | The OCI image that holds the sandbox's files |
 | `name` | string | None | The name under which steps share the sandbox |
 | `setup` | string | None | A script that installs tools in the sandbox [once](#setup) |
-| `exclude` | list of strings | `[node_modules, .venv]` | Folders of the working directory that are [not shared](#excluded-folders) |
+| `exclude` | list of strings | `[node_modules, .venv]` | Folders of the working directory, by name at any depth or by path, that are [not shared](#excluded-folders) |
 | `network` | list of strings | The Internet | The only destinations that it [reaches](#network) |
 | `cpus` | integer | `2` | CPUs that it can use |
 | `memory` | size | `4GiB` | Memory that it can use |
@@ -390,15 +390,46 @@ through symbolic links. It warns once for each such folder.
 
 #### Excluded Folders
 
-An entry of `exclude` is a path relative to the working directory, without `..`.
-An entry without a slash names a folder at the top of the working directory only.
+An entry of `exclude` is a name, such as `node_modules`, or a path with a slash,
+relative to the working directory, such as `./build` or `web/node_modules`. It has
+no `..`, no empty or `.` part, and no slash at the end, but a path can start with
+`./`.
 
-At such a path, the command sees a folder of the sandbox instead of the host's. It
-is empty at first, and it is kept as the sandbox's other files are, for each
-working directory on its own. The host's folder is neither visible nor changed.
+- A name names each folder of that name below the working directory, at any
+  depth, and the place at its top.
+- `node_modules` also names the place beside each `pnpm-workspace.yaml`, and
+  beside each `package.json` that declares `dependencies`, `devDependencies`,
+  `optionalDependencies`, `peerDependencies`, or `workspaces`. There the package
+  managers of Node.js install the packages of a project, of the root of a
+  workspace, and of each package of a workspace. A `package.json` that declares
+  none of these, such as one that a build writes into its output to set the
+  module type, has no such place. No other name has such a place: a tool such as
+  `venv` makes its folder where a person tells it to, mostly at the top of a
+  project.
+- A path names one folder: `./node_modules` is the one at the top only. A path in
+  an excluded folder is the sandbox's with that folder.
 
-If the path does not exist on the host, Dagu creates an empty folder there. If it
-is a file or a symbolic link, the step fails.
+Dagu looks for the folders of names each time a command starts. It does not follow
+symbolic links, nor look in `.git`, in an excluded folder, or in a folder that it
+cannot read. It reads no file but a `package.json` beside which no `node_modules`
+folder is. One that it may not read, that it cannot decode, or that is larger
+than 1 MiB counts as declaring dependencies, since a package manager may still
+install from it. A file or a link that has the name of an entry is shared
+as other files are, but at a place above. Entries with a slash need no look, so that
+`[./node_modules, ./.venv]` starts each command sooner in a working directory with
+a great many folders.
+
+At each excluded folder, the command sees a folder of the sandbox instead of the
+host's. It is empty at first, and it is kept as the sandbox's other files are, one
+for each path on the host, whatever the working directory of a command: a step in
+`web` and a step in its parent see one `web/node_modules`. The host's folder is
+neither visible nor changed. A command can empty an excluded folder, but not
+remove or rename it, nor a folder that holds it.
+
+Where a place above has no folder on the host, Dagu makes an empty one, unless the
+host does not let it write in the folder that holds the place. If a place is a file
+or a symbolic link, or Dagu may not reach the folder of a path, the step fails. A
+folder that is removed while a command starts is left out for that command.
 
 ### Environment and User
 
@@ -922,7 +953,8 @@ The sandboxes of the hosts of workers:
 - a step with `sandbox` in a DAG with `container`, and a step with `container` in a
   DAG with `sandbox`, unless the step sets `sandbox: false`
 - an empty `setup`, or one of white space only: the error says to remove the key
-- an entry of `exclude` that is absolute or has `..`
+- an entry of `exclude` that is absolute, has `..` or an empty or `.` part, or
+  ends in a slash
 - an entry of `network` that is not `"*"` or a literal host name, wildcard, or
   address, or has a port out of range, and `host.internal` without a port
 - `sandbox` on `agent.run`, and on a step that [Agents](#agents) excludes
@@ -934,7 +966,8 @@ These fail the step before its command runs. The error gives the reason:
 - the host cannot run a sandbox
 - the image cannot be pulled, or has no build for this CPU architecture
 - a limit of [Configuration](#configuration) does not allow the sandbox
-- an excluded path is a file or a symbolic link
+- a place of [Excluded Folders](#excluded-folders) is a file or a symbolic link, or
+  Dagu may not reach the folder of a path
 - a named sandbox was made from another image than the one that the step names
 - a shared path, such as the working directory, or the `stdin`, `stdout`, or
   `stderr` file passes through a symbolic link in a folder that was shared with a
@@ -1002,6 +1035,20 @@ steps:
     run: git push "https://x-access-token:$SHOP_TOKEN@github.com/acme/shop.git" HEAD
 ```
 
+An npm workspace that the host installed for macOS. The sandbox installs it for
+Linux in folders of its own, and the host's installs stay as they were:
+
+```yaml
+working_dir: ~/src/shop
+sandbox: { name: shop, image: node:22 }
+steps:
+  - id: install
+    run: npm ci
+  - id: test
+    depends: install
+    run: npm test --workspaces
+```
+
 A named sandbox that installs a tool once, for every step and DAG that uses it.
 The packages of the project come from a step:
 
@@ -1043,6 +1090,11 @@ Cases for conformance tests:
 | Two DAGs use one name; the first writes `/opt/tool` | The second reads it, also after the sandbox stopped |
 | Two runs use a sandbox without a name | Neither sees what the other installed |
 | The host has `node_modules/a`; the step writes `node_modules/b` | The host has only `a`, and the next step sees only `b` |
+| The host has `web/node_modules/a`, and `api/package.json` with dependencies; the step writes `b` in each `node_modules` | The host has only `a` in `web/node_modules`, and an empty `api/node_modules`; a step in `web` sees only `b` |
+| A workspace of 300 packages in `web`, whose `package.json` declares only `workspaces`; each package has a `package.json` with dependencies | The step writes in `web/node_modules` and in the `node_modules` of each package, and the host's stay empty |
+| `exclude: [./node_modules]`; the step writes in `node_modules` and `web/node_modules` | The host has only what the step wrote in `web/node_modules` |
+| `web/node_modules` beside `web/package.json` is a symbolic link | The step fails, names the link, and makes nothing where it leads |
+| A step writes `dist/cjs/package.json` with only `type`; the next removes `dist` | Both pass, and the host has no `dist` |
 | A step connects to `169.254.169.254`, a private address, and the host | Each is refused, and the log names it |
 | `network: []` | Every connection is refused |
 | An agent with `network: []` uses a model connection and `mcp_servers` | It reaches both, and the key of the connection is not in the sandbox |
