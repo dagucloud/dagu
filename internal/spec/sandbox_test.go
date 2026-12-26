@@ -516,14 +516,17 @@ func TestNewStepSandboxes(t *testing.T) {
 				require.Nil(t, got)
 				return
 			}
-			require.Equal(t, map[string]any{"harness.run": tt.want}, got)
+			require.Len(t, got, 1)
+			require.Equal(t, tt.want, got["harness.run"].Value)
 
 			// The DAG with the new step and its value loads, and the step
-			// runs in a sandbox.
+			// runs in the sandbox that the answer gives.
 			written, err := json.Marshal(tt.want)
 			require.NoError(t, err)
 			dag := loadSandboxed(t, tt.yaml+newStep+"\n    sandbox: "+string(written), opts...)
-			require.True(t, dag.Steps[slices.IndexFunc(dag.Steps, func(s ir.Step) bool { return s.ID == "new" })].Sandboxed())
+			added := dag.Steps[slices.IndexFunc(dag.Steps, func(s ir.Step) bool { return s.ID == "new" })]
+			require.NotNil(t, added.Sandbox)
+			require.Equal(t, got["harness.run"].Sandbox, *added.Sandbox)
 		})
 	}
 }

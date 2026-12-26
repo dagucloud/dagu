@@ -40,14 +40,15 @@ func (h heartbeats) List(context.Context) ([]dispatch.WorkerHeartbeatRecord, err
 	return h.records, nil
 }
 
-// newStepSandboxAPI returns an API whose server host is host. With a
-// coordinator, whose workers are those of records, runs go to workers by mode
-// and the selector of the DAG.
-func newStepSandboxAPI(t *testing.T, host localapi.ServerSandboxHost, mode config.ExecutionMode, withCoordinator bool, records ...dispatch.WorkerHeartbeatRecord) *localapi.API {
+// newStepSandboxAPI returns an API whose server host is host, with the
+// configuration of the test that configure changes. With a coordinator, whose
+// workers are those of records, runs go to workers by the default execution
+// mode and the selector of the DAG.
+func newStepSandboxAPI(t *testing.T, host localapi.ServerSandboxHost, configure func(*config.Config), withCoordinator bool, records ...dispatch.WorkerHeartbeatRecord) *localapi.API {
 	t.Helper()
 	helper := test.Setup(t)
 	cfg := *helper.Config
-	cfg.DefaultExecMode = mode
+	configure(&cfg)
 	var cc coordinator.Client
 	if withCoordinator {
 		cc = struct{ coordinator.Client }{}
@@ -55,6 +56,11 @@ func newStepSandboxAPI(t *testing.T, host localapi.ServerSandboxHost, mode confi
 	return localapi.New(helper.DAGRepository, helper.DAGRunRepository, helper.QueueStore, helper.ProcRepository,
 		helper.DAGRunMgr, &cfg, cc, helper.ServiceRegistry, prometheus.NewRegistry(), nil,
 		localapi.WithSandboxHost(host), localapi.WithWorkerHeartbeatStore(heartbeats{records: records}))
+}
+
+// inMode sets the default execution mode.
+func inMode(mode config.ExecutionMode) func(*config.Config) {
+	return func(cfg *config.Config) { cfg.DefaultExecMode = mode }
 }
 
 // newStepSandboxes returns the sandboxes of new steps that the validation of
@@ -90,21 +96,21 @@ var namedAfterDAG = map[string]api.NewStepSandbox{"harness.run": map[string]any{
 func TestNewStepSandboxes_ServerHost(t *testing.T) {
 	t.Parallel()
 	ready := readyHost{fakeSandboxHost: newFakeSandboxHost()}
-	assert.Equal(t, namedAfterDAG, newStepSandboxes(t, newStepSandboxAPI(t, ready, config.ExecutionModeLocal, false), agentDAG))
-	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, newFakeSandboxHost(), config.ExecutionModeLocal, false), agentDAG))
+	assert.Equal(t, namedAfterDAG, newStepSandboxes(t, newStepSandboxAPI(t, ready, inMode(config.ExecutionModeLocal), false), agentDAG))
+	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, newFakeSandboxHost(), inMode(config.ExecutionModeLocal), false), agentDAG))
 	failing := failingCheckHost{fakeSandboxHost: newFakeSandboxHost()}
-	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, failing, config.ExecutionModeLocal, false), agentDAG))
-	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, nil, config.ExecutionModeLocal, false), agentDAG))
+	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, failing, inMode(config.ExecutionModeLocal), false), agentDAG))
+	assert.Nil(t, newStepSandboxes(t, newStepSandboxAPI(t, nil, inMode(config.ExecutionModeLocal), false), agentDAG))
 	// A coordinator without workers does not take a run that the DAG keeps
 	// on the server.
-	assert.Equal(t, namedAfterDAG, newStepSandboxes(t, newStepSandboxAPI(t, ready, config.ExecutionModeLocal, true), agentDAG))
+	assert.Equal(t, namedAfterDAG, newStepSandboxes(t, newStepSandboxAPI(t, ready, inMode(config.ExecutionModeLocal), true), agentDAG))
 }
 
 // A spec with errors and a DAG whose new step gets no sandbox by its rules
 // give none, whatever the host can.
 func TestNewStepSandboxes_Rules(t *testing.T) {
 	t.Parallel()
-	apiImpl := newStepSandboxAPI(t, readyHost{fakeSandboxHost: newFakeSandboxHost()}, config.ExecutionModeLocal, false)
+	apiImpl := newStepSandboxAPI(t, readyHost{fakeSandboxHost: newFakeSandboxHost()}, inMode(config.ExecutionModeLocal), false)
 	assert.Nil(t, newStepSandboxes(t, apiImpl, agentDAG+"  - name: broken\n    run: 3\n    unknown: 1\n"))
 	assert.Nil(t, newStepSandboxes(t, apiImpl, "sandbox: true\n"+agentDAG))
 }
@@ -139,7 +145,45 @@ func TestNewStepSandboxes_Workers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, newStepSandboxes(t, newStepSandboxAPI(t, ready, tc.mode, true, tc.workers...), tc.spec))
+			assert.Equal(t, tc.want, newStepSandboxes(t, newStepSandboxAPI(t, ready, inMode(tc.mode), true, tc.workers...), tc.spec))
 		})
 	}
+}
+
+// On the host of the server, a new step gets no sandbox whose memory is over
+// sandbox.max_memory, which the host refuses: neither the default 4GiB nor
+// the memory of a sandbox that the DAG describes. A worker does not report its
+// limit, so a run on workers gets one whatever the limit of the server.
+func TestNewStepSandboxes_MaxMemory(t *testing.T) {
+	t.Parallel()
+	ready := readyHost{fakeSandboxHost: newFakeSandboxHost()}
+	const described = "steps:\n  - name: build\n    run: make\n    sandbox: { name: daily-report, memory: 8GiB }\n"
+	for _, tc := range []struct {
+		name      string
+		maxMemory int64
+		spec      string
+		want      map[string]api.NewStepSandbox
+	}{
+		{"default memory over the limit", 2 << 30, agentDAG, nil},
+		{"default memory at the limit", 4 << 30, agentDAG, namedAfterDAG},
+		{"described memory over the limit", 4 << 30, described, nil},
+		{"described memory at the limit", 8 << 30, described, map[string]api.NewStepSandbox{"harness.run": "daily-report"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			apiImpl := newStepSandboxAPI(t, ready, func(cfg *config.Config) {
+				cfg.DefaultExecMode = config.ExecutionModeLocal
+				cfg.Sandbox.MaxMemory = tc.maxMemory
+			}, false)
+			assert.Equal(t, tc.want, newStepSandboxes(t, apiImpl, tc.spec))
+		})
+	}
+	t.Run("run on workers", func(t *testing.T) {
+		t.Parallel()
+		apiImpl := newStepSandboxAPI(t, ready, func(cfg *config.Config) {
+			cfg.DefaultExecMode = config.ExecutionModeDistributed
+			cfg.Sandbox.MaxMemory = 2 << 30
+		}, true, worker("w1", nil, true))
+		assert.Equal(t, namedAfterDAG, newStepSandboxes(t, apiImpl, agentDAG))
+	})
 }

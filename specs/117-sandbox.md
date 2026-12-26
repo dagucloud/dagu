@@ -1140,10 +1140,13 @@ commands of the same name:
     program that an entry of `harnesses` names by a path or by another name.
   - The server tells where the runs go as it does for a run, base config and
     default execution mode included: to the host of the server, which can when
-    its check passes, or to the connected workers that the `worker_selector`
-    takes, one of which must report a host that can. A `worker_selector` with a
-    reference takes no worker before the run. Where the server cannot check a
-    host, the step has no sandbox, and the validation still answers.
+    its check passes and the `memory` of the sandbox that the step takes is at
+    most `sandbox.max_memory`, or to the connected workers that the
+    `worker_selector` takes, one of which must report a host that can. A
+    worker does not report its `sandbox.max_memory`, so only the host of the
+    server is held to its limit. A `worker_selector` with a reference takes no
+    worker before the run. Where the server cannot check a host, the step has
+    no sandbox, and the validation still answers.
   - The editor takes the field, by action, from the validation of the DAG in
     the REST API, and the list shows it before the pick. A new step has no
     sandbox until the first validation answers, while the text has errors, and

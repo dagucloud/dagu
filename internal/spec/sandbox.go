@@ -476,17 +476,25 @@ const newAgentStepProvider = "claude"
 // does not have.
 var notSandboxNameChars = regexp.MustCompile(`[^a-z0-9]+`)
 
-// NewStepSandboxes returns, by action, the value of the key sandbox that the
-// editor writes on a step that its list of steps adds to dag, for when a host
-// of the runs of dag can run a sandbox (Spec 117, "UI and REST API"). An
-// action whose new step gets none is not in it. Only a harness.run step gets
-// one, and only in a DAG without a sandbox whose defaults let the step run in
-// one, where Dagu knows a build of the CLI of each attempt of the step. The
-// value names the sandbox after dag: an object that describes it,
-// its name where another part of dag describes it with other settings, or
-// true, a sandbox of the run, where the name of dag gives no name of a
-// sandbox.
-func NewStepSandboxes(dag *ir.DAG) map[string]any {
+// NewStepSandbox is the sandbox of a step that the list of steps of the
+// editor adds.
+type NewStepSandbox struct {
+	// Value is the value of the key sandbox of the step.
+	Value any
+	// Sandbox is the sandbox that the step takes by Value.
+	Sandbox ir.Sandbox
+}
+
+// NewStepSandboxes returns, by action, the sandbox of a step that the list
+// of steps of the editor adds to dag, for when a host of the runs of dag can
+// run it (Spec 117, "UI and REST API"). An action whose new step gets none
+// is not in it. Only a harness.run step gets one, and only in a DAG without
+// a sandbox whose defaults let the step run in one, where Dagu knows a build
+// of the CLI of each attempt of the step. The value names the sandbox after
+// dag: an object that describes it, its name where another part of dag
+// describes it with other settings, or true, a sandbox of the run, where the
+// name of dag gives no name of a sandbox.
+func NewStepSandboxes(dag *ir.DAG) map[string]NewStepSandbox {
 	if dag.Sandbox != nil {
 		return nil
 	}
@@ -496,7 +504,7 @@ func NewStepSandboxes(dag *ir.DAG) map[string]any {
 	if sandboxRefusal(dag, step) != "" || !harnessCLIsHaveBuilds(config, dag.Harnesses) {
 		return nil
 	}
-	return map[string]any{ActionName(step): sandboxNamedAfter(dag)}
+	return map[string]NewStepSandbox{ActionName(step): sandboxNamedAfter(dag)}
 }
 
 // harnessCLIsHaveBuilds reports whether Dagu knows a build of the CLI of
@@ -510,21 +518,20 @@ func harnessCLIsHaveBuilds(config map[string]any, defs ir.HarnessDefinitions) bo
 	})
 }
 
-// sandboxNamedAfter returns the value of the key sandbox that names the
-// sandbox of a new step after dag: the name of dag in lowercase, with each
-// run of characters other than letters and digits as one -, and without -
-// at either end.
-func sandboxNamedAfter(dag *ir.DAG) any {
+// sandboxNamedAfter returns the sandbox of a new step named after dag: the
+// name of dag in lowercase, with each run of characters other than letters
+// and digits as one -, and without - at either end.
+func sandboxNamedAfter(dag *ir.DAG) NewStepSandbox {
 	name := strings.Trim(notSandboxNameChars.ReplaceAllString(strings.ToLower(dag.Name), "-"), "-")
 	if sandbox.CheckName(name) != nil {
-		return true
+		return NewStepSandbox{Value: true, Sandbox: ir.DefaultSandbox()}
 	}
 	described := ir.DefaultSandbox()
 	described.Name = name
 	if other := describedSandbox(dag, name); other != nil && !reflect.DeepEqual(*other, described) {
-		return name
+		return NewStepSandbox{Value: name, Sandbox: *other}
 	}
-	return map[string]any{"name": name}
+	return NewStepSandbox{Value: map[string]any{"name": name}, Sandbox: described}
 }
 
 // describedSandbox returns the sandbox called name that a step of dag
