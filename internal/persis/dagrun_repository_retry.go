@@ -146,6 +146,9 @@ func (r *DAGRunRepository) resolvePath(
 	runs := []RetryPathRun{{Attempt: targetAttempt, Status: targetStatus}}
 	current := targetStatus
 	seen := make(map[string]struct{})
+	// refused is why the path cannot pass a step. A replaced run above that step
+	// matters more, so the walk goes on to the root.
+	var refused error
 	for current.DAGRunID != root.ID {
 		if _, ok := seen[current.DAGRunID]; ok {
 			return dagrun.RetryPath{}, nil, fmt.Errorf(
@@ -191,40 +194,47 @@ func (r *DAGRunRepository) resolvePath(
 		}
 
 		node := retryParentNode(parentStatus, current.DAGRunID)
-		if node == nil {
-			return dagrun.RetryPath{}, nil, fmt.Errorf(
+		switch {
+		case node == nil && isReplaced(parentStatus, current.DAGRunID):
+			return dagrun.RetryPath{}, nil, fmt.Errorf("%w: %s in DAG run %s", dagrun.ErrReplacedRun, current.DAGRunID, parentRef.ID)
+		case refused != nil:
+		case node == nil:
+			refused = fmt.Errorf(
 				"%w: parent DAG run %s does not reference child %s",
 				dagrun.ErrInvalidRetryPath,
 				parentRef.ID,
 				current.DAGRunID,
 			)
-		}
-		if node.Step.SubDAG == nil {
-			return dagrun.RetryPath{}, nil, fmt.Errorf(
+		case node.Step.SubDAG == nil:
+			refused = fmt.Errorf(
 				"%w: step %s in DAG run %s is not a sub-DAG",
 				dagrun.ErrInvalidRetryPath,
 				node.Step.Name,
 				parentRef.ID,
 			)
+		default:
+			repeats := node.Step.RepeatPolicy.RepeatMode != ""
+			latest := slices.ContainsFunc(node.SubRuns, func(run ir.SubDAGRun) bool { return run.DAGRunID == current.DAGRunID })
+			// A step that repeats waits on its latest child runs, so a resume can go
+			// through it to one of those.
+			resumable := resume && repeats && latest
+			if (repeats || len(node.SubRunsRepeated) > 0) && !resumable {
+				refused = fmt.Errorf(
+					"%w: step %s in DAG run %s repeats",
+					dagrun.ErrRepeatingStepTarget,
+					node.Step.Name,
+					parentRef.ID,
+				)
+			}
+			reversed = append(reversed, dagrun.RetryHop{
+				Step:  node.Step.Name,
+				RunID: current.DAGRunID,
+			})
 		}
-		repeats := node.Step.RepeatPolicy.RepeatMode != ""
-		latest := slices.ContainsFunc(node.SubRuns, func(run ir.SubDAGRun) bool { return run.DAGRunID == current.DAGRunID })
-		// A step that repeats waits on its latest child runs, so a resume can go
-		// through it to one of those.
-		resumable := resume && repeats && latest
-		if (repeats || len(node.SubRunsRepeated) > 0) && !resumable {
-			return dagrun.RetryPath{}, nil, fmt.Errorf(
-				"%w: step %s in DAG run %s repeats",
-				dagrun.ErrRepeatingStepTarget,
-				node.Step.Name,
-				parentRef.ID,
-			)
-		}
-		reversed = append(reversed, dagrun.RetryHop{
-			Step:  node.Step.Name,
-			RunID: current.DAGRunID,
-		})
 		current = parentStatus
+	}
+	if refused != nil {
+		return dagrun.RetryPath{}, nil, refused
 	}
 
 	if len(reversed) == 0 {
@@ -248,6 +258,14 @@ func readRetryStatus(ctx context.Context, attempt dagrun.Attempt) (*ir.DAGRunSta
 		return nil, dagrun.ErrNoStatusData
 	}
 	return status, nil
+}
+
+// isReplaced reports whether a push-back replaced the child run childRunID of status.
+func isReplaced(status *ir.DAGRunStatus, childRunID string) bool {
+	return slices.ContainsFunc(status.Nodes, func(node *ir.Node) bool {
+		return node != nil && node.ReplacedSubRuns != nil &&
+			slices.ContainsFunc(node.ReplacedSubRuns.SubRuns, func(run ir.SubDAGRun) bool { return run.DAGRunID == childRunID })
+	})
 }
 
 func retryParentNode(status *ir.DAGRunStatus, childRunID string) *ir.Node {

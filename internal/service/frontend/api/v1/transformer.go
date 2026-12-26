@@ -722,7 +722,7 @@ func toNode(node *ir.Node) api.Node {
 		Step:                   step,
 		Error:                  ptrOf(node.Error),
 		SubRuns:                ptrOf(toSubDAGRuns(node.SubRuns)),
-		SubRunsRepeated:        ptrOf(toSubDAGRuns(node.SubRunsRepeated)),
+		SubRunsRepeated:        ptrOf(toSubDAGRuns(node.EarlierSubRuns())),
 		Continuous:             continuousFlag(isContinuousNode(node)),
 		HumanTaskCompletedBy:   ptrOf(node.HumanTaskCompletedBy),
 		HumanTaskCompletedById: ptrOf(node.HumanTaskCompletedByID),
