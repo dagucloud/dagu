@@ -24,16 +24,20 @@ import (
 
 const (
 	// nodeModules is the folder in which the package managers of Node.js,
-	// such as npm, pnpm, and Yarn, install the dependencies that the
-	// package.json beside it declares, for a project and for each package
-	// of a workspace. Of the names of exclude, it alone also names such a
-	// place where the folder is missing yet, so that the first install
-	// there goes to the sandbox too. A Python virtual environment, such as
-	// .venv, has no file that is always beside it.
+	// such as npm, pnpm, Yarn, and Bun, install the packages of a project,
+	// of the root of a workspace, and of each package of a workspace. Of
+	// the names of exclude, it alone also names such a place where the
+	// folder is missing yet, so that the first install there goes to the
+	// sandbox too. A Python virtual environment, such as .venv, has no file
+	// that is always beside it.
 	nodeModules = "node_modules"
 	packageJSON = "package.json"
+	// pnpmWorkspace marks the root of a pnpm workspace, whose node_modules
+	// holds the packages of every package of the workspace, also where no
+	// package.json beside it declares any.
+	pnpmWorkspace = "pnpm-workspace.yaml"
 	// maxPackageJSON bounds the package.json that Excluded reads. One that
-	// is larger is taken to declare dependencies.
+	// is larger is taken to declare packages.
 	maxPackageJSON = 1 << 20
 	// excludedMode is the mode of a folder that Excluded makes.
 	excludedMode = 0o750
@@ -59,8 +63,10 @@ const (
 //     that folder, which Excluded makes with the folders on the way to it.
 //   - An entry without one, such as node_modules, names each folder of
 //     that name below dir, and the place at the top of dir, which Excluded
-//     makes. node_modules also names the place beside each package.json
-//     that declares dependencies, which Excluded makes too.
+//     makes. node_modules also names each place where an install of
+//     Node.js puts one, which Excluded makes too: beside a
+//     pnpm-workspace.yaml, and beside a package.json that declares
+//     dependencies or workspaces.
 //
 // A folder below another folder of the list is left out, since the sandbox
 // has it with that one. dir follows the rule of OpenFile. Below it,
@@ -208,7 +214,9 @@ func (l *look) visit(folder *os.File, rel string, entries []os.DirEntry) {
 	// named holds the entries with a name of names, which most folders lack.
 	var named []os.DirEntry
 	var below []string
-	pkg := false
+	// manifest and workspace tell whether the folder holds a package.json
+	// and a pnpm-workspace.yaml.
+	manifest, workspace := false, false
 	for _, e := range entries {
 		switch name := e.Name(); {
 		case slices.Contains(l.names, name):
@@ -218,7 +226,9 @@ func (l *look) visit(folder *os.File, rel string, entries []os.DirEntry) {
 				below = append(below, name)
 			}
 		case name == packageJSON:
-			pkg = e.Type().IsRegular()
+			manifest = e.Type().IsRegular()
+		case name == pnpmWorkspace:
+			workspace = true
 		}
 	}
 	for _, name := range l.names {
@@ -228,7 +238,7 @@ func (l *look) visit(folder *os.File, rel string, entries []os.DirEntry) {
 			l.add(p)
 			continue
 		}
-		needed, err := l.needed(fd, rel, name, pkg)
+		needed, err := l.needed(fd, rel, name, manifest, workspace)
 		switch {
 		case err != nil:
 			l.fail(err)
@@ -257,16 +267,21 @@ func (l *look) visit(folder *os.File, rel string, entries []os.DirEntry) {
 }
 
 // needed reports whether the folder name must be in the folder fd, at the
-// path rel, which holds a package.json if pkg is true: a name at the top,
-// and node_modules beside a package.json that declares dependencies.
-func (l *look) needed(fd int, rel, name string, pkg bool) (bool, error) {
+// path rel, which holds a package.json if manifest is true and a
+// pnpm-workspace.yaml if workspace is: a name at the top, and node_modules
+// where an install of Node.js puts one.
+func (l *look) needed(fd int, rel, name string, manifest, workspace bool) (bool, error) {
 	switch {
 	case rel == "":
 		return true, nil
-	case name != nodeModules || !pkg:
+	case name != nodeModules:
+		return false, nil
+	case workspace:
+		return true, nil
+	case !manifest:
 		return false, nil
 	}
-	return declaresDependencies(fd, filepath.Join(l.dir, rel, packageJSON))
+	return declaresPackages(fd, filepath.Join(l.dir, rel, packageJSON))
 }
 
 // spawn reads folder on a goroutine of its own while a slot is free, and
@@ -326,19 +341,26 @@ func skipped(err error) bool {
 }
 
 // packageManifest holds the fields of a package.json that declare the
-// packages that an install puts in the node_modules beside it.
+// packages that an install puts in the node_modules beside it: its
+// dependencies, and for the root of a workspace of npm, Yarn, or Bun, the
+// packages of the workspace, which the install links there.
 type packageManifest struct {
 	Dependencies         map[string]json.RawMessage `json:"dependencies"`
 	DevDependencies      map[string]json.RawMessage `json:"devDependencies"`
 	OptionalDependencies map[string]json.RawMessage `json:"optionalDependencies"`
 	PeerDependencies     map[string]json.RawMessage `json:"peerDependencies"`
+	// Workspaces is a list of patterns, or for Yarn an object that holds
+	// one.
+	Workspaces any `json:"workspaces"`
 }
 
-// declaresDependencies reports whether the package.json in the folder fd,
-// at the path abs, declares dependencies. One that is no longer a file, or
-// that is not JSON, declares none. One that Dagu may not read, or that is
-// larger than maxPackageJSON, is taken to declare some.
-func declaresDependencies(fd int, abs string) (bool, error) {
+// declaresPackages reports whether the package.json in the folder fd, at
+// the path abs, declares packages to install. One that is no longer a file
+// declares none. One that Dagu may not read, or that is larger than
+// maxPackageJSON, is taken to declare some, and so is one that it cannot
+// decode as JSON, which a package manager can still read: npm skips a byte
+// order mark, and Bun allows comments and trailing commas.
+func declaresPackages(fd int, abs string) (bool, error) {
 	// O_NONBLOCK keeps a named pipe that took the place of the file from
 	// blocking the open.
 	file, err := openat(fd, packageJSON, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC)
@@ -367,9 +389,9 @@ func declaresDependencies(fd int, abs string) (bool, error) {
 	}
 	var manifest packageManifest
 	if json.Unmarshal(data, &manifest) != nil {
-		return false, nil
+		return true, nil
 	}
-	return len(manifest.Dependencies)+len(manifest.DevDependencies)+
+	return manifest.Workspaces != nil || len(manifest.Dependencies)+len(manifest.DevDependencies)+
 		len(manifest.OptionalDependencies)+len(manifest.PeerDependencies) > 0, nil
 }
 

@@ -442,25 +442,26 @@ func TestSandboxExcludeTopOnly(t *testing.T) {
 	require.Equal(t, []string{"b"}, folderNames(t, h.dagu.ProjectPath("web/node_modules")))
 }
 
-// A workspace of hundreds of packages gets an excluded folder beside each
-// package.json.
+// A workspace of hundreds of packages below the working directory gets an
+// excluded folder at its root, whose package.json declares only the
+// workspace, and beside the package.json of each package.
 func TestSandboxExcludePackages(t *testing.T) {
 	t.Parallel()
 
 	const packages = 300
 	h := newSandboxHost(t)
-	h.dagu.WriteFile("package.json", withDependencies)
+	h.dagu.WriteFile("web/package.json", `{"private": true, "workspaces": ["packages/*"]}`)
 	for i := range packages {
-		pkg := fmt.Sprintf("packages/p%03d", i)
+		pkg := fmt.Sprintf("web/packages/p%03d", i)
 		h.dagu.WriteFile(pkg+"/package.json", withDependencies)
 		h.dagu.WriteFile(pkg+"/src/index.js", "")
 	}
 
 	steps := h.run(t, 0, "run_exclude_packages.yaml")
 	require.Equal(t, strconv.Itoa(packages), strings.TrimSpace(steps["install"].Stdout))
-	require.Nil(t, folderNames(t, h.dagu.ProjectPath("node_modules")))
+	require.Nil(t, folderNames(t, h.dagu.ProjectPath("web/node_modules")))
 	for i := range packages {
-		require.Nil(t, folderNames(t, h.dagu.ProjectPath(fmt.Sprintf("packages/p%03d/node_modules", i))))
+		require.Nil(t, folderNames(t, h.dagu.ProjectPath(fmt.Sprintf("web/packages/p%03d/node_modules", i))))
 	}
 }
 

@@ -397,21 +397,24 @@ no `..`, no empty or `.` part, and no slash at the end, but a path can start wit
 
 - A name names each folder of that name below the working directory, at any
   depth, and the place at its top.
-- `node_modules` also names the place beside each `package.json` that declares
-  `dependencies`, `devDependencies`, `optionalDependencies`, or
-  `peerDependencies`. There the package managers of Node.js install the packages
-  of a project, and of each package of a workspace. A `package.json` that declares
-  none, such as one that a build writes into its output to set the module type,
-  has no such place. No other name has such a place: a tool such as `venv` makes
-  its folder where a person tells it to, mostly at the top of a project.
+- `node_modules` also names the place beside each `pnpm-workspace.yaml`, and
+  beside each `package.json` that declares `dependencies`, `devDependencies`,
+  `optionalDependencies`, `peerDependencies`, or `workspaces`. There the package
+  managers of Node.js install the packages of a project, of the root of a
+  workspace, and of each package of a workspace. A `package.json` that declares
+  none of these, such as one that a build writes into its output to set the
+  module type, has no such place. No other name has such a place: a tool such as
+  `venv` makes its folder where a person tells it to, mostly at the top of a
+  project.
 - A path names one folder: `./node_modules` is the one at the top only. A path in
   an excluded folder is the sandbox's with that folder.
 
 Dagu looks for the folders of names each time a command starts. It does not follow
 symbolic links, nor look in `.git`, in an excluded folder, or in a folder that it
 cannot read. It reads no file but a `package.json` beside which no `node_modules`
-folder is, and one that it may not read, or that is larger than 1 MiB, counts as
-declaring dependencies. A file or a link that has the name of an entry is shared
+folder is. One that it may not read, that is not valid JSON, or that is larger
+than 1 MiB counts as declaring dependencies, since a package manager can still
+install from it. A file or a link that has the name of an entry is shared
 as other files are, but at a place above. Entries with a slash need no look, so that
 `[./node_modules, ./.venv]` starts each command sooner in a working directory with
 a great many folders.
@@ -1087,7 +1090,7 @@ Cases for conformance tests:
 | Two runs use a sandbox without a name | Neither sees what the other installed |
 | The host has `node_modules/a`; the step writes `node_modules/b` | The host has only `a`, and the next step sees only `b` |
 | The host has `web/node_modules/a`, and `api/package.json` with dependencies; the step writes `b` in each `node_modules` | The host has only `a` in `web/node_modules`, and an empty `api/node_modules`; a step in `web` sees only `b` |
-| A workspace of 300 packages, each with a `package.json` with dependencies | The step writes in the `node_modules` of each, and the host's stay empty |
+| A workspace of 300 packages in `web`, whose `package.json` declares only `workspaces`; each package has a `package.json` with dependencies | The step writes in `web/node_modules` and in the `node_modules` of each package, and the host's stay empty |
 | `exclude: [./node_modules]`; the step writes in `node_modules` and `web/node_modules` | The host has only what the step wrote in `web/node_modules` |
 | `web/node_modules` beside `web/package.json` is a symbolic link | The step fails, names the link, and makes nothing where it leads |
 | A step writes `dist/cjs/package.json` with only `type`; the next removes `dist` | Both pass, and the host has no `dist` |

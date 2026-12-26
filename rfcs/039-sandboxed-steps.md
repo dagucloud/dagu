@@ -307,8 +307,9 @@ use one directory at the same time affect each other as they do on the host.
   keeps. The host's stays as it is. The defaults hold programs built for one
   system, so a Mac and its Linux VM each keep theirs. An entry without a slash
   names each folder of that name below the working directory, as a repository
-  with several packages has. For `node_modules`, that includes the place beside
-  each `package.json` that declares dependencies, so that a first install goes to
+  with several packages has. For `node_modules`, that includes each place where an
+  install puts one, beside a `package.json` that declares dependencies or
+  workspaces and beside a `pnpm-workspace.yaml`, so that a first install goes to
   the sandbox too. Dagu looks for them when a command starts, and not in excluded
   folders and `.git`. It makes an empty folder on the host where there is none,
   since the sandbox's own needs a place.

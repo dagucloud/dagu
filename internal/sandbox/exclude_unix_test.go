@@ -60,9 +60,8 @@ func TestExcluded(t *testing.T) {
 	}
 
 	// A name names each folder of that name below the working directory,
-	// the place at the top, and for node_modules the place beside each
-	// package.json that declares dependencies. The look does not enter
-	// excluded folders or .git.
+	// the place at the top, and for node_modules each place where an
+	// install puts one. The look does not enter excluded folders or .git.
 	t.Run("NamesFoldersAtAnyDepth", func(t *testing.T) {
 		dir := tempDir(t)
 		makeTree(t, dir,
@@ -85,19 +84,33 @@ func TestExcluded(t *testing.T) {
 			assert.NoDirExists(t, filepath.Join(dir, absent))
 		}
 	})
-	// Only a package.json that declares dependencies gets a place: one
-	// that a build writes to set the module type of its output does not,
-	// so that a later step can remove the output.
-	t.Run("PlacesOnlyBesideDependencies", func(t *testing.T) {
+	// node_modules has a place where an install puts one: beside the
+	// pnpm-workspace.yaml of a pnpm workspace, and beside a package.json
+	// that declares dependencies or workspaces, or that Dagu cannot read or
+	// decode. A package.json that a build writes to set the module type of
+	// its output gets none, so that a later step can remove the output.
+	t.Run("PlacesWhereInstallsWrite", func(t *testing.T) {
 		dir, outside := tempDir(t), tempDir(t)
 		for p, content := range map[string]string{
 			"dev/package.json":        `{"devDependencies": {"vitest": "^3.0.0"}}`,
 			"peer/package.json":       `{"peerDependencies": {"react": "^19.0.0"}}`,
-			"dist/cjs/package.json":   `{"type": "commonjs"}`,
-			"empty/package.json":      `{"dependencies": {}}`,
-			"invalid/package.json":    `{"dependencies": {`,
-			"fixture/package.json":    `{"name": "fixture"}`,
+			"npm/package.json":        `{"private": true, "workspaces": ["packages/*"]}`,
+			"yarn/package.json":       `{"private": true, "workspaces": {"packages": ["packages/*"]}}`,
 			"unreadable/package.json": withDependencies,
+			// The root of a pnpm workspace, with or without a package.json.
+			"pnpm/package.json":             `{"private": true}`,
+			"pnpm/pnpm-workspace.yaml":      "packages: [packages/*]\n",
+			"pnpm-only/pnpm-workspace.yaml": "packages: [packages/*]\n",
+			// npm skips a byte order mark, and Bun reads comments and
+			// trailing commas.
+			"bom/package.json": "\ufeff" + withDependencies,
+			"jsonc/package.json": `{
+  // Bun reads this.
+  "dependencies": {"esbuild": "^0.25.0"},
+}`,
+			"dist/cjs/package.json": `{"type": "commonjs"}`,
+			"empty/package.json":    `{"dependencies": {}}`,
+			"fixture/package.json":  `{"name": "fixture"}`,
 		} {
 			writeFile(t, filepath.Join(dir, p), content)
 		}
@@ -109,8 +122,11 @@ func TestExcluded(t *testing.T) {
 
 		got, err := excluded(t, dir, "node_modules")
 		require.NoError(t, err)
-		assert.Equal(t, []string{"dev/node_modules", "node_modules", "peer/node_modules", "unreadable/node_modules"}, got)
-		for _, absent := range []string{"dist/cjs/node_modules", "empty/node_modules", "invalid/node_modules"} {
+		assert.Equal(t, []string{
+			"bom/node_modules", "dev/node_modules", "jsonc/node_modules", "node_modules", "npm/node_modules",
+			"peer/node_modules", "pnpm-only/node_modules", "pnpm/node_modules", "unreadable/node_modules", "yarn/node_modules",
+		}, got)
+		for _, absent := range []string{"dist/cjs/node_modules", "empty/node_modules"} {
 			assert.NoDirExists(t, filepath.Join(dir, absent))
 		}
 	})

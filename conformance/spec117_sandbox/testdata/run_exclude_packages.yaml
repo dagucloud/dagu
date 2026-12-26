@@ -4,5 +4,5 @@ sandbox: { image: mirror.gcr.io/library/alpine:3.22 }
 steps:
   - id: install
     run: |
-      for p in . packages/*; do touch "$p/node_modules/linux"; done
-      ls packages/*/node_modules/linux | wc -l
+      for p in web web/packages/*; do touch "$p/node_modules/linux"; done
+      ls web/packages/*/node_modules/linux | wc -l
