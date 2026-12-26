@@ -134,7 +134,7 @@ func (s *server) find(req wire.LookUp) ([]string, error) {
 		return find(), nil
 	}
 	var paths []string
-	v, err := s.shares.enter(req.Shares, nil, req.Dir, req.Exclude, func() error {
+	v, err := s.shares.enter(req.Shares, nil, nil, req.Dir, req.Exclude, func() error {
 		paths = find()
 		return nil
 	})
@@ -158,7 +158,7 @@ type session struct {
 	// limits is the watch of the limits of the command, or nil.
 	limits *commandWatch
 	// view is the view of a command with shares, excluded or hidden
-	// folders, or nil.
+	// folders, or links, or nil.
 	view *view
 }
 
@@ -253,7 +253,7 @@ func (s *server) run(conn net.Conn, r *wire.Reader, start wire.Start) {
 }
 
 // start starts the command of req, with its shares, excluded and hidden
-// folders.
+// folders, and links.
 func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 	for _, entry := range req.Exclude {
 		if err := checkExclude(entry); err != nil {
@@ -321,10 +321,10 @@ func (s *server) start(w *wire.Writer, req wire.Start) (*session, error) {
 		attr.Sys.UseCgroupFD, attr.Sys.CgroupFD = true, c.fd
 	}
 	var err error
-	if len(req.Shares) == 0 && len(req.Exclude) == 0 && len(req.Hidden) == 0 {
+	if len(req.Shares) == 0 && len(req.Exclude) == 0 && len(req.Hidden) == 0 && len(req.Links) == 0 {
 		sess.proc, err = launch()
 	} else {
-		sess.view, err = s.shares.enter(req.Shares, req.Hidden, req.Dir, req.Exclude, func() (err error) {
+		sess.view, err = s.shares.enter(req.Shares, req.Hidden, req.Links, req.Dir, req.Exclude, func() (err error) {
 			sess.proc, err = launch()
 			return err
 		})

@@ -64,6 +64,7 @@ import type {
   EditResult,
   ReferenceScope,
   HandlerEvent,
+  NewStepSandbox,
   PaletteTarget,
   StepKey,
   StepNameMap,
@@ -157,6 +158,11 @@ export interface VisualEditorValidation {
   dag?: ApiDAGDetails;
   issues: ValidationIssue[];
   referenceScope?: ReferenceScope;
+  /**
+   * By action, the key `sandbox` of a step that the list of steps adds
+   * (Spec 117). An action without an entry adds a step without the key.
+   */
+  newStepSandboxes?: Record<string, NewStepSandbox>;
   /**
    * Type of a DAG whose text has no `type` key: the type of the base config.
    * Defaults to the type of `dag`, which holds while the text stays the one
@@ -518,9 +524,14 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
     () => groupIssues(model, validation?.issues ?? [], names),
     [model, validation?.issues, names]
   );
+  const newStepSandboxes = validation?.newStepSandboxes;
   const catalog = useMemo(
-    () => buildActionCatalog(schema ?? {}, customActions, model.hasLLM),
-    [schema, customActions, model.hasLLM]
+    () =>
+      buildActionCatalog(schema ?? {}, customActions, {
+        dagHasLLM: model.hasLLM,
+        sandboxes: newStepSandboxes,
+      }),
+    [schema, customActions, model.hasLLM, newStepSandboxes]
   );
   const formSchema = useMemo(
     () => withLocalHarnesses(schema ?? {}, harnesses),
@@ -1667,10 +1678,16 @@ export function VisualEditor(props: VisualEditorProps): ReactElement {
       openLauncher: (id) => live.current.openLauncher(id),
       closeLauncher: () => live.current.closeLauncher(),
       toggleYaml: (open) => live.current.toggleYaml(open),
-      openForm: (name) => {
+      openForm: (name, field) => {
         const key = live.current.keyOf(name);
         if (key === null || !live.current.hasForm(key)) return false;
-        live.current.showFormFor(key);
+        if (field === undefined) live.current.showFormFor(key);
+        else
+          live.current.onCommand({
+            kind: 'openInspector',
+            step: key,
+            focus: field,
+          });
         revealSoon(key);
         return true;
       },

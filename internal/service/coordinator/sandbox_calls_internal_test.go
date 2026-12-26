@@ -49,10 +49,10 @@ func TestAnswerSandboxRefusesAnotherWorker(t *testing.T) {
 
 	taken := make(chan error, 1)
 	go func() {
-		_, err := f.h.sandboxCalls.await(t.Context(), "worker-a", "call-1", time.Minute)
+		_, err := f.h.sandboxCalls.await(t.Context(), &coordinatorv1.SandboxCall{Id: "call-1", WorkerId: "worker-a", HostId: "host-a"}, time.Minute)
 		taken <- err
 	}()
-	require.Eventually(t, func() bool { return len(f.h.sandboxCalls.tickets("worker-a")) == 1 }, 5*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool { return len(f.h.sandboxCalls.tickets("worker-a", "host-a")) == 1 }, 5*time.Second, 10*time.Millisecond)
 	join := func() *coordinatorv1.SandboxReply {
 		return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Join{
 			Join: &coordinatorv1.SandboxJoin{WorkerId: "worker-a", CallId: "call-1"},
@@ -61,7 +61,7 @@ func TestAnswerSandboxRefusesAnotherWorker(t *testing.T) {
 
 	err := f.h.AnswerSandbox(&joinStream{ctx: b.ctx, join: join()})
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))
-	assert.Equal(t, []string{"call-1"}, f.h.sandboxCalls.tickets("worker-a"))
+	assert.Equal(t, []string{"call-1"}, f.h.sandboxCalls.tickets("worker-a", "host-a"))
 
 	ctx, cancel := context.WithCancel(a.ctx)
 	answered := make(chan error, 1)

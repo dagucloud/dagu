@@ -450,11 +450,16 @@ An agent reaches its model in the first of these ways that applies:
 3. **The CLI's own sign-in**, such as a subscription.
 
 **A person signs in once for each host**, not for each sandbox. Dagu keeps a folder
-for each CLI and namespace, in which the CLI itself writes its sign-in. The folder
-is shared only with the commands of agent steps that use this CLI and neither of the
-first two ways, and with the terminal in which a person signs in. A `run` step
-does not get it. So a sandbox can be deleted without a new sign-in, and one without
-a name can use it.
+for each CLI and namespace that holds only the credential of the CLI, which the CLI
+itself writes. The commands of agent steps that use this CLI and neither of the
+first two ways get the credential. A step that gives the CLI a token or another
+provider of the model gets none either: the CLI would not use it, and its agent need
+not reach the credential of a person. The CLI keeps its settings and the history of
+its sessions in the sandbox, as with a key, so a setting that `setup` made applies,
+and no agent sees the sessions of another. A `run` step does not get the credential,
+though a program of the sandbox reaches it through the processes of a command that
+has it. So a sandbox can be deleted without a new sign-in, and one without a name
+can use it.
 
 - The button **Sign in** in the UI, or `dagu sandbox sign-in claude` on the host,
   opens a sandbox made for it, with the CLI in it, and starts the sign-in of the
@@ -465,6 +470,41 @@ a name can use it.
   Anthropic, for one, [does not let](https://code.claude.com/docs/en/legal-and-compliance)
   other software collect or pass on its sign-in. So each host of a worker needs its
   own, and a team uses a connection.
+
+Claude Code 2.1 and Codex 0.180 keep their credentials as follows, tested on Linux
+with made-up credentials:
+
+| CLI | Credential | How a command finds it | Renewal |
+| --- | --- | --- | --- |
+| Claude Code | `.credentials.json` | `CLAUDE_SECURESTORAGE_CONFIG_DIR` names its folder; `CLAUDE_CONFIG_DIR` stays the folder of the rest | Replaces the file in that folder |
+| Codex | `auth.json` | A symbolic link at its place in `CODEX_HOME` leads to the file in the folder | Replaces the file that the link leads to, under `flock` of `auth.json.lock` beside it, and keeps the link |
+
+- Claude Code knows `CLAUDE_SECURESTORAGE_CONFIG_DIR` from 2.1.144 on, and the
+  vendor does not document it. An earlier version finds no credential, so the
+  error of the step says to sign in again or to update the CLI of the image.
+- Claude Code replaces a link at `.credentials.json` with a file, so a link does
+  not work for it. Codex keeps the link, as
+  `codex-rs/login/src/auth/storage_file.rs` of `rust-v0.180.0` says.
+- Init makes the link of a command when the command starts, and removes it when
+  the command ends, as it does the mount points of the command, so that no link
+  stays in a named sandbox. A file at its place is a sign-in that a person made in
+  the sandbox: Dagu leaves it, and Codex uses it.
+- `flock` does not cross the VMs of a Mac, so two Codex steps in two VMs that renew
+  at the same moment may make one of them fail.
+- `claude auth login` shows a link, and takes the code that the page shows.
+  `codex login --device-auth` shows a link and a code to enter there within 15
+  minutes.
+- The sandbox of a sign-in does not reach the credential as a step does. The CLI
+  writes it in an empty folder, and Dagu moves it into the folder of the
+  namespace once the sandbox is gone. `codex login` logs out before it signs in
+  (`clear_existing_auth_before_login` in `codex-rs/cli/src/login.rs` of
+  `rust-v0.180.0`): through a link, it would remove the link, write its file in
+  the sandbox, and revoke the tokens of the credential that the steps use. So a
+  sign-in that a person abandons leaves the credential of the namespace as it
+  was.
+- Gemini CLI keeps its settings and its credential in one folder, and Dagu knows
+  no Linux build of it. A person signs it in with
+  `dagu sandbox shell NAME -- gemini` in a named sandbox whose image has it.
 
 ### Network
 
@@ -702,12 +742,17 @@ refused destinations, and the limits that it reached. Around an agent step, the 
 leaves nothing to look up:
 
 - **Before a run**, it says which agent has no connection, key, or sign-in on the
-  host of the run, with the buttons to sign in and to choose a connection. It does
-  not stop the run, since it cannot tell whether a sign-in still works.
+  host of the run, where the server can tell, as for a run on its own host, with
+  the buttons to sign in and to choose a connection. It does not stop the run,
+  since it cannot tell whether a sign-in still works.
 - **A new agent step** starts in a sandbox named after its workflow, where a host
   can run one. On the host, a CLI that asks before it acts skips each such action,
   so a first agent step does little there. The editor writes the field in the
   YAML. A step without the field still runs on the host, and no DAG changes.
+  Only a `harness.run` step starts in one, since its CLI works without asking
+  there; a new `agent.run` step grants its agent nothing, so a sandbox would add
+  the download of an image and no protection, and its author adds one with the
+  key.
 - **While it works**, the step shows what the agent says and runs, and how far a
   download is. A step on the host shows the same.
 - **A refused destination** has a button that adds the entry that allows it to
@@ -983,11 +1028,8 @@ Conformance tests for macOS need Apple silicon runners.
    do not install.
 2. How well Dagu can hold `memory` in gVisor without root. gVisor reports what a
    sandbox uses but does not limit it, so Dagu must watch it and act.
-3. How little of a CLI's folder holds its sign-in. CLIs keep it beside their
-   settings and the history of their sessions, and replace the file when they renew
-   it. Sharing the whole folder also shows one sandbox the history of another.
-4. Whether `exclude` needs more defaults, such as `target` or `vendor`.
-5. How often the guest kernel for macOS is rebuilt. Dagu builds it from a
+3. Whether `exclude` needs more defaults, such as `target` or `vendor`.
+4. How often the guest kernel for macOS is rebuilt. Dagu builds it from a
    pinned release of a long-term line of Linux, with the configuration in
    `internal/sandbox/vm/kernel`. A fix of that line that a step could use
    needs a new release of Dagu.

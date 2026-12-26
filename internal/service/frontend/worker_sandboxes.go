@@ -92,7 +92,7 @@ func (w workerSandboxes) host(ctx context.Context, id string) (*workerSandboxHos
 	}
 	switch {
 	case picked != nil:
-		return &workerSandboxHost{coordinator: w.coordinator, worker: picked.GetWorkerId()}, nil
+		return &workerSandboxHost{coordinator: w.coordinator, id: id, worker: picked.GetWorkerId()}, nil
 	case err != nil:
 		// A coordinator that did not list its workers may hold one of the
 		// host.
@@ -135,7 +135,9 @@ func workerConnected(worker *coordinatorv1.WorkerInfo) bool {
 // worker, which each call reaches through the worker.
 type workerSandboxHost struct {
 	coordinator coordinator.Client
-	worker      string
+	// id is the ID of the folder, and worker the worker of the host that
+	// answers.
+	id, worker string
 }
 
 var (
@@ -179,7 +181,34 @@ func (h *workerSandboxHost) Delete(ctx context.Context, ns owner.Namespace, name
 }
 
 func (h *workerSandboxHost) manage(ctx context.Context, op coordinatorv1.SandboxOperation, ns owner.Namespace, name string) error {
-	reply, err := h.ask(ctx, &coordinatorv1.SandboxAction{Operation: op, Namespace: convert.SandboxNamespaceToProto(ns), Name: name})
+	return h.done(ctx, &coordinatorv1.SandboxAction{Operation: op, Namespace: convert.SandboxNamespaceToProto(ns), Name: name})
+}
+
+func (h *workerSandboxHost) SignIns(ctx context.Context, ns owner.Namespace) ([]owner.SignIn, error) {
+	reply, err := h.ask(ctx, &coordinatorv1.SandboxAction{
+		Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SIGN_INS,
+		Namespace: convert.SandboxNamespaceToProto(ns),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if reply.GetSignIns() == nil {
+		return nil, h.unexpected(reply)
+	}
+	return convert.ProtoToSandboxSignIns(reply.GetSignIns()), nil
+}
+
+func (h *workerSandboxHost) SignOut(ctx context.Context, ns owner.Namespace, cli string) error {
+	return h.done(ctx, &coordinatorv1.SandboxAction{
+		Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SIGN_OUT,
+		Namespace: convert.SandboxNamespaceToProto(ns),
+		Cli:       cli,
+	})
+}
+
+// done makes a call of action, which the worker ends with done.
+func (h *workerSandboxHost) done(ctx context.Context, action *coordinatorv1.SandboxAction) error {
+	reply, err := h.ask(ctx, action)
 	if err != nil {
 		return err
 	}
@@ -192,13 +221,30 @@ func (h *workerSandboxHost) manage(ctx context.Context, op coordinatorv1.Sandbox
 // OpenShell opens the sandbox on the host of the worker, and returns once
 // it opened. The call lasts until Close, or until ctx ends.
 func (h *workerSandboxHost) OpenShell(ctx context.Context, ns namespace.Namespace, name, image string, log io.Writer) (terminal.Sandbox, error) {
-	ctx, cancel := context.WithCancel(ctx)
-	stream, err := h.call(ctx, &coordinatorv1.SandboxAction{
+	return h.open(ctx, &coordinatorv1.SandboxAction{
 		Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SHELL,
 		Namespace: convert.SandboxNamespaceToProto(owner.NamespaceOf(ns)),
 		Name:      name,
 		Image:     image,
-	})
+	}, log)
+}
+
+// OpenSignIn opens a sandbox of its own on the host of the worker for the
+// sign-in of cli, and returns once it opened. The call lasts until Close,
+// or until ctx ends, and the worker deletes the sandbox then.
+func (h *workerSandboxHost) OpenSignIn(ctx context.Context, ns namespace.Namespace, cli string, log io.Writer) (terminal.Sandbox, error) {
+	return h.open(ctx, &coordinatorv1.SandboxAction{
+		Operation: coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SIGN_IN,
+		Namespace: convert.SandboxNamespaceToProto(owner.NamespaceOf(ns)),
+		Cli:       cli,
+	}, log)
+}
+
+// open makes a call of action, which opens a sandbox for a shell, and
+// returns once it opened. The notes of the open go to log.
+func (h *workerSandboxHost) open(ctx context.Context, action *coordinatorv1.SandboxAction, log io.Writer) (terminal.Sandbox, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	stream, err := h.call(ctx, action)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -248,7 +294,7 @@ func (h *workerSandboxHost) ask(ctx context.Context, action *coordinatorv1.Sandb
 // call makes a call to the worker, and sends it action once the worker took
 // the call. Before the action, the worker does nothing.
 func (h *workerSandboxHost) call(ctx context.Context, action *coordinatorv1.SandboxAction) (coordinatorv1.CoordinatorService_CallSandboxClient, error) {
-	stream, err := h.coordinator.CallSandbox(ctx, &coordinatorv1.SandboxCall{Id: uuid.NewString(), WorkerId: h.worker})
+	stream, err := h.coordinator.CallSandbox(ctx, &coordinatorv1.SandboxCall{Id: uuid.NewString(), WorkerId: h.worker, HostId: h.id})
 	switch {
 	case err == nil:
 	case errors.Is(err, coordinator.ErrSandboxCallNotTaken):

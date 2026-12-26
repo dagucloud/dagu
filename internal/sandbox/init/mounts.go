@@ -46,6 +46,10 @@ const slotName = "slot"
 // needs them. A process that holds a folder or a file of a share keeps it,
 // with the excluded folders and the shares in it.
 //
+// A view can also have symbolic links, which init makes in the files of the
+// sandbox, where every command sees them, and removes as it removes mount
+// points. A link to a share leads nowhere outside the view.
+//
 // Only init reaches the folder in which the host shares each under its
 // name. In the mount namespace of init, where a command without shares and
 // excluded folders runs, an empty folder covers it. No command undoes this,
@@ -88,12 +92,14 @@ type shares struct {
 	slots int
 	// stageMu keeps one view at a time on the stage.
 	stageMu sync.Mutex
-	// mu guards made.
+	// mu guards made and links.
 	mu sync.Mutex
-	// made counts, for each folder and file that init made in its mount
-	// namespace, as the mount point of a share or on the way to one, the
-	// views that use it.
+	// made counts, for each folder, file, and link that init made in its
+	// mount namespace, as the mount point of a share or on the way to one,
+	// or as a link of a view, the views that use it.
 	made map[string]int
+	// links holds the target of each link of made.
+	links map[string]string
 }
 
 // view is the mount namespace of a command with shares or excluded folders.
@@ -109,7 +115,7 @@ func newView() *view {
 }
 
 func newShares(root, keep string) *shares {
-	return &shares{root: root, keep: keep, stage: -1, fd: -1, slots: -1, made: map[string]int{}}
+	return &shares{root: root, keep: keep, stage: -1, fd: -1, slots: -1, made: map[string]int{}, links: map[string]string{}}
 }
 
 // hide makes the stage, and covers the folder of shares, in the mount
@@ -218,12 +224,13 @@ func (s *shares) setStage() error {
 
 // enter calls run in a new view, where it sees each share of list at its
 // path, an empty folder that no program can write to at each path of
-// hidden, and at each excluded path of dir, which must lie in a share, the
-// folder that the sandbox keeps for it there. A process that run starts
-// stays in the view. A share at the path of a share above it that shows
-// the same folder already gets no mount of its own. The view lasts until
-// leave, unless enter fails.
-func (s *shares) enter(list []wire.Share, hidden []string, dir string, exclude []string, run func() error) (*view, error) {
+// hidden, each link of links, which must lie in no share, and at each
+// excluded path of dir, which must lie in a share, the folder that the
+// sandbox keeps for it there. A process that run starts stays in the view.
+// A share at the path of a share above it that shows the same folder
+// already gets no mount of its own. The view lasts until leave, unless
+// enter fails.
+func (s *shares) enter(list []wire.Share, hidden []string, links []wire.Link, dir string, exclude []string, run func() error) (*view, error) {
 	for _, share := range list {
 		if err := checkShare(share); err != nil {
 			return nil, err
@@ -244,8 +251,13 @@ func (s *shares) enter(list []wire.Share, hidden []string, dir string, exclude [
 	// through it, and a hidden folder after a share at its path, which it
 	// hides.
 	list = slices.SortedStableFunc(slices.Values(list), func(a, b wire.Share) int { return strings.Compare(a.Path, b.Path) })
+	for _, link := range links {
+		if err := checkLink(link, list); err != nil {
+			return nil, err
+		}
+	}
 	v := newView()
-	if err := s.prepare(v, list); err != nil {
+	if err := s.prepare(v, list, links); err != nil {
 		s.release(v)
 		return nil, err
 	}
@@ -288,10 +300,10 @@ func (s *shares) leave(v *view) {
 }
 
 // prepare makes, in the mount namespace of init, the mount point of each
-// share of list that no share above it holds, and the folders on the way
-// to it, where they are missing. The view v uses them, also when prepare
-// fails.
-func (s *shares) prepare(v *view, list []wire.Share) error {
+// share of list that no share above it holds, and each link of links, with
+// the folders on the way to them, where they are missing. The view v uses
+// them, also when prepare fails.
+func (s *shares) prepare(v *view, list []wire.Share, links []wire.Link) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, share := range tops(list) {
@@ -299,6 +311,49 @@ func (s *shares) prepare(v *view, list []wire.Share) error {
 			return fmt.Errorf("%s: %w", describe(share), err)
 		}
 	}
+	for _, link := range links {
+		if err := s.makeLink(v, link); err != nil {
+			return fmt.Errorf("link %s: %w", link.Path, err)
+		}
+	}
+	return nil
+}
+
+// makeLink makes link, and the folders on the way to it, where nothing is
+// at its path. A link to the same target there is one that init made, for
+// another view, or for a command of a run of the sandbox that stopped while
+// the command ran, and v uses it too. Anything else there, such as a file
+// that a program of the sandbox wrote, stays as it is. s.mu is held.
+func (s *shares) makeLink(v *view, link wire.Link) error {
+	root, err := openDir("/", false)
+	if err != nil {
+		return err
+	}
+	defer closeFD(root)
+	defer s.hold(v, link.Path)
+	parent, made, err := walkDir(root, path.Dir(link.Path), true)
+	for _, p := range made {
+		s.record(p)
+	}
+	if err != nil {
+		return err
+	}
+	defer closeFD(parent)
+	name := path.Base(link.Path)
+	switch err := unix.Symlinkat(link.Target, parent, name); {
+	case errors.Is(err, unix.EEXIST):
+		target, err := readLink(parent, name)
+		if errors.Is(err, unix.EINVAL) || err == nil && target != link.Target {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	}
+	s.record(link.Path)
+	s.links[link.Path] = link.Target
 	return nil
 }
 
@@ -359,7 +414,12 @@ func (s *shares) release(v *view) {
 			continue
 		}
 		delete(s.made, p)
-		if err := removeMade(p); err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTEMPTY) {
+		remove := removeMade
+		if target, ok := s.links[p]; ok {
+			delete(s.links, p)
+			remove = func(p string) error { return removeLink(p, target) }
+		}
+		if err := remove(p); err != nil && !errors.Is(err, unix.ENOENT) && !errors.Is(err, unix.ENOTEMPTY) {
 			log.Printf("remove %s, which init made for shares: %v", p, err)
 		}
 	}
@@ -591,6 +651,25 @@ func hideAt(slot int, p string, top bool) error {
 	return coverEmpty(fd)
 }
 
+// checkLink returns why init makes no link, or nil. A link lies at an
+// absolute, clean path where a share could, but in none of list, where it
+// would reach the host or a hidden folder, or be covered. It leads to an
+// absolute, clean path.
+func checkLink(link wire.Link, list []wire.Share) error {
+	if err := wire.CheckSharePath(link.Path); err != nil {
+		return fmt.Errorf("the link %q: %w", link.Path, err)
+	}
+	if !path.IsAbs(link.Target) || path.Clean(link.Target) != link.Target {
+		return fmt.Errorf("the link %s leads to %q, which is not an absolute, clean path", link.Path, link.Target)
+	}
+	for _, share := range list {
+		if isAtOrBelow(link.Path, share.Path) {
+			return fmt.Errorf("the link %s lies in the shared or hidden folder %s", link.Path, share.Path)
+		}
+	}
+	return nil
+}
+
 func checkShare(share wire.Share) error {
 	names := strings.Split(share.Name, "/")
 	if len(names) > 2 || slices.ContainsFunc(names, func(name string) bool { return name == "" || name == "." || name == ".." }) {
@@ -683,6 +762,36 @@ func removeMade(p string) error {
 		return unix.Unlinkat(parent, name, 0)
 	}
 	return nil
+}
+
+// removeLink removes the symbolic link p, which follows no symbolic link on
+// its way, if it still leads to target, as init made it. Anything that a
+// program put in its place stays.
+func removeLink(p, target string) error {
+	parent, err := openDir(path.Dir(p), false)
+	if err != nil {
+		return err
+	}
+	defer closeFD(parent)
+	name := path.Base(p)
+	switch got, err := readLink(parent, name); {
+	case errors.Is(err, unix.EINVAL), err == nil && got != target:
+		return nil
+	case err != nil:
+		return err
+	}
+	return unix.Unlinkat(parent, name, 0)
+}
+
+// readLink returns where the symbolic link name in the folder dir leads. It
+// fails with EINVAL for a name that is no symbolic link.
+func readLink(dir int, name string) (string, error) {
+	buf := make([]byte, unix.PathMax)
+	n, err := unix.Readlinkat(dir, name, buf)
+	if err != nil {
+		return "", err
+	}
+	return string(buf[:n]), nil
 }
 
 // openShare opens what the host shared under name in the folder root, at

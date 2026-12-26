@@ -130,22 +130,30 @@ func (d *DAG) handlerSteps() []*Step {
 // walkSteps calls visit for each step, each handler and each step in the
 // body of a foreach step.
 func (d *DAG) walkSteps(visit func(*Step)) {
-	var walk func(*Step)
-	walk = func(step *Step) {
+	d.WalkSteps(func(step *Step, _ []*Step) { visit(step) })
+}
+
+// WalkSteps calls visit for each step of d, each handler, and each step in
+// the body of a foreach step, with the foreach steps in whose bodies the
+// step is, outermost first.
+func (d *DAG) WalkSteps(visit func(step *Step, foreach []*Step)) {
+	var walk func(step *Step, foreach []*Step)
+	walk = func(step *Step, foreach []*Step) {
 		if step == nil {
 			return
 		}
-		visit(step)
+		visit(step, foreach)
 		if step.Foreach != nil {
+			body := append(slices.Clip(foreach), step)
 			for i := range step.Foreach.Steps {
-				walk(&step.Foreach.Steps[i])
+				walk(&step.Foreach.Steps[i], body)
 			}
 		}
 	}
 	for i := range d.Steps {
-		walk(&d.Steps[i])
+		walk(&d.Steps[i], nil)
 	}
 	for _, handler := range d.handlerSteps() {
-		walk(handler)
+		walk(handler, nil)
 	}
 }

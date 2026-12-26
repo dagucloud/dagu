@@ -16,8 +16,8 @@ import (
 
 // An attempt records the sandbox that it asked for, the image that the
 // sandbox was made from, each refused destination once with the entry that
-// allows it, and each limit once. The node keeps what the attempt recorded
-// (Spec 117, "UI and REST API").
+// allows it, each limit once, and each CLI without a sign-in once. The node
+// keeps what the attempt recorded (Spec 117, "UI and REST API").
 func TestSandboxRecord(t *testing.T) {
 	t.Parallel()
 
@@ -35,16 +35,19 @@ func TestSandboxRecord(t *testing.T) {
 	record.Limited("memory")
 	record.Limited("disk")
 	record.Limited("memory")
+	record.NotSignedIn("claude")
+	record.NotSignedIn("claude")
 
 	node := NewNode(step, NodeState{})
 	node.SetSandbox(recorded())
 	assert.Equal(t, &ir.NodeSandbox{
-		Name:      "dev",
-		Image:     "node:26",
-		Digest:    "sha256:0123",
-		Refused:   []string{"169.254.169.254:80", "db.internal:5432"},
-		AllowedBy: map[string]string{"db.internal:5432": "host.internal:5432"},
-		Limits:    []string{"memory", "disk"},
+		Name:        "dev",
+		Image:       "node:26",
+		Digest:      "sha256:0123",
+		Refused:     []string{"169.254.169.254:80", "db.internal:5432"},
+		AllowedBy:   map[string]string{"db.internal:5432": "host.internal:5432"},
+		Limits:      []string{"memory", "disk"},
+		NotSignedIn: []string{"claude"},
 	}, node.State().Sandbox)
 }
 

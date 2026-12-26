@@ -15,6 +15,23 @@ import { StepSandbox } from '../StepSandbox';
 import type { NetworkEditor } from '../useSandboxNetwork';
 
 vi.mock('@/hooks/api', () => ({ useQuery: vi.fn() }));
+// The terminal shows the query of its socket, and ends on a click.
+vi.mock('@/features/terminal/WebTerminal', () => ({
+  WebTerminal: ({
+    params,
+    onEnd,
+  }: {
+    params: Record<string, string>;
+    onEnd: (ending: string) => void;
+  }) => (
+    <div>
+      <div data-testid="terminal">{JSON.stringify(params)}</div>
+      <button type="button" onClick={() => onEnd('exited')}>
+        End
+      </button>
+    </div>
+  ),
+}));
 const session = vi.hoisted(() => ({ admin: true, sandboxSupported: true }));
 vi.mock('@/contexts/AuthContext', () => ({
   useIsAdmin: () => session.admin,
@@ -36,11 +53,27 @@ vi.mock('@/contexts/NamespaceContext', () => ({
 
 type NodeSandbox = components['schemas']['NodeSandbox'];
 type SandboxHost = components['schemas']['SandboxHost'];
+type SandboxSignIn = components['schemas']['SandboxSignIn'];
 
 const useQueryMock = useQuery as unknown as ReturnType<typeof vi.fn>;
 
+// The sign-ins that each host lists.
+const signIns = vi.hoisted(() => ({ list: [] as SandboxSignIn[] }));
+
+// The queries of the reads of sign-ins.
+function signInsQueries(): unknown[] {
+  return useQueryMock.mock.calls
+    .filter(([path]) => path === '/sandboxes/sign-ins')
+    .map(([, init]) => init?.params.query);
+}
+
+// The ID of the namespace payments, which the sign-ins of the host of a
+// worker give.
+const PAYMENTS_ID = '6f1c2a5e-3b7d-4e8a-9c0f-1d2e3f4a5b6c';
+
 // The hosts of sandboxes that the server lists: its own, and that of the
-// worker gpu-1, which connected is whether it is connected.
+// worker gpu-1, which connected is whether it is connected. Each host lists
+// the sign-ins of signIns.
 function serveHosts(connected = true) {
   const hosts: SandboxHost[] = [
     {
@@ -59,20 +92,32 @@ function serveHosts(connected = true) {
       workers: ['gpu-1'],
     },
   ];
-  useQueryMock.mockReturnValue({ data: { hosts }, mutate: vi.fn() });
+  useQueryMock.mockImplementation(
+    (path: string, init: { params: { query: { host?: string } } } | null) => {
+      if (path === '/sandboxes/hosts') {
+        return { data: { hosts }, mutate: vi.fn() };
+      }
+      const read = () => ({
+        signIns: signIns.list,
+        namespaceId: init?.params.query.host ? PAYMENTS_ID : undefined,
+      });
+      return { data: read(), mutate: vi.fn(async () => read()) };
+    }
+  );
 }
 
 const harness = { executorConfig: { type: 'harness', config: {} } };
 
 // Renders the step of a run of remoteNode on the worker workerId, while the
-// app bar selects appBarNode.
+// app bar selects appBarNode. retry retries the step.
 function renderSandbox(
   sandbox: NodeSandbox,
   status = NodeStatus.Success,
   step: Record<string, unknown> = {},
   remoteNode = 'local',
   appBarNode = remoteNode,
-  workerId = 'local'
+  workerId = 'local',
+  retry?: () => void
 ) {
   render(
     <MemoryRouter>
@@ -84,6 +129,7 @@ function renderSandbox(
             node={node('fix', status, { step })}
             sandbox={sandbox}
             workerId={workerId}
+            retry={retry}
           />
         </RemoteNodeProvider>
       </AppBarContext.Provider>
@@ -155,6 +201,7 @@ describe('StepSandbox', () => {
   beforeEach(() => {
     session.admin = true;
     session.sandboxSupported = true;
+    signIns.list = [{ cli: 'claude', signedIn: false }];
     useQueryMock.mockClear();
     serveHosts();
   });
@@ -314,6 +361,202 @@ describe('StepSandbox', () => {
       'href',
       '/sandboxes/dev?remoteNode=local&host=host-of-gpu&namespace=payments'
     );
+  });
+
+  // The sign-in is on the node of the run, not on the one that the app bar
+  // selects. Once it ends, the dialog says that the step can run again.
+  it('signs in each CLI that had no sign-in on the node of the run', async () => {
+    renderSandbox(
+      { name: 'dev', notSignedIn: ['claude', 'codex'] },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'edge-1'
+    );
+
+    expect(screen.getByRole('button', { name: 'Sign in codex' })).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in claude' })
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Sign in claude' });
+    expect(within(dialog).getByTestId('terminal')).toHaveTextContent(
+      JSON.stringify({ signIn: 'claude', namespace: 'payments' })
+    );
+    expect(signInsQueries()).toContainEqual({
+      remoteNode: 'local',
+      namespace: 'payments',
+    });
+
+    signIns.list = [{ cli: 'claude', signedIn: true }];
+    await userEvent.click(within(dialog).getByRole('button', { name: 'End' }));
+    expect(
+      await within(dialog).findByText(
+        'claude is signed in. A retry of the step uses the sign-in when it runs on this host.'
+      )
+    ).toBeVisible();
+  });
+
+  // For a person who may retry the step, a dialog that closes with the CLI
+  // signed in opens the retry of the step.
+  it('retries the step once the dialog closes signed in', async () => {
+    const retry = vi.fn();
+    renderSandbox(
+      { notSignedIn: ['claude', 'codex'] },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'local',
+      'local',
+      retry
+    );
+
+    expect(
+      screen.getByRole('button', { name: 'Sign in codex and retry' })
+    ).toBeVisible();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in claude and retry' })
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Sign in claude' });
+    signIns.list = [{ cli: 'claude', signedIn: true }];
+    await userEvent.click(within(dialog).getByRole('button', { name: 'End' }));
+    expect(
+      await within(dialog).findByText(
+        'claude is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.'
+      )
+    ).toBeVisible();
+    expect(retry).not.toHaveBeenCalled();
+
+    await userEvent.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries nothing when the dialog closes without a sign-in', async () => {
+    const retry = vi.fn();
+    renderSandbox(
+      { notSignedIn: ['claude'] },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'local',
+      'local',
+      retry
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in and retry' })
+    );
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in and retry' })
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'End' }));
+    expect(await screen.findByText('claude has no sign-in yet.')).toBeVisible();
+    await userEvent.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  // The dialog gives the command where the terminal cannot open, and never
+  // sees that sign-in end, so it retries nothing.
+  it('gives the command of the sign-in for a run of a remote node', async () => {
+    const retry = vi.fn();
+    renderSandbox(
+      { notSignedIn: ['claude'] },
+      NodeStatus.Failed,
+      harness,
+      'edge-1',
+      'edge-1',
+      'local',
+      retry
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in claude' })
+    );
+    expect(screen.queryByTestId('terminal')).toBeNull();
+    expect(
+      screen.getByText('dagu sandbox sign-in --namespace payments claude')
+    ).toBeVisible();
+  });
+
+  // The host of a worker is named by its ID, which stays when the worker
+  // restarts. A worker that shares the folder of the sandboxes of the
+  // server has the sign-ins of the server.
+  it('signs in on the host of the worker of the run', async () => {
+    renderSandbox(
+      { notSignedIn: ['claude'] },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'local',
+      'gpu-1'
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in claude' })
+    );
+    expect(screen.getByTestId('terminal')).toHaveTextContent(
+      JSON.stringify({
+        signIn: 'claude',
+        host: 'host-of-gpu',
+        namespace: 'payments',
+      })
+    );
+  });
+
+  // A command on the host of a worker names the namespace by the ID that the
+  // server gives, since the registry of that host need not hold it.
+  it('names the namespace by its ID in the command of a sign-in on the host of a worker', async () => {
+    renderSandbox(
+      { notSignedIn: ['claude'] },
+      NodeStatus.Failed,
+      harness,
+      'edge-1',
+      'edge-1',
+      'gpu-1'
+    );
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in claude' })
+    );
+    expect(
+      screen.getByText(`dagu sandbox sign-in --namespace ${PAYMENTS_ID} claude`)
+    ).toBeVisible();
+  });
+
+  // The web terminal reaches no worker that is not connected, nor one that
+  // does not manage the sandboxes of its host, as one of an older release.
+  // The error of the step names the command for that host.
+  it('points to the error of the step for a run on a worker it cannot reach', () => {
+    serveHosts(false);
+    renderSandbox(
+      { notSignedIn: ['claude'] },
+      NodeStatus.Failed,
+      harness,
+      'local',
+      'local',
+      'gpu-1'
+    );
+
+    expect(screen.queryByRole('button', { name: 'Sign in claude' })).toBeNull();
+    expect(screen.getByText('gpu-1')).toBeVisible();
+    expect(
+      screen.getByText(/run the command that the error of the step names/)
+    ).toBeVisible();
+  });
+
+  it('offers no sign-in for a step that succeeded, ran no harness, had its sign-in, or to another user', () => {
+    const notSignedIn = ['claude'];
+    renderSandbox({ notSignedIn }, NodeStatus.Success, harness);
+    renderSandbox({ notSignedIn }, NodeStatus.Failed);
+    renderSandbox({ name: 'dev' }, NodeStatus.Failed, harness);
+    session.admin = false;
+    renderSandbox({ notSignedIn }, NodeStatus.Failed, harness);
+
+    expect(screen.getAllByRole('region', { name: 'Sandbox' })).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: /Sign in/ })).toBeNull();
   });
 
   // The metadata address has no entry that allows it. The host is reached

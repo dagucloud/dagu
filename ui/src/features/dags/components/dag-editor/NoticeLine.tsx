@@ -18,8 +18,6 @@ import { AnchoredPopover } from './IssuesPopover';
 
 /** A host notice, or a notice of the editor with its own buttons. */
 export interface NoticeLineItem extends WorkspaceNotice {
-  /** A second button after the action, such as 'Discard'. */
-  secondaryAction?: { label: React.ReactNode; run(): void };
   /** Called by the Dismiss button. Without it, the line calls dismiss and hides the notice. */
   onDismiss?(): void;
   /** 'alert' for a refused edit. The default is 'status'. */

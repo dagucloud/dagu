@@ -22,6 +22,7 @@ export const SAME_IN_FRENCH: ReadonlySet<string> = new Set([
   'Auto',
   'Base',
   'Bastion',
+  'CLI',
   'Cc',
   'Chat',
   'Cockpit',

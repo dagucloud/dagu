@@ -4232,13 +4232,19 @@ func (a *API) pathResumer(ctx context.Context) pathresume.Resumer {
 		resumer.TriggerActor = &actor
 	}
 	if a.workerHeartbeatStore != nil {
-		name := a.dagRunMgr.Namespace()
-		resumer.Workers = &queue.Workers{
-			Heartbeats: a.workerHeartbeatStore, Certificates: a.workerCertificates,
-			OtherNamespace: name != "" && name != namespace.DefaultName,
-		}
+		resumer.Workers = a.workers()
 	}
 	return resumer
+}
+
+// workers returns which workers can take the DAG-runs of the namespace of
+// the API, by the heartbeats that it reads.
+func (a *API) workers() *queue.Workers {
+	name := a.dagRunMgr.Namespace()
+	return &queue.Workers{
+		Heartbeats: a.workerHeartbeatStore, Certificates: a.workerCertificates,
+		OtherNamespace: name != "" && name != namespace.DefaultName,
+	}
 }
 
 // goesToAnyWorker reports whether a retry of the run of dag and status goes to

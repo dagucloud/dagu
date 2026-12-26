@@ -22,6 +22,8 @@ export type ApiStep = components['schemas']['Step'];
 export type ApiDAGRunDetails = components['schemas']['DAGRunDetails'];
 export type ValidationIssue = components['schemas']['ValidationIssue'];
 export type ReferenceScope = components['schemas']['ReferenceScope'];
+/** The value of the key `sandbox` that the server gives a new step (Spec 117). */
+export type NewStepSandbox = components['schemas']['NewStepSandbox'];
 export type StepOutputs = components['schemas']['StepOutputs'];
 export type NodeStatus = components['schemas']['NodeStatus'];
 export type {
@@ -147,6 +149,7 @@ export interface NewStep {
   run?: string;
   action?: string;
   with?: Record<string, unknown>;
+  sandbox?: NewStepSandbox;
 }
 
 export type DagEditOp =
@@ -743,7 +746,12 @@ export interface VisualEditorHandle {
   /** Closes the panel of a launcher, through the guard of its draft. */
   closeLauncher?(): void;
   toggleYaml(open?: boolean): void;
-  openForm(serverStepName: string): boolean;
+  /**
+   * Selects the step and shows its form, on the field `field`, a path
+   * relative to the step (`with.connection`), when given. False when no
+   * node has this server name.
+   */
+  openForm(serverStepName: string, field?: string): boolean;
   /** Selects the step and shows its own YAML in the node view. False when no node has this server name. */
   openYaml(serverStepName: string): boolean;
   copySelection(): string | null; // copyStepsYaml of the selected steps

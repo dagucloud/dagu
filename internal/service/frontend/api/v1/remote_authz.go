@@ -109,6 +109,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"SearchDAGs":                      remoteNodeAccessRead,
 	"GetAllDAGTags":                   remoteNodeAccessRead,
 	"GetDAGDetails":                   remoteNodeAccessRead,
+	"GetDAGSignIns":                   remoteNodeAccessRead,
 	"GetDAGMissedSlots":               remoteNodeAccessRead,
 	"GetDAGDAGRunHistory":             remoteNodeAccessRead,
 	"GetDAGRunHistorySamples":         remoteNodeAccessRead,
@@ -153,6 +154,7 @@ var remoteNodeOperationAccess = map[string]remoteNodeAccess{
 	"ListSandboxes":                   remoteNodeAccessRead,
 	"CheckSandboxHost":                remoteNodeAccessRead,
 	"ListSandboxHosts":                remoteNodeAccessRead,
+	"ListSandboxSignIns":              remoteNodeAccessRead,
 
 	// Run control, which needs execute permission.
 	"DequeueDAGRun":                        remoteNodeAccessExecute,

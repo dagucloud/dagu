@@ -25,8 +25,10 @@ import (
 
 // sandboxHostStub has the sandboxes called names, of which busy is in use,
 // and records the stops and deletions. One that stalls lists nothing until its
-// caller gives up.
+// caller gives up. The MCP tools have no sign-ins, so it has no methods of
+// them.
 type sandboxHostStub struct {
+	frontendapi.SandboxHost
 	names   []string
 	listErr error
 	stalls  bool
@@ -76,6 +78,8 @@ func (h *sandboxHostStub) Check(context.Context) error {
 	}
 	return nil
 }
+
+func (h *sandboxHostStub) Unsupported() error { return nil }
 
 type workerHostStub struct {
 	frontendapi.WorkerSandboxHost

@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -372,7 +373,7 @@ func (r *sandboxResolver) resolve(path string, step *ir.Step) {
 	if step.SandboxOff || !own && (r.dag.Sandbox == nil || !DefaultSandboxApplies(r.dag, step)) {
 		return
 	}
-	if refusal := r.refusal(step); refusal != "" {
+	if refusal := sandboxRefusal(r.dag, step); refusal != "" {
 		if !own {
 			refusal += "; set sandbox: false on the step to run it without the sandbox of the DAG"
 		}
@@ -404,9 +405,9 @@ func DefaultSandboxApplies(dag *ir.DAG, step *ir.Step) bool {
 	}
 }
 
-// refusal returns why the step cannot run in a sandbox, or "" when it can.
-func (r *sandboxResolver) refusal(step *ir.Step) string {
-	dag := r.dag
+// sandboxRefusal returns why step of dag cannot run in a sandbox, or "" when
+// it can.
+func sandboxRefusal(dag *ir.DAG, step *ir.Step) string {
 	// A human.task step has the executor type of a run step.
 	harness, command := step.ExecutorConfig.Type == "harness", isShellStep(step) && step.HumanTask == nil
 	switch {
@@ -465,6 +466,84 @@ func harnessRequiresManagedServer(config map[string]any, defs ir.HarnessDefiniti
 		mode, _ := cli.Harness.Managed(attempt)
 		return mode.Required
 	})
+}
+
+// newAgentStepProvider is the provider of the harness.run step that the
+// list of steps of the editor adds (Spec 117, "Examples").
+const newAgentStepProvider = "claude"
+
+// notSandboxNameChars are the runs of characters that a name of a sandbox
+// does not have.
+var notSandboxNameChars = regexp.MustCompile(`[^a-z0-9]+`)
+
+// NewStepSandbox is the sandbox of a step that the list of steps of the
+// editor adds.
+type NewStepSandbox struct {
+	// Value is the value of the key sandbox of the step.
+	Value any
+	// Sandbox is the sandbox that the step takes by Value.
+	Sandbox ir.Sandbox
+}
+
+// NewStepSandboxes returns, by action, the sandbox of a step that the list
+// of steps of the editor adds to dag, for when a host of the runs of dag can
+// run it (Spec 117, "UI and REST API"). An action whose new step gets none
+// is not in it. Only a harness.run step gets one, and only in a DAG without
+// a sandbox whose defaults let the step run in one, where Dagu knows a build
+// of the CLI of each attempt of the step. The value names the sandbox after
+// dag: an object that describes it, its name where another part of dag
+// describes it with other settings, or true, a sandbox of the run, where the
+// name of dag gives no name of a sandbox.
+func NewStepSandboxes(dag *ir.DAG) map[string]NewStepSandbox {
+	if dag.Sandbox != nil {
+		return nil
+	}
+	// The build gives a harness.run step the harness defaults of dag.
+	config, _ := mergeHarnessConfig(dag.Harness, dag.Harnesses, map[string]any{"provider": newAgentStepProvider})
+	step := &ir.Step{ExecutorConfig: ir.ExecutorConfig{Type: "harness", Config: config}}
+	if sandboxRefusal(dag, step) != "" || !harnessCLIsHaveBuilds(config, dag.Harnesses) {
+		return nil
+	}
+	return map[string]NewStepSandbox{ActionName(step): sandboxNamedAfter(dag)}
+}
+
+// harnessCLIsHaveBuilds reports whether Dagu knows a build of the CLI of
+// each provider attempt of a harness step, which it adds to a sandbox that
+// lacks the CLI. A sandbox that a person did not prepare for the step, as
+// one of the default image, lacks every CLI.
+func harnessCLIsHaveBuilds(config map[string]any, defs ir.HarnessDefinitions) bool {
+	return !slices.ContainsFunc(ir.HarnessAttempts(config), func(attempt map[string]any) bool {
+		binary := agentcli.Resolve(harnessProviderName(attempt), defs).Invocation().Binary
+		return agentcli.ReleaseOf(binary) == nil
+	})
+}
+
+// sandboxNamedAfter returns the sandbox of a new step named after dag: the
+// name of dag in lowercase, with each run of characters other than letters
+// and digits as one -, and without - at either end.
+func sandboxNamedAfter(dag *ir.DAG) NewStepSandbox {
+	name := strings.Trim(notSandboxNameChars.ReplaceAllString(strings.ToLower(dag.Name), "-"), "-")
+	if sandbox.CheckName(name) != nil {
+		return NewStepSandbox{Value: true, Sandbox: ir.DefaultSandbox()}
+	}
+	described := ir.DefaultSandbox()
+	described.Name = name
+	if other := describedSandbox(dag, name); other != nil && !reflect.DeepEqual(*other, described) {
+		return NewStepSandbox{Value: name, Sandbox: *other}
+	}
+	return NewStepSandbox{Value: map[string]any{"name": name}, Sandbox: described}
+}
+
+// describedSandbox returns the sandbox called name that a step of dag
+// describes or names, or nil.
+func describedSandbox(dag *ir.DAG, name string) *ir.Sandbox {
+	var found *ir.Sandbox
+	walkSteps(dag, func(step ir.Step, _ string) {
+		if found == nil && step.Sandbox != nil && step.Sandbox.Name == name {
+			found = step.Sandbox
+		}
+	})
+	return found
 }
 
 // sandboxWarnings reports, once each, the working directories of sandboxed

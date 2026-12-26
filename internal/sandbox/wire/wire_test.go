@@ -28,6 +28,7 @@ func TestMessagesRoundTrip(t *testing.T) {
 			Shares:    []wire.Share{{Name: "1", Path: "/work"}},
 			Exclude:   []string{"node_modules"},
 			Hidden:    []string{"/etc/claude-code"},
+			Links:     []wire.Link{{Path: "/root/.codex/auth.json", Target: "/data/sign-ins/default/codex/auth.json"}},
 			Services:  []int{1, 65535},
 			Terminal:  &wire.TerminalSize{Rows: 24, Cols: 80},
 			GitConfig: "[user]\n\tname = \"Ann\"\n",

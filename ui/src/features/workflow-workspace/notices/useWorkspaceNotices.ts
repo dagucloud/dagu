@@ -29,6 +29,7 @@ export const RUN_NOTICE_PRIORITY = {
   'agent-waiting': 45,
   'actions-waiting': 40,
   'sub-run-waiting': 35,
+  'sign-in': 20,
   'monitoring-offer': 10,
 } as const;
 

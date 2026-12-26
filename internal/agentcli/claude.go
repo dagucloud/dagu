@@ -94,6 +94,22 @@ func init() {
 			Release:     &claudeRelease,
 			NotSignedIn: "Not logged in · Please run /login",
 			KeyEnv:      "ANTHROPIC_API_KEY",
+			// Each wins over a sign-in in the order of credentials of
+			// Claude Code: a token, a profile, workload identity
+			// federation, or another provider.
+			CredentialEnv: []string{
+				"ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID",
+				"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+				"CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD",
+			},
+			// Claude Code 2.1.144 and later find the credential store in
+			// the folder of this variable, and the rest in
+			// CLAUDE_CONFIG_DIR. An earlier one ignores it.
+			SignIn: &SignIn{
+				Files: []string{".credentials.json"},
+				Env:   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+				Args:  []string{"auth", "login"},
+			},
 		},
 	})
 }

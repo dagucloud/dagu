@@ -23,6 +23,8 @@ import (
 	persisfile "github.com/dagucloud/dagu/v2/internal/persis/file"
 	"github.com/dagucloud/dagu/v2/internal/persis/file/namespaceregistry"
 	filewiki "github.com/dagucloud/dagu/v2/internal/persis/file/wiki"
+	"github.com/dagucloud/dagu/v2/internal/runtime/sandboxstep"
+	"github.com/dagucloud/dagu/v2/internal/sandbox/owner"
 	apiv1 "github.com/dagucloud/dagu/v2/internal/service/frontend/api/v1"
 	"github.com/dagucloud/dagu/v2/internal/wiki"
 )
@@ -89,7 +91,13 @@ func newNamespaceLifecycle(
 		server:   server,
 		registry: registry,
 		inPlace:  namespaceregistry.New(cfg.Paths.DataDir).InPlace(cfg.Paths.NamespacesDir),
-		delete:   persisfile.DeleteNamespaceOptions{Users: users, APIKeys: keys},
+		delete: persisfile.DeleteNamespaceOptions{
+			Users:   users,
+			APIKeys: keys,
+			DeleteSignIns: func(ctx context.Context, p namespace.Namespace) error {
+				return owner.DeleteSignIns(ctx, sandboxstep.HostOf(cfg), owner.NamespaceOf(p))
+			},
+		},
 	}
 	if wikis != nil {
 		l.delete.Wiki = wikis

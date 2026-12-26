@@ -112,6 +112,36 @@ export const sandboxMessages = defineMessages({
       'The web terminal opens only with built-in authentication, which tells people apart. On the host {host}, run:',
     'The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host {host}, run:':
       'The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host {host}, run:',
+    'Agent sign-ins': 'Agent sign-ins',
+    CLI: 'CLI',
+    'Signed in': 'Signed in',
+    'Not signed in': 'Not signed in',
+    'Sign in {cli}': 'Sign in {cli}',
+    'Sign in again': 'Sign in again',
+    'Sign out': 'Sign out',
+    'Sign out {cli}': 'Sign out {cli}',
+    'An agent step of the namespace {namespace} that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      'An agent step of the namespace {namespace} that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.',
+    'An agent step that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      'An agent step that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.',
+    'Every agent that uses a sign-in can read it and use it. For a team, or for steps on several workers, use a model connection instead.':
+      'Every agent that uses a sign-in can read it and use it. For a team, or for steps on several workers, use a model connection instead.',
+    'The agent steps of the namespace {namespace} that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      'The agent steps of the namespace {namespace} that run {cli} on this host without a model connection or a credential of their own use this sign-in.',
+    'The agent steps that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      'The agent steps that run {cli} on this host without a model connection or a credential of their own use this sign-in.',
+    'Dagu runs the sign-in in a sandbox of its own, which it deletes when {cli} ends. Open the link that {cli} shows in any browser.':
+      'Dagu runs the sign-in in a sandbox of its own, which it deletes when {cli} ends. Open the link that {cli} shows in any browser.',
+    '{cli} is signed in.': '{cli} is signed in.',
+    '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
+      '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.',
+    '{cli} has no sign-in yet.': '{cli} has no sign-in yet.',
+    'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
+      'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.',
+    'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
+      'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.',
   },
   'zh-CN': {
     Beta: 'Beta',
@@ -215,6 +245,36 @@ export const sandboxMessages = defineMessages({
       'Web 终端仅在使用内置认证时打开，内置认证可以区分每个人。请在主机 {host} 上运行：',
     'The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host {host}, run:':
       '此服务器不允许编写和运行 DAG，因此 Web 终端不会打开沙箱。请在主机 {host} 上运行：',
+    'Agent sign-ins': 'Agent 登录',
+    CLI: 'CLI',
+    'Signed in': '已登录',
+    'Not signed in': '未登录',
+    'Sign in {cli}': '登录 {cli}',
+    'Sign in again': '重新登录',
+    'Sign out': '退出登录',
+    'Sign out {cli}': '退出 {cli} 的登录',
+    'An agent step of the namespace {namespace} that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      '命名空间 {namespace} 中的 Agent 步骤在没有模型连接或自有凭据的情况下运行 CLI 时，会使用该 CLI 在其运行主机上的登录。',
+    'An agent step that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      'Agent 步骤在没有模型连接或自有凭据的情况下运行 CLI 时，会使用该 CLI 在其运行主机上的登录。',
+    'Every agent that uses a sign-in can read it and use it. For a team, or for steps on several workers, use a model connection instead.':
+      '使用登录的每个 Agent 都可以读取并使用它。团队使用，或步骤在多个 Worker 上运行时，请改用模型连接。',
+    'The agent steps of the namespace {namespace} that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      '命名空间 {namespace} 中在此主机上运行 {cli} 且没有模型连接或自有凭据的 Agent 步骤会使用此登录。',
+    'The agent steps that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      '在此主机上运行 {cli} 且没有模型连接或自有凭据的 Agent 步骤会使用此登录。',
+    'Dagu runs the sign-in in a sandbox of its own, which it deletes when {cli} ends. Open the link that {cli} shows in any browser.':
+      'Dagu 在专用沙箱中运行登录，并在 {cli} 结束时删除该沙箱。请在任意浏览器中打开 {cli} 显示的链接。',
+    '{cli} is signed in.': '{cli} 已登录。',
+    '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
+      '{cli} 已登录。重试该步骤时，若它在此主机上运行，就会使用此登录。',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} 已登录。关闭此对话框后将打开该步骤的重试；重试在此主机上运行时会使用此登录。',
+    '{cli} has no sign-in yet.': '{cli} 尚未登录。',
+    'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
+      '这会删除 {cli} 的凭据。使用过它的 Agent 步骤在有人重新登录 {cli} 之前将在没有它的情况下运行。',
+    'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
+      '该步骤在 Worker {worker} 的主机上运行，此服务器目前无法连接到它。请在该主机上运行步骤错误中给出的命令。',
   },
   ja: {
     Beta: 'ベータ',
@@ -327,6 +387,36 @@ export const sandboxMessages = defineMessages({
       'Web ターミナルは、利用者を区別できる組み込み認証でのみ開きます。ホスト {host} で次を実行してください：',
     'The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host {host}, run:':
       'このサーバーでは DAG の編集と実行が許可されていないため、Web ターミナルはサンドボックスを開きません。ホスト {host} で次を実行してください：',
+    'Agent sign-ins': 'エージェントのサインイン',
+    CLI: 'CLI',
+    'Signed in': 'サインイン済み',
+    'Not signed in': '未サインイン',
+    'Sign in {cli}': '{cli} にサインイン',
+    'Sign in again': '再度サインイン',
+    'Sign out': 'サインアウト',
+    'Sign out {cli}': '{cli} からサインアウト',
+    'An agent step of the namespace {namespace} that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      '名前空間 {namespace} のエージェントステップが、モデル接続も独自の認証情報もなしに CLI を実行すると、実行するホストにあるその CLI のサインインを使います。',
+    'An agent step that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      'エージェントステップが、モデル接続も独自の認証情報もなしに CLI を実行すると、実行するホストにあるその CLI のサインインを使います。',
+    'Every agent that uses a sign-in can read it and use it. For a team, or for steps on several workers, use a model connection instead.':
+      'サインインを使うエージェントはすべて、それを読み取って使えます。チームで使う場合や、複数のワーカーでステップを実行する場合は、代わりにモデル接続を使ってください。',
+    'The agent steps of the namespace {namespace} that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      '名前空間 {namespace} で、このホスト上でモデル接続も独自の認証情報もなしに {cli} を実行するエージェントステップは、このサインインを使います。',
+    'The agent steps that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      'このホスト上でモデル接続も独自の認証情報もなしに {cli} を実行するエージェントステップは、このサインインを使います。',
+    'Dagu runs the sign-in in a sandbox of its own, which it deletes when {cli} ends. Open the link that {cli} shows in any browser.':
+      'Dagu はサインイン専用のサンドボックスでサインインを実行し、{cli} の終了時に削除します。{cli} が表示するリンクを任意のブラウザで開いてください。',
+    '{cli} is signed in.': '{cli} はサインイン済みです。',
+    '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
+      '{cli} はサインイン済みです。ステップを再試行すると、このホストで実行される場合にこのサインインを使います。',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} はサインイン済みです。このダイアログを閉じるとステップの再試行が開きます。再試行はこのホストで実行される場合にこのサインインを使います。',
+    '{cli} has no sign-in yet.': '{cli} はまだサインインしていません。',
+    'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
+      '{cli} の認証情報を削除します。それを使っていたエージェントステップは、再度 {cli} にサインインするまで、それなしで実行されます。',
+    'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
+      'ステップはワーカー {worker} のホストで実行されましたが、このサーバーは現在そのワーカーに接続できません。そのホストで、ステップのエラーに示されたコマンドを実行してください。',
   },
   de: {
     Beta: 'Beta',
@@ -439,6 +529,36 @@ export const sandboxMessages = defineMessages({
       'Das Web-Terminal öffnet sich nur mit der integrierten Authentifizierung, die Personen unterscheidet. Führen Sie auf dem Host {host} aus:',
     'The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host {host}, run:':
       'Das Web-Terminal öffnet keine Sandbox, solange dieser Server das Schreiben und Ausführen von DAGs nicht zulässt. Führen Sie auf dem Host {host} aus:',
+    'Agent sign-ins': 'Agent-Anmeldungen',
+    CLI: 'CLI',
+    'Signed in': 'Angemeldet',
+    'Not signed in': 'Nicht angemeldet',
+    'Sign in {cli}': '{cli} anmelden',
+    'Sign in again': 'Erneut anmelden',
+    'Sign out': 'Abmelden',
+    'Sign out {cli}': '{cli} abmelden',
+    'An agent step of the namespace {namespace} that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      'Ein Agent-Schritt des Namespace {namespace}, der eine CLI ohne Modellverbindung und ohne eigene Zugangsdaten ausführt, nutzt die Anmeldung der CLI auf dem Host, auf dem er läuft.',
+    'An agent step that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      'Ein Agent-Schritt, der eine CLI ohne Modellverbindung und ohne eigene Zugangsdaten ausführt, nutzt die Anmeldung der CLI auf dem Host, auf dem er läuft.',
+    'Every agent that uses a sign-in can read it and use it. For a team, or for steps on several workers, use a model connection instead.':
+      'Jeder Agent, der eine Anmeldung nutzt, kann sie lesen und verwenden. Für ein Team oder für Schritte auf mehreren Workern verwenden Sie stattdessen eine Modellverbindung.',
+    'The agent steps of the namespace {namespace} that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      'Die Agent-Schritte des Namespace {namespace}, die {cli} auf diesem Host ohne Modellverbindung und ohne eigene Zugangsdaten ausführen, nutzen diese Anmeldung.',
+    'The agent steps that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      'Die Agent-Schritte, die {cli} auf diesem Host ohne Modellverbindung und ohne eigene Zugangsdaten ausführen, nutzen diese Anmeldung.',
+    'Dagu runs the sign-in in a sandbox of its own, which it deletes when {cli} ends. Open the link that {cli} shows in any browser.':
+      'Dagu führt die Anmeldung in einer eigenen Sandbox aus, die es löscht, wenn {cli} endet. Öffnen Sie den Link, den {cli} anzeigt, in einem beliebigen Browser.',
+    '{cli} is signed in.': '{cli} ist angemeldet.',
+    '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
+      '{cli} ist angemeldet. Eine Wiederholung des Schritts nutzt die Anmeldung, wenn sie auf diesem Host läuft.',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} ist angemeldet. Wenn Sie diesen Dialog schließen, öffnet sich die Wiederholung des Schritts, die die Anmeldung nutzt, wenn sie auf diesem Host läuft.',
+    '{cli} has no sign-in yet.': '{cli} ist noch nicht angemeldet.',
+    'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
+      'Dies löscht die Zugangsdaten von {cli}. Agent-Schritte, die sie nutzten, laufen ohne sie, bis eine Person {cli} wieder anmeldet.',
+    'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
+      'Der Schritt lief auf dem Host des Workers {worker}, den dieser Server gerade nicht erreicht. Führen Sie auf diesem Host den Befehl aus, den der Fehler des Schritts nennt.',
   },
   fr: {
     Beta: 'Bêta',
@@ -549,5 +669,35 @@ export const sandboxMessages = defineMessages({
       'Le terminal web ne s’ouvre qu’avec l’authentification intégrée, qui distingue les personnes. Sur l’hôte {host}, exécutez\u00a0:',
     'The web terminal opens no sandbox while this server does not let people write and run DAGs. On the host {host}, run:':
       'Le terminal web n’ouvre aucun bac à sable tant que ce serveur ne permet pas d’écrire et d’exécuter des DAG. Sur l’hôte {host}, exécutez\u00a0:',
+    'Agent sign-ins': 'Connexions des agents',
+    CLI: 'CLI',
+    'Signed in': 'Connectée',
+    'Not signed in': 'Non connectée',
+    'Sign in {cli}': 'Connecter {cli}',
+    'Sign in again': 'Connecter de nouveau',
+    'Sign out': 'Déconnecter',
+    'Sign out {cli}': 'Déconnecter {cli}',
+    'An agent step of the namespace {namespace} that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      'Une étape d’agent du namespace {namespace} qui exécute une CLI sans connexion de modèle ni identifiants propres utilise la connexion de la CLI sur l’hôte où elle s’exécute.',
+    'An agent step that runs a CLI without a model connection or a credential of its own uses the sign-in of the CLI on the host where it runs.':
+      'Une étape d’agent qui exécute une CLI sans connexion de modèle ni identifiants propres utilise la connexion de la CLI sur l’hôte où elle s’exécute.',
+    'Every agent that uses a sign-in can read it and use it. For a team, or for steps on several workers, use a model connection instead.':
+      'Tout agent qui utilise une connexion peut la lire et s’en servir. Pour une équipe, ou pour des étapes sur plusieurs Workers, utilisez plutôt une connexion de modèle.',
+    'The agent steps of the namespace {namespace} that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      'Les étapes d’agent du namespace {namespace} qui exécutent {cli} sur cet hôte sans connexion de modèle ni identifiants propres utilisent cette connexion.',
+    'The agent steps that run {cli} on this host without a model connection or a credential of their own use this sign-in.':
+      'Les étapes d’agent qui exécutent {cli} sur cet hôte sans connexion de modèle ni identifiants propres utilisent cette connexion.',
+    'Dagu runs the sign-in in a sandbox of its own, which it deletes when {cli} ends. Open the link that {cli} shows in any browser.':
+      'Dagu exécute la connexion dans un bac à sable dédié, qu’il supprime quand {cli} se termine. Ouvrez le lien que {cli} affiche dans n’importe quel navigateur.',
+    '{cli} is signed in.': '{cli} est connectée.',
+    '{cli} is signed in. A retry of the step uses the sign-in when it runs on this host.':
+      '{cli} est connectée. Une relance de l’étape utilise cette connexion quand elle s’exécute sur cet hôte.',
+    '{cli} is signed in. Closing this dialog opens the retry of the step, which uses the sign-in when it runs on this host.':
+      '{cli} est connectée. Fermer cette boîte de dialogue ouvre la relance de l’étape, qui utilise cette connexion quand elle s’exécute sur cet hôte.',
+    '{cli} has no sign-in yet.': '{cli} n’est pas encore connectée.',
+    'This deletes the credential of {cli}. Agent steps that used it run without it until a person signs {cli} in again.':
+      'Cela supprime les identifiants de {cli}. Les étapes d’agent qui s’en servaient s’exécutent sans eux jusqu’à ce qu’une personne connecte {cli} de nouveau.',
+    'The step ran on the host of the worker {worker}, which this server cannot reach now. On that host, run the command that the error of the step names.':
+      'L’étape s’est exécutée sur l’hôte du Worker {worker}, que ce serveur ne peut pas joindre pour l’instant. Sur cet hôte, exécutez la commande que donne l’erreur de l’étape.',
   },
 });

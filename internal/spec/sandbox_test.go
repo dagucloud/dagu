@@ -418,3 +418,115 @@ steps:
 		})
 	}
 }
+
+// A new harness.run step gets the sandbox named after its DAG, which the DAG
+// then loads with: an object, also where another step describes the name
+// alike, the name where another step describes it with other settings,
+// through a merge key too, and true where the name of the DAG gives no name
+// of a sandbox. It gets none in a DAG with a sandbox, none where the DAG or
+// its base config keeps it from running in one, and none where an attempt
+// runs a program whose build Dagu does not know, which a new sandbox lacks.
+func TestNewStepSandboxes(t *testing.T) {
+	t.Parallel()
+
+	const newStep = `
+  - id: new
+    action: harness.run
+    with: { prompt: TODO, provider: claude }`
+	tests := map[string]struct {
+		yaml string
+		base string
+		want any
+	}{
+		"named after the DAG": {
+			yaml: "name: Daily-report\nsteps:\n  - run: make",
+			want: map[string]any{"name": "daily-report"},
+		},
+		"described alike": {
+			yaml: "name: daily-report\nsteps:\n  - run: make\n    sandbox: { name: daily-report }",
+			want: map[string]any{"name": "daily-report"},
+		},
+		"described with other settings": {
+			yaml: "name: daily-report\nsteps:\n  - run: make\n    sandbox: { name: daily-report, image: \"python:3.13\" }",
+			want: "daily-report",
+		},
+		"described through a merge key": {
+			yaml: "name: daily-report\nsteps:\n  - <<: { sandbox: { name: daily-report, cpus: 4 } }\n    run: make",
+			want: "daily-report",
+		},
+		"described in a handler": {
+			yaml: "name: daily-report\nhandler_on:\n  exit:\n    run: make\n    sandbox: { name: daily-report, memory: 1GiB }\n" +
+				"steps:\n  - run: make",
+			want: "daily-report",
+		},
+		"a name without letters": {
+			yaml: "name: __\nsteps:\n  - run: make",
+			want: true,
+		},
+		"a name with other characters": {
+			yaml: "name: _Weekly__report.v2_\nsteps:\n  - run: make",
+			want: map[string]any{"name": "weekly-report-v2"},
+		},
+		"sandbox of the DAG": {
+			yaml: "name: daily-report\nsandbox: { name: dev }\nsteps:\n  - run: make",
+		},
+		"container of the DAG": {
+			yaml: "name: daily-report\ncontainer: { image: alpine }\nsteps:\n  - run: make",
+		},
+		"container of the base config": {
+			yaml: "name: daily-report\nsteps:\n  - run: make",
+			base: "container: { image: alpine }\n",
+		},
+		"ACP fallback": {
+			yaml: "name: daily-report\nharnesses:\n  myacp: { binary: my-acp-agent, protocol: acp }\n" +
+				"harness:\n  provider: codex\n  fallback: [{ provider: myacp }]\nsteps:\n  - run: make",
+		},
+		"ACP fallback of the base config": {
+			yaml: "name: daily-report\nsteps:\n  - run: make",
+			base: "harnesses:\n  myacp: { binary: my-acp-agent, protocol: acp }\n" +
+				"harness:\n  provider: codex\n  fallback: [{ provider: myacp }]\n",
+		},
+		"provider redefined as a remote agent": {
+			yaml: "name: daily-report\nharnesses:\n  claude: { protocol: acp, transport: websocket, url: \"wss://agent.example/acp\", cwd: /work }\nsteps:\n  - run: make",
+		},
+		"provider redefined with its own program": {
+			yaml: "name: daily-report\nharnesses:\n  claude: { binary: claude, prefix_args: [--verbose] }\nsteps:\n  - run: make",
+			want: map[string]any{"name": "daily-report"},
+		},
+		"provider redefined as a wrapper": {
+			yaml: "name: daily-report\nharnesses:\n  claude: { binary: claude-wrapper }\nsteps:\n  - run: make",
+		},
+		"provider redefined as a path in the base config": {
+			yaml: "name: daily-report\nsteps:\n  - run: make",
+			base: "harnesses:\n  claude: { binary: /opt/wrapper/claude }\n",
+		},
+		"fallback without a build": {
+			yaml: "name: daily-report\nharness:\n  provider: codex\n  fallback: [{ provider: gemini }]\nsteps:\n  - run: make",
+		},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var opts []spec.LoadOption
+			if tt.base != "" {
+				opts = append(opts, spec.WithBaseConfigContent([]byte(tt.base)))
+			}
+			got := spec.NewStepSandboxes(loadSandboxed(t, tt.yaml, opts...))
+			if tt.want == nil {
+				require.Nil(t, got)
+				return
+			}
+			require.Len(t, got, 1)
+			require.Equal(t, tt.want, got["harness.run"].Value)
+
+			// The DAG with the new step and its value loads, and the step
+			// runs in the sandbox that the answer gives.
+			written, err := json.Marshal(tt.want)
+			require.NoError(t, err)
+			dag := loadSandboxed(t, tt.yaml+newStep+"\n    sandbox: "+string(written), opts...)
+			added := dag.Steps[slices.IndexFunc(dag.Steps, func(s ir.Step) bool { return s.ID == "new" })]
+			require.NotNil(t, added.Sandbox)
+			require.Equal(t, got["harness.run"].Sandbox, *added.Sandbox)
+		})
+	}
+}

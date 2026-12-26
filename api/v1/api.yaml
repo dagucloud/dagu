@@ -1808,6 +1808,12 @@ paths:
                       $ref: "#/components/schemas/ValueReferenceNotice"
                   referenceScope:
                     $ref: "#/components/schemas/ReferenceScope"
+                  newStepSandboxes:
+                    type: object
+                    description: "By action, the value of the key sandbox that the visual editor writes on a step of the action that it adds to this DAG, where a host of its runs can run a sandbox now (Spec 117, \"UI and REST API\"). An action whose new step gets none is not in it. A spec with errors has none."
+                    x-go-type-skip-optional-pointer: true
+                    additionalProperties:
+                      $ref: "#/components/schemas/NewStepSandbox"
                 required:
                   - valid
                   - errors
@@ -1873,6 +1879,10 @@ paths:
                     description: "The DAG specification in YAML format"
                   editorHints:
                     $ref: "#/components/schemas/DAGEditorHints"
+                  sandboxSignIns:
+                    type: boolean
+                    x-go-type-skip-optional-pointer: true
+                    description: "Whether GET /dags/{fileName}/sign-ins can name an agent CLI: a run of the DAG goes to the host of the server and has a sandboxed step that runs an agent CLI on its sign-in as far as the definition tells"
                 required:
                   - latestDAGRun
                   - suspended
@@ -3216,6 +3226,32 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /dags/{fileName}/sign-ins:
+    get:
+      summary: "List the sign-ins that a run of a DAG lacks"
+      description: "Names each agent CLI that a sandboxed step of a run of the DAG on the host of the server runs without a model connection, a credential of its own, or a sign-in (Spec 117, \"UI and REST API\"). It names none where Dagu cannot tell, as for a run on a worker. The response of GET /dags/{fileName} tells in sandboxSignIns whether it can name one."
+      operationId: "getDAGSignIns"
+      tags:
+        - "dags"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/NamespaceSelector"
+        - $ref: "#/components/parameters/LibrarySelector"
+        - $ref: "#/components/parameters/DAGFileName"
+      responses:
+        "200":
+          description: "A successful response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DAGSignIns"
         default:
           description: "Generic error response"
           content:
@@ -8033,6 +8069,74 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: "The sandbox is in use: a step runs in it, or a shell is open in it"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /sandboxes/sign-ins:
+    get:
+      summary: "List the sign-ins of agent CLIs"
+      description: "Lists the agent CLIs that a person can sign in for the agent steps of a namespace, and whether each has a sign-in for that namespace on a host, that of the server unless host names another, as dagu sandbox sign-in does. A person signs a CLI in through the web terminal, with the query parameter signIn. Any caller who can see the DAGs of the namespace."
+      operationId: "listSandboxSignIns"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/SandboxHostId"
+        - $ref: "#/components/parameters/SandboxSignInNamespace"
+      responses:
+        "200":
+          description: "The agent CLIs, by name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SandboxSignInsResponse"
+        "404":
+          description: "The caller cannot see the DAGs of the namespace, or it does not exist"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: "Generic error response"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      summary: "Sign an agent CLI out"
+      description: "Deletes the credential of the sign-in of an agent CLI for a namespace on a host, as dagu sandbox sign-out does. Needs the role admin. The audit log records it. On the host of a worker, 503 and 504 say that the server could not call the worker or that the worker did not answer, so that nothing ran; 502 says that its answer was lost, so that the outcome is unknown."
+      operationId: "deleteSandboxSignIn"
+      tags:
+        - "sandboxes"
+      parameters:
+        - $ref: "#/components/parameters/RemoteNode"
+        - $ref: "#/components/parameters/SandboxHostId"
+        - $ref: "#/components/parameters/SandboxSignInNamespace"
+        - name: cli
+          in: query
+          description: "Name of the agent CLI, as the list of sign-ins gives it"
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: "The sign-in is deleted"
+        "403":
+          description: "The caller is not an admin"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "The CLI has no sign-in for the namespace on the host, or the caller cannot see the DAGs of the namespace"
           content:
             application/json:
               schema:
@@ -18192,6 +18296,14 @@ components:
       schema:
         type: string
 
+    SandboxSignInNamespace:
+      name: namespace
+      in: query
+      description: "Name of the namespace of the sign-ins; the default namespace when omitted, and always while namespaces are off"
+      required: false
+      schema:
+        type: string
+
     SandboxName:
       name: name
       in: path
@@ -24843,6 +24955,11 @@ components:
           description: "Each limit that the sandbox reached while the step ran"
           items:
             $ref: "#/components/schemas/SandboxLimit"
+        notSignedIn:
+          type: array
+          description: "Each agent CLI that said that it has no sign-in and no key, which a person signs in for the namespace of the run on the host of the sandbox"
+          items:
+            type: string
 
     SandboxLimit:
       type: string
@@ -24850,6 +24967,67 @@ components:
       enum:
         - memory
         - disk
+
+    SandboxSignInsResponse:
+      type: object
+      properties:
+        signIns:
+          type: array
+          items:
+            $ref: "#/components/schemas/SandboxSignIn"
+        namespaceId:
+          type: string
+          description: "ID of a namespace other than the default one, on the host of a worker, where dagu sandbox sign-in names the namespace by it: the registry of that host need not hold the namespace"
+      required:
+        - signIns
+
+    SandboxSignIn:
+      type: object
+      description: "An agent CLI that a person can sign in for the agent steps of a namespace that run it without a model connection or its API key"
+      properties:
+        cli:
+          type: string
+          description: "Name of the agent CLI, as the provider of a step names it"
+        signedIn:
+          type: boolean
+          description: "Whether the CLI has a sign-in for the namespace on the host"
+      required:
+        - cli
+        - signedIn
+
+    DAGSignIns:
+      type: object
+      description: "The sign-ins of agent CLIs that a run of a DAG on the host of the server lacks"
+      properties:
+        host:
+          type: string
+          description: "Name of the host of the server, where the run goes"
+        missing:
+          type: array
+          description: "Each agent CLI that a sandboxed step of the run runs without a model connection, a credential of its own, or a sign-in, once, in the order of the steps"
+          items:
+            $ref: "#/components/schemas/MissingSignIn"
+      required:
+        - host
+        - missing
+
+    MissingSignIn:
+      type: object
+      description: "An agent CLI that a sandboxed step of a run runs without a model connection, a credential of its own, or a sign-in"
+      properties:
+        cli:
+          type: string
+          description: "Name of the agent CLI, as the provider of a step names it"
+        step:
+          type: string
+          description: "Name of the first step that runs it so"
+        connection:
+          type: boolean
+          description: "Whether a model connection of that step itself, in place of the sign-in, serves the CLI: only the first attempt of the step runs it so, and no fallback"
+      required:
+        - cli
+        - step
+        - connection
 
     SandboxesResponse:
       type: object
@@ -24982,6 +25160,21 @@ components:
         - dagRunName
         - dagRunId
         - stepName
+
+    NewStepSandbox:
+      description: "The value of the key sandbox of a new step: an object with the name of the sandbox, the name alone where another part of the DAG describes it with other settings, or true, a sandbox of the run, where the name of the DAG gives no name of a sandbox"
+      oneOf:
+        - type: object
+          properties:
+            name:
+              type: string
+              description: "Name of the sandbox"
+          required:
+            - name
+        - type: string
+          description: "Name of a sandbox that another part of the DAG describes"
+        - type: boolean
+          enum: [true]
 
     SandboxHostCheck:
       type: object

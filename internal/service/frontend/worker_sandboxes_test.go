@@ -42,9 +42,9 @@ import (
 // The server reaches the sandboxes of the host of a worker through the
 // coordinator: two workers that share the folder of the sandboxes are one
 // host, named by the first of them, and a worker that manages no sandboxes
-// is no host. A list keeps what the host says of each sandbox, and a stop,
-// a deletion, or a check that the host refuses fails as it does on the
-// host.
+// is no host. A list keeps what the host says of each sandbox and of each
+// sign-in, and a stop, a deletion, a sign-out, or a check that the host
+// refuses fails as it does on the host.
 func TestWorkerSandboxes(t *testing.T) {
 	t.Parallel()
 	coord := startCoordinator(t)
@@ -86,7 +86,15 @@ func TestWorkerSandboxes(t *testing.T) {
 	assert.Equal(t, "the sandbox is in use: the step build of etl runs in it", err.Error())
 	require.ErrorIs(t, sandboxes.Delete(ctx, owner.Namespace{Name: "default"}, "gone"), owner.ErrNotFound)
 	require.NoError(t, sandboxes.Delete(ctx, owner.Namespace{ID: "ns-1", Name: "payments"}, "dev"))
-	assert.Equal(t, []string{"delete payments@ns-1/dev"}, host.done())
+
+	payments := owner.Namespace{ID: "ns-1", Name: "payments"}
+	signIns, err := sandboxes.SignIns(ctx, payments)
+	require.NoError(t, err)
+	assert.Equal(t, []owner.SignIn{{CLI: "claude", SignedIn: true}, {CLI: "codex"}}, signIns)
+	require.ErrorIs(t, sandboxes.SignOut(ctx, payments, "codex"), owner.ErrNotFound)
+	require.ErrorIs(t, sandboxes.SignOut(ctx, payments, "goose"), owner.ErrNotFound, "a CLI that no person signs in")
+	require.NoError(t, sandboxes.SignOut(ctx, payments, "claude"))
+	assert.Equal(t, []string{"delete payments@ns-1/dev", "sign out payments@ns-1/claude"}, host.done())
 
 	var lacks *sandbox.HostError
 	require.ErrorAs(t, sandboxes.Check(ctx), &lacks)
@@ -163,6 +171,28 @@ func TestWorkerSandboxShell(t *testing.T) {
 		require.NoError(t, box.Close())
 		receive(t, host.box.closed)
 		require.ErrorIs(t, shell.Signal(os.Kill), os.ErrProcessDone)
+	})
+
+	t.Run("SignIn", func(t *testing.T) {
+		var log bytes.Buffer
+		box, err := shells.OpenSignIn(ctx, payments, "claude", &log)
+		require.NoError(t, err)
+		assert.Equal(t, "opened the sign-in of claude\n", log.String())
+		assert.Equal(t, owner.Namespace{ID: "ns-1", Name: "payments"}, receive(t, host.opened))
+
+		stdin, input := io.Pipe()
+		output := newLineReader()
+		shell, err := box.StartShell(ctx, nil, guest.TerminalSize{Rows: 24, Cols: 80}, stdin, output)
+		require.NoError(t, err)
+		receive(t, host.box.started)
+		_, err = input.Write([]byte("code\n"))
+		require.NoError(t, err)
+		assert.Equal(t, "code\n", output.line(t))
+		_, err = input.Write([]byte("exit\n"))
+		require.NoError(t, err)
+		require.NoError(t, shell.Wait())
+		require.NoError(t, box.Close())
+		receive(t, host.box.closed)
 	})
 
 	t.Run("TerminalCloses", func(t *testing.T) {
@@ -285,14 +315,16 @@ func (idleHandler) Handle(context.Context, *coordinatorv1.Task) error {
 }
 
 // workerHost is the folder of the sandboxes of the host of a worker. Its
-// sandbox busy is in use, and its shells run in box.
+// sandbox busy is in use, claude has a sign-in and codex none, and its
+// shells and sign-ins run in box.
 type workerHost struct {
 	sandboxes []owner.Info
 	opened    chan owner.Namespace
 	box       *echoBox
 
 	mu sync.Mutex
-	// actions has "stop namespace@ID/name" or "delete namespace@ID/name".
+	// actions has "stop namespace@ID/name", "delete namespace@ID/name", or
+	// "sign out namespace@ID/cli".
 	actions []string
 }
 
@@ -335,7 +367,7 @@ func (h *workerHost) Check(context.Context) error {
 	return &sandbox.HostError{Missing: []sandbox.Need{{What: "KVM", Fix: "sudo modprobe kvm"}}}
 }
 
-func (h *workerHost) OpenShell(_ context.Context, ns owner.Namespace, name, image string, log io.Writer) (worker.ShellSandbox, error) {
+func (h *workerHost) OpenShell(_ context.Context, ns owner.Namespace, name, image string, log io.Writer) (worker.TerminalSandbox, error) {
 	if _, err := fmt.Fprintf(log, "made the sandbox %s from %s\n", name, image); err != nil {
 		return nil, err
 	}
@@ -343,8 +375,30 @@ func (h *workerHost) OpenShell(_ context.Context, ns owner.Namespace, name, imag
 	return h.box, nil
 }
 
-// echoBox is a sandbox whose shell echoes its input and exits at the input
-// "exit".
+func (h *workerHost) SignIns(context.Context, owner.Namespace) ([]owner.SignIn, error) {
+	return []owner.SignIn{{CLI: "claude", SignedIn: true}, {CLI: "codex"}}, nil
+}
+
+func (h *workerHost) SignOut(_ context.Context, ns owner.Namespace, cli string) error {
+	switch cli {
+	case "claude":
+		return h.act("sign out", ns, cli)
+	case "codex":
+		return fmt.Errorf("%w: %s has no sign-in", owner.ErrNotFound, cli)
+	}
+	return fmt.Errorf("%w: %q", owner.ErrNoSignIn, cli)
+}
+
+func (h *workerHost) OpenSignIn(_ context.Context, ns owner.Namespace, cli string, log io.Writer) (worker.TerminalSandbox, error) {
+	if _, err := fmt.Fprintf(log, "opened the sign-in of %s\n", cli); err != nil {
+		return nil, err
+	}
+	h.opened <- ns
+	return h.box, nil
+}
+
+// echoBox is a sandbox whose command echoes its input and exits at the
+// input "exit".
 type echoBox struct {
 	started chan wire.Start
 	resized chan wire.Resize
@@ -355,7 +409,7 @@ func newEchoBox() *echoBox {
 	return &echoBox{started: make(chan wire.Start, 1), resized: make(chan wire.Resize, 1), closed: make(chan struct{}, 1)}
 }
 
-func (b *echoBox) Shell(ctx context.Context, vars []string, _ ...string) (*guest.Cmd, error) {
+func (b *echoBox) Command(ctx context.Context, vars []string) (*guest.Cmd, error) {
 	host, init := net.Pipe()
 	go b.serve(init)
 	cmd := guest.Command(ctx, host, "/bin/sh")

@@ -46,15 +46,26 @@ type SandboxHost interface {
 	// ID and the name that the server gives it, for a shell. If there is
 	// none, it makes one from image, or from the default image when image
 	// is empty. It writes what it does meanwhile to log.
-	OpenShell(ctx context.Context, ns owner.Namespace, name, image string, log io.Writer) (ShellSandbox, error)
+	OpenShell(ctx context.Context, ns owner.Namespace, name, image string, log io.Writer) (TerminalSandbox, error)
+	// SignIns returns, for each agent CLI that a person can sign in,
+	// whether it has a sign-in for ns.
+	SignIns(ctx context.Context, ns owner.Namespace) ([]owner.SignIn, error)
+	// SignOut deletes the sign-in of the agent CLI cli for ns. It returns
+	// an error that wraps owner.ErrNotFound when there is none.
+	SignOut(ctx context.Context, ns owner.Namespace, cli string) error
+	// OpenSignIn opens a sandbox of its own, from the default image, for
+	// the sign-in of the agent CLI cli for ns, which Close deletes. It
+	// writes what it does meanwhile to log.
+	OpenSignIn(ctx context.Context, ns owner.Namespace, cli string, log io.Writer) (TerminalSandbox, error)
 }
 
-// ShellSandbox is a sandbox that a shell uses until Close.
-type ShellSandbox interface {
-	// Shell returns a command that runs the shell of a person, as "dagu
-	// sandbox shell" does. vars, such as TERM, add to its variables. The
+// TerminalSandbox is a sandbox in which a person runs a command on a
+// terminal until Close: a shell, or the sign-in of an agent CLI.
+type TerminalSandbox interface {
+	// Command returns the command of the person, such as the shell as "dagu
+	// sandbox shell" runs it. vars, such as TERM, add to its variables. The
 	// caller sets the terminal, the input, and the output.
-	Shell(ctx context.Context, vars []string, args ...string) (*guest.Cmd, error)
+	Command(ctx context.Context, vars []string) (*guest.Cmd, error)
 	Close() error
 }
 
@@ -252,18 +263,36 @@ func (a *sandboxAnswerer) act(ctx context.Context, call *sandboxCall, action *co
 		}
 		return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Done{Done: &coordinatorv1.SandboxDone{}}}, nil
 	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SHELL:
-		return a.shell(ctx, call, ns, action)
+		return terminal(ctx, call, func(log io.Writer) (TerminalSandbox, error) {
+			return a.host.OpenShell(ctx, ns, action.GetName(), action.GetImage(), log)
+		})
+	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SIGN_INS:
+		list, err := a.host.SignIns(ctx, ns)
+		if err != nil {
+			return nil, err
+		}
+		return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_SignIns{SignIns: convert.SandboxSignInsToProto(list)}}, nil
+	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SIGN_IN:
+		return terminal(ctx, call, func(log io.Writer) (TerminalSandbox, error) {
+			return a.host.OpenSignIn(ctx, ns, action.GetCli(), log)
+		})
+	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_SIGN_OUT:
+		if err := a.host.SignOut(ctx, ns, action.GetCli()); err != nil {
+			return nil, err
+		}
+		return &coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Done{Done: &coordinatorv1.SandboxDone{}}}, nil
 	case coordinatorv1.SandboxOperation_SANDBOX_OPERATION_UNSPECIFIED:
 		return nil, errors.New("the server named no sandbox operation")
 	}
 	return nil, fmt.Errorf("this worker knows no sandbox operation %v", action.GetOperation())
 }
 
-// shell opens the sandbox of action and runs a shell in it, until the shell
-// ends or ctx does, which kills it. It returns the reply of the end of the
-// shell.
-func (a *sandboxAnswerer) shell(ctx context.Context, call *sandboxCall, ns owner.Namespace, action *coordinatorv1.SandboxAction) (*coordinatorv1.SandboxReply, error) {
-	box, err := a.host.OpenShell(ctx, ns, action.GetName(), action.GetImage(), replyWriter{call: call, note: true})
+// terminal opens a sandbox with open, which writes what it does meanwhile to
+// its log, and runs the command of a person in it, the shell, until the
+// command ends or ctx does, which kills it. It returns the reply of the end
+// of the shell.
+func terminal(ctx context.Context, call *sandboxCall, open func(log io.Writer) (TerminalSandbox, error)) (*coordinatorv1.SandboxReply, error) {
+	box, err := open(replyWriter{call: call, note: true})
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +306,7 @@ func (a *sandboxAnswerer) shell(ctx context.Context, call *sandboxCall, ns owner
 // input, its size, and its signals until it ends. It returns the reply of
 // its end, or an error for a shell that did not start, broke, or that the
 // end of ctx killed.
-func runShell(ctx context.Context, call *sandboxCall, box ShellSandbox) (*coordinatorv1.SandboxReply, error) {
+func runShell(ctx context.Context, call *sandboxCall, box TerminalSandbox) (*coordinatorv1.SandboxReply, error) {
 	if err := call.send(&coordinatorv1.SandboxReply{Kind: &coordinatorv1.SandboxReply_Opened{Opened: &coordinatorv1.SandboxDone{}}}); err != nil {
 		return nil, err
 	}
@@ -290,7 +319,7 @@ func runShell(ctx context.Context, call *sandboxCall, box ShellSandbox) (*coordi
 	case <-ctx.Done():
 		return nil, context.Cause(ctx)
 	}
-	cmd, err := box.Shell(ctx, start.GetVariables())
+	cmd, err := box.Command(ctx, start.GetVariables())
 	if err != nil {
 		return nil, err
 	}

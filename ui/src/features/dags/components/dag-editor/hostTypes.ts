@@ -97,6 +97,8 @@ export interface WorkspaceNotice {
     label: ReactNode;
     run(click?: { metaKey: boolean; ctrlKey: boolean }): void;
   };
+  /** A second button after the action, such as 'Discard'. */
+  secondaryAction?: { label: ReactNode; run(): void };
   dismissible?: boolean;
   /**
    * Called when the user dismisses a dismissible notice. The notice line

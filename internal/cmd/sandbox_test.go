@@ -40,7 +40,7 @@ func TestSandboxHelp(t *testing.T) {
 	}
 	want := []string{"check"}
 	if slices.Contains([]string{"linux/amd64", "linux/arm64", "darwin/arm64"}, runtime.GOOS+"/"+runtime.GOARCH) && !upgrade.RunningInContainer() {
-		want = append(want, "ls", "rm", "shell", "stop")
+		want = append(want, "ls", "rm", "shell", "sign-in", "sign-out", "stop")
 	}
 	assert.Equal(t, want, offered)
 }
