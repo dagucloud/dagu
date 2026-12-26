@@ -63,8 +63,9 @@ type Sandbox struct {
 	host owner.Host
 	// env is the whole environment of a command.
 	env []string
-	// dir is the working directory of the step, and shares what every
-	// command of the step sees of the host besides it.
+	// dir is the working directory of the step, and shares are the folders
+	// of the step that a command there sees: dir, the folders of the run,
+	// and the repository of a git worktree.
 	dir    string
 	shares []owner.Share
 	// tools are the folders of the programs that Dagu added to the
@@ -158,18 +159,18 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 func (s *Sandbox) Env() []string { return slices.Clone(s.env) }
 
 // Command returns a command of the sandbox that runs args in the working
-// directory of the step, with the variables of Env. Besides the paths that every
-// command of the step sees, it reaches access of the host, at absolute paths.
-// The command has the sandbox's own folder at each excluded folder that
-// Command finds in the working directory, as sandbox.Folders.Excluded does.
-// An error of a run on a worker names the worker.
+// directory of the step, with the variables of Env. Besides the folders of
+// the step, it reaches access of the host, at absolute paths. The command
+// has the sandbox's own folder at each excluded folder that Command finds in
+// the working directory, as sandbox.Folders.Excluded does. An error of a run
+// on a worker names the worker.
 func (s *Sandbox) Command(ctx context.Context, access owner.Access, args []string) (*guest.Cmd, error) {
 	return s.CommandIn(ctx, s.dir, access, args)
 }
 
 // CommandIn is Command for a command that runs in dir. A command in another
-// folder than the working directory of the step does not see that folder,
-// and access shares dir.
+// folder than the working directory of the step sees none of the folders of
+// the step, and access shares dir.
 func (s *Sandbox) CommandIn(ctx context.Context, dir string, access owner.Access, args []string) (_ *guest.Cmd, err error) {
 	defer func() { err = onWorker(s.run, err) }()
 	return s.command(ctx, dir, access, args)
@@ -177,14 +178,13 @@ func (s *Sandbox) CommandIn(ctx context.Context, dir string, access owner.Access
 
 // command is CommandIn, whose error does not name the worker.
 func (s *Sandbox) command(ctx context.Context, dir string, access owner.Access, args []string) (*guest.Cmd, error) {
-	access.Shares = slices.Concat(s.shares, access.Shares)
 	var exclude []string
 	if dir == s.dir {
 		excluded, err := s.folders.Excluded(ctx, s.dir, s.exclude)
 		if err != nil {
 			return nil, err
 		}
-		access.Shares = append(access.Shares, owner.Share{Path: s.dir})
+		access.Shares = slices.Concat(s.shares, access.Shares)
 		exclude = excluded
 	}
 	for _, path := range s.tools {
@@ -246,8 +246,8 @@ func (s *Sandbox) Worker() string {
 // sandbox read-only for the later commands of the step. Without a build,
 // the step needs the CLI in the sandbox, and the error says so. dir is the
 // working directory of the step, or the root folder for a CLI that runs in
-// a folder that sees no folder of the step. An error of a run on a worker
-// names the worker.
+// a folder of its own, where it sees no folder of the step. An error of a
+// run on a worker names the worker.
 func (s *Sandbox) AgentCLI(ctx context.Context, dir, binary string, release *agentcli.Release) (_ string, err error) {
 	defer func() { err = onWorker(s.run, err) }()
 	cmd, err := s.command(ctx, dir, owner.Access{}, []string{binary})
@@ -715,14 +715,14 @@ func commandEnv(imageEnv []string, stepEnv map[string]string) []string {
 	return append(env, owner.SandboxVariable+"=1")
 }
 
-// sharesOf returns what every command of the step sees of the host besides
-// its working directory (Spec 117, "Files"): the folders of the run's
+// sharesOf returns what a command of the step in its working directory sees
+// of the host (Spec 117, "Files"): that folder, the folders of the run's
 // artifacts and work, the folder of its output file, and the folders of the
 // files of its identities, that of the attempt read-only, as in a container
 // (Spec 116, "Containers"). Each comes from Dagu, and none from a variable,
 // which a step can set.
 func sharesOf(env runtime.Env) []owner.Share {
-	var paths []string
+	paths := []string{env.WorkingDir}
 	for _, dir := range []string{env.RunArtifactDir, env.RunWorkDir} {
 		if dir != "" {
 			paths = append(paths, dir)

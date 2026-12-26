@@ -1,5 +1,6 @@
 # The step install puts the CLIs in the sandbox, with a system setting of
-# claude. The secret TOKEN is a variable of every step.
+# claude, and a file in the work folder of the run, which RUN_WORK names.
+# The secret TOKEN is a variable of every step.
 type: graph
 working_dir: .
 sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: agent-run, network: [] }
@@ -19,6 +20,9 @@ steps:
       cp "$STUBS/claude" "$STUBS/droid" /usr/local/bin/
       mkdir -p /etc/claude-code
       echo '{"env":{"SETTING":"system"}}' > /etc/claude-code/managed-settings.json
+      touch "$DAG_RUN_WORK_DIR/marker"
+      echo "$DAG_RUN_WORK_DIR"
+    output: RUN_WORK
   - id: plain
     depends: install
     action: agent.run

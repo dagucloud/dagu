@@ -229,8 +229,7 @@ func (a *agentHarness) attempt(ctx context.Context, cfg providerConfig, text att
 	a.skills = nil
 	if a.sandbox != nil {
 		// A driven CLI can run in an empty folder of its attempt, where it
-		// does not see the working directory of the step, so it is looked
-		// for where none is.
+		// sees no folder of the step, so it is looked for where none is.
 		dir := a.workDir
 		if a.driver != nil {
 			dir = sandboxRootDir
@@ -828,8 +827,8 @@ func (a *agentHarness) turns() agentcli.Turns {
 	return a.driver.Turns
 }
 
-// sandboxRootDir is the root folder of a sandbox. A command there does not
-// see the working directory of the step.
+// sandboxRootDir is the root folder of a sandbox. A command there sees no
+// folder of the step.
 const sandboxRootDir = "/"
 
 // attemptWorkDir returns the working directory of the CLI (Spec 091,

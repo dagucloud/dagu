@@ -15,8 +15,8 @@ import (
 )
 
 // agentRunStub is a CLI of the provider claude. Its answer lists what it
-// sees: its folder, the sandbox, the project, the system settings of
-// claude, the secret of the run, and its options. It asks its model, and
+// sees: its folder, the sandbox, the project, the work folder of the run,
+// the system settings of claude, the secret of the run, and its options. It asks its model, and
 // calls the tool lookup of the bridge of its --mcp-config file. The prompt
 // SLEEP makes it wait.
 const agentRunStub = `#!/bin/sh
@@ -34,6 +34,7 @@ facts="dir $(pwd);"
 [ -e /etc/alpine-release ] && facts="$facts in the sandbox;"
 [ "$IS_SANDBOX" = 1 ] && facts="$facts IS_SANDBOX;"
 [ -e "$PROJECT/marker" ] && facts="$facts sees the project;"
+[ -e "$RUN_WORK/marker" ] && facts="$facts sees the run;"
 ls -A /etc/claude-code 2>/dev/null | grep -q . && facts="$facts sees the system settings;"
 [ -n "$TOKEN" ] && facts="$facts has the secret;"
 case "$args" in *--dangerously-skip-permissions*) facts="$facts skips permissions;" ;; esac
@@ -65,13 +66,13 @@ printf '{"type":"completion","finalText":"%s"}\n' "$reply"
 // The sandbox of the DAG is the default of its agent.run steps. The CLI
 // runs there without the options with which it would work without asking,
 // and without the secrets of the run. With no built-in tool, it runs in an
-// empty folder and sees neither the working directory of the step nor the
-// system settings of the CLI, which the other commands of the sandbox see.
-// With one, it runs in the working directory. It reaches its model through
-// the relay, whose key stays on the host, and the tools of the bridge. A
-// reply that does not match output_schema gets its correction there. A
-// timeout stops the CLI. Dagu looks for a CLI that agent.run drives outside
-// the working directory of the step.
+// empty folder and sees neither the folders of the step nor the system
+// settings of the CLI, which the other commands of the sandbox see. With
+// one, it runs in the working directory and sees the folders of the step.
+// It reaches its model through the relay, whose key stays on the host, and
+// the tools of the bridge. A reply that does not match output_schema gets
+// its correction there. A timeout stops the CLI. Dagu looks for a CLI that
+// agent.run drives where the folders of the step are not seen.
 func TestSandboxAgentRun(t *testing.T) {
 	t.Parallel()
 
@@ -97,7 +98,10 @@ func TestSandboxAgentRun(t *testing.T) {
 	for _, fact := range []string{"in the sandbox;", "IS_SANDBOX;", "the model answered;"} {
 		require.Contains(t, plain.Stdout, fact)
 	}
-	for _, fact := range []string{"dir " + project + ";", "sees the project;", "sees the system settings;", "has the secret;", "skips permissions;", modelKey} {
+	for _, fact := range []string{
+		"dir " + project + ";", "sees the project;", "sees the run;", "sees the system settings;",
+		"has the secret;", "skips permissions;", modelKey,
+	} {
 		require.NotContains(t, plain.Stdout, fact)
 	}
 	require.Equal(t, modelKey, <-keys)
@@ -106,6 +110,7 @@ func TestSandboxAgentRun(t *testing.T) {
 	require.Equal(t, "succeeded", read.Status, read.Error)
 	require.Contains(t, read.Stdout, "dir "+project+";")
 	require.Contains(t, read.Stdout, "sees the project;")
+	require.Contains(t, read.Stdout, "sees the run;")
 	require.NotContains(t, read.Stdout, "sees the system settings;")
 
 	bridge := steps["bridge"]

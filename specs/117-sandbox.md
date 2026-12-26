@@ -576,9 +576,10 @@ A sandbox changes where the CLI of `agent.run` runs, not what the step grants it
 - A variable of the step that holds the value of a secret of the run does not
   reach the CLI, as on the host.
 - A CLI that `agent.run` drives without a built-in tool runs in an empty folder,
-  as on the host, and does not see the working directory of the step. Dagu looks
-  for the CLI of a provider that `agent.run` drives outside the working
-  directory, so a CLI that only the working directory holds is not found.
+  as on the host, and sees none of the folders of the step of [Files](#files):
+  neither the working directory nor the folders of the run. Dagu looks for the
+  CLI of a provider that `agent.run` drives where these folders are not seen,
+  so a CLI that only they hold is not found.
 - A CLI that `agent.run` drives finds an empty folder in place of the folder of
   the system from which it reads settings, rules, hooks, or skills that no option
   removes. The other commands of the sandbox see the folder as it is.
@@ -1213,8 +1214,8 @@ Cases for conformance tests:
 | An agent with `network: []` uses a model connection and `mcp_servers` | It reaches both, and the key of the connection is not in the sandbox |
 | Two steps in a sandbox name one conversation, and the agent of the second asks the person | It knows the turns of the first, and its next turn has the answer. The sandbox keeps no file of the conversation |
 | A step in a sandbox has `skills` | The agent reads them, and the working directory gets none |
-| An `agent.run` step without a built-in tool in the sandbox of the DAG | Its CLI runs there without the options to work without asking and without the secrets of the run, sees neither the working directory nor the folder of the system of the CLI, and reaches its model and the tools of the bridge |
-| An `agent.run` step with a built-in tool in a sandbox | Its CLI runs in the working directory |
+| An `agent.run` step without a built-in tool in the sandbox of the DAG | Its CLI runs there without the options to work without asking and without the secrets of the run, sees neither the folders of the step nor the folder of the system of the CLI, and reaches its model and the tools of the bridge |
+| An `agent.run` step with a built-in tool in a sandbox | Its CLI runs in the working directory, and sees the folders of the step |
 | The working directory alone holds the CLI of an `agent.run` step | The step fails and names the CLI |
 | `network: ["host.internal:5432"]`, and the host listens on port 5432 of its loopback | The step connects to it at `host.internal`, and to nothing else |
 | A second DAG uses the name with another image | Its step fails and names both images; what the first installed is still there |

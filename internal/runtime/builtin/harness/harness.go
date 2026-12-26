@@ -872,7 +872,7 @@ type sandboxCLI struct {
 	env   []string
 	stdin []byte
 	// dir is the working directory of the command. Only a command in the
-	// working directory of the step sees that folder.
+	// working directory of the step sees the folders of the step.
 	dir string
 	// access is what the command reaches of the host, besides the
 	// conversation of its turn and the skills of the step. It holds the
