@@ -1,0 +1,17 @@
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: conversation, network: [] }
+params:
+  - STUBS: ""
+env:
+  - PATH: ${STUBS}:/usr/local/bin:/usr/bin:/bin
+steps:
+  - id: plan
+    action: harness.run
+    with: { provider: claude, prompt: Plan the change., conversation: main, skills: [release-notes] }
+  - id: implement
+    depends: plan
+    action: harness.run
+    with: { provider: claude, prompt: Ask the person., conversation: main, ask_user: true }
+  - id: left
+    depends: implement
+    run: find "$HOME" -mindepth 1; ls -d /run/dagu 2>/dev/null || true

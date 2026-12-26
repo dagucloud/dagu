@@ -148,11 +148,17 @@ type harnessExecutor struct {
 	// holds of a 429 the next attempt keeps.
 	mcpSession *agenttools.MCPSession
 	// projectSkills are the skills of the skills directory that each attempt
-	// gets in the working directory.
+	// gets.
 	projectSkills []ir.SkillEntry
 	// skillPrompt ends the prompt of the current attempt: it names the
 	// skills of the step and where the attempt's provider finds them.
 	skillPrompt string
+	// skillFiles holds the skills of each attempt in a sandbox, in a folder
+	// of its own, and skillDir is that of the current attempt. Both are
+	// unset for a step without a sandbox, whose working directory holds
+	// the skills.
+	skillFiles *attemptFiles
+	skillDir   string
 
 	// container-run state (SDK path); set under mu while a containerized step runs
 	containerClient *dockerexec.Client
@@ -431,6 +437,8 @@ func (e *harnessExecutor) Run(ctx context.Context) error {
 		}
 		defer stepprocess.Close(ctx, box)
 		e.sandbox = box
+		e.skillFiles = &attemptFiles{prefix: "dagu-skills-"}
+		defer func() { e.skillFiles.close(e.stderrWriter()) }()
 	}
 
 	for i, cfg := range e.configs {
@@ -679,11 +687,14 @@ func (e *harnessExecutor) runSubprocessOnce(ctx context.Context, cfg providerCon
 	if at.gateway != nil {
 		args = slices.Concat(at.gateway.args, args)
 	}
+	if e.skillDir != "" && cfg.skillAgent != nil && cfg.skillAgent.DirOption != "" {
+		args = slices.Concat([]string{cfg.skillAgent.DirOption, sandboxSkillsDir}, args)
+	}
 	// The owner of the sandbox can take long to answer, and a stop takes
 	// the lock, so the command in the sandbox is made before it.
 	var boxed *guest.Cmd
 	if e.sandbox != nil {
-		if boxed, err = e.sandboxCommand(ctx, at, program, args, stdin, tw); err != nil {
+		if boxed, err = e.sandboxCommand(ctx, at, program, args, stdin, tw, turn); err != nil {
 			e.exitCode = 1
 			return nil, err
 		}
@@ -833,10 +844,20 @@ func (e *harnessExecutor) sandboxProgram(ctx context.Context, cfg providerConfig
 
 // sandboxCommand returns the command that runs program with args in the
 // sandbox of the step as the CLI of at, in the working directory of the step
-// and with its variables. It also sees, read-only, the files of the host that
-// the prompt names. The caller sets its standard output.
-func (e *harnessExecutor) sandboxCommand(ctx context.Context, at *cliAttempt, program string, args []string, stdin []byte, stderr io.Writer) (*guest.Cmd, error) {
+// and with its variables, for turn, which can be nil. It also sees,
+// read-only, the files of the host that the prompt names. The caller sets its
+// standard output.
+func (e *harnessExecutor) sandboxCommand(ctx context.Context, at *cliAttempt, program string, args []string, stdin []byte, stderr io.Writer, turn *chatTurn) (*guest.Cmd, error) {
 	access := at.access()
+	env := turn.environ(at.environ(e.sandbox.Env()))
+	conversation, err := turn.placeInSandbox(ctx, env, e.workDir, at.files)
+	if err != nil {
+		return nil, err
+	}
+	access.Shares = append(access.Shares, conversation...)
+	if e.skillDir != "" {
+		access.Shares = append(access.Shares, owner.Share{Path: sandboxSkillsDir, Source: e.skillDir})
+	}
 	for _, path := range e.promptFiles() {
 		access.Shares = append(access.Shares, owner.Share{Path: path, ReadOnly: true})
 	}
@@ -844,7 +865,7 @@ func (e *harnessExecutor) sandboxCommand(ctx context.Context, at *cliAttempt, pr
 	if err != nil {
 		return nil, fmt.Errorf("harness: %w", err)
 	}
-	cmd.Env = at.environ(cmd.Env)
+	cmd.Env = env
 	cmd.Stderr = stderr
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
@@ -1444,12 +1465,8 @@ func newHarness(ctx context.Context, step ir.Step) (executor.Executor, error) {
 // it works without asking. It fails for what runs on the host, which the
 // load of the DAG refuses.
 func sandboxAttempts(step ir.Step, configs []providerConfig) error {
-	_, skills := step.ExecutorConfig.Config["skills"]
-	switch {
-	case step.AgentRun != nil:
+	if step.AgentRun != nil {
 		return fmt.Errorf("step %q: %w", step.Name, executor.ErrNoSandbox)
-	case skills || len(step.HarnessSkills) > 0:
-		return errors.New("harness: skills cannot reach a sandbox")
 	}
 	for i := range configs {
 		cfg := &configs[i]

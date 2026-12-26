@@ -5,6 +5,7 @@ package owner
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -132,7 +133,7 @@ func (o *owner) share(s Share) (wire.Share, func(), error) {
 	if err := wire.CheckSharePath(s.Path); err != nil {
 		return wire.Share{}, nil, fmt.Errorf("share %q: %w", s.Path, err)
 	}
-	file, err := sandbox.NewFolders(o.cfg.Host).Share(s.Path)
+	file, err := sandbox.NewFolders(o.cfg.Host).Share(cmp.Or(s.Source, s.Path))
 	if err != nil {
 		return wire.Share{}, nil, err
 	}

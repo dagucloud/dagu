@@ -273,7 +273,7 @@ func TestCodexConversationPlace(t *testing.T) {
 	conv := registry["codex"].Conversation
 	place, err := conv.Place([]string{"CODEX_HOME=/attempt/home"}, "/any/work")
 	require.NoError(t, err)
-	assert.Equal(t, Placement{Dir: filepath.Join("/attempt/home", "sessions"), WorkDir: "/any/work"}, place)
+	assert.Equal(t, Placement{Dir: filepath.Join("/attempt/home", "sessions")}, place)
 
 	place, err = conv.Place([]string{homeEnv() + "=/home/dagu"}, "/any/work")
 	require.NoError(t, err)

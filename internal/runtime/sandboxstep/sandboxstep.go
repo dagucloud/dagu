@@ -139,8 +139,11 @@ func Open(ctx context.Context, log io.Writer) (_ *Sandbox, err error) {
 	}, nil
 }
 
+// Env returns the variables of a command of the step.
+func (s *Sandbox) Env() []string { return slices.Clone(s.env) }
+
 // Command returns a command of the sandbox that runs args in the working
-// directory of the step, with its variables. Besides the paths that every
+// directory of the step, with the variables of Env. Besides the paths that every
 // command of the step sees, it reaches access of the host, at absolute paths.
 // An error of a run on a worker names the worker.
 func (s *Sandbox) Command(ctx context.Context, access owner.Access, args []string) (_ *guest.Cmd, err error) {
@@ -161,7 +164,7 @@ func (s *Sandbox) command(ctx context.Context, access owner.Access, args []strin
 	if err != nil {
 		return nil, err
 	}
-	cmd.Env = slices.Clone(s.env)
+	cmd.Env = s.Env()
 	cmd.Dir = s.dir
 	cmd.Exclude = s.exclude
 	cmd.Refused = s.logRefusal

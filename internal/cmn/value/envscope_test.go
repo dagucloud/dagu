@@ -944,8 +944,8 @@ func TestEnvScope_WithMaskedSecrets(t *testing.T) {
 }
 
 // A variable of the tools of the DAG gives way to the entry that it shadows
-// in Except(EnvSourceTools), also after Without, which keeps the tools above
-// the rest. A dropped name stays absent in both.
+// in Except(EnvSourceTools) and in Only(EnvSourceDAGEnv), also after Without,
+// which keeps the tools above the rest. A dropped name stays absent.
 func TestEnvScope_ExceptTools(t *testing.T) {
 	scope := NewEnvScope(nil, false).
 		WithEntries(map[string]string{"PATH": "/dag/bin", "TOKEN": "dag-token"}, EnvSourceDAGEnv).
@@ -961,6 +961,9 @@ func TestEnvScope_ExceptTools(t *testing.T) {
 			except := scope.Except(EnvSourceTools).ToMap()
 			assert.Equal(t, "/dag/bin", except["PATH"])
 			assert.NotContains(t, except, "TOOL_HOME")
+			only := scope.Only(EnvSourceDAGEnv).ToMap()
+			assert.Equal(t, "/dag/bin", only["PATH"])
+			assert.NotContains(t, only, "TOOL_HOME")
 		})
 	}
 	without := scope.Without(func(entry EnvEntry) bool { return entry.Key == "TOKEN" })

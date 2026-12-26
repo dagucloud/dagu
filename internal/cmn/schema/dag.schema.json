@@ -2705,7 +2705,7 @@
             { "const": false },
             { "$ref": "#/definitions/sandbox" }
           ],
-          "description": "Sandbox that the command of this step runs in, in place of the one of the DAG, or false to run it on the host. Only run and harness.run steps that run on this host can have one: not with container, nodes, a remote agent, chat, ask_user, or conversation, and not a run step of a DAG with ssh or node: required."
+          "description": "Sandbox that the command of this step runs in, in place of the one of the DAG, or false to run it on the host. Only run and harness.run steps that run on this host can have one: not with container, nodes, or a remote agent, and not a run step of a DAG with ssh or node: required."
         },
         "env": {
           "oneOf": [

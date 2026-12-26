@@ -183,7 +183,9 @@ func placement(t *testing.T, run *cliRun, name string, env map[string]string) ag
 	}
 	cli, ok := agentcli.Lookup(name)
 	require.True(t, ok)
-	placement, err := cli.Conversation.Place(environ, strings.TrimSpace(run.file(t, "pwd")))
+	dir, err := filepath.EvalSymlinks(strings.TrimSpace(run.file(t, "pwd")))
+	require.NoError(t, err)
+	placement, err := cli.Conversation.Place(environ, dir)
 	require.NoError(t, err)
 	return placement
 }

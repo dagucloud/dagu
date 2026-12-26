@@ -297,11 +297,22 @@ func (e *EnvScope) Without(drop func(EnvEntry) bool) *EnvScope {
 // excluded keeps the entry that it shadows, if any. Each entry keeps its
 // source and origin, and the values added with WithMaskedSecrets stay.
 func (e *EnvScope) Except(sources ...EnvSource) *EnvScope {
+	return e.matching(func(entry EnvEntry) bool { return !slices.Contains(sources, entry.Source) })
+}
+
+// Only returns Except of every source but sources.
+func (e *EnvScope) Only(sources ...EnvSource) *EnvScope {
+	return e.matching(func(entry EnvEntry) bool { return slices.Contains(sources, entry.Source) })
+}
+
+// matching returns a scope with one layer: the effective entries of this
+// scope as if it held only those that keep reports.
+func (e *EnvScope) matching(keep func(EnvEntry) bool) *EnvScope {
 	result := &EnvScope{entries: make(map[string]EnvEntry), masked: make(map[string]string)}
 	if e == nil {
 		return result
 	}
-	for key, entry := range e.collectMatchingEntries(func(entry EnvEntry) bool { return !slices.Contains(sources, entry.Source) }) {
+	for key, entry := range e.collectMatchingEntries(keep) {
 		result.entries[key] = entry
 		result.holdsMaskedOutput = result.holdsMaskedOutput || entry.Masked
 	}

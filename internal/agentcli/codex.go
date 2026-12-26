@@ -645,12 +645,12 @@ const (
 
 // codexConversationPlace places the rollout files in sessions/ of the
 // CODEX_HOME that env gives codex, whatever the working directory.
-func codexConversationPlace(env []string, workDir string) (Placement, error) {
+func codexConversationPlace(env []string, _ string) (Placement, error) {
 	home, err := configDir(env, codexHomeEnv, codexHomeDir)
 	if err != nil {
 		return Placement{}, fmt.Errorf("find CODEX_HOME: %w", err)
 	}
-	return Placement{Dir: filepath.Join(home, codexSessionsDir), WorkDir: workDir}, nil
+	return Placement{Dir: filepath.Join(home, codexSessionsDir)}, nil
 }
 
 // codexFindID returns the ID of the one conversation whose rollout file is

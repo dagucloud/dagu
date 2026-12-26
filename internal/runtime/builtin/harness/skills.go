@@ -26,6 +26,7 @@ import (
 	"github.com/dagucloud/dagu/v2/internal/agentcli"
 	"github.com/dagucloud/dagu/v2/internal/cmn/config"
 	"github.com/dagucloud/dagu/v2/internal/cmn/fileutil"
+	cmnvalue "github.com/dagucloud/dagu/v2/internal/cmn/value"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 	"github.com/dagucloud/dagu/v2/internal/runtime"
 	"github.com/dagucloud/dagu/v2/internal/skill"
@@ -68,8 +69,13 @@ func skillAgentRoot(agent *agentcli.SkillAgent) string {
 // directory, in the record of a published copy.
 const projectSkillOrigin = "dagu skills directory"
 
-// installedSkill is a skill of an attempt and the folder of the working
-// directory whose skills folder holds its copy.
+// sandboxSkillsDir is the folder of a sandbox where the CLI finds the skills of
+// its attempt. It is the same for each attempt and each turn of a chat, since
+// the first prompt of a conversation names the skills for all its turns.
+const sandboxSkillsDir = "/run/dagu/skills"
+
+// installedSkill is a skill of an attempt and the folder of the directory of
+// the skills whose skills folder holds its copy.
 type installedSkill struct {
 	name string
 	root string
@@ -78,12 +84,39 @@ type installedSkill struct {
 // skillPrompt is the text that ends the prompt of an attempt. It names each
 // skill of the step with the path of its SKILL.md, so an agent without native
 // skill discovery can read it too.
-func skillPrompt(workDir string, skills []installedSkill) string {
+func skillPrompt(dir string, skills []installedSkill) string {
 	paths := make([]string, len(skills))
 	for i, sk := range skills {
-		paths[i] = sk.name + " at " + filepath.Join(workDir, sk.root, "skills", sk.name, "SKILL.md")
+		paths[i] = sk.name + " at " + filepath.Join(dir, sk.root, "skills", sk.name, "SKILL.md")
 	}
-	return "\n\nLoad and follow these Agent Skills, installed in the working directory: " + strings.Join(paths, ", ") + "."
+	return "\n\nLoad and follow these Agent Skills: " + strings.Join(paths, ", ") + "."
+}
+
+// skillsDir returns the folder that gets the skills of an attempt, and its path
+// for the CLI: the working directory of the step, or for a step in a sandbox a
+// new folder that ends with the step. A program of a sandbox can change the
+// working directory while Dagu writes there, and lead the write out of it with
+// a link.
+func (e *harnessExecutor) skillsDir() (dir, cliDir string, err error) {
+	if e.sandbox == nil {
+		dir, err = filepath.Abs(e.workDir)
+		return dir, dir, err
+	}
+	if dir, err = e.skillFiles.newDir(e.skillFiles.prefix); err != nil {
+		return "", "", fmt.Errorf("harness: make the folder of the skills: %w", err)
+	}
+	e.skillDir = dir
+	return dir, sandboxSkillsDir, nil
+}
+
+// skillInstallerEnvs returns the variables that decide how the skills
+// installer runs on this host. A step in a sandbox decides none: its
+// variables, such as PATH, are for the sandbox.
+func (e *harnessExecutor) skillInstallerEnvs(ctx context.Context) map[string]string {
+	if e.sandbox == nil {
+		return runtime.AllEnvsMap(ctx)
+	}
+	return runtime.GetEnv(ctx).Scope.Only(cmnvalue.EnvSourceOS, cmnvalue.EnvSourceTools).ToMap()
 }
 
 // configureSkillProvider checks that the provider of an attempt can take the
@@ -199,25 +232,25 @@ func (e *harnessExecutor) provisionSkills(ctx context.Context, cfg providerConfi
 		e.skillCancel = nil
 		e.mu.Unlock()
 	}()
-	workDir, err := filepath.Abs(e.workDir)
+	dir, cliDir, err := e.skillsDir()
 	if err != nil {
 		return nil, err
 	}
-	if err := fileutil.MkdirAll(workDir, 0o750); err != nil {
+	if err := fileutil.MkdirAll(dir, 0o750); err != nil {
 		return nil, err
 	}
-	installed, err := e.installSkills(ctx, workDir, cfg.skillAgent)
+	installed, err := e.installSkills(ctx, dir, cfg.skillAgent)
 	if err != nil {
 		return nil, err
 	}
-	read, err := e.publishProjectSkills(ctx, workDir, cfg.skillRoot)
+	read, err := e.publishProjectSkills(ctx, dir, cfg.skillRoot)
 	if err != nil {
 		return nil, err
 	}
 	for _, entry := range e.projectSkills {
 		installed = append(installed, installedSkill{name: entry.Name, root: cfg.skillRoot})
 	}
-	e.skillPrompt = skillPrompt(workDir, installed)
+	e.skillPrompt = skillPrompt(cliDir, installed)
 	return read, nil
 }
 
@@ -243,7 +276,7 @@ func (e *harnessExecutor) installSkills(ctx context.Context, workDir string, age
 		return installed, nil
 	}
 
-	envs := runtime.AllEnvsMap(ctx)
+	envs := e.skillInstallerEnvs(ctx)
 	installer, err := e.prepareSkillsInstaller(ctx, workDir, envs)
 	if err != nil {
 		return nil, fmt.Errorf("harness: prepare skills installer: %w", err)
@@ -541,7 +574,7 @@ func (e *harnessExecutor) installSkill(ctx context.Context, workDir string, inst
 // repository. A branch cannot substitute for a tag, and a SHA-shaped ref cannot
 // silently substitute different content for a full commit pin.
 func (e *harnessExecutor) checkoutSkillRevision(ctx context.Context, git, remote, revision, checkout string) error {
-	env := skillInstallerEnv(runtime.AllEnvsMap(ctx), "")
+	env := skillInstallerEnv(e.skillInstallerEnvs(ctx), "")
 	run := func(stdout io.Writer, args ...string) error {
 		cmd := exec.CommandContext(ctx, git, args...) //nolint:gosec // Git path and revision are validated by the caller.
 		cmd.Dir = checkout
