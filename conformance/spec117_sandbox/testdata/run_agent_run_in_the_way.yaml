@@ -6,7 +6,9 @@ llm:
   connection: anthropic-main
   model: claude-sonnet-4-6
 steps:
-  - run: rm -rf /etc/claude-code && touch /etc/claude-code
+  - id: put_file
+    run: rm -rf /etc/claude-code && touch /etc/claude-code
   - id: in_the_way
+    depends: [put_file]
     action: agent.run
     with: { provider: claude, prompt: Report. }
