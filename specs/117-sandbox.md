@@ -397,33 +397,36 @@ no `..`, no empty or `.` part, and no slash at the end, but a path can start wit
 
 - A name names each folder of that name below the working directory, at any
   depth, and the place at its top.
-- `node_modules` also names the place beside each `package.json`, where the
-  package managers of Node.js install the packages of a project, and of each
-  package of a workspace. No other name has such a place: a tool such as `venv`
-  makes its folder where a person tells it to, mostly at the top of a project.
-- A path names one folder: `./node_modules` is the one at the top only. A path in a
-  folder that another entry names is the sandbox's with that folder.
-
-An entry without a slash named the folder at the top only in earlier builds of
-this beta. `./node_modules` keeps that meaning.
+- `node_modules` also names the place beside each `package.json` that declares
+  `dependencies`, `devDependencies`, `optionalDependencies`, or
+  `peerDependencies`. There the package managers of Node.js install the packages
+  of a project, and of each package of a workspace. A `package.json` that declares
+  none, such as one that a build writes into its output to set the module type,
+  has no such place. No other name has such a place: a tool such as `venv` makes
+  its folder where a person tells it to, mostly at the top of a project.
+- A path names one folder: `./node_modules` is the one at the top only. A path in
+  an excluded folder is the sandbox's with that folder.
 
 Dagu looks for the folders of names each time a command starts. It does not follow
-symbolic links, look in `.git`, in an excluded folder, or in a folder that it cannot
-read, nor read a file. A file or a link that has the name of an entry is shared as
-other files are, but at a place above. Entries with a slash need no look, so that
+symbolic links, nor look in `.git`, in an excluded folder, or in a folder that it
+cannot read. It reads no file but a `package.json` beside which no `node_modules`
+folder is, and one that it may not read, or that is larger than 1 MiB, counts as
+declaring dependencies. A file or a link that has the name of an entry is shared
+as other files are, but at a place above. Entries with a slash need no look, so that
 `[./node_modules, ./.venv]` starts each command sooner in a working directory with
 a great many folders.
 
 At each excluded folder, the command sees a folder of the sandbox instead of the
 host's. It is empty at first, and it is kept as the sandbox's other files are, one
 for each path on the host, whatever the working directory of a command: a step in
-`web` and a step in its parent see one `web/node_modules`. The folder at the top of
-a working directory keeps what the sandbox kept there in earlier builds. The host's
-folder is neither visible nor changed.
+`web` and a step in its parent see one `web/node_modules`. The host's folder is
+neither visible nor changed. A command can empty an excluded folder, but not
+remove or rename it, nor a folder that holds it.
 
 Where a place above has no folder on the host, Dagu makes an empty one, unless the
 host does not let it write in the folder that holds the place. If a place is a file
-or a symbolic link, the step fails.
+or a symbolic link, or Dagu may not reach the folder of a path, the step fails. A
+folder that is removed while a command starts is left out for that command.
 
 ### Environment and User
 
@@ -960,7 +963,8 @@ These fail the step before its command runs. The error gives the reason:
 - the host cannot run a sandbox
 - the image cannot be pulled, or has no build for this CPU architecture
 - a limit of [Configuration](#configuration) does not allow the sandbox
-- a place of [Excluded Folders](#excluded-folders) is a file or a symbolic link
+- a place of [Excluded Folders](#excluded-folders) is a file or a symbolic link, or
+  Dagu may not reach the folder of a path
 - a named sandbox was made from another image than the one that the step names
 - a shared path, such as the working directory, or the `stdin`, `stdout`, or
   `stderr` file passes through a symbolic link in a folder that was shared with a
@@ -1082,10 +1086,11 @@ Cases for conformance tests:
 | Two DAGs use one name; the first writes `/opt/tool` | The second reads it, also after the sandbox stopped |
 | Two runs use a sandbox without a name | Neither sees what the other installed |
 | The host has `node_modules/a`; the step writes `node_modules/b` | The host has only `a`, and the next step sees only `b` |
-| The host has `web/node_modules/a` and `api/package.json`; the step writes `b` in each `node_modules` | The host has only `a` in `web/node_modules`, and an empty `api/node_modules`; a step in `web` sees only `b` |
-| A workspace of 300 packages, each with a `package.json` | The step writes in the `node_modules` of each, and the host's stay empty |
+| The host has `web/node_modules/a`, and `api/package.json` with dependencies; the step writes `b` in each `node_modules` | The host has only `a` in `web/node_modules`, and an empty `api/node_modules`; a step in `web` sees only `b` |
+| A workspace of 300 packages, each with a `package.json` with dependencies | The step writes in the `node_modules` of each, and the host's stay empty |
 | `exclude: [./node_modules]`; the step writes in `node_modules` and `web/node_modules` | The host has only what the step wrote in `web/node_modules` |
 | `web/node_modules` beside `web/package.json` is a symbolic link | The step fails, names the link, and makes nothing where it leads |
+| A step writes `dist/cjs/package.json` with only `type`; the next removes `dist` | Both pass, and the host has no `dist` |
 | A step connects to `169.254.169.254`, a private address, and the host | Each is refused, and the log names it |
 | `network: []` | Every connection is refused |
 | An agent with `network: []` uses a model connection and `mcp_servers` | It reaches both, and the key of the connection is not in the sandbox |
