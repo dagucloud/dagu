@@ -248,7 +248,9 @@ The step fails in these cases:
   step is met.
 
 When the run is stopped, or reaches the timeout of the DAG, Dagu ends the command too. The step is then `aborted`, not
-`failed`.
+`failed`. After a stop, a step with a [`repeat_policy`](075-repeat-policy.md) can first finish the execution in
+progress. When this succeeds in time, the step is `succeeded`
+([Spec 083](083-continuous-runs.md#what-ends-a-continuous-step)).
 
 A step gets its final status only after its command has ended. A command that was stopped or timed out publishes no
 [outputs](012-step-outputs.md).
@@ -259,7 +261,7 @@ After a failed step, the steps that depend on it do not run, and get the status 
 step changes this: it names failures after which the run goes on. Such a failure is **covered**.
 
 A run that waits for a person has the status `waiting`. A run that a person rejected or stopped is `rejected` or
-`aborted`. For any other run, the first row that is true decides:
+`aborted`, unless all its steps had succeeded when it stopped. For any other run, the first row that is true decides:
 
 | At the end of the run | Status |
 | --- | --- |
