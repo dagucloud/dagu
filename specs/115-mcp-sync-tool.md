@@ -96,6 +96,9 @@ Rules:
   call fails with `conflict`. `resolves` on an item without a conflict fails
   with `invalid_tool_input`. A missing item whose deletion left a conflict
   counts as in conflict.
+- A publish starts from the commit of the last pull or publish that
+  finished. What a pull that failed fetched still counts as commits the
+  clone lacks, and what an interrupted publish left in the clone is dropped.
 - When the remote branch has commits the clone lacks, the push is refused,
   the clone is rolled back, and the call fails with `remote_ahead`. After a
   pull, the same call succeeds unless the pull turned a listed item into a
@@ -115,7 +118,8 @@ Rules:
 
 Rules:
 
-- `pull` with `mode: apply` pulls the branch as the git sync page does.
+- `pull` with `mode: apply` pulls the branch as the git sync page does. The
+  clone follows the remote branch, also after its history was rewritten.
 - While publishing is on, a pull keeps the local deletion of a tracked
   item, as it keeps a local edit: while the branch holds the version last
   synced, the item stays `missing`, and when the branch changed it since,

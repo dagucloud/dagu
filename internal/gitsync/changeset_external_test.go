@@ -285,6 +285,66 @@ func TestPullKeepsDeletionOfRemoteEditAsConflict(t *testing.T) {
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a.yaml")
 }
 
+// A conflict ends when the remote returns to the version last synced. What is
+// left is the local edit or deletion, which a discard undoes.
+func TestConflictEndsWhenRemoteReverts(t *testing.T) {
+	t.Parallel()
+
+	edit := func(t *testing.T, env changeSetTest) { env.writeDAG(t, "a", "steps: [local edit]\n") }
+	remoteEdit := func(t *testing.T, env changeSetTest) {
+		commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote edit]\n", "edit a")
+	}
+	for name, tc := range map[string]struct {
+		local, remote func(t *testing.T, env changeSetTest)
+		want          gitsync.SyncStatus
+	}{
+		"Edit": {local: edit, remote: remoteEdit, want: gitsync.StatusModified},
+		"EditOfDeleted": {
+			local: edit,
+			remote: func(t *testing.T, env changeSetTest) {
+				removePullExternalTestFile(t, env.seedRepo, "a.yaml", "remove a")
+			},
+			want: gitsync.StatusModified,
+		},
+		"Deletion": {
+			local: func(t *testing.T, env changeSetTest) {
+				require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+			},
+			remote: remoteEdit,
+			want:   gitsync.StatusMissing,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := newChangeSetTest(t)
+			tc.local(t, env)
+			require.Equal(t, tc.want, env.statuses(t, "a")["a"])
+			tc.remote(t, env)
+			env.push(t)
+			result, err := env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			require.Equal(t, []string{"a"}, result.Conflicts)
+
+			commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: []\n", "revert a")
+			env.push(t)
+			preview, err := env.svc.PreviewPull(env.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, []gitsync.IncomingItem{{ID: "a"}}, preview.Items)
+			result, err = env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			require.Empty(t, result.Conflicts)
+
+			diff, err := env.svc.GetSyncItemDiff(env.ctx, "a")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, diff.Status)
+			assert.False(t, diff.Conflict)
+			assert.Equal(t, "steps: []\n", diff.RemoteContent)
+			require.NoError(t, env.svc.Discard(env.ctx, "a"))
+			assert.Equal(t, "steps: []\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, "a.yaml")))
+		})
+	}
+}
+
 // The diff of a conflicted item whose file was deleted since the last
 // status scan still shows the conflict and its remote version.
 func TestSyncItemDiffOfConflictDeletedSinceScan(t *testing.T) {
@@ -706,11 +766,197 @@ func TestChangesWaitForFirstPull(t *testing.T) {
 	items := []gitsync.ItemRevision{{ID: "b", Revision: views[0].Revision}}
 
 	_, err = fresh.PublishChanges(env.ctx, gitsync.ChangeSet{Items: items, Message: "Add b"})
-	require.ErrorIs(t, err, gitsync.ErrRepoNotCloned)
+	require.ErrorIs(t, err, gitsync.ErrPullPending)
+	_, err = fresh.GetStatus(env.ctx)
+	require.NoError(t, err)
+	_, err = fresh.Publish(env.ctx, "b", "Add b", true)
+	require.ErrorIs(t, err, gitsync.ErrPullPending)
 	_, err = fresh.DiscardItems(env.ctx, items, true)
-	require.ErrorIs(t, err, gitsync.ErrRepoNotCloned)
+	require.ErrorIs(t, err, gitsync.ErrPullPending)
 
 	assert.Equal(t, "steps: []\n", pullExternalFileContent(t, env.remoteRepo, "b.yaml"))
+}
+
+// failPull edits a.yaml and b.yaml on the remote, and makes a pull of them
+// fail after it handled both: a directory is where z.yaml goes. It returns
+// the remote commit, and a function that lets the next pull through.
+func (e changeSetTest) failPull(t *testing.T) (remote string, unblock func()) {
+	t.Helper()
+	commitPullExternalTestFile(t, e.seedRepo, e.seedPath, "a.yaml", "steps: [remote a]\n", "remote a")
+	commitPullExternalTestFile(t, e.seedRepo, e.seedPath, "b.yaml", "steps: [remote b]\n", "remote b")
+	commit := commitPullExternalTestFile(t, e.seedRepo, e.seedPath, "z.yaml", "steps: [z]\n", "add z")
+	e.push(t)
+	blocker := filepath.Join(e.dagsDir, "z.yaml")
+	require.NoError(t, os.MkdirAll(blocker, 0o750))
+	_, err := e.svc.Pull(e.ctx)
+	require.Error(t, err)
+	return commit.String(), func() { require.NoError(t, os.Remove(blocker)) }
+}
+
+// A pull that failed on the way settled nothing, so what the remote changed
+// is still news: every change of the remote is refused until a pull
+// finishes, and none replaces the remote's version.
+func TestChangesAfterFailedPull(t *testing.T) {
+	t.Parallel()
+
+	changes := map[string]func(t *testing.T, env changeSetTest) error{
+		"PublishChanges": func(t *testing.T, env changeSetTest) error {
+			_, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: env.revisions(t, "a"), Message: "Update a"})
+			ahead, ok := errors.AsType[*gitsync.RemoteAheadError](err)
+			require.True(t, ok, "error = %v", err)
+			assert.Equal(t, env.remoteHead(t).Hash.String(), ahead.RemoteCommit)
+			return err
+		},
+		"Publish": func(_ *testing.T, env changeSetTest) error {
+			_, err := env.svc.Publish(env.ctx, "a", "", true)
+			return err
+		},
+		"PublishAll": func(_ *testing.T, env changeSetTest) error {
+			_, err := env.svc.PublishAll(env.ctx, "", []string{"a"})
+			return err
+		},
+		"Delete": func(_ *testing.T, env changeSetTest) error {
+			return env.svc.Delete(env.ctx, "a", "", true)
+		},
+		"DeleteBatch": func(_ *testing.T, env changeSetTest) error {
+			_, err := env.svc.DeleteBatch(env.ctx, []string{"a"}, "", true)
+			return err
+		},
+		"DeleteAllMissing": func(t *testing.T, env changeSetTest) error {
+			require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+			env.statuses(t, "a")
+			_, err := env.svc.DeleteAllMissing(env.ctx, "")
+			return err
+		},
+		"Move": func(_ *testing.T, env changeSetTest) error {
+			return moveError(env.svc.Move(env.ctx, "a", "c", "", true))
+		},
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			env := newChangeSetTest(t)
+			env.writeDAG(t, "a", "steps: [local a]\n")
+			// Both extensions of one DAG fail a pull before it reads any item.
+			commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote a]\n", "remote a")
+			commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "b.yml", "steps: []\n", "add b.yml")
+			env.push(t)
+			_, err := env.svc.Pull(env.ctx)
+			require.Error(t, err)
+			require.Equal(t, gitsync.StatusModified, env.statuses(t, "a")["a"])
+
+			require.ErrorIs(t, change(t, env), gitsync.ErrNetworkError)
+
+			assert.Equal(t, "steps: [remote a]\n", pullExternalFileContent(t, env.remoteRepo, "a.yaml"))
+		})
+	}
+}
+
+// Previews after a failed pull compare with the last pull that finished.
+func TestPreviewsAfterFailedPull(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	env.writeDAG(t, "a", "steps: [local a]\n")
+	remote, unblock := env.failPull(t)
+	unblock()
+
+	plan, err := env.svc.PlanChanges(env.ctx, gitsync.ChangeSet{
+		Items:   []gitsync.ItemRevision{{ID: "a", Revision: env.revisions(t, "a")[0].Revision, Resolves: remote}},
+		Message: "Update a",
+	})
+	require.NoError(t, err)
+	assert.True(t, plan.Behind)
+	assert.Equal(t, []string{"a"}, plan.RemoteChanged)
+
+	preview, err := env.svc.PreviewPull(env.ctx)
+	require.NoError(t, err)
+	assert.Equal(t, env.baseHead.String(), preview.HeadCommit)
+	assert.Contains(t, preview.Items, gitsync.IncomingItem{ID: "z"})
+}
+
+// A discard restores the version that the item's state names, which a pull
+// that failed later may have brought.
+func TestDiscardAfterFailedPull(t *testing.T) {
+	t.Parallel()
+
+	env := newChangeSetTest(t)
+	env.writeDAG(t, "a", "steps: [local a]\n")
+	_, unblock := env.failPull(t)
+	env.writeDAG(t, "b", "steps: [local b]\n")
+
+	_, err := env.svc.DiscardItems(env.ctx, env.revisions(t, "a"), false)
+	require.NoError(t, err)
+	require.NoError(t, env.svc.Discard(env.ctx, "b"))
+	restored := func() {
+		for _, name := range []string{"a", "b"} {
+			assert.Equal(t, "steps: [remote "+name+"]\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, name+".yaml")))
+		}
+	}
+	restored()
+
+	unblock()
+	_, err = env.svc.Pull(env.ctx)
+	require.NoError(t, err)
+	restored()
+}
+
+// A process killed during a publish leaves its files, or its commit, in the
+// clone. The next operation starts without them.
+func TestInterruptedPublish(t *testing.T) {
+	t.Parallel()
+
+	interruptions := map[string]func(t *testing.T, repo *git.Repository, clone string){
+		"WhileStaging": func(t *testing.T, _ *git.Repository, clone string) {
+			require.NoError(t, os.WriteFile(filepath.Join(clone, "a.yaml"), []byte("steps: [local a]\n"), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(clone, "new.yaml"), []byte("steps: [new]\n"), 0o600))
+		},
+		"BeforePush": func(t *testing.T, repo *git.Repository, clone string) {
+			commitPullExternalTestFile(t, repo, clone, "a.yaml", "steps: [local a]\n", "unpushed")
+		},
+	}
+	for name, interrupt := range interruptions {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			setup := func(t *testing.T) changeSetTest {
+				env := newChangeSetTest(t)
+				env.writeDAG(t, "a", "steps: [local a]\n")
+				clone := filepath.Join(env.dataDir, "gitsync", "repo")
+				repo, err := git.PlainOpen(clone)
+				require.NoError(t, err)
+				interrupt(t, repo, clone)
+				env.svc = env.service(t, env.dagsDir, env.dataDir)
+				return env
+			}
+
+			t.Run("ThenPublish", func(t *testing.T) {
+				t.Parallel()
+
+				env := setup(t)
+				_, err := env.svc.PublishChanges(env.ctx, gitsync.ChangeSet{Items: env.revisions(t, "a"), Message: "Update a"})
+				require.NoError(t, err)
+
+				head := env.remoteHead(t)
+				assert.Equal(t, []string{env.baseHead.String()}, parentHashes(head))
+				assertPullExternalHeadFileMissing(t, env.remoteRepo, "new.yaml")
+				assertPullExternalCloneAt(t, env.dataDir, head.Hash)
+			})
+
+			t.Run("ThenPull", func(t *testing.T) {
+				t.Parallel()
+
+				env := setup(t)
+				env.advanceRemote(t)
+				_, err := env.svc.Pull(env.ctx)
+				require.NoError(t, err)
+
+				assertPullExternalCloneAt(t, env.dataDir, env.remoteHead(t).Hash)
+				assert.Equal(t, gitsync.StatusModified, env.statuses(t, "a")["a"])
+			})
+		})
+	}
 }
 
 // A discard checks every listed item again while the DAG files are locked
