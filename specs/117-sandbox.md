@@ -1216,9 +1216,12 @@ Cases for conformance tests:
 | An agent with `network: []` uses a model connection and `mcp_servers` | It reaches both, and the key of the connection is not in the sandbox |
 | Two steps in a sandbox name one conversation, and the agent of the second asks the person | It knows the turns of the first, and its next turn has the answer. The sandbox keeps no file of the conversation |
 | A step in a sandbox has `skills` | The agent reads them, and the working directory gets none |
-| An `agent.run` step without a built-in tool in the sandbox of the DAG | Its CLI runs there without the options to work without asking and without the secrets of the run, sees neither the folders of the step nor the folder of the system of the CLI, and reaches its model and the tools of the bridge |
+| An `agent.run` step without a built-in tool in the sandbox of the DAG | Its CLI runs there without the options to work without asking, without the secrets of the run and the variables of Dagu, sees neither the folders of the step nor the folder of the system of the CLI, and reaches its model, the tools of the bridge, and the MCP gateway |
 | An `agent.run` step with a built-in tool in a sandbox | Its CLI runs in the working directory, and sees the folders of the step |
 | The working directory alone holds the CLI of an `agent.run` step | The step fails and names the CLI |
+| The working directory holds a CLI of an `agent.run` step with a built-in tool before the CLI of the sandbox in `PATH` | The CLI of the sandbox runs |
+| The sandbox has a file at the folder of the system of the CLI of an `agent.run` step | The step fails, and the error names the path |
+| Two `agent.run` steps in a sandbox name one conversation, the second as a chat step with `skills` | It knows the turns of the first, its next turn answers the message, and the CLI reads the skills |
 | `network: ["host.internal:5432"]`, and the host listens on port 5432 of its loopback | The step connects to it at `host.internal`, and to nothing else |
 | A second DAG uses the name with another image | Its step fails and names both images; what the first installed is still there |
 | A second DAG uses the name without `image` | Its step runs in the sandbox that is there |

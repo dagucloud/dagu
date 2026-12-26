@@ -1,0 +1,12 @@
+# A file at the system folder of claude, in the sandbox of
+# run_agent_run.yaml, which has the CLI.
+working_dir: .
+sandbox: { image: mirror.gcr.io/library/alpine:3.22, name: agent-run, network: [] }
+llm:
+  connection: anthropic-main
+  model: claude-sonnet-4-6
+steps:
+  - run: rm -rf /etc/claude-code && touch /etc/claude-code
+  - id: in_the_way
+    action: agent.run
+    with: { provider: claude, prompt: Report. }

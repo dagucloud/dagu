@@ -64,19 +64,15 @@ func TestSandboxConversation(t *testing.T) {
 	const (
 		file  = "run_conversation.yaml"
 		runID = "conversation"
-		skill = "Name the user-visible changes first."
 	)
 	h := newSandboxHost(t)
 	h.dagu.WriteExecutable("stubs/claude", conversationStub)
-	dir := filepath.Join(strings.TrimPrefix(h.env[0], "DAGU_HOME="), "dags", "skills", "release-notes")
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"),
-		[]byte("---\nname: release-notes\ndescription: Writes release notes.\n---\n"+skill+"\n"), 0o600))
+	h.addReleaseNotes(t)
 
 	h.dagu.RunWithEnv(h.env, "start", "--run-id="+runID, file, "--", "STUBS="+h.dagu.ProjectPath("stubs")).ExpectExitCode(0)
 	steps := h.steps(t, file)
 	require.Contains(t, steps["plan"].Stdout, "turn 1\n")
-	require.Equal(t, 2, strings.Count(steps["plan"].Stdout, skill), steps["plan"].Stdout)
+	require.Equal(t, 2, strings.Count(steps["plan"].Stdout, releaseNotes), steps["plan"].Stdout)
 	require.Contains(t, steps["plan"].Stderr, "[Bash] make test\n")
 	require.NotContains(t, steps["plan"].Stdout, "make test")
 	require.Equal(t, "waiting", steps["implement"].Status, steps["implement"].Error)
@@ -90,4 +86,16 @@ func TestSandboxConversation(t *testing.T) {
 	require.Equal(t, "succeeded", steps["left"].Status, steps["left"].Error)
 	require.Empty(t, steps["left"].Stdout)
 	require.NoDirExists(t, h.dagu.ProjectPath(".claude"))
+}
+
+// releaseNotes is the text of the skill release-notes of these tests.
+const releaseNotes = "Name the user-visible changes first."
+
+// addReleaseNotes adds the skill release-notes to the skills of h.
+func (h sandboxHost) addReleaseNotes(t *testing.T) {
+	t.Helper()
+	dir := filepath.Join(strings.TrimPrefix(h.env[0], "DAGU_HOME="), "dags", "skills", "release-notes")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"),
+		[]byte("---\nname: release-notes\ndescription: Writes release notes.\n---\n"+releaseNotes+"\n"), 0o600))
 }
