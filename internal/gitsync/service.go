@@ -1119,8 +1119,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 					// A local deletion is local work, as an edit is: it stays
 					// pending while the branch holds the version it removed,
 					// and conflicts with a newer one.
-					if repoHash != itemState.LastSyncedHash ||
-						(isFileKind(item.kind) && remoteExecutable != itemState.LastSyncedExecutable) {
+					if !itemState.syncedVersion(repoHash, remoteExecutable) {
 						if !s.keepsRemoteConflict(itemState, item.repoPath, pullResult.CurrentCommit) {
 							s.markDeletionConflict(itemState, pullResult.CurrentCommit, remoteExecutable)
 						}
@@ -1129,6 +1128,7 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 						// The pulled commit holds the version removed too, as it
 						// holds the base of an edit kept below.
 						itemState.BaseCommit = pullResult.CurrentCommit
+						itemState.endConflict()
 					}
 					return false, nil
 				}
@@ -1192,12 +1192,11 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 				return false, nil
 			}
 
-			remoteChanged := itemState == nil || itemState.RemoteDeleted || itemState.LastSyncedHash != repoHash ||
-				(isFileKind(item.kind) && itemState.LastSyncedExecutable != remoteExecutable)
 			// A local file of any kind that Git Sync never synced holds local
 			// work, also one that a status read recorded as untracked, so
 			// differing content is a conflict.
-			neverSynced := itemState == nil || itemState.Status == StatusUntracked
+			neverSynced := itemState.neverSynced()
+			remoteChanged := !itemState.syncedVersion(repoHash, remoteExecutable)
 			// The file was hashed just now, so an edit saved since the statuses
 			// were refreshed counts as local work too.
 			localChanged := neverSynced || itemState.Status == StatusModified || itemState.Status == StatusConflict ||
@@ -1248,11 +1247,12 @@ func (s *serviceImpl) syncFilesToLocal(ctx context.Context, pullResult *PullResu
 						updateStatCache(state.Items[item.id], fi, checkedAt)
 					}
 					conflicts = append(conflicts, item.id)
-				} else if !neverSynced {
+				} else {
 					// The pulled commit holds the edit's base too, and stays
 					// in the clone where an earlier one may not, as after a
 					// change of repository.
 					itemState.BaseCommit = pullResult.CurrentCommit
+					itemState.endConflict()
 				}
 				return false, nil
 			}

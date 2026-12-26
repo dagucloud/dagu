@@ -1319,15 +1319,13 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 	case StatusSynced:
 		// A pull writes the remote version over an unedited file.
 		return false, nil
-	case StatusConflict:
-		return true, nil
 	case StatusMissing:
 		if !keepsDeletions(item.kind) {
 			// A pull restores the file when it keeps no local deletion,
 			// and keeps the deletion otherwise.
 			return false, nil
 		}
-	case StatusModified, StatusUntracked:
+	case StatusModified, StatusUntracked, StatusConflict:
 		// A local change, compared with the remote's version below.
 	}
 	file, err := s.gitClient.fileAtCommit(repoItem.repoPath, remote)
@@ -1335,7 +1333,7 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 		// A pull keeps a tracked edit of a deleted file as a conflict,
 		// forgets an item deleted on both sides, and leaves an untracked
 		// file alone.
-		return item.status == StatusModified, nil
+		return item.status == StatusModified || item.status == StatusConflict, nil
 	}
 	if err != nil {
 		return false, err
@@ -1346,12 +1344,11 @@ func (s *serviceImpl) pullWouldConflict(state *State, repoItem repoSyncItem, rem
 	}
 	remoteHash := ComputeContentHash([]byte(content))
 	remoteExecutable := file.Mode == filemode.Executable
-	if item.status == StatusMissing {
-		synced := item.recorded
-		return remoteHash != synced.LastSyncedHash ||
-			(isFileKind(item.kind) && remoteExecutable != synced.LastSyncedExecutable), nil
+	if item.recorded.syncedVersion(remoteHash, remoteExecutable) {
+		// The remote is back at the synced version, which ends a conflict.
+		return false, nil
 	}
-	if remoteHash != item.hash {
+	if item.status == StatusMissing || remoteHash != item.hash {
 		return true, nil
 	}
 	if !isFileKind(item.kind) {

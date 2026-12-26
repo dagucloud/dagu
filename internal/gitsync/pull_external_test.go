@@ -2278,15 +2278,19 @@ func TestConflictOfUnsyncedDAGHasNoBase(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dagsDir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dagsDir, "etl.yaml"), []byte("steps: [local]\n"), 0o600))
 	svc := gitsync.NewService(cfg, dagsDir, filepath.Join(dagsDir, "wiki"), "", filepath.Join(t.TempDir(), "data"))
-	result, err := svc.Pull(env.ctx)
-	require.NoError(t, err)
-	require.Equal(t, []string{"etl"}, result.Conflicts)
+	// A pull that finds the remote unchanged changes nothing of that.
+	for range 2 {
+		result, err := svc.Pull(env.ctx)
+		require.NoError(t, err)
+		require.Equal(t, []string{"etl"}, result.Conflicts)
 
-	diff, err := svc.GetSyncItemDiff(env.ctx, "etl")
+		diff, err := svc.GetSyncItemDiff(env.ctx, "etl")
 
-	require.NoError(t, err)
-	assert.Equal(t, "steps: [remote]\n", diff.RemoteContent)
-	assert.Nil(t, diff.BaseContent)
+		require.NoError(t, err)
+		assert.True(t, diff.Conflict)
+		assert.Equal(t, "steps: [remote]\n", diff.RemoteContent)
+		assert.Nil(t, diff.BaseContent)
+	}
 }
 
 // A process stopped right after a handoff's commit, before it removed the

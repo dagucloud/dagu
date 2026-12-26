@@ -285,6 +285,66 @@ func TestPullKeepsDeletionOfRemoteEditAsConflict(t *testing.T) {
 	assertPullExternalHeadFileMissing(t, env.remoteRepo, "a.yaml")
 }
 
+// A conflict ends when the remote returns to the version last synced. What is
+// left is the local edit or deletion, which a discard undoes.
+func TestConflictEndsWhenRemoteReverts(t *testing.T) {
+	t.Parallel()
+
+	edit := func(t *testing.T, env changeSetTest) { env.writeDAG(t, "a", "steps: [local edit]\n") }
+	remoteEdit := func(t *testing.T, env changeSetTest) {
+		commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: [remote edit]\n", "edit a")
+	}
+	for name, tc := range map[string]struct {
+		local, remote func(t *testing.T, env changeSetTest)
+		want          gitsync.SyncStatus
+	}{
+		"Edit": {local: edit, remote: remoteEdit, want: gitsync.StatusModified},
+		"EditOfDeleted": {
+			local: edit,
+			remote: func(t *testing.T, env changeSetTest) {
+				removePullExternalTestFile(t, env.seedRepo, "a.yaml", "remove a")
+			},
+			want: gitsync.StatusModified,
+		},
+		"Deletion": {
+			local: func(t *testing.T, env changeSetTest) {
+				require.NoError(t, os.Remove(filepath.Join(env.dagsDir, "a.yaml")))
+			},
+			remote: remoteEdit,
+			want:   gitsync.StatusMissing,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := newChangeSetTest(t)
+			tc.local(t, env)
+			require.Equal(t, tc.want, env.statuses(t, "a")["a"])
+			tc.remote(t, env)
+			env.push(t)
+			result, err := env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			require.Equal(t, []string{"a"}, result.Conflicts)
+
+			commitPullExternalTestFile(t, env.seedRepo, env.seedPath, "a.yaml", "steps: []\n", "revert a")
+			env.push(t)
+			preview, err := env.svc.PreviewPull(env.ctx)
+			require.NoError(t, err)
+			assert.Equal(t, []gitsync.IncomingItem{{ID: "a"}}, preview.Items)
+			result, err = env.svc.Pull(env.ctx)
+			require.NoError(t, err)
+			require.Empty(t, result.Conflicts)
+
+			diff, err := env.svc.GetSyncItemDiff(env.ctx, "a")
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, diff.Status)
+			assert.False(t, diff.Conflict)
+			assert.Equal(t, "steps: []\n", diff.RemoteContent)
+			require.NoError(t, env.svc.Discard(env.ctx, "a"))
+			assert.Equal(t, "steps: []\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, "a.yaml")))
+		})
+	}
+}
+
 // The diff of a conflicted item whose file was deleted since the last
 // status scan still shows the conflict and its remote version.
 func TestSyncItemDiffOfConflictDeletedSinceScan(t *testing.T) {
@@ -829,13 +889,17 @@ func TestDiscardAfterFailedPull(t *testing.T) {
 	_, err := env.svc.DiscardItems(env.ctx, env.revisions(t, "a"), false)
 	require.NoError(t, err)
 	require.NoError(t, env.svc.Discard(env.ctx, "b"))
+	restored := func() {
+		for _, name := range []string{"a", "b"} {
+			assert.Equal(t, "steps: [remote "+name+"]\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, name+".yaml")))
+		}
+	}
+	restored()
 
 	unblock()
 	_, err = env.svc.Pull(env.ctx)
 	require.NoError(t, err)
-	for _, name := range []string{"a", "b"} {
-		assert.Equal(t, "steps: [remote "+name+"]\n", readPullExternalTestFile(t, filepath.Join(env.dagsDir, name+".yaml")))
-	}
+	restored()
 }
 
 // A process killed during a publish leaves its files, or its commit, in the
