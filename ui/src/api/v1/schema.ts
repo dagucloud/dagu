@@ -10030,6 +10030,10 @@ export interface components {
             digest?: string;
             /** @description Destinations, as host:port, that the sandbox refused to the step, in the order of their first refusal, up to 100. The log of the step names the reason of each */
             refused?: string[];
+            /** @description For each refused destination that an entry of the key network allows, that entry as the YAML writes it, such as api.example.com, 10.0.0.5:5432, or host.internal:5432 for a destination on the host. A destination that no entry allows has none: a loopback, link-local, multicast, or cloud metadata address, one that sandbox.deny_network lists, and one whose entry would hold a secret */
+            allowedBy?: {
+                [key: string]: string;
+            };
             /** @description Each limit that the sandbox reached while the step ran */
             limits?: components["schemas"]["SandboxLimit"][];
         };

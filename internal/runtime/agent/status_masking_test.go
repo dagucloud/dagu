@@ -102,7 +102,8 @@ func TestMaskNodeSecretsMasksAgentSession(t *testing.T) {
 
 // The image and the refused destinations of a sandbox are evaluated text,
 // such as registry.example.com/${TOKEN}/img, so a secret reaches persisted
-// status through them.
+// status through them. An entry that allows a destination is written into
+// the YAML as it is, so one with a secret is left out.
 func TestMaskNodeSecretsMasksSandbox(t *testing.T) {
 	t.Parallel()
 
@@ -112,8 +113,13 @@ func TestMaskNodeSecretsMasksSandbox(t *testing.T) {
 		Name:    "dev",
 		Image:   "registry.example.com/s3cr3tvalue/img",
 		Digest:  "sha256:abc",
-		Refused: []string{"s3cr3tvalue.example.com:443", "pypi.org:443"},
-		Limits:  []string{"memory"},
+		Refused: []string{"s3cr3tvalue.example.com:443", "pypi.org:443", "s3cr3tvalue.internal:5432"},
+		AllowedBy: map[string]string{
+			"s3cr3tvalue.example.com:443": "s3cr3tvalue.example.com",
+			"pypi.org:443":                "pypi.org",
+			"s3cr3tvalue.internal:5432":   "host.internal:5432",
+		},
+		Limits: []string{"memory"},
 	}
 	node := &ir.Node{Sandbox: sandbox}
 
@@ -123,8 +129,12 @@ func TestMaskNodeSecretsMasksSandbox(t *testing.T) {
 		Name:    "dev",
 		Image:   "registry.example.com/*******/img",
 		Digest:  "sha256:abc",
-		Refused: []string{"*******.example.com:443", "pypi.org:443"},
-		Limits:  []string{"memory"},
+		Refused: []string{"*******.example.com:443", "pypi.org:443", "*******.internal:5432"},
+		AllowedBy: map[string]string{
+			"pypi.org:443":          "pypi.org",
+			"*******.internal:5432": "host.internal:5432",
+		},
+		Limits: []string{"memory"},
 	}, node.Sandbox)
 	assert.Equal(t, "registry.example.com/s3cr3tvalue/img", sandbox.Image, "the record of the attempt is not modified")
 }

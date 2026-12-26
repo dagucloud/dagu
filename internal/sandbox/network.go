@@ -5,8 +5,10 @@ package sandbox
 
 import (
 	"errors"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 )
 
 // Reasons for which a sandbox does not reach a destination.
@@ -38,7 +40,8 @@ type Network struct {
 // is resolved, or nil. host is in the form that CanonicalHost gives. Only an
 // entry that names host.internal with the port reaches it: no wildcard, and
 // not "*". A name that each of its addresses would be refused for is refused
-// here, so that its lookup carries nothing out of the sandbox.
+// here, so that its lookup carries nothing out of the sandbox. Whether
+// network lists an address, CheckAddr tells.
 func (n Network) CheckHost(host string, port int) error {
 	exact := slices.ContainsFunc(n.Allow, func(d Destination) bool { return d.exact(host, port) })
 	switch {
@@ -46,7 +49,7 @@ func (n Network) CheckHost(host string, port int) error {
 		return ErrDenied
 	case host == HostInternal && !exact:
 		return ErrThisHost
-	case !n.Open && !slices.ContainsFunc(n.Allow, isPublic) && !matchesAny(n.Allow, host, port):
+	case !isAddr(host) && !n.lists(host, port):
 		return ErrNotListed
 	case !exact && !isAddr(host) && slices.ContainsFunc(n.Deny, isPublic):
 		// Without an exact entry, a name leads to public addresses only,
@@ -59,7 +62,9 @@ func (n Network) CheckHost(host string, port int) error {
 // CheckAddr returns why a connection to host and port, which CheckHost
 // allowed, must not go to addr, an address that host resolves to, or nil.
 // hostAddrs are the addresses of this host, without zones. host.internal
-// leads to a loopback address only, and no other host does.
+// leads to a loopback address only, and no other host does. For host that
+// is an address, ErrNotListed comes after the reasons that an entry of the
+// address would not remove.
 func (n Network) CheckAddr(host string, port int, addr netip.Addr, hostAddrs []netip.Addr) error {
 	if addr.Zone() != "" {
 		// Only a link-local address has a zone.
@@ -86,10 +91,41 @@ func (n Network) CheckAddr(host string, port int, addr netip.Addr, hostAddrs []n
 		return ErrHostAddress
 	case n.deniesAddr(addr, port), n.deniesAddr(inner, port):
 		return ErrDenied
+	case isAddr(host) && !n.lists(host, port):
+		return ErrNotListed
 	case publicAddr(addr), slices.ContainsFunc(n.Allow, exact):
 		return nil
 	}
 	return ErrPrivateAddress
+}
+
+// AllowingEntry returns the entry of the key network that allows a
+// connection to host and port that a sandbox refused for reason, in the form
+// in which the YAML writes it: without port 443, and with an IPv6 address in
+// brackets when it has a port. A connection to this host is allowed as
+// host.internal on the port. It returns false where no entry removes the
+// reason, as for a cloud metadata address, or one that sandbox.deny_network
+// lists.
+func AllowingEntry(host string, port int, reason error) (string, bool) {
+	host, err := CanonicalHost(host)
+	switch {
+	case err != nil:
+		return "", false
+	case errors.Is(reason, ErrThisHost):
+		host = HostInternal
+	case !errors.Is(reason, ErrNotListed) && !errors.Is(reason, ErrPrivateAddress):
+		return "", false
+	}
+	if port == DefaultPort && host != HostInternal {
+		return host, true
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port)), true
+}
+
+// lists reports whether network names host on port, or stands for every
+// public address, as "*" and a sandbox without network do.
+func (n Network) lists(host string, port int) bool {
+	return n.Open || slices.ContainsFunc(n.Allow, isPublic) || matchesAny(n.Allow, host, port)
 }
 
 // deniesAddr reports whether sandbox.deny_network names addr, without a

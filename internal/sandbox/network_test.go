@@ -49,6 +49,9 @@ func TestNetworkCheckHost(t *testing.T) {
 		{"below a wildcard", listed, "a.example.net", 443, nil},
 		{"listed address", listed, "10.1.2.3", 5432, nil},
 		{"not listed", listed, "example.org", 443, sandbox.ErrNotListed},
+		// An address needs no lookup, and CheckAddr tells whether network
+		// lists it.
+		{"address not listed", listed, "10.9.9.9", 443, nil},
 		{"empty list", sandbox.Network{}, "example.com", 443, sandbox.ErrNotListed},
 		{"denied name on every port", denying, "db.internal", 5432, sandbox.ErrDenied},
 		{"denied address", denying, "8.8.8.8", 53, sandbox.ErrDenied},
@@ -131,6 +134,13 @@ func TestNetworkCheckAddr(t *testing.T) {
 		{"listed IPv6 metadata", listed, "fd00:ec2::23", "fd00:ec2::23", sandbox.ErrHostAddress},
 		{"listed loopback in NAT64", listed, "64:ff9b::7f00:1", "64:ff9b::7f00:1", sandbox.ErrThisHost},
 		{"listed this network", listed, "0.1.2.3", "0.1.2.3", sandbox.ErrThisHost},
+		// An address that network does not list gets the reason that an
+		// entry for it would not remove first.
+		{"public address not listed", listed, "1.1.1.1", "1.1.1.1", sandbox.ErrNotListed},
+		{"private address not listed", listed, "10.9.9.9", "10.9.9.9", sandbox.ErrNotListed},
+		{"metadata not listed", listed, "169.254.170.2", "169.254.170.2", sandbox.ErrHostAddress},
+		{"address of the host not listed", listed, "192.168.1.5", "192.168.1.5", sandbox.ErrThisHost},
+		{"denied address not listed", sandbox.Network{Deny: denying.Deny}, "8.8.8.8", "8.8.8.8", sandbox.ErrDenied},
 		{"denied address", denying, "good.example.com", "8.8.8.8", sandbox.ErrDenied},
 		{"denied address in NAT64", denying, "good.example.com", "64:ff9b::808:808", sandbox.ErrDenied},
 		// The hint to list host.internal does not help where the host
@@ -154,4 +164,47 @@ func TestNetworkCheckAddr(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+func TestAllowingEntry(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		host   string
+		port   int
+		reason error
+		want   string
+	}{
+		{"name not listed", "API.Example.com", 443, sandbox.ErrNotListed, "api.example.com"},
+		{"name on another port", "api.example.com", 8443, sandbox.ErrNotListed, "api.example.com:8443"},
+		{"private address", "10.0.0.5", 5432, sandbox.ErrPrivateAddress, "10.0.0.5:5432"},
+		{"IPv6 address", "2001:DB8::1", 443, sandbox.ErrNotListed, "2001:db8::1"},
+		{"IPv6 address with a port", "fd12::1", 5432, sandbox.ErrPrivateAddress, "[fd12::1]:5432"},
+		{"this host", "db.internal", 5432, sandbox.ErrThisHost, "host.internal:5432"},
+		{"this host on port 443", "192.168.1.5", 443, sandbox.ErrThisHost, "host.internal:443"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			entry, ok := sandbox.AllowingEntry(tc.host, tc.port, tc.reason)
+			require.True(t, ok)
+			require.Equal(t, tc.want, entry)
+			// The entry is one that network accepts, and that names the
+			// destination, or host.internal for this host.
+			destination, err := sandbox.ParseDestination(entry, sandbox.DefaultPort)
+			require.NoError(t, err)
+			host, _ := sandbox.CanonicalHost(tc.host)
+			if tc.reason == sandbox.ErrThisHost {
+				host = sandbox.HostInternal
+			}
+			require.True(t, destination.Matches(host, tc.port))
+		})
+	}
+
+	for _, reason := range []error{sandbox.ErrDenied, sandbox.ErrHostAddress, sandbox.ErrInvalidHost, sandbox.ErrNoAddress} {
+		_, ok := sandbox.AllowingEntry("example.com", 443, reason)
+		require.False(t, ok, reason)
+	}
+	_, ok := sandbox.AllowingEntry("example.com.", 443, sandbox.ErrNotListed)
+	require.False(t, ok, "a host that is not canonical")
 }

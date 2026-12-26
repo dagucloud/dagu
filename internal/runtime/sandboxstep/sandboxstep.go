@@ -472,9 +472,11 @@ func (s *Sandbox) Close() error {
 
 // logRefusal writes a line to the step's log for a refused destination,
 // once for each, for up to runtime.MaxSandboxRefusals destinations, and
-// records it. The host is in lower case, as the DNS of the sandbox gives a
-// name, so a secret in it is masked here whatever its case: the masking of
-// the log and of the run status matches a secret only in its own case.
+// records it with the entry of the key network that allows it. The host is
+// in lower case, as the DNS of the sandbox gives a name, so a secret in it
+// is masked here whatever its case: the masking of the log and of the run
+// status matches a secret only in its own case. An entry that holds a
+// secret is not recorded, so that the secret does not reach the YAML.
 func (s *Sandbox) logRefusal(r guest.Refusal) {
 	dest := net.JoinHostPort(strings.ToLower(r.Host), strconv.Itoa(r.Port))
 	s.mu.Lock()
@@ -485,7 +487,11 @@ func (s *Sandbox) logRefusal(r guest.Refusal) {
 	s.refused[dest] = true
 	dest = maskLower(s.run, dest)
 	_, _ = fmt.Fprintf(s.log, "The sandbox refused a connection to %s: %s\n", dest, r.Reason)
-	s.record.Refused(dest)
+	entry, _ := sandbox.AllowingEntry(r.Host, r.Port, r.Reason)
+	if maskLower(s.run, entry) != entry {
+		entry = ""
+	}
+	s.record.Refused(dest, entry)
 }
 
 // maskLower returns text, which is in lower case, with each secret of the
