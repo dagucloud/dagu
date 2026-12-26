@@ -366,7 +366,7 @@ run at any depth, `subRunId` is its ID, and `dagRunId` is the real ID of its roo
 | `attemptId` | string | When known: the ID of the current attempt |
 | `error` | string | When the run itself has an error, such as the reason why it failed before its first step |
 | `startedAt`, `finishedAt`, `queuedAt` | string | When known |
-| `params`, `labels`, `dates` | string, array, array | When the run has them |
+| `params`, `labels`, `dates` | string, array, object | When the run has them. `dates` has a date, or a list of dates, under each name. |
 | `defaultSlot` | boolean | When `true`, the start named no schedule time, so the run took the latest one |
 | `outputs`, `outputsOmitted`, `outputsError` | object, number, string | Only for a finished run: its [outputs](#outputs-of-a-run) |
 | `rootRun`, `parentRun` | object | Only for a child run: the root run, and the run whose step started it |
@@ -395,7 +395,7 @@ Each entry of `steps` has these fields:
 
 ### Steps that wait for a person
 
-A step with the status `waiting` has a field that tells what it waits for:
+A step that waits for a person has the status `waiting` and a field that tells what it waits for:
 
 | Field | The step waits for | Fields inside |
 | --- | --- | --- |
@@ -404,6 +404,9 @@ A step with the status `waiting` has a field that tells what it waits for:
 | `chat` | A person who takes part in a chat | See [Waiting chat steps](#waiting-chat-steps) |
 
 `iteration` starts at 0. It goes up each time a person pushes the step back and it runs again.
+
+A step can also be `waiting` because its child run waits. It then has none of these fields. Read the child run,
+which `subRuns` names.
 
 A client acts on these steps with [`dagu_execute`](036-mcp-execute-tool.md#deciding-a-waiting-step).
 
@@ -585,7 +588,7 @@ step, a dot and the index, such as `2.inner.0`.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `name`, `status`, `statusLabel` | string, number, string | The step and its status |
-| `hasStdout`, `hasStderr` | boolean | Whether the step wrote output, which `step_log` reads |
+| `hasStdout`, `hasStderr` | boolean | Whether the step has a log of this output, which `step_log` reads. The log can be empty. |
 | `id`, `error`, `startedAt`, `finishedAt` | string | When known |
 | `retryCount` | number | When the step was tried again |
 | `foreachParent` | string | Only for a `foreach` step: the value of `parent` that lists its items |
@@ -700,7 +703,8 @@ While Git sync is off, `data` has only `enabled: false`. Otherwise, it has these
 | `local` | string | The text in Dagu. Absent for a missing item, whose `revision` is `deleted`. |
 | `remote` | string | The text on the branch. Absent for an item that the branch does not have. |
 | `remoteDeleted` | boolean | When `true`, the item was deleted on the branch |
-| `remoteCommit`, `remoteAuthor`, `remoteMessage` | string | Only for a conflict: the change on the branch |
+| `remoteCommit` | string | For a conflict: the commit of the change on the branch. For another item on the branch: the last synced commit. |
+| `remoteAuthor`, `remoteMessage` | string | Only for a conflict: the author and the message of that commit |
 | `base` | string | Only for a conflict, when known: the text that both sides started from |
 | `localExecutable`, `remoteExecutable` | boolean | When known: whether the file is executable on each side |
 | `binary` | boolean | When `true`, the item is not text. It has `localSize` and `remoteSize` in place of the texts. |

@@ -212,6 +212,9 @@ An app has these fields:
 | `pkce` | `--no-pkce` | For `oauth2`: a protection of the sign-in, on by default. Turn it off only for a service that rejects it. |
 | `authorizationParams` | `--auth-param` | For `oauth2`: more parameters for the sign-in link. |
 
+The values in this table are those of the API. The CLI takes `web` or `desktop` for `--client-type`, and
+`basic` or `post` for `--token-auth`. With `--device-code`, it registers a `public` client.
+
 The client type decides how people can sign in:
 
 | Client type | Sign-in | Redirect URI to register at the provider |
@@ -361,7 +364,7 @@ A missing scope, a service that fails and a warning do not stop the sign-in.
 ### When a sign-in fails
 
 A connection keeps its earlier tokens when a sign-in fails, and a new one stays `pending`. For these errors
-of a provider, Dagu says what to do:
+of Google, Dagu says what to do. For another provider, it does so for `invalid_client`:
 
 | Error | What Dagu tells the person |
 | --- | --- |
@@ -435,8 +438,9 @@ Dagu then takes the first of these clients that the sign-in server accepts:
 A reconnect is a new sign-in of an existing connection. It repairs `needs_reconnect`, asks for scopes that
 are missing, and can change the account. No DAG needs a change.
 
-Dagu then deletes the old refresh token, and revokes it at the provider. At Google, a revoke would also end
-the new sign-in. So there the old token stays valid, although Dagu no longer has it.
+Dagu then deletes the old refresh token. It does not revoke the token at the provider, since that could
+also end the new sign-in. So the old token can stay valid there. When it may be in wrong hands, end the
+access of the app in the account at the provider, and then sign in again.
 
 ### Import
 
@@ -525,7 +529,7 @@ These problems fail the step that uses the connection. The other steps of the ru
 
 | Problem | What the step reports |
 | --- | --- |
-| The connection is `pending` or `needs_reconnect`, or its app is `invalid` | The error starts with `reconnect required` and names the connection. In `mcp.call`, `detail` is `reconnect_required`. |
+| The connection is `pending` or `needs_reconnect`, or its app is `invalid` | The error contains `reconnect required` and names the connection. In `mcp.call`, `detail` is `reconnect_required`. |
 | An MCP server answers that the token lacks a scope | In `mcp.call`, `detail` is `insufficient_scope`, and `scope` is the missing scope. |
 | `http.request` has a URL from a reference, and the URL does not use HTTPS or is not on a bound host | An error, before it sends anything |
 | The host of a mail server is not a bound host | An error, before it sends anything |
@@ -660,7 +664,7 @@ A list has these limits. A list over a limit fails:
 | Limit | Value |
 | --- | --- |
 | Tools | 1,000 |
-| Description of one tool | 64 KiB |
+| Description, input schema and annotations of one tool together | 64 KiB |
 | Whole list, for `mcp_servers` and for a connection with a fixed token | 8 MiB, read in 2 minutes |
 
 ### Workers
@@ -773,13 +777,13 @@ Errors have these status codes:
 
 | Status | When |
 | --- | --- |
-| 400 | A field is wrong, or the redirect mode does not fit. |
+| 400 | A field is wrong, or the redirect mode does not fit. Or the provider refused a sign-in or did not answer it. |
 | 403 | The role is too low, or someone else started the sign-in or the call. |
 | 404 | The connection, the app or the sign-in does not exist, or connections are turned off. |
-| 409 | The name is taken, an app or a workspace is in use, the token is imported already, or the sign-in has ended. |
+| 409 | The name is taken, an app or a workspace is in use, the token is imported already, or the sign-in has ended. Or the connection needs a sign-in first. |
 | 413 | The request is too large. |
 | 429 | Too many device code sign-ins or tried tools are open. |
-| 502 | The provider refused the request or did not answer. |
+| 502 | The provider refused another request or did not answer it, such as a refresh of a token or the search for the sign-in server of an MCP server. |
 
 ### Sign-in through the API
 

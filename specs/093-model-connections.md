@@ -278,10 +278,11 @@ llm:
   model: claude-sonnet-4-6
 ```
 
-A DAG can replace this default in its own `llm` block, and the two blocks never mix:
+A DAG can change this default in its own `llm` block:
 
 - A `connection` replaces the inherited provider and model.
 - A `provider` or a list in `model` replaces the inherited connection and its model.
+- A block with only the ID of a `model` keeps the inherited connection.
 
 `llm.connection` does not apply to the model that directs a DAG with `type: agent`.
 
@@ -351,8 +352,8 @@ Dagu chooses the protocol. A step uses the first protocol in its own order that 
 `chat.completion`, the order is `anthropic-messages`, then `openai-chat`. For a CLI step, the table in
 [Protocols and effort levels](#protocols-and-effort-levels) gives the order.
 
-When the connection serves none of them, the run fails with `protocol_mismatch` before its first step. For
-example, `codex` cannot use a connection with the preset `anthropic`.
+When the connection serves none of them, the run fails before its first step. The error names the protocols of
+both sides. For example, `codex` cannot use a connection with the preset `anthropic`.
 
 ### Policy
 
@@ -505,8 +506,8 @@ These keys are set in the configuration file. They have no environment variables
 | `ai.models_timeout_sec` | `20` | The longest time in seconds for one read of a models list, 1 to 300. |
 | `ai.require_connections` | `false` | Whether each model step must use a model connection. See [Policy](#policy). |
 
-A Reload or a Test can take five seconds longer than `ai.models_timeout_sec`. `dagu connection test` gives up
-after 30 seconds by default, so a higher value may need a longer timeout there.
+A Reload or a Test can take five seconds longer than `ai.models_timeout_sec`. `dagu connection test` waits for
+at least 60 seconds. A value over 55 may need a longer timeout there.
 
 A value of the wrong type or out of range stops Dagu at the start, and the error names the key. An unknown key
 under `ai` is only a warning. `dagu config --values` prints each value and where it comes from.
@@ -641,7 +642,7 @@ warns about them:
 
 | Error | Cause |
 | --- | --- |
-| `protocol_mismatch` | The connection serves no protocol that the step can use. |
+| `... cannot use connection ...` | The connection serves no protocol that the step can use. |
 | `connection_required` | [Policy](#policy) needs a connection, and the CLI cannot use `llm.connection`. |
 | `effort_unsupported` | The CLI does not accept the effort level with the protocol of the connection. |
 

@@ -211,9 +211,9 @@ agent runs the step.
 
 The agent sees a name and a description of each action. It does not see the command.
 
-- The name is the `id` of the step, or its `name` when it has no `id`. Each character other than an ASCII letter, a
-  digit, `_` or `-` becomes `_`. Dagu cuts the name at 64 characters. When two actions would have the same name, the
-  later one gets a number, such as `check_2`.
+- The name is the `id` of the step, or its `name` when it has no `id`. Each group of characters other than ASCII
+  letters, digits, `_` and `-` becomes one `_`. None stays at the start or the end. Dagu cuts the name at 64 characters.
+  When two actions would have the same name, the later one gets a number, such as `check_2`.
 - The description is the `description` of the step. Without one, it is the prompt of the `human.task` step or the
   `description` of the DAG that the step calls. An action with none of these only gets a sentence with its name.
 
@@ -284,7 +284,7 @@ The agent gets a short report of each action:
 | What the person entered, and the name of the person | When a person completed a `human.task` step or answered a question |
 | The outputs of the step | When the step has any |
 | The status of the child run, and the name and the error of each step that failed in it | When the step called a DAG |
-| The output variables of the steps in the child run | When the step called a DAG that published no [outputs](050-outputs.md) |
+| The output variables of the steps in the child run, each cut at 2,000 bytes | When the step called a DAG that published no [outputs](050-outputs.md) |
 | The last 40 lines of stdout and of stderr | When the step did not call a DAG |
 
 ### Failed and repeated actions
@@ -380,7 +380,7 @@ The run ends when no task is open, or when the agent cannot go on. It then has o
 
 - Only the last run of an action counts. An action that failed and later succeeded does not change the status.
 - A `skipped` task does not change the status. Neither does an action that ended as `skipped` or `aborted`.
-- A step that the agent never ran ends as `skipped`.
+- A step that the agent never ran ends as `skipped`. When a person stopped the run, it stays `not_started`.
 - A run that a person stops, or that reaches the timeout of the DAG, follows the
   [rules for any run](013-step-run.md#failed-steps-and-run-status).
 
@@ -452,7 +452,7 @@ Each entry of the timeline has the number of the turn and one of these kinds:
 | `action` | The agent ran a step. The entry has the status of the step, how many times it has run, when it started and ended, and its child run. |
 | `task_status` | The agent changed the status of a task. The entry has the reason. |
 | `ask_user` | The agent asked a person. The entry has the question. |
-| `rejected` | Dagu refused a call. The entry has the reason. |
+| `rejected` | Dagu refused a call because the tool, its input or the set of calls was not valid. The entry has the reason. Other refusals, such as a sixth run of an action, are only in the conversation. |
 | `stalled` | The model replied without a call, although a task was open. |
 
 ## Secrets

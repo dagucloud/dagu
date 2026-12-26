@@ -97,9 +97,9 @@ details of each step, and `references`:
 | `delete_sandbox` | Deletes a named sandbox and its files. |
 
 An action needs the same rights as in the REST API: the role `admin` for `add_worker`, `upgrade` and
-`delete_sandbox`, and the right to run DAGs for every other action. A start with `spec` also needs the right to
-change DAGs, since it runs YAML that nobody has stored. Without these rights, the call fails with `unauthorized` and
-changes nothing.
+`delete_sandbox`, and the right to run DAGs for every other action. A `start` or an `enqueue` with `spec` also
+needs the right to change DAGs, since it runs YAML that nobody has stored. Without these rights, the call
+fails with `unauthorized` and changes nothing.
 
 ## Parameters
 
@@ -184,7 +184,7 @@ The result also has a text that says what happened, and MCP resource links to th
 | `labels` | list of strings | More labels for the run, each `key=value` or only a key |
 | `targetNodes` | list of strings | The only nodes on which the run may work ([Spec 089](089-node-targeting.md#narrowing-a-run)) |
 | `scheduleTime` | string | The time of the schedule that the run is for. See [Schedule time](#schedule-time). |
-| `singleton` | boolean | `true` refuses the run with `conflict` when a run of the DAG is already running or queued. |
+| `singleton` | boolean | `true` refuses the run with `conflict` when a run of the DAG is already running. `enqueue` also refuses it when a run is queued. |
 | `noReuse` | boolean | `true` runs the steps of a [build workflow](033-build-workflows.md) again instead of reusing earlier results. |
 | `queue` | string | Only for `enqueue`: the queue to use instead of the one of the DAG |
 
@@ -218,6 +218,8 @@ warning.
 
 The run can still be ending when the call returns. With `wait: true`, the call waits until the run has ended,
 but not longer than [the longest wait](#waiting-for-the-result). `completed` tells whether the run has ended.
+
+A run that is queued or has ended cannot be stopped. The call fails with `invalid_tool_input`.
 
 ## Retrying a run
 
@@ -436,7 +438,8 @@ again:
 - **A running run does not answer within a few seconds.** It can still apply the decision. The code is
   `resource_unavailable` for an approval gate, and `conflict` for a human task.
 - **Dagu has saved the decision, but could not resume the run.** The code is `resource_unavailable`, and
-  `message` says so.
+  `message` says so. For an approval gate in a child run, the call succeeds even then. Check the state of the
+  root run in the result.
 
 ### Result of a decision
 

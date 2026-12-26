@@ -322,7 +322,7 @@ session a turn uses. These are validation errors:
 - a variable in `env` of the step or the DAG that makes the CLI use another session
 
 Dagu checks the options again when a turn starts, after it has replaced the references in them. The error
-starts with `option_conflict`.
+contains `option_conflict`.
 
 ## When a run takes an action
 
@@ -440,7 +440,7 @@ Only the scheduler can resume such a run. Dagu refuses the action and stores not
 - the run is one that no scheduler resumes: a run of a [library DAG](102-namespaces.md#runs-of-library-dags), or a
   child run whose root run has ended
 
-An approval is the exception. Dagu keeps it in these cases too.
+An approval and a rejection are the exception. Dagu keeps them in these cases too.
 
 The last suitable worker can also stop just before it takes the run. A child run then waits for another worker
 for `coordinator.worker_wait_timeout`, two minutes by default. After that, it is `waiting` again, and the turn
@@ -544,7 +544,7 @@ DAG of the root run. The errors are:
 | `400` | The step is neither a chat step nor an `ask_user` step, or the message is empty or too long. |
 | `404` | The run or the step does not exist. |
 | `409` | The step does not wait for a message, or the run cannot take the action now. The error gives the reason. |
-| `503` | The run needs a worker that is not up, and no scheduler runs that could resume it later. Nothing changed. |
+| `503` | Only a scheduler can resume the run, and none is running. This is so when the queue of the run is configured, or the worker that it needs is not up. Nothing changed. |
 | `504` | A running run did not answer within seven seconds. It can still take the action, so read the state of the step before you try again. |
 
 Each action writes an audit entry, `dag_step_chat_message` or `dag_step_chat_end`. For a step of a child run, the
@@ -598,7 +598,8 @@ $ dagu chat end --run-id "$RUN_ID" --step plan plan
 Ended the chat of step plan; DAG-run resumed.
 ```
 
-- `show` prints the messages that the `GET` endpoint returns, and then the state of the step.
+- `show` prints the messages of the person and the agent, and then the state of the step. It leaves out system
+  messages and tool results, which the `GET` endpoint also returns.
 - `send` and `end` accept and refuse the same actions as the `POST` endpoints. They write the same audit entries
   for the local user, when audit logging is on.
 
@@ -608,7 +609,7 @@ Ended the chat of step plan; DAG-run resumed.
 | --- | --- |
 | The run is `waiting`, and the cases below do not apply. | They resume the run in the foreground, until it waits again or ends. `send` then prints the reply. |
 | The run is `running`. | The run takes the action. The command returns at once, without the reply. |
-| The queue of the run is configured, or the run needs a worker. | They leave the run to the scheduler, and say so. When no scheduler runs, they refuse the action. |
+| The step is in the root run and the queue of the run is configured, or the run needs a worker. | They leave the run to the scheduler, and say so. When no scheduler runs, they refuse the action. |
 | The step is in a child run, and only one certain worker can run the turn. | They refuse the action. Use the web UI or the API. |
 
 A run of a library DAG cannot go through a queue, so an action that would need one is refused.

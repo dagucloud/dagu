@@ -252,8 +252,8 @@ Every other provider runs on its own sign-in on the host. Where the configuratio
 references, such as `${steps.<id>.outputs.<name>}` ([Spec 003](003-value-resolution.md)). Dagu
 replaces each reference when the step starts. It runs no command that the text holds.
 
-A text agent that takes its prompt as a command-line argument reads `stdin` from its standard input,
-not after the prompt.
+The agent `amp`, and an agent of `harnesses` that takes its prompt as an argument or a flag, read
+`stdin` from their standard input. Every other agent gets it after the prompt and a blank line.
 
 The text must not hold a secret, because the model and the logs of the CLI get it. A reference to a
 secret is a validation error. When a resolved value turns out to hold a secret of the run, the step
