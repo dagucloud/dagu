@@ -18,7 +18,8 @@ import (
 // where claude does, and tells how many turns the session of its options had.
 // It reads the skills that its prompt and its --add-dir name, connects to its
 // MCP server, by which it asks the person when its prompt says so, and writes
-// the event of a command.
+// the event of a command. Its stdout starts with the event system/init, as the
+// stream of claude does.
 const conversationStub = `#!/bin/sh
 prompt=$(cat)
 while [ $# -gt 0 ]; do
@@ -34,6 +35,7 @@ state=$HOME/.claude/session-env/$id
 mkdir -p "$project" "$state"
 echo "{}" >> "$project/$id.jsonl"
 touch "$state/hook"
+echo '{"type":"system","subtype":"init","session_id":"s"}'
 echo "turn $(grep -c . "$project/$id.jsonl")"
 if [ -n "$skills" ]; then
 	cat "$skills/.claude/skills/release-notes/SKILL.md"
