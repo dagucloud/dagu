@@ -132,14 +132,25 @@ func (s *shares) answerRemovals(list []wire.Share, excluded []excludedFolder) er
 	if err != nil {
 		return err
 	}
+	listener, err := listenRemovals()
+	if err != nil {
+		r.close()
+		return fmt.Errorf("report the removal of folders to init: %w", err)
+	}
+	go r.serve(listener)
+	return nil
+}
+
+// listenRemovals adds rmdirFilter to the calling thread, and returns the
+// listener of the calls that it reports. The kernel then fails a filter
+// with a listener of its own, which a program would add, with EBUSY.
+func listenRemovals() (int, error) {
 	prog := unix.SockFprog{Len: uint16(len(rmdirFilter)), Filter: &rmdirFilter[0]}
 	listener, _, errno := unix.Syscall(unix.SYS_SECCOMP, unix.SECCOMP_SET_MODE_FILTER, unix.SECCOMP_FILTER_FLAG_NEW_LISTENER, uintptr(unsafe.Pointer(&prog))) //nolint:gosec // seccomp takes the address of the filter.
 	if errno != 0 {
-		r.close()
-		return fmt.Errorf("report the removal of folders to init: %w", errno)
+		return -1, errno
 	}
-	go r.serve(int(listener))
-	return nil
+	return int(listener), nil
 }
 
 // newRemovals returns the removals of a view with the excluded folders
@@ -328,6 +339,13 @@ func removeHolder(target int, h *holder) (unix.Errno, bool) {
 			return 0, false
 		}
 	}
+	return h.remove(names)
+}
+
+// remove removes the host's folders of names in h when all of them are
+// empty, and answers ENOTEMPTY when one is not. It leaves the call to the
+// kernel otherwise.
+func (h *holder) remove(names []string) (unix.Errno, bool) {
 	for _, name := range names {
 		switch empty, err := isEmpty(h.fd, name); {
 		case err != nil:

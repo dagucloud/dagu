@@ -8,6 +8,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"unsafe"
 
@@ -74,6 +75,153 @@ func TestOpenTarget(t *testing.T) {
 		_, err := openTarget(proc, int32(base), cString(t, p))
 		assert.Error(t, err, p)
 	}
+}
+
+// TestRemoveExcluded checks that init answers the removal of an excluded
+// folder with success while the folder of the sandbox is empty, which then
+// stays, and with ENOTEMPTY otherwise.
+func TestRemoveExcluded(t *testing.T) {
+	dir := tempDir(t)
+	fd := openPath(t, dir)
+	errno, answered := removeExcluded(fd)
+	assert.True(t, answered)
+	assert.Zero(t, errno)
+	assert.DirExists(t, dir)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file"), nil, 0o600))
+	errno, answered = removeExcluded(fd)
+	assert.True(t, answered)
+	assert.Equal(t, unix.ENOTEMPTY, errno)
+}
+
+// TestHolderRemove checks the host's side of the removal of a folder that
+// holds excluded folders: while one of the host's folders is not empty,
+// the call fails with ENOTEMPTY and each stays. Once all are empty, init
+// removes them and leaves the call to the kernel.
+func TestHolderRemove(t *testing.T) {
+	host := tempDir(t)
+	names := []string{"a", "b"}
+	for _, name := range names {
+		require.NoError(t, os.Mkdir(filepath.Join(host, name), 0o755))
+	}
+	file := filepath.Join(host, "b", "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	h := &holder{fd: openPath(t, host)}
+
+	errno, answered := h.remove(names)
+	assert.True(t, answered)
+	assert.Equal(t, unix.ENOTEMPTY, errno)
+	assert.DirExists(t, filepath.Join(host, "a"))
+	assert.FileExists(t, file)
+
+	require.NoError(t, os.Remove(file))
+	_, answered = h.remove(names)
+	assert.False(t, answered)
+	for _, name := range names {
+		assert.NoDirExists(t, filepath.Join(host, name))
+	}
+}
+
+// TestRemoveHolder checks the sandbox's side of the removal of a folder
+// that holds an excluded folder: init removes the host's folder only while
+// the folder holds nothing but the mount of the excluded folder, empty in
+// the sandbox, and leaves the call to the kernel either way.
+func TestRemoveHolder(t *testing.T) {
+	if !inPrivateMounts(t) {
+		return
+	}
+	root := fileSystem(t)
+	host, kept, view := filepath.Join(root, "host"), filepath.Join(root, "kept"), filepath.Join(root, "view")
+	for _, dir := range []string{filepath.Join(host, "x"), kept, filepath.Join(view, "x")} {
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+	}
+	require.NoError(t, unix.Mount(kept, filepath.Join(view, "x"), "", unix.MS_BIND, ""))
+	id, _, err := statID(openPath(t, kept), "")
+	require.NoError(t, err)
+	h := &holder{fd: openPath(t, host), kept: map[string]fileID{"x": id}}
+	target := openPath(t, view)
+
+	for _, other := range []string{filepath.Join(view, "other"), filepath.Join(kept, "file")} {
+		require.NoError(t, os.WriteFile(other, nil, 0o600))
+		_, answered := removeHolder(target, h)
+		assert.False(t, answered, other)
+		assert.DirExists(t, filepath.Join(host, "x"), other)
+		require.NoError(t, os.Remove(other))
+	}
+	_, answered := removeHolder(target, h)
+	assert.False(t, answered)
+	assert.NoDirExists(t, filepath.Join(host, "x"))
+}
+
+// TestMayRemove checks that init answers only for a program that may
+// remove any folder of a share, as a program of root of the sandbox may.
+// One without CAP_DAC_OVERRIDE and CAP_FOWNER, as of another user, is left
+// to the kernel.
+func TestMayRemove(t *testing.T) {
+	var ns unix.Stat_t
+	require.NoError(t, unix.Stat("/proc/self/ns/user", &ns))
+	r := &removals{userNS: fileID{ns.Dev, ns.Ino}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// The thread ends with the goroutine, without the capabilities that
+		// it drops.
+		runtime.LockOSThread()
+		task, err := unix.Open("/proc/thread-self", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if !assert.NoError(t, err) {
+			return
+		}
+		defer closeFD(task)
+		hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+		var caps [2]unix.CapUserData
+		if !assert.NoError(t, unix.Capget(&hdr, &caps[0])) {
+			return
+		}
+		const need = 1<<unix.CAP_DAC_OVERRIDE | 1<<unix.CAP_FOWNER
+		assert.Equal(t, caps[0].Effective&need == need, r.mayRemove(task))
+		caps[0].Effective &^= need
+		if !assert.NoError(t, unix.Capset(&hdr, &caps[0])) {
+			return
+		}
+		assert.False(t, r.mayRemove(task))
+	}()
+	<-done
+}
+
+// TestListenerBusy checks that a program under the filter of init cannot
+// add a filter with a listener of its own, which would answer the removals
+// in place of init.
+func TestListenerBusy(t *testing.T) {
+	var first, second error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// The thread ends with the goroutine, with the filters that it has.
+		runtime.LockOSThread()
+		// Without privilege, a thread adds a filter only without new
+		// privileges, as a program of the sandbox may.
+		if first = unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); first != nil {
+			return
+		}
+		var listener int
+		if listener, first = listenRemovals(); first != nil {
+			return
+		}
+		defer closeFD(listener)
+		_, second = listenRemovals()
+	}()
+	<-done
+	require.NoError(t, first)
+	assert.ErrorIs(t, second, unix.EBUSY)
+}
+
+// openPath opens the folder p as O_PATH until the test ends.
+func openPath(t *testing.T, p string) int {
+	t.Helper()
+	fd, err := unix.Open(p, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { closeFD(fd) })
+	return fd
 }
 
 // mapPages maps n pages of memory that the garbage collector does not move.
