@@ -338,6 +338,24 @@ export function stepValueMerged(
 }
 
 /**
+ * `stepValueMerged` of each step and handler of document 0 that gives a
+ * map, by key, from one read of text.
+ */
+export function stepValuesMerged(
+  text: string
+): Map<StepKey, Record<string, unknown>> {
+  const doc = parseDocumentAsServer(text, { merge: true });
+  const { steps, handlers } = indexSteps(doc);
+  const values = new Map<StepKey, Record<string, unknown>>();
+  for (const step of [...steps, ...handlers]) {
+    const node = step.target ?? step.node;
+    const value = node ? mapValue(doc, node) : null;
+    if (value) values.set(step.key, value);
+  }
+  return values;
+}
+
+/**
  * The plain value of the DAG of document 0 with its merge keys applied, as
  * the loader reads it, or null when the YAML gives no map.
  */

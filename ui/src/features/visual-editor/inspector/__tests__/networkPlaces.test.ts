@@ -122,6 +122,42 @@ steps:
 `);
   });
 
+  // The server compares the descriptions of a name as written but trimmed,
+  // also one with a reference, which resolves only when the step starts.
+  it('gives every place that describes a name with a reference', () => {
+    const text = `steps:
+  - name: install
+    sandbox: { name: "box-\${params.env}", network: [pypi.org] }
+    run: pip download x
+  - name: test
+    sandbox: { name: " box-\${params.env}", network: [pypi.org] }
+    run: make
+`;
+    expect(allowed(text, 'test', 'example.com')).toBe(`steps:
+  - name: install
+    sandbox: {name: "box-\${params.env}", network: [pypi.org, example.com]}
+    run: pip download x
+  - name: test
+    sandbox: {name: " box-\${params.env}", network: [pypi.org, example.com]}
+    run: make
+`);
+  });
+
+  // A merge key can give a step the description of a name, which the
+  // server compares too.
+  it('reads a description that a merge key gives a step', () => {
+    const text = `sandbox: { name: dev, network: [pypi.org] }
+steps:
+  - <<: &box
+      sandbox: { name: dev, network: [pypi.org] }
+    name: install
+    run: pip download x
+  - name: test
+    run: make
+`;
+    expect(placesOf(text, 'test')).toEqual({ kind: 'shared' });
+  });
+
   it('tells whether each place writes an entry', () => {
     const text = `sandbox:
   network: ["*", "DB.internal:5432"]

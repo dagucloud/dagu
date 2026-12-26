@@ -16,6 +16,7 @@ import {
   sameNetworkEntry,
   stepFieldsInYaml,
   stepValueMerged,
+  stepValuesMerged,
 } from '../../../doc';
 import {
   builtinActionNames,
@@ -83,7 +84,10 @@ export type SandboxOwner =
 export interface WorkflowSandboxes {
   /** The sandbox of the DAG, null without one; name is '' when it has none. */
   dag: { name: string } | null;
-  /** The places that describe each name, the DAG first. */
+  /**
+   * The places that describe each name, the DAG first. As the server
+   * compares them, a name is trimmed and can have a reference.
+   */
   owners: ReadonlyMap<string, readonly SandboxOwner[]>;
   /** The literal names that the document describes or names, in order. */
   names: readonly string[];
@@ -91,7 +95,8 @@ export interface WorkflowSandboxes {
 
 /**
  * Reads the sandboxes of the DAG, whose plain value is dag, and of the
- * steps and handlers of model and their foreach bodies.
+ * steps and handlers of model and their foreach bodies, with their merge
+ * keys applied.
  */
 export function workflowSandboxes(
   model: DagDocModel,
@@ -100,10 +105,9 @@ export function workflowSandboxes(
   const owners = new Map<string, SandboxOwner[]>();
   const names = new Set<string>();
   const visit = (value: unknown, owner: SandboxOwner) => {
-    const name = isPlainObject(value) ? value.name : value;
-    if (typeof name !== 'string' || !isSandboxName(name)) return;
-    names.add(name);
-    if (isPlainObject(value)) {
+    const name = describedName(value);
+    if (isSandboxName(name)) names.add(name);
+    if (name !== '' && isPlainObject(value)) {
       owners.set(name, [...(owners.get(name) ?? []), owner]);
     }
   };
@@ -124,9 +128,20 @@ export function workflowSandboxes(
 }
 
 /**
- * Calls visit with the plain value of each step and handler of model, and
- * of each step of their foreach bodies at any depth, with the key of the
- * step or handler, a label, and the path of the value from there.
+ * The name of the sandbox that value, a value of the key sandbox,
+ * describes or names, or '' for none, as the server compares names: that
+ * of an object trimmed, also one with a reference, and the string form as
+ * written.
+ */
+function describedName(value: unknown): string {
+  return isPlainObject(value) ? textOf(value.name).trim() : textOf(value);
+}
+
+/**
+ * Calls visit with the plain value of each step and handler of model, with
+ * its merge keys applied, and of each step of their foreach bodies at any
+ * depth, with the key of the step or handler, a label, and the path of the
+ * value from there.
  */
 function forEachStepValue(
   model: DagDocModel,
@@ -137,6 +152,7 @@ function forEachStepValue(
     path: (string | number)[]
   ) => void
 ): void {
+  const merged = stepValuesMerged(model.sanitizedText ?? model.text);
   // An alias can put a step in its own foreach body.
   const walking = new Set<Record<string, unknown>>();
   for (const step of [...model.steps, ...model.handlers]) {
@@ -161,7 +177,12 @@ function forEachStepValue(
       });
       walking.delete(item);
     };
-    walk(step.value, step.explicitName ?? step.id ?? step.key, []);
+    // merged lacks a step that gives no map, such as a shorthand step.
+    walk(
+      merged.get(step.key) ?? step.value,
+      step.explicitName ?? step.id ?? step.key,
+      []
+    );
   }
 }
 
@@ -456,10 +477,10 @@ export function settingEdit(
 
 /**
  * The edit that gives the sandbox of the step the name, or null when
- * nothing changes. A name that another place of the document describes is
- * written in the string form, which takes the settings of that place. Any
- * other name goes in the object, and '' removes it, for a sandbox of the
- * run.
+ * nothing changes. A literal name that another place of the document
+ * describes is written in the string form, which takes the settings of
+ * that place and holds no reference. Any other name goes in the object,
+ * and '' removes it, for a sandbox of the run.
  */
 export function nameEdit(
   key: StepKey,
@@ -473,7 +494,9 @@ export function nameEdit(
       ? setSandbox(key, true)
       : settingEdit(key, sandbox, 'name', undefined);
   }
-  if (ownerElsewhere(workflow, name, key)) return setSandbox(key, name);
+  if (isSandboxName(name) && ownerElsewhere(workflow, name, key)) {
+    return setSandbox(key, name);
+  }
   return sandbox.form === 'object'
     ? settingEdit(key, sandbox, 'name', name)
     : setSandbox(key, { name });
@@ -541,9 +564,9 @@ export function networkPlaces(
       break;
     }
   }
-  const name = isPlainObject(value) ? value.name : value;
+  const name = describedName(value);
   let places: SandboxPlace[] = [];
-  if (typeof name === 'string' && isSandboxName(name)) {
+  if (name !== '') {
     if (expandsTemplate(model, builtins)) return { kind: 'template' };
     places = (workflowSandboxes(model, dag).owners.get(name) ?? []).map(
       placeOf

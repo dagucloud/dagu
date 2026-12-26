@@ -30,6 +30,7 @@ export {
   stepFieldsInYaml,
   stepFieldYaml,
   stepValueMerged,
+  stepValuesMerged,
 } from './ops/fields';
 import { opAddSandboxNetworkEntry } from './ops/sandboxNetwork';
 export { sameNetworkEntry } from './ops/sandboxNetwork';
