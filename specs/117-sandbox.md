@@ -196,8 +196,12 @@ Dagu answers every other request: a step or a shell that needs the sandbox waits
 until it stopped and then starts it again, and its log says why it waits. A
 cancel of such a step ends its wait at once. A deletion during a stop ends the
 save, and that stop then fails as for a sandbox that does not exist, as does a
-stop during a deletion. Once Dagu agreed to a stop or a deletion, it happens
-whatever its caller does.
+stop during a deletion. Once Dagu agreed to a stop or a deletion, it goes on
+whatever its caller does. A deletion removes the record of the sandbox first:
+from then on the sandbox is not listed, also when the removal of its files
+fails. When the REST API or the MCP tools answered before the end, the log of
+the server, or of the worker on the host of a worker, has a stop or a deletion
+that fails.
 
 A stop keeps the files. The next step finds what earlier steps installed, with the
 same owners and modes, and does not find what they deleted. A sandbox that ends at
@@ -1277,8 +1281,9 @@ The sandboxes of the hosts of workers:
   of the server. A request that the worker did not take did nothing, and the UI
   says so. One whose answer was lost may have been done: the UI says that its
   outcome is unknown, reads the sandboxes again, and does not send it again. A
-  stop or a deletion whose answer was lost after the worker said that Dagu
-  agreed to it still stops.
+  stop or a deletion whose answer of the end was lost after the worker said
+  that Dagu agreed to it goes on, and answers as one that did not end within
+  10 seconds.
 - A terminal on a worker ends, with its shell and its use of the sandbox, when
   the page closes, when a connection between the browser and the worker
   breaks, and when the server, a coordinator between them, or the worker

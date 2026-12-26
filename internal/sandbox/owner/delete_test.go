@@ -101,31 +101,59 @@ func TestDeleteWaitsForDiskLock(t *testing.T) {
 }
 
 // A deletion of a sandbox without an owner agrees once the folder of the
-// sandbox left its place, and its Ending tells how the removal of the
-// files went, which can take longer than a caller waits.
+// sandbox left its place, so that the sandbox is no longer listed, and its
+// Ending tells how the removal of the files went, which can take longer
+// than a caller waits.
 func TestDeleteRemovesAfterAgreement(t *testing.T) {
+	host := Host{Dir: tempDir(t)}
+	dir := writeNamed(t, host, Namespace{Name: "default"}, "dev")
+	holdFiles(t, host.Dir, filepath.Join(dir, sandboxDir))
+
+	removal, err := Delete(t.Context(), host, Namespace{Name: "default"}, "dev")
+	require.NoError(t, err)
+	assert.NoDirExists(t, dir)
+	infos, err := List(t.Context(), host)
+	require.NoError(t, err)
+	assert.Empty(t, infos)
+	require.ErrorContains(t, removal.Wait(t.Context()), "remove the files of the deleted sandbox")
+}
+
+// The owner of a sandbox removes its record first as it deletes it, so
+// that a sandbox whose files it cannot all remove is no longer listed. The
+// Ending of the deletion tells why.
+func TestFailedDeleteUnlisted(t *testing.T) {
+	host := tempDir(t)
+	o := serveKindOwner(t, host, "web", &fakeKind{})
+	idleAfterUse(t, o)
+	holdFiles(t, host, filepath.Join(o.cfg.Dir, sandboxDir))
+
+	deletion, err := Delete(t.Context(), Host{Dir: host}, Namespace{Name: "default"}, "web")
+	require.NoError(t, err)
+	require.ErrorContains(t, deletion.Wait(t.Context()), "delete the files of the sandbox")
+	infos, err := List(t.Context(), Host{Dir: host})
+	require.NoError(t, err)
+	assert.Empty(t, infos)
+}
+
+// holdFiles puts a file in dir that no removal of dir can remove until the
+// test ends, when it makes every folder of host writable again.
+func holdFiles(t *testing.T, host, dir string) {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root removes the files of a folder that it may not write")
 	}
-	host := Host{Dir: tempDir(t)}
-	dir := writeNamed(t, host, Namespace{Name: "default"}, "dev")
-	locked := filepath.Join(dir, sandboxDir, "locked")
+	locked := filepath.Join(dir, "locked")
 	require.NoError(t, os.MkdirAll(locked, dirMode))
 	require.NoError(t, os.WriteFile(filepath.Join(locked, "file"), nil, fileMode))
 	require.NoError(t, os.Chmod(locked, 0o500))
 	t.Cleanup(func() {
-		_ = filepath.WalkDir(host.Dir, func(path string, d fs.DirEntry, err error) error {
+		_ = filepath.WalkDir(host, func(path string, d fs.DirEntry, err error) error {
 			if err == nil && d.IsDir() {
 				_ = os.Chmod(path, dirMode)
 			}
 			return nil
 		})
 	})
-
-	removal, err := Delete(t.Context(), host, Namespace{Name: "default"}, "dev")
-	require.NoError(t, err)
-	assert.NoDirExists(t, dir)
-	require.ErrorContains(t, removal.Wait(t.Context()), "remove the files of the deleted sandbox")
 }
 
 // A stop waits for the answer of the owner only until its context ends.

@@ -320,14 +320,17 @@ Rules:
 - `stop_sandbox` and `delete_sandbox` do what stop and delete of the REST API
   do, with the same rights ([Spec 117](117-sandbox.md) §UI and REST API), and
   each that Dagu agreed to is in the audit log as there. `ended` is false
-  when Dagu did not see the sandbox end within 10 seconds: the stop or the
-  deletion goes on, and `dagu_read` `target=sandboxes` shows the sandbox as
-  stopping until it ended, and then how it ended.
+  when Dagu did not see the sandbox end within 10 seconds, or the answer of
+  the worker that it ended was lost. The stop or the deletion goes on, as
+  [Spec 117](117-sandbox.md) §Life of a Sandbox says: `dagu_read`
+  `target=sandboxes` shows the sandbox of a stop as stopping until it
+  stopped, and then `unsaved` if its save failed, and a deleted sandbox is
+  no longer listed once Dagu removed its record.
 - A sandbox that a step or a shell uses fails with `conflict`, and nothing
   changes.
 - On the host of a worker, a call that the worker did not take, or whose
-  answer was lost, fails with `resource_unavailable`, and `message` says
-  which. The outcome of a lost answer is unknown.
+  answer whether Dagu agreed was lost, fails with `resource_unavailable`, and
+  `message` says which. The outcome of such a lost answer is unknown.
 
 ### Upgrade
 
