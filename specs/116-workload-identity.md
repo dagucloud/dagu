@@ -836,6 +836,12 @@ accepts this server's tokens, and with which settings. It holds no secret.
   usable server ID.
 - The roles are those of Spec 107. Creating or changing an identity connection
   needs manager or above.
+- The target gets the tokens of the DAGs that use the connection. A request that
+  sets one is therefore also a change to those DAGs: it answers 403 on a server
+  whose `write_dags` permission is off or whose DAGs git sync keeps read-only.
+  An external policy is asked for `workflows.write` in the namespace besides
+  `connections.write`. Deleting the connection sends no token anywhere and needs
+  neither.
 
 #### Connection Commands
 

@@ -116,6 +116,7 @@ export const connectionMessages = defineMessages({
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs, and more.',
     'Not available yet.': 'Not available yet.',
+    'Needs permission to change DAGs.': 'Needs permission to change DAGs.',
     'DAGs name the connection with this. Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit.':
       'DAGs name the connection with this. Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit.',
     'Access for {service}': 'Access for {service}',
@@ -588,6 +589,7 @@ export const connectionMessages = defineMessages({
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail、Calendar、Drive、Docs 等。',
     'Not available yet.': '暂不可用。',
+    'Needs permission to change DAGs.': '需要更改 DAG 的权限。',
     'DAGs name the connection with this. Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit.':
       'DAG 用此名称引用连接。最多 63 个小写字母、数字和连字符，以字母或数字开头。',
     'Access for {service}': '{service} 的访问权限',
@@ -1053,6 +1055,7 @@ export const connectionMessages = defineMessages({
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail、Calendar、Drive、Docs など。',
     'Not available yet.': 'まだ利用できません。',
+    'Needs permission to change DAGs.': 'DAG を変更する権限が必要です。',
     'DAGs name the connection with this. Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit.':
       'DAG はこの名前で接続を指定します。小文字・数字・ハイフンで 63 文字まで、先頭は英字か数字です。',
     'Access for {service}': '{service} のアクセス',
@@ -1539,6 +1542,8 @@ export const connectionMessages = defineMessages({
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs und mehr.',
     'Not available yet.': 'Noch nicht verfügbar.',
+    'Needs permission to change DAGs.':
+      'Erfordert die Berechtigung, DAGs zu ändern.',
     'DAGs name the connection with this. Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit.':
       'DAGs nennen die Verbindung mit diesem Namen. Bis zu 63 Kleinbuchstaben, Ziffern und Bindestriche, beginnend mit einem Buchstaben oder einer Ziffer.',
     'Access for {service}': 'Zugriff für {service}',
@@ -2029,6 +2034,8 @@ export const connectionMessages = defineMessages({
     'Gmail, Calendar, Drive, Docs, and more.':
       'Gmail, Calendar, Drive, Docs et plus encore.',
     'Not available yet.': 'Pas encore disponible.',
+    'Needs permission to change DAGs.':
+      'Nécessite l’autorisation de modifier les DAG.',
     'DAGs name the connection with this. Up to 63 lowercase letters, digits, and hyphens, starting with a letter or digit.':
       'Les DAG nomment la connexion ainsi. Jusqu’à 63 lettres minuscules, chiffres et tirets, commençant par une lettre ou un chiffre.',
     'Access for {service}': 'Accès pour {service}',
