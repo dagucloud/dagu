@@ -44,6 +44,7 @@ func TestSandboxErrors(t *testing.T) {
 		{"invalid_name.yaml", []string{"sandbox.name", `"Dev_1"`}},
 		{"invalid_undescribed.yaml", []string{"steps[0].sandbox", `no sandbox "dev" is described`}},
 		{"invalid_described_twice.yaml", []string{`the sandbox "dev" is described two times`}},
+		{"invalid_described_twice_sizes.yaml", []string{`the sandbox "dev" is described two times`}},
 		// The default of exclude depends on the host, so one that is left
 		// out differs from every list, also the default of a Mac.
 		{"invalid_described_twice_exclude.yaml", []string{`the sandbox "dev" is described two times`}},
@@ -104,17 +105,28 @@ func TestSandboxErrors(t *testing.T) {
 // other than run, harness.run, and agent.run, human.task included, a
 // harness.run or agent.run step whose agents all run on another host, a step
 // with nodes, and a run step of a DAG with ssh or node: required. It is the
-// default of an agent.run step that runs on this host.
+// default of an agent.run step that runs on this host. A size that one
+// description of a name leaves out agrees with any other.
 func TestSandboxForms(t *testing.T) {
 	t.Parallel()
 
-	for _, file := range []string{"valid_forms.yaml", "valid_dag.yaml", "valid_dag_true.yaml", "valid_node_required.yaml", "valid_ssh.yaml"} {
+	for _, file := range []string{"valid_forms.yaml", "valid_dag.yaml", "valid_dag_true.yaml", "valid_node_required.yaml", "valid_ssh.yaml", "valid_described_sizes.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			t.Parallel()
 
 			harness.NewRunner(t).Run("validate", file).ExpectExitCode(0)
 		})
 	}
+}
+
+// A command fails before it does anything when a variable gives a setting
+// of the host a value that breaks its rule, and the error names the key.
+func TestSandboxSettingRefused(t *testing.T) {
+	t.Parallel()
+
+	result := harness.NewRunner(t).RunWithEnv([]string{"DAGU_SANDBOX_DEFAULT_MEMORY=32MiB"}, "validate", "valid_dag.yaml")
+	result.ExpectNonZeroExitCode()
+	result.ExpectStderrContains("sandbox.default_memory must be at least 64MiB, got 32MiB")
 }
 
 // A base config cannot have the key, sandbox: false included: not on the DAG,

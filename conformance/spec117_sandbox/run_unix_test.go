@@ -186,7 +186,7 @@ func TestSandboxCommands(t *testing.T) {
 	table.ExpectExitCode(0)
 	rows := tableRows(t, table.Stdout())
 	require.Len(t, rows, 2, table.Stdout())
-	require.Equal(t, []string{"NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
+	require.Equal(t, []string{"NAME", "STATE", "IMAGE", "CPUS", "MEMORY", "DISK", "SIZE", "LAST", "USED"}, rows[0])
 	require.Equal(t, []string{"conformance-tool", "running", alpine}, rows[1][:3])
 
 	ls := h.dagu.RunWithEnv(h.env, "sandbox", "ls", "--json")
@@ -350,7 +350,7 @@ func TestSandboxNamespaces(t *testing.T) {
 	ls.ExpectExitCode(0)
 	rows := tableRows(t, ls.Stdout())
 	require.Len(t, rows, 3, ls.Stdout())
-	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "SIZE", "LAST", "USED"}, rows[0])
+	require.Equal(t, []string{"NAMESPACE", "NAME", "STATE", "IMAGE", "CPUS", "MEMORY", "DISK", "SIZE", "LAST", "USED"}, rows[0])
 	require.Equal(t, []string{"default", "dev", "running", alpine}, rows[1][:4])
 	require.Equal(t, []string{"team", "dev", "running", alpine}, rows[2][:4])
 
