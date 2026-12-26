@@ -580,7 +580,7 @@ func TestIdentityRefused(t *testing.T) {
 			require.ErrorContains(t, err, strings.TrimSpace(refusalText))
 			require.Len(t, run.tokens, 1)
 			assert.Contains(t, err.Error(), run.tokens[0].RequiredTrust())
-			assert.Contains(t, err.Error(), "'dagu identity test'")
+			assert.Contains(t, err.Error(), " To check an identity, use 'dagu identity test', or Test on the DAG's page.")
 			assert.NotContains(t, err.Error(), run.tokens[0].Value)
 			assert.NotContains(t, err.Error(), "\n")
 		})

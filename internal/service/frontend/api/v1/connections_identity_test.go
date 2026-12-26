@@ -632,7 +632,7 @@ func TestTestIdentityAfterRevocation(t *testing.T) {
 	manager, err := f.test(opsManager())
 	require.NoError(t, err)
 	require.Len(t, manager.Notes, 1)
-	assert.Contains(t, manager.Notes[0], failed+"an admin finds the reason")
+	assert.Contains(t, manager.Notes[0], failed+"an admin finds the reason in the server's log.")
 	assert.NotContains(t, manager.Notes[0], "Unauthorized")
 }
 

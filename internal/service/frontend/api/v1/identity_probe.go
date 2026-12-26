@@ -42,7 +42,7 @@ func (a *API) TestIdentity(ctx context.Context, request api.TestIdentityRequestO
 	tested := probe.Request{Target: id.target, Name: id.name, Namespace: id.namespace, DAG: id.dag}
 	if a.identityUploader != nil {
 		if err := a.identityUploader.UploadForTest(ctx); err != nil {
-			tested.UploadFailure = "an admin finds the reason with the same test, or in the server's log"
+			tested.UploadFailure = "an admin finds the reason in the server's log"
 			if a.readsServerErrors(ctx) {
 				tested.UploadFailure = err.Error()
 			}

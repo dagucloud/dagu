@@ -405,6 +405,7 @@ func TestTestOIDCUploadFailure(t *testing.T) {
 	assert.Empty(t, result.Failure)
 	require.Len(t, result.Notes, 2)
 	assert.Contains(t, result.Notes[1], "the license is revoked")
+	assert.Contains(t, result.Notes[1], "refuses a token whose key Dagu Cloud does not serve")
 }
 
 // A provider that does not answer says nothing about the key.

@@ -502,8 +502,8 @@ func (a *identityAttempt) longestLifetime() time.Duration {
 
 // explain writes a line to the step's log for each of uses, with the claims
 // that its target checks and what the target must hold, and a last one that
-// says how to find out more. Dagu does not see why the process failed, so no
-// line says that the target refused.
+// says how to check an identity. Dagu does not see why the process failed, so
+// no line says that the target refused.
 func (a *identityAttempt) explain(ctx context.Context, uses ...*identityUse) {
 	var lines strings.Builder
 	for _, use := range uses {
@@ -511,7 +511,7 @@ func (a *identityAttempt) explain(ctx context.Context, uses ...*identityUse) {
 		fmt.Fprintf(&lines, "identity: %s %s got a token with iss=%s sub=%s aud=%s. If it was refused: %s\n",
 			token.Target.Provider, token.Target.Name(), token.Issuer, token.Subject, token.Audience, token.RequiredTrust())
 	}
-	lines.WriteString("identity: To find out why a provider refuses a token, test the identity with 'dagu identity test', or with Test on the DAG's page.\n")
+	lines.WriteString("identity: To check an identity, use 'dagu identity test', or Test on the DAG's page.\n")
 	if err := a.node.outputs.writeStderr(lines.String()); err != nil {
 		logger.Warn(ctx, "Failed to write the claims of an identity to the step's log", tag.Step(a.node.Name()), tag.Error(err))
 	}

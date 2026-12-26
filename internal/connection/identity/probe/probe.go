@@ -117,7 +117,7 @@ func (p Prober) Test(ctx context.Context, req Request) (*Result, error) {
 	switch {
 	case req.UploadFailure != "" && (refused || token.Target.Provider == ir.IdentityProviderOIDC):
 		result.Notes = append(result.Notes, fmt.Sprintf("Sending the server's keys to Dagu Cloud failed just now: %s. "+
-			"The provider fetches the keys from Dagu Cloud, and refuses every token of this server while Dagu Cloud lacks them.", req.UploadFailure))
+			"The provider fetches the keys from Dagu Cloud, and refuses a token whose key Dagu Cloud does not serve.", req.UploadFailure))
 	case refused:
 		result.Notes = append(result.Notes, p.newKeyNotes(ctx)...)
 	}
