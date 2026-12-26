@@ -128,10 +128,10 @@ Here, Dagu does not yet do what a spec says. The list is not complete.
 | [003](003-value-resolution.md) | A reference without a value in `working_dir` of a step becomes empty. The step can then run in the parent folder. |
 | [007](007-value-resolution-steps.md) | A child run in the process of its parent can read the outputs of the parent's steps. |
 | [013](013-step-run.md) | `dagu validate` accepts `shell_args` without `shell`, and `shell: direct`. The key `default_shell` of the configuration has no effect on a run that `dagu start` starts. |
-| [018](018-parallel-and-foreach.md) | A `parallel` step that reaches its `timeout_sec` ends `partially_succeeded` when a child run has finished, and so does one with a child DAG that does not exist. A `router.route` step in a `foreach` body runs all routes. |
+| [018](018-parallel-and-foreach.md) | A `parallel` step that reaches its `timeout_sec` ends `partially_succeeded` when a child run has finished, and so does one with a child DAG that does not exist. In a `foreach` body, the steps of all routes of a `router.route` step run, unless they name the router in `depends`. |
 | [020](020-mcp-server.md) | A failed `resources/read` returns a JSON-RPC error in place of the error object. While namespaces are on, it ignores some wrong parameters. While they are off, it takes parameters only for the lists of DAGs and runs and for the log of a child run. `dagu_read` has none of these gaps. |
 | [023](023-preconditions.md) | With `action: exec`, a command condition is never met. An error in a condition of a step ends the run as `aborted`, and stops independent steps. |
-| [040](040-router-route.md) | With `continue_on`, a value that is no number does not fail a step with a `num:` route. |
+| [040](040-router-route.md) | When a router with `continue_on` has a `num:` route and its value is no number, the steps of other routes that match still run. The run ends as `aborted`, not `failed`. |
 | [059](059-chat-completion.md), [090](090-agent-tools.md), [091](091-agent-node.md), [106](106-dag-outputs.md) | A DAG as a tool does not return the values of `outputs.write` to the model. |
 | [064](064-dry-run-step-checks.md) | `dagu dry` calls the model of a DAG with `type: agent`, and repeats a step with `repeat_policy`. |
 | [077](077-xlsx.md) | A whole number without quotes, such as `1000` in `where`, does not match a text such as `1,000`. The text `"1000"` does. |
