@@ -542,8 +542,20 @@ Each step ships alone and removes the code that it replaces.
      - The restart of a step that has ended is a retry of its run, not a command. It
        needs a run that does not run.
      - A child run whose root has ended takes both and resumes alone, as before.
-   - **A status set by hand.** What a person may set while the run runs is not
-     decided yet.
+   - **A status set by hand.** While the run runs, only a failed step can get
+     another status. Later work can already build on any other result.
+     - The command is a `settle` that takes the path of a retry. It names the
+       failure, and it is refused with the name of the later step when one has used
+       the result.
+     - The step can succeed, with outputs, succeed partially, or be skipped. The
+       steps that the failure blocked then go on from that result. Any other status
+       would let nothing go on, so it is refused.
+     - A router that failed is refused, since the steps that it lists would read its
+       value again.
+     - It reaches a root run and a child run that run, also on a worker. A step of a
+       child run that waits or has ended is refused until the root run ends.
+     - The status and the outputs have a field of their own in the command. An owner
+       of an older version does not know it, and refuses the command.
 6. **Workers.** Until a part ships, its commands to a run on a worker are refused
    with a reason. It ships in six parts:
    - **The transport, with holds and releases** of steps of a root run on a worker.

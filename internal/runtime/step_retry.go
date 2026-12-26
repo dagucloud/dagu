@@ -342,8 +342,8 @@ func (r *Runner) stopRequested(ctx context.Context, plan *Plan) bool {
 }
 
 // RerunRefusal tells why the failed step of target, or the call above it, cannot
-// run again while its run is running, with the step that is in the way if one is.
-// The reason is empty when it can.
+// run again or get another result while its run is running, with the step that is in
+// the way if one is. The reason is empty when it can.
 func (p *Plan) RerunRefusal(ctx context.Context, target dagrun.Target) (reason, blocker string) {
 	node := p.GetNodeByName(target.OwnStep())
 	switch {
@@ -390,7 +390,7 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 		return nil, r.answerHold(ctx, plan, node, cmd, enqueue)
 	case !inChild && (cmd.Settles() || cmd.Delivers()) && node != nil && !plan.IsAgent():
 		return nil, r.answerDecision(ctx, plan, node, cmd, progressCh, enqueue)
-	case !cmd.Reruns() && (!inChild || !cmd.ChangesWaiting()):
+	case !cmd.Reruns() && (inChild && !cmd.ChangesWaiting() || !inChild && !cmd.SetsResult()):
 		refusal = dagrun.RefusedUnsupported
 	case refusal != "":
 	case node == nil || !inChild && cmd.Target.Failure != ir.FailureID(r.attemptID, node.State().Epoch):
@@ -402,6 +402,9 @@ func (r *Runner) answerCommand(ctx context.Context, plan *Plan, cmd dagrun.Comma
 		return nil, errStepNotEnded
 	default:
 		refusal, blocker = plan.RerunRefusal(ctx, cmd.Target)
+	}
+	if refusal == "" && cmd.SetsResult() {
+		return nil, r.answerResult(ctx, plan, node, cmd, progressCh, enqueue)
 	}
 	goesOn := cmd.Reruns()
 	if refusal == "" && !goesOn {
@@ -522,22 +525,9 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 	if r.canceled != 0 || plan.cancelRequested || ctx.Err() != nil {
 		return false
 	}
-	// The steps after node wait again, or stay blocked by another step, only
-	// once node actually gets its slot. They lose what an earlier attempt left on
-	// them, such as a waiver of their preconditions.
-	graph, inChild := plan.runGraph(ctx), retry.Target.InChild()
-	graph.start(node.id)
-	for _, id := range graph.downstream(node.id) {
-		next, state := plan.nodeByID[id], graph.state[id]
-		if state.kept {
-			continue
-		}
-		if next.Status() != ir.NodeNotStarted {
-			resetStepRetryNode(next, next.Step(), false)
-		}
-		next.SetBypassPreconditions(retry.IncludeDownstream && retry.BypassPreconditions && !inChild)
-		next.showBlocked(state)
-	}
+	// The steps after node wait again only once node actually gets its slot.
+	inChild := retry.Target.InChild()
+	plan.reopenAfter(ctx, node, retry.IncludeDownstream && retry.BypassPreconditions && !inChild)
 	r.countEnd(node.retryOf, -1)
 	r.forgetNodeError(node)
 	node.retryOf = ir.NodeNotStarted
@@ -561,4 +551,23 @@ func (r *Runner) startStepRetry(ctx context.Context, plan *Plan, node *Node, ret
 		node.mu.Unlock()
 	}
 	return true
+}
+
+// reopenAfter lets the steps after node wait for it again, or stay blocked by another
+// step. They lose what an earlier attempt left on them, such as a waiver of their
+// preconditions, unless bypassPreconditions gives them one. The caller holds p.mu.
+func (p *Plan) reopenAfter(ctx context.Context, node *Node, bypassPreconditions bool) {
+	graph := p.runGraph(ctx)
+	graph.start(node.id)
+	for _, id := range graph.downstream(node.id) {
+		next, state := p.nodeByID[id], graph.state[id]
+		if state.kept {
+			continue
+		}
+		if next.Status() != ir.NodeNotStarted {
+			resetStepRetryNode(next, next.Step(), false)
+		}
+		next.SetBypassPreconditions(bypassPreconditions)
+		next.showBlocked(state)
+	}
 }

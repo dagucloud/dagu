@@ -24,7 +24,8 @@ const (
 	desiredHold  = "hold"
 	desiredRun   = "run"
 	commandRerun = "rerun"
-	// commandSettle decides a step that waits for a person.
+	// commandSettle decides a step that waits for a person, or gives a failed step
+	// another result.
 	commandSettle = "settle"
 	// commandDeliver gives a message to a chat step, or an answer to an agent
 	// session, that waits for one.
@@ -103,6 +104,7 @@ type Command struct {
 	Target  Target `json:"target,omitzero"`
 	RerunOptions
 	Decision *Decision       `json:"decision,omitempty"`
+	Result   *StepResult     `json:"result,omitempty"`
 	Message  *ir.ChatMessage `json:"message,omitempty"`
 	Answer   *AgentAnswer    `json:"answer,omitempty"`
 	Actor    string          `json:"actor,omitempty"`
@@ -122,8 +124,8 @@ type Target struct {
 	// the run itself.
 	Path []RetryHop `json:"path,omitempty"`
 	Step string     `json:"step"`
-	// Failure is the ir.FailureID of the failure to retry, or of the execution
-	// that waits for the decision, the message, or the answer.
+	// Failure is the ir.FailureID of the failure to retry or to replace, or of the
+	// execution that waits for the decision, the message, or the answer.
 	Failure string `json:"failure,omitempty"`
 	// Iteration is the push-back iteration of the execution that waits. A step that
 	// was pushed back and waits again has another one, even when Failure is the same.
@@ -156,6 +158,24 @@ type RerunOptions struct {
 	BypassPreconditions bool `json:"bypassPreconditions,omitempty"`
 }
 
+// StepResult is the result that a person gives a failed step.
+type StepResult struct {
+	Status ir.NodeStatus `json:"status"`
+	// Outputs are recorded as published by the step, by name.
+	Outputs map[string]string `json:"outputs,omitempty"`
+}
+
+// Replaces reports whether r can replace a failure while the run is running. Such a
+// result ends the step and does not block the steps after it.
+func (r StepResult) Replaces() bool {
+	switch r.Status {
+	case ir.NodeSucceeded, ir.NodePartiallySucceeded, ir.NodeSkipped:
+		return true
+	case ir.NodeNotStarted, ir.NodeRunning, ir.NodeFailed, ir.NodeAborted, ir.NodeWaiting, ir.NodeRejected, ir.NodeRetrying, ir.NodeOnHold:
+	}
+	return false
+}
+
 // NewStopCommand returns a command that stops a DAG-run.
 func NewStopCommand(at time.Time) (Command, error) {
 	return newCommand(Command{Op: commandSet, Desired: desiredStop, At: at})
@@ -173,6 +193,11 @@ func NewHoldCommand(target Target, held bool, actor string, at time.Time) (Comma
 // NewRerunCommand returns a command that runs a failed step again.
 func NewRerunCommand(target Target, opts RerunOptions, actor string, at time.Time) (Command, error) {
 	return newCommand(Command{Op: commandRerun, Target: target, RerunOptions: opts, Actor: actor, At: at})
+}
+
+// NewResultCommand returns a command that replaces the failure of a step by result.
+func NewResultCommand(target Target, result StepResult, actor string, at time.Time) (Command, error) {
+	return newCommand(Command{Op: commandSettle, Target: target, Result: &result, Actor: actor, At: at})
 }
 
 // NewDecisionCommand returns a command that decides a waiting step.
@@ -217,6 +242,12 @@ func (c Command) SetsHold() bool {
 // Settles reports whether the command decides a step that waits for a person.
 func (c Command) Settles() bool {
 	return c.Op == commandSettle && c.Decision != nil
+}
+
+// SetsResult reports whether the command gives a failed step of a running run another
+// result.
+func (c Command) SetsResult() bool {
+	return c.Op == commandSettle && c.Result != nil && c.Result.Replaces()
 }
 
 // Delivers reports whether the command gives a message to a chat step, or an answer
@@ -300,7 +331,7 @@ func AnswerCommands(status *ir.DAGRunStatus, commands []Command, now time.Time) 
 		switch {
 		case Answered(status.Answers, cmd):
 			continue
-		case cmd.Reruns() || cmd.ChangesWaiting():
+		case cmd.Reruns() || cmd.SetsResult() || cmd.ChangesWaiting():
 			answer = RefuseParked(cmd, status.Status)
 		case !cmd.Stops():
 			answer.Verdict, answer.Reason = ir.CommandRefused, RefusedUnsupported

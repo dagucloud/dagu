@@ -522,6 +522,32 @@ These rules hold for a step of any kind.
 
 - No `retry_policy` or `repeat_policy` runs a sub DAG-run again that a person rejected, neither that of the step that called it, nor of a step further up, nor of the root DAG-run. A step with several sub DAG-runs, one of which was rejected, is not retried for the others either. A person can still retry it.
 
+### Setting The Status Of A Failed Step While Its Run Is Running
+
+`PATCH /api/v1/dag-runs/{name}/{dagRunId}/steps/{stepName}/status`, and the same path of a sub DAG-run, set the status of a step by hand. These rules hold while the run is running:
+
+- Only a failed step can be set. A step in any other state is refused.
+
+- The step can be set to `succeeded`, `partially_succeeded`, or `skipped`. Every other status is refused.
+
+- The steps that the failure blocked then go on in the same run, as if the step had ended with that status. The run status and its handler follow from it too.
+
+- `outputs` are accepted only with `succeeded`, and are published as outputs of the step.
+
+- A request must name the failure in `failureId`. A failure that is not the latest result of the step is refused, so a repeated or an outdated request changes nothing.
+
+- The request is refused with the name of the later step when one has already used the result of the failed step. A step that `continue_on` lets the run go past has been used once a step after it starts.
+
+- A human task, a build step, a failed `router.route` step, a step of an agent DAG, and a lifecycle handler cannot be set. Nor can a step that already waits to run again.
+
+- The step can be in the root run or in a sub DAG-run of any depth that is running, also when a worker runs it. A step of a sub DAG-run that waits or has ended, or that is below a step that repeats, is refused until the root run ends.
+
+- A run, a worker, or a coordinator of a version that does not know this request refuses it.
+
+- A refused request changes nothing. It fails with status 409, or 400 for a human task or for `outputs` that the step cannot publish, and `message` tells why.
+
+- When the run does not answer in time, the request fails with status 502. The run can still set the status, so read the run before trying again.
+
 ### Validation Errors
 
 Validation must fail when:
