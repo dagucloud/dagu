@@ -102,6 +102,8 @@ func (h *sandboxHostStub) Unsupported() error { return nil }
 
 func (h *sandboxHostStub) Limits() (owner.Limits, error) { return owner.Limits{}, nil }
 
+func (h *sandboxHostStub) Defaults() (owner.Defaults, error) { return owner.Defaults{}, nil }
+
 // Settings returns settings whose default image is node:26.
 func (h *sandboxHostStub) Settings(context.Context) (owner.SettingsReport, error) {
 	return owner.SettingsReport{DefaultImage: owner.Setting[string]{Value: "node:26", BuiltIn: "node:26"}}, nil
