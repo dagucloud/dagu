@@ -279,7 +279,7 @@ A handler can read how the run ended, and which steps were the reason:
 | --- | --- | --- | --- |
 | `${context.run.status}` | `DAG_RUN_STATUS` | The status of the run | All handlers |
 | None | `DAG_FAILED_STEPS` | The names of the failed steps, with commas between them | `success`, `failure`, `abort` and `exit` |
-| None | `DAG_WAITING_STEPS` | The names of the steps that wait for a person, with commas between them | `wait` |
+| None | `DAG_WAITING_STEPS` | The names of the steps that wait for a person or are [on hold](118-step-hold.md), with commas between them | `wait` |
 
 The status depends on the handler:
 
