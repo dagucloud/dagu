@@ -11580,10 +11580,10 @@ export interface components {
         IdentityCloudUpload: {
             /**
              * Format: date-time
-             * @description When Dagu Cloud accepted the keys that the server publishes now. Absent until it has, and verifiers may refuse the server's tokens until then
+             * @description When Dagu Cloud accepted the keys that the server publishes now. Absent until it has, and once it refused them since. Verifiers may refuse the server's tokens then
              */
             acknowledgedAt?: string;
-            /** @description Why the last upload failed, or why the keys cannot be read. Absent once Dagu Cloud accepted the keys */
+            /** @description Why the last upload failed, or why the keys cannot be read. Absent while acknowledgedAt is there */
             error?: string;
         };
         /** @description A public key of the server */
@@ -11598,7 +11598,7 @@ export interface components {
             createdAt: string;
             /**
              * Format: date-time
-             * @description From when a next key can be activated. Absent for other keys, and while Dagu Cloud does not have the key
+             * @description From when a next key can be activated. Absent for other keys, and until Dagu Cloud accepted the key
              */
             activatableAt?: string;
             /**

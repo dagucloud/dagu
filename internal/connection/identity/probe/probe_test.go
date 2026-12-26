@@ -320,7 +320,8 @@ func TestTestRefused(t *testing.T) {
 }
 
 // Only a provider that reads the keys at the issuer, and refuses the token
-// itself, may lack its key. No other failure gets the note of a new key.
+// itself, may lack its key. No other failure gets the note of a new key, or, in
+// its place, that of keys that Dagu Cloud did not take.
 func TestTestNewKeyNote(t *testing.T) {
 	t.Parallel()
 	reply := func(status int, body string) func(http.ResponseWriter) {
@@ -373,7 +374,8 @@ func TestTestNewKeyNote(t *testing.T) {
 				defer denied.Close()
 				prober.Clouds.Endpoints.GoogleIAMCredentials = denied.URL
 			}
-			result, err := prober.Test(t.Context(), probe.Request{Target: tt.target, Name: "target", DAG: nightly})
+			request := probe.Request{Target: tt.target, Name: "target", DAG: nightly}
+			result, err := prober.Test(t.Context(), request)
 			require.NoError(t, err)
 			require.NotEmpty(t, result.Failure)
 			notes := strings.Join(result.Notes, "\n")
@@ -381,8 +383,29 @@ func TestTestNewKeyNote(t *testing.T) {
 			// The command would break every token in use.
 			assert.NotContains(t, notes, "rotate")
 			assert.NotContains(t, result.Failure, "blocked")
+
+			request.UploadFailure = "the license is revoked"
+			result, err = prober.Test(t.Context(), request)
+			require.NoError(t, err)
+			notes = strings.Join(result.Notes, "\n")
+			assert.Equal(t, tt.noted, strings.Contains(notes, request.UploadFailure), result.Failure)
+			assert.NotContains(t, notes, newKey)
 		})
 	}
+}
+
+// Dagu does not trade the token of an oidc identity, so the test says what else
+// it found: that its relying party may lack the keys.
+func TestTestOIDCUploadFailure(t *testing.T) {
+	t.Parallel()
+	target := ir.IdentityTarget{Provider: ir.IdentityProviderOIDC, Audience: "https://api.example"}
+	result, err := newProber(t, &provider{}, 0).Test(t.Context(),
+		probe.Request{Target: target, Name: "oidc", DAG: nightly, UploadFailure: "the license is revoked"})
+	require.NoError(t, err)
+	assert.Empty(t, result.Failure)
+	require.Len(t, result.Notes, 2)
+	assert.Contains(t, result.Notes[1], "the license is revoked")
+	assert.Contains(t, result.Notes[1], "refuses a token whose key Dagu Cloud does not serve")
 }
 
 // A provider that does not answer says nothing about the key.
