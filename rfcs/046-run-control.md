@@ -484,6 +484,10 @@ Each step ships alone and removes the code that it replaces.
      - A push back is refused, with the name of the step, while a step that it
        would run again has not ended. It does not stop that step. During a run it
        is also refused for a build step.
+     - A push back that resets a call starts its child runs over, as new runs,
+       since a child run that continued would not see the feedback. The earlier
+       ones stay as history, and those that wait are aborted. A rerun of the call
+       continues its child runs, as above.
      - A decision about a queued run waits for the run for up to seven seconds,
        and is then refused. It is never stored where a new attempt could miss it.
      - A rejection ends a parked run at once and runs no handler, as before. In a

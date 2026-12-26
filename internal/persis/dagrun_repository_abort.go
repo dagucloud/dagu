@@ -4,13 +4,16 @@
 package persis
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger"
 	"github.com/dagucloud/dagu/v2/internal/cmn/logger/tag"
+	"github.com/dagucloud/dagu/v2/internal/cmn/stringutil"
 	"github.com/dagucloud/dagu/v2/internal/dagrun"
 	"github.com/dagucloud/dagu/v2/internal/ir"
 )
@@ -28,6 +31,25 @@ func (r *DAGRunRepository) abortWaitingSubRuns(ctx context.Context, status *ir.D
 	r.abortWaitingSubRunsOf(ctx, status.DAGRun(), status, abort, map[string]struct{}{})
 }
 
+// abortReplacedSubRuns ends the waiting sub-DAG-runs of the steps that a push-back,
+// which changed before into after, reset. New ones replace them, so nobody may
+// continue them anymore.
+func (r *DAGRunRepository) abortReplacedSubRuns(ctx context.Context, before, after *ir.DAGRunStatus) {
+	reset := *before
+	reset.Nodes = nil
+	for i, node := range before.Nodes {
+		if after.Nodes[i].ApprovalIteration != node.ApprovalIteration {
+			reset.Nodes = append(reset.Nodes, node)
+		}
+	}
+	finishedAt := stringutil.FormatTime(time.Now())
+	abort := func(latest *ir.DAGRunStatus) error {
+		dagrun.AbortWaiting(latest, finishedAt)
+		return nil
+	}
+	r.abortWaitingSubRunsOf(ctx, cmp.Or(before.Root, before.DAGRun()), &reset, abort, map[string]struct{}{})
+}
+
 func (r *DAGRunRepository) abortWaitingSubRunsOf(
 	ctx context.Context,
 	root ir.DAGRunRef,
@@ -40,7 +62,7 @@ func (r *DAGRunRepository) abortWaitingSubRunsOf(
 		if node == nil || (node.Status != ir.NodeWaiting && node.Status != ir.NodeAborted) {
 			continue
 		}
-		for _, subRun := range slices.Concat(node.SubRuns, node.SubRunsRepeated) {
+		for _, subRun := range slices.Concat(node.SubRuns, node.EarlierSubRuns()) {
 			if _, ok := seen[subRun.DAGRunID]; ok || subRun.DAGRunID == "" {
 				continue
 			}

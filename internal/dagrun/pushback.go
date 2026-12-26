@@ -151,8 +151,9 @@ type PushBack struct {
 // ApplyPushBack resets the target step and every step that depends on it,
 // directly or transitively, for another execution. Each reset step records the
 // push-back iteration, the feedback, the source step's push-back history, and
-// its own previous stdout. The new iteration exceeds the iteration of the
-// source and of every reset step, and is returned.
+// its own previous stdout and child runs, which new ones replace. The new
+// iteration exceeds the iteration of the source and of every reset step, and is
+// returned.
 func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, error) {
 	rewound := rewoundNodes(status.Nodes, pb.TargetName)
 	if len(rewound) == 0 {
@@ -186,11 +187,13 @@ func ApplyPushBack(status *ir.DAGRunStatus, source *ir.Node, pb PushBack) (int, 
 			// Reset again before it ran again: its last stdout is still current.
 			previousStdout = node.PushBackPreviousStdout
 		}
+		earlierSubRuns := slices.Concat(node.EarlierSubRuns(), node.SubRuns)
 		resetNode(node)
 		node.ApprovalIteration = iteration
 		node.PushBackInputs = maps.Clone(inputs)
 		node.PushBackHistory = ClonePushBackHistory(history)
 		node.PushBackPreviousStdout = previousStdout
+		node.ReplacedSubRuns = &ir.ReplacedSubRuns{Iteration: iteration, SubRuns: earlierSubRuns}
 	}
 	return iteration, nil
 }
@@ -225,6 +228,7 @@ func resetNode(node *ir.Node) {
 	node.ApprovalIteration = previous.ApprovalIteration
 	node.PushBackInputs, node.PushBackHistory = previous.PushBackInputs, previous.PushBackHistory
 	node.PushBackPreviousStdout = previous.PushBackPreviousStdout
+	node.ReplacedSubRuns = previous.ReplacedSubRuns
 }
 
 // RevertPushBack restores in latest every step that differs between original,

@@ -435,7 +435,7 @@ func (s *Service) subDAGName(ctx context.Context, target Target) (string, error)
 		return "", fmt.Errorf("read root DAG-run status: %w", err)
 	}
 	for _, node := range status.Nodes {
-		for _, subRuns := range [][]ir.SubDAGRun{node.SubRuns, node.SubRunsRepeated} {
+		for _, subRuns := range [][]ir.SubDAGRun{node.SubRuns, node.EarlierSubRuns()} {
 			for _, subRun := range subRuns {
 				if subRun.DAGRunID == target.SubDAGRunID && subRun.DAGName != "" {
 					return subRun.DAGName, nil

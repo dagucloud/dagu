@@ -3951,17 +3951,13 @@ func (a *API) GetSubDAGRuns(ctx context.Context, request api.GetSubDAGRunsReques
 
 	subRuns := make([]api.SubDAGRunDetail, 0)
 	for _, node := range dagStatus.Nodes {
-		if len(node.SubRuns) == 0 && len(node.SubRunsRepeated) == 0 {
-			continue
-		}
-
 		for _, subRun := range node.SubRuns {
 			if detail, err := a.getSubDAGRunDetail(ctx, detailParentRef, subRun.DAGRunID, subRun.Params, subRun.DAGName); err == nil {
 				subRuns = append(subRuns, detail)
 			}
 		}
 
-		for _, subRun := range node.SubRunsRepeated {
+		for _, subRun := range node.EarlierSubRuns() {
 			if detail, err := a.getSubDAGRunDetail(ctx, detailParentRef, subRun.DAGRunID, subRun.Params, subRun.DAGName); err == nil {
 				subRuns = append(subRuns, detail)
 			}
@@ -4088,7 +4084,7 @@ func (a *API) findReferencedDAGName(ctx context.Context, parentRef ir.DAGRunRef,
 		if dagName, ok := findDAGNameInSubRuns(node.SubRuns, subRunID); ok {
 			return dagName, nil
 		}
-		if dagName, ok := findDAGNameInSubRuns(node.SubRunsRepeated, subRunID); ok {
+		if dagName, ok := findDAGNameInSubRuns(node.EarlierSubRuns(), subRunID); ok {
 			return dagName, nil
 		}
 	}

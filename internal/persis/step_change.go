@@ -121,13 +121,15 @@ type StepCommand func(target dagrun.Target) (dagrun.Command, error)
 
 // DecideStep applies the command of newCommand to step as ChangeStep does with c,
 // which needs no Command, and returns the status that the command leaves. It changes
-// only the execution of the step that waits at the first look. The error is a
+// only the execution of the step that waits at the first look. A push back ends the
+// child runs that wait in the calls that it resets. The error is a
 // dagrun.DecisionRefusal when the run cannot take the command now, or tells why the
 // step cannot.
 func (r *DAGRunRepository) DecideStep(ctx context.Context, step string, newCommand StepCommand, c StepChange) (decided *ir.DAGRunStatus, err error) {
 	var first *ir.Node
+	var status *ir.DAGRunStatus
 	c.Command = func(run StepRun) (dagrun.Command, error) {
-		status := run.Status
+		status = run.Status
 		node, err := status.NodeByName(step)
 		if err != nil {
 			return dagrun.Command{}, err
@@ -157,6 +159,9 @@ func (r *DAGRunRepository) DecideStep(ctx context.Context, step string, newComma
 	err = r.ChangeStep(ctx, c)
 	if refused, ok := errors.AsType[*dagrun.RefusedError](err); ok {
 		err = decisionRefusal(step, refused)
+	}
+	if err == nil {
+		r.abortReplacedSubRuns(context.WithoutCancel(ctx), status, decided)
 	}
 	return decided, err
 }

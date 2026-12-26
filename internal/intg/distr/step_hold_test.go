@@ -235,7 +235,8 @@ steps:
 // A child run that runs on a worker, in the process of its caller or with a task of its
 // own, takes a retry, a hold, a release, and a chat message in the attempt that runs. The
 // former, which alone can have an approval gate, also takes a push back and an approval.
-// A call step that runs again gives its child run a new attempt.
+// A call step that is retried gives its child run a new attempt, and one that a push back
+// resets starts a new child run.
 func TestChangeStepsOfRunningChild(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses POSIX shell gates")
@@ -340,8 +341,7 @@ steps:
 			failed := attemptOfChecks(started)
 			touch("fixed")
 			f.runStepCommand(cmd.Retry(), run.DAGRunID, "check", inChild)
-			retried := attemptOfChecks(waitForStep("check", is(ir.NodeSucceeded)))
-			require.NotEqual(t, failed, retried)
+			require.NotEqual(t, failed, attemptOfChecks(waitForStep("check", is(ir.NodeSucceeded))))
 			f.runStepCommand(cmd.Hold(), run.DAGRunID, "verify", inChild)
 			answers := 5
 			if tc.review != "" {
@@ -351,7 +351,9 @@ steps:
 				reviewed := waitForStep("review", func(node *ir.Node) bool {
 					return node.Status == ir.NodeWaiting && node.ApprovalIteration == 1
 				})
-				require.NotEqual(t, retried, attemptOfChecks(reviewed))
+				check := requireNodeByID(t, *reviewed, "check")
+				require.Equal(t, requireNodeByID(t, *started, "check").SubRuns, check.EarlierSubRuns())
+				require.NotContains(t, check.EarlierSubRuns(), check.SubRuns[0])
 				f.decideReview(run.DAGRun(), childID, dagrun.OutcomeApproved)
 			}
 			touch("open")

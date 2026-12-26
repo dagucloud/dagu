@@ -92,6 +92,7 @@ func SendChatMessage(node *ir.Node, message ir.ChatMessage) error {
 	next.PushBackInputs = node.PushBackInputs
 	next.PushBackHistory = node.PushBackHistory
 	next.PushBackPreviousStdout = node.PushBackPreviousStdout
+	next.ReplacedSubRuns = node.ReplacedSubRuns
 	next.Chat = &ir.NodeChat{Message: &message}
 	*node = *next
 	return nil

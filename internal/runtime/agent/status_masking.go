@@ -134,6 +134,11 @@ func maskNodeSecrets(masker *masking.Masker, node *ir.Node) {
 	node.StatusDetails = maskNodeStatusDetails(masker, node.StatusDetails)
 	node.SubRuns = maskSubRuns(masker, node.SubRuns)
 	node.SubRunsRepeated = maskSubRuns(masker, node.SubRunsRepeated)
+	if replaced := node.ReplacedSubRuns; replaced != nil {
+		node.ReplacedSubRuns = &ir.ReplacedSubRuns{
+			Iteration: replaced.Iteration, SubRuns: maskSubRuns(masker, replaced.SubRuns),
+		}
+	}
 	// A node is masked on every status write, and text masked earlier no
 	// longer changes, so the record starts from the earlier one.
 	masked := node.MaskedOutputs.Clone()
