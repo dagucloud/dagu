@@ -920,9 +920,10 @@ commands of the same name:
 - A terminal is a shell of `dagu sandbox shell`: the sandbox is in use while it is
   open, and Dagu never deletes that sandbox by itself from then on. The limits of
   the web terminal on sessions apply. The audit log has the start and the end
-  of each terminal, with the person, the time, the address, and the sandbox,
-  and nothing that is typed in it, which can answer a prompt for a password or
-  a key. A stop and a deletion are in the audit log too.
+  of each terminal, with the person, the time, and the address; the start names
+  the sandbox, and the end why the terminal ended. It has nothing that is typed
+  in a terminal, which can answer a prompt for a password or a key. A stop and a
+  deletion are in the audit log too.
 - Where the web terminal cannot open the shell, because the server has no
   built-in authentication or does not let people write and run DAGs, or the
   sandbox is on a remote node, the UI says so and gives the command of
